@@ -10,9 +10,9 @@ Owns exact client-side names and the capability gates that the generic workflow 
 | attach cleanup | `from_connection(...)` plus `connect_to_fluent(cleanup_on_exit=...)` | `from_connection()` does not own the process by default; `exit()`/GC behavior differs from launched sessions |
 | context-local settings | `using(session)` | contextvar-scoped; top-level settings outside the context are inactive unless `settings_source=` binds a source |
 | launch-time properties | `resilient_mode`/`resilient_config`, container/PIM options, `cleanup_on_exit` | cannot be retrofitted to an attached session; launch a new session or use manual recovery |
-| meshing transition | `switch_to_solver()` | the meshing object is unusable afterward; verify `session_status` and use the returned solver |
-| return transition | `switch_to_meshing()` | only when the live API and installed documentation expose it; never assume it exists |
-| 2D meshing | `switch_to_solver()` | not allowed for two-dimensional meshing mode |
+| meshing transition | `switch_to_solver()` | the meshing object is unusable afterward; verify `session_status` and use the returned solver; a two-dimensional session may expose the method but reject the call |
+| return transition | `switch_to_meshing()` | only when the live API and installed documentation expose it; a class attribute alone is not proof; the local baseline raised a runtime error requiring a later product |
+| 2D meshing | `switch_to_solver()` | a live probe raised `RuntimeError: menu not found`; treat that as a rejected transition, not as a solver session |
 | beta workflow | `enable_beta_features()` | required before a beta-only workflow; otherwise `BetaFeaturesNotEnabled` |
 | interactive UI | `ansys.fluent.core.ui.ui(settings)` | web/inline UI is not the same as the launch `ui_mode`; not a substitute for headless evidence |
 
@@ -42,7 +42,7 @@ Declare session ownership (`owned` or `attached`) and exit permission before any
 | surface request | `ScalarFieldDataRequest`, `VectorFieldDataRequest`, `SurfaceFieldDataRequest` | request only declared surfaces; `get_field_data(request)` returns a mapping keyed by surface, and each value must be checked for `.size`; `node_value`/`boundary_value` change meaning |
 | pathlines | `PathlinesFieldDataRequest` | one unique `field_name` per batch; seed surfaces must exist |
 | batching | `new_batch()`, `add_requests(...).get_response()`, `get_field_data(request)` | batch related surfaces/fields; release arrays before the next batch |
-| streaming | `field_data_streaming.register_callback(...)`, `start(...)` | meshing mode only; solution-mode calls may return empty data |
+| streaming | `field_data_streaming.register_callback(...)`, `start(...)`, `stop()` | meshing mode only; a live probe with a geometry import produced callbacks, `start` set `is_streaming=True`, and `stop()` returned it to false; solution-mode calls may return empty data |
 | zone arrays | `solution_variable_data.get_data(variable_name, zone_names, domain_name)`, `set_data(...)`, `create_empty_array(...)` | explicit domain and zone names; `get_data` returns a `Data` object with `.domain`, `.zone_names` and `.data` (not a bare array); write requires authorization and readback |
 | zone metadata | `solution_variable_info.get_zones_info()`, `get_variables_info(...)` | `solution_variables` is a list of names; obtain per-variable metadata with `info[name]` (`.dimension`, `.field_type`), not by reading `.name` on each string; not a field sample |
 | reduction | `fields.reduction.<operation>(...)` or `functional.<operation>(...)` | declare expression, locations and `Weight`; not every location type is allowed |
@@ -85,6 +85,15 @@ A monitor tail or an event callback proves that data arrived. It does not prove 
 
 `FileSession` is a facade over offline field data, not a live solver. It cannot create surfaces, run reports or guarantee reductions. `CaseFile`/`DataFile` may expose parameters and variables that `FileSession` does not, and vice versa; probe both when metadata matters.
 
+## Case snapshots
+
+| Need | API | Boundary |
+| --- | --- | --- |
+| capture | `CaseSnapshot.from_session(session).save(path)`; `close()` | writes a new case file; choose a new path and record size/hash |
+| apply | `CaseSnapshot.from_file(path).apply_to(session, include_mesh=True)` | replaces the current case and mesh; validates dimension/version and zone names; referenced UDF/profile files are not copied; re-read every affected setting after apply |
+
+A live probe confirmed that apply reloaded the case and restored a solver setting changed after capture. Apply is a case replacement, not a numeric recovery step.
+
 ## Journal, legacy interfaces and logging
 
 | Need | API | Boundary |
@@ -114,3 +123,15 @@ Resilient mode is a **launch-time** property. It is available for launched solve
 | standby wait | `wait_for_standbys(timeout=None) -> bool` | official return is a readiness boolean; `auto-resync`/`ready_for_failover` are wrapper extensions, not official API |
 
 A successful checkpoint, rollback or failover restores state; it does not make a failed gate pass. Record before/after values, the checkpoint identity and the invalidated gates.
+
+## Live-probe observations
+
+These are capability outcomes from the local baseline, not universal product rules. Re-probe before relying on a transition or optional package.
+
+- Two-dimensional meshing exposed `switch_to_solver()` but the call raised `RuntimeError: menu not found`; no solver session was produced.
+- A solver session exposed `switch_to_meshing()` but the call raised a runtime error requiring a later product; class-attribute presence was not sufficient.
+- `CaseSnapshot.apply_to(include_mesh=True)` reloaded the case and restored a solver setting that had been changed after capture.
+- `solution_variable_data.set_data()` on a cell-zone `SV_T` array was read back with zero maximum difference; this is a real mutation and needs authorization.
+- Meshing `field_data_streaming.start()`/`stop()` worked around a geometry import and produced indexed field callbacks; streaming is not a solver-mode route.
+- `journal_file_names` with `topy` wrote a Python file whose body called `execute_tui` for the recorded TUI command.
+- The optional `ansys.fluent.visualization` package installed but failed to import because `_get_active_session` was missing from the installed core; do not auto-install this route, probe import, and keep it unavailable when it fails.
