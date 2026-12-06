@@ -54,6 +54,26 @@ class MonitorBackendTests(unittest.IsolatedAsyncioTestCase):
         unknown = await backend.get_monitors(monitor_sets=["missing"])
         self.assertEqual(unknown["error_code"], "unknown_monitor_set")
         self.assertIn("residual", unknown["available"])
+        self.assertTrue(unknown["complete"])
+
+    async def test_tail_uses_start_index_when_count_is_known(self):
+        calls = []
+
+        def get_data(name, start_index=0, end_index=None):
+            calls.append((name, start_index))
+            return np.array([start_index, start_index + 1]), {"continuity": np.array([1.0, 2.0])}
+
+        manager = SimpleNamespace(
+            _data_frames={"residual": {"df": SimpleNamespace(shape=(10, 2))}},
+            get_monitor_set_names=lambda: ["residual"],
+            get_monitor_set_data=get_data,
+            get_monitor_set_prop=lambda name, prop: None,
+        )
+        backend = self._backend(manager)
+        result = await backend.get_monitors(tail=2)
+        self.assertEqual(calls, [("residual", 8)])
+        self.assertEqual(result["results"]["residual"]["points"], 10)
+        self.assertEqual(result["results"]["residual"]["returned"], 2)
 
     async def test_empty_monitors_are_unavailable(self):
         backend = self._backend(SimpleNamespace(

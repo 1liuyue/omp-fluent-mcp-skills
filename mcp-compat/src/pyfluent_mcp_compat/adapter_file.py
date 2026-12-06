@@ -48,9 +48,6 @@ async def inspect_saved_case_tool(
             "message": f"data file does not exist: {data_path}",
             "argument": "data_file",
         }
-    if not fields and data_path is None:
-        # Metadata-only inspection is still valid; field reads will be refused.
-        pass
     case_sha = _sha256(case_path)
     data_sha = _sha256(data_path) if data_path is not None else None
     params = {

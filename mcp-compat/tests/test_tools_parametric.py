@@ -75,6 +75,7 @@ class ParametricStudyTests(unittest.IsolatedAsyncioTestCase):
         result = await self._backend().describe_parametric_study(study="missing")
         self.assertEqual(result["error_code"], "parametric_study_unavailable")
         self.assertIn("study1", result["available"])
+        self.assertTrue(result["complete"])
 
     async def test_missing_settings_path_is_structured(self):
         backend = CompatPyFluentBackend()

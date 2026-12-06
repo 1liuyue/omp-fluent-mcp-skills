@@ -121,9 +121,4 @@ def sample_rows(values: Any, limit: int) -> dict[str, Any]:
     }
 
 
-def json_safe(value: Any) -> Any:
-    """Convenience alias used where no item/depth bound is needed."""
-    return jsonable(value)
-
-
-__all__ = ["finite_stats", "json_safe", "jsonable", "sample_rows"]
+__all__ = ["finite_stats", "jsonable", "sample_rows"]

@@ -811,6 +811,15 @@ class CompatPyFluentBackend(PyFluentBackend):
             finish(result)
             return result
 
+    def _serving_session(self) -> Any:
+        """Return the session that currently serves settings/fields."""
+        solver = self._require()
+        from ansys.fluent.core.resilient import is_resilient
+
+        if is_resilient(solver):
+            return solver.resilient.active_session
+        return solver
+
     async def get_field_data(
         self,
         *,
@@ -860,11 +869,7 @@ class CompatPyFluentBackend(PyFluentBackend):
         memory_error = field_memory_guard()
         if memory_error is not None:
             return memory_error
-        solver = self._require()
-        from ansys.fluent.core.resilient import is_resilient
-
-        if is_resilient(solver):
-            solver = solver.resilient.active_session
+        solver = self._serving_session()
         field_data = getattr(getattr(solver, "fields", None), "field_data", None)
         if field_data is None:
             return {
@@ -884,7 +889,7 @@ class CompatPyFluentBackend(PyFluentBackend):
                     "message": "surface names are not present in this case",
                     "unknown": unknown_surfaces,
                     "available_surfaces": jsonable(available_surfaces, max_items=50),
-                    "complete": True,
+                    "complete": len(available_surfaces) <= 50,
                 }
             getter = (
                 field_data.scalar_fields
@@ -898,7 +903,7 @@ class CompatPyFluentBackend(PyFluentBackend):
                     "error_code": "unknown_field",
                     "message": f"{field_name!r} is not a listed {field_kind} field",
                     "available_fields": jsonable(available_fields, max_items=50),
-                    "complete": True,
+                    "complete": len(available_fields) <= 50,
                 }
             request = (
                 ScalarFieldDataRequest(
@@ -927,11 +932,14 @@ class CompatPyFluentBackend(PyFluentBackend):
                     "units": None,
                     "units_source": "not-reported",
                 }
+                stat_keys = ("finite_count", "nan_count", "inf_count", "min", "max", "mean")
                 if field_kind == "vector" and getattr(array, "ndim", 0) == 2:
                     components = {
                         f"component_{index}": finite_stats(array[:, index])
                         for index in range(array.shape[1])
                     }
+                    entry["components"] = components
+                    entry["component_count"] = len(components)
                     entry["stats"] = components
                     entry["non_finite_count"] = sum(
                         item["nan_count"] + item["inf_count"]
@@ -941,10 +949,15 @@ class CompatPyFluentBackend(PyFluentBackend):
                 else:
                     stats = finite_stats(array)
                     entry["stats"] = stats
+                    entry.update({key: stats[key] for key in stat_keys})
                     entry["non_finite_count"] = stats["nan_count"] + stats["inf_count"]
                     entry.update(sample_rows(array, limit))
                 if not include_stats:
                     entry.pop("stats", None)
+                    entry.pop("components", None)
+                    entry.pop("component_count", None)
+                    for key in stat_keys:
+                        entry.pop(key, None)
                 results[name] = entry
             return {
                 "status": "ok",
@@ -1022,6 +1035,13 @@ class CompatPyFluentBackend(PyFluentBackend):
                 "error_code": "invalid_arguments",
                 "message": f"{op} requires expression",
             }
+        allowed_weights = {"Area", "Volume", "Mass", "MassFlowRate", "AbsMassFlowRate"}
+        if weight is not None and weight not in allowed_weights:
+            return {
+                "status": "error",
+                "error_code": "invalid_arguments",
+                "message": f"weight must be one of {sorted(allowed_weights)}",
+            }
         if op in {"sum", "sum_if"} and not weight:
             return {
                 "status": "error",
@@ -1034,11 +1054,7 @@ class CompatPyFluentBackend(PyFluentBackend):
                 "error_code": "invalid_arguments",
                 "message": "count_if requires condition",
             }
-        solver = self._require()
-        from ansys.fluent.core.resilient import is_resilient
-
-        if is_resilient(solver):
-            solver = solver.resilient.active_session
+        solver = self._serving_session()
         reduction = getattr(getattr(solver, "fields", None), "reduction", None)
         method = getattr(reduction, op, None)
         if not callable(method):
@@ -1088,11 +1104,7 @@ class CompatPyFluentBackend(PyFluentBackend):
         """Read live monitor data directly, including while a solve is running."""
         from .serialization import finite_stats, jsonable
 
-        solver = self._require()
-        from ansys.fluent.core.resilient import is_resilient
-
-        if is_resilient(solver):
-            solver = solver.resilient.active_session
+        solver = self._serving_session()
         manager = getattr(solver, "monitors", None)
         if manager is None:
             return {
@@ -1123,28 +1135,54 @@ class CompatPyFluentBackend(PyFluentBackend):
                     "message": "monitor set names are not present",
                     "unknown": unknown,
                     "available": jsonable(names, max_items=50),
+                    "complete": len(names) <= 50,
                 }
+            def point_count(name: str) -> int | None:
+                frames = getattr(manager, "_data_frames", None)
+                if not isinstance(frames, dict):
+                    return None
+                try:
+                    return int(frames[name]["df"].shape[0])
+                except Exception:  # noqa: BLE001 - optional internal shortcut
+                    return None
+
             results: dict[str, Any] = {}
             for name in selected:
-                x, series = manager.get_monitor_set_data(name)
-                points = len(x)
-                start = max(0, points - limit)
+                points = point_count(name)
+                if points is None:
+                    x, series = manager.get_monitor_set_data(name)
+                    points = len(x)
+                    start = max(0, points - limit)
+                    x = x[start:]
+                    series = {key: values[start:] for key, values in series.items()}
+                else:
+                    start = max(0, points - limit)
+                    try:
+                        x, series = manager.get_monitor_set_data(
+                            name, start_index=start
+                        )
+                    except TypeError:
+                        full_x, full_series = manager.get_monitor_set_data(name)
+                        x = full_x[start:]
+                        series = {
+                            key: values[start:] for key, values in full_series.items()
+                        }
                 entry: dict[str, Any] = {
                     "title": manager.get_monitor_set_prop(name, "title"),
                     "xlabel": manager.get_monitor_set_prop(name, "xlabel"),
                     "ylabel": manager.get_monitor_set_prop(name, "ylabel"),
                     "points": points,
-                    "returned": points - start,
+                    "returned": len(x),
                     "tail_start_index": start,
-                    "x": jsonable(x[start:], max_items=limit),
+                    "x": jsonable(x, max_items=limit),
                     "series": {},
                 }
                 non_finite = 0
                 for series_name, values in series.items():
-                    stats = finite_stats(values[start:])
+                    stats = finite_stats(values)
                     non_finite += stats["nan_count"] + stats["inf_count"]
                     entry["series"][series_name] = {
-                        "values": jsonable(values[start:], max_items=limit),
+                        "values": jsonable(values, max_items=limit),
                         "last": jsonable(values[-1]) if len(values) else None,
                         "stats": stats,
                     }
@@ -1175,11 +1213,7 @@ class CompatPyFluentBackend(PyFluentBackend):
 
     async def interrupt_solver(self, *, reason: str | None = None) -> dict[str, Any]:
         """Interrupt a running solve without waiting behind the operation guard."""
-        solver = self._require()
-        from ansys.fluent.core.resilient import is_resilient
-
-        if is_resilient(solver):
-            solver = solver.resilient.active_session
+        solver = self._serving_session()
         command = getattr(
             getattr(
                 getattr(solver, "settings", None),
@@ -1708,6 +1742,7 @@ class CompatPyFluentBackend(PyFluentBackend):
                     "message": "requested parametric study is not present",
                     "unknown": unknown,
                     "available": jsonable(names, max_items=50),
+                    "complete": len(names) <= 50,
                 }
             current_setting = getattr(
                 getattr(solver, "settings", None), "current_parametric_study", None

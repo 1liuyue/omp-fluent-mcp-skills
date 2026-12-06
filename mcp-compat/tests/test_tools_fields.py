@@ -92,7 +92,8 @@ class FieldBackendTests(unittest.IsolatedAsyncioTestCase):
         entry = result["results"]["inlet"]
         self.assertEqual(entry["shape"], [3])
         self.assertEqual(entry["stats"]["finite_count"], 2)
-        self.assertEqual(entry["stats"]["nan_count"], 1)
+        self.assertEqual(entry["finite_count"], 2)
+        self.assertEqual(entry["nan_count"], 1)
         self.assertEqual(entry["sample"], [1.0, 2.0])
 
     async def test_vector_field_returns_component_stats(self):
@@ -116,6 +117,16 @@ class FieldBackendTests(unittest.IsolatedAsyncioTestCase):
             field_name="missing", surfaces=["inlet"]
         )
         self.assertEqual(field["error_code"], "unknown_field")
+
+    async def test_truncated_unknown_field_reports_complete_false(self):
+        backend, field_data = self._backend()
+        field_data.scalar_fields = lambda: [f"field-{index}" for index in range(60)]
+        result = await backend.get_field_data(
+            field_name="missing", surfaces=["inlet"]
+        )
+        self.assertEqual(result["error_code"], "unknown_field")
+        self.assertFalse(result["complete"])
+        self.assertEqual(len(result["available_fields"]), 50)
 
     async def test_sample_limit_must_be_between_one_and_256(self):
         backend, _ = self._backend()
@@ -170,6 +181,13 @@ class FieldBackendTests(unittest.IsolatedAsyncioTestCase):
             operation="area_average", locations=["outlet"]
         )
         self.assertEqual(missing_expression["error_code"], "invalid_arguments")
+        bad_weight = await backend.compute_field_reduction(
+            operation="sum",
+            expression="StaticPressure",
+            locations=["outlet"],
+            weight="AreaTypo",
+        )
+        self.assertEqual(bad_weight["error_code"], "invalid_arguments")
 
     async def test_reduction_calls_configured_method(self):
         backend, _ = self._backend()

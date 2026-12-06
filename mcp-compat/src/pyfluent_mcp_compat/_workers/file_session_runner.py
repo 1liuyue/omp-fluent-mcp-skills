@@ -166,6 +166,7 @@ def handler(params: dict[str, Any]) -> dict[str, Any]:
                 "error_code": "unknown_surface",
                 "unknown": unknown_surfaces,
                 "available": _safe(available_surfaces[:50]),
+                "complete": len(available_surfaces) <= 50,
             }
         scalar_fields = [str(name) for name in (field_data.scalar_fields() or [])]
         vector_fields = [str(name) for name in (field_data.vector_fields() or [])]
@@ -193,6 +194,7 @@ def handler(params: dict[str, Any]) -> dict[str, Any]:
                     "error_code": "unknown_field",
                     "unknown": unknown,
                     "available": _safe((scalar_fields + vector_fields)[:50]),
+                    "complete": len(scalar_fields + vector_fields) <= 50,
                     "aliases": aliases,
                 }
             if not data_file:
