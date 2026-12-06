@@ -30,6 +30,7 @@ runs/*
 *server-info*
 
 # Machine-bound runtime codegen & local environment/research dumps
+.omp/runtime/pyfluent-profiles/cache/
 .omp/runtime/pyfluent-profiles/*/v*/
 .omp/runtime/pyfluent-profiles/*/api_tree/
 .omp/runtime/pyfluent-profiles/*/profile-manifest.json

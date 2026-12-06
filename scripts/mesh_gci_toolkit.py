@@ -12,8 +12,15 @@ from __future__ import annotations
 import argparse
 import json
 import math
+import sys
 from pathlib import Path
 from typing import Any
+
+ROOT = Path(__file__).resolve().parents[1]
+if str(ROOT) not in sys.path:
+    sys.path.insert(0, str(ROOT))
+
+from omp_platform.gci_sensitivity import solve_celik_order_p  # noqa: E402
 
 
 def plan_boundary_layer(
@@ -228,21 +235,7 @@ def compute_gci(
         return base
 
     # Fixed-point iteration for observed order p (Celik et al., 2008 Eq. 5)
-    p = abs(math.log(abs(e32 / e21))) / math.log(r21)
-    p = max(0.05, min(p, 10.0))
-    converged_p = False
-    for _ in range(200):
-        num = (r21 ** p) - s
-        den = (r32 ** p) - s
-        if num <= 0 or den <= 0:
-            break
-        q = math.log(num / den)
-        p_new = (1.0 / math.log(r21)) * abs(math.log(abs(e32 / e21)) + q)
-        if abs(p_new - p) < 1e-10:
-            p = p_new
-            converged_p = True
-            break
-        p = 0.5 * p + 0.5 * p_new
+    p, converged_p = solve_celik_order_p(e21, e32, r21, r32, tol=1e-10)
 
     if not converged_p or not math.isfinite(p) or p <= 0:
         base.update(

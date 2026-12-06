@@ -111,6 +111,138 @@
       "summary": "Using Matplotlib quiver angles='uv' with invert_x/invert_y silently flips vector direction.",
       "fix": "Always use angles='xy', scale_units='xy', pivot='mid' and verify against quadrant_mean_vectors.",
       "auto_action": "enforce_quiver_angles_xy"
+    },
+    {
+      "id": "PF-THERMAL-UNIT-SI",
+      "category": "physics",
+      "severity": "major",
+      "applies_to": ["all"],
+      "symptom_patterns": ["temperature.*kelvin", "angular-velocity.*rev/min"],
+      "code_patterns": ["set_units\\(.*(temperature|angular-velocity)"],
+      "summary": "Calling units.set_units() changes GUI/TUI display units only; Settings API still expects SI (K, rad/s, Pa).",
+      "fix": "Always write Kelvin / rad/s / Pa through session.settings, or pass explicit unit strings in named_expressions.",
+      "auto_action": "verify_si_units"
+    },
+    {
+      "id": "PF-CHT-SLIT-SOLID",
+      "category": "physics",
+      "severity": "major",
+      "applies_to": ["all"],
+      "symptom_patterns": ["different solid.*interior", "slit_interior_between_diff_solids"],
+      "code_patterns": [],
+      "summary": "Multi-solid CHT meshes sharing an interior face between dissimilar solids require slitting into coupled wall/shadow pairs.",
+      "fix": "Call session.settings.mesh.modify_zones.slit_interior_between_diff_solids() after reading/switching to solver.",
+      "auto_action": "slit_diff_solids"
+    },
+    {
+      "id": "PF-AXI-SYMMETRY-TO-AXIS",
+      "category": "physics",
+      "severity": "blocker",
+      "applies_to": ["all"],
+      "symptom_patterns": ["axisymmetric.*symmetry", "floating point exception.*axis"],
+      "code_patterns": ["two_dim_space\\s*=\\s*[\"'](axisymmetric|swirl)[\"']"],
+      "summary": "2D axisymmetric or swirl simulations fail or diverge if the r=0 centerline remains type 'symmetry' instead of 'axis'.",
+      "fix": "Convert the centerline zone to 'axis' via boundary_conditions.set_zone_type before solving.",
+      "auto_action": "convert_symmetry_to_axis"
+    },
+    {
+      "id": "PF-SHELL-INIT-ORDER",
+      "category": "physics",
+      "severity": "major",
+      "applies_to": ["all"],
+      "symptom_patterns": ["shell_conduction", "unknown surface.*:2"],
+      "code_patterns": ["shell_conduction"],
+      "summary": "Multi-layer shell conduction interior interfaces (e.g. wall:2) are only generated after initialization.",
+      "fix": "Run initialization.initialize() before creating report_definitions or monitors referencing shell sub-layers.",
+      "auto_action": "init_before_shell_reports"
+    },
+    {
+      "id": "PF-RAD-MC-BANDS",
+      "category": "physics",
+      "severity": "major",
+      "applies_to": ["all"],
+      "symptom_patterns": ["monte-carlo.*band", "participates_in_radiation"],
+      "code_patterns": ["radiation.*monte-carlo"],
+      "summary": "Monte Carlo radiation multibands must be created in ascending wavelength order, vacuum spaces need solid vacuum zones, and transparent lenses require participates_in_radiation=True.",
+      "fix": "Create bands from shortest to longest wavelength and enable participates_in_radiation on optical solid zones.",
+      "auto_action": "audit_mc_radiation_setup"
+    },
+    {
+      "id": "PF-SOLIDIFICATION-TYPO-DELH",
+      "category": "physics",
+      "severity": "major",
+      "applies_to": ["all"],
+      "symptom_patterns": ["tliquidus", "solidification.*diverge"],
+      "code_patterns": ["tliquidus"],
+      "summary": "Fluent's solidification liquidus temperature key is spelled 'tliqidus' (missing second 'u') and latent heat requires low under_relaxation['delh'] (e.g. 0.1).",
+      "fix": "Probe material keys before writing (use 'tliqidus') and reduce under_relaxation['delh'] during transient melt-front advance.",
+      "auto_action": "fix_tliqidus_and_delh"
+    },
+    {
+      "id": "PF-CONDUCTION-FLOW-EQN",
+      "category": "solver",
+      "severity": "major",
+      "applies_to": ["all"],
+      "symptom_patterns": ["pure conduction", "battery.*flow.*equation"],
+      "code_patterns": [],
+      "summary": "Pure solid conduction, MSMD battery, or space-radiation models waste compute or fail convergence checks if flow/turbulence equations remain active.",
+      "fix": "Disable flow and turbulence equations (controls.equations['flow']=False) and adjust residual criteria accordingly.",
+      "auto_action": "disable_unused_flow_equations"
+    },
+    {
+      "id": "PF-COMP-OP-PRESSURE",
+      "category": "physics",
+      "severity": "major",
+      "applies_to": ["all"],
+      "symptom_patterns": ["density-based.*operating_pressure", "ideal-gas.*negative.*pressure"],
+      "code_patterns": ["density-based"],
+      "summary": "Compressible ideal-gas / density-based setups require explicit operating_pressure accounting (often 0 Pa for absolute-pressure BCs).",
+      "fix": "Verify operating_pressure and ensure boundary pressures match gauge vs absolute semantics.",
+      "auto_action": "verify_operating_pressure"
+    },
+    {
+      "id": "PF-MP-PHASE-PATH",
+      "category": "physics",
+      "severity": "major",
+      "applies_to": ["all"],
+      "symptom_patterns": ["phase_selection_required", "vof.*patch"],
+      "code_patterns": ["multiphase.*(vof|mixture)"],
+      "summary": "Multiphase BCs nest under .phase['mixture'|'<phase>'] and VOF region patching must run after initialize().",
+      "fix": "Run initialization.initialize() first, then initialization.patch.calculate_patch(domain=..., registers=..., variable='mp', value=...).",
+      "auto_action": "verify_multiphase_patch_order"
+    },
+    {
+      "id": "PF-ACOUSTIC-DFT-WINDOW",
+      "category": "post",
+      "severity": "major",
+      "applies_to": ["all"],
+      "symptom_patterns": ["dft.*hanning", "tyler.*sofrin"],
+      "code_patterns": [],
+      "summary": "Applying a Hanning window to periodic turbomachinery DFT acoustics halves tone amplitudes and distorts Tyler-Sofrin modal coefficients.",
+      "fix": "Set DFT windowing to None for periodic blade-passing simulations and sample integer cycles.",
+      "auto_action": "disable_dft_window_periodic"
+    },
+    {
+      "id": "PF-PARAM-CWD-DRIFT",
+      "category": "parametric",
+      "severity": "major",
+      "applies_to": ["all"],
+      "symptom_patterns": ["export_design_table.*not found"],
+      "code_patterns": ["export_design_table"],
+      "summary": "Parametric study updates switch Fluent's working directory to design-point subfolders, causing relative export_design_table paths to land unexpectedly.",
+      "fix": "Always pass an absolute filepath under <run_dir> to export_design_table() and parametric_project.save_as/archive().",
+      "auto_action": "enforce_absolute_parametric_paths"
+    },
+    {
+      "id": "PF-FSI-POP-GAUGE",
+      "category": "physics",
+      "severity": "major",
+      "applies_to": ["all"],
+      "symptom_patterns": ["intrinsic fsi", "include_pop_in_fsi_force"],
+      "code_patterns": ["linear-elasticity"],
+      "summary": "Fluent Intrinsic One-Way FSI requires checking expert.include_pop_in_fsi_force (absolute vs gauge pressure load) and freezing flow equations before solving structural displacement.",
+      "fix": "Set structure.expert.include_pop_in_fsi_force explicitly, freeze flow/turbulence equations, then iterate structural steps.",
+      "auto_action": "verify_intrinsic_fsi_controls"
     }
   ]
 }

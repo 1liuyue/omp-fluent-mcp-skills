@@ -205,6 +205,7 @@ def _probe_field_stats(
     operator_kwargs: dict[str, Any],
     requested: str,
     surface_param: str | None,
+    requested_phase: int | None = None,
 ) -> dict[str, Any]:
     normalized = requested.strip().lower().replace("-", "_").replace(" ", "_")
     magnitude = False
@@ -257,6 +258,17 @@ def _probe_field_stats(
             "field %r produced an empty fields container" % base,
         )
 
+    if requested_phase is not None:
+        selected = [
+            (idx, lbl)
+            for idx, lbl in selected
+            if lbl.get("phase") is not None and int(lbl["phase"]) == int(requested_phase)
+        ]
+        if not selected:
+            raise ProbeError(
+                "phase_not_found",
+                f"requested phase={requested_phase!r} not found in field {base!r}",
+            )
     phases = sorted(
         {
             int(labels["phase"])
@@ -267,7 +279,7 @@ def _probe_field_stats(
     if len(phases) > 1:
         raise ProbeError(
             "phase_selection_required",
-            "field %r exposes multiple phase labels %s; refusing to pick one"
+            "field %r exposes multiple phase labels %s; pass phase=<id> to select one"
             % (base, phases),
             label_spaces=[labels for _, labels in selected],
         )
@@ -463,17 +475,31 @@ def run_dpf_job(params: dict[str, Any]) -> dict[str, Any]:
         ).eval()
         time_values = [as_float(value) for value in time_freq.time_frequencies.data]
         n_sets = int(time_freq.n_sets)
-        time_set = 1
+        raw_ts = params.get("time_set")
+        if raw_ts is None:
+            time_set = 1
+        elif int(raw_ts) == -1:
+            time_set = max(1, n_sets)
+        else:
+            time_set = int(raw_ts)
+            if time_set < 1 or (n_sets > 0 and time_set > n_sets):
+                raise ProbeError(
+                    "invalid_time_set",
+                    f"requested time_set={time_set} out of range [1, {n_sets}]",
+                )
         payload["time"] = {
             "n_sets": n_sets,
             "time_values": time_values,
             "selected_time_set": time_set,
-            "selected_time_value": time_values[0] if time_values else None,
+            "selected_time_value": (
+                time_values[time_set - 1]
+                if time_values and 0 <= time_set - 1 < len(time_values)
+                else None
+            ),
         }
-        if n_sets > 1:
+        if n_sets > 1 and raw_ts is None:
             payload["warnings"].append(
-                "multi-set data present (%d sets); this tool has no time_set parameter, "
-                "so set 1 is reported" % n_sets
+                "multi-set data present (%d sets); defaulting to set 1 (pass time_set=-1 for last set)" % n_sets
             )
         payload["metadata_load_s"] = perf_counter() - started
         if params.get("metadata_only"):
@@ -511,6 +537,7 @@ def run_dpf_job(params: dict[str, Any]) -> dict[str, Any]:
                 operator_kwargs,
                 str(params["field"]),
                 params.get("surface"),
+                params.get("phase"),
             )
         payload["extraction_s"] = perf_counter() - extraction_started
     except ProbeError as exc:

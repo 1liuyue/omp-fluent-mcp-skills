@@ -52,6 +52,11 @@ from .sop_tools import (
     query_pitfalls_tool,
     validate_vs_field_tool,
 )
+from .tool_workflow import (
+    cfd_audit_figure_tool,
+    cfd_audit_run_tool,
+    cfd_preflight_tool,
+)
 
 
 _ERROR_CLASS = {
@@ -122,6 +127,10 @@ _ERROR_CLASS = {
     "input_modified": "integrity",
     "receipt_write_failed": "integrity",
     "compare-launch-failed": "unavailable",
+    "transaction_rolled_back": "output",
+    "transaction_failed": "output",
+    "composer_failed": "output",
+    "script_missing": "configuration",
 }
 
 #: Single registered backend route after the three-server collapse. Every tool
@@ -557,6 +566,40 @@ def companion_domain_tools() -> list[DomainTool]:
                 ),
             ),
             handler=_with_route_and_error_class(audit_figure_vision_tool, "audit_figure_vision"),
+            requires_live_session=False,
+        ),
+        DomainTool(
+            spec=DomainToolSpec(
+                name="cfd_preflight",
+                description=(
+                    "High-cohesion L0-L1 offline preflight dispatcher: convert_operating_point, audit_step_geometry, "
+                    "physics_oracle_check, query_pitfalls, preflight_resources. Offline."
+                ),
+            ),
+            handler=_with_route_and_error_class(cfd_preflight_tool, "cfd_preflight"),
+            requires_live_session=False,
+        ),
+        DomainTool(
+            spec=DomainToolSpec(
+                name="cfd_audit_run",
+                description=(
+                    "High-cohesion L3-L4a offline run audit & pitfall flywheel dispatcher: autopilot_evaluate, "
+                    "audit_monitor_out, validate_vs_field, audit_yplus_distribution, compute_gci_sensitivity, "
+                    "distill_pitfall. Offline."
+                ),
+            ),
+            handler=_with_route_and_error_class(cfd_audit_run_tool, "cfd_audit_run"),
+            requires_live_session=False,
+        ),
+        DomainTool(
+            spec=DomainToolSpec(
+                name="cfd_audit_figure",
+                description=(
+                    "High-cohesion L4b figure audit & closed-loop publication figure composition dispatcher: "
+                    "audit_figure_vision, compose_publication_figure. Offline."
+                ),
+            ),
+            handler=_with_route_and_error_class(cfd_audit_figure_tool, "cfd_audit_figure"),
             requires_live_session=False,
         ),
     ]

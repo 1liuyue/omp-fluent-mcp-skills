@@ -5,7 +5,10 @@ from importlib import metadata
 import os
 from pathlib import Path
 import re
+import tempfile
 from typing import Literal
+
+from ._upstream_bridge import install_help_resolver_and_cache
 
 _V_SETTINGS_RE = re.compile(r"(?:^|[\\/])v(\d+)[\\/]solver[\\/]settings\.py$")
 _LEGACY_SETTINGS_RE = re.compile(r"(?:^|[\\/])settings_(\d+)\.py$")
@@ -105,17 +108,38 @@ def resolve_settings_help_file() -> Path:
     return pkg_candidates[-1][2]
 
 
-def install_api_help_patch() -> bool:
-    """Patch ansys-fluent-mcp api_help to locate PyFluent 0.43 vNNN/solver/settings.py."""
+def resolve_help_cache_dir() -> Path:
+    """Return a writable workspace-local cache directory for api_help JSON maps.
+
+    Avoids writing to ``$HOME/.ansys-fluent-mcp/cache`` which can fail with
+    PermissionError inside restricted sandboxes and force repeated regex
+    re-extraction of multi-MB generated ``settings.py`` files.
+    """
+    override = os.getenv("OMP_PYFLUENT_HELP_CACHE_DIR", "").strip().strip('"')
+    if override:
+        base = Path(override)
+    else:
+        env_cache = os.getenv("FLUENT_MCP_CACHE_DIR", "").strip().strip('"')
+        if env_cache:
+            base = Path(env_cache)
+        else:
+            workspace_runtime = Path.cwd() / ".omp" / "runtime" / "pyfluent-profiles" / "cache"
+            if (Path.cwd() / ".omp").is_dir():
+                base = workspace_runtime
+            else:
+                base = Path(tempfile.gettempdir()) / "omp-pyfluent-help-cache"
     try:
-        from ansys.fluent.mcp.solve.catalog import help as mcp_help
-    except Exception:  # noqa: BLE001 - optional upstream import
-        return False
-    current = getattr(mcp_help, "_resolve_settings_file", None)
-    if getattr(current, "_compat_patched", False):
-        return True
-    resolve_settings_help_file._compat_patched = True  # type: ignore[attr-defined]
-    mcp_help._resolve_settings_file = resolve_settings_help_file
-    if getattr(mcp_help, "_default_map", None) == {}:
-        mcp_help._default_map = None
-    return True
+        base.mkdir(parents=True, exist_ok=True)
+        return base
+    except OSError:
+        fallback = Path(tempfile.gettempdir()) / "omp-pyfluent-help-cache"
+        fallback.mkdir(parents=True, exist_ok=True)
+        return fallback
+
+
+def install_api_help_patch() -> bool:
+    """Patch ansys-fluent-mcp api_help to locate PyFluent 0.43+ settings.py and use a writable cache."""
+    return install_help_resolver_and_cache(
+        resolve_settings_help_file,
+        resolve_help_cache_dir,
+    )

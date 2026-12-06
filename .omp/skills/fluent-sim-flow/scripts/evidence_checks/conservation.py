@@ -92,12 +92,18 @@ class ConservationCheck:
                 item,
                 f"flux-report receipt for {name!r} must record accuracy flux-report",
             )
-        if receipt.get("command") != "results/report/fluxes/mass_flow":
+        allowed_flux_cmds = {
+            "results/report/fluxes/mass_flow",
+            "results/report/fluxes/heat_transfer",
+            "results/report/fluxes/heat_transfer_sensible",
+            "results/report/fluxes/radiation_heat_transfer",
+            "results/report/fluxes/electric_current",
+        }
+        if receipt.get("command") not in allowed_flux_cmds:
             self.add(
                 "conservation.receipt",
                 item,
-                f"flux-report receipt for {name!r} must record command "
-                "results/report/fluxes/mass_flow",
+                f"flux-report receipt for {name!r} must record a supported flux report command",
             )
         rows: list[float] = []
         for entry in receipt.get("values") or []:

@@ -114,6 +114,14 @@ COMPANION_TOOL_ANNOTATIONS: dict[str, dict[str, bool]] = {
     "render_case_figure": WRITES_OUTPUT,
     "audit_step_geometry": WRITES_OUTPUT,
     "validate_vs_field": WRITES_OUTPUT,
+    "cfd_preflight": WRITES_OUTPUT,
+    "cfd_audit_run": WRITES_OUTPUT,
+    "cfd_audit_figure": WRITES_OUTPUT,
+}
+
+SERVER_TOOL_ANNOTATIONS: dict[str, dict[str, bool]] = {
+    "set_workflow_phase": SESSION_CONTROL,
+    "apply_cfd_transaction": SESSION_OR_PROCESS,
 }
 """Behavior hints for every companion tool this project registers."""
 
@@ -160,6 +168,9 @@ COMPANION_TOOL_SIDE_EFFECTS: dict[str, tuple[str, ...]] = {
     "render_case_figure": ("spawns-child-process", "reads-case-data", "writes-out-dir-figures"),
     "audit_step_geometry": ("reads-step-file", "optional-writes-clean-step"),
     "validate_vs_field": ("reads-csv-files", "optional-spawns-child-process", "optional-writes-plot-png"),
+    "cfd_preflight": ("dispatches-offline-preflight-checks", "optional-writes-clean-step"),
+    "cfd_audit_run": ("dispatches-offline-run-audits", "optional-writes-plot-or-pitfalls"),
+    "cfd_audit_figure": ("dispatches-figure-audit-and-closed-loop-composition", "optional-writes-figures"),
 }
 
 
@@ -167,7 +178,7 @@ def companion_annotations_for(tool_name: str | None) -> dict[str, bool] | None:
     """Return a copy of the companion hint profile, or ``None`` if unowned."""
     if not tool_name:
         return None
-    profile = COMPANION_TOOL_ANNOTATIONS.get(tool_name)
+    profile = COMPANION_TOOL_ANNOTATIONS.get(tool_name) or SERVER_TOOL_ANNOTATIONS.get(tool_name)
     return dict(profile) if profile is not None else None
 
 

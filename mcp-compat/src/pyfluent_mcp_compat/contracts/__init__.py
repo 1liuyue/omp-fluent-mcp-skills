@@ -118,6 +118,34 @@ def contract_warnings(code: str) -> list[str]:
             "not the volumetric BOI task; insert 'create_local_refinement_regions' under Add Local "
             "Sizing before Generate the Surface Mesh and add each box via AddChildAndUpdate()."
         )
+    # Additional advisory warnings distilled from PyFluent 29 official examples
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute):
+            if node.func.attr == "export_design_table":
+                for kw in node.keywords:
+                    if kw.arg == "filepath" and isinstance(kw.value, ast.Constant) and isinstance(kw.value.value, str):
+                        val = kw.value.value
+                        if not (val.startswith("/") or val.startswith("\\") or (len(val) >= 2 and val[1] == ":")):
+                            warnings.append(
+                                "parametric_relative_export_path: export_design_table(filepath=...) should use "
+                                "an absolute path because parametric study updates change Fluent's working directory."
+                            )
+            elif node.func.attr == "InitializeWorkflow":
+                warnings.append(
+                    "workflow_initialize_reentry: calling workflow.InitializeWorkflow(...) on an already-open "
+                    "workflow resets configured task arguments; check meshing_status first."
+                )
+        elif isinstance(node, ast.Call) and isinstance(node.func, ast.Name) and node.func.id == "eval":
+            if "scheme.exec" in code:
+                warnings.append(
+                    "scheme_eval_unsafe: avoid parsing scheme.exec(...) strings with eval(); prefer "
+                    "compute_boundary_flux, compute_surface_integral, or report_definitions."
+                )
+    if "tliquidus" in code:
+        warnings.append(
+            "solidification_tliquidus_typo: Fluent's solidification material property is spelled "
+            "'tliqidus' (without the second 'u'); probe the settings path before assigning."
+        )
     return warnings
 
 

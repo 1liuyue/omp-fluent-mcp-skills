@@ -14,6 +14,7 @@ dependencies = [
 
 [project.scripts]
 omp-pyfluent-mcp = "pyfluent_mcp_compat.server:launcher"
+omp-cfd-toolkit-mcp = "pyfluent_mcp_compat.toolkit_server:launcher"
 omp-pyfluent-compat = "pyfluent_mcp_compat.cli:main"
 
 [tool.hatch.build.targets.wheel]

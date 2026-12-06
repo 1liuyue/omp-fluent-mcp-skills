@@ -132,7 +132,17 @@ async def surface_integral_tool(
     domain: str | None = None,
     receipt_run_dir: str | None = None,
 ) -> dict[str, Any]:
-    allowed = {"area_weighted_avg", "mass_weighted_avg", "mass_flow_rate", "volume_flow_rate", "vertex_avg"}
+    allowed = {
+        "area_weighted_avg",
+        "mass_weighted_avg",
+        "mass_flow_rate",
+        "volume_flow_rate",
+        "vertex_avg",
+        "facet_max",
+        "facet_min",
+        "facet_avg",
+        "integral",
+    }
     if operation not in allowed or not surfaces:
         return {
             "status": "error",

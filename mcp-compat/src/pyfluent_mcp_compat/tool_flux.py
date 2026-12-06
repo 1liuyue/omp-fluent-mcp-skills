@@ -16,15 +16,35 @@ from ._helpers import busy_from_exception, busy_from_result
 from .tool_surface import _resolve_domain, _surface_discovery, _validate_before_run
 
 
+_ALLOWED_FLUX_TYPES = frozenset(
+    {
+        "mass_flow",
+        "heat_transfer",
+        "heat_transfer_sensible",
+        "radiation_heat_transfer",
+        "electric_current",
+    }
+)
+
+
 async def boundary_flux_tool(
     backend: Any,
     *,
     zones: list[str],
+    flux_type: str = "mass_flow",
     domain: str | None = None,
     receipt_run_dir: str | None = None,
     prefer_file: bool = False,
 ) -> dict[str, Any]:
-    """Run the v242 mass-flow Flux Report; optionally save a host-side receipt."""
+    """Run a solver-native Flux Report (mass_flow, heat_transfer, etc.); optionally save a receipt."""
+    flux_key = str(flux_type or "mass_flow").strip().lower().replace("-", "_")
+    if flux_key not in _ALLOWED_FLUX_TYPES:
+        return {
+            "status": "error",
+            "error_code": "invalid_arguments",
+            "message": f"unsupported flux_type {flux_type!r}; must be one of {sorted(_ALLOWED_FLUX_TYPES)}",
+            "allowed_values": sorted(_ALLOWED_FLUX_TYPES),
+        }
     if not zones:
         return {
             "status": "error",
@@ -32,7 +52,7 @@ async def boundary_flux_tool(
             "message": "zones must name at least one boundary",
             "next_step": "pass the boundary zone names the flux report should print",
         }
-    path = "results/report/fluxes/mass_flow"
+    path = f"results/report/fluxes/{flux_key}"
     try:
         spec = await backend.get_command_arguments(path)
     except Exception as exc:  # noqa: BLE001 - structured tool error, no solver call
@@ -125,12 +145,12 @@ async def boundary_flux_tool(
 
     if domain_discovery.get("active") is False:
         code = (
-            "solver.settings.results.report.fluxes.mass_flow("
+            f"solver.settings.results.report.fluxes.{flux_key}("
             f"zones={zones!r}, {write_args})"
         )
     else:
         code = (
-            "solver.settings.results.report.fluxes.mass_flow("
+            f"solver.settings.results.report.fluxes.{flux_key}("
             f"domain={resolved_domain!r}, zones={zones!r}, {write_args})"
         )
     validation = await _validate_before_run(backend, code)
@@ -177,7 +197,11 @@ async def boundary_flux_tool(
             tmp_path.unlink(missing_ok=True)
 
     source_channel = "flux_file" if prefer_file else "flux_stdout"
-    parsed = parse_surface_integral(report_text, operation="mass_flow", field="mass-flow")
+    parsed = parse_surface_integral(
+        report_text,
+        operation=flux_key,
+        field=flux_key.replace("_", "-"),
+    )
     if parsed.get("non_finite_lines"):
         return {
             "status": "error",

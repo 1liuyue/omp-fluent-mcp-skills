@@ -83,6 +83,9 @@ def run_script(
     )
 
 
+_DEFAULT_RUN_SCRIPT = run_script
+
+
 def _as_text(value: Any) -> str:
     if value is None:
         return ""
@@ -254,6 +257,22 @@ def run_child_module_file(
     env.setdefault("PYTHONIOENCODING", "utf-8")
     if extra_env:
         env.update(extra_env)
+
+    # Try persistent warm worker pool when run_script is unpatched (real execution).
+    if run_script is _DEFAULT_RUN_SCRIPT and not extra_env:
+        from ._worker_pool import get_worker_pool
+
+        warm_payload, used_warm = get_worker_pool().call(
+            interpreter=interpreter,
+            worker_file=worker_file,
+            params=params,
+            timeout=timeout,
+            env=env,
+        )
+        if used_warm and warm_payload is not None:
+            warm_payload["_child_returncode"] = 0
+            warm_payload["_child_stderr_tail"] = ""
+            return warm_payload, None, str(interpreter)
 
     run = run_script(
         [str(interpreter), str(worker_file)],

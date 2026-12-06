@@ -60,7 +60,12 @@
     "validate_vs_field": {"group": "sop", "requires_connection": false, "mutating": false, "outputs": ["field_validation_report"]},
     "audit_yplus_distribution": {"group": "sop", "requires_connection": false, "mutating": false, "outputs": ["yplus_audit_report"]},
     "compute_gci_sensitivity": {"group": "sop", "requires_connection": false, "mutating": false, "outputs": ["gci_sensitivity_report"]},
-    "audit_figure_vision": {"group": "sop", "requires_connection": false, "mutating": false, "requires": ["figure_png"], "outputs": ["vision_critic_report"]}
+    "audit_figure_vision": {"group": "sop", "requires_connection": false, "mutating": false, "requires": ["figure_png"], "outputs": ["vision_critic_report"]},
+    "set_workflow_phase": {"group": "session", "requires_connection": false, "mutating": false, "outputs": ["active_toolset"]},
+    "apply_cfd_transaction": {"group": "solver", "requires_connection": true, "mutating": true, "outputs": ["transaction_receipt", "rollback_proof"]},
+    "cfd_preflight": {"group": "sop", "requires_connection": false, "mutating": false, "outputs": ["preflight_report"]},
+    "cfd_audit_run": {"group": "sop", "requires_connection": false, "mutating": false, "outputs": ["run_audit_report", "pitfall_entry"]},
+    "cfd_audit_figure": {"group": "sop", "requires_connection": false, "mutating": false, "outputs": ["vision_critic_report", "composed_figure"]}
   },
   "offline_operators": {
     "viz_probe": {"script": ".omp/skills/fluent-sim-flow/scripts/viz.py", "subcommand": "probe", "renderer": "host-pyvista-filesession", "requires": ["cff_pair"], "outputs": ["surface_catalog"]},

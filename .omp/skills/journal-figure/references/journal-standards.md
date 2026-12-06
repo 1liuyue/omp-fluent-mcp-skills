@@ -52,3 +52,10 @@ Freeze this contract in the run/recipe notes before writing plotting code:
 4. **Pass 2 — Data & Physical Fidelity**: confirm signed `center_zero` fields place `0` at white, `LogNorm`/`SymLogNorm` bounds preserve physics, vector `quadrant_mean_vectors` match streamlines, and zoom boxes/connectors never cross ROI interiors.
 5. **Pass 3 — Accessibility & Monochrome Print**: inspect the 3-panel `--preview-out` (`Original | Grayscale | Deuteranopia`) from `scripts/journal_figure_audit.py`; require grayscale dynamic range `>= 0.15`, `non_white_fraction >= 0.10`, and pure white background preservation.
 6. **Pass 4 — Format & Size Hygiene**: verify `journal_figure_audit.py` returns `EVIDENCE-COMPLETE` on PDF (`<= 5 MB`, zero Type 3 fonts, column width within `±3.5 mm`) and RGB LZW-TIFF (`>= 600 DPI`, zero alpha channel). `.omp/skills/fluent-sim-flow/scripts/figure_qc.py` returns `EVIDENCE-COMPLETE` when its checks are clean. Neither script status is the figure-gate `PASS`.
+
+## Specialized Physics Figure Rules
+
+- **Compressible shocks**: display density-gradient magnitude (`|grad rho|`, numerical schlieren) on log/symlog scale and overlay an explicit `Ma = 1.0` sonic contour line.
+- **Multiphase / VOF free surfaces**: overlay the explicit `alpha = 0.5` interface isoline and clearly label wet vs dry wall regions when showing `IsoClip` views.
+- **Axisymmetric / symmetric domains**: mirror half-domain views across the symmetry axis for publication clarity and disclose mirroring in the caption.
+- **Acoustic & turbomachinery modal spectra (Tyler-Sofrin)**: use 2D `(m, n)` modal heatmaps or faceted stem plots with explicit SPL (dB re 20 uPa) and window disclosure (`None` for periodic DFT); avoid cluttered 3D random-color line plots (`ax.plot3D`).

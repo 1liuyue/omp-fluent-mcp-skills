@@ -1,0 +1,90 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Fluent 仿真全流程 · 人类终审驾驶舱</title>
+  <link rel="stylesheet" href="/styles.css" />
+</head>
+<body>
+  <header class="topbar">
+    <div>
+      <h1>Fluent 仿真全流程 · 人类终审驾驶舱</h1>
+      <p class="subtitle">只读审计视图 · AI 不越权授予人工 PASS · Gates / 守恒总线 / 恢复时间线 / 多模型审查链</p>
+    </div>
+    <span class="badge badge-readonly">READ-ONLY AUDIT COCKPIT</span>
+  </header>
+
+  <main class="layout">
+    <aside class="sidebar">
+      <div class="panel-head">
+        <h2>算例运行列表</h2>
+        <button id="refreshBtn" type="button">刷新</button>
+      </div>
+      <div id="runList" class="run-list">加载中...</div>
+
+      <section class="card compact">
+        <h3>自适应恢复典型阶梯（参考模板）</h3>
+        <ul id="scenarioList" class="scenario-list"></ul>
+      </section>
+    </aside>
+
+    <section class="content">
+      <div id="signoffBanner" class="banner">请选择左侧算例查看终审证据包。</div>
+
+      <div class="grid-two">
+        <article class="card">
+          <h3>1. 门禁摘要与阻塞项（Gates &amp; Blockers）</h3>
+          <div id="gatesPanel" class="panel-body">暂无数据</div>
+        </article>
+
+        <article class="card">
+          <h3>2. 质量守恒与双精度指标总线</h3>
+          <div id="conservationPanel" class="panel-body">暂无数据</div>
+        </article>
+      </div>
+
+      <div class="grid-two">
+        <article class="card">
+          <h3>3. 检查点回滚与单变量调参时间线</h3>
+          <div id="recoveryPanel" class="panel-body">暂无数据</div>
+        </article>
+
+        <article class="card">
+          <h3>4. 多模型异构审查与分歧（SHA-256 Chain）</h3>
+          <div id="reviewsPanel" class="panel-body">暂无数据</div>
+        </article>
+      </div>
+
+      <article class="card">
+        <h3>5. 图像资产与 QC（Figures &amp; Captions）</h3>
+        <div id="figuresPanel" class="panel-body">暂无数据</div>
+      </article>
+
+      <div class="grid-two">
+        <article class="card">
+          <h3>工具 A：近壁边界层 y+ 快速规划</h3>
+          <form id="blForm" class="inline-form">
+            <label>速度(m/s) <input name="velocity" type="number" step="0.01" value="14.35" /></label>
+            <label>特征长(m) <input name="length" type="number" step="0.1" value="7.8" /></label>
+            <label>目标y+ <input name="target_yplus" type="number" step="1" value="100" /></label>
+            <button type="submit">计算</button>
+          </form>
+          <pre id="blOut" class="mono-out"></pre>
+        </article>
+
+        <article class="card">
+          <h3>工具 B：Transcript 错误定位（M2）</h3>
+          <form id="diagForm" class="inline-form">
+            <textarea id="diagText" rows="3" placeholder="粘贴 Fluent 错误或残差片段..."></textarea>
+            <button type="submit">诊断</button>
+          </form>
+          <pre id="diagOut" class="mono-out"></pre>
+        </article>
+      </div>
+    </section>
+  </main>
+
+  <script src="/app.js"></script>
+</body>
+</html>

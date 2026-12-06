@@ -1,8 +1,9 @@
 {
   "schema_version": 1,
   "description": "Expected pyfluent-compat tool surface (v242-sp0). Update via verify_workspace.py --sync-tools.",
-  "tool_count": 58,
+  "tool_count": 63,
   "tool_names": [
+    "apply_cfd_transaction",
     "audit_figure_vision",
     "audit_mesh_h5",
     "audit_monitor_out",
@@ -10,6 +11,9 @@
     "audit_yplus_distribution",
     "autopilot_evaluate",
     "case_snapshot",
+    "cfd_audit_figure",
+    "cfd_audit_run",
+    "cfd_preflight",
     "compare_files",
     "compatibility_report",
     "compute_boundary_flux",
@@ -53,6 +57,7 @@
     "select_named_objects",
     "session_status",
     "set_exposure_level",
+    "set_workflow_phase",
     "settings_outline",
     "simulation_report",
     "solver_status",

@@ -95,3 +95,13 @@ When the reader cannot supply a reduction, centroid or normal, do not compute an
 ## Workbench control plane
 
 A status or launch check proves connectivity, reported versions and cleanup only. It is not evidence of project update, mesh generation, solve or file transfer. Distinguish an owned launch from an attached connection; their exit semantics differ. Any write uses an authorized project copy, bounded operations and explicit logging. Close only the service this run owns.
+
+## Multiphysics, FSI, Compressible & Acoustic Branches
+
+- **CHT, multi-solid & shell conduction**: keep Settings API inputs in SI (K, W/m^2, Pa) even if display units were changed; slit dissimilar solid-solid interiors (`slit_interior_between_diff_solids()`); initialize before creating monitors on multi-layer `shell_conduction` sub-interfaces; close energy balance with `heat_transfer` flux receipts.
+- **Intrinsic One-Way FSI (`linear-elasticity`)**: solve flow first, explicitly record `include_pop_in_fsi_force` (gauge vs absolute load), freeze flow/turbulence equations before structural iterations, and verify `total-displacement` readback.
+- **Battery / electrochemistry / pure conduction**: disable unused flow/turbulence equations when flow is not solved, verify UDS/dual electrical conductivity assignments, and record voltage/current/heat-source balance.
+- **Solidification / melting & axisymmetric swirl**: convert centerline `symmetry` zones to `axis`, probe material liquidus key spelling (`tliqidus`) before write, and stage steady conduction before transient melt-front advance with low latent-heat relaxation (`delh`).
+- **Compressible density-based, dynamic/adaptive mesh & multiphase**: verify `operating_pressure` gauge/absolute semantics, adjust `courant_number` (density-based) rather than pressure-based URF, verify mesh skewness/negative volume after adaptation/remeshing, and run `initialize()` before `patch.calculate_patch` for VOF.
+- **Periodic turbomachinery & DFT acoustics**: disable DFT windowing (`None`, not Hanning) for periodic blade-passing runs so tone amplitudes are not halved, sample integer cycles, and report azimuthal modal orders alongside `m = n*B + k*V`.
+- **Parametric studies**: always pass absolute paths under the run directory to `export_design_table()` and project archive commands because design-point updates switch the solver working directory.

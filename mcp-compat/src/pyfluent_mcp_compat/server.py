@@ -1,10 +1,12 @@
 from __future__ import annotations
 
 import argparse
+import json
 from pathlib import Path
 import tempfile
 from typing import Any, Iterable, Optional
 
+from fastmcp import Context
 from ansys.fluent.mcp.common.connection_guard import require_connected_result
 from ansys.fluent.mcp.common.errors import typed_guard
 from ansys.fluent.mcp.common.file_handlers import normalize_path_for_fluent
@@ -12,11 +14,17 @@ from ansys.fluent.mcp.common.models import CapabilityInfo
 from ansys.fluent.mcp.solve import SolveMCP
 from ansys.fluent.mcp.solve.lib.domain_tools import get_solve_domain_tools
 
+from ._upstream_bridge import set_backend_tool_inventory
+from ._worker_pool import get_worker_pool
 from .annotations import companion_annotations_for, official_hint_override_for
 from .backend import CompatPyFluentBackend
 from .catalog import install_api_help_patch
-from .tools import companion_domain_tools
+from .tool_transaction import apply_cfd_transaction_tool
+from .tool_workflow import MUTATING_SOLVER_TOOLS, WORKFLOW_PHASES
+from .tools import COMPAT_ROUTE, companion_domain_tools
 from .upstream import register_solve_tools
+
+_PITFALLS_CATALOG_PATH = Path(__file__).resolve().parents[3] / "omp_platform" / "data" / "pitfalls.json"
 
 
 def _decode_fluent_report_bytes(raw: bytes) -> tuple[str, str]:
@@ -34,18 +42,23 @@ class CompatSolveMCP(SolveMCP):
 
     def __init__(self, *, expose_tools: Iterable[str] | None = None, **kwargs: Any) -> None:
         install_api_help_patch()
+        self._workflow_phase: str = "all"
         backends = kwargs.pop("backends", None) or {"pyfluent": CompatPyFluentBackend()}
         super().__init__(expose_tools=expose_tools, backends=backends, **kwargs)
+        self._register_phase_and_transaction_tools()
+        self._register_compat_resources()
         # Advertise the real surface on every backend so session_status answers
         # "what can this server do" without a second tools/list handshake.
-        names = set(self._exposed)
+        names = set(self._exposed) | {"set_workflow_phase", "apply_cfd_transaction"}
         try:
             names |= {tool.spec.name for tool in get_solve_domain_tools()}
         except Exception:  # noqa: BLE001 - inventory is best-effort, never fatal
             pass
         companions = list(companion_domain_tools())
         names |= {tool.spec.name for tool in companions}
-        offline = {tool.spec.name for tool in companions if not tool.requires_live_session}
+        offline = {tool.spec.name for tool in companions if not tool.requires_live_session} | {
+            "set_workflow_phase"
+        }
         inventory = [
             CapabilityInfo(
                 name=name,
@@ -56,7 +69,122 @@ class CompatSolveMCP(SolveMCP):
             for name in sorted(names)
         ]
         for backend in self._backends.values():
-            backend._tool_inventory = inventory
+            set_backend_tool_inventory(backend, inventory)
+
+    def _register_phase_and_transaction_tools(self) -> None:
+        @self.tool(
+            name="set_workflow_phase",
+            description=(
+                "Dynamically scope visible MCP tools to a CFD workflow phase "
+                "('all', 'frame', 'mesh', 'solve', 'post', 'audit'). In read-only "
+                "phases ('frame', 'post', 'audit'), mutating solver tools are "
+                "physically hidden from tools/list."
+            ),
+        )
+        @typed_guard
+        async def set_workflow_phase(
+            phase: str = "all",
+            ctx: Context | None = None,
+        ) -> dict[str, Any]:
+            key = str(phase or "all").strip().lower()
+            if key not in WORKFLOW_PHASES:
+                return {
+                    "status": "error",
+                    "error_code": "invalid_arguments",
+                    "message": f"unknown workflow phase {phase!r}",
+                    "allowed_phases": sorted(WORKFLOW_PHASES),
+                    "tool": "set_workflow_phase",
+                    "route": COMPAT_ROUTE,
+                }
+            # Re-enable all registered tools first, then disable only tools outside the phase allowlist.
+            # Avoids `only=True`, which could unintentionally hide MCP resources.
+            self.enable(components={"tool"})
+            all_tool_names = {t.name for t in await self.list_tools()}
+            allowlist = WORKFLOW_PHASES[key]
+            if allowlist is not None:
+                to_disable = all_tool_names - set(allowlist)
+                if to_disable:
+                    self.disable(names=to_disable, components={"tool"})
+            self._workflow_phase = key
+            visible = sorted(t.name for t in await self.list_tools())
+            hidden_mutating = sorted(MUTATING_SOLVER_TOOLS - set(visible))
+            if ctx is not None:
+                send_notif = getattr(ctx, "send_notification", None)
+                if callable(send_notif):
+                    try:
+                        from mcp.types import ToolListChangedNotification
+
+                        await send_notif(ToolListChangedNotification())
+                    except Exception:  # noqa: BLE001
+                        pass
+            return {
+                "status": "ok",
+                "phase": key,
+                "visible_tool_count": len(visible),
+                "visible_tools": visible,
+                "hidden_mutating_tools": hidden_mutating,
+                "tool": "set_workflow_phase",
+                "route": COMPAT_ROUTE,
+            }
+
+        @self.tool(
+            name="apply_cfd_transaction",
+            description=(
+                "Atomically validate, checkpoint/snapshot, apply a Python solver patch, "
+                "optionally run bounded verification iterations (<=200) with autopilot/NaN "
+                "telemetry checks, and automatically roll back on failure or divergence. "
+                "Streams MCP progress notifications when supported by the client."
+            ),
+        )
+        @typed_guard
+        async def apply_cfd_transaction(
+            patch_code: str,
+            verify_iters: int = 0,
+            monitor_sets: Optional[list[str]] = None,
+            rollback_on: Optional[list[str]] = None,
+            snapshot_dir: Optional[str] = None,
+            ctx: Context | None = None,
+        ) -> dict[str, Any]:
+            result = await apply_cfd_transaction_tool(
+                self.backend,
+                patch_code=patch_code,
+                verify_iters=verify_iters,
+                monitor_sets=monitor_sets,
+                rollback_on=rollback_on,
+                snapshot_dir=snapshot_dir,
+                ctx=ctx,
+            )
+            result.setdefault("tool", "apply_cfd_transaction")
+            result.setdefault("route", COMPAT_ROUTE)
+            return result
+
+    def _register_compat_resources(self) -> None:
+        @self.resource("fluent://session/monitors/tail", mime_type="application/json")
+        async def monitors_tail_resource() -> str:
+            """Bounded tail of live solver monitor sets (or honest not_connected)."""
+            if not self.backend.is_connected():
+                return json.dumps({"status": "not_connected", "monitor_sets": {}}, indent=2)
+            res = await self.backend.get_monitors()
+            return json.dumps(res, indent=2, default=str)
+
+        @self.resource("fluent://pitfalls/catalog", mime_type="application/json")
+        def pitfalls_catalog_resource() -> str:
+            """Canonical CFD & Fluent pitfalls catalog (omp_platform/data/pitfalls.json)."""
+            if _PITFALLS_CATALOG_PATH.is_file():
+                return _PITFALLS_CATALOG_PATH.read_text(encoding="utf-8")
+            return json.dumps({"pitfalls": [], "note": "catalog not found"}, indent=2)
+
+        @self.resource("fluent://workflow/phase", mime_type="application/json")
+        def workflow_phase_resource() -> str:
+            """Active workflow phase, allowed phases, and warm worker pool telemetry."""
+            return json.dumps(
+                {
+                    "active_phase": self._workflow_phase,
+                    "allowed_phases": sorted(WORKFLOW_PHASES),
+                    "worker_pool": get_worker_pool().stats(),
+                },
+                indent=2,
+            )
 
     def tool_annotations_for(self, tool_name: str | None) -> dict[str, bool] | None:
         """Return truthful behavior hints, overrides first.

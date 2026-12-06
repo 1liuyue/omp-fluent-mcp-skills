@@ -10,6 +10,34 @@ import math
 from typing import Any
 
 
+def solve_celik_order_p(
+    e21: float,
+    e32: float,
+    r21: float,
+    r32: float,
+    *,
+    tol: float = 1e-10,
+    max_iter: int = 200,
+) -> tuple[float, bool]:
+    """Fixed-point solver for Celik et al. (2008) Eq. (5) apparent order p."""
+    ratio = e32 / e21
+    s = 1.0 if ratio > 0 else -1.0
+    p = max(0.05, min(abs(math.log(abs(ratio))) / math.log(r21), 10.0))
+    for _ in range(max_iter):
+        numer_q = (r21 ** p) - s
+        denom_q = (r32 ** p) - s
+        if denom_q <= 0 or numer_q <= 0:
+            return p, False
+        q = math.log(numer_q / denom_q)
+        p_new = abs(math.log(abs(ratio)) + q) / math.log(r21)
+        if not math.isfinite(p_new) or p_new <= 0:
+            return p, False
+        if abs(p_new - p) < tol:
+            return p_new, True
+        p = 0.5 * p + 0.5 * p_new
+    return p, False
+
+
 def compute_gci(
     *,
     n_fine: float,
@@ -117,22 +145,7 @@ def compute_gci(
         warnings.append("Oscillatory grid convergence detected (e32/e21 < 0); interpret GCI cautiously.")
 
     # Fixed-point iteration for Celik (2008) Eq. (5)
-    p = max(0.1, abs(math.log(abs(ratio))) / math.log(r21))
-    converged_fp = False
-    for _ in range(200):
-        denom_q = (r32 ** p) - s
-        numer_q = (r21 ** p) - s
-        if denom_q <= 0 or numer_q <= 0:
-            break
-        q = math.log(numer_q / denom_q)
-        p_new = abs(math.log(abs(ratio)) + q) / math.log(r21)
-        if not math.isfinite(p_new) or p_new <= 0:
-            break
-        if abs(p_new - p) < 1e-9:
-            p = p_new
-            converged_fp = True
-            break
-        p = 0.5 * p + 0.5 * p_new
+    p, converged_fp = solve_celik_order_p(e21, e32, r21, r32, tol=1e-9)
 
     if not converged_fp:
         warnings.append("Fixed-point iteration for apparent order p did not strictly converge; check grid monotonicity.")

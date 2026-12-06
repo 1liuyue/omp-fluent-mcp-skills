@@ -5,12 +5,17 @@ import functools
 import logging
 from typing import Any
 
-from ansys.fluent.mcp.common.base import FluentLeafMCP
 from ansys.fluent.mcp.common.domain_tools import DomainTool
 from ansys.fluent.mcp.solve.backends.session_lifecycle import session_endpoint
 from ansys.fluent.mcp.solve.lib.domain_tools import get_solve_domain_tools
 
 from ._helpers import busy_from_exception
+from ._upstream_bridge import (
+    arm_solver_adoption_hook,
+    is_solver_detached,
+    register_leaf_tools,
+    wrap_backend_lock,
+)
 
 _COMMAND_KINDS = frozenset({"command", "action"})
 _TEMPLATE_KINDS = frozenset(
@@ -131,7 +136,6 @@ def _wrap_describe_path(tool: DomainTool) -> DomainTool:
 
 
 def register_solve_tools(leaf: Any, companions: list) -> None:
-    FluentLeafMCP._register_tools(leaf)
     official = []
     for tool in get_solve_domain_tools():
         if tool.spec.name == "compare_files":
@@ -142,39 +146,16 @@ def register_solve_tools(leaf: Any, companions: list) -> None:
             official.append(_wrap_list_fields(tool))
         else:
             official.append(tool)
-    leaf._register_domain_tools([*official, *companions])
+    register_leaf_tools(leaf, [*official, *companions])
 
 
 def attach_operation_guard(backend: Any, lifecycle: Any) -> None:
-    backend._lock = lifecycle.guarded_lock(backend._lock)
+    wrap_backend_lock(backend, lifecycle.guarded_lock)
 
 
 def is_detached(backend: Any) -> bool:
-    solver = backend._solver
-    return solver is not None and getattr(solver, "_fluent_connection", "missing") is None and not backend.is_connected()
+    return is_solver_detached(backend)
 
 
 def arm_solver_adoption(backend: Any, solver: Any) -> bool:
-    current = getattr(solver, "switch_to_solver", None)
-    if not callable(current) or getattr(current, "_compat_wrapped", False):
-        return True
-
-    def wrapped(*args: Any, **kwargs: Any) -> Any:
-        new = current(*args, **kwargs)
-        if new is not None and new is not solver:
-            with backend._thread_lock:
-                active = backend._solver
-                if active is solver or getattr(active, "_fluent_connection", None) is None:
-                    backend._solver = new
-                    backend._session_kind = "solver_session"
-                    if endpoint := session_endpoint(new):
-                        backend.endpoint = endpoint
-        return new
-
-    wrapped._compat_wrapped = True  # type: ignore[attr-defined]
-    try:
-        setattr(solver, "switch_to_solver", wrapped)
-    except Exception:
-        logging.getLogger(__name__).debug("could not wrap switch_to_solver", exc_info=True)
-        return False
-    return True
+    return arm_solver_adoption_hook(backend, solver, session_endpoint)

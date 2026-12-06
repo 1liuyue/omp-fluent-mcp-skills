@@ -73,12 +73,16 @@ def parse_fluent_out(path: str | Path) -> tuple[list[str], dict[str, list[float]
     return columns, series
 
 
+_INDEX_COL_NAMES = frozenset({"iteration", "iter", "time-step", "time_step", "timestep", "flow-time", "flow_time", "time"})
+
+
 def audit_monitor_file(
     path: str | Path,
     *,
     window: int = 50,
     max_drift_rel: float = 0.01,
     max_p2p_rel: float | None = None,
+    mode: str = "steady",
 ) -> dict[str, Any]:
     src = Path(path).expanduser().resolve()
     columns, series = parse_fluent_out(src)
@@ -90,9 +94,14 @@ def audit_monitor_file(
             "monitors": [],
         }
 
-    # Skip first column if it is iteration/time index
+    # Skip leading/auxiliary iteration, time-step, and flow-time index columns
     index_col = columns[0]
-    data_cols = columns[1:]
+    data_cols = [
+        col
+        for col in columns[1:]
+        if col.strip().lower().replace(" ", "-") not in _INDEX_COL_NAMES
+    ]
+    mode_key = str(mode or "steady").strip().lower()
     reports: list[MonitorColumnReport] = []
 
     for col in data_cols:
@@ -151,13 +160,16 @@ def audit_monitor_file(
         slope = sum((x - mx) * (y - mean_all) for x, y in zip(xs, win)) / sxx if sxx > 0 else 0.0
 
         failed_reasons: list[str] = []
-        if rel_drift > max_drift_rel:
-            failed_reasons.append(f"rel_drift={rel_drift:.4%} > {max_drift_rel:.2%}")
-        if max_p2p_rel is not None and rel_p2p > max_p2p_rel:
-            failed_reasons.append(f"rel_peak_to_peak={rel_p2p:.4%} > {max_p2p_rel:.2%}")
-
-        verdict = "FAIL" if failed_reasons else "EVIDENCE-COMPLETE"
-        reason = "; ".join(failed_reasons) if failed_reasons else f"stable over last {n} steps (drift={rel_drift:.4%})"
+        if mode_key == "transient":
+            verdict = "EVIDENCE-COMPLETE"
+            reason = f"transient monitor finite over {len(finite_vals)} samples (steady drift check skipped)"
+        else:
+            if rel_drift > max_drift_rel:
+                failed_reasons.append(f"rel_drift={rel_drift:.4%} > {max_drift_rel:.2%}")
+            if max_p2p_rel is not None and rel_p2p > max_p2p_rel:
+                failed_reasons.append(f"rel_peak_to_peak={rel_p2p:.4%} > {max_p2p_rel:.2%}")
+            verdict = "FAIL" if failed_reasons else "EVIDENCE-COMPLETE"
+            reason = "; ".join(failed_reasons) if failed_reasons else f"stable over last {n} steps (drift={rel_drift:.4%})"
 
         reports.append(
             MonitorColumnReport(

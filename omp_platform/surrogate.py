@@ -192,11 +192,24 @@ class ScalarSurrogate:
         }
 
 
+def _is_numeric_row(row: dict[str, Any], cols: list[str]) -> bool:
+    for col in cols:
+        try:
+            float(row[col])
+        except (KeyError, TypeError, ValueError):
+            return False
+    return True
+
+
 def load_table(path: Path, features: list[str], target: str) -> tuple[np.ndarray, np.ndarray]:
-    """Load feature matrix and scalar target from a CSV or JSON table."""
+    """Load feature matrix and scalar target from a CSV (incl. Fluent 2-row design tables) or JSON table."""
     if path.suffix.lower() == ".csv":
         with path.open("r", encoding="utf-8-sig", newline="") as handle:
             rows = list(csv.DictReader(handle))
+        # Auto-skip Fluent export_design_table's 2nd units row (e.g. "[m/s]", "[Pa]")
+        req_cols = [*features, target]
+        if rows and not _is_numeric_row(rows[0], req_cols):
+            rows = rows[1:]
     else:
         raw = json.loads(path.read_text(encoding="utf-8"))
         rows = raw if isinstance(raw, list) else raw.get("rows", [])

@@ -29,7 +29,8 @@
 
 | 任务场景 | 标准入口 |
 | --- | --- |
-| 实时求解器检查、设置修改、网格交互、迭代 | MCP `pyfluent-compat`（正式写操作交由 `cfd-runner` 执行） |
+| 实时求解器检查、设置修改、网格交互、迭代 | MCP `pyfluent-compat`（正式写操作交由 `cfd-runner` 执行；支持 `set_workflow_phase` 动态收敛阶段工具集与 `apply_cfd_transaction` 原子校验/检查点/自动回滚） |
+| 纯离线 SOP / 网格 / DPF / 出版配图轻量服务（零 Fluent 导入） | MCP `omp-cfd-toolkit-mcp`（或 `pyfluent-compat` 复合入口 `cfd_preflight` / `cfd_audit_run` / `cfd_audit_figure`；支持持久化预热 worker 池与 `fluent://` / `cfd://` MCP Resources） |
 | 实时场数据样本/归约（面/体、标量/向量） | MCP `get_field_data`、`compute_field_reduction`（有界样本与统计；原始数组不整块返回） |
 | 实时 monitor 尾值与求解中断 | MCP `get_monitors`、`interrupt_solver`（monitor 读取可在求解中调用；中断不排队） |
 | API 语义/通配/整词搜索 | MCP `search_api`（`ansys.fluent.core.search`；语义模式需 `nltk`） |

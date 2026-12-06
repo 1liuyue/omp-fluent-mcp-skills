@@ -29,6 +29,8 @@ async def dpf_probe_results_tool(
     surface: str | None = None,
     field: str = "velocity-magnitude",
     quantity: str = "field-stats",
+    phase: int | None = None,
+    time_set: int | None = None,
     out_dir: str | None = None,
 ) -> dict[str, Any]:
     """Offline DPF probe of a paired CFF case/data set."""
@@ -110,6 +112,8 @@ async def dpf_probe_results_tool(
         "surface": surface,
         "field": field,
         "quantity": quantity_key,
+        "phase": phase,
+        "time_set": time_set,
         "ansys_path": ansys_root,
         "out_dir": str(resolved_out) if resolved_out else None,
     }

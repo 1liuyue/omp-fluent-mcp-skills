@@ -271,6 +271,7 @@ def evaluate_transcript_and_plan(
     current_urf: dict[str, float] | None = None,
     scheme_order: int = 2,
     segment_iters: int = 100,
+    solver_type: str = "pressure-based",
     probe_host_commit: bool = True,
     config: AutopilotConfig = AutopilotConfig(),
 ) -> dict[str, Any]:
@@ -315,9 +316,20 @@ def evaluate_transcript_and_plan(
         trial = decision.single_variable_trial
         param = str(trial.get("parameter", "")).replace("urf.", "")
         after = trial.get("proposed_after")
+        stype = str(solver_type or "pressure-based").strip().lower()
+        if stype == "density-based":
+            adjust_cmd = "session.settings.solution.controls.courant_number = 0.5 * session.settings.solution.controls.courant_number()"
+        elif stype == "coupled-pseudo":
+            adjust_cmd = f"session.settings.solution.controls.pseudo_time_explicit_relaxation_factor.global_dt_pseudo_relax['{param}'] = {after or 0.3}"
+        else:
+            adjust_cmd = (
+                f"session.settings.solution.controls.under_relaxation['{param}'] = {after}"
+                if after is not None
+                else f"# Lower URF for {param}"
+            )
         next_pyfluent_plan = [
             "session.settings.file.write_case_data(file_name='chk_before_urf_trial.cas.h5')",
-            f"session.settings.solution.controls.under_relaxation['{param}'] = {after}" if after is not None else f"# Lower URF for {param}",
+            adjust_cmd,
             f"session.settings.solution.run_calculation.iterate(iter_count={max(25, segment_iters // 2)})",
         ]
     elif decision.state == "diverged":

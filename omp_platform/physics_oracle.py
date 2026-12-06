@@ -116,10 +116,76 @@ def check_yplus_model_parity(
     return OracleCheck("yplus_parity", "UNKNOWN", {"mean": yplus_mean, "max": yplus_max}, None, f"unrecognized wall_treatment={wall_treatment!r}")
 
 
+def check_energy_balance(
+    *,
+    heat_in_w: float,
+    heat_out_w: float,
+    source_w: float = 0.0,
+    tol_rel: float = 0.01,
+) -> OracleCheck:
+    """Verify steady energy balance: heat_in + source + heat_out ~= 0 (signed)."""
+    net = heat_in_w + heat_out_w + source_w
+    scale = max(abs(heat_in_w), abs(heat_out_w), abs(source_w), 1e-12)
+    rel = abs(net) / scale
+    if rel > tol_rel:
+        return OracleCheck(
+            "energy_balance",
+            "FAIL",
+            round(rel, 6),
+            f"<= {tol_rel}",
+            f"Energy imbalance {rel * 100:.2f}% (net={net:.4g} W, scale={scale:.4g} W)",
+        )
+    return OracleCheck(
+        "energy_balance",
+        "EVIDENCE-COMPLETE",
+        round(rel, 6),
+        f"<= {tol_rel}",
+        f"Energy balance closes within {rel * 100:.3f}%",
+    )
+
+
+def check_cavitation_number(
+    *,
+    p_ref_pa: float,
+    p_vapor_pa: float,
+    rho: float,
+    velocity: float,
+) -> OracleCheck:
+    """Compute cavitation number sigma = (p_ref - p_v) / (0.5 * rho * U^2)."""
+    dyn = 0.5 * rho * velocity ** 2
+    if dyn <= 0:
+        return OracleCheck("cavitation_number", "UNKNOWN", None, "> 0", "non-positive dynamic pressure")
+    sigma = (p_ref_pa - p_vapor_pa) / dyn
+    status = "WARN" if sigma < 1.0 else "EVIDENCE-COMPLETE"
+    note = f"sigma={sigma:.3f} ({'cavitation likely (<1.0)' if sigma < 1.0 else 'non-cavitating regime'})"
+    return OracleCheck("cavitation_number", status, round(sigma, 4), ">= 1.0 (non-cavitating)", note)
+
+
+def check_tyler_sofrin_modes(
+    *,
+    rotor_blades: int,
+    stator_vanes: int,
+    harmonics: tuple[int, ...] = (1, 2),
+) -> OracleCheck:
+    """Compute dominant Tyler-Sofrin interaction modes m = n*B + k*V."""
+    modes: dict[str, list[int]] = {}
+    for n in harmonics:
+        vals = sorted({n * rotor_blades + k * stator_vanes for k in range(-3, 4)})
+        modes[f"n={n}"] = vals
+    return OracleCheck(
+        "tyler_sofrin_modes",
+        "EVIDENCE-COMPLETE",
+        modes,
+        "m = n*B + k*V",
+        f"Computed Tyler-Sofrin interaction orders for B={rotor_blades}, V={stator_vanes}",
+    )
+
+
 def run_oracle(spec: dict[str, Any]) -> dict[str, Any]:
     """Run all applicable sanity checks from a structured case summary dict."""
     checks: list[OracleCheck] = []
-    if all(k in spec for k in ("rho", "velocity", "diameter", "mu")):
+    flow_solved = bool(spec.get("flow_solved", True))
+    if flow_solved and all(k in spec for k in ("rho", "velocity", "diameter", "mu")):
         checks.append(
             check_reynolds_and_regime(
                 rho=float(spec["rho"]),
@@ -141,7 +207,7 @@ def run_oracle(spec: dict[str, Any]) -> dict[str, Any]:
                     roughness_m=float(spec.get("roughness_m", 0.0)),
                 )
             )
-    if "inflow_kg_s" in spec or "outflow_kg_s" in spec:
+    if flow_solved and ("inflow_kg_s" in spec or "outflow_kg_s" in spec):
         checks.append(
             check_continuity(
                 inflow_kg_s=spec.get("inflow_kg_s"),
@@ -149,12 +215,74 @@ def run_oracle(spec: dict[str, Any]) -> dict[str, Any]:
                 tol_rel=float(spec.get("continuity_tol_rel", 1e-3)),
             )
         )
-    if all(k in spec for k in ("yplus_mean", "yplus_max", "wall_treatment")):
+    if flow_solved and all(k in spec for k in ("yplus_mean", "yplus_max", "wall_treatment")):
         checks.append(
             check_yplus_model_parity(
                 yplus_mean=float(spec["yplus_mean"]),
                 yplus_max=float(spec["yplus_max"]),
                 wall_treatment=str(spec["wall_treatment"]),
+            )
+        )
+    if "heat_in_w" in spec and "heat_out_w" in spec:
+        checks.append(
+            check_energy_balance(
+                heat_in_w=float(spec["heat_in_w"]),
+                heat_out_w=float(spec["heat_out_w"]),
+                source_w=float(spec.get("source_w", 0.0)),
+                tol_rel=float(spec.get("energy_tol_rel", 0.01)),
+            )
+        )
+    if all(k in spec for k in ("p_ref_pa", "p_vapor_pa", "rho", "velocity")):
+        checks.append(
+            check_cavitation_number(
+                p_ref_pa=float(spec["p_ref_pa"]),
+                p_vapor_pa=float(spec["p_vapor_pa"]),
+                rho=float(spec["rho"]),
+                velocity=float(spec["velocity"]),
+            )
+        )
+    if "rotor_blades" in spec and "stator_vanes" in spec:
+        checks.append(
+            check_tyler_sofrin_modes(
+                rotor_blades=int(spec["rotor_blades"]),
+                stator_vanes=int(spec["stator_vanes"]),
+            )
+        )
+    if "species_mass_fractions" in spec:
+        fracs = [float(v) for v in spec["species_mass_fractions"]]
+        total_y = sum(fracs)
+        ok_y = all(0.0 <= v <= 1.0 for v in fracs) and abs(total_y - 1.0) <= 1e-3
+        checks.append(
+            OracleCheck(
+                "species_mass_fraction_sum",
+                "EVIDENCE-COMPLETE" if ok_y else "FAIL",
+                round(total_y, 6),
+                "sum=1.0, each in [0,1]",
+                f"Species mass fractions sum to {total_y:.6f}",
+            )
+        )
+    if "emissivity" in spec:
+        eps = float(spec["emissivity"])
+        ok_eps = 0.0 <= eps <= 1.0
+        checks.append(
+            OracleCheck(
+                "radiation_emissivity_bounds",
+                "EVIDENCE-COMPLETE" if ok_eps else "FAIL",
+                eps,
+                "[0, 1]",
+                f"Emissivity={eps}",
+            )
+        )
+    if "cell_voltage_v" in spec and "open_circuit_v" in spec:
+        v_cell, v_oc = float(spec["cell_voltage_v"]), float(spec["open_circuit_v"])
+        ok_v = v_cell > 0 and v_oc > 0
+        checks.append(
+            OracleCheck(
+                "electrochem_voltage_sanity",
+                "EVIDENCE-COMPLETE" if ok_v else "FAIL",
+                {"cell_v": v_cell, "ocv": v_oc},
+                "> 0 V",
+                f"Cell voltage={v_cell} V vs OCV={v_oc} V",
             )
         )
     statuses = {c.status for c in checks}

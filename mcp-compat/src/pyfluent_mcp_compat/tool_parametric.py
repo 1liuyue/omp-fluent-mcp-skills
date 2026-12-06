@@ -9,10 +9,13 @@ async def describe_parametric_study_tool(
     *,
     study: str | None = None,
     include_inputs: bool = False,
+    include_outputs: bool = False,
 ) -> dict[str, Any]:
-    """Describe parametric studies, design points and optional input values."""
+    """Describe parametric studies, design points and optional input/output values."""
     return await backend.describe_parametric_study(
-        study=study, include_inputs=include_inputs
+        study=study,
+        include_inputs=include_inputs,
+        include_outputs=include_outputs,
     )
 
 
