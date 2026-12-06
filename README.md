@@ -12,9 +12,9 @@
 
 **是：**
 
-- 一个 stdio MCP 服务 `pyfluent-compat`，在官方 `ansys-fluent-mcp` 之上补齐场数据、monitor、运行控制、离线检查、snapshot、journal、resilient、网格状态和参数化研究等工具。
-- 一套可被 OMP / Claude / VS Code / Antigravity 加载的 Skills，规定 CFD 任务的五步闭环、证据门禁、出图与许可证恢复流程。
-- 一套零 Fluent 依赖的离线 SOP、审计和出图算子（`omp_platform/`、`scripts/`）。
+- 一个 stdio MCP 主服务 `pyfluent-compat`（及零 Fluent 导入的轻量离线服务 `omp-cfd-toolkit-mcp`），在官方 `ansys-fluent-mcp` 之上补齐多通量/场数据/归约、monitor、运行控制、阶段动态工具集（`set_workflow_phase`）、原子事务回滚引擎（`apply_cfd_transaction`）、MCP Resources / Progress Streaming、持久化预热 worker 池、snapshot、journal、resilient、网格状态和参数化研究等能力。
+- 一套可被 OMP / Claude / VS Code / Antigravity 加载的 Skills，规定 CFD 任务的五步闭环、证据门禁（含声明式 `omp_platform/data/gates.schema.json`）、多物理场/声学/FSI 分支规范、出版配图与许可证恢复流程。
+- 一套零 Fluent 依赖的离线 SOP、审计、知识蒸馏、声学模态与闭环出图算子（`omp_platform/`、`scripts/`）。
 
 **不是：**
 
@@ -247,11 +247,12 @@ $env:OMP_LIVE_DATA = "C:\path\to\mixing_elbow.dat.h5"
 
 MCP 单元测试与以下工具不需要 Fluent 会话：
 
+- `omp-cfd-toolkit-mcp`（零 Fluent 导入的轻量伴生 MCP 服务）：暴露 `cfd_preflight`、`cfd_audit_run`、`cfd_audit_figure`、`audit_mesh_h5`、`dpf_probe_results`（支持多相 `phase` 与瞬态 `time_set`）、`render_case_figure`、`render_xy_plot`、`distill_pitfall`、`compose_publication_figure` 与 `cfd://` MCP Resources。
 - `audit_mesh_h5`：HDF5 网格/BOI 审计。
 - `inspect_saved_case`：已保存 case/data 的表面、字段、范围与有界样本。
-- `render_case_figure` / `render_xy_plot`：PyVista/Matplotlib 出图。
-- `dpf_probe_results`：独立 `.venv-dpf` 的 DPF 结果读取。
-- `omp_platform` 的 L0–L4b 算子：`convert_operating_point`、`audit_step_geometry`、`physics_oracle_check`、`query_pitfalls`、`preflight_resources`、`audit_monitor_out`、`audit_yplus_distribution`、`compute_gci_sensitivity`、`audit_figure_vision` 等。
+- `render_case_figure` / `render_xy_plot` / `compose_publication_figure`：PyVista/Matplotlib 持久化预热 worker 池出图与闭环 4-Pass/视觉自动修复排版。
+- `dpf_probe_results`：独立 `.venv-dpf` 的 DPF 结果读取（支持多相选相 `phase` 与瞬态选步 `time_set`）。
+- `omp_platform` 的 L0–L4b 算子：`convert_operating_point`、`audit_step_geometry`、`physics_oracle_check`（含能量/空化/辐射/组分/电化学/Tyler-Sofrin）、`query_pitfalls`、`distill_pitfall`、`preflight_resources`、`audit_monitor_out`（支持 `steady`/`transient`）、`audit_yplus_distribution`、`compute_gci_sensitivity`、`acoustics_modes`（显式窗函数 FFT+SPL 与 Tyler-Sofrin 空间模态分解）、`surrogate`（兼容 Fluent 双行表头 `export_design_table` CSV）、`audit_figure_vision` 等。
 
 离线工具仍需真实输入文件；仓库不附带算例。没有输入时返回结构化错误，不会用 0 或空结果冒充成功。
 
@@ -316,14 +317,15 @@ projects/my-cfd-case/
 
 | 分组 | 代表工具 |
 | --- | --- |
-| 连接/兼容 | `compatibility_report`、`connect`、`disconnect`、`session_status`、`solver_status` |
-| 设置/API | `find_api`、`search_api`、`probe_path`、`settings_outline`、`set_exposure_level`、`get_state`、`get_targeted_context` |
-| 场/监控/运行 | `list_fields`、`get_field_data`、`compute_field_reduction`、`get_monitors`、`interrupt_solver` |
-| 报告/通量 | `compute_boundary_flux`、`compute_surface_integral`、`compute_flux_balance`、`summarize_setup`、`simulation_report` |
-| 会话迁移 | `case_snapshot`、`journal_control`、`resilient_control`、`compare_files` |
-| 离线 | `inspect_saved_case`、`audit_mesh_h5`、`render_case_figure`、`render_xy_plot`、`dpf_probe_results` |
-| 网格/研究 | `meshing_status`、`switch_to_solver`、`describe_parametric_study` |
-| 工程 SOP | 见 `omp_platform/` 与 `docs/operations/tool-dependency-graph.json` |
+| 连接/兼容/阶段 | `compatibility_report`、`connect`（含 `ResilientConfig` 完整参数）、`disconnect`、`session_status`（含 `ErrorState`/脱敏 `cortex_pid`）、`solver_status`、`set_workflow_phase` |
+| 事务/设置/API | `apply_cfd_transaction`（校验→快照/检查点→执行→有界验证→自动回滚 + Progress Streaming）、`find_api`、`search_api`、`probe_path`、`settings_outline`、`set_exposure_level`、`get_state`、`get_targeted_context` |
+| 场/监控/运行 | `list_fields`、`get_field_data`、`compute_field_reduction`（含 `volume_average`/`force`/`moment` 等）、`get_monitors`、`interrupt_solver` |
+| 报告/通量 | `compute_boundary_flux`（支持 `mass_flow`/`heat_transfer`/`heat_transfer_sensible`/`radiation_heat_transfer`/`electric_current`）、`compute_surface_integral`（含 `facet_max`/`facet_min`/`facet_avg`/`integral`）、`compute_flux_balance`、`summarize_setup`、`simulation_report` |
+| 会话迁移/弹性 | `case_snapshot`、`journal_control`、`resilient_control`（含 `action="journal"`/`standby_count`/`failover_active`）、`compare_files` |
+| 离线/预热池 | `inspect_saved_case`、`audit_mesh_h5`、`render_case_figure`、`render_xy_plot`、`dpf_probe_results`（支持 `phase`/`time_set`）、`cfd_preflight`、`cfd_audit_run`、`cfd_audit_figure` |
+| 网格/研究 | `meshing_status`（含复合子任务与 Fault-tolerant 探测）、`switch_to_solver`、`describe_parametric_study`（含 `include_inputs`/`include_outputs`） |
+| MCP Resources | `fluent://session/status`、`fluent://session/monitors/tail`、`fluent://pitfalls/catalog`、`fluent://workflow/phase`、`cfd://pitfalls/catalog`、`cfd://worker-pool/stats` |
+| 工程 SOP | 见 `omp_platform/`、`omp_platform/data/gates.schema.json` 与 `docs/operations/tool-dependency-graph.json` |
 
 ---
 
