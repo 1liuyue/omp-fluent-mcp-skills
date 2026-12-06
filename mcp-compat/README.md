@@ -1,5 +1,7 @@
 # PyFluent MCP compatibility companion
 
+> New to this repository? Start with the root [README.md](../README.md) for prerequisites, environment setup, MCP client configuration, and the reproducible live smoke test.
+
 Project-owned companion for the official `ansys-fluent-mcp`. It does not modify Ansys or `site-packages` source files.
 
 ## Supported installation line

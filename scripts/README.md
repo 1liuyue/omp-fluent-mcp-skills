@@ -45,7 +45,7 @@
 | --- | --- |
 | `parse_transcript.py` / `fluent_error_locator.py` | Fluent GBK/UTF-8 transcript 解析与报错/发散定位 |
 | `recovery_state_machine.py` / `review_to_contract.py` | 求解异常安全恢复状态机与多模型审查结论转契约 |
-| `sim_dashboard_server.py` / `solver_event_logger.py` / `solver_metrics_bus.py` | 本地仿真实时监控面板后端（前端位于 `web/sim-dashboard/`）与事件总线 |
+| `sim_dashboard_server.py` / `solver_event_logger.py` / `solver_metrics_bus.py` | 本地仿真实时监控面板后端（前端 `web/sim-dashboard/` 不在本仓库分发）与事件总线 |
 
 ## 5. 新增代码放置规则
 

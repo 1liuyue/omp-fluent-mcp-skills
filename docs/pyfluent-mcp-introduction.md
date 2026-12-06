@@ -97,7 +97,7 @@ PyFluent-MCP 是确定性工具层：负责 MCP 协议、工具面与到 Fluent 
 - 目标安装为 Ansys 2024 R2 / v242（本机 SP0），通过 `AWP_ROOT242` 定位；本机许可证端点为 FlexNet `1055@localhost`。
 - 锁定 `ansys-fluent-mcp >=0.11,<0.12` 与 `ansys-fluent-core >=0.43,<0.46`，Python 3.12–3.14；MCP 连接传 `product_version='24.2'`，PyFluent 直连用 `FluentVersion.v242`（`version=` 是维度参数，不是产品版本）。
 - 本机 v242 SP0 低于官方对 2024 R2 的 SP05 支持基线。未经本地 profile 校验时，官方支持级别为 `unsupported`；仅当完成发现、校验、读回与恢复闭环后，兼容伴生服务才把该线路报告为 `verified-mutations` 并允许受控写操作，官方支持级别不会因此改变。
-- 当前工具面以 `.omp/runtime/pyfluent-profiles/v242-sp0/expected-tools.json` 为单一来源（记录 44 个工具），由 `scripts/verify_workspace.py --sync-tools` 同步，并用 `docs/operations/tool-dependency-graph.json` 约束替代边界。
+- 当前工具面以 `.omp/runtime/pyfluent-profiles/v242-sp0/expected-tools.json` 为单一来源（数量不在此硬编码），由 `scripts/verify_workspace.py --sync-tools` 同步，并用 `docs/operations/tool-dependency-graph.json` 约束替代边界。
 - 周边能力按边界隔离：DPF 在 `.venv-dpf`，Workbench 在 `.venv-workbench`，离线可视化在主环境用 PyVista/ParaView 脚本而不是 `ansys-fluent-visualization`；这些库不会自动进入 MCP 工具面，由本项目的专用工具或独立脚本承载。
 
 本仓库是一个**可移植的智能化仿真工具链**，不包含具体本机算例数据。具体算例隔离在本地 `projects/<project-slug>/` 下。仓库由六层组成：
