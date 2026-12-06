@@ -17,6 +17,7 @@ from fastmcp import FastMCP
 from .sop_tools import ensure_workspace_on_path
 
 ensure_workspace_on_path()
+from omp_platform.case_reader_fast import inspect_case_fast  # noqa: E402
 from omp_platform.distill_pitfall import distill_pitfall  # noqa: E402
 from omp_platform.figure_pipeline import compose_publication_figure  # noqa: E402
 
@@ -54,6 +55,14 @@ def create_toolkit_server() -> FastMCP:
     async def cfd_audit_figure(action: str, params: dict[str, Any] | None = None) -> dict[str, Any]:
         """Audit or compose publication figures (audit_figure_vision, compose_publication_figure)."""
         return await cfd_audit_figure_tool(None, action=action, params=params)
+
+    @mcp.tool(name="inspect_case_fast")
+    def inspect_case_fast_entry(
+        cas_path: str,
+        dat_path: str | None = None,
+    ) -> dict[str, Any]:
+        """Zero-license millisecond CaseFile + DataFile metadata & variable reader."""
+        return inspect_case_fast(cas_path=cas_path, dat_path=dat_path)
 
     @mcp.tool(name="audit_mesh_h5")
     async def audit_mesh_h5(

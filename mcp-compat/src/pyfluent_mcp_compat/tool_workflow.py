@@ -28,6 +28,7 @@ from .sop_tools import (
 )
 
 ensure_workspace_on_path()
+from omp_platform.case_reader_fast import inspect_case_fast  # noqa: E402
 from omp_platform.distill_pitfall import distill_pitfall  # noqa: E402
 from omp_platform.figure_pipeline import compose_publication_figure  # noqa: E402
 
@@ -162,6 +163,8 @@ async def cfd_preflight_tool(
     """Unified L0-L1 offline preflight dispatcher (operating point, STEP, oracle, pitfalls, resources)."""
     key = str(action or "").strip().lower()
     kwargs = dict(params or {})
+    if key == "inspect_case_fast":
+        return inspect_case_fast(**kwargs)
     dispatch = {
         "convert_operating_point": convert_operating_point_tool,
         "audit_step_geometry": audit_step_geometry_tool,
@@ -175,7 +178,7 @@ async def cfd_preflight_tool(
             "status": "error",
             "error_code": "invalid_arguments",
             "message": f"unknown cfd_preflight action {action!r}",
-            "allowed_actions": sorted(dispatch),
+            "allowed_actions": sorted([*dispatch, "inspect_case_fast"]),
         }
     return await fn(**kwargs)
 

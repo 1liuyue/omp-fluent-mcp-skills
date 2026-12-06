@@ -4,6 +4,9 @@
 
 ## 角色与模型绑定
 
+- **完整 5 阶段隔离审查**（默认用于正式对外交付、高风险物理/网格变更或争议复盘）：`pre-checker → generator → runner ↔ corrector → final-reviewer`。
+- **2 阶段快轨（Fast Track）**（适用于常规 `setup` / `resume` / 参数微调）：合并只读准备为 **Plan-Propose**（单次探针 + `validate_code`），再由 `cfd-runner` 走 `apply_cfd_transaction` 执行并由终审核验收据（**Execute-Audit**），仍强制保留 `cfd-runner` 唯一写权限与 `decision_audit_trail.md` 留痕。
+
 各 agent 的 `model` 引用 [项目角色映射](../config.yml)，`thinking-level` 在各 agent 内设置。CFD 角色不依赖全局模型槽位，也不继承其默认回退链。修改后对新启动的子会话生效。交接中的 `actor.model_id` 记录实际运行模型；若无法确认实际模型或终审与生成／执行落到同一模型，不得称为跨模型独立终审。
 
 | Agent | 模型与推理档位 | Fluent 会话权限 | 交接输出 |

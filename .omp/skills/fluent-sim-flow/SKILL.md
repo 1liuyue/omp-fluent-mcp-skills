@@ -1,6 +1,6 @@
 ---
 name: fluent-sim-flow
-description: Run or audit Fluent simulations with evidence gates. Use for case/data inspection, setup changes, meshing, fresh or resumed solves, transient runs, parameter studies, post-processing, convergence review, license checkout failure (许可证签出失败), memory or resource pressure, client-solver compatibility qualification, offline result readers, session/context and field-route selection, events and monitors, journal and resilient recovery, legacy interface boundaries, Workbench control-plane status, and reproducible handover.
+description: Run or audit Fluent simulations with evidence gates. Use for case/data inspection, setup/meshing, steady/transient solves, convergence and conservation review, parameter studies, offline readers, resilient/license/resource recovery, and reproducible handover.
 ---
 
 # Fluent Simulation Flow
@@ -10,7 +10,7 @@ One invariant: **claim = value + definition + provenance + verdict + named appro
 ## Non-negotiables
 
 - Source geometry, mesh, case/data and projects are read-only; overwriting a source input is never an option. Writes go to a unique run directory; a changed input is a new file with its own lineage.
-- Mode bounds side effects. Reading or post-processing does not authorize initialization, iteration, time advancement, remeshing, setup mutation, or overwrite.
+- Mode bounds side effects. Reading or post-processing does not authorize initialization, iteration, time advancement, remeshing, setup mutation, or overwrite; prefer `PrePost` mode (`FluentMode.PRE_POST`) for live read-only inspection and `fluent-data-offline` for pure data/offline workflows.
 - Inspect before mutating: discover the live object, probe it, validate the smallest change, execute, then read back the same path.
 - A resumed field is not initialized. An attached user-owned session is not terminated without explicit ownership and exit permission; cleanup failure blocks.
 - Thresholds are declared before results and cite their source. Stability changes are events with before/after values, never hidden tuning.
@@ -19,7 +19,7 @@ One invariant: **claim = value + definition + provenance + verdict + named appro
 - A monitor tail is not convergence, a field sample is not a reduction, a snapshot apply is a case replacement, and a resilient checkpoint is not a gate `PASS`.
 - Session context and ownership are explicit: use `using(session)` or `settings_source`; launch-time properties (resilient, container/PIM, cleanup) cannot be retrofitted to an attached session.
 - Declare the field route: `field_data` for surface samples; `solution_variable_data` for zone arrays or writes with separate authorization; `reduction`/`ExpressionBuilder` for weighted metrics. Empty or missing data is never zero.
-- Settings use SI; TUI and Scheme use current Fluent units. Record conversions and the `VariableCatalog` descriptor before comparing values.
+- Settings accept `ansys.units.Quantity` / `(value, unit)` or SI; TUI and Scheme use current Fluent units. Record conversions and the `VariableCatalog` descriptor before comparing values.
 - Event callbacks are lightweight and may run on a worker thread; streamed monitor rows may duplicate and must be deduplicated by iteration. Neither a callback nor a tail is a convergence verdict.
 - `rp_vars`, Scheme and TUI bypass the Python journal and static validation; use them only as a recorded compatibility route.
 - Dependency resolution, import success and server startup are not session, result or physical evidence; record each level separately.

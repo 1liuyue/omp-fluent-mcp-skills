@@ -343,6 +343,69 @@ class FieldMonitorMixin:
                 "message": f"{type(exc).__name__}: {exc}",
             }
 
+    async def patch_solution_variable(
+        self,
+        *,
+        zone_name: str,
+        variable_name: str,
+        values: list[float],
+        domain_name: str = "mixture",
+        verify_readback: bool = True,
+    ) -> dict[str, Any]:
+        """Controlled SVAR memory injection via solution_variable_data.set_data() with readback proof."""
+        import numpy as np
+
+        solver = self._require()
+        if not zone_name or not variable_name or not values:
+            return {
+                "status": "error",
+                "error_code": "invalid_arguments",
+                "message": "zone_name, variable_name, and non-empty values are required",
+            }
+        arr = np.asarray(values, dtype=np.float64)
+        if not np.all(np.isfinite(arr)):
+            return {
+                "status": "error",
+                "error_code": "result_not_finite",
+                "message": "values must contain only finite numbers",
+            }
+
+        def run() -> dict[str, Any]:
+            sv_data = solver.fields.solution_variable_data
+            sv_data.set_data(
+                variable_name=variable_name,
+                domain_name=domain_name,
+                zone_names_to_data={zone_name: arr},
+            )
+            max_abs_diff = None
+            if verify_readback:
+                readback = sv_data.get_data(
+                    variable_name=variable_name,
+                    zone_names=[zone_name],
+                    domain_name=domain_name,
+                )
+                rb_arr = np.asarray(readback[zone_name], dtype=np.float64).ravel()
+                if rb_arr.size == arr.size:
+                    max_abs_diff = float(np.max(np.abs(rb_arr - arr.ravel())))
+            return {
+                "status": "ok",
+                "zone_name": zone_name,
+                "domain_name": domain_name,
+                "variable_name": variable_name,
+                "count": int(arr.size),
+                "verified_readback": bool(verify_readback),
+                "max_abs_diff": max_abs_diff,
+            }
+
+        try:
+            return await self._run_thread(run)
+        except Exception as exc:  # noqa: BLE001
+            return {
+                "status": "error",
+                "error_code": "svar_patch_failed",
+                "message": f"{type(exc).__name__}: {exc}",
+            }
+
     async def get_monitors(
         self,
         *,

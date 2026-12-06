@@ -272,7 +272,8 @@ MCP 单元测试与以下工具不需要 Fluent 会话：
 
 | 技能 | 何时使用 | 入口 |
 | --- | --- | --- |
-| `fluent-sim-flow` | 运行/审计 Fluent、设置、网格、求解、后处理、收敛、许可证失败、内存压力 | [SKILL.md](.omp/skills/fluent-sim-flow/SKILL.md) |
+| `fluent-sim-flow` | 运行/审计 Fluent、设置、网格、求解、后处理、收敛、许可证失败、内存压力（支持 5 阶段隔离审查与 2 阶段快轨） | [SKILL.md](.omp/skills/fluent-sim-flow/SKILL.md) |
+| `fluent-data-offline` | 零许可 `CaseFile`/`DataFile` 极速读取、`FieldData` vs `SolutionVariableData` (SVAR) 注入、`Reduction`、`ExpressionBuilder`、`CaseSnapshot` 与 `PrePost` 只读会话 | [SKILL.md](.omp/skills/fluent-data-offline/SKILL.md) |
 | `journal-figure` | Nature/Science/Elsevier/JFM/PoF/学位论文配图、色标、4-Pass 质检 | [SKILL.md](.omp/skills/journal-figure/SKILL.md) |
 | `ansys-license-recovery` | Windows 本机 FlexNet 许可证诊断与恢复 | [SKILL.md](.omp/skills/ansys-license-recovery/SKILL.md) |
 

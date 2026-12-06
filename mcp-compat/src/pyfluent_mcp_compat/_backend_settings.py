@@ -59,6 +59,51 @@ class SettingsInspectionMixin:
                 }
         return results
 
+    async def wildcard_baseline(self) -> dict[str, Any]:
+        """Single-round-trip baseline snapshot of models, materials, BCs, zones, and methods."""
+        from .serialization import jsonable
+
+        solver = self._require()
+
+        def _snap(obj: Any) -> Any:
+            swu = getattr(obj, "state_with_units", None)
+            if callable(swu):
+                try:
+                    return jsonable(swu(), max_items=100, max_depth=4)
+                except Exception:  # noqa: BLE001
+                    pass
+            gs = getattr(obj, "get_state", None)
+            if callable(gs):
+                try:
+                    return jsonable(gs(), max_items=100, max_depth=4)
+                except Exception:  # noqa: BLE001
+                    pass
+            return None
+
+        def run() -> dict[str, Any]:
+            settings = solver.settings
+            setup = getattr(settings, "setup", None)
+            solution = getattr(settings, "solution", None)
+            sections: dict[str, Any] = {}
+            for label, parent, attr in (
+                ("general", setup, "general"),
+                ("models", setup, "models"),
+                ("materials", setup, "materials"),
+                ("boundary_conditions", setup, "boundary_conditions"),
+                ("cell_zone_conditions", setup, "cell_zone_conditions"),
+                ("methods", solution, "methods"),
+                ("controls", solution, "controls"),
+            ):
+                node = getattr(parent, attr, None) if parent is not None else None
+                if node is not None:
+                    sections[label] = _snap(node)
+            return {"status": "ok", "sections": sections}
+
+        try:
+            return await self._run_thread(run)
+        except Exception as exc:  # noqa: BLE001
+            return {"status": "error", "error_code": "baseline_failed", "message": f"{type(exc).__name__}: {exc}"}
+
     async def list_fields(self, *, scope: str = "any") -> dict[str, Any]:
         result = await super().list_fields(scope=scope)
         if result and result.get("fields"):

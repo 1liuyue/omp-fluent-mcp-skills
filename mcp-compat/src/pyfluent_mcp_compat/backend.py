@@ -97,6 +97,26 @@ class CompatPyFluentBackend(
         resilient_auto_rollback = kwargs.pop("resilient_auto_rollback", True)
         resilient_journal_max_ops = kwargs.pop("resilient_journal_max_ops", 10000)
         resilient_pool_launch_kwargs = kwargs.pop("resilient_pool_launch_kwargs", None)
+        pyfluent_log_file = kwargs.pop("pyfluent_log_file", None)
+
+        # Windows UNC cwd guard (\\server\share fails in Fluent launcher)
+        raw_cwd = kwargs.get("cwd") or (kwargs.get("connect_kwargs") or {}).get("cwd")
+        if isinstance(raw_cwd, str) and (raw_cwd.startswith("\\\\") or raw_cwd.startswith("//")):
+            return ConnectResult(
+                status="error",
+                error_code="invalid_fluent_path",
+                backend_kind=self.kind,
+                message=f"Windows UNC path cannot be used as Fluent cwd: {raw_cwd!r}",
+            )
+
+        if pyfluent_log_file or os.getenv("OMP_PYFLUENT_LOG_FILE", "").strip() == "1":
+            try:
+                from ansys.fluent.core.utils.logging import set_global_level, get_logger
+
+                get_logger("pyfluent.networking").setLevel("WARNING")
+                set_global_level("INFO")
+            except Exception:  # noqa: BLE001
+                pass
 
         if error := self._lifecycle.busy_error():
             return ConnectResult(
