@@ -372,11 +372,14 @@ git ls-files | Select-String -Pattern '\.(cas|dat|msh|trn|step|stp)$|^projects/|
 - **许可证**：实时求解需要合法 Ansys 许可证；离线工具不签出 Fluent 许可证，但仍受 Ansys 软件许可条款约束。
 - **数值一致性**：不同 Fluent 服务包、并行核数、编译选项和硬件可能产生不同结果；本仓库只保证输入/设置/证据可追溯，不保证逐位复现。
 - **Windows 优先**：README 命令按 PowerShell 编写；Linux/macOS 需自行替换路径分隔符和激活方式，且本仓库未在那些平台做基线验证。
-- **未声明开源许可证**：仓库当前没有 `LICENSE` 文件。对外分发前由仓库所有者选择并添加许可证；在此之前默认保留所有权利。第三方依赖遵循各自许可证。
 
 ---
 
-## 13. 参考与联系
+## 13. 许可证
+
+本仓库代码采用 [MIT License](LICENSE)。第三方依赖（Ansys、PyFluent、PyVista、ParaView 等）遵循各自许可证；Ansys 软件与许可证不随本仓库分发。
+
+## 14. 参考与联系
 
 - PyFluent 官方文档：https://fluent.docs.pyansys.com/version/stable/
 - PyFluent-MCP 官方文档：https://fluent-mcp.docs.pyansys.com/version/stable/
