@@ -1,0 +1,116 @@
+{
+  "schema_version": 1,
+  "description": "Single source of truth for verified Ansys Fluent / PyFluent / Meshing / Viz pitfalls.",
+  "pitfalls": [
+    {
+      "id": "PF-FLUX-PM-BOUNDARIES",
+      "category": "solver-flux",
+      "severity": "blocker",
+      "applies_to": ["v242-sp0"],
+      "symptom_patterns": ["unbound variable\\s+pm/boundaries", "pm/boundaries"],
+      "code_patterns": ["fluxes\\.[a-z_]+\\([^)]*\\b(physics|boundaries)\\s*="],
+      "summary": "Passing inactive physics= or boundaries= to results.report.fluxes.* triggers Scheme 'unbound variable pm/boundaries'.",
+      "fix": "Use compute_boundary_flux with zones= and omit physics=, boundaries=, and inactive domain=.",
+      "auto_action": "rewrite_flux_call_omit_physics"
+    },
+    {
+      "id": "PF-MESH-ADD-CHILD",
+      "category": "meshing-workflow",
+      "severity": "blocker",
+      "applies_to": ["v242-sp0"],
+      "symptom_patterns": ["AddChildToTask", "no child task inserted"],
+      "code_patterns": ["\\.AddChildToTask\\("],
+      "summary": "AddChildToTask() silently fails to insert boundary-layer compound children in v242 Watertight.",
+      "fix": "Call InsertCompoundChildTask() and read back the child task list.",
+      "auto_action": "replace_with_insert_compound_child_task"
+    },
+    {
+      "id": "PF-MESH-ARGUMENTS-CACHE",
+      "category": "meshing-workflow",
+      "severity": "blocker",
+      "applies_to": ["v242-sp0"],
+      "symptom_patterns": ["arguments\\.set_state"],
+      "code_patterns": ["\\.arguments\\.set_state\\("],
+      "summary": "Public task.arguments.set_state updates only a cache; Execute reads task._task.Arguments.",
+      "fix": "Read and write raw keys on task._task.Arguments and verify readback in the same call.",
+      "auto_action": "use_raw_task_arguments"
+    },
+    {
+      "id": "PF-MESH-FILENAME-CASE",
+      "category": "meshing-workflow",
+      "severity": "major",
+      "applies_to": ["v242-sp0"],
+      "symptom_patterns": ["Invalid FileName", "file_name"],
+      "code_patterns": ["Arguments\\.(update_dict|set_state)\\([^)]*file_name"],
+      "summary": "Import Geometry Execute expects 'FileName' (PascalCase), not 'file_name'.",
+      "fix": "Pass 'FileName' on task._task.Arguments.",
+      "auto_action": "rename_key_file_name_to_FileName"
+    },
+    {
+      "id": "PF-MESH-BOI-RELATIVE-LENGTH",
+      "category": "meshing-workflow",
+      "severity": "blocker",
+      "applies_to": ["v242-sp0"],
+      "symptom_patterns": ["missing.*Labels", "SizeRelativeLength"],
+      "code_patterns": ["SizeRelativeLength[\"']?\\s*[:=]\\s*[\"']?(no|false|False)"],
+      "summary": "Setting BOI SizeRelativeLength='no' triggers missing-Labels failure in Watertight.",
+      "fix": "Use create_local_refinement_regions with CreationMethod='Box' and SizeRelativeLength='Directly specify coordinates'.",
+      "auto_action": "set_boi_directly_specify_coordinates"
+    },
+    {
+      "id": "PF-MESH-NONASCII-STEP",
+      "category": "geometry",
+      "severity": "major",
+      "applies_to": ["all"],
+      "symptom_patterns": ["freeparts-____", "____"],
+      "code_patterns": [],
+      "summary": "Non-ASCII CAD/STEP solid or face labels import as garbled '____' zone names.",
+      "fix": "Keep source CAD read-only and generate a traceable ASCII-only STEP copy under <run_dir>/geometry/ with B-Rep parity manifest.",
+      "auto_action": "generate_ascii_step_copy"
+    },
+    {
+      "id": "PF-SESSION-DETACHED",
+      "category": "lifecycle",
+      "severity": "blocker",
+      "applies_to": ["v242-sp0"],
+      "symptom_patterns": ["session_handle=detached", "solver_switch_unwrapped"],
+      "code_patterns": [],
+      "summary": "switch_to_solver() invalidates the meshing handle; unadopted solver leaves session_handle=detached.",
+      "fix": "Disconnect the detached handle before connecting again; never spawn a second unmanaged process.",
+      "auto_action": "disconnect_detached_handle"
+    },
+    {
+      "id": "PF-TRANSCRIPT-GBK",
+      "category": "io",
+      "severity": "minor",
+      "applies_to": ["windows"],
+      "symptom_patterns": ["UnicodeDecodeError.*utf-8"],
+      "code_patterns": [],
+      "summary": "Windows Fluent transcripts are GBK-encoded; reading as UTF-8 corrupts Chinese status lines.",
+      "fix": "Decode Fluent transcript files with encoding='gbk' (errors='replace').",
+      "auto_action": "decode_transcript_gbk"
+    },
+    {
+      "id": "PF-VIZ-SEAM-BOXES",
+      "category": "visualization",
+      "severity": "major",
+      "applies_to": ["all"],
+      "symptom_patterns": ["multiple_outline_loops_verify_topology", "welded_seam_vertices_inspect_visually"],
+      "code_patterns": [],
+      "summary": "Unwelded duplicate vertices on cut-plane partition seams render as spurious interior black boxes.",
+      "fix": "Enable seam vertex welding (tolerance=1e-6) before nodal averaging and boundary edge extraction.",
+      "auto_action": "enable_seam_welding"
+    },
+    {
+      "id": "PF-VIZ-INVERTED-QUIVER",
+      "category": "visualization",
+      "severity": "blocker",
+      "applies_to": ["all"],
+      "symptom_patterns": ["angles.*uv.*invert"],
+      "code_patterns": ["angles\\s*=\\s*[\"']uv[\"']"],
+      "summary": "Using Matplotlib quiver angles='uv' with invert_x/invert_y silently flips vector direction.",
+      "fix": "Always use angles='xy', scale_units='xy', pivot='mid' and verify against quadrant_mean_vectors.",
+      "auto_action": "enforce_quiver_angles_xy"
+    }
+  ]
+}

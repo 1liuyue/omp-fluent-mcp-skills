@@ -1,0 +1,26 @@
+lmutil - Copyright (c) 1989-2023 Flexera. All Rights Reserved.
+
+Flexible License Manager status on Fri 11/13/2026 14:30
+
+
+
+[Detecting lmgrd processes...]
+
+License server status: 1055@localhost
+
+    License file(s) on localhost: D:\Program Files\ANSYS Inc\Shared Files\Licensing\license_files\ansyslmd.lic:
+
+
+
+ localhost: license server UP v11.19.5
+
+
+
+Vendor daemon status (on WIN-J50JJKC13JJ):
+
+
+
+  ansyslmd: Network connect to THIS_HOST failed. (-95,378)
+
+
+

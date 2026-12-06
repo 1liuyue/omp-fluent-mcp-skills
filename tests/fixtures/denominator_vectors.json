@@ -1,0 +1,22 @@
+[
+  {
+    "mode": "total-inflow",
+    "surfaces": [10.0, -9.0, -1.0],
+    "expected": 10.0
+  },
+  {
+    "mode": "total-outflow",
+    "surfaces": [10.0, -9.0, -1.0],
+    "expected": 10.0
+  },
+  {
+    "mode": "gross-flow",
+    "surfaces": [10.0, -9.0, -1.0],
+    "expected": 20.0
+  },
+  {
+    "mode": "smallest-boundary",
+    "surfaces": [10.0, -9.0, -1.0],
+    "expected": 1.0
+  }
+]

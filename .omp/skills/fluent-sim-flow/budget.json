@@ -1,0 +1,11 @@
+{
+  "schema_version": 1,
+  "description": "Audit-growth budget: any increase must delete equal prose or be a reviewed cap bump recorded in reason.",
+  "limits": {
+    "max_reference_files": 15,
+    "max_script_lines_total": 7800,
+    "max_core_script_lines": 5580,
+    "max_tool_script_lines": 2226
+  },
+  "reason": "Tightened to match refactored evidence_checks modules (measured 2026-12-06: 7776 total, 5555 core, 2221 tool) so +100-line growth triggers budget.script-lines."
+}

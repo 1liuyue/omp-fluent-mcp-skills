@@ -1,0 +1,38 @@
+# Local machine configs & agent state
+.mcp.json
+.vscode/mcp.json
+.claude/
+
+# Python environments & caches
+.venv*/
+**/__pycache__/
+*.py[cod]
+.pytest_cache/
+.mypy_cache/
+.tmp-*/
+
+# Concrete local simulation projects (keep only _template skeleton)
+projects/*
+!projects/_template/
+!projects/_template/**
+
+# Local run records & verification receipts (keep only runs/README.md)
+runs/*
+!runs/README.md
+
+# Solver binaries, meshes, transcripts & credentials
+*.cas.h5
+*.dat.h5
+*.msh.h5
+*.trn
+*.STEP
+*.step
+*server-info*
+
+# Machine-bound runtime codegen & local environment/research dumps
+.omp/runtime/pyfluent-profiles/*/v*/
+.omp/runtime/pyfluent-profiles/*/api_tree/
+.omp/runtime/pyfluent-profiles/*/profile-manifest.json
+docs/environments/*.json
+docs/references/
+docs/research/

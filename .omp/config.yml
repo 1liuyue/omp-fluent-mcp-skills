@@ -1,0 +1,10 @@
+modelRoles:
+  cfd_analysis: grok/grok-4.7
+  cfd_execution: xiaomi/mimo-v2.6-pro
+  cfd_final_review: grok/grok-4.7@500k
+
+retry:
+  fallbackChains:
+    cfd_analysis: [grok/grok-4.6]
+    cfd_execution: []
+    cfd_final_review: [grok/grok-4.7]

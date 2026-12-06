@@ -1,0 +1,35 @@
+{
+  "schema_version": 1,
+  "adapter": "ansys-license-recovery",
+  "capabilities": {
+    "os": "windows",
+    "manager": "local-ansys-flexnet",
+    "requires": ["lmutil", "local-administered-endpoint", "authorized-operations"]
+  },
+  "returns": {
+    "PROBE_PASS": {
+      "functional_recovery": true,
+      "parent_transition": "preflight-recheck"
+    },
+    "BLOCKED": {
+      "functional_recovery": false,
+      "parent_transition": "blocked"
+    },
+    "UNKNOWN": {
+      "functional_recovery": null,
+      "parent_transition": "blocked"
+    }
+  },
+  "probe_invariants": {
+    "loaded_case": false,
+    "initialized": false,
+    "iterated": false,
+    "clean_exit_required": true,
+    "checkout_and_return_required": true
+  },
+  "resume_invariants": {
+    "reenter_preflight": true,
+    "prove_solver_or_checkpoint_state": true,
+    "resume_without_initialization": true
+  }
+}

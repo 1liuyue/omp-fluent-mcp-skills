@@ -1,0 +1,196 @@
+"""L3 Fluent Monitor (.out) Stability & Relative Drift (< 1%) Auditor.
+
+Parses Fluent report-file .out tables, computes tail-window relative drift,
+peak-to-peak fluctuation, and linear trend slope for every physical monitor,
+and returns gate-ready stability verdicts (capped at EVIDENCE-COMPLETE).
+"""
+from __future__ import annotations
+
+import math
+import re
+from dataclasses import asdict, dataclass
+from pathlib import Path
+from typing import Any
+
+from omp_platform._parsing import FLOAT_TOKEN, parse_float_token
+
+_QUOTED_RE = re.compile(r'"([^"]+)"')
+
+
+@dataclass
+class MonitorColumnReport:
+    name: str
+    samples_total: int
+    window_used: int
+    latest_value: float | None
+    window_mean: float | None
+    rel_drift: float | None
+    rel_peak_to_peak: float | None
+    slope_per_step: float | None
+    non_finite_count: int
+    verdict: str  # "EVIDENCE-COMPLETE" | "FAIL" | "UNKNOWN"
+    reason: str
+
+    def to_dict(self) -> dict[str, Any]:
+        return asdict(self)
+
+
+def parse_fluent_out(path: str | Path) -> tuple[list[str], dict[str, list[float]]]:
+    raw = Path(path).expanduser().resolve().read_bytes()
+    try:
+        text = raw.decode("utf-8")
+    except UnicodeDecodeError:
+        text = raw.decode("gbk", errors="replace")
+
+    columns: list[str] = []
+    rows: list[list[float]] = []
+
+    for line in text.splitlines():
+        s = line.strip()
+        if not s:
+            continue
+        if s.startswith("(") and '"' in s and not s.lower().startswith("(title"):
+            quoted = _QUOTED_RE.findall(s)
+            if len(quoted) >= 2:
+                columns = quoted
+            continue
+        parts = s.split()
+        if len(parts) >= 2 and all(FLOAT_TOKEN.match(p) for p in parts):
+            rows.append([parse_float_token(p) for p in parts])
+
+    if not rows:
+        return [], {}
+    ncols = len(rows[0])
+    if len(columns) != ncols:
+        columns = ["iteration"] + [f"col_{i}" for i in range(1, ncols)]
+
+    series: dict[str, list[float]] = {col: [] for col in columns}
+    for row in rows:
+        if len(row) != ncols:
+            continue
+        for col, val in zip(columns, row):
+            series[col].append(val)
+    return columns, series
+
+
+def audit_monitor_file(
+    path: str | Path,
+    *,
+    window: int = 50,
+    max_drift_rel: float = 0.01,
+    max_p2p_rel: float | None = None,
+) -> dict[str, Any]:
+    src = Path(path).expanduser().resolve()
+    columns, series = parse_fluent_out(src)
+    if not columns or len(columns) < 2:
+        return {
+            "path": str(src),
+            "status": "UNKNOWN",
+            "reason": "No numeric monitor columns parsed from .out file.",
+            "monitors": [],
+        }
+
+    # Skip first column if it is iteration/time index
+    index_col = columns[0]
+    data_cols = columns[1:]
+    reports: list[MonitorColumnReport] = []
+
+    for col in data_cols:
+        vals = series[col]
+        non_finite = sum(1 for v in vals if not math.isfinite(v))
+        finite_vals = [v for v in vals if math.isfinite(v)]
+        if non_finite > 0:
+            reports.append(
+                MonitorColumnReport(
+                    name=col,
+                    samples_total=len(vals),
+                    window_used=0,
+                    latest_value=None,
+                    window_mean=None,
+                    rel_drift=None,
+                    rel_peak_to_peak=None,
+                    slope_per_step=None,
+                    non_finite_count=non_finite,
+                    verdict="FAIL",
+                    reason=f"Detected {non_finite} non-finite values.",
+                )
+            )
+            continue
+
+        if len(finite_vals) < 6:
+            reports.append(
+                MonitorColumnReport(
+                    name=col,
+                    samples_total=len(finite_vals),
+                    window_used=len(finite_vals),
+                    latest_value=finite_vals[-1] if finite_vals else None,
+                    window_mean=(sum(finite_vals) / len(finite_vals)) if finite_vals else None,
+                    rel_drift=None,
+                    rel_peak_to_peak=None,
+                    slope_per_step=None,
+                    non_finite_count=0,
+                    verdict="UNKNOWN",
+                    reason="Fewer than 6 samples; insufficient window for drift test.",
+                )
+            )
+            continue
+
+        win = finite_vals[-window:]
+        n = len(win)
+        mid = n // 2
+        m1 = sum(win[:mid]) / mid
+        m2 = sum(win[mid:]) / (n - mid)
+        mean_all = sum(win) / n
+        denom = max(abs(m2), abs(m1), abs(mean_all), 1e-30)
+        rel_drift = abs(m2 - m1) / denom
+        rel_p2p = (max(win) - min(win)) / max(abs(mean_all), 1e-30)
+
+        xs = list(range(n))
+        mx = (n - 1) / 2.0
+        sxx = sum((x - mx) ** 2 for x in xs)
+        slope = sum((x - mx) * (y - mean_all) for x, y in zip(xs, win)) / sxx if sxx > 0 else 0.0
+
+        failed_reasons: list[str] = []
+        if rel_drift > max_drift_rel:
+            failed_reasons.append(f"rel_drift={rel_drift:.4%} > {max_drift_rel:.2%}")
+        if max_p2p_rel is not None and rel_p2p > max_p2p_rel:
+            failed_reasons.append(f"rel_peak_to_peak={rel_p2p:.4%} > {max_p2p_rel:.2%}")
+
+        verdict = "FAIL" if failed_reasons else "EVIDENCE-COMPLETE"
+        reason = "; ".join(failed_reasons) if failed_reasons else f"stable over last {n} steps (drift={rel_drift:.4%})"
+
+        reports.append(
+            MonitorColumnReport(
+                name=col,
+                samples_total=len(finite_vals),
+                window_used=n,
+                latest_value=round(win[-1], 6),
+                window_mean=round(mean_all, 6),
+                rel_drift=round(rel_drift, 6),
+                rel_peak_to_peak=round(rel_p2p, 6),
+                slope_per_step=round(slope, 8),
+                non_finite_count=0,
+                verdict=verdict,
+                reason=reason,
+            )
+        )
+
+    verdicts = {r.verdict for r in reports}
+    if "FAIL" in verdicts:
+        overall = "FAIL"
+    elif "UNKNOWN" in verdicts or not reports:
+        overall = "UNKNOWN"
+    else:
+        overall = "EVIDENCE-COMPLETE"
+
+    finite_drifts = [r.rel_drift for r in reports if r.rel_drift is not None and math.isfinite(r.rel_drift)]
+    max_drift = round(max(finite_drifts), 6) if finite_drifts else None
+    return {
+        "path": str(src),
+        "index_column": index_col,
+        "window_requested": window,
+        "max_drift_rel_threshold": max_drift_rel,
+        "status": overall,
+        "max_observed_rel_drift": max_drift,
+        "monitors": [r.to_dict() for r in reports],
+    }

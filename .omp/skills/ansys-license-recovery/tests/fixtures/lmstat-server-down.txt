@@ -1,0 +1,6 @@
+lmutil - Copyright (c) 1989-2023 Flexera. All Rights Reserved.
+Flexible License Manager status on Fri 11/13/2026 14:30
+
+[Detecting lmgrd processes...]
+lmstat - Copyright (c) 1989-2023 Flexera. All Rights Reserved.
+Error: Connection refused (111). Cannot connect to license server 1055@localhost.

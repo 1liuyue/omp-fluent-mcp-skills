@@ -1,0 +1,38 @@
+{
+  "schema_version": 1,
+  "profile_id": "fluent-242-sp0-build-10192",
+  "generated_utc": "2026-01-01T00:00:00+00:00",
+  "source": {
+    "product_version": "24.2.0",
+    "service_pack": 0,
+    "build_id": "<BUILD_ID>",
+    "ansys_root": "<ANSYS_V242_ROOT>"
+  },
+  "client": {
+    "ansys-fluent-core": "0.45.0",
+    "ansys-fluent-mcp": "0.11.0",
+    "ansys-api-fluent": "0.7.0"
+  },
+  "artifacts": {
+    "codegen_root": ".",
+    "settings": "v242/solver/settings.py",
+    "solver_tui": "v242/solver/tui.py",
+    "meshing_tui": "v242/meshing/tui.py",
+    "workflow": "v242/object_model/workflow.py",
+    "solver_workflow": "v242/object_model/solver_workflow.py",
+    "meshing": "v242/meshing/meshing.py",
+    "part_management": "v242/meshing/part_management.py",
+    "pm_file_management": "v242/meshing/pm_file_management.py",
+    "meshing_utilities": "v242/meshing/meshing_utilities.py",
+    "catalog": "api_tree/api_objects.json"
+  },
+  "operating_mode": "experimental-controlled",
+  "mutations_allowed": true,
+  "fingerprint": {
+    "profile": "<SHA256_PROFILE_FINGERPRINT>",
+    "artifacts": {}
+  },
+  "limitations": [
+    "Fluent 2024 R2 SP0 is below the official PyFluent SP05 support floor; generate codegen locally and validate via omp-pyfluent-compat verify-profile / verify-profile-live before enabling mutations."
+  ]
+}

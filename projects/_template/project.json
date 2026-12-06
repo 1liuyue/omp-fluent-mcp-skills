@@ -1,0 +1,13 @@
+{
+  "schema_version": 1,
+  "project_id": "_template",
+  "title": "",
+  "status": "template",
+  "fluent": {
+    "product_version": "24.2",
+    "service_pack": null,
+    "precision": "double",
+    "processor_count": 1
+  },
+  "inputs": []
+}
