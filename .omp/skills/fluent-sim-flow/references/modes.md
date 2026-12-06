@@ -24,11 +24,11 @@ Baseline completes only when every precondition of the selected mode is proven f
 | --- | --- |
 | `audit` | case or mesh metadata loads; zones, models, units and available fields are enumerated; unavailable data is recorded as unavailable, never as zero |
 | `post-only` | saved case and, when fields or transient results are used, paired data load; at least one requested time/set, field and location resolves; one finite sample is read |
-| `setup` | case loads; every target path is proven to exist, be active and be writable; an output copy lineage is writable; no solve state changes; a snapshot and journal destination is recorded before the first mutation |
-| `mesh` | geometry or mesh loads; units and named zones are enumerated; the topology check ran at least once; the new mesh destination is writable; `meshing_status` records the open workflow/task inventory and the `switch_to_solver` transition is declared |
-| `resume` | paired data loads; iteration or time level is greater than zero; residual or monitor history exists; target monitors resolve; initialization did not run in this run and will not run |
-| `fresh-solve` | case or mesh loads; the Mesh gate is not fatally failed; the initialization method is explicit; monitors and a stopping rule exist; the monitor names and interrupt policy are recorded; the output pair destination is writable |
-| `study` | the common contract is frozen; at least two children are declared; each child has an isolated directory and record; comparison metric, time and location definitions are identical; the resource and license schedule is frozen |
+| `setup` | case loads; every target path is proven to exist, be active and be writable; an output copy lineage is writable; no solve state changes; `field_route`, `settings_source`, units and a snapshot/journal destination are recorded before the first mutation |
+| `mesh` | geometry or mesh loads; units and named zones are enumerated; the topology check ran at least once; the new mesh destination is writable; `meshing_status` records the open workflow/task inventory; a beta workflow has beta features enabled; two-dimensional meshing is not switched; the `switch_to_solver`/`switch_to_meshing` capability is declared |
+| `resume` | paired data loads; iteration or time level is greater than zero; residual or monitor history exists; target monitors resolve with an iteration dedupe key; initialization did not run in this run and will not run |
+| `fresh-solve` | case or mesh loads; the Mesh gate is not fatally failed; the initialization method is explicit; monitors and a stopping rule exist; monitor names, dedupe key and interrupt policy are recorded; the output pair destination is writable |
+| `study` | the common contract is frozen; at least two children are declared; each child has an isolated directory and record; comparison metric, time and location definitions are identical; the resource and license schedule is frozen; a local parametric study route is authorized as a solve child |
 
 A precondition that cannot be proven leaves Baseline incomplete. It does not authorize a different mode.
 

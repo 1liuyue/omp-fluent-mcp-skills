@@ -25,7 +25,7 @@ Before using project conventions, inspect in this order:
 1. project instructions, the external adapter document and the existing run layout;
 2. solver/product environment variables and the actual executable;
 3. project Python environments and installed package versions;
-4. live tool schemas and session status;
+4. live tool schemas and session status, including `using`, `ansys.fluent.core.offline`, `fields.solution_variable_data`, `switch_to_meshing`, `VariableCatalog` and the diagnostics logger;
 5. existing scripts and their `--help` or configuration;
 6. prior run records compatible with the current schema.
 

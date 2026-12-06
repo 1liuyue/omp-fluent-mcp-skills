@@ -11,7 +11,9 @@ Runtime state, the installed product's matching official documentation and curre
 5. official tutorials as workflow examples;
 6. project history as context only.
 
-For this workspace, the PyFluent stable documentation (`https://fluent.docs.pyansys.com/version/stable/`) is the official source for fields, monitors, run control, settings metadata/exposure, offline readers, `CaseSnapshot`, journaling, resilient mode, meshing workflows and API search. The installed `ansys-fluent-core` has no `ansys.fluent.core.file_reader`, so `CaseFile`/`DataFile` pages are not a usable route here; semantic search needs the optional `nltk` extra; monitor data requires initialization.
+For this workspace, the PyFluent stable documentation (`https://fluent.docs.pyansys.com/version/stable/`) is the official source for session launch/context, settings/setup/models, fields and solution variables, events/monitors, run control, offline readers, journal and TUI conversion, resilient mode, usability/search, legacy interfaces, logging and meshing workflows. The guide's `file_reader` example path may be absent, but `ansys.fluent.core.offline.CaseFile`/`DataFile`/`ExpressionBuilder` and `FileSession` are separate capabilities: probe the actual imports and record the route instead of excluding the family. Semantic search needs the optional `nltk` extra; monitor names appear after initialization, while data-bearing monitor rows require at least one iteration.
+
+Official PyFluent API and adapter extensions are separate. `wait_for_standbys` returns a readiness boolean; `auto-resync`/`ready_for_failover` are wrapper-level behavior, not official API and not failover proof. `auto_checkpoint` is recovery configuration, not a gate `PASS`.
 
 Label each criterion `official`, `standard`, `project`, `task` or `unverified`. Store the source title, version, link or help path and interpretation beside the criterion.
 

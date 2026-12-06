@@ -15,8 +15,8 @@ runs/<unique-run>/
   checkpoints/             new case/data pairs
   raw/                     unmodified exports
   derived/                 metrics, series, flux tables and comparison tables
-  derived/monitors.json    live monitor tails and finite statistics
-  derived/fields.json      bounded field samples and declared reductions
+  derived/monitors.json    live monitor tails, dedupe key and finite statistics
+  derived/fields.json      bounded samples, route/domain/zone/weight provenance and declared reductions
   derived/parametric_study.json  study/design-point inventory
   derived/journal.py       session Python journal, when recorded
   figures/                 images and figure manifest payloads
@@ -24,6 +24,8 @@ runs/<unique-run>/
 ```
 
 Write modes (`setup`, `mesh`, `resume`, `fresh-solve`, and a `study` with those children) require `reviews/` before `verified`, `delivered`, or Delivery `PASS`. Each isolated role writes paired JSON and Markdown handoff files under `reviews/` (chained by `upstream_handoff.sha256` without overwriting prior rounds). `scripts/review_archive.py summarize <run-dir>` writes `reviews/review_summary.json` and reviews/decision_audit_trail.md. The trail names `cfd-runner`. Multi-model review never awards gate `PASS`; `build_report.py` embeds the summary when present. `audit` and `post-only` may omit `reviews/`.
+
+`derived/monitors.json` records `source` (`monitor-stream` or `callback`), `dedupe_key`, `callback_thread` and `last_iteration` in addition to the bounded tail and finite statistics. `derived/fields.json` records `route` (`field_data`, `solution_variable_data`, `reduction` or `offline`), `domain_name`, `zone_names`, `expression`, `weight`, `units`, `batch_id` and `dedupe_key`; a sample and a reduction are never merged into one record.
 
 An external adapter may override the run-directory convention; it may not change file roles or evidence semantics.
 

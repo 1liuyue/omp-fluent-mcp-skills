@@ -8,11 +8,17 @@ Record physical duration, Δt, inner-iteration cap, data/checkpoint frequency, s
 
 ## Compressible and energy
 
-Record equation of state, reference/operating pressure, total versus static quantities, temperature units, energy sources and material-property dependence. Conservation includes mass and energy with a declared sign convention; pressure comparisons state gauge/absolute and static/total. Check the Mach-number regime and outlet/backflow assumptions before interpreting pressure loss.
+Record equation of state, reference/operating pressure, total versus static quantities, temperature units, energy sources and material-property dependence. Conservation includes mass and energy with a declared sign convention; pressure comparisons state gauge/absolute and static/total. Check the Mach-number regime and outlet/backflow assumptions before interpreting pressure loss. Disabling the energy model collapses its state to `{"enabled": False}`; re-enabling restores child defaults, so snapshot dependent settings and re-read them rather than assuming the old values persist.
+
+## Viscous and wall treatment
+
+Read `model`, then probe the children whose activity changes with that choice: `options.corner_flow_correction`, `k_omega_model`, `k_epsilon_model`, and `production_kato_launder_enabled`. Use live `is_active()`/`allowed_values()` before writing; a child that is inactive is absent, not a zero. Record the near-wall treatment, first-layer basis and wall-function assumptions before a wall-resolution claim.
 
 ## Species, combustion and radiation
 
 Inventory species order, mixture properties, reactions, inlet composition basis, source terms, radiation model/bands and wall emissivity. Conservation is per element/species where meaningful plus total mass and energy. Verify bounded mass fractions and reaction/source balance; a missing species field is not zero. Combustion convergence needs heat-release/temperature and species monitors in addition to flow residuals.
+
+Species `model.option` values include `off`, `species-transport`, `non-premixed-combustion`, `premixed-combustion`, `partially-premixed-combustion` and `pdf-transport`; activation reveals mixture/material/reaction/expert state. Radiation `model` values include `none`, `p1`, `s2s`, `discrete-ordinates` and `monte-carlo`; selecting Monte Carlo reveals `monte_carlo`, `multiband` and `solve_frequency.iteration_interval`. Probe the live allowed values instead of hard-coding a model name.
 
 Enabling a species or transport model can rewrite the mixture and zone-material assignment, and can change discretization state. Snapshot affected paths and zone materials before and after. Toggling the model off does not restore the original mixture or schemes; recover by reloading the saved case.
 
@@ -20,7 +26,7 @@ Enabling a species or transport model can rewrite the mixture and zone-material 
 
 Record Eulerian/Lagrangian formulation, phases, primary phase, interaction laws, diameter/distribution, injection definitions and phase-specific BCs. Balance each phase with interphase transfer and accumulation made explicit. Metrics name the phase and location. Transient averaging and statistical sufficiency often apply even when the carrier appears steady.
 
-Enabling a multiphase model can also edit discretization and add material properties. Treat it as a setup replacement: snapshot all affected paths before the change, and recover by reloading the original case rather than by setting the model back to its off state.
+Enabling a multiphase model can also edit discretization and add material properties. Treat it as a setup replacement: snapshot all affected paths before the change, and recover by reloading the original case rather than by setting the model back to its off state. For the discrete phase model, `virtual_mass_factor` is inactive until `virtual_mass_force.enabled` is true; read the default after enabling instead of assuming it.
 
 ## Rotating, sliding, periodic and moving/deforming mesh
 
@@ -56,7 +62,7 @@ When the client's parametric interface is used, preserve this mechanical sequenc
 5. store each point's solver status, gate report, outputs and failure independently;
 6. save or archive the project only to the study run directory, then verify the manifest maps every declared point to evidence.
 
-Use the project's selected and version-qualified parametric route. This skill prefers the maintained core-client interface for new work, but a standalone parametric package is permitted when the installed version's official documentation and project instructions select it; do not label that package deprecated without version-specific evidence. Any parametric update can launch real solves and therefore requires solve authorization, per-point stopping limits and measured resource headroom.
+Use the project's selected and version-qualified parametric route. This skill prefers the maintained core-client interface for new work, but a standalone parametric package is permitted when the installed version's official documentation and project instructions select it; do not label that package deprecated without version-specific evidence. An offline/local `LocalParametricStudy(case_filepath, base_design_point_name=...)` route exposes `add_design_point`, `design_point` and `run_in_fluent`; `run_in_fluent` launches real solves, so it is a study child with its own authorization and resource schedule. Any parametric update can launch real solves and therefore requires solve authorization, per-point stopping limits and measured resource headroom.
 
 ## Grid and time-step studies
 
@@ -64,9 +70,13 @@ Use a declared refinement family and target metrics. Keep non-refinement setting
 
 ## Offline case/data readers
 
-Record reader/client/server versions, case/data pairing, result set, zone/phase labels, field location and interpolation/reconstruction. Offline capability is layered:
+Record reader/client/server versions, case/data pairing, result set, zone/phase labels, field location and interpolation/reconstruction. Probe `ansys.fluent.core.offline.CaseFile`/`DataFile`/`ExpressionBuilder` and `FileSession` separately; the legacy `file_reader` example path may be absent, and a class that exists may still lack a requested capability.
 
-- case metadata, surface names and ids, field lists, global ranges and vertices may be readable with no solver and no license checkout; `inspect_saved_case` is the standard `FileSession` route and returns bounded samples plus input hashes;
+Case/project files use `CaseFile(case_file_name=..., project_file_name=...)`; FLPRJ is selected by `project_file_name`, not a separate project class. `CaseFile` supplies precision, dimensions, parameters, RPVars/config vars and mesh question-methods; `DataFile` supplies variables and face/cell field data. `FileSession` is the session facade for `fields.field_data`/`field_info`; it supports `Vertices`/`FacesConnectivity` surface data, may ignore `node_value`/`boundary_value`, and may return an empty array with a warning for missing data. Check size and warning; never write zero. Multiphase fields require a `phase-N:` prefix. `ExpressionBuilder` can build/parse expressions and reduction strings offline, but evaluation needs a live session. Optional `Graphics(session=file_session)` is an adapter, not a default dependency.
+
+Offline capability is layered:
+
+- case metadata, surface names and ids, field lists, global ranges and vertices may be readable with no solver and no license checkout; `CaseFile`/`DataFile` and `inspect_saved_case` (`FileSession`) are separate probes and may expose different facts;
 - face centroids, face normals, reduction operators, area-weighted averages, integrals, fluxes, statistics over several time sets and any write may be absent;
 - probe one real object and enumerate fields before extraction; a missing field is absent for that result, not zero.
 

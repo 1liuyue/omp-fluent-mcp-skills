@@ -9,19 +9,41 @@ Owns capability-to-route selection without hardcoding product versions, install 
 3. Treat tool annotations as hints only: verify whether a tool launches sessions, spawns child processes, or writes files before calling it.
 4. Probe each capability with one cheap real call; keep five evidence levels separate: **dependency resolved → import succeeded → session established → result finite → physics validated**.
 
+## Evidence cost ladder
+
+Choose the cheapest route that can close the declared gate; escalate only when its capability or evidence ceiling is insufficient.
+
+| Need | First probe | Next | Never |
+| --- | --- | --- | --- |
+| setup or metadata | `CaseFile`/`DataFile`, `inspect_saved_case` | live settings inventory | load a full case just to read metadata |
+| field names or ranges | `CaseFile`/`FileSession`, `list_fields` | live `field_data` | pull a full array for metadata |
+| surface sample | `get_field_data` or `FileSession` bounded sample | live `field_data` | return an unbounded full array |
+| weighted average or integral | `compute_field_reduction` with expression, location and weight | solver-native report | treat a sample as a reduction |
+| zone array read or write | `solution_variable_data` with explicit domain and zones | authorized `run_code` | write without authorization or readback |
+| conservation | Flux Report | DPF surface-flux | a field sample or unqualified surface integral |
+| monitor or event | `get_monitors` with iteration dedupe | event callback | treat a tail or callback as convergence |
+| offline metadata | `CaseFile`/`DataFile` | `FileSession` | invent data when the reader lacks a capability |
+
 ## Route matrix
 
 | Capability | Preferred route | Fallback | Conclusion ceiling |
 | --- | --- | --- | --- |
+| session context or launch | project MCP or client `from_*`/`using(session)` | none for settings writes | launch-time properties cannot be retrofitted; no case change |
 | live solver control | project MCP or client session API | none for mutation/solve | live gates `BLOCKED` without session |
+| zone field read/write (SVAR) | `solution_variable_data` with explicit domain/zones | authorized `run_code` | write is a solver mutation; readback required |
+| expression build/evaluate | `ExpressionBuilder` + live named expression/reduction | `run_code` on a documented expression | a built string is not an evaluated value |
 | live field sample & reduction | `get_field_data` / `compute_field_reduction` | `inspect_saved_case` (ranges/samples) or DPF | listed field + finite sample; reduction needs declared weighting |
 | live monitors & run control | `get_monitors` / `interrupt_solver` | offline `audit_monitor_out` | monitor tail is not convergence; interrupt is not a solve result |
+| event callbacks | client events API | `get_monitors` polling | callback is a notification, not a verdict |
 | API discovery | `search_api` → `probe_path` / `describe_path` | `find_api` catalog only when explicitly enabled | candidate paths; live probe still required |
 | settings metadata & exposure | `settings_outline` / `set_exposure_level` | `probe_path` + `get_help` | metadata only; exposure is session-scoped |
+| legacy TUI/Scheme/RPVars | documented client interface | none for new work | bypasses journal/static validation; compatibility only |
+| diagnostics logging | client diagnostics logger | run transcript | logging is context, not a gate |
+| PIM/container/file transfer | client launch/transfer strategy | local owned session | connectivity only; no solve proof |
 | setup snapshot, journal & resilient recovery | `case_snapshot` / `journal_control` / `resilient_control` | explicit checkpoint files + `run_code` | apply replaces the case; checkpoint is not a gate `PASS` |
-| meshing workflow status/transition | `meshing_status` / `switch_to_solver` | `run_code` with workflow contracts | switch is irreversible; task state is not mesh quality |
+| meshing workflow status/transition | `meshing_status` / `switch_to_solver` | `switch_to_meshing` only when live API/docs expose it | meshing object is unusable after switch; 2D meshing cannot switch; task state is not mesh quality |
 | parametric study inspection | `describe_parametric_study` | `run_code` + `probe_path` | read-only view; mutations need validation |
-| offline case/data metadata | `inspect_saved_case` (`FileSession`) | `audit_mesh_h5` / DPF | read-only facts; no solve/write |
+| offline case/data metadata | `CaseFile`/`DataFile`, `inspect_saved_case` (`FileSession`) | `audit_mesh_h5` / DPF | read-only facts; no solve/write |
 | surface/field extraction | live solver report or field request | `inspect_saved_case` (listed fields/vertices) | listed field + finite sample only |
 | surface average / non-conserved integral | solver-native report or Surface Integral | DPF only if same selection & reduction | `UNKNOWN` when reduction/geometry absent |
 | conserved flow rate & balance | solver-native Flux Report (signed set + denominator) | Surface Integral (disclosed lower precision); equivalent DPF | never from single-sided set or unqualified fallback |
@@ -48,9 +70,9 @@ Use discovered tools with these semantics instead of rebuilding them (live schem
 | offline saved-case inspection | `inspect_saved_case` | child `FileSession`; no license; inputs unchanged |
 | case snapshot | `case_snapshot` | capture writes a case; apply replaces the current case |
 | session journal | `journal_control` | writes a Python journal; refuses existing file by default |
-| resilient control | `resilient_control` | checkpoint/rollback/undo/redo; enable via `connect_kwargs` |
+| resilient control | `resilient_control` | checkpoint/rollback/undo/redo; launch-time only, `connect_kwargs` works only when the client itself launches |
 | meshing workflow status | `meshing_status` | workflow/task inventory only |
-| meshing→solver switch | `switch_to_solver` | irreversible for the meshing object |
+| meshing→solver switch | `switch_to_solver` | meshing object is unusable after switch; 2D meshing cannot switch; `switch_to_meshing` only when exposed |
 | parametric study view | `describe_parametric_study` | read-only; mutations stay on `run_code` |
 | isolated comparison | `compare_files` | two sequential sessions with cleanup proof |
 | surface integral | `compute_surface_integral` | pre-probes activity; per-surface values + net |
@@ -79,14 +101,19 @@ Use discovered tools with these semantics instead of rebuilding them (live schem
 - Comparisons must return per-session cleanup proofs (missing proof → error/block, or `UNKNOWN` in `resource_status.json`); never run two comparisons concurrently without measured headroom, and never use a comparison as Compatibility closure cleanup evidence.
 - **Timeout/cancellation**: inspect `session_status` first. `operation=<name> state=running` means in flight (even if `connected=false` during `connect`); all other solver calls return `operation_in_progress` immediately (non-queuing; `validate_code` stays static). `state=finished` reports `status`, `error_code`, and `receipt=` (`receipts/<utc>-<seq>-<tool>.json` under connect `cwd` or temp `omp-pyfluent-mcp-<pid>/receipts/`). `solver_status` now also reports `actual_iteration`/`requested_iterations`; after an interrupt, use `actual_iteration` or the monitor tail, not the requested count.
 - **Live concurrency**: `get_monitors` and `interrupt_solver` are deliberately allowed while a solve runs; `get_field_data`, `compute_field_reduction`, `case_snapshot`, `journal_control`, `resilient_control` and `switch_to_solver` are lifecycle-guarded and return `operation_in_progress` instead of queueing. A snapshot apply replaces the case, so checkpoint or snapshot first; a resilient checkpoint is recovery state, not a gate verdict.
+- **Callbacks**: event callbacks may run on a worker thread and may hold the solver; keep them light, dispatch UI work thread-safely, and release holds before nested iteration. Monitor streams may repeat rows; dedupe by iteration.
+- **Resilient and switch**: resilient configuration is launch-time; an attached session cannot be retrofitted. `switch_to_solver` makes the meshing object unusable; 2D meshing cannot switch; use `switch_to_meshing` only when the live API and documentation expose it. Verify `session_status` after either transition.
 - Cleanup failure blocks delivery; never kill unrelated processes by name; never log server-info credentials; pin product version explicitly in multi-install hosts.
 
 ## Offline file reader (no solver)
 
-Treat capabilities as discovered, not guaranteed: may expose precision, dimensions, parameters, zone/surface names, field names, global ranges, and vertices; may lack face centroids/normals, reductions, area-weighted averages, integrals, fluxes, multi-set stats, or writes. `inspect_saved_case` is the standard `FileSession` route; it returns surface metadata, scalar/vector names, ranges and bounded samples, and refuses field values without a paired data file. It accepts common display aliases such as `pressure`→`SV_P` and returns `requested_field`/`resolved_field`; an alias whose target is absent remains `unknown_field`. Case-only inspection returns `data_loaded:false` with no field metadata; use `audit_mesh_h5` for mesh-only facts.
-- Probe by introspection + one real read; unlisted fields are absent, never zero.
+Treat capabilities as discovered, not guaranteed. Probe `ansys.fluent.core.offline.CaseFile`/`DataFile`/`ExpressionBuilder` and `ansys.fluent.core.execution.session.file.FileSession` separately: the legacy `file_reader` examples may be absent, and neither class implies the other's capability.
+- `CaseFile` exposes precision, dimensions, parameters, RPVars/config vars and mesh question-methods; `DataFile` exposes variables and face/cell field data; FLPRJ selects `project_file_name`, not a separate project class.
+- `FileSession` is a session facade over `fields.field_data`/`field_info`; it supports surface `Vertices`/`FacesConnectivity`, may ignore `node_value`/`boundary_value`, and may return an empty array with a warning for missing data. Check size and warning; never write zero.
+- Multiphase offline fields require a `phase-N:` prefix. Deprecated `add_*`/`get_*` and `new_transaction()` are not evidence routes.
+- `ExpressionBuilder` builds/parses expressions and reductions offline; evaluation needs a live session. Optional `Graphics(session=file_session)` is an adapter, not a default dependency.
+- Probe by introspection + one real read; unlisted fields are absent, never zero. Verify input size/hash unchanged; record probed capabilities as `inventory_kind: offline-reader`.
 - Without reduction/centroid/normal support, leave conservation/area-weighted gates `UNKNOWN` until live solver or DPF supplies them.
-- Verify input size/hash unchanged; record probed capabilities as `inventory_kind: offline-reader`.
 
 ## Structured integrals & conservation
 
