@@ -74,6 +74,7 @@ Fast vs full track: quick read-only checks or single-figure deliveries only need
 | `references/questions.md` | a material decision is absent, or more than one boundary zone is neither inlet nor outlet | infer/default/ask policy |
 | `references/branches.md` | active physics is transient or specialized, or a study, offline reader or control plane is used | branch deltas, assertions and gates |
 | `references/gates.md` | Frame and Verify | canonical gate ids, premises, criteria, evidence, verdicts |
+| `references/validator-map.md` | a verdict surprises you, or you are changing a gate, a vocabulary value or an evidence field | validator file map, hard invariants, and where each rule is enforced |
 | `references/execution.md` | before the first Fluent call, or before a field/monitor/snapshot/journal/resilient action | tool-neutral execution protocol |
 | `references/templates.md` | Frame, or when writing any evidence file | run/event/gate/output schemas |
 | `references/recovery.md` | a call, gate or solver fails | classification and safe recovery ladder |

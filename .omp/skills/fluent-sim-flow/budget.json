@@ -2,10 +2,10 @@
   "schema_version": 1,
   "description": "Audit-growth budget: any increase must delete equal prose or be a reviewed cap bump recorded in reason.",
   "limits": {
-    "max_reference_files": 15,
+    "max_reference_files": 16,
     "max_script_lines_total": 7800,
     "max_core_script_lines": 5580,
     "max_tool_script_lines": 2226
   },
-  "reason": "Tightened to match refactored evidence_checks modules (measured 2026-12-06: 7776 total, 5555 core, 2221 tool) so +100-line growth triggers budget.script-lines."
+  "reason": "reference cap 15 -> 16 for references/validator-map.md (2026-12-08): the prose had no map to the checker, and verdict debugging cost 10+ file reads per session; a 58-line pointer file replaces that search. Script-line caps unchanged (measured 7776 total, 5555 core, 2221 tool on 2026-12-06)."
 }

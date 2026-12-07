@@ -58,3 +58,5 @@
 - **运行证据闭环**：每次运行至少留存输入路径与大小/修改时间/SHA-256、版本与 profile、关键设置差异、运行参数、指标定义、数值与单位、输出路径；异常保留原始错误。许可证失败、`NaN`/`Inf` 或未加载字段严禁记为 `0` 或成功。
 - **渲染器区分与云图默认平滑**：必须在 `outputs.json` 的 `figures` 中区分求解器原生 `screenshot` 与宿主侧渲染器（`render_case_figure` / `figure_composer.py` / `paraview_render.py`），并逐图打开目视检查。跨图对比先用 `"range": "shared"` 或显式 `[min, max]` 冻结色标（微调可传 `manifest` 复用缓存）。所有汇报/出版云图默认启用面积加权单元→节点平滑与空间插值（PyVista `smooth=True, interpolate_before_map=True, lighting=False`；Matplotlib `tricontourf >= 128` 级），禁默认平直色块 `shading="flat"` 或未加权 `tripcolor`（仅网格诊断可显式关闭并在 `shading_mode` 注明）；定量统计始终基于原始求解器数组计算。
 - **结论分级**：所有汇报结论严格只标三类：**已执行验证**、**依据文档或源码判断**、**未验证或受阻**。
+- **门禁语义以检查器为准**：`references/gates.md` 是契约、`scripts/evidence_checks/` 是执行者；两者冲突时按检查器判定并修 prose。文件职责、硬不变量（证据必须存在、`PASS` 需具名 approver、`accepted_by`/`consequence` 仅限 `FAIL-ACCEPTED`、上游非正结论阻断下游、exit 0 需 `--check-inputs` 等）见 `.omp/skills/fluent-sim-flow/references/validator-map.md`。
+- **图形提交需自审记录**：`journal_figure_audit` 的 `EVIDENCE-COMPLETE` 不是提交许可。交付图形前按 `journal-figure` 的 §9 清单逐 panel 目视并填写 `qa/acceptance.json`，`scripts/figure_acceptance.py <run_dir>` 必须 exit 0；缺失或未全过的清单只能作为 handover。
