@@ -8,12 +8,19 @@ geometric fidelity gate verifying the sliced outer radius matches the true wall 
 from __future__ import annotations
 
 from pathlib import Path
+import sys
 from typing import Any
 
 import numpy as np
 import pyvista as pv
 from PIL import Image, ImageChops
 from vtkmodules.vtkIOFLUENTCFF import vtkFLUENTCFFReader
+
+SCRIPTS_DIR = Path(__file__).resolve().parent
+if str(SCRIPTS_DIR) not in sys.path:
+    sys.path.insert(0, str(SCRIPTS_DIR))
+
+from _figkit.pitot import PITOT_SCHEMES, sample_points_for_scheme  # noqa: E402
 
 
 def load_cff_volume(case_path: str | Path) -> tuple[pv.UnstructuredGrid, pv.PolyData]:
@@ -1162,21 +1169,6 @@ def compute_case_cache_key(case_path: str | Path, spec: dict[str, Any]) -> str:
     return h.hexdigest()[:16]
 
 
-def _equal_area_points_2d(
-    cx: float, cy: float, r: float, angle_deg: float, n_rings: int = 4, *, full_diameter: bool = True
-) -> list[list[float]]:
-    ang = float(np.radians(angle_deg))
-    dx, dy = float(np.cos(ang)), float(np.sin(ang))
-    radii = [r * float(np.sqrt((2 * k - 1) / (2 * n_rings))) for k in range(1, n_rings + 1)]
-    pts: list[list[float]] = []
-    if full_diameter:
-        for rv in reversed(radii):
-            pts.append([round(cx - rv * dx, 4), round(cy - rv * dy, 4)])
-    for rv in radii:
-        pts.append([round(cx + rv * dx, 4), round(cy + rv * dy, 4)])
-    return pts
-
-
 def _area_weighted_slice_means(npz_path: Path) -> tuple[float, float, np.ndarray, np.ndarray]:
     d = np.load(npz_path)
     xy = d["vertices"][:, :2]
@@ -1257,16 +1249,7 @@ def extract_suite_cache(
     mesh_meta = render_mesh_zoom_3d(vol, shell, assets_dir, slice_z=us_z, elbow_z_range=elbow_range, camera_azimuth_deg=cam_az)
 
     # Compute Pitot 8-scheme elevation errors + Gauss-Jacobi ultrasonic errors
-    pitot_schemes = [
-        ("0° single-radius (4-pt)", "r0", [(0.0, 4, False)], False),
-        ("90° single-radius (4-pt)", "r90", [(90.0, 4, False)], False),
-        ("180° single-radius (4-pt)", "r180", [(180.0, 4, False)], False),
-        ("270° single-radius (4-pt)", "r270", [(270.0, 4, False)], False),
-        ("Primary 0°–180° (8-pt)", "p0", [(0.0, 4, True)], False),
-        ("Secondary 90°–270° (8-pt)", "p90", [(90.0, 4, True)], False),
-        ("8-pt cross (0°/90°)", "c8", [(0.0, 2, True), (90.0, 2, True)], True),
-        ("16-pt cross (0°/90°)", "c16", [(0.0, 4, True), (90.0, 4, True)], True),
-    ]
+    pitot_schemes = PITOT_SCHEMES
     err_table: list[dict[str, float]] = []
     err_by_key: dict[str, list[float]] = {k: [] for _, k, _, _ in pitot_schemes}
     vz_true_z45 = 18.0
@@ -1279,9 +1262,7 @@ def extract_suite_cache(
         tree_z = cKDTree(xy_z)
         row: dict[str, float] = {"z_m": zv, "u_true": round(u_true, 4)}
         for _, key_s, spec_list, _ in pitot_schemes:
-            pts_s: list[list[float]] = []
-            for ang, n_r, full_d in spec_list:
-                pts_s.extend(_equal_area_points_2d(cx_z, cy_z, rad_z * 0.96, ang, n_rings=n_r, full_diameter=full_d))
+            pts_s = sample_points_for_scheme(cx_z, cy_z, rad_z * 0.96, spec_list)
             _, nn = tree_z.query(np.asarray(pts_s, dtype=np.float64), k=1)
             rel_pct = 100.0 * (float(np.mean(vm_z[nn])) - u_true) / max(u_true, 1e-12)
             row[key_s] = round(rel_pct, 3)

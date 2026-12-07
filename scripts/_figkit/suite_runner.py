@@ -15,6 +15,7 @@ import sys
 import time
 from typing import Any
 
+from .pitot import PITOT_SCHEMES, sample_points_for_scheme
 from .theme import apply_theme_to_recipe, load_theme
 
 SCRIPTS_DIR = Path(__file__).resolve().parents[1]
@@ -48,21 +49,6 @@ def _render_and_audit_worker(task: dict[str, Any]) -> dict[str, Any]:
         "warnings": audit["warnings"],
         "column": column,
     }
-
-
-def _equal_area_points_2d(
-    cx: float, cy: float, r: float, angle_deg: float, n_rings: int = 4, *, full_diameter: bool = True
-) -> list[list[float]]:
-    ang = math.radians(angle_deg)
-    dx, dy = math.cos(ang), math.sin(ang)
-    radii = [r * math.sqrt((2 * k - 1) / (2 * n_rings)) for k in range(1, n_rings + 1)]
-    pts: list[list[float]] = []
-    if full_diameter:
-        for rv in reversed(radii):
-            pts.append([round(cx - rv * dx, 4), round(cy - rv * dy, 4)])
-    for rv in radii:
-        pts.append([round(cx + rv * dx, 4), round(cy + rv * dy, 4)])
-    return pts
 
 
 def _rel(target: str | Path, base_dir: Path) -> str:
@@ -102,6 +88,7 @@ def build_chimney_suite_recipes(
     c_flow = str(theme.get("colors", {}).get("accent_flow", "#0072B2"))
     c_call = str(theme.get("colors", {}).get("accent_callout", "#C0392B"))
     c_ink = str(theme.get("colors", {}).get("ink", "#111827"))
+    c_iso = str(theme.get("colors", {}).get("isoline", "#1F2937"))
 
     items: list[dict[str, Any]] = []
 
@@ -196,7 +183,7 @@ def build_chimney_suite_recipes(
         "grid": {"row": 0, "col": 2, "rowspan": 3, "colspan": 1},
         "layers": [
             {"type": "contour", "data": _rel(slices_dir / "axial_y0.npz", figs_dir), "field": "velocity_magnitude", "unit": "m/s", "range": [0.0, 24.0], "bar_label": "Velocity Magnitude (m/s)"},
-            {"type": "isoline", "data": _rel(slices_dir / "axial_y0.npz", figs_dir), "field": "velocity_magnitude", "levels": [4.0, 8.0, 12.0, 16.0, 20.0, 22.0], "color": "#1F2937", "linewidth": 0.52, "alpha": 0.52, "clabel": False},
+            {"type": "isoline", "data": _rel(slices_dir / "axial_y0.npz", figs_dir), "field": "velocity_magnitude", "levels": [4.0, 8.0, 12.0, 16.0, 20.0, 22.0], "color": c_iso, "linewidth": 0.52, "alpha": 0.52, "clabel": False},
             {"type": "annotation", "rect": [-3.6, 0.5, 7.2, 19.0], "coords": "data", "color": c_call, "lw": 0.9, "ls": "--", "label": "Bend swirl", "label_xy": [5.0, 24.5], "ha": "left", "va": "bottom", "fontsize": 6.1, "bbox": False},
         ],
     })
@@ -207,7 +194,7 @@ def build_chimney_suite_recipes(
         "grid": {"row": 0, "col": 3, "rowspan": 3, "colspan": 1},
         "layers": [
             {"type": "contour", "data": _rel(slices_dir / "axial_x0.npz", figs_dir), "field": "velocity_magnitude", "unit": "m/s", "range": [0.0, 24.0], "bar_label": "Velocity Magnitude (m/s)"},
-            {"type": "isoline", "data": _rel(slices_dir / "axial_x0.npz", figs_dir), "field": "velocity_magnitude", "levels": [4.0, 8.0, 12.0, 16.0, 20.0, 22.0], "color": "#1F2937", "linewidth": 0.52, "alpha": 0.52, "clabel": False},
+            {"type": "isoline", "data": _rel(slices_dir / "axial_x0.npz", figs_dir), "field": "velocity_magnitude", "levels": [4.0, 8.0, 12.0, 16.0, 20.0, 22.0], "color": c_iso, "linewidth": 0.52, "alpha": 0.52, "clabel": False},
         ],
     })
     connectors_02 = [
@@ -284,7 +271,7 @@ def build_chimney_suite_recipes(
                 {"type": "contour", "data": npz_rel, "field": field, "unit": unit, "range": v_range, "bar_label": bar_label},
                 {
                     "type": "isoline", "data": npz_rel, "field": field,
-                    "levels": iso_levels, "color": "#1F2937", "linewidth": 0.55, "alpha": 0.65,
+                    "levels": iso_levels, "color": c_iso, "linewidth": 0.55, "alpha": 0.65,
                     "clabel": True, "clabel_fmt": clabel_fmt, "clabel_fontsize": 6.1,
                     "clabel_upright": True, "clabel_min_wall_fraction": 0.14, "clabel_min_spacing": 0.18,
                 },
@@ -363,22 +350,10 @@ def build_chimney_suite_recipes(
     # --- fig05_pitot_layouts (Measurement Fig. 12) ---
     m45 = next((m for m in slice_meta if abs(float(m["origin"][2]) - us_z) < 0.5), slice_meta[1])
     cx, cy, rad = m45["center"][0], m45["center"][1], m45["radius"]
-    pitot_schemes = [
-        ("0° single-radius (4-pt)", "r0", [(0.0, 4, False)], False),
-        ("90° single-radius (4-pt)", "r90", [(90.0, 4, False)], False),
-        ("180° single-radius (4-pt)", "r180", [(180.0, 4, False)], False),
-        ("270° single-radius (4-pt)", "r270", [(270.0, 4, False)], False),
-        ("Primary 0°–180° (8-pt)", "p0", [(0.0, 4, True)], False),
-        ("Secondary 90°–270° (8-pt)", "p90", [(90.0, 4, True)], False),
-        ("8-pt cross (0°/90°)", "c8", [(0.0, 2, True), (90.0, 2, True)], True),
-        ("16-pt cross (0°/90°)", "c16", [(0.0, 4, True), (90.0, 4, True)], True),
-    ]
     scheme_panels = []
     npz45 = _rel(slices_dir / f"slice_z{int(us_z)}.npz", figs_dir)
-    for s_idx, (title, key, spec_list, is_cross) in enumerate(pitot_schemes):
-        all_pts: list[list[float]] = []
-        for ang, n_r, full_d in spec_list:
-            all_pts.extend(_equal_area_points_2d(cx, cy, rad * 0.96, ang, n_rings=n_r, full_diameter=full_d))
+    for s_idx, (title, key, spec_list, is_cross) in enumerate(PITOT_SCHEMES):
+        all_pts: list[list[float]] = sample_points_for_scheme(cx, cy, rad * 0.96, spec_list)
         layers_s: list[dict[str, Any]] = [
             {"type": "contour", "data": npz45, "field": "velocity_magnitude", "unit": "m/s", "range": [12.0, 24.0], "bar_label": "Velocity Magnitude (m/s)"},
             {"type": "annotation", "points": all_pts, "connect": False, "color": "#111111" if not is_cross else c_call, "edgecolor": "#FFFFFF", "edge_lw": 0.60, "size": 14.0},
@@ -502,7 +477,7 @@ def build_chimney_suite_recipes(
                     "axis_mode": "left_only", "ylabel": "$z$ (m)", "outline_color": "#1F2937", "outline_lw": 0.8, "pad_fraction": 0.02,
                     "layers": [
                         {"type": "contour", "data": _rel(slices_dir / "us_0_d0.npz", figs_dir), "field": "velocity_magnitude", "unit": "m/s", "range": [12.0, 24.0], "bar_label": "Velocity Magnitude (m/s)"},
-                        {"type": "isoline", "data": _rel(slices_dir / "us_0_d0.npz", figs_dir), "field": "velocity_magnitude", "levels": [14.0, 16.0, 18.0, 20.0, 22.0], "color": "#1F2937", "linewidth": 0.52, "alpha": 0.45, "clabel": False},
+                        {"type": "isoline", "data": _rel(slices_dir / "us_0_d0.npz", figs_dir), "field": "velocity_magnitude", "levels": [14.0, 16.0, 18.0, 20.0, 22.0], "color": c_iso, "linewidth": 0.52, "alpha": 0.45, "clabel": False},
                         {"type": "annotation", "points": [[-p0["chord_half_width"] * 0.96, us_z - p0["beam_dz_half"]], [p0["chord_half_width"] * 0.96, us_z + p0["beam_dz_half"]]], "connect": True, "color": "#111111", "line_color": "#111111", "edgecolor": "#FFFFFF", "size": 16.0, "lw": 1.6},
                         {"type": "annotation", "triad": {"origin_axes": [0.76, 0.05], "length_axes": 0.14, "labels": ["X", "Z"]}, "color": "#111111", "lw": 0.85, "fontsize": 6.1},
                     ],
@@ -513,7 +488,7 @@ def build_chimney_suite_recipes(
                     "axis_mode": "clean", "outline_color": "#1F2937", "outline_lw": 0.8, "pad_fraction": 0.02,
                     "layers": [
                         {"type": "contour", "data": _rel(slices_dir / "us_90_d0.npz", figs_dir), "field": "velocity_magnitude", "unit": "m/s", "range": [12.0, 24.0], "bar_label": "Velocity Magnitude (m/s)"},
-                        {"type": "isoline", "data": _rel(slices_dir / "us_90_d0.npz", figs_dir), "field": "velocity_magnitude", "levels": [14.0, 16.0, 18.0, 20.0, 22.0], "color": "#1F2937", "linewidth": 0.52, "alpha": 0.45, "clabel": False},
+                        {"type": "isoline", "data": _rel(slices_dir / "us_90_d0.npz", figs_dir), "field": "velocity_magnitude", "levels": [14.0, 16.0, 18.0, 20.0, 22.0], "color": c_iso, "linewidth": 0.52, "alpha": 0.45, "clabel": False},
                         {"type": "annotation", "points": [[-p90["chord_half_width"] * 0.96, us_z - p90["beam_dz_half"]], [p90["chord_half_width"] * 0.96, us_z + p90["beam_dz_half"]]], "connect": True, "color": "#111111", "line_color": "#111111", "edgecolor": "#FFFFFF", "size": 16.0, "lw": 1.6},
                         {"type": "annotation", "triad": {"origin_axes": [0.76, 0.05], "length_axes": 0.14, "labels": ["Y", "Z"]}, "color": "#111111", "lw": 0.85, "fontsize": 6.1},
                     ],
@@ -524,7 +499,7 @@ def build_chimney_suite_recipes(
                     "axis_mode": "clean", "outline_color": "#1F2937", "outline_lw": 0.8, "pad_fraction": 0.02,
                     "layers": [
                         {"type": "contour", "data": _rel(slices_dir / "us_0_p309.npz", figs_dir), "field": "velocity_magnitude", "unit": "m/s", "range": [12.0, 24.0], "bar_label": "Velocity Magnitude (m/s)"},
-                        {"type": "isoline", "data": _rel(slices_dir / "us_0_p309.npz", figs_dir), "field": "velocity_magnitude", "levels": [14.0, 16.0, 18.0, 20.0, 22.0], "color": "#1F2937", "linewidth": 0.52, "alpha": 0.45, "clabel": False},
+                        {"type": "isoline", "data": _rel(slices_dir / "us_0_p309.npz", figs_dir), "field": "velocity_magnitude", "levels": [14.0, 16.0, 18.0, 20.0, 22.0], "color": c_iso, "linewidth": 0.52, "alpha": 0.45, "clabel": False},
                         {"type": "annotation", "points": [[-pin["chord_half_width"] * 0.96, us_z - pin["beam_dz_half"]], [pin["chord_half_width"] * 0.96, us_z + pin["beam_dz_half"]]], "connect": True, "color": c_call, "line_color": c_call, "edgecolor": "#FFFFFF", "size": 16.0, "lw": 1.6},
                         {"type": "annotation", "points": [[-pin["chord_half_width"] * 0.96, us_z + pin["beam_dz_half"]], [pin["chord_half_width"] * 0.96, us_z - pin["beam_dz_half"]]], "connect": True, "color": c_call, "line_color": c_call, "edgecolor": "#FFFFFF", "size": 16.0, "lw": 1.6},
                         {"type": "annotation", "triad": {"origin_axes": [0.76, 0.05], "length_axes": 0.14, "labels": ["X", "Z"]}, "color": "#111111", "lw": 0.85, "fontsize": 6.1},

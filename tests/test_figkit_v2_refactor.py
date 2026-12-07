@@ -15,6 +15,7 @@ if str(ROOT / "scripts") not in sys.path:
     sys.path.insert(0, str(ROOT / "scripts"))
 
 from _figkit.annotations import draw_annotation_layer  # noqa: E402
+from _figkit.pitot import PITOT_SCHEMES, sample_points_for_scheme  # noqa: E402
 from _figkit.presets import export_captions_md  # noqa: E402
 from _figkit.theme import apply_theme_to_recipe, load_theme  # noqa: E402
 
@@ -48,7 +49,27 @@ class TestFigkitV2Refactor(unittest.TestCase):
         cn = apply_theme_to_recipe({"column_hint": "2col", "style": {}}, theme_spec="thesis-cn")
         self.assertEqual(cn["journal_preset"], "thesis-cn")
         self.assertEqual(cn["formats"], ["pdf", "png"])
-        self.assertEqual(load_theme("thesis-cn")["typography"]["min_font_pt"], 6.5)
+        cn_theme = load_theme("thesis-cn")
+        self.assertEqual(cn_theme["style"]["colorbar_label_fontsize"], 8.5)
+        self.assertEqual(cn_theme["colors"]["isoline"], "#1F2937")
+
+    def test_pitot_schemes_share_one_table_and_sampling_rule(self) -> None:
+        self.assertEqual(
+            [key for _, key, _, _ in PITOT_SCHEMES],
+            ["r0", "r90", "r180", "r270", "p0", "p90", "c8", "c16"],
+        )
+        counts = {
+            key: len(sample_points_for_scheme(0.0, 0.0, 1.0, spec))
+            for _, key, spec, _ in PITOT_SCHEMES
+        }
+        self.assertEqual(counts, {"r0": 4, "r90": 4, "r180": 4, "r270": 4, "p0": 8, "p90": 8, "c8": 8, "c16": 16})
+        # The primary 8-point scheme is one full diameter: 4 equal-area radii, mirrored.
+        primary = sample_points_for_scheme(0.0, 0.0, 1.0, PITOT_SCHEMES[4][2])
+        self.assertEqual(len(primary), 8)
+        self.assertTrue(all(p[1] == 0.0 for p in primary))
+        self.assertEqual(len({round(abs(p[0]), 4) for p in primary}), 4)
+        xs = sorted(round(p[0], 4) for p in primary)
+        self.assertEqual(xs, [-x for x in reversed(xs)])
 
     def test_triad_3d_aspect_compensation_and_polar_edge_arrow(self) -> None:
         fig, ax = plt.subplots(figsize=(2.0, 5.0))  # tall 1:2.5 portrait axes

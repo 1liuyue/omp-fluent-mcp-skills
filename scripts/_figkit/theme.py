@@ -19,7 +19,6 @@ THEME_PRESETS: dict[str, dict[str, Any]] = {
         "journal_preset_1col": "elsevier-1col",
         "formats": ["pdf", "png", "tiff"],
         "camera_azimuth_deg": 62.0,
-        "camera_elevation_deg": 12.0,
         "style": {
             "cmap": "viridis",
             "colorbar_location": "bottom",
@@ -33,13 +32,7 @@ THEME_PRESETS: dict[str, dict[str, Any]] = {
             "accent_flow": "#0072B2",
             "accent_callout": "#C0392B",
             "ink": "#111827",
-            "grid_inner": "#4B5563",
             "isoline": "#1F2937",
-        },
-        "typography": {
-            "font_family": ["Arial", "Helvetica", "DejaVu Sans"],
-            "min_font_pt": 6.0,
-            "min_linewidth_pt": 0.52,
         },
     },
     "thesis-cn": {
@@ -50,7 +43,6 @@ THEME_PRESETS: dict[str, dict[str, Any]] = {
         "journal_preset_1col": "thesis-cn",
         "formats": ["pdf", "png"],
         "camera_azimuth_deg": 62.0,
-        "camera_elevation_deg": 12.0,
         "style": {
             "cmap": "viridis",
             "colorbar_location": "bottom",
@@ -64,13 +56,7 @@ THEME_PRESETS: dict[str, dict[str, Any]] = {
             "accent_flow": "#0072B2",
             "accent_callout": "#C0392B",
             "ink": "#111827",
-            "grid_inner": "#4B5563",
             "isoline": "#1F2937",
-        },
-        "typography": {
-            "font_family": ["Microsoft YaHei", "SimHei", "Arial", "DejaVu Sans"],
-            "min_font_pt": 6.5,
-            "min_linewidth_pt": 0.55,
         },
     },
 }
