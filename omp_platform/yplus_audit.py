@@ -75,7 +75,23 @@ def audit_yplus_arrays(
 
     wt = wall_treatment.lower()
     reasons: list[str] = []
-    if any(k in wt for k in ("wall_fn", "wall_function", "standard", "scalable", "non-equilibrium")):
+    if "sst_auto" in wt or "yplus_insensitive" in wt:
+        # Ansys k-omega SST automatic y+-insensitive wall treatment:
+        # viscous sublayer [0,1] and log-law [30,300] are both valid; buffer (1,30) and >300 are penalized.
+        effective = b_visc + b_log
+        if effective >= 80.0 and b_over <= 10.0:
+            status = "EVIDENCE-COMPLETE"
+        elif effective >= 60.0:
+            status = "WARN"
+            reasons.append(
+                f"SST auto-wall valid coverage ([0,1]+[30,300]) is {effective:.1f}% (< 80%) or >300 is {b_over:.1f}% (> 10%)."
+            )
+        else:
+            status = "FAIL"
+            reasons.append(
+                f"SST auto-wall valid coverage is only {effective:.1f}% (< 60%); buffer={b_buf:.1f}%, >300={b_over:.1f}%."
+            )
+    elif any(k in wt for k in ("wall_fn", "wall_function", "standard", "scalable", "non-equilibrium")):
         if b_log >= 80.0 and b_buf <= 15.0:
             status = "EVIDENCE-COMPLETE"
         elif b_log >= 60.0:
