@@ -47,6 +47,7 @@ from _figkit import (  # noqa: E402
     ARCHETYPES,
     JOURNAL_PRESETS,
     MM_PER_INCH,
+    apply_theme_to_recipe,
     draw_annotation_layer,
     draw_callout_connectors,
     draw_highlight_boxes,
@@ -1675,7 +1676,7 @@ def _draw_curve(
 def render(recipe_path: str | Path, out_dir: str | Path | None = None) -> Path:
     """Validate recipe, compose figure, and emit manifest + render-receipt."""
     recipe_path = Path(recipe_path).resolve()
-    recipe = json.loads(recipe_path.read_text(encoding="utf-8"))
+    recipe = apply_theme_to_recipe(json.loads(recipe_path.read_text(encoding="utf-8")))
     base = recipe_path.parent
     cache: dict[tuple[str, str], dict[str, Any]] = {}
     panels = validate_recipe(recipe, base, cache=cache)

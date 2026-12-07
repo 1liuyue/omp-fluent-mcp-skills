@@ -380,6 +380,116 @@ def draw_annotation_layer(
         )
         return
 
+    if "triad_3d" in layer:
+        # Physical-inch aspect-compensated 3D isometric X-Y-Z triad matching camera azimuth/elevation.
+        spec = layer["triad_3d"]
+        ox, oy = float(spec.get("origin_axes", [0.22, 0.34])[0]), float(spec.get("origin_axes", [0.22, 0.34])[1])
+        az = math.radians(float(spec.get("azimuth_deg", 62.0)))
+        el = math.radians(float(spec.get("elevation_deg", 14.0)))
+        arm_in = float(spec.get("arm_inches", 0.22))
+        label_gap_in = float(spec.get("label_gap_inches", 0.048))
+        labels = list(spec.get("labels", ("X", "Y", "Z")))
+        lw = check_linewidth(layer.get("lw"), 0.85)
+        col = str(layer.get("color", "#111827"))
+        fs = float(layer.get("fontsize", 6.2))
+
+        fig = ax.figure
+        fig_w, fig_h = fig.get_size_inches()
+        pos = ax.get_position()
+        ax_w = max(float(fig_w * pos.width), 0.15)
+        ax_h = max(float(fig_h * pos.height), 0.15)
+
+        # Right-handed camera projection matching PyVista camera at (r*cos(az), r*sin(az), z_el) looking toward origin:
+        # Screen-right = (-sin(az), cos(az), 0); Screen-up = (-sin(el)*cos(az), -sin(el)*sin(az), cos(el))
+        # Basis vectors (X, Y, Z) projected onto (screen_x, screen_y)
+        proj = [
+            (-math.sin(az), -math.sin(el) * math.cos(az)),  # +X
+            (math.cos(az), -math.sin(el) * math.sin(az)),   # +Y
+            (0.0, math.cos(el)),                            # +Z
+        ]
+        # Scale each projected arm in physical inches so Z/X/Y look crisp and balanced
+        for (px, py), lbl in zip(proj, labels):
+            norm = math.hypot(px, py)
+            if norm < 1e-6:
+                continue
+            # Preserve true perspective foreshortening with a minimum visual floor of 0.62
+            vis_scale = max(0.62, norm)
+            ux, uy = px / norm, py / norm
+            dx_ax = (ux * vis_scale * arm_in) / ax_w
+            dy_ax = (uy * vis_scale * arm_in) / ax_h
+            ax.annotate(
+                "",
+                xy=(ox + dx_ax, oy + dy_ax),
+                xytext=(ox, oy),
+                xycoords=ax.transAxes,
+                textcoords=ax.transAxes,
+                arrowprops=dict(arrowstyle="->", color=col, lw=lw, shrinkA=0, shrinkB=0),
+                annotation_clip=False,
+                zorder=8,
+            )
+            tx = ox + dx_ax + (ux * label_gap_in) / ax_w
+            ty = oy + dy_ax + (uy * label_gap_in) / ax_h
+            ha = "center" if abs(ux) < 0.35 else ("left" if ux > 0 else "right")
+            va = "center" if abs(uy) < 0.35 else ("bottom" if uy > 0 else "top")
+            ax.text(
+                tx,
+                ty,
+                str(lbl),
+                transform=ax.transAxes,
+                fontsize=fs,
+                fontweight="bold",
+                color=col,
+                ha=ha,
+                va=va,
+                clip_on=False,
+                zorder=8,
+            )
+        return
+
+    if "polar_edge_arrow" in layer:
+        # Semantic outer-rim radial inflow/direction arrow anchored safely outside a circular cross-section
+        spec = layer["polar_edge_arrow"]
+        cx, cy = float(spec.get("center", [0.0, 0.0])[0]), float(spec.get("center", [0.0, 0.0])[1])
+        rad = float(spec.get("radius", 3.0))
+        ang = math.radians(float(spec.get("angle_deg", 0.0)))
+        r_start = rad * float(spec.get("r_start_frac", 1.24))
+        r_end = rad * float(spec.get("r_end_frac", 1.05))
+        col = str(layer.get("color", "#0072B2"))
+        lw = check_linewidth(layer.get("lw"), 1.0)
+        fs = float(layer.get("fontsize", 6.2))
+        sx, sy = cx + r_start * math.cos(ang), cy + r_start * math.sin(ang)
+        ex, ey = cx + r_end * math.cos(ang), cy + r_end * math.sin(ang)
+        ax.annotate(
+            "",
+            xy=(ex, ey),
+            xytext=(sx, sy),
+            xycoords=ax.transData,
+            textcoords=ax.transData,
+            arrowprops=dict(arrowstyle="->", color=col, lw=lw, shrinkA=0, shrinkB=0),
+            annotation_clip=False,
+            zorder=8,
+        )
+        lbl = spec.get("label") or layer.get("label")
+        if lbl:
+            r_mid = 0.5 * (r_start + r_end)
+            tang_off = rad * float(spec.get("label_tangent_frac", 0.14))
+            lx = cx + r_mid * math.cos(ang) - tang_off * math.sin(ang)
+            ly = cy + r_mid * math.sin(ang) + tang_off * math.cos(ang)
+            ax.text(
+                lx,
+                ly,
+                str(lbl),
+                transform=ax.transData,
+                fontsize=fs,
+                fontweight="bold",
+                color=col,
+                ha="center",
+                va="bottom",
+                clip_on=False,
+                zorder=8,
+            )
+        return
+
     if "text" in layer and "xy" in layer:
         use_axes = str(layer.get("coords", "data")).lower() == "axes"
         txt = ax.text(

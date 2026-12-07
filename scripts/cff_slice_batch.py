@@ -168,6 +168,7 @@ def extract_watertight_plane_npz(
     cy = 0.5 * (float(pts[:, 1].min()) + float(pts[:, 1].max()))
     rad = 0.5 * min(float(pts[:, 0].max() - pts[:, 0].min()), float(pts[:, 1].max() - pts[:, 1].min()))
     vmag_arr = arrays.get("velocity_magnitude")
+    ang_arr = arrays.get("flow_deviation_angle")
     return {
         "npz": str(out_path),
         "origin": list(origin),
@@ -179,6 +180,9 @@ def extract_watertight_plane_npz(
         "vmax": round(float(vmag_arr.max()), 4) if vmag_arr is not None else None,
         "p05": round(float(np.percentile(vmag_arr, 5)), 4) if vmag_arr is not None else None,
         "p95": round(float(np.percentile(vmag_arr, 95)), 4) if vmag_arr is not None else None,
+        "angle_mean": round(float(ang_arr.mean()), 2) if ang_arr is not None else None,
+        "angle_max": round(float(ang_arr.max()), 2) if ang_arr is not None else None,
+        "angle_pct_le_15": round(float(100.0 * np.mean(ang_arr <= 15.0)), 2) if ang_arr is not None else None,
     }
 
 
@@ -1138,3 +1142,189 @@ def render_ultrasonic_gallery_3d(
         out_pngs[key] = str(p_out)
 
     return out_pngs
+
+
+def compute_case_cache_key(case_path: str | Path, spec: dict[str, Any]) -> str:
+    """Fast, deterministic 16-char content-addressed cache key from case+data metadata & extraction spec."""
+    import hashlib
+    import json
+
+    cas = Path(case_path).resolve()
+    dat = cas.with_name(cas.name.replace(".cas.h5", ".dat.h5"))
+    h = hashlib.sha256()
+    for p in (cas, dat):
+        if p.is_file():
+            st = p.stat()
+            h.update(f"{p.name}:{st.st_size}:{st.st_mtime_ns}:".encode("utf-8"))
+            with p.open("rb") as fh:
+                h.update(fh.read(65536))
+    h.update(json.dumps(spec, sort_keys=True, default=str).encode("utf-8"))
+    return h.hexdigest()[:16]
+
+
+def _equal_area_points_2d(
+    cx: float, cy: float, r: float, angle_deg: float, n_rings: int = 4, *, full_diameter: bool = True
+) -> list[list[float]]:
+    ang = float(np.radians(angle_deg))
+    dx, dy = float(np.cos(ang)), float(np.sin(ang))
+    radii = [r * float(np.sqrt((2 * k - 1) / (2 * n_rings))) for k in range(1, n_rings + 1)]
+    pts: list[list[float]] = []
+    if full_diameter:
+        for rv in reversed(radii):
+            pts.append([round(cx - rv * dx, 4), round(cy - rv * dy, 4)])
+    for rv in radii:
+        pts.append([round(cx + rv * dx, 4), round(cy + rv * dy, 4)])
+    return pts
+
+
+def _area_weighted_slice_means(npz_path: Path) -> tuple[float, float, np.ndarray, np.ndarray]:
+    d = np.load(npz_path)
+    xy = d["vertices"][:, :2]
+    vmag = d["velocity_magnitude"]
+    vz = d["vectors"][:, 2]
+    tris = d["connectivity"].reshape(-1, 4)[:, 1:4]
+    p0, p1, p2 = xy[tris[:, 0]], xy[tris[:, 1]], xy[tris[:, 2]]
+    areas = 0.5 * np.abs((p1[:, 0] - p0[:, 0]) * (p2[:, 1] - p0[:, 1]) - (p2[:, 0] - p0[:, 0]) * (p1[:, 1] - p0[:, 1]))
+    tri_v = (vmag[tris[:, 0]] + vmag[tris[:, 1]] + vmag[tris[:, 2]]) / 3.0
+    tri_vz = (vz[tris[:, 0]] + vz[tris[:, 1]] + vz[tris[:, 2]]) / 3.0
+    a_sum = max(float(np.sum(areas)), 1e-12)
+    return float(np.sum(areas * tri_v) / a_sum), float(np.sum(areas * tri_vz) / a_sum), xy, vmag
+
+
+def extract_suite_cache(
+    case_path: str | Path,
+    cache_root: str | Path,
+    spec: dict[str, Any],
+    *,
+    force: bool = False,
+) -> dict[str, Any]:
+    """Layer-1 content-addressed extractor: loads CFF once, saves slices/assets/metrics, returns manifest."""
+    import csv
+    import json
+    import time
+    from scipy.spatial import cKDTree
+
+    cas = Path(case_path).resolve()
+    key = compute_case_cache_key(cas, spec)
+    cache_dir = Path(cache_root).resolve() / key
+    manifest_path = cache_dir / "manifest.json"
+    if manifest_path.is_file() and not force:
+        manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+        manifest["cache_hit"] = True
+        manifest["extract_elapsed_s"] = 0.0
+        return manifest
+
+    t0 = time.perf_counter()
+    slices_dir = cache_dir / "slices"
+    assets_dir = cache_dir / "assets"
+    data_dir = cache_dir / "data"
+    for d in (slices_dir, assets_dir, data_dir):
+        d.mkdir(parents=True, exist_ok=True)
+
+    cam_az = float(spec.get("camera_azimuth_deg", 62.0))
+    z_levels = [float(z) for z in spec.get("z_levels", [25.0, 45.0, 65.0, 85.0, 105.0, 125.0, 145.0, 165.0, 185.0])]
+    us_z = float(spec.get("featured_z", 45.0))
+    us_h = float(spec.get("ultrasonic_height", 10.0))
+    zoom_ranges = [tuple(r) for r in spec.get("streamline_zoom_ranges", [(162.0, 182.0), (76.0, 96.0), (0.0, 32.0)])]
+    elbow_range = tuple(spec.get("elbow_z_range", (0.0, 32.0)))
+
+    vol, shell = load_cff_volume(cas)
+
+    slice_meta: list[dict[str, Any]] = []
+    for zv in z_levels:
+        rec = extract_watertight_plane_npz(
+            vol, shell, origin=(0.0, 0.0, zv), normal=(0.0, 0.0, 1.0),
+            out_npz=slices_dir / f"slice_z{int(zv)}.npz",
+        )
+        slice_meta.append(rec)
+
+    extract_axial_slice_npz(vol, shell, origin=(0.0, 0.0, 100.0), normal=(0.0, 1.0, 0.0), out_npz=slices_dir / "axial_y0.npz", grid_spacing_u=0.12, grid_spacing_v=0.45)
+    extract_axial_slice_npz(vol, shell, origin=(0.0, 0.0, 100.0), normal=(1.0, 0.0, 0.0), out_npz=slices_dir / "axial_x0.npz", grid_spacing_u=0.12, grid_spacing_v=0.45)
+
+    us_0_d0 = extract_acoustic_plane_npz(vol, shell, z_center=us_z, angle_deg=0.0, offset_d_frac=0.0, plane_height=us_h, out_npz=slices_dir / "us_0_d0.npz")
+    us_90_d0 = extract_acoustic_plane_npz(vol, shell, z_center=us_z, angle_deg=90.0, offset_d_frac=0.0, plane_height=us_h, out_npz=slices_dir / "us_90_d0.npz")
+    us_gj_planes = [
+        extract_acoustic_plane_npz(vol, shell, z_center=us_z, angle_deg=0.0, offset_d_frac=d_frac, plane_height=us_h, out_npz=slices_dir / f"us_0_{tag}.npz")
+        for tag, d_frac in [("m809", -0.809017), ("m309", -0.309017), ("p309", +0.309017), ("p809", +0.809017)]
+    ]
+
+    loc_meta = render_studio_3d_locator(shell, z_levels, assets_dir / "locator_3d.png", window_size=(900, 1800), camera_azimuth_deg=cam_az)
+    us_3d_pngs = render_ultrasonic_gallery_3d(shell, us_z, assets_dir, plane_height=us_h, camera_azimuth_deg=cam_az)
+    stream_meta = render_streamlines_3d(
+        vol, shell, assets_dir, zoom_z_ranges=zoom_ranges,
+        vmin=0.0, vmax=24.0, cmap="viridis", n_seeds=84, tube_radius=0.14, camera_azimuth_deg=cam_az,
+    )
+    mesh_meta = render_mesh_zoom_3d(vol, shell, assets_dir, slice_z=us_z, elbow_z_range=elbow_range, camera_azimuth_deg=cam_az)
+
+    # Compute Pitot 8-scheme elevation errors + Gauss-Jacobi ultrasonic errors
+    pitot_schemes = [
+        ("0° single-radius (4-pt)", "r0", [(0.0, 4, False)], False),
+        ("90° single-radius (4-pt)", "r90", [(90.0, 4, False)], False),
+        ("180° single-radius (4-pt)", "r180", [(180.0, 4, False)], False),
+        ("270° single-radius (4-pt)", "r270", [(270.0, 4, False)], False),
+        ("Primary 0°–180° (8-pt)", "p0", [(0.0, 4, True)], False),
+        ("Secondary 90°–270° (8-pt)", "p90", [(90.0, 4, True)], False),
+        ("8-pt cross (0°/90°)", "c8", [(0.0, 2, True), (90.0, 2, True)], True),
+        ("16-pt cross (0°/90°)", "c16", [(0.0, 4, True), (90.0, 4, True)], True),
+    ]
+    err_table: list[dict[str, float]] = []
+    err_by_key: dict[str, list[float]] = {k: [] for _, k, _, _ in pitot_schemes}
+    vz_true_z45 = 18.0
+    for meta in slice_meta:
+        zv = float(meta["origin"][2])
+        cx_z, cy_z, rad_z = meta["center"][0], meta["center"][1], meta["radius"]
+        u_true, vz_true, xy_z, vm_z = _area_weighted_slice_means(Path(meta["npz"]))
+        if abs(zv - us_z) < 0.5:
+            vz_true_z45 = vz_true
+        tree_z = cKDTree(xy_z)
+        row: dict[str, float] = {"z_m": zv, "u_true": round(u_true, 4)}
+        for _, key_s, spec_list, _ in pitot_schemes:
+            pts_s: list[list[float]] = []
+            for ang, n_r, full_d in spec_list:
+                pts_s.extend(_equal_area_points_2d(cx_z, cy_z, rad_z * 0.96, ang, n_rings=n_r, full_diameter=full_d))
+            _, nn = tree_z.query(np.asarray(pts_s, dtype=np.float64), k=1)
+            rel_pct = 100.0 * (float(np.mean(vm_z[nn])) - u_true) / max(u_true, 1e-12)
+            row[key_s] = round(rel_pct, 3)
+            err_by_key[key_s].append(rel_pct)
+        err_table.append(row)
+
+    rms_by_key = {k: round(float(np.sqrt(np.mean(np.square(vals)))), 2) for k, vals in err_by_key.items()}
+    err_csv = data_dir / "pitot_elevation_errors.csv"
+    with err_csv.open("w", newline="", encoding="utf-8") as fh:
+        writer = csv.DictWriter(fh, fieldnames=["z_m", "u_true"] + [k for _, k, _, _ in pitot_schemes])
+        writer.writeheader()
+        writer.writerows(err_table)
+
+    us_err_0 = 100.0 * (us_0_d0["v_path_asc"] - vz_true_z45) / max(vz_true_z45, 1e-12)
+    us_err_90 = 100.0 * (us_90_d0["v_path_asc"] - vz_true_z45) / max(vz_true_z45, 1e-12)
+    gj_w = [0.13820, 0.36180, 0.36180, 0.13820]
+    v_us_4path = sum(w * p["v_path_xavg"] for w, p in zip(gj_w, us_gj_planes))
+    us_err_4path = 100.0 * (v_us_4path - vz_true_z45) / max(vz_true_z45, 1e-12)
+
+    manifest: dict[str, Any] = {
+        "cache_key": key,
+        "cache_dir": str(cache_dir),
+        "cache_hit": False,
+        "extract_elapsed_s": round(time.perf_counter() - t0, 2),
+        "case_path": str(cas),
+        "camera_azimuth_deg": cam_az,
+        "z_levels": z_levels,
+        "featured_z": us_z,
+        "slice_meta": slice_meta,
+        "locator_meta": loc_meta,
+        "stream_meta": stream_meta,
+        "mesh_meta": mesh_meta,
+        "us_3d_pngs": us_3d_pngs,
+        "us_planes": {"d0_0deg": us_0_d0, "d0_90deg": us_90_d0, "gj_p309": us_gj_planes[2]},
+        "pitot_rms_errors_pct": rms_by_key,
+        "pitot_error_max_abs": max(abs(v) for vals in err_by_key.values() for v in vals),
+        "pitot_errors_csv": str(err_csv),
+        "ultrasonic_z45_errors_pct": {
+            "single_0deg": round(us_err_0, 2),
+            "single_90deg": round(us_err_90, 2),
+            "four_path_gauss_jacobi_x": round(us_err_4path, 2),
+        },
+        "max_radius_error_frac": max(m["radius_error_frac"] for m in slice_meta),
+    }
+    manifest_path.write_text(json.dumps(manifest, indent=2), encoding="utf-8")
+    return manifest

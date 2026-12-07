@@ -143,12 +143,10 @@ def export_captions_md(
     panels: list[dict[str, Any]],
     journal_preset: str | None = None,
 ) -> Path:
-    """Write or append an Elsevier-style separate captions Markdown file."""
+    """Idempotently upsert an Elsevier-style separate captions Markdown entry by figure stem."""
     out_path = out_path.resolve()
     out_path.parent.mkdir(parents=True, exist_ok=True)
-    lines: list[str] = []
-    if not out_path.exists():
-        lines.append("# Figure Captions (Separate Submission List)\n")
+    header = "# Figure Captions (Separate Submission List)\n"
     error_defs: list[str] = []
     for p in panels:
         if p.get("kind") == "curve":
@@ -160,7 +158,33 @@ def export_captions_md(
     if error_defs:
         body = f"{body} Uncertainty/error bars: {'; '.join(error_defs)}."
     preset_tag = f" *(preset: `{journal_preset}`)*" if journal_preset else ""
-    lines.append(f"- **{stem}**{preset_tag}: {body}\n")
-    with out_path.open("a", encoding="utf-8") as handle:
-        handle.writelines(lines)
+    new_line = f"- **{stem}**{preset_tag}: {body}\n"
+    prefix = f"- **{stem}**"
+
+    existing: list[str] = []
+    if out_path.exists():
+        existing = out_path.read_text(encoding="utf-8").splitlines(keepends=True)
+
+    # Deduplicate any legacy repeated entries for the same stem while preserving order
+    kept: list[str] = []
+    replaced = False
+    for line in existing:
+        if line.startswith("#"):
+            if not kept:
+                kept.append(line if line.endswith("\n") else line + "\n")
+            continue
+        if line.startswith(prefix) and (len(line) == len(prefix) or line[len(prefix)] in (" ", ":", "*")):
+            if not replaced:
+                kept.append(new_line)
+                replaced = True
+            continue
+        if line.strip():
+            kept.append(line if line.endswith("\n") else line + "\n")
+
+    if not kept or not kept[0].startswith("#"):
+        kept.insert(0, header)
+    if not replaced:
+        kept.append(new_line)
+
+    out_path.write_text("".join(kept), encoding="utf-8")
     return out_path
