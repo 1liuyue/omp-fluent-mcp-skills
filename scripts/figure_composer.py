@@ -22,7 +22,7 @@ import matplotlib
 matplotlib.use("Agg")
 from matplotlib.cm import ScalarMappable
 from matplotlib.collections import LineCollection
-from matplotlib.colors import LinearSegmentedColormap, LogNorm, Normalize, SymLogNorm, TwoSlopeNorm
+from matplotlib.colors import BoundaryNorm, LinearSegmentedColormap, LogNorm, Normalize, SymLogNorm, TwoSlopeNorm
 import matplotlib.image as mpimg
 from matplotlib.patches import Rectangle
 import matplotlib.pyplot as plt
@@ -38,8 +38,22 @@ from _viz_common import (  # noqa: E402
     build_gif_palette_image as _build_gif_palette_image,
     canonical_unit as _canonical_unit,
     count_duplicate_vertices as _count_duplicate_vertices,
+    fast_triangulate_faces as _fast_triangulate_faces,
     reject_banned_cmap as _reject_banned_cmap,
+    spatial_poisson_subsample as _spatial_poisson_subsample,
     weld_vertex_indices as _weld_vertex_indices,
+)
+from _figkit import (  # noqa: E402
+    ARCHETYPES,
+    JOURNAL_PRESETS,
+    MM_PER_INCH,
+    draw_annotation_layer,
+    draw_callout_connectors,
+    draw_highlight_boxes,
+    draw_table_grid,
+    export_captions_md,
+    infer_category_from_panels,
+    place_smart_clabels,
 )
 
 CATEGORIES: dict[str, set[str]] = {
@@ -52,30 +66,10 @@ CATEGORIES: dict[str, set[str]] = {
 }
 LAYERS = {"contour", "isoline", "streamline", "vector", "interface", "annotation", "isosurface"}
 CURVE_KINDS = {"xy", "scatter", "bar", "histogram", "spectrum"}
-SUPPORTED_FORMATS = ("png", "pdf", "svg", "tiff", "tif")
+SUPPORTED_FORMATS = ("png", "pdf", "eps", "svg", "tiff", "tif")
 OKABE_ITO = ("#0072B2", "#D55E00", "#009E73", "#CC79A7", "#E69F00", "#56B4E9", "#000000", "#F0E442")
 REDUNDANT_LINESTYLES = ("-", "--", "-.", ":", (0, (5, 1)), (0, (3, 1, 1, 1)))
 REDUNDANT_MARKERS = ("o", "s", "^", "D", "v", "P")
-JOURNAL_PRESETS: dict[str, dict[str, Any]] = {
-    "nature-1col": {"print_inches": [3.50, 2.65], "dpi": 600, "panel_label_style": "lower", "min_font_pt": 5.0},
-    "nature-1.5col": {"print_inches": [4.72, 3.30], "dpi": 600, "panel_label_style": "lower", "min_font_pt": 5.0},
-    "nature-2col": {"print_inches": [7.20, 4.20], "dpi": 600, "panel_label_style": "lower", "min_font_pt": 5.0},
-    "science-1col": {"print_inches": [2.25, 2.00], "dpi": 600, "panel_label_style": "upper", "min_font_pt": 5.0},
-    "science-1.5col": {"print_inches": [4.76, 3.20], "dpi": 600, "panel_label_style": "upper", "min_font_pt": 5.0},
-    "science-2col": {"print_inches": [7.24, 4.20], "dpi": 600, "panel_label_style": "upper", "min_font_pt": 5.0},
-    "elsevier-1col": {"print_inches": [3.54, 2.65], "dpi": 600, "panel_label_style": "paren_lower", "min_font_pt": 6.0},
-    "elsevier-1.5col": {"print_inches": [5.51, 3.67], "dpi": 600, "panel_label_style": "paren_lower", "min_font_pt": 6.0},
-    "elsevier-2col": {"print_inches": [7.48, 4.50], "dpi": 600, "panel_label_style": "paren_lower", "min_font_pt": 6.0},
-    "asme-1col": {"print_inches": [3.25, 2.50], "dpi": 600, "panel_label_style": "paren_lower", "min_font_pt": 6.0},
-    "asme-2col": {"print_inches": [6.75, 4.10], "dpi": 600, "panel_label_style": "paren_lower", "min_font_pt": 6.0},
-    "thesis-cn": {
-        "print_inches": [5.71, 3.80],
-        "dpi": 600,
-        "panel_label_style": "paren_lower",
-        "min_font_pt": 6.5,
-        "font_sans": ["Microsoft YaHei", "SimHei", "Arial", "DejaVu Sans"],
-    },
-}
 
 
 def _required(mapping: dict[str, Any], key: str) -> Any:
@@ -179,6 +173,8 @@ def _build_norm(
     symmetric_range: bool = True,
     explicit_range: list[float] | tuple[float, float] | None = None,
     nice_range: bool = True,
+    discrete_levels: int | None = None,
+    boundaries: list[float] | tuple[float, ...] | None = None,
     render_warnings: list[str] | None = None,
 ) -> Normalize:
     has_explicit = explicit_range is not None and len(explicit_range) == 2
@@ -202,6 +198,11 @@ def _build_norm(
         if not has_explicit and symmetric_range:
             lo, hi = -max_abs, max_abs
         return SymLogNorm(linthresh=lt, linscale=float(linscale), vmin=lo, vmax=hi, base=10)
+    if boundaries is not None and len(boundaries) >= 2:
+        b_arr = np.asarray([float(v) for v in boundaries], dtype=float)
+        if np.any(np.diff(b_arr) <= 0.0):
+            raise ValueError(f"boundaries must be strictly increasing, got {boundaries!r}")
+        return BoundaryNorm(b_arr, ncolors=256, clip=False)
     if center_zero or vcenter is not None:
         vc = 0.0 if vcenter is None else float(vcenter)
         if not has_explicit and symmetric_range:
@@ -211,16 +212,24 @@ def _build_norm(
             lo, hi = vc - half, vc + half
         elif not has_explicit and nice_range and hi > lo:
             lo, hi, _ = _nice_bounds(lo, hi)
+        if discrete_levels is not None and int(discrete_levels) >= 2 and hi > lo:
+            b_arr = np.linspace(lo, hi, int(discrete_levels) + 1)
+            return BoundaryNorm(b_arr, ncolors=256, clip=False)
         if lo < vc < hi:
             return TwoSlopeNorm(vmin=lo, vcenter=vc, vmax=hi)
         _append_warning(render_warnings, "center_zero_outside_data_range")
     elif not has_explicit and nice_range and hi > lo:
         lo, hi, _ = _nice_bounds(lo, hi)
+    if discrete_levels is not None and int(discrete_levels) >= 2 and hi > lo:
+        b_arr = np.linspace(lo, hi, int(discrete_levels) + 1)
+        return BoundaryNorm(b_arr, ncolors=256, clip=False)
     return Normalize(lo, hi)
 
 
 def _contour_levels_for_norm(norm: Normalize, vmin: float, vmax: float, n_levels: int) -> np.ndarray:
-    """Compute monotonic contour levels matching linear, LogNorm, or SymLogNorm."""
+    """Compute monotonic contour levels matching linear, BoundaryNorm, LogNorm, or SymLogNorm."""
+    if isinstance(norm, BoundaryNorm):
+        return np.asarray(norm.boundaries, dtype=float)
     n = max(2, int(n_levels))
     if isinstance(norm, LogNorm):
         return np.geomspace(max(vmin, 1e-30), vmax, n)
@@ -289,8 +298,8 @@ def _load_npz_surface(path: Path, plane: str) -> dict[str, Any]:
         flat = np.asarray(handle["connectivity"], dtype=int)
         ix, iy, resolved_plane = _plane_axes(pts, plane)
         xy = pts[:, [ix, iy]]
-        poly, triangles = _triangulate_pyvista(pts, flat)
-        n_pts, n_cells = len(pts), poly.n_cells
+        triangles, n_cells = _fast_triangulate_faces(pts, flat)
+        n_pts = len(pts)
         fields: dict[str, np.ndarray] = {}
         interpolated = False
         for name in files - {"vertices", "connectivity"}:
@@ -353,7 +362,7 @@ def _load_json_surface(path: Path) -> dict[str, Any]:
     if not count_faces:
         raise ValueError(f"No faces: {path}")
     points = np.column_stack((xy, np.zeros(len(xy))))
-    _, triangles = _triangulate_pyvista(points, flat)
+    triangles, _ = _fast_triangulate_faces(points, flat)
     fields: dict[str, np.ndarray] = {}
     for name, value in data.items():
         if name in {"xy", "faces", "surface", "source"}:
@@ -541,7 +550,13 @@ def validate_recipe(
     model = recipe.get("output_model", "drawn")
     if model != "drawn":
         raise ValueError("figure_composer renders drawn figures only; native uses Fluent GUI and screenshot")
-    category = _required(recipe, "category")
+    panels = _required(recipe, "panels")
+    if not isinstance(panels, list) or not panels:
+        raise ValueError("panels must be a nonempty list")
+    archetype = recipe.get("archetype")
+    if archetype is not None and str(archetype) not in ARCHETYPES:
+        raise ValueError(f"Unknown archetype {archetype!r}; expected {sorted(ARCHETYPES)}")
+    category = recipe.get("category") or infer_category_from_panels(panels)
     if category not in CATEGORIES:
         raise ValueError(f"Unknown category {category}")
     source = recipe.get("source")
@@ -550,20 +565,18 @@ def validate_recipe(
             if key in source and not (base / source[key]).resolve().is_file() and not Path(source[key]).is_file():
                 raise FileNotFoundError(f"Source {key} does not exist: {source[key]}")
 
-    panels = _required(recipe, "panels")
-    if not isinstance(panels, list) or not panels:
-        raise ValueError("panels must be a nonempty list")
     kinds = [p.get("kind") for p in panels]
     if any(k not in CATEGORIES[category] for k in kinds):
         raise ValueError(f"Panel kinds {kinds} incompatible with category {category}")
-    if category in {"A", "B"} and len(panels) != 1:
-        raise ValueError(f"Category {category} requires one panel")
-    if category in {"C", "E"} and len(panels) < 2:
-        raise ValueError(f"Category {category} requires multiple panels")
-    if category == "D" and not (any(k in {"visual", "image"} for k in kinds) and "curve" in kinds):
-        raise ValueError("Category D requires at least one visual/image panel and one curve panel")
-    if category == "F" and (not recipe.get("analysis_purpose") or len(panels) < 2):
-        raise ValueError("Category F requires analysis_purpose and at least two panels")
+    if recipe.get("category"):
+        if category in {"A", "B"} and len(panels) != 1:
+            raise ValueError(f"Category {category} requires one panel")
+        if category in {"C", "E"} and len(panels) < 2:
+            raise ValueError(f"Category {category} requires multiple panels")
+        if category == "D" and not (any(k in {"visual", "image"} for k in kinds) and "curve" in kinds):
+            raise ValueError("Category D requires at least one visual/image panel and one curve panel")
+        if category == "F" and (not recipe.get("analysis_purpose") or len(panels) < 2):
+            raise ValueError("Category F requires analysis_purpose and at least two panels")
 
     shared_units: dict[str, set[str]] = {}
     vector_scales: list[float | None] = []
@@ -676,39 +689,41 @@ def infer_layout(count: int, request: dict[str, Any] | None = None) -> tuple[int
 
 def _spatial_2d_subsample(x: np.ndarray, y: np.ndarray, stride: float) -> np.ndarray:
     """Deterministic Poisson-disk greedy thinning enforcing pairwise distance >= stride."""
-    step = float(stride)
-    if not math.isfinite(step) or step <= 0.0:
-        raise ValueError(f"spatial_stride must be positive finite, got {stride!r}")
-    pts = np.column_stack((x, y))
-    n = len(pts)
-    if n == 0:
-        return np.empty(0, dtype=int)
-    rng = np.random.default_rng(0)
-    order = rng.permutation(n)
-    inv = 1.0 / step
-    thresh2 = step * step * (1.0 - 1e-12)
-    grid: dict[tuple[int, int], list[int]] = {}
-    selected: list[int] = []
-    for raw_idx in order:
-        idx = int(raw_idx)
-        px, py = float(pts[idx, 0]), float(pts[idx, 1])
-        gx, gy = math.floor(px * inv), math.floor(py * inv)
-        conflict = False
-        for dx in (-1, 0, 1):
-            for dy in (-1, 0, 1):
-                for cand in grid.get((gx + dx, gy + dy), ()):
-                    cx, cy = float(pts[cand, 0]), float(pts[cand, 1])
-                    if (px - cx) ** 2 + (py - cy) ** 2 < thresh2:
-                        conflict = True
-                        break
-                if conflict:
-                    break
-            if conflict:
-                break
-        if not conflict:
-            selected.append(idx)
-            grid.setdefault((gx, gy), []).append(idx)
-    return np.sort(np.asarray(selected, dtype=int))
+    return _spatial_poisson_subsample(np.column_stack((x, y)), stride)
+
+
+def _cached_boundary_bundle(surface: dict[str, Any], xy_plot: np.ndarray) -> tuple[np.ndarray, np.ndarray, Any]:
+    """Lazily compute and cache boundary edges, unique boundary points, and cKDTree per surface."""
+    b_edges = surface.get("_boundary_edges")
+    if b_edges is None:
+        b_edges = _boundary_edges(surface["triangles"], surface["xy"])
+        surface["_boundary_edges"] = b_edges
+    if b_edges.size == 0:
+        return b_edges, np.empty((0, 2), dtype=float), None
+    b_node_ids = surface.get("_boundary_node_ids")
+    if b_node_ids is None:
+        b_node_ids = np.unique(b_edges)
+        surface["_boundary_node_ids"] = b_node_ids
+    b_pts = xy_plot[b_node_ids]
+    same_xy = xy_plot is surface["xy"]
+    if same_xy:
+        b_tree = surface.get("_boundary_tree")
+        if b_tree is None:
+            try:
+                from scipy.spatial import cKDTree  # type: ignore
+
+                b_tree = cKDTree(b_pts)
+                surface["_boundary_tree"] = b_tree
+            except ImportError:
+                b_tree = None
+        return b_edges, b_pts, b_tree
+    try:
+        from scipy.spatial import cKDTree  # type: ignore
+
+        b_tree = cKDTree(b_pts)
+    except ImportError:
+        b_tree = None
+    return b_edges, b_pts, b_tree
 
 
 def _boundary_edges(triangles: np.ndarray, xy: np.ndarray | None = None) -> np.ndarray:
@@ -942,6 +957,11 @@ def _detect_layout_overlaps(fig, named_artists: list[tuple[str, Any]]) -> list[d
     return overlaps
 
 
+def _cbar_key(field_name: str, unit: Any, layer: dict[str, Any], panel: dict[str, Any]) -> tuple[str, str, str]:
+    grp = str(layer.get("colorbar_group") or panel.get("colorbar_group") or "")
+    return (str(field_name), _canonical_unit(unit), grp)
+
+
 def _draw_visual(
     ax,
     panel: dict[str, Any],
@@ -956,88 +976,25 @@ def _draw_visual(
     is_last_vector_panel: bool = False,
     tracked_artists: list[tuple[str, Any]] | None = None,
     panel_index: int = 0,
-) -> list[tuple[tuple[str, str], Any, dict[str, Any]]]:
+) -> list[tuple[tuple[str, str, str], Any, dict[str, Any]]]:
     first_xy_plot = None
     first_triangles = None
-    bars: list[tuple[tuple[str, str], Any, dict[str, Any]]] = []
+    first_surface = None
+    last_contour_cmap = None
+    last_contour_norm = None
+    bars: list[tuple[tuple[str, str, str], Any, dict[str, Any]]] = []
     rendered_layers: list[dict[str, Any]] = []
     for l_idx, layer in enumerate(panel["layers"]):
         kind = layer["type"]
         if kind == "annotation":
-            label_bbox = dict(boxstyle="round,pad=0.18", facecolor="white", edgecolor="none", alpha=0.84) if layer.get("bbox", True) else None
-            if "line" in layer:
-                points = np.asarray(layer["line"], dtype=float)
-                ax.plot(
-                    points[:, 0],
-                    points[:, 1],
-                    color=layer.get("color", "#111111"),
-                    ls=layer.get("ls", "--"),
-                    lw=_check_linewidth(layer.get("lw"), 1.3, render_warnings),
-                    zorder=5,
-                )
-                if layer.get("label"):
-                    pos = points.mean(axis=0)
-                    offset = layer.get("offset", (0.0, 0.0))
-                    txt = ax.text(
-                        float(pos[0]) + float(offset[0]),
-                        float(pos[1]) + float(offset[1]),
-                        layer["label"],
-                        color=layer.get("text_color", layer.get("color", "#111111")),
-                        fontsize=float(layer.get("fontsize", 7.5)),
-                        fontweight=layer.get("fontweight", "bold"),
-                        ha=layer.get("ha", "center"),
-                        va=layer.get("va", "center"),
-                        bbox=label_bbox,
-                        zorder=6,
-                    )
-                    if tracked_artists is not None:
-                        tracked_artists.append((f"panel_{panel_index}_ann_{l_idx}", txt))
-            elif "rect" in layer:
-                rx, ry, rw, rh = [float(v) for v in layer["rect"]]
-                ax.add_patch(
-                    Rectangle(
-                        (rx, ry),
-                        rw,
-                        rh,
-                        fill=False,
-                        edgecolor=layer.get("color", "#111111"),
-                        linewidth=_check_linewidth(layer.get("lw"), 1.0, render_warnings),
-                        linestyle=layer.get("ls", "--"),
-                        zorder=6,
-                    )
-                )
-                if layer.get("label"):
-                    lx, ly = [float(v) for v in layer.get("label_xy", (rx, ry))]
-                    off = layer.get("offset", (0.0, 0.0))
-                    txt = ax.text(
-                        lx + float(off[0]),
-                        ly + float(off[1]),
-                        layer["label"],
-                        color=layer.get("text_color", layer.get("color", "#111111")),
-                        fontsize=float(layer.get("fontsize", 7.5)),
-                        fontweight=layer.get("fontweight", "bold"),
-                        ha=layer.get("ha", "left"),
-                        va=layer.get("va", "bottom"),
-                        bbox=label_bbox,
-                        zorder=6,
-                    )
-                    if tracked_artists is not None:
-                        tracked_artists.append((f"panel_{panel_index}_ann_{l_idx}", txt))
-            elif "text" in layer and "xy" in layer:
-                txt = ax.text(
-                    float(layer["xy"][0]),
-                    float(layer["xy"][1]),
-                    layer["text"],
-                    color=layer.get("color", "#111111"),
-                    fontsize=float(layer.get("fontsize", 7.5)),
-                    fontweight=layer.get("fontweight", "bold"),
-                    ha=layer.get("ha", "left"),
-                    va=layer.get("va", "center"),
-                    bbox=label_bbox,
-                    zorder=6,
-                )
-                if tracked_artists is not None:
-                    tracked_artists.append((f"panel_{panel_index}_ann_{l_idx}", txt))
+            draw_annotation_layer(
+                ax,
+                layer,
+                check_linewidth=lambda raw, default: _check_linewidth(raw, default, render_warnings),
+                tracked_artists=tracked_artists,
+                panel_index=panel_index,
+                layer_index=l_idx,
+            )
             continue
         plane = layer.get("plane", panel.get("plane", "auto"))
         data = load_surface((base / layer["data"]).resolve(), plane=plane, cache=cache)
@@ -1049,12 +1006,18 @@ def _draw_visual(
         if first_xy_plot is None:
             first_xy_plot = xy_plot
             first_triangles = data["triangles"]
+            first_surface = data
         x, y = xy_plot.T
-        mesh = tri.Triangulation(x, y, data["triangles"])
+        if xy_plot is data["xy"] and "_tri" in data:
+            mesh = data["_tri"]
+        else:
+            mesh = tri.Triangulation(x, y, data["triangles"])
+            if xy_plot is data["xy"]:
+                data["_tri"] = mesh
         color = layer.get("color", "black")
         if kind == "contour":
             field = _field(data, layer["field"])
-            key = (layer["field"], _canonical_unit(layer.get("unit")))
+            key = _cbar_key(layer["field"], layer.get("unit"), layer, panel)
             norm = norms.get(key) or _build_norm(
                 float(field.min()),
                 float(field.max()),
@@ -1066,6 +1029,8 @@ def _draw_visual(
                 vcenter=layer.get("vcenter"),
                 symmetric_range=bool(layer.get("symmetric_range", True)),
                 explicit_range=layer.get("range"),
+                discrete_levels=layer.get("discrete_levels", style.get("discrete_levels")),
+                boundaries=layer.get("boundaries", style.get("boundaries")),
                 render_warnings=render_warnings,
             )
             raw_cmap = str(layer.get("cmap", style.get("cmap", "viridis"))).strip()
@@ -1093,6 +1058,8 @@ def _draw_visual(
                 )
             if rast:
                 artist.set_rasterized(True)
+            last_contour_cmap = cmap_obj
+            last_contour_norm = norm
             bars.append((key, artist, layer))
             rendered_layers.append({
                 "kind": kind, "mesh": mesh, "field": field, "vmin": vmin, "vmax": vmax,
@@ -1118,56 +1085,19 @@ def _draw_visual(
                 kind == "isoline" and isinstance(levels, (list, tuple, np.ndarray)) and len(levels) <= 8
             )
             if want_clabel:
-                clabel_kw: dict[str, Any] = {
-                    "inline": True,
-                    "fontsize": float(layer.get("clabel_fontsize", 6.5)),
-                    "fmt": layer.get("clabel_fmt", "%.0f"),
-                }
-                if layer.get("clabel_color"):
-                    clabel_kw["colors"] = layer["clabel_color"]
-                if layer.get("clabel_manual"):
-                    clabel_kw["manual"] = [tuple(float(c) for c in pt) for pt in layer["clabel_manual"]]
-                elif panel.get("xlim") is not None or panel.get("ylim") is not None:
-                    px_lim = panel.get("xlim") or (float(x.min()), float(x.max()))
-                    py_lim = panel.get("ylim") or (float(y.min()), float(y.max()))
-                    xlo, xhi = min(float(px_lim[0]), float(px_lim[1])), max(float(px_lim[0]), float(px_lim[1]))
-                    ylo, yhi = min(float(py_lim[0]), float(py_lim[1])), max(float(py_lim[0]), float(py_lim[1]))
-                    pad_x = 0.08 * (xhi - xlo)
-                    pad_y = 0.08 * (yhi - ylo)
-                    b_edges = _boundary_edges(data["triangles"], xy_plot)
-                    b_pts = xy_plot[np.unique(b_edges)] if b_edges.size else np.empty((0, 2), dtype=float)
-                    manual_pts: list[tuple[float, float]] = []
-                    for lvl_segs in getattr(cs, "allsegs", []):
-                        cands: list[np.ndarray] = []
-                        for seg in lvl_segs:
-                            arr = np.asarray(seg, dtype=float)
-                            if arr.ndim != 2 or arr.shape[0] < 3:
-                                continue
-                            inside = (
-                                (arr[:, 0] >= xlo + pad_x)
-                                & (arr[:, 0] <= xhi - pad_x)
-                                & (arr[:, 1] >= ylo + pad_y)
-                                & (arr[:, 1] <= yhi - pad_y)
-                            )
-                            if np.any(inside):
-                                cands.append(arr[inside])
-                        if not cands:
-                            continue
-                        pts = np.vstack(cands)
-                        edge_dist = np.minimum(
-                            np.minimum(pts[:, 0] - xlo, xhi - pts[:, 0]),
-                            np.minimum(pts[:, 1] - ylo, yhi - pts[:, 1]),
-                        )
-                        if b_pts.size:
-                            wall_dist = _min_distance_to_points(pts, b_pts)
-                            score = np.minimum(edge_dist, wall_dist)
-                        else:
-                            score = edge_dist
-                        best = pts[int(np.argmax(score))]
-                        manual_pts.append((float(best[0]), float(best[1])))
-                    if manual_pts:
-                        clabel_kw["manual"] = manual_pts
-                ax.clabel(cs, **clabel_kw)
+                _, b_pts, b_tree = _cached_boundary_bundle(data, xy_plot)
+                place_smart_clabels(
+                    ax,
+                    cs,
+                    x=x,
+                    y=y,
+                    boundary_pts=b_pts,
+                    boundary_tree=b_tree,
+                    layer=layer,
+                    panel=panel,
+                    bg_cmap=last_contour_cmap,
+                    bg_norm=last_contour_norm,
+                )
             rendered_layers.append({
                 "kind": kind, "mesh": mesh, "field": field, "levels": levels,
                 "color": color, "linewidth": iso_lw, "alpha": iso_alpha,
@@ -1204,10 +1134,13 @@ def _draw_visual(
                 cand_idx = cand_idx[(y[cand_idx] >= ylo + cy_pad) & (y[cand_idx] <= yhi - cy_pad)]
             margin = float(layer.get("boundary_margin", 0.0))
             if margin > 0.0:
-                b_edges = _boundary_edges(data["triangles"], data["xy"])
+                b_edges, b_pts, b_tree = _cached_boundary_bundle(data, data["xy"])
                 if b_edges.size:
-                    b_pts = data["xy"][np.unique(b_edges)]
-                    d_min = _min_distance_to_points(data["xy"][cand_idx], b_pts)
+                    d_min = (
+                        np.asarray(b_tree.query(data["xy"][cand_idx])[0], dtype=float)
+                        if b_tree is not None
+                        else _min_distance_to_points(data["xy"][cand_idx], b_pts)
+                    )
                     cand_idx = cand_idx[d_min >= margin]
                     if cand_idx.size == 0:
                         raise ValueError(f"boundary_margin={margin} removed all vector points on {panel.get('region')}")
@@ -1223,7 +1156,7 @@ def _draw_visual(
             color_field = layer.get("color_by")
             if color_field:
                 c_arr = _field(data, color_field)
-                key = (color_field, _canonical_unit(layer.get("unit")))
+                key = _cbar_key(color_field, layer.get("unit"), layer, panel)
                 norm = norms.get(key) or _build_norm(
                     float(c_arr.min()),
                     float(c_arr.max()),
@@ -1355,7 +1288,11 @@ def _draw_visual(
                 sl.arrows.set_alpha(alpha)
 
     if first_xy_plot is not None and first_triangles is not None and panel.get("outline", True):
-        b_edges = _boundary_edges(first_triangles, first_xy_plot)
+        b_edges, _, _ = (
+            _cached_boundary_bundle(first_surface, first_xy_plot)
+            if first_surface is not None
+            else (_boundary_edges(first_triangles, first_xy_plot), None, None)
+        )
         if b_edges.size:
             lc = LineCollection(
                 first_xy_plot[b_edges],
@@ -1366,7 +1303,36 @@ def _draw_visual(
             ax.add_collection(lc)
 
     ax.set_aspect("equal", adjustable="box")
-    ax.set(xlabel=panel.get("xlabel", "x"), ylabel=panel.get("ylabel", "y"))
+    axis_mode = str(panel.get("axis_mode") or style.get("axis_mode") or "default").strip().lower()
+    if axis_mode == "framed_minimal":
+        ax.set_xlabel("")
+        ax.set_ylabel("")
+        ax.tick_params(which="both", bottom=False, top=False, left=False, right=False, labelbottom=False, labelleft=False)
+        frame_col = str(panel.get("frame_color") or style.get("frame_color") or "#B0B7C0")
+        frame_lw = _check_linewidth(panel.get("frame_lw", style.get("frame_lw")), 0.6, render_warnings)
+        for sp in ax.spines.values():
+            sp.set_visible(True)
+            sp.set_edgecolor(frame_col)
+            sp.set_linewidth(frame_lw)
+    elif axis_mode == "left_only":
+        ax.set_xlabel("")
+        ax.set_ylabel(panel.get("ylabel", "z (m)"))
+        ax.tick_params(which="both", bottom=False, top=False, right=False, labelbottom=False, left=True, labelleft=True, direction="out", length=2.8, width=0.65)
+        for name, sp in ax.spines.items():
+            sp.set_visible(name == "left")
+            if name == "left":
+                sp.set_edgecolor("#1F2937")
+                sp.set_linewidth(0.75)
+    elif axis_mode in {"clean", "borderless", "off"}:
+        ax.set_xlabel("")
+        ax.set_ylabel("")
+        ax.tick_params(which="both", bottom=False, top=False, left=False, right=False, labelbottom=False, labelleft=False)
+        for sp in ax.spines.values():
+            sp.set_visible(False)
+    else:
+        ax.set(xlabel=panel.get("xlabel", "x"), ylabel=panel.get("ylabel", "y"))
+        if axis_mode == "boxed":
+            ax.tick_params(which="both", direction="in", top=True, right=True)
     if first_xy_plot is not None:
         xmin, xmax = float(first_xy_plot[:, 0].min()), float(first_xy_plot[:, 0].max())
         ymin, ymax = float(first_xy_plot[:, 1].min()), float(first_xy_plot[:, 1].max())
@@ -1409,18 +1375,41 @@ def _draw_image(
     style: dict[str, Any] | None = None,
     norms: dict | None = None,
     render_warnings: list[str] | None = None,
-) -> list[tuple[tuple[str, str], Any, dict[str, Any]]]:
+    tracked_artists: list[tuple[str, Any]] | None = None,
+    panel_index: int = 0,
+) -> list[tuple[tuple[str, str, str], Any, dict[str, Any]]]:
     img_path = (base / panel["path"]).resolve()
     arr = mpimg.imread(str(img_path))
     ax.imshow(arr)
-    ax.axis("off")
+    img_axis_mode = str(panel.get("axis_mode") or "off").strip().lower()
+    if img_axis_mode == "framed_minimal":
+        ax.tick_params(which="both", bottom=False, top=False, left=False, right=False, labelbottom=False, labelleft=False)
+        frame_col = str(panel.get("frame_color") or (style or {}).get("frame_color") or "#C0392B")
+        frame_lw = _check_linewidth(panel.get("frame_lw", (style or {}).get("frame_lw")), 0.85, render_warnings)
+        frame_ls = str(panel.get("frame_ls", "-"))
+        for sp in ax.spines.values():
+            sp.set_visible(True)
+            sp.set_edgecolor(frame_col)
+            sp.set_linewidth(frame_lw)
+            sp.set_linestyle(frame_ls)
+    else:
+        ax.axis("off")
+    for l_idx, ann in enumerate(panel.get("annotations") or []):
+        draw_annotation_layer(
+            ax,
+            ann,
+            check_linewidth=lambda raw, default: _check_linewidth(raw, default, render_warnings),
+            tracked_artists=tracked_artists,
+            panel_index=panel_index,
+            layer_index=l_idx,
+        )
     bars: list[tuple[tuple[str, str], Any, dict[str, Any]]] = []
     cb = panel.get("colorbar")
     if cb is not None:
         style = style or {}
         norms = norms or {}
         c_field = str(cb["field"])
-        key = (c_field, _canonical_unit(cb.get("unit")))
+        key = _cbar_key(c_field, cb.get("unit"), cb, panel)
         rng = [float(cb["range"][0]), float(cb["range"][1])]
         norm = norms.get(key) or _build_norm(
             rng[0],
@@ -1429,6 +1418,8 @@ def _draw_image(
             vcenter=cb.get("vcenter"),
             symmetric_range=bool(cb.get("symmetric_range", True)),
             explicit_range=rng,
+            discrete_levels=cb.get("discrete_levels", style.get("discrete_levels")),
+            boundaries=cb.get("boundaries", style.get("boundaries")),
             render_warnings=render_warnings,
         )
         raw_cmap = str(cb.get("cmap", style.get("cmap", "viridis"))).strip()
@@ -1621,18 +1612,60 @@ def _draw_curve(
         ax.set_ylim(*panel["ylim"])
     if panel.get("xlim"):
         ax.set_xlim(*panel["xlim"])
-    if panel.get("clean_spines", style.get("clean_spines", True)):
+    axis_mode = str(panel.get("axis_mode") or style.get("axis_mode") or "default").strip().lower()
+    if axis_mode == "boxed":
+        for sp in ax.spines.values():
+            sp.set_visible(True)
+        ax.tick_params(which="both", direction="in", top=True, right=True)
+    elif panel.get("clean_spines", style.get("clean_spines", True)):
         ax.spines["top"].set_visible(False)
         ax.spines["right"].set_visible(False)
     if panel.get("minor_ticks", style.get("minor_ticks", False)):
         ax.minorticks_on()
         ax.tick_params(which="minor", length=2.2, width=0.55)
+    for band in panel.get("reference_bands") or []:
+        ax.axhspan(
+            float(band["ymin"]),
+            float(band["ymax"]),
+            color=str(band.get("color", "#CBD5E1")),
+            alpha=float(band.get("alpha", 0.32)),
+            label=band.get("label"),
+            zorder=1,
+        )
+    for rline in panel.get("reference_lines") or []:
+        if "y" in rline:
+            ax.axhline(
+                float(rline["y"]),
+                color=str(rline.get("color", "#374151")),
+                linestyle=str(rline.get("ls", "--")),
+                linewidth=float(rline.get("lw", 0.8)),
+                label=rline.get("label"),
+                zorder=2,
+            )
+        elif "x" in rline:
+            ax.axvline(
+                float(rline["x"]),
+                color=str(rline.get("color", "#374151")),
+                linestyle=str(rline.get("ls", "--")),
+                linewidth=float(rline.get("lw", 0.8)),
+                label=rline.get("label"),
+                zorder=2,
+            )
+    curve_axis_mode = str(panel.get("axis_mode") or style.get("axis_mode") or "default").strip().lower()
+    if curve_axis_mode == "boxed":
+        for sp in ax.spines.values():
+            sp.set_visible(True)
+            sp.set_linewidth(0.8)
+            sp.set_edgecolor("#1F2937")
+        ax.tick_params(which="both", direction="in", top=True, right=True, length=3.2, width=0.65)
     ax.grid(alpha=0.22, linestyle="--", linewidth=0.55)
-    if any(s.get("label") for s in panel["series"]):
+    if any(s.get("label") for s in panel["series"]) or any(b.get("label") for b in (panel.get("reference_bands") or [])):
         leg_kw: dict[str, Any] = {
             "loc": panel.get("legend_loc", "best"),
             "frameon": True,
-            "framealpha": 0.88,
+            "framealpha": 0.90,
+            "fontsize": float(panel.get("legend_fontsize", 6.8)),
+            "ncol": int(panel.get("legend_ncol", 1)),
         }
         if panel.get("legend_bbox") is not None:
             leg_kw["bbox_to_anchor"] = tuple(panel["legend_bbox"])
@@ -1646,13 +1679,16 @@ def render(recipe_path: str | Path, out_dir: str | Path | None = None) -> Path:
     base = recipe_path.parent
     cache: dict[tuple[str, str], dict[str, Any]] = {}
     panels = validate_recipe(recipe, base, cache=cache)
+    resolved_category = recipe.get("category") or infer_category_from_panels(panels)
+    archetype = recipe.get("archetype")
+    archetype_style = dict(ARCHETYPES[str(archetype)].get("default_style", {})) if archetype else {}
+    style = {**archetype_style, **recipe.get("style", {})}
     rows, cols, ratios = infer_layout(len(panels), recipe.get("layout"))
     dims, dpi, formats = _resolve_output_spec(recipe)
-    style = recipe.get("style", {})
 
-    fields: dict[tuple[str, str], list[np.ndarray]] = {}
-    explicit_ranges: dict[tuple[str, str], list[float]] = {}
-    norm_opts: dict[tuple[str, str], dict[str, Any]] = {}
+    fields: dict[tuple[str, str, str], list[np.ndarray]] = {}
+    explicit_ranges: dict[tuple[str, str, str], list[float]] = {}
+    norm_opts: dict[tuple[str, str, str], dict[str, Any]] = {}
     contour_modes: set[str] = set()
     interpolations: set[str] = set()
     rasterized_any = False
@@ -1666,7 +1702,7 @@ def render(recipe_path: str | Path, out_dir: str | Path | None = None) -> Path:
                 if layer["type"] == "contour":
                     plane = layer.get("plane", p.get("plane", "auto"))
                     d = load_surface((base / layer["data"]).resolve(), plane=plane, cache=cache)
-                    key = (layer["field"], _canonical_unit(layer.get("unit")))
+                    key = _cbar_key(layer["field"], layer.get("unit"), layer, p)
                     fields.setdefault(key, []).append(_field(d, layer["field"]))
                     if key not in explicit_ranges and layer.get("range") is not None:
                         explicit_ranges[key] = [float(layer["range"][0]), float(layer["range"][1])]
@@ -1678,6 +1714,8 @@ def render(recipe_path: str | Path, out_dir: str | Path | None = None) -> Path:
                         "center_zero": bool(layer.get("center_zero", False)),
                         "vcenter": layer.get("vcenter"),
                         "symmetric_range": bool(layer.get("symmetric_range", True)),
+                        "discrete_levels": layer.get("discrete_levels", style.get("discrete_levels")),
+                        "boundaries": layer.get("boundaries", style.get("boundaries")),
                     })
                     if bool(layer.get("rasterize_contours", style.get("rasterize_contours", False))):
                         rasterized_any = True
@@ -1721,7 +1759,7 @@ def render(recipe_path: str | Path, out_dir: str | Path | None = None) -> Path:
                         explicit_vec_scales.append(float(layer["scale"]))
                     if layer.get("color_by"):
                         c_field = layer["color_by"]
-                        key = (c_field, _canonical_unit(layer.get("unit")))
+                        key = _cbar_key(c_field, layer.get("unit"), layer, p)
                         fields.setdefault(key, []).append(_field(d, c_field))
                         if key not in explicit_ranges and layer.get("range") is not None:
                             explicit_ranges[key] = [float(layer["range"][0]), float(layer["range"][1])]
@@ -1733,10 +1771,12 @@ def render(recipe_path: str | Path, out_dir: str | Path | None = None) -> Path:
                             "center_zero": bool(layer.get("center_zero", False)),
                             "vcenter": layer.get("vcenter"),
                             "symmetric_range": bool(layer.get("symmetric_range", True)),
+                            "discrete_levels": layer.get("discrete_levels", style.get("discrete_levels")),
+                            "boundaries": layer.get("boundaries", style.get("boundaries")),
                         })
         elif p["kind"] == "image" and p.get("colorbar") is not None:
             cb = p["colorbar"]
-            key = (str(cb["field"]), _canonical_unit(cb.get("unit")))
+            key = _cbar_key(str(cb["field"]), cb.get("unit"), cb, p)
             rng = [float(cb["range"][0]), float(cb["range"][1])]
             fields.setdefault(key, []).append(np.asarray(rng, dtype=float))
             explicit_ranges.setdefault(key, rng)
@@ -1748,6 +1788,8 @@ def render(recipe_path: str | Path, out_dir: str | Path | None = None) -> Path:
                 "center_zero": bool(cb.get("center_zero", False)),
                 "vcenter": cb.get("vcenter"),
                 "symmetric_range": bool(cb.get("symmetric_range", True)),
+                "discrete_levels": cb.get("discrete_levels", style.get("discrete_levels")),
+                "boundaries": cb.get("boundaries", style.get("boundaries")),
             })
     shared_vec_scale: float | None = None
     if vector_mags and style.get("shared_vector_scale", True):
@@ -1764,7 +1806,7 @@ def render(recipe_path: str | Path, out_dir: str | Path | None = None) -> Path:
             target_len = float(style.get("vector_target_fraction", 0.065)) * span_ref
             shared_vec_scale = v_ref / max(target_len, 1e-12)
     render_warnings: list[str] = []
-    norms: dict[tuple[str, str], Normalize] = {}
+    norms: dict[tuple[str, str, str], Normalize] = {}
     if style.get("shared_colorbar", True):
         for key, values in fields.items():
             joined = np.concatenate(values)
@@ -1780,10 +1822,15 @@ def render(recipe_path: str | Path, out_dir: str | Path | None = None) -> Path:
                 vcenter=opts.get("vcenter"),
                 symmetric_range=bool(opts.get("symmetric_range", True)),
                 explicit_range=explicit_ranges.get(key),
+                discrete_levels=opts.get("discrete_levels"),
+                boundaries=opts.get("boundaries"),
                 render_warnings=render_warnings,
             )
 
     preset_meta = JOURNAL_PRESETS.get(str(recipe.get("journal_preset") or ""), {})
+    max_h_mm = preset_meta.get("max_height_mm")
+    if max_h_mm is not None and (dims[1] * MM_PER_INCH) > float(max_h_mm) + 0.5:
+        _append_warning(render_warnings, "figure_height_exceeds_journal_max")
     preset_fonts = list(preset_meta.get("font_sans") or ["DejaVu Sans", "Arial", "Helvetica"])
     panel_label_style = str(recipe.get("panel_label_style") or preset_meta.get("panel_label_style") or "paren_lower")
     rc_overrides: dict[str, Any] = {
@@ -1800,7 +1847,17 @@ def render(recipe_path: str | Path, out_dir: str | Path | None = None) -> Path:
         "xtick.direction": "out",
         "ytick.direction": "out",
     }
-    if dims[0] <= 8.5 or recipe.get("journal_preset"):
+    if preset_meta.get("is_graphical_abstract"):
+        rc_overrides.update({
+            "font.size": 10.5,
+            "axes.titlesize": 11.5,
+            "axes.labelsize": 10.5,
+            "xtick.labelsize": 9.5,
+            "ytick.labelsize": 9.5,
+            "legend.fontsize": 9.5,
+            "figure.titlesize": 12.0,
+        })
+    elif dims[0] <= 8.5 or recipe.get("journal_preset"):
         rc_overrides.update({
             "font.size": 8.5,
             "axes.titlesize": 9.5,
@@ -1810,7 +1867,8 @@ def render(recipe_path: str | Path, out_dir: str | Path | None = None) -> Path:
             "legend.fontsize": 7.5,
             "figure.titlesize": 10.0,
         })
-    h_ratios = recipe.get("layout", {}).get("height_ratios")
+    layout_cfg = recipe.get("layout", {})
+    h_ratios = layout_cfg.get("height_ratios")
     has_gridspec = any(isinstance(p.get("grid"), dict) for p in panels)
     with plt.rc_context(rc_overrides):
         if has_gridspec:
@@ -1820,6 +1878,10 @@ def render(recipe_path: str | Path, out_dir: str | Path | None = None) -> Path:
                 gs_kw["width_ratios"] = ratios
             if h_ratios:
                 gs_kw["height_ratios"] = h_ratios
+            if layout_cfg.get("wspace") is not None:
+                gs_kw["wspace"] = float(layout_cfg["wspace"])
+            if layout_cfg.get("hspace") is not None:
+                gs_kw["hspace"] = float(layout_cfg["hspace"])
             gs = fig.add_gridspec(rows, cols, **gs_kw)
             axes_list = []
             occupied: set[tuple[int, int]] = set()
@@ -1840,6 +1902,15 @@ def render(recipe_path: str | Path, out_dir: str | Path | None = None) -> Path:
                         occupied.add((rr, cc))
                 axes_list.append(fig.add_subplot(gs[r : r + rs, c : c + cs]))
         else:
+            gs_kw_sub: dict[str, Any] = {}
+            if ratios:
+                gs_kw_sub["width_ratios"] = ratios
+            if h_ratios:
+                gs_kw_sub["height_ratios"] = h_ratios
+            if layout_cfg.get("wspace") is not None:
+                gs_kw_sub["wspace"] = float(layout_cfg["wspace"])
+            if layout_cfg.get("hspace") is not None:
+                gs_kw_sub["hspace"] = float(layout_cfg["hspace"])
             fig, axes = plt.subplots(
                 rows,
                 cols,
@@ -1847,9 +1918,7 @@ def render(recipe_path: str | Path, out_dir: str | Path | None = None) -> Path:
                 dpi=dpi,
                 squeeze=False,
                 layout="constrained",
-                gridspec_kw={"width_ratios": ratios, **({"height_ratios": h_ratios} if h_ratios else {})}
-                if (ratios or h_ratios)
-                else None,
+                gridspec_kw=gs_kw_sub if gs_kw_sub else None,
             )
             axes_list = list(axes.flat)
         panel_bars = []
@@ -1877,19 +1946,74 @@ def render(recipe_path: str | Path, out_dir: str | Path | None = None) -> Path:
                     ),
                 ))
             elif panel["kind"] == "image":
-                img_bars = _draw_image(ax, panel, base, style, norms, render_warnings)
+                img_bars = _draw_image(
+                    ax,
+                    panel,
+                    base,
+                    style,
+                    norms,
+                    render_warnings,
+                    tracked_artists=tracked_artists,
+                    panel_index=index,
+                )
                 if img_bars:
                     panel_bars.append((ax, img_bars))
             else:
                 _draw_curve(ax, panel, base, style, render_warnings)
-            if panel.get("title"):
-                t_loc = str(panel.get("title_loc") or style.get("title_loc") or "center")
-                t_art = ax.set_title(panel["title"], loc=t_loc)
+            show_panel_label = panel.get("panel_label", recipe.get("panel_labels", True))
+            inline_bottom_label = bool(show_panel_label and str(panel_label_pos).lower() == "bottom_inline")
+            custom_lbl = panel.get("panel_label_text")
+            lbl_text = str(custom_lbl) if custom_lbl else _format_panel_label(index, panel_label_style)
+            if panel.get("title") or inline_bottom_label:
+                t_pos = str(panel.get("title_pos") or style.get("title_pos") or ("bottom" if inline_bottom_label else "top")).lower()
+                raw_title = str(panel.get("title") or "").strip()
+                display_title = f"{lbl_text} {raw_title}".strip() if inline_bottom_label else raw_title
+                if t_pos == "bottom":
+                    t_art = ax.set_xlabel(
+                        display_title,
+                        labelpad=float(panel.get("title_pad", 3.5)),
+                        fontsize=float(panel.get("title_fontsize", 8.5)),
+                        fontweight=str(panel.get("title_weight", style.get("title_weight", "normal"))),
+                    )
+                elif t_pos in {"inside_top_left", "inside_top_right", "inside_top_center"}:
+                    if t_pos == "inside_top_center":
+                        tx_pos, ha_val = 0.50, "center"
+                    elif t_pos == "inside_top_left":
+                        tx_pos, ha_val = 0.03, "left"
+                    else:
+                        tx_pos, ha_val = 0.97, "right"
+                    t_bbox = (
+                        dict(boxstyle="round,pad=0.10", facecolor="white", edgecolor="none", alpha=0.86)
+                        if panel.get("title_bbox", style.get("title_bbox", True))
+                        else None
+                    )
+                    t_art = ax.text(
+                        tx_pos,
+                        float(panel.get("title_y", 0.97)),
+                        display_title,
+                        transform=ax.transAxes,
+                        ha=ha_val,
+                        va="top",
+                        fontsize=float(panel.get("title_fontsize", 7.8)),
+                        fontweight=str(panel.get("title_weight", "bold")),
+                        color="#111111",
+                        bbox=t_bbox,
+                        zorder=8,
+                    )
+                else:
+                    t_loc = str(panel.get("title_loc") or style.get("title_loc") or "center")
+                    t_art = ax.set_title(
+                        display_title,
+                        loc=t_loc,
+                        pad=float(panel.get("title_pad", 4.0)),
+                        fontsize=float(panel.get("title_fontsize", 8.5)),
+                        fontweight=str(panel.get("title_weight", style.get("title_weight", "normal"))),
+                    )
                 tracked_artists.append((f"panel_{index}_title", t_art))
             leg = ax.get_legend()
             if leg is not None:
                 tracked_artists.append((f"panel_{index}_legend", leg))
-            if recipe.get("panel_labels", True):
+            if show_panel_label and not inline_bottom_label:
                 if panel_label_pos == "outside":
                     lx, ly = tuple(recipe.get("panel_label_xy") or (-0.06, 1.04))
                     label_kw: dict[str, Any] = {
@@ -1910,23 +2034,54 @@ def render(recipe_path: str | Path, out_dir: str | Path | None = None) -> Path:
                     }
                     if panel["kind"] == "visual":
                         label_kw["bbox"] = dict(boxstyle="round,pad=0.14", facecolor="white", edgecolor="none", alpha=0.78)
-                lbl_art = ax.text(lx, ly, _format_panel_label(index, panel_label_style), **label_kw)
+                lbl_art = ax.text(lx, ly, lbl_text, **label_kw)
                 tracked_artists.append((f"panel_{index}_label", lbl_art))
         if not has_gridspec:
             for ax in axes_list[len(panels):]:
                 ax.axis("off")
 
-        def _cbar_label(key: tuple[str, str], bar_layer: dict[str, Any]) -> str:
+        def _cbar_label(key: tuple[str, str, str], bar_layer: dict[str, Any]) -> str:
             custom = bar_layer.get("bar_label") or style.get("bar_label")
             if custom:
                 return str(custom)
-            name, unit = key
-            return f"{name} [{unit}]" if unit else name
+            name, unit, _ = key
+            return f"{name} ({unit})" if unit else name
+
+        def _cbar_kwargs(bar_layer: dict[str, Any]) -> dict[str, Any]:
+            loc = str(bar_layer.get("colorbar_location") or style.get("colorbar_location") or "right").lower()
+            ext = str(bar_layer.get("colorbar_extend") or style.get("colorbar_extend") or "neither")
+            kw: dict[str, Any] = {"extend": ext}
+            if loc in {"bottom", "top"}:
+                kw["location"] = loc
+                kw["orientation"] = "horizontal"
+                kw["shrink"] = float(bar_layer.get("colorbar_shrink", style.get("colorbar_shrink", 0.72)))
+                kw["aspect"] = float(bar_layer.get("colorbar_aspect", style.get("colorbar_aspect", 38.0)))
+                kw["pad"] = float(bar_layer.get("colorbar_pad", style.get("colorbar_pad", 0.03)))
+            else:
+                kw["shrink"] = float(bar_layer.get("colorbar_shrink", style.get("colorbar_shrink", 0.84)))
+                if bar_layer.get("colorbar_aspect") or style.get("colorbar_aspect"):
+                    kw["aspect"] = float(bar_layer.get("colorbar_aspect", style.get("colorbar_aspect")))
+                if bar_layer.get("colorbar_pad") or style.get("colorbar_pad"):
+                    kw["pad"] = float(bar_layer.get("colorbar_pad", style.get("colorbar_pad")))
+            return kw
 
         def _apply_cbar_ticks(cbar_obj, norm_obj: Normalize | None, bar_layer: dict[str, Any]) -> None:
+            cbar_obj.outline.set_linewidth(0.6)
+            cbar_obj.outline.set_edgecolor("#333333")
+            cbar_obj.ax.tick_params(length=2.8, width=0.6, labelsize=7.8)
             custom_ticks = bar_layer.get("cbar_ticks") or style.get("cbar_ticks")
             if custom_ticks:
                 cbar_obj.set_ticks([float(v) for v in custom_ticks])
+            elif isinstance(norm_obj, BoundaryNorm):
+                bounds = list(norm_obj.boundaries)
+                if len(bounds) <= 9:
+                    cbar_obj.set_ticks(bounds)
+                else:
+                    step = max(1, len(bounds) // 6)
+                    ticks = bounds[::step]
+                    if abs(ticks[-1] - bounds[-1]) > 1e-9:
+                        ticks.append(bounds[-1])
+                    cbar_obj.set_ticks(ticks)
             elif norm_obj is not None and not isinstance(norm_obj, (LogNorm, SymLogNorm)):
                 n_lo, n_hi, nice_ticks = _nice_bounds(float(norm_obj.vmin), float(norm_obj.vmax))
                 span = max(abs(float(norm_obj.vmax) - float(norm_obj.vmin)), 1e-12)
@@ -1935,7 +2090,22 @@ def render(recipe_path: str | Path, out_dir: str | Path | None = None) -> Path:
                 else:
                     cbar_obj.locator = MaxNLocator(nbins=6, symmetric=isinstance(norm_obj, TwoSlopeNorm) and abs(norm_obj.vcenter) < 1e-12)
                     cbar_obj.update_ticks()
+            cbar_fmt = bar_layer.get("cbar_format") or style.get("cbar_format")
+            if cbar_fmt:
+                cbar_obj.formatter = FormatStrFormatter(str(cbar_fmt))
+                cbar_obj.update_ticks()
+            lbl_pos = str(bar_layer.get("colorbar_label_pos") or style.get("colorbar_label_pos") or "").lower()
+            loc = str(bar_layer.get("colorbar_location") or style.get("colorbar_location") or "right").lower()
+            if loc in {"bottom", "top"} and lbl_pos in {"top", "bottom"}:
+                cbar_obj.ax.xaxis.set_label_position(lbl_pos)
+                cbar_obj.set_label(
+                    cbar_obj.ax.get_xlabel(),
+                    labelpad=float(bar_layer.get("colorbar_label_pad", style.get("colorbar_label_pad", 4.0))),
+                    fontsize=float(bar_layer.get("colorbar_label_fontsize", style.get("colorbar_label_fontsize", 8.5))),
+                    fontweight=str(bar_layer.get("colorbar_label_weight", style.get("colorbar_label_weight", "bold"))),
+                )
 
+        cbar_axes_list: list[Any] = []
         if style.get("shared_colorbar", True):
             for key, norm in norms.items():
                 relevant = [ax for ax, bars in panel_bars if any(bar_key == key for bar_key, _, _ in bars)]
@@ -1944,14 +2114,44 @@ def render(recipe_path: str | Path, out_dir: str | Path | None = None) -> Path:
                     ScalarMappable(norm=norm, cmap=artist.cmap),
                     ax=relevant,
                     label=_cbar_label(key, bar_layer),
-                    shrink=0.84,
+                    **_cbar_kwargs(bar_layer),
                 )
                 _apply_cbar_ticks(cbar, norm, bar_layer)
+                cbar_axes_list.append(cbar.ax)
         else:
             for ax, bars in panel_bars:
                 for key, artist, bar_layer in bars:
-                    cbar = fig.colorbar(artist, ax=ax, label=_cbar_label(key, bar_layer), shrink=0.84)
+                    cbar = fig.colorbar(
+                        artist,
+                        ax=ax,
+                        label=_cbar_label(key, bar_layer),
+                        **_cbar_kwargs(bar_layer),
+                    )
                     _apply_cbar_ticks(cbar, getattr(artist, "norm", None), bar_layer)
+                    cbar_axes_list.append(cbar.ax)
+
+        if recipe.get("callout_connectors"):
+            draw_callout_connectors(
+                fig,
+                axes_list,
+                recipe["callout_connectors"],
+                check_linewidth=lambda raw, default: _check_linewidth(raw, default, render_warnings),
+            )
+        if recipe.get("highlight_boxes"):
+            draw_highlight_boxes(
+                fig,
+                axes_list,
+                recipe["highlight_boxes"],
+                check_linewidth=lambda raw, default: _check_linewidth(raw, default, render_warnings),
+            )
+        if recipe.get("table_grid"):
+            draw_table_grid(
+                fig,
+                axes_list,
+                cbar_axes_list,
+                recipe["table_grid"],
+                check_linewidth=lambda raw, default: _check_linewidth(raw, default, render_warnings),
+            )
         suptitle_drawn = False
         deferred_caption: str | None = None
         if recipe.get("caption"):
@@ -2012,7 +2212,8 @@ def render(recipe_path: str | Path, out_dir: str | Path | None = None) -> Path:
     scene_entry = {
         "name": stem,
         "kind": "composite",
-        "category": recipe["category"],
+        "category": resolved_category,
+        "archetype": archetype,
         "print_inches": dims[0],
         "print_height_inches": dims[1],
         "dpi_floor": dpi,
@@ -2023,10 +2224,27 @@ def render(recipe_path: str | Path, out_dir: str | Path | None = None) -> Path:
         "tool": "scripts/figure_composer.py",
         "scenes": [{"scene": scene_entry, "surfaces": []}],
     }
+    captions_file: str | None = None
+    if recipe.get("captions_out") or style.get("export_captions"):
+        cap_target = (
+            (base / str(recipe["captions_out"])).resolve()
+            if recipe.get("captions_out")
+            else (target_dir / "captions.md")
+        )
+        captions_file = str(
+            export_captions_md(
+                cap_target,
+                stem=stem,
+                caption=deferred_caption or recipe.get("caption"),
+                panels=panels,
+                journal_preset=recipe.get("journal_preset"),
+            )
+        )
     receipt_item: dict[str, Any] = {
         "scene": stem,
         "kind": "composite",
-        "category": recipe["category"],
+        "category": resolved_category,
+        "archetype": archetype,
         "journal_preset": recipe.get("journal_preset"),
         "pdf_fonttype": 42,
         "formats": formats,
@@ -2038,6 +2256,7 @@ def render(recipe_path: str | Path, out_dir: str | Path | None = None) -> Path:
         "layout_overlaps": layout_overlaps,
         "suptitle_drawn": suptitle_drawn,
         "deferred_caption": deferred_caption,
+        "captions_file": captions_file,
         "warnings": render_warnings,
         "files": [str(p) for p in written],
         "surfaces": scene_entry["surfaces"],

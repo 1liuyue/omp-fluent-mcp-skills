@@ -199,3 +199,127 @@ def build_gif_palette_image(cmap_name: str):
     pal_img = Image.new("P", (1, 1))
     pal_img.putpalette(palette)
     return pal_img
+
+
+def fast_triangulate_faces(pts_3d: np.ndarray, flat_faces: np.ndarray) -> tuple[np.ndarray, int]:
+    """Triangulate flat VTK face connectivity array; pure NumPy for tri/quads, PyVista for n-gons.
+
+    Returns ``(triangles_Nx3, n_cells)``.
+    """
+    flat = np.asarray(flat_faces, dtype=np.int64).ravel()
+    n_flat = len(flat)
+    if n_flat == 0:
+        return np.empty((0, 3), dtype=np.int64), 0
+
+    # Fast path 1: uniform triangles (stride 4, all counts == 3)
+    if n_flat % 4 == 0:
+        reshaped = flat.reshape(-1, 4)
+        if np.all(reshaped[:, 0] == 3):
+            return reshaped[:, 1:4].copy(), int(len(reshaped))
+
+    # Fast path 2: uniform quads (stride 5, all counts == 4)
+    if n_flat % 5 == 0:
+        reshaped = flat.reshape(-1, 5)
+        if np.all(reshaped[:, 0] == 4):
+            t1 = reshaped[:, [1, 2, 3]]
+            t2 = reshaped[:, [1, 3, 4]]
+            return np.vstack((t1, t2)), int(len(reshaped))
+
+    # Fast path 3: mixed tri/quad without polygons (k <= 4)
+    tris: list[tuple[int, int, int]] = []
+    pos = 0
+    n_cells = 0
+    has_ngon = False
+    while pos < n_flat:
+        k = int(flat[pos])
+        if k < 3 or pos + k >= n_flat:
+            raise ValueError(f"Invalid face connectivity count {k} at offset {pos}")
+        if k > 4:
+            has_ngon = True
+            break
+        if k == 3:
+            tris.append((int(flat[pos + 1]), int(flat[pos + 2]), int(flat[pos + 3])))
+        else:
+            a, b, c, d = int(flat[pos + 1]), int(flat[pos + 2]), int(flat[pos + 3]), int(flat[pos + 4])
+            tris.append((a, b, c))
+            tris.append((a, c, d))
+        pos += k + 1
+        n_cells += 1
+
+    if not has_ngon:
+        return (np.asarray(tris, dtype=np.int64) if tris else np.empty((0, 3), dtype=np.int64)), n_cells
+
+    # Fallback: PyVista Ear-clipping / VTK triangulation for general polygons (k > 4)
+    try:
+        import pyvista as pv
+    except ImportError as exc:
+        raise RuntimeError("pyvista is required to triangulate polygonal (k>4) surface faces") from exc
+    poly = pv.PolyData(np.asarray(pts_3d, dtype=float), faces=flat)
+    tri_poly = poly.triangulate()
+    triangles = np.asarray(tri_poly.faces, dtype=np.int64).reshape(-1, 4)[:, 1:]
+    return triangles, int(poly.n_cells)
+
+
+def spatial_poisson_subsample(coords: np.ndarray, stride: float, *, seed: int = 0) -> np.ndarray:
+    """Deterministic N-D (2D or 3D) Poisson-disk greedy thinning enforcing pairwise distance >= stride."""
+    step = float(stride)
+    if not math.isfinite(step) or step <= 0.0:
+        raise ValueError(f"spatial_stride must be positive finite, got {stride!r}")
+    pts = np.asarray(coords, dtype=float)
+    if pts.ndim != 2 or pts.shape[1] not in (2, 3):
+        raise ValueError(f"coords must have shape (N, 2) or (N, 3), got {pts.shape}")
+    n = len(pts)
+    if n == 0:
+        return np.empty(0, dtype=int)
+    rng = np.random.default_rng(seed)
+    order = rng.permutation(n)
+    inv = 1.0 / step
+    thresh2 = step * step * (1.0 - 1e-12)
+    dim = pts.shape[1]
+    grid: dict[tuple[int, ...], list[int]] = {}
+    selected: list[int] = []
+    if dim == 2:
+        for raw_idx in order:
+            idx = int(raw_idx)
+            px, py = float(pts[idx, 0]), float(pts[idx, 1])
+            gx, gy = math.floor(px * inv), math.floor(py * inv)
+            conflict = False
+            for dx in (-1, 0, 1):
+                for dy in (-1, 0, 1):
+                    for cand in grid.get((gx + dx, gy + dy), ()):
+                        cx, cy = float(pts[cand, 0]), float(pts[cand, 1])
+                        if (px - cx) ** 2 + (py - cy) ** 2 < thresh2:
+                            conflict = True
+                            break
+                    if conflict:
+                        break
+                if conflict:
+                    break
+            if not conflict:
+                selected.append(idx)
+                grid.setdefault((gx, gy), []).append(idx)
+    else:
+        for raw_idx in order:
+            idx = int(raw_idx)
+            px, py, pz = float(pts[idx, 0]), float(pts[idx, 1]), float(pts[idx, 2])
+            gx, gy, gz = math.floor(px * inv), math.floor(py * inv), math.floor(pz * inv)
+            conflict = False
+            for dx in (-1, 0, 1):
+                for dy in (-1, 0, 1):
+                    for dz in (-1, 0, 1):
+                        for cand in grid.get((gx + dx, gy + dy, gz + dz), ()):
+                            cx, cy, cz = float(pts[cand, 0]), float(pts[cand, 1]), float(pts[cand, 2])
+                            if (px - cx) ** 2 + (py - cy) ** 2 + (pz - cz) ** 2 < thresh2:
+                                conflict = True
+                                break
+                        if conflict:
+                            break
+                    if conflict:
+                        break
+                if conflict:
+                    break
+            if not conflict:
+                selected.append(idx)
+                grid.setdefault((gx, gy, gz), []).append(idx)
+    return np.sort(np.asarray(selected, dtype=int))
+

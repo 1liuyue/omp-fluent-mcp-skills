@@ -1,0 +1,42 @@
+{
+  "archetype": "hero_callout",
+  "journal_preset": "elsevier-2col",
+  "print_inches": [7.48, 4.40],
+  "formats": ["pdf", "png", "tiff"],
+  "output": "fig_hero_callout.pdf",
+  "captions_out": "captions.md",
+  "caption": "3D streamline structure and zoomed orthogonal velocity slices linked by dashed callout connectors.",
+  "panel_labels": true,
+  "panel_label_pos": "outside",
+  "layout": {
+    "rows": 2,
+    "cols": 3,
+    "width_ratios": [1.35, 1.0, 1.0]
+  },
+  "style": {
+    "cmap": "viridis",
+    "discrete_levels": 12,
+    "shared_colorbar": true,
+    "colorbar_location": "right",
+    "rasterize_contours": true
+  },
+  "callout_connectors": [
+    {
+      "from_panel": 0,
+      "to_panel": 1,
+      "pairs": [
+        [[0.78, 0.72], [0.0, 0.95]],
+        [[0.78, 0.48], [0.0, 0.05]]
+      ],
+      "color": "#333333",
+      "ls": "--",
+      "lw": 0.85
+    }
+  ],
+  "panels": [
+    {"kind": "image", "path": "streamlines_3d.png", "grid": {"row": 0, "col": 0, "rowspan": 2, "colspan": 1}, "title": "3D Streamlines"},
+    {"kind": "image", "path": "zoom_inlet.png", "grid": {"row": 0, "col": 1}, "title": "Inlet Detail"},
+    {"kind": "visual", "time": "steady", "region": "plane_x0", "grid": {"row": 0, "col": 2, "rowspan": 2, "colspan": 1}, "title": "x = 0 m", "layers": [{"type": "contour", "data": "slice_x0.npz", "field": "velocity_magnitude", "unit": "m/s", "colorbar_group": "vel"}]},
+    {"kind": "image", "path": "zoom_helical.png", "grid": {"row": 1, "col": 1}, "title": "Helical Region"}
+  ]
+}

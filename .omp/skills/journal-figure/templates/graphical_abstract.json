@@ -1,0 +1,26 @@
+{
+  "archetype": "graphical_abstract",
+  "journal_preset": "elsevier-ga",
+  "print_inches": [5.00, 2.00],
+  "dpi": 300,
+  "formats": ["tiff", "pdf", "png"],
+  "output": "graphical_abstract.tiff",
+  "panel_labels": false,
+  "layout": {
+    "rows": 1,
+    "cols": 3,
+    "width_ratios": [1.0, 1.15, 1.0]
+  },
+  "style": {
+    "cmap": "viridis",
+    "discrete_levels": 10,
+    "shared_colorbar": false,
+    "axis_mode": "framed_minimal",
+    "rasterize_contours": true
+  },
+  "panels": [
+    {"kind": "image", "path": "ga_stage1_geometry.png", "title": "1. Complex Stack Flow"},
+    {"kind": "visual", "time": "steady", "region": "ga_section", "title": "2. Pre-Investigation", "layers": [{"type": "contour", "data": "slice_y40.npz", "field": "velocity_magnitude", "unit": "m/s"}]},
+    {"kind": "curve", "xlabel": "Scheme", "ylabel": "Error (%)", "series": [{"type": "bar", "data": "ga_error.csv", "x_col": "scheme", "y_col": "err_pct", "annotate": true}]}
+  ]
+}

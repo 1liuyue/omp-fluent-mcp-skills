@@ -581,6 +581,224 @@ def cmd_render(args) -> int:
     return 0
 
 
+def _export_slice_to_npz(
+    slice_proxy,
+    out_npz: Path,
+    *,
+    vel_vec: str | None = None,
+    axial_axis: list[float] | None = None,
+) -> dict:
+    """Fetch a triangulated ParaView slice to NumPy and save a figure_composer-compatible .npz."""
+    import numpy as np
+    from vtkmodules.util.numpy_support import vtk_to_numpy
+
+    data_obj = pvs.servermanager.Fetch(slice_proxy)
+    if data_obj is None:
+        raise RuntimeError(f"Empty VTK output for slice {out_npz.name}")
+    # Unwrap multiblock if needed
+    if hasattr(data_obj, "GetNumberOfBlocks"):
+        from vtkmodules.vtkFiltersCore import vtkAppendPolyData
+
+        append = vtkAppendPolyData()
+        for idx in range(data_obj.GetNumberOfBlocks()):
+            blk = data_obj.GetBlock(idx)
+            if blk is not None and blk.GetNumberOfPoints() > 0:
+                append.AddInputData(blk)
+        append.Update()
+        data_obj = append.GetOutput()
+
+    pts = vtk_to_numpy(data_obj.GetPoints().GetData()).astype(np.float64)
+    polys = data_obj.GetPolys()
+    conn = vtk_to_numpy(polys.GetData()).astype(np.int64)
+    arrays: dict[str, np.ndarray] = {"vertices": pts, "connectivity": conn}
+
+    pd = data_obj.GetPointData()
+    for i in range(pd.GetNumberOfArrays()):
+        vtk_arr = pd.GetArray(i)
+        if vtk_arr is None:
+            continue
+        name = str(vtk_arr.GetName() or f"field_{i}")
+        np_arr = vtk_to_numpy(vtk_arr).astype(np.float64)
+        arrays[name] = np_arr
+        if vel_vec and name == vel_vec and np_arr.ndim == 2 and np_arr.shape[1] == 3:
+            arrays["vectors"] = np_arr
+            vmag = np.linalg.norm(np_arr, axis=1)
+            arrays.setdefault("velocity_magnitude", vmag)
+            if axial_axis is not None:
+                ax_vec = np.asarray(axial_axis, dtype=np.float64)
+                ax_norm = float(np.linalg.norm(ax_vec))
+                if ax_norm > 0.0:
+                    ax_u = ax_vec / ax_norm
+                    v_ax = np.abs(np_arr @ ax_u)
+                    cos_t = np.clip(v_ax / np.maximum(vmag, 1e-12), 0.0, 1.0)
+                    arrays["flow_deviation_angle"] = np.degrees(np.arccos(cos_t))
+
+    out_npz.parent.mkdir(parents=True, exist_ok=True)
+    np.savez_compressed(out_npz, **arrays)
+    return {
+        "npz": str(out_npz),
+        "n_points": int(len(pts)),
+        "fields": sorted(k for k in arrays if k not in {"vertices", "connectivity"}),
+    }
+
+
+def cmd_batch(args) -> int:
+    """Single-load declarative CFF batch engine: slices_npz + locator_3d + gallery_3d."""
+    case_path = Path(args.case).expanduser().resolve()
+    data_path = case_path.with_name(case_path.name.replace(".cas.h5", ".dat.h5"))
+    spec = json.loads(Path(args.spec).expanduser().resolve().read_text(encoding="utf-8"))
+    out_dir = Path(args.out).expanduser().resolve()
+    npz_dir = out_dir / "slices"
+    fig_dir = out_dir / "figures"
+    raw_dir = out_dir / "raw"
+    for d in (npz_dir, fig_dir, raw_dir):
+        d.mkdir(parents=True, exist_ok=True)
+
+    t0 = time.time()
+    pvs.paraview.simple._DisableFirstRenderCameraReset()
+    reader = _open_cff(case_path)
+    meta = _collect_info(reader)
+    c2p = pvs.CellDatatoPointData(registrationName="c2p", Input=reader)
+    c2p.UpdatePipeline()
+    pinfo = _collect_info(c2p)
+    parrays = pinfo["point_arrays"]
+
+    vel_vec = _pick_array(parrays, ("VELOCITY", "velocity"), components=3)
+    vel_mag = _pick_array(parrays, ("VELOCITY_MAGNITUDE", "velocity-magnitude", "velocity_magnitude"), components=1)
+    work_src = c2p
+    if vel_vec is None and all(k in parrays for k in ("SV_U", "SV_V", "SV_W")):
+        calc_vec = pvs.Calculator(registrationName="calc_velocity", Input=work_src)
+        calc_vec.ResultArrayName = "velocity"
+        calc_vec.Function = "iHat*SV_U + jHat*SV_V + kHat*SV_W"
+        calc_vec.UpdatePipeline()
+        work_src = calc_vec
+        vel_vec = "velocity"
+    if vel_mag is None and vel_vec is not None:
+        calc_mag = pvs.Calculator(registrationName="calc_vmag", Input=work_src)
+        calc_mag.ResultArrayName = "velocity_magnitude"
+        calc_mag.Function = f"mag({vel_vec})"
+        calc_mag.UpdatePipeline()
+        work_src = calc_mag
+        vel_mag = "velocity_magnitude"
+
+    full_shell = pvs.ExtractSurface(registrationName="full_outer_shell", Input=work_src)
+    full_shell.UpdatePipeline()
+
+    slice_results = []
+    for item in spec.get("slices_npz") or []:
+        sl = _watertight_slice(
+            work_src,
+            origin=[float(v) for v in item["origin"]],
+            normal=[float(v) for v in item["normal"]],
+            half_thickness=float(item.get("half_thickness", 1.0)),
+            clip_box=item.get("clip_box"),
+        )
+        rec = _export_slice_to_npz(
+            sl,
+            npz_dir / f"{item['name']}.npz",
+            vel_vec=vel_vec,
+            axial_axis=item.get("axial_axis"),
+        )
+        rec["name"] = item["name"]
+        slice_results.append(rec)
+
+    figures: dict[str, dict] = {}
+    loc_cfg = spec.get("locator_3d")
+    if isinstance(loc_cfg, dict):
+        size = tuple(int(v) for v in loc_cfg.get("size", (700, 1500)))
+        view = _style_view(pvs.CreateRenderView(), size, show_axes=bool(loc_cfg.get("show_axes", True)))
+        d_shell = pvs.Show(full_shell, view)
+        d_shell.Representation = "Surface"
+        d_shell.ColorArrayName = [None, ""]
+        d_shell.DiffuseColor = list(loc_cfg.get("shell_color", (0.76, 0.80, 0.86)))
+        d_shell.Opacity = float(loc_cfg.get("shell_opacity", 0.25))
+        for r_idx, ring in enumerate(loc_cfg.get("slice_rings") or []):
+            wl = pvs.Slice(registrationName=f"locator_ring_{r_idx}", Input=full_shell)
+            wl.SliceType = "Plane"
+            wl.SliceType.Origin = [float(v) for v in ring["origin"]]
+            wl.SliceType.Normal = [float(v) for v in ring["normal"]]
+            wl.UpdatePipeline()
+            d_wl = pvs.Show(wl, view)
+            d_wl.Representation = "Surface"
+            d_wl.ColorArrayName = [None, ""]
+            col = list(ring.get("color", (0.84, 0.37, 0.0)))
+            d_wl.AmbientColor = col
+            d_wl.DiffuseColor = col
+            d_wl.Ambient = 1.0
+            d_wl.Diffuse = 0.0
+            d_wl.LineWidth = float(ring.get("line_width", 3.0))
+        if loc_cfg.get("camera_position"):
+            view.CameraPosition = [float(v) for v in loc_cfg["camera_position"]]
+        if loc_cfg.get("camera_focal_point"):
+            view.CameraFocalPoint = [float(v) for v in loc_cfg["camera_focal_point"]]
+        if loc_cfg.get("camera_view_up"):
+            view.CameraViewUp = [float(v) for v in loc_cfg["camera_view_up"]]
+        if loc_cfg.get("parallel_projection", True):
+            view.CameraParallelProjection = 1
+        p_loc = fig_dir / f"{loc_cfg.get('name', 'locator_3d')}.png"
+        pvs.SaveScreenshot(
+            str(p_loc),
+            view,
+            ImageResolution=list(size),
+            TransparentBackground=1 if loc_cfg.get("transparent", True) else 0,
+        )
+        figures[p_loc.stem] = {"status": "ok", "type": "3D Translucent Locator", **_png_info(p_loc)}
+        pvs.Delete(view)
+
+    for g_idx, g_item in enumerate(spec.get("gallery_3d") or []):
+        size = tuple(int(v) for v in g_item.get("size", (700, 1200)))
+        view = _style_view(pvs.CreateRenderView(), size, show_axes=bool(g_item.get("show_axes", False)))
+        d_shell = pvs.Show(full_shell, view)
+        d_shell.Representation = "Surface"
+        d_shell.ColorArrayName = [None, ""]
+        d_shell.DiffuseColor = list(g_item.get("shell_color", (0.78, 0.81, 0.86)))
+        d_shell.Opacity = float(g_item.get("shell_opacity", 0.22))
+        for p_idx, pl in enumerate(g_item.get("planes") or []):
+            sl_p = pvs.Slice(registrationName=f"gal_{g_idx}_p_{p_idx}", Input=work_src)
+            sl_p.SliceType = "Plane"
+            sl_p.SliceType.Origin = [float(v) for v in pl["origin"]]
+            sl_p.SliceType.Normal = [float(v) for v in pl["normal"]]
+            sl_p.UpdatePipeline()
+            d_p = pvs.Show(sl_p, view)
+            d_p.Representation = "Surface"
+            d_p.ColorArrayName = [None, ""]
+            col = list(pl.get("color", (0.0, 0.45, 0.70)))
+            d_p.DiffuseColor = col
+            d_p.Opacity = float(pl.get("opacity", 0.72))
+        if g_item.get("camera_position"):
+            view.CameraPosition = [float(v) for v in g_item["camera_position"]]
+        if g_item.get("camera_focal_point"):
+            view.CameraFocalPoint = [float(v) for v in g_item["camera_focal_point"]]
+        if g_item.get("camera_view_up"):
+            view.CameraViewUp = [float(v) for v in g_item["camera_view_up"]]
+        if g_item.get("parallel_projection", True):
+            view.CameraParallelProjection = 1
+        p_gal = fig_dir / f"{g_item.get('name', f'gallery_{g_idx}')}.png"
+        pvs.SaveScreenshot(
+            str(p_gal),
+            view,
+            ImageResolution=list(size),
+            TransparentBackground=1 if g_item.get("transparent", True) else 0,
+        )
+        figures[p_gal.stem] = {"status": "ok", "type": "3D Gallery Variant", **_png_info(p_gal)}
+        pvs.Delete(view)
+
+    manifest = {
+        "status": "ok",
+        "mode": "batch",
+        "renderer": f"host-paraview ({_pv_version()})",
+        "paraview_version": _pv_version(),
+        "case": _file_meta(case_path),
+        "data": _file_meta(data_path),
+        "slices_npz": slice_results,
+        "figures": figures,
+        "elapsed_s": round(time.time() - t0, 2),
+    }
+    (raw_dir / "batch-manifest.json").write_text(json.dumps(manifest, ensure_ascii=False, indent=2), encoding="utf-8")
+    print(json.dumps(manifest, ensure_ascii=False, indent=2))
+    return 0
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="ParaView offline publication-grade post-processing for Fluent CFF")
     sub = parser.add_subparsers(dest="command", required=True)
@@ -597,9 +815,16 @@ def main(argv: list[str] | None = None) -> int:
     p_render.add_argument("--no-title", action="store_true", help="Omit internal figure titles (recommended for journal manuscripts)")
     p_render.add_argument("--transparent", action="store_true", help="Export PNGs with transparent background for composite layouts")
 
+    p_batch = sub.add_parser("batch", help="Single-load declarative CFF batch slicing (.npz) + 3D locator/gallery rendering")
+    p_batch.add_argument("--case", required=True, help="Path to Fluent .cas.h5 file")
+    p_batch.add_argument("--spec", required=True, help="Path to batch spec JSON (slices_npz, locator_3d, gallery_3d)")
+    p_batch.add_argument("--out", required=True, help="Output run directory")
+
     args = parser.parse_args(argv)
     if args.command == "probe":
         return cmd_probe(args)
+    if args.command == "batch":
+        return cmd_batch(args)
     return cmd_render(args)
 
 

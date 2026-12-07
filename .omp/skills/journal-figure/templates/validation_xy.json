@@ -1,0 +1,37 @@
+{
+  "archetype": "validation_xy",
+  "journal_preset": "elsevier-2col",
+  "print_inches": [7.48, 2.95],
+  "formats": ["pdf", "eps", "png", "tiff"],
+  "output": "fig_validation_xy.pdf",
+  "captions_out": "captions.md",
+  "caption": "Comparison of field-measured and CFD-predicted normalized velocity profiles along Port 1 and Port 2.",
+  "panel_labels": true,
+  "panel_label_pos": "inside",
+  "layout": {"rows": 1, "cols": 2},
+  "style": {
+    "axis_mode": "boxed",
+    "redundant_encoding": true,
+    "minor_ticks": true
+  },
+  "panels": [
+    {
+      "kind": "curve",
+      "xlabel": "Distance from inner wall (m)",
+      "ylabel": "Normalized velocity, v / v_avg (-)",
+      "series": [
+        {"type": "xy", "data": "port1_exp.csv", "x_col": "r_m", "y_col": "v_norm", "yerr_col": "u_k2", "error_definition": "GUM expanded uncertainty U (k = 2, 95% CI)", "label": "Measured (Port 1)"},
+        {"type": "xy", "data": "port1_cfd.csv", "x_col": "r_m", "y_col": "v_norm", "label": "CFD (k-omega SST)"}
+      ]
+    },
+    {
+      "kind": "curve",
+      "xlabel": "Distance from inner wall (m)",
+      "ylabel": "Normalized velocity, v / v_avg (-)",
+      "series": [
+        {"type": "xy", "data": "port2_exp.csv", "x_col": "r_m", "y_col": "v_norm", "yerr_col": "u_k2", "error_definition": "GUM expanded uncertainty U (k = 2, 95% CI)", "label": "Measured (Port 2)"},
+        {"type": "xy", "data": "port2_cfd.csv", "x_col": "r_m", "y_col": "v_norm", "label": "CFD (k-omega SST)"}
+      ]
+    }
+  ]
+}

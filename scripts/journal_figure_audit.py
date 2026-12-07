@@ -10,6 +10,7 @@ from __future__ import annotations
 import argparse
 import json
 from pathlib import Path
+import re
 from typing import Any
 
 import numpy as np
@@ -19,12 +20,96 @@ PT_PER_INCH = 72.0
 MM_PER_INCH = 25.4
 
 PUBLISHER_SPECS: dict[str, dict[str, Any]] = {
-    "nature": {"1col_mm": 89.0, "1.5col_mm": 120.0, "2col_mm": 183.0, "min_font_pt": 5.0},
-    "science": {"1col_mm": 57.0, "1.5col_mm": 121.0, "2col_mm": 184.0, "min_font_pt": 5.0},
-    "elsevier": {"1col_mm": 90.0, "1.5col_mm": 140.0, "2col_mm": 190.0, "min_font_pt": 6.0},
-    "asme": {"1col_mm": 82.6, "2col_mm": 171.5, "min_font_pt": 6.0},
-    "thesis-cn": {"1col_mm": 145.0, "2col_mm": 145.0, "min_font_pt": 6.5},
+    "nature": {"1col_mm": 89.0, "1.5col_mm": 120.0, "2col_mm": 183.0, "max_height_mm": 247.0, "min_font_pt": 5.0},
+    "science": {"1col_mm": 57.0, "1.5col_mm": 121.0, "2col_mm": 184.0, "max_height_mm": 233.0, "min_font_pt": 5.0},
+    "elsevier": {"1col_mm": 90.0, "1.5col_mm": 140.0, "2col_mm": 190.0, "max_height_mm": 240.0, "min_font_pt": 6.0},
+    "asme": {"1col_mm": 82.6, "2col_mm": 171.5, "max_height_mm": 229.0, "min_font_pt": 6.0},
+    "thesis-cn": {"1col_mm": 145.0, "2col_mm": 145.0, "max_height_mm": 210.0, "min_font_pt": 6.5},
 }
+
+ARTWORK_DPI_FLOORS: dict[str, float] = {
+    "halftone": 300.0,
+    "combination": 500.0,
+    "lineart": 1000.0,
+}
+
+_RE_ANGLE_ZERO_TYPO = re.compile(r"(?:angle|deg(?:ree)?s?)\s*[\(\[]\s*0\s*[\)\]]", re.IGNORECASE)
+_RE_SI_MISSING_SPACE = re.compile(r"(?<![A-Za-z_])(?:\d+(?:\.\d+)?)(?:m/s|°C|kPa\b|MPa\b|Pa\b|mm\b|cm\b|km\b|m\b|K\b)")
+_RE_UNIT_PAREN = re.compile(r"\(\s*(?:m/s|m\s*s\^-1|m·s⁻¹|Pa|kPa|MPa|K|°C|°|deg|%|m|mm|s|kg/s)\s*\)")
+_RE_UNIT_BRACKET = re.compile(r"\[\s*(?:m/s|m\s*s\^-1|m·s⁻¹|Pa|kPa|MPa|K|°C|°|deg|%|m|mm|s|kg/s)\s*\]")
+_RE_LABEL_PAREN = re.compile(r"^\([a-z]\)$")
+_RE_LABEL_HALF = re.compile(r"^[a-z]\)$")
+
+
+def _detect_rainbow_colormap(rgb: np.ndarray) -> bool:
+    """Heuristic check for full-hue-sweep Jet/Rainbow colormaps on saturated ink pixels."""
+    arr = rgb.astype(np.float32) / 255.0
+    cmax = arr.max(axis=2)
+    cmin = arr.min(axis=2)
+    delta = cmax - cmin
+    sat = np.where(cmax > 1e-6, delta / np.maximum(cmax, 1e-6), 0.0)
+    mask = (sat > 0.55) & (cmax > 0.35)
+    n_sat = int(mask.sum())
+    if n_sat < 400:
+        return False
+    r, g, b = arr[..., 0][mask], arr[..., 1][mask], arr[..., 2][mask]
+    cm, dm = cmax[mask], delta[mask]
+    hue = np.zeros_like(cm)
+    r_m = cm == r
+    g_m = (~r_m) & (cm == g)
+    b_m = (~r_m) & (~g_m)
+    hue[r_m] = 60.0 * (((g[r_m] - b[r_m]) / dm[r_m]) % 6.0)
+    hue[g_m] = 60.0 * (((b[g_m] - r[g_m]) / dm[g_m]) + 2.0)
+    hue[b_m] = 60.0 * (((r[b_m] - g[b_m]) / dm[b_m]) + 4.0)
+    hue = np.mod(hue, 360.0)
+    # Jet/Rainbow populates red, yellow, green, cyan, and blue simultaneously
+    bins = [
+        ((hue < 30.0) | (hue >= 330.0)).mean(),   # red
+        ((hue >= 35.0) & (hue < 80.0)).mean(),    # yellow
+        ((hue >= 85.0) & (hue < 155.0)).mean(),   # green
+        ((hue >= 160.0) & (hue < 210.0)).mean(),  # cyan
+        ((hue >= 210.0) & (hue < 265.0)).mean(),  # blue
+    ]
+    return all(frac >= 0.015 for frac in bins)
+
+
+def _lint_pdf_text_semantics(texts: list[str], *, graphical_abstract: bool = False) -> tuple[dict[str, Any], list[str], list[str]]:
+    """Detect unit/glyph typos (e.g. Angle (0)), SI spacing misses, mixed brackets, and panel-label drift."""
+    issues: list[str] = []
+    warnings: list[str] = []
+    joined = "\n".join(texts)
+    typos = _RE_ANGLE_ZERO_TYPO.findall(joined)
+    if typos:
+        issues.append("unit_glyph_typo_detected")
+    si_misses = _RE_SI_MISSING_SPACE.findall(joined)
+    if si_misses:
+        warnings.append("si_unit_missing_space")
+    has_paren_units = bool(_RE_UNIT_PAREN.search(joined))
+    has_bracket_units = bool(_RE_UNIT_BRACKET.search(joined))
+    if has_paren_units and has_bracket_units:
+        warnings.append("mixed_unit_brackets")
+    paren_labels = [t for t in texts if _RE_LABEL_PAREN.match(t.strip())]
+    half_labels = [t for t in texts if _RE_LABEL_HALF.match(t.strip())]
+    if paren_labels and half_labels:
+        warnings.append("inconsistent_panel_labels")
+    if graphical_abstract and "graphical abstract" in joined.lower():
+        issues.append("graphical_abstract_contains_forbidden_heading")
+    return (
+        {
+            "angle_zero_typos": typos[:5],
+            "si_missing_space_examples": si_misses[:5],
+            "unit_bracket_style": (
+                "mixed" if (has_paren_units and has_bracket_units)
+                else ("paren" if has_paren_units else ("bracket" if has_bracket_units else None))
+            ),
+            "panel_label_style": (
+                "mixed" if (paren_labels and half_labels)
+                else ("paren_lower" if paren_labels else ("half_paren_lower" if half_labels else None))
+            ),
+        },
+        issues,
+        warnings,
+    )
 
 
 def _srgb_to_linear(rgb: np.ndarray) -> np.ndarray:
@@ -112,8 +197,23 @@ def _accessibility_audit(
         ink_fraction = 0.0
     if ink_fraction < float(min_ink_fraction):
         warnings.append("excessive_whitespace_sparse_canvas")
+    if ink_fraction > 0.92:
+        warnings.append("overcrowded_canvas_low_whitespace")
+    # Regional tile whitespace check (catches a single dead/empty panel masked by global average)
+    th, tw = ink_mask.shape
+    tile_inks: list[float] = []
+    if th >= 40 and tw >= 40:
+        for r0 in (0, th // 2):
+            for c0 in (0, tw // 2):
+                tile_inks.append(float(ink_mask[r0 : r0 + th // 2, c0 : c0 + tw // 2].mean()))
+    min_tile_ink = round(min(tile_inks), 4) if tile_inks else ink_fraction
+    if min_tile_ink < 0.04 and ink_fraction >= float(min_ink_fraction):
+        warnings.append("regional_dead_whitespace_panel")
     if dyn < 0.15:
         warnings.append("low_grayscale_contrast")
+    rainbow_suspected = _detect_rainbow_colormap(rgb)
+    if rainbow_suspected:
+        warnings.append("rainbow_colormap_suspected")
 
     gray_srgb = _linear_to_srgb(np.repeat(lum[..., None], 3, axis=2))
     deut = simulate_cvd(rgb, "deuteranopia")
@@ -147,6 +247,7 @@ def _accessibility_audit(
             "grayscale_ink_luminance_p05": round(p05, 4),
             "grayscale_ink_luminance_p95": round(p95, 4),
             "grayscale_dynamic_range": dyn,
+            "rainbow_colormap_suspected": rainbow_suspected,
         },
         warnings,
         preview_path_str,
@@ -160,10 +261,13 @@ def audit_figure(
     column: str | None = None,
     print_inches: tuple[float, float] | None = None,
     dpi_floor: float = 600.0,
+    artwork_type: str | None = None,
+    graphical_abstract: bool = False,
     max_pdf_mb: float = 5.0,
     min_linewidth_pt: float = 0.5,
     min_ink_fraction: float = 0.10,
     preview_out: str | Path | None = None,
+    toc_preview_out: str | Path | None = None,
     crops_dir: str | Path | None = None,
     crop_grid: tuple[int, int] | None = None,
 ) -> dict[str, Any]:
@@ -172,15 +276,24 @@ def audit_figure(
     if not path.is_file():
         raise FileNotFoundError(f"Figure file does not exist: {path}")
 
+    if artwork_type is not None:
+        at_key = artwork_type.strip().lower()
+        if at_key not in ARTWORK_DPI_FLOORS:
+            raise ValueError(f"Unknown artwork_type {artwork_type!r}; expected {sorted(ARTWORK_DPI_FLOORS)}")
+        dpi_floor = ARTWORK_DPI_FLOORS[at_key]
+    elif graphical_abstract and dpi_floor > 300.0:
+        dpi_floor = 300.0
+
     pub_spec = PUBLISHER_SPECS.get(publisher.lower()) if publisher else None
     if publisher and pub_spec is None:
         raise ValueError(f"Unknown publisher {publisher!r}; expected {sorted(PUBLISHER_SPECS)}")
-    min_font_floor = float(pub_spec["min_font_pt"]) if pub_spec else 5.0
+    min_font_floor = 10.0 if graphical_abstract else (float(pub_spec["min_font_pt"]) if pub_spec else 5.0)
 
     issues: list[str] = []
     warnings: list[str] = []
     pdf_audit: dict[str, Any] | None = None
     raster_audit: dict[str, Any] | None = None
+    semantic_lint: dict[str, Any] | None = None
 
     suffix = path.suffix.lower()
     if suffix == ".pdf":
@@ -271,6 +384,16 @@ def audit_figure(
                 target_mm = float(pub_spec[col_key])
                 if abs(width_mm - target_mm) > 3.5:
                     warnings.append("pdf_width_differs_from_column_spec")
+            if pub_spec and pub_spec.get("max_height_mm") is not None:
+                if height_mm > float(pub_spec["max_height_mm"]) + 1.0:
+                    issues.append("pdf_height_exceeds_publisher_max")
+
+            line_texts = [tb for _, tb, _ in line_boxes]
+            semantic_lint, sem_issues, sem_warnings = _lint_pdf_text_semantics(
+                line_texts, graphical_abstract=graphical_abstract
+            )
+            issues.extend(sem_issues)
+            warnings.extend(sem_warnings)
 
             pix = page.get_pixmap(dpi=200, alpha=False)
             rgb = np.frombuffer(pix.samples, dtype=np.uint8).reshape(pix.height, pix.width, 3).copy()
@@ -286,6 +409,7 @@ def audit_figure(
                 "max_pdf_mb": float(max_pdf_mb),
                 "width_mm": round(width_mm, 2),
                 "height_mm": round(height_mm, 2),
+                "max_height_mm": pub_spec.get("max_height_mm") if pub_spec else None,
                 "width_inches": round(width_in, 4),
                 "height_inches": round(height_in, 4),
                 "target_column_mm": target_mm,
@@ -300,6 +424,7 @@ def audit_figure(
                 "min_linewidth_floor_pt": float(min_linewidth_pt),
                 "hairline_count": hairline_count,
                 "text_overlaps": text_overlaps,
+                "semantic_lint": semantic_lint,
             }
     elif suffix in {".png", ".jpg", ".jpeg", ".tif", ".tiff"}:
         with Image.open(path) as img:
@@ -315,11 +440,19 @@ def audit_figure(
                 eff_y = h / float(print_inches[1])
             else:
                 eff_x, eff_y = emb_x, emb_y
+            if mode == "CMYK":
+                issues.append("raster_cmyk_not_allowed_use_rgb")
             if suffix in {".tif", ".tiff"}:
                 if "A" in mode:
                     issues.append("tiff_has_alpha_channel")
                 if compression not in {"tiff_lzw", "tiff_adobe_deflate"}:
                     warnings.append("tiff_uncompressed")
+            if graphical_abstract:
+                if w < 1328 or h < 531:
+                    issues.append("graphical_abstract_below_1328x531_min")
+                ratio = w / max(h, 1)
+                if not (1.8 <= ratio <= 3.2):
+                    warnings.append("graphical_abstract_aspect_ratio_off_2_5")
             if eff_x is None or eff_y is None:
                 warnings.append("raster_dpi_unknown")
             elif eff_x < dpi_floor - 1.0 or eff_y < dpi_floor - 1.0:
@@ -345,6 +478,15 @@ def audit_figure(
         if crops_dir is not None
         else []
     )
+    toc_preview_str: str | None = None
+    if graphical_abstract and toc_preview_out is not None:
+        toc_p = Path(toc_preview_out).resolve()
+        toc_p.parent.mkdir(parents=True, exist_ok=True)
+        src_im = Image.fromarray(native_rgb if native_rgb is not None else rgb, mode="RGB")
+        src_im.thumbnail((500, 200), Image.Resampling.LANCZOS)
+        src_im.save(toc_p, format="PNG")
+        toc_preview_str = str(toc_p)
+
     for code in acc_warnings:
         if code == "excessive_whitespace_sparse_canvas":
             issues.append(code)
@@ -357,6 +499,8 @@ def audit_figure(
         "file": str(path),
         "publisher": publisher,
         "column": column,
+        "artwork_type": artwork_type,
+        "graphical_abstract": graphical_abstract,
         "status": status,
         "issues": issues,
         "warnings": warnings,
@@ -364,49 +508,127 @@ def audit_figure(
         "raster_audit": raster_audit,
         "accessibility_audit": acc_audit,
         "preview_image": prev_str,
+        "toc_preview_image": toc_preview_str,
         "detail_crops": detail_crops,
+    }
+
+
+def audit_batch(
+    batch_dir: str | Path,
+    *,
+    publisher: str | None = None,
+    dpi_floor: float = 600.0,
+    min_ink_fraction: float = 0.10,
+) -> dict[str, Any]:
+    """Audit all figures in a manuscript directory and check cross-figure consistency."""
+    root = Path(batch_dir).resolve()
+    if not root.is_dir():
+        raise FileNotFoundError(f"Batch directory does not exist: {root}")
+    candidates = sorted(
+        p for p in root.iterdir()
+        if p.is_file() and p.suffix.lower() in {".pdf", ".png", ".tif", ".tiff"}
+        and not p.stem.endswith("_preview")
+    )
+    reports = [
+        audit_figure(p, publisher=publisher, dpi_floor=dpi_floor, min_ink_fraction=min_ink_fraction)
+        for p in candidates
+    ]
+    batch_warnings: list[str] = []
+    font_sets: list[set[str]] = []
+    label_styles: set[str] = set()
+    bracket_styles: set[str] = set()
+    for rep in reports:
+        pa = rep.get("pdf_audit")
+        if not pa:
+            continue
+        fams = {
+            re.sub(r"^[A-Z]{6}\+", "", str(f.get("name") or "")).split("-")[0]
+            for f in (pa.get("fonts") or [])
+            if f.get("name")
+        }
+        if fams:
+            font_sets.append(fams)
+        sl = pa.get("semantic_lint") or {}
+        if sl.get("panel_label_style"):
+            label_styles.add(str(sl["panel_label_style"]))
+        if sl.get("unit_bracket_style"):
+            bracket_styles.add(str(sl["unit_bracket_style"]))
+    if len(font_sets) >= 2 and not set.intersection(*font_sets):
+        batch_warnings.append("batch_font_family_drift")
+    if len(label_styles) > 1 or "mixed" in label_styles:
+        batch_warnings.append("batch_panel_label_style_drift")
+    if len(bracket_styles) > 1 or "mixed" in bracket_styles:
+        batch_warnings.append("batch_unit_bracket_drift")
+    any_fail = any(r["status"] == "FAIL" for r in reports)
+    any_warn = any(r["status"] == "WARN" for r in reports) or bool(batch_warnings)
+    return {
+        "schema_version": 1,
+        "tool": "scripts/journal_figure_audit.py",
+        "mode": "batch",
+        "batch_dir": str(root),
+        "publisher": publisher,
+        "figure_count": len(reports),
+        "status": "FAIL" if any_fail else ("WARN" if any_warn else "EVIDENCE-COMPLETE"),
+        "batch_warnings": batch_warnings,
+        "figures": reports,
     }
 
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--file", required=True, help="PDF, PNG, JPEG, or TIFF figure path")
+    group = parser.add_mutually_exclusive_group(required=True)
+    group.add_argument("--file", help="PDF, PNG, JPEG, or TIFF figure path")
+    group.add_argument("--batch-dir", help="Audit all figures in a directory for cross-figure manuscript consistency")
     parser.add_argument("--publisher", choices=sorted(PUBLISHER_SPECS), default=None)
     parser.add_argument("--column", choices=["1col", "1.5col", "2col"], default=None)
+    parser.add_argument("--artwork-type", choices=sorted(ARTWORK_DPI_FLOORS), default=None, help="Elsevier 3-tier DPI floor: halftone (300), combination (500), lineart (1000)")
+    parser.add_argument("--graphical-abstract", action="store_true", help="Enforce Elsevier Graphical Abstract (>=1328x531 px, >=300 DPI, no GA title)")
     parser.add_argument("--print-inches", nargs="+", type=float, default=None, help="Placed [width] or [width height] in inches")
     parser.add_argument("--dpi-floor", type=float, default=600.0)
     parser.add_argument("--max-pdf-mb", type=float, default=5.0)
     parser.add_argument("--min-linewidth-pt", type=float, default=0.5)
     parser.add_argument("--min-ink-fraction", type=float, default=0.10)
     parser.add_argument("--preview-out", default=None, help="Optional PNG output path for Original | Grayscale | Deuteranopia strip")
+    parser.add_argument("--toc-preview-out", default=None, help="Optional 500x200 px ScienceDirect TOC preview path for Graphical Abstracts")
     parser.add_argument("--crops-dir", default=None, help="Optional directory to write native-resolution overlapping detail crops")
     parser.add_argument("--crop-grid", nargs=2, type=int, default=None, metavar=("ROWS", "COLS"), help="Optional crop grid rows cols")
     parser.add_argument("--out", default=None, help="Optional JSON report path")
     args = parser.parse_args(argv)
 
-    print_dims: tuple[float, float] | None = None
-    if args.print_inches is not None:
-        if len(args.print_inches) == 1:
-            w = float(args.print_inches[0])
-            print_dims = (w, w * 0.7)
-        elif len(args.print_inches) == 2:
-            print_dims = (float(args.print_inches[0]), float(args.print_inches[1]))
-        else:
-            parser.error("--print-inches accepts 1 or 2 floats")
+    if args.batch_dir:
+        report = audit_batch(
+            args.batch_dir,
+            publisher=args.publisher,
+            dpi_floor=args.dpi_floor,
+            min_ink_fraction=args.min_ink_fraction,
+        )
+    else:
+        print_dims: tuple[float, float] | None = None
+        if args.print_inches is not None:
+            if len(args.print_inches) == 1:
+                w = float(args.print_inches[0])
+                print_dims = (w, w * 0.7)
+            elif len(args.print_inches) == 2:
+                print_dims = (float(args.print_inches[0]), float(args.print_inches[1]))
+            else:
+                parser.error("--print-inches accepts 1 or 2 floats")
 
-    report = audit_figure(
-        args.file,
-        publisher=args.publisher,
-        column=args.column,
-        print_inches=print_dims,
-        dpi_floor=args.dpi_floor,
-        max_pdf_mb=args.max_pdf_mb,
-        min_linewidth_pt=args.min_linewidth_pt,
-        min_ink_fraction=args.min_ink_fraction,
-        preview_out=args.preview_out,
-        crops_dir=args.crops_dir,
-        crop_grid=tuple(int(x) for x in args.crop_grid) if args.crop_grid else None,
-    )
+        report = audit_figure(
+            args.file,
+            publisher=args.publisher,
+            column=args.column,
+            print_inches=print_dims,
+            dpi_floor=args.dpi_floor,
+            artwork_type=args.artwork_type,
+            graphical_abstract=args.graphical_abstract,
+            max_pdf_mb=args.max_pdf_mb,
+            min_linewidth_pt=args.min_linewidth_pt,
+            min_ink_fraction=args.min_ink_fraction,
+            preview_out=args.preview_out,
+            toc_preview_out=args.toc_preview_out,
+            crops_dir=args.crops_dir,
+            crop_grid=tuple(int(x) for x in args.crop_grid) if args.crop_grid else None,
+        )
     text = json.dumps(report, indent=2, ensure_ascii=False)
     print(text)
     if args.out:

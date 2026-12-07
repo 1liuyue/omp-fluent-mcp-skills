@@ -38,6 +38,7 @@ from _viz_common import (  # noqa: E402
     build_gif_palette_image as _build_gif_palette_image,
     count_duplicate_vertices as _count_duplicate_vertices,
     reject_banned_cmap as _reject_banned_cmap,
+    spatial_poisson_subsample as _spatial_poisson_subsample,
     weld_vertex_indices as _weld_vertex_indices,
 )
 
@@ -399,36 +400,7 @@ def spatial_subsample_indices(mesh, stride: float) -> np.ndarray:
     if mesh.n_cells == 0:
         return np.empty(0, dtype=int)
     centers = np.asarray(mesh.cell_centers().points, dtype=float)
-    n = len(centers)
-    rng = np.random.default_rng(0)
-    order = rng.permutation(n)
-    inv = 1.0 / step
-    thresh2 = step * step * (1.0 - 1e-12)
-    grid: dict[tuple[int, int, int], list[int]] = {}
-    selected: list[int] = []
-    for raw_idx in order:
-        idx = int(raw_idx)
-        px, py, pz = float(centers[idx, 0]), float(centers[idx, 1]), float(centers[idx, 2])
-        gx, gy, gz = math.floor(px * inv), math.floor(py * inv), math.floor(pz * inv)
-        conflict = False
-        for dx in (-1, 0, 1):
-            for dy in (-1, 0, 1):
-                for dz in (-1, 0, 1):
-                    for cand in grid.get((gx + dx, gy + dy, gz + dz), ()):
-                        cx, cy, cz = float(centers[cand, 0]), float(centers[cand, 1]), float(centers[cand, 2])
-                        if (px - cx) ** 2 + (py - cy) ** 2 + (pz - cz) ** 2 < thresh2:
-                            conflict = True
-                            break
-                    if conflict:
-                        break
-                if conflict:
-                    break
-            if conflict:
-                break
-        if not conflict:
-            selected.append(idx)
-            grid.setdefault((gx, gy, gz), []).append(idx)
-    return np.sort(np.asarray(selected, dtype=int))
+    return _spatial_poisson_subsample(centers, step, seed=0)
 
 
 def validate_stack_layers(scene: dict, base: Path) -> None:

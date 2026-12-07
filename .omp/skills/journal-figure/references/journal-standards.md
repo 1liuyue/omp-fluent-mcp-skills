@@ -4,58 +4,78 @@
 
 Freeze this contract in the run/recipe notes before writing plotting code:
 - **Scientific Claim**: one sentence stating the physical mechanism or validation comparison shown.
-- **Publisher & Geometry**: `journal_preset`, column (`1col`/`1.5col`/`2col`), `print_inches`, `dpi`, `formats` (`["pdf", "png", "tiff"]`), `panel_label_pos` (`"outside"` | `"inside"`).
+- **Publisher, Preset & Archetype**: `journal_preset`, `archetype`, `print_inches` (checking `height <= 240 mm` for Elsevier), `dpi`, `formats` (`["pdf", "eps", "png", "tiff"]`), `panel_label_pos` (`"outside"` | `"inside"`).
 - **Dimensionless Basis**: characteristic length/velocity scales (`coord_scale`, `coord_origin`, e.g. `x/D`, `z/D`, `U/U_ref`) without mutating source arrays.
-- **Field & Scale Semantics**: per-layer `scale_mode` (`linear` | `log` | `symlog`), `center_zero` / `linthresh`, colormap, `rasterize_contours`.
-- **Zoomed Insets & Uncertainty**: target `insets` `[xlim, ylim, bounds]` and curve `error_definition` (`GCI 95%`, `mean +/- 1 std`).
+- **Field & Scale Semantics**: per-layer `scale_mode` (`linear` | `log` | `symlog`), `discrete_levels` / `boundaries` (`BoundaryNorm`), `center_zero` / `linthresh`, colormap, `rasterize_contours`, `colorbar_location` (`bottom` | `right`).
+- **Overlays, Callouts & Uncertainty**: `callout_connectors`, `highlight_boxes`, probe/chord overlays, and curve `error_definition` (e.g. `GUM expanded uncertainty U, k = 2, 95% CI` or `GCI 95%`).
 
 ## 2. Publisher Geometry, Typography, DPI & Linewidth Specs
 
-| Preset | 1-col | 1.5-col | 2-col | Panel Label | Min Font | Min Line | PDF Size / Formats |
-| --- | --- | --- | --- | --- | --- | --- | --- |
-| `nature-*` | `89 mm` (`3.50 in`) | `120 mm` (`4.72 in`) | `183 mm` (`7.20 in`) | `a`, `b`, `c` | `>= 5.0 pt` | `>= 0.5 pt` | `<= 5 MB` PDF (Type 42), RGB LZW-TIFF |
-| `science-*` | `57 mm` (`2.25 in`) | `121 mm` (`4.76 in`) | `184 mm` (`7.24 in`) | `A`, `B`, `C` | `>= 5.0 pt` | `>= 0.5 pt` | `<= 5 MB` PDF (Type 42), EPS, TIFF |
-| `elsevier-*` | `90 mm` (`3.54 in`) | `140 mm` (`5.51 in`) | `190 mm` (`7.48 in`) | `(a)`, `(b)`, `(c)` | `>= 6.0 pt` | `>= 0.5 pt` | `<= 5 MB` PDF (Type 42), RGB LZW-TIFF |
-| `asme-*` | `82.6 mm` (`3.25 in`) | `—` | `171.5 mm` (`6.75 in`) | `(a)`, `(b)`, `(c)` | `>= 6.0 pt` | `>= 0.5 pt` | `<= 5 MB` PDF (Type 42), 600 DPI TIFF |
-| `thesis-cn` | `145 mm` (`5.71 in`) | `—` | `145 mm` (`5.71 in`) | `(a)`, `(b)`, `(c)` | `>= 6.5 pt` | `>= 0.5 pt` | `<= 5 MB` PDF / 600 DPI PNG |
+| Preset | 1-col | 1.5-col | 2-col | Max Height | Panel Label | Min / Body Font | Min Line | Formats & Color |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| `nature-*` | `89 mm` (`3.50 in`) | `120 mm` (`4.72 in`) | `183 mm` (`7.20 in`) | `247 mm` | `a`, `b`, `c` | `>= 5.0 pt` / `7 pt` | `>= 0.5 pt` | `<= 5 MB` PDF (Type 42), RGB LZW-TIFF |
+| `science-*` | `57 mm` (`2.25 in`) | `121 mm` (`4.76 in`) | `184 mm` (`7.24 in`) | `233 mm` | `A`, `B`, `C` | `>= 5.0 pt` / `7 pt` | `>= 0.5 pt` | `<= 5 MB` PDF (Type 42), EPS, TIFF |
+| `elsevier-*` | `90 mm` (`3.54 in`) | `140 mm` (`5.51 in`) | `190 mm` (`7.48 in`) | **`240 mm`** | `(a)`, `(b)`, `(c)` | `>= 6.0 pt` / `~7 pt` | `>= 0.5 pt` | PDF / **EPS** (Type 42), **RGB** LZW-TIFF (never CMYK) |
+| `elsevier-ga` | `127 mm` (`5.00 in`) × `50.8 mm` (`2.00 in`) | — | — | `531+ px` high | optional | `>= 10.0 pt` | `>= 0.75 pt` | TIFF / EPS / PDF, `>= 1328x531 px`, `>= 300 DPI`, RGB |
+| `asme-*` | `82.6 mm` (`3.25 in`) | — | `171.5 mm` (`6.75 in`) | `229 mm` | `(a)`, `(b)`, `(c)` | `>= 6.0 pt` / `7 pt` | `>= 0.5 pt` | `<= 5 MB` PDF (Type 42), 600 DPI TIFF |
+| `thesis-cn` | `145 mm` (`5.71 in`) | — | `145 mm` (`5.71 in`) | `210 mm` | `(a)`, `(b)`, `(c)` | `>= 6.5 pt` / `8 pt` | `>= 0.5 pt` | `<= 5 MB` PDF / 600 DPI PNG |
 
-## 3. Fluid Mechanics Journal Craft (JFM / PoF / AIAA / Crameri)
+### Elsevier *Measurement* (IMEKO) Specific Rules
+- **3-Tier Artwork DPI Floors**: Halftones (3D/photos) `>= 300 DPI` (`1063 / 1654 / 2244 px` for 1 / 1.5 / 2 col); Combination art (CFD contours + text/axes) `>= 500 DPI` (`1772 / 2756 / 3740 px` — our `600 DPI` default exceeds this); Pure bitmap Line Art `>= 1000 DPI` (prefer vector PDF/EPS).
+- **Graphical Abstract (`elsevier-ga`)**: Minimum `1328 x 531 px` (~`2.5:1` landscape), scaled to `500 x 200 px` on ScienceDirect TOC. Never place `"Graphical Abstract"` or a title inside the image; verify readability via `journal_figure_audit.py --graphical-abstract`.
+- **Metrology & SI Discipline (VIM / GUM)**: Experimental/validation data must report uncertainty per GUM (JCGM 100, stating coverage factor `k = 2`, 95% CI in caption; disclose if error bars are smaller than markers). Enforce strict SI units with a space between value and unit (`y = 40 m`, `20 °C`, never `y=40m`, `20°C`, or `Angle (0)`).
+- **Separate Captions & Whole-Manuscript Consistency**: Never put captions inside figures (`captions_out: "captions.md"` exports them separately). Run `journal_figure_audit.py --batch-dir <figures_dir>` to verify uniform font family, panel-label style, and unit brackets across all figures in the paper.
+
+## 3. 8 Reusable CFD Figure Archetypes (`templates/`)
+
+| Archetype | Reference Pattern | Best Use | Key Composer Primitives |
+| --- | --- | --- | --- |
+| `locator_matrix` | *Measurement* Fig. 8, 9 | Multi-elevation cross-section evolution | Left 3D translucent locator (`image`) + right `MxN` `framed_minimal` slices + bottom shared `BoundaryNorm` colorbar + smart `clabel` |
+| `hero_callout` | *Measurement* Fig. 1, 3, 7 | Geometry/mesh overview, 3D streamlines + zooms + orthogonal slices | Asymmetric `GridSpec` + cross-panel dashed `callout_connectors` + grouped `colorbar_group` |
+| `scheme_matrix` | *Measurement* Fig. 10, 12 | Sampling/probe scheme comparison on one flow field | `2x4` `framed_minimal` grid reusing 1 cached `.npz` + `points_numbered` / `concentric_rings` / `chord` + `highlight_boxes` |
+| `parametric_row` | *Measurement* Fig. 5, 6 | Load / Re / geometry parameter sweep row | `1x3` or `1x4` `framed_minimal` row + shared bottom discrete colorbar + `clabel` |
+| `gallery_3d` | *Measurement* Fig. 14 | Multi-variant 3D acoustic planes or geometry gallery | `2x5` `image` grid rendered from single camera pose via `paraview_render.py batch` |
+| `oblique_plane_paths` | *Measurement* Fig. 16, 17 | Oblique / acoustic plane contours + chord lines | `2x2` contours + `chord` + `triad` + per-pair `colorbar_group` |
+| `validation_xy` | *Measurement* Fig. 2, 4 | Mesh independence & field vs CFD validation | `axis_mode: "boxed"` (inward ticks) + `redundant_encoding: true` + GUM `yerr_col` + `error_definition` |
+| `graphical_abstract` | Elsevier TOC | High-level visual summary | `journal_preset: "elsevier-ga"` (`5.0 x 2.0 in`), left-to-right 3-stage flow, large `>= 10 pt` text |
+
+## 4. Fluid Mechanics Journal Craft (JFM / PoF / AIAA / Crameri)
 
 | Feature | Recommended Implementation | Anti-Pattern to Reject |
 | --- | --- | --- |
 | Dense CFD contours in PDF | `"rasterize_contours": true` at `dpi: 600` (`set_rasterized(True)` keeps text/axes/isolines vector) | Pure vector polygon export creating `> 10 MB` PDFs or choppy low-DPI bitmaps |
-| Smooth filled contours | Pure smooth filled contour + crisp outer wall boundary only (`isolines = 0` by default); add 1–2 explicit labeled threshold lines (e.g., `v=0` recirculation boundary) only when physically required | Default uniform unlabeled gray iso-lines overlaid on color contours (clutter and faceted triangle kinks under zoom) |
-| Unidirectional scalar | `viridis`, `cividis`, `plasma[0.05:0.84]`, `cmc.batlow` (strictly monotonic lightness for grayscale & CVD) | `jet`, `rainbow`, full `plasma`/`viridis` bright yellow on white vector plots; `turbo` for strict journal print (non-monotonic lightness; exploratory/slides only) |
-| Colorbar ticks & format | 5–7 clean rounded major ticks, SI units in title (`Variable (unit)`), fixed decimals (`{:.1f}` / `%.1f`) unless spanning orders of magnitude | Crowded 12+ ticks, raw scientific notation (`2.8e+01`) on ordinary ranges, or missing units |
+| Quantitative contour readability | Smooth filled or discrete `BoundaryNorm` (`discrete_levels: 10–14`) + crisp outer wall boundary; add sparse, collision-free auto-contrast `clabel` (4–7 levels) for quantitative readout | Dense unlabeled gray iso-lines (clutter) or wall-colliding black `clabel` text |
+| Unidirectional scalar | `viridis`, `cividis`, `plasma[0.05:0.84]`, `cmc.batlow` (strictly monotonic lightness for grayscale & CVD) | `jet`, `rainbow`, full bright-yellow endpoints on white vector plots |
+| Colorbar ticks & format | 5–7 clean rounded major ticks, SI units in title (`Variable (unit)`), fixed decimals (`{:.1f}`) | Crowded 12+ ticks, raw scientific notation on ordinary ranges, inconsistent sibling ranges |
 | Signed / diverging field | `RdBu_r`, `coolwarm`, `cmc.vik` + `"center_zero": true` (`TwoSlopeNorm`) | Asymmetric linear norm shifting `0` off neutral white |
-| Multi-decade / spiked field | `"scale_mode": "log"` (`LogNorm`) or `"scale_mode": "symlog"` + `"linthresh"` (`SymLogNorm`) | Linear range squashing boundary-layer / vortex-core gradients into uniform color |
-| Global + local detail | `"insets": [{"xlim": [...], "ylim": [...], "bounds": [...]}]` sharing parent `norm`/`cmap` | Separate unlinked zoom figures or mismatched inset color limits |
-| Multi-series curves | Okabe-Ito palette + `"redundant_encoding": true` + `"clean_spines": true` + `yerr_col`/`ylow_col` | Color-only distinction, hidden uncertainty definition, cluttered box spines |
+| Multi-decade / spiked field | `"scale_mode": "log"` (`LogNorm`) or `"scale_mode": "symlog"` + `"linthresh"` (`SymLogNorm`) | Linear range squashing boundary-layer / vortex-core gradients |
+| Global + local detail | Cross-panel `callout_connectors` to a dedicated zoom panel (preferred on circular/closed domains) or non-overlapping `insets` | Covering circular domains with an inset box or mismatched color limits |
+| Multi-series curves | Okabe-Ito palette + `"redundant_encoding": true` + `axis_mode: "boxed"` (Elsevier) or `"clean"` + `yerr_col` | Color-only distinction, hidden uncertainty definition |
 
-## 4. 3D PyVista & ParaView Studio Rendering & Composition
+## 5. 3D PyVista & ParaView Studio Rendering & Batch Engine
 
-- Enable `"projection": "parallel"` (orthographic engineering fidelity, no perspective foreshortening) and `"anti_aliasing": "ssaa"` for crisp rims and streamlines.
-- Use `"ssao": true` (ambient occlusion contact shadows on walls) and `"edl": true` (Eye-Dome Lighting depth outlines on Q-criterion or dense streamtube bundles); in ParaView 3D translucent-shell scenes, enable depth peeling and `Tube` streamtubes with local `Tetrahedralize` + bounded integration steps (`0.05–0.25`) to prevent polyhedral wall-penetration artifacts.
-- **ParaView 2D slice craft (Fluent CFF / Poly-Hexcore)**: use thin-slab `Clip (Crinkleclip=1) -> Tetrahedralize -> Slice` to eliminate non-convex polyhedral slice holes; slice outer walls from `ExtractSurface` (clipped to the same ROI) rather than running `FeatureEdges` on the slice (avoids internal T-junction hanging-node fragments); set flat 2D lighting (`Ambient=1, Diffuse=0, Specular=0`) + `InterpolateScalarsBeforeMapping=1`; use `std::format` (`"{:.1f}"`) on ParaView 6.2+; enforce physical gravity/axis orientation (e.g., `CameraViewUp=[0,1,0]` for Y-up stacks).
-- For 3D+2D composite figures, export bare 3D PNGs (`"show_scalar_bar": false`, `"title": ""`, `"show_outline": true`, or ParaView `--no-title --transparent`) and pair them in `figure_composer.py` (`"kind": "image"` with `"colorbar"`) so Matplotlib renders one shared typography and colorbar.
+- Use `scripts/paraview_render.py batch --case <cas.h5> --spec <batch.json> --out <dir>` to load `.cas.h5/.dat.h5` **once** (zero Ansys license) and batch-export: (a) multi-elevation or oblique `.npz` slices (with thin-slab `Clip (Crinkleclip=1) -> Tetrahedralize -> Slice -> CellDatatoPointData` and optional derived scalars like `flow_deviation_angle`), (b) transparent 3D translucent-shell geometry locators with elevation highlight rings, and (c) 3D streamlines or multi-variant 3D acoustic-plane galleries.
+- In PyVista (`fluent_viz_worker.py`), enable `"projection": "parallel"`, `"anti_aliasing": "ssaa"`, optional `"ssao"`/`"edl"`, `"show_scalar_bar": false`, `"transparent_background": true`, then compose in `figure_composer.py` for unified Matplotlib typography and colorbars.
 
-## 5. Mandatory 4-Pass Pre-Submission QA & Composition Redlines
+## 6. Mandatory 4-Pass Pre-Submission QA & Composition Redlines
 
-1. **Incremental Recipe Discipline**: refine figures by editing declarative JSON fields (`bounds`, `zoom`, `linthresh`, `coord_scale`, `cbar_ticks`) rather than regenerating whole plotting scripts (prevents quality drift and lost annotations).
-2. **4 Composition Redlines**:
-   - **No internal `suptitle`**: omit `caption` on `journal_preset` recipes (and `figure_composer.py` suppresses `fig.suptitle()` automatically unless `show_suptitle: true`); titles belong in manuscript captions (`journal_figure_avoid_internal_suptitle`).
-   - **Canvas density floor (`non_white_fraction >= 0.10`, `--min-ink-fraction 0.10` default; allow `0.04` override only for minimalist bare XY curves)**: never ship 90%+ empty white space or tiny floating discs (`excessive_whitespace_sparse_canvas`).
-   - **Clean rounded colorbar bounds**: let `_nice_bounds` / `_build_norm` snap linear ranges cleanly or supply explicit rounded `range` + `cbar_ticks` so extrema never pin one end while leaving the top hanging.
-   - **No covering insets over closed/circular domains**: prefer an independent zoom panel (`xlim`/`ylim` + dashed `"rect"` ROI on parent) with added local physics (vectors/labeled contours); when an `inset` must be used, `BboxConnector` decouples display vs inverted data corners so connectors never cross ROI interiors (`inset_overlaps_visual_domain`).
-   - **Mandatory native-DPI crop check**: pass `--crops-dir <dir>` to `scripts/journal_figure_audit.py` and visually inspect every 600-DPI crop before declaring `PASS`; thumbnails never count as QA.
-3. **Pass 1 — Typography, Collision & Lineweight**: verify `layout_overlaps == []` in `render-receipt.json`, `text_overlaps == []`, `min_linewidth_pt >= 0.5`, uniform sans-serif font stack (`DejaVu Sans` matching mathtext), and `min_font_pt >= publisher floor`.
-4. **Pass 2 — Data & Physical Fidelity**: confirm signed `center_zero` fields place `0` at white, `LogNorm`/`SymLogNorm` bounds preserve physics, vector `quadrant_mean_vectors` match streamlines, and zoom boxes/connectors never cross ROI interiors.
-5. **Pass 3 — Accessibility & Monochrome Print**: inspect the 3-panel `--preview-out` (`Original | Grayscale | Deuteranopia`) from `scripts/journal_figure_audit.py`; require grayscale dynamic range `>= 0.15`, `non_white_fraction >= 0.10`, and pure white background preservation.
-6. **Pass 4 — Format & Size Hygiene**: verify `journal_figure_audit.py` returns `EVIDENCE-COMPLETE` on PDF (`<= 5 MB`, zero Type 3 fonts, column width within `±3.5 mm`) and RGB LZW-TIFF (`>= 600 DPI`, zero alpha channel). `.omp/skills/fluent-sim-flow/scripts/figure_qc.py` returns `EVIDENCE-COMPLETE` when its checks are clean. Neither script status is the figure-gate `PASS`.
+1. **Incremental Recipe Discipline**: refine figures by editing declarative JSON fields (`discrete_levels`, `cbar_ticks`, `callout_connectors`, `highlight_boxes`) rather than regenerating whole scripts.
+2. **Pass 1 — Typography, Collision, SI & Lineweight**: `layout_overlaps == []`, `text_overlaps == []`, `min_linewidth_pt >= 0.5`, `min_font_pt >= publisher floor`, `height_mm <= 240 mm` (Elsevier), zero SI/glyph typos (`Angle (0)`, missing SI spaces).
+3. **Pass 2 — Data & Physical Fidelity**: `center_zero` places `0` at white, sibling panels share frozen color ranges, `quadrant_mean_vectors` match streamlines, and zoom connectors never cross ROI interiors.
+4. **Pass 3 — Accessibility & Monochrome Print**: inspect `Original | Grayscale | Deuteranopia` (`--preview-out`), native 600-DPI `--crops-dir` crops (and `500x200 px` TOC preview for Graphical Abstracts); grayscale dynamic range `>= 0.15`, adaptive ink floor (`>= 0.10` contours, `>= 0.04` minimalist XY), zero suspected rainbow maps.
+5. **Pass 4 — Format, RGB & Manuscript Batch Hygiene**: PDF `<= 5 MB` (Type 42, zero Type 3), RGB LZW-TIFF (zero alpha, never CMYK), EPS vector optional; run `journal_figure_audit.py --batch-dir` across all manuscript figures + `figure_qc.py`. Clean script output is `EVIDENCE-COMPLETE`; visual inspection by a named approver is required for `PASS`.
 
-## Specialized Physics Figure Rules
+## 7. Specialized Physics Figure Rules
 
-- **Compressible shocks**: display density-gradient magnitude (`|grad rho|`, numerical schlieren) on log/symlog scale and overlay an explicit `Ma = 1.0` sonic contour line.
-- **Multiphase / VOF free surfaces**: overlay the explicit `alpha = 0.5` interface isoline and clearly label wet vs dry wall regions when showing `IsoClip` views.
-- **Axisymmetric / symmetric domains**: mirror half-domain views across the symmetry axis for publication clarity and disclose mirroring in the caption.
-- **Acoustic & turbomachinery modal spectra (Tyler-Sofrin)**: use 2D `(m, n)` modal heatmaps or faceted stem plots with explicit SPL (dB re 20 uPa) and window disclosure (`None` for periodic DFT); avoid cluttered 3D random-color line plots (`ax.plot3D`).
+- **Compressible shocks**: display `|grad rho|` (numerical schlieren) on log/symlog scale and overlay `Ma = 1.0` sonic contour.
+- **Multiphase / VOF free surfaces**: overlay explicit `alpha = 0.5` interface isoline and label wet vs dry walls.
+- **Axisymmetric domains**: mirror half-domain across symmetry axis and disclose mirroring in caption.
+- **Acoustic & turbomachinery modal spectra (Tyler-Sofrin)**: 2D `(m, n)` modal heatmaps or faceted stem plots with SPL (`dB re 20 uPa`) and window disclosure; avoid 3D random-color `ax.plot3D`.
+
+## 8. Flow-Metrology & Elsevier Measurement Micro-Craft Checklist
+
+- **Coordinate triad parity**: unify axis label case across 3D locators (`X, Y, Z`) and 2D slice matrices (`X, Y`, `X, Z`, `Y, Z`); place a compact 2D triad in the bottom-right corner of the last cross-section panel and on every rectangular acoustic-path plane, keeping triads strictly clear of cylinder rims and contour boundaries.
+- **Pitot vs. ultrasonic separation**: show Pitot equal-area traverse layouts on horizontal circular cross-sections as pure high-contrast dots (no cluttering rings/connecting lines) with a crimson dashed `Recommended` box around top orthogonal cross schemes; show ultrasonic transit-time layouts in a dedicated figure combining borderless 3D translucent-shell chord planes with 2D rectangular acoustic-path-plane contours and diagonal beams.
+- **Quadrature terminology accuracy**: never conflate **Gauss-Jacobi** (`d/R = ±0.309017, ±0.809017`, normalized area weights `0.13820, 0.36180`) with **OWICS** (`d/R = ±0.303783, ±0.799639`); keep titles, captions, and weights mathematically consistent.
+- **3D orientation, headroom & zero-overlap stats**: orient the camera so the primary flow inlet faces outward toward the viewer across all 3D figures; reserve `>= 8%` top headroom for a full-shafted `↑ Outlet` arrow above the rim; place mesh statistics boxes in clean panel whitespace (never crossing a slender shaft) and add explicit height dimensions (`H = ...`), `Inlet`/`Outlet` arrows, and structural callouts (`Prism BL`, `Hexcore`).
+- **Cross-figure narrative & print hygiene**: use italic math variables in axis labels (`Elevation $z$ (m)`), mark the featured sampling elevation (e.g. `z = 45 m`) with a subtle dotted reference line on axial error curves, keep all isolines `>= 0.50 pt` and all annotation fonts `>= 6.0 pt` (Elsevier floor), and overlay sparse isolines + dashed recirculation boxes on longitudinal slices.
