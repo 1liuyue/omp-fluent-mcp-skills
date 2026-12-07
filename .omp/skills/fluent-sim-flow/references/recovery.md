@@ -123,6 +123,9 @@ Before changing any numerical control, run `scripts/diagnose_transcript.py` on t
 
 Reinitializing a resume discards the saved field. It requires explicit authorization and a new `fresh-solve` lineage.
 
+- **High-$L/D$ swirling continuity limit-cycle**: when momentum/turbulence residuals and mass balance (`< 0.05%`) are converged with zero `reversed_flow`/`turbulence_clipping`/`AMG` warnings, yet scaled continuity oscillates on a limit-cycle, first check Hybrid-initialization low-denominator scaling and tighten `time_step_size_scale_factor` stepwise (`1.0 -> 0.2 -> 0.1`) with `warped_face_gradient_correction=True` and `high_order_term_relaxation=True` (verifying every setter via `get_state()`); if a residual floor persists from bend/sump vortex shedding, transition to transient URANS rather than over-damping steady URF.
+- **Poly-hexcore pressure discretization & 50-step monitor closure**: on polyhedral-dominant (`poly-hexcore`) meshes, keep `discretization_scheme["pressure"] = "second-order"` with `WFGC=True` (switching to `"presto!"` can amplify polyhedral face-pressure noise and worsen continuity by 3–4×; reserve `"presto!"` for pure-hex/structured swirling grids). To close a steady RANS run on a physical limit-cycle under Ansys 4-criteria guidelines, attach per-iteration `report_definitions.surface` + `report_files` on the target measuring plane and inlet/outlet, run a 50-step verification segment, and confirm `< 0.1%` monitor drift alongside `< 0.1%` global mass imbalance.
+
 ## Hard limits
 
 - Never overwrite a source input as a recovery step. Create a new file and repoint the lineage.

@@ -105,6 +105,8 @@ Define every metric before calculation (entity/zone/frame, field/phase/component
 - **Conserved fluxes**: record signed flux set, denominator, sign convention, solver-reported net, and independently recomputed net separately; single-sided sets or missing denominators yield `null` relative imbalance.
 - **Figures**: register full provenance in `outputs.json` and visually inspect images (see `references/visualization.md`).
 - **Close**: write event log, gate report, output manifest, and final status before cleanup; verify outputs, unchanged inputs, and proven session/child cleanup.
+- **Residual & monitor extrema**: compute `min`, `max`, `mean`, and `last` strictly from the complete persisted CSV or full `get_monitor_set_data` array and report the exact iteration index (e.g., `min=3.00e-2 @ iter 1059`); never substitute an intermediate polling snapshot or eyeballed tail line for a stage extremum.
+- **Mandatory set-and-readback provenance**: every solver numerical mutation must record `before = obj.get_state()` and `after = obj.get_state()` in `events.json`; any skipped or errored setter must stay flagged as failed and must never be summarized as applied.
 
 ## Idempotency
 

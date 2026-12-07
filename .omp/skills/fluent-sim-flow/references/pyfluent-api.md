@@ -135,3 +135,7 @@ These are capability outcomes from the local baseline, not universal product rul
 - Meshing `field_data_streaming.start()`/`stop()` worked around a geometry import and produced indexed field callbacks; streaming is not a solver-mode route.
 - `journal_file_names` with `topy` wrote a Python file whose body called `execute_tui` for the recorded TUI command.
 - The optional `ansys.fluent.visualization` package installed but failed to import because `_get_active_session` was missing from the installed core; do not auto-install this route, probe import, and keep it unavailable when it fails.
+- In v242 SP0, coupled pseudo-time formulation is `settings.solution.methods.pseudo_time_method.formulation.coupled_solver` (value `"global-time-step"`, not `coupled_implicit`), and the scale factor is `settings.solution.run_calculation.pseudo_time_settings.time_step_method.time_step_size_scale_factor` (not `time_scale_factor`).
+- `settings.solution.methods.discretization_scheme["pressure"]` requires lowercase enum strings: `("second-order", "standard", "presto!", "linear", "body-force-weighted")`; uppercase `"PRESTO!"` raises `Value is not allowed`.
+- `solver.fields.reduction` has no `mass_flow_rate` method in v242 SP0; compute boundary mass flow via `settings.results.report.fluxes.mass_flow(zones=[...], write_to_file=True, file_name=...)`.
+- In v242 SP0, `solver.fields.field_data` (`ScalarFieldDataRequest(surfaces=[...])`) rejects fluid cell-zone names and accepts only face/surface zone names; use `solution_variable_data` for volumetric cell-zone arrays.
