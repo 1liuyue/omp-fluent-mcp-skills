@@ -48,7 +48,8 @@
 | 实时内部平面/等值面、Scheme 单位、`GraphicsWindow` | 自有 PyFluent 会话 + `scripts/pyfluent_legacy_shim.py`（`scripts/viz_live_probe.py`） |
 | Workbench 连通性与版本状态 | MCP `workbench_status`（`.venv-workbench`） |
 | 算例专用批处理与参数扫描脚本 | `projects/<slug>/scripts/`（跨项目共享算子才放根 `scripts/`） |
-| 全仓结构、测试、依赖图与 MCP 握手一键自检 | `.venv\Scripts\python.exe scripts\check_all.py` |
+| 全仓结构、测试、依赖图与 MCP 握手一键自检 | `.venv\Scripts\python.exe scripts\check_all.py`（`--group static` 为 4 秒静态子集：lint、runs/ 布局、工具图、compileall） |
+| 提交前静态门禁（本地钩子 / CI） | `git config core.hooksPath .githooks`；钩子与 `.github/workflows/guardrails.yml` 均跑 `scripts/check_all.py --group static` |
 
 **单会话 vs 多模型审查**：只读体检、离线后处理与单次快速出图直接单会话按 `fluent-sim-flow` 执行；正式 `fresh-solve`、`resume`、网格/物理改动或对外交付启用 `.omp/agents/cfd-*` 隔离多模型交替审查（仅 `cfd-runner` 持有 Fluent 写权限），并在 `projects/<slug>/runs/<run>/reviews/decision_audit_trail.md` 留痕供人工签核（机械校验与多模型终审最高 `EVIDENCE-COMPLETE`，不替代具名人工 `PASS`）。
 

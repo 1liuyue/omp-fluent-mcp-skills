@@ -1,0 +1,11 @@
+#!/bin/sh
+# Static guardrails (~4 s): skill lint, run hygiene, layout, tool graph, compile.
+set -e
+cd "$(git rev-parse --show-toplevel)"
+PY=python
+if [ -x ".venv/Scripts/python.exe" ]; then
+    PY=".venv/Scripts/python.exe"
+elif [ -x ".venv/bin/python" ]; then
+    PY=".venv/bin/python"
+fi
+exec "$PY" scripts/check_all.py --group static

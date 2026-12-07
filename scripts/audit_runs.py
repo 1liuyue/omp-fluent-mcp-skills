@@ -17,6 +17,8 @@ SCAN_ROOTS = ("tests", "scripts", "omp_platform", "mcp-compat", "projects", "doc
 TEXT_SUFFIXES = frozenset({".py", ".md", ".json", ".txt", ".yml", ".yaml", ".ps1", ".vbs"})
 ALLOWED_TOP_LEVEL_ENTRIES = frozenset({
     ".agents",
+    ".githooks",
+    ".github",
     ".claude",
     ".git",
     ".gitignore",
