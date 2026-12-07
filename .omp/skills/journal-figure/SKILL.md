@@ -5,7 +5,7 @@ description: Create, compose, and audit publication-ready scientific and CFD fig
 
 # Journal Figure Standards & 4-Pass Audit
 
-Build truthful, accessible figures sized to the exact target column width before submission—never scale figures down afterward. Read [journal-standards.md](references/journal-standards.md) for the complete publisher specification table (including Elsevier *Measurement* / IMEKO 3-tier DPI, 240 mm max height, Graphical Abstract `1328x531`, GUM uncertainty, and SI spacing), 8 CFD Figure Archetypes, 3D PyVista/ParaView batch rules, and the 4-Pass checklist. Start from declarative JSON templates under `templates/` rather than writing recipes from scratch.
+Build truthful, accessible figures sized to the exact target column width before submission—never scale figures down afterward. Read [journal-standards.md](references/journal-standards.md) for the complete publisher specification table (including Elsevier *Measurement* / IMEKO 3-tier DPI, 240 mm max height, Graphical Abstract `1328x531`, GUM uncertainty, and SI spacing), 8 CFD Figure Archetypes, 3D PyVista/ParaView batch rules, the 4-Pass checklist, and the per-archetype acceptance checklist (§9). Start from declarative JSON templates under `templates/` rather than writing recipes from scratch.
 
 ## Non-Negotiable Workflow
 
@@ -24,3 +24,4 @@ Build truthful, accessible figures sized to the exact target column width before
 4. **Modify declaratively & run 4-Pass + Manuscript Batch Audit**
    - Patch recipe JSONs incrementally; suppress internal `suptitle` (`captions_out: "captions.md"` exports separate Elsevier captions); avoid covering circular domains with insets (use `callout_connectors` to a dedicated zoom panel).
    - Run `scripts/figure_composer.py`, `scripts/journal_figure_audit.py` (single-file `--crops-dir` + `--preview-out`, `--graphical-abstract` for GA, and `--batch-dir` for cross-figure manuscript consistency), and `.omp/skills/fluent-sim-flow/scripts/figure_qc.py`. Clean script output is `EVIDENCE-COMPLETE`, never `PASS`—inspect the final figure, native-DPI crops, and `Original | Grayscale | Deuteranopia` strip before a named approver marks `PASS`.
+   - Record the judgement, don't imply it: `python scripts/figure_acceptance.py <run_dir> --write-template`, open every panel at 100 % against the [§9 checklist](references/journal-standards.md), fill `qa/acceptance.json`, then run the same command without `--write-template` and require exit 0. A suite without that record stays a handover at `EVIDENCE-COMPLETE`; it is not a submitted figure.

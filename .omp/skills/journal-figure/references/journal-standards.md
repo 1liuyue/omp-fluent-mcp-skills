@@ -81,3 +81,45 @@ Freeze this contract in the run/recipe notes before writing plotting code:
 - **3D orientation, headroom & zero-overlap stats**: orient the camera so the primary flow inlet faces outward toward the viewer across all 3D figures; reserve `>= 8%` top headroom for a full-shafted `↑ Outlet` arrow above the rim; place mesh statistics boxes in clean panel whitespace (never crossing a slender shaft) and add explicit height dimensions (`H = ...`), `Inlet`/`Outlet` arrows, and structural callouts (`Prism BL`, `Hexcore`).
 - **Cross-figure narrative & print hygiene**: use italic math variables in axis labels (`Elevation $z$ (m)`), mark the featured sampling elevation (e.g. `z = 45 m`) with a subtle dotted reference line on axial error curves, keep all isolines `>= 0.50 pt` and all annotation fonts `>= 6.0 pt` (Elsevier floor), and overlay sparse isolines + dashed recirculation boxes on longitudinal slices.
 - **v2.0 Two-layer cache, parallel suite & native primitives**: separate heavy CFF extraction into a content-addressed Layer-1 cache (`cff_slice_batch.extract_suite_cache`) and run Layer-2 composition + 4-Pass QA in parallel (`_figkit.suite_runner.run_chimney_suite`, supporting `--only` hot-reload, `--theme measurement-elsevier|thesis-cn`, idempotent `captions.md`, and `qa/review_board.html`). Use native `triad_3d` (physical-inch aspect compensation) and `polar_edge_arrow` instead of hand-coded arrow dictionaries, and order suites semantically (`fig01_geometry_mesh` through `fig07_ultrasonic_paths`, including `fig04_swirl_angle_matrix` with the `15°` EN ISO 16911-1 isoline).
+
+## 9. Acceptance Checklist (judgement, recorded before submission)
+
+A clean 4-Pass audit is `EVIDENCE-COMPLETE`, not acceptance. Acceptance is a per-figure
+judgement: open **every panel** at 100 %, mark every item below, and record it in
+`qa/acceptance.json`. `scripts/figure_acceptance.py <run_dir>` refuses the suite until each
+rendered figure has an entry with the matching archetype, a non-`receipt-only`
+`inspection_method`, `panels_reviewed` equal to the rendered panel count, and every required
+item `true`. Generate the skeleton with `--write-template`, then fill it by looking.
+
+Universal items (every archetype):
+
+| Item id | Passes when |
+| --- | --- |
+| `panel_completeness` | Every panel shows its subject; no empty, placeholder or cut-off panel |
+| `units_and_legend` | Every field carries its unit and every plotted series its legend entry |
+| `no_blank_or_clipped` | No blank region beyond declared headroom, no clipped label, tick or arrow |
+
+Archetype items (both required, on top of the universal three):
+
+| Archetype | Item id | Passes when |
+| --- | --- | --- |
+| `locator_matrix` | `lighting_and_translucency` | The 3D locator reads as a solid body: shaded lighting, translucent shell, visible internal slices |
+| | `shared_colorbar_and_clabel` | All slices share one frozen range and the clabels are legible on every panel |
+| `hero_callout` | `connectors_clear_of_roi` | Callouts never cross the region of interest and land on the feature they name |
+| | `dimensions_and_flow_arrows` | `Inlet`/`Outlet` arrows follow the real boundary normals; dimensions and structural callouts are present |
+| `scheme_matrix` | `sampling_layout_fidelity` | Point counts and directions match the declared scheme; no rings or connecting lines on contour panels |
+| | `recommended_box_and_labels` | The recommended schemes are boxed and every panel is labelled with its scheme name |
+| `parametric_row` | `frozen_ranges_across_panels` | Sibling panels share one range and one colorbar |
+| | `parameter_labels_per_panel` | Each panel states its parameter value |
+| `gallery_3d` | `consistent_camera_pose` | All variants share one pose and one scale |
+| | `legible_slice_planes` | Slice planes stay distinguishable from the background and from each other |
+| `oblique_plane_paths` | `chord_planes_and_beams` | Chord planes and beams correspond to the physical acoustic paths |
+| | `per_pair_colorbars` | Each path pair carries its own declared range |
+| `validation_xy` | `uncertainty_definition_visible` | The uncertainty basis (GUM `k = 2` / GCI) is stated and bars are not smaller than their markers |
+| | `axes_and_ticks_inward` | Boxed axes with inward ticks, and every axis label names its quantity |
+| `graphical_abstract` | `toc_readable_at_500px` | Text is readable after the 500 x 200 px TOC downscale |
+| | `no_title_or_caption_inside` | No title, caption, or `Graphical Abstract` heading inside the image |
+
+Completion criterion: **every rendered figure has an entry whose every required item is
+`true`, and `scripts/figure_acceptance.py` exits 0.** An incomplete checklist is a handover at
+`EVIDENCE-COMPLETE`, never a submitted figure.

@@ -561,7 +561,7 @@ def generate_review_board_html(summary: dict[str, Any], out_html: Path) -> Path:
   th,td{{padding:6px 10px;border:1px solid #E2E8F0;text-align:right}} th{{background:#F1F5F9;text-align:center}}
 </style></head><body>
 <h1>CFD Publication Figure Suite QA Review Board (v2.0)</h1>
-<div class="sub">Run: {html.escape(summary['out_dir'])} &middot; Theme: {html.escape(summary['theme'])} &middot; Cache hit: {summary['cache_hit']} &middot; Extract: {summary['extract_elapsed_s']}s &middot; Compose+QA: {summary['compose_elapsed_s']}s &middot; Batch: <b>{html.escape(summary['batch_audit'][0])}</b></div>
+<div class="sub">Run: {html.escape(summary['out_dir'])} &middot; Theme: {html.escape(summary['theme'])} &middot; Cache hit: {summary['cache_hit']} &middot; Extract: {summary['extract_elapsed_s']}s &middot; Compose+QA: {summary['compose_elapsed_s']}s &middot; Batch: <b>{html.escape(summary['batch_audit'][0])}</b> &middot; Submission ready: <b>{"yes" if summary.get("submission_ready") else "no"}</b></div>
 <div class="kpi">
   <div><b>Pitot 16-pt Cross RMS:</b> {summary['pitot_rms_errors_pct']['c16']}%</div>
   <div><b>Ultrasonic 4-Path GJ Err:</b> {summary['ultrasonic_z45_errors_pct']['four_path_gauss_jacobi_x']:+.2f}%</div>
@@ -687,6 +687,17 @@ def run_chimney_suite(
         "figures": results,
         "batch_audit": [batch_aud["status"], batch_aud["batch_warnings"]],
     }
+
+    # Recorded acceptance: a clean audit is the ceiling, not submission. Write the skeleton
+    # once, then let the operator fill it; refuse "ready" until every checklist item is true.
+    import figure_acceptance
+
+    if not (qa_dir / "acceptance.json").exists():
+        figure_acceptance.write_template(run_dir)
+    acceptance = figure_acceptance.evaluate(run_dir)
+    summary["acceptance"] = acceptance
+    summary["submission_ready"] = bool(acceptance.get("submission_ready"))
+
     board_path = generate_review_board_html(summary, qa_dir / "review_board.html")
     summary["review_board_html"] = str(board_path)
     (qa_dir / "suite_v2_summary.json").write_text(json.dumps(summary, indent=2), encoding="utf-8")
