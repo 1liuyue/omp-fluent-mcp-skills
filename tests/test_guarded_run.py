@@ -1,6 +1,7 @@
-"""Unit tests verifying GuardedFluentRun against real validate_run.py schema-v4 checks and sst_auto y+ audit."""
+"""Unit tests for GuardedFluentRun fail-closed gates against the real validate_run.py."""
 from __future__ import annotations
 
+import json
 from pathlib import Path
 import sys
 import tempfile
@@ -13,18 +14,27 @@ ROOT = Path(__file__).resolve().parents[1]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
-from omp_platform.guarded_run import GateValidationError, GuardedFluentRun  # noqa: E402
+from omp_platform.guarded_run import (  # noqa: E402
+    GateValidationError,
+    GuardedFluentRun,
+    MutationError,
+    RunLimits,
+)
 from omp_platform.yplus_audit import audit_yplus_arrays  # noqa: E402
 
 
 class _MockNode:
-    def __init__(self, val):
+    def __init__(self, val, *, set_error: Exception | None = None, readback=None):
         self._val = val
+        self._set_error = set_error
+        self._readback = readback
 
     def get_state(self):
-        return self._val
+        return self._val if self._readback is None else self._readback
 
     def set_state(self, val):
+        if self._set_error is not None:
+            raise self._set_error
         self._val = val
 
 
@@ -54,8 +64,9 @@ class _MockBatch:
 
 
 class _MockSolver:
-    def __init__(self, run_dir: Path):
+    def __init__(self, run_dir: Path, *, flux_text: str | None = None, empty_monitors: bool = False):
         self._run_dir = run_dir
+        self._flux_text = flux_text
         self._exited = False
         self.settings = types.SimpleNamespace(
             file=types.SimpleNamespace(
@@ -92,16 +103,16 @@ class _MockSolver:
         )
         self.monitors = types.SimpleNamespace(
             get_monitor_set_data=lambda monitor_set_name: (
-                [1, 2, 3],
+                [1, 2, 3] if not empty_monitors else [],
                 {
-                    "continuity": [5e-2, 4e-2, 3.5e-2],
-                    "x-velocity": [3e-5, 2.5e-5, 2.2e-5],
+                    "continuity": [5e-2, 4e-2, 3.5e-2] if not empty_monitors else [],
+                    "x-velocity": [3e-5, 2.5e-5, 2.2e-5] if not empty_monitors else [],
                 },
             )
         )
 
     def _write_flux(self, zones, write_to_file, file_name):
-        txt = (
+        txt = self._flux_text or (
             "Mass Flow Rate (kg/s)\n"
             "  inlet_face         549.65305\n"
             "  outlet_face       -549.64915\n"
@@ -113,70 +124,188 @@ class _MockSolver:
         self._exited = True
 
 
-class TestGuardedRun(unittest.TestCase):
+_FAKE_FLUENT_CORE = types.SimpleNamespace(
+    ScalarFieldDataRequest=lambda surfaces, field_name, node_value=False: types.SimpleNamespace(
+        surfaces=surfaces, field_name=field_name, node_value=node_value
+    ),
+    SurfaceDataType=types.SimpleNamespace(FacesNormal="FacesNormal"),
+    SurfaceFieldDataRequest=lambda surfaces, data_types: types.SimpleNamespace(
+        surfaces=surfaces, data_types=data_types
+    ),
+)
+
+
+class _RunHarness(unittest.TestCase):
+    def setUp(self) -> None:
+        self._tmp = tempfile.TemporaryDirectory()
+        self.tmp_path = Path(self._tmp.name)
+        self.src_cas = self.tmp_path / "source.cas.h5"
+        self.src_dat = self.tmp_path / "source.dat.h5"
+        self.src_cas.write_bytes(b"mock-case-content")
+        self.src_dat.write_bytes(b"mock-data-content")
+        self.run_dir = self.tmp_path / "run_guarded_01"
+        self._orig_mod = sys.modules.get("ansys.fluent.core")
+        sys.modules["ansys.fluent.core"] = _FAKE_FLUENT_CORE  # type: ignore[assignment]
+
+    def tearDown(self) -> None:
+        if self._orig_mod is None:
+            sys.modules.pop("ansys.fluent.core", None)
+        else:
+            sys.modules["ansys.fluent.core"] = self._orig_mod
+        self._tmp.cleanup()
+
+    def make(self, *, strict_validate: bool = False, **kwargs) -> GuardedFluentRun:
+        return GuardedFluentRun(
+            self.run_dir,
+            mode="resume",
+            decision="Unit test guarded resume with auto wall y+ & validate_run.py",
+            inputs={"case": self.src_cas, "data": self.src_dat},
+            wall_treatment="sst_auto",
+            limits=RunLimits(),
+            strict_validate=strict_validate,
+            **kwargs,
+        )
+
+    def events(self) -> list[dict]:
+        path = self.run_dir / "events.jsonl"
+        return [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines() if line.strip()]
+
+
+class TestGuardedRun(_RunHarness):
     def test_sst_auto_wall_treatment_bands(self) -> None:
         res_ok = audit_yplus_arrays([0.5, 45.0, 90.0, 180.0], face_areas=[1.0, 3.0, 3.0, 3.0], wall_treatment="sst_auto")
         self.assertEqual(res_ok["status"], "EVIDENCE-COMPLETE")
         res_bad = audit_yplus_arrays([10.0, 15.0, 20.0, 400.0], face_areas=[2.5, 2.5, 2.5, 2.5], wall_treatment="sst_auto")
         self.assertEqual(res_bad["status"], "FAIL")
 
-    def test_guarded_run_auto_closes_all_gates_and_passes_validate_run(self) -> None:
-        with tempfile.TemporaryDirectory() as tmp:
-            tmp_path = Path(tmp)
-            src_cas = tmp_path / "source.cas.h5"
-            src_dat = tmp_path / "source.dat.h5"
-            src_cas.write_bytes(b"mock-case-content")
-            src_dat.write_bytes(b"mock-data-content")
-            run_dir = tmp_path / "run_guarded_01"
+    def test_auto_closures_run_and_report_unclosed_handover(self) -> None:
+        mock_solver = _MockSolver(self.run_dir)
+        with self.make(strict_validate=False) as gr:
+            gr.attach_solver(mock_solver, owned=True)
+            gr.load_case_data(self.src_cas)
+            gr.iterate(3)
+            # Deliberately skip audit_conservation/audit_wall_yplus: __exit__ must run them.
 
-            mock_solver = _MockSolver(run_dir)
-            # Inject mock ScalarFieldDataRequest so audit_wall_yplus runs without launching Fluent
-            fake_req = types.SimpleNamespace(
-                ScalarFieldDataRequest=lambda surfaces, field_name, node_value=False: types.SimpleNamespace(
-                    surfaces=surfaces, field_name=field_name, node_value=node_value
-                ),
-                SurfaceDataType=types.SimpleNamespace(FacesNormal="FacesNormal"),
-                SurfaceFieldDataRequest=lambda surfaces, data_types: types.SimpleNamespace(
-                    surfaces=surfaces, data_types=data_types
-                ),
-            )
-            orig_mod = sys.modules.get("ansys.fluent.core")
-            sys.modules["ansys.fluent.core"] = fake_req  # type: ignore[assignment]
-            try:
-                with GuardedFluentRun(
-                    run_dir,
-                    mode="resume",
-                    decision="Unit test guarded resume with auto wall y+ & validate_run.py",
-                    inputs={"case": src_cas, "data": src_dat},
-                    wall_treatment="sst_auto",
-                    strict_validate=True,
-                ) as gr:
-                    gr.attach_solver(mock_solver, owned=True)
-                    gr.load_case_data(src_cas)
-                    gr.iterate(3)
-                    # Intentionally do NOT call audit_conservation or audit_wall_yplus manually;
-                    # __exit__ MUST auto-run both and pass validate_run.py with exit_code=0!
-            finally:
-                if orig_mod is None:
-                    sys.modules.pop("ansys.fluent.core", None)
-                else:
-                    sys.modules["ansys.fluent.core"] = orig_mod
+        self.assertTrue(mock_solver._exited)
+        for name in ("baseline.json", "mesh.json", "fluxes.json", "wall_resolution.json"):
+            self.assertTrue((self.run_dir / "derived" / name).is_file(), name)
+        self.assertTrue((self.run_dir / "resource_status.json").is_file())
+        self.assertEqual(gr._validation_result["structural_problem_count"], 0)
+        self.assertEqual(gr._validation_result["exit_code"], 3)
+        self.assertEqual(gr._validation_result["closure_status"], "UNCLOSED")
 
-            self.assertTrue(mock_solver._exited)
-            self.assertTrue((run_dir / "derived" / "wall_resolution.json").is_file())
-            self.assertTrue((run_dir / "derived" / "fluxes.json").is_file())
-            self.assertTrue((run_dir / "derived" / "baseline.json").is_file())
-            self.assertTrue((run_dir / "derived" / "mesh.json").is_file())
-            self.assertTrue((run_dir / "resource_status.json").is_file())
-            self.assertEqual(gr._validation_result["structural_problem_count"], 0)
-            self.assertIn(gr._validation_result["exit_code"], (0, 3))
-            # Verify per-zone area_fraction_pct is populated and area is calibrated to reduction.area (9.0 m^2 each)
-            import json
-            wr = json.loads((run_dir / "derived" / "wall_resolution.json").read_text(encoding="utf-8"))
-            self.assertAlmostEqual(wr["coverage"]["total_area"], 18.0, places=4)
-            for zrec in wr["zones"]:
-                self.assertIn("log_law_30_to_300", zrec["area_fraction_pct"])
-                self.assertAlmostEqual(zrec["area"], 9.0, places=4)
+        wall_doc = json.loads((self.run_dir / "derived" / "wall_resolution.json").read_text(encoding="utf-8"))
+        self.assertAlmostEqual(wall_doc["coverage"]["total_area"], 18.0, places=4)
+        for zone in wall_doc["zones"]:
+            self.assertIn("log_law_30_to_300", zone["area_fraction_pct"])
+            self.assertAlmostEqual(zone["area"], 9.0, places=4)
+
+    def test_strict_validate_rejects_unclosed_run(self) -> None:
+        with self.assertRaises(GateValidationError) as ctx:
+            with self.make(strict_validate=True) as gr:
+                gr.attach_solver(_MockSolver(self.run_dir), owned=True)
+                gr.load_case_data(self.src_cas)
+                gr.iterate(3)
+        self.assertIn("UNCLOSED", str(ctx.exception))
+        receipt = json.loads((self.run_dir / "validation_receipt.json").read_text(encoding="utf-8"))
+        self.assertEqual(receipt["exit_code"], 3)
+        self.assertEqual(receipt["closure_status"], "UNCLOSED")
+        self.assertEqual(receipt["structural_problem_count"], 0)
+
+    def test_setter_error_is_logged_failed_and_reraised(self) -> None:
+        node = _MockNode("old", set_error=RuntimeError("inactive path"))
+        with self.assertRaises(RuntimeError):
+            with self.make() as gr:
+                gr.attach_solver(_MockSolver(self.run_dir), owned=True)
+                gr.set_and_readback(node, "new", target="solution.methods.test", reason="unit test")
+        failures = [rec for rec in self.events() if rec["status"] == "failed" and rec["action"] == "set_setting"]
+        self.assertEqual(len(failures), 1)
+        self.assertIn("inactive path", failures[0]["reason"])
+        self.assertEqual(failures[0]["before"], "old")
+        self.assertIsNone(failures[0]["after"])
+
+    def test_readback_mismatch_raises_mutation_error(self) -> None:
+        node = _MockNode("old", readback="stuck")
+        with self.assertRaises(MutationError):
+            with self.make() as gr:
+                gr.attach_solver(_MockSolver(self.run_dir), owned=True)
+                gr.set_and_readback(node, "new", target="solution.methods.test", reason="unit test")
+        failures = [rec for rec in self.events() if rec["status"] == "failed" and rec["action"] == "set_setting"]
+        self.assertEqual(len(failures), 1)
+        self.assertIn("readback mismatch", failures[0]["reason"])
+
+    def test_unverified_profile_blocks_mutations(self) -> None:
+        manifest = self.tmp_path / "profile-manifest.json"
+        manifest.write_text(
+            json.dumps(
+                {
+                    "profile_id": "broken-profile",
+                    "verification": {"settings_mutation": "FAIL"},
+                    "mutations_allowed": True,
+                }
+            ),
+            encoding="utf-8",
+        )
+        node = _MockNode("old")
+        with self.assertRaises(MutationError) as ctx:
+            with self.make(profile_manifest=manifest) as gr:
+                gr.attach_solver(_MockSolver(self.run_dir), owned=True)
+                gr.set_and_readback(node, "new", target="solution.methods.test", reason="unit test")
+        self.assertIn("unverified", str(ctx.exception))
+        self.assertEqual(node.get_state(), "old")
+
+    def test_environment_gate_closes_only_with_license_and_inventory(self) -> None:
+        with self.make(strict_validate=False) as gr:
+            gr.attach_solver(_MockSolver(self.run_dir), owned=True)
+            gr.load_case_data(self.src_cas)
+            gr.iterate(3)
+            gr.audit_conservation()
+            gr.audit_wall_yplus()
+            # Simulate the checkout that launch_fluent() records after a real launch.
+            rs_path = self.run_dir / "resource_status.json"
+            rs = json.loads(rs_path.read_text(encoding="utf-8"))
+            rs["licenses"] = [{"endpoint": "1055@localhost", "status": "checked_out", "active": True}]
+            rs_path.write_text(json.dumps(rs, indent=2), encoding="utf-8")
+
+        self.assertEqual(gr._validation_result["structural_problem_count"], 0)
+        gates = {
+            entry["name"]: entry["verdict"]
+            for entry in json.loads((self.run_dir / "gates.json").read_text(encoding="utf-8"))["gates"]
+        }
+        self.assertEqual(gates["environment"], "EVIDENCE-COMPLETE")
+        adapter = json.loads((self.run_dir / "run.json").read_text(encoding="utf-8"))["adapters"][0]
+        self.assertTrue(adapter["inventory_names"])
+        self.assertNotIn("import", " ".join(adapter["inventory_names"]).lower())
+
+    def test_no_solve_segment_leaves_convergence_untested(self) -> None:
+        with self.make(strict_validate=False) as gr:
+            gr.attach_solver(_MockSolver(self.run_dir, empty_monitors=True), owned=True)
+            gr.load_case_data(self.src_cas)
+            # No iterate(): the run never executed a solve segment.
+
+        gate = next(
+            entry
+            for entry in json.loads((self.run_dir / "gates.json").read_text(encoding="utf-8"))["gates"]
+            if entry["name"] == "convergence"
+        )
+        self.assertEqual(gate["verdict"], "UNKNOWN")
+        self.assertIn("No solve segment", gate["reason"])
+
+    def test_missing_net_keeps_conservation_open(self) -> None:
+        flux_without_net = (
+            "Mass Flow Rate (kg/s)\n"
+            "  inlet_face         549.65305\n"
+            "  outlet_face       -549.64915\n"
+        )
+        with self.make() as gr:
+            gr.attach_solver(_MockSolver(self.run_dir, flux_text=flux_without_net), owned=True)
+            gr.load_case_data(self.src_cas)
+            summary = gr.audit_conservation()
+        self.assertFalse(summary["available"])
+        self.assertIn("net", summary["reason"])
+        self.assertFalse((self.run_dir / "derived" / "fluxes.json").is_file())
+        receipt = json.loads((self.run_dir / "raw" / "flux_receipt.json").read_text(encoding="utf-8"))
+        self.assertEqual(receipt["status"], "net-unavailable")
 
 
 if __name__ == "__main__":
