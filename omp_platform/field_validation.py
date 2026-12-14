@@ -14,6 +14,8 @@ import sys
 from pathlib import Path
 from typing import Any
 
+from omp_platform.l4a_artifacts import write_l4a_artifact
+
 
 def _read_csv_rows(path: str | Path) -> list[dict[str, str]]:
     src = Path(path).expanduser().resolve()
@@ -51,7 +53,7 @@ def _render_validation_plot(
     units: str,
     max_mape_pct: float,
     mape_pct: float,
-    r2: float,
+    r2: float | None,
 ) -> str:
     import matplotlib
     matplotlib.use("Agg")
@@ -77,7 +79,8 @@ def _render_validation_plot(
     ax2.scatter(m_vals, c_vals, color="#0f766e", zorder=5)
     ax2.set_xlabel(f"Measured ({units})" if units else "Measured")
     ax2.set_ylabel(f"CFD ({units})" if units else "CFD")
-    ax2.set_title(f"Parity Plot (MAPE={mape_pct:.2f}%, R2={r2:.3f})")
+    r2_label = f"{r2:.3f}" if r2 is not None else "not reported"
+    ax2.set_title(f"Parity Plot (MAPE={mape_pct:.2f}%, R2={r2_label})")
     ax2.grid(True, alpha=0.3)
     ax2.legend()
     fig.tight_layout()
@@ -109,14 +112,20 @@ def validate_field_vs_cfd(
     units: str = "",
     max_mape_pct: float = 10.0,
     warn_mape_pct: float = 20.0,
+    max_loa_pct: float | None = None,
     plot_path: str | Path | None = None,
     isolate_plot_process: bool = False,
+    run_dir: str | Path | None = None,
 ) -> dict[str, Any]:
     """Compare measured vs CFD values and return statistical error metrics + verdict."""
     m_rows = _read_csv_rows(measured_csv)
     c_rows = _read_csv_rows(cfd_csv)
     if not m_rows or not c_rows:
         raise ValueError("measured_csv and cfd_csv must both be non-empty")
+    if not (math.isfinite(float(max_mape_pct)) and math.isfinite(float(warn_mape_pct))):
+        raise ValueError("max_mape_pct and warn_mape_pct must be finite")
+    if max_loa_pct is not None and not math.isfinite(float(max_loa_pct)):
+        raise ValueError("max_loa_pct must be finite when provided")
 
     c_col = cfd_col or measured_col
     aligned: list[dict[str, Any]] = []
@@ -194,7 +203,32 @@ def validate_field_vs_cfd(
     m_mean = sum(m_vals) / n
     ss_tot = sum((m - m_mean) ** 2 for m in m_vals)
     ss_res = sum(e * e for e in errs)
-    r2 = 1.0 - (ss_res / ss_tot) if ss_tot > 1e-30 else (1.0 if ss_res < 1e-30 else 0.0)
+    r2_raw = 1.0 - (ss_res / ss_tot) if ss_tot > 1e-30 else None
+    r2 = round(r2_raw, 4) if r2_raw is not None and r2_raw > 0.5 else None
+    if r2 is None:
+        warnings.append(
+            "R² is not reported because measured variance is zero or the coefficient is not above 0.5."
+        )
+
+    loa_lower: float | None = None
+    loa_upper: float | None = None
+    loa_width_pct: float | None = None
+    if n >= 2:
+        diff_std = math.sqrt(sum((error - bias) ** 2 for error in errs) / (n - 1))
+        loa_lower = bias - 1.96 * diff_std
+        loa_upper = bias + 1.96 * diff_std
+        loa_width_pct = (loa_upper - loa_lower) / max(abs(m_mean), 1e-12) * 100.0
+
+    if loa_width_pct is None or max_loa_pct is None:
+        method_agreement = "NOT_EVALUATED"
+        agreement_reason = "Bland-Altman agreement requires at least two paired points and an explicit max_loa_pct limit."
+    elif loa_width_pct <= max_loa_pct:
+        method_agreement = "WITHIN_LIMIT"
+        agreement_reason = "Bland-Altman 95% limits-of-agreement width is within the declared limit."
+    else:
+        method_agreement = "OUTSIDE_LIMIT"
+        agreement_reason = "Bland-Altman 95% limits-of-agreement width exceeds the declared limit."
+        warnings.append(agreement_reason)
 
     if mape_pct <= max_mape_pct:
         verdict = "WARN" if out_of_bounds_points else "EVIDENCE-COMPLETE"
@@ -202,6 +236,26 @@ def validate_field_vs_cfd(
         verdict = "WARN"
     else:
         verdict = "FAIL"
+    if r2 is None and verdict != "FAIL":
+        verdict = "WARN"
+    if method_agreement == "OUTSIDE_LIMIT" and verdict != "FAIL":
+        verdict = "WARN"
+
+    limitations: list[str] = []
+    if r2 is None:
+        limitations.append("R² is unavailable under the reporting rule.")
+    if method_agreement != "WITHIN_LIMIT":
+        limitations.append(agreement_reason)
+    if out_of_bounds_points:
+        limitations.append("Endpoint-clamped points limit profile-agreement claims.")
+    if verdict == "FAIL":
+        confidence_level = "INSUFFICIENT"
+    elif verdict == "WARN":
+        confidence_level = "LOW"
+    elif r2 is not None and method_agreement == "WITHIN_LIMIT":
+        confidence_level = "HIGH"
+    else:
+        confidence_level = "MEDIUM"
 
     plot_out: str | None = None
     if plot_path:
@@ -219,7 +273,7 @@ def validate_field_vs_cfd(
         }
         plot_out = render_validation_plot_isolated(plot_payload) if isolate_plot_process else _render_validation_plot(**plot_payload)
 
-    return {
+    result = {
         "status": verdict,
         "points_compared": n,
         "units": units,
@@ -230,14 +284,32 @@ def validate_field_vs_cfd(
             "mape_pct": round(mape_pct, 3),
             "max_abs_err": round(max_abs_err, 6),
             "max_rel_err_pct": round(max_rel_err_pct, 3),
-            "r_squared": round(r2, 4),
+            "r_squared": r2,
+            "loa_lower": round(loa_lower, 6) if loa_lower is not None else None,
+            "loa_upper": round(loa_upper, 6) if loa_upper is not None else None,
+            "loa_width_pct": round(loa_width_pct, 3) if loa_width_pct is not None else None,
         },
-        "thresholds": {"max_mape_pct": max_mape_pct, "warn_mape_pct": warn_mape_pct},
+        "thresholds": {
+            "max_mape_pct": max_mape_pct,
+            "warn_mape_pct": warn_mape_pct,
+            "max_loa_pct": max_loa_pct,
+        },
+        "method_agreement": method_agreement,
+        "confidence": {"level": confidence_level, "limitations": limitations},
         "out_of_bounds_points": out_of_bounds_points,
         "warnings": warnings,
         "plot_path": plot_out,
         "points": aligned,
     }
+    if verdict == "FAIL":
+        result["rollback_target"] = "L0"
+        result["rollback_reason"] = (
+            f"Measured-vs-CFD MAPE {mape_pct:.3f}% exceeds the {warn_mape_pct:.3f}% "
+            "acceptance limit; revisit L0 reference data and operating-point assumptions before delivery."
+        )
+    if run_dir is not None:
+        write_l4a_artifact(run_dir, "l4a_field_validation.json", result)
+    return result
 
 
 if __name__ == "__main__":

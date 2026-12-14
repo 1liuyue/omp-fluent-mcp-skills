@@ -6,8 +6,46 @@ plus OAT parameter sensitivity ranking for L0 Class-C assumptions.
 """
 from __future__ import annotations
 
+import json
 import math
+from pathlib import Path
 from typing import Any
+
+from omp_platform.evidence_io import RunArtifactStore, resolve_run_dir
+from omp_platform.l4a_artifacts import write_l4a_artifact
+
+
+def _confidence(level: str, limitations: list[str]) -> dict[str, Any]:
+    return {"level": level, "limitations": limitations}
+
+
+def _backfill_sensitivity_evidence(run_dir: str | Path, parameters: set[str]) -> None:
+    """Fill only empty provenance evidence for ranked parameters, preserving every other field."""
+    base = resolve_run_dir(run_dir)
+    run_path = RunArtifactStore(base).path_for("run.json")
+    if not run_path.is_file():
+        return
+    target = run_path.resolve()
+    if target.parent not in {base, base / ".evidence"}:
+        raise ValueError(f"run.json must remain directly inside run_dir: {target}")
+    with target.open("r", encoding="utf-8") as handle:
+        run_data = json.load(handle)
+    provenance = run_data.get("input_provenance") if isinstance(run_data, dict) else None
+    if not isinstance(provenance, list):
+        return
+    changed = False
+    for entry in provenance:
+        if not isinstance(entry, dict):
+            continue
+        parameter = entry.get("parameter")
+        if not isinstance(parameter, str) or parameter not in parameters:
+            continue
+        evidence = entry.get("sensitivity_evidence")
+        if evidence is None or (isinstance(evidence, str) and not evidence.strip()):
+            entry["sensitivity_evidence"] = "derived/l4a_sensitivity.json"
+            changed = True
+    if changed:
+        RunArtifactStore(base).write_json("run.json", run_data)
 
 
 def solve_celik_order_p(
@@ -48,7 +86,8 @@ def compute_gci(
     phi_coarse: float,
     dim: int = 3,
     safety_factor: float = 1.25,
-    max_gci_fine_pct: float = 5.0,
+    max_gci_fine_pct: float = 2.0,
+    run_dir: str | Path | None = None,
 ) -> dict[str, Any]:
     """Compute 3-grid Roache/Celik (2008) GCI metrics."""
     for name, val in (
@@ -90,8 +129,12 @@ def compute_gci(
         gci32: float | None = None,
         asymp: float | None = None,
         extra_warnings: list[str] | None = None,
+        confidence_level: str = "MEDIUM",
+        limitations: list[str] | None = None,
+        sensitivity: dict[str, Any] | None = None,
+        sensitivity_only: bool = False,
     ) -> dict[str, Any]:
-        return {
+        result = {
             "status": status,
             "convergence_type": conv_type,
             "r21": round(r21, 4),
@@ -105,16 +148,35 @@ def compute_gci(
             "asymptotic_ratio": round(asymp, 4) if asymp is not None else None,
             "max_gci_fine_pct_threshold": max_gci_fine_pct,
             "warnings": warnings + (extra_warnings or []),
+            "confidence": _confidence(confidence_level, limitations or []),
+            "sensitivity": sensitivity,
+            "sensitivity_only": sensitivity_only,
         }
+        if run_dir is not None:
+            write_l4a_artifact(run_dir, "l4a_gci.json", result)
+        return result
 
     if abs(e21) < 1e-15 and abs(e32) < 1e-15:
-        return _result(status="EVIDENCE-COMPLETE", conv_type="exact_match", phi_ext=phi_fine, ea21=0.0, eext21=0.0, gci21=0.0, gci32=0.0, asymp=1.0)
+        return _result(
+            status="EVIDENCE-COMPLETE",
+            conv_type="exact_match",
+            phi_ext=phi_fine,
+            ea21=0.0,
+            eext21=0.0,
+            gci21=0.0,
+            gci32=0.0,
+            asymp=1.0,
+            confidence_level="MEDIUM",
+            limitations=["Apparent order is not defined for exact grid equality; zero GCI is reported."],
+        )
     if abs(e32) < 1e-15:
         return _result(
             status="FAIL",
             conv_type="non_asymptotic_jump",
             ea21=abs(e21 / max(abs(phi_fine), 1e-30)) * 100.0,
             extra_warnings=["Coarse and medium grids are identical (e32=0) while fine grid jumped (e21!=0)."],
+            confidence_level="INSUFFICIENT",
+            limitations=["A zero coarse-to-medium difference with a nonzero fine-to-medium jump is non-asymptotic."],
         )
     if abs(e21) < 1e-15:
         return _result(
@@ -125,6 +187,8 @@ def compute_gci(
             eext21=0.0,
             gci21=0.0,
             extra_warnings=["Fine and medium grids are identical (e21=0); apparent order p is undefined."],
+            confidence_level="LOW",
+            limitations=["Apparent order is undefined when the fine and medium values are identical."],
         )
 
     ratio = e32 / e21
@@ -139,6 +203,8 @@ def compute_gci(
             extra_warnings=[
                 f"Monotonic grid divergence detected (e32/e21={ratio:.4f} <= ln(r32)/ln(r21)={div_bound:.4f}); GCI is invalid."
             ],
+            confidence_level="INSUFFICIENT",
+            limitations=["Monotonic grid divergence invalidates Richardson extrapolation and GCI."],
         )
     conv_type = "monotonic" if s > 0 else "oscillatory"
     if s < 0:
@@ -164,12 +230,43 @@ def compute_gci(
     gci_fine_pct = gci_fine_21 * 100.0
     gci_32_pct = gci_32 * 100.0
 
-    if gci_fine_pct <= max_gci_fine_pct and s > 0 and converged_fp:
+    if not converged_fp or not (1.0 - 1e-9 <= p <= 2.0 + 1e-9):
+        reason = (
+            "Fixed-point iteration did not converge."
+            if not converged_fp
+            else f"Apparent order p={p:.4f} is outside the admissible 1-2 range."
+        )
+        warnings.append(reason + " Results are retained for sensitivity analysis only.")
+        return _result(
+            status="WARN",
+            conv_type=conv_type,
+            p_val=None,
+            ea21=e_a_21 * 100.0,
+            confidence_level="LOW",
+            limitations=[reason],
+            sensitivity={
+                "raw_apparent_order_p": round(p, 6),
+                "raw_gci_fine_21_pct": round(gci_fine_pct, 6),
+                "raw_gci_32_pct": round(gci_32_pct, 6),
+            },
+            sensitivity_only=True,
+        )
+
+    if gci_fine_pct <= max_gci_fine_pct and s > 0:
         status = "EVIDENCE-COMPLETE"
+        confidence_level = "HIGH" if not warnings else "MEDIUM"
+        limitations = [] if not warnings else list(warnings)
     elif gci_fine_pct <= max_gci_fine_pct * 2.0:
         status = "WARN"
+        confidence_level = "LOW"
+        limitations = ["Fine-grid GCI exceeds the primary threshold but remains below the warning limit."]
     else:
         status = "FAIL"
+        confidence_level = "INSUFFICIENT"
+        limitations = ["Fine-grid GCI exceeds the warning limit."]
+    if s < 0:
+        confidence_level = "LOW" if status != "FAIL" else "INSUFFICIENT"
+        limitations = [*limitations, "Oscillatory convergence limits asymptotic-ratio interpretation."]
 
     return _result(
         status=status,
@@ -181,6 +278,8 @@ def compute_gci(
         gci21=gci_fine_pct,
         gci32=gci_32_pct,
         asymp=asymp_ratio,
+        confidence_level=confidence_level,
+        limitations=limitations,
     )
 
 
@@ -189,6 +288,7 @@ def rank_sensitivity(
     baseline_value: float,
     perturbations: list[dict[str, Any]],
     flip_threshold_pct: float = 5.0,
+    run_dir: str | Path | None = None,
 ) -> dict[str, Any]:
     """Rank one-at-a-time (OAT) parameter sensitivity perturbations.
 
@@ -232,10 +332,20 @@ def rank_sensitivity(
     ranked.sort(key=lambda r: r["max_dev_pct"], reverse=True)
     dominant_c = [r["parameter"] for r in ranked if r["tier"] == "C" and r["exceeds_threshold"]]
     status = "WARN" if dominant_c else "EVIDENCE-COMPLETE"
-    return {
+    result = {
         "status": status,
         "baseline_value": baseline_value,
         "flip_threshold_pct": flip_threshold_pct,
         "dominant_class_c_parameters": dominant_c,
         "ranking": ranked,
     }
+    if dominant_c:
+        result["rollback_target"] = "L0"
+        result["rollback_reason"] = (
+            f"Class-C dominant parameters exceed the {flip_threshold_pct}% flip threshold: "
+            f"{', '.join(dominant_c)}; re-validate L0 assumptions before delivery."
+        )
+    if run_dir is not None:
+        write_l4a_artifact(run_dir, "l4a_sensitivity.json", result)
+        _backfill_sensitivity_evidence(run_dir, {str(item["parameter"]) for item in ranked})
+    return result

@@ -11,6 +11,8 @@ import math
 from pathlib import Path
 from typing import Any
 
+from omp_platform.l4a_artifacts import write_l4a_artifact
+
 
 def _weighted_quantile(values: list[float], weights: list[float], q: float) -> float:
     pairs = sorted(zip(values, weights), key=lambda p: p[0])
@@ -33,6 +35,7 @@ def audit_yplus_arrays(
     coordinates: list[list[float]] | None = None,
     wall_treatment: str = "wall_function",
     zone_name: str = "all_walls",
+    run_dir: str | Path | None = None,
 ) -> dict[str, Any]:
     if not yplus_values:
         raise ValueError("yplus_values must be non-empty")
@@ -55,12 +58,19 @@ def audit_yplus_arrays(
         clean_idx.append(idx)
 
     if non_finite > 0 or not clean_y:
-        return {
+        result = {
             "zone": zone_name,
             "wall_treatment": wall_treatment,
             "status": "FAIL",
             "reason": f"Detected {non_finite} invalid/non-finite/negative y+ or area entries.",
+            "confidence": {
+                "level": "INSUFFICIENT",
+                "limitations": ["Invalid or non-finite wall samples prevent a distribution audit."],
+            },
         }
+        if run_dir is not None:
+            write_derived_json(run_dir, "l4a_yplus_audit.json", result)
+        return result
 
     total_area = sum(clean_a)
     if total_area <= 0.0:
@@ -68,10 +78,12 @@ def audit_yplus_arrays(
 
     w_mean = sum(y * a for y, a in zip(clean_y, clean_a)) / total_area
     b_visc = sum(a for y, a in zip(clean_y, clean_a) if y <= 1.0) / total_area * 100.0
-    b_res5 = sum(a for y, a in zip(clean_y, clean_a) if y <= 5.0) / total_area * 100.0
-    b_buf = sum(a for y, a in zip(clean_y, clean_a) if 1.0 < y < 30.0) / total_area * 100.0
+    b_1_5 = sum(a for y, a in zip(clean_y, clean_a) if 1.0 < y <= 5.0) / total_area * 100.0
+    b_5_30 = sum(a for y, a in zip(clean_y, clean_a) if 5.0 < y < 30.0) / total_area * 100.0
     b_log = sum(a for y, a in zip(clean_y, clean_a) if 30.0 <= y <= 300.0) / total_area * 100.0
     b_over = sum(a for y, a in zip(clean_y, clean_a) if y > 300.0) / total_area * 100.0
+    b_res5 = b_visc + b_1_5
+    b_buf = b_1_5 + b_5_30
 
     wt = wall_treatment.lower()
     reasons: list[str] = []
@@ -121,7 +133,7 @@ def audit_yplus_arrays(
         "coords": [round(float(c), 6) for c in coordinates[orig_max_idx]] if coordinates is not None else None,
     }
 
-    return {
+    result = {
         "zone": zone_name,
         "wall_treatment": wall_treatment,
         "face_count": len(clean_y),
@@ -138,14 +150,38 @@ def audit_yplus_arrays(
         },
         "area_fraction_pct": {
             "viscous_le_1": round(b_visc, 2),
-            "resolved_le_5": round(b_res5, 2),
-            "buffer_1_to_30": round(b_buf, 2),
+            "near_wall_1_to_5": round(b_1_5, 2),
+            "buffer_5_to_30": round(b_5_30, 2),
             "log_law_30_to_300": round(b_log, 2),
             "coarse_gt_300": round(b_over, 2),
+        },
+        "compatibility_metrics": {
+            "resolved_le_5": round(b_res5, 2),
+            "buffer_1_to_30": round(b_buf, 2),
+            "sst_auto_valid_coverage": round(b_visc + b_log, 2),
+        },
+        "confidence": {
+            "level": (
+                "HIGH"
+                if status == "EVIDENCE-COMPLETE" and face_areas is not None
+                else "MEDIUM"
+                if status == "EVIDENCE-COMPLETE"
+                else "LOW"
+                if status == "WARN"
+                else "INSUFFICIENT"
+            ),
+            "limitations": (
+                []
+                if face_areas is not None
+                else ["Face areas were not supplied; band fractions are unweighted."]
+            ),
         },
         "status": status,
         "reasons": reasons,
     }
+    if run_dir is not None:
+        write_l4a_artifact(run_dir, "l4a_yplus_audit.json", result)
+    return result
 
 
 def audit_yplus_csv(
@@ -156,6 +192,7 @@ def audit_yplus_csv(
     coord_cols: list[str] | None = None,
     wall_treatment: str = "wall_function",
     zone_name: str | None = None,
+    run_dir: str | Path | None = None,
 ) -> dict[str, Any]:
     src = Path(csv_path).expanduser().resolve()
     if not src.is_file():
@@ -176,4 +213,5 @@ def audit_yplus_csv(
         coordinates=coords,
         wall_treatment=wall_treatment,
         zone_name=zone_name or src.stem,
+        run_dir=run_dir,
     )

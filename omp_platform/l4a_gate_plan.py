@@ -42,9 +42,20 @@ def build_l4a_gate_plan(run_dir: str | Path) -> dict[str, dict[str, Any]]:
         verdict = EVIDENCE_COMPLETE if status in {EVIDENCE_COMPLETE, "WARN"} else status
         if verdict not in {EVIDENCE_COMPLETE, FAIL, UNKNOWN, NOT_APPLICABLE}:
             verdict = UNKNOWN
+        confidence = payload.get("confidence")
+        confidence_level = str(confidence.get("level") or "") if isinstance(confidence, dict) else ""
+        if status == "WARN" and (
+            payload.get("sensitivity_only") is True
+            or confidence_level in {"LOW", "INSUFFICIENT"}
+        ):
+            verdict = UNKNOWN
         plan[gate] = {
             "verdict": verdict,
-            "reason": f"L4a artifact {filename} reported status={status}.",
+            "reason": (
+                f"L4a artifact {filename} reported status={status} and requires further evidence."
+                if verdict == UNKNOWN and status == "WARN"
+                else f"L4a artifact {filename} reported status={status}."
+            ),
             "evidence": [relative],
             "observed": {"value": None, "units": "", "window": "artifact"},
             "criteria": [],
