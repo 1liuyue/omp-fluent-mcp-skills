@@ -3,7 +3,6 @@ from __future__ import annotations
 import ast
 import json
 from dataclasses import dataclass
-from importlib import metadata
 from pathlib import Path
 import re
 from typing import Mapping
@@ -16,6 +15,8 @@ _PACKAGE_NAMES = ("ansys-fluent-core", "ansys-fluent-mcp", "ansys-units", "ansys
 
 
 def installed_package_versions() -> dict[str, str]:
+    from importlib import metadata  # lazy: importlib.metadata costs ~115 ms at startup
+
     versions: dict[str, str] = {}
     for name in _PACKAGE_NAMES:
         try:

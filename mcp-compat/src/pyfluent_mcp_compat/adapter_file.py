@@ -1,6 +1,7 @@
 """Offline saved-case inspection via a dedicated FileSession worker."""
 from __future__ import annotations
 
+import asyncio
 import hashlib
 from pathlib import Path
 import sys
@@ -57,7 +58,8 @@ async def inspect_saved_case_tool(
         "surfaces": list(surfaces) if surfaces else None,
         "sample_limit": max(1, min(int(sample_limit), 64)),
     }
-    payload, error, interpreter = run_child_module_file(
+    payload, error, interpreter = await asyncio.to_thread(
+        run_child_module_file,
         interpreter_env=_FILE_INTERPRETER_ENV,
         worker_file=_FILE_RUNNER,
         params=params,

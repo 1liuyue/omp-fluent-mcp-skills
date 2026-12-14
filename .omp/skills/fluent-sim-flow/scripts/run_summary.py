@@ -20,14 +20,12 @@ import sys
 from pathlib import Path
 from typing import Any
 
-
+from evidence_checks import artifact_path, evidence_dir
 def _read_json(path: Path) -> dict[str, Any] | None:
     try:
         return json.loads(path.read_text(encoding="utf-8"))
     except (OSError, ValueError):
         return None
-
-
 def _read_events(path: Path) -> list[dict[str, Any]]:
     events: list[dict[str, Any]] = []
     try:
@@ -38,16 +36,12 @@ def _read_events(path: Path) -> list[dict[str, Any]]:
     except (OSError, ValueError):
         pass
     return events
-
-
 def _gate_verdict_counts(gates: list[dict[str, Any]]) -> dict[str, int]:
     counts: dict[str, int] = {}
     for gate in gates:
         v = str(gate.get("verdict", "UNKNOWN"))
         counts[v] = counts.get(v, 0) + 1
     return counts
-
-
 def _overall_verdict(gates: list[dict[str, Any]]) -> str:
     if not gates:
         return "UNKNOWN"
@@ -61,29 +55,24 @@ def _overall_verdict(gates: list[dict[str, Any]]) -> str:
     if verdicts <= {"PASS", "EVIDENCE-COMPLETE", "N/A", "FAIL-ACCEPTED"}:
         return "FAIL-ACCEPTED" if "FAIL-ACCEPTED" in verdicts else ("EVIDENCE-COMPLETE" if "EVIDENCE-COMPLETE" in verdicts else "PASS")
     return "UNKNOWN"
-
-
 def _uninspected_outputs(outputs: list[dict[str, Any]]) -> list[str]:
     return [
         str(o.get("path", "?"))
         for o in outputs
         if not o.get("inspected")
     ]
-
-
 def _uninspected_figures(figures: list[dict[str, Any]]) -> list[str]:
     return [
         str(f.get("path", "?"))
         for f in figures
         if not f.get("inspected")
     ]
-
-
 def summarise(run_dir: Path) -> dict[str, Any]:
-    run = _read_json(run_dir / "run.json")
-    gates_doc = _read_json(run_dir / "gates.json")
-    outputs_doc = _read_json(run_dir / "outputs.json")
-    events = _read_events(run_dir / "events.jsonl")
+    base = evidence_dir(run_dir)
+    run = _read_json(base / "run.json")
+    gates_doc = _read_json(base / "gates.json")
+    outputs_doc = _read_json(base / "outputs.json")
+    events = _read_events(base / "events.jsonl")
 
     gates = (gates_doc or {}).get("gates", [])
     outputs = (outputs_doc or {}).get("outputs", [])
@@ -109,7 +98,7 @@ def summarise(run_dir: Path) -> dict[str, Any]:
                 if not adapter.get("inventory_names"):
                     missing_evidence.append(f"adapters[{adapter.get('id', '?')}].inventory_names is empty")
                 receipt = adapter.get("probe_evidence")
-                if not receipt or not (run_dir / str(receipt)).is_file():
+                if not receipt or not artifact_path(run_dir, str(receipt)).is_file():
                     missing_evidence.append(f"adapters[{adapter.get('id', '?')}].probe_evidence missing")
     if gates_doc is None:
         missing_evidence.append("gates.json missing or unreadable")
@@ -144,8 +133,6 @@ def summarise(run_dir: Path) -> dict[str, Any]:
         "last_event": events[-1] if events else None,
     }
     return summary
-
-
 def _print_human(summary: dict[str, Any]) -> None:
     print(f"Run: {summary['run_id']}  mode={summary['mode']}  status={summary['status']}")
     print(f"Overall verdict: {summary['overall_verdict']}")
@@ -177,8 +164,6 @@ def _print_human(summary: dict[str, Any]) -> None:
     if summary["last_event"]:
         e = summary["last_event"]
         print(f"  Last: seq={e.get('seq')} phase={e.get('phase')} status={e.get('status')}")
-
-
 def main() -> int:
     parser = argparse.ArgumentParser(description="Summarise a run directory's evidence.")
     parser.add_argument("run_dir", type=Path, help="path to the run directory")
@@ -189,7 +174,7 @@ def main() -> int:
     if not run_dir.is_dir():
         print(f"run_summary.py: not a directory: {run_dir}", file=sys.stderr)
         return 1
-    if not (run_dir / "run.json").is_file():
+    if not (evidence_dir(run_dir) / "run.json").is_file():
         print(f"run_summary.py: run.json not found in {run_dir}", file=sys.stderr)
         return 2
 
@@ -199,7 +184,5 @@ def main() -> int:
     else:
         _print_human(summary)
     return 0
-
-
 if __name__ == "__main__":
     sys.exit(main())
