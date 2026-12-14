@@ -123,6 +123,7 @@ flowchart LR
 | [fluent-data-offline](.omp/skills/fluent-data-offline/SKILL.md) | 只读数据、场与 SVAR、快照转移 |
 | [journal-figure](.omp/skills/journal-figure/SKILL.md) | 期刊与学位论文的图 |
 | [ansys-license-recovery](.omp/skills/ansys-license-recovery/SKILL.md) | 只恢复本机 `1055@localhost`，不改去连远程许可服务器 |
+| [verify-pyfluent-compat](.omp/skills/verify-pyfluent-compat/SKILL.md) | 验证 MCP 真实启动、工具面、只读状态、兼容报告与阶段隔离 |
 
 求解进行中只查 `session_status`。`get_monitors` 和 `interrupt_solver` 可以中途调用，其他求解器工具会返回 `operation_in_progress` 且不排队。Windows 中文环境下 Fluent 输出是 GBK。
 
