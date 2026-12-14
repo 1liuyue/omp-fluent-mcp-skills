@@ -279,7 +279,7 @@ class FigurePipelineArchitectureTest(unittest.TestCase):
             "figures": {
                 "fig01": {
                     "archetype": "validation_xy",
-                    "inspection_method": "agent-panel-review-100pct",
+                    "inspection_method": "operator-visual",
                     "panels_reviewed": 1,
                     "items": items,
                 }
@@ -341,7 +341,7 @@ class FigurePipelineArchitectureTest(unittest.TestCase):
                     "figures": {
                         "fig01": {
                             "archetype": "validation_xy",
-                            "inspection_method": "agent-panel-review-100pct",
+                            "inspection_method": "operator-visual",
                             "panels_reviewed": 1,
                             "items": items,
                         }
