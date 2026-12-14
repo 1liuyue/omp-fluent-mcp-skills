@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -15,6 +16,15 @@ import check_agent_docs as cad  # noqa: E402
 class TestAgentDocs(unittest.TestCase):
     def test_workspace_agent_docs_are_consistent(self) -> None:
         self.assertEqual(cad.check(ROOT), [])
+
+    def test_static_checker_imports_without_site_packages(self) -> None:
+        result = subprocess.run(
+            [sys.executable, "-S", str(ROOT / "scripts" / "check_agent_docs.py")],
+            cwd=ROOT,
+            capture_output=True,
+            text=True,
+        )
+        self.assertEqual(result.returncode, 0, result.stderr or result.stdout)
 
     def test_missing_template_and_stale_path_are_reported(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:

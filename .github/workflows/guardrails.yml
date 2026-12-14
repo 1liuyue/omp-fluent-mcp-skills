@@ -2,6 +2,8 @@ name: guardrails
 
 on:
   push:
+    branches-ignore:
+      - "archive/**"
   pull_request:
 
 jobs:

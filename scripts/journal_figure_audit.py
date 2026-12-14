@@ -13,9 +13,6 @@ from pathlib import Path
 import re
 from typing import Any
 
-import numpy as np
-from PIL import Image, ImageDraw
-
 PT_PER_INCH = 72.0
 MM_PER_INCH = 25.4
 
@@ -43,6 +40,8 @@ _RE_LABEL_HALF = re.compile(r"^[a-z]\)$")
 
 def _detect_rainbow_colormap(rgb: np.ndarray) -> bool:
     """Heuristic check for full-hue-sweep Jet/Rainbow colormaps on saturated ink pixels."""
+    import numpy as np
+
     arr = rgb.astype(np.float32) / 255.0
     cmax = arr.max(axis=2)
     cmin = arr.min(axis=2)
@@ -113,11 +112,15 @@ def _lint_pdf_text_semantics(texts: list[str], *, graphical_abstract: bool = Fal
 
 
 def _srgb_to_linear(rgb: np.ndarray) -> np.ndarray:
+    import numpy as np
+
     arr = np.clip(rgb.astype(np.float32) / 255.0, 0.0, 1.0)
     return np.where(arr <= 0.04045, arr / 12.92, ((arr + 0.055) / 1.055) ** 2.4)
 
 
 def _linear_to_srgb(lin: np.ndarray) -> np.ndarray:
+    import numpy as np
+
     lin = np.clip(lin, 0.0, 1.0)
     srgb = np.where(lin <= 0.0031308, lin * 12.92, 1.055 * (lin ** (1.0 / 2.4)) - 0.055)
     return np.clip(np.rint(srgb * 255.0), 0, 255).astype(np.uint8)
@@ -125,28 +128,24 @@ def _linear_to_srgb(lin: np.ndarray) -> np.ndarray:
 
 # Machado, Oliveira, and Fernandes (2009) physiologically-based dichromacy
 # matrices on linearized sRGB (exact D65 whitepoint preservation: row sums = 1).
-_SIM_DEUTERANOPIA = np.array(
-    [
-        [0.367322, 0.860646, -0.227968],
-        [0.280085, 0.672501, 0.047413],
-        [-0.011820, 0.042940, 0.968881],
-    ],
-    dtype=np.float32,
+_SIM_DEUTERANOPIA = (
+    (0.367322, 0.860646, -0.227968),
+    (0.280085, 0.672501, 0.047413),
+    (-0.011820, 0.042940, 0.968881),
 )
-_SIM_PROTANOPIA = np.array(
-    [
-        [0.152286, 1.052583, -0.204868],
-        [0.114503, 0.786281, 0.099216],
-        [-0.003882, -0.048116, 1.051998],
-    ],
-    dtype=np.float32,
+_SIM_PROTANOPIA = (
+    (0.152286, 1.052583, -0.204868),
+    (0.114503, 0.786281, 0.099216),
+    (-0.003882, -0.048116, 1.051998),
 )
 
 
 def simulate_cvd(rgb: np.ndarray, mode: str) -> np.ndarray:
     """Apply Machado et al. (2009) linearized sRGB dichromacy simulation."""
+    import numpy as np
+
     lin = _srgb_to_linear(rgb)
-    mat = _SIM_DEUTERANOPIA if mode == "deuteranopia" else _SIM_PROTANOPIA
+    mat = np.asarray(_SIM_DEUTERANOPIA if mode == "deuteranopia" else _SIM_PROTANOPIA, dtype=np.float32)
     sim_lin = lin @ mat.T
     return _linear_to_srgb(sim_lin)
 
@@ -157,6 +156,8 @@ def _extract_detail_crops(
     crop_grid: tuple[int, int] | None = None,
 ) -> list[str]:
     """Export native-resolution overlapping grid crops so detail inspection is never thumbnail-only."""
+    from PIL import Image
+
     h, w = rgb.shape[:2]
     rows, cols = crop_grid if crop_grid else ((1, 3) if (w / max(h, 1)) > 1.8 else (2, 2))
     rows, cols = max(1, int(rows)), max(1, int(cols))
@@ -183,6 +184,8 @@ def _accessibility_audit(
     *,
     min_ink_fraction: float = 0.10,
 ) -> tuple[dict[str, Any], list[str], str | None]:
+    import numpy as np
+
     warnings: list[str] = []
     lin = _srgb_to_linear(rgb)
     lum = 0.2126 * lin[..., 0] + 0.7152 * lin[..., 1] + 0.0722 * lin[..., 2]
@@ -220,6 +223,8 @@ def _accessibility_audit(
 
     preview_path_str: str | None = None
     if preview_out is not None:
+        from PIL import Image, ImageDraw
+
         preview_out = preview_out.resolve()
         preview_out.parent.mkdir(parents=True, exist_ok=True)
         h, w = rgb.shape[:2]
@@ -272,6 +277,9 @@ def audit_figure(
     crop_grid: tuple[int, int] | None = None,
 ) -> dict[str, Any]:
     """Audit a PDF or raster figure file for journal publication compliance."""
+    import numpy as np
+    from PIL import Image, ImageDraw
+
     path = Path(file_path).resolve()
     if not path.is_file():
         raise FileNotFoundError(f"Figure file does not exist: {path}")
