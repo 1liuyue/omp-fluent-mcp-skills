@@ -21,7 +21,7 @@ from pathlib import Path
 from typing import Any
 
 from .colormap_policy import sanitize_cmap_fields
-from .evidence_io import RunArtifactStore, atomic_write_json, find_run_root, resolve_result_output_dir
+from .evidence_io import CommitIntent, RunArtifactStore, atomic_write_json, find_run_root, resolve_result_output_dir
 from .human_summary import write_human_summary
 from .run_index import upsert_run_index
 from .vision_critic import critique_figure
@@ -257,6 +257,15 @@ def _vision_autofix(
     return needs_fix
 
 
+def _write_portable_spec(spec_file: Path, spec: dict[str, Any]) -> None:
+    """Persist a spec that is intentionally outside any run's Evidence Store.
+
+    omp-portable-adapter: a figure spec with no run root is a portable composer
+    input, not run evidence, so the plain atomic writer is the correct seam here.
+    """
+    atomic_write_json(spec_file, spec)
+
+
 def _acceptance_status(python_executable: str, run_dir: str) -> dict[str, Any]:
     """Run ``scripts/figure_acceptance.py`` and normalize its checklist verdict."""
     root = Path(run_dir).expanduser().resolve()
@@ -409,10 +418,11 @@ def compose_publication_figure(
                     step="compose_figure",
                     producer="compose_publication_figure",
                     version=result_version,
+                    intent=CommitIntent.REPLACE_CURRENT,
                 )
             )
         else:
-            atomic_write_json(spec_file, current_spec)
+            _write_portable_spec(spec_file, current_spec)
 
         proc = subprocess.run(
             [py, str(_COMPOSER_SCRIPT), str(spec_file), "--out-dir", str(out_path)],
@@ -446,6 +456,16 @@ def compose_publication_figure(
         pdf_candidates = sorted(out_path.glob(f"{stem}*.pdf")) or sorted(out_path.glob("*.pdf"))
         final_png = png_candidates[-1] if png_candidates else None
         final_pdf = pdf_candidates[-1] if pdf_candidates else None
+        if run_store is not None:
+            for produced in (final_png, final_pdf):
+                if produced is not None and produced.is_file():
+                    run_store.register_output(
+                        f"figures/{produced.name}",
+                        kind="figure",
+                        producer="compose_publication_figure",
+                        sources=[f"figures/{spec_name}"],
+                        step="compose_figure",
+                    )
 
         # Run Vision Critic on PNG
         if final_png is not None and final_png.is_file():
@@ -494,6 +514,14 @@ def compose_publication_figure(
                     )
                     round_info["stderr_tail"] = (audit_proc.stderr or "")[-1000:]
                 if audit_json.is_file():
+                    if run_store is not None:
+                        run_store.register_output(
+                            f"figures/audit_round{attempt}/audit_report.json",
+                            kind="report",
+                            producer="journal_figure_audit",
+                            sources=[f"figures/{spec_name}"],
+                            step="compose_figure",
+                        )
                     try:
                         last_audit = json.loads(audit_json.read_text(encoding="utf-8"))
                         round_info["journal_audit_status"] = (

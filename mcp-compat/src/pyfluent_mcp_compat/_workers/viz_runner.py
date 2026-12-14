@@ -247,6 +247,7 @@ def run_viz_job(params: dict[str, Any]) -> dict[str, Any]:
             }
         manifest_obj = json.loads(manifest_path.read_text(encoding="utf-8"))
         resolve_manifest_ranges(manifest_obj)
+        # omp-portable-adapter: worker-only render manifest, not run evidence.
         manifest_path.write_text(json.dumps(manifest_obj, indent=2), encoding="utf-8")
 
     with contextlib.redirect_stdout(io.StringIO()):

@@ -20,11 +20,16 @@ from typing import Any, Callable
 
 ROOT = Path(__file__).resolve().parents[1]
 SCRIPTS_DIR = Path(__file__).resolve().parent
-if str(SCRIPTS_DIR) not in sys.path:
-    sys.path.insert(0, str(SCRIPTS_DIR))
+for _path in (SCRIPTS_DIR, ROOT):
+    if str(_path) not in sys.path:
+        sys.path.insert(0, str(_path))
 
 from fluent_error_locator import _load_diagnose_module, locate_errors  # noqa: E402
 from solver_event_logger import SolverEventLogger  # noqa: E402
+from omp_platform.evidence_io import RunArtifactStore, atomic_write_json  # noqa: E402
+
+RECOVERY_PLAN_LOCATOR = "derived/recovery_plan.json"
+RECOVERY_PLAN_ID = "recovery_plan"
 
 HEALTHY = "HEALTHY"
 ROLLBACK_AND_TUNE = "ROLLBACK_AND_TUNE"
@@ -109,30 +114,10 @@ def _next_single_variable_trial(
     }
 
 
-def _recovery_plan_path(run_root: Path) -> Path:
-    evidence = run_root / ".evidence"
-    if not evidence.is_dir():
-        return run_root / "derived" / "recovery_plan.json"
-    version = "v1"
-    current_path = evidence / "current.json"
-    if current_path.is_file():
-        try:
-            current = json.loads(current_path.read_text(encoding="utf-8"))
-            if isinstance(current, dict) and isinstance(current.get("result_version"), str):
-                version = current["result_version"]
-        except (OSError, json.JSONDecodeError):
-            pass
-    return evidence / version / "evidence" / "recovery_plan.json"
-
-def _load_prior_plan(plan_path: Path) -> dict[str, Any]:
-    if not plan_path.is_file():
-        return {"attempts_used": 0, "history": [], "checkpoint_continuity": None}
-    try:
-        data = json.loads(plan_path.read_text(encoding="utf-8"))
-        if isinstance(data, dict):
-            return data
-    except (OSError, json.JSONDecodeError):
-        pass
+def _load_prior_plan(store: RunArtifactStore) -> dict[str, Any]:
+    read = store.read_json(RECOVERY_PLAN_LOCATOR)
+    if read.ok and isinstance(read.data, dict):
+        return read.data
     return {"attempts_used": 0, "history": [], "checkpoint_continuity": None}
 
 
@@ -203,8 +188,8 @@ def evaluate_recovery_step(
 ) -> dict[str, Any]:
     """Evaluate one bounded recovery decision step and optionally commit recovery telemetry."""
     run_root = Path(run_dir).resolve()
-    plan_path = _recovery_plan_path(run_root)
-    prior = _load_prior_plan(plan_path)
+    store = RunArtifactStore(run_root)
+    prior = _load_prior_plan(store)
     attempts_used = int(prior.get("attempts_used") or 0)
     history = list(prior.get("history") or [])
     baseline_cont = (
@@ -325,8 +310,21 @@ def evaluate_recovery_step(
         "history": history,
     }
     if write_plan:
-        plan_path.parent.mkdir(parents=True, exist_ok=True)
-        plan_path.write_text(json.dumps(result, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+        if store.layout.legacy:
+            # omp-portable-adapter: legacy runs are read-only to the Store; the
+            # original derived path stays byte-compatible for those runs.
+            atomic_write_json(store.path_for(RECOVERY_PLAN_LOCATOR), result)
+        else:
+            store.commit_artifact(
+                RECOVERY_PLAN_LOCATOR,
+                result,
+                canonical_id=RECOVERY_PLAN_ID,
+                kind="plan",
+                step="recover_from_divergence",
+                producer="recovery_state_machine",
+                sources=["run.json"],
+                intent="replace-current",
+            )
     return result
 
 

@@ -73,16 +73,47 @@ def _validate_scene_options(scene: dict[str, Any]) -> str | None:
     return None
 
 
+def _commit_or_write_viz_json(
+    target: Path,
+    payload: dict[str, Any],
+    *,
+    store: Any | None,
+    locator: str,
+    canonical_id: str,
+    kind: str,
+    step: str,
+    producer: str,
+    version: str | None,
+) -> None:
+    """Commit one viz control file through the Store when it belongs to a run."""
+    if store is not None:
+        store.commit_artifact(
+            locator,
+            payload,
+            canonical_id=canonical_id,
+            kind=kind,
+            step=step,
+            producer=producer,
+            version=version,
+            intent="replace-current",
+        )
+        return
+    # omp-portable-adapter: viz control files outside a run are portable inputs,
+    # not run evidence, so a plain atomic text write is the correct seam here.
+    target.parent.mkdir(parents=True, exist_ok=True)
+    target.write_text(json.dumps(payload, indent=2), encoding="utf-8")
+
+
 def _prepare_rerender_manifest(
     manifest_path: Path,
     scenes: list[dict[str, Any]],
     out_path: Path,
-) -> tuple[Path | None, dict[str, Any] | None]:
+) -> tuple[Path | None, dict[str, Any] | None, dict[str, Any] | None]:
     """Validate and merge render-only scene overrides onto an existing manifest."""
     try:
         manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
     except (OSError, json.JSONDecodeError) as exc:
-        return None, {
+        return None, None, {
             "status": "error",
             "error_code": "invalid_arguments",
             "message": f"cannot read manifest {manifest_path}: {exc}",
@@ -90,7 +121,7 @@ def _prepare_rerender_manifest(
         }
     entries = manifest.get("scenes")
     if not isinstance(entries, list) or not entries:
-        return None, {
+        return None, None, {
             "status": "error",
             "error_code": "invalid_arguments",
             "message": f"manifest {manifest_path} contains no scenes",
@@ -107,7 +138,7 @@ def _prepare_rerender_manifest(
         name = str(override["name"])
         existing = by_name.get(name)
         if existing is None:
-            return None, {
+            return None, None, {
                 "status": "error",
                 "error_code": "rerender_requires_extract",
                 "message": f"scene {name!r} is not present in manifest {manifest_path}; re-extract is required",
@@ -116,7 +147,7 @@ def _prepare_rerender_manifest(
         prev_scene = dict(existing.get("scene") or {})
         for key in _EXTRACT_IMMUTABLE_KEYS:
             if key in override and override[key] != prev_scene.get(key):
-                return None, {
+                return None, None, {
                     "status": "error",
                     "error_code": "rerender_requires_extract",
                     "message": (
@@ -134,7 +165,7 @@ def _prepare_rerender_manifest(
                 if not npz_path.is_absolute():
                     npz_path = (base_dir / npz_path).resolve()
                 if not npz_path.is_file():
-                    return None, {
+                    return None, None, {
                         "status": "error",
                         "error_code": "input_missing",
                         "message": f"extracted array missing for scene {name!r}: {npz_path}",
@@ -153,15 +184,14 @@ def _prepare_rerender_manifest(
     try:
         resolve_manifest_ranges(updated_manifest)
     except ValueError as exc:
-        return None, {
+        return None, None, {
             "status": "error",
             "error_code": "invalid_arguments",
             "message": str(exc),
             "argument": "scene",
         }
     target = out_path / "manifest.json"
-    target.write_text(json.dumps(updated_manifest, indent=2), encoding="utf-8")
-    return target, None
+    return target, updated_manifest, None
 
 
 def _stat_fingerprint(path: Path | None) -> dict[str, Any] | None:
@@ -419,8 +449,18 @@ async def render_case_figure_tool(
     assert out_path is not None
     from .sop_tools import ensure_workspace_on_path
     ensure_workspace_on_path()
-    from omp_platform.evidence_io import find_run_root, resolve_result_output_dir
+    from omp_platform.evidence_io import (
+        RunArtifactStore,
+        find_run_root,
+        resolve_result_output_dir,
+    )
     out_path, result_version = resolve_result_output_dir(out_path)
+    run_root = find_run_root(out_path)
+    run_store: Any | None = None
+    if run_root is not None:
+        candidate = RunArtifactStore(run_root)
+        if not candidate.layout.legacy:
+            run_store = candidate
 
     worker = viz_worker_path()
     if worker is None:
@@ -436,8 +476,18 @@ async def render_case_figure_tool(
 
     scene_path = out_path / "scenes.json"
     try:
-        scene_path.write_text(json.dumps(scenes, indent=2), encoding="utf-8")
-    except OSError as exc:
+        _commit_or_write_viz_json(
+            scene_path,
+            scenes,
+            store=run_store,
+            locator="figures/scenes.json",
+            canonical_id="viz_scenes",
+            kind="viz-scenes",
+            step="render_case_figure",
+            producer="render_case_figure",
+            version=result_version,
+        )
+    except (OSError, ValueError) as exc:
         return {
             "status": "error",
             "error_code": "invalid_arguments",
@@ -448,11 +498,23 @@ async def render_case_figure_tool(
     resolved_manifest: Path | None = None
     if rerender_only:
         assert manifest_path is not None
-        resolved_manifest, merge_error = _prepare_rerender_manifest(
+        resolved_manifest, merged_manifest, merge_error = _prepare_rerender_manifest(
             manifest_path.resolve(), scenes, out_path
         )
         if merge_error is not None:
             return merge_error
+        assert resolved_manifest is not None and merged_manifest is not None
+        _commit_or_write_viz_json(
+            resolved_manifest,
+            merged_manifest,
+            store=run_store,
+            locator="figures/manifest.json",
+            canonical_id="viz_render_manifest",
+            kind="viz-manifest",
+            step="render_case_figure",
+            producer="render_case_figure",
+            version=result_version,
+        )
 
     params = {
         "worker": str(worker),
@@ -549,6 +611,24 @@ async def render_case_figure_tool(
             "missing": missing,
         }
 
+    if run_store is not None and run_root is not None:
+        figures_dir = run_root / "results" / (
+            result_version or run_store.layout.current_version
+        ) / "figures"
+        for figure in figures:
+            for raw in figure.get("files") or []:
+                try:
+                    produced = Path(raw).resolve().relative_to(figures_dir)
+                except ValueError:
+                    continue
+                run_store.register_output(
+                    f"figures/{produced.as_posix()}",
+                    kind="figure",
+                    producer="render_case_figure",
+                    sources=["figures/scenes.json"],
+                    step="render_case_figure",
+                )
+
     vision_critic: dict[str, Any]
     try:
         from .sop_tools import ensure_workspace_on_path
@@ -584,13 +664,12 @@ async def render_case_figure_tool(
             "error": f"{type(exc).__name__}: {exc}",
         }
 
-    if result_version is not None:
+    if result_version is not None and run_root is not None:
         from omp_platform.human_summary import write_human_summary
         from omp_platform.run_index import upsert_run_index
-        run_root = find_run_root(out_path)
-        if run_root is not None:
-            write_human_summary(run_root)
-            upsert_run_index(run_root.parent, run_root)
+
+        write_human_summary(run_root)
+        upsert_run_index(run_root.parent, run_root)
     return {
         "status": "ok",
         "tool": "render_case_figure",

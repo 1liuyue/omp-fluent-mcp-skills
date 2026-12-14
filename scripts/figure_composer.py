@@ -2270,6 +2270,7 @@ def render(recipe_path: str | Path, out_dir: str | Path | None = None) -> Path:
         "renderer": f"Matplotlib {matplotlib.__version__} (Agg)",
         "receipts": [receipt_item],
     }
+    # omp-portable-adapter: composer output manifests are portable figure inputs.
     (target_dir / "manifest.json").write_text(json.dumps(manifest, indent=2, ensure_ascii=False), encoding="utf-8")
     (target_dir / "render-receipt.json").write_text(json.dumps(receipt, indent=2, ensure_ascii=False), encoding="utf-8")
     return written[0]
@@ -2462,6 +2463,7 @@ def render_animation(spec_path: str | Path, out_dir: str | Path | None = None) -
         "range_source": range_source,
         "frames": frame_receipts,
     }
+    # omp-portable-adapter: animation receipts are portable composer outputs.
     (target_dir / "animation-receipt.json").write_text(json.dumps(receipt, indent=2, ensure_ascii=False), encoding="utf-8")
     return gif_path
 
