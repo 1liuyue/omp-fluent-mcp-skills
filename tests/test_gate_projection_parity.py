@@ -38,6 +38,7 @@ from gate_projection import (  # noqa: E402
     project,
     weaken_verdict,
 )
+from omp_platform.l4a_artifacts import adapt_legacy_l4a_receipt  # noqa: E402
 from omp_platform.l4a_projection import l4a_envelope, l4a_verdict  # noqa: E402
 from gate_table import default_contract  # noqa: E402
 from init_run import init_run  # noqa: E402
@@ -433,9 +434,27 @@ class GateProjectionL4aParityTests(unittest.TestCase):
         self.assertEqual(env["rollback_reason"], "class C flip")
         self.assertEqual(weaken_verdict("EVIDENCE-COMPLETE", env), UNKNOWN)
         self.assertEqual(l4a_verdict(unified, rollback_blocks=True)[0], FAIL)
-        legacy = {"status": "WARN", "rollback_target": "L0", "rollback_reason": "legacy miss"}
+        # Per-file legacy keys are normalized by the artifact adapter; the
+        # projection itself consumes only the stable receipt envelope.
+        legacy = adapt_legacy_l4a_receipt(
+            {"status": "WARN", "rollback_target": "L0", "rollback_reason": "legacy miss"},
+            "l4a_sensitivity.json",
+        )
         self.assertEqual(l4a_envelope(legacy)["rollback_target"], "L0")
         self.assertEqual(l4a_verdict(legacy, rollback_blocks=True)[0], FAIL)
+        temporary = {
+            "evidence_status": "EVIDENCE-COMPLETE",
+            "confidence": {"level": "HIGH"},
+            "sensitivity": {},
+            "rollback": {"required": False, "target": None},
+            "rollback_target": "L0",
+            "rollback_reason": "stale",
+            "sensitivity_only": True,
+        }
+        stable = l4a_envelope(temporary)
+        self.assertEqual(stable["status"], "EVIDENCE-COMPLETE")
+        self.assertFalse(stable["sensitivity_only"])
+        self.assertFalse(stable["rollback_required"])
         self.assertEqual(weaken_verdict(FAIL, env), FAIL)
 
     def _rollback_case(self, filename: str, owner: str, detail: str) -> None:
@@ -489,6 +508,41 @@ class GateProjectionL4aParityTests(unittest.TestCase):
 
     def test_sensitivity_rollback_reaches_owner_and_delivery(self) -> None:
         self._rollback_case("l4a_sensitivity.json", "grid_independence", "class C flip")
+
+    def test_validator_reads_stable_rollback_without_temporary_key(self) -> None:
+        receipt = {
+            "schema_version": "l4a-evidence-receipt/1",
+            "kind": "l4a_sensitivity",
+            "producer": "gci_sensitivity",
+            "status": "WARN",
+            "evidence_status": "WARN",
+            "confidence": {"level": "LOW", "limitations": ["class C flip"]},
+            "sensitivity": {},
+            "rollback": {"required": True, "target": "L0", "reason": "class C flip"},
+        }
+        with tempfile.TemporaryDirectory() as directory:
+            run_dir, declared = _make_run(Path(directory), blockers=[])
+            _write_json(_artifact(run_dir, "derived/l4a_sensitivity.json"), receipt)
+            plan = build_l4a_gate_plan(run_dir)
+            self.assertEqual(plan["delivery"]["verdict"], FAIL)
+            runtime = {
+                entry["name"]: entry
+                for entry in evaluate_run_gates(plan, declared=declared, run_dir=run_dir)
+            }
+            # The structural rollback check is reached through a positive gate.
+            for entry in runtime.values():
+                if entry["name"] == "delivery":
+                    entry["verdict"] = PASS
+            _write_entries(run_dir, list(runtime.values()))
+            codes = {finding["code"] for finding in _validate(run_dir)["structural_problems"]}
+            self.assertIn("l4a.rollback-to-l0-required", codes)
+
+            # A stable no-rollback receipt must ignore the stale legacy key.
+            receipt["rollback"] = {"required": False, "target": None}
+            receipt["rollback_target"] = "L0"
+            _write_json(_artifact(run_dir, "derived/l4a_sensitivity.json"), receipt)
+            codes = {finding["code"] for finding in _validate(run_dir)["structural_problems"]}
+        self.assertNotIn("l4a.rollback-to-l0-required", codes)
 
     def test_live_wall_and_l4a_wall_share_confidence_rule(self) -> None:
         weak = {

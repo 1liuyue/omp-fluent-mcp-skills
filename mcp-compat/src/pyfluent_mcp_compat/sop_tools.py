@@ -25,6 +25,7 @@ ensure_workspace_on_path()
 from omp_platform.autopilot import evaluate_transcript_and_plan
 from omp_platform.field_validation import validate_field_vs_cfd
 from omp_platform.gci_sensitivity import compute_gci, rank_sensitivity
+from omp_platform.l4a_projection import l4a_call_envelope
 from omp_platform.monitor_audit import audit_monitor_file
 from omp_platform.operating_point import convert_and_crosscheck
 from omp_platform.physics_oracle import run_oracle
@@ -61,6 +62,16 @@ def _invalid_arguments(message: str, **projection: Any) -> dict[str, Any]:
         recovery=recovery_directive("fix_arguments"),
         **projection,
     )
+
+
+def _l4a_success(receipt: dict[str, Any], field: str) -> dict[str, Any]:
+    """Return one L4a result with call status, evidence status and its locator.
+
+    ``status`` stays the legacy call-status projection; ``evidence_status`` is
+    the receipt's own verdict, so an ``ok`` call can coexist with ``FAIL`` or
+    ``WARN`` evidence. The Tool Surface only adds tool/route identity later.
+    """
+    return {"status": "ok", **l4a_call_envelope(receipt), field: receipt}
 
 
 async def convert_operating_point_tool(
@@ -280,7 +291,7 @@ async def validate_vs_field_tool(
             isolate_plot_process=True,
             run_dir=run_dir,
         )
-        return {"status": "ok", "validation": res}
+        return _l4a_success(res, "validation")
     except Exception as exc:
         return _sop_error(exc)
 
@@ -320,7 +331,7 @@ async def audit_yplus_distribution_tool(
             )
         else:
             return _invalid_arguments("Provide either csv_path or yplus_values")
-        return {"status": "ok", "yplus_audit": res}
+        return _l4a_success(res, "yplus_audit")
     except Exception as exc:
         return _sop_error(exc)
 
@@ -358,7 +369,7 @@ async def compute_gci_sensitivity_tool(
                 max_gci_fine_pct=max_gci_fine_pct,
                 run_dir=run_dir,
             )
-            return {"status": "ok", "gci": res}
+            return _l4a_success(res, "gci")
         if mode == "sensitivity":
             if baseline_value is None or not perturbations:
                 return _invalid_arguments(
@@ -370,7 +381,7 @@ async def compute_gci_sensitivity_tool(
                 flip_threshold_pct=flip_threshold_pct,
                 run_dir=run_dir,
             )
-            return {"status": "ok", "sensitivity": res}
+            return _l4a_success(res, "sensitivity")
         return _invalid_arguments(
             f"Unknown mode {mode!r}; expected 'gci' or 'sensitivity'"
         )

@@ -93,20 +93,22 @@ def build_l4a_receipt(
     if metrics is None:
         metrics = {key: result[key] for key in _RESULT_METRIC_KEYS if key in result}
     confidence = _normalize_confidence(result.get("confidence"))
+    sensitivity_payload = dict(sensitivity or {})
+    if result.get("sensitivity_only") is True:
+        sensitivity_payload["sensitivity_only"] = True
     receipt.update(
         {
             "schema_version": L4A_RECEIPT_SCHEMA_VERSION,
             "kind": kind,
             "producer": producer,
             "status": status,
-            # The unified field name for the mechanical evidence verdict;
-            # ``status`` is retained for the existing gate-projection consumers.
+            # Stable evidence verdict read by gate projection and Human View.
             "evidence_status": status,
             "confidence": confidence,
             "warnings": _warning_list(result, warnings),
             "metrics": dict(metrics),
             "thresholds": dict(thresholds or {}),
-            "sensitivity": dict(sensitivity or {}),
+            "sensitivity": sensitivity_payload,
             "rollback": dict(rollback or {}),
             "provenance": dict(provenance or {}),
             "result_version": result_version,

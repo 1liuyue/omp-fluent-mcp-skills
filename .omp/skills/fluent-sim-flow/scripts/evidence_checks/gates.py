@@ -401,11 +401,9 @@ class _GatesMixin:
             if name not in {owner, "delivery"} or not self._artifact_path(relative).is_file():
                 continue
             payload = self._load_json_rel(relative)
-            if (
-                isinstance(payload, dict)
-                and payload.get("rollback_target") == "L0"
-                and not accepted_failure(self.gates.get(owner))
-            ):
+            rollback = payload.get("rollback") if isinstance(payload, dict) else None
+            target = rollback.get("target") if isinstance(rollback, dict) and "target" in rollback else payload.get("rollback_target") if isinstance(payload, dict) else None
+            if target == "L0" and not accepted_failure(self.gates.get(owner)):
                 self.add(
                     "l4a.rollback-to-l0-required",
                     relative,

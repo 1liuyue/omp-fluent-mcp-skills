@@ -45,7 +45,9 @@ class WorkflowEvidenceClosureTests(unittest.IsolatedAsyncioTestCase):
         self.write_json("derived/l4a_stationarity.json", {"status": "EVIDENCE-COMPLETE"})
         self.write_json("derived/l4a_cross_run.json", {"status": "EVIDENCE-COMPLETE"})
         plan = build_l4a_gate_plan(self.run_dir)
-        self.assertEqual(plan["reference_consistency"]["verdict"], "EVIDENCE-COMPLETE")
+        # The legacy WARN artifact declares no confidence, so the receipt adapter
+        # normalizes it to INSUFFICIENT and the gate stays open.
+        self.assertEqual(plan["reference_consistency"]["verdict"], "UNKNOWN")
         self.assertEqual(plan["grid_independence"]["verdict"], "EVIDENCE-COMPLETE")
         # time_step / stationarity / cross_run are reserved: no producer exists,
         # so a hand-written file must never stand as projected evidence.

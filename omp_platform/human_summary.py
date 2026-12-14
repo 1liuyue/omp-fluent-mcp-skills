@@ -169,6 +169,38 @@ def _current_facts(
     return version, case_path, dat_path, status
 
 
+def _l4a_facts(store: RunArtifactStore) -> list[dict[str, Any]]:
+    """Return confidence, rollback and unverified items for persisted L4a receipts."""
+    # Local import keeps l4a_artifacts -> human_summary (commit refresh) acyclic.
+    from .l4a_artifacts import L4A_PRODUCER_ARTIFACTS, read_l4a_receipt
+    from .l4a_projection import l4a_envelope
+
+    facts: list[dict[str, Any]] = []
+    for filename in L4A_PRODUCER_ARTIFACTS:
+        receipt = read_l4a_receipt(store.run_dir, filename)
+        if not isinstance(receipt, dict):
+            continue
+        envelope = l4a_envelope(receipt)
+        confidence = receipt.get("confidence")
+        limitations = confidence.get("limitations") if isinstance(confidence, dict) else None
+        warnings = receipt.get("warnings")
+        unverified: list[str] = []
+        if isinstance(limitations, list):
+            unverified.extend(str(item) for item in limitations)
+        if isinstance(warnings, list):
+            unverified.extend(str(item) for item in warnings)
+        unverified = list(dict.fromkeys(unverified))
+        facts.append({
+            "locator": receipt.get("locator") or f"derived/{filename}",
+            "status": envelope["status"],
+            "confidence_level": envelope["confidence_level"] or "未提供",
+            "rollback_target": envelope["rollback_target"] if envelope["rollback_required"] else "",
+            "rollback_reason": envelope["rollback_reason"],
+            "unverified": unverified,
+        })
+    return facts
+
+
 def _migration_facts(
     run: dict[str, Any], manifest: dict[str, Any], events: list[dict[str, Any]]
 ) -> tuple[str, str, str]:
@@ -202,6 +234,7 @@ def render_human_summary(run_dir: str | Path) -> str:
     open_gates = state["closure"]["open_gates"]
     version, case_path, dat_path, current_status = _current_facts(store, current, manifest, run)
     migration_source, migration_sha, migrated_utc = _migration_facts(run, manifest, events)
+    l4a_facts = _l4a_facts(store)
 
     objective = run.get("objective") if isinstance(run.get("objective"), dict) else {}
     authorization = run.get("authorization") if isinstance(run.get("authorization"), dict) else {}
@@ -365,6 +398,21 @@ def render_human_summary(run_dir: str | Path) -> str:
             )
     else:
         lines.append("- 无未达成门禁")
+    lines.append("")
+    if l4a_facts:
+        lines.append("- L4a 证据（confidence / rollback / 未验证项）:")
+        for fact in l4a_facts:
+            rollback = f"`{_cell(fact['rollback_target'])}`" if fact["rollback_target"] else "无"
+            if fact["rollback_reason"]:
+                rollback += f"（{_cell(fact['rollback_reason'])}）"
+            unverified = "；".join(fact["unverified"]) or "无"
+            lines.append(
+                f"  - `{_cell(fact['locator'])}`: evidence_status=`{_cell(fact['status'])}`; "
+                f"confidence=`{_cell(fact['confidence_level'])}`; rollback={rollback}; "
+                f"未验证项: {_cell(unverified)}"
+            )
+    else:
+        lines.append("- L4a 证据: 无")
     lines.append("")
     if uninspected:
         lines.append("- 未检查输出/图件:")

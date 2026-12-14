@@ -1,17 +1,18 @@
 """Project persisted L4a artifacts into runtime gate-plan entries.
 
-Every artifact is read through the one :data:`gate_projection.L4A_GATE_TABLE`
-so its owner gate, canonical evidence hint, confidence weakening and L0 rollback
-match the validator's projection vocabulary.
+Every artifact is read through :func:`read_l4a_receipt`, so legacy per-file
+keys are normalized once, then projected through the one
+:data:`gate_projection.L4A_GATE_TABLE`: its owner gate, canonical evidence hint,
+confidence weakening and L0 rollback match the validator's vocabulary.
 """
 from __future__ import annotations
 
-import json
 import sys
 from pathlib import Path
 from typing import Any
 
 from .evidence_io import RunArtifactStore
+from .l4a_artifacts import read_l4a_receipt
 from .l4a_projection import l4a_verdict
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -24,17 +25,6 @@ import gate_projection  # noqa: E402
 _OBSERVED = {"value": None, "units": "", "window": "artifact"}
 _VERDICT_RANK = {gate_projection.FAIL: 3, gate_projection.UNKNOWN: 2,
                  gate_projection.EVIDENCE_COMPLETE: 1, gate_projection.NOT_APPLICABLE: 0}
-
-
-def _load(store: RunArtifactStore, relative: str) -> dict[str, Any] | None:
-    path = store.path_for(relative)
-    if not path.is_file():
-        return None
-    try:
-        payload = json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, json.JSONDecodeError):
-        return None
-    return payload if isinstance(payload, dict) else None
 
 
 def _merge(plan: dict[str, dict[str, Any]], gate: str, spec: dict[str, Any]) -> None:
@@ -79,7 +69,7 @@ def build_l4a_gate_plan(run_dir: str | Path) -> dict[str, dict[str, Any]]:
         if spec.get("reserved"):
             continue
         relative = f"derived/{filename}"
-        payload = _load(store, relative)
+        payload = read_l4a_receipt(store.run_dir, filename)
         if payload is None:
             continue
         present.extend([spec["evidence"], relative])
