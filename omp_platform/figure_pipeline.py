@@ -20,6 +20,7 @@ import sys
 from pathlib import Path
 from typing import Any
 
+from .colormap_policy import sanitize_cmap_fields
 from .evidence_io import find_run_root, resolve_result_output_dir
 from .human_summary import write_human_summary
 from .run_index import upsert_run_index
@@ -28,19 +29,11 @@ from .vision_critic import critique_figure
 _REPO_ROOT = Path(__file__).resolve().parents[1]
 _COMPOSER_SCRIPT = _REPO_ROOT / "scripts" / "figure_composer.py"
 _AUDIT_SCRIPT = _REPO_ROOT / "scripts" / "journal_figure_audit.py"
-_BANNED_COLORMAPS = {"jet", "rainbow", "hsv", "gist_rainbow", "turbo"}
 _ACCEPTANCE_SCRIPT = _REPO_ROOT / "scripts" / "figure_acceptance.py"
 _FIGURE_QC_SCRIPT = _REPO_ROOT / ".omp" / "skills" / "fluent-sim-flow" / "scripts" / "figure_qc.py"
 
 _AUDIT_COLUMNS = frozenset({"1col", "1.5col", "2col"})
 
-def _sanitize_spec(spec: dict[str, Any], autofix_log: list[str]) -> dict[str, Any]:
-    """Pre-flight sanitize a figure_composer spec for known journal violations."""
-    patched = json.loads(json.dumps(spec))
-    panels = patched.get("panels")
-    if isinstance(panels, list):
-        for idx, panel in enumerate(panels):
-            if not isinstance(panel, dict):
 #: journal alias -> (publisher, column, composer journal preset)
 _JOURNAL_TARGETS: dict[str, tuple[str, str, str]] = {
     "nature_single": ("nature", "1col", "nature-1col"),
@@ -174,11 +167,6 @@ def _apply_patch_ops(
                     break
                 node = node[token]
                 continue
-            cmap = str(panel.get("cmap") or "").strip().lower()
-            if cmap in _BANNED_COLORMAPS:
-                panel["cmap"] = "viridis"
-                autofix_log.append(f"panel[{idx}]: replaced banned colormap {cmap!r} with 'viridis'")
-    return patched
             if not isinstance(node, dict):
                 valid = False
                 break
@@ -382,9 +370,16 @@ def compose_publication_figure(
             "message": f"figure_composer.py not found at {_COMPOSER_SCRIPT}",
         }
 
-    current_spec = _sanitize_spec(spec, autofix_log)
-    current_spec.setdefault("journal", journal)
-    current_spec["output_dir"] = str(out_path)
+    inferred_run = find_run_root(out_dir)
+    acceptance_root = acceptance_run_dir or (str(inferred_run) if inferred_run else None)
+    out_path, result_version = resolve_result_output_dir(out_dir)
+    out_path.mkdir(parents=True, exist_ok=True)
+
+    current_spec = json.loads(json.dumps(spec))
+    _normalize_spec(current_spec, autofix_log)
+    sanitize_cmap_fields(current_spec, log=autofix_log)
+    if journal_preset is not None and current_spec.get("journal_preset") not in JOURNAL_PRESETS:
+        current_spec["journal_preset"] = journal_preset
     if "formats" not in current_spec:
         current_spec["formats"] = ["png", "pdf"]
 
