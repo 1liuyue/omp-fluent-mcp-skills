@@ -31,6 +31,7 @@ ALLOWED_TOP_LEVEL_ENTRIES = frozenset({
     ".venv-workbench",
     ".vscode",
     "AGENTS.md",
+    "GLOSSARY.md",
     "LICENSE",
     "README.md",
     "docs",

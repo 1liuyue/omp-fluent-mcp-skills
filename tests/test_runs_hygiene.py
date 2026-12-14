@@ -105,6 +105,7 @@ class RunsHygieneTests(unittest.TestCase):
             (ws / "runs").mkdir()
             (ws / "docs").mkdir()
             (ws / "README.md").write_text("# ws\n", encoding="utf-8")
+            (ws / "GLOSSARY.md").write_text("# Glossary\n", encoding="utf-8")
 
             clean = _run_audit("layout", "--workspace", str(ws), "--strict", "--json")
             self.assertEqual(clean.returncode, 0, clean.stderr)
