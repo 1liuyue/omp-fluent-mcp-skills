@@ -16,6 +16,7 @@ route and error class. Tool implementations live in dedicated modules:
 from __future__ import annotations
 
 import functools
+from dataclasses import dataclass
 from typing import Any, Callable
 
 from ansys.fluent.mcp.common.domain_tools import DomainTool, DomainToolSpec
@@ -33,7 +34,21 @@ from ._helpers import (
     root_key as _root_key,
 )
 from .discovery import discover_environment
-from .tool_registry import companion_specs
+from .tool_registry import InvocationMode, companion_specs
+
+
+@dataclass(frozen=True)
+class CompatDomainTool(DomainTool):
+    """A companion domain tool that carries its binding mode to registration.
+
+    Upstream ``DomainTool`` always injects the leaf backend into the handler's
+    leading positional parameter. The mode field lets this leaf's registration
+    hook keep that behavior for ``BACKEND_INJECTED`` tools while registering
+    ``STANDALONE`` tools (e.g. the run-context tools) with their ordinary wire
+    parameters untouched.
+    """
+
+    invocation_mode: InvocationMode = InvocationMode.BACKEND_INJECTED
 
 
 _ERROR_CLASS = {
@@ -160,10 +175,11 @@ def _with_route_and_error_class(handler: Callable[..., Any], tool: str) -> Calla
 def companion_domain_tools() -> list[DomainTool]:
     """Register every companion tool declared in the catalog, in catalog order."""
     return [
-        DomainTool(
+        CompatDomainTool(
             spec=DomainToolSpec(name=spec.name, description=spec.description),
             handler=_with_route_and_error_class(spec.handler, spec.name),
             requires_live_session=spec.requires_live_session,
+            invocation_mode=spec.invocation_mode,
         )
         for spec in companion_specs()
     ]

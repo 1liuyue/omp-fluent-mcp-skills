@@ -21,6 +21,7 @@ from .backend import CompatPyFluentBackend
 from .catalog import install_api_help_patch
 from .tool_transaction import apply_cfd_transaction_tool
 from .tool_workflow import MUTATING_SOLVER_TOOLS, WORKFLOW_PHASES
+from .tool_registry import InvocationMode, validate_binding
 from .tools import COMPAT_ROUTE, companion_domain_tools
 from .upstream import register_solve_tools
 
@@ -70,6 +71,85 @@ class CompatSolveMCP(SolveMCP):
         ]
         for backend in self._backends.values():
             set_backend_tool_inventory(backend, inventory)
+
+    def _register_one_domain_tool(self, tool: Any) -> None:
+        """Register a domain tool, injecting a backend only for backend-injected ones.
+
+        Upstream always calls ``handler(backend, **kwargs)`` and drops the
+        leading parameter from the wire schema. That is correct for domain
+        tools whose leading parameter is ``backend`` and wrong for standalone
+        tools whose leading parameter is a wire value such as ``run_dir``.
+        """
+        name = tool.spec.name
+        mode = getattr(tool, "invocation_mode", InvocationMode.BACKEND_INJECTED)
+        if mode is InvocationMode.BACKEND_INJECTED:
+            validate_binding(name, tool.handler, mode)
+            return super()._register_one_domain_tool(tool)
+        if mode is not InvocationMode.STANDALONE:
+            raise ValueError(
+                f"tool {name!r}: invocation mode {getattr(mode, 'value', mode)!r} "
+                f"cannot be registered as a domain tool"
+            )
+        validate_binding(name, tool.handler, mode)
+        if tool.requires_live_session:
+            raise ValueError(
+                f"tool {name!r}: a standalone binding cannot require a live session"
+            )
+        self._register_standalone_domain_tool(tool)
+
+    def _register_standalone_domain_tool(self, tool: Any) -> None:
+        """Bind a standalone handler with its full wire schema and no backend."""
+        from inspect import Parameter, Signature, signature
+        from typing import get_type_hints
+
+        from ansys.fluent.mcp.common.host import set_resolved_annotations
+
+        spec = tool.spec
+        name = spec.name
+        handler = tool.handler
+        canonical = handler
+        while getattr(canonical, "__wrapped__", None) is not None:
+            canonical = canonical.__wrapped__
+        try:
+            resolved_hints = get_type_hints(canonical, include_extras=True)
+        except Exception:  # noqa: BLE001 - fall back to the declared annotations
+            resolved_hints = {}
+
+        sig = signature(handler)
+        public_params: list[Any] = []
+        for param in sig.parameters.values():
+            if param.kind in (Parameter.VAR_POSITIONAL, Parameter.VAR_KEYWORD):
+                raise ValueError(
+                    f"tool {name!r}: standalone parameter {param.name!r} must be "
+                    f"keyword-only with an annotation, got kind={param.kind.name}"
+                )
+            if param.annotation is Parameter.empty:
+                raise ValueError(
+                    f"tool {name!r}: standalone parameter {param.name!r} is missing "
+                    f"a type annotation required by the wire schema"
+                )
+            public_params.append(
+                param.replace(annotation=resolved_hints.get(param.name, param.annotation))
+            )
+        return_annotation = resolved_hints.get("return", sig.return_annotation)
+        public_sig = Signature(public_params, return_annotation=return_annotation)
+
+        async def _standalone_impl(**kwargs: Any) -> Any:
+            return await handler(**kwargs)
+
+        annotations = {param.name: param.annotation for param in public_params}
+        if return_annotation is not Signature.empty:
+            annotations["return"] = return_annotation
+        _standalone_impl.__signature__ = public_sig  # type: ignore[attr-defined]
+        _standalone_impl.__name__ = name
+        _standalone_impl.__qualname__ = f"CompatSolveMCP._standalone.{name}"
+        _standalone_impl.__doc__ = spec.description
+        set_resolved_annotations(_standalone_impl, annotations)
+
+        guarded = typed_guard(_standalone_impl)
+        guarded.__signature__ = public_sig  # type: ignore[attr-defined]
+        set_resolved_annotations(guarded, annotations)
+        self.tool(name=name, description=spec.description)(guarded)
 
     def _register_phase_and_transaction_tools(self) -> None:
         @self.tool(

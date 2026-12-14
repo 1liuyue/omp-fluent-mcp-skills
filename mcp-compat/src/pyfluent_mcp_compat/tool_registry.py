@@ -18,6 +18,8 @@ from __future__ import annotations
 
 import functools
 import importlib
+import inspect
+from enum import Enum
 from pathlib import Path
 import sys
 from dataclasses import dataclass, replace
@@ -43,6 +45,25 @@ from gate_table import default_contract as _default_contract  # noqa: E402
 Handler = Callable[..., Any]
 
 
+class InvocationMode(str, Enum):
+    """How a bound handler receives its non-wire dependencies.
+
+    ``BACKEND_INJECTED`` handlers take the live leaf backend as their leading
+    positional argument (the upstream ``DomainTool`` contract).
+    ``STANDALONE`` handlers take only ordinary wire parameters — notably the
+    run-context tools whose first parameter is ``run_dir`` / ``runs_dir`` — so
+    no backend may be injected into them. ``SERVER_FACTORY`` tools are built by
+    a registration closure on ``server.py`` and never go through ``DomainTool``.
+    """
+
+    BACKEND_INJECTED = "backend-injected"
+    STANDALONE = "standalone"
+    SERVER_FACTORY = "server-factory"
+
+
+_BACKEND_PARAM = "backend"
+
+
 @dataclass(frozen=True)
 class ToolSpecEntry:
     """One tool as this leaf sees it: metadata plus its (lazily) bound handler."""
@@ -56,6 +77,7 @@ class ToolSpecEntry:
     phases: tuple[str, ...]
     mutating: bool
     toolkit_exposed: bool
+    invocation_mode: InvocationMode = InvocationMode.BACKEND_INJECTED
 
 
 def catalog_entries(kind: str | None = None) -> tuple[ToolCatalogEntry, ...]:
@@ -159,23 +181,102 @@ def mutating_solver_tools() -> frozenset[str]:
     return frozenset(entry.name for entry in CATALOG if entry.mutating)
 
 
-def _import_handler_ref(handler_ref: str) -> Handler:
-    module_name, _, attribute = handler_ref.partition(":")
-    if not module_name or not attribute:
-        raise ValueError(f"malformed handler_ref {handler_ref!r}")
-    if module_name.startswith("omp_platform"):
-        module = importlib.import_module(module_name)
-    else:
-        module = importlib.import_module(f".{module_name}", __package__)
-    return getattr(module, attribute)
+def _canonical_handler(handler: Handler) -> Handler:
+    """Unwrap decorator chains so annotations resolve in the author's module."""
+    while getattr(handler, "__wrapped__", None) is not None:
+        handler = handler.__wrapped__
+    return handler
+
+
+def _first_positional_name(name: str, handler: Handler) -> str:
+    """Return a bound handler's leading positional parameter, or fail closed."""
+    if not callable(handler):
+        raise TypeError(f"tool {name!r}: handler is not callable")
+    try:
+        params = inspect.signature(_canonical_handler(handler)).parameters.values()
+    except (TypeError, ValueError) as exc:
+        raise ValueError(f"tool {name!r}: cannot inspect handler signature: {exc}") from exc
+    for param in params:
+        if param.kind in (param.POSITIONAL_ONLY, param.POSITIONAL_OR_KEYWORD):
+            return param.name
+    raise ValueError(
+        f"tool {name!r}: handler has no leading positional parameter "
+        f"(required to declare its invocation mode)"
+    )
+
+
+def invocation_mode_for_handler(name: str, handler: Handler) -> InvocationMode:
+    """Derive the invocation mode from how the canonical handler is written.
+
+    A leading ``backend`` parameter is the upstream ``DomainTool`` contract.
+    Every other leading parameter is an ordinary wire parameter — including
+    the run-context tools whose first parameter is ``run_dir`` / ``runs_dir`` —
+    and therefore must be bound in ``STANDALONE`` mode.
+    """
+    first = _first_positional_name(name, handler)
+    if first == _BACKEND_PARAM:
+        return InvocationMode.BACKEND_INJECTED
+    return InvocationMode.STANDALONE
+
+
+def validate_binding(name: str, handler: Handler, mode: InvocationMode) -> str:
+    """Fail closed with a tool-named error when a handler contradicts its mode.
+
+    Returns the leading positional parameter name on success.
+    """
+    if not isinstance(mode, InvocationMode):
+        raise ValueError(f"tool {name!r}: unknown invocation mode {mode!r}")
+    first = _first_positional_name(name, handler)
+    if mode is InvocationMode.BACKEND_INJECTED and first != _BACKEND_PARAM:
+        raise ValueError(
+            f"tool {name!r}: backend-injected binding requires a leading "
+            f"'{_BACKEND_PARAM}' parameter, got {first!r}"
+        )
+    if mode is InvocationMode.STANDALONE and first == _BACKEND_PARAM:
+        raise ValueError(
+            f"tool {name!r}: standalone binding must not inject a backend "
+            f"into its leading '{_BACKEND_PARAM}' parameter"
+        )
+    if mode is InvocationMode.SERVER_FACTORY:
+        raise ValueError(
+            f"tool {name!r}: server-factory bindings are registered by server.py, "
+            f"not bound through the domain-tool registry"
+        )
+    return first
+
+
+def _import_handler_ref(handler_ref: str, *, tool: str) -> Handler:
+    label = f"tool {tool!r}"
+    module_name, separator, attribute = handler_ref.partition(":")
+    if not separator or not module_name or not attribute:
+        raise ValueError(f"{label}: malformed handler_ref {handler_ref!r}")
+    try:
+        if module_name.startswith("omp_platform"):
+            module = importlib.import_module(module_name)
+        else:
+            module = importlib.import_module(f".{module_name}", __package__)
+    except ImportError as exc:
+        raise ImportError(
+            f"{label}: cannot import module for handler_ref {handler_ref!r}: {exc}"
+        ) from exc
+    try:
+        return getattr(module, attribute)
+    except AttributeError as exc:
+        raise AttributeError(
+            f"{label}: handler_ref {handler_ref!r} is missing attribute {attribute!r}"
+        ) from exc
 
 
 def resolve_handler(name: str) -> Handler:
     """Bind the handler named by the catalog row for ``name``."""
-    entry = CATALOG_BY_NAME[name]
+    entry = CATALOG_BY_NAME.get(name)
+    if entry is None:
+        raise KeyError(f"tool {name!r} is not in the catalog")
     if not entry.handler_ref:
         raise LookupError(f"tool {name!r} has no handler in this leaf ({entry.kind})")
-    return _import_handler_ref(entry.handler_ref)
+    handler = _import_handler_ref(entry.handler_ref, tool=name)
+    validate_binding(name, handler, invocation_mode_for_handler(name, handler))
+    return handler
 
 
 def _spec_from_catalog(entry: ToolCatalogEntry) -> ToolSpecEntry:
@@ -193,16 +294,29 @@ def _spec_from_catalog(entry: ToolCatalogEntry) -> ToolSpecEntry:
         phases=projected_phases(entry.name, entry.phases),
         mutating=entry.mutating,
         toolkit_exposed=entry.toolkit_exposed,
+        invocation_mode=(
+            InvocationMode.SERVER_FACTORY
+            if entry.kind == KIND_SERVER
+            else InvocationMode.BACKEND_INJECTED
+        ),
     )
 
 
 @functools.lru_cache(maxsize=1)
 def companion_specs() -> tuple[ToolSpecEntry, ...]:
     """Companion tool specs in registration order, with handlers bound."""
-    return tuple(
-        replace(_spec_from_catalog(entry), handler=resolve_handler(entry.name))
-        for entry in catalog_entries(KIND_COMPANION)
-    )
+    specs: list[ToolSpecEntry] = []
+    for entry in catalog_entries(KIND_COMPANION):
+        handler = resolve_handler(entry.name)
+        mode = invocation_mode_for_handler(entry.name, handler)
+        specs.append(
+            replace(
+                _spec_from_catalog(entry),
+                handler=handler,
+                invocation_mode=mode,
+            )
+        )
+    return tuple(specs)
 
 
 def tool_specs() -> tuple[ToolSpecEntry, ...]:
@@ -229,6 +343,7 @@ def spec_for(name: str) -> ToolSpecEntry:
 
 
 __all__ = [
+    "InvocationMode",
     "ToolSpecEntry",
     "annotations_for",
     "catalog_entries",
@@ -237,6 +352,7 @@ __all__ = [
     "companion_side_effects",
     "companion_specs",
     "companion_tool_annotations",
+    "invocation_mode_for_handler",
     "mutating_solver_tools",
     "names",
     "projected_phases",
@@ -247,5 +363,6 @@ __all__ = [
     "spec_for",
     "tool_specs",
     "toolkit_exposed_names",
+    "validate_binding",
     "workflow_phases",
 ]
