@@ -28,22 +28,18 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 _SCRIPTS = Path(__file__).resolve().parent
-
-
+sys.path.insert(0, str(_SCRIPTS))
+from evidence_checks import artifact_path
 def _run_script(name: str, *args: str) -> tuple[int, str, str]:
     cmd = [sys.executable, str(_SCRIPTS / name), *args]
     proc = subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8", errors="replace")
     return proc.returncode, proc.stdout, proc.stderr
-
-
 def _is_within(path: Path, base: Path) -> bool:
     try:
         path.resolve().relative_to(base.resolve())
         return True
     except ValueError:
         return False
-
-
 def build_report(run_dir: Path) -> tuple[int, str]:
     """Run the pipeline and return (exit_code, markdown_report)."""
     lines: list[str] = []
@@ -134,7 +130,7 @@ def build_report(run_dir: Path) -> tuple[int, str]:
     lines.append("")
 
     # 4. optional multi-model review audit
-    review_summary_path = run_dir / "reviews" / "review_summary.json"
+    review_summary_path = artifact_path(run_dir, "reviews/review_summary.json")
     if review_summary_path.is_file():
         lines.append("## 多模型审查留痕")
         lines.append("")
@@ -149,7 +145,7 @@ def build_report(run_dir: Path) -> tuple[int, str]:
                 f"（异构独立终审=`{review.get('heterogeneous_final_review')}`）"
             )
             lines.append("- 决策留痕文档: `reviews/decision_audit_trail.md`")
-            if (run_dir / "reviews" / "99-final-review.md").is_file():
+            if artifact_path(run_dir, "reviews/99-final-review.md").is_file():
                 lines.append("- 终审汇报文档: `reviews/99-final-review.md`")
             if review.get("status") != "PASS":
                 overall_exit = max(overall_exit, 2)
@@ -159,8 +155,6 @@ def build_report(run_dir: Path) -> tuple[int, str]:
         lines.append("")
 
     return overall_exit, "\n".join(lines) + "\n"
-
-
 def main() -> int:
     parser = argparse.ArgumentParser(description="Build a complete evidence report for a run directory.")
     parser.add_argument("run_dir", type=Path, help="path to the run directory")
@@ -194,7 +188,5 @@ def main() -> int:
         print(report)
 
     return exit_code
-
-
 if __name__ == "__main__":
     sys.exit(main())

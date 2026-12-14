@@ -34,7 +34,7 @@ class InitRunTest(unittest.TestCase):
                 adapter_inventory_kind="offline-reader",
             )
             self.assertEqual(summary["status"], "ok")
-            self.assertTrue((run_dir / "reviews").is_dir())
+            self.assertTrue((run_dir / ".evidence" / "reviews").is_dir())
             self.assertEqual(summary["inputs_recorded"], 1)
 
             proc = subprocess.run(
@@ -52,14 +52,14 @@ class InitRunTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             run_dir = Path(directory) / "audit-demo"
             init_run(run_dir, mode="audit", decision="check baseline")
-            run_data = json.loads((run_dir / "run.json").read_text(encoding="utf-8"))
+            run_data = json.loads((run_dir / ".evidence" / "run.json").read_text(encoding="utf-8"))
             self.assertEqual(run_data["adapters"], [])
 
     def test_refuses_overwrite_of_existing_run(self):
         with tempfile.TemporaryDirectory() as directory:
             run_dir = Path(directory) / "fresh-demo"
             init_run(run_dir, mode="fresh-solve", decision="first")
-            limits = json.loads((run_dir / "run.json").read_text(encoding="utf-8"))["limits"]
+            limits = json.loads((run_dir / ".evidence" / "run.json").read_text(encoding="utf-8"))["limits"]
             self.assertEqual(limits["max_iterations"], 0)
             self.assertEqual(limits["checkpoint_every"], 0)
             self.assertEqual(limits["abort"], [])
@@ -70,7 +70,7 @@ class InitRunTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             run_dir = Path(directory) / "solve-demo"
             init_run(run_dir, mode="fresh-solve", decision="steady")
-            run_path = run_dir / "run.json"
+            run_path = run_dir / ".evidence" / "run.json"
             data = json.loads(run_path.read_text(encoding="utf-8"))
             data["status"] = "delivered"
             run_path.write_text(json.dumps(data), encoding="utf-8")
@@ -86,7 +86,7 @@ class InitRunTest(unittest.TestCase):
                 return [item["code"] for item in payload["structural_problems"]]
 
             self.assertIn("review.trail-missing", codes())
-            trail = run_dir / "reviews" / "decision_audit_trail.md"
+            trail = run_dir / ".evidence" / "reviews" / "decision_audit_trail.md"
             trail.parent.mkdir()
             trail.write_text("agent `cfd-runner` wrote the Fluent session\n", encoding="utf-8")
             remaining = codes()

@@ -47,8 +47,24 @@ def _load_json(path: Path) -> Any:
     return json.loads(path.read_text(encoding="utf-8"))
 
 
+def _layout_paths(run_dir: Path) -> tuple[Path, Path]:
+    evidence = run_dir / ".evidence"
+    if not evidence.is_dir():
+        return run_dir / "figures", run_dir / "qa"
+    version = "v1"
+    current_path = evidence / "current.json"
+    if current_path.is_file():
+        try:
+            current = _load_json(current_path)
+            if isinstance(current, dict) and isinstance(current.get("result_version"), str):
+                version = current["result_version"]
+        except Exception:
+            pass
+    return run_dir / "results" / version / "figures", evidence / version / "qa"
+
+
 def load_recipes(run_dir: Path) -> dict[str, dict[str, Any]]:
-    figs = run_dir / "figures"
+    figs, _ = _layout_paths(run_dir)
     recipes: dict[str, dict[str, Any]] = {}
     for path in sorted(figs.glob("recipe_*.json")):
         recipe = _load_json(path)
@@ -63,15 +79,16 @@ def evaluate(run_dir: str | Path) -> dict[str, Any]:
     """Return ``{submission_ready, figures, problems}`` for one composed suite run."""
     root = Path(run_dir)
     problems: list[str] = []
+    figs, qa = _layout_paths(root)
     recipes = load_recipes(root)
     if not recipes:
         return {
             "submission_ready": False,
             "figures": {},
-            "problems": [f"no recipe_*.json under {root / 'figures'}"],
+            "problems": [f"no recipe_*.json under {figs}"],
         }
 
-    acceptance_path = root / "qa" / "acceptance.json"
+    acceptance_path = qa / "acceptance.json"
     if not acceptance_path.is_file():
         return {
             "submission_ready": False,
@@ -153,7 +170,8 @@ def write_template(run_dir: str | Path) -> Path:
         }
         for fig_id, recipe in recipes.items()
     }
-    path = root / "qa" / "acceptance.json"
+    _, qa = _layout_paths(root)
+    path = qa / "acceptance.json"
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(json.dumps({"figures": figures}, indent=2) + "\n", encoding="utf-8")
     return path

@@ -33,7 +33,7 @@ def _make_minimal_run(tmp: Path) -> Path:
         "schema_version": 4,
         "run_id": "test-run",
         "created_utc": "2026-01-01T00:00:00Z",
-        "contract_revision": 3,
+        "contract_revision": 4,
         "mode": "audit",
         "objective": {"decision": "test", "deliverables": []},
         "authorization": {"mutations": [], "session_ownership": "owned", "exit_permission": False},
@@ -43,11 +43,11 @@ def _make_minimal_run(tmp: Path) -> Path:
         "status": "framed",
     }), encoding="utf-8")
     (run_dir / "gates.json").write_text(json.dumps({
-        "contract_revision": 3,
+        "contract_revision": 4,
         "gates": [],
     }), encoding="utf-8")
     (run_dir / "outputs.json").write_text(json.dumps({
-        "contract_revision": 3,
+        "contract_revision": 4,
         "outputs": [],
         "figures": [],
     }), encoding="utf-8")

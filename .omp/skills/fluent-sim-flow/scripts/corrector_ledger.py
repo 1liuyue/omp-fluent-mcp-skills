@@ -10,8 +10,6 @@ import argparse
 import json
 from pathlib import Path
 from typing import Any
-
-
 def build_ledger(root: Path) -> dict[str, Any]:
     rows: list[dict[str, str]] = []
     for path in sorted(root.rglob("04-correction-*.json")):
@@ -41,15 +39,11 @@ def build_ledger(root: Path) -> dict[str, Any]:
         "note": "hint only; single-variable discipline is unchanged",
         "rows": rows,
     }
-
-
 def _run_name(path: Path) -> str:
     parts = path.parts
     if "reviews" in parts:
         return parts[parts.index("reviews") - 1]
     return path.parent.name
-
-
 def _signature(findings: list, decisions: list) -> str:
     for entry in findings:
         if isinstance(entry, dict):
@@ -62,22 +56,16 @@ def _signature(findings: list, decisions: list) -> str:
         if isinstance(entry, dict) and isinstance(entry.get("topic"), str) and entry["topic"].strip():
             return entry["topic"].strip()
     return "unspecified"
-
-
 def _action(decisions: list) -> str:
     for entry in decisions:
         if isinstance(entry, dict) and isinstance(entry.get("proposal"), str) and entry["proposal"].strip():
             return entry["proposal"].strip()
     return "unspecified"
-
-
 def _status(decisions: list) -> str:
     for entry in decisions:
         if isinstance(entry, dict) and isinstance(entry.get("status"), str) and entry["status"].strip():
             return entry["status"].strip()
     return "unspecified"
-
-
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("root", type=Path, help="directory to scan for reviews/04-correction-*.json")
@@ -90,7 +78,5 @@ def main(argv: list[str] | None = None) -> int:
     else:
         print(text, end="")
     return 0
-
-
 if __name__ == "__main__":
     raise SystemExit(main())

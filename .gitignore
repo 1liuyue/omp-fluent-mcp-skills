@@ -1,5 +1,6 @@
 # Local machine configs & agent state
 .mcp.json
+.omp/mcp.json
 .vscode/mcp.json
 .claude/
 

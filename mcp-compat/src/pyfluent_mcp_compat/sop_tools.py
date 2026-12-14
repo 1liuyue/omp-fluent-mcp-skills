@@ -207,6 +207,7 @@ async def audit_monitor_out_tool(
     window: int = 50,
     max_drift_rel: float = 0.01,
     max_p2p_rel: float | None = None,
+    min_iteration: int | None = None,
 ) -> dict[str, Any]:
     """L3 Fluent .out monitor file relative-drift (< 1%) stability auditor."""
     try:
@@ -215,6 +216,7 @@ async def audit_monitor_out_tool(
             window=window,
             max_drift_rel=max_drift_rel,
             max_p2p_rel=max_p2p_rel,
+            min_iteration=min_iteration,
         )
         return {"status": "ok", "monitor_audit": res}
     except Exception as exc:
@@ -232,6 +234,7 @@ async def validate_vs_field_tool(
     max_mape_pct: float = 10.0,
     warn_mape_pct: float = 20.0,
     plot_path: str | None = None,
+    run_dir: str | None = None,
 ) -> dict[str, Any]:
     """L4a measured-vs-CFD validation (alignment, MAE/RMSE/Bias/MAPE/R^2, optional comparison PNG)."""
     try:
@@ -247,6 +250,7 @@ async def validate_vs_field_tool(
             warn_mape_pct=warn_mape_pct,
             plot_path=plot_path,
             isolate_plot_process=True,
+            run_dir=run_dir,
         )
         return {"status": "ok", "validation": res}
     except Exception as exc:
@@ -263,6 +267,7 @@ async def audit_yplus_distribution_tool(
     coordinates: list[list[float]] | None = None,
     wall_treatment: str = "wall_function",
     zone_name: str = "all_walls",
+    run_dir: str | None = None,
 ) -> dict[str, Any]:
     """L4a area-weighted wall y+ band distribution auditor ([0,1], (1,30), [30,300], >300)."""
     try:
@@ -274,6 +279,7 @@ async def audit_yplus_distribution_tool(
                 coord_cols=coord_cols,
                 wall_treatment=wall_treatment,
                 zone_name=zone_name,
+                run_dir=run_dir,
             )
         elif yplus_values is not None:
             res = audit_yplus_arrays(
@@ -282,6 +288,7 @@ async def audit_yplus_distribution_tool(
                 coordinates=coordinates,
                 wall_treatment=wall_treatment,
                 zone_name=zone_name,
+                run_dir=run_dir,
             )
         else:
             return {"status": "error", "error_code": "invalid_arguments", "error": "Provide either csv_path or yplus_values"}
@@ -303,6 +310,7 @@ async def compute_gci_sensitivity_tool(
     baseline_value: float | None = None,
     perturbations: list[dict[str, Any]] | None = None,
     flip_threshold_pct: float = 5.0,
+    run_dir: str | None = None,
 ) -> dict[str, Any]:
     """L4a ASME/Celik (2008) 3-grid GCI calculator (mode='gci') or OAT sensitivity ranker (mode='sensitivity')."""
     try:
@@ -318,6 +326,7 @@ async def compute_gci_sensitivity_tool(
                 phi_coarse=float(phi_coarse),
                 dim=dim,
                 max_gci_fine_pct=max_gci_fine_pct,
+                run_dir=run_dir,
             )
             return {"status": "ok", "gci": res}
         if mode == "sensitivity":
@@ -327,6 +336,7 @@ async def compute_gci_sensitivity_tool(
                 baseline_value=float(baseline_value),
                 perturbations=perturbations,
                 flip_threshold_pct=flip_threshold_pct,
+                run_dir=run_dir,
             )
             return {"status": "ok", "sensitivity": res}
         return {"status": "error", "error_code": "invalid_arguments", "error": f"Unknown mode {mode!r}; expected 'gci' or 'sensitivity'"}

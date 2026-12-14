@@ -100,8 +100,11 @@ def test_static():
     assert "$PORT = '1055@localhost'" in impl
     assert '$PORT = if ($env:ANSYSLMD_LICENSE_FILE)' not in impl
     assert 'Shared_Web_License_Server' in text
-    assert "yyyyMMdd'T'HHmmss'Z'" in impl or "yyyyMMddTHHmmssZ" in impl
+    assert "MMdd-HHmm" in impl and "MMdd-HHmmss" in impl
+    assert "$ProjectSlug-license-" in impl
     assert 'WaitForExit($probeTimeoutSeconds * 1000)' in probe, 'probe lacks finite timeout'
+    assert '3ddp -g -t1' in probe, 'probe must remain headless single-core'
+    assert '$probeTimeoutSeconds = 120' in probe, 'probe timeout must remain bounded at 120 seconds'
     assert 'taskkill.exe /PID $p.Id /T /F' in probe, 'probe timeout lacks owned process-tree cleanup'
     assert '-WindowStyle Hidden -Wait -PassThru' not in probe, 'probe uses unbounded Start-Process -Wait'
     print('PASS  bounded probe timeout + owned process-tree cleanup')
@@ -111,15 +114,16 @@ def test_static():
 def test_classifier():
     text = SKILL.read_text(encoding='utf-8') + "\n" + IMPL.read_text(encoding='utf-8')
     classifier = block_with(text, 'BRANCH=')
-    cases = [('lmstat-daemon-down.txt', 'DAEMON_EXITED'),
-             ('lmstat-online.txt', 'ONLINE'),
-             ('lmstat-server-down.txt', 'SERVICE_DOWN')]
-    for filename, expected in cases:
+    cases = [('lmstat-daemon-down.txt', 'DAEMON_EXITED', True),
+             ('lmstat-online.txt', 'ONLINE', True),
+             ('lmstat-server-down.txt', 'SERVICE_DOWN', True),
+             ('lmstat-online.txt', 'HOSTID_MISMATCH', False),
+             ('lmstat-unknown.txt', 'UNKNOWN', True)]
+    for filename, expected, hostid_match in cases:
         with tempfile.TemporaryDirectory(prefix='ansys-skill-') as td:
             run = Path(td)
             shutil.copyfile(FIXTURES / filename, run / 'lmstat.txt')
-            preamble = ("$runDir = '%s'\n$hostidMatch = $true\n" %
-                        str(run).replace("'", "''"))
+            preamble = f"$runDir = '{str(run).replace(chr(39), chr(39) * 2)}'\n$hostidMatch = ${str(hostid_match).lower()}\n"
             r = run_ps(preamble + classifier, timeout=60)
             m = re.search(r'BRANCH=(\w+)', r.stdout)
             assert m, 'no BRANCH in output: %s %s' % (r.stdout, r.stderr)
