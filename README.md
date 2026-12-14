@@ -124,6 +124,7 @@ flowchart LR
 | [journal-figure](.omp/skills/journal-figure/SKILL.md) | 期刊与学位论文的图 |
 | [ansys-license-recovery](.omp/skills/ansys-license-recovery/SKILL.md) | 只恢复本机 `1055@localhost`，不改去连远程许可服务器 |
 | [verify-pyfluent-compat](.omp/skills/verify-pyfluent-compat/SKILL.md) | 验证 MCP 真实启动、工具面、只读状态、兼容报告与阶段隔离 |
+| [verify-recovery-safety](.omp/skills/verify-recovery-safety/SKILL.md) | 有界穷举验证恢复状态机的检查点、硬阻断、预算与残差恶化安全不变量 |
 
 求解进行中只查 `session_status`。`get_monitors` 和 `interrupt_solver` 可以中途调用，其他求解器工具会返回 `operation_in_progress` 且不排队。Windows 中文环境下 Fluent 输出是 GBK。
 
