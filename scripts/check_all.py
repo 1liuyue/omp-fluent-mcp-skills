@@ -16,6 +16,8 @@ ROOT = Path(__file__).resolve().parents[1]
 STATIC_STEPS = frozenset(
     {
         "fluent-sim-flow-lint",
+        "agent-docs",
+        "verdict-literals",
         "runs-audit",
         "layout-audit",
         "tool-graph",
@@ -31,6 +33,8 @@ def _check_specs(fast: bool) -> list[tuple[str, list[str]]]:
         verify_cmd.append("--mcp-handshake")
     return [
         ("fluent-sim-flow-lint", [py, ".omp/skills/fluent-sim-flow/scripts/lint.py"]),
+        ("agent-docs", [py, "scripts/check_agent_docs.py"]),
+        ("verdict-literals", [py, "scripts/check_verdict_literals.py"]),
         ("runs-audit", [py, "scripts/audit_runs.py", "--strict"]),
         ("layout-audit", [py, "scripts/audit_runs.py", "layout", "--strict"]),
         ("tool-graph", [py, "scripts/tool_graph_validator.py"]),

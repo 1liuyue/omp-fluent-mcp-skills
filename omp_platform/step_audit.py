@@ -16,6 +16,8 @@ from dataclasses import asdict, dataclass
 from pathlib import Path
 from typing import Any
 
+from .verdicts import EVIDENCE_COMPLETE, FAIL
+
 _ENTITY_RE = re.compile(r"#(\d+)\s*=\s*([A-Z0-9_]+)\s*\(")
 _SCHEMA_RE = re.compile(r"FILE_SCHEMA\s*\(\s*\(\s*'([^']+)'", re.IGNORECASE)
 _SI_UNIT_RE = re.compile(r"SI_UNIT\s*\(\s*(\.[A-Z]+\.|\$)\s*,\s*\.METRE\.\s*\)", re.IGNORECASE)
@@ -112,11 +114,11 @@ def audit_step_file(path: str | Path) -> StepAuditReport:
         issues.append("No SI_UNIT(..., .METRE.) declaration found; verify CAD units on import.")
 
     if not has_header or not has_footer or entity_count == 0:
-        verdict = "FAIL"
+        verdict = FAIL
     elif issues:
         verdict = "WARN"
     else:
-        verdict = "EVIDENCE-COMPLETE"
+        verdict = EVIDENCE_COMPLETE
 
     return StepAuditReport(
         path=str(src),
@@ -170,7 +172,7 @@ def clean_step_ascii(src: str | Path, dst: str | Path) -> dict[str, Any]:
         "replaced_non_ascii_runs": replaced_runs,
         "replaced_non_ascii_bytes": replaced_bytes,
         "output_non_ascii_line_count": after.non_ascii_line_count,
-        "output_verdict": after.verdict if topology_match else "FAIL",
+        "output_verdict": after.verdict if topology_match else FAIL,
         "brep_manifest": {
             "source_sha256": before.sha256,
             "output_sha256": after.sha256,
