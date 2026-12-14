@@ -1,10 +1,10 @@
 modelRoles:
-  cfd_analysis: grok/grok-4.7
-  cfd_execution: xiaomi/mimo-v2.6-pro
-  cfd_final_review: grok/grok-4.7@500k
+  cfd_analysis: magpie/auto/step-5
+  cfd_execution: magpie/auto/step-5
+  cfd_final_review: magpie/cursor/grok-4.7@500k
 
 retry:
   fallbackChains:
-    cfd_analysis: [grok/grok-4.6]
-    cfd_execution: []
-    cfd_final_review: [grok/grok-4.7]
+    cfd_analysis: [magpie/cursor/grok-4.7@256k]
+    cfd_execution: [magpie/workbuddy/deepseek-v4.1-flash]
+    cfd_final_review: [magpie/cursor/grok-4.7@256k, magpie/auto/step-5:high]

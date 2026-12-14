@@ -1,6 +1,6 @@
 """Deterministic figure caption & annotation QC gate (Module C3).
 
-Implements 7 mechanical checks (QC-1 through QC-7) aligned with
+Implements 9 mechanical checks (QC-1 through QC-9) aligned with
 ``docs/operations/caption-spec.md`` and ``AGENTS.md``. Passing mechanical QC
 supports ``EVIDENCE-COMPLETE`` only and never substitutes for human visual PASS.
 """
@@ -24,6 +24,14 @@ UNIT_RE = re.compile(
     r"(\b(m/s|m\s*s\^-1|Pa|kPa|MPa|K|°C|mm|cm|m|s\^-1|s\^-2|kg/s|kg/m3|kg/m\^3|N|W|DPI)\b|\[[^\]]+\]|\([-A-Za-z0-9/^·\s]+\)|无量纲|dimensionless)",
     re.IGNORECASE,
 )
+KIND_REQUIRED = {
+    "mesh": ("case_label", "section", "topology", "renderer", "dpi", "panels"),
+    "contour": ("case_label", "variable", "units", "selection", "association", "time_set", "display_range", "cmap", "renderer", "dpi"),
+    "vector_streamline": ("case_label", "variable", "units", "selection", "time_set", "renderer", "dpi"),
+    "xy": ("case_label", "x_label", "x_units", "y_label", "y_units", "series_sources", "renderer", "dpi"),
+}
+BRACKET_UNIT_RE = re.compile(r"\[\s*(?:m/s|m\s*s\^-1|Pa|kPa|MPa|K|°C|mm|cm|m|s\^-1|s\^-2|kg/s|kg/m3|kg/m\^3|N|W|DPI)\s*\]", re.IGNORECASE)
+PAREN_UNIT_RE = re.compile(r"\(\s*(?:m/s|m\s*s\^-1|Pa|kPa|MPa|K|°C|mm|cm|m|s\^-1|s\^-2|kg/s|kg/m3|kg/m\^3|N|W|DPI)\s*\)", re.IGNORECASE)
 SUBJECTIVE_PATTERNS = [
     re.compile(r"高度一致|完美吻合|完全一致|证明已收敛|显然正确|肉眼可见收敛"),
     re.compile(r"\b(perfect agreement|excellent agreement|proves convergence|obviously converged)\b", re.IGNORECASE),
@@ -38,6 +46,28 @@ def _check_single_caption(item: dict[str, Any], receipt_item: dict[str, Any] | N
     zh = str(item.get("caption_zh") or "")
     combined = f"{en}\n{zh}"
     suptitle = str(item.get("in_figure_suptitle") or "")
+
+    meta = item.get("caption_meta") or {}
+    kind = str(item.get("kind") or meta.get("kind") or "")
+    missing = [key for key in KIND_REQUIRED.get(kind, ()) if (meta.get(key) or item.get(key)) in (None, "", [])]
+    if missing:
+        failures.append(
+            {
+                "rule": "QC-8",
+                "scene": scene,
+                "field": "caption_meta",
+                "message": f"Missing required {kind} caption metadata: {missing}",
+            }
+        )
+    if item.get("publication_mode") and suptitle:
+        failures.append(
+            {
+                "rule": "QC-9",
+                "scene": scene,
+                "field": "in_figure_suptitle",
+                "message": "Publication mode forbids an in-figure suptitle",
+            }
+        )
 
     # QC-1: filename / path leakage
     for field_name, text in (("caption_en", en), ("caption_zh", zh), ("in_figure_suptitle", suptitle)):
@@ -159,6 +189,12 @@ def audit_captions(
     for item in captions:
         if item.get("unit_style"):
             unit_styles.add(str(item["unit_style"]))
+        if not item.get("unit_style"):
+            caption_text = str(item.get("caption_en") or "")
+            if BRACKET_UNIT_RE.search(caption_text):
+                unit_styles.add("bracket")
+            if PAREN_UNIT_RE.search(caption_text):
+                unit_styles.add("paren")
         if item.get("comparison_group"):
             groups.setdefault(str(item["comparison_group"]), []).append(item)
         f, w = _check_single_caption(item, rec_map.get(str(item.get("scene") or "")))
@@ -214,7 +250,7 @@ def audit_captions(
 
 
 def main() -> int:
-    parser = argparse.ArgumentParser(description="Run deterministic QC checks (QC-1..QC-7) on figure captions.")
+    parser = argparse.ArgumentParser(description="Run deterministic QC checks (QC-1..QC-9) on figure captions.")
     parser.add_argument("--captions", type=Path, required=True)
     parser.add_argument("--receipt", type=Path, default=None)
     args = parser.parse_args()

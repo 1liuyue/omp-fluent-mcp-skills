@@ -10,7 +10,7 @@ from dataclasses import asdict, dataclass
 from pathlib import Path
 from typing import Any
 
-BANNED_CMAPS = frozenset({"jet", "rainbow", "hsv", "gist_rainbow", "fluent", "fluent_rainbow"})
+from .colormap_policy import is_banned, replacement_for
 
 
 @dataclass(frozen=True)
@@ -23,11 +23,6 @@ class CriticFinding:
 
     def to_dict(self) -> dict[str, Any]:
         return asdict(self)
-
-
-def _base_cmap(name: str) -> str:
-    clean = name.split("[", 1)[0].strip().lower()
-    return clean[:-2] if clean.endswith("_r") else clean
 
 
 def inspect_png_image(image_path: str | Path) -> dict[str, Any]:
@@ -84,8 +79,8 @@ def critique_figure(
             inv_y = bool(panel.get("invert_y"))
             for l_idx, layer in enumerate(panel.get("layers") or []):
                 cmap = str(layer.get("cmap") or "")
-                if cmap and _base_cmap(cmap) in BANNED_CMAPS:
-                    replacement = "RdBu_r" if layer.get("center_zero") else "viridis"
+                if is_banned(cmap):
+                    replacement = replacement_for(layer)
                     findings.append(
                         CriticFinding(
                             "colormap.banned", "blocker", f"panels[{p_idx}].layers[{l_idx}].cmap",

@@ -1,6 +1,6 @@
 {
   "schema_version": 4,
-  "contract_revision": 3,
+  "contract_revision": 4,
   "source_skill": "fluent-sim-flow",
   "dependency_stages": [
     [
@@ -334,6 +334,317 @@
       ]
     }
   },
+  "steps": {
+    "audit_convergence_conservation": {
+      "lifecycle_phase": "verify",
+      "tool_phases": [
+        "solve",
+        "post",
+        "audit"
+      ],
+      "evidence_levels": [
+        "L3"
+      ],
+      "input_roles": [
+        "series",
+        "monitors",
+        "flux-receipts"
+      ],
+      "evidence": [
+        "convergence_check",
+        "fluxes",
+        "flux_receipt"
+      ],
+      "gates": [
+        "convergence",
+        "conservation"
+      ],
+      "approval": "none",
+      "mutating_capabilities": [
+        "artifact-write"
+      ],
+      "recovery_route": "retry-readonly",
+      "completion_predicate": "residual, monitor and signed-flux evidence produce explicit convergence and conservation verdicts",
+      "owner_role": "ai-orchestrator"
+    },
+    "audit_inputs": {
+      "lifecycle_phase": "baseline",
+      "tool_phases": [
+        "frame",
+        "mesh"
+      ],
+      "evidence_levels": [
+        "L1"
+      ],
+      "input_roles": [
+        "source-inputs"
+      ],
+      "evidence": [
+        "input_audit",
+        "mesh_audit"
+      ],
+      "gates": [
+        "inputs",
+        "mesh"
+      ],
+      "approval": "none",
+      "mutating_capabilities": [
+        "artifact-write",
+        "mesh-write"
+      ],
+      "recovery_route": "retry-readonly",
+      "completion_predicate": "every declared input is non-empty, hashed and audited; mesh evidence exists when applicable",
+      "owner_role": "ai-orchestrator"
+    },
+    "baseline_session": {
+      "lifecycle_phase": "baseline",
+      "tool_phases": [
+        "frame",
+        "mesh"
+      ],
+      "evidence_levels": [
+        "L1",
+        "L2"
+      ],
+      "input_roles": [
+        "case",
+        "mesh"
+      ],
+      "evidence": [
+        "baseline"
+      ],
+      "gates": [
+        "environment",
+        "compatibility_closure",
+        "baseline_audit",
+        "mesh"
+      ],
+      "approval": "none",
+      "mutating_capabilities": [
+        "artifact-write"
+      ],
+      "recovery_route": "request-human",
+      "completion_predicate": "session ownership, models, materials, BCs, units, numerics, fields and adapters are inventoried",
+      "owner_role": "ai-orchestrator"
+    },
+    "decide_delivery": {
+      "lifecycle_phase": "decide",
+      "tool_phases": [
+        "audit"
+      ],
+      "evidence_levels": [
+        "Delivery"
+      ],
+      "input_roles": [
+        "gates",
+        "signoff"
+      ],
+      "evidence": [
+        "gates",
+        "validation_receipt",
+        "decision_audit_trail"
+      ],
+      "gates": [
+        "delivery"
+      ],
+      "approval": "physical-or-delegated-signoff",
+      "mutating_capabilities": [
+        "artifact-write"
+      ],
+      "recovery_route": "request-human",
+      "completion_predicate": "all applicable gates are closed and delivery carries a valid Physical PASS or Delegated PASS",
+      "owner_role": "human-operator"
+    },
+    "execute_solve": {
+      "lifecycle_phase": "execute",
+      "tool_phases": [
+        "solve"
+      ],
+      "evidence_levels": [
+        "L3"
+      ],
+      "input_roles": [
+        "case",
+        "data",
+        "grant"
+      ],
+      "evidence": [
+        "events",
+        "series",
+        "checkpoint",
+        "case_data_pair"
+      ],
+      "gates": [
+        "initialization",
+        "resource_capacity",
+        "mesh"
+      ],
+      "approval": "write-grant",
+      "mutating_capabilities": [
+        "artifact-write",
+        "fluent-write"
+      ],
+      "recovery_route": "rollback-checkpoint",
+      "completion_predicate": "authorized bounded solve completes with events, checkpoint and a reloadable case/data pair",
+      "owner_role": "cfd-runner"
+    },
+    "frame_run": {
+      "lifecycle_phase": "frame",
+      "tool_phases": [
+        "frame"
+      ],
+      "evidence_levels": [
+        "L0"
+      ],
+      "input_roles": [
+        "task",
+        "grant"
+      ],
+      "evidence": [
+        "run_contract"
+      ],
+      "gates": [
+        "environment",
+        "inputs",
+        "resource_capacity"
+      ],
+      "approval": "write-grant",
+      "mutating_capabilities": [
+        "artifact-write"
+      ],
+      "recovery_route": "request-human",
+      "completion_predicate": "run contract, authorization, premises, metrics, criteria, limits and inputs are frozen",
+      "owner_role": "ai-orchestrator"
+    },
+    "preflight_physics_resources": {
+      "lifecycle_phase": "frame",
+      "tool_phases": [
+        "frame"
+      ],
+      "evidence_levels": [
+        "L2"
+      ],
+      "input_roles": [
+        "source-inputs",
+        "operating-point"
+      ],
+      "evidence": [
+        "preflight_bundle",
+        "resource_status"
+      ],
+      "gates": [
+        "baseline_audit",
+        "resource_capacity"
+      ],
+      "approval": "none",
+      "mutating_capabilities": [
+        "artifact-write"
+      ],
+      "recovery_route": "return-L0",
+      "completion_predicate": "required L0-L2 checks are present and every blocker is resolved or explicitly accepted",
+      "owner_role": "ai-orchestrator"
+    },
+    "render_and_audit_figures": {
+      "lifecycle_phase": "verify",
+      "tool_phases": [
+        "post",
+        "audit"
+      ],
+      "evidence_levels": [
+        "L4b"
+      ],
+      "input_roles": [
+        "case",
+        "data",
+        "results"
+      ],
+      "evidence": [
+        "outputs",
+        "figure_receipts",
+        "acceptance",
+        "visual_inspection"
+      ],
+      "gates": [
+        "figure_table_integrity"
+      ],
+      "approval": "none",
+      "mutating_capabilities": [
+        "artifact-write"
+      ],
+      "recovery_route": "retry-readonly",
+      "completion_predicate": "figures render, pass vision/journal audit and carry a complete acceptance record",
+      "owner_role": "ai-orchestrator"
+    },
+    "validate_results": {
+      "lifecycle_phase": "verify",
+      "tool_phases": [
+        "post",
+        "audit"
+      ],
+      "evidence_levels": [
+        "L4a"
+      ],
+      "input_roles": [
+        "case",
+        "data",
+        "measurements",
+        "criteria"
+      ],
+      "evidence": [
+        "l4a_field_validation",
+        "l4a_yplus_audit",
+        "l4a_gci",
+        "l4a_sensitivity"
+      ],
+      "gates": [
+        "wall_resolution",
+        "reference_consistency",
+        "grid_independence",
+        "time_step_independence",
+        "statistical_stationarity",
+        "cross_run_comparability"
+      ],
+      "approval": "none",
+      "mutating_capabilities": [
+        "artifact-write"
+      ],
+      "recovery_route": "return-L0",
+      "completion_predicate": "every applicable L4a artifact is registered and any rollback target is resolved or accepted",
+      "owner_role": "ai-orchestrator"
+    },
+    "validate_setup": {
+      "lifecycle_phase": "baseline",
+      "tool_phases": [
+        "mesh"
+      ],
+      "evidence_levels": [
+        "L2"
+      ],
+      "input_roles": [
+        "case",
+        "mesh",
+        "criteria"
+      ],
+      "evidence": [
+        "setup_plausibility",
+        "mesh_audit"
+      ],
+      "gates": [
+        "mesh",
+        "initialization",
+        "wall_resolution"
+      ],
+      "approval": "none",
+      "mutating_capabilities": [
+        "artifact-write",
+        "mesh-write",
+        "fluent-write"
+      ],
+      "recovery_route": "rollback-checkpoint",
+      "completion_predicate": "setup plausibility, mesh quality and initialization preconditions pass before iteration",
+      "owner_role": "ai-orchestrator"
+    }
+  },
   "premises": {
     "compatibility": "a stated client-solver combination outside official support, or a pinned-profile qualification plan",
     "conserved_transport": "active equations, sources and boundary topology; closed domains still require accumulation and source balance",
@@ -468,6 +779,13 @@
       "frame",
       "recovery",
       "verify"
+    ],
+    "inspection_methods": [
+      "delegated",
+      "operator-review",
+      "operator-visual",
+      "receipt-only",
+      "vision-model"
     ],
     "flux_accuracy": [
       "dpf-reconstruction",

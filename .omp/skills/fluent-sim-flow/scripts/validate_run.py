@@ -8,44 +8,35 @@ from typing import Any
 if __package__ in (None, '') and str(Path(__file__).resolve().parent) not in sys.path:
     sys.path.insert(0, str(Path(__file__).resolve().parent))
 from gate_table import CONTRACT_REVISION, SCHEMA_VERSION, Contract, ContractError, default_contract
-from evidence_checks import _is_absolute_path, _parse_utc, _reject_constant
+from evidence_checks import _is_absolute_path, _parse_utc, _reject_constant, artifact_path, current_version, evidence_dir
 from evidence_checks.gates import _GatesMixin
 from evidence_checks.numbers import _is_int
 from evidence_checks.run_schema import _RunSchemaMixin
 from evidence_checks.runtime_artifacts import _RuntimeArtifactsMixin
-
 EXIT_OK = 0
 EXIT_USAGE = 1
 EXIT_STRUCTURAL = 2
 EXIT_UNCLOSED = 3
 EXIT_STALE = 4
-
-
 class _Parser(argparse.ArgumentParser):
     def error(self, message: str) -> None:
         self.print_usage(sys.stderr)
         self.exit(EXIT_USAGE, f"{self.prog}: error: {message}\n")
-
-
 @dataclass(frozen=True)
 class Finding:
     code: str
     location: str
     message: str
-
     def as_dict(self) -> dict[str, str]:
         return {"code": self.code, "location": self.location, "message": self.message}
-
-
 def _utc_now() -> str:
     return datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
-
-
 class Validator(_RunSchemaMixin, _GatesMixin, _RuntimeArtifactsMixin):
     """Collect structural findings for one run directory."""
-
     def __init__(self, run_dir: Path, contract: Contract) -> None:
         self.run_dir = run_dir.resolve()
+        self.evidence_dir = evidence_dir(self.run_dir)
+        self.current_version = current_version(self.run_dir)
         self.contract = contract
         self.findings: list[Finding] = []
         self.parsed_files: set[Path] = set()
@@ -67,12 +58,12 @@ class Validator(_RunSchemaMixin, _GatesMixin, _RuntimeArtifactsMixin):
         self.contract_revision: int | None = None
         self.has_live_adapter = False
         self.created: datetime | None = None
-
     def add(self, code: str, location: str, message: str) -> None:
         self.findings.append(Finding(code, location, message))
-
+    def _artifact_path(self, raw: str) -> Path:
+        return artifact_path(self.run_dir, raw)
     def _read_json(self, name: str) -> Any:
-        path = self.run_dir / name
+        path = self.evidence_dir / name
         if not path.is_file():
             self.add("file.missing", name, f"required file {name!r} is missing")
             return None
@@ -86,12 +77,10 @@ class Validator(_RunSchemaMixin, _GatesMixin, _RuntimeArtifactsMixin):
         except (json.JSONDecodeError, ValueError) as exc:
             self.add("json.invalid", name, f"invalid JSON: {exc}")
             return None
-
     def _need_keys(self, mapping: dict[str, Any], keys: tuple[str, ...], location: str) -> None:
         for key in keys:
             if key not in mapping:
                 self.add("schema.missing-key", location, f"missing required key {key!r}")
-
     def _need_str(
         self,
         mapping: dict[str, Any],
@@ -105,14 +94,12 @@ class Validator(_RunSchemaMixin, _GatesMixin, _RuntimeArtifactsMixin):
             self.add("schema.type", location, f"{key!r} must be a non-empty string")
             return None
         return value
-
     def _need_bool(self, mapping: dict[str, Any], key: str, location: str) -> bool | None:
         value = mapping.get(key)
         if not isinstance(value, bool):
             self.add("schema.type", location, f"{key!r} must be a boolean")
             return None
         return value
-
     def _need_int(
         self,
         mapping: dict[str, Any],
@@ -126,7 +113,6 @@ class Validator(_RunSchemaMixin, _GatesMixin, _RuntimeArtifactsMixin):
             self.add("schema.type", location, f"{key!r} must be an integer >= {minimum}")
             return None
         return value
-
     def _nullable_str(
         self, mapping: dict[str, Any], key: str, location: str
     ) -> str | None:
@@ -138,7 +124,6 @@ class Validator(_RunSchemaMixin, _GatesMixin, _RuntimeArtifactsMixin):
             self.add("schema.type", location, f"{key!r} must be a string or null")
             return None
         return value
-
     def _need_utc(
         self, mapping: dict[str, Any], key: str, location: str
     ) -> datetime | None:
@@ -155,13 +140,11 @@ class Validator(_RunSchemaMixin, _GatesMixin, _RuntimeArtifactsMixin):
                 f"{key!r} must be ISO-8601 with an explicit timezone offset",
             )
         return stamp
-
     def _strings(self, value: Any, location: str, label: str) -> list[str]:
         if not isinstance(value, list) or not all(isinstance(item, str) for item in value):
             self.add("schema.type", location, f"{label} must be a list of strings")
             return []
         return value
-
     def _relative_file(
         self, raw: Any, location: str, label: str
     ) -> Path | None:
@@ -172,7 +155,7 @@ class Validator(_RunSchemaMixin, _GatesMixin, _RuntimeArtifactsMixin):
         if candidate.is_absolute() or candidate.drive or candidate.root:
             self.add("path.absolute", location, f"{label} must be relative to the run directory")
             return None
-        resolved = (self.run_dir / candidate).resolve()
+        resolved = self._artifact_path(candidate.as_posix()).resolve()
         if not resolved.is_relative_to(self.run_dir):
             self.add("path.escape", location, f"{label} escapes the run directory: {raw!r}")
             return None
@@ -184,7 +167,6 @@ class Validator(_RunSchemaMixin, _GatesMixin, _RuntimeArtifactsMixin):
             return None
         self._parse_payload(resolved, location)
         return resolved
-
     def _parse_payload(self, path: Path, location: str) -> None:
         if path in self.parsed_files:
             return
@@ -206,11 +188,9 @@ class Validator(_RunSchemaMixin, _GatesMixin, _RuntimeArtifactsMixin):
                         json.loads(line, parse_constant=_reject_constant)
         except (json.JSONDecodeError, ValueError) as exc:
             self.add("evidence.invalid-json", location, f"{path.name} is not valid JSON: {exc}")
-
     @staticmethod
     def _norm_path(raw: str) -> str:
         return raw.replace("\\", "/").lstrip("./")
-
     def run_all(self, check_inputs: bool) -> dict[str, Any]:
         self.validate_run()
         if self.findings and self.findings[-1].code in {"contract.stale", "contract.future"}:
@@ -227,7 +207,6 @@ class Validator(_RunSchemaMixin, _GatesMixin, _RuntimeArtifactsMixin):
         self.check_premise_consistency()
         self.check_dependency_consistency()
         closure = self.closure()
-
         notes = [
             "validate_run checks evidence closure only; it does not judge CFD physics correctness.",
             "An UNCLOSED result is a usable handover, not a successful verification exit.",
@@ -244,7 +223,6 @@ class Validator(_RunSchemaMixin, _GatesMixin, _RuntimeArtifactsMixin):
                 "run.json",
                 "status is 'verified' while declared gates remain open",
             )
-
         if self.findings:
             status, code = "FAIL", EXIT_STRUCTURAL
         elif not closure["closed"]:
@@ -258,7 +236,6 @@ class Validator(_RunSchemaMixin, _GatesMixin, _RuntimeArtifactsMixin):
         else:
             status, code = "PASS", EXIT_OK
         return self._result(status, code, check_inputs, closure, notes)
-
     def _result(self, status: str, code: int, check_inputs: bool,
                 closure: Any, notes: list[str]) -> dict[str, Any]:
         return {
@@ -269,15 +246,12 @@ class Validator(_RunSchemaMixin, _GatesMixin, _RuntimeArtifactsMixin):
             "structural_problems": [finding.as_dict() for finding in self.findings],
             "closure": closure, "physics_judgement": "not-performed", "notes": notes,
         }
-
 def _is_within(path: Path, base: Path) -> bool:
     try:
         path.relative_to(base)
     except ValueError:
         return False
     return True
-
-
 def main(argv: list[str] | None = None) -> int:
     parser = _Parser(
         prog="validate_run.py",
@@ -302,12 +276,10 @@ def main(argv: list[str] | None = None) -> int:
         help="allow --report to overwrite an existing file",
     )
     args = parser.parse_args(argv)
-
     if not args.run_dir.is_dir():
         print(f"validate_run.py: not a directory: {args.run_dir}", file=sys.stderr)
         return EXIT_USAGE
     run_dir = args.run_dir.resolve()
-
     if args.report is None and args.force_report:
         print("validate_run.py: --force-report requires --report", file=sys.stderr)
         return EXIT_USAGE
@@ -326,15 +298,12 @@ def main(argv: list[str] | None = None) -> int:
                 file=sys.stderr,
             )
             return EXIT_USAGE
-
     try:
         contract = default_contract()
     except ContractError as exc:
         print(f"validate_run.py: package gate contract is invalid: {exc}", file=sys.stderr)
         return EXIT_STRUCTURAL
-
     result = Validator(run_dir, contract).run_all(args.check_inputs)
-
     if args.report is not None:
         try:
             args.report.parent.mkdir(parents=True, exist_ok=True)
@@ -345,10 +314,7 @@ def main(argv: list[str] | None = None) -> int:
         except OSError as exc:
             print(f"validate_run.py: cannot write report: {exc}", file=sys.stderr)
             return EXIT_USAGE
-
     print(json.dumps(result, indent=2, ensure_ascii=False))
     return int(result["exit_code"])
-
-
 if __name__ == "__main__":
     raise SystemExit(main())

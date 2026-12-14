@@ -14,6 +14,7 @@ ROOT = Path(__file__).resolve().parents[1]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
+from omp_platform.evidence_io import RunArtifactStore  # noqa: E402
 from omp_platform.guarded_run import (  # noqa: E402
     GateValidationError,
     GuardedFluentRun,
@@ -163,11 +164,34 @@ class _RunHarness(unittest.TestCase):
             wall_treatment="sst_auto",
             limits=RunLimits(),
             strict_validate=strict_validate,
+            grantor="test-operator",
+            grant_scope="write-approved",
             **kwargs,
         )
 
+    def artifact(self, rel_path: str) -> Path:
+        return RunArtifactStore(self.run_dir).path_for(rel_path)
+    def mesh_evidence(self) -> dict:
+        return {
+            "source": "unit-test mesh readback",
+            "min_orthogonal_quality": 0.8,
+            "boundary_layer": {
+                "layers": 3,
+                "first_layer_basis": "unit-test first layer",
+                "stair_step_locations": 0,
+            },
+        }
+    def prepare_solve(self, gr: GuardedFluentRun) -> None:
+        RunArtifactStore(self.run_dir).write_derived(
+            "preflight_bundle.json", {"overall_status": "PASS", "blockers": []}
+        )
+        gr.load_case_data(self.src_cas, mesh_evidence=self.mesh_evidence())
+        resource_path = self.artifact("resource_status.json")
+        resource = json.loads(resource_path.read_text(encoding="utf-8"))
+        resource["licenses"] = [{"endpoint": "1055@localhost", "status": "checked_out", "active": True}]
+        resource_path.write_text(json.dumps(resource, indent=2), encoding="utf-8")
     def events(self) -> list[dict]:
-        path = self.run_dir / "events.jsonl"
+        path = self.artifact("events.jsonl")
         return [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines() if line.strip()]
 
 
@@ -182,19 +206,23 @@ class TestGuardedRun(_RunHarness):
         mock_solver = _MockSolver(self.run_dir)
         with self.make(strict_validate=False) as gr:
             gr.attach_solver(mock_solver, owned=True)
-            gr.load_case_data(self.src_cas)
+            self.prepare_solve(gr)
             gr.iterate(3)
             # Deliberately skip audit_conservation/audit_wall_yplus: __exit__ must run them.
 
         self.assertTrue(mock_solver._exited)
         for name in ("baseline.json", "mesh.json", "fluxes.json", "wall_resolution.json"):
-            self.assertTrue((self.run_dir / "derived" / name).is_file(), name)
-        self.assertTrue((self.run_dir / "resource_status.json").is_file())
+            self.assertTrue(self.artifact(f"derived/{name}").is_file(), name)
+        self.assertTrue(self.artifact("resource_status.json").is_file())
         self.assertEqual(gr._validation_result["structural_problem_count"], 0)
         self.assertEqual(gr._validation_result["exit_code"], 3)
         self.assertEqual(gr._validation_result["closure_status"], "UNCLOSED")
+        run_doc = json.loads(self.artifact("run.json").read_text(encoding="utf-8"))
+        grant_id = run_doc["authorization"]["grant"]["grant_id"]
+        iterate_event = next(event for event in self.events() if event["action"] == "iterate")
+        self.assertEqual(iterate_event["grant_id"], grant_id)
 
-        wall_doc = json.loads((self.run_dir / "derived" / "wall_resolution.json").read_text(encoding="utf-8"))
+        wall_doc = json.loads(self.artifact("derived/wall_resolution.json").read_text(encoding="utf-8"))
         self.assertAlmostEqual(wall_doc["coverage"]["total_area"], 18.0, places=4)
         for zone in wall_doc["zones"]:
             self.assertIn("log_law_30_to_300", zone["area_fraction_pct"])
@@ -204,10 +232,10 @@ class TestGuardedRun(_RunHarness):
         with self.assertRaises(GateValidationError) as ctx:
             with self.make(strict_validate=True) as gr:
                 gr.attach_solver(_MockSolver(self.run_dir), owned=True)
-                gr.load_case_data(self.src_cas)
+                self.prepare_solve(gr)
                 gr.iterate(3)
         self.assertIn("UNCLOSED", str(ctx.exception))
-        receipt = json.loads((self.run_dir / "validation_receipt.json").read_text(encoding="utf-8"))
+        receipt = json.loads(self.artifact("validation_receipt.json").read_text(encoding="utf-8"))
         self.assertEqual(receipt["exit_code"], 3)
         self.assertEqual(receipt["closure_status"], "UNCLOSED")
         self.assertEqual(receipt["structural_problem_count"], 0)
@@ -257,12 +285,12 @@ class TestGuardedRun(_RunHarness):
     def test_environment_gate_closes_only_with_license_and_inventory(self) -> None:
         with self.make(strict_validate=False) as gr:
             gr.attach_solver(_MockSolver(self.run_dir), owned=True)
-            gr.load_case_data(self.src_cas)
+            self.prepare_solve(gr)
             gr.iterate(3)
             gr.audit_conservation()
             gr.audit_wall_yplus()
             # Simulate the checkout that launch_fluent() records after a real launch.
-            rs_path = self.run_dir / "resource_status.json"
+            rs_path = self.artifact("resource_status.json")
             rs = json.loads(rs_path.read_text(encoding="utf-8"))
             rs["licenses"] = [{"endpoint": "1055@localhost", "status": "checked_out", "active": True}]
             rs_path.write_text(json.dumps(rs, indent=2), encoding="utf-8")
@@ -270,12 +298,57 @@ class TestGuardedRun(_RunHarness):
         self.assertEqual(gr._validation_result["structural_problem_count"], 0)
         gates = {
             entry["name"]: entry["verdict"]
-            for entry in json.loads((self.run_dir / "gates.json").read_text(encoding="utf-8"))["gates"]
+            for entry in json.loads(self.artifact("gates.json").read_text(encoding="utf-8"))["gates"]
         }
         self.assertEqual(gates["environment"], "EVIDENCE-COMPLETE")
-        adapter = json.loads((self.run_dir / "run.json").read_text(encoding="utf-8"))["adapters"][0]
+        adapter = json.loads(self.artifact("run.json").read_text(encoding="utf-8"))["adapters"][0]
         self.assertTrue(adapter["inventory_names"])
         self.assertNotIn("import", " ".join(adapter["inventory_names"]).lower())
+
+    def test_l4a_artifacts_enter_final_gate_plan(self) -> None:
+        with self.make(strict_validate=False) as gr:
+            gr.attach_solver(_MockSolver(self.run_dir), owned=True)
+            self.prepare_solve(gr)
+            gr.iterate(3)
+            run_path = self.artifact("run.json")
+            run = json.loads(run_path.read_text(encoding="utf-8"))
+            run["premises"]["numerical_claim"] = True
+            if "reference_consistency" not in run["gates_declared"]:
+                run["gates_declared"].append("reference_consistency")
+            run_path.write_text(json.dumps(run, indent=2), encoding="utf-8")
+            gr._declared_gates = list(run["gates_declared"])
+            self.artifact("derived/l4a_field_validation.json").write_text(
+                json.dumps({"status": "FAIL", "rollback_target": "L0"}), encoding="utf-8"
+            )
+        gates = {
+            entry["name"]: entry
+            for entry in json.loads(self.artifact("gates.json").read_text(encoding="utf-8"))["gates"]
+        }
+        self.assertEqual(gates["reference_consistency"]["verdict"], "FAIL")
+        self.assertIn("derived/l4a_field_validation.json", gates["reference_consistency"]["evidence"])
+
+    def test_iterate_requires_active_license_receipt(self) -> None:
+        with self.make() as gr:
+            gr.attach_solver(_MockSolver(self.run_dir), owned=True)
+            self.prepare_solve(gr)
+            resource_path = self.artifact("resource_status.json")
+            resource = json.loads(resource_path.read_text(encoding="utf-8"))
+            resource["licenses"] = []
+            resource_path.write_text(json.dumps(resource, indent=2), encoding="utf-8")
+            with self.assertRaises(MutationError) as ctx:
+                gr.iterate(1)
+        self.assertIn("no active checked-out license", str(ctx.exception))
+
+    def test_iterate_blocks_without_complete_mesh_evidence(self) -> None:
+        with self.make() as gr:
+            gr.attach_solver(_MockSolver(self.run_dir), owned=True)
+            gr.load_case_data(self.src_cas)
+            RunArtifactStore(self.run_dir).write_derived(
+                "preflight_bundle.json", {"overall_status": "PASS", "blockers": []}
+            )
+            with self.assertRaises(MutationError) as ctx:
+                gr.iterate(1)
+        self.assertIn("complete mesh evidence", str(ctx.exception))
 
     def test_no_solve_segment_leaves_convergence_untested(self) -> None:
         with self.make(strict_validate=False) as gr:
@@ -285,7 +358,7 @@ class TestGuardedRun(_RunHarness):
 
         gate = next(
             entry
-            for entry in json.loads((self.run_dir / "gates.json").read_text(encoding="utf-8"))["gates"]
+            for entry in json.loads(self.artifact("gates.json").read_text(encoding="utf-8"))["gates"]
             if entry["name"] == "convergence"
         )
         self.assertEqual(gate["verdict"], "UNKNOWN")
@@ -303,8 +376,8 @@ class TestGuardedRun(_RunHarness):
             summary = gr.audit_conservation()
         self.assertFalse(summary["available"])
         self.assertIn("net", summary["reason"])
-        self.assertFalse((self.run_dir / "derived" / "fluxes.json").is_file())
-        receipt = json.loads((self.run_dir / "raw" / "flux_receipt.json").read_text(encoding="utf-8"))
+        self.assertFalse(self.artifact("derived/fluxes.json").is_file())
+        receipt = json.loads(self.artifact("raw/flux_receipt.json").read_text(encoding="utf-8"))
         self.assertEqual(receipt["status"], "net-unavailable")
 
 
