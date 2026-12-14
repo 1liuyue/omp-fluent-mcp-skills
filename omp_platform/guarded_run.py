@@ -304,22 +304,6 @@ def _load_profile_manifest(path: Path) -> _ProfileState:
     )
 
 
-def _states_equal(a: Any, b: Any) -> bool:
-    """Compare a readback against the requested value without coercing types."""
-    if isinstance(a, np.ndarray) or isinstance(b, np.ndarray):
-        try:
-            return bool(np.array_equal(np.asarray(a), np.asarray(b), equal_nan=True))
-        except Exception:
-            return False
-    try:
-        result = a == b
-    except Exception:
-        return False
-    if isinstance(result, np.ndarray):
-        return bool(result.all())
-    return bool(result)
-
-
 class GuardedFluentRun:
     """Context manager enforcing fluent-sim-flow schema-v4 gates & validate_run.py closure."""
 
@@ -631,6 +615,22 @@ class GuardedFluentRun:
         self._store.append_jsonl("events.jsonl", rec)
         return rec
 
+    def _transaction_event(self, event: dict[str, Any]) -> None:
+        """Relay one Approved Transaction event into this run's events.jsonl."""
+        self._log_event(
+            phase=str(event.get("phase", "execute")),
+            action=str(event.get("action", "set_setting")),
+            target=str(event.get("target", "")),
+            status=str(event.get("status", "failed")),
+            mutating=bool(event.get("mutating", False)),
+            reason=str(event.get("reason", "")),
+            before=event.get("before"),
+            after=event.get("after"),
+            readback=event.get("readback"),
+            checkpoint=event.get("checkpoint"),
+            at_iter=self._iteration_cursor,
+        )
+
     def _record_probe(self, name: str, *, present: bool, detail: str) -> None:
         self._probes = [probe for probe in self._probes if probe["name"] != name]
         self._probes.append(
@@ -717,7 +717,24 @@ class GuardedFluentRun:
                 recovery_route=exc.recovery_route,
                 missing_evidence=exc.missing_evidence,
             ) from exc
-        grant = require_grant(self.run_dir, capability)
+        except PermissionError as exc:
+            raise MutationError(
+                str(exc),
+                target=target,
+                step_id=step_id,
+                recovery_route="request-human",
+                missing_evidence=["authorization.grant"],
+            ) from exc
+        try:
+            grant = require_grant(self.run_dir, capability)
+        except PermissionError as exc:
+            raise MutationError(
+                str(exc),
+                target=target,
+                step_id=step_id,
+                recovery_route="request-human",
+                missing_evidence=["authorization.grant"],
+            ) from exc
         self._active_grant_id = str(grant.get("grant_id") or "") or None
         if self._mutations_allowed():
             return
@@ -819,6 +836,12 @@ class GuardedFluentRun:
         self._owned_session = owned
         self._log_event(phase="baseline", action="session_ready", target="solver", status="success", mutating=False, reason=f"owned={owned}")
         return solver
+
+    def checkpoint_adapter(self) -> Any:
+        """Return a resilient-checkpoint adapter when this session supports one."""
+        from .approved_transaction import checkpoint_adapter_for
+
+        return checkpoint_adapter_for(self.solver)
 
     def launch_fluent(self, *, processor_count: int | None = None, precision: str = "double") -> Any:
         import ansys.fluent.core as pyfluent
@@ -1019,45 +1042,56 @@ class GuardedFluentRun:
         )
         return baseline
 
-    def set_and_readback(self, node: Any, value: Any, *, target: str, reason: str) -> Any:
-        self._require_mutations(target)
-        before = node.get_state()
-        try:
-            node.set_state(value)
-        except Exception as exc:
-            self._log_event(
-                phase="execute",
-                action="set_setting",
-                target=target,
-                status="failed",
-                mutating=True,
-                before=before,
-                after=None,
-                reason=f"{reason}; setter error: {type(exc).__name__}: {exc}",
-                readback=None,
-                at_iter=self._iteration_cursor,
-            )
-            raise
-        after = node.get_state()
-        matched = _states_equal(after, value)
-        self._log_event(
-            phase="execute",
-            action="set_setting",
-            target=target,
-            status="success" if matched else "failed",
-            mutating=True,
-            before=before,
-            after=after,
-            reason=reason if matched else f"{reason}; readback mismatch",
-            readback=str(after),
-            at_iter=self._iteration_cursor,
+    def set_and_readback(
+        self,
+        node: Any,
+        value: Any,
+        *,
+        target: str,
+        reason: str,
+        step_id: str | None = None,
+        capability: str | None = None,
+        idempotency_key: str | None = None,
+    ) -> Any:
+        from .approved_transaction import ApprovedTransaction, TransactionBlocked, TransactionFailed
+
+        step_id = step_id or ("audit_inputs" if self.mode == "mesh" else "validate_setup")
+        capability = capability or ("mesh-write" if self.mode == "mesh" else "fluent-write")
+        self._require_mutations(target, step_id=step_id, capability=capability)
+        transaction = ApprovedTransaction(
+            self.run_dir,
+            step_id=step_id,
+            capability=capability,
+            checkpoint_adapter=self.checkpoint_adapter(),
+            event_sink=self._transaction_event,
         )
-        if not matched:
-            raise MutationError(
-                f"{target}: readback {after!r} does not match the requested {value!r}",
+        try:
+            result = transaction.execute(
+                node,
+                value,
                 target=target,
+                reason=reason,
+                idempotency_key=idempotency_key,
             )
-        return after
+        except TransactionBlocked as exc:
+            raise MutationError(
+                str(exc),
+                target=target,
+                step_id=exc.step_id or step_id,
+                recovery_route=exc.recovery_route,
+                missing_evidence=exc.missing_evidence,
+            ) from exc
+        except TransactionFailed as exc:
+            if exc.failure_kind == "write-error" and exc.original_error is not None:
+                raise exc.original_error
+            raise MutationError(
+                str(exc),
+                target=target,
+                step_id=exc.step_id or step_id,
+                recovery_route=exc.recovery_route,
+                missing_evidence=exc.missing_evidence,
+            ) from exc
+        return result.after
 
     def iterate(self, iter_count: int) -> list[dict[str, float]]:
         assert self.solver is not None

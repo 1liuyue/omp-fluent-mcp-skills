@@ -5,6 +5,7 @@ import json
 from pathlib import Path
 import sys
 import tempfile
+import time
 import types
 import unittest
 
@@ -21,6 +22,7 @@ from omp_platform.guarded_run import (  # noqa: E402
     MutationError,
     RunLimits,
 )
+from omp_platform.permission_grant import create_grant, revoke_grant  # noqa: E402
 from omp_platform.yplus_audit import audit_yplus_arrays  # noqa: E402
 
 
@@ -37,6 +39,54 @@ class _MockNode:
         if self._set_error is not None:
             raise self._set_error
         self._val = val
+
+
+class _MockCheckpoint:
+    def __init__(self, name: str, path: Path, *, journal_seq: int):
+        self.name = name
+        self.path = str(path)
+        self.include_data = True
+        self.reason = "approved-transaction"
+        self.journal_seq = journal_seq
+        self.created_at = time.time()
+
+    def to_dict(self):
+        return {
+            "name": self.name,
+            "path": self.path,
+            "include_data": self.include_data,
+            "reason": self.reason,
+            "journal_seq": self.journal_seq,
+            "created_at": self.created_at,
+        }
+
+
+class _MockResilient:
+    """Deterministic stand-in for a resilient session's checkpoint/rollback pair."""
+
+    def __init__(self, run_dir: Path):
+        self._root = run_dir / ".evidence" / "checkpoints"
+        self.armed: list[str] = []
+        self.rolled_back: list[str] = []
+        self._seq = 0
+
+    def _write(self, name: str) -> _MockCheckpoint:
+        self._seq += 1
+        path = self._root / f"{name}.cas.h5"
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(b"mock-checkpoint")
+        return _MockCheckpoint(name, path, journal_seq=self._seq)
+
+    def checkpoint(self, name: str) -> _MockCheckpoint:
+        self.armed.append(name)
+        return self._write(name)
+
+    def rollback(self, name: str | None = None) -> _MockCheckpoint:
+        name = name or (self.armed[-1] if self.armed else "")
+        if name not in self.armed:
+            raise RuntimeError(f"no checkpoint named {name!r}")
+        self.rolled_back.append(name)
+        return self._write(name)
 
 
 class _MockZones:
@@ -95,6 +145,7 @@ class _MockSolver:
                 )
             ),
         )
+        self.resilient = _MockResilient(run_dir)
         self.fields = types.SimpleNamespace(
             field_data=types.SimpleNamespace(
                 new_batch=lambda: _MockBatch(),
@@ -193,6 +244,18 @@ class _RunHarness(unittest.TestCase):
     def events(self) -> list[dict]:
         path = self.artifact("events.jsonl")
         return [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines() if line.strip()]
+    def receipts(self) -> list[dict]:
+        directory = RunArtifactStore(self.run_dir).layout.version_dir() / "receipts"
+        if not directory.is_dir():
+            return []
+        return [
+            item
+            for item in (
+                json.loads(path.read_text(encoding="utf-8"))
+                for path in sorted(directory.glob("*.json"))
+            )
+            if item.get("kind") == "approved_transaction"
+        ]
 
 
 class TestGuardedRun(_RunHarness):
@@ -256,25 +319,105 @@ class TestGuardedRun(_RunHarness):
 
     def test_setter_error_is_logged_failed_and_reraised(self) -> None:
         node = _MockNode("old", set_error=RuntimeError("inactive path"))
+        solver = _MockSolver(self.run_dir)
         with self.assertRaises(RuntimeError):
             with self.make() as gr:
-                gr.attach_solver(_MockSolver(self.run_dir), owned=True)
+                gr.attach_solver(solver, owned=True)
                 gr.set_and_readback(node, "new", target="solution.methods.test", reason="unit test")
         failures = [rec for rec in self.events() if rec["status"] == "failed" and rec["action"] == "set_setting"]
         self.assertEqual(len(failures), 1)
         self.assertIn("inactive path", failures[0]["reason"])
         self.assertEqual(failures[0]["before"], "old")
         self.assertIsNone(failures[0]["after"])
+        self.assertEqual(len(solver.resilient.armed), 1)
+        self.assertEqual(solver.resilient.rolled_back, solver.resilient.armed)
+        receipt, = self.receipts()
+        self.assertEqual(receipt["verdict"], "FAIL")
+        self.assertEqual(receipt["outcome"], "failed")
+        self.assertIn("inactive path", receipt["error"])
+        self.assertTrue(receipt["rollback"]["restored"])
+
+    def test_set_and_readback_commits_evidence_complete_receipt(self) -> None:
+        node = _MockNode("old")
+        solver = _MockSolver(self.run_dir)
+        with self.make() as gr:
+            gr.attach_solver(solver, owned=True)
+            after = gr.set_and_readback(
+                node,
+                "new",
+                target="solution.methods.test",
+                reason="unit test",
+                idempotency_key="guarded-success",
+            )
+        self.assertEqual(after, "new")
+        self.assertEqual(node.get_state(), "new")
+        self.assertEqual(len(solver.resilient.armed), 1)
+        self.assertEqual(solver.resilient.rolled_back, [])
+        receipt, = self.receipts()
+        self.assertEqual(receipt["verdict"], "EVIDENCE-COMPLETE")
+        self.assertEqual(receipt["verdict_cap"], "EVIDENCE-COMPLETE")
+        self.assertEqual(receipt["step"], "validate_setup")
+        self.assertEqual(receipt["capability"], "fluent-write")
+        self.assertEqual(receipt["idempotency_key"], "guarded-success")
+        self.assertEqual(receipt["checkpoint"]["mode"], "resilient-checkpoint")
+        self.assertIn(solver.resilient.armed[0], receipt["checkpoint"]["identity"])
+        self.assertTrue(receipt["checkpoint"]["armed_utc"])
+        self.assertTrue(receipt["readback"]["matches"])
+
+    def test_set_and_readback_blocks_without_checkpoint_capability(self) -> None:
+        node = _MockNode("old")
+        solver = _MockSolver(self.run_dir)
+        solver.resilient = None
+        with self.make() as gr:
+            gr.attach_solver(solver, owned=False)
+            with self.assertRaises(MutationError) as ctx:
+                gr.set_and_readback(node, "new", target="solution.methods.test", reason="unit test")
+        self.assertEqual(node.get_state(), "old")
+        self.assertIn("checkpoint", str(ctx.exception).lower())
+        receipt, = self.receipts()
+        self.assertEqual(receipt["verdict"], "BLOCKED")
+        self.assertIsNone(receipt["checkpoint"])
+
+    def test_set_and_readback_blocks_after_grant_revoked(self) -> None:
+        node = _MockNode("old")
+        solver = _MockSolver(self.run_dir)
+        with self.make() as gr:
+            gr.attach_solver(solver, owned=False)
+            revoke_grant(self.run_dir)
+            with self.assertRaises(MutationError) as ctx:
+                gr.set_and_readback(node, "new", target="solution.methods.test", reason="unit test")
+            # Leave the run structurally valid for the exit gate.
+            create_grant(
+                self.run_dir,
+                grantor="unit-test-human",
+                scope="write-approved",
+                replace=True,
+            )
+        self.assertEqual(node.get_state(), "old")
+        self.assertIn("permission grant", str(ctx.exception).lower())
+        self.assertEqual(solver.resilient.armed, [])
 
     def test_readback_mismatch_raises_mutation_error(self) -> None:
         node = _MockNode("old", readback="stuck")
+        solver = _MockSolver(self.run_dir)
         with self.assertRaises(MutationError):
             with self.make() as gr:
-                gr.attach_solver(_MockSolver(self.run_dir), owned=True)
-                gr.set_and_readback(node, "new", target="solution.methods.test", reason="unit test")
+                gr.attach_solver(solver, owned=True)
+                gr.set_and_readback(
+                    node,
+                    "new",
+                    target="solution.methods.test",
+                    reason="unit test",
+                    idempotency_key="guarded-mismatch",
+                )
         failures = [rec for rec in self.events() if rec["status"] == "failed" and rec["action"] == "set_setting"]
         self.assertEqual(len(failures), 1)
         self.assertIn("readback mismatch", failures[0]["reason"])
+        self.assertEqual(solver.resilient.rolled_back, solver.resilient.armed)
+        receipt, = self.receipts()
+        self.assertEqual(receipt["verdict"], "FAIL")
+        self.assertIn("readback mismatch", receipt["error"])
+        self.assertTrue(receipt["rollback"]["restored"])
 
     def test_unverified_profile_blocks_mutations(self) -> None:
         manifest = self.tmp_path / "profile-manifest.json"
@@ -289,12 +432,14 @@ class TestGuardedRun(_RunHarness):
             encoding="utf-8",
         )
         node = _MockNode("old")
+        solver = _MockSolver(self.run_dir)
         with self.assertRaises(MutationError) as ctx:
             with self.make(profile_manifest=manifest) as gr:
-                gr.attach_solver(_MockSolver(self.run_dir), owned=True)
+                gr.attach_solver(solver, owned=True)
                 gr.set_and_readback(node, "new", target="solution.methods.test", reason="unit test")
         self.assertIn("unverified", str(ctx.exception))
         self.assertEqual(node.get_state(), "old")
+        self.assertEqual(solver.resilient.armed, [])
 
     def test_environment_gate_closes_only_with_license_and_inventory(self) -> None:
         with self.make(strict_validate=False) as gr:
