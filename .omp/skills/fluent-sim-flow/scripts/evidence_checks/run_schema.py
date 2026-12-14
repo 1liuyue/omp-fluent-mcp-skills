@@ -1,12 +1,11 @@
 """Run manifest schema checks (run.json) for Validator."""
 from __future__ import annotations
-import re
+import hashlib, re
 from typing import Any
-from gate_table import CHILD_STATUSES, CONCLUSION_LEVELS, ContractError, LOCATIONS, OPERATORS, REFERENCE_KINDS, RESOURCE_ABORT_METRICS, RUN_KEYS, STATUSES, CONTRACT_REVISION, SCHEMA_VERSION, required_gates
-from evidence_checks import _is_absolute_path
+from gate_table import CHILD_STATUSES, CONCLUSION_LEVELS, ContractError, LOCATIONS, OPERATORS, REFERENCE_KINDS, RESOURCE_ABORT_METRICS, RISK_TIERS, RUN_KEYS, STATUSES, CONTRACT_REVISION, SCHEMA_VERSION, STEPS_PATH, required_gates
+from evidence_checks import _is_absolute_path, permission_grant_problems
 from evidence_checks.environment import EnvironmentCheck
 from evidence_checks.numbers import _is_int, _is_number
-
 class _RunSchemaMixin:
     def validate_run(self) -> None:
         data = self._read_json("run.json")
@@ -14,7 +13,6 @@ class _RunSchemaMixin:
             return
         self.run = data
         self.contract_revision = self._need_int(data, "contract_revision", "run.json", minimum=1)
-
         if not _is_int(data.get("schema_version")) or data.get("schema_version") != SCHEMA_VERSION:
             self.add(
                 "schema.version",
@@ -27,9 +25,15 @@ class _RunSchemaMixin:
                      f"recorded contract_revision {self.contract_revision}; current is {CONTRACT_REVISION}")
             return
         self._need_keys(data, RUN_KEYS, "run.json")
+        if "steps" in data or "steps_sha256" in data:
+            expected_steps = [{key: list(value) if isinstance(value, tuple) else value for key, value in step._asdict().items()} for step in self.contract.steps.values()]
+            if data.get("steps") != expected_steps:
+                self.add("workflow.steps-stale", "run.json.steps", "frozen workflow steps do not match the current contract")
+            expected_hash = hashlib.sha256(STEPS_PATH.read_bytes()).hexdigest()
+            if data.get("steps_sha256") != expected_hash:
+                self.add("workflow.steps-hash-stale", "run.json.steps_sha256", "frozen workflow-step hash does not match references/steps.md")
         self._need_str(data, "run_id", "run.json")
         self.created = self._need_utc(data, "created_utc", "run.json")
-
         mode = data.get("mode")
         if not isinstance(mode, str) or mode not in self.contract.mode_floors:
             self.add(
@@ -39,7 +43,6 @@ class _RunSchemaMixin:
             )
         else:
             self.mode = mode
-
         status = data.get("status")
         if status not in STATUSES:
             self.add("schema.enum", "run.json", f"status must be one of {sorted(STATUSES)}")
@@ -50,14 +53,19 @@ class _RunSchemaMixin:
                 "run.json",
                 f"conclusion_level must be one of {sorted(CONCLUSION_LEVELS)}",
             )
-
+        risk_tier = data.get("risk_tier")
+        if risk_tier is not None and risk_tier not in RISK_TIERS:
+            self.add("schema.enum", "run.json.risk_tier", f"risk_tier must be one of {sorted(RISK_TIERS)}")
+        elif risk_tier == "fast" and conclusion == "verified":
+            self.add("tier.fast-ceiling", "run.json.risk_tier", "risk_tier 'fast' cannot sign conclusion_level 'verified'")
+        elif risk_tier in {"engineering", "delivery"} and not data.get("input_provenance"):
+            self.add("provenance.empty-for-tier", "run.json.input_provenance", f"risk_tier {risk_tier!r} requires a non-empty input_provenance")
         objective = data.get("objective")
         if not isinstance(objective, dict):
             self.add("schema.type", "run.json", "'objective' must be an object")
         else:
             self._need_str(objective, "decision", "run.json.objective")
             self._strings(objective.get("deliverables"), "run.json.objective", "deliverables")
-
         authorization = data.get("authorization")
         if not isinstance(authorization, dict):
             self.add("schema.type", "run.json", "'authorization' must be an object")
@@ -71,7 +79,9 @@ class _RunSchemaMixin:
                     "session_ownership must be 'owned' or 'attached'",
                 )
             self._need_bool(authorization, "exit_permission", "run.json.authorization")
-
+            if authorization.get("grant") is not None:
+                for problem in permission_grant_problems(data):
+                    self.add("authorization.grant", "run.json.authorization.grant", problem)
         physics = data.get("physics")
         if not isinstance(physics, dict):
             self.add("schema.type", "run.json", "'physics' must be an object")
@@ -84,7 +94,6 @@ class _RunSchemaMixin:
                 )
             self._strings(physics.get("models"), "run.json.physics", "models")
             self._strings(physics.get("phases"), "run.json.physics", "phases")
-
         limits = data.get("limits")
         if not isinstance(limits, dict):
             self.add("schema.type", "run.json", "'limits' must be an object")
@@ -140,7 +149,6 @@ class _RunSchemaMixin:
                         valid = False
                     if valid:
                         self.resource_abort_count += 1
-
         self._validate_premises(data.get("premises"))
         self._validate_environment(data.get("environment"))
         self._validate_adapters(data.get("adapters"))
@@ -153,7 +161,6 @@ class _RunSchemaMixin:
         self._validate_children(data.get("child_runs"))
         self._validate_comparisons(data.get("comparisons"))
         self._validate_declared(data.get("gates_declared"))
-
         if self.mode is not None and self.premises:
             try:
                 required = required_gates(self.mode, self.premises, self.contract)
@@ -167,7 +174,6 @@ class _RunSchemaMixin:
                         "run.json",
                         f"declared gates miss the mode floor or a triggered premise: {missing}",
                     )
-
         if status == "verified" and conclusion != "verified":
             self.add(
                 "contract.status",
@@ -180,7 +186,6 @@ class _RunSchemaMixin:
                 "run.json",
                 "conclusion_level 'verified' requires status 'verified' or 'delivered'",
             )
-
     def _validate_premises(self, value: Any) -> None:
         location = "run.json.premises"
         if not isinstance(value, dict):
@@ -205,7 +210,6 @@ class _RunSchemaMixin:
                 continue
             clean[key] = item
         self.premises = clean
-
     def _env_checker(self) -> EnvironmentCheck:
         return EnvironmentCheck(
             add=self.add,
@@ -216,15 +220,12 @@ class _RunSchemaMixin:
             strings=self._strings,
             relative_file=self._relative_file,
         )
-
     def _validate_environment(self, value: Any) -> None:
         self._env_checker().validate_environment(value)
-
     def _validate_adapters(self, value: Any) -> None:
         self.adapter_inventory, self.has_live_adapter = self._env_checker().validate_adapters(
             value, created=self.created
         )
-
     def _validate_references(self, value: Any) -> None:
         location = "run.json.references"
         if not isinstance(value, list):
@@ -250,7 +251,6 @@ class _RunSchemaMixin:
             self._need_str(entry, "source", item)
             if entry.get("kind") not in REFERENCE_KINDS:
                 self.add("schema.enum", item, f"kind must be one of {sorted(REFERENCE_KINDS)}")
-
     def _validate_metrics(self, value: Any) -> None:
         location = "run.json.metrics"
         if not isinstance(value, list):
@@ -283,7 +283,6 @@ class _RunSchemaMixin:
                     item,
                     f"reference_id {entry['reference_id']!r} is not in run.json.references",
                 )
-
     def _validate_criteria(self, value: Any) -> None:
         location = "run.json.criteria"
         if not isinstance(value, list):
@@ -344,7 +343,6 @@ class _RunSchemaMixin:
                 self.add("schema.type", item, "'threshold' must be a finite number")
             self._need_str(entry, "window_or_denominator", item)
             self._need_str(entry, "source", item)
-
     def _validate_inputs(self, value: Any) -> None:
         location = "run.json.inputs"
         if not isinstance(value, list) or not value:
@@ -373,7 +371,6 @@ class _RunSchemaMixin:
             digest = self._nullable_str(entry, "sha256", item)
             if digest is not None and not re.fullmatch(r"[0-9a-fA-F]{64}", digest):
                 self.add("schema.type", item, "'sha256' must be 64 hex characters or null")
-
     def _validate_children(self, value: Any) -> None:
         location = "run.json.child_runs"
         if not isinstance(value, list):
@@ -413,7 +410,6 @@ class _RunSchemaMixin:
                     item,
                     "an UNKNOWN or BLOCKED child run needs a reason",
                 )
-
     def _validate_comparisons(self, value: Any) -> None:
         location = "run.json.comparisons"
         if not isinstance(value, list):
@@ -453,7 +449,6 @@ class _RunSchemaMixin:
             evidence = self._strings(entry.get("evidence"), item, "evidence")
             for raw in evidence:
                 self._relative_file(raw, item, "comparison evidence")
-
     def _validate_declared(self, value: Any) -> None:
         location = "run.json.gates_declared"
         names = self._strings(value, location, "gates_declared")
@@ -463,7 +458,6 @@ class _RunSchemaMixin:
         if len(names) != len(set(names)):
             self.add("schema.duplicate", location, "gates_declared repeats a gate")
         self.declared = set(names)
-
     def _validate_provenance(self, value: Any) -> None:
         loc = "run.json.input_provenance"
         if not isinstance(value, list):

@@ -8,8 +8,6 @@ from gate_table import (
     FLUX_ACCURACY, OPERATORS,
 )
 from .numbers import _criterion_matches, _is_number, _numbers_close
-
-
 class ConservationCheck:
     def __init__(
         self, *, add: Callable[[str, str, str], None],
@@ -359,8 +357,6 @@ class ConservationCheck:
             self._check_flux_receipts(item, accuracy, surfaces)
         else:
             self._check_flux_receipts(item, accuracy, surfaces)
-
-
         reported = fluxes.get("reported_net")
         recomputed = fluxes.get("recomputed_net")
         recomputed_value: float | None = None

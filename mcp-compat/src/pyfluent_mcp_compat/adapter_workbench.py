@@ -1,6 +1,7 @@
 """Workbench status adapter — launch, probe, exit, and verify cleanup."""
 from __future__ import annotations
 
+import asyncio
 from pathlib import Path
 from typing import Any
 
@@ -36,7 +37,8 @@ async def workbench_status_tool(
         "version": "242",
         "out_dir": str(resolved_out) if resolved_out else None,
     }
-    payload, error, interpreter = run_child_module_file(
+    payload, error, interpreter = await asyncio.to_thread(
+        run_child_module_file,
         interpreter_env=WORKBENCH_INTERPRETER_ENV,
         worker_file=_WORKBENCH_RUNNER_FILE,
         params=params,

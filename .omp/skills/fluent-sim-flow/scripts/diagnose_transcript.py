@@ -44,8 +44,6 @@ BOI_LABELS_RE = re.compile(
     re.IGNORECASE,
 )
 TASK_FAIL_RE = re.compile(r"failed\s+to\s+update\s+task\s+[\"']([^\"']+)[\"']", re.IGNORECASE)
-
-
 def decode_transcript(path: Path, preferred: str = "gbk") -> tuple[str, str]:
     raw = path.read_bytes()
     for enc in (preferred, "utf-8"):
@@ -54,8 +52,6 @@ def decode_transcript(path: Path, preferred: str = "gbk") -> tuple[str, str]:
         except UnicodeDecodeError:
             continue
     return raw.decode(preferred, errors="replace"), f"{preferred}+replace"
-
-
 def parse_residuals(text: str) -> tuple[list[str], list[dict[str, Any]]]:
     fields: list[str] = []
     rows: list[dict[str, Any]] = []
@@ -93,8 +89,6 @@ def parse_residuals(text: str) -> tuple[list[str], list[dict[str, Any]]]:
             row[col] = val if math.isfinite(val) else None
         rows.append(row)
     return seen_fields, rows
-
-
 def extract_signatures(text: str) -> list[dict[str, Any]]:
     sigs: list[dict[str, Any]] = []
 
@@ -145,8 +139,6 @@ def extract_signatures(text: str) -> list[dict[str, Any]]:
                  "references/recovery.md#meshing-workflow-and-boundary-layer",
                  max_locations=max_loc)
     return sigs
-
-
 def diagnose(path: Path, *, encoding: str = "gbk") -> tuple[dict[str, Any], list[str], list[dict[str, Any]]]:
     text, enc_used = decode_transcript(path, preferred=encoding)
     fields, rows = parse_residuals(text)
@@ -211,8 +203,6 @@ def diagnose(path: Path, *, encoding: str = "gbk") -> tuple[dict[str, Any], list
         "suggested_recovery_rows": sorted({s["recovery_ref"] for s in signatures}),
     }
     return summary, fields, rows
-
-
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="Parse a Fluent transcript and locate structured solver faults.")
     parser.add_argument("transcript", type=Path, help="path to transcript (.trn) file")
@@ -241,7 +231,5 @@ def main(argv: list[str] | None = None) -> int:
         out_path.write_text(text + "\n", encoding="utf-8")
     print(text)
     return 0
-
-
 if __name__ == "__main__":
     raise SystemExit(main())

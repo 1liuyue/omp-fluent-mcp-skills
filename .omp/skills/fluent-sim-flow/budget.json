@@ -3,6 +3,8 @@
   "description": "Audit-growth budget: any increase must delete equal prose or be a reviewed cap bump recorded in reason.",
   "limits": {
     "max_reference_files": 16,
+    "max_reference_lines_total": 2200,
+    "max_reference_bytes_total": 210000,
     "max_script_lines_total": 7800,
     "max_core_script_lines": 5580,
     "max_tool_script_lines": 2226

@@ -14,6 +14,7 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
+import shutil
 import sys
 from datetime import datetime, timezone
 from pathlib import Path
@@ -23,10 +24,7 @@ if __package__ in (None, "") and str(Path(__file__).resolve().parent) not in sys
     sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from gate_table import (  # noqa: E402
-    CONTRACT_REVISION,
-    SCHEMA_VERSION,
-    default_contract,
-    required_gates,
+    CONTRACT_REVISION, RISK_TIERS, SCHEMA_VERSION, STEPS_PATH, default_contract, required_gates, tier_premises,
 )
 
 # Conservative starter premises by mode. Undetermined premises stay null so
@@ -89,20 +87,14 @@ _MODE_MUTATIONS: dict[str, list[str]] = {
     "fresh-solve": ["append evidence files", "initialize and iterate within declared budget", "save checkpoints"],
     "study": ["append evidence files", "execute authorized child runs under run directory"],
 }
-
-
 def _utc_now() -> str:
     return datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
-
-
 def _sha256_file(path: Path) -> str:
     digest = hashlib.sha256()
     with path.open("rb") as handle:
         for chunk in iter(lambda: handle.read(65536), b""):
             digest.update(chunk)
     return digest.hexdigest()
-
-
 def _input_record(spec: str) -> dict[str, Any]:
     if "=" not in spec:
         raise ValueError(f"--input must be role=path, got {spec!r}")
@@ -122,12 +114,11 @@ def _input_record(spec: str) -> dict[str, Any]:
         "mtime_utc": mtime,
         "sha256": _sha256_file(path),
     }
-
-
 def init_run(
     run_dir: Path,
     *,
     mode: str,
+    tier: str | None = None,
     run_id: str | None = None,
     decision: str = "TBD: state decision before execution",
     deliverables: list[str] | None = None,
@@ -144,7 +135,7 @@ def init_run(
         raise ValueError(f"unknown mode {mode!r}; choose from {sorted(contract.mode_floors)}")
 
     target = run_dir.expanduser().resolve()
-    if (target / "run.json").exists():
+    if (target / "run.json").exists() or (target / ".evidence" / "run.json").exists():
         raise FileExistsError(f"refusing to overwrite existing run.json in {target}")
 
     input_records = [_input_record(item) for item in (inputs or [])]
@@ -154,16 +145,25 @@ def init_run(
     for pid, value in _MODE_PREMISE_DEFAULTS.get(mode, {}).items():
         if pid in premises:
             premises[pid] = value
+    if tier is not None: premises = tier_premises(tier, premises, contract)
 
     req = required_gates(mode, premises, contract)
     ordered_gates = [gid for gid in contract.dependency_order if gid in req]
 
-    subdirs = ["logs", "checkpoints", "raw", "derived", "figures"]
+    subdirs = ["inputs", "case", "results/v1/figures", "results/v1/tables", ".evidence/v1/evidence", ".evidence/v1/figures", ".evidence/v1/qa", ".evidence/v1/receipts", ".evidence/logs", ".evidence/checkpoints"]
     if with_reviews:
-        subdirs.append("reviews")
+        subdirs.append(".evidence/reviews")
     target.mkdir(parents=True, exist_ok=True)
     for sub in subdirs:
-        (target / sub).mkdir(exist_ok=True)
+        (target / sub).mkdir(parents=True, exist_ok=True)
+    for record in input_records:
+        source = Path(record["path"])
+        destination = target / "inputs" / source.name
+        if destination.exists():
+            destination = target / "inputs" / f"{record['role']}-{source.name}"
+        shutil.copy2(source, destination)
+        record["source_path"] = record["path"]
+        record["path"] = str(destination)
 
     adapters: list[dict[str, Any]] = []
     if adapter_probe is not None:
@@ -174,7 +174,7 @@ def init_run(
         names = probe_data.get("tool_names") or probe_data.get("inventory_names") or []
         if not isinstance(names, list) or not names:
             raise ValueError("adapter probe JSON must contain non-empty 'tool_names' or 'inventory_names'")
-        dest_rel = "raw/probe-adapter.json"
+        dest_rel = ".evidence/v1/receipts/probe-adapter.json"
         dest_path = target / dest_rel
         dest_path.write_text(probe_src.read_text(encoding="utf-8"), encoding="utf-8")
         adapters.append(
@@ -198,7 +198,10 @@ def init_run(
         "run_id": (run_id or target.name).strip(),
         "created_utc": now,
         "contract_revision": CONTRACT_REVISION,
+        "steps_sha256": hashlib.sha256(STEPS_PATH.read_bytes()).hexdigest(),
+        "steps": [step._asdict() for step in contract.steps.values()],
         "mode": mode,
+        **({"risk_tier": tier} if tier is not None else {}),
         "objective": {
             "decision": decision,
             "deliverables": deliverables or ["gate report"],
@@ -283,6 +286,7 @@ def init_run(
                 "approval_method": None,
                 "accepted_by": None,
                 "consequence": None,
+                "signoff": None,
             }
         )
 
@@ -300,7 +304,7 @@ def init_run(
         "seq": 1,
         "phase": "frame",
         "action": "init_run",
-        "target": "run.json",
+        "target": ".evidence/run.json",
         "mutating": False,
         "before": None,
         "after": None,
@@ -313,10 +317,14 @@ def init_run(
         "retry_of": None,
     }
 
-    (target / "run.json").write_text(json.dumps(run_record, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
-    (target / "gates.json").write_text(json.dumps(gates_doc, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
-    (target / "outputs.json").write_text(json.dumps(outputs_doc, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
-    (target / "events.jsonl").write_text(json.dumps(init_event, ensure_ascii=False) + "\n", encoding="utf-8")
+    evidence = target / ".evidence"
+    (evidence / "run.json").write_text(json.dumps(run_record, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+    (evidence / "gates.json").write_text(json.dumps(gates_doc, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+    (evidence / "outputs.json").write_text(json.dumps(outputs_doc, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+    (evidence / "events.jsonl").write_text(json.dumps(init_event, ensure_ascii=False) + "\n", encoding="utf-8")
+    (evidence / "current.json").write_text(json.dumps({"schema": "run-layout/1", "result_version": "v1", "signoff_status": "pending-signoff", "updated_utc": now}, indent=2) + "\n", encoding="utf-8")
+    (evidence / "manifest.json").write_text(json.dumps({"schema": "run-layout/1", "run_name": target.name, "contract_revision": CONTRACT_REVISION, "current": {"result_version": "v1", "signoff_status": "pending-signoff"}, "artifacts": {}}, indent=2) + "\n", encoding="utf-8")
+    (target / "README.md").write_text(f"# 本轮仿真\n\n## 1. 本轮任务与授权\n\n- 任务：{run_record['objective']['decision']}\n- 模式：{mode}\n- 授权：尚未授予 Permission Grant；写操作前必须重新询问。\n\n## 2. 输入文件与 SHA-256\n\n" + "".join(f"- `{item['role']}`: `{item['path']}` (sha256 `{item['sha256']}`)\n" for item in input_records) + f"\n## 3. 完整仿真设置\n\n```json\n{json.dumps({'physics': run_record['physics'], 'limits': run_record['limits'], 'premises': run_record['premises'], 'metrics': run_record['metrics'], 'criteria': run_record['criteria']}, ensure_ascii=False, indent=2)}\n```\n\n## 4. 执行记录\n\n尚未执行。\n\n## 5. 结果摘要\n\n尚未产生结果。\n\n## 6. 证据索引\n\n- `.evidence/run.json`\n- `.evidence/manifest.json`\n- `.evidence/current.json`\n\n## 7. 偏差与未验证项\n\n- 所有门禁尚未评估。\n\n## 8. 签核\n\n`pending-signoff`\n", encoding="utf-8")
 
     return {
         "status": "ok",
@@ -327,12 +335,11 @@ def init_run(
         "with_reviews": with_reviews,
         "inputs_recorded": len(input_records),
     }
-
-
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="Initialize a compliant fluent-sim-flow run skeleton.")
     parser.add_argument("--run-dir", type=Path, required=True, help="new run directory path")
     parser.add_argument("--mode", required=True, help="audit|post-only|setup|mesh|resume|fresh-solve|study")
+    parser.add_argument("--tier", choices=sorted(RISK_TIERS), default=None, help="risk tier: fast|engineering|delivery")
     parser.add_argument("--run-id", default=None, help="optional run_id (defaults to directory name)")
     parser.add_argument("--decision", default="TBD: state decision before execution")
     parser.add_argument("--deliverable", action="append", default=None)
@@ -349,6 +356,7 @@ def main(argv: list[str] | None = None) -> int:
         summary = init_run(
             args.run_dir,
             mode=args.mode,
+            tier=args.tier,
             run_id=args.run_id,
             decision=args.decision,
             deliverables=args.deliverable,
@@ -365,7 +373,5 @@ def main(argv: list[str] | None = None) -> int:
         return 2
     print(json.dumps(summary, ensure_ascii=False, indent=2))
     return 0
-
-
 if __name__ == "__main__":
     raise SystemExit(main())

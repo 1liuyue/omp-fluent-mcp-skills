@@ -1,6 +1,7 @@
 """DPF probe adapter — offline CFF case/data inspection via DPF InProcessServer."""
 from __future__ import annotations
 
+import asyncio
 import math
 import os
 from pathlib import Path
@@ -117,7 +118,8 @@ async def dpf_probe_results_tool(
         "ansys_path": ansys_root,
         "out_dir": str(resolved_out) if resolved_out else None,
     }
-    payload, error, interpreter = run_child_module_file(
+    payload, error, interpreter = await asyncio.to_thread(
+        run_child_module_file,
         interpreter_env=DPF_INTERPRETER_ENV,
         worker_file=_DPF_RUNNER_FILE,
         params=params,
