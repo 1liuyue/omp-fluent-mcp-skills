@@ -10,7 +10,7 @@ from pathlib import Path
 import re
 from typing import Any, Iterable
 
-from .evidence_io import RunArtifactStore, _atomic_write_text
+from .evidence_io import RunArtifactStore, atomic_write_text
 from .gate_evaluator import gate_state
 from .human_summary import (
     _cell,
@@ -94,7 +94,7 @@ def _derived_summary(
     version = str(
         _read_json(store, "current.json").get("result_version")
         or manifest_current.get("result_version")
-        or store.layout.current_version
+        or store.current_version
     )
     uninspected = len(_uninspected_groups(groups))
     parts = [
@@ -237,7 +237,8 @@ def _render_index(rows: Iterable[dict[str, str]]) -> str:
 
 def _write_index(runs_dir: Path, rows: Iterable[dict[str, str]]) -> Path:
     target = runs_dir / INDEX_NAME
-    return _atomic_write_text(target, _render_index(rows))
+    # omp-portable-adapter: the runs-root INDEX.md is a portable human index, not run evidence.
+    return atomic_write_text(target, _render_index(rows))
 
 
 def _discover_rows(runs_dir: Path) -> dict[str, dict[str, str]]:

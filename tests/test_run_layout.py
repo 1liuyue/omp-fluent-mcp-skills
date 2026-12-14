@@ -15,7 +15,8 @@ for path in (ROOT, SCRIPTS):
         sys.path.insert(0, str(path))
 
 from init_run import init_run  # noqa: E402
-from omp_platform.evidence_io import RunArtifactStore, RunLayout, prepare_l4a_result_version, resolve_result_output_dir  # noqa: E402
+from omp_platform.evidence_io import RunArtifactStore, RunLayout, resolve_result_output_dir  # noqa: E402
+from omp_platform.l4a_artifacts import build_l4a_receipt, commit_l4a_receipt  # noqa: E402
 from scripts.figure_acceptance import evaluate as evaluate_figures  # noqa: E402
 
 
@@ -131,13 +132,31 @@ class RunLayoutTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             run_dir = Path(directory) / "run"
             init_run(run_dir, mode="post-only", decision="L4a auto version")
+
+            def audit(round_number: int) -> dict:
+                return commit_l4a_receipt(
+                    build_l4a_receipt(
+                        {"status": "EVIDENCE-COMPLETE", "round": round_number},
+                        kind="l4a-field-validation",
+                        producer="test",
+                    ),
+                    run_dir,
+                    "l4a_field_validation.json",
+                )
+
+            first = audit(1)
+            second = audit(2)
+            self.assertEqual(first["result_version"], "v1")
+            self.assertEqual(second["result_version"], "v2")
             store = RunArtifactStore(run_dir)
-            first = store.write_derived("l4a_field_validation.json", {"status": "EVIDENCE-COMPLETE", "round": 1})
-            self.assertEqual(prepare_l4a_result_version(run_dir, "l4a_field_validation.json"), "v2")
-            second = store.write_derived("l4a_field_validation.json", {"status": "EVIDENCE-COMPLETE", "round": 2})
-            self.assertEqual(first, run_dir / ".evidence" / "v1" / "evidence" / "l4a_field_validation.json")
-            self.assertEqual(second, run_dir / ".evidence" / "v2" / "evidence" / "l4a_field_validation.json")
-            self.assertEqual(json.loads(first.read_text(encoding="utf-8"))["round"], 1)
+            current = store.read_json("derived/l4a_field_validation.json")
+            self.assertEqual(current.data["round"], 2)
+            preserved = store.read_json(".evidence/v1/evidence/l4a_field_validation.json")
+            self.assertEqual(preserved.data["round"], 1)
+            manifest = json.loads((run_dir / ".evidence" / "manifest.json").read_text(encoding="utf-8"))
+            self.assertEqual(manifest["artifacts"]["l4a_field_validation"]["result_version"], "v2")
+            current_doc = json.loads((run_dir / ".evidence" / "current.json").read_text(encoding="utf-8"))
+            self.assertEqual(current_doc["result_version"], "v2")
 
     def test_figure_acceptance_reads_result_version_layout(self):
         with tempfile.TemporaryDirectory() as directory:

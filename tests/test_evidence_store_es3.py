@@ -448,9 +448,9 @@ class VizStoreMigrationTest(unittest.IsolatedAsyncioTestCase):
 
 
 class DirectWriteGuardTest(unittest.TestCase):
-    def test_migrated_producers_have_no_direct_writes(self) -> None:
+    def test_run_bound_producers_have_no_direct_writes(self) -> None:
         report = contracts.report_run_artifact_direct_writes(
-            ROOT, paths=contracts.MIGRATED_RUN_PRODUCERS
+            ROOT, paths=contracts.RUN_BOUND_PRODUCERS
         )
         self.assertEqual(report["bypasses"], [])
 
@@ -464,7 +464,10 @@ class DirectWriteGuardTest(unittest.TestCase):
                 encoding="utf-8",
             )
             report = contracts.report_run_artifact_direct_writes(
-                base, paths=("bypass.py", "adapter.py")
+                base,
+                paths=("bypass.py", "adapter.py"),
+                portable_files={"adapter.py"},
+                bootstrap_files=set(),
             )
         self.assertEqual(len(report["bypasses"]), 1)
         self.assertEqual(report["bypasses"][0]["rule"], "run-artifact-direct-write")

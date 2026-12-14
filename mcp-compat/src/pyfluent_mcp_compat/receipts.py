@@ -1,67 +1,61 @@
-"""Write one immutable JSON receipt per operation into a run directory.
+"""Commit operation and measurement receipts through the Evidence Store.
 
-Measurement receipts go through ``RunArtifactStore.commit_receipt``; solver
-operation receipts retain the append-only stdlib writer so solve scripts can
-import this module without Fluent.
+A receipt that belongs to a run is versioned and registered in the run's
+manifest and outputs index by ``RunArtifactStore.commit_receipt``. A receipt
+with no run — or one whose working directory is a legacy run, which stays
+read-only — goes to the explicitly ephemeral receipt home and never enters
+formal run evidence.
 """
 from __future__ import annotations
 
-import json
-import os
-import re
 import sys
-from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
 from .error_receipt import error_envelope, recovery_directive
 
-_UNSAFE = re.compile(r"[^A-Za-z0-9_.-]+")
+
+def _evidence_io() -> Any:
+    """Import the runtime Evidence Store without a hard package dependency."""
+    root = Path(__file__).resolve().parents[3]
+    if str(root) not in sys.path:
+        sys.path.insert(0, str(root))
+    from omp_platform import evidence_io
+
+    return evidence_io
 
 
-def write_receipt(directory: Path | str, tool: str, payload: dict[str, Any]) -> Path:
-    """Create ``<directory>/receipts/<utc>-<seq>-<tool>.json``; never overwrite.
+def persist_operation_receipt(
+    directory: str | Path | None,
+    tool: str,
+    payload: dict[str, Any],
+) -> str:
+    """Commit one operation receipt and return the path to report to the caller.
 
-    Exclusive creation retries the next sequence number, so concurrent writers
-    and repeated tools in the same second both keep every receipt.
+    ``directory`` is the solver working directory. When it lies inside a current
+    run the receipt lands in that run's versioned receipts and manifest; without
+    a run, or inside a legacy run, the receipt is explicitly ephemeral so
+    historical evidence is never rewritten.
     """
-    folder = Path(directory) / "receipts"
-    folder.mkdir(parents=True, exist_ok=True)
-    stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%S%fZ")
-    body = json.dumps({**payload, "tool": tool}, ensure_ascii=False, indent=2, allow_nan=False)
-    safe = _UNSAFE.sub("-", tool)
-    for seq in range(1000):
-        target = folder / f"{stamp}-{seq:03d}-{safe}.json"
-        try:
-            with open(target, "x", encoding="utf-8") as handle:
-                handle.write(body)
-        except FileExistsError:
-            continue
-        return target
-    raise FileExistsError(f"no free receipt name under {folder} for {stamp}")
-
-
-def fallback_directory() -> Path:
-    """Process-private receipt home when no run directory is known."""
-    import tempfile
-
-    return Path(tempfile.gettempdir()) / f"omp-pyfluent-mcp-{os.getpid()}"
+    evidence = _evidence_io()
+    run_root = evidence.find_run_root(directory) if directory is not None else None
+    if run_root is not None:
+        store = evidence.RunArtifactStore(run_root)
+        if not store.legacy:
+            committed = store.commit_receipt(
+                payload, tool=tool, producer=tool, step="operation"
+            )
+            return str(run_root / committed["path"])
+    committed = evidence.commit_ephemeral_receipt(payload, tool=tool)
+    return str(committed["path"])
 
 
 def persist_measurement(run_dir: str | None, tool: str, result: dict[str, Any]) -> dict[str, Any]:
     """Commit a measurement receipt, or an explicitly ephemeral one without a run."""
-    root = Path(__file__).resolve().parents[3]
-    if str(root) not in sys.path:
-        sys.path.insert(0, str(root))
-    from omp_platform.evidence_io import (
-        ReceiptConflictError,
-        RunArtifactStore,
-        commit_ephemeral_receipt,
-    )
-
+    evidence = _evidence_io()
     try:
         if run_dir is None:
-            committed = commit_ephemeral_receipt(result, tool=tool)
+            committed = evidence.commit_ephemeral_receipt(result, tool=tool)
             return {
                 **result,
                 "receipt": committed["path"],
@@ -74,13 +68,13 @@ def persist_measurement(run_dir: str | None, tool: str, result: dict[str, Any]) 
             or (directory / "run.json").is_file()
         ):
             raise ValueError("receipt_run_dir must name a run directory containing run.json")
-        committed = RunArtifactStore(directory).commit_receipt(
+        committed = evidence.RunArtifactStore(directory).commit_receipt(
             result,
             tool=tool,
             producer=tool,
             step="measurement",
         )
-    except ReceiptConflictError as exc:
+    except evidence.ReceiptConflictError as exc:
         base = dict(exc.error)
         code = str(base.pop("error_code", None) or "receipt_conflict")
         message = str(base.pop("message", None) or exc)

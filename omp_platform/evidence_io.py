@@ -477,30 +477,6 @@ def resolve_result_output_dir(out_dir: str | Path) -> tuple[Path, str | None]:
             )
         return target, version
 
-def prepare_l4a_result_version(run_dir: str | Path, filename: str) -> str:
-    """Allocate v2+ when an L4a artifact is rewritten, preserving the prior version."""
-    layout = RunLayout(run_dir)
-    if layout.legacy:
-        return "v1"
-    with run_transaction(run_dir):
-        if not layout.evidence_path(filename).exists():
-            return layout.current_version
-        version = layout.next_version()
-        layout.create_version(version)
-        current = layout._load_current()
-        layout.write_current(
-            version,
-            case_path=current.get("case_path"),
-            dat_path=current.get("dat_path"),
-            signoff_status="pending-signoff",
-        )
-        return version
-
-def derived_evidence_path(run_dir: str | Path, filename: str) -> Path:
-    """Return the current derived-evidence path for new or legacy runs."""
-    return RunLayout(run_dir).evidence_path(filename)
-
-
 def _atomic_write_bytes(target: Path, data: bytes) -> Path:
     """Replace target with bytes through a same-directory fsynced temp file."""
     target.parent.mkdir(parents=True, exist_ok=True)
@@ -517,7 +493,7 @@ def _atomic_write_bytes(target: Path, data: bytes) -> Path:
     return target
 
 
-def _atomic_write_text(target: Path, text: str) -> Path:
+def atomic_write_text(target: Path, text: str) -> Path:
     """Replace target with text through a same-directory fsynced temp file."""
     return _atomic_write_bytes(target, text.encode("utf-8"))
 
@@ -537,12 +513,7 @@ def _serialize_artifact(payload: Any, format: str) -> bytes:
 def atomic_write_json(path: str | Path, payload: Any) -> Path:
     """Atomically write strict, finite JSON without leaving partial evidence."""
     text = json.dumps(payload, ensure_ascii=False, allow_nan=False, indent=2) + "\n"
-    return _atomic_write_text(Path(path), text)
-
-
-def write_derived_json(run_dir: str | Path, filename: str, payload: Any) -> Path:
-    """Persist one finite JSON artifact under a validated run's derived directory."""
-    return atomic_write_json(derived_evidence_path(run_dir, filename), payload)
+    return atomic_write_text(Path(path), text)
 
 
 _SAFE_RECEIPT_CHARS = frozenset(
@@ -688,7 +659,7 @@ def commit_ephemeral_receipt(
             rid, str(target), existing_sha256=existing_sha
         )
     directory.mkdir(parents=True, exist_ok=True)
-    _atomic_write_text(target, text)
+    atomic_write_text(target, text)
     return {
         "receipt_id": rid,
         "canonical_id": rid,
@@ -715,6 +686,32 @@ class RunArtifactStore:
         self.run_dir = resolve_run_dir(run_dir)
         self.layout = RunLayout(self.run_dir)
         self._outputs: list[dict[str, Any]] = []
+
+    @property
+    def legacy(self) -> bool:
+        """True when the run predates ``.evidence`` and is read-only to the Store."""
+        return self.layout.legacy
+
+    @property
+    def current_version(self) -> str:
+        """The run's current Result Version label."""
+        return self.layout.current_version
+
+    def allocate_version(self, rel_path: str | Path) -> str:
+        """Return the Result Version a commit of this artifact targets.
+
+        Rewriting an artifact that already exists allocates the next version so
+        the prior bytes stay intact; a first write stays in the current version.
+        Nothing is mutated here: ``current.json`` advances only when the commit
+        itself succeeds.
+        """
+        if self.layout.legacy:
+            return "v1"
+        return (
+            self.layout.next_version()
+            if self.path_for(rel_path).is_file()
+            else self.layout.current_version
+        )
 
     def path_for(self, rel_path: str | Path, *, version: str | None = None) -> Path:
         """Resolve one run-relative artifact path and reject absolute or escaping paths."""
@@ -1125,7 +1122,7 @@ class RunArtifactStore:
 
     def write_derived(self, filename: str, payload: Any) -> Path:
         """Persist one finite JSON artifact under the run's current evidence directory."""
-        return write_derived_json(self.run_dir, filename, payload)
+        return atomic_write_json(self.layout.evidence_path(filename), payload)
 
     def write_manifest(self, manifest: dict[str, Any]) -> Path:
         return self.layout.write_manifest(manifest)
@@ -1150,7 +1147,7 @@ class RunArtifactStore:
 
     def write_text_atomic(self, rel_path: str | Path, text: str) -> Path:
         """Atomically persist non-JSON text (CSV, logs) at a run-relative path."""
-        return _atomic_write_text(self.path_for(rel_path), text)
+        return atomic_write_text(self.path_for(rel_path), text)
 
     def register_output(
         self,

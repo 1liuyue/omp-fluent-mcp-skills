@@ -66,11 +66,6 @@ def _read_json(path: Path) -> dict[str, Any]:
     return payload
 
 
-def _write_json(path: Path, payload: Any) -> None:
-    path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(json.dumps(payload, ensure_ascii=False, allow_nan=False, indent=2) + "\n", encoding="utf-8")
-
-
 def _copy_tree(source: Path, destination: Path) -> None:
     if source.is_dir():
         shutil.copytree(source, destination, dirs_exist_ok=True)
@@ -244,7 +239,13 @@ def _reset_outputs(source_doc: dict[str, Any]) -> dict[str, Any]:
     return outputs
 
 
-def _append_migration_event(destination: Path, source_events: Path, now: str, source: Path) -> None:
+def _append_migration_event(
+    store: RunArtifactStore,
+    source_events: Path,
+    now: str,
+    source: Path,
+) -> None:
+    destination = store.run_dir
     target = destination / ".evidence" / "events.jsonl"
     events: list[dict[str, Any]] = []
     if source_events.is_file():
@@ -273,7 +274,10 @@ def _append_migration_event(destination: Path, source_events: Path, now: str, so
             "retry_of": None,
         }
     )
-    target.write_text("".join(json.dumps(event, ensure_ascii=False) + "\n" for event in events), encoding="utf-8")
+    store.write_text_atomic(
+        "events.jsonl",
+        "".join(json.dumps(event, ensure_ascii=False) + "\n" for event in events),
+    )
 
 
 def _artifact_step(relative: str) -> str:
@@ -437,7 +441,7 @@ def migrate_run(source: Path, destination: Path, *, case: str | None = None, dat
     resource_path = layout["control"] / "resource_status.json"
     if resource_path.is_file():
         store.write_json("resource_status.json", _read_json(resource_path))
-    _append_migration_event(destination, layout["control"] / "events.jsonl", now, source)
+    _append_migration_event(store, layout["control"] / "events.jsonl", now, source)
 
     proc = subprocess.run(
         [sys.executable, str(VALIDATE_RUN), str(destination), "--check-inputs"],

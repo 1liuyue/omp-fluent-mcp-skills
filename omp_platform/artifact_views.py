@@ -194,6 +194,7 @@ def export_artifact(
                     raise FileExistsError(
                         f"export destination already exists: {target}"
                     ) from exc
+                # omp-portable-adapter: an export copy lands outside the run; the run itself is unchanged.
                 with temporary.open("rb") as source_handle, target.open("xb") as target_handle:
                     shutil.copyfileobj(source_handle, target_handle)
     finally:

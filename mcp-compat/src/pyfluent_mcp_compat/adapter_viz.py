@@ -593,7 +593,7 @@ async def render_case_figure_tool(
 
     if run_store is not None and run_root is not None:
         figures_dir = run_root / "results" / (
-            result_version or run_store.layout.current_version
+            result_version or run_store.current_version
         ) / "figures"
         for figure in figures:
             for raw in figure.get("files") or []:

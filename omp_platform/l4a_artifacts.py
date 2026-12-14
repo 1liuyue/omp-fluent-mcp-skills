@@ -135,8 +135,7 @@ def commit_l4a_receipt(
     """
     store = RunArtifactStore(run_dir)
     locator = f"derived/{filename}"
-    rewriting = store.path_for(locator).is_file()
-    version = store.layout.next_version() if rewriting else store.layout.current_version
+    version = store.allocate_version(locator)
     committed = dict(receipt)
     committed["result_version"] = version
     committed["locator"] = locator

@@ -11,29 +11,119 @@ PACKAGE_DIR = ROOT / "mcp-compat" / "src" / "pyfluent_mcp_compat"
 
 PORTABLE_ADAPTER_MARKER = "omp-portable-adapter"
 
-#: Producers whose run-bound writes are already routed through RunArtifactStore.
-MIGRATED_RUN_PRODUCERS = (
+#: Producers that own run-bound evidence persistence. Every one of them must
+#: commit through ``RunArtifactStore``; a direct run-artifact write fails the
+#: guard. Keep this list explicit so a new producer is a reviewable change.
+RUN_BOUND_PRODUCERS = (
+    "omp_platform/approved_transaction.py",
+    "omp_platform/artifact_views.py",
     "omp_platform/figure_pipeline.py",
+    "omp_platform/guarded_run.py",
+    "omp_platform/human_summary.py",
+    "omp_platform/l4a_artifacts.py",
+    "omp_platform/preflight_bundle.py",
+    "omp_platform/run_index.py",
+    "mcp-compat/src/pyfluent_mcp_compat/_workers/viz_runner.py",
     "mcp-compat/src/pyfluent_mcp_compat/adapter_viz.py",
+    "mcp-compat/src/pyfluent_mcp_compat/error_receipt.py",
+    "mcp-compat/src/pyfluent_mcp_compat/operations.py",
+    "mcp-compat/src/pyfluent_mcp_compat/receipts.py",
+    "mcp-compat/src/pyfluent_mcp_compat/tool_control.py",
+    "mcp-compat/src/pyfluent_mcp_compat/tool_transaction.py",
+    "scripts/figure_composer.py",
+    "scripts/migrate_run.py",
     "scripts/recovery_state_machine.py",
 )
 
-#: Wider set used for reporting; ES-4 producer migration is not enforced yet.
-REPORTED_PRODUCERS = MIGRATED_RUN_PRODUCERS + (
-    "omp_platform/guarded_run.py",
-    "omp_platform/l4a_artifacts.py",
-    "mcp-compat/src/pyfluent_mcp_compat/tool_control.py",
-    "mcp-compat/src/pyfluent_mcp_compat/_workers/viz_runner.py",
-    "scripts/figure_composer.py",
+#: Explicit portable-adapter exceptions: these producers also emit portable
+#: composer/worker inputs outside run evidence. A write is exempt only when the
+#: file is listed here *and* the call carries ``omp-portable-adapter`` within
+#: five lines above it, so an accidental run-artifact write still fails.
+PORTABLE_ADAPTER_FILES = frozenset(
+    {
+        "omp_platform/artifact_views.py",
+        "omp_platform/figure_pipeline.py",
+        "omp_platform/run_index.py",
+        "mcp-compat/src/pyfluent_mcp_compat/_workers/viz_runner.py",
+        "mcp-compat/src/pyfluent_mcp_compat/adapter_viz.py",
+        "scripts/figure_composer.py",
+        "scripts/recovery_state_machine.py",
+    }
 )
 
-_DIRECT_WRITE_CALLS = frozenset(
-    {"write_text", "write_bytes", "atomic_write_json", "write_derived_json"}
+#: Explicit bootstrap exceptions: portable skill scripts that create a run
+#: before any Store exists and may not import ``omp_platform``.
+BOOTSTRAP_FILES = frozenset(
+    {
+        ".omp/skills/fluent-sim-flow/scripts/init_run.py",
+    }
 )
+
+#: Calls that write bytes outside the Evidence Store seam.
+_DIRECT_WRITE_CALLS = frozenset(
+    {
+        "atomic_write_json",
+        "atomic_write_text",
+        "write_bytes",
+        "write_derived_json",
+        "write_text",
+    }
+)
+
+_WRITE_MODE_FLAGS = frozenset("wx")
 
 
 def _problem(path: Path, line: int, rule: str, message: str) -> dict[str, object]:
     return {"file": str(path), "line": line, "rule": rule, "message": message}
+
+
+def _call_name(node: ast.Call) -> str | None:
+    func = node.func
+    if isinstance(func, ast.Attribute):
+        return func.attr
+    if isinstance(func, ast.Name):
+        return func.id
+    return None
+
+
+def _opens_for_write(node: ast.Call) -> bool:
+    """True when an ``open`` call passes a mode that creates or truncates a file.
+
+    ``Path.open`` takes the mode as its first argument while the builtin
+    ``open`` takes the path first, so both call shapes are inspected.
+    """
+    positional = node.args[1:] if isinstance(node.func, ast.Name) else node.args
+    mode: ast.expr | None = positional[0] if positional else None
+    for keyword in node.keywords:
+        if keyword.arg == "mode":
+            mode = keyword.value
+    if mode is None:
+        return False
+    return isinstance(mode, ast.Constant) and isinstance(mode.value, str) and bool(
+        _WRITE_MODE_FLAGS & set(mode.value)
+    )
+
+
+def _is_json_dump(node: ast.Call) -> bool:
+    func = node.func
+    return (
+        isinstance(func, ast.Attribute)
+        and func.attr == "dump"
+        and isinstance(func.value, ast.Name)
+        and func.value.id == "json"
+    )
+
+
+def _direct_write_name(node: ast.Call) -> str | None:
+    """Return the direct-write call name for one AST call, or None."""
+    if _is_json_dump(node):
+        return "json.dump"
+    name = _call_name(node)
+    if name in _DIRECT_WRITE_CALLS:
+        return name
+    if name == "open" and _opens_for_write(node):
+        return "open"
+    return None
 
 
 def check_guarded_run(path: Path) -> list[dict[str, object]]:
@@ -91,17 +181,21 @@ def _declares_portable_adapter(lines: list[str], lineno: int) -> bool:
 def report_run_artifact_direct_writes(
     root: Path = ROOT,
     *,
-    paths: tuple[str, ...] | list[str] = REPORTED_PRODUCERS,
+    paths: tuple[str, ...] | list[str] = RUN_BOUND_PRODUCERS,
+    portable_files: frozenset[str] | set[str] = PORTABLE_ADAPTER_FILES,
+    bootstrap_files: frozenset[str] | set[str] = BOOTSTRAP_FILES,
 ) -> dict[str, list[dict[str, object]]]:
-    """Report producers that still write run artifacts outside the Store.
+    """Classify every direct write in the run-bound producer inventory.
 
-    This is a report, not an ES-4 enforcement gate: writes explicitly annotated
-    with ``omp-portable-adapter`` are allowed because those outputs are portable
-    composer/worker inputs rather than run evidence.
+    ``bypasses`` are failures: a run-bound producer wrote a run artifact outside
+    the Evidence Store without an explicit whitelist exception. ``portable`` and
+    ``bootstrap`` hold the allowed exceptions so the report stays auditable.
     """
     bypasses: list[dict[str, object]] = []
     portable: list[dict[str, object]] = []
-    for relative in paths:
+    bootstrap: list[dict[str, object]] = []
+    scanned = list(paths) + sorted(set(bootstrap_files) - set(paths))
+    for relative in scanned:
         path = root / relative
         if not path.is_file():
             continue
@@ -110,15 +204,8 @@ def report_run_artifact_direct_writes(
         for node in ast.walk(ast.parse(source, filename=str(path))):
             if not isinstance(node, ast.Call):
                 continue
-            func = node.func
-            name = (
-                func.attr
-                if isinstance(func, ast.Attribute)
-                else func.id
-                if isinstance(func, ast.Name)
-                else None
-            )
-            if name not in _DIRECT_WRITE_CALLS:
+            name = _direct_write_name(node)
+            if name is None:
                 continue
             entry = _problem(
                 path,
@@ -126,11 +213,63 @@ def report_run_artifact_direct_writes(
                 "run-artifact-direct-write",
                 f"{name} bypasses RunArtifactStore",
             )
-            if _declares_portable_adapter(lines, node.lineno):
+            if relative in bootstrap_files:
+                bootstrap.append({**entry, "rule": "bootstrap-adapter"})
+            elif relative in portable_files and _declares_portable_adapter(lines, node.lineno):
                 portable.append({**entry, "rule": "portable-adapter"})
             else:
                 bypasses.append(entry)
-    return {"bypasses": bypasses, "portable_adapters": portable}
+    return {"bypasses": bypasses, "portable_adapters": portable, "bootstrap": bootstrap}
+
+
+def _imports_store(path: Path) -> bool:
+    for node in ast.walk(ast.parse(path.read_text(encoding="utf-8"), filename=str(path))):
+        if isinstance(node, ast.ImportFrom):
+            if any(alias.name == "RunArtifactStore" for alias in node.names):
+                return True
+        elif isinstance(node, ast.Import):
+            if any(alias.name.endswith("evidence_io") for alias in node.names):
+                return True
+    return False
+
+
+def check_producer_inventory(root: Path = ROOT) -> list[dict[str, object]]:
+    """Every Evidence Store consumer with a direct write must be a known producer.
+
+    A new module that imports ``RunArtifactStore`` and also writes files directly
+    is invisible to :data:`RUN_BOUND_PRODUCERS`; this check fails closed instead
+    of silently widening the unguarded surface.
+    """
+    problems: list[dict[str, object]] = []
+    for relative in RUN_BOUND_PRODUCERS:
+        if not (root / relative).is_file():
+            problems.append(
+                _problem(root / relative, 0, "producer-inventory", "listed run-bound producer does not exist")
+            )
+    listed = set(RUN_BOUND_PRODUCERS) | set(PORTABLE_ADAPTER_FILES) | set(BOOTSTRAP_FILES)
+    for base in (
+        root / "omp_platform",
+        root / "mcp-compat" / "src" / "pyfluent_mcp_compat",
+        root / "scripts",
+    ):
+        if not base.is_dir():
+            continue
+        for path in sorted(base.rglob("*.py")):
+            relative = path.relative_to(root).as_posix()
+            if relative in listed or not _imports_store(path):
+                continue
+            for node in ast.walk(ast.parse(path.read_text(encoding="utf-8"), filename=str(path))):
+                if isinstance(node, ast.Call) and _direct_write_name(node) is not None:
+                    problems.append(
+                        _problem(
+                            path,
+                            node.lineno,
+                            "producer-inventory",
+                            "Store consumer with a direct write must be a run-bound producer or an explicit adapter",
+                        )
+                    )
+                    break
+    return problems
 
 
 def check(root: Path = ROOT) -> list[dict[str, object]]:
@@ -138,11 +277,8 @@ def check(root: Path = ROOT) -> list[dict[str, object]]:
     problems.extend(check_tool_flux(root / "mcp-compat" / "src" / "pyfluent_mcp_compat" / "tool_flux.py"))
     problems.extend(check_package_names(root / "mcp-compat" / "src" / "pyfluent_mcp_compat"))
     problems.extend(check_transcript_core(root / "omp_platform" / "transcript_core.py"))
-    # ES-3 enforces only the migrated figure/viz/recovery producers. The wider
-    # ES-4 set stays report-only through --report-direct-writes.
-    problems.extend(
-        report_run_artifact_direct_writes(root, paths=MIGRATED_RUN_PRODUCERS)["bypasses"]
-    )
+    problems.extend(report_run_artifact_direct_writes(root)["bypasses"])
+    problems.extend(check_producer_inventory(root))
     return problems
 
 
@@ -151,13 +287,14 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument(
         "--report-direct-writes",
         action="store_true",
-        help="report remaining run-artifact bypasses without failing (ES-4 is not enforced yet)",
+        help="print the classified direct-write report (bypasses, portable and bootstrap exceptions)",
     )
     args = parser.parse_args(argv)
     if args.report_direct_writes:
         report = report_run_artifact_direct_writes()
-        print(json.dumps({"status": "REPORT", **report}, ensure_ascii=False, indent=2))
-        return 0
+        status = "FAIL" if report["bypasses"] else "PASS"
+        print(json.dumps({"status": status, **report}, ensure_ascii=False, indent=2))
+        return 1 if report["bypasses"] else 0
     problems = check()
     print(json.dumps({"status": "FAIL" if problems else "PASS", "problems": problems}, ensure_ascii=False, indent=2))
     return 1 if problems else 0

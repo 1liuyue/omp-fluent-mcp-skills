@@ -13,7 +13,7 @@ from typing import Any
 from .diagnostics import parse_solver_output
 from .error_receipt import recovery_directive
 from .error_receipt_typed import ReceiptError
-from .receipts import fallback_directory, write_receipt
+from .receipts import persist_operation_receipt
 
 
 class OperationInProgressError(ReceiptError):
@@ -122,7 +122,7 @@ class SessionLifecycle:
             operation.detail = str(diagnostics["headline"])[:180]
         directory = (
             Path(self._directory) if self._directory and Path(self._directory).is_dir()
-            else fallback_directory()
+            else None
         )
         error_class = None
         if operation.status == "error":
@@ -143,11 +143,9 @@ class SessionLifecycle:
         if handoff_id := os.getenv("OMP_ACTIVE_HANDOFF_ID", "").strip():
             payload["handoff_id"] = handoff_id
         try:
-            target = write_receipt(directory, operation.name, payload)
-        except OSError as exc:
+            operation.receipt = persist_operation_receipt(directory, operation.name, payload)
+        except (OSError, ValueError) as exc:
             operation.detail = f"receipt_write_failed: {type(exc).__name__}: {exc}"[:180]
-        else:
-            operation.receipt = str(target)
 
     def notes(self) -> list[str]:
         return [self._operation.note()] if self._operation is not None else []

@@ -3,6 +3,7 @@ import threading
 import json
 import os
 from pathlib import Path
+import sys
 import tempfile
 from types import SimpleNamespace
 import unittest
@@ -10,6 +11,12 @@ from unittest.mock import AsyncMock, Mock, patch
 from ansys.fluent.mcp.common.errors import BackendUnavailableError
 from ansys.fluent.mcp.solve.backends.pyfluent import PyFluentBackend
 
+ROOT = Path(__file__).resolve().parents[2]
+SKILL_SCRIPTS = ROOT / ".omp" / "skills" / "fluent-sim-flow" / "scripts"
+if str(SKILL_SCRIPTS) not in sys.path:
+    sys.path.insert(0, str(SKILL_SCRIPTS))
+
+from init_run import init_run  # noqa: E402
 from pyfluent_mcp_compat.backend import CompatPyFluentBackend, _merge_transcript_capture
 from pyfluent_mcp_compat.contracts import contract_violations
 from pyfluent_mcp_compat.operations import OperationInProgressError
@@ -772,21 +779,37 @@ class SessionHandoffTests(unittest.IsolatedAsyncioTestCase):
         backend = CompatPyFluentBackend()
         backend._solver = _Meshing()
         with tempfile.TemporaryDirectory() as directory:
+            run_dir = Path(directory) / "run"
+            init_run(run_dir, mode="post-only", decision="operation receipt test")
+            receipts_dir = run_dir / ".evidence" / "v1" / "receipts"
             with patch.object(backend, "_profile_gate", return_value=None), patch.object(PyFluentBackend, "connect", new=AsyncMock(return_value=SimpleNamespace(status="ok"))):
-                await backend.connect(cwd=directory)
+                await backend.connect(cwd=str(run_dir))
             await backend.run_code("print('first')")
-            first = sorted((Path(directory) / "receipts").glob("*-run_code.json"))
+            first = sorted(receipts_dir.glob("receipt-run_code-*.json"))
+            self.assertEqual(len(first), 1)
             first_bytes = first[0].read_bytes()
             await backend.run_code("print('second')")
-            receipts = sorted((Path(directory) / "receipts").glob("*-run_code.json"))
+            receipts = sorted(receipts_dir.glob("receipt-run_code-*.json"))
             payloads = [json.loads(path.read_text(encoding="utf-8")) for path in receipts]
+            self.assertIn(first[0], receipts)
             self.assertEqual(first[0].read_bytes(), first_bytes)
-        self.assertEqual(len(receipts), 2)
-        self.assertIn("first", payloads[0]["stdout"])
-        self.assertIn("second", payloads[1]["stdout"])
-        self.assertEqual({payload["tool"] for payload in payloads}, {"run_code"})
-        notes = backend.status("solve").notes
-        self.assertTrue(any(f"receipt={receipts[1]}" in note for note in notes))
+            self.assertEqual(len(receipts), 2)
+            self.assertEqual({payload["tool"] for payload in payloads}, {"run_code"})
+            self.assertEqual(sorted(payload["stdout"].strip() for payload in payloads), ["first", "second"])
+            manifest = json.loads((run_dir / ".evidence" / "manifest.json").read_text(encoding="utf-8"))
+            self.assertEqual(
+                {
+                    payload["receipt_id"]: manifest["artifacts"][payload["receipt_id"]]["path"]
+                    for payload in payloads
+                },
+                {
+                    payload["receipt_id"]: f".evidence/v1/receipts/{payload['receipt_id']}.json"
+                    for payload in payloads
+                },
+            )
+            second = next(path for path in receipts if "second" in json.loads(path.read_text(encoding="utf-8"))["stdout"])
+            notes = backend.status("solve").notes
+            self.assertTrue(any(f"receipt={second}" in note for note in notes))
 
 
     async def test_unwrapped_switch_is_not_executed(self):
@@ -893,7 +916,8 @@ class SessionHandoffTests(unittest.IsolatedAsyncioTestCase):
         path = Path(note.split("receipt=", 1)[1].split()[0])
         payload = json.loads(path.read_text(encoding="utf-8"))
         self.assertIn("temp-receipt", payload["stdout"])
-        self.assertEqual(path.parents[1].name, f"omp-pyfluent-mcp-{os.getpid()}")
+        self.assertTrue(payload["ephemeral"])
+        self.assertEqual(path.parent.name, f"omp-evidence-ephemeral-{os.getpid()}")
 
 
     async def test_validate_reports_the_contract_before_the_sandbox(self):
@@ -908,27 +932,29 @@ class SessionHandoffTests(unittest.IsolatedAsyncioTestCase):
         backend._solver = _Meshing()
         with tempfile.TemporaryDirectory() as directory:
             original = Path(directory) / "original"
-            original.mkdir()
             refused = Path(directory) / "refused"
-            refused.mkdir()
+            for run_dir in (original, refused):
+                init_run(run_dir, mode="post-only", decision="refused connect receipt test")
             with patch.object(backend, "_profile_gate", return_value=None), patch.object(PyFluentBackend, "connect", new=AsyncMock(return_value=SimpleNamespace(status="ok"))):
                 await backend.connect(cwd=original)
             with patch.object(backend, "_profile_gate", return_value={"status": "error", "error_code": "profile_configuration_error", "message": "no"}):
                 gated = await backend.connect(cwd=refused)
             self.assertEqual(gated.error_code, "profile_configuration_error")
             await backend.run_code("print('original cwd')")
-            receipts = list((original / "receipts").glob("*-run_code.json"))
+            receipts = list((original / ".evidence" / "v1" / "receipts").glob("receipt-run_code-*.json"))
             self.assertEqual(len(receipts), 1)
             self.assertIn("original cwd", json.loads(receipts[0].read_text(encoding="utf-8"))["stdout"])
-            self.assertFalse((refused / "receipts").exists())
+            self.assertEqual(list((refused / ".evidence" / "v1" / "receipts").iterdir()), [])
 
     async def test_an_exception_receipt_keeps_the_message(self):
         backend = CompatPyFluentBackend()
         with tempfile.TemporaryDirectory() as directory:
+            run_dir = Path(directory) / "run"
+            init_run(run_dir, mode="post-only", decision="exception receipt test")
             with patch.object(backend, "_profile_gate", return_value=None), patch.object(PyFluentBackend, "connect", new=AsyncMock(side_effect=RuntimeError("solver dropped"))):
                 with self.assertRaisesRegex(RuntimeError, "solver dropped"):
-                    await backend.connect(cwd=directory)
-            receipt = next((Path(directory) / "receipts").glob("*-connect.json"))
+                    await backend.connect(cwd=run_dir)
+            receipt = next((run_dir / ".evidence" / "v1" / "receipts").glob("receipt-connect-*.json"))
             payload = json.loads(receipt.read_text(encoding="utf-8"))
         self.assertEqual(payload["error_code"], "RuntimeError")
         self.assertIn("solver dropped", payload["stderr"])
@@ -1026,16 +1052,18 @@ class AsyncTranscriptFenceTests(unittest.IsolatedAsyncioTestCase):
         backend = CompatPyFluentBackend()
         backend._solver = solver
         with tempfile.TemporaryDirectory() as directory:
+            run_dir = Path(directory) / "run"
+            init_run(run_dir, mode="post-only", decision="transcript fence receipt test")
             with (
                 patch.object(backend, "_profile_gate", return_value=None),
                 patch.object(PyFluentBackend, "connect", new=AsyncMock(return_value=SimpleNamespace(status="ok"))),
                 patch.object(PyFluentBackend, "run_code", new=fake_run_code),
             ):
-                await backend.connect(cwd=directory)
+                await backend.connect(cwd=run_dir)
                 result = await backend.run_code(
                     "solver.settings.results.report.fluxes.mass_flow(zones=['inlet', 'outlet'], write_to_file=False)"
                 )
-            receipt = next((Path(directory) / "receipts").glob("*-run_code.json"))
+            receipt = next((run_dir / ".evidence" / "v1" / "receipts").glob("receipt-run_code-*.json"))
             payload = json.loads(receipt.read_text(encoding="utf-8"))
 
         self.assertEqual(result.status, "ok")
