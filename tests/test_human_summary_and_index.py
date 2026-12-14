@@ -7,6 +7,7 @@ from pathlib import Path
 import sys
 import tempfile
 import unittest
+from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[1]
 SCRIPTS = ROOT / ".omp" / "skills" / "fluent-sim-flow" / "scripts"
@@ -16,12 +17,18 @@ for path in (ROOT, SCRIPTS):
 
 from init_run import init_run  # noqa: E402
 from omp_platform.evidence_io import RunArtifactStore  # noqa: E402
+import omp_platform.human_summary as human_summary  # noqa: E402
 from omp_platform.human_summary import (  # noqa: E402
     SECTION_TITLES,
+    refresh_human_views,
     render_human_summary,
     write_human_summary,
 )
-from omp_platform.run_index import rebuild_run_index, upsert_run_index  # noqa: E402
+from omp_platform.run_index import (  # noqa: E402
+    OVERRIDES_NAME,
+    rebuild_run_index,
+    upsert_run_index,
+)
 
 
 def _write_json(path: Path, payload: object) -> None:
@@ -344,6 +351,99 @@ class RunIndexTest(unittest.TestCase):
 
         upsert_run_index(self.runs_dir, self.second, status="pending-signoff", summary="人工摘要=等待签核")
         self.assertEqual(len(_data_rows(index)), 3, index.read_text(encoding="utf-8"))
+
+    def test_upsert_reads_only_the_target_run(self) -> None:
+        rebuild_run_index(self.runs_dir)
+        seen: list[Path] = []
+        real_store = human_summary.RunArtifactStore
+
+        class RecordingStore(real_store):
+            def __init__(self, run_dir: str | Path) -> None:
+                super().__init__(run_dir)
+                seen.append(Path(run_dir).resolve())
+
+        with patch.object(human_summary, "RunArtifactStore", RecordingStore):
+            upsert_run_index(self.runs_dir, self.second)
+        self.assertEqual(set(seen), {self.second.resolve()})
+        self.assertEqual(len(_data_rows(self.runs_dir / "INDEX.md")), 3)
+
+
+class RefreshHumanViewsTest(unittest.TestCase):
+    def setUp(self) -> None:
+        self._tmp = tempfile.TemporaryDirectory()
+        self.base = Path(self._tmp.name)
+        self.runs_dir = self.base / "projects" / "demo" / "runs"
+        self.runs_dir.mkdir(parents=True)
+        self.run_dir = _new_run(
+            self.runs_dir,
+            "case80-solve-1213-0520",
+            mode="resume",
+            created="2026-12-13T05:20:00Z",
+        )
+
+    def tearDown(self) -> None:
+        self._tmp.cleanup()
+
+    def test_refresh_writes_both_views_and_reports_complete(self) -> None:
+        result = refresh_human_views(self.run_dir, runs_dir=self.runs_dir)
+        self.assertEqual(result["status"], "complete", result)
+        self.assertEqual(result["errors"], [])
+        readme = Path(result["readme"])
+        index = Path(result["index"])
+        self.assertEqual(readme, self.run_dir / "README.md")
+        self.assertEqual(index, self.runs_dir / "INDEX.md")
+
+        text = readme.read_text(encoding="utf-8")
+        for title in SECTION_TITLES:
+            self.assertIn(title, text)
+        index_text = index.read_text(encoding="utf-8")
+        self.assertIn("| Run 文件夹 | Case/Task | 创建 UTC | mode | status | overall verdict | 结果摘要 |", index_text)
+        self.assertIn(self.run_dir.name, index_text)
+
+    def test_refresh_reports_partial_when_one_write_fails(self) -> None:
+        with patch("omp_platform.run_index.upsert_run_index", side_effect=OSError("index locked")):
+            result = refresh_human_views(self.run_dir, runs_dir=self.runs_dir)
+        self.assertEqual(result["status"], "partial", result)
+        self.assertEqual(result["readme"], str(self.run_dir / "README.md"))
+        self.assertIsNone(result["index"])
+        self.assertEqual(result["errors"][0]["artifact"], "INDEX.md")
+
+        with patch(
+            "omp_platform.human_summary.write_human_summary", side_effect=OSError("readme locked")
+        ):
+            result = refresh_human_views(self.run_dir, runs_dir=self.runs_dir)
+        self.assertEqual(result["status"], "partial", result)
+        self.assertIsNone(result["readme"])
+        self.assertEqual(result["index"], str(self.runs_dir / "INDEX.md"))
+        self.assertEqual(result["errors"][0]["artifact"], "README.md")
+
+    def test_manual_override_is_structured_and_survives_rebuild(self) -> None:
+        rebuild_run_index(self.runs_dir)
+        manual_summary = "第一行\n第二行 | 带竖线"
+        upsert_run_index(
+            self.runs_dir,
+            self.run_dir,
+            status="pending-signoff",
+            summary=manual_summary,
+        )
+        sidecar = self.runs_dir / OVERRIDES_NAME
+        self.assertTrue(sidecar.is_file())
+        payload = json.loads(sidecar.read_text(encoding="utf-8"))
+        self.assertEqual(
+            payload["runs"][self.run_dir.name],
+            {"status": "pending-signoff", "summary": manual_summary},
+        )
+        index = self.runs_dir / "INDEX.md"
+        self.assertIn("pending-signoff", index.read_text(encoding="utf-8"))
+        self.assertIn("第一行<br>第二行 \\| 带竖线", index.read_text(encoding="utf-8"))
+
+        rebuild_run_index(self.runs_dir)
+        self.assertIn("pending-signoff", index.read_text(encoding="utf-8"))
+        self.assertIn("第一行<br>第二行 \\| 带竖线", index.read_text(encoding="utf-8"))
+
+        upsert_run_index(self.runs_dir, self.run_dir)
+        self.assertIn("pending-signoff", index.read_text(encoding="utf-8"))
+        self.assertIn("第一行<br>第二行 \\| 带竖线", index.read_text(encoding="utf-8"))
 
 
 if __name__ == "__main__":

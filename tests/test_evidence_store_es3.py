@@ -379,8 +379,8 @@ class ProducerMigrationTest(unittest.TestCase):
         ), patch.object(fp, "_acceptance_status", return_value={"submission_ready": False}), patch.object(
             fp, "_figure_qc_status", return_value={"submission_ready": False}
         ), patch.object(
-            fp, "write_human_summary"
-        ), patch.object(fp, "upsert_run_index"):
+            fp, "refresh_human_views"
+        ):
             result = fp.compose_publication_figure(
                 spec=spec, out_dir=str(out_dir), journal="nature_double", max_autofix=0
             )

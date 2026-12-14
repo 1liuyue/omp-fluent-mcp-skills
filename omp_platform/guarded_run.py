@@ -1769,10 +1769,8 @@ class GuardedFluentRun:
         }
         self._store.write_json("validation_receipt.json", result)
         self._validation_result = result
-        from .human_summary import write_human_summary
-        from .run_index import upsert_run_index
-        write_human_summary(self.run_dir)
-        upsert_run_index(self.run_dir.parent, self.run_dir)
+        from .human_summary import refresh_human_views
+        refresh_human_views(self.run_dir, runs_dir=self.run_dir.parent)
 
         if structural_count != 0 or proc.returncode not in (EXIT_OK, EXIT_UNCLOSED):
             raise GateValidationError(

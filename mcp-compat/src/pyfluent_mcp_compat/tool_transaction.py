@@ -16,6 +16,7 @@ and can never stand in for a solution-data rollback.
 """
 from __future__ import annotations
 
+import asyncio
 import hashlib
 import json
 import math
@@ -86,9 +87,25 @@ def _result_field(result: Any, name: str, default: Any = None) -> Any:
     return getattr(result, name, default)
 
 
+def _monitor_sets(monitors_payload: Mapping[str, Any]) -> Mapping[str, Any]:
+    """Return the live monitor mapping across supported backend payload shapes."""
+    for key in ("monitor_sets", "sets", "results"):
+        value = monitors_payload.get(key)
+        if isinstance(value, Mapping):
+            return value
+    return {}
+
+
+def _series_values(value: Any) -> list[Any]:
+    """Return one series from either legacy lists or canonical live objects."""
+    if isinstance(value, Mapping):
+        value = value.get("values")
+    return value if isinstance(value, list) else []
+
+
 def _has_non_finite_monitor(monitors_payload: dict[str, Any]) -> bool:
-    sets = monitors_payload.get("monitor_sets") or monitors_payload.get("sets") or {}
-    if not isinstance(sets, dict):
+    sets = _monitor_sets(monitors_payload)
+    if not isinstance(sets, Mapping):
         return False
     for info in sets.values():
         if not isinstance(info, dict):
@@ -106,19 +123,18 @@ def _has_non_finite_monitor(monitors_payload: dict[str, Any]) -> bool:
         series = info.get("series")
         if isinstance(series, dict):
             for values in series.values():
-                if isinstance(values, list):
-                    for value in values:
-                        if isinstance(value, (int, float)) and not math.isfinite(
-                            float(value)
-                        ):
-                            return True
+                for value in _series_values(values):
+                    if isinstance(value, (int, float)) and not math.isfinite(
+                        float(value)
+                    ):
+                        return True
     return False
 
 
 def _extract_residual_series(monitors_payload: dict[str, Any]) -> dict[str, list[float]]:
     out: dict[str, list[float]] = {}
-    sets = monitors_payload.get("monitor_sets") or monitors_payload.get("sets") or {}
-    if not isinstance(sets, dict):
+    sets = _monitor_sets(monitors_payload)
+    if not isinstance(sets, Mapping):
         return out
     for name, info in sets.items():
         if not isinstance(info, dict):
@@ -126,7 +142,8 @@ def _extract_residual_series(monitors_payload: dict[str, Any]) -> dict[str, list
         series = info.get("series")
         if isinstance(series, dict):
             for sub_name, values in series.items():
-                if isinstance(values, list):
+                values = _series_values(values)
+                if values:
                     numbers = [
                         float(value)
                         for value in values
@@ -309,6 +326,16 @@ class _BackendWriteBase:
                 detail={"verification_probe": self._probe},
             )
         payload = await _maybe_await(getter(monitor_sets=self._monitor_sets))
+        # Fluent's monitor stream is asynchronous; the first post-iteration read
+        # can arrive before the stream publishes its first frame.
+        for _ in range(20):
+            if not (
+                isinstance(payload, Mapping)
+                and payload.get("error_code") == "monitors_unavailable"
+            ):
+                break
+            await asyncio.sleep(0.1)
+            payload = await _maybe_await(getter(monitor_sets=self._monitor_sets))
         if not isinstance(payload, Mapping) or str(
             payload.get("status", "")
         ).lower() != "ok":
@@ -321,6 +348,8 @@ class _BackendWriteBase:
                     "probe_status": (
                         payload.get("status") if isinstance(payload, Mapping) else None
                     ),
+                    "probe_payload": payload,
+                    "execution": self.execution,
                 },
             )
         if _has_non_finite_monitor(dict(payload)):
@@ -348,6 +377,7 @@ class _BackendWriteBase:
         self.verification = {
             **(self.verification or {}),
             "monitor_sets": self._monitor_sets,
+            "available_monitor_sets": payload.get("monitor_sets"),
             "autopilot_state": decision.state,
             "health_score": decision.health_score,
         }

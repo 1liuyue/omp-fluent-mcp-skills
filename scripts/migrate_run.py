@@ -30,8 +30,7 @@ for path in (ROOT, SKILL_SCRIPTS):
 from gate_table import CONTRACT_REVISION, STEPS_PATH, default_contract, required_gates  # noqa: E402
 from init_run import init_run  # noqa: E402
 from omp_platform.evidence_io import RunArtifactStore  # noqa: E402
-from omp_platform.human_summary import write_human_summary  # noqa: E402
-from omp_platform.run_index import upsert_run_index  # noqa: E402
+from omp_platform.human_summary import refresh_human_views  # noqa: E402
 
 VALIDATE_RUN = SKILL_SCRIPTS / "validate_run.py"
 CONTROL_FILES = {
@@ -479,8 +478,7 @@ def migrate_run(source: Path, destination: Path, *, case: str | None = None, dat
         "validation": validation,
     }
     store.write_json("raw/migration.json", migration_receipt)
-    write_human_summary(destination)
-    upsert_run_index(destination.parent, destination)
+    refresh_human_views(destination, runs_dir=destination.parent)
     _register_manifest(destination, case_rel, dat_rel)
     if validation["structural_problem_count"] != 0:
         raise RuntimeError(f"migrated run has {validation['structural_problem_count']} structural problems; inspect {destination}")

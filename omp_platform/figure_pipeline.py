@@ -22,8 +22,7 @@ from typing import Any
 
 from .colormap_policy import sanitize_cmap_fields
 from .evidence_io import CommitIntent, RunArtifactStore, atomic_write_json, find_run_root, resolve_result_output_dir
-from .human_summary import write_human_summary
-from .run_index import upsert_run_index
+from .human_summary import refresh_human_views
 from .vision_critic import critique_figure
 
 _REPO_ROOT = Path(__file__).resolve().parents[1]
@@ -600,6 +599,5 @@ def compose_publication_figure(
     )
     acceptance_path = Path(acceptance_root).resolve() if acceptance_root else None
     if acceptance_path is not None and acceptance_path.is_dir() and ((acceptance_path / "run.json").is_file() or (acceptance_path / ".evidence" / "run.json").is_file()):
-        write_human_summary(acceptance_path)
-        upsert_run_index(acceptance_path.parent, acceptance_path)
+        refresh_human_views(acceptance_path, runs_dir=acceptance_path.parent)
     return result

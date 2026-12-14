@@ -5,8 +5,7 @@ from pathlib import Path
 from typing import Any
 
 from .evidence_io import RunArtifactStore
-from .human_summary import write_human_summary
-from .run_index import upsert_run_index
+from .human_summary import refresh_human_views
 from .verdicts import UNKNOWN
 
 L4A_RECEIPT_SCHEMA_VERSION = "l4a-evidence-receipt/1"
@@ -155,8 +154,7 @@ def commit_l4a_receipt(
         sources=source_list,
         version=version,
     )
-    write_human_summary(run_dir)
-    upsert_run_index(store.run_dir.parent, store.run_dir)
+    refresh_human_views(store.run_dir, runs_dir=store.run_dir.parent)
     return committed
 
 

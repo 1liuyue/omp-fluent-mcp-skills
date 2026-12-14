@@ -20,9 +20,8 @@ if str(SCRIPTS) not in sys.path:
 from init_run import init_run  # noqa: E402
 from omp_platform.evidence_io import RunArtifactStore, RunLayout  # noqa: E402
 from omp_platform.gate_evaluator import read_gate_state  # noqa: E402
-from omp_platform.human_summary import write_human_summary  # noqa: E402
+from omp_platform.human_summary import refresh_human_views  # noqa: E402
 from omp_platform.permission_grant import create_grant, revoke_grant  # noqa: E402
-from omp_platform.run_index import upsert_run_index  # noqa: E402
 from omp_platform.signoff import (  # noqa: E402
     build_delegated_pass,
     build_signoff,
@@ -147,8 +146,7 @@ async def create_run_tool(
         )
     except (ValueError, FileExistsError, OSError) as exc:
         return _internal("run_create_failed", str(exc), exc)
-    write_human_summary(target)
-    upsert_run_index(base, target)
+    refresh_human_views(target, runs_dir=base)
     return {
         "status": "ok",
         **summary,
@@ -330,8 +328,7 @@ async def approve_gate_tool(
             dat_path=current.get("dat_path"),
             signoff_status="signed",
         )
-    write_human_summary(run_dir)
-    upsert_run_index(store.run_dir.parent, store.run_dir)
+    refresh_human_views(store.run_dir, runs_dir=store.run_dir.parent)
     return {
         "status": "approved",
         "gate": updated,
@@ -374,14 +371,25 @@ async def promote_round_tool(
     try:
         store, doc = _load_gates(run_dir)
     except (OSError, ValueError, json.JSONDecodeError) as exc:
-        return _error("gates_unavailable", str(exc))
-    open_gates = [
-        entry.get("name")
-        for entry in doc["gates"]
-        if isinstance(entry, dict) and entry.get("verdict") in _BLOCKING
-    ]
-    if open_gates:
-        return _error("version_not_ready", f"open gates block promotion: {', '.join(map(str, open_gates))}")
+        return error_envelope(
+            error_code="gates_unavailable",
+            message=str(exc),
+            error_class="unavailable",
+            recovery=recovery_directive("fix_arguments"),
+        )
+    state = read_gate_state(run_dir)
+    if not state["closure"]["closed"]:
+        open_gates = [
+            f"{gate['name']}={gate['verdict']}" for gate in state["closure"]["open_gates"]
+        ]
+        if state["closure"]["delivery"] != "PASS" and not any(
+            gate["name"] == "delivery" for gate in state["closure"]["open_gates"]
+        ):
+            open_gates.append(f"delivery={state['closure']['delivery']}")
+        return _invalid(
+            "version_not_ready",
+            f"open gates block promotion: {', '.join(open_gates) or 'no declared gates'}",
+        )
     for entry in doc["gates"]:
         if isinstance(entry, dict) and entry.get("verdict") in {"PASS", "FAIL-ACCEPTED"}:
             problems = validate_signoff(run_dir, entry)
@@ -399,8 +407,7 @@ async def promote_round_tool(
         copied = RunLayout(run_dir).promote_version(version, case_path, dat_path)
     except (ValueError, OSError) as exc:
         return _internal("promote_failed", str(exc), exc)
-    write_human_summary(run_dir)
-    upsert_run_index(store.run_dir.parent, store.run_dir)
+    refresh_human_views(store.run_dir, runs_dir=store.run_dir.parent)
     return {
         "status": "promoted",
         "result_version": version,

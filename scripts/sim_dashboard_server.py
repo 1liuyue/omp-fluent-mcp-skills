@@ -32,6 +32,15 @@ for _p in (str(ROOT), str(SCRIPTS_DIR)):
         sys.path.insert(0, _p)
 WEB_DIR = ROOT / "web" / "sim-dashboard"
 ALLOWED_ARTIFACT_ROOTS = (ROOT / "projects", ROOT / "runs")
+ROOT_PROJECT = "_root"
+
+from omp_platform.evidence_io import RunArtifactStore  # noqa: E402
+from omp_platform.human_summary import (  # noqa: E402
+    CONTROL_ARTIFACTS,
+    L4A_ARTIFACTS,
+    load_human_summary_facts,
+    project_human_summary_facts,
+)
 
 
 def _read_json(path: Path) -> Any | None:
@@ -76,102 +85,203 @@ def _is_safe_artifact(path: Path, root: Path = ROOT) -> bool:
     return any(resolved.is_relative_to(base.resolve()) for base in allowed_roots if base.exists())
 
 
-def discover_runs(root: Path = ROOT) -> list[dict[str, Any]]:
-    """Discover simulation runs under projects/*/runs/*."""
-    found: list[dict[str, Any]] = []
+def _events_from_text(text: str | None) -> list[dict[str, Any]]:
+    rows: list[dict[str, Any]] = []
+    for line in (text or "").splitlines():
+        line = line.strip()
+        if not line:
+            continue
+        try:
+            item = json.loads(line)
+        except json.JSONDecodeError:
+            continue
+        if isinstance(item, dict):
+            rows.append(item)
+    return rows
+
+
+def _iter_run_dirs(root: Path) -> list[tuple[str, Path]]:
+    found: list[tuple[str, Path]] = []
     projects_dir = root / "projects"
     if projects_dir.is_dir():
         for proj_dir in sorted(projects_dir.iterdir()):
             runs_dir = proj_dir / "runs"
             if not runs_dir.is_dir():
                 continue
-            for run_dir in runs_dir.iterdir():
-                if not run_dir.is_dir():
-                    continue
-                has_run_marker = (
-                    any((run_dir / name).is_file() for name in ("run.json", "report.md", "gates.json", "benchmark-summary.json"))
-                    or (run_dir / "captions" / "captions.json").is_file()
-                    or (run_dir / "reviews" / "review_summary.json").is_file()
-                    or (run_dir / "derived" / "recovery_plan.json").is_file()
-                    or (run_dir / "derived" / "metrics_bus.json").is_file()
-                    or any((run_dir / "figures").rglob("manifest.json")) if (run_dir / "figures").is_dir() else False
-                )
-                if not has_run_marker:
-                    continue
-                run_meta = _read_json(run_dir / "run.json") or {}
-                validate = _read_json(run_dir / "validate-run.json") or {}
-                gates_doc = _read_json(run_dir / "gates.json") or {}
-                gate_list = gates_doc.get("gates") if isinstance(gates_doc, dict) else []
-                ev_complete = sum(1 for g in (gate_list or []) if g.get("verdict") == "EVIDENCE-COMPLETE")
-                mtime = run_dir.stat().st_mtime
-                for candidate in (
-                    "report.md",
-                    "validate-run.json",
-                    "events.jsonl",
-                    "gates.json",
-                    "benchmark-summary.json",
-                    "captions/captions.json",
-                    "caption-qc.json",
-                    "figure-qc.json",
-                    "reviews/review_summary.json",
-                    "derived/recovery_plan.json",
-                    "derived/metrics_bus.json",
-                ):
-                    cp = run_dir / candidate
-                    if cp.is_file():
-                        mtime = max(mtime, cp.stat().st_mtime)
-                found.append(
-                    {
-                        "id": f"{proj_dir.name}/{run_dir.name}",
-                        "project": proj_dir.name,
-                        "run_id": run_dir.name,
-                        "mode": run_meta.get("mode", "post-only"),
-                        "status": validate.get("status", "DOCUMENTED"),
-                        "evidence_complete_gates": ev_complete,
-                        "total_gates": len(gate_list or []),
-                        "has_baseline": (run_dir / "derived" / "baseline.json").is_file(),
-                        "has_ops": (run_dir / "derived" / "ops").is_dir(),
-                        "has_captions": (run_dir / "captions" / "captions.json").is_file(),
-                        "has_reviews": (run_dir / "reviews").is_dir(),
-                        "has_recovery_plan": (run_dir / "derived" / "recovery_plan.json").is_file(),
-                        "mtime": mtime,
-                    }
-                )
-    found.sort(key=lambda r: r["mtime"], reverse=True)
+            for run_dir in sorted(runs_dir.iterdir()):
+                if run_dir.is_dir():
+                    found.append((proj_dir.name, run_dir))
+    runs_root = root / "runs"
+    if runs_root.is_dir():
+        for run_dir in sorted(runs_root.iterdir()):
+            if run_dir.is_dir():
+                found.append((ROOT_PROJECT, run_dir))
     return found
+
+
+def _has_run_marker(run_dir: Path, store: RunArtifactStore) -> bool:
+    if store.path_for("run.json").is_file():
+        return True
+    if any((run_dir / name).is_file() for name in ("report.md", "gates.json", "benchmark-summary.json")):
+        return True
+    if store.path_for("gates.json").is_file():
+        return True
+    for rel in (
+        "captions/captions.json",
+        "reviews/review_summary.json",
+        "derived/recovery_plan.json",
+        "derived/metrics_bus.json",
+    ):
+        if store.path_for(rel).is_file():
+            return True
+    figures_dir = run_dir / "figures"
+    return figures_dir.is_dir() and any(figures_dir.rglob("manifest.json"))
+
+
+_DETAIL_FILES = (
+    "validate-run.json",
+    "figure-qc-final.json",
+    "figure-qc.json",
+    "caption-qc.json",
+    "captions/captions.json",
+    "benchmark-summary.json",
+    "resource_status.json",
+    "report.md",
+    "derived/baseline.json",
+    "derived/mesh.json",
+    "derived/fluxes.json",
+    "derived/wall_resolution.json",
+    "derived/series.json",
+    "derived/recovery_plan.json",
+    "derived/metrics_bus.json",
+)
+
+
+def _watched_files(run_dir: Path) -> list[Path]:
+    store = RunArtifactStore(run_dir)
+    paths: set[Path] = set()
+    for rel in (*CONTROL_ARTIFACTS, *_DETAIL_FILES):
+        try:
+            path = store.path_for(rel)
+        except ValueError:
+            continue
+        if path.is_file():
+            paths.add(path)
+    for rel in ("reviews/review_summary.json", "reviews/decision_audit_trail.md"):
+        try:
+            path = store.path_for(rel)
+        except ValueError:
+            continue
+        if path.is_file():
+            paths.add(path)
+    for filename in L4A_ARTIFACTS:
+        try:
+            path = store.path_for(f"derived/{filename}")
+        except ValueError:
+            continue
+        if path.is_file():
+            paths.add(path)
+    run_doc = _read_json(store.path_for("run.json"))
+    adapters = run_doc.get("adapters") if isinstance(run_doc, dict) else None
+    if isinstance(adapters, list):
+        for adapter in adapters:
+            if not isinstance(adapter, dict) or not adapter.get("probe_evidence"):
+                continue
+            try:
+                path = store.path_for(str(adapter["probe_evidence"]))
+            except ValueError:
+                continue
+            if path.is_file():
+                paths.add(path)
+    manifest = _read_json(store.path_for("manifest.json"))
+    artifacts = manifest.get("artifacts") if isinstance(manifest, dict) else None
+    if isinstance(artifacts, dict):
+        for entry in artifacts.values():
+            if not isinstance(entry, dict) or not entry.get("path"):
+                continue
+            try:
+                path = store.path_for(str(entry["path"]))
+            except ValueError:
+                continue
+            if path.is_file():
+                paths.add(path)
+    ops_dir = store.path_for("derived/ops")
+    if ops_dir.is_dir():
+        paths.update(ops_dir.glob("*/*.json"))
+    for pattern in ("*.png", "render-receipt.json"):
+        paths.update(run_dir.rglob(pattern))
+    return sorted(paths)
 
 
 def _run_fingerprint(run_dir: Path) -> str:
     digest = hashlib.sha256()
-    watched = [
-        "run.json",
-        "gates.json",
-        "outputs.json",
-        "events.jsonl",
-        "validate-run.json",
-        "figure-qc-final.json",
-        "figure-qc.json",
-        "caption-qc.json",
-        "captions/captions.json",
-        "benchmark-summary.json",
-        "resource_status.json",
-        "derived/baseline.json",
-        "derived/mesh.json",
-        "derived/fluxes.json",
-        "derived/wall_resolution.json",
-        "derived/series.json",
-    ]
-    for rel in watched:
-        p = run_dir / rel
-        if p.is_file():
-            st = p.stat()
-            digest.update(f"{rel}:{st.st_size}:{st.st_mtime_ns};".encode("utf-8"))
-    ops_dir = run_dir / "derived" / "ops"
-    if ops_dir.is_dir():
-        for res in sorted(ops_dir.glob("*/*.json")):
-            st = res.stat()
-            digest.update(f"{res.parent.name}/{res.name}:{st.st_size}:{st.st_mtime_ns};".encode("utf-8"))
+    for path in _watched_files(run_dir):
+        rel = path.relative_to(run_dir).as_posix()
+        st = path.stat()
+        digest.update(f"{rel}:{st.st_size}:{st.st_mtime_ns};".encode("utf-8"))
     return digest.hexdigest()[:16]
+
+
+def _discovery_mtime(run_dir: Path, store: RunArtifactStore) -> float:
+    mtime = run_dir.stat().st_mtime
+    for rel in (
+        "report.md",
+        "validate-run.json",
+        "events.jsonl",
+        "gates.json",
+        "benchmark-summary.json",
+        "captions/captions.json",
+        "caption-qc.json",
+        "figure-qc.json",
+        "reviews/review_summary.json",
+        "derived/recovery_plan.json",
+        "derived/metrics_bus.json",
+    ):
+        try:
+            path = store.path_for(rel)
+        except ValueError:
+            continue
+        if path.is_file():
+            mtime = max(mtime, path.stat().st_mtime)
+    return mtime
+
+
+def discover_runs(root: Path = ROOT) -> list[dict[str, Any]]:
+    """Discover runs under projects/*/runs/* and the workspace-level runs/*."""
+    found: list[dict[str, Any]] = []
+    for project, run_dir in _iter_run_dirs(root):
+        try:
+            store = RunArtifactStore(run_dir)
+        except (OSError, ValueError):
+            continue
+        if not _has_run_marker(run_dir, store):
+            continue
+        run_meta = _read_json(store.path_for("run.json")) or {}
+        validate = _read_json(store.path_for("validate-run.json")) or {}
+        gates_doc = _read_json(store.path_for("gates.json")) or {}
+        gate_list = gates_doc.get("gates") if isinstance(gates_doc, dict) else []
+        gate_items = [gate for gate in (gate_list or []) if isinstance(gate, dict)]
+        found.append(
+            {
+                "id": f"{project}/{run_dir.name}",
+                "project": project,
+                "run_id": run_dir.name,
+                "mode": run_meta.get("mode", "post-only"),
+                "status": validate.get("status", "DOCUMENTED"),
+                "evidence_complete_gates": sum(
+                    1 for gate in gate_items if gate.get("verdict") == "EVIDENCE-COMPLETE"
+                ),
+                "total_gates": len(gate_items),
+                "has_baseline": store.path_for("derived/baseline.json").is_file(),
+                "has_ops": store.path_for("derived/ops").is_dir(),
+                "has_captions": store.path_for("captions/captions.json").is_file(),
+                "has_reviews": store.path_for("reviews").is_dir(),
+                "has_recovery_plan": store.path_for("derived/recovery_plan.json").is_file(),
+                "mtime": _discovery_mtime(run_dir, store),
+            }
+        )
+    found.sort(key=lambda row: row["mtime"], reverse=True)
+    return found
 
 
 def load_latest_multi_load(root: Path = ROOT) -> dict[str, Any] | None:
@@ -182,6 +292,11 @@ def load_latest_multi_load(root: Path = ROOT) -> dict[str, Any] | None:
         for p in projects_dir.glob("*/runs/*/benchmark-summary.json"):
             if p.is_file():
                 candidates.append(p)
+    runs_dir = root / "runs"
+    if runs_dir.is_dir():
+        for p in runs_dir.glob("*/benchmark-summary.json"):
+            if p.is_file():
+                candidates.append(p)
     if not candidates:
         return None
     latest = max(candidates, key=lambda p: p.stat().st_mtime)
@@ -189,17 +304,18 @@ def load_latest_multi_load(root: Path = ROOT) -> dict[str, Any] | None:
     if not isinstance(data, dict):
         return None
     data = dict(data)
-    data["_source_run"] = f"{latest.parents[2].name}/{latest.parent.name}"
+    relative = latest.relative_to(root).parts
+    if relative[0] == "projects" and len(relative) >= 4:
+        data["_source_run"] = f"{relative[1]}/{relative[3]}"
+    elif relative[0] == "runs" and len(relative) >= 2:
+        data["_source_run"] = f"{ROOT_PROJECT}/{relative[1]}"
     return data
 
 
 def _collect_figure_receipts(run_dir: Path) -> tuple[dict[str, dict[str, Any]], dict[str, Any]]:
     by_stem: dict[str, dict[str, Any]] = {}
     merged_receipts: list[dict[str, Any]] = []
-    figs_dir = run_dir / "figures"
-    if not figs_dir.is_dir():
-        return by_stem, {"receipts": []}
-    for rec_file in sorted(figs_dir.rglob("render-receipt.json")):
+    for rec_file in sorted(run_dir.rglob("render-receipt.json")):
         doc = _read_json(rec_file)
         if not isinstance(doc, dict):
             continue
@@ -210,11 +326,12 @@ def _collect_figure_receipts(run_dir: Path) -> tuple[dict[str, dict[str, Any]], 
     return by_stem, {"receipts": merged_receipts}
 
 
-def _load_review_bundle(run_dir: Path) -> dict[str, Any] | None:
-    reviews_dir = run_dir / "reviews"
+def _load_review_bundle(store: RunArtifactStore) -> dict[str, Any] | None:
+    run_dir = store.run_dir
+    reviews_dir = store.path_for("reviews")
     if not reviews_dir.is_dir():
         return None
-    summary = _read_json(reviews_dir / "review_summary.json")
+    summary = _read_json(store.path_for("reviews/review_summary.json"))
     if not isinstance(summary, dict):
         packets = [p for p in reviews_dir.glob("*.json") if p.name != "review_summary.json"]
         if packets:
@@ -230,7 +347,7 @@ def _load_review_bundle(run_dir: Path) -> dict[str, Any] | None:
                             summary = verified
                 except Exception:  # noqa: BLE001
                     summary = None
-    trail_path = reviews_dir / "decision_audit_trail.md"
+    trail_path = store.path_for("reviews/decision_audit_trail.md")
     audit_trail_md = ""
     if trail_path.is_file():
         try:
@@ -246,21 +363,23 @@ def _load_review_bundle(run_dir: Path) -> dict[str, Any] | None:
 
 
 def build_signoff_summary(detail: dict[str, Any]) -> dict[str, Any]:
-    """Aggregate gates, conservation, adaptive recovery, reviews, and figures for human sign-off."""
+    """Aggregate the shared Human Summary projection for human sign-off."""
     blockers: list[str] = []
-    gates_doc = detail.get("gates") if isinstance(detail.get("gates"), dict) else {}
-    gate_list = gates_doc.get("gates") if isinstance(gates_doc, dict) else []
-    gate_items = [g for g in (gate_list or []) if isinstance(g, dict)]
-    counts = {"PASS": 0, "EVIDENCE-COMPLETE": 0, "FAIL": 0, "N/A": 0}
+    summary = detail.get("human_summary") if isinstance(detail.get("human_summary"), dict) else {}
+    closure = summary.get("closure") if isinstance(summary.get("closure"), dict) else {}
+    open_items = closure.get("open_gates") if isinstance(closure.get("open_gates"), list) else []
+    counts = summary.get("gate_counts") if isinstance(summary.get("gate_counts"), dict) else {}
     open_gates: list[str] = []
-    for gate in gate_items:
-        verdict = str(gate.get("verdict") or "OPEN")
-        if verdict in counts:
-            counts[verdict] += 1
-        if verdict not in {"PASS", "EVIDENCE-COMPLETE", "N/A"}:
-            open_gates.append(str(gate.get("name") or "unnamed"))
+    for gate in open_items:
+        if not isinstance(gate, dict):
+            continue
+        name = str(gate.get("name") or "unnamed")
+        verdict = str(gate.get("verdict") or "")
+        open_gates.append(name)
         if verdict == "FAIL":
-            blockers.append(f"Gate FAIL: {gate.get('name')}")
+            blockers.append(f"Gate FAIL: {name}")
+        elif verdict == "MISSING":
+            blockers.append(f"Gate MISSING: {name}")
 
     fluxes = detail.get("fluxes") if isinstance(detail.get("fluxes"), dict) else {}
     metrics_bus = detail.get("metrics_bus") if isinstance(detail.get("metrics_bus"), dict) else {}
@@ -291,17 +410,17 @@ def build_signoff_summary(detail: dict[str, Any]) -> dict[str, Any]:
         "attempts_used": rec_plan.get("attempts_used"),
     }
 
-    reviews = detail.get("reviews") if isinstance(detail.get("reviews"), dict) else {}
-    if reviews and reviews.get("chain_intact") is False:
+    reviews = summary.get("review") if isinstance(summary.get("review"), dict) else {}
+    if reviews.get("chain_intact") is False:
         blockers.append("Multi-model review SHA-256 chain is broken")
     review_summary = {
-        "available": bool(reviews),
-        "chain_intact": reviews.get("chain_intact") if reviews else None,
-        "packet_count": reviews.get("packet_count", 0) if reviews else 0,
-        "dissent_count": reviews.get("dissent_count", 0) if reviews else 0,
-        "final_ai_verdict": reviews.get("final_ai_verdict") if reviews else None,
-        "severity_counts": reviews.get("severity_counts") if reviews else None,
-        "has_audit_trail": bool(reviews.get("has_audit_trail")) if reviews else False,
+        "available": bool(reviews.get("available")),
+        "chain_intact": reviews.get("chain_intact"),
+        "packet_count": reviews.get("packet_count", 0),
+        "dissent_count": reviews.get("dissent_count", 0),
+        "final_ai_verdict": reviews.get("final_ai_verdict"),
+        "severity_counts": reviews.get("severity_counts"),
+        "has_audit_trail": bool(reviews.get("has_audit_trail")),
     }
 
     figures = detail.get("figures") if isinstance(detail.get("figures"), list) else []
@@ -322,13 +441,16 @@ def build_signoff_summary(detail: dict[str, Any]) -> dict[str, Any]:
         "human_signoff_required": True,
         "ai_cannot_award_pass": True,
         "gates_summary": {
-            "total": len(gate_items),
-            "pass_count": counts["PASS"],
-            "evidence_complete_count": counts["EVIDENCE-COMPLETE"],
-            "fail_count": counts["FAIL"],
-            "na_count": counts["N/A"],
+            "total": len(summary.get("declared_gates") or []),
+            "pass_count": counts.get("PASS", 0),
+            "evidence_complete_count": counts.get("EVIDENCE-COMPLETE", 0),
+            "fail_count": counts.get("FAIL", 0),
+            "na_count": counts.get("N/A", 0),
             "open_gates": open_gates,
-            "all_evidence_ready": bool(gate_items) and not open_gates,
+            "missing_gates": list(summary.get("missing_gates") or []),
+            "all_evidence_ready": bool(summary.get("declared_gates"))
+            and not open_gates
+            and summary.get("evidence_status") == "closed",
         },
         "conservation_summary": conservation_summary,
         "recovery_summary": recovery_summary,
@@ -338,14 +460,39 @@ def build_signoff_summary(detail: dict[str, Any]) -> dict[str, Any]:
     }
 
 
-def load_run_detail(project: str, run_id: str, root: Path = ROOT) -> dict[str, Any] | None:
-    run_dir = (root / "projects" / project / "runs" / run_id).resolve()
-    allowed_parent = (root / "projects").resolve()
-    if not run_dir.is_relative_to(allowed_parent) or not run_dir.is_dir():
+def _resolve_run_dir(project: str, run_id: str, root: Path) -> Path | None:
+    if not project or not run_id:
         return None
+    if run_id in {".", ".."} or Path(run_id).name != run_id:
+        return None
+    if project not in {ROOT_PROJECT, "runs"} and (
+        project in {".", ".."} or Path(project).name != project
+    ):
+        return None
+    candidates: list[tuple[Path, Path]] = []
+    if project != ROOT_PROJECT:
+        candidates.append(((root / "projects").resolve(), root / "projects" / project / "runs" / run_id))
+    if project in {ROOT_PROJECT, "runs"}:
+        candidates.append(((root / "runs").resolve(), root / "runs" / run_id))
+    for allowed, candidate in candidates:
+        try:
+            resolved = candidate.resolve()
+        except OSError:
+            continue
+        if resolved.is_relative_to(allowed) and resolved.is_dir():
+            return resolved
+    return None
+
+
+def _build_run_detail(
+    project: str, run_id: str, run_dir: Path, root: Path
+) -> dict[str, Any]:
+    store = RunArtifactStore(run_dir)
+    facts = load_human_summary_facts(run_dir)
+    summary = project_human_summary_facts(facts)
 
     ops: list[dict[str, Any]] = []
-    ops_dir = run_dir / "derived" / "ops"
+    ops_dir = store.path_for("derived/ops")
     if ops_dir.is_dir():
         for res_file in sorted(ops_dir.glob("*/*.json")):
             data = _read_json(res_file)
@@ -356,14 +503,14 @@ def load_run_detail(project: str, run_id: str, root: Path = ROOT) -> dict[str, A
                 ops.append(data)
 
     rec_by_stem, merged_receipt = _collect_figure_receipts(run_dir)
-    captions_doc = _read_json(run_dir / "captions" / "captions.json")
+    captions_doc = _read_json(store.path_for("captions/captions.json"))
     caption_by_scene: dict[str, dict[str, Any]] = {}
     if isinstance(captions_doc, dict):
         for c in captions_doc.get("captions") or []:
             if isinstance(c, dict) and c.get("scene"):
                 caption_by_scene[str(c["scene"])] = c
 
-    caption_qc = _read_json(run_dir / "caption-qc.json")
+    caption_qc = _read_json(store.path_for("caption-qc.json"))
     if caption_qc is None and isinstance(captions_doc, dict):
         try:
             import caption_qc as caption_qc_mod
@@ -396,9 +543,11 @@ def load_run_detail(project: str, run_id: str, root: Path = ROOT) -> dict[str, A
             }
         )
 
-    figure_qc = _read_json(run_dir / "figure-qc-final.json") or _read_json(run_dir / "figure-qc.json")
+    figure_qc = _read_json(store.path_for("figure-qc-final.json")) or _read_json(
+        store.path_for("figure-qc.json")
+    )
     report_md = ""
-    report_path = run_dir / "report.md"
+    report_path = store.path_for("report.md")
     if report_path.is_file():
         try:
             report_md = report_path.read_text(encoding="utf-8")[:6000]
@@ -409,31 +558,63 @@ def load_run_detail(project: str, run_id: str, root: Path = ROOT) -> dict[str, A
         "id": f"{project}/{run_id}",
         "project": project,
         "run_id": run_id,
-        "fingerprint": _run_fingerprint(run_dir),
-        "run": _read_json(run_dir / "run.json"),
-        "baseline": _read_json(run_dir / "derived" / "baseline.json"),
-        "mesh": _read_json(run_dir / "derived" / "mesh.json"),
-        "fluxes": _read_json(run_dir / "derived" / "fluxes.json"),
-        "wall": _read_json(run_dir / "derived" / "wall_resolution.json"),
-        "series": _read_json(run_dir / "derived" / "series.json"),
-        "gates": _read_json(run_dir / "gates.json"),
-        "validate": _read_json(run_dir / "validate-run.json"),
-        "outputs": _read_json(run_dir / "outputs.json"),
-        "resource": _read_json(run_dir / "resource_status.json"),
+        "run": facts.get("run"),
+        "baseline": _read_json(store.path_for("derived/baseline.json")),
+        "mesh": _read_json(store.path_for("derived/mesh.json")),
+        "fluxes": _read_json(store.path_for("derived/fluxes.json")),
+        "wall": _read_json(store.path_for("derived/wall_resolution.json")),
+        "series": _read_json(store.path_for("derived/series.json")),
+        "gates": facts.get("gates"),
+        "validate": _read_json(store.path_for("validate-run.json")),
+        "outputs": facts.get("outputs"),
+        "resource": _read_json(store.path_for("resource_status.json")),
         "figure_qc": figure_qc,
         "captions": captions_doc,
         "caption_qc": caption_qc,
-        "benchmark": _read_json(run_dir / "benchmark-summary.json"),
-        "events": _read_jsonl(run_dir / "events.jsonl"),
-        "recovery_plan": _read_json(run_dir / "derived" / "recovery_plan.json"),
-        "metrics_bus": _read_json(run_dir / "derived" / "metrics_bus.json"),
-        "reviews": _load_review_bundle(run_dir),
+        "benchmark": _read_json(store.path_for("benchmark-summary.json")),
+        "events": _events_from_text(facts.get("events_text")),
+        "recovery_plan": _read_json(store.path_for("derived/recovery_plan.json")),
+        "metrics_bus": _read_json(store.path_for("derived/metrics_bus.json")),
+        "reviews": _load_review_bundle(store),
         "ops": ops,
         "figures": figures,
         "report_md": report_md,
+        "current": summary["current"],
+        "current_doc": facts.get("current"),
+        "manifest": facts.get("manifest"),
+        "human_summary": summary,
+        "overall_verdict": summary["overall_verdict"],
+        "evidence_status": summary["evidence_status"],
+        "missing_gates": summary["missing_gates"],
+        "current_version": summary["current"]["result_version"],
     }
     detail["signoff"] = build_signoff_summary(detail)
     return detail
+
+
+def load_run_detail(project: str, run_id: str, root: Path = ROOT) -> dict[str, Any] | None:
+    run_dir = _resolve_run_dir(project, run_id, root)
+    if run_dir is None:
+        return None
+    for _ in range(2):
+        before = _run_fingerprint(run_dir)
+        detail = _build_run_detail(project, run_id, run_dir, root)
+        after = _run_fingerprint(run_dir)
+        if before == after:
+            detail["fingerprint"] = after
+            detail["fingerprint_stable"] = True
+            return detail
+    detail["fingerprint"] = after
+    detail["fingerprint_stable"] = False
+    return detail
+
+
+def _run_key(parts: list[str]) -> tuple[str, str] | None:
+    if len(parts) == 2:
+        return parts[0], parts[1]
+    if len(parts) == 1:
+        return ROOT_PROJECT, parts[0]
+    return None
 
 
 def make_handler(root: Path = ROOT, web_dir: Path = WEB_DIR):
@@ -596,33 +777,41 @@ def make_handler(root: Path = ROOT, web_dir: Path = WEB_DIR):
 
             if path.startswith("/api/signoff/"):
                 parts = [urllib.parse.unquote(p) for p in path[len("/api/signoff/") :].split("/") if p]
-                if len(parts) != 2:
+                key = _run_key(parts)
+                if key is None:
                     self._send_json({"error": "expected /api/signoff/<project>/<run_id>"}, HTTPStatus.BAD_REQUEST)
                     return
-                detail = load_run_detail(parts[0], parts[1], root)
+                detail = load_run_detail(key[0], key[1], root)
                 if detail is None:
                     self._send_json({"error": "run not found"}, HTTPStatus.NOT_FOUND)
                     return
                 self._send_json(
                     {
                         "id": detail["id"],
-                        "project": parts[0],
-                        "run_id": parts[1],
+                        "project": detail["project"],
+                        "run_id": detail["run_id"],
                         "fingerprint": detail["fingerprint"],
                         "signoff": detail["signoff"],
                         "reviews": detail["reviews"],
                         "recovery_plan": detail["recovery_plan"],
                         "metrics_bus": detail["metrics_bus"],
+                        "current": detail["current"],
+                        "human_summary": detail["human_summary"],
+                        "overall_verdict": detail["overall_verdict"],
+                        "evidence_status": detail["evidence_status"],
+                        "missing_gates": detail["missing_gates"],
+                        "current_version": detail["current_version"],
                     }
                 )
                 return
 
             if path.startswith("/api/runs/"):
                 parts = [urllib.parse.unquote(p) for p in path[len("/api/runs/") :].split("/") if p]
-                if len(parts) != 2:
+                key = _run_key(parts)
+                if key is None:
                     self._send_json({"error": "expected /api/runs/<project>/<run_id>"}, HTTPStatus.BAD_REQUEST)
                     return
-                detail = load_run_detail(parts[0], parts[1], root)
+                detail = load_run_detail(key[0], key[1], root)
                 if detail is None:
                     self._send_json({"error": "run not found"}, HTTPStatus.NOT_FOUND)
                     return

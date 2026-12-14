@@ -166,6 +166,24 @@ def _healthy_monitors() -> dict:
     }
 
 
+def _live_shape_monitors() -> dict:
+    return {
+        "status": "ok",
+        "monitor_sets": ["residual"],
+        "results": {
+            "residual": {
+                "points": 6,
+                "series": {
+                    "continuity": {
+                        "values": [1e-3, 8e-4, 6e-4, 4e-4, 2e-4, 1e-4],
+                        "last": 1e-4,
+                    }
+                },
+            }
+        },
+    }
+
+
 def _nan_monitors() -> dict:
     return {
         "status": "ok",
@@ -309,6 +327,48 @@ class TransactionWireTests(unittest.IsolatedAsyncioTestCase):
         receipt = self._receipt(payload)
         self.assertEqual(receipt["outcome"], "failed")
         self.assertTrue(receipt["verification"]["non_finite_monitor"])
+        self.assertEqual(receipt["before_iteration"], 10)
+        self.assertEqual(receipt["after_iteration"], 16)
+
+    async def test_verification_accepts_canonical_live_monitor_payload(self):
+        backend = _FakeBackend(monitors=_live_shape_monitors())
+        payload = await self._call(
+            backend,
+            verify_iters=1,
+            verification_probe={"monitor_sets": ["residual"]},
+        )
+        self.assertEqual(payload["status"], "ok")
+        self.assertEqual(payload["transaction_status"], "committed")
+        self.assertEqual(backend.rollback_calls, 0)
+        self.assertEqual(
+            payload["transaction_receipt"]["verification"]["requested_iters"], 1
+        )
+
+    async def test_verification_waits_for_first_monitor_frame(self):
+        class DelayedMonitorBackend(_FakeBackend):
+            def __init__(self):
+                super().__init__()
+                self.monitor_reads = 0
+
+            async def get_monitors(self, *, monitor_sets=None):
+                self.monitor_reads += 1
+                if self.monitor_reads == 1:
+                    return {
+                        "status": "error",
+                        "error_code": "monitors_unavailable",
+                        "message": "stream not ready",
+                    }
+                return _live_shape_monitors()
+
+        backend = DelayedMonitorBackend()
+        payload = await self._call(
+            backend,
+            verify_iters=1,
+            verification_probe={"monitor_sets": ["residual"]},
+        )
+        self.assertEqual(payload["status"], "ok")
+        self.assertEqual(payload["transaction_status"], "committed")
+        self.assertEqual(backend.monitor_reads, 2)
 
     async def test_verification_divergence_rolls_back(self):
         backend = _FakeBackend(monitors=_diverging_monitors())

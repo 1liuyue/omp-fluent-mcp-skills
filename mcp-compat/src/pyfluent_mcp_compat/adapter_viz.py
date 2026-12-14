@@ -649,11 +649,9 @@ async def render_case_figure_tool(
         }
 
     if result_version is not None and run_root is not None:
-        from omp_platform.human_summary import write_human_summary
-        from omp_platform.run_index import upsert_run_index
+        from omp_platform.human_summary import refresh_human_views
 
-        write_human_summary(run_root)
-        upsert_run_index(run_root.parent, run_root)
+        refresh_human_views(run_root, runs_dir=run_root.parent)
     return {
         "status": "ok",
         "tool": "render_case_figure",

@@ -980,7 +980,12 @@ CATALOG: tuple[ToolCatalogEntry, ...] = (
     kind=KIND_UPSTREAM,
     ),
     ToolCatalogEntry(name="run_code",
-    description="",
+        description=(
+            "Disabled public execution entry point. Calls are rejected before solver "
+            "contact with error_code=run_code_disabled; direct public run_code cannot "
+            "read or mutate a Fluent session. Use dedicated read-only tools for "
+            "inspection and apply_cfd_transaction for authorized Fluent Writes."
+        ),
     handler_ref="",
     requires_live_session=False,
     annotation_profile=None,

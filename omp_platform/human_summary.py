@@ -16,7 +16,6 @@ import sys
 from typing import Any
 
 from .evidence_io import RunArtifactStore
-from .gate_evaluator import gate_state
 from .verdicts import EVIDENCE_COMPLETE, NOT_APPLICABLE, PASS, UNKNOWN
 
 _ROOT = Path(__file__).resolve().parents[1]
@@ -25,6 +24,9 @@ if str(_SKILL_SCRIPTS) not in sys.path:
     sys.path.insert(0, str(_SKILL_SCRIPTS))
 
 import summary_projection  # noqa: E402
+
+CONTROL_ARTIFACTS = tuple(summary_projection.CONTROL_ARTIFACTS)
+L4A_ARTIFACTS = tuple(summary_projection.L4A_ARTIFACTS)
 
 SECTION_TITLES = (
     "## 1. 本轮任务与授权",
@@ -48,21 +50,8 @@ _CONTROL_FILES = (
 _POSITIVE_GATE_VERDICTS = frozenset({PASS, EVIDENCE_COMPLETE, NOT_APPLICABLE})
 
 
-def _read_json(store: RunArtifactStore, name: str) -> dict[str, Any]:
-    """Read one control JSON through the store; absent/broken files stay empty."""
-    try:
-        payload = json.loads(store.path_for(name).read_text(encoding="utf-8"))
-    except (OSError, ValueError, TypeError):
-        return {}
-    return payload if isinstance(payload, dict) else {}
-
-
-def _read_events(store: RunArtifactStore) -> list[dict[str, Any]]:
-    """Read parseable JSONL event objects through the store."""
-    try:
-        raw = store.path_for("events.jsonl").read_text(encoding="utf-8")
-    except (OSError, ValueError):
-        return []
+def _parse_events(raw: str) -> list[dict[str, Any]]:
+    """Parse every valid JSONL event object, skipping unreadable lines."""
     events: list[dict[str, Any]] = []
     for line in raw.splitlines():
         if not line.strip():
@@ -76,7 +65,7 @@ def _read_events(store: RunArtifactStore) -> list[dict[str, Any]]:
     return events
 
 
-def _text(value: Any) -> str:
+def display_text(value: Any) -> str:
     if value is None:
         return "未提供"
     if isinstance(value, (dict, list)):
@@ -84,8 +73,8 @@ def _text(value: Any) -> str:
     return str(value)
 
 
-def _cell(value: Any) -> str:
-    return _text(value).replace("\r", " ").replace("\n", "<br>").replace("|", "\\|")
+def format_cell(value: Any) -> str:
+    return display_text(value).replace("\r", " ").replace("\n", "<br>").replace("|", "\\|")
 
 
 def _block(value: Any) -> str:
@@ -123,91 +112,19 @@ def _uninspected_groups(groups: list[tuple[str, dict[str, Any]]]) -> list[tuple[
     return [(group, entry) for group, entry in groups if not entry.get("inspected")]
 
 
-def _open_gate_text(open_gates: list[dict[str, Any]]) -> str:
+def format_open_gates(open_gates: list[dict[str, Any]]) -> str:
     """Render canonical open gates as ``name=verdict`` pairs; empty means closed."""
     return ", ".join(
         f"{gate.get('name')}={gate.get('verdict')}" for gate in open_gates
     ) or "无"
 
 
-def _verdict_counts(gates: list[dict[str, Any]]) -> str:
+def format_verdict_counts(gates: list[dict[str, Any]]) -> str:
     counts: dict[str, int] = {}
     for gate in gates:
         verdict = str(gate.get("verdict") or UNKNOWN)
         counts[verdict] = counts.get(verdict, 0) + 1
     return ", ".join(f"{name}={counts[name]}" for name in sorted(counts)) or "无"
-
-
-def _current_facts(
-    store: RunArtifactStore,
-    current: dict[str, Any],
-    manifest: dict[str, Any],
-    run: dict[str, Any],
-) -> tuple[str, str, str, str]:
-    """Return (result version, case path, data path, current status)."""
-    manifest_current = manifest.get("current") if isinstance(manifest.get("current"), dict) else {}
-    artifacts = manifest.get("artifacts") if isinstance(manifest.get("artifacts"), dict) else {}
-
-    def artifact_path(canonical_id: str) -> Any:
-        entry = artifacts.get(canonical_id)
-        return entry.get("path") if isinstance(entry, dict) else None
-
-    def input_path(role: str) -> Any:
-        inputs = run.get("inputs")
-        if not isinstance(inputs, list):
-            return None
-        for entry in inputs:
-            if isinstance(entry, dict) and str(entry.get("role")) == role:
-                return entry.get("path")
-        return None
-
-    version = _first(current.get("result_version"), manifest_current.get("result_version"))
-    if version == "未提供":
-        version = store.layout.current_version
-    case_path = _first(
-        current.get("case_path"), current.get("case"),
-        manifest_current.get("case_path"), manifest_current.get("case"),
-        artifact_path("case"), input_path("case"),
-    )
-    dat_path = _first(
-        current.get("dat_path"), current.get("dat"),
-        manifest_current.get("dat_path"), manifest_current.get("dat"),
-        artifact_path("data"), input_path("data"),
-    )
-    status = _first(current.get("status"), manifest_current.get("status"), run.get("status"))
-    return version, case_path, dat_path, status
-
-
-def _l4a_facts(store: RunArtifactStore) -> list[dict[str, Any]]:
-    """Return confidence, rollback and unverified items for persisted L4a receipts."""
-    # Local import keeps l4a_artifacts -> human_summary (commit refresh) acyclic.
-    from .l4a_artifacts import L4A_PRODUCER_ARTIFACTS, read_l4a_receipt
-    from .l4a_projection import l4a_envelope
-
-    facts: list[dict[str, Any]] = []
-    for filename in L4A_PRODUCER_ARTIFACTS:
-        receipt = read_l4a_receipt(store.run_dir, filename)
-        if not isinstance(receipt, dict):
-            continue
-        envelope = l4a_envelope(receipt)
-        confidence = receipt.get("confidence")
-        limitations = confidence.get("limitations") if isinstance(confidence, dict) else None
-        warnings = receipt.get("warnings")
-        unverified: list[str] = []
-        if isinstance(limitations, list):
-            unverified.extend(str(item) for item in limitations)
-        if isinstance(warnings, list):
-            unverified.extend(str(item) for item in warnings)
-        unverified = list(dict.fromkeys(unverified))
-        facts.append({
-            "locator": receipt.get("locator") or f"derived/{filename}",
-            "status": envelope["status"],
-            "confidence_level": envelope["confidence_level"] or "未提供",
-            "rollback_target": envelope["rollback_target"] if envelope["rollback_required"] else "",
-            "rollback_reason": envelope["rollback_reason"],
-            "unverified": unverified,
-        })
-    return facts
 
 
 def _migration_facts(
@@ -217,7 +134,7 @@ def _migration_facts(
     if source == "未提供":
         for event in reversed(events):
             if str(event.get("action")) == "migrate_run" and event.get("before"):
-                source = _text(event.get("before"))
+                source = display_text(event.get("before"))
                 break
     digest = _first(run.get("migration_source_sha256"), manifest.get("migration_source_sha256"))
     migrated_utc = _first(run.get("migrated_utc"), manifest.get("migrated_utc"))
@@ -301,31 +218,39 @@ def load_human_summary_facts(run_dir: str | Path) -> dict[str, Any]:
     }
 
 
+def project_human_summary_facts(facts: dict[str, Any]) -> dict[str, Any]:
+    """Project already-loaded facts through the portable Human Summary kernel."""
+    return summary_projection.project(facts)
+
+
 def project_human_summary(run_dir: str | Path) -> dict[str, Any]:
     """Project one run's evidence into the shared Human Summary; read-only."""
-    return summary_projection.project(load_human_summary_facts(run_dir))
+    return project_human_summary_facts(load_human_summary_facts(run_dir))
 
 
 def render_human_summary(run_dir: str | Path) -> str:
     """Render the fixed eight-section Chinese README for one run; read-only."""
     store = RunArtifactStore(run_dir)
-    run = _read_json(store, "run.json")
-    gates_doc = _read_json(store, "gates.json")
-    outputs_doc = _read_json(store, "outputs.json")
-    current = _read_json(store, "current.json")
-    manifest = _read_json(store, "manifest.json")
-    events = _read_events(store)
+    facts = load_human_summary_facts(run_dir)
+    summary = project_human_summary_facts(facts)
+    run = facts.get("run") if isinstance(facts.get("run"), dict) else {}
+    gates_doc = facts.get("gates") if isinstance(facts.get("gates"), dict) else {}
+    outputs_doc = facts.get("outputs") if isinstance(facts.get("outputs"), dict) else {}
+    manifest = facts.get("manifest") if isinstance(facts.get("manifest"), dict) else {}
+    events = _parse_events(str(facts.get("events_text") or ""))
 
-    gates = _gate_entries(gates_doc)
+    gates = summary["gates"]
     groups = _output_groups(outputs_doc)
     uninspected = _uninspected_groups(groups)
-    declared = run.get("gates_declared") if isinstance(run.get("gates_declared"), list) else None
-    state = gate_state(gates, declared=declared)
-    overall = state["overall"]
-    open_gates = state["closure"]["open_gates"]
-    version, case_path, dat_path, current_status = _current_facts(store, current, manifest, run)
+    overall = summary["overall_verdict"]
+    open_gates = summary["closure"]["open_gates"]
+    version = summary["current"]["result_version"]
+    case_path = display_text(summary["current"]["case_path"])
+    dat_path = display_text(summary["current"]["dat_path"])
+    current_status = display_text(summary["current"]["status"])
     migration_source, migration_sha, migrated_utc = _migration_facts(run, manifest, events)
-    l4a_facts = _l4a_facts(store)
+    l4a_facts = summary["l4a"]
+    review = summary["review"]
 
     objective = run.get("objective") if isinstance(run.get("objective"), dict) else {}
     authorization = run.get("authorization") if isinstance(run.get("authorization"), dict) else {}
@@ -336,23 +261,23 @@ def render_human_summary(run_dir: str | Path) -> str:
     lines.extend([
         SECTION_TITLES[0],
         "",
-        f"- Run ID: `{_cell(run.get('run_id') or store.run_dir.name)}`",
-        f"- Run 目录: `{_cell(store.run_dir.name)}`",
-        f"- 创建 UTC: `{_cell(run.get('created_utc'))}`",
-        f"- 模式: `{_cell(run.get('mode'))}`",
-        f"- 状态: `{_cell(run.get('status'))}`；当前工件状态: `{_cell(current_status)}`",
-        f"- 结论级别: `{_cell(run.get('conclusion_level'))}`",
-        f"- 任务（objective.decision）: {_cell(objective.get('decision'))}",
-        f"- 交付物: {_cell(objective.get('deliverables'))}",
-        f"- 授权写操作: {_cell(authorization.get('mutations'))}",
-        f"- Session ownership: `{_cell(authorization.get('session_ownership'))}`",
-        f"- exit_permission: `{_cell(authorization.get('exit_permission'))}`",
+        f"- Run ID: `{format_cell(run.get('run_id') or store.run_dir.name)}`",
+        f"- Run 目录: `{format_cell(store.run_dir.name)}`",
+        f"- 创建 UTC: `{format_cell(run.get('created_utc'))}`",
+        f"- 模式: `{format_cell(run.get('mode'))}`",
+        f"- 状态: `{format_cell(run.get('status'))}`；当前工件状态: `{format_cell(current_status)}`",
+        f"- 结论级别: `{format_cell(run.get('conclusion_level'))}`",
+        f"- 任务（objective.decision）: {format_cell(objective.get('decision'))}",
+        f"- 交付物: {format_cell(objective.get('deliverables'))}",
+        f"- 授权写操作: {format_cell(authorization.get('mutations'))}",
+        f"- Session ownership: `{format_cell(authorization.get('session_ownership'))}`",
+        f"- exit_permission: `{format_cell(authorization.get('exit_permission'))}`",
     ])
     if migration_source != "未提供":
         lines.extend([
-            f"- 迁移来源: `{_cell(migration_source)}`",
-            f"- 迁移来源 SHA-256: `{_cell(migration_sha)}`",
-            f"- 迁移 UTC: `{_cell(migrated_utc)}`",
+            f"- 迁移来源: `{format_cell(migration_source)}`",
+            f"- 迁移来源 SHA-256: `{format_cell(migration_sha)}`",
+            f"- 迁移 UTC: `{format_cell(migrated_utc)}`",
         ])
     else:
         lines.append("- 迁移来源: 无")
@@ -366,7 +291,7 @@ def render_human_summary(run_dir: str | Path) -> str:
             if not isinstance(entry, dict):
                 continue
             lines.append(
-                f"| {_cell(entry.get('role'))} | {_cell(entry.get('path'))} | {_cell(entry.get('sha256'))} |"
+                f"| {format_cell(entry.get('role'))} | {format_cell(entry.get('path'))} | {format_cell(entry.get('sha256'))} |"
             )
     else:
         lines.append("- 无输入记录")
@@ -386,7 +311,7 @@ def render_human_summary(run_dir: str | Path) -> str:
     lines.extend([
         SECTION_TITLES[3],
         "",
-        f"- 事件数: {len(events)}",
+        f"- 事件数: {summary['event_count']}",
     ])
     if events:
         lines.extend([
@@ -398,19 +323,24 @@ def render_human_summary(run_dir: str | Path) -> str:
         ])
     else:
         lines.append("- 无事件记录")
+    if summary["event_parse_errors"]:
+        lines.append(f"- 事件解析错误: {len(summary['event_parse_errors'])}")
     lines.append("")
 
     lines.extend([
         SECTION_TITLES[4],
         "",
-        f"- 当前 Result Version: `{_cell(version)}`",
-        f"- Overall verdict: `{_cell(overall)}`",
-        f"- Open gates: {_cell(_open_gate_text(open_gates))}",
-        f"- 门禁统计: {_cell(_verdict_counts(gates))}",
-        f"- 当前 case: `{_cell(case_path)}`",
-        f"- 当前 data: `{_cell(dat_path)}`",
-        f"- outputs 条目: {len([entry for group, entry in groups if group == 'outputs'])}；"
-        f"figures 条目: {len([entry for group, entry in groups if group == 'figures'])}；"
+        f"- 当前 Result Version: `{format_cell(version)}`",
+        f"- Overall verdict: `{format_cell(overall)}`",
+        f"- Evidence status: `{format_cell(summary['evidence_status'])}`",
+        f"- Open gates: {format_cell(format_open_gates(open_gates))}",
+        f"- Missing declared gates: {format_cell(', '.join(summary['missing_gates']) or '无')}",
+        f"- Missing evidence: {format_cell('; '.join(summary['missing_evidence']) or '无')}",
+        f"- 门禁统计: {format_cell(format_verdict_counts(gates))}",
+        f"- 当前 case: `{format_cell(case_path)}`",
+        f"- 当前 data: `{format_cell(dat_path)}`",
+        f"- outputs 条目: {summary['output_count']}；"
+        f"figures 条目: {summary['figure_count']}；"
         f"未检查: {len(uninspected)}",
         "",
     ])
@@ -421,8 +351,8 @@ def render_human_summary(run_dir: str | Path) -> str:
         ])
         for gate in gates:
             lines.append(
-                f"| {_cell(gate.get('name'))} | {_cell(gate.get('verdict'))} | "
-                f"{_cell(gate.get('reason'))} | {_cell(gate.get('evidence'))} |"
+                f"| {format_cell(gate.get('name'))} | {format_cell(gate.get('verdict'))} | "
+                f"{format_cell(gate.get('reason'))} | {format_cell(gate.get('evidence'))} |"
             )
     else:
         lines.append("- 无门禁记录")
@@ -438,7 +368,13 @@ def render_human_summary(run_dir: str | Path) -> str:
     for name in _CONTROL_FILES:
         exists = store.path_for(name).is_file()
         lines.append(f"  - `{name}`: {'存在' if exists else '缺失'}")
-    lines.extend(["", "- Manifest artifacts:"])
+    lines.extend([
+        "",
+        f"- Review chain: status=`{format_cell(review['status'])}`; "
+        f"chain_intact=`{format_cell(review['chain_intact'])}`; "
+        f"packets={review['packet_count']}; dissent={review['dissent_count']}",
+        "- Manifest artifacts:",
+    ])
     if manifests:
         lines.extend([
             "",
@@ -450,9 +386,9 @@ def render_human_summary(run_dir: str | Path) -> str:
             if not isinstance(entry, dict):
                 continue
             lines.append(
-                f"| {_cell(canonical_id)} | {_cell(entry.get('path'))} | {_cell(entry.get('kind'))} | "
-                f"{_cell(entry.get('result_version'))} | {_cell(entry.get('inspected'))} | "
-                f"{_cell(entry.get('sha256'))} |"
+                f"| {format_cell(canonical_id)} | {format_cell(entry.get('path'))} | {format_cell(entry.get('kind'))} | "
+                f"{format_cell(entry.get('result_version'))} | {format_cell(entry.get('inspected'))} | "
+                f"{format_cell(entry.get('sha256'))} |"
             )
     else:
         lines.append("  - 无")
@@ -465,8 +401,8 @@ def render_human_summary(run_dir: str | Path) -> str:
         ])
         for group, entry in groups:
             lines.append(
-                f"| {_cell(group)} | {_cell(entry.get('path'))} | {_cell(entry.get('kind'))} | "
-                f"{_cell(entry.get('inspected'))} |"
+                f"| {format_cell(group)} | {format_cell(entry.get('path'))} | {format_cell(entry.get('kind'))} | "
+                f"{format_cell(entry.get('inspected'))} |"
             )
     else:
         lines.append("  - 无")
@@ -484,8 +420,8 @@ def render_human_summary(run_dir: str | Path) -> str:
         ])
         for gate in deviations:
             lines.append(
-                f"| {_cell(gate.get('name'))} | {_cell(gate.get('verdict'))} | "
-                f"{_cell(gate.get('reason'))} |"
+                f"| {format_cell(gate.get('name'))} | {format_cell(gate.get('verdict'))} | "
+                f"{format_cell(gate.get('reason'))} |"
             )
     else:
         lines.append("- 无未达成门禁")
@@ -493,14 +429,14 @@ def render_human_summary(run_dir: str | Path) -> str:
     if l4a_facts:
         lines.append("- L4a 证据（confidence / rollback / 未验证项）:")
         for fact in l4a_facts:
-            rollback = f"`{_cell(fact['rollback_target'])}`" if fact["rollback_target"] else "无"
+            rollback = f"`{format_cell(fact['rollback_target'])}`" if fact["rollback_target"] else "无"
             if fact["rollback_reason"]:
-                rollback += f"（{_cell(fact['rollback_reason'])}）"
+                rollback += f"（{format_cell(fact['rollback_reason'])}）"
             unverified = "；".join(fact["unverified"]) or "无"
             lines.append(
-                f"  - `{_cell(fact['locator'])}`: evidence_status=`{_cell(fact['status'])}`; "
-                f"confidence=`{_cell(fact['confidence_level'])}`; rollback={rollback}; "
-                f"未验证项: {_cell(unverified)}"
+                f"  - `{format_cell(fact['locator'])}`: evidence_status=`{format_cell(fact['status'])}`; "
+                f"confidence=`{format_cell(fact['confidence_level'])}`; rollback={rollback}; "
+                f"未验证项: {format_cell(unverified)}"
             )
     else:
         lines.append("- L4a 证据: 无")
@@ -508,15 +444,15 @@ def render_human_summary(run_dir: str | Path) -> str:
     if uninspected:
         lines.append("- 未检查输出/图件:")
         for group, entry in uninspected:
-            lines.append(f"  - `{_cell(group)}`: `{_cell(entry.get('path'))}`")
+            lines.append(f"  - `{format_cell(group)}`: `{format_cell(entry.get('path'))}`")
     else:
         lines.append("- 未检查输出/图件: 无")
     if case_path == "未提供" or dat_path == "未提供":
         lines.append("- 当前 case/data 对不完整；不得据此声称求解状态已闭合。")
     if migration_source != "未提供":
-        lines.append(f"- 迁移来源 `{_cell(migration_source)}` 仅供追溯；迁移后门禁与签核须重新验证。")
+        lines.append(f"- 迁移来源 `{format_cell(migration_source)}` 仅供追溯；迁移后门禁与签核须重新验证。")
     lines.append(
-        f"- 运行记录状态 `{_cell(run.get('status'))}`，结论级别 `{_cell(run.get('conclusion_level'))}`；"
+        f"- 运行记录状态 `{format_cell(run.get('status'))}`，结论级别 `{format_cell(run.get('conclusion_level'))}`；"
         "未具名签认前不得宣布 Physical PASS。"
     )
     lines.append("")
@@ -528,7 +464,7 @@ def render_human_summary(run_dir: str | Path) -> str:
         "",
     ])
     signed = [
-        gate for gate in gates
+        gate for gate in _gate_entries(gates_doc)
         if gate.get("approver") or gate.get("accepted_by") or gate.get("signoff")
     ]
     if signed:
@@ -538,9 +474,9 @@ def render_human_summary(run_dir: str | Path) -> str:
         ])
         for gate in signed:
             lines.append(
-                f"| {_cell(gate.get('name'))} | {_cell(gate.get('verdict'))} | "
-                f"{_cell(gate.get('approver'))} | {_cell(gate.get('accepted_by'))} | "
-                f"{_cell(gate.get('approval_method'))} | {_cell(gate.get('signoff'))} |"
+                f"| {format_cell(gate.get('name'))} | {format_cell(gate.get('verdict'))} | "
+                f"{format_cell(gate.get('approver'))} | {format_cell(gate.get('accepted_by'))} | "
+                f"{format_cell(gate.get('approval_method'))} | {format_cell(gate.get('signoff'))} |"
             )
     else:
         lines.append("- 尚无具名签核记录；不得宣称 Physical PASS。")
@@ -555,10 +491,55 @@ def write_human_summary(run_dir: str | Path) -> Path:
     return store.write_text_atomic("README.md", render_human_summary(run_dir))
 
 
+def refresh_human_views(
+    run_dir: str | Path,
+    runs_dir: str | Path | None = None,
+    *,
+    status: Any = None,
+    summary: Any = None,
+) -> dict[str, Any]:
+    """Refresh README and INDEX for one run; report complete or partial failure.
+
+    Each file is written atomically on its own. A failure in one half never
+    suppresses the other, and the returned ``status`` is ``complete`` only when
+    both writes succeed.
+    """
+    from .run_index import upsert_run_index
+
+    run_path = Path(run_dir).expanduser().resolve()
+    base = Path(runs_dir).expanduser().resolve() if runs_dir is not None else run_path.parent
+    result: dict[str, Any] = {
+        "status": "complete",
+        "run_dir": str(run_path),
+        "readme": None,
+        "index": None,
+        "errors": [],
+    }
+    try:
+        result["readme"] = str(write_human_summary(run_path))
+    except (OSError, ValueError) as exc:
+        result["errors"].append({"artifact": "README.md", "error": str(exc)})
+    try:
+        result["index"] = str(upsert_run_index(base, run_path, status=status, summary=summary))
+    except (OSError, ValueError) as exc:
+        result["errors"].append({"artifact": "INDEX.md", "error": str(exc)})
+    if result["errors"]:
+        result["status"] = "partial" if (result["readme"] or result["index"]) else "failed"
+    return result
+
+
 __all__ = [
+    "CONTROL_ARTIFACTS",
+    "L4A_ARTIFACTS",
     "SECTION_TITLES",
+    "display_text",
+    "format_cell",
+    "format_open_gates",
+    "format_verdict_counts",
     "load_human_summary_facts",
     "project_human_summary",
+    "project_human_summary_facts",
+    "refresh_human_views",
     "render_human_summary",
     "write_human_summary",
 ]

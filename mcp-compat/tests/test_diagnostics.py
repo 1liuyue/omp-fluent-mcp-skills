@@ -24,6 +24,7 @@ class OperationReceiptDiagnosticsTest(unittest.IsolatedAsyncioTestCase):
             env = {
                 "OMP_ACTOR_ROLE": "cfd-runner",
                 "OMP_ACTIVE_HANDOFF_ID": "02-proposal-handoff",
+                "OMP_EPHEMERAL_RECEIPT_DIR": str(Path(directory) / "receipts"),
             }
             with patch.dict(os.environ, env):
                 async with lifecycle.track("run_code", cwd=directory) as finish:

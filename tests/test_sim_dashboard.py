@@ -3,13 +3,21 @@ from __future__ import annotations
 
 import io
 import json
-import sys
-import unittest
 from pathlib import Path
+import subprocess
+import sys
+import tempfile
+import unittest
+from unittest.mock import patch
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
+ROOT = Path(__file__).resolve().parents[1]
+for _path in (ROOT, ROOT / "scripts", ROOT / ".omp" / "skills" / "fluent-sim-flow" / "scripts"):
+    if str(_path) not in sys.path:
+        sys.path.insert(0, str(_path))
 
 import sim_dashboard_server as srv
+from omp_platform.human_summary import render_human_summary
+from omp_platform.run_index import rebuild_run_index
 
 
 class _DummyHandler:
@@ -37,6 +45,256 @@ class _DummyHandler:
         obj.end_headers = end_headers
         obj.do_GET()
         return status_holder["code"], headers, obj.wfile.getvalue()
+
+
+def _write_json(path: Path, payload: object) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps(payload, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+
+
+def _make_new_layout_run(
+    base: Path,
+    project: str,
+    run_name: str,
+    *,
+    gates: list[dict[str, object]] | None = None,
+    declared: list[str] | None = None,
+    current_version: str = "v2",
+    events: str | None = None,
+) -> Path:
+    run_dir = (
+        base / "runs" / run_name
+        if project == srv.ROOT_PROJECT
+        else base / "projects" / project / "runs" / run_name
+    )
+    evidence = run_dir / ".evidence"
+    evidence.mkdir(parents=True, exist_ok=True)
+    _write_json(
+        evidence / "run.json",
+        {
+            "schema_version": 4,
+            "run_id": run_name,
+            "created_utc": "2026-12-13T05:20:00Z",
+            "mode": "resume",
+            "objective": {"decision": f"parity evidence for {run_name}", "deliverables": []},
+            "authorization": {
+                "mutations": ["append evidence files"],
+                "session_ownership": "owned",
+                "exit_permission": False,
+            },
+            "status": "framed",
+            "gates_declared": declared if declared is not None else ["mesh", "delivery"],
+            "inputs": [],
+        },
+    )
+    _write_json(
+        evidence / "gates.json",
+        {
+            "contract_revision": 4,
+            "gates": gates
+            if gates is not None
+            else [
+                {
+                    "name": "mesh",
+                    "verdict": "EVIDENCE-COMPLETE",
+                    "reason": "measured mesh evidence",
+                    "evidence": [],
+                }
+            ],
+        },
+    )
+    _write_json(evidence / "outputs.json", {"outputs": [], "figures": []})
+    (evidence / "events.jsonl").write_text(
+        events
+        if events is not None
+        else json.dumps({"utc": "2026-12-13T05:20:01Z", "action": "init_run", "status": "success"}) + "\n",
+        encoding="utf-8",
+    )
+    _write_json(
+        evidence / "current.json",
+        {
+            "schema": "run-layout/1",
+            "result_version": current_version,
+            "status": "pending-signoff",
+        },
+    )
+    _write_json(
+        evidence / "manifest.json",
+        {"schema": "run-layout/1", "current": {"result_version": current_version}, "artifacts": {}},
+    )
+    return run_dir
+
+
+class DashboardProjectionAdapterTest(unittest.TestCase):
+    def _detail(self, handler_cls, project: str, run_id: str) -> dict:
+        status, _, body = _DummyHandler.dispatch(handler_cls, f"/api/runs/{project}/{run_id}")
+        self.assertEqual(status, 200, body)
+        return json.loads(body.decode("utf-8"))
+
+    def test_new_layout_and_root_runs_are_discovered_and_readable(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            base = Path(tmp)
+            project_run = _make_new_layout_run(base, "demo", "new-layout-1213-0520")
+            root_run = _make_new_layout_run(base, srv.ROOT_PROJECT, "root-run-1213-0530")
+            handler_cls = srv.make_handler(base, srv.WEB_DIR)
+
+            status, _, body = _DummyHandler.dispatch(handler_cls, "/api/runs")
+            self.assertEqual(status, 200)
+            runs = json.loads(body.decode("utf-8"))["runs"]
+            self.assertEqual(
+                {(row["project"], row["run_id"]) for row in runs},
+                {("demo", project_run.name), (srv.ROOT_PROJECT, root_run.name)},
+            )
+            for project, run_id in (("demo", project_run.name), (srv.ROOT_PROJECT, root_run.name)):
+                detail = self._detail(handler_cls, project, run_id)
+                self.assertEqual(detail["human_summary"]["current"]["result_version"], "v2")
+                self.assertTrue(detail["human_summary"]["evidence"]["status"])
+                status_signoff, _, _ = _DummyHandler.dispatch(
+                    handler_cls, f"/api/signoff/{project}/{run_id}"
+                )
+                self.assertEqual(status_signoff, 200)
+
+            root_detail = self._detail(handler_cls, srv.ROOT_PROJECT, root_run.name)
+            self.assertEqual(root_detail["run"]["run_id"], root_run.name)
+
+    def test_fingerprint_tracks_current_manifest_and_consumed_controls(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            base = Path(tmp)
+            run_dir = _make_new_layout_run(base, "demo", "fingerprint-1213-0600")
+            evidence = run_dir / ".evidence"
+            handler_cls = srv.make_handler(base, srv.WEB_DIR)
+            detail = self._detail(handler_cls, "demo", run_dir.name)
+            fingerprint = detail["fingerprint"]
+
+            mutations = [
+                (
+                    evidence / "current.json",
+                    {"schema": "run-layout/1", "result_version": "v2", "status": "signed"},
+                ),
+                (
+                    evidence / "manifest.json",
+                    {
+                        "schema": "run-layout/1",
+                        "current": {"result_version": "v2"},
+                        "artifacts": {"mesh": {"path": "derived/mesh.json", "sha256": "abc"}},
+                    },
+                ),
+                (
+                    evidence / "gates.json",
+                    {
+                        "contract_revision": 4,
+                        "gates": [
+                            {
+                                "name": "mesh",
+                                "verdict": "EVIDENCE-COMPLETE",
+                                "reason": "changed reason",
+                                "evidence": [],
+                            }
+                        ],
+                    },
+                ),
+                (evidence / "outputs.json", {"outputs": [{"path": "results/v2/tables/x.csv"}], "figures": []}),
+            ]
+            for path, payload in mutations:
+                _write_json(path, payload)
+                refreshed = self._detail(handler_cls, "demo", run_dir.name)
+                self.assertNotEqual(fingerprint, refreshed["fingerprint"], path.name)
+                fingerprint = refreshed["fingerprint"]
+
+            with (evidence / "events.jsonl").open("a", encoding="utf-8") as handle:
+                handle.write(json.dumps({"action": "complete_post", "status": "success"}) + "\n")
+            refreshed = self._detail(handler_cls, "demo", run_dir.name)
+            self.assertNotEqual(fingerprint, refreshed["fingerprint"])
+
+    def test_detail_and_signoff_share_one_projection(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            base = Path(tmp)
+            run_dir = _make_new_layout_run(base, "demo", "shared-1213-0610")
+            handler_cls = srv.make_handler(base, srv.WEB_DIR)
+
+            detail = self._detail(handler_cls, "demo", run_dir.name)
+            status, _, body = _DummyHandler.dispatch(
+                handler_cls, f"/api/signoff/demo/{run_dir.name}"
+            )
+            self.assertEqual(status, 200)
+            signoff = json.loads(body.decode("utf-8"))
+            self.assertEqual(detail["signoff"], signoff["signoff"])
+            self.assertEqual(detail["fingerprint"], signoff["fingerprint"])
+            for key in ("overall_verdict", "missing_gates", "evidence_status", "current"):
+                self.assertEqual(detail["human_summary"][key], signoff["human_summary"][key])
+
+    def test_detail_projection_is_built_once_per_read(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            base = Path(tmp)
+            run_dir = _make_new_layout_run(base, "demo", "once-1213-0620")
+            with patch.object(srv, "_build_run_detail", wraps=srv._build_run_detail) as build:
+                detail = srv.load_run_detail("demo", run_dir.name, base)
+            self.assertIsNotNone(detail)
+            self.assertEqual(build.call_count, 1)
+
+    def test_readme_index_cli_and_dashboard_agree(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            base = Path(tmp)
+            run_dir = _make_new_layout_run(
+                base,
+                "demo",
+                "parity-1213-0630",
+                current_version="v2",
+                events="not-json\n"
+                + json.dumps({"action": "init_run", "status": "success"})
+                + "\n",
+            )
+            handler_cls = srv.make_handler(base, srv.WEB_DIR)
+            dashboard = self._detail(handler_cls, "demo", run_dir.name)["human_summary"]
+
+            readme = render_human_summary(run_dir)
+            runs_dir = base / "projects" / "demo" / "runs"
+            index_path = rebuild_run_index(runs_dir)
+            cli = subprocess.run(
+                [
+                    sys.executable,
+                    str(ROOT / ".omp" / "skills" / "fluent-sim-flow" / "scripts" / "run_summary.py"),
+                    str(run_dir),
+                    "--json",
+                ],
+                capture_output=True,
+                text=True,
+                encoding="utf-8",
+                timeout=60,
+            )
+            self.assertEqual(cli.returncode, 0, cli.stderr)
+            cli_summary = json.loads(cli.stdout)
+
+            for key in ("overall_verdict", "missing_gates", "evidence_status"):
+                self.assertEqual(cli_summary[key], dashboard[key], key)
+            self.assertEqual(
+                cli_summary["current"]["result_version"],
+                dashboard["current"]["result_version"],
+            )
+            self.assertEqual(cli_summary["event_count"], 1)
+
+            self.assertIn(f"- Overall verdict: `{dashboard['overall_verdict']}`", readme)
+            self.assertIn(f"- Evidence status: `{dashboard['evidence_status']}`", readme)
+            self.assertIn(
+                f"- Missing declared gates: {', '.join(dashboard['missing_gates']) or '无'}",
+                readme,
+            )
+            self.assertIn(
+                f"- 当前 Result Version: `{dashboard['current']['result_version']}`", readme
+            )
+            self.assertIn("事件数: 1", readme)
+
+            rows = [
+                line
+                for line in index_path.read_text(encoding="utf-8").splitlines()
+                if line.startswith("| ") and run_dir.name in line
+            ]
+            self.assertEqual(len(rows), 1, index_path.read_text(encoding="utf-8"))
+            self.assertIn(f"overall={dashboard['overall_verdict']}", rows[0])
+            self.assertIn(f"evidence={dashboard['evidence_status']}", rows[0])
+            self.assertIn(
+                f"missing={','.join(dashboard['missing_gates']) or '无'}", rows[0]
+            )
 
 
 class SimDashboardServerTest(unittest.TestCase):

@@ -1463,7 +1463,10 @@ class ApprovedTransaction:
                     readback_matches=True,
                     checkpoint=checkpoint,
                     rollback=rollback,
-                    detail=dict(getattr(verification, "detail", {}) or {}),
+                    detail={
+                        **await self._operation_detail(operation),
+                        **dict(getattr(verification, "detail", {}) or {}),
+                    },
                 )
 
         # The grant must still authorize the run at the moment the write is committed.

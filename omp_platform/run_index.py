@@ -2,29 +2,30 @@
 
 The index is derived only from existing run evidence. Historical folder names
 are preserved verbatim; no run directory is renamed, moved or rewritten.
+Manual status/summary overrides live in a structured sidecar, never in the
+Markdown table, so special characters and newlines survive a rebuild.
 """
 from __future__ import annotations
 
 from datetime import datetime, timezone
+import json
 from pathlib import Path
 import re
 from typing import Any, Iterable
 
-from .evidence_io import RunArtifactStore, atomic_write_text
-from .gate_evaluator import gate_state
+from .evidence_io import atomic_write_json, atomic_write_text
 from .human_summary import (
-    _cell,
-    _gate_entries,
-    _open_gate_text,
-    _output_groups,
-    _read_events,
-    _read_json,
-    _text,
-    _uninspected_groups,
-    _verdict_counts,
+    display_text,
+    format_cell,
+    format_open_gates,
+    format_verdict_counts,
+    load_human_summary_facts,
+    project_human_summary_facts,
+    refresh_human_views,
 )
 
 INDEX_NAME = "INDEX.md"
+OVERRIDES_NAME = "INDEX.overrides.json"
 HEADERS = (
     "Run 文件夹",
     "Case/Task",
@@ -82,87 +83,67 @@ def _case_task(folder: str, run: dict[str, Any]) -> str:
 
 
 def _derived_summary(
-    store: RunArtifactStore,
-    run: dict[str, Any],
-    manifest: dict[str, Any],
-    gates: list[dict[str, Any]],
-    groups: list[tuple[str, dict[str, Any]]],
-    events: list[dict[str, Any]],
-    state: dict[str, Any],
+    run: dict[str, Any], manifest: dict[str, Any], summary: dict[str, Any]
 ) -> str:
-    manifest_current = manifest.get("current") if isinstance(manifest.get("current"), dict) else {}
-    version = str(
-        _read_json(store, "current.json").get("result_version")
-        or manifest_current.get("result_version")
-        or store.current_version
-    )
-    uninspected = len(_uninspected_groups(groups))
     parts = [
-        f"result={version}",
-        f"overall={state['overall']}",
-        f"open={_open_gate_text(state['closure']['open_gates'])}",
-        f"gates[{_verdict_counts(gates)}]",
-        f"outputs={len([entry for group, entry in groups if group == 'outputs'])}",
-        f"figures={len([entry for group, entry in groups if group == 'figures'])}",
-        f"uninspected={uninspected}",
-        f"events={len(events)}",
+        f"result={summary['current']['result_version']}",
+        f"overall={summary['overall_verdict']}",
+        f"open={format_open_gates(summary['closure']['open_gates'])}",
+        f"gates[{format_verdict_counts(summary['gates'])}]",
+        f"evidence={summary['evidence_status']}",
+        f"missing={','.join(summary['missing_gates']) or '无'}",
+        f"outputs={summary['output_count']}",
+        f"figures={summary['figure_count']}",
+        f"uninspected={len(summary['uninspected_outputs']) + len(summary['uninspected_figures'])}",
+        f"events={summary['event_count']}",
     ]
-    if events:
-        parts.append(f"last={events[-1].get('action') or 'unknown'}")
+    last = summary.get("last_event")
+    if isinstance(last, dict) and last:
+        parts.append(f"last={last.get('action') or 'unknown'}")
     migration = str(run.get("migration_source") or manifest.get("migration_source") or "")
     if migration:
         parts.append(f"migration={migration}")
     return "; ".join(parts)
 
 
-def _row_from_run(
-    run_dir: Path,
-    *,
-    status: Any = None,
-    summary: Any = None,
-) -> dict[str, str]:
-    store = RunArtifactStore(run_dir)
-    run = _read_json(store, "run.json")
-    gates_doc = _read_json(store, "gates.json")
-    outputs_doc = _read_json(store, "outputs.json")
-    current = _read_json(store, "current.json")
-    manifest = _read_json(store, "manifest.json")
-    events = _read_events(store)
-
-    gates = _gate_entries(gates_doc)
-    groups = _output_groups(outputs_doc)
-    declared = run.get("gates_declared") if isinstance(run.get("gates_declared"), list) else None
-    state = gate_state(gates, declared=declared)
-    manifest_current = manifest.get("current") if isinstance(manifest.get("current"), dict) else {}
-    status_value = status if status is not None else (
-        current.get("status") or manifest_current.get("status") or run.get("status") or "UNKNOWN"
-    )
-    summary_value = summary if summary is not None else _derived_summary(
-        store, run, manifest, gates, groups, events, state
-    )
+def _row_from_run(run_dir: Path, *, override: dict[str, str] | None = None) -> dict[str, str]:
+    facts = load_human_summary_facts(run_dir)
+    summary = project_human_summary_facts(facts)
+    run = facts.get("run") if isinstance(facts.get("run"), dict) else {}
+    manifest = facts.get("manifest") if isinstance(facts.get("manifest"), dict) else {}
+    manual = override if isinstance(override, dict) else {}
+    status_value = manual.get("status")
+    if status_value is None:
+        status_value = summary["current"]["status"] or "UNKNOWN"
+    summary_value = manual.get("summary")
+    if summary_value is None:
+        summary_value = _derived_summary(run, manifest, summary)
     return {
         "folder": run_dir.name,
         "case_task": _case_task(run_dir.name, run),
         "created": _created_utc(run, run_dir),
         "mode": str(run.get("mode") or "UNKNOWN"),
-        "status": _text(status_value),
-        "verdict": state["overall"],
-        "summary": _text(summary_value),
+        "status": display_text(status_value),
+        "verdict": summary["overall_verdict"],
+        "summary": display_text(summary_value),
     }
 
 
-def _fallback_row(run_dir: Path, *, status: Any, summary: Any) -> dict[str, str]:
+def _fallback_row(run_dir: Path, *, override: dict[str, str] | None = None) -> dict[str, str]:
     created = datetime.fromtimestamp(run_dir.stat().st_mtime, tz=timezone.utc).strftime(
         "%Y-%m-%dT%H:%M:%SZ"
     )
+    manual = override if isinstance(override, dict) else {}
+    status = manual.get("status")
+    summary = manual.get("summary")
     return {
         "folder": run_dir.name,
         "case_task": _case_task(run_dir.name, {}),
         "created": created,
         "mode": "UNKNOWN",
-        "status": _text(status if status is not None else "UNKNOWN"),
+        "status": display_text(status if status is not None else "UNKNOWN"),
         "verdict": "UNKNOWN",
-        "summary": _text(summary if summary is not None else "无 run.json，未读取证据"),
+        "summary": display_text(summary if summary is not None else "无 run.json，未读取证据"),
     }
 
 
@@ -220,6 +201,39 @@ def _parse_index(path: Path) -> dict[str, dict[str, str]]:
     return rows
 
 
+def _read_overrides(runs_dir: Path) -> dict[str, dict[str, str]]:
+    path = runs_dir / OVERRIDES_NAME
+    try:
+        payload = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError, TypeError):
+        return {}
+    entries = payload.get("runs") if isinstance(payload, dict) else None
+    if not isinstance(entries, dict):
+        return {}
+    rows: dict[str, dict[str, str]] = {}
+    for folder, entry in entries.items():
+        if not isinstance(folder, str) or not isinstance(entry, dict):
+            continue
+        clean = {
+            key: entry[key]
+            for key in ("status", "summary")
+            if isinstance(entry.get(key), str)
+        }
+        if clean:
+            rows[folder] = clean
+    return rows
+
+
+def _write_overrides(runs_dir: Path, overrides: dict[str, dict[str, str]]) -> Path:
+    target = runs_dir / OVERRIDES_NAME
+    payload = {
+        "schema": "run-index-overrides/1",
+        "runs": {folder: dict(overrides[folder]) for folder in sorted(overrides)},
+    }
+    # omp-portable-adapter: the runs-root override sidecar is a portable human index, not run evidence.
+    return atomic_write_json(target, payload)
+
+
 def _render_index(rows: Iterable[dict[str, str]]) -> str:
     ordered = sorted(rows, key=lambda row: (_created_key(row.get("created")), row.get("folder", "")))
     lines = [
@@ -231,7 +245,7 @@ def _render_index(rows: Iterable[dict[str, str]]) -> str:
         "| " + " | ".join("---" for _ in HEADERS) + " |",
     ]
     for row in ordered:
-        lines.append("| " + " | ".join(_cell(row.get(key, "")) for key in ROW_KEYS) + " |")
+        lines.append("| " + " | ".join(format_cell(row.get(key, "")) for key in ROW_KEYS) + " |")
     return "\n".join(lines) + "\n"
 
 
@@ -241,53 +255,73 @@ def _write_index(runs_dir: Path, rows: Iterable[dict[str, str]]) -> Path:
     return atomic_write_text(target, _render_index(rows))
 
 
-def _discover_rows(runs_dir: Path) -> dict[str, dict[str, str]]:
+def _discover_rows(
+    runs_dir: Path, overrides: dict[str, dict[str, str]] | None = None
+) -> dict[str, dict[str, str]]:
     rows: dict[str, dict[str, str]] = {}
     if not runs_dir.is_dir():
         return rows
+    manual = overrides if isinstance(overrides, dict) else {}
     for child in sorted(runs_dir.iterdir()):
         if child.is_dir() and _has_run_marker(child):
-            rows[child.name] = _row_from_run(child)
+            rows[child.name] = _row_from_run(child, override=manual.get(child.name))
     return rows
 
 
 def rebuild_run_index(runs_dir: str | Path) -> Path:
     """Rebuild INDEX.md from every direct child run of ``runs_dir``."""
     base = Path(runs_dir).expanduser().resolve()
-    return _write_index(base, _discover_rows(base).values())
+    return _write_index(base, _discover_rows(base, _read_overrides(base)).values())
 
 
 def upsert_run_index(
     runs_dir: str | Path,
-    run_dir: str | Path | None = None,
+    run_dir: str | Path,
     status: Any = None,
     summary: Any = None,
 ) -> Path:
-    """Refresh one run row without duplicates, preserving other historical rows."""
+    """Refresh exactly one run row; other historical rows and overrides are preserved."""
     base = Path(runs_dir).expanduser().resolve()
-    target = base / INDEX_NAME
-    rows = _parse_index(target)
-    rows.update(_discover_rows(base))
+    child = Path(run_dir).expanduser()
+    if not child.is_absolute():
+        child = base / child
+    child = child.resolve()
+    if child.parent != base:
+        by_name = (base / child.name).resolve()
+        if by_name.parent == base and by_name.is_dir():
+            child = by_name
+    if child.parent != base or not child.is_dir():
+        raise ValueError(f"run_dir must be a direct child run of {base}: {run_dir}")
 
-    if run_dir is not None:
-        child = Path(run_dir).expanduser()
-        child = (base / child if not child.is_absolute() else child).resolve()
-        if child.parent != base:
-            by_name = (base / child.name).resolve()
-            if by_name.is_dir() and by_name.parent == base:
-                child = by_name
-        if child.parent == base and child.is_dir():
-            if _has_run_marker(child):
-                row = _row_from_run(child)
-            else:
-                row = _fallback_row(child, status=status, summary=summary)
-            if status is not None:
-                row["status"] = _text(status)
-            if summary is not None:
-                row["summary"] = _text(summary)
-            rows[child.name] = row
+    rows = _parse_index(base / INDEX_NAME)
+    overrides = _read_overrides(base)
+    entry = dict(overrides.get(child.name) or {})
+    changed = False
+    if status is not None:
+        entry["status"] = display_text(status)
+        changed = True
+    if summary is not None:
+        entry["summary"] = display_text(summary)
+        changed = True
+    if entry:
+        overrides[child.name] = entry
+    else:
+        overrides.pop(child.name, None)
+    if changed:
+        _write_overrides(base, overrides)
 
+    if _has_run_marker(child):
+        rows[child.name] = _row_from_run(child, override=entry or None)
+    else:
+        rows[child.name] = _fallback_row(child, override=entry or None)
     return _write_index(base, rows.values())
 
 
-__all__ = ["HEADERS", "INDEX_NAME", "rebuild_run_index", "upsert_run_index"]
+__all__ = [
+    "HEADERS",
+    "INDEX_NAME",
+    "OVERRIDES_NAME",
+    "rebuild_run_index",
+    "refresh_human_views",
+    "upsert_run_index",
+]
