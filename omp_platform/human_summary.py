@@ -5,17 +5,26 @@ so new layout and legacy runs use the same access seam. It never infers physical
 quantities: every value shown comes from run.json, gates.json, outputs.json,
 events.jsonl, current.json or manifest.json. The overall verdict and open gates
 come from the gate projection kernel, so this view cannot drift from the
-validator's closure.
+validator's closure. The same module is the Evidence Store facade for the
+portable Human Summary projection consumed by the CLI and dashboards.
 """
 from __future__ import annotations
 
 import json
 from pathlib import Path
+import sys
 from typing import Any
 
 from .evidence_io import RunArtifactStore
 from .gate_evaluator import gate_state
 from .verdicts import EVIDENCE_COMPLETE, NOT_APPLICABLE, PASS, UNKNOWN
+
+_ROOT = Path(__file__).resolve().parents[1]
+_SKILL_SCRIPTS = _ROOT / ".omp" / "skills" / "fluent-sim-flow" / "scripts"
+if str(_SKILL_SCRIPTS) not in sys.path:
+    sys.path.insert(0, str(_SKILL_SCRIPTS))
+
+import summary_projection  # noqa: E402
 
 SECTION_TITLES = (
     "## 1. 本轮任务与授权",
@@ -213,6 +222,88 @@ def _migration_facts(
     digest = _first(run.get("migration_source_sha256"), manifest.get("migration_source_sha256"))
     migrated_utc = _first(run.get("migrated_utc"), manifest.get("migrated_utc"))
     return source, digest, migrated_utc
+
+
+def _artifact_fact(read: Any) -> dict[str, Any]:
+    return {"status": read.status, "error": read.error}
+
+
+def load_human_summary_facts(run_dir: str | Path) -> dict[str, Any]:
+    """Load one run's control artifacts and receipts as projection facts; read-only."""
+    store = RunArtifactStore(run_dir)
+    artifacts: dict[str, dict[str, Any]] = {}
+    docs: dict[str, Any] = {}
+    events_text: str | None = None
+    for name in summary_projection.CONTROL_ARTIFACTS:
+        if name.endswith(".jsonl"):
+            read = store.read_text(name)
+            artifacts[name] = _artifact_fact(read)
+            events_text = read.data if read.ok else None
+        else:
+            read = store.read_json(name)
+            artifacts[name] = _artifact_fact(read)
+            if read.ok:
+                docs[name[:-5]] = read.data
+    run = docs.get("run") if isinstance(docs.get("run"), dict) else {}
+    adapters: list[dict[str, Any]] = []
+    for adapter in run.get("adapters") or []:
+        if not isinstance(adapter, dict):
+            continue
+        receipt = adapter.get("probe_evidence")
+        try:
+            present = bool(receipt) and store.path_for(str(receipt)).is_file()
+        except (OSError, ValueError):
+            present = False
+        adapters.append({
+            "id": adapter.get("id", "?"),
+            "inventory_names": adapter.get("inventory_names"),
+            "probe_present": present,
+        })
+    review_read = store.read_json("reviews/review_summary.json")
+    review = review_read.data if review_read.ok and isinstance(review_read.data, dict) else None
+    # The kernel owns receipt display normalization, so both adapters pass raw payloads.
+    from .l4a_artifacts import L4A_PRODUCER_ARTIFACTS
+
+    l4a: dict[str, dict[str, Any]] = {}
+    for filename in L4A_PRODUCER_ARTIFACTS:
+        read = store.read_json(f"derived/{filename}")
+        if read.ok and isinstance(read.data, dict):
+            l4a[filename] = read.data
+    manifest = docs.get("manifest") if isinstance(docs.get("manifest"), dict) else {}
+    metadata = manifest.get("artifacts") if isinstance(manifest.get("artifacts"), dict) else {}
+    entries = [
+        entry for entry in metadata.values()
+        if isinstance(entry, dict) and entry.get("kind") == "receipt"
+    ]
+    latest = summary_projection.latest_error_receipt(entries)
+    body = None
+    if latest is not None:
+        read = store.read_json(str(latest.get("path") or ""))
+        body = read.data if read.ok and isinstance(read.data, dict) else None
+    return {
+        "run_dir": str(store.run_dir),
+        "layout": "legacy" if store.layout.legacy else "evidence",
+        "default_version": store.layout.current_version,
+        "structural": not isinstance(docs.get("run"), dict),
+        "artifacts": artifacts,
+        "run": docs.get("run"),
+        "gates": docs.get("gates"),
+        "outputs": docs.get("outputs"),
+        "current": docs.get("current"),
+        "manifest": docs.get("manifest"),
+        "events_text": events_text,
+        "adapter_evidence": adapters,
+        "review": review,
+        "review_audit_trail": store.path_for("reviews/decision_audit_trail.md").is_file(),
+        "l4a_receipts": l4a,
+        "error_receipts": entries,
+        "latest_error_receipt": body,
+    }
+
+
+def project_human_summary(run_dir: str | Path) -> dict[str, Any]:
+    """Project one run's evidence into the shared Human Summary; read-only."""
+    return summary_projection.project(load_human_summary_facts(run_dir))
 
 
 def render_human_summary(run_dir: str | Path) -> str:
@@ -464,4 +555,10 @@ def write_human_summary(run_dir: str | Path) -> Path:
     return store.write_text_atomic("README.md", render_human_summary(run_dir))
 
 
-__all__ = ["SECTION_TITLES", "render_human_summary", "write_human_summary"]
+__all__ = [
+    "SECTION_TITLES",
+    "load_human_summary_facts",
+    "project_human_summary",
+    "render_human_summary",
+    "write_human_summary",
+]

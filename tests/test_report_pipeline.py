@@ -96,7 +96,8 @@ class RunSummaryTests(unittest.TestCase):
             data = json.loads(proc.stdout)
             self.assertEqual(data["run_id"], "test-run")
             self.assertEqual(data["mode"], "audit")
-            self.assertIn(data["overall_verdict"], ("PASS", "EVIDENCE-COMPLETE", "FAIL", "FAIL-ACCEPTED", "UNKNOWN", "BLOCKED"))
+            self.assertEqual(data["schema"], "human-summary/1")
+            self.assertIn(data["overall_verdict"], ("PASS", "UNCLOSED", "FAIL"))
 
     def test_human_output_contains_verdict(self):
         with tempfile.TemporaryDirectory() as td:
@@ -105,21 +106,24 @@ class RunSummaryTests(unittest.TestCase):
             self.assertEqual(proc.returncode, 0, proc.stderr)
             self.assertIn("Overall verdict:", proc.stdout)
 
-    def test_accepted_failure_is_not_reported_as_unknown(self):
-        sys.path.insert(0, str(SCRIPTS))
-        from run_summary import _overall_verdict
-
+    def test_accepted_failure_stays_accepted_but_open(self):
+        with tempfile.TemporaryDirectory() as td:
+            run_dir = _make_minimal_run(Path(td))
+            (run_dir / "gates.json").write_text(json.dumps({
+                "contract_revision": 4,
+                "gates": [{
+                    "name": "delivery",
+                    "verdict": "FAIL-ACCEPTED",
+                    "reason": "accepted with consequence",
+                    "evidence": [],
+                }],
+            }), encoding="utf-8")
+            proc = _run(str(SUMMARY), str(run_dir), "--json")
+            data = json.loads(proc.stdout)
+        self.assertEqual(data["overall_verdict"], "UNCLOSED")
         self.assertEqual(
-            _overall_verdict([{"verdict": "FAIL-ACCEPTED"}, {"verdict": "PASS"}]),
-            "FAIL-ACCEPTED",
-        )
-        self.assertEqual(
-            _overall_verdict([{"verdict": "FAIL-ACCEPTED"}, {"verdict": "UNKNOWN"}]),
-            "UNKNOWN",
-        )
-        self.assertEqual(
-            _overall_verdict([{"verdict": "FAIL"}, {"verdict": "FAIL-ACCEPTED"}]),
-            "FAIL",
+            data["closure"]["open_gates"],
+            [{"name": "delivery", "verdict": "FAIL-ACCEPTED"}],
         )
     def test_missing_run_json_fails(self):
         proc = _run(str(SUMMARY), "/nonexistent/run")
