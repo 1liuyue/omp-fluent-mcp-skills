@@ -20,7 +20,7 @@ def _recipe(fig_id: str, archetype: str, panels: int) -> dict:
     return {"fig_id": fig_id, "archetype": archetype, "panels": [{"kind": "visual"} for _ in range(panels)]}
 
 
-def _entry(archetype: str, panels: int, *, method: str = "agent-panel-review-100pct", items=None) -> dict:
+def _entry(archetype: str, panels: int, *, method: str = "operator-visual", items=None) -> dict:
     return {
         "archetype": archetype,
         "inspection_method": method,
@@ -68,6 +68,17 @@ class TestFigureAcceptance(unittest.TestCase):
         result = fa.evaluate(self.run_dir)
         self.assertFalse(result["submission_ready"])
         self.assertIn("acceptance.json", result["problems"][0])
+
+    def test_free_form_inspection_method_is_rejected(self) -> None:
+        self._write(
+            {
+                "fig01_mesh": _entry("hero_callout", 3, method="i-looked"),
+                "fig05_pitot": _entry("scheme_matrix", 8),
+            }
+        )
+        result = fa.evaluate(self.run_dir)
+        self.assertFalse(result["submission_ready"])
+        self.assertTrue(any("inspection_method must be one of" in problem for problem in result["problems"]))
 
     def test_receipt_only_method_is_rejected(self) -> None:
         self._write(
