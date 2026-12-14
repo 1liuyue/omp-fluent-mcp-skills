@@ -2,10 +2,12 @@
 from __future__ import annotations
 
 import json
+import math
 import os
 from pathlib import Path
 import shutil
 import tempfile
+from dataclasses import dataclass
 from typing import Any, Iterable
 
 
@@ -24,6 +26,47 @@ def _version_number(version: str) -> int:
         return int(str(version).lstrip("v"))
     except ValueError:
         return 0
+
+
+@dataclass(frozen=True)
+class ArtifactRead:
+    """Structured result of a typed artifact read.
+
+    ``status`` is one of the class constants below. ``data`` carries the decoded
+    value only when ``status == OK``; otherwise ``error`` explains the failure.
+    """
+
+    OK = "ok"
+    MISSING = "missing"
+    EMPTY = "empty"
+    INVALID_JSON = "invalid_json"
+    NON_FINITE = "non_finite"
+    PATH_ESCAPE = "path_escape"
+    INVALID_ENCODING = "invalid_encoding"
+
+    status: str
+    path: str | None = None
+    data: Any = None
+    error: str | None = None
+
+    @property
+    def ok(self) -> bool:
+        return self.status == self.OK
+
+
+class _NonFiniteJSON(ValueError):
+    """Internal marker distinguishing non-finite JSON constants from syntax errors."""
+
+
+def _contains_non_finite(value: Any) -> bool:
+    if isinstance(value, float):
+        return not math.isfinite(value)
+    if isinstance(value, dict):
+        return any(_contains_non_finite(item) for item in value.values())
+    if isinstance(value, (list, tuple)):
+        return any(_contains_non_finite(item) for item in value)
+    return False
+
 
 class RunLayout:
     """Resolve human-facing and machine-evidence paths for one run."""
@@ -59,15 +102,16 @@ class RunLayout:
         version = version or self.current_version
         return self.run_dir if self.legacy else self.evidence_dir / version
 
-    def evidence_path(self, filename: str, version: str | None = None) -> Path:
+    def evidence_path(self, filename: str, version: str | None = None, *, mkdir: bool = True) -> Path:
         if Path(filename).name != str(filename) or str(filename) in {".", ".."}:
             raise ValueError(f"evidence filename must be a plain filename: {filename!r}")
         base = self.version_dir(version)
         target = base / "derived" if self.legacy else base / "evidence"
-        target.mkdir(parents=True, exist_ok=True)
+        if mkdir:
+            target.mkdir(parents=True, exist_ok=True)
         return target / filename
 
-    def map_path(self, rel_path: str | Path, version: str | None = None) -> Path:
+    def map_path(self, rel_path: str | Path, version: str | None = None, *, mkdir: bool = True) -> Path:
         rel = Path(str(rel_path))
         if rel.is_absolute() or rel.drive or rel.root:
             raise ValueError(f"artifact path must be relative to run_dir: {rel_path!r}")
@@ -78,7 +122,7 @@ class RunLayout:
         if first in self.CONTROL_FILES:
             return self.evidence_dir / rel
         if first == "derived":
-            return self.evidence_path(Path(*rest), version)
+            return self.evidence_path(Path(*rest), version, mkdir=mkdir)
         if first == "raw":
             return self.version_dir(version) / "receipts" / Path(*rest)
         if first == "figures":
@@ -341,17 +385,209 @@ class RunArtifactStore:
         self.layout = RunLayout(self.run_dir)
         self._outputs: list[dict[str, Any]] = []
 
-    def path_for(self, rel_path: str | Path) -> Path:
+    def path_for(self, rel_path: str | Path, *, version: str | None = None) -> Path:
         """Resolve one run-relative artifact path and reject absolute or escaping paths."""
         rel = Path(str(rel_path))
         if rel.is_absolute() or rel.drive or rel.root:
             raise ValueError(f"artifact path must be relative to run_dir: {rel_path!r}")
-        target = self.layout.map_path(rel).resolve()
+        target = self.layout.map_path(rel, version, mkdir=False).resolve()
         try:
             target.relative_to(self.run_dir)
         except ValueError as exc:
             raise ValueError(f"artifact path escapes run_dir: {rel_path!r}") from exc
         return target
+
+    def _read_target(self, rel_path: str | Path) -> tuple[Path | None, str, ArtifactRead | None]:
+        """Resolve a read target without raising; return a structured path-escape result on failure."""
+        rel = Path(str(rel_path))
+        locator = rel.as_posix()
+        if rel.is_absolute() or rel.drive or rel.root:
+            return None, locator, ArtifactRead(
+                ArtifactRead.PATH_ESCAPE, locator, error="artifact path must be relative to run_dir"
+            )
+        try:
+            target = self.path_for(rel).resolve()
+        except ValueError as exc:
+            return None, locator, ArtifactRead(ArtifactRead.PATH_ESCAPE, locator, error=str(exc))
+        return target, locator, None
+
+    def read_text(self, rel_path: str | Path) -> ArtifactRead:
+        """Read one UTF-8 text artifact with structured missing/empty/escape results."""
+        target, locator, error = self._read_target(rel_path)
+        if error is not None:
+            return error
+        if target is None:
+            return ArtifactRead(ArtifactRead.PATH_ESCAPE, locator, error="artifact path escapes run_dir")
+        if not target.is_file():
+            return ArtifactRead(ArtifactRead.MISSING, locator, error="artifact file does not exist")
+        raw = target.read_bytes()
+        if not raw:
+            return ArtifactRead(ArtifactRead.EMPTY, locator, error="artifact file is empty")
+        try:
+            text = raw.decode("utf-8")
+        except UnicodeDecodeError as exc:
+            return ArtifactRead(
+                ArtifactRead.INVALID_ENCODING, locator, error=f"artifact is not valid UTF-8: {exc}"
+            )
+        return ArtifactRead(ArtifactRead.OK, locator, data=text)
+
+    def _parse_json(self, text: str, locator: str) -> ArtifactRead:
+        def reject_constant(value: str) -> Any:
+            raise _NonFiniteJSON(value)
+
+        try:
+            data = json.loads(text, parse_constant=reject_constant)
+        except _NonFiniteJSON as exc:
+            return ArtifactRead(
+                ArtifactRead.NON_FINITE, locator, error=f"non-finite JSON constant: {exc}"
+            )
+        except (json.JSONDecodeError, ValueError) as exc:
+            return ArtifactRead(ArtifactRead.INVALID_JSON, locator, error=f"invalid JSON: {exc}")
+        if _contains_non_finite(data):
+            return ArtifactRead(ArtifactRead.NON_FINITE, locator, error="non-finite float in JSON")
+        return ArtifactRead(ArtifactRead.OK, locator, data=data)
+
+    def read_json(self, rel_path: str | Path) -> ArtifactRead:
+        """Read one strict JSON artifact with structured failure results."""
+        text = self.read_text(rel_path)
+        if not text.ok:
+            return text
+        return self._parse_json(text.data, str(text.path))
+
+    def read_jsonl(self, rel_path: str | Path) -> ArtifactRead:
+        """Read one finite JSONL artifact as a list of records with structured results."""
+        text = self.read_text(rel_path)
+        if not text.ok:
+            return text
+        lines = [line for line in str(text.data).splitlines() if line.strip()]
+        if not lines:
+            return ArtifactRead(ArtifactRead.EMPTY, text.path, error="no JSONL records")
+        records: list[Any] = []
+        for line in lines:
+            parsed = self._parse_json(line, str(text.path))
+            if not parsed.ok:
+                return parsed
+            records.append(parsed.data)
+        return ArtifactRead(ArtifactRead.OK, text.path, data=records)
+
+    def commit_artifact(
+        self,
+        rel_path: str | Path,
+        payload: Any,
+        *,
+        canonical_id: str,
+        kind: str = "artifact",
+        step: str = "unknown",
+        producer: str = "unknown",
+        sources: Iterable[str] = (),
+        metric_ids: Iterable[str] = (),
+        units: str = "1",
+        inspected: bool = False,
+        version: str | None = None,
+        new_version: bool = False,
+        format: str = "json",
+    ) -> dict[str, Any]:
+        """Atomically write one artifact and register it in the run's evidence.
+
+        The artifact lands in the current Result Version, or in a freshly
+        allocated one when ``new_version`` is set. The artifact bytes are written
+        first, then the outputs index and manifest are registered, and only then
+        is ``current.json`` advanced to the new version. Any failure therefore
+        leaves the current Result Version unchanged. Legacy runs are read-only
+        and are rejected.
+        """
+        if self.layout.legacy:
+            raise ValueError("legacy runs are read-only; commit_artifact is unavailable")
+        if format not in {"json", "text", "jsonl"}:
+            raise ValueError(f"unsupported artifact format: {format!r}")
+        locator = Path(str(rel_path)).as_posix()
+        current = self.layout.current_version
+        if new_version:
+            target_version = self.layout.next_version()
+        elif version is None:
+            target_version = current
+        elif _version_number(version) < _version_number(current):
+            raise ValueError(
+                f"refusing to commit artifact to an older result version: {current} -> {version}"
+            )
+        else:
+            target_version = version
+
+        # 1. Write the artifact into the target version first. A rejected payload
+        #    (for example non-finite JSON) raises here, before any registration or
+        #    current.json mutation, so the run's current Result Version is untouched.
+        physical = self.path_for(rel_path, version=target_version)
+        if format == "json":
+            atomic_write_json(physical, payload)
+        elif format == "jsonl":
+            lines = [json.dumps(record, ensure_ascii=False, allow_nan=False) for record in payload]
+            _atomic_write_text(physical, "".join(f"{line}\n" for line in lines))
+        else:
+            _atomic_write_text(physical, str(payload))
+
+        # 2. Register the outputs entry next. A corrupt outputs.json fails closed
+        #    here before the manifest is touched, and its bytes are preserved.
+        output_entry: dict[str, Any] = {
+            "kind": kind,
+            "path": locator,
+            "producer": producer,
+            "sources": list(sources),
+            "metric_ids": list(metric_ids),
+            "units": units,
+            "inspected": bool(inspected),
+        }
+        self._persist_output(output_entry)
+        self._outputs.append(output_entry)
+
+        # 3. Register the manifest entry.
+        entry = self.layout.register_artifact(
+            canonical_id,
+            rel_path,
+            kind=kind,
+            step=step,
+            producer=producer,
+            sources=sources,
+            inspected=inspected,
+            version=target_version,
+        )
+
+        # 4. Advance the current Result Version last, after every write succeeded.
+        if target_version != current:
+            self.layout.create_version(target_version)
+            self.layout.write_current(target_version, signoff_status="pending-signoff")
+        return {
+            "path": locator,
+            "physical_path": physical.relative_to(self.run_dir).as_posix(),
+            "sha256": entry["sha256"],
+            "result_version": target_version,
+            "canonical_id": canonical_id,
+        }
+
+    def _persist_output(self, entry: dict[str, Any]) -> None:
+        """Append one output entry to outputs.json, deduplicated by locator.
+
+        A missing outputs.json initializes a fresh document. Any existing file
+        that is empty, invalid or carries non-finite values fails closed so the
+        committed evidence is never reset to an empty document.
+        """
+        path = self.layout.control_path("outputs.json")
+        read = self.read_json("outputs.json")
+        if read.status == ArtifactRead.MISSING:
+            doc: dict[str, Any] = {}
+        elif not read.ok:
+            raise ValueError(
+                f"refusing to overwrite unreadable outputs.json ({read.status}): {read.error}"
+            )
+        elif not isinstance(read.data, dict):
+            raise ValueError("outputs.json must contain a JSON object")
+        else:
+            doc = dict(read.data)
+        outputs = doc.get("outputs")
+        outputs = [item for item in outputs if isinstance(item, dict)] if isinstance(outputs, list) else []
+        outputs = [item for item in outputs if item.get("path") != entry["path"]]
+        outputs.append(dict(entry))
+        doc["outputs"] = outputs
+        atomic_write_json(path, doc)
 
     def write_json(self, rel_path: str | Path, payload: Any) -> Path:
         """Atomically persist one finite JSON artifact at a run-relative path."""

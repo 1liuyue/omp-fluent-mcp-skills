@@ -21,7 +21,7 @@ from pathlib import Path
 from typing import Any
 
 from .colormap_policy import sanitize_cmap_fields
-from .evidence_io import find_run_root, resolve_result_output_dir
+from .evidence_io import RunArtifactStore, atomic_write_json, find_run_root, resolve_result_output_dir
 from .human_summary import write_human_summary
 from .run_index import upsert_run_index
 from .vision_critic import critique_figure
@@ -375,6 +375,13 @@ def compose_publication_figure(
     out_path, result_version = resolve_result_output_dir(out_dir)
     out_path.mkdir(parents=True, exist_ok=True)
 
+    run_store: RunArtifactStore | None = None
+    if inferred_run is not None:
+        candidate = RunArtifactStore(inferred_run)
+        if not candidate.layout.legacy:
+            run_store = candidate
+    committed_specs: list[dict[str, Any]] = []
+
     current_spec = json.loads(json.dumps(spec))
     _normalize_spec(current_spec, autofix_log)
     sanitize_cmap_fields(current_spec, log=autofix_log)
@@ -390,11 +397,22 @@ def compose_publication_figure(
     last_audit: dict[str, Any] | None = None
 
     for attempt in range(max(0, int(max_autofix)) + 1):
-        spec_file = out_path / f"figure_spec_round{attempt}.json"
-        spec_file.write_text(
-            json.dumps(current_spec, ensure_ascii=False, indent=2, allow_nan=False),
-            encoding="utf-8",
-        )
+        spec_name = f"figure_spec_round{attempt}.json"
+        spec_file = out_path / spec_name
+        if run_store is not None:
+            committed_specs.append(
+                run_store.commit_artifact(
+                    f"figures/{spec_name}",
+                    current_spec,
+                    canonical_id=f"figure_spec_round{attempt}",
+                    kind="figure-spec",
+                    step="compose_figure",
+                    producer="compose_publication_figure",
+                    version=result_version,
+                )
+            )
+        else:
+            atomic_write_json(spec_file, current_spec)
 
         proc = subprocess.run(
             [py, str(_COMPOSER_SCRIPT), str(spec_file), "--out-dir", str(out_path)],
@@ -532,6 +550,7 @@ def compose_publication_figure(
         "pdf_path": str(final_pdf) if final_pdf else None,
         "rounds_executed": len(rounds),
         "rounds": rounds,
+        "committed_specs": committed_specs,
         "autofix_log": autofix_log,
         "vision_critic": last_vision,
         "journal_audit": last_audit,
