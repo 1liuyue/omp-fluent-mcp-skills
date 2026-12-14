@@ -20,6 +20,7 @@ sys.path.insert(0, str(ROOT / "mcp-compat" / "src"))
 
 from gate_table import default_contract  # noqa: E402
 from validate_run import Validator  # noqa: E402
+from omp_platform.signoff import build_signoff  # noqa: E402
 
 
 def _valid_fluxes():
@@ -139,10 +140,17 @@ class PassApproverTests(unittest.TestCase):
                 "accepted_by": None,
                 "consequence": None,
             }
+            run_doc = {"contract_revision": 1, "mode": "audit", "premises": {}, "inputs": [], "objective": {"decision": "test"}}
+            (root / "run.json").write_text(json.dumps(run_doc), encoding="utf-8")
+            if full["verdict"] == "PASS":
+                full["signoff"] = build_signoff(
+                    root, full, approver=full["approver"], approval_method=full["approval_method"]
+                )
             (root / "gates.json").write_text(
                 json.dumps({"contract_revision": 1, "gates": [full]}), encoding="utf-8"
             )
             validator = Validator(root, default_contract())
+            validator.run = run_doc
             validator.declared = set()
             validator.validate_gates()
             return [finding.code for finding in validator.findings]
