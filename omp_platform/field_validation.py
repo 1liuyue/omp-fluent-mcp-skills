@@ -14,6 +14,8 @@ import sys
 from pathlib import Path
 from typing import Any
 
+from omp_platform.l4a_artifacts import write_l4a_artifact
+
 
 def _read_csv_rows(path: str | Path) -> list[dict[str, str]]:
     src = Path(path).expanduser().resolve()
@@ -111,6 +113,7 @@ def validate_field_vs_cfd(
     warn_mape_pct: float = 20.0,
     plot_path: str | Path | None = None,
     isolate_plot_process: bool = False,
+    run_dir: str | Path | None = None,
 ) -> dict[str, Any]:
     """Compare measured vs CFD values and return statistical error metrics + verdict."""
     m_rows = _read_csv_rows(measured_csv)
@@ -219,7 +222,7 @@ def validate_field_vs_cfd(
         }
         plot_out = render_validation_plot_isolated(plot_payload) if isolate_plot_process else _render_validation_plot(**plot_payload)
 
-    return {
+    result = {
         "status": verdict,
         "points_compared": n,
         "units": units,
@@ -238,6 +241,15 @@ def validate_field_vs_cfd(
         "plot_path": plot_out,
         "points": aligned,
     }
+    if verdict == "FAIL":
+        result["rollback_target"] = "L0"
+        result["rollback_reason"] = (
+            f"Measured-vs-CFD MAPE {mape_pct:.3f}% exceeds the {warn_mape_pct:.3f}% "
+            "acceptance limit; revisit L0 reference data and operating-point assumptions before delivery."
+        )
+    if run_dir is not None:
+        write_l4a_artifact(run_dir, "l4a_field_validation.json", result)
+    return result
 
 
 if __name__ == "__main__":

@@ -11,6 +11,8 @@ import math
 from pathlib import Path
 from typing import Any
 
+from omp_platform.l4a_artifacts import write_l4a_artifact
+
 
 def _weighted_quantile(values: list[float], weights: list[float], q: float) -> float:
     pairs = sorted(zip(values, weights), key=lambda p: p[0])
@@ -33,6 +35,7 @@ def audit_yplus_arrays(
     coordinates: list[list[float]] | None = None,
     wall_treatment: str = "wall_function",
     zone_name: str = "all_walls",
+    run_dir: str | Path | None = None,
 ) -> dict[str, Any]:
     if not yplus_values:
         raise ValueError("yplus_values must be non-empty")
@@ -55,12 +58,15 @@ def audit_yplus_arrays(
         clean_idx.append(idx)
 
     if non_finite > 0 or not clean_y:
-        return {
+        result = {
             "zone": zone_name,
             "wall_treatment": wall_treatment,
             "status": "FAIL",
             "reason": f"Detected {non_finite} invalid/non-finite/negative y+ or area entries.",
         }
+        if run_dir is not None:
+            write_derived_json(run_dir, "l4a_yplus_audit.json", result)
+        return result
 
     total_area = sum(clean_a)
     if total_area <= 0.0:
@@ -121,7 +127,7 @@ def audit_yplus_arrays(
         "coords": [round(float(c), 6) for c in coordinates[orig_max_idx]] if coordinates is not None else None,
     }
 
-    return {
+    result = {
         "zone": zone_name,
         "wall_treatment": wall_treatment,
         "face_count": len(clean_y),
@@ -146,6 +152,9 @@ def audit_yplus_arrays(
         "status": status,
         "reasons": reasons,
     }
+    if run_dir is not None:
+        write_l4a_artifact(run_dir, "l4a_yplus_audit.json", result)
+    return result
 
 
 def audit_yplus_csv(
@@ -156,6 +165,7 @@ def audit_yplus_csv(
     coord_cols: list[str] | None = None,
     wall_treatment: str = "wall_function",
     zone_name: str | None = None,
+    run_dir: str | Path | None = None,
 ) -> dict[str, Any]:
     src = Path(csv_path).expanduser().resolve()
     if not src.is_file():
@@ -176,4 +186,5 @@ def audit_yplus_csv(
         coordinates=coords,
         wall_treatment=wall_treatment,
         zone_name=zone_name or src.stem,
+        run_dir=run_dir,
     )

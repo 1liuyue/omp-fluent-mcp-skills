@@ -6,8 +6,42 @@ plus OAT parameter sensitivity ranking for L0 Class-C assumptions.
 """
 from __future__ import annotations
 
+import json
 import math
+from pathlib import Path
 from typing import Any
+
+from omp_platform.evidence_io import RunArtifactStore, resolve_run_dir
+from omp_platform.l4a_artifacts import write_l4a_artifact
+
+
+def _backfill_sensitivity_evidence(run_dir: str | Path, parameters: set[str]) -> None:
+    """Fill only empty provenance evidence for ranked parameters, preserving every other field."""
+    base = resolve_run_dir(run_dir)
+    run_path = RunArtifactStore(base).path_for("run.json")
+    if not run_path.is_file():
+        return
+    target = run_path.resolve()
+    if target.parent not in {base, base / ".evidence"}:
+        raise ValueError(f"run.json must remain directly inside run_dir: {target}")
+    with target.open("r", encoding="utf-8") as handle:
+        run_data = json.load(handle)
+    provenance = run_data.get("input_provenance") if isinstance(run_data, dict) else None
+    if not isinstance(provenance, list):
+        return
+    changed = False
+    for entry in provenance:
+        if not isinstance(entry, dict):
+            continue
+        parameter = entry.get("parameter")
+        if not isinstance(parameter, str) or parameter not in parameters:
+            continue
+        evidence = entry.get("sensitivity_evidence")
+        if evidence is None or (isinstance(evidence, str) and not evidence.strip()):
+            entry["sensitivity_evidence"] = "derived/l4a_sensitivity.json"
+            changed = True
+    if changed:
+        RunArtifactStore(base).write_json("run.json", run_data)
 
 
 def solve_celik_order_p(
@@ -49,6 +83,7 @@ def compute_gci(
     dim: int = 3,
     safety_factor: float = 1.25,
     max_gci_fine_pct: float = 5.0,
+    run_dir: str | Path | None = None,
 ) -> dict[str, Any]:
     """Compute 3-grid Roache/Celik (2008) GCI metrics."""
     for name, val in (
@@ -91,7 +126,7 @@ def compute_gci(
         asymp: float | None = None,
         extra_warnings: list[str] | None = None,
     ) -> dict[str, Any]:
-        return {
+        result = {
             "status": status,
             "convergence_type": conv_type,
             "r21": round(r21, 4),
@@ -106,6 +141,9 @@ def compute_gci(
             "max_gci_fine_pct_threshold": max_gci_fine_pct,
             "warnings": warnings + (extra_warnings or []),
         }
+        if run_dir is not None:
+            write_l4a_artifact(run_dir, "l4a_gci.json", result)
+        return result
 
     if abs(e21) < 1e-15 and abs(e32) < 1e-15:
         return _result(status="EVIDENCE-COMPLETE", conv_type="exact_match", phi_ext=phi_fine, ea21=0.0, eext21=0.0, gci21=0.0, gci32=0.0, asymp=1.0)
@@ -189,6 +227,7 @@ def rank_sensitivity(
     baseline_value: float,
     perturbations: list[dict[str, Any]],
     flip_threshold_pct: float = 5.0,
+    run_dir: str | Path | None = None,
 ) -> dict[str, Any]:
     """Rank one-at-a-time (OAT) parameter sensitivity perturbations.
 
@@ -232,10 +271,20 @@ def rank_sensitivity(
     ranked.sort(key=lambda r: r["max_dev_pct"], reverse=True)
     dominant_c = [r["parameter"] for r in ranked if r["tier"] == "C" and r["exceeds_threshold"]]
     status = "WARN" if dominant_c else "EVIDENCE-COMPLETE"
-    return {
+    result = {
         "status": status,
         "baseline_value": baseline_value,
         "flip_threshold_pct": flip_threshold_pct,
         "dominant_class_c_parameters": dominant_c,
         "ranking": ranked,
     }
+    if dominant_c:
+        result["rollback_target"] = "L0"
+        result["rollback_reason"] = (
+            f"Class-C dominant parameters exceed the {flip_threshold_pct}% flip threshold: "
+            f"{', '.join(dominant_c)}; re-validate L0 assumptions before delivery."
+        )
+    if run_dir is not None:
+        write_l4a_artifact(run_dir, "l4a_sensitivity.json", result)
+        _backfill_sensitivity_evidence(run_dir, {str(item["parameter"]) for item in ranked})
+    return result

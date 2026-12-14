@@ -33,7 +33,12 @@ Freeze gates, premises and thresholds in Frame. Each verdict names its premise, 
 
 ### Tool-to-gate evidence (not gate definitions)
 
-- `get_monitors` feeds convergence evidence (`derived/monitors.json`); a monitor tail alone is not convergence.
+- `cfd_preflight(action="run_bundle")` writes `derived/preflight_bundle.json`; unresolved blockers prevent Inputs, Baseline audit, Mesh, Resource capacity and Delivery from becoming positive, attributed by each blocker's `gate` field.
+- `get_monitors` feeds convergence evidence (`derived/monitors.json`); a monitor tail alone is not convergence. `convergence_verdict.py` adapts live and saved evidence through the same portable kernel; non-iterate numerics mutations reset the evidence cursor, and monitor drift is part of the Convergence verdict.
+- L4a field validation and sensitivity artifacts feed Reference consistency / Delivery; `rollback_target: "L0"` requires rollback or a named `FAIL-ACCEPTED` decision.
+- `render_case_figure` feeds Figure/table integrity only with unchanged source case/data size and mtime fingerprints; a mutation is an integrity failure, not a render receipt.
+- `compose_publication_figure` feeds Figure/table integrity with journal audit arguments, real critic patches and per-round repair receipts; its mechanical result remains at most `EVIDENCE-COMPLETE`.
+
 - `get_field_data` feeds baseline/wall/reference samples; a sample is not a reduction or an area-weighted average.
 - `compute_field_reduction` feeds wall-resolution/reference evidence only with declared expression, location and weighting; it never replaces a flux-report/DPF conservation receipt.
 - `inspect_saved_case` feeds baseline audit with read-only facts; no solve or write.
@@ -62,7 +67,7 @@ Freeze gates, premises and thresholds in Frame. Each verdict names its premise, 
 | multi_run | cross-run comparison | runs share a figure, table, ranking or conclusion |
 | figures | figures or tables delivered | a figure or table is part of the deliverables |
 
-Record every premise in `run.json.premises` as `true`, `false` or `null` (undetermined). A `null` premise requires the gate to be declared and prevents a PASS by assumption. Ambiguous premise is a missing decision: use `references/questions.md`; never ask the user to choose arbitrary gates.
+Record every premise in `run.json.premises` as `true`, `false` or `null` (undetermined). A `null` premise requires the gate to be declared and prevents a PASS by assumption. Ambiguous premise is a missing decision: use `references/modes.md#decision-policy`; never ask the user to choose arbitrary gates.
 
 ## Gate groups
 

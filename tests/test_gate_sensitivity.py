@@ -101,7 +101,7 @@ class GateSensitivityTest(unittest.TestCase):
                 (run / "derived").mkdir()
                 (run / "raw").mkdir()
                 (run / "run.json").write_text(json.dumps({
-                    "contract_revision": 3,
+                    "contract_revision": 4,
                     "inputs": [{"role": "case", "path": "E:/unused"}],
                 }), encoding="utf-8")
                 (run / "raw" / "solve-receipt.json").write_text(
@@ -141,7 +141,7 @@ class GateSensitivityTest(unittest.TestCase):
 
             gates = root / "gates.json"
             gates.write_text(json.dumps({
-                "contract_revision": 3,
+                "contract_revision": 4,
                 "gates": [{
                     "name": "delivery",
                     "premise": "always",
@@ -158,7 +158,7 @@ class GateSensitivityTest(unittest.TestCase):
                 }],
             }), encoding="utf-8")
             validator = Validator(root, default_contract())
-            validator.contract_revision = 3
+            validator.contract_revision = 4
             validator.created = datetime(2026, 1, 1, tzinfo=timezone.utc)
             validator.run = {"criteria": []}
             validator.declared = {"delivery"}
@@ -207,7 +207,7 @@ def _positive_gate(name: str, evidence: list[str]) -> dict:
 def _run_json(**extra) -> dict:
     payload = {
         "schema_version": 4,
-        "contract_revision": 3,
+        "contract_revision": 4,
         "run_id": "fixture",
         "created_utc": "2026-01-01T00:00:00Z",
         "mode": "audit",
@@ -233,7 +233,7 @@ class ContractEvidenceTest(unittest.TestCase):
             )
             (run / "run.json").write_text(json.dumps(_run_json()), encoding="utf-8")
             (run / "gates.json").write_text(json.dumps({
-                "contract_revision": 3,
+                "contract_revision": 4,
                 "gates": [_positive_gate("convergence", ["derived/series.json"])],
             }), encoding="utf-8")
             codes = _codes(run)
@@ -268,7 +268,7 @@ class ContractEvidenceTest(unittest.TestCase):
                 mode="fresh-solve", status="executing",
             )), encoding="utf-8")
             (run / "gates.json").write_text(
-                json.dumps({"contract_revision": 3, "gates": []}), encoding="utf-8",
+                json.dumps({"contract_revision": 4, "gates": []}), encoding="utf-8",
             )
             self.assertIn("setup.decision", _codes(run))
             stored = json.loads((run / "derived" / "setup_plausibility.json").read_text(encoding="utf-8"))
@@ -318,7 +318,7 @@ class ContractEvidenceTest(unittest.TestCase):
             )
             (run / "run.json").write_text(json.dumps(_run_json()), encoding="utf-8")
             (run / "gates.json").write_text(json.dumps({
-                "contract_revision": 3,
+                "contract_revision": 4,
                 "gates": [_positive_gate(
                     "reference_consistency", ["derived/field_comparison.json"],
                 )],
@@ -332,7 +332,7 @@ class ContractEvidenceTest(unittest.TestCase):
             (run / "derived" / "cd.json").write_text("{}", encoding="utf-8")
             (run / "run.json").write_text(json.dumps(_run_json()), encoding="utf-8")
             (run / "outputs.json").write_text(json.dumps({
-                "contract_revision": 3,
+                "contract_revision": 4,
                 "outputs": [{
                     "path": "derived/cd.json",
                     "producer": "analysis-script",
@@ -347,7 +347,7 @@ class ContractEvidenceTest(unittest.TestCase):
                 "figures": [],
             }), encoding="utf-8")
             (run / "gates.json").write_text(
-                json.dumps({"contract_revision": 3, "gates": []}), encoding="utf-8",
+                json.dumps({"contract_revision": 4, "gates": []}), encoding="utf-8",
             )
             self.assertIn("output.receipt-mismatch", _codes(run))
 
@@ -361,7 +361,7 @@ class ContractEvidenceTest(unittest.TestCase):
                 quantitative_claims=[{"kind": "drag", "metric_id": "cd"}],
             )), encoding="utf-8")
             (run / "gates.json").write_text(json.dumps({
-                "contract_revision": 3,
+                "contract_revision": 4,
                 "gates": [_positive_gate("delivery", ["run.json"])],
             }), encoding="utf-8")
             (run / "raw" / "solve-receipt.json").write_text(

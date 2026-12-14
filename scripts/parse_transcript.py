@@ -21,10 +21,6 @@ if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
 from omp_platform.transcript_core import (  # noqa: E402
-    RESIDUAL_HEADER_RE as HEADER,
-    RESIDUAL_ROW_RE as ROW,
-    STANDARD_RESIDUAL_FIELDS as FIELDS,
-    TURB_CLIP_RE as CLIP,
     parse_residual_table as parse,
     summarise_residuals as summarise,
 )
@@ -46,11 +42,14 @@ def main():
     summary["source"] = "recovered from Fluent transcript; not a live monitor"
     target = run / "post"
     target.mkdir(parents=True, exist_ok=True)
+    fields = ["iteration"] + [key for key in rows[0] if key != "iteration"] if rows else ["iteration"]
     with (target / "residuals_from_transcript.csv").open("w", newline="", encoding="utf-8-sig") as stream:
-        writer = csv.DictWriter(stream, fieldnames=["iteration"] + FIELDS)
+        writer = csv.DictWriter(stream, fieldnames=fields)
         writer.writeheader()
         writer.writerows(rows)
-    (target / "residuals_from_transcript.json").write_text(json.dumps(summary, indent=2), encoding="utf-8")
+    (target / "residuals_from_transcript.json").write_text(
+        json.dumps(summary, indent=2, allow_nan=False), encoding="utf-8"
+    )
     print(json.dumps(summary, indent=2))
     return 0
 

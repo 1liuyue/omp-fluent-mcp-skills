@@ -22,7 +22,8 @@ class SolverEventLogger:
     def __init__(self, run_dir: Path) -> None:
         self.run_dir = Path(run_dir).resolve()
         self.run_dir.mkdir(parents=True, exist_ok=True)
-        self.path = self.run_dir / "events.jsonl"
+        evidence = self.run_dir / ".evidence"
+        self.path = (evidence if evidence.is_dir() else self.run_dir) / "events.jsonl"
         self._seq = self._existing_count()
 
     def _existing_count(self) -> int:

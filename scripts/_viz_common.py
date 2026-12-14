@@ -2,9 +2,19 @@
 from __future__ import annotations
 
 import math
+from pathlib import Path
+import sys
 from typing import Any
 
 import numpy as np
+
+_ROOT = Path(__file__).resolve().parents[1]
+if str(_ROOT) not in sys.path:
+    sys.path.insert(0, str(_ROOT))
+from omp_platform.colormap_policy import (  # noqa: E402
+    BANNED_CMAPS,
+    reject_banned_cmap,
+)
 
 UNIT_ALIASES: dict[str, str] = {
     "pascal": "Pa",
@@ -26,35 +36,6 @@ UNIT_ALIASES: dict[str, str] = {
     "dimensionless": "dimensionless",
 }
 
-BANNED_CMAPS = frozenset({
-    "jet",
-    "rainbow",
-    "hsv",
-    "gist_rainbow",
-    "fluent",
-    "fluent_rainbow",
-})
-
-
-def cmap_base_name(name: Any) -> str:
-    """Return the colormap family, ignoring a slice and a reversed ``_r`` suffix."""
-    if not isinstance(name, str):
-        return ""
-    base = name.strip().split("[", 1)[0].strip().lower()
-    if base.endswith("_r") and len(base) > 2:
-        base = base[:-2]
-    return base
-
-
-def reject_banned_cmap(name: Any) -> None:
-    """Refuse rainbow maps. One rule for the composer, the 3D worker and GIF palettes."""
-    if cmap_base_name(name) in BANNED_CMAPS:
-        raise ValueError(
-            f"colormap {name!r} is banned for publication figures; "
-            "rainbow/jet maps, including fluent and fluent_rainbow, are not allowed. "
-            "Use viridis, cividis, plasma[0.05:0.84], or cmc.*"
-        )
-
 SEQUENTIAL_CMAP = "viridis"
 SIGNED_CMAP = "coolwarm"
 
@@ -63,7 +44,6 @@ def publication_cmap(name: str) -> str:
     """Return ``name`` after refusing rainbow maps, including ``jet``."""
     reject_banned_cmap(name)
     return str(name)
-
 
 
 def canonical_unit(value: Any) -> str:

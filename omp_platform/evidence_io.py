@@ -1,0 +1,428 @@
+"""Strict JSON evidence writes confined to an explicit run directory."""
+from __future__ import annotations
+
+import json
+import os
+from pathlib import Path
+import shutil
+import tempfile
+from typing import Any, Iterable
+
+
+def resolve_run_dir(run_dir: str | Path) -> Path:
+    """Resolve an existing run directory and reject filesystem-root targets."""
+    target = Path(run_dir).expanduser().resolve()
+    if not target.is_dir():
+        raise NotADirectoryError(f"run_dir must be an existing directory: {target}")
+    if target == Path(target.anchor):
+        raise ValueError("run_dir must not be a filesystem root")
+    return target
+
+
+def _version_number(version: str) -> int:
+    try:
+        return int(str(version).lstrip("v"))
+    except ValueError:
+        return 0
+
+class RunLayout:
+    """Resolve human-facing and machine-evidence paths for one run."""
+
+    CONTROL_FILES = frozenset({"run.json", "gates.json", "events.jsonl", "resource_status.json", "validation_receipt.json", "outputs.json", "manifest.json", "current.json"})
+
+    def __init__(self, run_dir: str | Path) -> None:
+        self.run_dir = resolve_run_dir(run_dir)
+        self.evidence_dir = self.run_dir / ".evidence"
+        self.legacy = not self.evidence_dir.is_dir()
+
+    def _load_current(self) -> dict[str, Any]:
+        path = self.evidence_dir / "current.json"
+        if not path.is_file():
+            return {"result_version": "v1"}
+        try:
+            payload = json.loads(path.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            return {"result_version": "v1"}
+        return payload if isinstance(payload, dict) else {"result_version": "v1"}
+
+    @property
+    def current_version(self) -> str:
+        value = self._load_current().get("result_version", "v1")
+        return value if isinstance(value, str) and value else "v1"
+
+    def control_path(self, name: str) -> Path:
+        if Path(name).name != name:
+            raise ValueError(f"control filename must be plain: {name!r}")
+        return (self.run_dir if self.legacy else self.evidence_dir) / name
+
+    def version_dir(self, version: str | None = None) -> Path:
+        version = version or self.current_version
+        return self.run_dir if self.legacy else self.evidence_dir / version
+
+    def evidence_path(self, filename: str, version: str | None = None) -> Path:
+        if Path(filename).name != str(filename) or str(filename) in {".", ".."}:
+            raise ValueError(f"evidence filename must be a plain filename: {filename!r}")
+        base = self.version_dir(version)
+        target = base / "derived" if self.legacy else base / "evidence"
+        target.mkdir(parents=True, exist_ok=True)
+        return target / filename
+
+    def map_path(self, rel_path: str | Path, version: str | None = None) -> Path:
+        rel = Path(str(rel_path))
+        if rel.is_absolute() or rel.drive or rel.root:
+            raise ValueError(f"artifact path must be relative to run_dir: {rel_path!r}")
+        if self.legacy or not rel.parts:
+            return self.run_dir / rel
+        first, rest = rel.parts[0], rel.parts[1:]
+        version = version or self.current_version
+        if first in self.CONTROL_FILES:
+            return self.evidence_dir / rel
+        if first == "derived":
+            return self.evidence_path(Path(*rest), version)
+        if first == "raw":
+            return self.version_dir(version) / "receipts" / Path(*rest)
+        if first == "figures":
+            return self.run_dir / "results" / version / "figures" / Path(*rest)
+        if first == "qa":
+            return self.version_dir(version) / "qa" / Path(*rest)
+        if first == "reviews":
+            return self.evidence_dir / "reviews" / Path(*rest)
+        if first in {"logs", "checkpoints"}:
+            return self.evidence_dir / first / Path(*rest)
+        return self.run_dir / rel
+
+    def create_version(self, version: str) -> Path:
+        if self.legacy:
+            raise ValueError("legacy runs cannot create result versions")
+        target = self.version_dir(version)
+        for name in ("evidence", "figures", "qa", "receipts"):
+            (target / name).mkdir(parents=True, exist_ok=True)
+        (self.run_dir / "results" / version / "figures").mkdir(parents=True, exist_ok=True)
+        (self.run_dir / "results" / version / "tables").mkdir(parents=True, exist_ok=True)
+        return target
+
+    def next_version(self) -> str:
+        if self.legacy:
+            return "v1"
+        numbers = []
+        for path in self.evidence_dir.glob("v*"):
+            if path.is_dir() and path.name[1:].isdigit():
+                numbers.append(int(path.name[1:]))
+        return f"v{max(numbers, default=0) + 1}"
+
+    def write_current(
+        self,
+        version: str,
+        *,
+        case_path: str | None = None,
+        dat_path: str | None = None,
+        signoff_status: str = "pending-signoff",
+    ) -> Path:
+        if self.legacy:
+            raise ValueError("legacy runs cannot use current.json")
+        if _version_number(version) < _version_number(self.current_version):
+            raise ValueError(f"refusing to move current result version backwards: {self.current_version} -> {version}")
+        payload = self._load_current()
+        payload.update(
+            {
+                "schema": "run-layout/1",
+                "result_version": version,
+                "signoff_status": signoff_status,
+                "updated_utc": _utc_now(),
+            }
+        )
+        if case_path is not None:
+            payload["case_path"] = case_path
+        if dat_path is not None:
+            payload["dat_path"] = dat_path
+        written = atomic_write_json(self.evidence_dir / "current.json", payload)
+        manifest_path = self.evidence_dir / "manifest.json"
+        if manifest_path.is_file():
+            manifest = self.load_manifest()
+            manifest.setdefault("current", {}).update(
+                {
+                    "result_version": version,
+                    "signoff_status": signoff_status,
+                    **({"case_path": case_path} if case_path is not None else {}),
+                    **({"dat_path": dat_path} if dat_path is not None else {}),
+                }
+            )
+            self.write_manifest(manifest)
+        return written
+
+    def load_manifest(self) -> dict[str, Any]:
+        path = self.evidence_dir / "manifest.json"
+        if path.is_file():
+            try:
+                payload = json.loads(path.read_text(encoding="utf-8"))
+            except (OSError, ValueError):
+                payload = {}
+            if isinstance(payload, dict):
+                return payload
+        return {"schema": "run-layout/1", "run_name": self.run_dir.name, "artifacts": {}}
+
+    def write_manifest(self, manifest: dict[str, Any]) -> Path:
+        if self.legacy:
+            raise ValueError("legacy runs cannot use manifest.json")
+        return atomic_write_json(self.evidence_dir / "manifest.json", manifest)
+
+    def register_artifact(
+        self,
+        canonical_id: str,
+        rel_path: str | Path,
+        *,
+        kind: str,
+        step: str,
+        producer: str,
+        sources: Iterable[str] = (),
+        inspected: bool = False,
+        supersedes: str | None = None,
+        version: str | None = None,
+    ) -> dict[str, Any]:
+        physical = self.map_path(rel_path, version)
+        manifest = self.load_manifest()
+        entry = {
+            "kind": kind,
+            "step": step,
+            "result_version": version or self.current_version,
+            "path": physical.relative_to(self.run_dir).as_posix(),
+            "sha256": _sha256_file(physical),
+            "producer": producer,
+            "sources": list(sources),
+            "inspected": bool(inspected),
+            "supersedes": supersedes,
+        }
+        manifest.setdefault("artifacts", {})[canonical_id] = entry
+        self.write_manifest(manifest)
+        return entry
+
+    def promote_version(self, version: str, case_path: str | Path, dat_path: str | Path) -> dict[str, str]:
+        if self.legacy:
+            raise ValueError("legacy runs cannot promote result versions")
+        if _version_number(version) < _version_number(self.current_version):
+            raise ValueError(f"refusing to promote result version backwards: {self.current_version} -> {version}")
+        self.create_version(version)
+        case_dir = self.run_dir / "case"
+        case_dir.mkdir(parents=True, exist_ok=True)
+        copied = {}
+        for key, source in (("case_path", Path(case_path)), ("dat_path", Path(dat_path))):
+            source = source.resolve()
+            target = case_dir / source.name
+            if source != target.resolve():
+                shutil.copy2(source, target)
+            copied[key] = target.relative_to(self.run_dir).as_posix()
+        self.write_current(version, **copied)
+        for canonical_id, key in (("case", "case_path"), ("data", "dat_path")):
+            self.register_artifact(canonical_id, copied[key], kind="data", step="execute_solve", producer="promote_version", version=version)
+        manifest = self.load_manifest()
+        manifest["current"] = {"result_version": version, "signoff_status": "pending-signoff", **copied}
+        self.write_manifest(manifest)
+        return copied
+
+
+def _utc_now() -> str:
+    from datetime import datetime, timezone
+    return datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+def _sha256_file(path: Path) -> str:
+    import hashlib
+    digest = hashlib.sha256()
+    with path.open("rb") as handle:
+        for chunk in iter(lambda: handle.read(1024 * 1024), b""):
+            digest.update(chunk)
+    return digest.hexdigest()
+
+
+def find_run_root(path: str | Path) -> Path | None:
+    """Return the nearest run root containing run.json, or None."""
+    candidate = Path(path).expanduser().resolve()
+    for root in (candidate, *candidate.parents):
+        if (root / ".evidence" / "run.json").is_file() or (root / "run.json").is_file():
+            return root
+    return None
+
+def resolve_result_output_dir(out_dir: str | Path) -> tuple[Path, str | None]:
+    """Resolve a run-owned figure directory, allocating v2+ on re-render."""
+    target = Path(out_dir).expanduser().resolve()
+    root = find_run_root(target)
+    if root is None:
+        return target, None
+    layout = RunLayout(root)
+    if layout.legacy:
+        return target, None
+    try:
+        relative = target.relative_to(root)
+    except ValueError:
+        return target, None
+    parts = relative.parts
+    if len(parts) >= 3 and parts[0] == "results" and parts[1].startswith("v") and parts[2] == "figures":
+        version = parts[1]
+        target = root / "results" / version / "figures"
+    else:
+        version = layout.current_version
+        target = root / "results" / version / "figures"
+    if _version_number(version) <= _version_number(layout.current_version):
+        if version != layout.current_version or (target.exists() and any(target.iterdir())):
+            version = layout.next_version()
+            target = root / "results" / version / "figures"
+    layout.create_version(version)
+    if version != layout.current_version:
+        current = layout._load_current()
+        layout.write_current(
+            version,
+            case_path=current.get("case_path"),
+            dat_path=current.get("dat_path"),
+            signoff_status="pending-signoff",
+        )
+    return target, version
+
+def prepare_l4a_result_version(run_dir: str | Path, filename: str) -> str:
+    """Allocate v2+ when an L4a artifact is rewritten, preserving the prior version."""
+    layout = RunLayout(run_dir)
+    if layout.legacy:
+        return "v1"
+    if not layout.evidence_path(filename).exists():
+        return layout.current_version
+    version = layout.next_version()
+    layout.create_version(version)
+    current = layout._load_current()
+    layout.write_current(
+        version,
+        case_path=current.get("case_path"),
+        dat_path=current.get("dat_path"),
+        signoff_status="pending-signoff",
+    )
+    return version
+
+def derived_evidence_path(run_dir: str | Path, filename: str) -> Path:
+    """Return the current derived-evidence path for new or legacy runs."""
+    return RunLayout(run_dir).evidence_path(filename)
+
+
+def _atomic_write_text(target: Path, text: str) -> Path:
+    """Replace target with text through a same-directory fsynced temp file."""
+    target.parent.mkdir(parents=True, exist_ok=True)
+    fd, temporary = tempfile.mkstemp(prefix=f".{target.name}.", suffix=".tmp", dir=target.parent)
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8", newline="\n") as handle:
+            handle.write(text)
+            handle.flush()
+            os.fsync(handle.fileno())
+        os.replace(temporary, target)
+    finally:
+        if os.path.exists(temporary):
+            os.unlink(temporary)
+    return target
+
+
+def atomic_write_json(path: str | Path, payload: Any) -> Path:
+    """Atomically write strict, finite JSON without leaving partial evidence."""
+    text = json.dumps(payload, ensure_ascii=False, allow_nan=False, indent=2) + "\n"
+    return _atomic_write_text(Path(path), text)
+
+
+def write_derived_json(run_dir: str | Path, filename: str, payload: Any) -> Path:
+    """Persist one finite JSON artifact under a validated run's derived directory."""
+    return atomic_write_json(derived_evidence_path(run_dir, filename), payload)
+
+
+class RunArtifactStore:
+    """Single writer for every artifact that belongs to one resolved run directory.
+
+    Every path is resolved against ``run_dir`` and rejected when it escapes it, so
+    callers can never scatter evidence outside the run they are closing. JSON writes
+    are strict (``allow_nan=False``) and land through an fsynced atomic replace, so a
+    rejected payload or an interrupted write leaves no partial evidence behind.
+    """
+
+    def __init__(self, run_dir: str | Path) -> None:
+        self.run_dir = resolve_run_dir(run_dir)
+        self.layout = RunLayout(self.run_dir)
+        self._outputs: list[dict[str, Any]] = []
+
+    def path_for(self, rel_path: str | Path) -> Path:
+        """Resolve one run-relative artifact path and reject absolute or escaping paths."""
+        rel = Path(str(rel_path))
+        if rel.is_absolute() or rel.drive or rel.root:
+            raise ValueError(f"artifact path must be relative to run_dir: {rel_path!r}")
+        target = self.layout.map_path(rel).resolve()
+        try:
+            target.relative_to(self.run_dir)
+        except ValueError as exc:
+            raise ValueError(f"artifact path escapes run_dir: {rel_path!r}") from exc
+        return target
+
+    def write_json(self, rel_path: str | Path, payload: Any) -> Path:
+        """Atomically persist one finite JSON artifact at a run-relative path."""
+        return atomic_write_json(self.path_for(rel_path), payload)
+
+    def write_derived(self, filename: str, payload: Any) -> Path:
+        """Persist one finite JSON artifact under the run's current evidence directory."""
+        return write_derived_json(self.run_dir, filename, payload)
+
+    def write_manifest(self, manifest: dict[str, Any]) -> Path:
+        return self.layout.write_manifest(manifest)
+
+    def register_artifact(self, canonical_id: str, rel_path: str | Path, **kwargs: Any) -> dict[str, Any]:
+        return self.layout.register_artifact(canonical_id, rel_path, **kwargs)
+
+    def promote_version(self, version: str, case_path: str | Path, dat_path: str | Path) -> dict[str, str]:
+        return self.layout.promote_version(version, case_path, dat_path)
+
+    def append_jsonl(self, rel_path: str | Path, record: Any) -> Path:
+        """Append one finite JSON line, flushing and fsyncing before returning."""
+        target = self.path_for(rel_path)
+        line = json.dumps(record, ensure_ascii=False, allow_nan=False) + "\n"
+        target.parent.mkdir(parents=True, exist_ok=True)
+        with target.open("a", encoding="utf-8", newline="\n") as handle:
+            handle.write(line)
+            handle.flush()
+            os.fsync(handle.fileno())
+        return target
+
+    def write_text_atomic(self, rel_path: str | Path, text: str) -> Path:
+        """Atomically persist non-JSON text (CSV, logs) at a run-relative path."""
+        return _atomic_write_text(self.path_for(rel_path), text)
+
+    def register_output(
+        self,
+        rel_path: str | Path,
+        *,
+        kind: str,
+        producer: str,
+        sources: Iterable[str],
+        metric_ids: Iterable[str] = (),
+        units: str = "1",
+        inspected: bool = False,
+        step: str = "unknown",
+    ) -> dict[str, Any] | None:
+        """Register one existing artifact for the outputs manifest; absent files are not listed."""
+        if not self.path_for(rel_path).is_file():
+            return None
+        entry = {
+            "kind": kind,
+            "path": Path(str(rel_path)).as_posix(),
+            "producer": producer,
+            "sources": list(sources),
+            "metric_ids": list(metric_ids),
+            "units": units,
+            "inspected": bool(inspected),
+        }
+        self._outputs.append(entry)
+        if not self.layout.legacy:
+            self.layout.register_artifact(
+                Path(str(rel_path)).stem,
+                rel_path,
+                kind=kind,
+                step=step,
+                producer=producer,
+                sources=sources,
+                inspected=inspected,
+            )
+        return entry
+
+    @property
+    def outputs(self) -> list[dict[str, Any]]:
+        """The artifacts registered so far, in registration order."""
+        return list(self._outputs)
