@@ -24,7 +24,7 @@ class _RuntimeArtifactsMixin:
         ).validate(contract_revision=self.contract_revision, metric_ids=self.metric_ids)
 
     def validate_events(self) -> None:
-        path = self.run_dir / "events.jsonl"
+        path = self._artifact_path("events.jsonl")
         location = "events.jsonl"
         if not path.is_file():
             self.add("file.missing", location, "events.jsonl is required")
@@ -96,7 +96,7 @@ class _RuntimeArtifactsMixin:
                 seen.add(seq)
 
     def validate_resource_status(self) -> None:
-        path = self.run_dir / "resource_status.json"
+        path = self._artifact_path("resource_status.json")
         if not path.is_file():
             return
         data = self._read_json("resource_status.json")

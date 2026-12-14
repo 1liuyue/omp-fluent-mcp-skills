@@ -19,20 +19,14 @@ import sys
 from typing import Any
 
 CMU = 0.09
-
-
 def _pos(value: float, name: str) -> float:
     if not isinstance(value, (int, float)) or not math.isfinite(value) or value <= 0.0:
         raise ValueError(f"{name} must be a positive finite number, got {value!r}")
     return float(value)
-
-
 def _finite(value: float, name: str) -> float:
     if not isinstance(value, (int, float)) or not math.isfinite(value):
         raise ValueError(f"{name} must be a finite number, got {value!r}")
     return float(value)
-
-
 def calc_reynolds(
     *, rho: float, velocity: float, length: float, mu: float | None = None, nu: float | None = None
 ) -> dict[str, Any]:
@@ -64,8 +58,6 @@ def calc_reynolds(
         },
         "formula": "Re = rho * U * L / mu = U * L / nu; q = 0.5 * rho * U^2",
     }
-
-
 def calc_yplus(
     *,
     rho: float,
@@ -131,8 +123,6 @@ def calc_yplus(
         },
         "formula": basis,
     }
-
-
 def calc_inlet_turbulence(
     *,
     velocity: float,
@@ -195,8 +185,6 @@ def calc_inlet_turbulence(
         },
         "formula": "k = 3/2*(U*I)^2; eps = Cmu^(3/4)*k^(3/2)/l; omega = sqrt(k)/(Cmu^(1/4)*l); Cmu = 0.09",
     }
-
-
 def calc_aero_coeffs(
     *,
     rho: float,
@@ -233,8 +221,6 @@ def calc_aero_coeffs(
         "outputs": out,
         "formula": "q = 0.5*rho*U^2; Cl = L/(q*A); Cd = D/(q*A); Cp = (p - p_ref)/q",
     }
-
-
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="Deterministic CFD physics pre-calculator.")
     sub = parser.add_subparsers(dest="cmd", required=True)
@@ -314,7 +300,5 @@ def main(argv: list[str] | None = None) -> int:
         return 2
     print(json.dumps(result, ensure_ascii=False, indent=2))
     return 0
-
-
 if __name__ == "__main__":
     raise SystemExit(main())

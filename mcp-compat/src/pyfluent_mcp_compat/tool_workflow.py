@@ -1,15 +1,17 @@
 """Phase-scoped dynamic toolset definitions and high-cohesion compound SOP tools.
 
 Provides:
-  1. ``WORKFLOW_PHASES``: explicit allowlists for ``set_workflow_phase`` so
-     agents can shrink the active MCP tool surface to the current CFD stage and
-     physically hide mutating solver tools during read-only ``frame`` / ``post``
-     / ``audit`` stages.
+  1. ``WORKFLOW_PHASES`` / ``MUTATING_SOLVER_TOOLS``: allowlists for
+     ``set_workflow_phase`` so agents can shrink the active MCP tool surface to
+     the current CFD stage and physically hide mutating solver tools during
+     read-only ``frame`` / ``post`` / ``audit`` stages. Both are derived from
+     :mod:`._tool_catalog` (via :mod:`.tool_registry`), never hand-maintained.
   2. Three high-cohesion compound tools (``cfd_preflight``, ``cfd_audit_run``,
      ``cfd_audit_figure``) that dispatch cleanly to ``omp_platform`` kernels.
 """
 from __future__ import annotations
 
+import asyncio
 from typing import Any
 
 from .sop_tools import (
@@ -26,132 +28,20 @@ from .sop_tools import (
     query_pitfalls_tool,
     validate_vs_field_tool,
 )
+from .tool_registry import mutating_solver_tools, workflow_phases
 
 ensure_workspace_on_path()
 from omp_platform.case_reader_fast import inspect_case_fast  # noqa: E402
 from omp_platform.distill_pitfall import distill_pitfall  # noqa: E402
 from omp_platform.figure_pipeline import compose_publication_figure  # noqa: E402
+from omp_platform.preflight_bundle import run_preflight_bundle  # noqa: E402
 
-MUTATING_SOLVER_TOOLS: frozenset[str] = frozenset(
-    {
-        "run_code",
-        "apply_cfd_transaction",
-        "switch_to_solver",
-        "case_snapshot",
-        "journal_control",
-        "resilient_control",
-        "interrupt_solver",
-        "set_exposure_level",
-        "screenshot",
-        "simulation_report",
-        "compare_files",
-    }
-)
+#: Tools that mutate the live session and are physically hidden from the
+#: read-only ``frame`` / ``post`` / ``audit`` phases.
+MUTATING_SOLVER_TOOLS: frozenset[str] = mutating_solver_tools()
 
-_CORE_CONTROL = {
-    "set_workflow_phase",
-    "session_status",
-    "compatibility_report",
-}
-
-WORKFLOW_PHASES: dict[str, set[str] | None] = {
-    "all": None,  # Enable all registered tools
-    "frame": _CORE_CONTROL
-    | {
-        "cfd_preflight",
-        "convert_operating_point",
-        "audit_step_geometry",
-        "physics_oracle_check",
-        "query_pitfalls",
-        "preflight_resources",
-        "inspect_saved_case",
-        "audit_mesh_h5",
-        "search_api",
-        "find_api",
-    },
-    "mesh": _CORE_CONTROL
-    | {
-        "connect",
-        "disconnect",
-        "validate_code",
-        "run_code",
-        "apply_cfd_transaction",
-        "meshing_status",
-        "switch_to_solver",
-        "audit_mesh_h5",
-        "cfd_preflight",
-        "query_pitfalls",
-        "preflight_resources",
-        "probe_path",
-        "describe_path",
-        "search_api",
-        "find_api",
-    },
-    "solve": _CORE_CONTROL
-    | {
-        "connect",
-        "disconnect",
-        "solver_status",
-        "summarize_setup",
-        "validate_code",
-        "run_code",
-        "apply_cfd_transaction",
-        "case_snapshot",
-        "journal_control",
-        "resilient_control",
-        "get_monitors",
-        "interrupt_solver",
-        "settings_outline",
-        "set_exposure_level",
-        "probe_path",
-        "describe_path",
-        "get_state",
-        "list_fields",
-        "list_named_objects",
-        "find_named_object",
-        "search_api",
-        "find_api",
-        "cfd_audit_run",
-        "autopilot_evaluate",
-    },
-    "post": _CORE_CONTROL
-    | {
-        "connect",
-        "disconnect",
-        "solver_status",
-        "summarize_setup",
-        "inspect_saved_case",
-        "dpf_probe_results",
-        "get_field_data",
-        "compute_field_reduction",
-        "compute_boundary_flux",
-        "compute_surface_integral",
-        "compute_flux_balance",
-        "get_monitors",
-        "list_fields",
-        "render_case_figure",
-        "render_xy_plot",
-        "cfd_audit_run",
-        "cfd_audit_figure",
-    },
-    "audit": _CORE_CONTROL
-    | {
-        "inspect_saved_case",
-        "audit_mesh_h5",
-        "dpf_probe_results",
-        "compute_flux_balance",
-        "cfd_preflight",
-        "cfd_audit_run",
-        "cfd_audit_figure",
-        "autopilot_evaluate",
-        "audit_monitor_out",
-        "validate_vs_field",
-        "audit_yplus_distribution",
-        "compute_gci_sensitivity",
-        "audit_figure_vision",
-        "query_pitfalls",
-    },
-}
+#: Phase allowlists; ``all`` (``None``) enables every registered tool.
+WORKFLOW_PHASES: dict[str, set[str] | None] = workflow_phases()
 
 
 async def cfd_preflight_tool(
@@ -165,6 +55,17 @@ async def cfd_preflight_tool(
     kwargs = dict(params or {})
     if key == "inspect_case_fast":
         return inspect_case_fast(**kwargs)
+    if key == "run_bundle":
+        try:
+            return await asyncio.to_thread(run_preflight_bundle, **kwargs)
+        except Exception as exc:
+            return {
+                "status": "error",
+                "error_code": "invalid_arguments"
+                if isinstance(exc, (ValueError, FileNotFoundError, NotADirectoryError))
+                else "execution_error",
+                "error": f"{type(exc).__name__}: {exc}",
+            }
     dispatch = {
         "convert_operating_point": convert_operating_point_tool,
         "audit_step_geometry": audit_step_geometry_tool,
@@ -178,7 +79,7 @@ async def cfd_preflight_tool(
             "status": "error",
             "error_code": "invalid_arguments",
             "message": f"unknown cfd_preflight action {action!r}",
-            "allowed_actions": sorted([*dispatch, "inspect_case_fast"]),
+            "allowed_actions": sorted([*dispatch, "inspect_case_fast", "run_bundle"]),
         }
     return await fn(**kwargs)
 

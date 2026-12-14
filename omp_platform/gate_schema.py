@@ -50,6 +50,22 @@ def compile_gate_schema(skill_root: Path | None = None) -> dict[str, Any]:
             }
             for gid, g in sorted(contract.gates.items())
         },
+        "steps": {
+            sid: {
+                "lifecycle_phase": step.lifecycle_phase,
+                "tool_phases": list(step.tool_phases),
+                "evidence_levels": list(step.evidence_levels),
+                "input_roles": list(step.input_roles),
+                "evidence": list(step.evidence),
+                "gates": list(step.gates),
+                "approval": step.approval,
+                "mutating_capabilities": list(step.mutating),
+                "recovery_route": step.recovery,
+                "completion_predicate": step.completion,
+                "owner_role": step.owner,
+            }
+            for sid, step in sorted(contract.steps.items())
+        },
         "premises": dict(sorted(contract.premises.items())),
         "groups": {k: sorted(v) for k, v in sorted(contract.groups.items())},
         "verdicts": list(contract.verdicts),
@@ -64,6 +80,7 @@ def compile_gate_schema(skill_root: Path | None = None) -> dict[str, Any]:
             "statuses": sorted(gt.STATUSES),
             "conclusion_levels": sorted(gt.CONCLUSION_LEVELS),
             "event_phases": sorted(gt.EVENT_PHASES),
+            "inspection_methods": sorted(gt.INSPECTION_METHODS),
             "flux_accuracy": sorted(gt.FLUX_ACCURACY),
             "conservation_pass_accuracy": sorted(gt.CONSERVATION_PASS_ACCURACY),
             "run_keys": list(gt.RUN_KEYS),

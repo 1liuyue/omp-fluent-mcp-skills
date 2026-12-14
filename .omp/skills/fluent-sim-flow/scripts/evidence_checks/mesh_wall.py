@@ -124,6 +124,25 @@ class MeshWallCheck:
                 "quality needs a metric, a finite minimum and a limit source",
             )
 
+    def check_mesh_preflight(self, item: str, bundle: dict[str, Any]) -> None:
+        checks = bundle.get("checks")
+        if not isinstance(checks, dict):
+            return
+        mesh = checks.get("mesh_h5")
+        step = checks.get("step_audit")
+        cleaned = step.get("cleaned_step") if isinstance(step, dict) else None
+        topology_match = cleaned.get("topology_match") if isinstance(cleaned, dict) else None
+        if topology_match is None and isinstance(step, dict):
+            topology_match = step.get("topology_match")
+        if (
+            isinstance(mesh, dict) and mesh.get("garbled_names")
+        ) or topology_match is False:
+            self.add(
+                "mesh.preflight-failed",
+                item,
+                "mesh preflight found garbled zone names or a STEP topology mismatch",
+            )
+
     def check_wall_resolution_pass(self, item: str, evidence: list[str], hint: str) -> None:
         """Require per-zone coverage. Do not judge the y+ range."""
         record = self._cited_object(item, evidence, hint, "wall.record")

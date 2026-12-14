@@ -20,30 +20,24 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
+from evidence_checks import artifact_path
+
 STAGES = frozenset({"pre-checker", "generator", "runner", "corrector", "final-reviewer"})
 VERDICTS = frozenset({"proceed", "revise", "escalate", "block", "recommend-evidence-complete", "reject"})
 SEVERITIES = frozenset({"blocker", "major", "minor", "info"})
 DECISION_STATUSES = frozenset({"proposed", "approved", "rejected", "revised", "escalated-to-human"})
 FINDING_REQUIRED_STRINGS = ("id", "claim", "evidence_path", "action_required")
 DECISION_REQUIRED_STRINGS = ("id", "topic", "proposal", "rationale")
-
-
 def _nonempty_str(obj: dict[str, Any], key: str) -> bool:
     return isinstance(obj.get(key), str) and bool(obj[key].strip())
-
-
 def _cell(val: Any) -> str:
     return str(val or "").replace("\r", " ").replace("\n", " ").replace("|", "\\|").strip()
-
-
 def sha256_file(path: Path) -> str:
     digest = hashlib.sha256()
     with path.open("rb") as handle:
         for chunk in iter(lambda: handle.read(65536), b""):
             digest.update(chunk)
     return digest.hexdigest()
-
-
 def _parse_utc(raw: Any) -> datetime | None:
     if not isinstance(raw, str) or not raw.strip():
         return None
@@ -55,23 +49,17 @@ def _parse_utc(raw: Any) -> datetime | None:
     except ValueError:
         return None
     return dt if dt.tzinfo is not None else None
-
-
 def _discover_packets(reviews_dir: Path) -> list[Path]:
     if not reviews_dir.is_dir():
         return []
     candidates = sorted(reviews_dir.glob("*.json"))
     return [p for p in candidates if p.name != "review_summary.json"]
-
-
 def _actor(data: dict) -> dict:
     actor = data.get("actor")
     return actor if isinstance(actor, dict) else {}
-
-
 def verify_reviews(run_dir: Path) -> dict[str, Any]:
     run_dir = run_dir.resolve()
-    reviews_dir = run_dir / "reviews"
+    reviews_dir = artifact_path(run_dir, "reviews")
     packets = _discover_packets(reviews_dir)
     problems: list[dict[str, str]] = []
     loaded: list[tuple[Path, dict[str, Any], str]] = []
@@ -135,7 +123,7 @@ def verify_reviews(run_dir: Path) -> dict[str, Any]:
                 problems.append({"code": "malformed_upstream_ref", "location": rel_path, "message": "upstream_handoff needs path and sha256"})
             else:
                 up_rel = str(upstream["path"]).replace("\\", "/")
-                up_path = run_dir / up_rel
+                up_path = artifact_path(run_dir, up_rel)
                 if not up_path.is_file():
                     problems.append({"code": "missing_upstream_file", "location": rel_path, "message": f"upstream file missing: {up_rel}"})
                 else:
@@ -154,7 +142,7 @@ def verify_reviews(run_dir: Path) -> dict[str, Any]:
             problems.append({"code": "missing_markdown_handoff", "location": rel_path, "message": f"companion markdown missing: {md_pair.name}"})
 
         for ref in data.get("evidence_refs") or []:
-            ref_path = (run_dir / str(ref)).resolve()
+            ref_path = artifact_path(run_dir, str(ref)).resolve()
             if not ref_path.is_file():
                 problems.append({"code": "missing_evidence_ref", "location": rel_path, "message": f"evidence file missing: {ref}"})
 
@@ -239,8 +227,6 @@ def verify_reviews(run_dir: Path) -> dict[str, Any]:
         "findings": all_findings,
         "decisions": all_decisions,
     }
-
-
 def render_audit_trail(run_dir: Path, summary: dict[str, Any]) -> str:
     lines: list[str] = [
         f"# 多模型仿真审查与决策留痕报告 — {run_dir.name}",
@@ -302,8 +288,6 @@ def render_audit_trail(run_dir: Path, summary: dict[str, Any]) -> str:
         "",
     ])
     return "\n".join(lines)
-
-
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="Verify and archive multi-model simulation reviews.")
     sub = parser.add_subparsers(dest="cmd", required=True)
@@ -333,7 +317,7 @@ def main(argv: list[str] | None = None) -> int:
 
     summary = verify_reviews(run_dir)
     if args.cmd == "summarize":
-        reviews_dir = run_dir / "reviews"
+        reviews_dir = artifact_path(run_dir, "reviews")
         reviews_dir.mkdir(parents=True, exist_ok=True)
         (reviews_dir / "review_summary.json").write_text(
             json.dumps(summary, ensure_ascii=False, indent=2) + "\n", encoding="utf-8"
@@ -344,7 +328,5 @@ def main(argv: list[str] | None = None) -> int:
 
     print(json.dumps(summary, ensure_ascii=False, indent=2))
     return 0 if summary["status"] == "PASS" else 2
-
-
 if __name__ == "__main__":
     raise SystemExit(main())

@@ -35,7 +35,7 @@ class TestSop11Items(unittest.TestCase):
                 [sys.executable, str(REPO_ROOT / ".omp/skills/fluent-sim-flow/scripts/init_run.py"), "--run-dir", str(d), "--mode", "audit", "--decision", "prov test"],
                 stdout=subprocess.DEVNULL,
             )
-            r = json.loads((d / "run.json").read_text(encoding="utf-8"))
+            r = json.loads((d / ".evidence" / "run.json").read_text(encoding="utf-8"))
             r["input_provenance"] = [
                 {
                     "parameter": "wall_roughness",
@@ -46,12 +46,12 @@ class TestSop11Items(unittest.TestCase):
                     "sensitivity_evidence": None,
                 }
             ]
-            (d / "run.json").write_text(json.dumps(r), encoding="utf-8")
-            g = json.loads((d / "gates.json").read_text(encoding="utf-8"))
+            (d / ".evidence" / "run.json").write_text(json.dumps(r), encoding="utf-8")
+            g = json.loads((d / ".evidence" / "gates.json").read_text(encoding="utf-8"))
             for entry in g["gates"]:
                 if entry["name"] == "delivery":
                     entry.update({"verdict": "PASS", "approver": "eng", "approval_method": "human-visual"})
-            (d / "gates.json").write_text(json.dumps(g), encoding="utf-8")
+            (d / ".evidence" / "gates.json").write_text(json.dumps(g), encoding="utf-8")
             p1 = subprocess.run([sys.executable, str(REPO_ROOT / ".omp/skills/fluent-sim-flow/scripts/validate_run.py"), str(d)], capture_output=True, text=True)
             self.assertIn("provenance.c-high-unverified", p1.stdout)
 
