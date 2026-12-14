@@ -144,6 +144,8 @@ def run_workbench_job(params: dict[str, Any]) -> dict[str, Any]:
             "code": "script_failed",
             "message": traceback.format_exc().strip().splitlines()[-1],
             "traceback": traceback.format_exc(),
+            "error_class": "internal",
+            "recovery": {"kind": "retry", "retryable": True},
         }
     finally:
         if wb is not None:
@@ -187,7 +189,12 @@ def run_workbench_job(params: dict[str, Any]) -> dict[str, Any]:
 
 
 def main() -> int:
-    return run_worker_main(run_workbench_job, error_code="script_failed")
+    return run_worker_main(
+        run_workbench_job,
+        error_code="script_failed",
+        error_class="internal",
+        recovery_kind="retry",
+    )
 
 
 if __name__ == "__main__":

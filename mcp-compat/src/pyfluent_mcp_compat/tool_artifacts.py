@@ -3,6 +3,7 @@ from __future__ import annotations
 
 from typing import Any
 
+from .error_receipt import error_envelope, recovery_directive
 from .sop_tools import ensure_workspace_on_path
 
 ensure_workspace_on_path()
@@ -24,7 +25,15 @@ async def list_artifacts_tool(
     try:
         return _list_artifacts(run_dir, step=step, result_version=result_version, kind=kind)
     except (OSError, ValueError) as exc:
-        return {"status": "error", "error_code": "artifact_list_failed", "message": str(exc)}
+        return error_envelope(
+            error_code="artifact_list_failed",
+            message=str(exc),
+            error_class="precondition" if isinstance(exc, ValueError) else "internal",
+            recovery=recovery_directive(
+                "fix_arguments" if isinstance(exc, ValueError) else "retry",
+                retryable=not isinstance(exc, ValueError),
+            ),
+        )
 
 
 async def show_artifact_tool(
@@ -37,7 +46,15 @@ async def show_artifact_tool(
     try:
         return _show_artifact(run_dir, path, max_bytes=max_bytes)
     except (OSError, ValueError) as exc:
-        return {"status": "error", "error_code": "artifact_show_failed", "message": str(exc)}
+        return error_envelope(
+            error_code="artifact_show_failed",
+            message=str(exc),
+            error_class="precondition" if isinstance(exc, ValueError) else "internal",
+            recovery=recovery_directive(
+                "fix_arguments" if isinstance(exc, ValueError) else "retry",
+                retryable=not isinstance(exc, ValueError),
+            ),
+        )
 
 
 async def export_artifact_tool(
@@ -51,7 +68,15 @@ async def export_artifact_tool(
     try:
         return _export_artifact(run_dir, path, destination, overwrite=overwrite)
     except (OSError, ValueError) as exc:
-        return {"status": "error", "error_code": "artifact_export_failed", "message": str(exc)}
+        return error_envelope(
+            error_code="artifact_export_failed",
+            message=str(exc),
+            error_class="precondition" if isinstance(exc, ValueError) else "internal",
+            recovery=recovery_directive(
+                "fix_arguments" if isinstance(exc, ValueError) else "retry",
+                retryable=not isinstance(exc, ValueError),
+            ),
+        )
 
 
 __all__ = ["export_artifact_tool", "list_artifacts_tool", "show_artifact_tool"]

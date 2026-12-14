@@ -27,6 +27,7 @@ from .contracts import (
     contract_violations,
     contract_warnings,
 )
+from .error_receipt import error_envelope, recovery_directive
 from .upstream import arm_solver_adoption, is_detached
 
 
@@ -68,33 +69,37 @@ class FieldMonitorMixin:
         from .serialization import finite_stats, jsonable, sample_rows
 
         if not surfaces:
-            return {
-                "status": "error",
-                "error_code": "invalid_arguments",
-                "message": "surfaces must name at least one surface",
-            }
+            return error_envelope(
+                error_code="invalid_arguments",
+                message="surfaces must name at least one surface",
+                error_class="precondition",
+                recovery=recovery_directive("fix_arguments"),
+            )
         try:
             requested_limit = int(sample_limit)
         except (TypeError, ValueError):
-            return {
-                "status": "error",
-                "error_code": "invalid_arguments",
-                "message": "sample_limit must be an integer between 1 and 256",
-            }
+            return error_envelope(
+                error_code="invalid_arguments",
+                message="sample_limit must be an integer between 1 and 256",
+                error_class="precondition",
+                recovery=recovery_directive("fix_arguments"),
+            )
         if requested_limit < 1 or requested_limit > 256:
-            return {
-                "status": "error",
-                "error_code": "invalid_arguments",
-                "message": "sample_limit must be between 1 and 256",
-            }
+            return error_envelope(
+                error_code="invalid_arguments",
+                message="sample_limit must be between 1 and 256",
+                error_class="precondition",
+                recovery=recovery_directive("fix_arguments"),
+            )
         limit = requested_limit
         field_kind = str(kind or "scalar").strip().lower()
         if field_kind not in {"scalar", "vector"}:
-            return {
-                "status": "error",
-                "error_code": "invalid_arguments",
-                "message": "kind must be scalar or vector",
-            }
+            return error_envelope(
+                error_code="invalid_arguments",
+                message="kind must be scalar or vector",
+                error_class="precondition",
+                recovery=recovery_directive("fix_arguments"),
+            )
         from ._resources import field_memory_guard, is_memory_error
 
         memory_error = field_memory_guard()
@@ -103,25 +108,27 @@ class FieldMonitorMixin:
         solver = self._serving_session()
         field_data = getattr(getattr(solver, "fields", None), "field_data", None)
         if field_data is None:
-            return {
-                "status": "error",
-                "error_code": "field_data_unavailable",
-                "message": "solver.fields.field_data is unavailable",
-            }
+            return error_envelope(
+                error_code="field_data_unavailable",
+                message="solver.fields.field_data is unavailable",
+                error_class="unavailable",
+                recovery=recovery_directive("reconnect", retryable=True),
+            )
 
         def run() -> dict[str, Any]:
             surfaces_info = field_data.surfaces() or {}
             available_surfaces = [str(name) for name in surfaces_info]
             unknown_surfaces = [name for name in surfaces if name not in available_surfaces]
             if unknown_surfaces:
-                return {
-                    "status": "error",
-                    "error_code": "unknown_surface",
-                    "message": "surface names are not present in this case",
-                    "unknown": unknown_surfaces,
-                    "available_surfaces": jsonable(available_surfaces, max_items=50),
-                    "complete": len(available_surfaces) <= 50,
-                }
+                return error_envelope(
+                    error_code="unknown_surface",
+                    message="surface names are not present in this case",
+                    error_class="precondition",
+                    recovery=recovery_directive("fix_arguments"),
+                    unknown=unknown_surfaces,
+                    available_surfaces=jsonable(available_surfaces, max_items=50),
+                    complete=len(available_surfaces) <= 50,
+                )
             getter = (
                 field_data.scalar_fields
                 if field_kind == "scalar"
@@ -129,13 +136,14 @@ class FieldMonitorMixin:
             )
             available_fields = list(getter() or [])
             if field_name not in available_fields:
-                return {
-                    "status": "error",
-                    "error_code": "unknown_field",
-                    "message": f"{field_name!r} is not a listed {field_kind} field",
-                    "available_fields": jsonable(available_fields, max_items=50),
-                    "complete": len(available_fields) <= 50,
-                }
+                return error_envelope(
+                    error_code="unknown_field",
+                    message=f"{field_name!r} is not a listed {field_kind} field",
+                    error_class="precondition",
+                    recovery=recovery_directive("fix_arguments"),
+                    available_fields=jsonable(available_fields, max_items=50),
+                    complete=len(available_fields) <= 50,
+                )
             request = (
                 ScalarFieldDataRequest(
                     surfaces=surfaces,
@@ -204,20 +212,23 @@ class FieldMonitorMixin:
         except Exception as exc:  # noqa: BLE001 - structured tool error
             message = f"{type(exc).__name__}: {exc}"
             if is_memory_error(message):
-                return {
-                    "status": "error",
-                    "error_code": "insufficient_memory",
-                    "message": message,
-                    "next_step": (
-                        "free host memory or use a smaller surface/time set, "
-                        "DPF/offline reduction, or a validated run_code export"
-                    ),
-                }
-            return {
-                "status": "error",
-                "error_code": "field_data_unavailable",
-                "message": message,
-            }
+                next_step = (
+                    "free host memory or use a smaller surface/time set, "
+                    "DPF/offline reduction, or a validated run_code export"
+                )
+                return error_envelope(
+                    error_code="insufficient_memory",
+                    message=message,
+                    error_class="unavailable",
+                    recovery=recovery_directive("retry", retryable=True, hint=next_step),
+                    next_step=next_step,
+                )
+            return error_envelope(
+                error_code="field_data_unavailable",
+                message=message,
+                error_class="unavailable",
+                recovery=recovery_directive("retry", retryable=True),
+            )
 
     async def compute_field_reduction(
         self,
@@ -256,17 +267,19 @@ class FieldMonitorMixin:
             "count_if",
         }
         if op not in allowed:
-            return {
-                "status": "error",
-                "error_code": "invalid_arguments",
-                "message": f"operation must be one of {sorted(allowed)}",
-            }
+            return error_envelope(
+                error_code="invalid_arguments",
+                message=f"operation must be one of {sorted(allowed)}",
+                error_class="precondition",
+                recovery=recovery_directive("fix_arguments"),
+            )
         if not locations:
-            return {
-                "status": "error",
-                "error_code": "invalid_arguments",
-                "message": "locations must name at least one location",
-            }
+            return error_envelope(
+                error_code="invalid_arguments",
+                message="locations must name at least one location",
+                error_class="precondition",
+                recovery=recovery_directive("fix_arguments"),
+            )
         needs_expression = op not in {
             "area",
             "volume",
@@ -279,39 +292,44 @@ class FieldMonitorMixin:
             "centroid",
         }
         if needs_expression and not expression:
-            return {
-                "status": "error",
-                "error_code": "invalid_arguments",
-                "message": f"{op} requires expression",
-            }
+            return error_envelope(
+                error_code="invalid_arguments",
+                message=f"{op} requires expression",
+                error_class="precondition",
+                recovery=recovery_directive("fix_arguments"),
+            )
         allowed_weights = {"Area", "Volume", "Mass", "MassFlowRate", "AbsMassFlowRate"}
         if weight is not None and weight not in allowed_weights:
-            return {
-                "status": "error",
-                "error_code": "invalid_arguments",
-                "message": f"weight must be one of {sorted(allowed_weights)}",
-            }
+            return error_envelope(
+                error_code="invalid_arguments",
+                message=f"weight must be one of {sorted(allowed_weights)}",
+                error_class="precondition",
+                recovery=recovery_directive("fix_arguments"),
+            )
         if op in {"sum", "sum_if"} and not weight:
-            return {
-                "status": "error",
-                "error_code": "invalid_arguments",
-                "message": f"{op} requires weight",
-            }
+            return error_envelope(
+                error_code="invalid_arguments",
+                message=f"{op} requires weight",
+                error_class="precondition",
+                recovery=recovery_directive("fix_arguments"),
+            )
         if op == "count_if" and not condition:
-            return {
-                "status": "error",
-                "error_code": "invalid_arguments",
-                "message": "count_if requires condition",
-            }
+            return error_envelope(
+                error_code="invalid_arguments",
+                message="count_if requires condition",
+                error_class="precondition",
+                recovery=recovery_directive("fix_arguments"),
+            )
         solver = self._serving_session()
         reduction = getattr(getattr(solver, "fields", None), "reduction", None)
         method = getattr(reduction, op, None)
         if not callable(method):
-            return {
-                "status": "error",
-                "error_code": "field_reduction_failed",
-                "message": f"fields.reduction.{op} is unavailable",
-            }
+            return error_envelope(
+                error_code="field_reduction_failed",
+                message=f"fields.reduction.{op} is unavailable",
+                error_class="unavailable",
+                recovery=recovery_directive("none"),
+            )
 
         def run() -> dict[str, Any]:
             kwargs: dict[str, Any] = {"locations": locations}
@@ -337,11 +355,12 @@ class FieldMonitorMixin:
         try:
             return await self._run_thread(run)
         except Exception as exc:  # noqa: BLE001 - structured tool error
-            return {
-                "status": "error",
-                "error_code": "field_reduction_failed",
-                "message": f"{type(exc).__name__}: {exc}",
-            }
+            return error_envelope(
+                error_code="field_reduction_failed",
+                message=f"{type(exc).__name__}: {exc}",
+                error_class="internal",
+                recovery=recovery_directive("retry", retryable=True),
+            )
 
     async def patch_solution_variable(
         self,
@@ -357,18 +376,20 @@ class FieldMonitorMixin:
 
         solver = self._require()
         if not zone_name or not variable_name or not values:
-            return {
-                "status": "error",
-                "error_code": "invalid_arguments",
-                "message": "zone_name, variable_name, and non-empty values are required",
-            }
+            return error_envelope(
+                error_code="invalid_arguments",
+                message="zone_name, variable_name, and non-empty values are required",
+                error_class="precondition",
+                recovery=recovery_directive("fix_arguments"),
+            )
         arr = np.asarray(values, dtype=np.float64)
         if not np.all(np.isfinite(arr)):
-            return {
-                "status": "error",
-                "error_code": "result_not_finite",
-                "message": "values must contain only finite numbers",
-            }
+            return error_envelope(
+                error_code="result_not_finite",
+                message="values must contain only finite numbers",
+                error_class="integrity",
+                recovery=recovery_directive("fix_arguments"),
+            )
 
         def run() -> dict[str, Any]:
             sv_data = solver.fields.solution_variable_data
@@ -400,11 +421,12 @@ class FieldMonitorMixin:
         try:
             return await self._run_thread(run)
         except Exception as exc:  # noqa: BLE001
-            return {
-                "status": "error",
-                "error_code": "svar_patch_failed",
-                "message": f"{type(exc).__name__}: {exc}",
-            }
+            return error_envelope(
+                error_code="svar_patch_failed",
+                message=f"{type(exc).__name__}: {exc}",
+                error_class="internal",
+                recovery=recovery_directive("retry", retryable=True),
+            )
 
     async def get_monitors(
         self,
@@ -419,36 +441,39 @@ class FieldMonitorMixin:
         solver = self._serving_session()
         manager = getattr(solver, "monitors", None)
         if manager is None:
-            return {
-                "status": "error",
-                "error_code": "monitors_unavailable",
-                "message": "solver.monitors is unavailable",
-                "reason": "no monitor data; initialize and iterate first",
-            }
+            return error_envelope(
+                error_code="monitors_unavailable",
+                message="solver.monitors is unavailable",
+                error_class="unavailable",
+                recovery=recovery_directive("retry", retryable=True),
+                reason="no monitor data; initialize and iterate first",
+            )
         limit = max(1, min(int(tail), 500))
 
         def run() -> dict[str, Any]:
             names = list(manager.get_monitor_set_names() or [])
             if not names:
-                return {
-                    "status": "error",
-                    "error_code": "monitors_unavailable",
-                    "message": "no monitor sets are available",
-                    "reason": "no monitor data; initialize and iterate first",
-                }
+                return error_envelope(
+                    error_code="monitors_unavailable",
+                    message="no monitor sets are available",
+                    error_class="unavailable",
+                    recovery=recovery_directive("retry", retryable=True),
+                    reason="no monitor data; initialize and iterate first",
+                )
             selected = list(monitor_sets) if monitor_sets else list(names)
             if not include_residuals:
                 selected = [name for name in selected if name != "residual"]
             unknown = [name for name in selected if name not in names]
             if unknown:
-                return {
-                    "status": "error",
-                    "error_code": "unknown_monitor_set",
-                    "message": "monitor set names are not present",
-                    "unknown": unknown,
-                    "available": jsonable(names, max_items=50),
-                    "complete": len(names) <= 50,
-                }
+                return error_envelope(
+                    error_code="unknown_monitor_set",
+                    message="monitor set names are not present",
+                    error_class="precondition",
+                    recovery=recovery_directive("fix_arguments"),
+                    unknown=unknown,
+                    available=jsonable(names, max_items=50),
+                    complete=len(names) <= 50,
+                )
             def point_count(name: str) -> int | None:
                 frames = getattr(manager, "_data_frames", None)
                 if not isinstance(frames, dict):
@@ -501,12 +526,14 @@ class FieldMonitorMixin:
                 entry["non_finite_count"] = non_finite
                 results[name] = entry
             if not results or all(entry["points"] == 0 for entry in results.values()):
-                return {
-                    "status": "error",
-                    "error_code": "monitors_unavailable",
-                    "initialized": False,
-                    "reason": "no monitor data; initialize and iterate first",
-                }
+                return error_envelope(
+                    error_code="monitors_unavailable",
+                    message="no monitor data is available",
+                    error_class="unavailable",
+                    recovery=recovery_directive("retry", retryable=True),
+                    initialized=False,
+                    reason="no monitor data; initialize and iterate first",
+                )
             return {
                 "status": "ok",
                 "monitor_sets": list(results),
@@ -517,11 +544,12 @@ class FieldMonitorMixin:
         try:
             return await asyncio.to_thread(run)
         except Exception as exc:  # noqa: BLE001 - structured tool error
-            return {
-                "status": "error",
-                "error_code": "monitors_unavailable",
-                "message": f"{type(exc).__name__}: {exc}",
-            }
+            return error_envelope(
+                error_code="monitors_unavailable",
+                message=f"{type(exc).__name__}: {exc}",
+                error_class="unavailable",
+                recovery=recovery_directive("retry", retryable=True),
+            )
 
     async def interrupt_solver(self, *, reason: str | None = None) -> dict[str, Any]:
         """Interrupt a running solve without waiting behind the operation guard."""
@@ -537,11 +565,12 @@ class FieldMonitorMixin:
         )
         interrupt = getattr(command, "interrupt", None)
         if not callable(interrupt):
-            return {
-                "status": "error",
-                "error_code": "interrupt_unavailable",
-                "message": "settings.solution.run_calculation.interrupt is unavailable",
-            }
+            return error_envelope(
+                error_code="interrupt_unavailable",
+                message="settings.solution.run_calculation.interrupt is unavailable",
+                error_class="unavailable",
+                recovery=recovery_directive("none"),
+            )
         scheme = getattr(solver, "scheme", None)
 
         def iteration() -> Any:
@@ -556,12 +585,13 @@ class FieldMonitorMixin:
         try:
             await asyncio.to_thread(interrupt)
         except Exception as exc:  # noqa: BLE001 - structured tool error
-            return {
-                "status": "error",
-                "error_code": "interrupt_failed",
-                "message": f"{type(exc).__name__}: {exc}",
-                "iteration_before": before,
-            }
+            return error_envelope(
+                error_code="interrupt_failed",
+                message=f"{type(exc).__name__}: {exc}",
+                error_class="internal",
+                recovery=recovery_directive("retry", retryable=True),
+                iteration_before=before,
+            )
         after = await asyncio.to_thread(iteration)
         return {
             "status": "ok",

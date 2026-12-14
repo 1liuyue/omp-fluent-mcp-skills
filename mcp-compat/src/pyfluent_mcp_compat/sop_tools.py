@@ -9,6 +9,9 @@ import sys
 from pathlib import Path
 from typing import Any
 
+from .error_receipt import error_envelope, recovery_directive
+
+
 def ensure_workspace_on_path() -> Path:
     """Ensure workspace root is importable when MCP runs from another cwd."""
     root = Path(__file__).resolve().parents[3]
@@ -33,8 +36,31 @@ from omp_platform.yplus_audit import audit_yplus_arrays, audit_yplus_csv
 
 
 def _sop_error(exc: Exception) -> dict[str, Any]:
-    code = "invalid_arguments" if isinstance(exc, (ValueError, FileNotFoundError, KeyError)) else "execution_error"
-    return {"status": "error", "error_code": code, "error": f"{type(exc).__name__}: {exc}"}
+    invalid = isinstance(exc, (ValueError, FileNotFoundError, KeyError))
+    return error_envelope(
+        error_code="invalid_arguments" if invalid else "execution_error",
+        message=f"{type(exc).__name__}: {exc}",
+        error_class="precondition" if invalid else "internal",
+        recovery=recovery_directive(
+            "fix_arguments" if invalid else "retry", retryable=not invalid
+        ),
+        details={
+            "diagnostic": {
+                "exception": type(exc).__name__,
+                "message": str(exc),
+            }
+        },
+    )
+
+
+def _invalid_arguments(message: str, **projection: Any) -> dict[str, Any]:
+    return error_envelope(
+        error_code="invalid_arguments",
+        message=message,
+        error_class="precondition",
+        recovery=recovery_directive("fix_arguments"),
+        **projection,
+    )
 
 
 async def convert_operating_point_tool(
@@ -293,7 +319,7 @@ async def audit_yplus_distribution_tool(
                 run_dir=run_dir,
             )
         else:
-            return {"status": "error", "error_code": "invalid_arguments", "error": "Provide either csv_path or yplus_values"}
+            return _invalid_arguments("Provide either csv_path or yplus_values")
         return {"status": "ok", "yplus_audit": res}
     except Exception as exc:
         return _sop_error(exc)
@@ -318,7 +344,9 @@ async def compute_gci_sensitivity_tool(
     try:
         if mode == "gci":
             if any(v is None for v in (n_fine, n_medium, n_coarse, phi_fine, phi_medium, phi_coarse)):
-                return {"status": "error", "error_code": "invalid_arguments", "error": "GCI mode requires n_fine, n_medium, n_coarse, phi_fine, phi_medium, phi_coarse"}
+                return _invalid_arguments(
+                    "GCI mode requires n_fine, n_medium, n_coarse, phi_fine, phi_medium, phi_coarse"
+                )
             res = compute_gci(
                 n_fine=float(n_fine),
                 n_medium=float(n_medium),
@@ -333,7 +361,9 @@ async def compute_gci_sensitivity_tool(
             return {"status": "ok", "gci": res}
         if mode == "sensitivity":
             if baseline_value is None or not perturbations:
-                return {"status": "error", "error_code": "invalid_arguments", "error": "sensitivity mode requires baseline_value and non-empty perturbations"}
+                return _invalid_arguments(
+                    "sensitivity mode requires baseline_value and non-empty perturbations"
+                )
             res = rank_sensitivity(
                 baseline_value=float(baseline_value),
                 perturbations=perturbations,
@@ -341,7 +371,9 @@ async def compute_gci_sensitivity_tool(
                 run_dir=run_dir,
             )
             return {"status": "ok", "sensitivity": res}
-        return {"status": "error", "error_code": "invalid_arguments", "error": f"Unknown mode {mode!r}; expected 'gci' or 'sensitivity'"}
+        return _invalid_arguments(
+            f"Unknown mode {mode!r}; expected 'gci' or 'sensitivity'"
+        )
     except Exception as exc:
         return _sop_error(exc)
 

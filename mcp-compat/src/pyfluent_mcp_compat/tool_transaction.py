@@ -15,6 +15,7 @@ import uuid
 from pathlib import Path
 from typing import Any
 
+from .error_receipt import error_envelope, recovery_directive
 from .sop_tools import ensure_workspace_on_path
 
 ensure_workspace_on_path()
@@ -89,21 +90,23 @@ async def apply_cfd_transaction_tool(
     total_steps = 5.0 if verify_iters > 0 else 4.0
 
     if not patch_code or not patch_code.strip():
-        return {
-            "status": "error",
-            "error_code": "invalid_arguments",
-            "transaction_id": tx_id,
-            "transaction_status": "aborted_validation",
-            "message": "patch_code must be a non-empty Python snippet",
-        }
+        return error_envelope(
+            error_code="invalid_arguments",
+            message="patch_code must be a non-empty Python snippet",
+            error_class="precondition",
+            recovery=recovery_directive("fix_arguments"),
+            transaction_id=tx_id,
+            transaction_status="aborted_validation",
+        )
     if verify_iters < 0 or verify_iters > 200:
-        return {
-            "status": "error",
-            "error_code": "invalid_arguments",
-            "transaction_id": tx_id,
-            "transaction_status": "aborted_validation",
-            "message": "verify_iters must be between 0 and 200 for bounded transactional verification",
-        }
+        return error_envelope(
+            error_code="invalid_arguments",
+            message="verify_iters must be between 0 and 200 for bounded transactional verification",
+            error_class="precondition",
+            recovery=recovery_directive("fix_arguments"),
+            transaction_id=tx_id,
+            transaction_status="aborted_validation",
+        )
 
     # Gate 1: Static validation (supports both dict {valid/status} and RunCodeResult.status)
     await _emit_progress(ctx, 1.0, total_steps, f"[{tx_id}] validating patch_code")
@@ -126,14 +129,18 @@ async def apply_cfd_transaction_tool(
             if isinstance(val_res, dict)
             else (val_res.model_dump() if hasattr(val_res, "model_dump") else getattr(val_res, "__dict__", str(val_res)))
         )
-        return {
-            "status": "error",
-            "error_code": "validation_failed",
-            "transaction_id": tx_id,
-            "transaction_status": "aborted_validation",
-            "validation": val_payload,
-            "message": "patch_code failed static validation; solver untouched.",
-        }
+        return error_envelope(
+            error_code="validation_failed",
+            message="patch_code failed static validation; solver untouched.",
+            error_class="validation",
+            recovery=recovery_directive(
+                "fix_arguments",
+                hint="fix patch_code until validate_code accepts it; solver untouched",
+            ),
+            transaction_id=tx_id,
+            transaction_status="aborted_validation",
+            validation=val_payload,
+        )
 
     # Gate 2: Before-state checkpoint (prefer resilient checkpoint, else settings snapshot)
     await _emit_progress(ctx, 2.0, total_steps, f"[{tx_id}] capturing rollback checkpoint")
@@ -211,16 +218,27 @@ async def apply_cfd_transaction_tool(
 
     if exec_status != "ok":
         rb_proof = await _do_rollback(f"patch execution failed: {exec_stderr or exec_status}") if "error" in triggers else None
-        return {
-            "status": "error",
-            "error_code": "transaction_rolled_back" if rb_proof else "transaction_failed",
-            "transaction_id": tx_id,
-            "transaction_status": "rolled_back" if rb_proof else "failed",
-            "before_iteration": before_iter,
-            "checkpoint": checkpoint_info,
-            "execution": {"status": exec_status, "stdout": exec_stdout, "stderr": exec_stderr},
-            "rollback_proof": rb_proof,
-        }
+        rolled_back = bool(rb_proof)
+        return error_envelope(
+            error_code="transaction_rolled_back" if rolled_back else "transaction_failed",
+            message=(
+                "patch execution failed and rollback was attempted"
+                if rolled_back
+                else "patch execution failed; rollback was not triggered"
+            ),
+            error_class="integrity" if rolled_back else "internal",
+            recovery=recovery_directive(
+                "rollback" if rolled_back else "retry",
+                retryable=not rolled_back,
+                hint="inspect rollback_proof before retrying",
+            ),
+            transaction_id=tx_id,
+            transaction_status="rolled_back" if rolled_back else "failed",
+            before_iteration=before_iter,
+            checkpoint=checkpoint_info,
+            execution={"status": exec_status, "stdout": exec_stdout, "stderr": exec_stderr},
+            rollback_proof=rb_proof,
+        )
 
     # Gate 4: Optional bounded verification iterations + autopilot telemetry
     verify_info: dict[str, Any] | None = None
@@ -265,18 +283,22 @@ async def apply_cfd_transaction_tool(
     if rollback_reason is not None:
         await _emit_progress(ctx, total_steps, total_steps, f"[{tx_id}] rolling back: {rollback_reason}")
         rb_proof = await _do_rollback(rollback_reason)
-        return {
-            "status": "error",
-            "error_code": "transaction_rolled_back",
-            "transaction_id": tx_id,
-            "transaction_status": "rolled_back",
-            "before_iteration": before_iter,
-            "checkpoint": checkpoint_info,
-            "verification": verify_info,
-            "autopilot": autopilot_dict,
-            "rollback_proof": rb_proof,
-            "message": rollback_reason,
-        }
+        return error_envelope(
+            error_code="transaction_rolled_back",
+            message=rollback_reason,
+            error_class="integrity",
+            recovery=recovery_directive(
+                "rollback",
+                hint="inspect rollback_proof and verification before retrying",
+            ),
+            transaction_id=tx_id,
+            transaction_status="rolled_back",
+            before_iteration=before_iter,
+            checkpoint=checkpoint_info,
+            verification=verify_info,
+            autopilot=autopilot_dict,
+            rollback_proof=rb_proof,
+        )
 
     after_iter = None
     try:

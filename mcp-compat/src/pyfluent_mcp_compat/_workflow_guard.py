@@ -11,6 +11,8 @@ from .contracts import (
     _calls_with_arguments,
     _workflow_matches,
 )
+from .error_receipt import recovery_directive
+from .error_receipt_typed import run_code_error_result
 
 logger = logging.getLogger(__name__)
 
@@ -19,16 +21,19 @@ def workflow_conflict_result(solver: Any, tree: ast.AST) -> Any | None:
     existing = getattr(solver, "_current_workflow", None)
     if existing is None:
         return None
-    from ansys.fluent.mcp.common.models import RunCodeResult
 
     for method_name in _WORKFLOW_METHODS:
         if _calls_attr(tree, method_name) and not _workflow_matches(existing, method_name):
-            return RunCodeResult(
-                status="error",
+            return run_code_error_result(
                 error_code="workflow_conflict",
                 message=(
                     f"{method_name}() would replace the open {type(existing).__name__}. "
                     "Use session._current_workflow."
+                ),
+                error_class="precondition",
+                recovery=recovery_directive(
+                    "fix_arguments",
+                    hint="continue using session._current_workflow or start a new session",
                 ),
             )
     return None
@@ -38,17 +43,20 @@ def workflow_reuse_arguments_result(solver: Any, tree: ast.AST) -> Any | None:
     existing = getattr(solver, "_current_workflow", None)
     if existing is None:
         return None
-    from ansys.fluent.mcp.common.models import RunCodeResult
 
     for method_name in _WORKFLOW_METHODS:
         if _calls_with_arguments(tree, method_name) and _workflow_matches(existing, method_name):
-            return RunCodeResult(
-                status="error",
+            return run_code_error_result(
                 error_code="workflow_reuse_arguments",
                 message=(
                     f"{method_name}() arguments were not applied; "
                     f"the open {type(existing).__name__} was kept. "
                     "Use session._current_workflow."
+                ),
+                error_class="precondition",
+                recovery=recovery_directive(
+                    "fix_arguments",
+                    hint="set arguments on session._current_workflow instead of re-calling",
                 ),
             )
     return None

@@ -10,17 +10,22 @@ from fastmcp import Context
 from fastmcp.tools.base import ToolResult
 from mcp.types import TextContent
 from ansys.fluent.mcp.common.connection_guard import require_connected_result
-from ansys.fluent.mcp.common.errors import typed_guard
 from ansys.fluent.mcp.common.file_handlers import normalize_path_for_fluent
 from ansys.fluent.mcp.common.models import CapabilityInfo
 from ansys.fluent.mcp.solve import SolveMCP
 
-from ._upstream_bridge import set_backend_tool_inventory
+from ._upstream_bridge import install_leaf_error_guard, set_backend_tool_inventory
 from ._worker_pool import get_worker_pool
 from .annotations import companion_annotations_for, official_hint_override_for
 from .backend import CompatPyFluentBackend
 from .catalog import install_api_help_patch
-from .error_receipt import error_envelope, from_not_connected, recovery_directive
+from .error_receipt import (
+    error_envelope,
+    error_output_schema,
+    from_not_connected,
+    recovery_directive,
+)
+from .error_receipt_typed import receipt_guard
 from .tool_transaction import apply_cfd_transaction_tool
 from .tool_workflow import MUTATING_SOLVER_TOOLS, WORKFLOW_PHASES
 from .tool_registry import (
@@ -63,19 +68,22 @@ def _decode_fluent_report_bytes(raw: bytes) -> tuple[str, str]:
 def set_workflow_phase_binding(server: "CompatSolveMCP"):
     """Canonical factory for the phase-selection server closure."""
 
-    @typed_guard
+    @receipt_guard
     async def set_workflow_phase(
         phase: str = "all",
         ctx: Context | None = None,
     ) -> dict[str, Any]:
         key = str(phase or "all").strip().lower()
         if key not in WORKFLOW_PHASES:
-            return {
-                "status": "error",
-                "error_code": "invalid_arguments",
-                "message": f"unknown workflow phase {phase!r}",
-                "allowed_phases": sorted(WORKFLOW_PHASES),
-            }
+            return error_envelope(
+                error_code="invalid_arguments",
+                message=f"unknown workflow phase {phase!r}",
+                error_class="precondition",
+                recovery=recovery_directive(
+                    "fix_arguments", hint="pass one of the allowed_phases"
+                ),
+                allowed_phases=sorted(WORKFLOW_PHASES),
+            )
         # Re-enable all registered tools first, then disable only tools outside the phase allowlist.
         # Avoids `only=True`, which could unintentionally hide MCP resources.
         server.enable(components={"tool"})
@@ -111,7 +119,7 @@ def set_workflow_phase_binding(server: "CompatSolveMCP"):
 def apply_cfd_transaction_binding(server: "CompatSolveMCP"):
     """Canonical factory for the transaction server closure."""
 
-    @typed_guard
+    @receipt_guard
     async def apply_cfd_transaction(
         patch_code: str,
         verify_iters: int = 0,
@@ -137,7 +145,7 @@ def apply_cfd_transaction_binding(server: "CompatSolveMCP"):
 def find_named_object_binding(server: "CompatSolveMCP"):
     """Canonical factory for the local override of ``find_named_object``."""
 
-    @typed_guard
+    @receipt_guard
     async def find_named_object(name: str) -> list[dict[str, Any]] | dict[str, Any]:
         return await server.backend.find_named_object(name)
 
@@ -147,7 +155,7 @@ def find_named_object_binding(server: "CompatSolveMCP"):
 def find_api_binding(server: "CompatSolveMCP"):
     """Canonical factory for the local override of ``find_api``."""
 
-    @typed_guard
+    @receipt_guard
     async def find_api(
         query: str,
         top_k: int = 10,
@@ -181,7 +189,7 @@ def find_api_binding(server: "CompatSolveMCP"):
 def summarize_setup_binding(server: "CompatSolveMCP"):
     """Canonical factory for the local override of ``summarize_setup``."""
 
-    @typed_guard
+    @receipt_guard
     async def summarize_setup() -> dict[str, Any]:
         tmp_file = tempfile.NamedTemporaryFile(suffix=".txt", delete=False)
         tmp_file.close()
@@ -199,7 +207,13 @@ def summarize_setup_binding(server: "CompatSolveMCP"):
                     or getattr(result, "message", None)
                     or "summary command failed"
                 )
-                return {"error": err}
+                return error_envelope(
+                    error_code="report_failed",
+                    message="summary command failed; inspect details.diagnostic",
+                    error_class="internal",
+                    recovery=recovery_directive("retry", retryable=True),
+                    details={"diagnostic": {"stderr": err}},
+                )
             content = ""
             encoding = "utf-8"
             if fp.exists():
@@ -220,6 +234,7 @@ class CompatSolveMCP(SolveMCP):
     def __init__(self, *, expose_tools: Iterable[str] | None = None, **kwargs: Any) -> None:
         install_api_help_patch()
         validate_catalog_bindings()
+        install_leaf_error_guard(receipt_guard)
         self._workflow_phase: str = "all"
         self._surface_registrations: set[str] = set()
         backends = kwargs.pop("backends", None) or {"pyfluent": CompatPyFluentBackend()}
@@ -227,6 +242,7 @@ class CompatSolveMCP(SolveMCP):
         self._register_phase_and_transaction_tools()
         self._register_compat_resources()
         self._validate_surface_bindings()
+        self._ensure_error_output_schemas()
         # Advertise the real surface on every backend so session_status answers
         # "what can this server do" without a second tools/list handshake. The
         # inventory is projected from the same bindings the tools are registered
@@ -244,21 +260,57 @@ class CompatSolveMCP(SolveMCP):
         for backend in self._backends.values():
             set_backend_tool_inventory(backend, inventory)
 
+    def _ensure_error_output_schemas(self) -> None:
+        """Make every constrained output schema also accept the error envelope."""
+        error_schema = error_output_schema()
+        provider = getattr(self, "_local_provider", None)
+        components = getattr(provider, "_components", None)
+        if not isinstance(components, dict):
+            return
+        for key, tool in list(components.items()):
+            if not str(key).startswith("tool:"):
+                continue
+            schema = getattr(tool, "output_schema", None)
+            if not isinstance(schema, dict):
+                continue
+            if schema.get("additionalProperties") is True and not schema.get("required"):
+                continue
+            original_branch = {"type": "object"}
+            if isinstance(schema.get("properties"), dict):
+                original_branch["properties"] = schema["properties"]
+            if isinstance(schema.get("required"), list):
+                original_branch["required"] = schema["required"]
+            wrapped = {
+                key_name: value
+                for key_name, value in schema.items()
+                if key_name != "required"
+            }
+            wrapped["type"] = "object"
+            wrapped["anyOf"] = [original_branch, error_schema]
+            try:
+                tool.output_schema = wrapped
+            except Exception:  # noqa: BLE001 - leave schema unchanged if immutable
+                continue
+
     async def call_tool(self, name: str, arguments: dict[str, Any] | None = None, **kwargs: Any):
         """Reject phase-hidden tools on the actual tools/call path, not only tools/list."""
         allowlist = WORKFLOW_PHASES.get(self._workflow_phase)
         if allowlist is not None and name not in allowlist:
-            payload = {
-                "status": "error",
-                "error_code": "phase_tool_hidden",
-                "message": (
+            payload = error_envelope(
+                error_code="phase_tool_hidden",
+                message=(
                     f"tool {name!r} is hidden in workflow phase {self._workflow_phase!r}; "
                     "call set_workflow_phase to change the active phase"
                 ),
-                "phase": self._workflow_phase,
-                "tool": name,
-                "route": COMPAT_ROUTE,
-            }
+                error_class="precondition",
+                recovery=recovery_directive(
+                    "fix_arguments",
+                    hint="call set_workflow_phase with an allowed phase",
+                ),
+                tool=name,
+                route=COMPAT_ROUTE,
+                phase=self._workflow_phase,
+            )
             return ToolResult(
                 structured_content=payload,
                 content=[TextContent(type="text", text=json.dumps(payload))],
@@ -372,7 +424,7 @@ class CompatSolveMCP(SolveMCP):
         _standalone_impl.__doc__ = spec.description
         set_resolved_annotations(_standalone_impl, annotations)
 
-        guarded = typed_guard(_standalone_impl)
+        guarded = receipt_guard(_standalone_impl)
         guarded.__signature__ = public_sig  # type: ignore[attr-defined]
         set_resolved_annotations(guarded, annotations)
         self.tool(name=name, description=spec.description)(guarded)
@@ -459,17 +511,24 @@ class CompatSolveMCP(SolveMCP):
         self._register_server_binding("simulation_report")
 
 
-def refuse_existing_report_export(action: str, output_path: str | None) -> dict[str, str] | None:
+def refuse_existing_report_export(
+    action: str, output_path: str | None
+) -> dict[str, Any] | None:
     """Refuse exports that would replace an existing file or directory."""
     if action not in {"export_html", "export_pdf", "export_pptx"} or output_path is None:
         return None
     target = Path(output_path).expanduser()
     if not target.exists():
         return None
-    return {
-        "error": f"refusing to overwrite existing path: {target}",
-        "error_code": "output_exists",
-    }
+    return error_envelope(
+        error_code="output_exists",
+        message=f"refusing to overwrite existing path: {target}",
+        error_class="precondition",
+        recovery=recovery_directive(
+            "fix_arguments",
+            hint="choose a new output_path or an explicit overwrite strategy",
+        ),
+    )
 
 
 
@@ -478,7 +537,7 @@ def refuse_existing_report_export(action: str, output_path: str | None) -> dict[
 def simulation_report_binding(server: "CompatSolveMCP"):
     """Canonical factory for the local override of ``simulation_report``."""
 
-    @typed_guard
+    @receipt_guard
     async def simulation_report(
         action: str = "list",
         report_name: str = "default-report",
@@ -487,7 +546,15 @@ def simulation_report_binding(server: "CompatSolveMCP"):
         action = (action or "list").strip().lower()
         valid = {"generate", "export_html", "export_pdf", "export_pptx", "list"}
         if action not in valid:
-            return {"error": f"invalid action {action!r}", "valid_actions": sorted(valid)}
+            return error_envelope(
+                error_code="invalid_action",
+                message=f"invalid action {action!r}",
+                error_class="precondition",
+                recovery=recovery_directive(
+                    "fix_arguments", hint="choose one of valid_actions"
+                ),
+                valid_actions=sorted(valid),
+            )
         refused = refuse_existing_report_export(action, output_path)
         if refused is not None:
             return refused
@@ -532,7 +599,18 @@ def simulation_report_binding(server: "CompatSolveMCP"):
             )
         result = require_connected_result(await server.backend.run_code(snippet))
         if getattr(result, "status", "") != "ok":
-            return {"error": getattr(result, "stderr", None) or f"{action} failed"}
+            return error_envelope(
+                error_code="report_failed",
+                message=f"simulation report {action} failed",
+                error_class="internal",
+                recovery=recovery_directive("retry", retryable=True),
+                details={
+                    "diagnostic": {
+                        "stderr": getattr(result, "stderr", None) or "",
+                        "upstream_error_code": getattr(result, "error_code", None),
+                    }
+                },
+            )
         if action == "list":
             return {
                 "reports": getattr(result, "return_value", None),

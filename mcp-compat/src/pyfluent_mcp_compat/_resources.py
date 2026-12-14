@@ -10,6 +10,8 @@ from __future__ import annotations
 import os
 from typing import Any
 
+from .error_receipt import error_envelope, recovery_directive
+
 DEFAULT_MIN_FREE_BYTES = 1 * 1024**3  # 1 GiB
 ENV_MIN_FREE = "OMP_PYFLUENT_FIELD_MIN_FREE_BYTES"
 
@@ -40,21 +42,23 @@ def field_memory_guard() -> dict[str, Any] | None:
     floor = _configured_floor()
     if available is None or available >= floor:
         return None
-    return {
-        "status": "error",
-        "error_code": "insufficient_memory",
-        "message": (
+    next_step = (
+        f"free memory or lower {ENV_MIN_FREE} only with a measured headroom; "
+        "use a smaller surface/time set, DPF/offline reduction, or write the "
+        "field under a validated run directory with run_code"
+    )
+    return error_envelope(
+        error_code="insufficient_memory",
+        message=(
             "host available memory is below the field-request floor; "
             "Fluent materializes the full field array before sampling"
         ),
-        "available_bytes": available,
-        "min_free_bytes": floor,
-        "next_step": (
-            f"free memory or lower {ENV_MIN_FREE} only with a measured headroom; "
-            "use a smaller surface/time set, DPF/offline reduction, or write the "
-            "field under a validated run directory with run_code"
-        ),
-    }
+        error_class="unavailable",
+        recovery=recovery_directive("retry", retryable=True, hint=next_step),
+        available_bytes=available,
+        min_free_bytes=floor,
+        next_step=next_step,
+    )
 
 
 def is_memory_error(message: str) -> bool:

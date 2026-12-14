@@ -15,6 +15,7 @@ from ansys.fluent.mcp.solve.lib.compare_tools import (
 )
 
 from .compare import build_compare_plan
+from .error_receipt import error_envelope, recovery_directive
 
 _CASE_SUFFIXES = (".cas", ".cas.h5", ".msh", ".msh.h5")
 
@@ -158,18 +159,22 @@ async def _snapshot_one(
         try:
             result = await backend.connect(**plan.launch_kwargs)
         except Exception as exc:  # noqa: BLE001 - surfaced as a structured error
-            record["error"] = {
-                "error_code": "compare-launch-failed",
-                "message": f"{type(exc).__name__}: {exc}",
-                "path": str(path),
-            }
+            record["error"] = error_envelope(
+                error_code="compare-launch-failed",
+                message=f"{type(exc).__name__}: {exc}",
+                error_class="internal",
+                recovery=recovery_directive("retry", retryable=True),
+                path=str(path),
+            )
             return None, record
         if getattr(result, "status", None) != "ok":
-            record["error"] = {
-                "error_code": "compare-launch-failed",
-                "message": getattr(result, "message", None),
-                "path": str(path),
-            }
+            record["error"] = error_envelope(
+                error_code="compare-launch-failed",
+                message=getattr(result, "message", None) or "compare session launch failed",
+                error_class="internal",
+                recovery=recovery_directive("retry", retryable=True),
+                path=str(path),
+            )
             return None, record
         record["launched"] = True
         path_for_fluent = str(path).replace("\\", "/")
@@ -178,29 +183,43 @@ async def _snapshot_one(
         try:
             read_result = await backend.run_code(code)
         except Exception as exc:  # noqa: BLE001 - surfaced as a structured error
-            record["error"] = {
-                "error_code": "compare-read-failed",
-                "message": f"{type(exc).__name__}: {exc}",
-                "path": str(path),
-            }
+            record["error"] = error_envelope(
+                error_code="compare-read-failed",
+                message=f"{type(exc).__name__}: {exc}",
+                error_class="internal",
+                recovery=recovery_directive("retry", retryable=True),
+                path=str(path),
+            )
             return None, record
         if getattr(read_result, "error_code", None) or getattr(read_result, "status", None) == "error":
-            record["error"] = {
-                "error_code": "compare-read-failed",
-                "message": getattr(read_result, "message", None) or getattr(read_result, "stderr", None),
-                "path": str(path),
-            }
+            record["error"] = error_envelope(
+                error_code="compare-read-failed",
+                message=getattr(read_result, "message", None)
+                or getattr(read_result, "stderr", None)
+                or "compare read failed",
+                error_class="internal",
+                recovery=recovery_directive("retry", retryable=True),
+                details={
+                    "diagnostic": {
+                        "stderr": getattr(read_result, "stderr", None) or "",
+                        "upstream_error_code": getattr(read_result, "error_code", None),
+                    }
+                },
+                path=str(path),
+            )
             return None, record
         record["read_ok"] = True
         try:
             from .tools import collect_compare_snapshot as _collect
             snapshot = await _collect(backend)
         except Exception as exc:  # noqa: BLE001 - surfaced as a structured error
-            record["error"] = {
-                "error_code": "compare-snapshot-failed",
-                "message": f"{type(exc).__name__}: {exc}",
-                "path": str(path),
-            }
+            record["error"] = error_envelope(
+                error_code="compare-snapshot-failed",
+                message=f"{type(exc).__name__}: {exc}",
+                error_class="internal",
+                recovery=recovery_directive("retry", retryable=True),
+                path=str(path),
+            )
             return None, record
         record["snapshot_summary"] = _snapshot_summary(snapshot)
         return snapshot, record
@@ -232,14 +251,16 @@ async def compare_files_sequential(
             precision=precision,
         )
     except ValueError as exc:
-        return {
-            "status": "error",
-            "error_code": "invalid-compare-input",
-            "message": str(exc),
-            "next_step": (
-                "pass two distinct existing Fluent case/mesh files and an explicit product_version"
-            ),
-        }
+        next_step = (
+            "pass two distinct existing Fluent case/mesh files and an explicit product_version"
+        )
+        return error_envelope(
+            error_code="invalid-compare-input",
+            message=str(exc),
+            error_class="precondition",
+            recovery=recovery_directive("fix_arguments", hint=next_step),
+            next_step=next_step,
+        )
 
     snapshot_a, record_a = await _snapshot_one(
         "a", first, plan=plan, backend_factory=backend_factory,
@@ -284,28 +305,35 @@ async def compare_files_sequential(
         record for record in sessions if record["cleanup"].get("ok") is not True
     ]
     if unconfirmed:
-        return {
-            "status": "error",
-            "error_code": "compare-cleanup-unconfirmed",
-            "message": (
+        next_step = (
+            "inspect sessions[].cleanup and confirm the owned Fluent sessions are "
+            "gone before re-running; do not accept this comparison until cleanup is proven"
+        )
+        return error_envelope(
+            error_code="compare-cleanup-unconfirmed",
+            message=(
                 "both cases were read but the owned session cleanup is not proven: "
                 + ", ".join(
                     f"session {record['role']}: {record['cleanup']['status']}"
                     for record in unconfirmed
                 )
             ),
-            "next_step": (
-                "inspect sessions[].cleanup and confirm the owned Fluent sessions are "
-                "gone before re-running; do not accept this comparison until cleanup is proven"
+            error_class="integrity",
+            recovery=recovery_directive(
+                "rollback", hint=next_step
             ),
+            next_step=next_step,
             **base,
-            "snapshots": [record_a["snapshot_summary"], record_b["snapshot_summary"]],
-            "partial_result": {
+            snapshots=[
+                record_a["snapshot_summary"],
+                record_b["snapshot_summary"],
+            ],
+            partial_result={
                 "diff_count": len(diffs),
                 "summary": summary,
                 "diffs": diffs,
             },
-        }
+        )
     return {
         "status": "ok",
         **base,

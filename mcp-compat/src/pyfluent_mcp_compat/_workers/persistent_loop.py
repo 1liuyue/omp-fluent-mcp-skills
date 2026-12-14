@@ -67,7 +67,13 @@ def main() -> int:
             with contextlib.redirect_stdout(buf):
                 payload = job_fn(params)
             if not isinstance(payload, dict):
-                payload = {"ok": False, "error_code": "script_failed", "message": "worker returned non-dict"}
+                payload = {
+                    "ok": False,
+                    "error_code": "script_failed",
+                    "error_class": "internal",
+                    "recovery": {"kind": "retry", "retryable": True},
+                    "message": "worker returned non-dict",
+                }
             resp = {
                 "id": req_id,
                 "ok": True,
@@ -79,6 +85,8 @@ def main() -> int:
                 "id": req_id,
                 "ok": False,
                 "error_code": "script_failed",
+                "error_class": "internal",
+                "recovery": {"kind": "retry", "retryable": True},
                 "message": f"{type(exc).__name__}: {exc}",
                 "traceback": traceback.format_exc()[-2000:],
             }

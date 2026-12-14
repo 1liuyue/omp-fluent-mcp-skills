@@ -164,6 +164,9 @@ def handler(params: dict[str, Any]) -> dict[str, Any]:
             return {
                 "status": "error",
                 "error_code": "unknown_surface",
+                "message": "surface names are not present in this case",
+                "error_class": "precondition",
+                "recovery": {"kind": "fix_arguments"},
                 "unknown": unknown_surfaces,
                 "available": _safe(available_surfaces[:50]),
                 "complete": len(available_surfaces) <= 50,
@@ -192,6 +195,9 @@ def handler(params: dict[str, Any]) -> dict[str, Any]:
                 return {
                     "status": "error",
                     "error_code": "unknown_field",
+                    "message": "requested field names are not present in this case",
+                    "error_class": "precondition",
+                    "recovery": {"kind": "fix_arguments"},
                     "unknown": unknown,
                     "available": _safe((scalar_fields + vector_fields)[:50]),
                     "complete": len(scalar_fields + vector_fields) <= 50,
@@ -202,6 +208,8 @@ def handler(params: dict[str, Any]) -> dict[str, Any]:
                     "status": "error",
                     "error_code": "field_data_unavailable",
                     "message": "data_file is required to read field values",
+                    "error_class": "precondition",
+                    "recovery": {"kind": "fix_arguments"},
                 }
             payload["field_aliases"] = aliases
             for requested_name, target_name in resolved:
@@ -220,8 +228,17 @@ def handler(params: dict[str, Any]) -> dict[str, Any]:
             "status": "error",
             "error_code": "file_session_failed",
             "message": f"{type(exc).__name__}: {exc}",
+            "error_class": "internal",
+            "recovery": {"kind": "retry", "retryable": True},
         }
 
 
 if __name__ == "__main__":
-    raise SystemExit(run_worker_main(handler, error_code="file_session_failed"))
+    raise SystemExit(
+        run_worker_main(
+            handler,
+            error_code="file_session_failed",
+            error_class="internal",
+            recovery_kind="retry",
+        )
+    )

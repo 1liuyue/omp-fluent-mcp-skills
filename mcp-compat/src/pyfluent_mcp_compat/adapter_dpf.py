@@ -15,6 +15,7 @@ from ._adapter_base import (
     resolve_interpreter,
     run_child_module_file,
 )
+from .error_receipt import error_envelope, recovery_directive
 
 _DPF_QUANTITIES = ("field-stats", "surface-flux")
 _DPF_TIMEOUT = 900.0
@@ -37,66 +38,72 @@ async def dpf_probe_results_tool(
     del backend
     quantity_key = str(quantity).strip().lower().replace("_", "-")
     if quantity_key not in _DPF_QUANTITIES:
-        return {
-            "status": "error",
-            "error_code": "invalid_arguments",
-            "message": (
+        return error_envelope(
+            error_code="invalid_arguments",
+            message=(
                 f"quantity must be one of {list(_DPF_QUANTITIES)}; got {quantity!r}"
             ),
-            "argument": "quantity",
-            "allowed_values": list(_DPF_QUANTITIES),
-        }
+            error_class="precondition",
+            recovery=recovery_directive("fix_arguments"),
+            argument="quantity",
+            allowed_values=list(_DPF_QUANTITIES),
+        )
     if quantity_key == "surface-flux" and not (surface or "").strip():
-        return {
-            "status": "error",
-            "error_code": "invalid_arguments",
-            "message": (
+        return error_envelope(
+            error_code="invalid_arguments",
+            message=(
                 "quantity='surface-flux' integrates one named face zone; pass surface"
             ),
-            "argument": "surface",
-        }
+            error_class="precondition",
+            recovery=recovery_directive("fix_arguments"),
+            argument="surface",
+        )
     cas_path = Path(cas).expanduser()
     dat_path = Path(dat).expanduser()
     for label, path in (("cas", cas_path), ("dat", dat_path)):
         if not path.is_file():
-            return {
-                "status": "error",
-                "error_code": "input_missing",
-                "message": f"{label} file does not exist: {path}",
-                "argument": label,
-            }
+            return error_envelope(
+                error_code="input_missing",
+                message=f"{label} file does not exist: {path}",
+                error_class="precondition",
+                recovery=recovery_directive("fix_arguments"),
+                argument=label,
+            )
     if _cff_stem(cas_path) is None or _cff_stem(dat_path) is None:
-        return {
-            "status": "error",
-            "error_code": "invalid_arguments",
-            "message": (
+        return error_envelope(
+            error_code="invalid_arguments",
+            message=(
                 "DPF probes require the CFF pair (.cas.h5 / .dat.h5) that the "
                 "verified v242 route reads"
             ),
-            "arguments": ["cas", "dat"],
-        }
+            error_class="precondition",
+            recovery=recovery_directive("fix_arguments"),
+            arguments=["cas", "dat"],
+        )
     cas_stem = _cff_stem(cas_path)
     dat_stem = _cff_stem(dat_path)
     if cas_stem != dat_stem:
-        return {
-            "status": "error",
-            "error_code": "input_mismatch",
-            "message": f"cas/dat are not a pair: {cas_path.name} vs {dat_path.name}",
-            "cas_stem": cas_stem,
-            "dat_stem": dat_stem,
-        }
+        return error_envelope(
+            error_code="input_mismatch",
+            message=f"cas/dat are not a pair: {cas_path.name} vs {dat_path.name}",
+            error_class="precondition",
+            recovery=recovery_directive("fix_arguments"),
+            cas_stem=cas_stem,
+            dat_stem=dat_stem,
+        )
 
     ansys_root = os.environ.get("AWP_ROOT242", "").strip().strip('"')
     if not ansys_root:
-        return {
-            "status": "error",
-            "error_code": "environment_not_configured",
-            "message": (
+        return error_envelope(
+            error_code="environment_not_configured",
+            message=(
                 "AWP_ROOT242 is not set; the DPF probe pins the InProcessServer "
                 "to an explicit v242 installation."
             ),
-            "environment_variables": ["AWP_ROOT242"],
-        }
+            error_class="configuration",
+            recovery=recovery_directive("fix_arguments"),
+            environment_variables=["AWP_ROOT242"],
+        )
 
     interpreter_path, error = resolve_interpreter(DPF_INTERPRETER_ENV)
     if error is not None:
@@ -135,40 +142,46 @@ async def dpf_probe_results_tool(
     if cleanup.get("ok") is not True:
         return _cleanup_error("dpf_probe_results", cleanup, interpreter, payload)
     if payload.get("inputs_unchanged") is not True:
-        return {
-            "status": "error",
-            "error_code": "input_modified",
-            "message": "the source case/data stats changed during the probe",
-            "interpreter": interpreter,
-            "inputs_before": payload.get("inputs_before"),
-            "inputs_after": payload.get("inputs_after"),
-        }
+        return error_envelope(
+            error_code="input_modified",
+            message="the source case/data stats changed during the probe",
+            error_class="integrity",
+            recovery=recovery_directive(
+                "fix_arguments",
+                hint="verify no other process writes the source case/data and retry",
+            ),
+            interpreter=interpreter,
+            inputs_before=payload.get("inputs_before"),
+            inputs_after=payload.get("inputs_after"),
+        )
 
     flux = payload.get("flux")
     if quantity_key == "surface-flux":
         total = (flux or {}).get("total_kg_s")
         if not isinstance(total, (int, float)) or isinstance(total, bool):
-            return {
-                "status": "error",
-                "error_code": "result_incomplete",
-                "message": (
+            return error_envelope(
+                error_code="result_incomplete",
+                message=(
                     "quantity='surface-flux' was requested but the child returned "
                     "no numeric zone total"
                 ),
-                "interpreter": interpreter,
-                "flux": flux,
-            }
+                error_class="integrity",
+                recovery=recovery_directive("retry", retryable=True),
+                interpreter=interpreter,
+                flux=flux,
+            )
         if not math.isfinite(float(total)):
-            return {
-                "status": "error",
-                "error_code": "result_not_finite",
-                "message": (
+            return error_envelope(
+                error_code="result_not_finite",
+                message=(
                     "quantity='surface-flux' returned a non-finite zone total: "
                     f"{total!r}"
                 ),
-                "interpreter": interpreter,
-                "flux": flux,
-            }
+                error_class="integrity",
+                recovery=recovery_directive("fix_arguments"),
+                interpreter=interpreter,
+                flux=flux,
+            )
 
     result: dict[str, Any] = {
         "status": "ok",

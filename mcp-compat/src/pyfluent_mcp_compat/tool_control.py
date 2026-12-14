@@ -8,6 +8,7 @@ import re
 import sys
 from typing import Any
 
+from .error_receipt import error_envelope, recovery_directive
 from .sop_tools import ensure_workspace_on_path
 
 ensure_workspace_on_path()
@@ -48,8 +49,46 @@ _NAME_RE = re.compile(r"[a-z0-9]+(?:-[a-z0-9]+)*")
 _BLOCKING = {"FAIL", "UNKNOWN", "BLOCKED"}
 
 
-def _error(code: str, message: str) -> dict[str, Any]:
-    return {"status": "error", "error_code": code, "message": message}
+def _invalid(code: str, message: str, **projection: Any) -> dict[str, Any]:
+    return error_envelope(
+        error_code=code,
+        message=message,
+        error_class="precondition",
+        recovery=recovery_directive("fix_arguments"),
+        **projection,
+    )
+
+
+def _confirm(
+    code: str, message: str, *, confirm_with: dict[str, Any] | None = None
+) -> dict[str, Any]:
+    return error_envelope(
+        error_code=code,
+        message=message,
+        error_class="permission",
+        recovery=recovery_directive(
+            "confirm",
+            confirm_with=confirm_with
+            or {
+                "action": "confirm",
+                "confirmation": "GRANT",
+            },
+            hint="requires explicit named-human confirmation",
+        ),
+    )
+
+
+def _internal(code: str, message: str, exc: BaseException) -> dict[str, Any]:
+    denied = isinstance(exc, PermissionError)
+    return error_envelope(
+        error_code=code,
+        message=message,
+        error_class="permission" if denied else "internal",
+        recovery=recovery_directive(
+            "escalate_human" if denied else "fix_arguments",
+            retryable=False,
+        ),
+    )
 
 
 def _valid_name(value: str) -> bool:
@@ -81,7 +120,10 @@ async def create_run_tool(
 ) -> dict[str, Any]:
     """Create a named run and return the three-option permission prompt."""
     if not _valid_name(case) or not _valid_name(task):
-        return _error("invalid_run_name", "case and task must be 2-20 lowercase letters, digits or hyphens")
+        return _invalid(
+            "invalid_run_name",
+            "case and task must be 2-20 lowercase letters, digits or hyphens",
+        )
     base = Path(runs_dir).expanduser().resolve()
     base.mkdir(parents=True, exist_ok=True)
     now = datetime.now()
@@ -89,7 +131,7 @@ async def create_run_tool(
     if target.exists():
         target = base / f"{case}-{task}-{now:%m%d-%H%M%S}"
     if target.exists():
-        return _error("run_exists", f"run directory already exists: {target}")
+        return _invalid("run_exists", f"run directory already exists: {target}")
     try:
         summary = init_run(
             target,
@@ -104,7 +146,7 @@ async def create_run_tool(
             adapter_inventory_kind=adapter_inventory_kind,
         )
     except (ValueError, FileExistsError, OSError) as exc:
-        return _error("run_create_failed", str(exc))
+        return _internal("run_create_failed", str(exc), exc)
     write_human_summary(target)
     upsert_run_index(base, target)
     return {
@@ -133,13 +175,21 @@ async def request_permission_grant_tool(
             "confirm_with": {"action": "confirm", "scope": "<selected scope>", "grantor": "<human name>", "confirmation": "GRANT"},
         }
     if action != "confirm":
-        return _error("invalid_action", "action must be 'request' or 'confirm'")
+        return _invalid("invalid_action", "action must be 'request' or 'confirm'")
     if confirmation != "GRANT" or not grantor or not scope:
-        return _error("permission_unconfirmed", "a named human grantor, scope and confirmation='GRANT' are required")
+        return _confirm(
+            "permission_unconfirmed",
+            "a named human grantor, scope and confirmation='GRANT' are required",
+            confirm_with={
+                "action": "confirm",
+                "confirm_key": "GRANT",
+                "requires": ["grantor", "scope", "confirmation"],
+            },
+        )
     try:
         grant = create_grant(run_dir, grantor=grantor, scope=scope)
     except (ValueError, PermissionError, OSError) as exc:
-        return _error("permission_denied", str(exc))
+        return _internal("permission_denied", str(exc), exc)
     return {"status": "granted", "grant": grant}
 
 
@@ -160,10 +210,15 @@ async def approve_gate_tool(
     try:
         store, doc = _load_gates(run_dir)
     except (OSError, ValueError, json.JSONDecodeError) as exc:
-        return _error("gates_unavailable", str(exc))
+        return error_envelope(
+            error_code="gates_unavailable",
+            message=str(exc),
+            error_class="unavailable",
+            recovery=recovery_directive("fix_arguments"),
+        )
     entry = next((item for item in doc["gates"] if isinstance(item, dict) and item.get("name") == gate), None)
     if not isinstance(entry, dict):
-        return _error("unknown_gate", f"gate {gate!r} is not declared")
+        return _invalid("unknown_gate", f"gate {gate!r} is not declared")
     if action == "request":
         return {
             "status": "pending",
@@ -175,33 +230,63 @@ async def approve_gate_tool(
             "confirm_with": {"action": "confirm", "verdict": verdict, "confirmation": "APPROVE" if verdict == "PASS" else "ACCEPT"},
         }
     if action != "confirm":
-        return _error("invalid_action", "action must be 'request' or 'confirm'")
+        return _invalid("invalid_action", "action must be 'request' or 'confirm'")
     if verdict not in {"PASS", "FAIL-ACCEPTED"}:
-        return _error("invalid_verdict", "approve_gate only records PASS or FAIL-ACCEPTED")
+        return _invalid(
+            "invalid_verdict", "approve_gate only records PASS or FAIL-ACCEPTED"
+        )
 
     updated = dict(entry)
     if delegated:
         if verdict != "PASS" or not ai_approver:
-            return _error("invalid_delegation", "delegated approval only applies to PASS and needs ai_approver")
+            return _invalid(
+                "invalid_delegation",
+                "delegated approval only applies to PASS and needs ai_approver",
+            )
         if entry.get("verdict") not in {"EVIDENCE-COMPLETE", "PASS"}:
-            return _error("gate_not_ready", f"gate {gate!r} is {entry.get('verdict')!r}, not EVIDENCE-COMPLETE")
+            return _invalid(
+                "gate_not_ready",
+                f"gate {gate!r} is {entry.get('verdict')!r}, not EVIDENCE-COMPLETE",
+            )
         try:
             signoff = build_delegated_pass(run_dir, updated, ai_approver=ai_approver)
         except (ValueError, PermissionError, OSError) as exc:
-            return _error("permission_denied", str(exc))
+            return _internal("permission_denied", str(exc), exc)
         updated.update({"verdict": "PASS", "approver": ai_approver, "approval_method": "delegated", "signoff": signoff})
     elif verdict == "PASS":
         if confirmation != "APPROVE" or not approver:
-            return _error("approval_unconfirmed", "Physical PASS needs a named approver and confirmation='APPROVE'")
+            return _confirm(
+                "approval_unconfirmed",
+                "Physical PASS needs a named approver and confirmation='APPROVE'",
+                confirm_with={
+                    "action": "confirm",
+                    "confirm_key": "APPROVE",
+                    "requires": ["approver", "confirmation"],
+                },
+            )
         if entry.get("verdict") not in {"EVIDENCE-COMPLETE", "PASS"}:
-            return _error("gate_not_ready", f"gate {gate!r} is {entry.get('verdict')!r}, not EVIDENCE-COMPLETE")
+            return _invalid(
+                "gate_not_ready",
+                f"gate {gate!r} is {entry.get('verdict')!r}, not EVIDENCE-COMPLETE",
+            )
         signoff = build_signoff(run_dir, updated, approver=approver, approval_method="operator-review")
         updated.update({"verdict": "PASS", "approver": approver, "approval_method": "operator-review", "signoff": signoff})
     else:
         if confirmation != "ACCEPT" or not accepted_by or not consequence:
-            return _error("acceptance_unconfirmed", "FAIL-ACCEPTED needs accepted_by, consequence and confirmation='ACCEPT'")
+            return _confirm(
+                "acceptance_unconfirmed",
+                "FAIL-ACCEPTED needs accepted_by, consequence and confirmation='ACCEPT'",
+                confirm_with={
+                    "action": "confirm",
+                    "confirm_key": "ACCEPT",
+                    "requires": ["accepted_by", "consequence", "confirmation"],
+                },
+            )
         if entry.get("verdict") != "FAIL":
-            return _error("gate_not_ready", f"gate {gate!r} is {entry.get('verdict')!r}, not FAIL")
+            return _invalid(
+                "gate_not_ready",
+                f"gate {gate!r} is {entry.get('verdict')!r}, not FAIL",
+            )
         signoff = build_signoff(
             run_dir,
             updated,
@@ -222,7 +307,15 @@ async def approve_gate_tool(
         )
     problems = validate_signoff(run_dir, updated)
     if problems:
-        return _error("signoff_invalid", "; ".join(problems))
+        return error_envelope(
+            error_code="signoff_invalid",
+            message="; ".join(problems),
+            error_class="permission",
+            recovery=recovery_directive(
+                "escalate_human",
+                hint="repair the version-bound signoff fields before retrying",
+            ),
+        )
     doc["gates"] = [updated if item is entry else item for item in doc["gates"]]
     store.write_json("gates.json", doc)
     if gate == "delivery" and verdict in {"PASS", "FAIL-ACCEPTED"}:
@@ -244,7 +337,7 @@ async def revoke_grant_tool(run_dir: str) -> dict[str, Any]:
     try:
         grant = revoke_grant(run_dir)
     except (ValueError, PermissionError, OSError) as exc:
-        return _error("revoke_failed", str(exc))
+        return _internal("revoke_failed", str(exc), exc)
     return {"status": "revoked", "grant": grant}
 
 
@@ -257,13 +350,19 @@ async def promote_round_tool(
 ) -> dict[str, Any]:
     """Promote one result version only after every declared gate is mechanically closed."""
     if re.fullmatch(r"v[1-9][0-9]*", version) is None:
-        return _error("invalid_version", "version must be v1, v2, ...")
+        return _invalid("invalid_version", "version must be v1, v2, ...")
     try:
         current_number = int(RunLayout(run_dir).current_version[1:])
     except (TypeError, ValueError) as exc:
-        return _error("invalid_current_version", f"current result version is malformed: {exc}")
+        return _invalid(
+            "invalid_current_version",
+            f"current result version is malformed: {exc}",
+        )
     if int(version[1:]) < current_number:
-        return _error("version_not_forward", f"refusing to promote {version} behind current v{current_number}")
+        return _invalid(
+            "version_not_forward",
+            f"refusing to promote {version} behind current v{current_number}",
+        )
     try:
         store, doc = _load_gates(run_dir)
     except (OSError, ValueError, json.JSONDecodeError) as exc:
@@ -279,11 +378,19 @@ async def promote_round_tool(
         if isinstance(entry, dict) and entry.get("verdict") in {"PASS", "FAIL-ACCEPTED"}:
             problems = validate_signoff(run_dir, entry)
             if problems:
-                return _error("signoff_invalid", f"{entry.get('name')}: {'; '.join(problems)}")
+                return error_envelope(
+                    error_code="signoff_invalid",
+                    message=f"{entry.get('name')}: {'; '.join(problems)}",
+                    error_class="permission",
+                    recovery=recovery_directive(
+                        "escalate_human",
+                        hint="repair the version-bound signoff fields before promoting",
+                    ),
+                )
     try:
         copied = RunLayout(run_dir).promote_version(version, case_path, dat_path)
     except (ValueError, OSError) as exc:
-        return _error("promote_failed", str(exc))
+        return _internal("promote_failed", str(exc), exc)
     write_human_summary(run_dir)
     upsert_run_index(store.run_dir.parent, store.run_dir)
     return {"status": "promoted", "result_version": version, "case_path": copied["case_path"], "dat_path": copied["dat_path"]}

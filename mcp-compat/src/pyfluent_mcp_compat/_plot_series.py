@@ -8,6 +8,7 @@ from pathlib import Path
 from typing import Any, Literal, NotRequired, TypedDict
 
 from ._units import canonical_unit as _canonical_unit
+from .error_receipt import error_envelope, recovery_directive
 
 _DATA_SUFFIXES = frozenset({".csv", ".json"})
 
@@ -30,14 +31,21 @@ class PlotSeries(TypedDict):
     y_units: NotRequired[str]
 
 
-def _error(code: str, message: str, **details: Any) -> dict[str, Any]:
-    result: dict[str, Any] = {
-        "status": "error",
-        "error_code": code,
-        "message": message,
-    }
-    result.update(details)
-    return result
+def _error(
+    code: str,
+    message: str,
+    *,
+    error_class: str = "precondition",
+    recovery_kind: str = "fix_arguments",
+    **details: Any,
+) -> dict[str, Any]:
+    return error_envelope(
+        error_code=code,
+        message=message,
+        error_class=error_class,
+        recovery=recovery_directive(recovery_kind),
+        **details,
+    )
 
 
 

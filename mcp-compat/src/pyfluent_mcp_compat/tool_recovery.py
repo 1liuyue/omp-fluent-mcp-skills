@@ -5,6 +5,7 @@ from pathlib import Path
 import sys
 from typing import Any
 
+from .error_receipt import error_envelope, recovery_directive
 from .sop_tools import ensure_workspace_on_path
 
 ensure_workspace_on_path()
@@ -34,9 +35,19 @@ async def evaluate_recovery_tool(
 ) -> dict[str, Any]:
     """Evaluate one bounded recovery step; never applies a solver mutation directly."""
     if not Path(transcript_path).expanduser().is_file():
-        return {"status": "error", "error_code": "input_missing", "message": f"transcript not found: {transcript_path}"}
+        return error_envelope(
+            error_code="input_missing",
+            message=f"transcript not found: {transcript_path}",
+            error_class="precondition",
+            recovery=recovery_directive("fix_arguments"),
+        )
     if not 1 <= int(max_attempts) <= 10:
-        return {"status": "error", "error_code": "invalid_arguments", "message": "max_attempts must be between 1 and 10"}
+        return error_envelope(
+            error_code="invalid_arguments",
+            message="max_attempts must be between 1 and 10",
+            error_class="precondition",
+            recovery=recovery_directive("fix_arguments"),
+        )
     try:
         if not dry_run:
             require_grant(run_dir, "fluent-write")
@@ -55,7 +66,22 @@ async def evaluate_recovery_tool(
             write_plan=bool(write_plan),
         )
     except (OSError, ValueError, PermissionError) as exc:
-        return {"status": "error", "error_code": "recovery_failed", "message": str(exc)}
+        denied = isinstance(exc, PermissionError)
+        return error_envelope(
+            error_code="recovery_failed",
+            message=str(exc),
+            error_class="permission" if denied else "internal",
+            recovery=recovery_directive(
+                "escalate_human" if denied else "retry",
+                retryable=not denied,
+            ),
+            details={
+                "diagnostic": {
+                    "exception": type(exc).__name__,
+                    "message": str(exc),
+                }
+            },
+        )
     return {"status": "ok", **result}
 
 

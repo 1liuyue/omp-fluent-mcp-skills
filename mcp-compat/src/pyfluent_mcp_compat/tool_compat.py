@@ -4,6 +4,7 @@ from __future__ import annotations
 from typing import Any
 
 from .discovery import discover_environment as _discover_environment
+from .error_receipt import error_envelope, recovery_directive
 from ._helpers import profile_manifest_path, resolve_ansys_root
 
 
@@ -31,11 +32,15 @@ async def compatibility_report_tool(
     try:
         gen_root = _generated_root_shim()
     except FileNotFoundError as exc:
-        return {
-            "status": "error",
-            "error_code": "generated-root-not-found",
-            "message": str(exc),
-        }
+        return error_envelope(
+            error_code="generated-root-not-found",
+            message=str(exc),
+            error_class="configuration",
+            recovery=recovery_directive(
+                "fix_arguments",
+                hint="set PYFLUENT_CODEGEN_OUTDIR or expose the generated tree on sys.path",
+            ),
+        )
     report = _discover_shim(
         ansys_root=root,
         generated_root=gen_root,

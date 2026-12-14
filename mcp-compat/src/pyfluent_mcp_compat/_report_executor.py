@@ -15,6 +15,7 @@ from dataclasses import dataclass
 from typing import Any, Callable
 
 from ._helpers import busy_from_exception, busy_from_result
+from .error_receipt import error_envelope, recovery_directive
 from .receipts import persist_measurement
 
 _UPSTREAM_ALLOWED_VALUES_CAP = 25
@@ -113,31 +114,36 @@ async def resolve_domain(
     if requested is not None:
         name = str(requested)
         if discovery["complete"] and name not in listed:
-            return None, {
-                "status": "error",
-                "error_code": "unknown_domain",
-                "message": f"domain {name!r} is not in the complete domain list",
-                "allowed_domains": listed,
-                "domain_discovery": public,
-                "next_step": "pass one of the domains in allowed_domains",
-            }, public
+            return None, error_envelope(
+                error_code="unknown_domain",
+                message=f"domain {name!r} is not in the complete domain list",
+                error_class="precondition",
+                recovery=recovery_directive(
+                    "fix_arguments", hint="pass one of the domains in allowed_domains"
+                ),
+                allowed_domains=listed,
+                domain_discovery=public,
+                next_step="pass one of the domains in allowed_domains",
+            ), public
         return name, None, public
     if discovery["complete"] and len(listed) == 1:
         return listed[0], None, public
-    return None, {
-        "status": "error",
-        "error_code": "domain_required",
-        "message": (
+    next_step = (
+        "pass domain explicitly; when several domains exist, name the domain "
+        "the balance refers to"
+    )
+    return None, error_envelope(
+        error_code="domain_required",
+        message=(
             "domain was omitted and discovery does not show exactly one domain; "
             "mixture is not assumed"
         ),
-        "allowed_domains": listed,
-        "domain_discovery": public,
-        "next_step": (
-            "pass domain explicitly; when several domains exist, name the domain "
-            "the balance refers to"
-        ),
-    }, public
+        error_class="precondition",
+        recovery=recovery_directive("fix_arguments", hint=next_step),
+        allowed_domains=listed,
+        domain_discovery=public,
+        next_step=next_step,
+    ), public
 
 
 async def _refresh_domain_list(
@@ -230,43 +236,61 @@ async def validate_before_run(backend: Any, code: str) -> dict[str, Any] | None:
     """Run the shared ``validate_code`` seam; ``None`` means execution is allowed."""
     validator = getattr(backend, "validate_code", None)
     if not callable(validator):
-        return {
-            "error_code": "validation_unavailable",
-            "message": "backend does not expose validate_code; solver execution is skipped",
-            "next_step": "use a backend that implements the validate_code seam",
-        }
+        return error_envelope(
+            error_code="validation_unavailable",
+            message="backend does not expose validate_code; solver execution is skipped",
+            error_class="unavailable",
+            recovery=recovery_directive("fix_arguments"),
+            next_step="use a backend that implements the validate_code seam",
+        )
     try:
         outcome = await validator(code)
     except Exception as exc:  # noqa: BLE001 - a broken validator blocks execution
         busy = busy_from_exception(exc)
         if busy is not None:
             return busy
-        return {
-            "error_code": "validation_failed",
-            "message": f"validate_code raised {type(exc).__name__}: {exc}",
-            "next_step": "fix validation first; solver execution is skipped until validate_code passes",
-        }
+        return error_envelope(
+            error_code="validation_failed",
+            message=f"validate_code raised {type(exc).__name__}: {exc}",
+            error_class="validation",
+            recovery=recovery_directive("fix_arguments"),
+            details={
+                "diagnostic": {
+                    "exception": type(exc).__name__,
+                    "message": str(exc),
+                }
+            },
+            next_step=(
+                "fix validation first; solver execution is skipped until validate_code passes"
+            ),
+        )
     if getattr(outcome, "status", None) == "ok":
         return None
-    return {
-        "error_code": "validation_failed",
-        "message": getattr(outcome, "message", None) or "validate_code rejected the generated call",
-        "validation_error_code": getattr(outcome, "error_code", None),
-        "warnings": list(getattr(outcome, "warnings", []) or []),
-        "next_step": (
-            "correct the generated command path with find_api/probe_path; "
-            "solver execution is skipped until validate_code passes"
-        ),
-    }
+    next_step = (
+        "correct the generated command path with find_api/probe_path; "
+        "solver execution is skipped until validate_code passes"
+    )
+    return error_envelope(
+        error_code="validation_failed",
+        message=getattr(outcome, "message", None) or "validate_code rejected the generated call",
+        error_class="validation",
+        recovery=recovery_directive("fix_arguments", hint=next_step),
+        validation_error_code=getattr(outcome, "error_code", None),
+        warnings=list(getattr(outcome, "warnings", []) or []),
+        next_step=next_step,
+    )
 
 
 def _probe_failure(exc: BaseException) -> dict[str, Any]:
-    return {
-        "status": "error",
-        "error_code": "path_probe_failed",
-        "message": f"{type(exc).__name__}: {exc}",
-        "next_step": _PROBE_FAILED_NEXT_STEP,
-    }
+    return error_envelope(
+        error_code="path_probe_failed",
+        message=f"{type(exc).__name__}: {exc}",
+        error_class="probe",
+        recovery=recovery_directive(
+            "retry", retryable=True, hint=_PROBE_FAILED_NEXT_STEP
+        ),
+        next_step=_PROBE_FAILED_NEXT_STEP,
+    )
 
 
 async def _command_spec(backend: Any, path: str) -> tuple[Any, dict[str, Any] | None]:
@@ -291,12 +315,15 @@ async def _active_status(
         return None, _probe_failure(exc)
     active_map = active.get("results", active) if isinstance(active, dict) else {}
     if not isinstance(active_map, dict) or active_map.get(path) is None:
-        return None, {
-            "status": "error",
-            "error_code": "path_probe_failed",
-            "message": f"active status for {path} was not returned",
-            "next_step": _PROBE_FAILED_NEXT_STEP,
-        }
+        return None, error_envelope(
+            error_code="path_probe_failed",
+            message=f"active status for {path} was not returned",
+            error_class="probe",
+            recovery=recovery_directive(
+                "retry", retryable=True, hint=_PROBE_FAILED_NEXT_STEP
+            ),
+            next_step=_PROBE_FAILED_NEXT_STEP,
+        )
     return active_map, None
 
 
@@ -316,21 +343,26 @@ def _missing_row_payload(
     else:
         evidence = "solver-report-missing-row"
     plural = f"{command.noun}s"
-    return {
-        "status": "error",
-        "error_code": "result_incomplete",
-        "message": (
+    return error_envelope(
+        error_code="result_incomplete",
+        message=(
             f"the {command.report_label} does not contain a parsed row for every "
             f"requested {command.noun}; an incomplete report is a failed measurement, never ok"
         ),
-        f"requested_{plural}": requested,
-        f"reported_{plural}": reported,
-        f"missing_{plural}": missing,
-        "evidence": evidence,
-        "parsed_values": parsed.get("values"),
-        command.discovery_key: discovery,
-        "next_step": command.missing_next_step,
-    }
+        error_class="integrity",
+        recovery=recovery_directive(
+            "retry", retryable=True, hint=command.missing_next_step
+        ),
+        **{
+            f"requested_{plural}": requested,
+            f"reported_{plural}": reported,
+            f"missing_{plural}": missing,
+        },
+        evidence=evidence,
+        parsed_values=parsed.get("values"),
+        **{command.discovery_key: discovery},
+        next_step=command.missing_next_step,
+    )
 
 
 async def execute_solver_report(
@@ -357,12 +389,15 @@ async def execute_solver_report(
     if error is not None:
         return error
     if spec is None:
-        return {
-            "status": "error",
-            "error_code": "unknown_operation_path",
-            "message": f"{path} is not a command in this solver",
-            "next_step": command.unknown_path_next_step,
-        }
+        return error_envelope(
+            error_code="unknown_operation_path",
+            message=f"{path} is not a command in this solver",
+            error_class="precondition",
+            recovery=recovery_directive(
+                "fix_arguments", hint=command.unknown_path_next_step
+            ),
+            next_step=command.unknown_path_next_step,
+        )
     arguments = spec.get("arguments") or {}
     selection_argument = arguments.get(command.selection_argument) or {}
     active_map, error = await _active_status(backend, path)
@@ -370,16 +405,20 @@ async def execute_solver_report(
         return error
     command_active = active_map.get(path)
     if command_active is False or selection_argument.get("is_active") is False:
-        return {
-            "status": "error",
-            "error_code": "inactive_path",
-            "message": (
+        return error_envelope(
+            error_code="inactive_path",
+            message=(
                 f"{path} is inactive; load case data before requesting "
                 f"{command.inactive_purpose}"
             ),
-            "path": path,
-            "next_step": "read the case data, then re-run this tool",
-        }
+            error_class="precondition",
+            recovery=recovery_directive(
+                "fix_arguments",
+                hint="read the case data, then re-run this tool",
+            ),
+            path=path,
+            next_step="read the case data, then re-run this tool",
+        )
     resolved_domain, domain_error, domain_discovery = await resolve_domain(
         backend,
         path,
@@ -403,15 +442,18 @@ async def execute_solver_report(
         name for name in requested if discovery["complete"] and name not in listed
     ]
     if unknown:
-        return {
-            "status": "error",
-            "error_code": "unknown_surface",
-            "message": f"{command.noun} names are not present in this case",
-            "unknown": unknown,
-            "allowed_values": listed,
-            command.discovery_key: discovery,
-            "next_step": command.unknown_next_step,
-        }
+        return error_envelope(
+            error_code="unknown_surface",
+            message=f"{command.noun} names are not present in this case",
+            error_class="precondition",
+            recovery=recovery_directive(
+                "fix_arguments", hint=command.unknown_next_step
+            ),
+            unknown=unknown,
+            allowed_values=listed,
+            **{command.discovery_key: discovery},
+            next_step=command.unknown_next_step,
+        )
     unconfirmed = [name for name in requested if name not in listed]
 
     try:
@@ -434,15 +476,26 @@ async def execute_solver_report(
             if busy is not None:
                 return busy
             plural = f"{command.noun}s"
-            return {
-                "status": "error",
-                "error_code": result.error_code or "report_failed",
-                "message": result.message or result.stderr,
-                f"requested_{plural}": list(requested),
-                f"unconfirmed_{plural}": unconfirmed,
-                command.discovery_key: discovery,
-                "next_step": command.report_failed_next_step,
-            }
+            return error_envelope(
+                error_code=result.error_code or "report_failed",
+                message=result.message or result.stderr or "solver report failed",
+                error_class="internal",
+                recovery=recovery_directive(
+                    "retry", retryable=True, hint=command.report_failed_next_step
+                ),
+                details={
+                    "diagnostic": {
+                        "stderr": getattr(result, "stderr", None) or "",
+                        "upstream_error_code": result.error_code,
+                    }
+                },
+                **{
+                    f"requested_{plural}": list(requested),
+                    f"unconfirmed_{plural}": unconfirmed,
+                },
+                **{command.discovery_key: discovery},
+                next_step=command.report_failed_next_step,
+            )
         context = ReportContext(
             domain=resolved_domain,
             domain_discovery=domain_discovery,
@@ -461,16 +514,17 @@ async def execute_solver_report(
 
     parsed = command.parse(context.report_text)
     if parsed.get("non_finite_lines"):
-        return {
-            "status": "error",
-            "error_code": "result_not_finite",
-            "message": (
+        return error_envelope(
+            error_code="result_not_finite",
+            message=(
                 f"the {command.report_label} contains NaN or Inf; "
                 "this is not a usable measurement"
             ),
-            "non_finite_lines": parsed["non_finite_lines"],
-            command.discovery_key: discovery,
-        }
+            error_class="integrity",
+            recovery=recovery_directive("fix_arguments"),
+            non_finite_lines=parsed["non_finite_lines"],
+            **{command.discovery_key: discovery},
+        )
     requested_names = [str(name) for name in requested]
     reported = [str(entry["surface"]) for entry in parsed.get("values", [])]
     reported_keys = {name.strip().lower() for name in reported}
@@ -479,21 +533,24 @@ async def execute_solver_report(
     ]
     plural = f"{command.noun}s"
     if command.require_units and not parsed.get("units"):
-        return {
-            "status": "error",
-            "error_code": "result_incomplete",
-            "message": "the solver report has no units; refusing to return an unlabelled value",
-            f"requested_{plural}": requested_names,
-            f"reported_{plural}": reported,
-            f"missing_{plural}": list(requested_names),
-            "evidence": (
+        return error_envelope(
+            error_code="result_incomplete",
+            message="the solver report has no units; refusing to return an unlabelled value",
+            error_class="integrity",
+            recovery=recovery_directive("fix_arguments"),
+            **{
+                f"requested_{plural}": requested_names,
+                f"reported_{plural}": reported,
+                f"missing_{plural}": list(requested_names),
+            },
+            evidence=(
                 "solver-report-empty"
                 if not context.report_text.strip()
                 else "solver-report-missing-units"
             ),
-            "parsed_values": parsed.get("values"),
-            command.discovery_key: discovery,
-        }
+            parsed_values=parsed.get("values"),
+            **{command.discovery_key: discovery},
+        )
     if missing:
         return _missing_row_payload(
             command, parsed, discovery, requested_names, reported, missing,

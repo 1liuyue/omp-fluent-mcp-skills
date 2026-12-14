@@ -541,12 +541,20 @@ def run_dpf_job(params: dict[str, Any]) -> dict[str, Any]:
             )
         payload["extraction_s"] = perf_counter() - extraction_started
     except ProbeError as exc:
-        payload["error"] = {"code": exc.code, "message": exc.message, **exc.details}
+        payload["error"] = {
+            "code": exc.code,
+            "message": exc.message,
+            "error_class": "precondition",
+            "recovery": {"kind": "fix_arguments"},
+            **exc.details,
+        }
     except Exception:  # noqa: BLE001
         payload["error"] = {
             "code": "dpf_error",
             "message": traceback.format_exc().strip().splitlines()[-1],
             "traceback": traceback.format_exc(),
+            "error_class": "internal",
+            "recovery": {"kind": "retry", "retryable": True},
         }
     finally:
         cleanup: dict[str, Any] = {
@@ -602,7 +610,12 @@ def run_dpf_job(params: dict[str, Any]) -> dict[str, Any]:
 
 
 def main() -> int:
-    return run_worker_main(run_dpf_job, error_code="dpf_error")
+    return run_worker_main(
+        run_dpf_job,
+        error_code="dpf_error",
+        error_class="internal",
+        recovery_kind="retry",
+    )
 
 
 if __name__ == "__main__":

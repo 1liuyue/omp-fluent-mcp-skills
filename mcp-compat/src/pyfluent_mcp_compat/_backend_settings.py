@@ -27,7 +27,7 @@ from .contracts import (
     contract_violations,
     contract_warnings,
 )
-from .error_receipt import recovery_directive
+from .error_receipt import error_envelope, recovery_directive
 from .error_receipt_typed import ReceiptError
 from .upstream import arm_solver_adoption, is_detached
 
@@ -117,7 +117,12 @@ class SettingsInspectionMixin:
         try:
             return await self._run_thread(run)
         except Exception as exc:  # noqa: BLE001
-            return {"status": "error", "error_code": "baseline_failed", "message": f"{type(exc).__name__}: {exc}"}
+            return error_envelope(
+                error_code="baseline_failed",
+                message=f"{type(exc).__name__}: {exc}",
+                error_class="internal",
+                recovery=recovery_directive("retry", retryable=True),
+            )
 
     async def list_fields(self, *, scope: str = "any") -> dict[str, Any]:
         result = await super().list_fields(scope=scope)
@@ -322,16 +327,26 @@ class SettingsInspectionMixin:
                         "error_class": "probe",
                         "error": f"{type(exc).__name__}: {exc}",
                     }
-            payload: dict[str, Any] = {
-                "status": "ok" if resolved else "error",
+            if not resolved:
+                return error_envelope(
+                    error_code="path_probe_failed",
+                    message="no requested settings path resolved",
+                    error_class="probe",
+                    recovery=recovery_directive(
+                        "retry",
+                        retryable=True,
+                        hint="check the path spelling and the live session",
+                    ),
+                    requested=len(paths),
+                    resolved=resolved,
+                    results=results,
+                )
+            return {
+                "status": "ok",
                 "requested": len(paths),
                 "resolved": resolved,
                 "results": results,
             }
-            if not resolved:
-                payload["error_code"] = "path_probe_failed"
-                payload["message"] = "no requested settings path resolved"
-            return payload
 
         return await self._run_thread(run)
 
@@ -344,20 +359,22 @@ class SettingsInspectionMixin:
         try:
             parsed = ExposureLevel(str(level).strip().lower())
         except ValueError:
-            return {
-                "status": "error",
-                "error_code": "invalid_arguments",
-                "message": "level must be one of stable, beta, alpha",
-            }
+            return error_envelope(
+                error_code="invalid_arguments",
+                message="level must be one of stable, beta, alpha",
+                error_class="precondition",
+                recovery=recovery_directive("fix_arguments"),
+            )
         solver = self._require()
         settings = solver.settings
         setter = getattr(settings, "set_exposure_level", None)
         if not callable(setter):
-            return {
-                "status": "error",
-                "error_code": "exposure_level_unsupported",
-                "message": "settings.set_exposure_level is not available in this session",
-            }
+            return error_envelope(
+                error_code="exposure_level_unsupported",
+                message="settings.set_exposure_level is not available in this session",
+                error_class="unavailable",
+                recovery=recovery_directive("none"),
+            )
 
         def apply() -> dict[str, Any]:
             previous = getattr(settings, "_global_exposure_level", None)

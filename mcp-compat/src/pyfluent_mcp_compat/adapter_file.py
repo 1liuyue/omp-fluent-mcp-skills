@@ -7,6 +7,7 @@ import sys
 from typing import Any
 
 from ._adapter_base import _child_error, run_child_module_file
+from .error_receipt import error_envelope, recovery_directive
 
 _FILE_INTERPRETER_ENV = "OMP_PYFLUENT_FILE_PYTHON"
 _FILE_TIMEOUT = 300.0
@@ -34,20 +35,22 @@ async def inspect_saved_case_tool(
     del backend
     case_path = Path(case_file).expanduser()
     if not case_path.is_file():
-        return {
-            "status": "error",
-            "error_code": "input_missing",
-            "message": f"case file does not exist: {case_path}",
-            "argument": "case_file",
-        }
+        return error_envelope(
+            error_code="input_missing",
+            message=f"case file does not exist: {case_path}",
+            error_class="precondition",
+            recovery=recovery_directive("fix_arguments"),
+            argument="case_file",
+        )
     data_path = Path(data_file).expanduser() if data_file else None
     if data_path is not None and not data_path.is_file():
-        return {
-            "status": "error",
-            "error_code": "input_missing",
-            "message": f"data file does not exist: {data_path}",
-            "argument": "data_file",
-        }
+        return error_envelope(
+            error_code="input_missing",
+            message=f"data file does not exist: {data_path}",
+            error_class="precondition",
+            recovery=recovery_directive("fix_arguments"),
+            argument="data_file",
+        )
     case_sha = _sha256(case_path)
     data_sha = _sha256(data_path) if data_path is not None else None
     params = {
@@ -67,22 +70,56 @@ async def inspect_saved_case_tool(
     if error is not None:
         return error
     assert payload is not None
-    if payload.get("error"):
+    if payload.get("error") or payload.get("status") == "error" or payload.get("error_code"):
+        if not payload.get("error"):
+            extras = {
+                key: value
+                for key, value in payload.items()
+                if key
+                not in {
+                    "status",
+                    "error_code",
+                    "message",
+                    "error_class",
+                    "recovery",
+                    "_child_returncode",
+                    "_child_stderr_tail",
+                }
+            }
+            payload = {
+                **payload,
+                "error": {
+                    "code": payload.get("error_code") or "file_session_failed",
+                    "message": payload.get("message")
+                    or "child worker reported an error",
+                    "error_class": payload.get("error_class"),
+                    "recovery": payload.get("recovery"),
+                    **extras,
+                },
+            }
         return _child_error(payload, interpreter)
     if _sha256(case_path) != case_sha:
-        return {
-            "status": "error",
-            "error_code": "input_modified",
-            "message": "case file changed during the inspection",
-            "case_sha256_before": case_sha,
-        }
+        return error_envelope(
+            error_code="input_modified",
+            message="case file changed during the inspection",
+            error_class="integrity",
+            recovery=recovery_directive(
+                "fix_arguments",
+                hint="verify no other process writes the case file and retry",
+            ),
+            case_sha256_before=case_sha,
+        )
     if data_path is not None and _sha256(data_path) != data_sha:
-        return {
-            "status": "error",
-            "error_code": "input_modified",
-            "message": "data file changed during the inspection",
-            "data_sha256_before": data_sha,
-        }
+        return error_envelope(
+            error_code="input_modified",
+            message="data file changed during the inspection",
+            error_class="integrity",
+            recovery=recovery_directive(
+                "fix_arguments",
+                hint="verify no other process writes the data file and retry",
+            ),
+            data_sha256_before=data_sha,
+        )
     return {
         **payload,
         "interpreter": interpreter,

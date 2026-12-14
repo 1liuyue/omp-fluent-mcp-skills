@@ -14,6 +14,8 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
+from .error_receipt import error_envelope, recovery_directive
+
 _UNSAFE = re.compile(r"[^A-Za-z0-9_.-]+")
 
 
@@ -79,9 +81,30 @@ def persist_measurement(run_dir: str | None, tool: str, result: dict[str, Any]) 
             step="measurement",
         )
     except ReceiptConflictError as exc:
-        return {**exc.error, "error_class": "integrity"}
+        base = dict(exc.error)
+        code = str(base.pop("error_code", None) or "receipt_conflict")
+        message = str(base.pop("message", None) or exc)
+        base.pop("status", None)
+        return error_envelope(
+            error_code=code,
+            message=message,
+            error_class="integrity",
+            recovery=recovery_directive(
+                "rollback",
+                hint="inspect the existing receipt and run layout before retrying",
+            ),
+            **base,
+        )
     except (OSError, ValueError) as exc:
-        return {"status": "error", "error_code": "receipt_write_failed", "message": str(exc)}
+        return error_envelope(
+            error_code="receipt_write_failed",
+            message=str(exc),
+            error_class="output",
+            recovery=recovery_directive(
+                "fix_arguments",
+                hint="provide a current run directory with a writable Evidence Store",
+            ),
+        )
     return {
         **result,
         "receipt": committed["path"],

@@ -210,7 +210,14 @@ def run_viz_job(params: dict[str, Any]) -> dict[str, Any]:
     out = Path(params["out_dir"])
     spec = importlib.util.spec_from_file_location("fluent_viz_worker", worker)
     if spec is None or spec.loader is None:
-        return {"error": {"code": "script_failed", "message": f"cannot load worker module: {worker}"}}
+        return {
+            "error": {
+                "code": "script_failed",
+                "message": f"cannot load worker module: {worker}",
+                "error_class": "configuration",
+                "recovery": {"kind": "fix_arguments"},
+            }
+        }
     module = importlib.util.module_from_spec(spec)
     sys.modules["fluent_viz_worker"] = module
     spec.loader.exec_module(module)
@@ -243,6 +250,8 @@ def run_viz_job(params: dict[str, Any]) -> dict[str, Any]:
                     "code": "script_failed",
                     "message": "the figure worker exited non-zero during extract",
                     "logs": logs,
+                    "error_class": "internal",
+                    "recovery": {"kind": "retry", "retryable": True},
                 }
             }
         manifest_obj = json.loads(manifest_path.read_text(encoding="utf-8"))
@@ -268,6 +277,8 @@ def run_viz_job(params: dict[str, Any]) -> dict[str, Any]:
                 "code": "script_failed",
                 "message": "the figure worker exited non-zero during render",
                 "logs": logs,
+                "error_class": "internal",
+                "recovery": {"kind": "retry", "retryable": True},
             }
         }
 
@@ -308,7 +319,12 @@ def run_viz_job(params: dict[str, Any]) -> dict[str, Any]:
 
 
 def main() -> int:
-    return run_worker_main(run_viz_job, error_code="script_failed")
+    return run_worker_main(
+        run_viz_job,
+        error_code="script_failed",
+        error_class="internal",
+        recovery_kind="retry",
+    )
 
 
 if __name__ == "__main__":

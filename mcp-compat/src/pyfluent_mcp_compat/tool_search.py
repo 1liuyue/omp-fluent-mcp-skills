@@ -5,6 +5,8 @@ import re
 import threading
 from typing import Any
 
+from .error_receipt import error_envelope, recovery_directive
+
 _HIT_RE = re.compile(
     r"^<(?P<session>[^>]+)>(?P<path>.*?)\s+\((?P<kind>[A-Za-z]+)\)"
     r"(?:\s+\(similarity:\s*(?P<score>[0-9.]+)%\))?$"
@@ -72,18 +74,20 @@ async def search_api_tool(
     del backend
     text = str(query or "").strip()
     if not text:
-        return {
-            "status": "error",
-            "error_code": "invalid_arguments",
-            "message": "query must be a non-empty string",
-        }
+        return error_envelope(
+            error_code="invalid_arguments",
+            message="query must be a non-empty string",
+            error_class="precondition",
+            recovery=recovery_directive("fix_arguments"),
+        )
     normalized_mode = str(mode or "auto").strip().lower()
     if normalized_mode not in {"auto", "semantic", "wildcard", "whole_word"}:
-        return {
-            "status": "error",
-            "error_code": "invalid_arguments",
-            "message": "mode must be one of auto, semantic, wildcard, whole_word",
-        }
+        return error_envelope(
+            error_code="invalid_arguments",
+            message="mode must be one of auto, semantic, wildcard, whole_word",
+            error_class="precondition",
+            recovery=recovery_directive("fix_arguments"),
+        )
     limit = max(1, min(int(top_k), 100))
     mode_used = normalized_mode
     degraded_reason: str | None = None
@@ -135,18 +139,23 @@ async def search_api_tool(
                 api_path=api_path,
             )
     except ImportError as exc:
-        return {
-            "status": "error",
-            "error_code": "semantic_search_unavailable",
-            "message": str(exc),
-            "install_hint": "pip install 'ansys-fluent-core[search]'",
-        }
+        return error_envelope(
+            error_code="semantic_search_unavailable",
+            message=str(exc),
+            error_class="unavailable",
+            recovery=recovery_directive(
+                "fix_arguments",
+                hint="pip install 'ansys-fluent-core[search]'",
+            ),
+            install_hint="pip install 'ansys-fluent-core[search]'",
+        )
     except Exception as exc:  # noqa: BLE001 - structured tool error
-        return {
-            "status": "error",
-            "error_code": "search_failed",
-            "message": f"{type(exc).__name__}: {exc}",
-        }
+        return error_envelope(
+            error_code="search_failed",
+            message=f"{type(exc).__name__}: {exc}",
+            error_class="internal",
+            recovery=recovery_directive("retry", retryable=True),
+        )
 
     parsed = [_parse_hit(hit) for hit in hits]
     returned = parsed[:limit]

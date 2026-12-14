@@ -33,6 +33,7 @@ from ._helpers import (
     root_key as _root_key,
 )
 from .discovery import discover_environment
+from .error_receipt_typed import receipt_guard
 from .tool_registry import (
     COMPAT_ROUTE,
     BindingKind,
@@ -63,7 +64,13 @@ def companion_domain_tools() -> list[DomainTool]:
     return [
         CompatDomainTool(
             spec=DomainToolSpec(name=spec.name, description=spec.description),
-            handler=with_tool_identity(spec.handler, tool=spec.name, route=COMPAT_ROUTE),
+            handler=with_tool_identity(
+                receipt_guard(
+                    spec.handler, tool=spec.name, route=COMPAT_ROUTE
+                ),
+                tool=spec.name,
+                route=COMPAT_ROUTE,
+            ),
             requires_live_session=spec.requires_live_session,
             invocation_mode=spec.invocation_mode,
             binding_kind=spec.binding_kind,

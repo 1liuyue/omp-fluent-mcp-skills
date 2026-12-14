@@ -510,6 +510,8 @@ def run_plot_job(params: dict[str, Any]) -> dict[str, Any]:
             "code": "plot_failed",
             "message": traceback.format_exc().strip().splitlines()[-1],
             "traceback": traceback.format_exc(),
+            "error_class": "internal",
+            "recovery": {"kind": "retry", "retryable": True},
         }
     return payload
 
@@ -518,6 +520,8 @@ def main() -> int:
     return run_worker_main(
         run_plot_job,
         error_code="plot_failed",
+        error_class="internal",
+        recovery_kind="retry",
         extra_error_fields={"tool": "render_xy_plot", "mode": "legacy"},
     )
 

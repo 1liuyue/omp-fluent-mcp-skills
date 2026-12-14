@@ -38,6 +38,13 @@ from .contracts import (
     contract_violations,
     contract_warnings,
 )
+from .error_receipt import error_envelope, recovery_directive
+from .error_receipt_typed import (
+    coerce_connect_result,
+    coerce_run_code_result,
+    connect_error_result,
+    run_code_error_result,
+)
 from .operations import SessionLifecycle
 from .profile import connect_gate, package_versions
 from ._upstream_bridge import (
@@ -102,11 +109,15 @@ class CompatPyFluentBackend(
         # Windows UNC cwd guard (\\server\share fails in Fluent launcher)
         raw_cwd = kwargs.get("cwd") or (kwargs.get("connect_kwargs") or {}).get("cwd")
         if isinstance(raw_cwd, str) and (raw_cwd.startswith("\\\\") or raw_cwd.startswith("//")):
-            return ConnectResult(
-                status="error",
+            return connect_error_result(
                 error_code="invalid_fluent_path",
-                backend_kind=self.kind,
                 message=f"Windows UNC path cannot be used as Fluent cwd: {raw_cwd!r}",
+                error_class="precondition",
+                recovery=recovery_directive(
+                    "fix_arguments",
+                    hint="use a local drive path or mapped drive as Fluent cwd",
+                ),
+                backend_kind=self.kind,
             )
 
         if pyfluent_log_file or os.getenv("OMP_PYFLUENT_LOG_FILE", "").strip() == "1":
@@ -119,15 +130,46 @@ class CompatPyFluentBackend(
                 pass
 
         if error := self._lifecycle.busy_error():
-            return ConnectResult(
-                status="error",
+            return connect_error_result(
                 error_code="operation_in_progress",
-                backend_kind=self.kind,
                 message=str(error),
+                error_class="busy",
+                recovery=recovery_directive(
+                    "wait",
+                    hint="call session_status and wait until state=finished; do not retry yet",
+                ),
+                backend_kind=self.kind,
             )
         gate = self._profile_gate()
         if gate is not None:
-            return ConnectResult(**gate)
+            gate_recovery = gate.get("recovery")
+            if not (
+                isinstance(gate_recovery, dict)
+                and gate_recovery.get("kind") in {"retry", "wait", "fix_arguments", "confirm", "reconnect", "rollback", "escalate_human", "none"}
+            ):
+                gate_recovery = recovery_directive("fix_arguments")
+            gate_class = gate.get("error_class")
+            if gate_class not in {
+                "precondition",
+                "validation",
+                "probe",
+                "configuration",
+                "unavailable",
+                "busy",
+                "output",
+                "integrity",
+                "permission",
+                "internal",
+            }:
+                gate_class = "configuration"
+            return connect_error_result(
+                error_code=str(gate.get("error_code") or "profile_configuration_error"),
+                message=str(gate.get("message") or "profile configuration error"),
+                error_class=gate_class,
+                recovery=gate_recovery,
+                details=gate.get("details"),
+                backend_kind=self.kind,
+            )
         async with self._lifecycle.track("connect", cwd=kwargs.get("cwd")) as finish:
             result = await super().connect(**kwargs)
             finish(result)
@@ -162,13 +204,24 @@ class CompatPyFluentBackend(
                     )
                 except Exception as exc:  # noqa: BLE001 - fail closed on requested resilient mode
                     await self.disconnect()
-                    return ConnectResult(
-                        status="error",
+                    return connect_error_result(
                         error_code="resilient_enable_failed",
-                        backend_kind=self.kind,
                         message=f"{type(exc).__name__}: {exc}",
+                        error_class="configuration",
+                        recovery=recovery_directive(
+                            "retry",
+                            retryable=True,
+                            hint="inspect details.diagnostic and retry with valid resilient options",
+                        ),
+                        details={
+                            "diagnostic": {
+                                "exception": type(exc).__name__,
+                                "message": str(exc),
+                            }
+                        },
+                        backend_kind=self.kind,
                     )
-        return result
+        return coerce_connect_result(result, backend_kind=self.kind)
 
     async def disconnect(self) -> Any:
         try:
@@ -262,16 +315,18 @@ class CompatPyFluentBackend(
         from ._paths import fluent_path_error
 
         if self._case_path and "%" in self._case_path:
-            from ansys.fluent.mcp.common.models import RunCodeResult
-
-            return RunCodeResult(
-                status="error",
+            return run_code_error_result(
                 error_code="invalid_fluent_path",
                 message=(
                     "parametric_studies.initialize inherits the case basename "
                     f"{self._case_path!r}, which contains '%'; Fluent expands it "
                     "as a format specifier. Copy the case to a safe basename and "
                     "reload it before initializing the study."
+                ),
+                error_class="precondition",
+                recovery=recovery_directive(
+                    "fix_arguments",
+                    hint="copy the case to a safe basename and reload before initializing",
                 ),
             )
         try:
@@ -296,25 +351,27 @@ class CompatPyFluentBackend(
                         keyword.value.value, role="project_filename"
                     )
                     if error is not None:
-                        from ansys.fluent.mcp.common.models import RunCodeResult
-
-                        return RunCodeResult(
-                            status="error",
+                        return run_code_error_result(
                             error_code=error["error_code"],
                             message=error["message"],
+                            error_class=error.get("error_class", "precondition"),
+                            recovery=error.get("recovery")
+                            or recovery_directive("fix_arguments"),
                         )
             current = self._current_case_name()
             if current and "%" in current:
-                from ansys.fluent.mcp.common.models import RunCodeResult
-
-                return RunCodeResult(
-                    status="error",
+                return run_code_error_result(
                     error_code="invalid_fluent_path",
                     message=(
                         "parametric_studies.initialize inherits the case basename "
                         f"{current!r}, which contains '%'; Fluent expands it as a "
                         "format specifier. Copy the case to a safe basename and "
                         "reload it before initializing the study."
+                    ),
+                    error_class="precondition",
+                    recovery=recovery_directive(
+                        "fix_arguments",
+                        hint="copy the case to a safe basename and reload before initializing",
                     ),
                 )
         return None
@@ -335,10 +392,14 @@ class CompatPyFluentBackend(
         if path_guard is not None:
             return path_guard
         if error := self._lifecycle.busy_error():
-            return RunCodeResult(
-                status="error",
+            return run_code_error_result(
                 error_code="operation_in_progress",
                 message=str(error),
+                error_class="busy",
+                recovery=recovery_directive(
+                    "wait",
+                    hint="call session_status and wait until state=finished; do not retry yet",
+                ),
             )
         async with self._lifecycle.track("run_code") as finish:
             self._call_notes = []
@@ -361,7 +422,7 @@ class CompatPyFluentBackend(
                 result.warnings = list(result.warnings or []) + notes
             if getattr(result, "status", None) == "ok":
                 self._remember_case_path(code)
-            return result
+            return coerce_run_code_result(result)
 
     def _remember_case_path(self, code: str) -> None:
         """Track the last literal case path loaded through run_code."""
@@ -464,12 +525,16 @@ class CompatPyFluentBackend(
 
     async def solver_status(self) -> dict[str, Any]:
         if error := self._lifecycle.busy_error():
-            return {
-                "status": "unavailable",
-                "error_code": "operation_in_progress",
-                "operation": self._lifecycle.running_name(),
-                "message": str(error),
-            }
+            return error_envelope(
+                error_code="operation_in_progress",
+                message=str(error),
+                error_class="busy",
+                recovery=recovery_directive(
+                    "wait",
+                    hint="call session_status and wait until state=finished; do not retry yet",
+                ),
+                operation=self._lifecycle.running_name(),
+            )
         result = await super().solver_status()
         if isinstance(result, dict) and result.get("error_code") is None:
             actual, source = self._actual_iteration()
@@ -509,7 +574,7 @@ class CompatPyFluentBackend(
         if self._lifecycle.busy_error() is not None:
             result = validate_python_source(code, strict=True)
             if result.status != "ok":
-                return result
+                return coerce_run_code_result(result, error_class="validation")
             result.warnings = list(result.warnings or []) + [
                 "live path probe skipped because an operation is running",
                 *advisories,
@@ -518,28 +583,34 @@ class CompatPyFluentBackend(
         result = await self._validate_code_unwarned(code)
         if advisories and getattr(result, "status", None) == "ok":
             result.warnings = list(result.warnings or []) + advisories
-        return result
+        return coerce_run_code_result(result, error_class="validation")
 
     def prepare_execution_tree(self, tree: ast.AST, solver: Any, namespace: dict[str, Any]) -> Any:
-        from ansys.fluent.mcp.common.models import RunCodeResult
-
         if not arm_solver_adoption(self, solver) and _calls_attr(tree, "switch_to_solver"):
-            return RunCodeResult(
-                status="error",
+            return run_code_error_result(
                 error_code="solver_switch_unwrapped",
                 message=(
                     "switch_to_solver() could not be wrapped, so the returned solver "
                     "would be discarded. The call was not executed."
                 ),
+                error_class="validation",
+                recovery=recovery_directive(
+                    "fix_arguments",
+                    hint="call switch_to_solver directly or restore the wrappable session",
+                ),
             )
         for method_name in _WORKFLOW_METHODS:
             if not self._arm_workflow_reuse(solver, method_name) and _calls_attr(tree, method_name):
-                return RunCodeResult(
-                    status="error",
+                return run_code_error_result(
                     error_code="workflow_unwrapped",
                     message=(
                         f"{method_name}() could not be wrapped, so it would reinitialize "
                         "the open workflow. The call was not executed."
+                    ),
+                    error_class="validation",
+                    recovery=recovery_directive(
+                        "fix_arguments",
+                        hint="reopen the workflow or avoid reinitializing it",
                     ),
                 )
         conflict = workflow_conflict_result(solver, tree)
@@ -585,22 +656,34 @@ class CompatPyFluentBackend(
         manifest = Path(manifest_raw)
         bound, error = _profile_manifest_root(manifest)
         if error is not None:
-            return {
-                "status": "error",
-                "error_code": str(error.get("error_code") or "profile_configuration_error"),
-                "message": str(error.get("message") or "profile configuration error"),
-            }
+            if isinstance(error, dict) and error.get("error_class"):
+                return error
+            return error_envelope(
+                error_code=str(
+                    (error or {}).get("error_code")
+                    or "profile_configuration_error"
+                ),
+                message=str(
+                    (error or {}).get("message") or "profile configuration error"
+                ),
+                error_class="configuration",
+                recovery=recovery_directive("fix_arguments"),
+            )
         assert bound is not None
         env_root = os.getenv("AWP_ROOT242", "").strip().strip('"')
         if env_root and _root_key(env_root) != _root_key(bound):
-            return {
-                "status": "error",
-                "error_code": "ansys-root-profile-mismatch",
-                "message": (
+            return error_envelope(
+                error_code="ansys-root-profile-mismatch",
+                message=(
                     "AWP_ROOT242 resolves to a different install than the configured "
                     f"profile source.ansys_root ({bound})"
                 ),
-            }
+                error_class="configuration",
+                recovery=recovery_directive(
+                    "fix_arguments",
+                    hint="align AWP_ROOT242 with the profile manifest or drop one of them",
+                ),
+            )
         allow = os.getenv("OMP_PYFLUENT_ALLOW_STALE_PROFILE", "").strip().lower() in {
             "1",
             "true",
@@ -614,9 +697,13 @@ class CompatPyFluentBackend(
                 allow_stale=allow,
             )
         except Exception as exc:  # noqa: BLE001 - a broken manifest must not be treated as valid
-            return {
-                "status": "error",
-                "error_code": "profile_unreadable",
-                "message": f"{type(exc).__name__}: {exc}",
-            }
+            return error_envelope(
+                error_code="profile_unreadable",
+                message=f"{type(exc).__name__}: {exc}",
+                error_class="configuration",
+                recovery=recovery_directive(
+                    "fix_arguments",
+                    hint="regenerate or repair the profile manifest",
+                ),
+            )
 

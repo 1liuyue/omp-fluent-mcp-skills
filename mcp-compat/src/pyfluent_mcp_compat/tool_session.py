@@ -3,6 +3,8 @@ from __future__ import annotations
 
 from typing import Any, Literal
 
+from .error_receipt import error_envelope, recovery_directive
+
 
 async def case_snapshot_tool(
     backend: Any,
@@ -17,27 +19,30 @@ async def case_snapshot_tool(
     verb = str(action or "").strip().lower()
     if verb == "capture":
         if not out_file:
-            return {
-                "status": "error",
-                "error_code": "invalid_arguments",
-                "message": "capture requires out_file",
-            }
+            return error_envelope(
+                error_code="invalid_arguments",
+                message="capture requires out_file",
+                error_class="precondition",
+                recovery=recovery_directive("fix_arguments"),
+            )
         return await backend.capture_snapshot(out_file=out_file, overwrite=overwrite)
     if verb == "apply":
         if not case_file:
-            return {
-                "status": "error",
-                "error_code": "invalid_arguments",
-                "message": "apply requires case_file",
-            }
+            return error_envelope(
+                error_code="invalid_arguments",
+                message="apply requires case_file",
+                error_class="precondition",
+                recovery=recovery_directive("fix_arguments"),
+            )
         return await backend.apply_snapshot(
             case_file=case_file, include_mesh=include_mesh
         )
-    return {
-        "status": "error",
-        "error_code": "invalid_arguments",
-        "message": "action must be capture or apply",
-    }
+    return error_envelope(
+        error_code="invalid_arguments",
+        message="action must be capture or apply",
+        error_class="precondition",
+        recovery=recovery_directive("fix_arguments"),
+    )
 
 
 async def journal_control_tool(

@@ -15,6 +15,14 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
+from .error_receipt import (
+    ERROR_CLASSES,
+    RECOVERY_KINDS,
+    error_envelope,
+    recovery_directive,
+    trim_diagnostic,
+)
+
 RESULT_MARKER = "@@OMP_MCP_RESULT@@"
 
 DPF_INTERPRETER_ENV = "OMP_PYFLUENT_DPF_PYTHON"
@@ -111,24 +119,26 @@ def resolve_interpreter(
         raw = default
         source = f"{env_var} (default sys.executable)"
     if not raw:
-        return None, {
-            "status": "error",
-            "error_code": "environment_not_configured",
-            "message": (
+        return None, error_envelope(
+            error_code="environment_not_configured",
+            message=(
                 f"{env_var} is not set; point it at the dedicated interpreter "
                 "that owns this optional library."
             ),
-            "environment_variables": [env_var],
-        }
+            error_class="configuration",
+            recovery=recovery_directive("fix_arguments"),
+            environment_variables=[env_var],
+        )
     path = Path(raw).expanduser()
     if not path.is_file():
-        return None, {
-            "status": "error",
-            "error_code": "interpreter_missing",
-            "message": f"{source} does not point at an existing interpreter: {path}",
-            "interpreter": str(path),
-            "environment_variables": [env_var],
-        }
+        return None, error_envelope(
+            error_code="interpreter_missing",
+            message=f"{source} does not point at an existing interpreter: {path}",
+            error_class="configuration",
+            recovery=recovery_directive("fix_arguments"),
+            interpreter=str(path),
+            environment_variables=[env_var],
+        )
     return path, None
 
 
@@ -140,28 +150,31 @@ def parse_child_result(stdout: str) -> tuple[dict[str, Any] | None, dict[str, An
         if index >= 0:
             raw = line[index + len(RESULT_MARKER) :].strip()
     if raw is None:
-        return None, {
-            "status": "error",
-            "error_code": "result_parse_failed",
-            "message": "child script did not emit the OMP result marker",
-            "stdout_tail": _tail(stdout),
-        }
+        return None, error_envelope(
+            error_code="result_parse_failed",
+            message="child script did not emit the OMP result marker",
+            error_class="integrity",
+            recovery=recovery_directive("retry", retryable=True),
+            stdout_tail=_tail(stdout),
+        )
     try:
         payload = json.loads(raw)
     except ValueError as exc:
-        return None, {
-            "status": "error",
-            "error_code": "result_parse_failed",
-            "message": f"child result is not valid JSON: {exc}",
-            "stdout_tail": _tail(raw),
-        }
+        return None, error_envelope(
+            error_code="result_parse_failed",
+            message=f"child result is not valid JSON: {exc}",
+            error_class="integrity",
+            recovery=recovery_directive("retry", retryable=True),
+            stdout_tail=_tail(raw),
+        )
     if not isinstance(payload, dict):
-        return None, {
-            "status": "error",
-            "error_code": "result_parse_failed",
-            "message": f"child result is {type(payload).__name__}, expected a JSON object",
-            "stdout_tail": _tail(raw),
-        }
+        return None, error_envelope(
+            error_code="result_parse_failed",
+            message=f"child result is {type(payload).__name__}, expected a JSON object",
+            error_class="integrity",
+            recovery=recovery_directive("retry", retryable=True),
+            stdout_tail=_tail(raw),
+        )
     return payload, None
 
 
@@ -199,33 +212,42 @@ def run_child_script(
     if run.timed_out:
         return (
             None,
-            {
-                "status": "error",
-                "error_code": "script_failed",
-                "message": f"child script timed out after {timeout:g} s",
-                "interpreter": str(interpreter),
-                "stderr_tail": _tail(run.stderr),
-            },
+            error_envelope(
+                error_code="script_failed",
+                message=f"child script timed out after {timeout:g} s",
+                error_class="internal",
+                recovery=recovery_directive("retry", retryable=True),
+                interpreter=str(interpreter),
+                stderr_tail=_tail(run.stderr),
+            ),
             str(interpreter),
         )
     if run.returncode != 0:
         return (
             None,
-            {
-                "status": "error",
-                "error_code": "script_failed",
-                "message": f"child script exited with return code {run.returncode}",
-                "interpreter": str(interpreter),
-                "returncode": run.returncode,
-                "stderr_tail": _tail(run.stderr),
-                "stdout_tail": _tail(run.stdout),
-            },
+            error_envelope(
+                error_code="script_failed",
+                message=f"child script exited with return code {run.returncode}",
+                error_class="internal",
+                recovery=recovery_directive(
+                    "retry", retryable=True, hint="inspect details.diagnostic stderr tail"
+                ),
+                interpreter=str(interpreter),
+                returncode=run.returncode,
+                stderr_tail=_tail(run.stderr),
+                stdout_tail=_tail(run.stdout),
+            ),
             str(interpreter),
         )
     payload, error = parse_child_result(run.stdout)
     if error is not None:
         error["interpreter"] = str(interpreter)
-        error["stderr_tail"] = _tail(run.stderr)
+        bounded_stderr = trim_diagnostic(_tail(run.stderr))
+        error.setdefault("details", {}).setdefault("diagnostic", {})[
+            "stderr_tail"
+        ] = bounded_stderr
+        if bounded_stderr:
+            error["stderr_tail"] = bounded_stderr
         return None, error, str(interpreter)
     assert payload is not None
     payload["_child_returncode"] = run.returncode
@@ -284,33 +306,42 @@ def run_child_module_file(
     if run.timed_out:
         return (
             None,
-            {
-                "status": "error",
-                "error_code": "script_failed",
-                "message": f"child worker timed out after {timeout:g} s",
-                "interpreter": str(interpreter),
-                "stderr_tail": _tail(run.stderr),
-            },
+            error_envelope(
+                error_code="script_failed",
+                message=f"child worker timed out after {timeout:g} s",
+                error_class="internal",
+                recovery=recovery_directive("retry", retryable=True),
+                interpreter=str(interpreter),
+                stderr_tail=_tail(run.stderr),
+            ),
             str(interpreter),
         )
     if run.returncode != 0:
         return (
             None,
-            {
-                "status": "error",
-                "error_code": "script_failed",
-                "message": f"child worker exited with return code {run.returncode}",
-                "interpreter": str(interpreter),
-                "returncode": run.returncode,
-                "stderr_tail": _tail(run.stderr),
-                "stdout_tail": _tail(run.stdout),
-            },
+            error_envelope(
+                error_code="script_failed",
+                message=f"child worker exited with return code {run.returncode}",
+                error_class="internal",
+                recovery=recovery_directive(
+                    "retry", retryable=True, hint="inspect details.diagnostic stderr tail"
+                ),
+                interpreter=str(interpreter),
+                returncode=run.returncode,
+                stderr_tail=_tail(run.stderr),
+                stdout_tail=_tail(run.stdout),
+            ),
             str(interpreter),
         )
     payload, error = parse_child_result(run.stdout)
     if error is not None:
         error["interpreter"] = str(interpreter)
-        error["stderr_tail"] = _tail(run.stderr)
+        bounded_stderr = trim_diagnostic(_tail(run.stderr))
+        error.setdefault("details", {}).setdefault("diagnostic", {})[
+            "stderr_tail"
+        ] = bounded_stderr
+        if bounded_stderr:
+            error["stderr_tail"] = bounded_stderr
         return None, error, str(interpreter)
     assert payload is not None
     payload["_child_returncode"] = run.returncode
@@ -319,21 +350,38 @@ def run_child_module_file(
 
 
 def _child_error(payload: dict[str, Any], interpreter: str | None) -> dict[str, Any]:
-    """Turn a self-reported child error into a structured tool error."""
+    """Turn a self-reported child error into a canonical tool error envelope."""
     child = payload.get("error") or {}
     code = str(child.get("code") or "script_failed")
-    result: dict[str, Any] = {
-        "status": "error",
-        "error_code": code,
-        "message": child.get("message") or "child script reported an error",
-        "interpreter": interpreter,
+    declared_class = child.get("error_class")
+    error_class = (
+        declared_class
+        if isinstance(declared_class, str) and declared_class in ERROR_CLASSES
+        else "internal"
+    )
+    declared_recovery = child.get("recovery")
+    recovery = (
+        dict(declared_recovery)
+        if isinstance(declared_recovery, dict)
+        and declared_recovery.get("kind") in RECOVERY_KINDS
+        else recovery_directive("none")
+    )
+    details = {
+        k: v
+        for k, v in child.items()
+        if k not in ("code", "message", "error_class", "recovery")
     }
-    details = {k: v for k, v in child.items() if k not in ("code", "message")}
-    if details:
-        result["details"] = details
+    projection: dict[str, Any] = {"interpreter": interpreter}
     if payload.get("_child_stderr_tail"):
-        result["stderr_tail"] = payload["_child_stderr_tail"]
-    return result
+        projection["stderr_tail"] = payload["_child_stderr_tail"]
+    return error_envelope(
+        error_code=code,
+        message=child.get("message") or "child script reported an error",
+        error_class=error_class,
+        recovery=recovery,
+        details=details,
+        **projection,
+    )
 
 
 def _cleanup_error(
@@ -342,17 +390,21 @@ def _cleanup_error(
     interpreter: str | None,
     payload: dict[str, Any],
 ) -> dict[str, Any]:
-    return {
-        "status": "error",
-        "error_code": "cleanup_failed",
-        "message": f"{tool}: the child reported an unverified server cleanup",
-        "interpreter": interpreter,
-        "cleanup": cleanup,
-        "child_execution": {
+    return error_envelope(
+        error_code="cleanup_failed",
+        message=f"{tool}: the child reported an unverified server cleanup",
+        error_class="integrity",
+        recovery=recovery_directive(
+            "rollback",
+            hint="inspect cleanup and verify the owned server process exited",
+        ),
+        interpreter=interpreter,
+        cleanup=cleanup,
+        child_execution={
             "returncode": payload.get("_child_returncode"),
-            "stderr_tail": payload.get("_child_stderr_tail"),
+            "stderr_tail": trim_diagnostic(payload.get("_child_stderr_tail")),
         },
-    }
+    )
 
 
 def _validate_out_dir(out_dir: str | None) -> tuple[Path | None, dict[str, Any] | None]:
@@ -361,22 +413,24 @@ def _validate_out_dir(out_dir: str | None) -> tuple[Path | None, dict[str, Any] 
         return None, None
     raw = out_dir.strip()
     if not raw:
-        return None, {
-            "status": "error",
-            "error_code": "invalid_arguments",
-            "message": "out_dir was empty; omit it or pass a writable directory",
-            "argument": "out_dir",
-        }
+        return None, error_envelope(
+            error_code="invalid_arguments",
+            message="out_dir was empty; omit it or pass a writable directory",
+            error_class="precondition",
+            recovery=recovery_directive("fix_arguments"),
+            argument="out_dir",
+        )
     path = Path(raw).expanduser()
     try:
         path.mkdir(parents=True, exist_ok=True)
     except OSError as exc:
-        return None, {
-            "status": "error",
-            "error_code": "invalid_arguments",
-            "message": f"cannot create out_dir {path}: {exc}",
-            "argument": "out_dir",
-        }
+        return None, error_envelope(
+            error_code="invalid_arguments",
+            message=f"cannot create out_dir {path}: {exc}",
+            error_class="precondition",
+            recovery=recovery_directive("fix_arguments"),
+            argument="out_dir",
+        )
     return path.resolve(), None
 
 

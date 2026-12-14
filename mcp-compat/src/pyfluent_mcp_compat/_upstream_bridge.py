@@ -80,6 +80,14 @@ def register_leaf_tools(leaf: Any, domain_tools: list[Any]) -> None:
     leaf._register_domain_tools(domain_tools)
 
 
+def install_leaf_error_guard(guard: Any) -> None:
+    """Install the canonical receipt guard for upstream-registered leaf tools."""
+    from ansys.fluent.mcp.common import base as base_module
+
+    if getattr(base_module, "typed_guard", None) is not guard:
+        base_module.typed_guard = guard
+
+
 def wrap_backend_lock(backend: Any, guard_fn: Callable[[Any], Any]) -> None:
     """Wrap ``backend._lock`` with an operation lifecycle guard."""
     backend._lock = guard_fn(backend._lock)

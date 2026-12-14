@@ -23,6 +23,8 @@ def run_worker_main(
     handler: Callable[[dict[str, Any]], dict[str, Any]],
     *,
     error_code: str = "script_failed",
+    error_class: str = "internal",
+    recovery_kind: str = "none",
     extra_error_fields: dict[str, Any] | None = None,
 ) -> int:
     """Read JSON params from stdin, run handler, and emit marker-prefixed JSON."""
@@ -33,6 +35,12 @@ def run_worker_main(
         tb = traceback.format_exc()
         last = tb.strip().splitlines()[-1] if tb.strip() else "worker failed"
         payload = dict(extra_error_fields or {})
-        payload["error"] = {"code": error_code, "message": last, "traceback": tb}
+        payload["error"] = {
+            "code": error_code,
+            "message": last,
+            "traceback": tb,
+            "error_class": error_class,
+            "recovery": {"kind": recovery_kind},
+        }
     print(MARKER + json.dumps(payload, default=str))
     return 0

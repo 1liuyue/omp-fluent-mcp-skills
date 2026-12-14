@@ -4,6 +4,7 @@ from __future__ import annotations
 from typing import Any
 
 from . import _report_executor
+from .error_receipt import error_envelope, recovery_directive
 from .reports import FluxBalanceError, parse_flux_balance, parse_surface_integral
 
 _SURFACE_OPERATIONS = frozenset(
@@ -110,14 +111,18 @@ async def surface_integral_tool(
     receipt_run_dir: str | None = None,
 ) -> dict[str, Any]:
     if operation not in _SURFACE_OPERATIONS or not surfaces:
-        return {
-            "status": "error",
-            "error_code": "invalid_arguments",
-            "message": "unsupported operation or empty surfaces",
-            "next_step": "pass one of "
+        next_step = (
+            "pass one of "
             + ", ".join(sorted(_SURFACE_OPERATIONS))
-            + " and at least one surface name",
-        }
+            + " and at least one surface name"
+        )
+        return error_envelope(
+            error_code="invalid_arguments",
+            message="unsupported operation or empty surfaces",
+            error_class="precondition",
+            recovery=recovery_directive("fix_arguments", hint=next_step),
+            next_step=next_step,
+        )
     return await _report_executor.execute_solver_report(
         backend,
         command=_surface_command(operation, field, surfaces),
@@ -145,13 +150,14 @@ async def flux_balance_tool(
             reference_value=reference_value,
         )
     except FluxBalanceError as exc:
-        return {
-            "status": "error",
-            "error_code": exc.error_code,
-            "message": str(exc),
-            "next_step": exc.next_step,
+        return error_envelope(
+            error_code=exc.error_code,
+            message=str(exc),
+            error_class="precondition",
+            recovery=recovery_directive("fix_arguments", hint=exc.next_step),
+            next_step=exc.next_step,
             **exc.details,
-        }
+        )
     return {
         "status": "ok",
         "provenance": "caller-supplied surface values; not verified against a solver",

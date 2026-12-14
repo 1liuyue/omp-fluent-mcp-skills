@@ -153,12 +153,17 @@ def contract_error(code: str) -> Any | None:
     violations = contract_violations(code)
     if not violations:
         return None
-    from ansys.fluent.mcp.common.models import RunCodeResult
+    from ..error_receipt import recovery_directive
+    from ..error_receipt_typed import run_code_error_result
 
-    return RunCodeResult(
-        status="error",
+    return run_code_error_result(
         error_code=violations[0][0] if len(violations) == 1 else "contract_violation",
         message=" ".join(message for _, message in violations),
+        error_class="validation",
+        recovery=recovery_directive(
+            "fix_arguments",
+            hint="fix the generated code to satisfy the contract rule and re-validate",
+        ),
     )
 
 __all__ = [

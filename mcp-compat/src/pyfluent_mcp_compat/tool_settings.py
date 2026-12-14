@@ -3,6 +3,8 @@ from __future__ import annotations
 
 from typing import Any, Literal
 
+from .error_receipt import error_envelope, recovery_directive
+
 
 async def settings_outline_tool(
     backend: Any,
@@ -14,11 +16,12 @@ async def settings_outline_tool(
 ) -> dict[str, Any]:
     """Return active children/commands, exposure level and metadata for paths."""
     if not paths:
-        return {
-            "status": "error",
-            "error_code": "invalid_arguments",
-            "message": "paths must contain at least one settings path",
-        }
+        return error_envelope(
+            error_code="invalid_arguments",
+            message="paths must contain at least one settings path",
+            error_class="precondition",
+            recovery=recovery_directive("fix_arguments"),
+        )
     return await backend.settings_outline(
         paths=paths,
         include_state=include_state,

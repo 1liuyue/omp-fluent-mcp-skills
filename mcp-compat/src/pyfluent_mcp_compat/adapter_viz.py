@@ -15,7 +15,18 @@ from ._adapter_base import (
     run_child_module_file,
     viz_worker_path,
 )
+from .error_receipt import error_envelope, recovery_directive
 from ._workers.viz_runner import resolve_manifest_ranges
+
+
+def _invalid_arguments(message: str, **details: Any) -> dict[str, Any]:
+    return error_envelope(
+        error_code="invalid_arguments",
+        message=message,
+        error_class="precondition",
+        recovery=recovery_directive("fix_arguments"),
+        **details,
+    )
 
 _VIZ_TIMEOUT = 1800.0
 
@@ -113,20 +124,14 @@ def _prepare_rerender_manifest(
     try:
         manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
     except (OSError, json.JSONDecodeError) as exc:
-        return None, None, {
-            "status": "error",
-            "error_code": "invalid_arguments",
-            "message": f"cannot read manifest {manifest_path}: {exc}",
-            "argument": "manifest",
-        }
+        return None, None, _invalid_arguments(
+            f"cannot read manifest {manifest_path}: {exc}", argument="manifest"
+        )
     entries = manifest.get("scenes")
     if not isinstance(entries, list) or not entries:
-        return None, None, {
-            "status": "error",
-            "error_code": "invalid_arguments",
-            "message": f"manifest {manifest_path} contains no scenes",
-            "argument": "manifest",
-        }
+        return None, None, _invalid_arguments(
+            f"manifest {manifest_path} contains no scenes", argument="manifest"
+        )
     by_name = {
         str((entry.get("scene") or {}).get("name")): entry
         for entry in entries
@@ -138,24 +143,32 @@ def _prepare_rerender_manifest(
         name = str(override["name"])
         existing = by_name.get(name)
         if existing is None:
-            return None, None, {
-                "status": "error",
-                "error_code": "rerender_requires_extract",
-                "message": f"scene {name!r} is not present in manifest {manifest_path}; re-extract is required",
-                "argument": "scene",
-            }
+            return None, None, error_envelope(
+                error_code="rerender_requires_extract",
+                message=f"scene {name!r} is not present in manifest {manifest_path}; re-extract is required",
+                error_class="precondition",
+                recovery=recovery_directive(
+                    "fix_arguments",
+                    hint="re-extract the scene before render-only re-rendering",
+                ),
+                argument="scene",
+            )
         prev_scene = dict(existing.get("scene") or {})
         for key in _EXTRACT_IMMUTABLE_KEYS:
             if key in override and override[key] != prev_scene.get(key):
-                return None, None, {
-                    "status": "error",
-                    "error_code": "rerender_requires_extract",
-                    "message": (
+                return None, None, error_envelope(
+                    error_code="rerender_requires_extract",
+                    message=(
                         f"scene {name!r} changed extraction key {key!r} "
                         f"({prev_scene.get(key)!r} -> {override[key]!r}); re-extract is required"
                     ),
-                    "argument": "scene",
-                }
+                    error_class="precondition",
+                    recovery=recovery_directive(
+                        "fix_arguments",
+                        hint="re-extract the scene before render-only re-rendering",
+                    ),
+                    argument="scene",
+                )
         updated_surfaces: list[dict[str, Any]] = []
         for rec in existing.get("surfaces") or []:
             rec_copy = dict(rec)
@@ -165,12 +178,13 @@ def _prepare_rerender_manifest(
                 if not npz_path.is_absolute():
                     npz_path = (base_dir / npz_path).resolve()
                 if not npz_path.is_file():
-                    return None, None, {
-                        "status": "error",
-                        "error_code": "input_missing",
-                        "message": f"extracted array missing for scene {name!r}: {npz_path}",
-                        "argument": "manifest",
-                    }
+                    return None, None, error_envelope(
+                        error_code="input_missing",
+                        message=f"extracted array missing for scene {name!r}: {npz_path}",
+                        error_class="precondition",
+                        recovery=recovery_directive("fix_arguments"),
+                        argument="manifest",
+                    )
                 rec_copy["npz"] = str(npz_path)
             updated_surfaces.append(rec_copy)
         new_entry = dict(existing)
@@ -184,12 +198,7 @@ def _prepare_rerender_manifest(
     try:
         resolve_manifest_ranges(updated_manifest)
     except ValueError as exc:
-        return None, None, {
-            "status": "error",
-            "error_code": "invalid_arguments",
-            "message": str(exc),
-            "argument": "scene",
-        }
+        return None, None, _invalid_arguments(str(exc), argument="scene")
     target = out_path / "manifest.json"
     return target, updated_manifest, None
 
@@ -364,29 +373,21 @@ async def render_case_figure_tool(
     if rerender_only:
         manifest_path = Path(str(manifest)).expanduser()
         if not manifest_path.is_file():
-            return {
-                "status": "error",
-                "error_code": "invalid_arguments",
-                "message": f"manifest does not exist: {manifest_path}",
-                "argument": "manifest",
-            }
+            return _invalid_arguments(
+                f"manifest does not exist: {manifest_path}", argument="manifest"
+            )
     else:
         for raw_val, label in ((case, "case"), (data, "data")):
             if not raw_val or not str(raw_val).strip():
-                return {
-                    "status": "error",
-                    "error_code": "invalid_arguments",
-                    "message": f"{label} is required unless manifest is supplied",
-                    "argument": label,
-                }
+                return _invalid_arguments(
+                    f"{label} is required unless manifest is supplied",
+                    argument=label,
+                )
             path = Path(str(raw_val)).expanduser()
             if not path.is_file():
-                return {
-                    "status": "error",
-                    "error_code": "invalid_arguments",
-                    "message": f"{label} does not exist: {path}",
-                    "argument": label,
-                }
+                return _invalid_arguments(
+                    f"{label} does not exist: {path}", argument=label
+                )
             if label == "case":
                 case_path = path
             else:
@@ -394,54 +395,30 @@ async def render_case_figure_tool(
 
     scenes = scene if isinstance(scene, list) else [scene]
     if not scenes or not all(isinstance(item, dict) for item in scenes):
-        return {
-            "status": "error",
-            "error_code": "invalid_arguments",
-            "message": "scene must be an object or a non-empty list of objects",
-            "argument": "scene",
-        }
+        return _invalid_arguments(
+            "scene must be an object or a non-empty list of objects",
+            argument="scene",
+        )
     names = [item.get("name") for item in scenes]
     if any(not isinstance(name, str) or not name.strip() for name in names):
-        return {
-            "status": "error",
-            "error_code": "invalid_arguments",
-            "message": "every scene needs a non-empty name",
-            "argument": "scene",
-        }
+        return _invalid_arguments("every scene needs a non-empty name", argument="scene")
     if len(set(names)) != len(names):
-        return {
-            "status": "error",
-            "error_code": "invalid_arguments",
-            "message": "scene names must be unique",
-            "argument": "scene",
-        }
+        return _invalid_arguments("scene names must be unique", argument="scene")
     for item in scenes:
         range_err = _validate_scene_range(item)
         if range_err is not None:
-            return {
-                "status": "error",
-                "error_code": "invalid_arguments",
-                "message": range_err,
-                "argument": "scene",
-            }
+            return _invalid_arguments(range_err, argument="scene")
         opt_err = _validate_scene_options(item)
         if opt_err is not None:
-            return {
-                "status": "error",
-                "error_code": "invalid_arguments",
-                "message": opt_err,
-                "argument": "scene",
-            }
+            return _invalid_arguments(opt_err, argument="scene")
 
     requested = [item.strip().lower() for item in str(formats).split(",") if item.strip()]
     unknown = [item for item in requested if item not in _VIZ_FORMATS]
     if unknown:
-        return {
-            "status": "error",
-            "error_code": "invalid_arguments",
-            "message": f"unsupported formats {unknown}; choose from {sorted(_VIZ_FORMATS)}",
-            "argument": "formats",
-        }
+        return _invalid_arguments(
+            f"unsupported formats {unknown}; choose from {sorted(_VIZ_FORMATS)}",
+            argument="formats",
+        )
 
     out_path, out_error = _validate_out_dir(out_dir)
     if out_error is not None:
@@ -464,15 +441,16 @@ async def render_case_figure_tool(
 
     worker = viz_worker_path()
     if worker is None:
-        return {
-            "status": "error",
-            "error_code": "worker_missing",
-            "message": (
+        return error_envelope(
+            error_code="worker_missing",
+            message=(
                 f"figure worker not found; set {VIZ_WORKER_ENV} to "
                 "scripts/fluent_viz_worker.py in the project"
             ),
-            "argument": "worker",
-        }
+            error_class="configuration",
+            recovery=recovery_directive("fix_arguments"),
+            argument="worker",
+        )
 
     scene_path = out_path / "scenes.json"
     try:
@@ -488,12 +466,9 @@ async def render_case_figure_tool(
             version=result_version,
         )
     except (OSError, ValueError) as exc:
-        return {
-            "status": "error",
-            "error_code": "invalid_arguments",
-            "message": f"cannot write the scene file: {exc}",
-            "argument": "out_dir",
-        }
+        return _invalid_arguments(
+            f"cannot write the scene file: {exc}", argument="out_dir"
+        )
 
     resolved_manifest: Path | None = None
     if rerender_only:
@@ -550,18 +525,21 @@ async def render_case_figure_tool(
         changed_labels = ", ".join(
             f"{item['role']} {item['path']}" for item in mutated_sources
         )
-        result: dict[str, Any] = {
-            "status": "error",
-            "error_code": "source_flowfield_mutated",
-            "error_class": "integrity",
-            "message": (
+        result: dict[str, Any] = error_envelope(
+            error_code="source_flowfield_mutated",
+            message=(
                 "source flowfield changed while the read-only render ran: " + changed_labels
             ),
-            "interpreter": interpreter,
-            "out_dir": str(out_path),
-            "source_flowfield_untouched": False,
-            "source_flowfield_verification": source_proof,
-            "integrity": {
+            error_class="integrity",
+            recovery=recovery_directive(
+                "rollback",
+                hint="stop and verify the source flowfield before re-rendering",
+            ),
+            interpreter=interpreter,
+            out_dir=str(out_path),
+            source_flowfield_untouched=False,
+            source_flowfield_verification=source_proof,
+            integrity={
                 "kind": "source_flowfield_mutated",
                 "changed_sources": [
                     {
@@ -574,7 +552,7 @@ async def render_case_figure_tool(
                 ],
                 "child_returncode": (payload or {}).get("_child_returncode"),
             },
-        }
+        )
         child_failure = (payload or {}).get("error") or error
         if child_failure:
             result["child_error"] = child_failure
@@ -588,13 +566,14 @@ async def render_case_figure_tool(
     receipt = payload.get("receipt") or {}
     figures = receipt.get("receipts") or []
     if not figures:
-        return {
-            "status": "error",
-            "error_code": "output_missing",
-            "message": "the worker reported success without a figure receipt",
-            "interpreter": interpreter,
-            "out_dir": str(out_path),
-        }
+        return error_envelope(
+            error_code="output_missing",
+            message="the worker reported success without a figure receipt",
+            error_class="output",
+            recovery=recovery_directive("retry", retryable=True),
+            interpreter=interpreter,
+            out_dir=str(out_path),
+        )
     missing: list[str] = []
     for figure in figures:
         for raw in figure.get("files") or []:
@@ -602,14 +581,15 @@ async def render_case_figure_tool(
             if not path.is_file() or path.stat().st_size <= 0:
                 missing.append(str(path))
     if missing:
-        return {
-            "status": "error",
-            "error_code": "output_missing",
-            "message": "the worker reported figures that are missing or empty",
-            "interpreter": interpreter,
-            "out_dir": str(out_path),
-            "missing": missing,
-        }
+        return error_envelope(
+            error_code="output_missing",
+            message="the worker reported figures that are missing or empty",
+            error_class="output",
+            recovery=recovery_directive("retry", retryable=True),
+            interpreter=interpreter,
+            out_dir=str(out_path),
+            missing=missing,
+        )
 
     if run_store is not None and run_root is not None:
         figures_dir = run_root / "results" / (
@@ -660,8 +640,12 @@ async def render_case_figure_tool(
     except Exception as exc:
         vision_critic = {
             "tool": "vision_critic",
-            "status": "error",
-            "error": f"{type(exc).__name__}: {exc}",
+            **error_envelope(
+                error_code="vision_critic_failed",
+                message=f"{type(exc).__name__}: {exc}",
+                error_class="internal",
+                recovery=recovery_directive("retry", retryable=True),
+            ),
         }
 
     if result_version is not None and run_root is not None:

@@ -27,6 +27,7 @@ from .contracts import (
     contract_violations,
     contract_warnings,
 )
+from .error_receipt import error_envelope, recovery_directive
 from .upstream import arm_solver_adoption, is_detached
 
 
@@ -58,12 +59,15 @@ class SnapshotResilienceMixin:
             return path_error
         path = Path(out_file).expanduser()
         if path.exists() and not overwrite:
-            return {
-                "status": "error",
-                "error_code": "snapshot_output_exists",
-                "message": f"snapshot output already exists: {path}",
-                "out_file": str(path),
-            }
+            return error_envelope(
+                error_code="snapshot_output_exists",
+                message=f"snapshot output already exists: {path}",
+                error_class="precondition",
+                recovery=recovery_directive(
+                    "fix_arguments", hint="choose a new out_file or overwrite=True"
+                ),
+                out_file=str(path),
+            )
         solver = self._require()
 
         def run() -> dict[str, Any]:
@@ -90,11 +94,12 @@ class SnapshotResilienceMixin:
                 finish(result)
                 return result
         except Exception as exc:  # noqa: BLE001 - structured tool error
-            return {
-                "status": "error",
-                "error_code": "snapshot_failed",
-                "message": f"{type(exc).__name__}: {exc}",
-            }
+            return error_envelope(
+                error_code="snapshot_failed",
+                message=f"{type(exc).__name__}: {exc}",
+                error_class="internal",
+                recovery=recovery_directive("retry", retryable=True),
+            )
 
     async def apply_snapshot(
         self, *, case_file: str, include_mesh: bool = True
@@ -106,12 +111,13 @@ class SnapshotResilienceMixin:
 
         path = Path(case_file).expanduser()
         if not path.is_file():
-            return {
-                "status": "error",
-                "error_code": "input_missing",
-                "message": f"snapshot case file does not exist: {path}",
-                "case_file": str(path),
-            }
+            return error_envelope(
+                error_code="input_missing",
+                message=f"snapshot case file does not exist: {path}",
+                error_class="precondition",
+                recovery=recovery_directive("fix_arguments"),
+                case_file=str(path),
+            )
         solver = self._require()
 
         def run() -> dict[str, Any]:
@@ -137,21 +143,23 @@ class SnapshotResilienceMixin:
                 return result
         except ValueError as exc:
             message = str(exc)
-            return {
-                "status": "error",
-                "error_code": (
+            return error_envelope(
+                error_code=(
                     "snapshot_zone_mismatch"
                     if "zone" in message.lower()
                     else "snapshot_incompatible"
                 ),
-                "message": message,
-            }
+                message=message,
+                error_class="validation",
+                recovery=recovery_directive("fix_arguments"),
+            )
         except Exception as exc:  # noqa: BLE001 - structured tool error
-            return {
-                "status": "error",
-                "error_code": "snapshot_failed",
-                "message": f"{type(exc).__name__}: {exc}",
-            }
+            return error_envelope(
+                error_code="snapshot_failed",
+                message=f"{type(exc).__name__}: {exc}",
+                error_class="internal",
+                recovery=recovery_directive("retry", retryable=True),
+            )
 
     async def journal_control(
         self,
@@ -169,29 +177,34 @@ class SnapshotResilienceMixin:
         verb = str(action or "").strip().lower()
         if verb == "start":
             if not file_name:
-                return {
-                    "status": "error",
-                    "error_code": "invalid_arguments",
-                    "message": "start requires file_name",
-                }
+                return error_envelope(
+                    error_code="invalid_arguments",
+                    message="start requires file_name",
+                    error_class="precondition",
+                    recovery=recovery_directive("fix_arguments"),
+                )
             path_error = fluent_path_error(file_name, role="file_name")
             if path_error is not None:
                 return path_error
             if self._journal_state is not None:
-                return {
-                    "status": "error",
-                    "error_code": "journal_already_active",
-                    "message": "a journal is already active",
-                    "journal": dict(self._journal_state),
-                }
+                return error_envelope(
+                    error_code="journal_already_active",
+                    message="a journal is already active",
+                    error_class="precondition",
+                    recovery=recovery_directive("fix_arguments"),
+                    journal=dict(self._journal_state),
+                )
             path = Path(file_name).expanduser()
             if path.exists() and not overwrite:
-                return {
-                    "status": "error",
-                    "error_code": "journal_exists",
-                    "message": f"journal file already exists: {path}",
-                    "file_name": str(path),
-                }
+                return error_envelope(
+                    error_code="journal_exists",
+                    message=f"journal file already exists: {path}",
+                    error_class="precondition",
+                    recovery=recovery_directive(
+                        "fix_arguments", hint="choose a new file_name or overwrite=True"
+                    ),
+                    file_name=str(path),
+                )
 
             def start() -> dict[str, Any]:
                 solver.journal.start(str(path))
@@ -209,11 +222,12 @@ class SnapshotResilienceMixin:
                 return result
         if verb == "stop":
             if self._journal_state is None:
-                return {
-                    "status": "error",
-                    "error_code": "journal_not_active",
-                    "message": "no journal is active",
-                }
+                return error_envelope(
+                    error_code="journal_not_active",
+                    message="no journal is active",
+                    error_class="precondition",
+                    recovery=recovery_directive("fix_arguments"),
+                )
 
             def stop() -> dict[str, Any]:
                 solver.journal.stop()
@@ -237,11 +251,12 @@ class SnapshotResilienceMixin:
             if path is not None and path.is_file():
                 state["size"] = path.stat().st_size
             return {"status": "ok", "action": "status", "active": bool(state), **state}
-        return {
-            "status": "error",
-            "error_code": "invalid_arguments",
-            "message": "action must be start, stop or status",
-        }
+        return error_envelope(
+            error_code="invalid_arguments",
+            message="action must be start, stop or status",
+            error_class="precondition",
+            recovery=recovery_directive("fix_arguments"),
+        )
 
     async def resilient_control(
         self,
@@ -297,21 +312,27 @@ class SnapshotResilienceMixin:
                 self._resilient_events.clear()
             return {"status": "ok", "events": events, "returned": len(events)}
         if not is_resilient(solver):
-            return {
-                "status": "error",
-                "error_code": "resilient_not_enabled",
-                "message": "resilient mode is not enabled on this session",
-            }
+            return error_envelope(
+                error_code="resilient_not_enabled",
+                message="resilient mode is not enabled on this session",
+                error_class="precondition",
+                recovery=recovery_directive(
+                    "reconnect",
+                    retryable=True,
+                    hint="reconnect with resilient_mode=True",
+                ),
+            )
         resilient = solver.resilient
 
         def run() -> dict[str, Any]:
             if verb == "checkpoint":
                 if not name:
-                    return {
-                        "status": "error",
-                        "error_code": "invalid_arguments",
-                        "message": "checkpoint requires name",
-                    }
+                    return error_envelope(
+                        error_code="invalid_arguments",
+                        message="checkpoint requires name",
+                        error_class="precondition",
+                        recovery=recovery_directive("fix_arguments"),
+                    )
                 return {
                     "status": "ok",
                     "action": "checkpoint",
@@ -356,14 +377,15 @@ class SnapshotResilienceMixin:
             if verb == "disable":
                 resilient.disable()
                 return {"status": "ok", "action": "disable", "resilient": False}
-            return {
-                "status": "error",
-                "error_code": "invalid_arguments",
-                "message": (
+            return error_envelope(
+                error_code="invalid_arguments",
+                message=(
                     "action must be status, checkpoint, rollback, undo, redo, "
                     "wait_for_standbys, events, journal or disable"
                 ),
-            }
+                error_class="precondition",
+                recovery=recovery_directive("fix_arguments"),
+            )
 
         try:
             async with self._lifecycle.track(f"resilient_{verb}") as finish:
@@ -371,9 +393,10 @@ class SnapshotResilienceMixin:
                 finish(result)
                 return result
         except Exception as exc:  # noqa: BLE001 - structured tool error
-            return {
-                "status": "error",
-                "error_code": "resilient_control_failed",
-                "message": f"{type(exc).__name__}: {exc}",
-            }
+            return error_envelope(
+                error_code="resilient_control_failed",
+                message=f"{type(exc).__name__}: {exc}",
+                error_class="internal",
+                recovery=recovery_directive("retry", retryable=True),
+            )
 

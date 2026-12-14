@@ -728,7 +728,7 @@ class BoundaryFluxToolTests(unittest.IsolatedAsyncioTestCase):
         self.assertIn("do not retry", integral["next_step"])
         self.assertNotIn("retry once", integral["next_step"])
 
-    async def test_registered_errors_keep_identity_without_inventing_a_class(self):
+    async def test_registered_errors_keep_identity_and_producer_class(self):
         tool = next(
             item for item in companion_domain_tools() if item.spec.name == "compute_flux_balance"
         )
@@ -737,7 +737,8 @@ class BoundaryFluxToolTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(out["error_code"], "invalid_flux_value")
         self.assertEqual(out["tool"], "compute_flux_balance")
         self.assertEqual(out["route"], COMPAT_ROUTE)
-        self.assertNotIn("error_class", out)
+        self.assertEqual(out["error_class"], "precondition")
+        self.assertIn("recovery", out)
 
 _PLOT_RUN = "pyfluent_mcp_compat._adapter_base.run_script"
 

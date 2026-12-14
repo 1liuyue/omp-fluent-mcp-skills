@@ -4,6 +4,8 @@ from importlib import metadata
 from pathlib import Path
 from typing import Mapping
 
+from .error_receipt import error_envelope, recovery_directive
+
 def _sha(path: Path) -> str:
     h=hashlib.sha256()
     with path.open('rb') as f:
@@ -83,11 +85,15 @@ def connect_gate(
     if allow_stale:
         return None
     if not Path(manifest_path).is_file():
-        return {
-            "status": "error",
-            "error_code": "profile_missing",
-            "message": f"configured profile manifest does not exist: {manifest_path}",
-        }
+        return error_envelope(
+            error_code="profile_missing",
+            message=f"configured profile manifest does not exist: {manifest_path}",
+            error_class="configuration",
+            recovery=recovery_directive(
+                "fix_arguments",
+                hint="point OMP_PYFLUENT_PROFILE_MANIFEST at an existing profile manifest",
+            ),
+        )
     facts = runtime if runtime is not None else runtime_facts(Path(ansys_root))
     result = verify_profile(
         Path(manifest_path),
@@ -97,13 +103,17 @@ def connect_gate(
     )
     if result["status"] == "EVIDENCE-COMPLETE":
         return None
-    return {
-        "status": "error",
-        "error_code": "profile_stale",
-        "message": (
+    return error_envelope(
+        error_code="profile_stale",
+        message=(
             "profile validation failed; set OMP_PYFLUENT_ALLOW_STALE_PROFILE=1 only after "
             "reviewing the reasons, or regenerate the profile"
         ),
-        "reasons": result["reasons"],
-        "profile_fingerprint": result["profile_fingerprint"],
-    }
+        error_class="configuration",
+        recovery=recovery_directive(
+            "fix_arguments",
+            hint="regenerate the profile or explicitly allow a reviewed stale profile",
+        ),
+        reasons=result["reasons"],
+        profile_fingerprint=result["profile_fingerprint"],
+    )

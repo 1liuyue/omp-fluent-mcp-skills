@@ -73,13 +73,22 @@ async def cfd_preflight_tool(
         try:
             return await asyncio.to_thread(run_preflight_bundle, **kwargs)
         except Exception as exc:
-            return {
-                "status": "error",
-                "error_code": "invalid_arguments"
-                if isinstance(exc, (ValueError, FileNotFoundError, NotADirectoryError))
-                else "execution_error",
-                "error": f"{type(exc).__name__}: {exc}",
-            }
+            invalid = isinstance(exc, (ValueError, FileNotFoundError, NotADirectoryError))
+            return error_envelope(
+                error_code="invalid_arguments" if invalid else "execution_error",
+                message=f"{type(exc).__name__}: {exc}",
+                error_class="precondition" if invalid else "internal",
+                recovery=recovery_directive(
+                    "fix_arguments" if invalid else "retry",
+                    retryable=not invalid,
+                ),
+                details={
+                    "diagnostic": {
+                        "exception": type(exc).__name__,
+                        "message": str(exc),
+                    }
+                },
+            )
     dispatch = {
         "convert_operating_point": convert_operating_point_tool,
         "audit_step_geometry": audit_step_geometry_tool,

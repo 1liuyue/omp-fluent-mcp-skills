@@ -27,6 +27,7 @@ from .contracts import (
     contract_violations,
     contract_warnings,
 )
+from .error_receipt import error_envelope, recovery_directive
 from .upstream import arm_solver_adoption, is_detached
 
 
@@ -140,11 +141,12 @@ class MeshingParametricMixin:
         solver = self._require()
         session_kind = type(solver).__name__
         if session_kind not in {"Meshing", "PureMeshing"}:
-            return {
-                "status": "error",
-                "error_code": "not_meshing_session",
-                "message": f"session is {session_kind}, not Meshing/PureMeshing",
-            }
+            return error_envelope(
+                error_code="not_meshing_session",
+                message=f"session is {session_kind}, not Meshing/PureMeshing",
+                error_class="precondition",
+                recovery=recovery_directive("fix_arguments"),
+            )
         from .upstream import arm_solver_adoption
 
         arm_solver_adoption(self, solver)
@@ -170,11 +172,12 @@ class MeshingParametricMixin:
                 finish(result)
                 return result
         except Exception as exc:  # noqa: BLE001 - structured tool error
-            return {
-                "status": "error",
-                "error_code": "switch_to_solver_failed",
-                "message": f"{type(exc).__name__}: {exc}",
-            }
+            return error_envelope(
+                error_code="switch_to_solver_failed",
+                message=f"{type(exc).__name__}: {exc}",
+                error_class="internal",
+                recovery=recovery_directive("retry", retryable=True),
+            )
 
     async def describe_parametric_study(
         self,
@@ -189,11 +192,12 @@ class MeshingParametricMixin:
         solver = self._require()
         root = getattr(getattr(solver, "settings", None), "parametric_studies", None)
         if root is None:
-            return {
-                "status": "error",
-                "error_code": "parametric_study_unavailable",
-                "message": "settings.parametric_studies is unavailable",
-            }
+            return error_envelope(
+                error_code="parametric_study_unavailable",
+                message="settings.parametric_studies is unavailable",
+                error_class="unavailable",
+                recovery=recovery_directive("none"),
+            )
 
         def run() -> dict[str, Any]:
             names = []
@@ -202,11 +206,12 @@ class MeshingParametricMixin:
                 try:
                     names = [str(name) for name in getter() or []]
                 except Exception as exc:  # noqa: BLE001 - inactive path
-                    return {
-                        "status": "error",
-                        "error_code": "parametric_study_unavailable",
-                        "message": f"{type(exc).__name__}: {exc}",
-                    }
+                    return error_envelope(
+                        error_code="parametric_study_unavailable",
+                        message=f"{type(exc).__name__}: {exc}",
+                        error_class="unavailable",
+                        recovery=recovery_directive("retry", retryable=True),
+                    )
             if study is None and not names:
                 current_setting = getattr(
                     getattr(solver, "settings", None), "current_parametric_study", None
@@ -231,14 +236,15 @@ class MeshingParametricMixin:
             selected = [study] if study else list(names)
             unknown = [name for name in selected if name not in names]
             if unknown:
-                return {
-                    "status": "error",
-                    "error_code": "parametric_study_unavailable",
-                    "message": "requested parametric study is not present",
-                    "unknown": unknown,
-                    "available": jsonable(names, max_items=50),
-                    "complete": len(names) <= 50,
-                }
+                return error_envelope(
+                    error_code="parametric_study_unavailable",
+                    message="requested parametric study is not present",
+                    error_class="precondition",
+                    recovery=recovery_directive("fix_arguments"),
+                    unknown=unknown,
+                    available=jsonable(names, max_items=50),
+                    complete=len(names) <= 50,
+                )
             current_setting = getattr(
                 getattr(solver, "settings", None), "current_parametric_study", None
             )
@@ -306,9 +312,10 @@ class MeshingParametricMixin:
         try:
             return await self._run_thread(run)
         except Exception as exc:  # noqa: BLE001 - structured tool error
-            return {
-                "status": "error",
-                "error_code": "parametric_study_unavailable",
-                "message": f"{type(exc).__name__}: {exc}",
-            }
+            return error_envelope(
+                error_code="parametric_study_unavailable",
+                message=f"{type(exc).__name__}: {exc}",
+                error_class="unavailable",
+                recovery=recovery_directive("retry", retryable=True),
+            )
 

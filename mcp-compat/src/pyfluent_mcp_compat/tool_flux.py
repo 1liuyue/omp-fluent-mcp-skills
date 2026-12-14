@@ -10,6 +10,7 @@ from typing import Any
 from ansys.fluent.mcp.common.file_handlers import normalize_path_for_fluent
 
 from . import _report_executor
+from .error_receipt import error_envelope, recovery_directive
 from .metrics_bus import decode_report_bytes
 from .reports import parse_surface_integral
 
@@ -37,19 +38,23 @@ async def boundary_flux_tool(
     """Run a solver-native Flux Report (mass_flow, heat_transfer, etc.); optionally save a receipt."""
     flux_key = str(flux_type or "mass_flow").strip().lower().replace("-", "_")
     if flux_key not in _ALLOWED_FLUX_TYPES:
-        return {
-            "status": "error",
-            "error_code": "invalid_arguments",
-            "message": f"unsupported flux_type {flux_type!r}; must be one of {sorted(_ALLOWED_FLUX_TYPES)}",
-            "allowed_values": sorted(_ALLOWED_FLUX_TYPES),
-        }
+        return error_envelope(
+            error_code="invalid_arguments",
+            message=f"unsupported flux_type {flux_type!r}; must be one of {sorted(_ALLOWED_FLUX_TYPES)}",
+            error_class="precondition",
+            recovery=recovery_directive(
+                "fix_arguments", hint="pass one of allowed_values"
+            ),
+            allowed_values=sorted(_ALLOWED_FLUX_TYPES),
+        )
     if not zones:
-        return {
-            "status": "error",
-            "error_code": "invalid_arguments",
-            "message": "zones must name at least one boundary",
-            "next_step": "pass the boundary zone names the flux report should print",
-        }
+        return error_envelope(
+            error_code="invalid_arguments",
+            message="zones must name at least one boundary",
+            error_class="precondition",
+            recovery=recovery_directive("fix_arguments"),
+            next_step="pass the boundary zone names the flux report should print",
+        )
     path = f"results/report/fluxes/{flux_key}"
     write_file = bool(prefer_file)
     state: dict[str, Any] = {"path": None, "fluent_path": None, "file_sha256": None}
@@ -99,20 +104,25 @@ async def boundary_flux_tool(
             raw_bytes = state["path"].read_bytes()
         except OSError as exc:
             raise _report_executor.ReportRunFailed(
-                {
-                    "status": "error",
-                    "error_code": "report_file_missing",
-                    "message": (
+                error_envelope(
+                    error_code="report_file_missing",
+                    message=(
                         "flux report file could not be read: "
                         f"{type(exc).__name__}: {exc}"
                     ),
-                    "requested_zones": list(zones),
-                    "zone_discovery": context.discovery,
-                    "next_step": (
+                    error_class="output",
+                    recovery=recovery_directive(
+                        "retry",
+                        retryable=True,
+                        hint="verify solver write permissions or retry with prefer_file=False",
+                    ),
+                    requested_zones=list(zones),
+                    zone_discovery=context.discovery,
+                    next_step=(
                         "verify solver write permissions or retry with "
                         "prefer_file=False"
                     ),
-                }
+                )
             ) from exc
         state["file_sha256"] = hashlib.sha256(raw_bytes).hexdigest()
         return decode_report_bytes(raw_bytes)[0]

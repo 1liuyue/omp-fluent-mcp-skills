@@ -10,16 +10,21 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
-from ansys.fluent.mcp.common.errors import FluentMCPError
-
 from .diagnostics import parse_solver_output
+from .error_receipt import recovery_directive
+from .error_receipt_typed import ReceiptError
 from .receipts import fallback_directory, write_receipt
 
 
-class OperationInProgressError(FluentMCPError):
+class OperationInProgressError(ReceiptError):
     """Raised when a solver call would wait behind a call that is already running."""
 
     error_code = "operation_in_progress"
+    error_class = "busy"
+    recovery = recovery_directive(
+        "wait",
+        hint="call session_status and wait until state=finished; do not retry yet",
+    )
 
 
 class _OperationLock:
@@ -119,9 +124,17 @@ class SessionLifecycle:
             Path(self._directory) if self._directory and Path(self._directory).is_dir()
             else fallback_directory()
         )
+        error_class = None
+        if operation.status == "error":
+            error_class = (
+                "busy"
+                if isinstance(exc, OperationInProgressError)
+                else "internal"
+            )
         payload: dict[str, Any] = {
             "name": operation.name, "state": operation.state, "started_utc": operation.started_utc,
             "status": operation.status, "error_code": operation.error_code,
+            "error_class": error_class,
             "stdout": stdout, "stderr": stderr,
             "diagnostics": diagnostics,
         }
