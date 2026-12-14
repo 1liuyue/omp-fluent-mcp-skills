@@ -34,7 +34,7 @@ from ._helpers import (
     root_key as _root_key,
 )
 from .discovery import discover_environment
-from .tool_registry import InvocationMode, companion_specs
+from .tool_registry import BindingKind, InvocationMode, companion_specs
 
 
 @dataclass(frozen=True)
@@ -49,6 +49,8 @@ class CompatDomainTool(DomainTool):
     """
 
     invocation_mode: InvocationMode = InvocationMode.BACKEND_INJECTED
+    binding_kind: BindingKind = BindingKind.HANDLER
+    override_of: str | None = None
 
 
 _ERROR_CLASS = {
@@ -180,6 +182,8 @@ def companion_domain_tools() -> list[DomainTool]:
             handler=_with_route_and_error_class(spec.handler, spec.name),
             requires_live_session=spec.requires_live_session,
             invocation_mode=spec.invocation_mode,
+            binding_kind=spec.binding_kind,
+            override_of=spec.override_of,
         )
         for spec in companion_specs()
     ]

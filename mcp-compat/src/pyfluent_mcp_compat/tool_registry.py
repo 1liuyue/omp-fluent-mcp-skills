@@ -22,15 +22,21 @@ import inspect
 from enum import Enum
 from pathlib import Path
 import sys
+from collections.abc import Iterable
 from dataclasses import dataclass, replace
 from typing import Any, Callable
 
 from ._tool_catalog import (
     ANNOTATION_PROFILES,
+    BINDING_FACTORY,
+    BINDING_HANDLER,
     CATALOG,
     CATALOG_BY_NAME,
     KIND_COMPANION,
+    KIND_OVERRIDE,
     KIND_SERVER,
+    KIND_TOOLKIT,
+    KIND_UPSTREAM,
     PHASES,
     TOOL_STEPS,
     ToolCatalogEntry,
@@ -43,6 +49,13 @@ if str(_SKILL_SCRIPTS) not in sys.path:
 from gate_table import default_contract as _default_contract  # noqa: E402
 
 Handler = Callable[..., Any]
+
+
+class BindingKind(str, Enum):
+    """How a catalog row yields its canonical callable."""
+
+    HANDLER = BINDING_HANDLER
+    FACTORY = BINDING_FACTORY
 
 
 class InvocationMode(str, Enum):
@@ -78,6 +91,9 @@ class ToolSpecEntry:
     mutating: bool
     toolkit_exposed: bool
     invocation_mode: InvocationMode = InvocationMode.BACKEND_INJECTED
+    kind: str = KIND_COMPANION
+    binding_kind: BindingKind = BindingKind.HANDLER
+    override_of: str | None = None
 
 
 def catalog_entries(kind: str | None = None) -> tuple[ToolCatalogEntry, ...]:
@@ -188,7 +204,7 @@ def _canonical_handler(handler: Handler) -> Handler:
     return handler
 
 
-def _first_positional_name(name: str, handler: Handler) -> str:
+def _first_positional_name(name: str, handler: Handler, *, required: bool = True) -> str | None:
     """Return a bound handler's leading positional parameter, or fail closed."""
     if not callable(handler):
         raise TypeError(f"tool {name!r}: handler is not callable")
@@ -199,10 +215,12 @@ def _first_positional_name(name: str, handler: Handler) -> str:
     for param in params:
         if param.kind in (param.POSITIONAL_ONLY, param.POSITIONAL_OR_KEYWORD):
             return param.name
-    raise ValueError(
-        f"tool {name!r}: handler has no leading positional parameter "
-        f"(required to declare its invocation mode)"
-    )
+    if required:
+        raise ValueError(
+            f"tool {name!r}: handler has no leading positional parameter "
+            f"(required to declare its invocation mode)"
+        )
+    return None
 
 
 def invocation_mode_for_handler(name: str, handler: Handler) -> InvocationMode:
@@ -213,7 +231,7 @@ def invocation_mode_for_handler(name: str, handler: Handler) -> InvocationMode:
     the run-context tools whose first parameter is ``run_dir`` / ``runs_dir`` —
     and therefore must be bound in ``STANDALONE`` mode.
     """
-    first = _first_positional_name(name, handler)
+    first = _first_positional_name(name, handler, required=False)
     if first == _BACKEND_PARAM:
         return InvocationMode.BACKEND_INJECTED
     return InvocationMode.STANDALONE
@@ -226,7 +244,8 @@ def validate_binding(name: str, handler: Handler, mode: InvocationMode) -> str:
     """
     if not isinstance(mode, InvocationMode):
         raise ValueError(f"tool {name!r}: unknown invocation mode {mode!r}")
-    first = _first_positional_name(name, handler)
+    required = mode is not InvocationMode.STANDALONE
+    first = _first_positional_name(name, handler, required=required)
     if mode is InvocationMode.BACKEND_INJECTED and first != _BACKEND_PARAM:
         raise ValueError(
             f"tool {name!r}: backend-injected binding requires a leading "
@@ -267,16 +286,176 @@ def _import_handler_ref(handler_ref: str, *, tool: str) -> Handler:
         ) from exc
 
 
+def _binding_kind(entry: ToolCatalogEntry) -> BindingKind:
+    try:
+        return BindingKind(entry.binding_kind)
+    except ValueError as exc:
+        raise ValueError(
+            f"tool {entry.name!r}: unknown binding kind {entry.binding_kind!r}"
+        ) from exc
+
+
+def validate_catalog_bindings() -> None:
+    """Fail closed before any surface registers a malformed owned binding."""
+    local_kinds = (KIND_COMPANION, KIND_SERVER, KIND_OVERRIDE, KIND_TOOLKIT)
+    for entry in CATALOG:
+        expected = (
+            BindingKind.FACTORY
+            if entry.kind in (KIND_SERVER, KIND_OVERRIDE)
+            else BindingKind.HANDLER
+        )
+        actual = _binding_kind(entry)
+        if entry.kind in local_kinds and actual is not expected:
+            raise ValueError(
+                f"tool {entry.name!r}: binding kind {actual.value!r} does not match "
+                f"catalog kind {entry.kind!r} (expected {expected.value!r})"
+            )
+        if entry.kind in local_kinds and not entry.handler_ref:
+            raise LookupError(
+                f"tool {entry.name!r}: missing {actual.value} binding in the catalog"
+            )
+        if entry.kind in local_kinds and not entry.description.strip():
+            raise ValueError(f"tool {entry.name!r}: catalog description is empty")
+        if entry.kind == KIND_UPSTREAM and entry.handler_ref and actual is BindingKind.FACTORY:
+            raise ValueError(
+                f"tool {entry.name!r}: an upstream row cannot declare a factory binding"
+            )
+        if entry.override_of and entry.override_of != entry.name:
+            raise ValueError(
+                f"tool {entry.name!r}: override_of {entry.override_of!r} must name the tool itself"
+            )
+
+
 def resolve_handler(name: str) -> Handler:
-    """Bind the handler named by the catalog row for ``name``."""
+    """Bind the direct callable named by the catalog row for ``name``."""
     entry = CATALOG_BY_NAME.get(name)
     if entry is None:
         raise KeyError(f"tool {name!r} is not in the catalog")
+    if _binding_kind(entry) is BindingKind.FACTORY:
+        raise ValueError(
+            f"tool {name!r} uses a factory binding; bind it with bind_factory()"
+        )
     if not entry.handler_ref:
         raise LookupError(f"tool {name!r} has no handler in this leaf ({entry.kind})")
     handler = _import_handler_ref(entry.handler_ref, tool=name)
-    validate_binding(name, handler, invocation_mode_for_handler(name, handler))
+    validate_surface_handler(name, handler, "catalog")
     return handler
+
+
+def _public_parameters(name: str, handler: Handler, surface: str) -> list[inspect.Parameter]:
+    """Return wire parameters, failing closed on signatures FastMCP cannot host."""
+    try:
+        params = list(inspect.signature(_canonical_handler(handler)).parameters.values())
+    except (TypeError, ValueError) as exc:
+        raise ValueError(
+            f"tool {name!r}: signature mismatch for {surface} binding: {exc}"
+        ) from exc
+    for param in params:
+        if param.kind in (param.VAR_POSITIONAL, param.VAR_KEYWORD, param.POSITIONAL_ONLY):
+            raise ValueError(
+                f"tool {name!r}: signature mismatch for {surface} binding: "
+                f"parameter {param.name!r} has unsupported kind {param.kind.name}"
+            )
+        if param.annotation is inspect.Parameter.empty:
+            raise ValueError(
+                f"tool {name!r}: signature mismatch for {surface} binding: "
+                f"parameter {param.name!r} is missing a type annotation"
+            )
+    return params
+
+
+def validate_surface_handler(name: str, handler: Handler, surface: str) -> InvocationMode:
+    """Validate that a callable can be exposed as a tool on ``surface``."""
+    mode = invocation_mode_for_handler(name, handler)
+    validate_binding(name, handler, mode)
+    _public_parameters(name, handler, surface)
+    return mode
+
+
+def validate_factory_handler(name: str, handler: Handler) -> None:
+    """Validate the callable a server factory produced for its wire surface."""
+    if not callable(handler):
+        raise TypeError(f"tool {name!r}: factory binding did not return a callable")
+    params = _public_parameters(name, handler, "server-factory")
+    if params and params[0].name == _BACKEND_PARAM:
+        raise ValueError(
+            f"tool {name!r}: signature mismatch for server-factory binding: "
+            f"server-bound handler must not take a leading backend"
+        )
+
+
+def bind_factory(name: str, server: Any) -> tuple[ToolSpecEntry, Handler]:
+    """Resolve a factory binding and bind it to ``server`` with tool-named errors."""
+    entry = CATALOG_BY_NAME.get(name)
+    if entry is None:
+        raise KeyError(f"tool {name!r} is not in the catalog")
+    if entry.kind not in (KIND_SERVER, KIND_OVERRIDE):
+        raise ValueError(f"tool {name!r} is not a server factory binding")
+    if _binding_kind(entry) is not BindingKind.FACTORY:
+        raise ValueError(f"tool {name!r}: binding is not a factory")
+    factory = _import_handler_ref(entry.handler_ref, tool=name)
+    if not callable(factory):
+        raise TypeError(f"tool {name!r}: factory binding is not callable")
+    try:
+        handler = factory(server)
+    except Exception as exc:  # noqa: BLE001 - report the owning tool, then re-raise
+        if name in str(exc):
+            raise
+        raise RuntimeError(f"tool {name!r}: factory binding failed: {exc}") from exc
+    validate_factory_handler(name, handler)
+    return replace(_spec_from_catalog(entry), handler=handler), handler
+
+
+def toolkit_specs(expected: Iterable[str] | None = None) -> tuple[ToolSpecEntry, ...]:
+    """Bind only the zero-Fluent toolkit surface, failing closed on drift."""
+    validate_catalog_bindings()
+    declared = tuple(expected) if expected is not None else tuple(toolkit_exposed_names())
+    seen: set[str] = set()
+    for name in declared:
+        if name in seen:
+            raise ValueError(f"tool {name!r}: duplicate toolkit binding")
+        seen.add(name)
+        if name not in CATALOG_BY_NAME or not CATALOG_BY_NAME[name].toolkit_exposed:
+            raise LookupError(f"tool {name!r}: declared toolkit tool is missing or uncatalogued")
+    specs: list[ToolSpecEntry] = []
+    for entry in CATALOG:
+        if entry.name not in seen:
+            continue
+        spec = _spec_from_catalog(entry)
+        if spec.binding_kind is not BindingKind.HANDLER:
+            raise ValueError(
+                f"tool {entry.name!r}: toolkit bindings must be direct callables"
+            )
+        if entry.requires_live_session:
+            raise ValueError(
+                f"tool {entry.name!r}: a toolkit binding cannot require a live session"
+            )
+        handler = resolve_handler(entry.name)
+        mode = validate_surface_handler(entry.name, handler, "toolkit")
+        specs.append(replace(spec, handler=handler, invocation_mode=mode))
+    if len(specs) != len(declared):
+        missing = sorted(seen - {spec.name for spec in specs})
+        raise LookupError(f"tool {missing[0]!r}: declared toolkit tool has no catalog row")
+    return tuple(specs)
+
+
+def local_overrides() -> tuple[tuple[str, str, str], ...]:
+    """Explicit provenance for every local override of an upstream tool."""
+    return tuple(
+        (entry.name, entry.override_of or entry.name, entry.kind)
+        for entry in CATALOG
+        if entry.override_of is not None
+    )
+
+
+def offline_tool_names() -> frozenset[str]:
+    """Tools whose binding declares no live-session dependency."""
+    return frozenset(
+        entry.name
+        for entry in CATALOG
+        if entry.kind in (KIND_COMPANION, KIND_SERVER, KIND_OVERRIDE, KIND_TOOLKIT)
+        and not entry.requires_live_session
+    )
 
 
 def _spec_from_catalog(entry: ToolCatalogEntry) -> ToolSpecEntry:
@@ -296,9 +475,12 @@ def _spec_from_catalog(entry: ToolCatalogEntry) -> ToolSpecEntry:
         toolkit_exposed=entry.toolkit_exposed,
         invocation_mode=(
             InvocationMode.SERVER_FACTORY
-            if entry.kind == KIND_SERVER
+            if entry.kind in (KIND_SERVER, KIND_OVERRIDE)
             else InvocationMode.BACKEND_INJECTED
         ),
+        kind=entry.kind,
+        binding_kind=_binding_kind(entry),
+        override_of=entry.override_of,
     )
 
 
@@ -343,9 +525,11 @@ def spec_for(name: str) -> ToolSpecEntry:
 
 
 __all__ = [
+    "BindingKind",
     "InvocationMode",
     "ToolSpecEntry",
     "annotations_for",
+    "bind_factory",
     "catalog_entries",
     "catalog_entry",
     "companion_names",
@@ -353,8 +537,10 @@ __all__ = [
     "companion_specs",
     "companion_tool_annotations",
     "invocation_mode_for_handler",
+    "local_overrides",
     "mutating_solver_tools",
     "names",
+    "offline_tool_names",
     "projected_phases",
     "resolve_handler",
     "server_names",
@@ -363,6 +549,10 @@ __all__ = [
     "spec_for",
     "tool_specs",
     "toolkit_exposed_names",
+    "toolkit_specs",
     "validate_binding",
+    "validate_catalog_bindings",
+    "validate_factory_handler",
+    "validate_surface_handler",
     "workflow_phases",
 ]

@@ -21,7 +21,17 @@ from .backend import CompatPyFluentBackend
 from .catalog import install_api_help_patch
 from .tool_transaction import apply_cfd_transaction_tool
 from .tool_workflow import MUTATING_SOLVER_TOOLS, WORKFLOW_PHASES
-from .tool_registry import InvocationMode, validate_binding
+from .tool_registry import (
+    InvocationMode,
+    bind_factory,
+    catalog_entry,
+    companion_names,
+    local_overrides,
+    offline_tool_names,
+    server_names,
+    validate_binding,
+    validate_catalog_bindings,
+)
 from .tools import COMPAT_ROUTE, companion_domain_tools
 from .upstream import register_solve_tools
 
@@ -38,16 +48,179 @@ def _decode_fluent_report_bytes(raw: bytes) -> tuple[str, str]:
     return raw.decode("gbk", errors="replace"), "gbk+replace"
 
 
+def set_workflow_phase_binding(server: "CompatSolveMCP"):
+    """Canonical factory for the phase-selection server closure."""
+
+    @typed_guard
+    async def set_workflow_phase(
+        phase: str = "all",
+        ctx: Context | None = None,
+    ) -> dict[str, Any]:
+        key = str(phase or "all").strip().lower()
+        if key not in WORKFLOW_PHASES:
+            return {
+                "status": "error",
+                "error_code": "invalid_arguments",
+                "message": f"unknown workflow phase {phase!r}",
+                "allowed_phases": sorted(WORKFLOW_PHASES),
+                "tool": "set_workflow_phase",
+                "route": COMPAT_ROUTE,
+            }
+        # Re-enable all registered tools first, then disable only tools outside the phase allowlist.
+        # Avoids `only=True`, which could unintentionally hide MCP resources.
+        server.enable(components={"tool"})
+        all_tool_names = {t.name for t in await server.list_tools()}
+        allowlist = WORKFLOW_PHASES[key]
+        if allowlist is not None:
+            to_disable = all_tool_names - set(allowlist)
+            if to_disable:
+                server.disable(names=to_disable, components={"tool"})
+        server._workflow_phase = key
+        visible = sorted(t.name for t in await server.list_tools())
+        hidden_mutating = sorted(MUTATING_SOLVER_TOOLS - set(visible))
+        if ctx is not None:
+            send_notif = getattr(ctx, "send_notification", None)
+            if callable(send_notif):
+                try:
+                    from mcp.types import ToolListChangedNotification
+
+                    await send_notif(ToolListChangedNotification())
+                except Exception:  # noqa: BLE001
+                    pass
+        return {
+            "status": "ok",
+            "phase": key,
+            "visible_tool_count": len(visible),
+            "visible_tools": visible,
+            "hidden_mutating_tools": hidden_mutating,
+            "tool": "set_workflow_phase",
+            "route": COMPAT_ROUTE,
+        }
+
+    return set_workflow_phase
+
+
+def apply_cfd_transaction_binding(server: "CompatSolveMCP"):
+    """Canonical factory for the transaction server closure."""
+
+    @typed_guard
+    async def apply_cfd_transaction(
+        patch_code: str,
+        verify_iters: int = 0,
+        monitor_sets: Optional[list[str]] = None,
+        rollback_on: Optional[list[str]] = None,
+        snapshot_dir: Optional[str] = None,
+        ctx: Context | None = None,
+    ) -> dict[str, Any]:
+        result = await apply_cfd_transaction_tool(
+            server.backend,
+            patch_code=patch_code,
+            verify_iters=verify_iters,
+            monitor_sets=monitor_sets,
+            rollback_on=rollback_on,
+            snapshot_dir=snapshot_dir,
+            ctx=ctx,
+        )
+        result.setdefault("tool", "apply_cfd_transaction")
+        result.setdefault("route", COMPAT_ROUTE)
+        return result
+
+    return apply_cfd_transaction
+
+
+def find_named_object_binding(server: "CompatSolveMCP"):
+    """Canonical factory for the local override of ``find_named_object``."""
+
+    @typed_guard
+    async def find_named_object(name: str) -> list[dict[str, Any]] | dict[str, Any]:
+        return await server.backend.find_named_object(name)
+
+    return find_named_object
+
+
+def find_api_binding(server: "CompatSolveMCP"):
+    """Canonical factory for the local override of ``find_api``."""
+
+    @typed_guard
+    async def find_api(
+        query: str,
+        top_k: int = 10,
+        kinds: Optional[list[str]] = None,
+        under: Optional[str] = None,
+        compact: bool = False,
+    ) -> list[dict[str, Any]] | dict[str, Any]:
+        hits = await server.backend.find_api(
+            query,
+            top_k=top_k,
+            kinds=kinds,
+            under=under,
+        )
+        if not compact:
+            return hits
+        return [
+            {
+                "path": hit.get("path"),
+                "kind": hit.get("kind"),
+                "score": hit.get("score"),
+                "summary": str(
+                    hit.get("docstring") or hit.get("description") or ""
+                ).strip().split("\n", 1)[0][:160],
+            }
+            for hit in hits
+        ]
+
+    return find_api
+
+
+def summarize_setup_binding(server: "CompatSolveMCP"):
+    """Canonical factory for the local override of ``summarize_setup``."""
+
+    @typed_guard
+    async def summarize_setup() -> dict[str, Any]:
+        tmp_file = tempfile.NamedTemporaryFile(suffix=".txt", delete=False)
+        tmp_file.close()
+        tmp = normalize_path_for_fluent(tmp_file.name)
+        fp = Path(tmp)
+        try:
+            snippet = (
+                f"session.settings.results.report.summary(write_to_file=True, file_name={tmp!r})"
+            )
+            result = require_connected_result(await server.backend.run_code(snippet))
+            status = getattr(result, "status", "")
+            if status != "ok":
+                err = (
+                    getattr(result, "stderr", None)
+                    or getattr(result, "message", None)
+                    or "summary command failed"
+                )
+                return {"error": err}
+            content = ""
+            encoding = "utf-8"
+            if fp.exists():
+                content, encoding = _decode_fluent_report_bytes(fp.read_bytes())
+            return {"summary": content or "(no output)", "encoding": encoding}
+        finally:
+            try:
+                fp.unlink(missing_ok=True)
+            except OSError:
+                pass
+
+    return summarize_setup
+
+
 class CompatSolveMCP(SolveMCP):
     """Official SolveMCP with version-aware grounding and bounded comparison."""
 
     def __init__(self, *, expose_tools: Iterable[str] | None = None, **kwargs: Any) -> None:
         install_api_help_patch()
+        validate_catalog_bindings()
         self._workflow_phase: str = "all"
+        self._surface_registrations: set[str] = set()
         backends = kwargs.pop("backends", None) or {"pyfluent": CompatPyFluentBackend()}
         super().__init__(expose_tools=expose_tools, backends=backends, **kwargs)
         self._register_phase_and_transaction_tools()
         self._register_compat_resources()
+        self._validate_surface_bindings()
         # Advertise the real surface on every backend so session_status answers
         # "what can this server do" without a second tools/list handshake.
         names = set(self._exposed) | {"set_workflow_phase", "apply_cfd_transaction"}
@@ -57,9 +230,7 @@ class CompatSolveMCP(SolveMCP):
             pass
         companions = list(companion_domain_tools())
         names |= {tool.spec.name for tool in companions}
-        offline = {tool.spec.name for tool in companions if not tool.requires_live_session} | {
-            "set_workflow_phase"
-        }
+        offline = offline_tool_names()
         inventory = [
             CapabilityInfo(
                 name=name,
@@ -72,6 +243,32 @@ class CompatSolveMCP(SolveMCP):
         for backend in self._backends.values():
             set_backend_tool_inventory(backend, inventory)
 
+    def _claim_tool_name(self, name: str) -> None:
+        """Fail closed on uncatalogued or duplicate registrations."""
+        if catalog_entry(name) is None:
+            raise ValueError(f"tool {name!r} is not in the catalog")
+        if name in self._surface_registrations:
+            raise ValueError(f"tool {name!r}: duplicate registration on compat leaf")
+        self._surface_registrations.add(name)
+
+    def _register_server_binding(self, name: str) -> None:
+        """Register a catalogued server/override factory on this leaf."""
+        spec, handler = bind_factory(name, self)
+        self._claim_tool_name(name)
+        self.tool(name=name, description=spec.description)(handler)
+
+    def _validate_surface_bindings(self) -> None:
+        """Every owned binding this leaf must register was actually registered."""
+        required = set(companion_names()) | set(server_names())
+        required |= {
+            name for name, _upstream, _kind in local_overrides() if name in self.exposed_tools
+        }
+        missing = sorted(required - self._surface_registrations)
+        if missing:
+            raise LookupError(
+                f"tool {missing[0]!r}: required binding was not registered on compat leaf"
+            )
+
     def _register_one_domain_tool(self, tool: Any) -> None:
         """Register a domain tool, injecting a backend only for backend-injected ones.
 
@@ -81,6 +278,7 @@ class CompatSolveMCP(SolveMCP):
         tools whose leading parameter is a wire value such as ``run_dir``.
         """
         name = tool.spec.name
+        self._claim_tool_name(name)
         mode = getattr(tool, "invocation_mode", InvocationMode.BACKEND_INJECTED)
         if mode is InvocationMode.BACKEND_INJECTED:
             validate_binding(name, tool.handler, mode)
@@ -152,91 +350,8 @@ class CompatSolveMCP(SolveMCP):
         self.tool(name=name, description=spec.description)(guarded)
 
     def _register_phase_and_transaction_tools(self) -> None:
-        @self.tool(
-            name="set_workflow_phase",
-            description=(
-                "Dynamically scope visible MCP tools to a CFD workflow phase "
-                "('all', 'frame', 'mesh', 'solve', 'post', 'audit'). In read-only "
-                "phases ('frame', 'post', 'audit'), mutating solver tools are "
-                "physically hidden from tools/list."
-            ),
-        )
-        @typed_guard
-        async def set_workflow_phase(
-            phase: str = "all",
-            ctx: Context | None = None,
-        ) -> dict[str, Any]:
-            key = str(phase or "all").strip().lower()
-            if key not in WORKFLOW_PHASES:
-                return {
-                    "status": "error",
-                    "error_code": "invalid_arguments",
-                    "message": f"unknown workflow phase {phase!r}",
-                    "allowed_phases": sorted(WORKFLOW_PHASES),
-                    "tool": "set_workflow_phase",
-                    "route": COMPAT_ROUTE,
-                }
-            # Re-enable all registered tools first, then disable only tools outside the phase allowlist.
-            # Avoids `only=True`, which could unintentionally hide MCP resources.
-            self.enable(components={"tool"})
-            all_tool_names = {t.name for t in await self.list_tools()}
-            allowlist = WORKFLOW_PHASES[key]
-            if allowlist is not None:
-                to_disable = all_tool_names - set(allowlist)
-                if to_disable:
-                    self.disable(names=to_disable, components={"tool"})
-            self._workflow_phase = key
-            visible = sorted(t.name for t in await self.list_tools())
-            hidden_mutating = sorted(MUTATING_SOLVER_TOOLS - set(visible))
-            if ctx is not None:
-                send_notif = getattr(ctx, "send_notification", None)
-                if callable(send_notif):
-                    try:
-                        from mcp.types import ToolListChangedNotification
-
-                        await send_notif(ToolListChangedNotification())
-                    except Exception:  # noqa: BLE001
-                        pass
-            return {
-                "status": "ok",
-                "phase": key,
-                "visible_tool_count": len(visible),
-                "visible_tools": visible,
-                "hidden_mutating_tools": hidden_mutating,
-                "tool": "set_workflow_phase",
-                "route": COMPAT_ROUTE,
-            }
-
-        @self.tool(
-            name="apply_cfd_transaction",
-            description=(
-                "Atomically validate, checkpoint/snapshot, apply a Python solver patch, "
-                "optionally run bounded verification iterations (<=200) with autopilot/NaN "
-                "telemetry checks, and automatically roll back on failure or divergence. "
-                "Streams MCP progress notifications when supported by the client."
-            ),
-        )
-        @typed_guard
-        async def apply_cfd_transaction(
-            patch_code: str,
-            verify_iters: int = 0,
-            monitor_sets: Optional[list[str]] = None,
-            rollback_on: Optional[list[str]] = None,
-            snapshot_dir: Optional[str] = None,
-            ctx: Context | None = None,
-        ) -> dict[str, Any]:
-            result = await apply_cfd_transaction_tool(
-                self.backend,
-                patch_code=patch_code,
-                verify_iters=verify_iters,
-                monitor_sets=monitor_sets,
-                rollback_on=rollback_on,
-                snapshot_dir=snapshot_dir,
-                ctx=ctx,
-            )
-            result.setdefault("tool", "apply_cfd_transaction")
-            result.setdefault("route", COMPAT_ROUTE)
-            return result
+        self._register_server_binding("set_workflow_phase")
+        self._register_server_binding("apply_cfd_transaction")
 
     def _register_compat_resources(self) -> None:
         @self.resource("fluent://session/monitors/tail", mime_type="application/json")
@@ -284,102 +399,19 @@ class CompatSolveMCP(SolveMCP):
         return super().tool_annotations_for(tool_name)
 
     def _tool_find_named_object(self) -> None:
-        @self.tool(
-            name="find_named_object",
-            description=(
-                "Resolve a symbolic name across every named-object collection. "
-                "Returns matches or a structured error payload."
-            ),
-        )
-        @typed_guard
-        async def find_named_object(
-            name: str,
-        ) -> list[dict[str, Any]] | dict[str, Any]:
-            return await self.backend.find_named_object(name)
+        self._register_server_binding("find_named_object")
 
     def _tool_find_api(self) -> None:
-        @self.tool(
-            name="find_api",
-            description=(
-                "Retrieve candidate Fluent settings APIs from the configured "
-                "catalog. Returns ranked hits or a structured error payload."
-            ),
-        )
-        @typed_guard
-        async def find_api(
-            query: str,
-            top_k: int = 10,
-            kinds: Optional[list[str]] = None,
-            under: Optional[str] = None,
-            compact: bool = False,
-        ) -> list[dict[str, Any]] | dict[str, Any]:
-            hits = await self.backend.find_api(
-                query,
-                top_k=top_k,
-                kinds=kinds,
-                under=under,
-            )
-            if not compact:
-                return hits
-            return [
-                {
-                    "path": hit.get("path"),
-                    "kind": hit.get("kind"),
-                    "score": hit.get("score"),
-                    "summary": str(
-                        hit.get("docstring") or hit.get("description") or ""
-                    ).strip().split("\n", 1)[0][:160],
-                }
-                for hit in hits
-            ]
+        self._register_server_binding("find_api")
 
     def _register_tools(self) -> None:
         register_solve_tools(self, companion_domain_tools())
 
     def _tool_summarize_setup(self) -> None:
-        """Register ``summarize_setup`` with UTF-8/GBK decoding on Windows Fluent."""
+        self._register_server_binding("summarize_setup")
 
-        @self.tool(
-            name="summarize_setup",
-            description=(
-                "Return the full solver setup summary — models, "
-                "materials, boundary conditions, solver settings, "
-                "discretization schemes, and limits — in a single "
-                "call. Equivalent to Fluent's Report > Summary. "
-                "Use this FIRST when the user asks 'show me my "
-                "setup' or 'what is configured?'. Read-only."
-            ),
-        )
-        @typed_guard
-        async def summarize_setup() -> dict[str, Any]:
-            tmp_file = tempfile.NamedTemporaryFile(suffix=".txt", delete=False)
-            tmp_file.close()
-            tmp = normalize_path_for_fluent(tmp_file.name)
-            fp = Path(tmp)
-            try:
-                snippet = (
-                    f"session.settings.results.report.summary(write_to_file=True, file_name={tmp!r})"
-                )
-                result = require_connected_result(await self.backend.run_code(snippet))
-                status = getattr(result, "status", "")
-                if status != "ok":
-                    err = (
-                        getattr(result, "stderr", None)
-                        or getattr(result, "message", None)
-                        or "summary command failed"
-                    )
-                    return {"error": err}
-                content = ""
-                encoding = "utf-8"
-                if fp.exists():
-                    content, encoding = _decode_fluent_report_bytes(fp.read_bytes())
-                return {"summary": content or "(no output)", "encoding": encoding}
-            finally:
-                try:
-                    fp.unlink(missing_ok=True)
-                except OSError:
-                    pass
-
+    def _tool_simulation_report(self) -> None:
+        self._register_server_binding("simulation_report")
 
 
 def refuse_existing_report_export(action: str, output_path: str | None) -> dict[str, str] | None:
@@ -398,20 +430,9 @@ def refuse_existing_report_export(action: str, output_path: str | None) -> dict[
 
 
 
-def _install_simulation_report(server: CompatSolveMCP) -> None:
-    @server.tool(
-        name="simulation_report",
-        description=(
-            "Generate or export a rich simulation report from "
-            "the connected solver session. Actions:\n"
-            "  • generate — create a named simulation report.\n"
-            "  • export_html — export an existing report as HTML. An existing output_path is refused.\n"
-            "  • export_pdf — export as PDF. An existing output_path is refused.\n"
-            "  • export_pptx — export as PowerPoint. An existing output_path is refused.\n"
-            "  • list — list previously generated reports.\n"
-            "Returns the output path or report list."
-        ),
-    )
+def simulation_report_binding(server: "CompatSolveMCP"):
+    """Canonical factory for the local override of ``simulation_report``."""
+
     @typed_guard
     async def simulation_report(
         action: str = "list",
@@ -480,13 +501,9 @@ def _install_simulation_report(server: CompatSolveMCP) -> None:
             "note": f"Simulation report {action} completed.",
         }
 
-
-# Rebind after the class body so the method override is the one registration uses.
-def _tool_simulation_report(self: CompatSolveMCP) -> None:
-    _install_simulation_report(self)
+    return simulation_report
 
 
-CompatSolveMCP._tool_simulation_report = _tool_simulation_report  # type: ignore[method-assign]
 def _parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="omp-pyfluent-mcp")
     parser.add_argument("--transport", choices=("stdio", "http"), default="stdio")

@@ -37,6 +37,15 @@ KIND_COMPANION = "companion"
 KIND_SERVER = "server"
 KIND_UPSTREAM = "upstream"
 KIND_TOOLKIT = "toolkit"
+#: Local reimplementations of upstream tools. They are not plain upstream rows:
+#: description, connection requirement, side effects and handler live here.
+KIND_OVERRIDE = "override"
+
+#: How a catalog row yields its canonical callable. ``handler`` binds the
+#: callable named by ``handler_ref`` directly; ``factory`` calls it with the
+#: registering server to obtain a server-bound callable.
+BINDING_HANDLER = "handler"
+BINDING_FACTORY = "factory"
 
 #: Read-only phases exposed by ``set_workflow_phase`` (``all`` enables everything).
 PHASES: tuple[str, ...] = ("frame", "mesh", "solve", "post", "audit")
@@ -180,6 +189,8 @@ class ToolCatalogEntry:
     mutating: bool
     toolkit_exposed: bool
     kind: str
+    binding_kind: str = BINDING_HANDLER
+    override_of: str | None = None
 
 
 CATALOG: tuple[ToolCatalogEntry, ...] = (
@@ -456,6 +467,7 @@ CATALOG: tuple[ToolCatalogEntry, ...] = (
         mutating=True,
         toolkit_exposed=False,
         kind=KIND_COMPANION,
+        override_of="compare_files",
     ),
     ToolCatalogEntry(
         name="compute_surface_integral",
@@ -1000,8 +1012,13 @@ CATALOG: tuple[ToolCatalogEntry, ...] = (
     ),
     ToolCatalogEntry(
         name="set_workflow_phase",
-        description="",
-        handler_ref="",
+        description=(
+            "Dynamically scope visible MCP tools to a CFD workflow phase "
+            "('all', 'frame', 'mesh', 'solve', 'post', 'audit'). In read-only "
+            "phases ('frame', 'post', 'audit'), mutating solver tools are "
+            "physically hidden from tools/list."
+        ),
+        handler_ref="server:set_workflow_phase_binding",
         requires_live_session=False,
         annotation_profile=PROFILE_SESSION_CONTROL,
         side_effects=("changes-visible-tool-surface",),
@@ -1009,12 +1026,18 @@ CATALOG: tuple[ToolCatalogEntry, ...] = (
         mutating=False,
         toolkit_exposed=False,
         kind=KIND_SERVER,
+        binding_kind=BINDING_FACTORY,
     ),
     ToolCatalogEntry(
         name="apply_cfd_transaction",
-        description="",
-        handler_ref="",
-        requires_live_session=False,
+        description=(
+            "Atomically validate, checkpoint/snapshot, apply a Python solver patch, "
+            "optionally run bounded verification iterations (<=200) with autopilot/NaN "
+            "telemetry checks, and automatically roll back on failure or divergence. "
+            "Streams MCP progress notifications when supported by the client."
+        ),
+        handler_ref="server:apply_cfd_transaction_binding",
+        requires_live_session=True,
         annotation_profile=PROFILE_SESSION_OR_PROCESS,
         side_effects=(
             "runs-session-code",
@@ -1025,6 +1048,7 @@ CATALOG: tuple[ToolCatalogEntry, ...] = (
         mutating=True,
         toolkit_exposed=False,
         kind=KIND_SERVER,
+        binding_kind=BINDING_FACTORY,
     ),
     ToolCatalogEntry(
         name="connect",
@@ -1088,15 +1112,21 @@ CATALOG: tuple[ToolCatalogEntry, ...] = (
     ),
     ToolCatalogEntry(
         name="summarize_setup",
-        description="",
-        handler_ref="",
-        requires_live_session=False,
+        description=(
+            "Return the full solver setup summary — models, materials, boundary "
+            "conditions, solver settings, discretization schemes, and limits — in a "
+            "single call. Equivalent to Fluent's Report > Summary. Read-only."
+        ),
+        handler_ref="server:summarize_setup_binding",
+        requires_live_session=True,
         annotation_profile=None,
-        side_effects=(),
+        side_effects=("reads-live-settings", "writes-temporary-report-file"),
         phases=("solve", "post"),
         mutating=False,
         toolkit_exposed=False,
-        kind=KIND_UPSTREAM,
+        kind=KIND_OVERRIDE,
+        binding_kind=BINDING_FACTORY,
+        override_of="summarize_setup",
     ),
     ToolCatalogEntry(
         name="solver_status",
@@ -1133,6 +1163,7 @@ CATALOG: tuple[ToolCatalogEntry, ...] = (
         mutating=False,
         toolkit_exposed=False,
         kind=KIND_UPSTREAM,
+        override_of="describe_path",
     ),
     ToolCatalogEntry(
         name="get_state",
@@ -1157,6 +1188,7 @@ CATALOG: tuple[ToolCatalogEntry, ...] = (
         mutating=False,
         toolkit_exposed=False,
         kind=KIND_UPSTREAM,
+        override_of="list_fields",
     ),
     ToolCatalogEntry(
         name="list_named_objects",
@@ -1172,27 +1204,37 @@ CATALOG: tuple[ToolCatalogEntry, ...] = (
     ),
     ToolCatalogEntry(
         name="find_named_object",
-        description="",
-        handler_ref="",
-        requires_live_session=False,
+        description=(
+            "Resolve a symbolic name across every named-object collection. "
+            "Returns matches or a structured error payload."
+        ),
+        handler_ref="server:find_named_object_binding",
+        requires_live_session=True,
         annotation_profile=None,
-        side_effects=(),
+        side_effects=("reads-live-settings",),
         phases=("solve",),
         mutating=False,
         toolkit_exposed=False,
-        kind=KIND_UPSTREAM,
+        kind=KIND_OVERRIDE,
+        binding_kind=BINDING_FACTORY,
+        override_of="find_named_object",
     ),
     ToolCatalogEntry(
         name="find_api",
-        description="",
-        handler_ref="",
+        description=(
+            "Retrieve candidate Fluent settings APIs from the configured catalog. "
+            "Returns ranked hits or a structured error payload."
+        ),
+        handler_ref="server:find_api_binding",
         requires_live_session=False,
         annotation_profile=None,
-        side_effects=(),
+        side_effects=("reads-api-catalog",),
         phases=("frame", "mesh", "solve"),
         mutating=False,
         toolkit_exposed=False,
-        kind=KIND_UPSTREAM,
+        kind=KIND_OVERRIDE,
+        binding_kind=BINDING_FACTORY,
+        override_of="find_api",
     ),
     ToolCatalogEntry(
         name="screenshot",
@@ -1208,15 +1250,25 @@ CATALOG: tuple[ToolCatalogEntry, ...] = (
     ),
     ToolCatalogEntry(
         name="simulation_report",
-        description="",
-        handler_ref="",
-        requires_live_session=False,
+        description=(
+            "Generate or export a rich simulation report from the connected solver session. Actions:\n"
+            "  • generate — create a named simulation report.\n"
+            "  • export_html — export an existing report as HTML. An existing output_path is refused.\n"
+            "  • export_pdf — export as PDF. An existing output_path is refused.\n"
+            "  • export_pptx — export as PowerPoint. An existing output_path is refused.\n"
+            "  • list — list previously generated reports.\n"
+            "Returns the output path or report list."
+        ),
+        handler_ref="server:simulation_report_binding",
+        requires_live_session=True,
         annotation_profile=None,
-        side_effects=(),
+        side_effects=("writes-report-output",),
         phases=(),
         mutating=True,
         toolkit_exposed=False,
-        kind=KIND_UPSTREAM,
+        kind=KIND_OVERRIDE,
+        binding_kind=BINDING_FACTORY,
+        override_of="simulation_report",
     ),
     ToolCatalogEntry(
         name="mesh_quality",
@@ -1304,10 +1356,13 @@ CATALOG: tuple[ToolCatalogEntry, ...] = (
     ),
     ToolCatalogEntry(
         name="inspect_case_fast",
-        description="",
+        description=(
+            "Zero-license millisecond CaseFile + DataFile metadata & variable reader: "
+            "surfaces, RP variables and field ranges without launching Fluent."
+        ),
         handler_ref="omp_platform.case_reader_fast:inspect_case_fast",
         requires_live_session=False,
-        annotation_profile=None,
+        annotation_profile=PROFILE_READ_ONLY,
         side_effects=("reads-case-metadata",),
         phases=(),
         mutating=False,
@@ -1316,10 +1371,13 @@ CATALOG: tuple[ToolCatalogEntry, ...] = (
     ),
     ToolCatalogEntry(
         name="distill_pitfall",
-        description="",
+        description=(
+            "Distill a resolved CFD run lesson into omp_platform/data/pitfalls.json "
+            "(dry_run=True by default)."
+        ),
         handler_ref="omp_platform.distill_pitfall:distill_pitfall",
         requires_live_session=False,
-        annotation_profile=None,
+        annotation_profile=PROFILE_WRITES_OUTPUT,
         side_effects=("optional-writes-pitfalls-catalog",),
         phases=(),
         mutating=False,
@@ -1328,10 +1386,12 @@ CATALOG: tuple[ToolCatalogEntry, ...] = (
     ),
     ToolCatalogEntry(
         name="compose_publication_figure",
-        description="",
+        description=(
+            "Closed-loop publication figure composer + 4-Pass/Vision audit + autofix."
+        ),
         handler_ref="omp_platform.figure_pipeline:compose_publication_figure",
         requires_live_session=False,
-        annotation_profile=None,
+        annotation_profile=PROFILE_WRITES_OUTPUT,
         side_effects=(
             "writes-figures",
             "optional-runs-journal-audit",
