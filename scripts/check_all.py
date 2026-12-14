@@ -18,6 +18,7 @@ STATIC_STEPS = frozenset(
         "fluent-sim-flow-lint",
         "agent-docs",
         "verdict-literals",
+        "architecture-contracts",
         "runs-audit",
         "layout-audit",
         "tool-graph",
