@@ -43,7 +43,7 @@ Static profile validation:
 
 Exit code `0` here means the install matches the recorded fingerprint. `EVIDENCE-COMPLETE` is mechanical evidence, not a gate `PASS` or an official-support verdict.
 
-Live compatibility closure (licensed; launches two serial owned sessions, initializes and runs the requested bounded iterations):
+Live compatibility probe (licensed; launches two serial owned sessions that read the source mesh and compare read-only settings/field observations; no Fluent Write, initialization, iteration, or case/data checkpoint is performed):
 
 ```powershell
 .venv\Scripts\omp-pyfluent-compat.exe verify-profile-live `

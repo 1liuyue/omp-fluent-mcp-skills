@@ -17,6 +17,7 @@ and can never stand in for a solution-data rollback.
 from __future__ import annotations
 
 import hashlib
+import json
 import math
 from pathlib import Path
 from typing import Any, Mapping, Optional
@@ -180,14 +181,13 @@ def _validation_outcome(result: Any) -> ValidationOutcome:
     return ValidationOutcome(valid=valid, detail=detail, error=error)
 
 
-class _BackendWrite:
-    """One backend code write bound to the canonical transaction lifecycle."""
+class _BackendWriteBase:
+    """Shared backend write mechanics bound to the canonical transaction lifecycle."""
 
     def __init__(
         self,
         backend: Any,
         *,
-        patch_code: str,
         expected_readback: Mapping[str, Any] | None,
         verification_probe: Mapping[str, Any] | None,
         monitor_sets: list[str] | None,
@@ -197,7 +197,6 @@ class _BackendWrite:
         ctx: Any = None,
     ) -> None:
         self._backend = backend
-        self._patch_code = patch_code
         self._expected = dict(expected_readback or {})
         self._probe = dict(verification_probe) if verification_probe else None
         self._monitor_sets = (
@@ -234,11 +233,6 @@ class _BackendWrite:
             raise RuntimeError("backend has no get_state readback")
         return await _maybe_await(getter(paths=list(paths)))
 
-    async def validate(self) -> ValidationOutcome:
-        await _emit_progress(self._ctx, 1.0, self._total, "validating patch_code")
-        result = await _maybe_await(self._backend.validate_code(self._patch_code))
-        return _validation_outcome(result)
-
     async def before(self) -> Any:
         await _emit_progress(
             self._ctx, 2.0, self._total, "reading before-state and arming checkpoint"
@@ -247,22 +241,6 @@ class _BackendWrite:
         if not self._expected:
             return None
         return await self._get_state(list(self._expected))
-
-    async def apply(self) -> Any:
-        await _emit_progress(self._ctx, 3.0, self._total, "applying patch_code")
-        result = await _maybe_await(self._backend.run_code(self._patch_code))
-        status = str(_result_field(result, "status", "error"))
-        self.execution = {
-            "status": status,
-            "stdout": _result_field(result, "stdout", ""),
-            "stderr": _result_field(result, "stderr", ""),
-        }
-        if status.lower() != "ok":
-            raise RuntimeError(
-                "patch execution failed: "
-                + str(self.execution["stderr"] or status or "unknown error")
-            )
-        return result
 
     async def readback(self) -> Any:
         if not self._expected:
@@ -400,15 +378,102 @@ class _BackendWrite:
             "autopilot": self.autopilot,
             "before_iteration": self.before_iteration,
             "after_iteration": self.after_iteration,
-            "patch_sha256": hashlib.sha256(
-                self._patch_code.encode("utf-8")
-            ).hexdigest(),
             "write_scope": self.write_scope,
             "requires_solution_rollback": self.requires_solution_rollback,
             "rollback_triggers": sorted(self._triggers),
             "expected_readback": self._expected or None,
             "verification_probe": self._probe,
         }
+
+
+class _BackendWrite(_BackendWriteBase):
+    """One backend code write bound to the canonical transaction lifecycle."""
+
+    def __init__(self, backend: Any, *, patch_code: str, **kwargs: Any) -> None:
+        super().__init__(backend, **kwargs)
+        self._patch_code = patch_code
+
+    async def validate(self) -> ValidationOutcome:
+        await _emit_progress(self._ctx, 1.0, self._total, "validating patch_code")
+        result = await _maybe_await(self._backend.validate_code(self._patch_code))
+        return _validation_outcome(result)
+
+    async def apply(self) -> Any:
+        await _emit_progress(self._ctx, 3.0, self._total, "applying patch_code")
+        result = await _maybe_await(self._backend.run_code(self._patch_code))
+        status = str(_result_field(result, "status", "error"))
+        self.execution = {
+            "status": status,
+            "stdout": _result_field(result, "stdout", ""),
+            "stderr": _result_field(result, "stderr", ""),
+        }
+        if status.lower() != "ok":
+            raise RuntimeError(
+                "patch execution failed: "
+                + str(self.execution["stderr"] or status or "unknown error")
+            )
+        return result
+
+    async def receipt_detail(self) -> Mapping[str, Any]:
+        detail = dict(await super().receipt_detail())
+        detail["patch_sha256"] = hashlib.sha256(
+            self._patch_code.encode("utf-8")
+        ).hexdigest()
+        return detail
+
+
+class _BackendActionWrite(_BackendWriteBase):
+    """One backend action write (snapshot/resilient) on the canonical lifecycle."""
+
+    def __init__(
+        self,
+        backend: Any,
+        *,
+        action: str,
+        apply_callable: Any,
+        validation_callable: Any = None,
+        **kwargs: Any,
+    ) -> None:
+        super().__init__(backend, **kwargs)
+        self._action = action
+        self._apply_callable = apply_callable
+        self._validation_callable = validation_callable
+        self.action_result: Any = None
+        self.execution: dict[str, Any] | None = None
+
+    async def validate(self) -> ValidationOutcome:
+        if self._validation_callable is None:
+            return ValidationOutcome(
+                valid=True,
+                detail={"adapter": "approved-action", "action": self._action},
+            )
+        await _emit_progress(self._ctx, 1.0, self._total, "validating action")
+        result = await _maybe_await(self._validation_callable())
+        return _validation_outcome(result)
+
+    async def apply(self) -> Any:
+        await _emit_progress(
+            self._ctx, 3.0, self._total, f"applying action {self._action}"
+        )
+        result = await _maybe_await(self._apply_callable())
+        status = str(_result_field(result, "status", "error"))
+        self.execution = {"status": status, "action": self._action}
+        if status.lower() != "ok":
+            reason = (
+                _result_field(result, "message", None)
+                or _result_field(result, "stderr", None)
+                or _result_field(result, "error_code", None)
+                or status
+            )
+            raise RuntimeError(f"{self._action} failed: {reason}")
+        self.action_result = result
+        return result
+
+    async def receipt_detail(self) -> Mapping[str, Any]:
+        detail = dict(await super().receipt_detail())
+        detail["action"] = self._action
+        detail["action_result"] = self.action_result
+        return detail
 
 
 def _invalid_arguments(
@@ -423,6 +488,7 @@ def _invalid_arguments(
         error_class="precondition",
         recovery=recovery_directive(
             "fix_arguments",
+            next_tool="apply_cfd_transaction",
             hint=(
                 "supply run_dir, step_id, capability, patch_code, idempotency_key "
                 "and at least one of expected_readback or verification_probe"
@@ -435,33 +501,49 @@ def _invalid_arguments(
     )
 
 
-def _validate_request(
+def _invalid_action_arguments(
+    message: str,
     *,
-    run_dir: Any,
-    step_id: Any,
-    capability: Any,
-    patch_code: Any,
-    idempotency_key: Any,
+    missing: list[str] | None = None,
+    details: Mapping[str, Any] | None = None,
+) -> dict[str, Any]:
+    return error_envelope(
+        error_code="invalid_arguments",
+        message=message,
+        error_class="precondition",
+        recovery=recovery_directive(
+            "fix_arguments",
+            next_tool="apply_cfd_transaction",
+            hint=(
+                "supply run_dir, step_id, capability, idempotency_key and at least "
+                "one of expected_readback or verification_probe; Fluent Writes "
+                "require an Approved Transaction"
+            ),
+        ),
+        transaction_id=f"tx-{uuid4().hex[:10]}",
+        transaction_status="aborted_validation",
+        missing_required_fields=list(missing or []),
+        argument_errors=dict(details or {}),
+        approved_transaction_required=True,
+    )
+
+
+def _validate_request_fields(
+    *,
+    identity: Mapping[str, Any],
     expected_readback: Any,
     verification_probe: Any,
     monitor_sets: Any,
     verify_iters: Any,
     rollback_on: Any,
     write_scope: Any,
-    snapshot_dir: Any = None,
+    snapshot_dir: Any,
 ) -> tuple[dict[str, Any] | None, list[str], dict[str, Any]]:
     missing: list[str] = []
     errors: dict[str, Any] = {}
-    for name, value in (
-        ("run_dir", run_dir),
-        ("step_id", step_id),
-        ("capability", capability),
-        ("patch_code", patch_code),
-        ("idempotency_key", idempotency_key),
-    ):
+    for name, value in identity.items():
         if not isinstance(value, str) or not value.strip():
             missing.append(name)
-
     if expected_readback is None and verification_probe is None and monitor_sets is None:
         missing.append("expected_readback|verification_probe")
     if expected_readback is not None:
@@ -533,17 +615,103 @@ def _validate_request(
         probe = {**probe, "monitor_sets": list(monitor_sets)}
     return (
         {
-            "run_dir": str(run_dir).strip(),
-            "step_id": str(step_id).strip(),
-            "capability": str(capability).strip(),
-            "patch_code": str(patch_code),
-            "idempotency_key": str(idempotency_key).strip(),
             "expected_readback": dict(expected_readback or {}),
             "verification_probe": probe,
             "monitor_sets": list(monitor_sets) if monitor_sets else None,
             "verify_iters": int(verify_iters),
             "triggers": frozenset(triggers),
             "write_scope": scope,
+        },
+        [],
+        {},
+    )
+
+
+def _validate_request(
+    *,
+    run_dir: Any,
+    step_id: Any,
+    capability: Any,
+    patch_code: Any,
+    idempotency_key: Any,
+    expected_readback: Any,
+    verification_probe: Any,
+    monitor_sets: Any,
+    verify_iters: Any,
+    rollback_on: Any,
+    write_scope: Any,
+    snapshot_dir: Any = None,
+) -> tuple[dict[str, Any] | None, list[str], dict[str, Any]]:
+    resolved, missing, errors = _validate_request_fields(
+        identity={
+            "run_dir": run_dir,
+            "step_id": step_id,
+            "capability": capability,
+            "patch_code": patch_code,
+            "idempotency_key": idempotency_key,
+        },
+        expected_readback=expected_readback,
+        verification_probe=verification_probe,
+        monitor_sets=monitor_sets,
+        verify_iters=verify_iters,
+        rollback_on=rollback_on,
+        write_scope=write_scope,
+        snapshot_dir=snapshot_dir,
+    )
+    if resolved is None:
+        return None, missing, errors
+    return (
+        {
+            "run_dir": str(run_dir).strip(),
+            "step_id": str(step_id).strip(),
+            "capability": str(capability).strip(),
+            "patch_code": str(patch_code),
+            "idempotency_key": str(idempotency_key).strip(),
+            **resolved,
+        },
+        [],
+        {},
+    )
+
+
+def _validate_action_request(
+    *,
+    run_dir: Any,
+    step_id: Any,
+    capability: Any,
+    idempotency_key: Any,
+    expected_readback: Any,
+    verification_probe: Any,
+    monitor_sets: Any,
+    verify_iters: Any,
+    rollback_on: Any,
+    write_scope: Any,
+    snapshot_dir: Any = None,
+) -> tuple[dict[str, Any] | None, list[str], dict[str, Any]]:
+    resolved, missing, errors = _validate_request_fields(
+        identity={
+            "run_dir": run_dir,
+            "step_id": step_id,
+            "capability": capability,
+            "idempotency_key": idempotency_key,
+        },
+        expected_readback=expected_readback,
+        verification_probe=verification_probe,
+        monitor_sets=monitor_sets,
+        verify_iters=verify_iters,
+        rollback_on=rollback_on,
+        write_scope=write_scope,
+        snapshot_dir=snapshot_dir,
+    )
+    if resolved is None:
+        return None, missing, errors
+    return (
+        {
+            "run_dir": str(run_dir).strip(),
+            "step_id": str(step_id).strip(),
+            "capability": str(capability).strip(),
+            "idempotency_key": str(idempotency_key).strip(),
+            **resolved,
         },
         [],
         {},
@@ -838,6 +1006,235 @@ def _failure_payload(exc: Any) -> dict[str, Any]:
     )
 
 
+def action_target(tool: str, action: str, **params: Any) -> str:
+    """Return a stable transaction target identifying one adapter action."""
+    material = json.dumps(
+        {"tool": tool, "action": action, "params": params},
+        sort_keys=True,
+        separators=(",", ":"),
+        default=str,
+    )
+    digest = hashlib.sha256(material.encode("utf-8")).hexdigest()[:16]
+    return f"{tool}:{action}:{digest}"
+
+
+async def _execute_transaction_operation(
+    backend: Any,
+    operation: Any,
+    *,
+    request: Mapping[str, Any],
+    run_path: Path,
+    target: str,
+    reason: str | None,
+    snapshot_dir: str | None,
+    ctx: Any = None,
+) -> tuple[dict[str, Any], bool]:
+    adapter = _select_checkpoint_adapter(
+        backend,
+        run_dir=run_path,
+        snapshot_dir=snapshot_dir,
+        requires_solution_rollback=operation.requires_solution_rollback,
+    )
+    try:
+        transaction = ApprovedTransaction(
+            run_path,
+            step_id=request["step_id"],
+            capability=request["capability"],
+            checkpoint_adapter=adapter,
+            transaction_id=f"tx-{uuid4().hex[:10]}",
+        )
+        result = await transaction.execute_async(
+            operation,
+            target=target,
+            reason=reason or target,
+            idempotency_key=request["idempotency_key"],
+        )
+    except (
+        TransactionBlocked,
+        TransactionConflict,
+        TransactionContention,
+        TransactionFailed,
+    ) as exc:
+        return _failure_payload(exc), False
+    except (NotADirectoryError, ValueError) as exc:
+        return (
+            _invalid_arguments(
+                f"run_dir is not a valid Evidence Store run: {exc}",
+                details={"run_dir": str(run_path)},
+            ),
+            False,
+        )
+    except Exception as exc:  # noqa: BLE001 - canonical failure envelope
+        return _failure_payload(exc), False
+
+    await _emit_progress(
+        ctx,
+        5.0,
+        5.0,
+        f"[{result.transaction_id}] committed",
+    )
+    return _success_payload(result), True
+
+
+async def execute_approved_action_tool(
+    backend: Any,
+    *,
+    action: str,
+    apply_callable: Any,
+    target: str,
+    reason: str | None = None,
+    run_dir: Any = None,
+    step_id: Any = None,
+    capability: Any = None,
+    idempotency_key: Any = None,
+    expected_readback: Any = None,
+    verification_probe: Any = None,
+    verify_iters: Any = 0,
+    monitor_sets: Any = None,
+    rollback_on: Any = None,
+    write_scope: Any = "settings",
+    snapshot_dir: Any = None,
+    validation_callable: Any = None,
+    ctx: Any = None,
+) -> tuple[dict[str, Any], Any]:
+    """Route one backend action through the canonical Approved Transaction."""
+    request, missing, errors = _validate_action_request(
+        run_dir=run_dir,
+        step_id=step_id,
+        capability=capability,
+        idempotency_key=idempotency_key,
+        expected_readback=expected_readback,
+        verification_probe=verification_probe,
+        monitor_sets=monitor_sets,
+        verify_iters=verify_iters,
+        rollback_on=rollback_on,
+        write_scope=write_scope,
+        snapshot_dir=snapshot_dir,
+    )
+    if request is None:
+        labels = [*missing, *errors]
+        return (
+            _invalid_action_arguments(
+                f"{action} requires explicit Approved Transaction fields: "
+                + ", ".join(dict.fromkeys(labels)),
+                missing=missing,
+                details=errors,
+            ),
+            None,
+        )
+    run_path = Path(request["run_dir"]).expanduser()
+    if not run_path.is_dir():
+        return (
+            _invalid_action_arguments(
+                "run_dir must be an existing run directory",
+                details={"run_dir": str(run_path)},
+            ),
+            None,
+        )
+    run_path = run_path.resolve()
+    operation = _BackendActionWrite(
+        backend,
+        action=action,
+        apply_callable=apply_callable,
+        validation_callable=validation_callable,
+        expected_readback=request["expected_readback"],
+        verification_probe=request["verification_probe"],
+        monitor_sets=request["monitor_sets"],
+        verify_iters=request["verify_iters"],
+        triggers=request["triggers"],
+        write_scope=request["write_scope"],
+        ctx=ctx,
+    )
+    payload, committed = await _execute_transaction_operation(
+        backend,
+        operation,
+        request=request,
+        run_path=run_path,
+        target=target,
+        reason=reason or f"{action} via Approved Transaction",
+        snapshot_dir=snapshot_dir,
+        ctx=ctx,
+    )
+    return payload, (operation.action_result if committed else None)
+
+
+async def execute_approved_code_action_tool(
+    backend: Any,
+    *,
+    patch_code: str,
+    target: str,
+    reason: str | None = None,
+    run_dir: Any = None,
+    step_id: Any = None,
+    capability: Any = None,
+    idempotency_key: Any = None,
+    expected_readback: Any = None,
+    verification_probe: Any = None,
+    verify_iters: Any = 0,
+    monitor_sets: Any = None,
+    rollback_on: Any = None,
+    write_scope: Any = "settings",
+    snapshot_dir: Any = None,
+    ctx: Any = None,
+) -> dict[str, Any]:
+    """Route one internally generated backend code write through Approved Transaction."""
+    request, missing, errors = _validate_action_request(
+        run_dir=run_dir,
+        step_id=step_id,
+        capability=capability,
+        idempotency_key=idempotency_key,
+        expected_readback=expected_readback,
+        verification_probe=verification_probe,
+        monitor_sets=monitor_sets,
+        verify_iters=verify_iters,
+        rollback_on=rollback_on,
+        write_scope=write_scope,
+        snapshot_dir=snapshot_dir,
+    )
+    if request is None:
+        labels = [*missing, *errors]
+        return _invalid_action_arguments(
+            "action requires explicit Approved Transaction fields: "
+            + ", ".join(dict.fromkeys(labels)),
+            missing=missing,
+            details=errors,
+        )
+    if not isinstance(patch_code, str) or not patch_code.strip():
+        return _invalid_action_arguments(
+            "the generated patch_code must be a non-empty string",
+            details={"patch_code": patch_code},
+        )
+    run_path = Path(request["run_dir"]).expanduser()
+    if not run_path.is_dir():
+        return _invalid_action_arguments(
+            "run_dir must be an existing run directory",
+            details={"run_dir": str(run_path)},
+        )
+    run_path = run_path.resolve()
+    write = _BackendWrite(
+        backend,
+        patch_code=patch_code,
+        expected_readback=request["expected_readback"],
+        verification_probe=request["verification_probe"],
+        monitor_sets=request["monitor_sets"],
+        verify_iters=request["verify_iters"],
+        triggers=request["triggers"],
+        write_scope=request["write_scope"],
+        ctx=ctx,
+    )
+    payload, _ = await _execute_transaction_operation(
+        backend,
+        write,
+        request=request,
+        run_path=run_path,
+        target=target,
+        reason=reason or f"{target} via Approved Transaction",
+        snapshot_dir=snapshot_dir,
+        ctx=ctx,
+    )
+    return payload
+
+
 async def apply_cfd_transaction_tool(
     backend: Any,
     *,
@@ -899,48 +1296,17 @@ async def apply_cfd_transaction_tool(
         write_scope=request["write_scope"],
         ctx=ctx,
     )
-    adapter = _select_checkpoint_adapter(
+    payload, _ = await _execute_transaction_operation(
         backend,
-        run_dir=run_path,
+        write,
+        request=request,
+        run_path=run_path,
+        target=(
+            "code:"
+            + hashlib.sha256(request["patch_code"].encode("utf-8")).hexdigest()[:16]
+        ),
+        reason=reason or "apply_cfd_transaction patch",
         snapshot_dir=snapshot_dir,
-        requires_solution_rollback=write.requires_solution_rollback,
+        ctx=ctx,
     )
-    try:
-        transaction = ApprovedTransaction(
-            run_path,
-            step_id=request["step_id"],
-            capability=request["capability"],
-            checkpoint_adapter=adapter,
-            transaction_id=f"tx-{uuid4().hex[:10]}",
-        )
-        result = await transaction.execute_async(
-            write,
-            target=(
-                "code:"
-                + hashlib.sha256(request["patch_code"].encode("utf-8")).hexdigest()[:16]
-            ),
-            reason=reason or "apply_cfd_transaction patch",
-            idempotency_key=request["idempotency_key"],
-        )
-    except (
-        TransactionBlocked,
-        TransactionConflict,
-        TransactionContention,
-        TransactionFailed,
-    ) as exc:
-        return _failure_payload(exc)
-    except (NotADirectoryError, ValueError) as exc:
-        return _invalid_arguments(
-            f"run_dir is not a valid Evidence Store run: {exc}",
-            details={"run_dir": str(run_path)},
-        )
-    except Exception as exc:  # noqa: BLE001 - canonical failure envelope
-        return _failure_payload(exc)
-
-    await _emit_progress(
-        ctx,
-        5.0,
-        5.0,
-        f"[{result.transaction_id}] committed",
-    )
-    return _success_payload(result)
+    return payload

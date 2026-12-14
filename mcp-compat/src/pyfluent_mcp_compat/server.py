@@ -28,7 +28,11 @@ from .error_receipt import (
     run_context,
 )
 from .error_receipt_typed import receipt_guard
-from .tool_transaction import apply_cfd_transaction_tool
+from .tool_transaction import (
+    action_target,
+    apply_cfd_transaction_tool,
+    execute_approved_code_action_tool,
+)
 from .tool_workflow import MUTATING_SOLVER_TOOLS, WORKFLOW_PHASES
 from .tool_registry import (
     COMPAT_ROUTE,
@@ -519,6 +523,40 @@ class CompatSolveMCP(SolveMCP):
             return companion
         return super().tool_annotations_for(tool_name)
 
+    def _tool_run_code(self) -> None:
+        """Register run_code as an explicit rejection before solver contact."""
+        self._claim_tool_name("run_code")
+
+        @self.tool(
+            name="run_code",
+            description=(
+                "Disabled. Direct public run_code is not a Fluent Write path and is rejected "
+                "before solver contact; Fluent Writes require an Approved Transaction via "
+                "apply_cfd_transaction. Use dedicated read-only tools for inspection."
+            ),
+        )
+        @receipt_guard
+        async def run_code(code: str) -> dict[str, Any]:
+            del code
+            return error_envelope(
+                error_code="run_code_disabled",
+                message=(
+                    "Direct public run_code is disabled; Fluent Writes require an Approved "
+                    "Transaction via apply_cfd_transaction."
+                ),
+                error_class="precondition",
+                recovery=recovery_directive(
+                    "fix_arguments",
+                    next_tool="apply_cfd_transaction",
+                    hint=(
+                        "use dedicated read-only tools for inspection or apply_cfd_transaction "
+                        "with run_dir, step_id, capability, patch_code, idempotency_key and "
+                        "expected_readback/verification_probe"
+                    ),
+                ),
+                approved_transaction_required=True,
+            )
+
     def _tool_find_named_object(self) -> None:
         self._register_server_binding("find_named_object")
 
@@ -566,6 +604,18 @@ def simulation_report_binding(server: "CompatSolveMCP"):
         action: str = "list",
         report_name: str = "default-report",
         output_path: Optional[str] = None,
+        run_dir: Optional[str] = None,
+        step_id: Optional[str] = None,
+        capability: Optional[str] = None,
+        idempotency_key: Optional[str] = None,
+        expected_readback: Optional[dict[str, Any]] = None,
+        verification_probe: Optional[dict[str, Any]] = None,
+        verify_iters: int = 0,
+        monitor_sets: Optional[list[str]] = None,
+        rollback_on: Optional[list[str]] = None,
+        write_scope: str = "settings",
+        snapshot_dir: Optional[str] = None,
+        reason: Optional[str] = None,
     ) -> dict[str, Any]:
         action = (action or "list").strip().lower()
         valid = {"generate", "export_html", "export_pdf", "export_pptx", "list"}
@@ -621,6 +671,40 @@ def simulation_report_binding(server: "CompatSolveMCP"):
                 ".export_simulation_report_as_pptx("
                 f"report_name={report_name!r}, file_name={out!r})"
             )
+        if action == "generate":
+            payload = await execute_approved_code_action_tool(
+                server.backend,
+                patch_code=snippet,
+                target=action_target(
+                    "simulation_report", "generate", report_name=report_name
+                ),
+                reason=reason or f"simulation_report generate {report_name}",
+                run_dir=run_dir,
+                step_id=step_id,
+                capability=capability,
+                idempotency_key=idempotency_key,
+                expected_readback=expected_readback,
+                verification_probe=verification_probe,
+                verify_iters=verify_iters,
+                monitor_sets=monitor_sets,
+                rollback_on=rollback_on,
+                write_scope=write_scope,
+                snapshot_dir=snapshot_dir,
+            )
+            if payload.get("status") != "ok":
+                return payload
+            execution = payload.get("execution")
+            stdout = (
+                execution.get("stdout") if isinstance(execution, dict) else None
+            ) or None
+            return {
+                **payload,
+                "action": "generate",
+                "report_name": report_name,
+                "output_path": None,
+                "stdout": stdout,
+                "note": "Simulation report generate committed via Approved Transaction.",
+            }
         result = require_connected_result(await server.backend.run_code(snippet))
         if getattr(result, "status", "") != "ok":
             return error_envelope(

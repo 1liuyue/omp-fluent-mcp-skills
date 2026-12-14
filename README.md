@@ -52,7 +52,7 @@ flowchart LR
 | --- | --- |
 | 官方 `ansys-fluent-mcp` | 官方包仍是依赖，但客户端删掉 `pyfluent` 条目，只留 `pyfluent-compat`，命令指向本仓库 `.venv\Scripts\omp-pyfluent-mcp.exe`。正式改设置走 `apply_cfd_transaction`（校验、快照、执行、读回，失败则回滚） |
 | 另一台 Windows | 重新克隆、重建虚拟环境。不要拷 `.venv*`、`.mcp.json`、codegen、`profile-manifest.json`、`server-info`、许可证口令、别人的算例和 `runs/` |
-| 对话里直接 `run_code` | 读和后处理不授权初始化、迭代或覆盖源文件。改设置前要发现路径、确认激活、校验、执行、读回。一次运行写入 `projects/<slug>/runs/<任务>-<UTC>/` |
+| 对话里直接 `run_code` | 公开 `run_code` 写入口已拒绝并指向 `apply_cfd_transaction`；读和后处理走只读工具。改设置前要发现路径、确认激活、校验、执行、读回。一次运行写入 `projects/<slug>/runs/<任务>-<UTC>/` |
 
 ```mermaid
 flowchart TD

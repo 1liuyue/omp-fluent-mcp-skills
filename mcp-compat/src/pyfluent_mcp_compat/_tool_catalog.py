@@ -275,12 +275,13 @@ CATALOG: tuple[ToolCatalogEntry, ...] = (
     ToolCatalogEntry(name="set_exposure_level",
     description=(
         "Set the session-scoped settings exposure level (stable, beta, alpha) so beta/alpha objects become "
-        "visible. Side effects: changes session API visibility only; no case change."
+        "visible. Session control operation, not a Fluent Write or Physical PASS. Side effects: changes "
+        "session API visibility only; no case change."
     ),
     handler_ref="tool_settings:set_exposure_level_tool",
     requires_live_session=True,
     annotation_profile=PROFILE_SESSION_CONTROL,
-    side_effects=("changes-session-exposure",), fluent_write=True,
+    side_effects=("changes-session-exposure",), fluent_write=False,
     toolkit_exposed=False,
     kind=KIND_COMPANION,
     ),
@@ -334,14 +335,14 @@ CATALOG: tuple[ToolCatalogEntry, ...] = (
     ),
     ToolCatalogEntry(name="interrupt_solver",
     description=(
-        "Interrupt the running solve command and return the iteration before/after. Bypasses the operation "
-        "guard so it can run while iterate() is in flight; a later iterate() continues from the in-memory "
-        "solution."
+        "Interrupt the running solve command and return the iteration before/after. Session control "
+        "operation, not a Fluent Write or Physical PASS. Bypasses the operation guard so it can run while "
+        "iterate() is in flight; a later iterate() continues from the in-memory solution."
     ),
     handler_ref="tool_monitors:interrupt_solver_tool",
     requires_live_session=True,
     annotation_profile=PROFILE_SESSION_CONTROL,
-    side_effects=("interrupts-running-solve",), fluent_write=True,
+    side_effects=("interrupts-running-solve",), fluent_write=False,
     toolkit_exposed=False,
     kind=KIND_COMPANION,
     ),
@@ -363,9 +364,11 @@ CATALOG: tuple[ToolCatalogEntry, ...] = (
     ),
     ToolCatalogEntry(name="case_snapshot",
     description=(
-        "Capture the complete setup of the current solver to a case file, or apply a saved CaseSnapshot to "
-        "the current solver. Applying replaces the case and, unless include_mesh=false, the mesh. Side "
-        "effects: writes a case file or replaces the session case."
+        "Capture the complete setup of the current solver to a case file (artifact operation; an optional "
+        "run_dir records an evidence receipt), or apply a saved CaseSnapshot to the current solver. Applying "
+        "replaces the case and, unless include_mesh=false, the mesh, so it is a Fluent Write routed through "
+        "an Approved Transaction with run_dir, step_id, capability, idempotency_key and readback/probe. "
+        "Side effects: writes a case file or replaces the session case."
     ),
     handler_ref="tool_session:case_snapshot_tool",
     requires_live_session=True,
@@ -379,8 +382,9 @@ CATALOG: tuple[ToolCatalogEntry, ...] = (
     ),
     ToolCatalogEntry(name="journal_control",
     description=(
-        "Start, stop or inspect the session Python journal. Side effects: creates/overwrites a journal file "
-        "when start is requested; stop returns its size and SHA-256."
+        "Start, stop or inspect the session Python journal. Host/session operation, not a Fluent Write or "
+        "Physical PASS. Side effects: creates/overwrites a journal file when start is requested; stop "
+        "returns its size and SHA-256."
     ),
     handler_ref="tool_session:journal_control_tool",
     requires_live_session=True,
@@ -388,15 +392,18 @@ CATALOG: tuple[ToolCatalogEntry, ...] = (
     side_effects=(
         "writes-journal-file",
         "toggles-journal",
-    ), fluent_write=True,
+    ), fluent_write=False,
     toolkit_exposed=False,
     kind=KIND_COMPANION,
     ),
     ToolCatalogEntry(name="resilient_control",
     description=(
         "Inspect or control resilient mode: status, checkpoint, rollback, undo, redo, wait_for_standbys, "
-        "events or disable. Connect with connect_kwargs={'resilient_mode': true} to enable it. Side "
-        "effects: checkpoints/rollback/undo/redo change session state and may write files."
+        "events or disable. status/events/checkpoint are recovery/artifact operations (an optional run_dir "
+        "records an evidence receipt); rollback/undo/redo/disable are Fluent Writes routed through an "
+        "Approved Transaction with run_dir, step_id, capability, idempotency_key and readback/probe. "
+        "Connect with connect_kwargs={'resilient_mode': true} to enable it. Side effects: "
+        "checkpoints/rollback/undo/redo change session state and may write files."
     ),
     handler_ref="tool_session:resilient_control_tool",
     requires_live_session=True,
@@ -422,8 +429,9 @@ CATALOG: tuple[ToolCatalogEntry, ...] = (
     ),
     ToolCatalogEntry(name="switch_to_solver",
     description=(
-        "Switch a Meshing/PureMeshing session to solver mode and adopt the returned solver. Irreversible "
-        "for the meshing object; verify session_status afterwards."
+        "Switch a Meshing/PureMeshing session to solver mode and adopt the returned solver. Session "
+        "control operation, not a Fluent Write or Physical PASS. Irreversible for the meshing object; "
+        "verify session_status afterwards."
     ),
     handler_ref="tool_meshing:switch_to_solver_tool",
     requires_live_session=True,
@@ -447,8 +455,9 @@ CATALOG: tuple[ToolCatalogEntry, ...] = (
     ToolCatalogEntry(name="compare_files",
     description=(
         "Compare two Fluent case/mesh files sequentially in version-pinned headless 1-core sessions with "
-        "mandatory per-session cleanup proofs (unproven cleanup fails closed). Side effects: launches two "
-        "owned Fluent sessions (two license checkouts); not read-only."
+        "mandatory per-session cleanup proofs (unproven cleanup fails closed). Host/session operation, not "
+        "a Fluent Write or Physical PASS. Side effects: launches two owned Fluent sessions (two license "
+        "checkouts); not read-only."
     ),
     handler_ref="tool_compare:compare_files_tool",
     requires_live_session=False,
@@ -1108,11 +1117,13 @@ CATALOG: tuple[ToolCatalogEntry, ...] = (
     ToolCatalogEntry(name="simulation_report",
     description=(
         "Generate or export a rich simulation report from the connected solver session. Actions:\n"
-        "  • generate — create a named simulation report.\n"
+        "  • generate — create a named simulation report; Fluent Write routed through an Approved\n"
+        "    Transaction with run_dir, step_id, capability, idempotency_key and readback/probe.\n"
         "  • export_html — export an existing report as HTML. An existing output_path is refused.\n"
         "  • export_pdf — export as PDF. An existing output_path is refused.\n"
         "  • export_pptx — export as PowerPoint. An existing output_path is refused.\n"
         "  • list — list previously generated reports.\n"
+        "Exports and list are host report operations, not a Fluent Write or Physical PASS.\n"
         "Returns the output path or report list."
     ),
     handler_ref="server:simulation_report_binding",
