@@ -230,6 +230,7 @@ def build_captions(
                 "scene": name,
                 "kind": kind,
                 "renderer": renderer,
+                "caption_meta": meta,
                 "dpi": dpi,
                 "unit_style": meta.get("unit_style", "bracket"),
                 "publication_mode": bool(meta.get("publication_mode", scene.get("publication_mode", False))),

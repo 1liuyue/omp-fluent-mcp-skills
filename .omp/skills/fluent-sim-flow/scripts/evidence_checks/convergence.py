@@ -17,7 +17,7 @@ from evidence_checks.numbers import _criterion_matches
 
 HEADER_RE = re.compile(r"^\s*iter\s+(?P<cols>.+?)\s*$", re.IGNORECASE)
 NUM_RE = re.compile(r"^[-+]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][-+]?\d+)?$")
-NONFINITE_RE = re.compile(r"^[-+]?(?:nan|inf|infinity)$", re.IGNORECASE)
+NONFINITE_RE = re.compile(r"^[-+]?(?:nan|inf|infinity|1\.#(?:qnan|snan|inf|ind))$", re.IGNORECASE)
 DIVERGENCE_RE = re.compile(
     r"divergence\s+detected|floating\s+point\s+exception",
     re.IGNORECASE,
@@ -26,10 +26,8 @@ SOLVE_OUTCOMES = ("converged", "unconverged", "stalled", "diverged")
 DEFAULT_WINDOW = 50
 DEFAULT_RISE_STEPS = 5
 DEFAULT_STALL_RELATIVE = 0.05
-
-
 def decode_transcript_bytes(raw: bytes) -> tuple[str, str]:
-    for enc in ("mbcs", "utf-8"):
+    for enc in ("mbcs", "utf-8", "gbk"):
         try:
             return raw.decode(enc), enc
         except UnicodeDecodeError:
@@ -37,8 +35,6 @@ def decode_transcript_bytes(raw: bytes) -> tuple[str, str]:
         except LookupError:
             continue
     return raw.decode("utf-8", errors="replace"), "utf-8+replace"
-
-
 def _segment(transcript: str | bytes, byte_offset: int) -> tuple[str, int, str]:
     if isinstance(transcript, str):
         raw = transcript.encode("utf-8")
@@ -56,13 +52,10 @@ def _segment(transcript: str | bytes, byte_offset: int) -> tuple[str, int, str]:
     else:
         text, encoding = decode_transcript_bytes(chunk)
     return text, len(raw), encoding
+def parse_residual_table(text: str, *, valid_from_iter: int = 0) -> tuple[list[str], list[dict[str, Any]], list[dict[str, Any]]]:
+    """Return columns, rows, and non-finite records; dedupe and drop pre-cursor rows.
 
-
-def parse_residual_table(text: str) -> tuple[list[str], list[dict[str, Any]], list[dict[str, Any]]]:
-    """Return columns, rows, and non-finite cell records.
-
-    Rows that contain ``nan``/``inf`` are kept. A non-numeric token that is not
-    a non-finite marker means the line is not a residual row.
+    Windows ``1.#QNAN``/``-1.#IND``/``1.#INF`` cells become ``None``.
     """
     fields: list[str] = []
     seen: list[str] = []
@@ -102,9 +95,11 @@ def parse_residual_table(text: str) -> tuple[list[str], list[dict[str, Any]], li
         if skip:
             continue
         rows.append(parsed)
+    unique = {row["iteration"]: row for row in rows}
+    rows = [unique[key] for key in sorted(unique) if key > valid_from_iter]
+    non_finite = [item for item in non_finite if item["iteration"] > valid_from_iter
+                  and item["iteration"] in unique and unique[item["iteration"]].get(item["column"]) is None]
     return seen, rows, non_finite
-
-
 def criteria_from_documents(
     doc: dict[str, Any] | None,
     residual_settings: dict[str, Any] | None = None,
@@ -138,8 +133,6 @@ def criteria_from_documents(
                 "source": "derived/residual-settings.json",
             })
     return typed + synthesized
-
-
 def _columns_for(criterion: dict[str, Any]) -> list[str]:
     metric = criterion.get("metric_id")
     if isinstance(metric, str) and metric.strip():
@@ -147,15 +140,11 @@ def _columns_for(criterion: dict[str, Any]) -> list[str]:
     if isinstance(metric, list):
         return [str(item) for item in metric if str(item).strip()]
     return []
-
-
 def _window(criterion: dict[str, Any]) -> int:
     window = criterion.get("window", DEFAULT_WINDOW)
     if isinstance(window, bool) or not isinstance(window, int) or window < 1:
         raise ValueError(f"criterion {criterion.get('id')!r} window must be an integer >= 1")
     return window
-
-
 def _relative_span(values: list[float], near_zero: float) -> float:
     if any(not math.isfinite(value) for value in values):
         return math.inf
@@ -164,28 +153,18 @@ def _relative_span(values: list[float], near_zero: float) -> float:
     if scale == 0.0:
         return 0.0 if span == 0.0 else math.inf
     return span / scale
-
-
 def _jsonable(value: Any) -> Any:
     if isinstance(value, float) and not math.isfinite(value):
         return None
     return value
-
-
-def check_convergence(
-    transcript: str | bytes,
-    criteria: list[dict[str, Any]] | None,
-    *,
-    byte_offset: int = 0,
-    monitors: dict[str, list[float]] | None = None,
-    rise_steps: int = DEFAULT_RISE_STEPS,
-    stall_relative: float = DEFAULT_STALL_RELATIVE,
+def adjudicate_rows(
+    columns: list[str], rows: list[dict[str, Any]], non_finite: list[dict[str, Any]],
+    criteria: list[dict[str, Any]] | None, monitors: dict[str, list[float]] | None = None,
+    *, text: str = "", rise_steps: int = DEFAULT_RISE_STEPS, stall_relative: float = DEFAULT_STALL_RELATIVE,
 ) -> dict[str, Any]:
-    """Return a JSON-safe convergence report for one transcript segment."""
+    """Adjudicate already-parsed residual rows against frozen criteria."""
     if rise_steps < 2:
         raise ValueError("rise_steps must be >= 2")
-    text, end_byte, encoding = _segment(transcript, byte_offset)
-    columns, rows, non_finite = parse_residual_table(text)
     criteria = list(criteria or [])
     residual = [item for item in criteria if item.get("kind") == "residual"]
     monitor_criteria = [item for item in criteria if item.get("kind") == "monitor"]
@@ -303,7 +282,7 @@ def check_convergence(
     phrase = "solution is converged" in text.lower()
     phrase_hit = bool(DIVERGENCE_RE.search(text))
 
-    if non_finite or phrase_hit or rising:
+    if non_finite or phrase_hit or (rising and not residual_met):
         outcome = "diverged"
     elif residual and residual_met and monitors_met:
         outcome = "converged"
@@ -318,27 +297,26 @@ def check_convergence(
     if outcome not in SOLVE_OUTCOMES:
         raise RuntimeError(f"illegal solve_outcome {outcome}")
     return {
-        "schema_version": 1,
-        "solve_outcome": outcome,
-        "solver_declared_in_segment": phrase,
-        "evidence_span": {
-            "start_byte": byte_offset,
-            "end_byte": end_byte,
-            "encoding": encoding,
-        },
-        "columns": columns,
-        "rows_in_segment": len(rows),
-        "equations": equations,
-        "monitors": monitor_reports,
-        "non_finite": non_finite,
+        "schema_version": 1, "solve_outcome": outcome,
+        "solver_declared_in_segment": phrase, "columns": columns,
+        "rows_in_segment": len(rows), "equations": equations,
+        "monitors": monitor_reports, "non_finite": non_finite,
         "rising": {"column": primary, "detected": rising, "steps": rise_steps},
         "divergence_phrase": phrase_hit,
         "reason": _outcome_reason(outcome, residual, residual_met, monitors_met, non_finite, rising, phrase_hit),
     }
-
-
-def _outcome_reason(outcome: str, residual: list, residual_met: bool, monitors_met: bool,
-                    non_finite: list, rising: bool, phrase_hit: bool) -> str:
+def check_convergence(
+    transcript: str | bytes, criteria: list[dict[str, Any]] | None, *, byte_offset: int = 0,
+    monitors: dict[str, list[float]] | None = None, rise_steps: int = DEFAULT_RISE_STEPS, stall_relative: float = DEFAULT_STALL_RELATIVE,
+) -> dict[str, Any]:
+    """Return a JSON-safe convergence report for one transcript segment."""
+    text, end_byte, encoding = _segment(transcript, byte_offset)
+    columns, rows, non_finite = parse_residual_table(text)
+    report = adjudicate_rows(columns, rows, non_finite, criteria, monitors, text=text,
+                             rise_steps=rise_steps, stall_relative=stall_relative)
+    report["evidence_span"] = {"start_byte": byte_offset, "end_byte": end_byte, "encoding": encoding}
+    return report
+def _outcome_reason(outcome: str, residual: list, residual_met: bool, monitors_met: bool, non_finite: list, rising: bool, phrase_hit: bool) -> str:
     if non_finite:
         return "non-finite residual in this segment"
     if phrase_hit:
@@ -356,8 +334,6 @@ def _outcome_reason(outcome: str, residual: list, residual_met: bool, monitors_m
     if not residual_met:
         return "residual window does not meet frozen criteria"
     return outcome
-
-
 def write_convergence_check(path: Path, report: dict[str, Any]) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(

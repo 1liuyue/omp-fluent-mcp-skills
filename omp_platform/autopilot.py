@@ -8,10 +8,12 @@ single-variable URF trial recommendations without overriding convergence gates.
 from __future__ import annotations
 
 import math
-import re
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from typing import Any
+
+from omp_platform.monitor_audit import relative_drift
+from omp_platform.transcript_core import parse_residual_rows
 
 
 @dataclass(frozen=True)
@@ -68,15 +70,6 @@ def _relative_amplitude(values: list[float]) -> float:
     lo, hi = min(values), max(values)
     mean_abs = sum(abs(v) for v in values) / len(values)
     return (hi - lo) / max(mean_abs, 1e-30)
-
-
-def _relative_drift(values: list[float]) -> float:
-    if len(values) < 4:
-        return 0.0
-    mid = len(values) // 2
-    first = sum(values[:mid]) / mid
-    second = sum(values[mid:]) / (len(values) - mid)
-    return abs(second - first) / max(abs(second), abs(first), 1e-30)
 
 
 def evaluate_telemetry(
@@ -146,7 +139,7 @@ def evaluate_telemetry(
     for name, series in (monitors or {}).items():
         win = [v for v in series[-config.window :] if math.isfinite(v)]
         if len(win) >= 4:
-            drift = _relative_drift(win)
+            drift = relative_drift(win)
             monitor_drifts[name] = round(drift, 5)
 
     drifting_monitors = [k for k, d in monitor_drifts.items() if d > config.monitor_drift_rel]
@@ -235,32 +228,16 @@ def evaluate_telemetry(
     )
 
 
-from omp_platform._parsing import FLOAT_TOKEN as _FLOAT_TOKEN, parse_float_token as _parse_float_token
-
-
 def parse_fluent_transcript_residuals(transcript_path: str | Path) -> dict[str, list[float]]:
     """Parse iteration residual columns from a Fluent GBK/UTF-8 transcript."""
-    raw = Path(transcript_path).expanduser().resolve().read_bytes()
-    try:
-        text = raw.decode("gbk")
-    except UnicodeDecodeError:
-        text = raw.decode("utf-8", errors="replace")
-
-    headers: list[str] = []
-    series: dict[str, list[float]] = {}
-    for line in text.splitlines():
-        parts = line.strip().split()
-        if len(parts) >= 3 and parts[0].lower() == "iter" and "continuity" in [p.lower() for p in parts[1:]]:
-            headers = [p.lower() for p in parts[1:] if p.lower() != "time/iter"]
-            for h in headers:
-                series.setdefault(h, [])
-            continue
-        if headers and len(parts) >= len(headers) + 1 and parts[0].isdigit():
-            vals = parts[1 : 1 + len(headers)]
-            if all(_FLOAT_TOKEN.match(v) for v in vals):
-                for h, v in zip(headers, vals):
-                    series[h].append(_parse_float_token(v))
-    return {k: v for k, v in series.items() if v}
+    columns, rows = parse_residual_rows(transcript_path)
+    names = {column.lower(): column for column in columns}
+    series: dict[str, list[float]] = {name: [] for name in names}
+    for row in rows:
+        for name, column in names.items():
+            value = row.get(column)
+            series[name].append(float("nan") if value is None else float(value))
+    return {name: values for name, values in series.items() if values}
 
 
 def evaluate_transcript_and_plan(

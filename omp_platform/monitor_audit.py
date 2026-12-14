@@ -76,6 +76,17 @@ def parse_fluent_out(path: str | Path) -> tuple[list[str], dict[str, list[float]
 _INDEX_COL_NAMES = frozenset({"iteration", "iter", "time-step", "time_step", "timestep", "flow-time", "flow_time", "time"})
 
 
+def relative_drift(values: list[float], *, near_zero: float = 1e-30) -> float:
+    """Half-window mean drift normalized by the largest absolute mean."""
+    if len(values) < 2:
+        return 0.0
+    mid = len(values) // 2
+    first = sum(values[:mid]) / mid
+    second = sum(values[mid:]) / (len(values) - mid)
+    mean_all = sum(values) / len(values)
+    return abs(second - first) / max(abs(first), abs(second), abs(mean_all), near_zero)
+
+
 def audit_monitor_file(
     path: str | Path,
     *,
@@ -83,15 +94,32 @@ def audit_monitor_file(
     max_drift_rel: float = 0.01,
     max_p2p_rel: float | None = None,
     mode: str = "steady",
+    min_iteration: int | None = None,
 ) -> dict[str, Any]:
     src = Path(path).expanduser().resolve()
     columns, series = parse_fluent_out(src)
+    cursor: dict[str, Any] = {}
+    if min_iteration is not None:
+        if isinstance(min_iteration, bool) or not isinstance(min_iteration, int) or min_iteration < 0:
+            raise ValueError("min_iteration must be a non-negative integer or None")
+        index_name = columns[0] if columns else "iteration"
+        iterations = series.get(index_name, [])
+        latest_by_iteration = {int(value): idx for idx, value in enumerate(iterations)}
+        kept = sorted(latest_by_iteration.values())
+        active = [idx for idx in kept if int(iterations[idx]) > min_iteration]
+        cursor = {
+            "valid_from_iter": min_iteration,
+            "discarded_pre_mutation_rows": len(kept) - len(active),
+            "discarded_duplicate_rows": len(iterations) - len(kept),
+        }
+        series = {name: [values[idx] for idx in active] for name, values in series.items()}
     if not columns or len(columns) < 2:
         return {
             "path": str(src),
             "status": "UNKNOWN",
             "reason": "No numeric monitor columns parsed from .out file.",
             "monitors": [],
+            **cursor,
         }
 
     # Skip leading/auxiliary iteration, time-step, and flow-time index columns
@@ -146,12 +174,8 @@ def audit_monitor_file(
 
         win = finite_vals[-window:]
         n = len(win)
-        mid = n // 2
-        m1 = sum(win[:mid]) / mid
-        m2 = sum(win[mid:]) / (n - mid)
         mean_all = sum(win) / n
-        denom = max(abs(m2), abs(m1), abs(mean_all), 1e-30)
-        rel_drift = abs(m2 - m1) / denom
+        rel_drift = relative_drift(win)
         rel_p2p = (max(win) - min(win)) / max(abs(mean_all), 1e-30)
 
         xs = list(range(n))
@@ -205,4 +229,5 @@ def audit_monitor_file(
         "status": overall,
         "max_observed_rel_drift": max_drift,
         "monitors": [r.to_dict() for r in reports],
+        **cursor,
     }

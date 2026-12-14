@@ -9,6 +9,7 @@ import json
 import math
 from pathlib import Path
 from typing import Any
+from evidence_checks import artifact_path
 
 DEFAULT_DECADES = 1.0
 
@@ -22,8 +23,6 @@ VARIABLES = (
     "operating_pressure",
     "gravity",
 )
-
-
 def _magnitude(value: Any) -> float | None:
     if isinstance(value, bool) or not isinstance(value, (int, float)):
         if isinstance(value, (list, tuple)) and value:
@@ -36,8 +35,6 @@ def _magnitude(value: Any) -> float | None:
     if not math.isfinite(number):
         return None
     return abs(number)
-
-
 def check_setup_plausibility(
     observed: dict[str, Any],
     estimates: dict[str, Any],
@@ -88,8 +85,6 @@ def check_setup_plausibility(
             "evidence_path": "derived/setup_plausibility.json",
         })
     return {"schema_version": 1, "decades": decades, "findings": findings}
-
-
 def _finding(name: str, observed: Any, estimate: Any, ratio: float | None,
              span: float | None, claim: str) -> dict[str, Any]:
     return {
@@ -106,11 +101,9 @@ def _finding(name: str, observed: Any, estimate: Any, ratio: float | None,
     }
 
 _COVERING_DECISIONS = frozenset({"approved", "escalated-to-human"})
-
-
 def decisions_from_reviews(run_dir: Path) -> list[dict[str, Any]]:
     """Read decisions from review handoffs. Malformed files are skipped."""
-    reviews = Path(run_dir) / "reviews"
+    reviews = artifact_path(Path(run_dir), "reviews")
     if not reviews.is_dir():
         return []
     collected: list[dict[str, Any]] = []
@@ -126,8 +119,6 @@ def decisions_from_reviews(run_dir: Path) -> list[dict[str, Any]]:
             if isinstance(entry, dict):
                 collected.append(entry)
     return collected
-
-
 def _covered(finding_id: str, decisions: list[Any]) -> bool:
     for decision in decisions:
         if not isinstance(decision, dict):
@@ -140,8 +131,6 @@ def _covered(finding_id: str, decisions: list[Any]) -> bool:
         if decision.get("topic") in {finding_id, "setup-plausibility"}:
             return True
     return False
-
-
 def pre_solve_disposition(
     report: dict[str, Any],
     decisions: list[Any],
@@ -157,11 +146,9 @@ def pre_solve_disposition(
         if not _covered(finding_id, decisions):
             uncovered.append(finding_id)
     return {"allowed": not uncovered, "uncovered": uncovered, "observed": snapshot}
-
-
 def assert_setup_allows_iteration(run_dir: Path, *, resume: bool = False) -> None:
     """Fresh-solve needs the plausibility file before iteration. Resume does not. Values stay unchanged."""
-    path = Path(run_dir) / "derived" / "setup_plausibility.json"
+    path = artifact_path(Path(run_dir), "derived/setup_plausibility.json")
     if not path.is_file():
         if resume:
             return

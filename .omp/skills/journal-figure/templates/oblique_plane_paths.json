@@ -1,0 +1,64 @@
+{
+  "archetype": "oblique_plane_paths",
+  "journal_preset": "elsevier-2col",
+  "print_inches": [7.48, 5.60],
+  "formats": ["pdf", "png", "tiff"],
+  "output": "fig_oblique_plane_paths.pdf",
+  "captions_out": "captions.md",
+  "caption": "Oblique acoustic-path planes with diagonal and crossing transit-time chords; each path pair retains its declared color range.",
+  "panel_labels": true,
+  "panel_label_pos": "outside",
+  "layout": {"rows": 2, "cols": 2},
+  "style": {
+    "cmap": "viridis",
+    "discrete_levels": 12,
+    "shared_colorbar": true,
+    "colorbar_location": "right",
+    "axis_mode": "framed_minimal",
+    "rasterize_contours": true
+  },
+  "panels": [
+    {
+      "kind": "visual",
+      "time": "steady",
+      "region": "acoustic_plane_a",
+      "title": "Plane A: diagonal",
+      "layers": [
+        {"type": "contour", "data": "acoustic_plane_a.npz", "field": "velocity_magnitude", "unit": "m/s", "bar_label": "Velocity Magnitude (m/s)", "colorbar_group": "pair_a"},
+        {"type": "annotation", "chord": {"center": [0.0, 0.0], "radius": 1.0, "angle_deg": 45, "offset_d": 0.0}, "color": "#111111", "lw": 1.0}
+      ]
+    },
+    {
+      "kind": "visual",
+      "time": "steady",
+      "region": "acoustic_plane_b",
+      "title": "Plane B: diagonal",
+      "layers": [
+        {"type": "contour", "data": "acoustic_plane_b.npz", "field": "velocity_magnitude", "unit": "m/s", "bar_label": "Velocity Magnitude (m/s)", "colorbar_group": "pair_a"},
+        {"type": "annotation", "chord": {"center": [0.0, 0.0], "radius": 1.0, "angle_deg": 45, "offset_d": 0.0}, "color": "#111111", "lw": 1.0}
+      ]
+    },
+    {
+      "kind": "visual",
+      "time": "steady",
+      "region": "acoustic_plane_c",
+      "title": "Plane C: crossing",
+      "layers": [
+        {"type": "contour", "data": "acoustic_plane_c.npz", "field": "velocity_magnitude", "unit": "m/s", "bar_label": "Velocity Magnitude (m/s)", "colorbar_group": "pair_b"},
+        {"type": "annotation", "chord": {"center": [0.0, 0.0], "radius": 1.0, "angle_deg": 45, "offset_d": 0.0}, "color": "#111111", "lw": 1.0},
+        {"type": "annotation", "chord": {"center": [0.0, 0.0], "radius": 1.0, "angle_deg": -45, "offset_d": 0.0}, "color": "#111111", "lw": 1.0}
+      ]
+    },
+    {
+      "kind": "visual",
+      "time": "steady",
+      "region": "acoustic_plane_d",
+      "title": "Plane D: crossing",
+      "layers": [
+        {"type": "contour", "data": "acoustic_plane_d.npz", "field": "velocity_magnitude", "unit": "m/s", "bar_label": "Velocity Magnitude (m/s)", "colorbar_group": "pair_b"},
+        {"type": "annotation", "chord": {"center": [0.0, 0.0], "radius": 1.0, "angle_deg": 45, "offset_d": 0.0}, "color": "#111111", "lw": 1.0},
+        {"type": "annotation", "chord": {"center": [0.0, 0.0], "radius": 1.0, "angle_deg": -45, "offset_d": 0.0}, "color": "#111111", "lw": 1.0}
+      ]
+    }
+  ]
+}
