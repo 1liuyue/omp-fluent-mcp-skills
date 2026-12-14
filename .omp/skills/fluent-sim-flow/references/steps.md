@@ -1,0 +1,18 @@
+# Workflow step contract
+
+Freeze the workflow before a run. `scripts/gate_table.py` parses the table below; `run.json` freezes the ordered step snapshot and its hash. Step ids are stable machine identifiers. Lifecycle phase is canonical; tool phases and evidence levels are projections.
+
+## Steps
+
+| ID | Lifecycle phase | Tool phases | Evidence levels | Input roles | Evidence | Gates | Approval | Mutating capabilities | Recovery route | Completion predicate | Owner role |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| frame_run | frame | frame | L0 | task, grant | run_contract | environment, inputs, resource_capacity | write-grant | artifact-write | request-human | run contract, authorization, premises, metrics, criteria, limits and inputs are frozen | ai-orchestrator |
+| audit_inputs | baseline | frame, mesh | L1 | source-inputs | input_audit, mesh_audit | inputs, mesh | none | artifact-write, mesh-write | retry-readonly | every declared input is non-empty, hashed and audited; mesh evidence exists when applicable | ai-orchestrator |
+| preflight_physics_resources | frame | frame | L2 | source-inputs, operating-point | preflight_bundle, resource_status | baseline_audit, resource_capacity | none | artifact-write | return-L0 | required L0-L2 checks are present and every blocker is resolved or explicitly accepted | ai-orchestrator |
+| baseline_session | baseline | frame, mesh | L1, L2 | case, mesh | baseline | environment, compatibility_closure, baseline_audit, mesh | none | artifact-write | request-human | session ownership, models, materials, BCs, units, numerics, fields and adapters are inventoried | ai-orchestrator |
+| validate_setup | baseline | mesh | L2 | case, mesh, criteria | setup_plausibility, mesh_audit | mesh, initialization, wall_resolution | none | artifact-write, mesh-write, fluent-write | rollback-checkpoint | setup plausibility, mesh quality and initialization preconditions pass before iteration | ai-orchestrator |
+| execute_solve | execute | solve | L3 | case, data, grant | events, series, checkpoint, case_data_pair | initialization, resource_capacity, mesh | write-grant | artifact-write, fluent-write | rollback-checkpoint | authorized bounded solve completes with events, checkpoint and a reloadable case/data pair | cfd-runner |
+| audit_convergence_conservation | verify | solve, post, audit | L3 | series, monitors, flux-receipts | convergence_check, fluxes, flux_receipt | convergence, conservation | none | artifact-write | retry-readonly | residual, monitor and signed-flux evidence produce explicit convergence and conservation verdicts | ai-orchestrator |
+| validate_results | verify | post, audit | L4a | case, data, measurements, criteria | l4a_field_validation, l4a_yplus_audit, l4a_gci, l4a_sensitivity | wall_resolution, reference_consistency, grid_independence, time_step_independence, statistical_stationarity, cross_run_comparability | none | artifact-write | return-L0 | every applicable L4a artifact is registered and any rollback target is resolved or accepted | ai-orchestrator |
+| render_and_audit_figures | verify | post, audit | L4b | case, data, results | outputs, figure_receipts, acceptance, visual_inspection | figure_table_integrity | none | artifact-write | retry-readonly | figures render, pass vision/journal audit and carry a complete acceptance record | ai-orchestrator |
+| decide_delivery | decide | audit | Delivery | gates, signoff | gates, validation_receipt, decision_audit_trail | delivery | physical-or-delegated-signoff | artifact-write | request-human | all applicable gates are closed and delivery carries a valid Physical PASS or Delegated PASS | human-operator |

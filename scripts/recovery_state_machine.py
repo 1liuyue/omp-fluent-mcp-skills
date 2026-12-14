@@ -109,6 +109,21 @@ def _next_single_variable_trial(
     }
 
 
+def _recovery_plan_path(run_root: Path) -> Path:
+    evidence = run_root / ".evidence"
+    if not evidence.is_dir():
+        return run_root / "derived" / "recovery_plan.json"
+    version = "v1"
+    current_path = evidence / "current.json"
+    if current_path.is_file():
+        try:
+            current = json.loads(current_path.read_text(encoding="utf-8"))
+            if isinstance(current, dict) and isinstance(current.get("result_version"), str):
+                version = current["result_version"]
+        except (OSError, json.JSONDecodeError):
+            pass
+    return evidence / version / "evidence" / "recovery_plan.json"
+
 def _load_prior_plan(plan_path: Path) -> dict[str, Any]:
     if not plan_path.is_file():
         return {"attempts_used": 0, "history": [], "checkpoint_continuity": None}
@@ -188,7 +203,7 @@ def evaluate_recovery_step(
 ) -> dict[str, Any]:
     """Evaluate one bounded recovery decision step and optionally commit recovery telemetry."""
     run_root = Path(run_dir).resolve()
-    plan_path = run_root / "derived" / "recovery_plan.json"
+    plan_path = _recovery_plan_path(run_root)
     prior = _load_prior_plan(plan_path)
     attempts_used = int(prior.get("attempts_used") or 0)
     history = list(prior.get("history") or [])

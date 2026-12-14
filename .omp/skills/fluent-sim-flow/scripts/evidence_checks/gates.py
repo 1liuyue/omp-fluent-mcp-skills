@@ -1,10 +1,11 @@
 """Gate verdict, review trail, and domain claim checks for Validator."""
 from __future__ import annotations
+import hashlib
 import json
 from pathlib import Path
 from typing import Any
-from gate_table import INSPECTION_METHODS, STATUSES
-from evidence_checks import GATE_EVIDENCE_HINTS, _reject_constant
+from gate_table import INSPECTION_METHODS, STATUSES, STEPS_PATH
+from evidence_checks import GATE_EVIDENCE_HINTS, _reject_constant, artifact_path, permission_grant_problems
 from evidence_checks.conservation import ConservationCheck
 from evidence_checks.convergence import SOLVE_OUTCOMES
 from evidence_checks.field_comparison import declaration_gaps
@@ -12,6 +13,30 @@ from evidence_checks.grid_series import grid_series_gaps, quantitative_claims
 from evidence_checks.mesh_wall import MeshWallCheck
 from evidence_checks.numbers import _is_int, _is_number
 from evidence_checks.setup_plausibility import decisions_from_reviews, pre_solve_disposition
+def workflow_steps_sha256() -> str: return hashlib.sha256(STEPS_PATH.read_bytes()).hexdigest()
+def evidence_sha256(run_dir: Path, raw: str, entry: dict[str, Any]) -> str | None:
+    if not (path := artifact_path(run_dir, raw)).is_file(): return None
+    if Path(raw).name != "gates.json": return hashlib.sha256(path.read_bytes()).hexdigest()
+    try: doc = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError): return None
+    if not isinstance(gates := doc.get("gates") if isinstance(doc, dict) else None, list): return hashlib.sha256(path.read_bytes()).hexdigest()
+    stable = [{key: item.get(key) for key in ("name", "premise", "criterion_ids", "observed", "evidence")} if isinstance(item, dict) and item.get("name") == entry.get("name") else item for item in gates]
+    canonical = json.dumps({**doc, "gates": stable}, sort_keys=True, separators=(",", ":"), ensure_ascii=False)
+    return hashlib.sha256(canonical.encode("utf-8")).hexdigest()
+def signoff_subject(run_dir: Path, run_doc: dict[str, Any], entry: dict[str, Any], steps_sha256: str) -> str:
+    inputs = sorted(({"role": item.get("role"), "path": item.get("path"), "sha256": item.get("sha256")} for item in run_doc.get("inputs") or [] if isinstance(item, dict)), key=lambda item: (str(item.get("role")), str(item.get("path"))))
+    evidence = [{"path": raw, "sha256": evidence_sha256(run_dir, str(raw), entry)} for raw in entry.get("evidence") or []]
+    payload = {
+        "contract_revision": run_doc.get("contract_revision"),
+        "steps_sha256": steps_sha256,
+        "mode": run_doc.get("mode"),
+        "premises": run_doc.get("premises"),
+        "inputs": inputs,
+        "evidence": sorted(evidence, key=lambda item: str(item["path"])),
+        "criterion_ids": sorted(entry.get("criterion_ids") or []),
+        "observed": entry.get("observed"),
+    }
+    return hashlib.sha256(json.dumps(payload, sort_keys=True, separators=(",", ":"), ensure_ascii=False).encode("utf-8")).hexdigest()
 class _GatesMixin:
     def validate_gates(self) -> None:
         data = self._read_json("gates.json")
@@ -119,12 +144,32 @@ class _GatesMixin:
                     self.add("gate.approver", item, "only PASS may set approver")
                 if approval_method is not None:
                     self.add("gate.approver", item, "only PASS may set approval_method")
+            signoff = entry.get("signoff")
+            if verdict in {"PASS", "FAIL-ACCEPTED"}:
+                if not isinstance(signoff, dict):
+                    self.add("gate.signoff", item, f"{verdict} needs a version-bound signoff")
+                else:
+                    expected = signoff_subject(self.run_dir, self.run, entry, workflow_steps_sha256())
+                    if signoff.get("subject") != expected:
+                        self.add("approval.stale", item, "signoff subject does not match current inputs and evidence")
+                    if approval_method == "delegated":
+                        grant = (self.run.get("authorization") or {}).get("grant")
+                        problems = permission_grant_problems(self.run)
+                        if not signoff.get("grant_id") or not signoff.get("delegated_by"):
+                            problems.append("delegated PASS needs grant_id and delegated_by")
+                        elif not isinstance(grant, dict) or grant.get("grant_id") != signoff.get("grant_id") or grant.get("grantor") != signoff.get("delegated_by"):
+                            problems.append("delegated PASS grant does not match the active grant")
+                        elif grant.get("scope") != "full-delegation":
+                            problems.append("delegated PASS requires full-delegation")
+                        for problem in problems:
+                            self.add("approval.delegated", item, problem)
+            elif signoff is not None:
+                self.add("gate.signoff", item, "only PASS or FAIL-ACCEPTED may carry signoff")
             if verdict in {"PASS", "EVIDENCE-COMPLETE", "FAIL", "FAIL-ACCEPTED"} and not evidence:
                 self.add("gate.evidence", item, f"{verdict} needs at least one evidence path")
             if verdict in {"UNKNOWN", "N/A", "BLOCKED"} and not reason:
                 self.add("gate.reason", item, f"{verdict} needs a reason")
             self._check_gate_specifics(name, entry, item)
-
         if self.declared:
             missing = sorted(self.declared - seen)
             extra = sorted(seen - self.declared)
@@ -141,7 +186,6 @@ class _GatesMixin:
                     f"verdicts for gates not declared in run.json: {extra}",
                 )
         self._check_review_trail()
-
     def _check_gate_specifics(self, name: str | None, entry: dict[str, Any], item: str) -> None:
         verdict = entry.get("verdict")
         if name is None or verdict not in {"PASS", "EVIDENCE-COMPLETE"}:
@@ -149,6 +193,8 @@ class _GatesMixin:
         signed = verdict == "PASS"
         evidence = self._strings(entry.get("evidence"), item, "evidence")
         normalized = {self._norm_path(raw) for raw in evidence}
+        self._check_preflight_claim(name, item)
+        self._check_l4a_rollback(name, item)
         hint = GATE_EVIDENCE_HINTS.get(name)
         if hint is not None and hint not in normalized:
             self.add(
@@ -174,6 +220,8 @@ class _GatesMixin:
                 "or disk abort threshold with units and an action",
             )
         if name == "delivery":
+            if self.run.get("risk_tier") == "fast":
+                self.add("tier.fast-delivery-pass", item, "fast tier cannot sign Delivery PASS")
             status = self.run.get("status")
             conclusion = self.run.get("conclusion_level")
             if signed and status not in {"delivered", "verified"}:
@@ -252,7 +300,6 @@ class _GatesMixin:
             self._check_grid_claim(item)
         if name == "delivery":
             self._check_quantitative_delivery(item)
-
     def _check_environment_pass(self, item: str) -> None:
         self._env_checker().check_environment_pass(
             item,
@@ -261,21 +308,18 @@ class _GatesMixin:
             has_live_adapter=self.has_live_adapter,
             is_live_mode=self._is_live_mode(),
         )
-
     def _is_live_mode(self) -> bool:
         """A solving mode necessarily runs a solver: resume, fresh-solve, or a
         study with such a child."""
         if self.mode in {"resume", "fresh-solve"}:
             return True
         return self.mode == "study" and bool(self.child_modes & {"resume", "fresh-solve"})
-
     def _requires_review_trail(self) -> bool:
         """Formal writes and a study that contains them. audit and post-only do not."""
         write_modes = {"setup", "mesh", "resume", "fresh-solve"}
         if self.mode in write_modes:
             return True
         return self.mode == "study" and bool(self.child_modes & write_modes)
-
     def _claims_closure(self) -> bool:
         if self.run.get("status") in {"verified", "delivered"}:
             return True
@@ -283,12 +327,11 @@ class _GatesMixin:
             return True
         delivery = self.gates.get("delivery")
         return isinstance(delivery, dict) and delivery.get("verdict") == "PASS"
-
     def _check_review_trail(self) -> None:
         if not self._requires_review_trail() or not self._claims_closure():
             return
         location = "reviews/decision_audit_trail.md"
-        path = self.run_dir / "reviews" / "decision_audit_trail.md"
+        path = self._artifact_path("reviews/decision_audit_trail.md")
         if not path.is_file():
             self.add(
                 "review.trail-missing",
@@ -315,15 +358,13 @@ class _GatesMixin:
                 location,
                 "the decision audit trail must name cfd-runner; that role holds the Fluent write",
             )
-
     def _load_json_rel(self, raw: str) -> Any | None:
         """Parse a run-relative JSON file already known to exist; None on error."""
         try:
-            text = (self.run_dir / Path(raw.replace("\\", "/"))).read_text(encoding="utf-8")
+            text = self._artifact_path(raw).read_text(encoding="utf-8")
             return json.loads(text, parse_constant=_reject_constant)
         except (OSError, json.JSONDecodeError, ValueError):
             return None
-
     def _check_source_ref(self, raw: Any, location: str, label: str) -> None:
         """A source reference is a run-relative file or an explicit input:<role>."""
         if isinstance(raw, str) and raw.startswith("input:"):
@@ -339,7 +380,6 @@ class _GatesMixin:
                 )
             return
         self._relative_file(raw, location, label)
-
     def _cited_object(self, item: str, evidence: list[str], hint: str, code: str):
         target = next(
             (raw for raw in evidence if self._norm_path(raw) == hint),
@@ -353,19 +393,61 @@ class _GatesMixin:
                 self.add(code, item, f"{hint} must be an object")
             return None
         return payload
-
+    def _accepted_failure(self, name: str | None) -> bool:
+        entry = self.gates.get(name or {}, {})
+        return (
+            entry.get("verdict") == "FAIL-ACCEPTED"
+            and bool(entry.get("accepted_by"))
+            and bool(entry.get("consequence"))
+        )
+    def _check_preflight_claim(self, name: str | None, item: str) -> None:
+        if name not in {"inputs", "mesh", "resource_capacity", "baseline_audit", "delivery"}:
+            return
+        relative = "derived/preflight_bundle.json"
+        if not self._artifact_path(relative).is_file():
+            return
+        bundle = self._load_json_rel(relative)
+        if not isinstance(bundle, dict):
+            self.add("preflight.invalid", relative, "preflight bundle must be a JSON object")
+            return
+        blocked = [b for b in bundle.get("blockers") or [] if isinstance(b, dict) and (b.get("gate") == name or name == "delivery")]
+        if (blocked or (bundle.get("blockers") and name == "delivery")) and not self._accepted_failure(name):
+            self.add(
+                "preflight.blocker-unresolved",
+                relative,
+                f"{name} cannot be positive while preflight blockers remain unresolved",
+            )
+    def _check_l4a_rollback(self, name: str | None, item: str) -> None:
+        for relative, owner in (
+            ("derived/l4a_field_validation.json", "reference_consistency"),
+            ("derived/l4a_sensitivity.json", "delivery"),
+        ):
+            if name not in {owner, "delivery"} or not self._artifact_path(relative).is_file():
+                continue
+            payload = self._load_json_rel(relative)
+            if (
+                isinstance(payload, dict)
+                and payload.get("rollback_target") == "L0"
+                and not self._accepted_failure(owner)
+            ):
+                self.add(
+                    "l4a.rollback-to-l0-required",
+                    relative,
+                    f"{owner} requires rollback to L0 or a named FAIL-ACCEPTED decision",
+                )
     def _check_mesh_pass(self, item: str, evidence: list[str]) -> None:
         """Require a complete sizing readback. Do not judge the sizes."""
-        MeshWallCheck(add=self.add, cited_object=self._cited_object).check_mesh_pass(
-            item, evidence, GATE_EVIDENCE_HINTS["mesh"]
-        )
-
+        checker = MeshWallCheck(add=self.add, cited_object=self._cited_object)
+        checker.check_mesh_pass(item, evidence, GATE_EVIDENCE_HINTS["mesh"])
+        relative = "derived/preflight_bundle.json"
+        bundle = self._load_json_rel(relative) if self._artifact_path(relative).is_file() else None
+        if isinstance(bundle, dict):
+            checker.check_mesh_preflight(item, bundle)
     def _check_wall_resolution_pass(self, item: str, evidence: list[str]) -> None:
         """Require per-zone coverage. Do not judge the y+ range."""
         MeshWallCheck(add=self.add, cited_object=self._cited_object).check_wall_resolution_pass(
             item, evidence, GATE_EVIDENCE_HINTS["wall_resolution"]
         )
-
     def _check_convergence_claim(self, item: str, evidence: list[str]) -> None:
         hint = GATE_EVIDENCE_HINTS["convergence"]
         cited = {self._norm_path(raw) for raw in evidence}
@@ -394,7 +476,14 @@ class _GatesMixin:
                 item,
                 f"{outcome} cannot support EVIDENCE-COMPLETE or PASS",
             )
-
+        for audit in payload.get("monitor_audits") or []:
+            if isinstance(audit, dict) and (audit.get("status") == "FAIL" or "error" in audit):
+                self.add(
+                    "convergence.monitor-unstable",
+                    item,
+                    "a post-mutation monitor is unstable, non-finite, or unreadable",
+                )
+                break
     def _check_reference_artifacts(self, item: str, evidence: list[str]) -> None:
         cited = {self._norm_path(raw) for raw in evidence}
         cross = "derived/reference_crosscheck.json"
@@ -417,16 +506,13 @@ class _GatesMixin:
                 item,
                 "field comparison missing " + ", ".join(gaps),
             )
-
     def _quantitative(self) -> list[dict[str, Any]]:
         return quantitative_claims(self.run.get("quantitative_claims"))
-
     def _grid_gaps(self) -> list[str]:
         claims = self._quantitative()
         if not claims:
             return []
         return grid_series_gaps(claims, self._load_json_rel("derived/grid_series.json"))
-
     def _check_grid_claim(self, item: str) -> None:
         gaps = self._grid_gaps()
         if not self._quantitative():
@@ -437,7 +523,6 @@ class _GatesMixin:
             gaps = [gap for gap in gaps if not gap.startswith("target change")]
         if gaps:
             self.add("grid.series", item, "; ".join(gaps))
-
     def _check_quantitative_delivery(self, item: str) -> None:
         gaps = self._grid_gaps()
         if gaps:
@@ -460,14 +545,13 @@ class _GatesMixin:
                     item,
                     f"Class-C high-sensitivity input {param!r} requires sensitivity_evidence before Delivery PASS",
                 )
-
     def _check_setup_authorization(self) -> None:
         required = (
             self.mode == "fresh-solve"
             and self.run.get("status") in {"executing", "verified", "delivered"}
         )
         relative = "derived/setup_plausibility.json"
-        path = self.run_dir / "derived" / "setup_plausibility.json"
+        path = self._artifact_path("derived/setup_plausibility.json")
         if not path.is_file():
             if required:
                 self.add(

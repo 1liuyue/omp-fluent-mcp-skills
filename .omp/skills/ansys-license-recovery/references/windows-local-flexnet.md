@@ -4,15 +4,20 @@ This workstation's license endpoint is `1055@localhost`. `<Shared_Web_License_Se
 
 ## 1. Inventory
 
-Run from the project root. Evidence goes to `$RecoveryDir` when the parent supplied one, otherwise to `projects/$ProjectSlug/runs/license-recovery-<UTC>/`. Never write under the workspace `runs/` root. Do not print license keys or feature contents.
+Run from the project root. Evidence goes to `$RecoveryDir` when the parent supplied one, otherwise to `projects/$ProjectSlug/runs/<ProjectSlug>-license-<MMDD-HHmm>/`. Never write under the workspace `runs/` root. Do not print license keys or feature contents.
 
 ```powershell
 if (-not $RecoveryDir) {
   if (-not $ProjectSlug) {
-    throw 'Pass $RecoveryDir or $ProjectSlug. License evidence goes to projects/<slug>/runs/license-recovery-<UTC>, never the workspace runs/ root.'
+    throw 'Pass $RecoveryDir or $ProjectSlug. License evidence goes to projects/<slug>/runs/<ProjectSlug>-license-<MMDD-HHmm>, never the workspace runs/ root.'
   }
-  $stamp = [DateTime]::UtcNow.ToString('yyyyMMddTHHmmssZ')
-  $RecoveryDir = Join-Path (Get-Location) ("projects\$ProjectSlug\runs\license-recovery-$stamp")
+  $recoveryName = "$ProjectSlug-license-$(Get-Date -Format 'MMdd-HHmm')"
+  $RecoveryDir = Join-Path (Get-Location) ("projects\$ProjectSlug\runs\$recoveryName")
+  if (Test-Path -LiteralPath $RecoveryDir) {
+    $recoveryName = "$ProjectSlug-license-$(Get-Date -Format 'MMdd-HHmmss')"
+    $RecoveryDir = Join-Path (Get-Location) ("projects\$ProjectSlug\runs\$recoveryName")
+  }
+  if (Test-Path -LiteralPath $RecoveryDir) { throw "Recovery directory already exists: $RecoveryDir" }
 }
 $runDir = [System.IO.Path]::GetFullPath($RecoveryDir)
 $rootRuns = [System.IO.Path]::GetFullPath((Join-Path (Get-Location) 'runs'))
@@ -93,7 +98,8 @@ $lmgrdUp  = [bool]($text -match 'license server UP')
 $daemonUp = [bool]($text -match 'ansyslmd:\s*UP')
 $hostErr  = [bool]($text -match 'No valid hostids|Invalid host')
 $netErr   = [bool]($text -match 'Network connect to THIS_HOST failed|\(-95,\d+\)')
-$BRANCH = if (-not $lmgrdUp) { 'SERVICE_DOWN' }
+$BRANCH = if (-not $hostidMatch) { 'HOSTID_MISMATCH' }
+          elseif (-not $lmgrdUp) { 'SERVICE_DOWN' }
           elseif ($daemonUp) { 'ONLINE' }
           elseif ($hostErr -or $netErr) { 'DAEMON_EXITED' }
           else { 'UNKNOWN' }

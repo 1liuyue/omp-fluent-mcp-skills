@@ -6,7 +6,8 @@
 
 | 脚本 | 职责 |
 | --- | --- |
-| `check_all.py` | 一键全量自检（技能 lint、runs/layout 巡检、全部单测与 `verify_workspace.py`） |
+| `check_all.py` | 一键全量自检（技能/agent 文档 lint、runs/layout 巡检、全部单测与 `verify_workspace.py`） |
+| `check_agent_docs.py` | 校验 Skill 链接、图件模板/规范同步、agent 模型绑定与文档结构 |
 | `verify_workspace.py` | 项目输入哈希、代理契约、profile 与 `pyfluent-compat` MCP 握手验证（`--mcp-handshake` / `--sync-tools`） |
 | `audit_runs.py` | 巡检 `runs/`、`projects/*/runs/` 与顶层目录白名单（`--strict` / `layout --strict` / `clean-scratch`） |
 | `project_init.py` | 从 `projects/_template/` 创建隔离的新项目目录 |
@@ -25,7 +26,7 @@
 | `paraview_render.py` | 基于 `pvpython` 的 3D 体切片、流线与出版级离屏渲染 |
 | `pyfluent_legacy_shim.py` / `viz_live_probe.py` | 旧版 PyFluent 可视化接口导入兼容桩与自有实时会话平面/Scheme 探测 |
 | `mesh_inset_figure.py` | 网格局部放大插图（Zoomed Inset）出版级渲染组件 |
-| `caption_builder.py` / `caption_qc.py` / `publish_figure_pack.py` | 中英文双语学术图注自动构建、7 条图注规则质检与出版图包导出 |
+| `caption_builder.py` / `caption_qc.py` / `publish_figure_pack.py` | 中英文双语学术图注自动构建、9 条图注规则质检与出版图包导出 |
 
 ## 3. 离线 CFD 后处理与场算子（Post-Processing & CFF Operators）
 
@@ -45,6 +46,8 @@
 | --- | --- |
 | `parse_transcript.py` / `fluent_error_locator.py` | Fluent GBK/UTF-8 transcript 解析与报错/发散定位 |
 | `recovery_state_machine.py` / `review_to_contract.py` | 求解异常安全恢复状态机与多模型审查结论转契约 |
+| `migrate_run.py` | 将历史 revision 3 run 只读迁移到新 revision 4 目录，重算输入哈希并清空旧签认 |
+| `update_run_index.py` | 从现有 run 目录全量重建 `projects/<slug>/runs/INDEX.md` 人工索引 |
 | `sim_dashboard_server.py` / `solver_event_logger.py` / `solver_metrics_bus.py` | 本地仿真实时监控面板后端（前端 `web/sim-dashboard/` 不在本仓库分发）与事件总线 |
 
 ## 5. 新增代码放置规则

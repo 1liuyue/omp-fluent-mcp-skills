@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import re
 import sys
+from collections import namedtuple
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Mapping
@@ -22,24 +23,34 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from markdown_helpers import parse_sections, parse_table  # noqa: E402
 
 SCHEMA_VERSION = 4
-# Raise when a rule change can turn an old valid run invalid (2: PASS needs a
-# named approver; fallback conservation needs matching saved receipts.
-# 3: write-mode closure needs reviews/decision_audit_trail.md naming cfd-runner).
-CONTRACT_REVISION = 3
+# Bump when a rule change can invalidate old runs (4: versioned workflow steps and delegated authority).
+CONTRACT_REVISION = 4
 
-# Adapter inventory kinds shared by validate_run.py and lint.py. An MCP route
-# records the live tools/list; a direct client records its probed capabilities;
-# an offline reader records the metadata/fields/surfaces it can actually expose.
+# Adapter inventory kinds: live tools/list, probed client capabilities, or offline reader exposure.
 INVENTORY_KINDS = frozenset(
     {"mcp-tools-list", "client-capabilities", "offline-reader"}
 )
 
-# Run-record vocabularies. Every set is enumerated in references/templates.md
-# and cross-checked by lint.py; validate_run.py enforces them on run evidence.
+# Run-record vocabularies, enumerated in references/templates.md and enforced by validate_run.py.
 STATUSES = frozenset({"framed", "baselined", "executing", "verified", "delivered", "blocked"})
 CONCLUSION_LEVELS = frozenset({"verified", "documented", "unverified"})
+
+# Risk tiers preset premises (wall_bounded -> near_wall_dependence, reference_comparison -> numerical_claim).
+RISK_TIERS = frozenset({"fast", "engineering", "delivery"})
+TIER_PREMISE_PRESETS: dict[str, dict[str, bool]] = {
+    "fast": {"discretization_claim": False},
+    "engineering": {"near_wall_dependence": True, "numerical_claim": True},
+    "delivery": {"discretization_claim": True, "figures": True, "near_wall_dependence": True, "numerical_claim": True},
+}
+
 EVENT_PHASES = frozenset({"frame", "baseline", "execute", "verify", "decide", "recovery", "cleanup"})
-EVENT_STATUSES = frozenset({"success", "failed", "partial", "unknown"})
+TOOL_PHASES = frozenset({"frame", "mesh", "solve", "post", "audit"})
+EVIDENCE_LEVELS = frozenset({"L0", "L1", "L2", "L3", "L4a", "L4b", "Delivery"})
+STEP_APPROVALS = frozenset({"none", "write-grant", "physical-or-delegated-signoff"})
+MUTATING_CAPABILITIES = frozenset({"artifact-write", "mesh-write", "fluent-write"})
+RECOVERY_ROUTES = frozenset({"retry-readonly", "rollback-checkpoint", "return-L0", "request-human", "stop"})
+OWNER_ROLES = frozenset({"ai-orchestrator", "cfd-runner", "human-operator"})
+EVENT_STATUSES = frozenset({"success", "failed", "partial", "unknown", "blocked"})
 CHILD_STATUSES = frozenset({"PASS", "FAIL", "UNKNOWN", "BLOCKED"})
 ADAPTER_CAPABILITIES = frozenset({
     "live-solver",
@@ -56,7 +67,7 @@ REFERENCE_KINDS = frozenset({"official", "standard", "project", "task", "unverif
 LOCATIONS = frozenset({"face", "node", "cell", "mixed", "volume"})
 OPERATORS = frozenset({"<=", "<", ">=", ">", "==", "!=", "abs<=", "abs<", "between", "in"})
 INSPECTION_METHODS = frozenset(
-    {"operator-visual", "operator-review", "vision-model", "receipt-only"}
+    {"operator-visual", "operator-review", "vision-model", "delegated", "receipt-only"}
 )
 RESOURCE_LAYERS = frozenset({"host", "solver", "client", "post", "render", "unknown"})
 PROCESS_ROLES = frozenset({"solver", "mesher", "client", "post", "renderer", "db", "compare"})
@@ -66,8 +77,7 @@ RESOURCE_DECISIONS = frozenset({"continue", "restart-from-checkpoint", "block"})
 # Resources that can carry a declared abort threshold in run.json.limits.abort.
 RESOURCE_ABORT_METRICS = frozenset({"memory", "commit", "disk"})
 
-# Denominator modes shared with the flux-balance tool. ``reference`` is an
-# external positive scale; the other four are recomputed from signed surfaces.
+# Denominator modes: ``reference`` is an external scale; the rest recompute from signed surfaces.
 DENOMINATOR_MODES = frozenset({
     "total-inflow",
     "total-outflow",
@@ -75,17 +85,12 @@ DENOMINATOR_MODES = frozenset({
     "smallest-boundary",
     "reference",
 })
-# Where a conserved flux number came from. Conservation PASS accepts only
-# flux-report and dpf-reconstruction; a surface-integral receipt can reach
-# EVIDENCE-COMPLETE with an explicit precision disclosure but never PASS.
+# Conservation PASS accepts flux-report/dpf-reconstruction only; surface-integral caps at EVIDENCE-COMPLETE.
 FLUX_ACCURACY = frozenset({"flux-report", "surface-integral", "dpf-reconstruction"})
 CONSERVATION_PASS_ACCURACY = frozenset({"flux-report", "dpf-reconstruction"})
-CONSERVATION_EVIDENCE_ACCURACY = frozenset(
-    {"flux-report", "surface-integral", "dpf-reconstruction"}
-)
+CONSERVATION_EVIDENCE_ACCURACY = frozenset({"flux-report", "surface-integral", "dpf-reconstruction"})
 
-# Required-key contracts for run.json blocks. lint.py compares the template
-# example against these; validate_run.py rejects any missing key.
+# Required-key contracts for run.json blocks; validate_run.py rejects any missing key.
 RUN_KEYS = (
     "schema_version",
     "run_id",
@@ -136,6 +141,7 @@ PROFILE_KEYS = ("id", "fingerprint")
 PACKAGE = Path(__file__).resolve().parents[1]
 GATES_PATH = PACKAGE / "references" / "gates.md"
 MODES_PATH = PACKAGE / "references" / "modes.md"
+STEPS_PATH = PACKAGE / "references" / "steps.md"
 
 _SEPARATOR = re.compile(r":?-{3,}:?")
 _GATE_COLUMNS = ("id", "gate", "premise id", "pass criterion", "minimum evidence")
@@ -144,12 +150,9 @@ _GROUP_COLUMNS = ("group", "members")
 _VERDICT_COLUMNS = ("verdict", "meaning", "allowed transition")
 _MODE_COLUMNS = ("mode", "minimum gates")
 _PRECONDITION_COLUMNS = ("mode", "baseline precondition")
-
-
+_STEP_COLUMNS = ("id", "lifecycle phase", "tool phases", "evidence levels", "input roles", "evidence", "gates", "approval", "mutating capabilities", "recovery route", "completion predicate", "owner role")
 class ContractError(ValueError):
     """Raised when the package's Markdown gate contract is malformed."""
-
-
 @dataclass(frozen=True)
 class Gate:
     """One gate definition parsed from ``references/gates.md``."""
@@ -159,13 +162,13 @@ class Gate:
     premise_id: str
     criterion: str
     evidence: str
-
-
+Step = namedtuple("Step", "id lifecycle_phase tool_phases evidence_levels input_roles evidence gates approval mutating recovery completion owner")
 @dataclass(frozen=True)
 class Contract:
-    """Parsed gate, premise, verdict and mode contract."""
+    """Parsed gate, premise, verdict, mode and workflow-step contract."""
 
     gates: dict[str, Gate]
+    steps: dict[str, Step]
     premises: dict[str, str]
     groups: dict[str, frozenset[str]]
     mode_floors: dict[str, frozenset[str]]
@@ -200,27 +203,17 @@ class Contract:
             raise ContractError(
                 f"unknown mode {mode!r}; known modes: {sorted(self.mode_floors)}"
             ) from exc
-
-
 def strip_code(cell: str) -> str:
     """Remove Markdown code ticks and surrounding whitespace from a cell."""
     return cell.strip().strip("`").strip()
-
-
 def normalize_id(text: str) -> str:
     """Normalize a display gate name into the contract id form."""
     text = strip_code(text).lower().replace("&", " and ")
     return re.sub(r"[^a-z0-9]+", "_", text).strip("_")
-
-
 def _cells(line: str) -> list[str]:
     return [cell.strip() for cell in line.strip().strip("|").split("|")]
-
-
 def _sections(text: str) -> dict[str, list[str]]:
     return parse_sections(text)
-
-
 def _section_lines(sections: Mapping[str, list[str]], prefix: str, source: str) -> list[str]:
     matches = [name for name in sections if name.lower().startswith(prefix.lower())]
     if len(matches) != 1:
@@ -228,8 +221,6 @@ def _section_lines(sections: Mapping[str, list[str]], prefix: str, source: str) 
             f"{source}: expected one '## {prefix}' section, found {matches or 'none'}"
         )
     return sections[matches[0]]
-
-
 def _table(
     lines: list[str], columns: tuple[str, ...], source: str
 ) -> list[dict[str, str]]:
@@ -237,12 +228,8 @@ def _table(
         return parse_table(lines, columns, source=source)
     except ValueError as exc:
         raise ContractError(str(exc)) from exc
-
-
 def _split_items(text: str) -> list[str]:
     return [item for item in re.split(r"[,\s+]+", text.strip()) if item]
-
-
 def parse_gates(text: str) -> dict[str, Gate]:
     """Parse the core and conditional gate tables into id-keyed definitions."""
     sections = _sections(text)
@@ -268,8 +255,6 @@ def parse_gates(text: str) -> dict[str, Gate]:
     if not gates:
         raise ContractError("gates.md: no gates parsed")
     return gates
-
-
 def parse_premises(text: str) -> dict[str, str]:
     """Parse the premise detection table into premise id -> detection rule."""
     sections = _sections(text)
@@ -289,8 +274,6 @@ def parse_premises(text: str) -> dict[str, str]:
     if not premises:
         raise ContractError("gates.md: no premises parsed")
     return premises
-
-
 def parse_groups(text: str, gates: Mapping[str, Gate]) -> dict[str, frozenset[str]]:
     """Parse named gate groups; members must resolve to known gate ids."""
     sections = _sections(text)
@@ -312,8 +295,6 @@ def parse_groups(text: str, gates: Mapping[str, Gate]) -> dict[str, frozenset[st
     if not groups:
         raise ContractError("gates.md: no gate groups parsed")
     return groups
-
-
 def parse_verdicts(text: str) -> tuple[str, ...]:
     """Parse the verdict state machine in table order."""
     sections = _sections(text)
@@ -326,8 +307,6 @@ def parse_verdicts(text: str) -> tuple[str, ...]:
     if not values or len(set(values)) != len(values):
         raise ContractError("gates.md: verdict table is empty or has duplicates")
     return values
-
-
 def parse_dependency(text: str, gates: Mapping[str, Gate]) -> tuple[tuple[str, ...], ...]:
     """Parse the backticked dependency chain into ordered peer stages.
 
@@ -354,8 +333,6 @@ def parse_dependency(text: str, gates: Mapping[str, Gate]) -> tuple[tuple[str, .
     if unknown:
         raise ContractError(f"gates.md: dependency order names unknown gates {unknown}")
     return tuple(stages)
-
-
 def parse_modes(
     text: str,
     gates: Mapping[str, Gate],
@@ -403,8 +380,24 @@ def parse_modes(
             raise ContractError(f"modes.md: empty precondition for {mode!r}")
         preconditions[mode] = text_value
     return floors, preconditions
-
-
+def parse_steps(text: str) -> dict[str, Step]:
+    """Parse the workflow-step table into id-keyed definitions."""
+    rows = _table(_section_lines(_sections(text), "Steps", "steps.md"), _STEP_COLUMNS, "steps.md")
+    steps: dict[str, Step] = {}
+    for row in rows:
+        step_id = strip_code(row["id"])
+        if not re.fullmatch(r"[a-z][a-z0-9_]*", step_id) or step_id in steps:
+            raise ContractError(f"steps.md: invalid or duplicate step id {step_id!r}")
+        steps[step_id] = Step(
+            step_id, strip_code(row["lifecycle phase"]), tuple(_split_items(row["tool phases"])),
+            tuple(_split_items(row["evidence levels"])), tuple(_split_items(row["input roles"])),
+            tuple(_split_items(row["evidence"])), tuple(_split_items(row["gates"])),
+            strip_code(row["approval"]), tuple(_split_items(row["mutating capabilities"])),
+            strip_code(row["recovery route"]), strip_code(row["completion predicate"]), strip_code(row["owner role"]),
+        )
+    if not steps:
+        raise ContractError("steps.md: no steps parsed")
+    return steps
 def validate_contract(contract: Contract) -> list[str]:
     """Return every cross-reference problem in a parsed contract."""
     problems: list[str] = []
@@ -463,23 +456,43 @@ def validate_contract(contract: Contract) -> list[str]:
     for required in ("PASS", "N/A"):
         if required not in contract.verdicts:
             problems.append(f"gates.md: verdict table lacks {required!r}")
+    for step in contract.steps.values():
+        checks = (
+            ((step.lifecycle_phase,), EVENT_PHASES - {"recovery", "cleanup"}, "lifecycle phase"),
+            ((step.approval,), STEP_APPROVALS, "approval"),
+            ((step.recovery,), RECOVERY_ROUTES, "recovery route"),
+            ((step.owner,), OWNER_ROLES, "owner role"),
+            (step.tool_phases, TOOL_PHASES, "tool phase"),
+            (step.evidence_levels, EVIDENCE_LEVELS, "evidence level"),
+            (step.mutating, MUTATING_CAPABILITIES, "mutating capability"),
+            (step.gates, set(gates), "gate"),
+        )
+        for values, allowed, label in checks:
+            if unknown := sorted(set(values) - allowed):
+                problems.append(f"steps.md: {step.id!r} has unknown {label} {unknown}")
+        if not step.input_roles or not step.evidence or not step.completion:
+            problems.append(f"steps.md: {step.id!r} has empty input, evidence or completion")
+    covered = {gate for step in contract.steps.values() for gate in step.gates}
+    if missing := sorted(set(gates) - covered):
+        problems.append(f"steps.md: gates not covered by any step {missing}")
     return problems
-
-
 def load_contract(
     gates_path: Path = GATES_PATH,
     modes_path: Path = MODES_PATH,
+    steps_path: Path = STEPS_PATH,
 ) -> Contract:
     """Read and validate the Markdown contract; raise on any inconsistency."""
     try:
         gates_text = gates_path.read_text(encoding="utf-8")
         modes_text = modes_path.read_text(encoding="utf-8")
+        steps_text = steps_path.read_text(encoding="utf-8")
     except OSError as exc:
         raise ContractError(f"cannot read gate contract: {exc}") from exc
 
     gates = parse_gates(gates_text)
     contract = Contract(
         gates=gates,
+        steps=parse_steps(steps_text),
         premises=parse_premises(gates_text),
         groups=parse_groups(gates_text, gates),
         mode_floors={},
@@ -490,6 +503,7 @@ def load_contract(
     floors, preconditions = parse_modes(modes_text, gates, contract.groups)
     contract = Contract(
         gates=contract.gates,
+        steps=contract.steps,
         premises=contract.premises,
         groups=contract.groups,
         mode_floors=floors,
@@ -501,54 +515,34 @@ def load_contract(
     if problems:
         raise ContractError("; ".join(problems))
     return contract
-
-
 _DEFAULT: Contract | None = None
-
-
 def default_contract() -> Contract:
     """Return the package contract, parsed once per process."""
     global _DEFAULT
     if _DEFAULT is None:
         _DEFAULT = load_contract()
     return _DEFAULT
-
-
 def gate_ids(contract: Contract | None = None) -> tuple[str, ...]:
     """Return every declared gate id in sorted order."""
     return tuple(sorted((contract or default_contract()).gates))
-
-
 def premise_ids(contract: Contract | None = None) -> tuple[str, ...]:
     """Return every conditional premise id in sorted order."""
     return tuple(sorted((contract or default_contract()).premises))
-
-
 def gate_groups(contract: Contract | None = None) -> dict[str, frozenset[str]]:
     """Return named gate groups as a copy."""
     return dict((contract or default_contract()).groups)
-
-
 def verdicts(contract: Contract | None = None) -> tuple[str, ...]:
     """Return the verdict state machine in declared order."""
     return (contract or default_contract()).verdicts
-
-
 def dependency_order(contract: Contract | None = None) -> tuple[str, ...]:
     """Return the blocking order flattened from the peer stages."""
     return (contract or default_contract()).dependency_order
-
-
 def mode_preconditions(contract: Contract | None = None) -> dict[str, str]:
     """Return mode -> baseline precondition as a copy."""
     return dict((contract or default_contract()).mode_preconditions)
-
-
 def mode_floor(mode: str, contract: Contract | None = None) -> frozenset[str]:
     """Return the minimum declared gate set for one mode."""
     return (contract or default_contract()).floor(mode)
-
-
 def gates_for_premises(
     premises: Mapping[str, bool | None],
     contract: Contract | None = None,
@@ -571,8 +565,6 @@ def gates_for_premises(
         if premises.get(gate.premise_id) is not False:
             required.add(gate.id)
     return frozenset(required)
-
-
 def required_gates(
     mode: str,
     premises: Mapping[str, bool | None],
@@ -581,3 +573,9 @@ def required_gates(
     """Return the mode floor union every premise-triggered gate."""
     contract = contract or default_contract()
     return contract.floor(mode) | gates_for_premises(premises, contract)
+def tier_premises(tier: str, premises: Mapping[str, bool | None], contract: Contract | None = None) -> dict[str, bool | None]:
+    """Return premises with a risk tier's preset applied to declared premises."""
+    contract = contract or default_contract()
+    if tier not in RISK_TIERS:
+        raise ContractError(f"unknown tier {tier!r}; choose from {sorted(RISK_TIERS)}")
+    return {**premises, **{k: v for k, v in TIER_PREMISE_PRESETS[tier].items() if k in contract.premises}}

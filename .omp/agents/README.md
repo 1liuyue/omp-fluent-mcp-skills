@@ -11,11 +11,21 @@
 
 | Agent | 模型与推理档位 | Fluent 会话权限 | 交接输出 |
 | --- | --- | --- | --- |
-| `cfd-pre-checker` | GPT-6.1-sol · `high` | 只读探针，禁 `run_code` | `reviews/01-precheck-handoff.{json,md}` |
-| `cfd-generator` | Xiaomi MiMo V2.6 Pro · `high` | 只读 API 发现 + `validate_code` | `reviews/02-proposal-handoff.{json,md}` |
-| `cfd-runner` | Xiaomi MiMo V2.6 Pro · `medium` | **唯一独占** `connect`/`run_code`/`disconnect` | `reviews/03-execution-r{k}-handoff.{json,md}` |
-| `cfd-corrector` | GPT-6.1-sol · `xhigh` | 只读证据 + `validate_code` | `reviews/04-correction-r{k}-handoff.{json,md}` |
-| `cfd-final-reviewer` | GPT-6.2-sol · `xhigh`，支持图片输入 | 只读证据 + 图像审阅 + 校验脚本 | `reviews/99-final-review.{json,md}` |
+| `cfd-pre-checker` | `@cfd_analysis` · `high` | 只读探针，禁 `run_code` | `reviews/01-precheck-handoff.{json,md}` |
+| `cfd-generator` | `@cfd_execution` · `high` | 只读 API 发现 + `validate_code` | `reviews/02-proposal-handoff.{json,md}` |
+| `cfd-runner` | `@cfd_execution` · `medium` | **唯一独占** `connect`/`run_code`/`disconnect` | `reviews/03-execution-r{k}-handoff.{json,md}` |
+| `cfd-corrector` | `@cfd_analysis` · `xhigh` | 只读证据 + `validate_code` | `reviews/04-correction-r{k}-handoff.{json,md}` |
+| `cfd-final-reviewer` | `@cfd_final_review` · `xhigh` | 只读证据 + 图像审阅 + 校验脚本 | `reviews/99-final-review.{json,md}` |
+
+## Handoff Schema
+
+`review_archive.py` 是机器校验者；所有角色共用以下接口，不再各自复制字段表。
+
+- 每条 `findings[]`：`id`、`severity`（`blocker|major|minor|info`）、`claim`、`evidence_path`、`action_required`，全部为非空字符串。
+- 每条 `decisions[]`：`id`、`topic`、`proposal`、`status`（`proposed|approved|rejected|revised|escalated-to-human`）、`rationale`，全部为非空字符串。
+- `actor.fresh_context` 必须为 `true`；`upstream_handoff.sha256` 必须与上游文件匹配。
+- Markdown 与 JSON 叙述字段默认中文；代码、路径、字段名、命令与枚举保留原文。
+- 多模型终审最高给出 `recommend-evidence-complete`（对应机械天花板 `EVIDENCE-COMPLETE`），绝不越权替代具名人工 `PASS`。
 
 ## 留存与人工复审
 
@@ -27,9 +37,6 @@
 ```
 
 自动产出并校验：
-- `projects/<slug>/runs/<run-id>/reviews/review_summary.json`（结构化索引与交接链 `sha256` 校验结果）
-- `projects/<slug>/runs/<run-id>/reviews/decision_audit_trail.md`（中文决策留痕文档：汇总终审结论、模型分工矩阵、关键决策与分歧时间线、人工复审签核清单）
 
-> 字段强校验与中文终审：`review_archive.py` 强制校验每条 `findings`（`id`/`severity`/`claim`/`evidence_path`/`action_required`）与 `decisions`（`id`/`topic`/`proposal`/`status`/`rationale`）非空字段，默认配合中文终审汇报 `99-final-review.md` 与中文 `decision_audit_trail.md`。
-
-> 门禁约束：多模型终审最高给出 `recommend-evidence-complete`（对应机械天花板 `EVIDENCE-COMPLETE`），绝不越权替代具名人工 `PASS`。
+- `projects/<slug>/runs/<run-id>/.evidence/reviews/review_summary.json`（结构化索引与交接链 `sha256` 校验结果）
+- `projects/<slug>/runs/<run-id>/.evidence/reviews/decision_audit_trail.md`（中文决策留痕文档：汇总终审结论、模型分工矩阵、关键决策与分歧时间线、人工复审签核清单）

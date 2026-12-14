@@ -5,8 +5,6 @@ import re
 from typing import Any
 
 _SEPARATOR = re.compile(r":?-{3,}:?")
-
-
 def parse_sections(text: str) -> dict[str, list[str]]:
     """Return a mapping of section heading → body lines."""
     sections: dict[str, list[str]] = {}
@@ -18,8 +16,6 @@ def parse_sections(text: str) -> dict[str, list[str]]:
         elif current is not None:
             sections[current].append(line)
     return sections
-
-
 def section_lines(
     sections: dict[str, list[str]], prefix: str, source: str = ""
 ) -> list[str]:
@@ -33,8 +29,6 @@ def section_lines(
             f"{source}: expected one '## {prefix}' section, found {matches or 'none'}"
         )
     return sections[matches[0]]
-
-
 def section(text: str, prefix: str) -> list[str]:
     """Return body lines of the first section whose heading starts with *prefix*."""
     lines: list[str] = []
@@ -46,8 +40,6 @@ def section(text: str, prefix: str) -> list[str]:
         if active:
             lines.append(line)
     return lines
-
-
 def parse_table(
     lines: list[str], columns: tuple[str, ...], source: str = ""
 ) -> list[dict[str, str]]:
@@ -81,8 +73,6 @@ def parse_table(
     if header is None:
         raise ValueError(f"{source}: no table found under the expected section")
     return rows
-
-
 def strip_cell(value: str) -> str:
     """Strip whitespace and surrounding backticks from a table cell."""
     return value.strip().strip("`").strip()

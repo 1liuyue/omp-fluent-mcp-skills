@@ -1,16 +1,16 @@
 ---
 name: fluent-data-offline
-description: Extract, inspect, reduce, or inject Fluent field and offline case/data assets. Use for FieldData vs SolutionVariableData (SVAR) routing, functional Reductions, zero-license CaseFile/DataFile/FileSession reads, ExpressionBuilder static expressions, CaseSnapshot transfer, PrePost read-only sessions, and VariableCatalog/Quantity unit safety.
+description: Standalone Fluent field and offline case/data work. Use to inspect, extract, reduce, compare, transfer, or inject data; route FieldData vs SolutionVariableData (SVAR); perform zero-license CaseFile/DataFile/FileSession reads, reductions, expressions, snapshots, PrePost inspection, and unit-safe reads/writes.
 ---
 
 # Fluent Data & Offline Workflows
 
-Use this skill whenever a task focuses on **reading, reducing, comparing, transferring, or injecting Fluent data** without requiring full simulation-lifecycle ceremony. For formal solves, setup/mesh mutations, or full 5-phase evidence gates, pair with `fluent-sim-flow`.
+Use this skill for standalone data work. For formal solves, setup/mesh mutations, or full lifecycle evidence gates, pair with `fluent-sim-flow`.
 
 ## Core Routing Rules
 
 1. **Cheapest route first**: zero-license `CaseFile` + `DataFile` (milliseconds, includes `rp_vars`, `config_vars`, parameters, `flow-time`, multiphase & cell/face variable lists) → `FileSession` → live `PrePost` read-only session → full Solver session.
-2. **Physical read-only lock**: when a live Fluent session is needed purely for inspection or post-processing, prefer `PrePost` mode (`FluentMode.PRE_POST`) so iteration and solver mutation are physically blocked.
+2. **Physical read-only lock**: when a live Fluent session is needed purely for inspection or post-processing, prefer the `PrePost` session route in `references/data-and-offline.md` so iteration and solver mutation are physically blocked.
 3. **Canonical field & unit discipline**:
    - Prefer `ansys.units.variable_descriptor.VariableCatalog` across `FieldData`, `Reduction`, `SolutionVariableData`, and `ReportDefinitions` instead of ad-hoc string aliases.
    - Use `state_with_units()`, `as_quantity()`, and `ansys.units.Quantity` (or `(value, unit)` tuples) for unit-safe reads/writes; never mix TUI session units with Settings SI units without explicit conversion.

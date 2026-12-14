@@ -22,14 +22,6 @@
 | `vector_streamline` | `case_label`, `variable`, `units`, `selection`, `time_set`, `renderer`, `dpi` | 稳态流线严禁称为瞬态迹线；Q 准则须标明 Raw Q / 归一化口径与单位 $\text{s}^{-2}$ |
 | `xy` | `case_label`, `x_label`, `x_units`, `y_label`, `y_units`, `series_sources`, `renderer`, `dpi` | 多系列须具备灰度可辨的线型 + 标记组合；GCI 图须标注 $r_{21}, r_{32}, p, F_s$ |
 
-## 4. 机械质检规则（`scripts/caption_qc.py`）
+## 4. 机械质检
 
-- `QC-1`（`FAIL`）：禁止 `.cas.h5` / `.dat.h5` / `.msh` 或本地绝对路径泄漏到出版图注或图内标题。
-- `QC-2`（`FAIL`）：`manifest` 声明的子图标号集合必须与题注中的 `(a)`/`(b)` 标号集合完全一致。
-- `QC-3`（`FAIL`）：物理量缺单位或同批图件混用 `[unit]` 与 `(unit)` 括号体例。
-- `QC-4`（`FAIL`）：压力图缺表压/绝压口径；稳态流线误称瞬态迹线。
-- `QC-5`（`FAIL`）：同一 `comparison_group` 内各图 `display_range` 不一致，或题注未写明共享色标范围。
-- `QC-6`（`FAIL`）：题注渲染器描述与回执 `renderer` 冲突（禁止宿主侧渲染冒充 `solver-native`）。
-- `QC-7`（`WARN`）：出现未量化主观越权词（如“高度一致”、“完美吻合”、“证明已收敛”、“obviously”等）。
-
-> 机械质检通过仅构成 `EVIDENCE-COMPLETE` 证据链的一部分，物理与交付 `PASS` 仍需人工开图核查与具名批准。
+`scripts/caption_qc.py` 执行 QC-1–QC-9，测试见 `tests/test_caption_pipeline.py`；规则以代码与测试为准，本文不再复制判据。机械质检通过仅构成 `EVIDENCE-COMPLETE` 证据链的一部分，物理与交付 `PASS` 仍需人工开图核查与具名批准。
