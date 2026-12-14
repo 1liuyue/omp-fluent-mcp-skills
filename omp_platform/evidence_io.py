@@ -371,6 +371,145 @@ def write_derived_json(run_dir: str | Path, filename: str, payload: Any) -> Path
     return atomic_write_json(derived_evidence_path(run_dir, filename), payload)
 
 
+_SAFE_RECEIPT_CHARS = frozenset(
+    "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_.-"
+)
+
+
+class ReceiptConflictError(ValueError):
+    """Structured error raised when a receipt ID already holds different content."""
+
+    error_code = "receipt_conflict"
+
+    def __init__(
+        self,
+        receipt_id: str,
+        existing_path: str,
+        *,
+        existing_sha256: str | None = None,
+        message: str | None = None,
+    ) -> None:
+        self.receipt_id = receipt_id
+        self.existing_path = existing_path
+        self.existing_sha256 = existing_sha256
+        self.error = {
+            "status": "error",
+            "error_code": self.error_code,
+            "receipt_id": receipt_id,
+            "existing_path": existing_path,
+            **({"existing_sha256": existing_sha256} if existing_sha256 else {}),
+            "message": message
+            or (
+                f"receipt {receipt_id!r} already exists with different content at "
+                f"{existing_path}"
+            ),
+        }
+        super().__init__(self.error["message"])
+
+
+def _tool_slug(tool: str) -> str:
+    slug = "".join(char if char in _SAFE_RECEIPT_CHARS else "-" for char in str(tool))
+    return slug.strip(".-")[:40].strip(".-") or "tool"
+
+
+def _receipt_id(value: str) -> str:
+    if (
+        not isinstance(value, str)
+        or not value
+        or value.startswith(".")
+        or len(value) > 120
+        or any(char not in _SAFE_RECEIPT_CHARS for char in value)
+    ):
+        raise ValueError(f"receipt_id must be a safe plain filename, got {value!r}")
+    return value
+
+
+def _canonical_receipt(
+    payload: Any,
+    *,
+    tool: str,
+    receipt_id: str | None,
+    ephemeral: bool,
+) -> tuple[str, str]:
+    """Return the stable receipt ID and deterministic strict-JSON body."""
+    if not isinstance(payload, dict):
+        raise ValueError("receipt payload must be a JSON object")
+    import hashlib
+
+    identity = json.dumps(
+        {"tool": tool, "payload": payload, "ephemeral": bool(ephemeral)},
+        ensure_ascii=False,
+        sort_keys=True,
+        separators=(",", ":"),
+        allow_nan=False,
+    )
+    digest = hashlib.sha256(identity.encode("utf-8")).hexdigest()
+    rid = (
+        _receipt_id(receipt_id)
+        if receipt_id is not None
+        else f"receipt-{_tool_slug(tool)}-{digest[:16]}"
+    )
+    body = {**payload, "tool": tool, "receipt_id": rid, "ephemeral": bool(ephemeral)}
+    text = (
+        json.dumps(body, ensure_ascii=False, sort_keys=True, allow_nan=False, indent=2)
+        + "\n"
+    )
+    return rid, text
+
+
+def ephemeral_receipt_dir() -> Path:
+    """Process-private receipt home for receipts with no run; never formal evidence."""
+    override = os.environ.get("OMP_EPHEMERAL_RECEIPT_DIR")
+    if override:
+        return Path(override).expanduser().resolve()
+    return Path(tempfile.gettempdir()) / f"omp-evidence-ephemeral-{os.getpid()}"
+
+
+def commit_ephemeral_receipt(
+    payload: Any,
+    *,
+    tool: str,
+    receipt_id: str | None = None,
+) -> dict[str, Any]:
+    """Persist an explicitly ephemeral receipt outside any run directory."""
+    rid, text = _canonical_receipt(
+        payload, tool=tool, receipt_id=receipt_id, ephemeral=True
+    )
+    data = text.encode("utf-8")
+    directory = ephemeral_receipt_dir()
+    target = directory / f"{rid}.json"
+    if target.exists():
+        if target.is_file() and target.read_bytes() == data:
+            return {
+                "receipt_id": rid,
+                "canonical_id": rid,
+                "path": str(target),
+                "physical_path": str(target),
+                "locator": str(target),
+                "sha256": _sha256_file(target),
+                "result_version": None,
+                "ephemeral": True,
+                "duplicate": True,
+            }
+        existing_sha = _sha256_file(target) if target.is_file() else None
+        raise ReceiptConflictError(
+            rid, str(target), existing_sha256=existing_sha
+        )
+    directory.mkdir(parents=True, exist_ok=True)
+    _atomic_write_text(target, text)
+    return {
+        "receipt_id": rid,
+        "canonical_id": rid,
+        "path": str(target),
+        "physical_path": str(target),
+        "locator": str(target),
+        "sha256": _sha256_file(target),
+        "result_version": None,
+        "ephemeral": True,
+        "duplicate": False,
+    }
+
+
 class RunArtifactStore:
     """Single writer for every artifact that belongs to one resolved run directory.
 
@@ -561,6 +700,120 @@ class RunArtifactStore:
             "sha256": entry["sha256"],
             "result_version": target_version,
             "canonical_id": canonical_id,
+        }
+
+    def commit_receipt(
+        self,
+        payload: Any,
+        *,
+        tool: str,
+        receipt_id: str | None = None,
+        producer: str | None = None,
+        step: str = "receipt",
+        sources: Iterable[str] = (),
+        metric_ids: Iterable[str] = (),
+        units: str = "1",
+        ephemeral: bool = False,
+    ) -> dict[str, Any]:
+        """Commit an immutable versioned receipt and register manifest/outputs.
+
+        The receipt ID is a stable content hash unless the caller supplies one.
+        Re-submitting identical content returns the existing receipt without
+        overwriting it; reusing an ID for different content raises a structured
+        :class:`ReceiptConflictError` and leaves the original bytes untouched.
+        Ephemeral receipts are marked as such and never touch run evidence.
+        """
+        if self.layout.legacy:
+            raise ValueError("legacy runs are read-only; commit_receipt is unavailable")
+        if ephemeral:
+            return commit_ephemeral_receipt(payload, tool=tool, receipt_id=receipt_id)
+        rid, text = _canonical_receipt(
+            payload, tool=tool, receipt_id=receipt_id, ephemeral=False
+        )
+        data = text.encode("utf-8")
+        manifest = self.layout.load_manifest()
+        artifacts = manifest.get("artifacts") if isinstance(manifest.get("artifacts"), dict) else {}
+        existing = artifacts.get(rid)
+        if existing is not None:
+            existing_rel = str(existing.get("path") or "")
+            existing_target = (self.run_dir / existing_rel).resolve()
+            try:
+                existing_target.relative_to(self.run_dir)
+            except ValueError as exc:
+                raise ValueError(
+                    f"manifest receipt path escapes run_dir: {existing_rel!r}"
+                ) from exc
+            if not existing_target.is_file():
+                raise ValueError(
+                    f"manifest receipt {rid!r} points to missing evidence: {existing_rel!r}"
+                )
+            if existing_target.read_bytes() != data:
+                raise ReceiptConflictError(
+                    rid,
+                    existing_rel,
+                    existing_sha256=_sha256_file(existing_target),
+                )
+            return {
+                "receipt_id": rid,
+                "canonical_id": rid,
+                "path": existing_rel,
+                "physical_path": existing_rel,
+                "locator": f"raw/{rid}.json",
+                "sha256": _sha256_file(existing_target),
+                "result_version": existing.get("result_version") or self.layout.current_version,
+                "ephemeral": False,
+                "duplicate": True,
+            }
+
+        locator = f"raw/{rid}.json"
+        physical = self.path_for(locator)
+        duplicate = False
+        if physical.exists():
+            if not physical.is_file() or physical.read_bytes() != data:
+                existing_sha = _sha256_file(physical) if physical.is_file() else None
+                raise ReceiptConflictError(
+                    rid,
+                    physical.relative_to(self.run_dir).as_posix(),
+                    existing_sha256=existing_sha,
+                )
+            duplicate = True
+        else:
+            physical.parent.mkdir(parents=True, exist_ok=True)
+            _atomic_write_text(physical, text)
+
+        physical_rel = physical.relative_to(self.run_dir).as_posix()
+        effective_producer = producer or tool
+        output_entry: dict[str, Any] = {
+            "kind": "report",
+            "path": physical_rel,
+            "producer": effective_producer,
+            "sources": list(sources),
+            "metric_ids": list(metric_ids),
+            "units": units,
+            "inspected": False,
+        }
+        self._persist_output(output_entry)
+        self._outputs.append(output_entry)
+        entry = self.layout.register_artifact(
+            rid,
+            locator,
+            kind="receipt",
+            step=step,
+            producer=effective_producer,
+            sources=sources,
+            inspected=False,
+            version=self.layout.current_version,
+        )
+        return {
+            "receipt_id": rid,
+            "canonical_id": rid,
+            "path": physical_rel,
+            "physical_path": physical_rel,
+            "locator": locator,
+            "sha256": entry["sha256"],
+            "result_version": entry["result_version"],
+            "ephemeral": False,
+            "duplicate": duplicate,
         }
 
     def _persist_output(self, entry: dict[str, Any]) -> None:

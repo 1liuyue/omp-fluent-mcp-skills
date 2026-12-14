@@ -14,8 +14,10 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
+import os
 import shutil
 import sys
+import tempfile
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
@@ -26,6 +28,33 @@ if __package__ in (None, "") and str(Path(__file__).resolve().parent) not in sys
 from gate_table import (  # noqa: E402
     CONTRACT_REVISION, RISK_TIERS, SCHEMA_VERSION, STEPS_PATH, default_contract, required_gates, tier_premises,
 )
+
+def _write_bootstrap(files: list[tuple[Path, str]]) -> None:
+    """Stage every bootstrap file, then replace all; roll back on any failure."""
+    staged: list[tuple[Path, str]] = []
+    backups: dict[Path, bytes | None] = {}
+    try:
+        for path, text in files:
+            if path.exists() and not path.is_file():
+                raise IsADirectoryError(str(path))
+            backups[path] = path.read_bytes() if path.is_file() else None
+            path.parent.mkdir(parents=True, exist_ok=True)
+            fd, tmp = tempfile.mkstemp(prefix=f".{path.name}.", suffix=".tmp", dir=path.parent)
+            staged.append((path, tmp))
+            with os.fdopen(fd, "w", encoding="utf-8", newline="\n") as handle:
+                handle.write(text); handle.flush(); os.fsync(handle.fileno())
+        for path, tmp in staged:
+            os.replace(tmp, path)
+    except BaseException:
+        for _path, tmp in staged:
+            if os.path.exists(tmp):
+                os.unlink(tmp)
+        for path, backup in backups.items():
+            if backup is None and path.is_file():
+                path.unlink()
+            elif backup is not None:
+                path.write_bytes(backup)
+        raise
 
 # Conservative starter premises by mode. Undetermined premises stay null so
 # required_gates() remains fail-closed until baseline inspection proves false.
@@ -176,7 +205,7 @@ def init_run(
             raise ValueError("adapter probe JSON must contain non-empty 'tool_names' or 'inventory_names'")
         dest_rel = ".evidence/v1/receipts/probe-adapter.json"
         dest_path = target / dest_rel
-        dest_path.write_text(probe_src.read_text(encoding="utf-8"), encoding="utf-8")
+        _write_bootstrap([(dest_path, probe_src.read_text(encoding="utf-8"))])
         adapters.append(
             {
                 "id": adapter_capability,
@@ -318,13 +347,15 @@ def init_run(
     }
 
     evidence = target / ".evidence"
-    (evidence / "run.json").write_text(json.dumps(run_record, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
-    (evidence / "gates.json").write_text(json.dumps(gates_doc, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
-    (evidence / "outputs.json").write_text(json.dumps(outputs_doc, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
-    (evidence / "events.jsonl").write_text(json.dumps(init_event, ensure_ascii=False) + "\n", encoding="utf-8")
-    (evidence / "current.json").write_text(json.dumps({"schema": "run-layout/1", "result_version": "v1", "signoff_status": "pending-signoff", "updated_utc": now}, indent=2) + "\n", encoding="utf-8")
-    (evidence / "manifest.json").write_text(json.dumps({"schema": "run-layout/1", "run_name": target.name, "contract_revision": CONTRACT_REVISION, "current": {"result_version": "v1", "signoff_status": "pending-signoff"}, "artifacts": {}}, indent=2) + "\n", encoding="utf-8")
-    (target / "README.md").write_text(f"# 本轮仿真\n\n## 1. 本轮任务与授权\n\n- 任务：{run_record['objective']['decision']}\n- 模式：{mode}\n- 授权：尚未授予 Permission Grant；写操作前必须重新询问。\n\n## 2. 输入文件与 SHA-256\n\n" + "".join(f"- `{item['role']}`: `{item['path']}` (sha256 `{item['sha256']}`)\n" for item in input_records) + f"\n## 3. 完整仿真设置\n\n```json\n{json.dumps({'physics': run_record['physics'], 'limits': run_record['limits'], 'premises': run_record['premises'], 'metrics': run_record['metrics'], 'criteria': run_record['criteria']}, ensure_ascii=False, indent=2)}\n```\n\n## 4. 执行记录\n\n尚未执行。\n\n## 5. 结果摘要\n\n尚未产生结果。\n\n## 6. 证据索引\n\n- `.evidence/run.json`\n- `.evidence/manifest.json`\n- `.evidence/current.json`\n\n## 7. 偏差与未验证项\n\n- 所有门禁尚未评估。\n\n## 8. 签核\n\n`pending-signoff`\n", encoding="utf-8")
+    _write_bootstrap([
+        (evidence / "run.json", json.dumps(run_record, ensure_ascii=False, indent=2, allow_nan=False) + "\n"),
+        (evidence / "gates.json", json.dumps(gates_doc, ensure_ascii=False, indent=2, allow_nan=False) + "\n"),
+        (evidence / "outputs.json", json.dumps(outputs_doc, ensure_ascii=False, indent=2, allow_nan=False) + "\n"),
+        (evidence / "events.jsonl", json.dumps(init_event, ensure_ascii=False, allow_nan=False) + "\n"),
+        (evidence / "current.json", json.dumps({"schema": "run-layout/1", "result_version": "v1", "signoff_status": "pending-signoff", "updated_utc": now}, indent=2, allow_nan=False) + "\n"),
+        (evidence / "manifest.json", json.dumps({"schema": "run-layout/1", "run_name": target.name, "contract_revision": CONTRACT_REVISION, "current": {"result_version": "v1", "signoff_status": "pending-signoff"}, "artifacts": {}}, indent=2, allow_nan=False) + "\n"),
+        (target / "README.md", f"# 本轮仿真\n\n## 1. 本轮任务与授权\n\n- 任务：{run_record['objective']['decision']}\n- 模式：{mode}\n- 授权：尚未授予 Permission Grant；写操作前必须重新询问。\n\n## 2. 输入文件与 SHA-256\n\n" + "".join(f"- `{item['role']}`: `{item['path']}` (sha256 `{item['sha256']}`)\n" for item in input_records) + f"\n## 3. 完整仿真设置\n\n```json\n{json.dumps({'physics': run_record['physics'], 'limits': run_record['limits'], 'premises': run_record['premises'], 'metrics': run_record['metrics'], 'criteria': run_record['criteria']}, ensure_ascii=False, indent=2, allow_nan=False)}\n```\n\n## 4. 执行记录\n\n尚未执行。\n\n## 5. 结果摘要\n\n尚未产生结果。\n\n## 6. 证据索引\n\n- `.evidence/run.json`\n- `.evidence/manifest.json`\n- `.evidence/current.json`\n\n## 7. 偏差与未验证项\n\n- 所有门禁尚未评估。\n\n## 8. 签核\n\n`pending-signoff`\n"),
+    ])
 
     return {
         "status": "ok",

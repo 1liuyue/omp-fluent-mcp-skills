@@ -32,6 +32,11 @@ def _call(tool_name, backend, **kwargs):
     return asyncio.run(tool.handler(backend, **kwargs))
 
 
+def _new_layout_run(root):
+    (root / ".evidence" / "v1" / "evidence").mkdir(parents=True, exist_ok=True)
+    (root / ".evidence" / "run.json").write_text("{}", encoding="utf-8")
+
+
 def _findings(root, source, accuracy, names, verdict, disclosure=None):
     fluxes = {
         "metric_id": "outlet-flow",
@@ -52,8 +57,9 @@ def _findings(root, source, accuracy, names, verdict, disclosure=None):
     }
     if disclosure:
         fluxes["precision_disclosure"] = disclosure
-    (root / "derived").mkdir()
-    (root / "derived" / "fluxes.json").write_text(json.dumps(fluxes), encoding="utf-8")
+    derived = root / ".evidence" / "v1" / "evidence" if (root / ".evidence").is_dir() else root / "derived"
+    derived.mkdir(parents=True, exist_ok=True)
+    (derived / "fluxes.json").write_text(json.dumps(fluxes), encoding="utf-8")
     validator = Validator(root, default_contract())
     validator.criteria = {
         "flow-tolerance": {"metric_id": "outlet-flow", "operator": "<=", "threshold": 0.2}
@@ -70,7 +76,7 @@ class SavedToolOutputTests(unittest.TestCase):
     def test_surface_integral_output_is_a_fallback_receipt(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
-            (root / "run.json").write_text("{}", encoding="utf-8")
+            _new_layout_run(root)
             receipt = _call(
                 "compute_surface_integral", _backend(ARGS_OK, stdout=SURFACE_REPORT),
                 operation="mass_flow_rate", field="mass_flow_rate", receipt_run_dir=directory,
@@ -102,7 +108,7 @@ class SavedToolOutputTests(unittest.TestCase):
         }
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
-            (root / "run.json").write_text("{}", encoding="utf-8")
+            _new_layout_run(root)
             receipt = _call(
                 "compute_boundary_flux",
                 backend,
@@ -139,7 +145,8 @@ class SavedToolOutputTests(unittest.TestCase):
     def test_stale_contract_run_reports_stale_status(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
-            (root / "run.json").write_text(
+            _new_layout_run(root)
+            (root / ".evidence" / "run.json").write_text(
                 json.dumps({"schema_version": 4, "contract_revision": 1}),
                 encoding="utf-8",
             )

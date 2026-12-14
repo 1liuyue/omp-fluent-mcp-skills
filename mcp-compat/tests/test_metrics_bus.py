@@ -152,7 +152,8 @@ class PreferFileFluxToolTests(unittest.IsolatedAsyncioTestCase):
         backend.run_code.side_effect = fake_run_code
 
         with tempfile.TemporaryDirectory() as run_dir:
-            (Path(run_dir) / "run.json").write_text("{}", encoding="utf-8")
+            (Path(run_dir) / ".evidence").mkdir()
+            (Path(run_dir) / ".evidence" / "run.json").write_text("{}", encoding="utf-8")
             res = await boundary_flux_tool(
                 backend,
                 zones=["inlet", "outlet"],

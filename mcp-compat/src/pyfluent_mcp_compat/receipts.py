@@ -1,12 +1,15 @@
 """Write one immutable JSON receipt per operation into a run directory.
 
-Standard library only, so solve scripts can import it without Fluent or MCP.
+Measurement receipts go through ``RunArtifactStore.commit_receipt``; solver
+operation receipts retain the append-only stdlib writer so solve scripts can
+import this module without Fluent.
 """
 from __future__ import annotations
 
 import json
 import os
 import re
+import sys
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
@@ -44,14 +47,44 @@ def fallback_directory() -> Path:
 
 
 def persist_measurement(run_dir: str | None, tool: str, result: dict[str, Any]) -> dict[str, Any]:
-    """Save a measurement before returning its run-relative locator."""
-    if run_dir is None:
-        return result
-    directory = Path(run_dir).resolve()
+    """Commit a measurement receipt, or an explicitly ephemeral one without a run."""
+    root = Path(__file__).resolve().parents[3]
+    if str(root) not in sys.path:
+        sys.path.insert(0, str(root))
+    from omp_platform.evidence_io import (
+        ReceiptConflictError,
+        RunArtifactStore,
+        commit_ephemeral_receipt,
+    )
+
     try:
-        if not (directory / "run.json").is_file():
+        if run_dir is None:
+            committed = commit_ephemeral_receipt(result, tool=tool)
+            return {
+                **result,
+                "receipt": committed["path"],
+                "receipt_id": committed["receipt_id"],
+                "ephemeral": True,
+            }
+        directory = Path(run_dir).expanduser().resolve()
+        if not (
+            (directory / ".evidence" / "run.json").is_file()
+            or (directory / "run.json").is_file()
+        ):
             raise ValueError("receipt_run_dir must name a run directory containing run.json")
-        path = write_receipt(directory, tool, result)
+        committed = RunArtifactStore(directory).commit_receipt(
+            result,
+            tool=tool,
+            producer=tool,
+            step="measurement",
+        )
+    except ReceiptConflictError as exc:
+        return {**exc.error, "error_class": "integrity"}
     except (OSError, ValueError) as exc:
         return {"status": "error", "error_code": "receipt_write_failed", "message": str(exc)}
-    return {**result, "receipt": path.relative_to(directory).as_posix()}
+    return {
+        **result,
+        "receipt": committed["path"],
+        "receipt_id": committed["receipt_id"],
+        "ephemeral": False,
+    }

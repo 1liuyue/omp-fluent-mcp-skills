@@ -183,7 +183,9 @@ class ReportExecutorRoutingTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_M15_both_tools_persist_their_receipt_through_one_store(self):
         with tempfile.TemporaryDirectory() as run_dir:
-            (Path(run_dir) / "run.json").write_text("{}", encoding="utf-8")
+            root = Path(run_dir)
+            (root / ".evidence").mkdir()
+            (root / ".evidence" / "run.json").write_text("{}", encoding="utf-8")
             surface = await surface_integral_tool(
                 _backend(_surface_arguments()),
                 operation="mass_flow_rate",
@@ -197,12 +199,15 @@ class ReportExecutorRoutingTests(unittest.IsolatedAsyncioTestCase):
                 receipt_run_dir=run_dir,
             )
             receipts = sorted(
-                path.name for path in (Path(run_dir) / "receipts").iterdir()
+                path.name for path in (root / ".evidence" / "v1" / "receipts").glob("*.json")
             )
+            self.assertFalse((root / "receipts").exists())
+            for result in (surface, flux):
+                self.assertTrue((root / result["receipt"]).is_file())
         self.assertEqual(surface["status"], "ok")
         self.assertEqual(flux["status"], "ok")
-        self.assertTrue(surface["receipt"].startswith("receipts/"))
-        self.assertTrue(flux["receipt"].startswith("receipts/"))
+        self.assertEqual(surface["receipt"], f".evidence/v1/receipts/{surface['receipt_id']}.json")
+        self.assertEqual(flux["receipt"], f".evidence/v1/receipts/{flux['receipt_id']}.json")
         self.assertEqual(len(receipts), 2)
 
 

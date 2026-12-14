@@ -42,16 +42,21 @@ class FieldToolWrapperTests(unittest.IsolatedAsyncioTestCase):
         backend = AsyncMock()
         backend.get_field_data.return_value = {"status": "ok", "results": {}}
         with tempfile.TemporaryDirectory() as directory:
-            Path(directory, "run.json").write_text("{}", encoding="utf-8")
+            run_dir = Path(directory)
+            (run_dir / ".evidence").mkdir()
+            (run_dir / ".evidence" / "run.json").write_text("{}", encoding="utf-8")
             result = await get_field_data_tool(
                 backend,
                 field_name="temperature",
                 surfaces=["inlet"],
                 receipt_run_dir=directory,
             )
-            self.assertTrue(result["receipt"].startswith("receipts/"))
-            receipt = json.loads((Path(directory) / result["receipt"]).read_text(encoding="utf-8"))
+            self.assertTrue(result["receipt"].startswith(".evidence/v1/receipts/"))
+            self.assertFalse((run_dir / "receipts").exists())
+            receipt = json.loads((run_dir / result["receipt"]).read_text(encoding="utf-8"))
             self.assertEqual(receipt["tool"], "get_field_data")
+            self.assertEqual(receipt["receipt_id"], result["receipt_id"])
+            self.assertFalse(receipt["ephemeral"])
 
     async def test_reduction_forwards_all_arguments(self):
         backend = AsyncMock()
