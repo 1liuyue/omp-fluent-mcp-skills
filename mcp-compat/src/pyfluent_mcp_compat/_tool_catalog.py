@@ -930,10 +930,15 @@ CATALOG: tuple[ToolCatalogEntry, ...] = (
     ),
     ToolCatalogEntry(name="apply_cfd_transaction",
     description=(
-        "Atomically validate, checkpoint/snapshot, apply a Python solver patch, "
-        "optionally run bounded verification iterations (<=200) with autopilot/NaN "
-        "telemetry checks, and automatically roll back on failure or divergence. "
-        "Streams MCP progress notifications when supported by the client."
+        "Run one Approved Transaction: requires run_dir, step_id, capability, "
+        "patch_code, idempotency_key and an expected readback or verification probe. "
+        "Validates, arms a checkpoint, applies the patch, checks strict readback and "
+        "bounded verification iterations (<=200), then commits or rolls back on "
+        "NaN/Inf/pre-divergence/divergence/error. Resilient rollback is preferred; a "
+        "CaseSnapshot fallback restores setup/settings only (mesh and .dat.h5 solution "
+        "fields are not restored) and cannot stand in for a solution write. Returns "
+        "the canonical transaction receipt. Streams MCP progress notifications when "
+        "supported by the client."
     ),
     handler_ref="server:apply_cfd_transaction_binding",
     requires_live_session=True,

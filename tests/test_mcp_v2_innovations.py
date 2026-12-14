@@ -9,12 +9,16 @@ from pathlib import Path
 from types import SimpleNamespace
 
 ROOT = Path(__file__).resolve().parents[1]
-if str(ROOT) not in sys.path:
-    sys.path.insert(0, str(ROOT))
+SCRIPTS = ROOT / ".omp" / "skills" / "fluent-sim-flow" / "scripts"
+for _path in (ROOT, SCRIPTS):
+    if str(_path) not in sys.path:
+        sys.path.insert(0, str(_path))
 
+from init_run import init_run
 from omp_platform.distill_pitfall import distill_pitfall
 from omp_platform.gate_schema import verify_gate_schema
 from omp_platform.gci_sensitivity import solve_celik_order_p
+from omp_platform.permission_grant import create_grant
 from pyfluent_mcp_compat._upstream_bridge import verify_upstream_contracts
 from pyfluent_mcp_compat._worker_pool import WarmWorkerPool
 from pyfluent_mcp_compat.backend import CompatPyFluentBackend
@@ -34,9 +38,13 @@ class _FakeTxBackend:
         self.rolled_back = False
         self.checkpointed = False
         self.iter_count = 10
+        self.state = {"solution.methods": "old"}
 
     def _actual_iteration(self) -> int:
         return self.iter_count
+
+    async def get_state(self, paths=None) -> dict:
+        return {path: self.state.get(path) for path in (paths or [])}
 
     async def validate_code(self, code: str) -> SimpleNamespace:
         if "import sys" in code:
@@ -48,10 +56,19 @@ class _FakeTxBackend:
             if not name:
                 return {"status": "error", "error_code": "invalid_arguments", "message": "checkpoint requires name"}
             self.checkpointed = True
-            return {"status": "ok", "action": "checkpoint", "name": name}
+            return {
+                "status": "ok",
+                "action": "checkpoint",
+                "checkpoint": {
+                    "name": name,
+                    "path": f".evidence/checkpoints/{name}.cas.h5",
+                    "include_data": True,
+                    "journal_seq": 1,
+                },
+            }
         if action == "rollback":
             self.rolled_back = True
-            return {"status": "ok", "action": "rollback", "name": name}
+            return {"status": "ok", "action": "rollback", "restored": True}
         return {"status": "error"}
 
     async def run_code(self, code: str) -> SimpleNamespace:
@@ -60,6 +77,7 @@ class _FakeTxBackend:
             return SimpleNamespace(status="ok", stdout="iterated", stderr="")
         if self.fail_patch:
             return SimpleNamespace(status="error", stdout="", stderr="simulated patch failure")
+        self.state["solution.methods"] = "new"
         return SimpleNamespace(status="ok", stdout="applied", stderr="")
 
     async def get_monitors(self, *, monitor_sets=None) -> dict:
@@ -237,33 +255,59 @@ class TestMcpV2Async(unittest.IsolatedAsyncioTestCase):
         self.assertNotIn("run_code", tool_names)
 
     async def test_transaction_commit_and_rollback(self) -> None:
-        # 1. Validation abort
-        b_val = _FakeTxBackend()
-        r_val = await apply_cfd_transaction_tool(b_val, patch_code="import sys\n")
-        self.assertEqual(r_val["transaction_status"], "aborted_validation")
-        self.assertFalse(b_val.checkpointed)
+        with tempfile.TemporaryDirectory() as directory:
+            run_dir = Path(directory) / "run"
+            init_run(run_dir, mode="post-only", decision="transaction commit test")
+            create_grant(run_dir, grantor="transaction-test-human", scope="write-approved")
 
-        # 2. Happy path commit + progress streaming
-        b_ok = _FakeTxBackend()
-        prog = _ProgressCollector()
-        r_ok = await apply_cfd_transaction_tool(b_ok, patch_code="x = 1", verify_iters=5, ctx=prog)
-        self.assertEqual(r_ok["status"], "ok")
-        self.assertEqual(r_ok["transaction_status"], "committed")
-        self.assertTrue(b_ok.checkpointed)
-        self.assertFalse(b_ok.rolled_back)
-        self.assertGreaterEqual(len(prog.events), 4)
+            def args(**overrides):
+                base = {
+                    "run_dir": str(run_dir),
+                    "step_id": "validate_setup",
+                    "capability": "fluent-write",
+                    "patch_code": "x = 1",
+                    "idempotency_key": "v2-transaction",
+                    "expected_readback": {"solution.methods": "new"},
+                    "verification_probe": {"monitor_sets": ["residual"]},
+                }
+                base.update(overrides)
+                return base
 
-        # 3. Auto-rollback on NaN
-        b_nan = _FakeTxBackend(inject_nan=True)
-        r_nan = await apply_cfd_transaction_tool(b_nan, patch_code="x = 1", verify_iters=5)
-        self.assertEqual(r_nan["transaction_status"], "rolled_back")
-        self.assertTrue(b_nan.rolled_back)
+            # 1. Validation abort
+            b_val = _FakeTxBackend()
+            r_val = await apply_cfd_transaction_tool(
+                b_val, **args(patch_code="import sys\n", idempotency_key="v2-validation")
+            )
+            self.assertEqual(r_val["transaction_status"], "aborted_validation")
+            self.assertFalse(b_val.checkpointed)
 
-        # 4. Auto-rollback on divergence
-        b_div = _FakeTxBackend(diverge=True)
-        r_div = await apply_cfd_transaction_tool(b_div, patch_code="x = 1", verify_iters=5)
-        self.assertEqual(r_div["transaction_status"], "rolled_back")
-        self.assertTrue(b_div.rolled_back)
+            # 2. Happy path commit + progress streaming
+            b_ok = _FakeTxBackend()
+            prog = _ProgressCollector()
+            r_ok = await apply_cfd_transaction_tool(
+                b_ok, **args(verify_iters=5, idempotency_key="v2-commit"), ctx=prog
+            )
+            self.assertEqual(r_ok["status"], "ok")
+            self.assertEqual(r_ok["transaction_status"], "committed")
+            self.assertTrue(b_ok.checkpointed)
+            self.assertFalse(b_ok.rolled_back)
+            self.assertGreaterEqual(len(prog.events), 4)
+
+            # 3. Auto-rollback on NaN
+            b_nan = _FakeTxBackend(inject_nan=True)
+            r_nan = await apply_cfd_transaction_tool(
+                b_nan, **args(verify_iters=5, idempotency_key="v2-nan")
+            )
+            self.assertEqual(r_nan["transaction_status"], "rolled_back")
+            self.assertTrue(b_nan.rolled_back)
+
+            # 4. Auto-rollback on divergence
+            b_div = _FakeTxBackend(diverge=True)
+            r_div = await apply_cfd_transaction_tool(
+                b_div, **args(verify_iters=5, idempotency_key="v2-diverge")
+            )
+            self.assertEqual(r_div["transaction_status"], "rolled_back")
+            self.assertTrue(b_div.rolled_back)
 
 
 if __name__ == "__main__":

@@ -10,7 +10,15 @@ through :meth:`RunArtifactStore.commit_receipt`.
 
 Checkpoint and rollback mechanics live behind :class:`CheckpointAdapter` so a
 resilient Fluent session can supply them without this module knowing PyFluent.
-When no adapter is available the transaction fails closed before the write.
+A resilient checkpoint restores solution data; a CaseSnapshot checkpoint is
+setup/settings-only, discloses that the mesh and ``.dat.h5`` fields are not
+restored, and is refused for writes that need a solution rollback. When no
+adapter is available the transaction fails closed before the write.
+
+:meth:`ApprovedTransaction.execute_async` is the one lifecycle for both a
+synchronous settings node and an async backend write operation; the backend's
+``validate_code`` / ``run_code`` / resilient-control / snapshot mechanics are
+awaited through a :class:`WriteOperation`, never reimplemented here.
 
 The Mechanical Verdict is capped at ``EVIDENCE-COMPLETE``: this module proves
 that evidence exists for the transaction, never that the physics is correct.
@@ -20,7 +28,9 @@ from __future__ import annotations
 from contextlib import contextmanager
 from dataclasses import dataclass, field, replace
 from datetime import datetime, timezone
+import asyncio
 import hashlib
+import inspect
 import json
 import math
 import os
@@ -38,6 +48,47 @@ from .workflow_steps import StepRequirementError, require_step
 
 RECEIPT_SCHEMA = "approved-transaction-receipt/1"
 RECEIPT_TOOL = "approved_transaction"
+
+#: Disclosed whenever a CaseSnapshot is the only armed checkpoint: a snapshot
+#: captures setup/settings, not the mesh or the solution fields in ``.dat.h5``.
+SNAPSHOT_ROLLBACK_DISCLOSURE = (
+    "CaseSnapshot restores setup and settings only: the mesh and the .dat.h5 "
+    "solution fields are not restored. Connect with resilient_mode=True for "
+    "solution-data rollback."
+)
+
+
+async def _maybe_await(value: Any) -> Any:
+    """Await a solver-provided callable only when it returned an awaitable."""
+    if inspect.isawaitable(value):
+        return await value
+    return value
+
+
+def _run_coroutine_sync(coro: Any) -> Any:
+    """Drive the canonical async lifecycle from a synchronous caller.
+
+    A running event loop in the calling thread cannot be re-entered, so the
+    coroutine is driven on a dedicated thread there instead of failing.
+    """
+    try:
+        asyncio.get_running_loop()
+    except RuntimeError:
+        return asyncio.run(coro)
+    box: dict[str, Any] = {}
+
+    def _runner() -> None:
+        try:
+            box["value"] = asyncio.run(coro)
+        except BaseException as exc:  # noqa: BLE001 - re-raised in the caller
+            box["error"] = exc
+
+    thread = threading.Thread(target=_runner, name="approved-transaction-sync")
+    thread.start()
+    thread.join()
+    if "error" in box:
+        raise box["error"]
+    return box.get("value")
 
 
 def _utc_now() -> str:
@@ -109,6 +160,9 @@ class CheckpointRef:
     include_data: bool | None = None
     created_utc: str | None = None
     armed_utc: str | None = None
+    restores_solution: bool | None = None
+    restores_mesh: bool | None = None
+    disclosure: str | None = None
     detail: Mapping[str, Any] = field(default_factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
@@ -120,6 +174,9 @@ class CheckpointRef:
             "include_data": self.include_data,
             "created_utc": self.created_utc,
             "armed_utc": self.armed_utc,
+            "restores_solution": self.restores_solution,
+            "restores_mesh": self.restores_mesh,
+            "disclosure": self.disclosure,
             "detail": _jsonable(dict(self.detail)),
         }
 
@@ -138,10 +195,16 @@ class RollbackProof:
     error: str | None = None
     detail: Mapping[str, Any] = field(default_factory=dict)
 
+    @property
+    def ok(self) -> bool:
+        """True only when a restore was attempted and explicitly proven."""
+        return bool(self.attempted and self.restored is True)
+
     def to_dict(self) -> dict[str, Any]:
         return {
             "attempted": self.attempted,
             "restored": self.restored,
+            "ok": self.ok,
             "identity": self.identity,
             "mode": self.mode,
             "restored_utc": self.restored_utc,
@@ -152,17 +215,129 @@ class RollbackProof:
         }
 
 
+@dataclass(frozen=True)
+class ValidationOutcome:
+    """Result of static validation, which runs before any checkpoint or write."""
+
+    valid: bool
+    detail: Mapping[str, Any] = field(default_factory=dict)
+    error: str | None = None
+
+
+@dataclass(frozen=True)
+class VerificationOutcome:
+    """Result of one bounded post-write verification probe."""
+
+    performed: bool
+    healthy: bool
+    reason: str | None = None
+    detail: Mapping[str, Any] = field(default_factory=dict)
+
+
 @runtime_checkable
 class CheckpointAdapter(Protocol):
-    """Checkpoint/rollback mechanics supplied by a solver session."""
+    """Checkpoint/rollback mechanics supplied by a solver session.
+
+    ``arm`` and ``rollback`` may return either direct values or awaitables; the
+    lifecycle awaits them through :func:`_maybe_await`. ``restores_solution``
+    declares whether the checkpoint can restore solution data, so a
+    setup-only snapshot can never stand in for a solution rollback.
+    """
 
     mode: str
+    restores_solution: bool
 
-    def arm(self, *, transaction_id: str) -> CheckpointRef:
+    def arm(self, *, transaction_id: str) -> Any:
         """Write a restorable checkpoint and return its identity."""
 
-    def rollback(self, checkpoint: CheckpointRef) -> RollbackProof:
+    def rollback(self, checkpoint: CheckpointRef) -> Any:
         """Restore the armed checkpoint or raise."""
+
+
+@runtime_checkable
+class WriteOperation(Protocol):
+    """One Fluent Write bound to the canonical Approved Transaction lifecycle.
+
+    Every method may return a direct value or an awaitable, which is how a
+    backend's ``validate_code`` / ``run_code`` mechanics are awaited without a
+    second transaction implementation.
+    """
+
+    requires_solution_rollback: bool
+
+    def before(self) -> Any:
+        """Read the state/observation that rollback will restore."""
+
+    def apply(self) -> Any:
+        """Perform the write."""
+
+    def readback(self) -> Any:
+        """Read the state that must match the requested value."""
+
+    def requested(self) -> Any:
+        """Return the requested value recorded in the receipt."""
+
+    def readback_matches(self, observed: Any) -> Any:
+        """Return True when the observed readback satisfies the request."""
+
+
+def _as_validation_outcome(value: Any) -> ValidationOutcome | None:
+    """Normalize a validation result, defaulting to invalid on unknown shapes."""
+    if value is None or isinstance(value, ValidationOutcome):
+        return value
+    if isinstance(value, Mapping):
+        valid = (
+            bool(value.get("valid"))
+            if "valid" in value
+            else str(value.get("status", "")).lower() == "ok"
+        )
+        error = None if valid else str(
+            value.get("message") or value.get("error") or "static validation failed"
+        )
+        return ValidationOutcome(valid=valid, detail=dict(value), error=error)
+    valid = bool(getattr(value, "valid", False))
+    return ValidationOutcome(
+        valid=valid,
+        detail=_checkpoint_detail(value),
+        error=None if valid else "static validation returned an unsupported result",
+    )
+
+
+def _adapter_restores_solution(adapter: Any) -> bool:
+    return bool(getattr(adapter, "restores_solution", True))
+
+
+def _adapter_disclosure(adapter: Any) -> str | None:
+    disclosure = getattr(adapter, "disclosure", None)
+    return str(disclosure) if disclosure else None
+
+
+class _SettingWrite:
+    """Bind a synchronous settings node to the WriteOperation seam."""
+
+    requires_solution_rollback = False
+
+    def __init__(self, node: Any, value: Any) -> None:
+        self.node = node
+        self.value = value
+
+    def before(self) -> Any:
+        return self.node.get_state()
+
+    def apply(self) -> Any:
+        return self.node.set_state(self.value)
+
+    def readback(self) -> Any:
+        return self.node.get_state()
+
+    def requested(self) -> Any:
+        return self.value
+
+    def readback_matches(self, observed: Any) -> bool:
+        return states_equal(observed, self.value)
+
+    def receipt_detail(self) -> Mapping[str, Any]:
+        return {}
 
 
 def _as_int(value: Any) -> int | None:
@@ -188,6 +363,19 @@ def _as_checkpoint_ref(value: Any) -> CheckpointRef | None:
                 else None
             ),
             created_utc=str(value["created_utc"]) if value.get("created_utc") else None,
+            restores_solution=(
+                value.get("restores_solution")
+                if isinstance(value.get("restores_solution"), bool)
+                else None
+            ),
+            restores_mesh=(
+                value.get("restores_mesh")
+                if isinstance(value.get("restores_mesh"), bool)
+                else None
+            ),
+            disclosure=(
+                str(value["disclosure"]) if value.get("disclosure") else None
+            ),
             detail={
                 key: item
                 for key, item in value.items()
@@ -216,6 +404,21 @@ def _as_checkpoint_ref(value: Any) -> CheckpointRef | None:
             if getattr(value, "created_utc", None)
             else None
         ),
+        restores_solution=(
+            getattr(value, "restores_solution", None)
+            if isinstance(getattr(value, "restores_solution", None), bool)
+            else None
+        ),
+        restores_mesh=(
+            getattr(value, "restores_mesh", None)
+            if isinstance(getattr(value, "restores_mesh", None), bool)
+            else None
+        ),
+        disclosure=(
+            str(getattr(value, "disclosure"))
+            if getattr(value, "disclosure", None)
+            else None
+        ),
         detail=_checkpoint_detail(value),
     )
 
@@ -235,6 +438,8 @@ def _as_rollback_proof(value: Any, checkpoint: CheckpointRef) -> RollbackProof |
         )
     if isinstance(value, Mapping):
         restored = value.get("restored")
+        if restored is None and isinstance(value.get("ok"), bool):
+            restored = value.get("ok")
         return RollbackProof(
             attempted=True,
             restored=restored if isinstance(restored, bool) else True,
@@ -281,6 +486,8 @@ class ResilientCheckpointAdapter:
     """Adapter over a PyFluent resilient session's checkpoint/rollback pair."""
 
     mode = "resilient-checkpoint"
+    restores_solution = True
+    restores_mesh = True
 
     def __init__(self, resilient: Any, *, name_prefix: str = "approved-txn") -> None:
         self._resilient = resilient
@@ -304,6 +511,8 @@ class ResilientCheckpointAdapter:
             ),
             include_data=include_data if isinstance(include_data, bool) else None,
             created_utc=_epoch_utc(getattr(checkpoint, "created_at", None)),
+            restores_solution=True,
+            restores_mesh=True,
             detail=_checkpoint_detail(checkpoint),
         )
 
@@ -350,6 +559,250 @@ def checkpoint_adapter_for(solver: Any) -> CheckpointAdapter | None:
     if not callable(getattr(resilient, "rollback", None)):
         return None
     return ResilientCheckpointAdapter(resilient)
+
+
+def _payload_error(payload: Any) -> str:
+    if isinstance(payload, Mapping):
+        for key in ("message", "error", "error_code"):
+            if payload.get(key):
+                return str(payload[key])
+    return ""
+
+
+def _checkpoint_from_payload(payload: Any, *, mode: str) -> CheckpointRef | None:
+    """Project a backend ``resilient_control(checkpoint)`` payload."""
+    if not isinstance(payload, Mapping) or str(payload.get("status", "")).lower() != "ok":
+        return None
+    raw = payload.get("checkpoint")
+    if raw is None:
+        raw = payload
+    if isinstance(raw, str) and raw.strip():
+        include_data = payload.get("include_data")
+        return CheckpointRef(
+            mode=mode,
+            name=raw,
+            identity=raw,
+            include_data=include_data if isinstance(include_data, bool) else None,
+            restores_solution=True,
+            restores_mesh=True,
+            detail={"response": _jsonable(payload)},
+        )
+    checkpoint = _as_checkpoint_ref(raw)
+    if checkpoint is None or not checkpoint.identity:
+        return None
+    include_data = checkpoint.include_data
+    if include_data is None and isinstance(payload.get("include_data"), bool):
+        include_data = payload["include_data"]
+    return replace(
+        checkpoint,
+        mode=mode,
+        include_data=include_data,
+        restores_solution=True,
+        restores_mesh=True,
+        detail={**_checkpoint_detail(raw), "response": _jsonable(payload)},
+    )
+
+
+def _rollback_proof_from_payload(payload: Any, checkpoint: CheckpointRef) -> RollbackProof:
+    """Project a backend ``resilient_control(rollback)`` payload, strictly."""
+    status_ok = isinstance(payload, Mapping) and str(
+        payload.get("status", "")
+    ).lower() == "ok"
+    restored_flag = payload.get("restored") if isinstance(payload, Mapping) else None
+    restored = status_ok and (restored_flag if isinstance(restored_flag, bool) else True)
+    error = None if status_ok else (_payload_error(payload) or "rollback did not report status ok")
+    raw = payload.get("checkpoint") if isinstance(payload, Mapping) else None
+    if status_ok and raw is not None and restored:
+        if isinstance(raw, str):
+            restored_name, restored_identity = raw, raw
+        else:
+            projected = _as_checkpoint_ref(raw)
+            restored_name = projected.name if projected is not None else ""
+            restored_identity = projected.identity if projected is not None else ""
+        name_matches = not restored_name or restored_name == checkpoint.name
+        identity_matches = not restored_identity or restored_identity == checkpoint.identity
+        if not (name_matches and identity_matches):
+            restored = False
+            error = (
+                "resilient session restored "
+                f"name={restored_name or '<unspecified>'!r} "
+                f"path={restored_identity or '<unspecified>'!r}"
+            )
+    return RollbackProof(
+        attempted=True,
+        restored=restored,
+        identity=checkpoint.identity,
+        mode=checkpoint.mode,
+        restored_utc=_utc_now(),
+        error=error,
+        detail={"response": _jsonable(payload)},
+    )
+
+
+class AsyncResilientCheckpointAdapter:
+    """Checkpoint/rollback over an async backend ``resilient_control``."""
+
+    mode = "resilient-checkpoint"
+    restores_solution = True
+    restores_mesh = True
+    disclosure = None
+
+    def __init__(self, resilient_control: Callable[..., Any], *, name_prefix: str = "approved-txn"):
+        self._control = resilient_control
+        self._prefix = str(name_prefix)
+
+    async def arm(self, *, transaction_id: str) -> CheckpointRef:
+        name = f"{self._prefix}-{str(transaction_id)[:16]}"
+        payload = await _maybe_await(self._control(action="checkpoint", name=name))
+        checkpoint = _checkpoint_from_payload(payload, mode=self.mode)
+        if checkpoint is None:
+            raise RuntimeError(
+                _payload_error(payload) or "resilient checkpoint returned no checkpoint identity"
+            )
+        return replace(checkpoint, armed_utc=_utc_now())
+
+    async def rollback(self, checkpoint: CheckpointRef) -> RollbackProof:
+        payload = await _maybe_await(self._control(action="rollback", name=checkpoint.name))
+        return _rollback_proof_from_payload(payload, checkpoint)
+
+
+class CaseSnapshotCheckpointAdapter:
+    """Setup/settings-only checkpoint over ``capture_snapshot``/``apply_snapshot``.
+
+    A snapshot never restores the mesh or ``.dat.h5`` solution fields, so this
+    adapter declares that limitation and the lifecycle refuses solution writes
+    that would depend on a snapshot-only rollback.
+    """
+
+    mode = "case-snapshot"
+    restores_solution = False
+    restores_mesh = False
+    disclosure = SNAPSHOT_ROLLBACK_DISCLOSURE
+
+    def __init__(
+        self,
+        capture_snapshot: Callable[..., Any],
+        apply_snapshot: Callable[..., Any],
+        checkpoint_dir: str | Path,
+        *,
+        name_prefix: str = "approved-txn",
+    ) -> None:
+        self._capture = capture_snapshot
+        self._apply = apply_snapshot
+        self._dir = Path(checkpoint_dir).expanduser().resolve()
+        self._prefix = str(name_prefix)
+
+    async def arm(self, *, transaction_id: str) -> CheckpointRef:
+        self._dir.mkdir(parents=True, exist_ok=True)
+        out_file = self._dir / f"{self._prefix}-{str(transaction_id)[:16]}.cas.h5"
+        payload = await _maybe_await(
+            self._capture(out_file=str(out_file), overwrite=True)
+        )
+        status_ok = isinstance(payload, Mapping) and str(
+            payload.get("status", "")
+        ).lower() == "ok"
+        if not status_ok:
+            raise RuntimeError(
+                _payload_error(payload) or "CaseSnapshot capture did not report status ok"
+            )
+        identity = str(payload.get("out_file") or out_file)
+        if not Path(identity).expanduser().is_file():
+            raise RuntimeError(
+                "CaseSnapshot capture reported status ok but wrote no snapshot file"
+            )
+        return CheckpointRef(
+            mode=self.mode,
+            name=Path(identity).name,
+            identity=identity,
+            include_data=False,
+            created_utc=_utc_now(),
+            restores_solution=False,
+            restores_mesh=False,
+            disclosure=self.disclosure,
+            detail={
+                "sha256": payload.get("sha256"),
+                "size": payload.get("size"),
+                "include_mesh": False,
+                "include_data": False,
+                "disclosure": self.disclosure,
+            },
+        )
+
+    async def rollback(self, checkpoint: CheckpointRef) -> RollbackProof:
+        try:
+            payload = await _maybe_await(
+                self._apply(case_file=checkpoint.identity, include_mesh=False)
+            )
+        except Exception as exc:  # noqa: BLE001 - a failed restore is evidence
+            return RollbackProof(
+                attempted=True,
+                restored=False,
+                identity=checkpoint.identity,
+                mode=checkpoint.mode,
+                restored_utc=_utc_now(),
+                error=f"{type(exc).__name__}: {exc}",
+                detail={
+                    "restores_solution": False,
+                    "restores_mesh": False,
+                    "data_restored": False,
+                    "mesh_restored": False,
+                    "disclosure": self.disclosure,
+                },
+            )
+        restored = isinstance(payload, Mapping) and str(
+            payload.get("status", "")
+        ).lower() == "ok"
+        return RollbackProof(
+            attempted=True,
+            restored=restored,
+            identity=checkpoint.identity,
+            mode=checkpoint.mode,
+            restored_utc=_utc_now(),
+            error=None if restored else (_payload_error(payload) or "CaseSnapshot apply failed"),
+            detail={
+                "restores_solution": False,
+                "restores_mesh": False,
+                "data_restored": False,
+                "mesh_restored": False,
+                "disclosure": self.disclosure,
+                "response": _jsonable(payload),
+            },
+        )
+
+
+class FallbackCheckpointAdapter:
+    """Prefer resilient rollback, fall back to a disclosed setup snapshot."""
+
+    mode = "resilient-with-snapshot-fallback"
+    restores_solution = False
+    restores_mesh = False
+
+    def __init__(self, preferred: Any, fallback: CaseSnapshotCheckpointAdapter) -> None:
+        self._preferred = preferred
+        self._fallback = fallback
+        self._armed_with = "preferred"
+        self.disclosure = fallback.disclosure
+
+    async def arm(self, *, transaction_id: str) -> CheckpointRef:
+        try:
+            checkpoint = await _maybe_await(
+                self._preferred.arm(transaction_id=transaction_id)
+            )
+        except Exception:  # noqa: BLE001 - snapshot is the declared fallback
+            self._armed_with = "fallback"
+            return await _maybe_await(
+                self._fallback.arm(transaction_id=transaction_id)
+            )
+        self._armed_with = "preferred"
+        return checkpoint
+
+    async def rollback(self, checkpoint: CheckpointRef) -> RollbackProof:
+        adapter = (
+            self._fallback
+            if self._armed_with == "fallback" or checkpoint.mode == self._fallback.mode
+            else self._preferred
+        )
+        return await _maybe_await(adapter.rollback(checkpoint))
 
 
 class ApprovedTransactionError(RuntimeError):
@@ -452,6 +905,7 @@ class TransactionResult:
     receipt_path: str | None
     verdict: str = EVIDENCE_COMPLETE
     duplicate: bool = False
+    detail: Mapping[str, Any] = field(default_factory=dict)
 
 
 _RUN_TRANSACTION_LOCKS: dict[str, threading.Lock] = {}
@@ -569,11 +1023,36 @@ class ApprovedTransaction:
         reason: str,
         idempotency_key: str | None = None,
     ) -> TransactionResult:
+        """Apply one synchronous settings Fluent Write through the lifecycle.
+
+        The canonical lifecycle is :meth:`execute_async`; this synchronous
+        seam wraps a settings node in :class:`_SettingWrite` so both callers
+        share exactly one set of gates.
+        """
+        return _run_coroutine_sync(
+            self.execute_async(
+                _SettingWrite(node, value),
+                target=target,
+                reason=reason,
+                idempotency_key=idempotency_key,
+            )
+        )
+
+    async def execute_async(
+        self,
+        operation: Any,
+        *,
+        target: str,
+        reason: str,
+        idempotency_key: str | None = None,
+    ) -> TransactionResult:
         """Apply one Fluent Write through the approved lifecycle.
 
-        A repeated ``idempotency_key`` returns the persisted result without
-        touching the solver. Contention raises before any state is read for
-        mutation, and a blocked or failed transaction never reports success.
+        ``operation`` may be any :class:`WriteOperation`; every backend method
+        it calls is awaited through :func:`_maybe_await`. A repeated
+        ``idempotency_key`` returns the persisted result without touching the
+        solver. Contention raises before any state is read for mutation, and a
+        blocked or failed transaction never reports success.
         """
         target = str(target)
         key = str(idempotency_key) if idempotency_key not in (None, "") else uuid4().hex
@@ -583,9 +1062,8 @@ class ApprovedTransaction:
             existing = self._existing_receipt(receipt_id, key, target=target)
             if existing is not None:
                 return self._replay(existing, key, target, transaction_id)
-            return self._apply(
-                node,
-                value,
+            return await self._apply_async(
+                operation,
                 target=target,
                 reason=str(reason),
                 key=key,
@@ -593,10 +1071,9 @@ class ApprovedTransaction:
                 transaction_id=transaction_id,
             )
 
-    def _apply(
+    async def _apply_async(
         self,
-        node: Any,
-        value: Any,
+        operation: Any,
         *,
         target: str,
         reason: str,
@@ -643,7 +1120,69 @@ class ApprovedTransaction:
                 missing_evidence=["authorization.grant"],
             )
 
-        if self.checkpoint_adapter is None:
+        validate = getattr(operation, "validate", None)
+        if callable(validate):
+            try:
+                validation = _as_validation_outcome(await _maybe_await(validate()))
+            except Exception as exc:  # noqa: BLE001 - validation failure blocks the write
+                return self._block(
+                    [
+                        "static validation raised before any checkpoint or write: "
+                        f"{type(exc).__name__}: {exc}"
+                    ],
+                    target=target,
+                    reason=reason,
+                    key=key,
+                    transaction_id=transaction_id,
+                    run_doc=run_doc,
+                    grant=grant,
+                    recovery_route="fix-arguments",
+                    missing_evidence=["validation"],
+                    transaction_status="aborted_validation",
+                    detail={"validation": {"error": f"{type(exc).__name__}: {exc}"}},
+                )
+            if validation is not None and not bool(getattr(validation, "valid", True)):
+                return self._block(
+                    [
+                        str(
+                            getattr(validation, "error", None)
+                            or "write validation failed before any checkpoint or solver write"
+                        )
+                    ],
+                    target=target,
+                    reason=reason,
+                    key=key,
+                    transaction_id=transaction_id,
+                    run_doc=run_doc,
+                    grant=grant,
+                    recovery_route="fix-arguments",
+                    missing_evidence=["validation"],
+                    transaction_status="aborted_validation",
+                    detail={
+                        "validation": dict(getattr(validation, "detail", {}) or {})
+                    },
+                )
+
+        try:
+            requested = await _maybe_await(operation.requested())
+        except Exception as exc:  # noqa: BLE001 - unreadable request blocks the write
+            return self._block(
+                [
+                    "requested-value description failed before any checkpoint or write: "
+                    f"{type(exc).__name__}: {exc}"
+                ],
+                target=target,
+                reason=reason,
+                key=key,
+                transaction_id=transaction_id,
+                run_doc=run_doc,
+                grant=grant,
+                recovery_route="fix-arguments",
+                missing_evidence=["requested-value"],
+            )
+
+        adapter = self.checkpoint_adapter
+        if adapter is None:
             return self._block(
                 ["no checkpoint capability: the solver session has no resilient checkpoint/rollback"],
                 target=target,
@@ -656,8 +1195,27 @@ class ApprovedTransaction:
                 missing_evidence=["checkpoint"],
             )
 
+        requires_solution = bool(getattr(operation, "requires_solution_rollback", False))
+        if requires_solution and not _adapter_restores_solution(adapter):
+            disclosure = _adapter_disclosure(adapter) or SNAPSHOT_ROLLBACK_DISCLOSURE
+            return self._block(
+                [
+                    "snapshot-only rollback is incompatible with a write that changes solution data",
+                    disclosure,
+                ],
+                target=target,
+                reason=reason,
+                key=key,
+                transaction_id=transaction_id,
+                run_doc=run_doc,
+                grant=grant,
+                recovery_route="fix-arguments",
+                missing_evidence=["checkpoint", "solution-data"],
+                detail={"snapshot_disclosure": disclosure},
+            )
+
         try:
-            before = node.get_state()
+            before = await _maybe_await(operation.before())
         except Exception as exc:  # noqa: BLE001 - any readback failure blocks the write
             return self._block(
                 [f"before-state readback failed before any write: {type(exc).__name__}: {exc}"],
@@ -672,7 +1230,7 @@ class ApprovedTransaction:
             )
 
         try:
-            armed = self.checkpoint_adapter.arm(transaction_id=transaction_id)
+            armed = await _maybe_await(adapter.arm(transaction_id=transaction_id))
         except Exception as exc:  # noqa: BLE001 - an unarmed checkpoint blocks the write
             return self._block(
                 [f"checkpoint could not be armed: {type(exc).__name__}: {exc}"],
@@ -688,7 +1246,21 @@ class ApprovedTransaction:
             )
         checkpoint = _as_checkpoint_ref(armed)
         if checkpoint is not None and checkpoint.identity:
-            checkpoint = replace(checkpoint, armed_utc=_utc_now())
+            checkpoint = replace(
+                checkpoint,
+                armed_utc=_utc_now(),
+                restores_solution=(
+                    checkpoint.restores_solution
+                    if checkpoint.restores_solution is not None
+                    else _adapter_restores_solution(adapter)
+                ),
+                restores_mesh=(
+                    checkpoint.restores_mesh
+                    if checkpoint.restores_mesh is not None
+                    else bool(getattr(adapter, "restores_mesh", True))
+                ),
+                disclosure=checkpoint.disclosure or _adapter_disclosure(adapter),
+            )
         if checkpoint is None or not checkpoint.identity:
             return self._block(
                 ["checkpoint adapter returned no checkpoint identity"],
@@ -701,6 +1273,29 @@ class ApprovedTransaction:
                 before=before,
                 recovery_route="stop",
                 missing_evidence=["checkpoint"],
+            )
+
+        if requires_solution and (
+            checkpoint.restores_solution is False
+            or checkpoint.include_data is False
+        ):
+            disclosure = checkpoint.disclosure or SNAPSHOT_ROLLBACK_DISCLOSURE
+            return self._block(
+                [
+                    "armed checkpoint cannot restore solution data",
+                    disclosure,
+                ],
+                target=target,
+                reason=reason,
+                key=key,
+                transaction_id=transaction_id,
+                run_doc=run_doc,
+                grant=grant,
+                before=before,
+                checkpoint=checkpoint,
+                recovery_route="fix-arguments",
+                missing_evidence=["checkpoint", "solution-data"],
+                detail={"snapshot_disclosure": disclosure},
             )
 
         # The grant may have been revoked while the checkpoint was written.
@@ -722,11 +1317,13 @@ class ApprovedTransaction:
             )
 
         try:
-            node.set_state(value)
+            await _maybe_await(operation.apply())
         except Exception as exc:
-            rollback = self._rollback(node, before, checkpoint, target=target)
+            rollback = await self._rollback_async(
+                operation, before, checkpoint, target=target
+            )
             return self._fail(
-                f"setter error: {type(exc).__name__}: {exc}",
+                f"write error: {type(exc).__name__}: {exc}",
                 failure_kind="write-error",
                 original_error=exc,
                 target=target,
@@ -738,16 +1335,19 @@ class ApprovedTransaction:
                 grant=grant,
                 before=before,
                 after=None,
-                requested=value,
-                readback_matches=False,
+                requested=requested,
+                readback_matches=None,
                 checkpoint=checkpoint,
                 rollback=rollback,
+                detail=await self._operation_detail(operation),
             )
 
         try:
-            after = node.get_state()
+            after = await _maybe_await(operation.readback())
         except Exception as exc:
-            rollback = self._rollback(node, before, checkpoint, target=target)
+            rollback = await self._rollback_async(
+                operation, before, checkpoint, target=target
+            )
             return self._fail(
                 f"readback failed after the write: {type(exc).__name__}: {exc}",
                 failure_kind="readback-error",
@@ -761,16 +1361,48 @@ class ApprovedTransaction:
                 grant=grant,
                 before=before,
                 after=None,
-                requested=value,
+                requested=requested,
                 readback_matches=False,
                 checkpoint=checkpoint,
                 rollback=rollback,
+                detail=await self._operation_detail(operation),
             )
 
-        if not states_equal(after, value):
-            rollback = self._rollback(node, before, checkpoint, target=target)
+        try:
+            readback_matches = bool(
+                await _maybe_await(operation.readback_matches(after))
+            )
+        except Exception as exc:
+            rollback = await self._rollback_async(
+                operation, before, checkpoint, target=target
+            )
             return self._fail(
-                f"readback mismatch: observed {_jsonable(after)!r} for requested {_jsonable(value)!r}",
+                f"readback comparison failed after the write: {type(exc).__name__}: {exc}",
+                failure_kind="readback-error",
+                original_error=exc,
+                target=target,
+                reason=reason,
+                key=key,
+                receipt_id=receipt_id,
+                transaction_id=transaction_id,
+                run_doc=run_doc,
+                grant=grant,
+                before=before,
+                after=after,
+                requested=requested,
+                readback_matches=None,
+                checkpoint=checkpoint,
+                rollback=rollback,
+                detail=await self._operation_detail(operation),
+            )
+
+        if not readback_matches:
+            rollback = await self._rollback_async(
+                operation, before, checkpoint, target=target
+            )
+            return self._fail(
+                f"readback mismatch: observed {_jsonable(after)!r} "
+                f"for requested {_jsonable(requested)!r}",
                 failure_kind="readback-mismatch",
                 target=target,
                 reason=reason,
@@ -781,17 +1413,66 @@ class ApprovedTransaction:
                 grant=grant,
                 before=before,
                 after=after,
-                requested=value,
+                requested=requested,
                 readback_matches=False,
                 checkpoint=checkpoint,
                 rollback=rollback,
+                detail=await self._operation_detail(operation),
             )
+
+        verify = getattr(operation, "verify", None)
+        if callable(verify):
+            try:
+                verification = await _maybe_await(verify())
+            except Exception as exc:  # noqa: BLE001 - probe failure is unproven health
+                verification = VerificationOutcome(
+                    performed=True,
+                    healthy=False,
+                    reason=f"verification probe raised {type(exc).__name__}: {exc}",
+                    detail={"error": f"{type(exc).__name__}: {exc}"},
+                )
+            if verification is not None and not isinstance(
+                verification, VerificationOutcome
+            ):
+                verification = VerificationOutcome(
+                    performed=True,
+                    healthy=False,
+                    reason="verification returned an unsupported result",
+                    detail={"result": repr(verification)},
+                )
+            if verification is not None and not bool(
+                getattr(verification, "healthy", True)
+            ):
+                rollback = await self._rollback_async(
+                    operation, before, checkpoint, target=target
+                )
+                return self._fail(
+                    "verification failed: "
+                    + str(getattr(verification, "reason", None) or "unhealthy telemetry"),
+                    failure_kind="verification-failed",
+                    target=target,
+                    reason=reason,
+                    key=key,
+                    receipt_id=receipt_id,
+                    transaction_id=transaction_id,
+                    run_doc=run_doc,
+                    grant=grant,
+                    before=before,
+                    after=after,
+                    requested=requested,
+                    readback_matches=True,
+                    checkpoint=checkpoint,
+                    rollback=rollback,
+                    detail=dict(getattr(verification, "detail", {}) or {}),
+                )
 
         # The grant must still authorize the run at the moment the write is committed.
         try:
             commit_grant = require_grant(self.run_dir, self.capability)
         except PermissionError as exc:
-            rollback = self._rollback(node, before, checkpoint, target=target)
+            rollback = await self._rollback_async(
+                operation, before, checkpoint, target=target
+            )
             return self._fail(
                 f"permission grant was revoked before commit: {exc}",
                 failure_kind="grant-revoked-before-commit",
@@ -805,13 +1486,15 @@ class ApprovedTransaction:
                 grant=grant,
                 before=before,
                 after=after,
-                requested=value,
+                requested=requested,
                 readback_matches=True,
                 checkpoint=checkpoint,
                 rollback=rollback,
+                detail=await self._operation_detail(operation),
             )
         grant = commit_grant
 
+        detail = await self._operation_detail(operation)
         payload = self._receipt_payload(
             transaction_id=transaction_id,
             target=target,
@@ -823,21 +1506,25 @@ class ApprovedTransaction:
             verdict=EVIDENCE_COMPLETE,
             before=before,
             after=after,
-            requested=value,
+            requested=requested,
             readback_matches=True,
             checkpoint=checkpoint,
             rollback={
                 "attempted": False,
                 "restored": None,
+                "ok": False,
                 "identity": checkpoint.identity,
                 "mode": checkpoint.mode,
                 "reason": "no rollback required",
             },
             error=None,
+            extra=detail,
         )
         receipt, receipt_error = self._commit(payload, receipt_id=receipt_id)
         if receipt is None:
-            rollback = self._rollback(node, before, checkpoint, target=target)
+            rollback = await self._rollback_async(
+                operation, before, checkpoint, target=target
+            )
             failure_payload = self._receipt_payload(
                 transaction_id=transaction_id,
                 target=target,
@@ -849,11 +1536,12 @@ class ApprovedTransaction:
                 verdict=FAIL,
                 before=before,
                 after=after,
-                requested=value,
+                requested=requested,
                 readback_matches=True,
                 checkpoint=checkpoint,
                 rollback=rollback.to_dict() if isinstance(rollback, RollbackProof) else rollback,
                 error=f"receipt commit failed: {receipt_error}",
+                extra=detail,
             )
             failure_receipt, _ = self._commit(failure_payload, receipt_id=None)
             self._emit_set_event(
@@ -899,7 +1587,18 @@ class ApprovedTransaction:
             receipt=receipt,
             receipt_path=receipt.get("path"),
             verdict=EVIDENCE_COMPLETE,
+            detail=detail,
         )
+
+    async def _operation_detail(self, operation: Any) -> dict[str, Any]:
+        getter = getattr(operation, "receipt_detail", None)
+        if not callable(getter):
+            return {}
+        try:
+            detail = await _maybe_await(getter())
+        except Exception:  # noqa: BLE001 - detail must never mask a committed write
+            return {}
+        return dict(detail) if isinstance(detail, Mapping) else {}
 
     # -- authorization ---------------------------------------------------
     def _authorize(self) -> dict[str, Any]:
@@ -1066,6 +1765,9 @@ class ApprovedTransaction:
                 receipt=payload,
                 rollback=payload.get("rollback"),
             )
+        replayed = dict(payload)
+        replayed.setdefault("receipt_id", receipt_id)
+        replayed.setdefault("path", receipt_path)
         return TransactionResult(
             transaction_id=str(payload.get("transaction_id") or transaction_id),
             idempotency_key=key,
@@ -1075,10 +1777,11 @@ class ApprovedTransaction:
             before=payload.get("before"),
             after=payload.get("after"),
             checkpoint=payload.get("checkpoint"),
-            receipt=dict(payload),
+            receipt=replayed,
             receipt_path=receipt_path,
             verdict=verdict,
             duplicate=True,
+            detail=dict(payload.get("write") or {}),
         )
 
     def _commit(
@@ -1116,6 +1819,8 @@ class ApprovedTransaction:
         checkpoint: CheckpointRef | None,
         rollback: Any,
         error: str | None,
+        extra: Mapping[str, Any] | None = None,
+        transaction_status: str | None = None,
     ) -> dict[str, Any]:
         run_id = run_doc.get("run_id") if isinstance(run_doc, dict) else None
         run_identifier = run_id or self.run_dir.name
@@ -1123,10 +1828,32 @@ class ApprovedTransaction:
         checkpoint_doc = (
             checkpoint.to_dict() if isinstance(checkpoint, CheckpointRef) else None
         )
-        return {
+        rollback_doc = (
+            rollback.to_dict()
+            if isinstance(rollback, RollbackProof)
+            else dict(rollback or {"attempted": False, "restored": None})
+        )
+        rollback_doc.setdefault(
+            "ok",
+            bool(
+                rollback_doc.get("attempted") is True
+                and rollback_doc.get("restored") is True
+            ),
+        )
+        if transaction_status is None:
+            if outcome == "applied":
+                transaction_status = "committed"
+            elif outcome == "blocked":
+                transaction_status = "blocked"
+            else:
+                transaction_status = (
+                    "rolled_back" if rollback_doc.get("ok") is True else "failed"
+                )
+        payload: dict[str, Any] = {
             "schema": RECEIPT_SCHEMA,
             "kind": "approved_transaction",
             "producer": RECEIPT_TOOL,
+            "tool": RECEIPT_TOOL,
             "run": {
                 "run_id": run_identifier,
                 "run_dir": self.run_dir.name,
@@ -1143,6 +1870,7 @@ class ApprovedTransaction:
             "target": target,
             "reason": reason,
             "outcome": outcome,
+            "transaction_status": transaction_status,
             "verdict": verdict,
             "mechanical_verdict": verdict,
             "verdict_cap": EVIDENCE_COMPLETE,
@@ -1154,14 +1882,26 @@ class ApprovedTransaction:
                 "observed": _jsonable(after),
                 "matches": readback_matches,
             },
-            "rollback": (
-                rollback.to_dict()
-                if isinstance(rollback, RollbackProof)
-                else dict(rollback or {"attempted": False, "restored": None})
-            ),
+            "rollback": rollback_doc,
             "error": error,
             "observed_utc": _utc_now(),
         }
+        if extra:
+            write_detail = _jsonable(dict(extra))
+            payload["write"] = write_detail
+            for name in (
+                "before_iteration",
+                "after_iteration",
+                "execution",
+                "verification",
+                "autopilot",
+                "patch_sha256",
+                "write_scope",
+                "verification_probe",
+            ):
+                if name in write_detail:
+                    payload[name] = write_detail[name]
+        return payload
 
     # -- failure paths ---------------------------------------------------
     def _block(
@@ -1179,6 +1919,8 @@ class ApprovedTransaction:
         step_id: str | None = None,
         missing_evidence: list[str] | None = None,
         recovery_route: str = "stop",
+        transaction_status: str = "blocked",
+        detail: Mapping[str, Any] | None = None,
     ) -> NoReturn:
         message = (
             f"approved transaction blocked before Fluent Write on {target}: "
@@ -1200,10 +1942,12 @@ class ApprovedTransaction:
             checkpoint=checkpoint,
             rollback={"attempted": False, "restored": None, "reason": "no write was attempted"},
             error="; ".join(blockers),
+            extra=detail,
+            transaction_status=transaction_status,
         )
         payload["blockers"] = list(blockers)
         receipt, receipt_error = self._commit(payload, receipt_id=None)
-        detail = message if receipt_error is None else f"{message}; receipt not persisted: {receipt_error}"
+        detail_message = message if receipt_error is None else f"{message}; receipt not persisted: {receipt_error}"
         self._emit(
             {
                 "phase": "execute",
@@ -1221,7 +1965,7 @@ class ApprovedTransaction:
             }
         )
         raise TransactionBlocked(
-            detail,
+            detail_message,
             blockers=blockers,
             transaction_id=transaction_id,
             target=target,
@@ -1251,13 +1995,21 @@ class ApprovedTransaction:
         checkpoint: CheckpointRef,
         rollback: RollbackProof | Mapping[str, Any],
         original_error: BaseException | None = None,
+        detail: Mapping[str, Any] | None = None,
     ) -> NoReturn:
         rollback_doc = (
             rollback.to_dict()
             if isinstance(rollback, RollbackProof)
             else dict(rollback or {"attempted": False, "restored": None})
         )
-        rollback_ok = rollback_doc.get("restored") is True
+        rollback_doc.setdefault(
+            "ok",
+            bool(
+                rollback_doc.get("attempted") is True
+                and rollback_doc.get("restored") is True
+            ),
+        )
+        rollback_ok = rollback_doc.get("ok") is True
         message = f"approved transaction failed on {target}: {failure}"
         if not rollback_ok:
             message += (
@@ -1279,6 +2031,7 @@ class ApprovedTransaction:
             checkpoint=checkpoint,
             rollback=rollback_doc,
             error=failure,
+            extra=detail,
         )
         receipt, receipt_error = self._commit(payload, receipt_id=receipt_id)
         if receipt_error is not None:
@@ -1310,9 +2063,9 @@ class ApprovedTransaction:
             rollback=rollback_doc,
         )
 
-    def _rollback(
+    async def _rollback_async(
         self,
-        node: Any,
+        operation: Any,
         before: Any,
         checkpoint: CheckpointRef,
         *,
@@ -1327,7 +2080,9 @@ class ApprovedTransaction:
                 error="no checkpoint adapter is available",
             )
         try:
-            raw_proof = self.checkpoint_adapter.rollback(checkpoint)
+            raw_proof = await _maybe_await(
+                self.checkpoint_adapter.rollback(checkpoint)
+            )
         except Exception as exc:  # noqa: BLE001 - a failed restore is evidence, not a crash
             proof = RollbackProof(
                 attempted=True,
@@ -1349,7 +2104,7 @@ class ApprovedTransaction:
                     error=f"checkpoint adapter returned {type(raw_proof).__name__}, not a rollback proof",
                 )
         try:
-            observed = node.get_state()
+            observed = await _maybe_await(operation.readback())
         except Exception:
             observed = None
         proof = RollbackProof(
@@ -1435,15 +2190,22 @@ class ApprovedTransaction:
 __all__ = [
     "ApprovedTransaction",
     "ApprovedTransactionError",
+    "AsyncResilientCheckpointAdapter",
+    "CaseSnapshotCheckpointAdapter",
     "CheckpointAdapter",
     "CheckpointRef",
+    "FallbackCheckpointAdapter",
     "ResilientCheckpointAdapter",
     "RollbackProof",
+    "SNAPSHOT_ROLLBACK_DISCLOSURE",
     "TransactionBlocked",
     "TransactionConflict",
     "TransactionContention",
     "TransactionFailed",
     "TransactionResult",
+    "ValidationOutcome",
+    "VerificationOutcome",
+    "WriteOperation",
     "checkpoint_adapter_for",
     "states_equal",
     "transaction_lock",

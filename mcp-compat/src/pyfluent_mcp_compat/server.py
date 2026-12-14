@@ -124,20 +124,36 @@ def apply_cfd_transaction_binding(server: "CompatSolveMCP"):
 
     @receipt_guard
     async def apply_cfd_transaction(
-        patch_code: str,
+        run_dir: Optional[str] = None,
+        step_id: Optional[str] = None,
+        capability: Optional[str] = None,
+        patch_code: Optional[str] = None,
+        idempotency_key: Optional[str] = None,
+        expected_readback: Optional[dict[str, Any]] = None,
+        verification_probe: Optional[dict[str, Any]] = None,
         verify_iters: int = 0,
         monitor_sets: Optional[list[str]] = None,
         rollback_on: Optional[list[str]] = None,
+        write_scope: str = "solution",
         snapshot_dir: Optional[str] = None,
+        reason: Optional[str] = None,
         ctx: Context | None = None,
     ) -> dict[str, Any]:
         result = await apply_cfd_transaction_tool(
             server.backend,
+            run_dir=run_dir,
+            step_id=step_id,
+            capability=capability,
             patch_code=patch_code,
+            idempotency_key=idempotency_key,
+            expected_readback=expected_readback,
+            verification_probe=verification_probe,
             verify_iters=verify_iters,
             monitor_sets=monitor_sets,
             rollback_on=rollback_on,
+            write_scope=write_scope,
             snapshot_dir=snapshot_dir,
+            reason=reason,
             ctx=ctx,
         )
         return result

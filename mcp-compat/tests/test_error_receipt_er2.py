@@ -20,14 +20,17 @@ from unittest.mock import AsyncMock, patch
 
 ROOT = Path(__file__).resolve().parents[2]
 SRC = ROOT / "mcp-compat" / "src"
+SCRIPTS = ROOT / ".omp" / "skills" / "fluent-sim-flow" / "scripts"
 PACKAGE = SRC / "pyfluent_mcp_compat"
-for _path in (str(SRC), str(ROOT)):
+for _path in (str(SRC), str(ROOT), str(SCRIPTS)):
     if _path not in sys.path:
         sys.path.insert(0, _path)
 
 import jsonschema  # noqa: E402
 
 from ansys.fluent.mcp.common.models import TypedError  # noqa: E402
+from init_run import init_run  # noqa: E402
+from omp_platform.permission_grant import create_grant  # noqa: E402
 
 from pyfluent_mcp_compat import tool_registry  # noqa: E402
 from pyfluent_mcp_compat.adapter_dpf import dpf_probe_results_tool  # noqa: E402
@@ -428,15 +431,28 @@ class ProducerRegressionTests(unittest.IsolatedAsyncioTestCase):
             async def validate_code(self, code):
                 return {"valid": False, "message": "bad code"}
 
-        result = await apply_cfd_transaction_tool(
-            _InvalidBackend(), patch_code="import sys\n"
-        )
+        with tempfile.TemporaryDirectory() as directory:
+            run_dir = Path(directory) / "run"
+            init_run(run_dir, mode="post-only", decision="validation payload test")
+            create_grant(
+                run_dir, grantor="er2-test-human", scope="write-approved"
+            )
+            result = await apply_cfd_transaction_tool(
+                _InvalidBackend(),
+                run_dir=str(run_dir),
+                step_id="validate_setup",
+                capability="fluent-write",
+                patch_code="import sys\n",
+                idempotency_key="er2-validation",
+                expected_readback={"solution.methods": "new"},
+            )
         _assert_envelope(self, result)
         self.assertEqual(result["error_code"], "validation_failed")
         self.assertEqual(result["error_class"], "validation")
         self.assertEqual(result["transaction_status"], "aborted_validation")
         self.assertIn("transaction_id", result)
         self.assertIn("validation", result)
+        self.assertEqual(result["validation"]["message"], "bad code")
 
     async def test_recovery_success_payload_fields_are_preserved(self):
         from pyfluent_mcp_compat import tool_recovery

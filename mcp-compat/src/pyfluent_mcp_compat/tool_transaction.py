@@ -1,25 +1,63 @@
-"""Transactional CFD execution engine (``apply_cfd_transaction``).
+"""MCP adapter for ``apply_cfd_transaction`` over the Approved Transaction.
 
-Wraps solver mutations in an atomic 5-gate pipeline:
-  1. Static AST/contract validation (``backend.validate_code``)
-  2. Before-state checkpoint (``resilient_control(checkpoint)`` or ``capture_snapshot``)
-  3. Controlled patch execution (``backend.run_code``)
-  4. Optional bounded verification iterations + live monitor/autopilot telemetry check
-  5. Commit on healthy telemetry, or automatic rollback on execution error / NaN / divergence.
+This module owns **no** transaction lifecycle. Validation ordering, checkpoint
+arming, strict readback, bounded verification, rollback proof, idempotency,
+contention and receipt persistence all live in
+:class:`omp_platform.approved_transaction.ApprovedTransaction`. The adapter only
+
+* binds one PyFluent backend to the canonical ``WriteOperation`` seam,
+* projects the canonical receipt onto the MCP result, and
+* maps lifecycle failures onto the canonical error envelope.
+
+A Fluent Write is never applied unless the call declares a run, a Workflow
+Step, a capability, an expected readback or verification probe, and an
+idempotency key. A snapshot-only checkpoint is disclosed as setup/settings-only
+and can never stand in for a solution-data rollback.
 """
 from __future__ import annotations
 
+import hashlib
 import math
-import tempfile
-import uuid
 from pathlib import Path
-from typing import Any
+from typing import Any, Mapping, Optional
+from uuid import uuid4
 
 from .error_receipt import error_envelope, recovery_directive
 from .sop_tools import ensure_workspace_on_path
 
 ensure_workspace_on_path()
+from omp_platform.approved_transaction import (  # noqa: E402
+    ApprovedTransaction,
+    AsyncResilientCheckpointAdapter,
+    CaseSnapshotCheckpointAdapter,
+    FallbackCheckpointAdapter,
+    TransactionBlocked,
+    TransactionConflict,
+    TransactionContention,
+    TransactionFailed,
+    TransactionResult,
+    ValidationOutcome,
+    VerificationOutcome,
+    states_equal,
+)
 from omp_platform.autopilot import evaluate_telemetry  # noqa: E402
+
+MAX_VERIFY_ITERS = 200
+
+#: A write always rolls back these outcomes, whatever the caller adds.
+MANDATORY_ROLLBACK_TRIGGERS = frozenset(
+    {"nan", "inf", "pre_divergence", "diverged", "error"}
+)
+
+#: Telemetry states a caller may promote to an additional rollback trigger.
+OPTIONAL_ROLLBACK_TRIGGERS = frozenset(
+    {"oscillating", "stalled", "monitor_drifting", "resource_pressure"}
+)
+
+ROLLBACK_TRIGGERS = MANDATORY_ROLLBACK_TRIGGERS | OPTIONAL_ROLLBACK_TRIGGERS
+
+SOLUTION_WRITE_SCOPES = frozenset({"solution", "mesh", "case"})
+WRITE_SCOPES = frozenset({"settings", "setup"}) | SOLUTION_WRITE_SCOPES
 
 
 async def _emit_progress(ctx: Any, step: float, total: float, message: str) -> None:
@@ -33,6 +71,20 @@ async def _emit_progress(ctx: Any, step: float, total: float, message: str) -> N
             pass
 
 
+async def _maybe_await(value: Any) -> Any:
+    import inspect
+
+    if inspect.isawaitable(value):
+        return await value
+    return value
+
+
+def _result_field(result: Any, name: str, default: Any = None) -> Any:
+    if isinstance(result, Mapping):
+        return result.get(name, default)
+    return getattr(result, name, default)
+
+
 def _has_non_finite_monitor(monitors_payload: dict[str, Any]) -> bool:
     sets = monitors_payload.get("monitor_sets") or monitors_payload.get("sets") or {}
     if not isinstance(sets, dict):
@@ -42,11 +94,23 @@ def _has_non_finite_monitor(monitors_payload: dict[str, Any]) -> bool:
             continue
         if int(info.get("non_finite_count") or 0) > 0:
             return True
-        tail = info.get("tail") or info.get("values") or []
-        if isinstance(tail, list):
-            for v in tail:
-                if isinstance(v, (int, float)) and not math.isfinite(float(v)):
-                    return True
+        for key in ("tail", "values"):
+            values = info.get(key)
+            if isinstance(values, list):
+                for value in values:
+                    if isinstance(value, (int, float)) and not math.isfinite(
+                        float(value)
+                    ):
+                        return True
+        series = info.get("series")
+        if isinstance(series, dict):
+            for values in series.values():
+                if isinstance(values, list):
+                    for value in values:
+                        if isinstance(value, (int, float)) and not math.isfinite(
+                            float(value)
+                        ):
+                            return True
     return False
 
 
@@ -60,263 +124,823 @@ def _extract_residual_series(monitors_payload: dict[str, Any]) -> dict[str, list
             continue
         series = info.get("series")
         if isinstance(series, dict):
-            for sub_name, vals in series.items():
-                if isinstance(vals, list):
-                    nums = [float(v) for v in vals if isinstance(v, (int, float)) and math.isfinite(float(v))]
-                    if nums:
-                        out[str(sub_name)] = nums
+            for sub_name, values in series.items():
+                if isinstance(values, list):
+                    numbers = [
+                        float(value)
+                        for value in values
+                        if isinstance(value, (int, float)) and math.isfinite(float(value))
+                    ]
+                    if numbers:
+                        out[str(sub_name)] = numbers
         else:
             tail = info.get("tail") or info.get("values") or []
             if isinstance(tail, list):
-                nums = [float(v) for v in tail if isinstance(v, (int, float)) and math.isfinite(float(v))]
-                if nums:
-                    out[str(name)] = nums
+                numbers = [
+                    float(value)
+                    for value in tail
+                    if isinstance(value, (int, float)) and math.isfinite(float(value))
+                ]
+                if numbers:
+                    out[str(name)] = numbers
     return out
+
+
+def _validation_outcome(result: Any) -> ValidationOutcome:
+    if isinstance(result, Mapping):
+        if "valid" in result:
+            valid = bool(result["valid"])
+        else:
+            valid = str(result.get("status", "")).lower() == "ok"
+        detail = dict(result)
+    else:
+        valid = str(getattr(result, "status", "")).lower() == "ok"
+        dump = getattr(result, "model_dump", None)
+        if callable(dump):
+            try:
+                detail = dict(dump())
+            except Exception:  # noqa: BLE001 - keep the verdict, drop the detail
+                detail = {}
+        elif hasattr(result, "__dict__"):
+            detail = {
+                key: value
+                for key, value in vars(result).items()
+                if not key.startswith("_")
+            }
+        else:
+            detail = {"result": str(result)}
+    error = None
+    if not valid:
+        error = str(
+            detail.get("message")
+            or detail.get("error")
+            or detail.get("error_code")
+            or "static validation failed"
+        )
+    return ValidationOutcome(valid=valid, detail=detail, error=error)
+
+
+class _BackendWrite:
+    """One backend code write bound to the canonical transaction lifecycle."""
+
+    def __init__(
+        self,
+        backend: Any,
+        *,
+        patch_code: str,
+        expected_readback: Mapping[str, Any] | None,
+        verification_probe: Mapping[str, Any] | None,
+        monitor_sets: list[str] | None,
+        verify_iters: int,
+        triggers: frozenset[str],
+        write_scope: str,
+        ctx: Any = None,
+    ) -> None:
+        self._backend = backend
+        self._patch_code = patch_code
+        self._expected = dict(expected_readback or {})
+        self._probe = dict(verification_probe) if verification_probe else None
+        self._monitor_sets = (
+            list(monitor_sets)
+            if monitor_sets is not None
+            else (self._probe or {}).get("monitor_sets")
+        )
+        self._verify_iters = int(verify_iters)
+        self._triggers = triggers
+        self.write_scope = write_scope
+        self.requires_solution_rollback = (
+            write_scope in SOLUTION_WRITE_SCOPES or self._verify_iters > 0
+        )
+        self._ctx = ctx
+        self._total = 5.0 if (self._verify_iters > 0 or self._probe) else 4.0
+        self.execution: dict[str, Any] | None = None
+        self.verification: dict[str, Any] | None = None
+        self.autopilot: dict[str, Any] | None = None
+        self.before_iteration: Any = None
+        self.after_iteration: Any = None
+
+    async def _iteration(self) -> Any:
+        getter = getattr(self._backend, "_actual_iteration", None)
+        if not callable(getter):
+            return None
+        raw = await _maybe_await(getter())
+        if isinstance(raw, (tuple, list)) and raw:
+            return raw[0]
+        return raw
+
+    async def _get_state(self, paths: list[str]) -> Any:
+        getter = getattr(self._backend, "get_state", None)
+        if not callable(getter):
+            raise RuntimeError("backend has no get_state readback")
+        return await _maybe_await(getter(paths=list(paths)))
+
+    async def validate(self) -> ValidationOutcome:
+        await _emit_progress(self._ctx, 1.0, self._total, "validating patch_code")
+        result = await _maybe_await(self._backend.validate_code(self._patch_code))
+        return _validation_outcome(result)
+
+    async def before(self) -> Any:
+        await _emit_progress(
+            self._ctx, 2.0, self._total, "reading before-state and arming checkpoint"
+        )
+        self.before_iteration = await self._iteration()
+        if not self._expected:
+            return None
+        return await self._get_state(list(self._expected))
+
+    async def apply(self) -> Any:
+        await _emit_progress(self._ctx, 3.0, self._total, "applying patch_code")
+        result = await _maybe_await(self._backend.run_code(self._patch_code))
+        status = str(_result_field(result, "status", "error"))
+        self.execution = {
+            "status": status,
+            "stdout": _result_field(result, "stdout", ""),
+            "stderr": _result_field(result, "stderr", ""),
+        }
+        if status.lower() != "ok":
+            raise RuntimeError(
+                "patch execution failed: "
+                + str(self.execution["stderr"] or status or "unknown error")
+            )
+        return result
+
+    async def readback(self) -> Any:
+        if not self._expected:
+            return None
+        return await self._get_state(list(self._expected))
+
+    async def requested(self) -> Any:
+        if self._expected:
+            return {"expected_readback": self._expected}
+        return {"verification_probe": self._probe}
+
+    async def readback_matches(self, observed: Any) -> bool:
+        if not self._expected:
+            return True
+        if not isinstance(observed, Mapping):
+            return False
+        for path, expected in self._expected.items():
+            if path not in observed:
+                return False
+            if not states_equal(observed[path], expected):
+                return False
+        return True
+
+    async def verify(self) -> VerificationOutcome:
+        if self._verify_iters > 0:
+            await _emit_progress(
+                self._ctx,
+                4.0,
+                self._total,
+                f"running {self._verify_iters} verification iterations",
+            )
+            snippet = (
+                "session.settings.solution.run_calculation.iterate("
+                f"iter_count={self._verify_iters})"
+            )
+            result = await _maybe_await(self._backend.run_code(snippet))
+            status = str(_result_field(result, "status", "error"))
+            self.verification = {
+                "requested_iters": self._verify_iters,
+                "status": status,
+                "stderr": _result_field(result, "stderr", ""),
+            }
+            if status.lower() != "ok":
+                return VerificationOutcome(
+                    performed=True,
+                    healthy=False,
+                    reason=(
+                        "verification iterate() failed: "
+                        + str(self.verification.get("stderr") or status)
+                    ),
+                    detail={"verification": self.verification},
+                )
+
+        if self._probe is None:
+            return VerificationOutcome(
+                performed=False, healthy=True, detail={"mode": "readback-only"}
+            )
+
+        await _emit_progress(self._ctx, 4.0, self._total, "reading verification probe")
+        getter = getattr(self._backend, "get_monitors", None)
+        if not callable(getter):
+            return VerificationOutcome(
+                performed=True,
+                healthy=False,
+                reason="verification probe requested but the backend has no get_monitors",
+                detail={"verification_probe": self._probe},
+            )
+        payload = await _maybe_await(getter(monitor_sets=self._monitor_sets))
+        if not isinstance(payload, Mapping) or str(
+            payload.get("status", "")
+        ).lower() != "ok":
+            return VerificationOutcome(
+                performed=True,
+                healthy=False,
+                reason="verification probe could not read monitor telemetry",
+                detail={
+                    "verification_probe": self._probe,
+                    "probe_status": (
+                        payload.get("status") if isinstance(payload, Mapping) else None
+                    ),
+                },
+            )
+        if _has_non_finite_monitor(dict(payload)):
+            self.verification = {
+                **(self.verification or {}),
+                "non_finite_monitor": True,
+            }
+            return VerificationOutcome(
+                performed=True,
+                healthy=False,
+                reason="non-finite (NaN/Inf) monitor value detected during verification",
+                detail={"verification": self.verification},
+            )
+        residuals = _extract_residual_series(dict(payload))
+        if not residuals:
+            return VerificationOutcome(
+                performed=True,
+                healthy=False,
+                reason="verification probe returned no residual series to assess",
+                detail={"verification_probe": self._probe},
+            )
+        decision = evaluate_telemetry(residuals)
+        self.autopilot = decision.to_dict()
+        state = str(decision.state).lower()
+        self.verification = {
+            **(self.verification or {}),
+            "monitor_sets": self._monitor_sets,
+            "autopilot_state": decision.state,
+            "health_score": decision.health_score,
+        }
+        if state in self._triggers:
+            return VerificationOutcome(
+                performed=True,
+                healthy=False,
+                reason=f"autopilot triggered rollback: state={decision.state}",
+                detail={
+                    "verification": self.verification,
+                    "autopilot": self.autopilot,
+                },
+            )
+        return VerificationOutcome(
+            performed=True,
+            healthy=True,
+            detail={
+                "verification": self.verification,
+                "autopilot": self.autopilot,
+            },
+        )
+
+    async def receipt_detail(self) -> Mapping[str, Any]:
+        self.after_iteration = await self._iteration()
+        return {
+            "execution": self.execution,
+            "verification": self.verification,
+            "autopilot": self.autopilot,
+            "before_iteration": self.before_iteration,
+            "after_iteration": self.after_iteration,
+            "patch_sha256": hashlib.sha256(
+                self._patch_code.encode("utf-8")
+            ).hexdigest(),
+            "write_scope": self.write_scope,
+            "requires_solution_rollback": self.requires_solution_rollback,
+            "rollback_triggers": sorted(self._triggers),
+            "expected_readback": self._expected or None,
+            "verification_probe": self._probe,
+        }
+
+
+def _invalid_arguments(
+    message: str,
+    *,
+    missing: list[str] | None = None,
+    details: Mapping[str, Any] | None = None,
+) -> dict[str, Any]:
+    return error_envelope(
+        error_code="invalid_arguments",
+        message=message,
+        error_class="precondition",
+        recovery=recovery_directive(
+            "fix_arguments",
+            hint=(
+                "supply run_dir, step_id, capability, patch_code, idempotency_key "
+                "and at least one of expected_readback or verification_probe"
+            ),
+        ),
+        transaction_id=f"tx-{uuid4().hex[:10]}",
+        transaction_status="aborted_validation",
+        missing_required_fields=list(missing or []),
+        argument_errors=dict(details or {}),
+    )
+
+
+def _validate_request(
+    *,
+    run_dir: Any,
+    step_id: Any,
+    capability: Any,
+    patch_code: Any,
+    idempotency_key: Any,
+    expected_readback: Any,
+    verification_probe: Any,
+    monitor_sets: Any,
+    verify_iters: Any,
+    rollback_on: Any,
+    write_scope: Any,
+    snapshot_dir: Any = None,
+) -> tuple[dict[str, Any] | None, list[str], dict[str, Any]]:
+    missing: list[str] = []
+    errors: dict[str, Any] = {}
+    for name, value in (
+        ("run_dir", run_dir),
+        ("step_id", step_id),
+        ("capability", capability),
+        ("patch_code", patch_code),
+        ("idempotency_key", idempotency_key),
+    ):
+        if not isinstance(value, str) or not value.strip():
+            missing.append(name)
+
+    if expected_readback is None and verification_probe is None and monitor_sets is None:
+        missing.append("expected_readback|verification_probe")
+    if expected_readback is not None:
+        if not isinstance(expected_readback, Mapping) or not expected_readback:
+            errors["expected_readback"] = "must be a non-empty path -> expected value mapping"
+        elif any(
+            not isinstance(path, str) or not path.strip() for path in expected_readback
+        ):
+            errors["expected_readback"] = "every expected readback path must be a non-empty string"
+    if verification_probe is not None and not isinstance(verification_probe, Mapping):
+        errors["verification_probe"] = "must be a mapping"
+    elif isinstance(verification_probe, Mapping) and not verification_probe:
+        errors["verification_probe"] = "must not be empty"
+    if monitor_sets is not None:
+        if not isinstance(monitor_sets, list) or any(
+            not isinstance(name, str) or not name.strip() for name in monitor_sets
+        ):
+            errors["monitor_sets"] = "must be a list of monitor-set names"
+
+    scope = str(write_scope or "solution").strip().lower()
+    if scope not in WRITE_SCOPES:
+        errors["write_scope"] = sorted(WRITE_SCOPES)
+    if snapshot_dir is not None and (
+        not isinstance(snapshot_dir, str) or not snapshot_dir.strip()
+    ):
+        errors["snapshot_dir"] = "must be a non-empty directory path"
+    if isinstance(verify_iters, bool) or not isinstance(verify_iters, int):
+        errors["verify_iters"] = "must be an integer between 0 and 200"
+    elif verify_iters < 0 or verify_iters > MAX_VERIFY_ITERS:
+        errors["verify_iters"] = f"must be between 0 and {MAX_VERIFY_ITERS}"
+
+    triggers = set(MANDATORY_ROLLBACK_TRIGGERS)
+    if rollback_on is not None:
+        if not isinstance(rollback_on, list):
+            errors["rollback_on"] = "must be a list of rollback trigger names"
+        else:
+            for raw in rollback_on:
+                trigger = str(raw).strip().lower()
+                if trigger and trigger not in ROLLBACK_TRIGGERS:
+                    errors["rollback_on"] = sorted(ROLLBACK_TRIGGERS)
+                    break
+                if trigger:
+                    triggers.add(trigger)
+
+    probe_monitor_sets = None
+    if isinstance(verification_probe, Mapping):
+        probe_monitor_sets = verification_probe.get("monitor_sets")
+        if probe_monitor_sets is not None and (
+            not isinstance(probe_monitor_sets, list)
+            or any(
+                not isinstance(name, str) or not name.strip()
+                for name in probe_monitor_sets
+            )
+        ):
+            errors["verification_probe.monitor_sets"] = "must be a list of monitor-set names"
+    if isinstance(verify_iters, int) and not isinstance(verify_iters, bool) and verify_iters > 0:
+        if verification_probe is None and not monitor_sets:
+            errors["verification_probe"] = (
+                "verify_iters > 0 requires a verification_probe with monitor_sets"
+            )
+
+    if missing or errors:
+        return None, missing, errors
+
+    probe = dict(verification_probe) if isinstance(verification_probe, Mapping) else None
+    if probe is None and monitor_sets:
+        probe = {"monitor_sets": list(monitor_sets)}
+    elif probe is not None and monitor_sets:
+        probe = {**probe, "monitor_sets": list(monitor_sets)}
+    return (
+        {
+            "run_dir": str(run_dir).strip(),
+            "step_id": str(step_id).strip(),
+            "capability": str(capability).strip(),
+            "patch_code": str(patch_code),
+            "idempotency_key": str(idempotency_key).strip(),
+            "expected_readback": dict(expected_readback or {}),
+            "verification_probe": probe,
+            "monitor_sets": list(monitor_sets) if monitor_sets else None,
+            "verify_iters": int(verify_iters),
+            "triggers": frozenset(triggers),
+            "write_scope": scope,
+        },
+        [],
+        {},
+    )
+
+
+def _select_checkpoint_adapter(
+    backend: Any,
+    *,
+    run_dir: Path,
+    snapshot_dir: str | None,
+    requires_solution_rollback: bool,
+) -> Any:
+    resilient = getattr(backend, "resilient_control", None)
+    capture = getattr(backend, "capture_snapshot", None)
+    apply_snapshot = getattr(backend, "apply_snapshot", None)
+    resilient_adapter = (
+        AsyncResilientCheckpointAdapter(resilient) if callable(resilient) else None
+    )
+    snapshot_adapter = (
+        CaseSnapshotCheckpointAdapter(
+            capture,
+            apply_snapshot,
+            snapshot_dir or (run_dir / ".evidence" / "checkpoints"),
+        )
+        if callable(capture) and callable(apply_snapshot)
+        else None
+    )
+    if requires_solution_rollback:
+        # A snapshot is returned only so the lifecycle can refuse it with its
+        # explicit disclosure; it is never allowed to stand in for a solution
+        # restore.
+        return resilient_adapter or snapshot_adapter
+    if resilient_adapter is not None and snapshot_adapter is not None:
+        return FallbackCheckpointAdapter(resilient_adapter, snapshot_adapter)
+    return resilient_adapter or snapshot_adapter
+
+
+#: Locator metadata returned by ``RunArtifactStore.commit_receipt`` after the
+#: canonical receipt body (which already carries tool/receipt_id/ephemeral) is
+#: written. These keys are not part of the persisted file.
+_COMMIT_ENVELOPE_KEYS = frozenset(
+    {
+        "canonical_id",
+        "path",
+        "physical_path",
+        "locator",
+        "sha256",
+        "result_version",
+        "duplicate",
+        "intent",
+    }
+)
+
+
+def _canonical_receipt(receipt: Mapping[str, Any]) -> dict[str, Any]:
+    """Return the receipt exactly as persisted, without commit-envelope metadata."""
+    return {
+        key: value
+        for key, value in dict(receipt).items()
+        if key not in _COMMIT_ENVELOPE_KEYS
+    }
+
+
+def _projection_only(projection: Mapping[str, Any]) -> dict[str, Any]:
+    """Keep projection fields that are not explicit envelope keywords."""
+    return {
+        key: value
+        for key, value in projection.items()
+        if key not in {"transaction_status", "receipt", "details"}
+    }
+
+
+def _receipt_projection(receipt: Mapping[str, Any]) -> dict[str, Any]:
+    write = receipt.get("write") if isinstance(receipt.get("write"), Mapping) else {}
+    checkpoint = receipt.get("checkpoint")
+    rollback = receipt.get("rollback")
+    disclosure = None
+    if isinstance(checkpoint, Mapping):
+        disclosure = checkpoint.get("disclosure")
+    if not disclosure and isinstance(rollback, Mapping):
+        detail = rollback.get("detail")
+        if isinstance(detail, Mapping):
+            disclosure = detail.get("disclosure")
+    if not disclosure and isinstance(write, Mapping):
+        disclosure = write.get("snapshot_disclosure") or write.get("disclosure")
+    return {
+        "transaction_status": receipt.get("transaction_status"),
+        "checkpoint": checkpoint,
+        "rollback_proof": rollback,
+        "before": receipt.get("before"),
+        "after": receipt.get("after"),
+        "execution": receipt.get("execution", write.get("execution")),
+        "verification": receipt.get("verification", write.get("verification")),
+        "autopilot": receipt.get("autopilot", write.get("autopilot")),
+        "before_iteration": receipt.get(
+            "before_iteration", write.get("before_iteration")
+        ),
+        "after_iteration": receipt.get(
+            "after_iteration", write.get("after_iteration")
+        ),
+        "write_scope": receipt.get("write_scope", write.get("write_scope")),
+        "snapshot_disclosure": disclosure,
+        "validation": write.get("validation"),
+    }
+
+
+def _success_payload(result: TransactionResult) -> dict[str, Any]:
+    receipt = dict(result.receipt)
+    canonical = _canonical_receipt(receipt)
+    return {
+        "status": "ok",
+        "transaction_id": result.transaction_id,
+        "transaction_status": receipt.get("transaction_status") or "committed",
+        "idempotency_key": result.idempotency_key,
+        "duplicate": result.duplicate,
+        "verdict": result.verdict,
+        "step_id": result.step_id,
+        "capability": result.capability,
+        "target": result.target,
+        "receipt": result.receipt_path,
+        "receipt_id": receipt.get("receipt_id"),
+        "transaction_receipt": canonical,
+        **_receipt_projection(receipt),
+    }
+
+
+def _receipt_of(exc: Any) -> dict[str, Any]:
+    receipt = getattr(exc, "receipt", None)
+    return dict(receipt) if isinstance(receipt, Mapping) else {}
+
+
+def _failure_payload(exc: Any) -> dict[str, Any]:
+    receipt = _receipt_of(exc)
+    canonical = _canonical_receipt(receipt) if receipt else {}
+    receipt_path = receipt.get("path")
+    projection = _receipt_projection(receipt) if receipt else {}
+    projection_args = _projection_only(projection)
+    transaction_receipt = canonical or None
+    transaction_id = getattr(exc, "transaction_id", None) or receipt.get("transaction_id")
+
+    if isinstance(exc, TransactionContention):
+        return error_envelope(
+            error_code="transaction_contention",
+            message=str(exc),
+            error_class="busy",
+            recovery=recovery_directive(
+                "retry",
+                retryable=True,
+                hint="another Approved Transaction owns this run; retry after it finishes",
+            ),
+            transaction_id=transaction_id,
+            transaction_status="contended",
+            retryable=True,
+        )
+
+    if isinstance(exc, TransactionConflict):
+        return error_envelope(
+            error_code="idempotency_conflict",
+            message=str(exc),
+            error_class="integrity",
+            recovery=recovery_directive(
+                "fix_arguments",
+                hint="use a new idempotency_key or the original transaction scope",
+            ),
+            details={"conflicts": dict(getattr(exc, "conflicts", {}) or {})},
+            blockers=list(getattr(exc, "blockers", []) or []),
+            transaction_id=transaction_id,
+            transaction_status="conflict",
+            receipt=receipt_path,
+            transaction_receipt=transaction_receipt,
+            **projection_args,
+        )
+
+    if isinstance(exc, TransactionBlocked):
+        missing = list(getattr(exc, "missing_evidence", []) or [])
+        blockers = list(getattr(exc, "blockers", []) or [])
+        status = str(receipt.get("transaction_status") or "blocked")
+        if "validation" in missing:
+            error_code = "validation_failed"
+            error_class = "validation"
+            recovery = recovery_directive(
+                "fix_arguments",
+                hint="fix patch_code until static validation accepts it; the solver was untouched",
+            )
+            status = str(receipt.get("transaction_status") or "aborted_validation")
+        elif "checkpoint" in missing and "solution-data" in missing:
+            error_code = "snapshot_rollback_incompatible"
+            error_class = "precondition"
+            recovery = recovery_directive(
+                "fix_arguments",
+                hint=(
+                    "connect with resilient_mode=True for solution rollback, or "
+                    "declare write_scope='settings' for a setup-only write"
+                ),
+            )
+        elif "checkpoint" in missing:
+            error_code = "checkpoint_unavailable"
+            error_class = "unavailable"
+            recovery = recovery_directive(
+                "reconnect",
+                retryable=True,
+                hint="enable resilient mode or make a CaseSnapshot available before writing",
+            )
+        elif "authorization.grant" in missing:
+            error_code = "permission_denied"
+            error_class = "permission"
+            recovery = recovery_directive(
+                "escalate_human", hint="request a Permission Grant that allows this capability"
+            )
+        elif "before-state" in missing:
+            error_code = "before_state_unavailable"
+            error_class = "probe"
+            recovery = recovery_directive("retry", retryable=True)
+        else:
+            error_code = "transaction_blocked"
+            error_class = "precondition"
+            recovery = recovery_directive("fix_arguments")
+        return error_envelope(
+            error_code=error_code,
+            message=str(exc),
+            error_class=error_class,
+            recovery=recovery,
+            details={"blockers": blockers},
+            blockers=blockers,
+            transaction_id=transaction_id,
+            transaction_status=status,
+            receipt=receipt_path,
+            transaction_receipt=transaction_receipt,
+            **projection_args,
+        )
+
+    if isinstance(exc, TransactionFailed):
+        rollback = exc.rollback or receipt.get("rollback") or {}
+        rollback_ok = isinstance(rollback, Mapping) and rollback.get("ok") is True
+        failure_kind = str(getattr(exc, "failure_kind", "") or "transaction")
+        error_map = {
+            "write-error": "transaction_rolled_back",
+            "readback-error": "readback_failed",
+            "readback-mismatch": "readback_mismatch",
+            "verification-failed": "verification_failed",
+            "grant-revoked-before-commit": "grant_revoked",
+        }
+        if failure_kind == "receipt-commit-failed":
+            error_code = "receipt_commit_failed"
+            status = "failed"
+            error_class = "integrity"
+            recovery = recovery_directive(
+                "escalate_human",
+                hint="the write was rolled back but its receipt could not be persisted",
+            )
+        elif not rollback_ok:
+            error_code = "transaction_rollback_failed"
+            status = "failed"
+            error_class = "integrity"
+            recovery = recovery_directive(
+                "escalate_human",
+                hint="rollback was not proven; inspect the solver and the canonical receipt",
+            )
+        else:
+            error_code = error_map.get(failure_kind, "transaction_failed")
+            status = "rolled_back"
+            error_class = "permission" if failure_kind.startswith("grant") else "integrity"
+            recovery = recovery_directive(
+                "rollback",
+                hint="the checkpoint was restored; inspect the canonical receipt before retrying",
+            )
+        return error_envelope(
+            error_code=error_code,
+            message=str(exc),
+            error_class=error_class,
+            recovery=recovery,
+            details={"failure_kind": failure_kind},
+            failure_kind=failure_kind,
+            transaction_id=transaction_id,
+            transaction_status=status,
+            receipt=receipt_path,
+            transaction_receipt=transaction_receipt,
+            **projection_args,
+        )
+
+    return error_envelope(
+        error_code="transaction_failed",
+        message=f"{type(exc).__name__}: {exc}",
+        error_class="internal",
+        recovery=recovery_directive("escalate_human"),
+        transaction_id=transaction_id,
+        transaction_status="failed",
+        receipt=receipt_path,
+        transaction_receipt=transaction_receipt,
+        **projection_args,
+    )
 
 
 async def apply_cfd_transaction_tool(
     backend: Any,
     *,
-    patch_code: str,
+    run_dir: Optional[str] = None,
+    step_id: Optional[str] = None,
+    capability: Optional[str] = None,
+    patch_code: Optional[str] = None,
+    idempotency_key: Optional[str] = None,
+    expected_readback: Optional[dict[str, Any]] = None,
+    verification_probe: Optional[dict[str, Any]] = None,
     verify_iters: int = 0,
-    monitor_sets: list[str] | None = None,
-    rollback_on: list[str] | None = None,
-    snapshot_dir: str | None = None,
+    monitor_sets: Optional[list[str]] = None,
+    rollback_on: Optional[list[str]] = None,
+    write_scope: str = "solution",
+    snapshot_dir: Optional[str] = None,
+    reason: Optional[str] = None,
     ctx: Any = None,
 ) -> dict[str, Any]:
-    """Execute a validated, checkpointed, auto-rollback CFD mutation transaction."""
-    tx_id = f"tx-{uuid.uuid4().hex[:10]}"
-    triggers = {str(t).strip().lower() for t in (rollback_on or ["diverged", "pre_divergence", "nan", "error"])}
-    total_steps = 5.0 if verify_iters > 0 else 4.0
-
-    if not patch_code or not patch_code.strip():
-        return error_envelope(
-            error_code="invalid_arguments",
-            message="patch_code must be a non-empty Python snippet",
-            error_class="precondition",
-            recovery=recovery_directive("fix_arguments"),
-            transaction_id=tx_id,
-            transaction_status="aborted_validation",
-        )
-    if verify_iters < 0 or verify_iters > 200:
-        return error_envelope(
-            error_code="invalid_arguments",
-            message="verify_iters must be between 0 and 200 for bounded transactional verification",
-            error_class="precondition",
-            recovery=recovery_directive("fix_arguments"),
-            transaction_id=tx_id,
-            transaction_status="aborted_validation",
-        )
-
-    # Gate 1: Static validation (supports both dict {valid/status} and RunCodeResult.status)
-    await _emit_progress(ctx, 1.0, total_steps, f"[{tx_id}] validating patch_code")
-    val_res = await backend.validate_code(patch_code)
-    if isinstance(val_res, dict):
-        if "valid" in val_res:
-            val_ok = bool(val_res["valid"])
-        else:
-            val_ok = str(val_res.get("status", "")).lower() == "ok"
-    else:
-        if hasattr(val_res, "status"):
-            val_ok = str(getattr(val_res, "status", "")).lower() == "ok"
-        elif hasattr(val_res, "valid"):
-            val_ok = bool(getattr(val_res, "valid"))
-        else:
-            val_ok = False
-    if not val_ok:
-        val_payload = (
-            val_res
-            if isinstance(val_res, dict)
-            else (val_res.model_dump() if hasattr(val_res, "model_dump") else getattr(val_res, "__dict__", str(val_res)))
-        )
-        return error_envelope(
-            error_code="validation_failed",
-            message="patch_code failed static validation; solver untouched.",
-            error_class="validation",
-            recovery=recovery_directive(
-                "fix_arguments",
-                hint="fix patch_code until validate_code accepts it; solver untouched",
-            ),
-            transaction_id=tx_id,
-            transaction_status="aborted_validation",
-            validation=val_payload,
+    """Route one Fluent Write through the canonical Approved Transaction."""
+    request, missing, errors = _validate_request(
+        run_dir=run_dir,
+        step_id=step_id,
+        capability=capability,
+        patch_code=patch_code,
+        idempotency_key=idempotency_key,
+        expected_readback=expected_readback,
+        verification_probe=verification_probe,
+        monitor_sets=monitor_sets,
+        verify_iters=verify_iters,
+        rollback_on=rollback_on,
+        write_scope=write_scope,
+        snapshot_dir=snapshot_dir,
+    )
+    if request is None:
+        labels = [*missing, *errors]
+        return _invalid_arguments(
+            "apply_cfd_transaction requires explicit transaction fields: "
+            + ", ".join(dict.fromkeys(labels)),
+            missing=missing,
+            details=errors,
         )
 
-    # Gate 2: Before-state checkpoint (prefer resilient checkpoint, else settings snapshot)
-    await _emit_progress(ctx, 2.0, total_steps, f"[{tx_id}] capturing rollback checkpoint")
-    rollback_mode = "none"
-    snapshot_path: str | None = None
-    before_iter = None
+    run_path = Path(request["run_dir"]).expanduser()
+    if not run_path.is_dir():
+        return _invalid_arguments(
+            "run_dir must be an existing run directory",
+            details={"run_dir": str(run_path)},
+        )
+    run_path = run_path.resolve()
+
+    write = _BackendWrite(
+        backend,
+        patch_code=request["patch_code"],
+        expected_readback=request["expected_readback"],
+        verification_probe=request["verification_probe"],
+        monitor_sets=request["monitor_sets"],
+        verify_iters=request["verify_iters"],
+        triggers=request["triggers"],
+        write_scope=request["write_scope"],
+        ctx=ctx,
+    )
+    adapter = _select_checkpoint_adapter(
+        backend,
+        run_dir=run_path,
+        snapshot_dir=snapshot_dir,
+        requires_solution_rollback=write.requires_solution_rollback,
+    )
     try:
-        raw_iter = backend._actual_iteration() if hasattr(backend, "_actual_iteration") else None
-        before_iter = raw_iter[0] if isinstance(raw_iter, (tuple, list)) and raw_iter else raw_iter
-    except Exception:  # noqa: BLE001
-        before_iter = None
-
-    checkpoint_info: dict[str, Any] = {}
-    resilient_fn = getattr(backend, "resilient_control", None)
-    if callable(resilient_fn):
-        try:
-            cp = await resilient_fn(action="checkpoint", name=tx_id)
-            if isinstance(cp, dict) and cp.get("status") == "ok":
-                rollback_mode = "resilient_rollback"
-                checkpoint_info = cp
-        except Exception:  # noqa: BLE001
-            pass
-
-    if rollback_mode == "none":
-        snap_fn = getattr(backend, "capture_snapshot", None)
-        if callable(snap_fn):
-            base_dir = Path(snapshot_dir).expanduser().resolve() if snapshot_dir else Path(tempfile.mkdtemp(prefix="omp_tx_"))
-            base_dir.mkdir(parents=True, exist_ok=True)
-            snap_file = base_dir / f"{tx_id}_before.cas.h5"
-            try:
-                snap = await snap_fn(out_file=str(snap_file), overwrite=True)
-                if isinstance(snap, dict) and snap.get("status") == "ok":
-                    rollback_mode = "snapshot_restore"
-                    snapshot_path = str(snap_file)
-                    checkpoint_info = snap
-                else:
-                    checkpoint_info = snap if isinstance(snap, dict) else {"warning": str(snap)}
-            except Exception as exc:  # noqa: BLE001
-                checkpoint_info = {"warning": f"snapshot capture skipped: {exc}"}
-
-    async def _do_rollback(reason: str) -> dict[str, Any]:
-        proof: dict[str, Any] = {"reason": reason, "mode": rollback_mode, "ok": False}
-        if rollback_mode == "resilient_rollback" and callable(resilient_fn):
-            try:
-                rb = await resilient_fn(action="rollback", name=tx_id)
-                proof["result"] = rb
-                proof["ok"] = isinstance(rb, dict) and rb.get("status") == "ok"
-            except Exception as exc:  # noqa: BLE001
-                proof["error"] = f"{type(exc).__name__}: {exc}"
-        elif rollback_mode == "snapshot_restore" and snapshot_path:
-            apply_fn = getattr(backend, "apply_snapshot", None)
-            if callable(apply_fn):
-                try:
-                    rb = await apply_fn(case_file=snapshot_path, include_mesh=False)
-                    proof["result"] = rb
-                    proof["ok"] = isinstance(rb, dict) and rb.get("status") == "ok"
-                    proof["data_restored"] = False
-                    if verify_iters > 0:
-                        proof["disclosure"] = (
-                            "CaseSnapshot restores setup/settings only and does not restore .dat.h5 solution "
-                            "fields; connect with resilient_mode=True for full solution-data rollback."
-                        )
-                except Exception as exc:  # noqa: BLE001
-                    proof["error"] = f"{type(exc).__name__}: {exc}"
-        else:
-            proof["note"] = "no live checkpoint/snapshot available for automatic rollback"
-        return proof
-
-    # Gate 3: Apply patch
-    await _emit_progress(ctx, 3.0, total_steps, f"[{tx_id}] applying patch_code")
-    exec_res = await backend.run_code(patch_code)
-    exec_status = exec_res.get("status") if isinstance(exec_res, dict) else getattr(exec_res, "status", "error")
-    exec_stderr = exec_res.get("stderr") if isinstance(exec_res, dict) else getattr(exec_res, "stderr", "")
-    exec_stdout = exec_res.get("stdout") if isinstance(exec_res, dict) else getattr(exec_res, "stdout", "")
-
-    if exec_status != "ok":
-        rb_proof = await _do_rollback(f"patch execution failed: {exec_stderr or exec_status}") if "error" in triggers else None
-        rolled_back = bool(rb_proof)
-        return error_envelope(
-            error_code="transaction_rolled_back" if rolled_back else "transaction_failed",
-            message=(
-                "patch execution failed and rollback was attempted"
-                if rolled_back
-                else "patch execution failed; rollback was not triggered"
-            ),
-            error_class="integrity" if rolled_back else "internal",
-            recovery=recovery_directive(
-                "rollback" if rolled_back else "retry",
-                retryable=not rolled_back,
-                hint="inspect rollback_proof before retrying",
-            ),
-            transaction_id=tx_id,
-            transaction_status="rolled_back" if rolled_back else "failed",
-            before_iteration=before_iter,
-            checkpoint=checkpoint_info,
-            execution={"status": exec_status, "stdout": exec_stdout, "stderr": exec_stderr},
-            rollback_proof=rb_proof,
+        transaction = ApprovedTransaction(
+            run_path,
+            step_id=request["step_id"],
+            capability=request["capability"],
+            checkpoint_adapter=adapter,
+            transaction_id=f"tx-{uuid4().hex[:10]}",
         )
-
-    # Gate 4: Optional bounded verification iterations + autopilot telemetry
-    verify_info: dict[str, Any] | None = None
-    autopilot_dict: dict[str, Any] | None = None
-    rollback_reason: str | None = None
-
-    if verify_iters > 0:
-        await _emit_progress(ctx, 4.0, total_steps, f"[{tx_id}] running {verify_iters} verification iterations")
-        iter_snippet = f"session.settings.solution.run_calculation.iterate(iter_count={int(verify_iters)})"
-        iter_res = await backend.run_code(iter_snippet)
-        iter_status = iter_res.get("status") if isinstance(iter_res, dict) else getattr(iter_res, "status", "error")
-        verify_info = {
-            "requested_iters": int(verify_iters),
-            "status": iter_status,
-            "stderr": iter_res.get("stderr") if isinstance(iter_res, dict) else getattr(iter_res, "stderr", ""),
-        }
-        if rollback_mode == "resilient_rollback" and callable(resilient_fn):
-            try:
-                st = await resilient_fn(action="status")
-                if isinstance(st, dict) and st.get("last_outcome") is not None:
-                    verify_info["resilient_last_outcome"] = st.get("last_outcome")
-            except Exception:  # noqa: BLE001
-                pass
-        if iter_status != "ok" and "error" in triggers:
-            rollback_reason = f"verification iterate() failed: {verify_info['stderr'] or iter_status}"
-        else:
-            get_mon = getattr(backend, "get_monitors", None)
-            if callable(get_mon):
-                mon_payload = await get_mon(monitor_sets=monitor_sets)
-                if isinstance(mon_payload, dict) and mon_payload.get("status") == "ok":
-                    if "nan" in triggers and _has_non_finite_monitor(mon_payload):
-                        rollback_reason = "non-finite (NaN/Inf) monitor value detected during verification"
-                    else:
-                        residuals = _extract_residual_series(mon_payload)
-                        if residuals:
-                            decision = evaluate_telemetry(residuals)
-                            autopilot_dict = decision.to_dict()
-                            if decision.state.lower() in triggers:
-                                rollback_reason = f"autopilot triggered rollback: state={decision.state}"
-
-    # Gate 5: Commit or rollback
-    if rollback_reason is not None:
-        await _emit_progress(ctx, total_steps, total_steps, f"[{tx_id}] rolling back: {rollback_reason}")
-        rb_proof = await _do_rollback(rollback_reason)
-        return error_envelope(
-            error_code="transaction_rolled_back",
-            message=rollback_reason,
-            error_class="integrity",
-            recovery=recovery_directive(
-                "rollback",
-                hint="inspect rollback_proof and verification before retrying",
+        result = await transaction.execute_async(
+            write,
+            target=(
+                "code:"
+                + hashlib.sha256(request["patch_code"].encode("utf-8")).hexdigest()[:16]
             ),
-            transaction_id=tx_id,
-            transaction_status="rolled_back",
-            before_iteration=before_iter,
-            checkpoint=checkpoint_info,
-            verification=verify_info,
-            autopilot=autopilot_dict,
-            rollback_proof=rb_proof,
+            reason=reason or "apply_cfd_transaction patch",
+            idempotency_key=request["idempotency_key"],
         )
+    except (
+        TransactionBlocked,
+        TransactionConflict,
+        TransactionContention,
+        TransactionFailed,
+    ) as exc:
+        return _failure_payload(exc)
+    except (NotADirectoryError, ValueError) as exc:
+        return _invalid_arguments(
+            f"run_dir is not a valid Evidence Store run: {exc}",
+            details={"run_dir": str(run_path)},
+        )
+    except Exception as exc:  # noqa: BLE001 - canonical failure envelope
+        return _failure_payload(exc)
 
-    after_iter = None
-    try:
-        raw_after = backend._actual_iteration() if hasattr(backend, "_actual_iteration") else None
-        after_iter = raw_after[0] if isinstance(raw_after, (tuple, list)) and raw_after else raw_after
-    except Exception:  # noqa: BLE001
-        after_iter = None
-
-    await _emit_progress(ctx, total_steps, total_steps, f"[{tx_id}] committed")
-    return {
-        "status": "ok",
-        "transaction_id": tx_id,
-        "transaction_status": "committed",
-        "before_iteration": before_iter,
-        "after_iteration": after_iter,
-        "rollback_mode_armed": rollback_mode,
-        "checkpoint": checkpoint_info,
-        "execution": {"status": exec_status, "stdout": exec_stdout, "stderr": exec_stderr},
-        "verification": verify_info,
-        "autopilot": autopilot_dict,
-    }
+    await _emit_progress(
+        ctx,
+        5.0,
+        5.0,
+        f"[{result.transaction_id}] committed",
+    )
+    return _success_payload(result)
