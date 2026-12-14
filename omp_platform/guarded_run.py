@@ -20,6 +20,7 @@ import csv
 from dataclasses import dataclass
 from datetime import datetime, timezone
 import hashlib
+import io
 import json
 import os
 from pathlib import Path
@@ -34,13 +35,14 @@ from typing import Any, Callable
 import numpy as np
 
 from .case_reader_fast import inspect_case_fast
-from .monitor_audit import audit_monitor_file
+from .convergence_verdict import evaluate_live_convergence
+from .evidence_io import RunArtifactStore
+from .gate_evaluator import evaluate_run_gates
 from .yplus_audit import audit_yplus_arrays
 
 ROOT = Path(__file__).resolve().parents[1]
 SKILL_SCRIPTS = ROOT / ".omp" / "skills" / "fluent-sim-flow" / "scripts"
 VALIDATE_RUN_PY = SKILL_SCRIPTS / "validate_run.py"
-DIAGNOSE_TRN_PY = SKILL_SCRIPTS / "diagnose_transcript.py"
 PROFILE_MANIFEST = (
     ROOT / ".omp" / "runtime" / "pyfluent-profiles" / "v242-sp0" / "profile-manifest.json"
 )
@@ -113,9 +115,20 @@ class GateValidationError(RuntimeError):
 class MutationError(RuntimeError):
     """Raised when a solver mutation errored or failed its readback check."""
 
-    def __init__(self, message: str, *, target: str) -> None:
+    def __init__(
+        self,
+        message: str,
+        *,
+        target: str,
+        step_id: str | None = None,
+        recovery_route: str | None = None,
+        missing_evidence: list[str] | None = None,
+    ) -> None:
         super().__init__(message)
         self.target = target
+        self.step_id = step_id
+        self.recovery_route = recovery_route
+        self.missing_evidence = list(missing_evidence or [])
 
 
 def _utc_now() -> str:
@@ -320,6 +333,9 @@ class GuardedFluentRun:
         limits: RunLimits | None = None,
         strict_validate: bool = True,
         profile_manifest: str | Path | None = None,
+        enforce_preflight: bool = True,
+        grantor: str | None = None,
+        grant_scope: str = "read-only",
     ) -> None:
         self.run_dir = Path(run_dir).resolve()
         self.derived_dir = self.run_dir / "derived"
@@ -330,6 +346,9 @@ class GuardedFluentRun:
         self.wall_treatment = wall_treatment
         self.limits = limits or RunLimits()
         self.strict_validate = bool(strict_validate)
+        self.enforce_preflight = bool(enforce_preflight)
+        self.grantor = grantor
+        self.grant_scope = str(grant_scope)
         self.profile_manifest = (
             Path(profile_manifest).resolve() if profile_manifest is not None else PROFILE_MANIFEST
         )
@@ -363,6 +382,9 @@ class GuardedFluentRun:
         self._wall_summary: dict[str, Any] = {}
         self._convergence_summary: dict[str, Any] = {}
         self._validation_result: dict[str, Any] = {}
+        self._active_grant_id: str | None = None
+        self._iteration_cursor = 0
+        self._store: RunArtifactStore | None = None
 
     def __enter__(self) -> "GuardedFluentRun":
         if str(SKILL_SCRIPTS) not in sys.path:
@@ -380,6 +402,14 @@ class GuardedFluentRun:
             with_reviews=True,
             inputs=input_specs,
         )
+        self._store = RunArtifactStore(self.run_dir)
+        self.layout = self._store.layout
+        self.derived_dir = self.layout.version_dir() / ("derived" if self.layout.legacy else "evidence")
+        self.raw_dir = self.layout.version_dir() / ("raw" if self.layout.legacy else "receipts")
+        self._events_path = self.layout.control_path("events.jsonl")
+        if self.grantor is not None:
+            from .permission_grant import create_grant
+            create_grant(self.run_dir, grantor=self.grantor, scope=self.grant_scope)
 
         # Read the pinned profile and measure host headroom; a missing profile or
         # unreadable commit leaves the run unverified instead of guessing either one.
@@ -414,10 +444,10 @@ class GuardedFluentRun:
             ],
             "abort_rule": self._abort,
         }
-        (self.run_dir / "resource_status.json").write_text(json.dumps(res_status, indent=2), encoding="utf-8")
+        self._store.write_json("resource_status.json", res_status)
 
         # Enrich run.json with resolved premises, limits, environment, adapters, metrics & criteria
-        run_path = self.run_dir / "run.json"
+        run_path = self._store.path_for("run.json")
         run_obj = json.loads(run_path.read_text(encoding="utf-8"))
         premises = dict(run_obj["premises"])
         premises.update(
@@ -533,7 +563,7 @@ class GuardedFluentRun:
                 "source": "Predeclared residual target",
             },
         ]
-        run_path.write_text(json.dumps(run_obj, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+        self._store.write_json("run.json", run_obj)
         return self
 
     def __exit__(self, exc_type, exc_val, exc_tb) -> None:
@@ -573,6 +603,7 @@ class GuardedFluentRun:
         after: Any = None,
         readback: str | None = None,
         checkpoint: str | None = None,
+        at_iter: int | None = None,
     ) -> dict[str, Any]:
         self._seq += 1
         rec: dict[str, Any] = {
@@ -592,8 +623,11 @@ class GuardedFluentRun:
             "status": status,
             "retry_of": None,
         }
-        with self._events_path.open("a", encoding="utf-8") as fh:
-            fh.write(json.dumps(rec, ensure_ascii=False, default=str) + "\n")
+        if at_iter is not None:
+            rec["at_iter"] = int(at_iter)
+        if self._active_grant_id:
+            rec["grant_id"] = self._active_grant_id
+        self._store.append_jsonl("events.jsonl", rec)
         return rec
 
     def _record_probe(self, name: str, *, present: bool, detail: str) -> None:
@@ -628,7 +662,62 @@ class GuardedFluentRun:
     def _mutations_allowed(self) -> bool:
         return bool(self._profile.mutations_allowed) and bool(self._resource_ok)
 
-    def _require_mutations(self, target: str) -> None:
+    def _require_license(self, target: str) -> None:
+        path = self._store.path_for("resource_status.json")
+        try:
+            resource = json.loads(path.read_text(encoding="utf-8"))
+        except (OSError, json.JSONDecodeError) as exc:
+            raise MutationError(
+                f"refusing to mutate {target}: license evidence is unavailable",
+                target=target,
+                step_id="execute_solve",
+                recovery_route="rollback-checkpoint",
+                missing_evidence=["resource_status.json"],
+            ) from exc
+        licenses = resource.get("licenses") if isinstance(resource, dict) else None
+        if not isinstance(licenses, list) or not any(
+            isinstance(item, dict) and item.get("active") is True and item.get("status") == "checked_out"
+            for item in licenses
+        ):
+            raise MutationError(
+                f"refusing to mutate {target}: no active checked-out license receipt",
+                target=target,
+                step_id="execute_solve",
+                recovery_route="rollback-checkpoint",
+                missing_evidence=["resource_status.json.licenses"],
+            )
+
+    def _require_setup_plausibility(self, target: str) -> None:
+        from evidence_checks.setup_plausibility import assert_setup_allows_iteration
+        try:
+            assert_setup_allows_iteration(self.run_dir, resume=self.mode == "resume")
+        except RuntimeError as exc:
+            raise MutationError(
+                str(exc),
+                target=target,
+                step_id="execute_solve",
+                recovery_route="rollback-checkpoint",
+                missing_evidence=["derived/setup_plausibility.json"],
+            ) from exc
+
+    def _require_mutations(self, target: str, *, step_id: str | None = None, capability: str | None = None) -> None:
+        self._enforce_preflight(target)
+        from .permission_grant import require_grant
+        from .workflow_steps import StepRequirementError, require_step
+        capability = capability or ("mesh-write" if self.mode == "mesh" else "fluent-write")
+        step_id = step_id or ("audit_inputs" if self.mode == "mesh" else "validate_setup")
+        try:
+            require_step(self.run_dir, step_id, capability=capability)
+        except StepRequirementError as exc:
+            raise MutationError(
+                str(exc),
+                target=target,
+                step_id=exc.step_id,
+                recovery_route=exc.recovery_route,
+                missing_evidence=exc.missing_evidence,
+            ) from exc
+        grant = require_grant(self.run_dir, capability)
+        self._active_grant_id = str(grant.get("grant_id") or "") or None
         if self._mutations_allowed():
             return
         blockers = []
@@ -639,7 +728,90 @@ class GuardedFluentRun:
         raise MutationError(
             f"refusing to mutate {target}: " + "; ".join(blockers),
             target=target,
+            step_id=step_id or ("execute_solve" if "iterate" in target else "validate_setup"),
+            recovery_route="return-L0",
+            missing_evidence=["profile", "resource_status.json"],
         )
+
+    def run_preflight(
+        self,
+        *,
+        operating_point_kwargs: dict[str, Any] | None = None,
+        step_path: str | Path | None = None,
+        mesh_h5_path: str | Path | None = None,
+        oracle_spec: dict[str, Any] | None = None,
+        pitfalls_text: str | None = None,
+        preflight_kwargs: dict[str, Any] | None = None,
+        cleaned_step_path: str | Path | None = None,
+    ) -> dict[str, Any]:
+        """Aggregate L0-L2 checks into the run's fail-fast preflight bundle."""
+        from .preflight_bundle import run_preflight_bundle
+
+        result = run_preflight_bundle(
+            self.run_dir,
+            operating_point_kwargs=operating_point_kwargs,
+            step_path=step_path,
+            mesh_h5_path=mesh_h5_path,
+            oracle_spec=oracle_spec,
+            pitfalls_text=pitfalls_text,
+            preflight_kwargs=preflight_kwargs,
+            cleaned_step_path=cleaned_step_path,
+        )
+        self._log_event(
+            phase="frame",
+            action="run_preflight",
+            target="derived/preflight_bundle.json",
+            status="success" if result["overall_status"] != "FAIL" else "blocked",
+            mutating=False,
+            reason=f"preflight overall_status={result['overall_status']}",
+        )
+        return result
+
+    def _enforce_preflight(self, target: str) -> None:
+        if not self.enforce_preflight or self.mode not in {"mesh", "setup", "resume", "fresh-solve"}:
+            return
+        path = self.derived_dir / "preflight_bundle.json"
+        if not path.is_file():
+            return
+        try:
+            bundle = json.loads(path.read_text(encoding="utf-8"))
+        except (OSError, json.JSONDecodeError) as exc:
+            bundle = {"overall_status": "FAIL", "blockers": [{"gate": "inputs", "message": str(exc)}]}
+        if bundle.get("overall_status") != "FAIL":
+            return
+        gates_path = self._store.path_for("gates.json")
+        try:
+            gates = {
+                entry.get("name"): entry
+                for entry in json.loads(gates_path.read_text(encoding="utf-8")).get("gates", [])
+                if isinstance(entry, dict)
+            }
+        except (OSError, json.JSONDecodeError, AttributeError):
+            gates = {}
+        blockers = bundle.get("blockers") or [{"gate": "inputs", "message": "invalid preflight bundle"}]
+        unresolved = [
+            blocker
+            for blocker in blockers
+            if not isinstance(blocker, dict)
+            or gates.get(blocker.get("gate"), {}).get("verdict") != "FAIL-ACCEPTED"
+        ]
+        if unresolved:
+            reason = "; ".join(str(blocker.get("message") or blocker.get("code") or "preflight blocker") for blocker in unresolved)
+            self._log_event(
+                phase="execute",
+                action="preflight_block",
+                target=target,
+                status="blocked",
+                mutating=False,
+                reason=reason,
+            )
+            raise MutationError(
+                f"refusing to mutate {target}: preflight FAIL: {reason}",
+                target=target,
+                step_id="execute_solve" if "iterate" in target else "validate_setup",
+                recovery_route="return-L0",
+                missing_evidence=["derived/preflight_bundle.json"],
+            )
 
     def attach_solver(self, solver: Any, *, owned: bool = False) -> Any:
         self.solver = solver
@@ -672,9 +844,9 @@ class GuardedFluentRun:
             precision=pyfluent.Precision.DOUBLE if precision == "double" else pyfluent.Precision.SINGLE,
             processor_count=procs,
             ui_mode=pyfluent.UIMode.NO_GUI,
-            cwd=str(self.run_dir),
+            cwd=str(self.layout.control_path("logs")),
         )
-        rs_path = self.run_dir / "resource_status.json"
+        rs_path = self._store.path_for("resource_status.json")
         rs = json.loads(rs_path.read_text(encoding="utf-8"))
         rs["licenses"] = [
             {
@@ -685,7 +857,7 @@ class GuardedFluentRun:
             }
         ]
         rs["observed_utc"] = _utc_now()
-        rs_path.write_text(json.dumps(rs, indent=2), encoding="utf-8")
+        self._store.write_json("resource_status.json", rs)
         return self.attach_solver(solver, owned=True)
 
     def _mesh_record(
@@ -814,7 +986,7 @@ class GuardedFluentRun:
             "models": {"viscous": visc_model},
             "numerics": {"p_v_coupling": pv, "discretization": disc},
         }
-        (self.derived_dir / "baseline.json").write_text(json.dumps(baseline, indent=2), encoding="utf-8")
+        self._store.write_derived("baseline.json", baseline)
         self._baseline_done = True
 
         # Zero-license HDF5 structural inventory: cells/zones only, never quality or layers.
@@ -826,7 +998,7 @@ class GuardedFluentRun:
             h5_meta = {"inspect_error": str(exc)}
 
         mesh_rec = self._mesh_record(cas, h5_meta, mesh_evidence)
-        (self.derived_dir / "mesh.json").write_text(json.dumps(mesh_rec, indent=2), encoding="utf-8")
+        self._store.write_derived("mesh.json", mesh_rec)
         self._mesh_done = True
         self._mesh_complete = bool(mesh_rec["complete"])
         self._mesh_reason = str(
@@ -862,6 +1034,7 @@ class GuardedFluentRun:
                 after=None,
                 reason=f"{reason}; setter error: {type(exc).__name__}: {exc}",
                 readback=None,
+                at_iter=self._iteration_cursor,
             )
             raise
         after = node.get_state()
@@ -876,6 +1049,7 @@ class GuardedFluentRun:
             after=after,
             reason=reason if matched else f"{reason}; readback mismatch",
             readback=str(after),
+            at_iter=self._iteration_cursor,
         )
         if not matched:
             raise MutationError(
@@ -886,7 +1060,9 @@ class GuardedFluentRun:
 
     def iterate(self, iter_count: int) -> list[dict[str, float]]:
         assert self.solver is not None
-        self._require_mutations("solution.run_calculation.iterate")
+        self._require_setup_plausibility("solution.run_calculation.iterate")
+        self._require_mutations("solution.run_calculation.iterate", step_id="execute_solve", capability="fluent-write")
+        self._require_license("solution.run_calculation.iterate")
         self._probe_call(
             "iterate",
             lambda: self.solver.settings.solution.run_calculation.iterate(
@@ -907,85 +1083,72 @@ class GuardedFluentRun:
         )
         return self.audit_convergence()
 
-    def audit_convergence(self) -> list[dict[str, float]]:
+    def _last_numerics_mutation_iter(self) -> int:
+        """Return the iteration cursor of the last recorded non-iterate mutation."""
+        path = self._events_path
+        if not path.is_file():
+            return 0
+        cursor = 0
+        try:
+            lines = path.read_text(encoding="utf-8").splitlines()
+        except OSError:
+            return cursor
+        for line in lines:
+            try:
+                event = json.loads(line)
+            except json.JSONDecodeError:
+                continue
+            if not isinstance(event, dict) or not event.get("mutating") or event.get("action") == "iterate":
+                continue
+            value = event.get("at_iter", 0)
+            if isinstance(value, int) and not isinstance(value, bool) and value >= 0:
+                cursor = value
+        return cursor
+
+    def audit_convergence(self) -> list[dict[str, Any]]:
         assert self.solver is not None
         iters, res_dict = self._probe_call(
             "get_monitors",
             lambda: self.solver.monitors.get_monitor_set_data(monitor_set_name="residual"),
             detail="monitors.get_monitor_set_data(monitor_set_name='residual')",
         )
-        rows: list[dict[str, float]] = []
-        seen: set[int] = set()
+        by_iteration: dict[int, dict[str, float]] = {}
         for idx, it_raw in enumerate(iters):
-            it = int(it_raw)
-            if it in seen:
-                continue
-            seen.add(it)
-            row: dict[str, float] = {"iter": it}
-            for k, arr in res_dict.items():
-                if idx < len(arr):
-                    row[str(k).replace("-", "_")] = float(arr[idx])
-            rows.append(row)
+            row: dict[str, float] = {"iter": int(it_raw)}
+            for key, values in res_dict.items():
+                if idx < len(values):
+                    row[str(key).replace("-", "_")] = float(values[idx])
+            by_iteration[int(it_raw)] = row
+        rows = [by_iteration[key] for key in sorted(by_iteration)]
         self._residual_rows = rows
+        if rows:
+            self._iteration_cursor = max(self._iteration_cursor, int(rows[-1]["iter"]))
+        valid_from_iter = self._last_numerics_mutation_iter()
 
         if rows:
-            csv_path = self.run_dir / "convergence_history.csv"
-            with csv_path.open("w", newline="", encoding="utf-8") as fh:
-                w = csv.DictWriter(fh, fieldnames=list(rows[0].keys()))
-                w.writeheader()
-                w.writerows(rows)
-            c_vals = np.array([r.get("continuity", 1.0) for r in rows], dtype=float)
-            it_vals = np.array([int(r["iter"]) for r in rows], dtype=int)
-            last = rows[-1]
-            c_last = float(last.get("continuity", 1.0))
-            outcome = "converged" if c_last <= self.limits.continuity_target else "limit_cycle_plateau"
-            conv_check = {
-                "observed_utc": _utc_now(),
-                "solve_outcome": outcome,
-                "n_iterations": len(rows),
-                "last_iter": int(it_vals[-1]),
-                "continuity": {
-                    "min": round(float(c_vals.min()), 6),
-                    "min_iter": int(it_vals[int(np.argmin(c_vals))]),
-                    "max": round(float(c_vals.max()), 6),
-                    "mean": round(float(c_vals.mean()), 6),
-                    "last": round(c_last, 6),
-                },
-                "last_residuals": last,
-            }
-        else:
-            conv_check = {"observed_utc": _utc_now(), "solve_outcome": "no_iterations", "n_iterations": 0}
+            buffer = io.StringIO()
+            writer = csv.DictWriter(buffer, fieldnames=list(rows[0].keys()))
+            writer.writeheader()
+            writer.writerows(rows)
+            self._store.write_text_atomic("convergence_history.csv", buffer.getvalue())
 
-        # Auto-attach diagnose_transcript.py findings & monitor_audit.py drift checks when files exist
-        trns = sorted(self.run_dir.glob("fluent-*.trn"), key=lambda p: p.stat().st_mtime, reverse=True)
-        if trns and DIAGNOSE_TRN_PY.is_file():
-            try:
-                p_diag = subprocess.run(
-                    [sys.executable, str(DIAGNOSE_TRN_PY), str(trns[0])],
-                    capture_output=True, text=True, encoding="utf-8", errors="replace",
-                )
-                if p_diag.returncode == 0 and p_diag.stdout.strip():
-                    conv_check["transcript_diagnostics"] = json.loads(p_diag.stdout)
-            except Exception as exc:
-                conv_check["transcript_diagnostics_error"] = str(exc)
-
-        mon_outs = sorted(self.run_dir.glob("*.out"))
-        if mon_outs:
-            conv_check["monitor_audits"] = []
-            for mo in mon_outs:
-                try:
-                    conv_check["monitor_audits"].append(audit_monitor_file(mo))
-                except Exception as exc:
-                    conv_check["monitor_audits"].append({"path": str(mo), "error": str(exc)})
-
-        (self.derived_dir / "convergence_check.json").write_text(json.dumps(conv_check, indent=2), encoding="utf-8")
-        (self.derived_dir / "series.json").write_text(
-            json.dumps({"observed_utc": _utc_now(), "dedupe_key": "iter", "tail": rows[-20:]}, indent=2),
-            encoding="utf-8",
+        transcripts = sorted(
+            self.layout.control_path("logs").glob("fluent-*.trn"),
+            key=lambda path: path.stat().st_mtime,
+            reverse=True,
         )
-        self._convergence_summary = conv_check
+        verdict = evaluate_live_convergence(
+            rows,
+            valid_from_iter=valid_from_iter,
+            continuity_target=self.limits.continuity_target,
+            monitor_files=sorted(self.layout.control_path("logs").glob("*.out")),
+            transcript_path=transcripts[0] if transcripts else None,
+        )
+        self._store.write_derived("convergence_check.json", verdict["convergence_check"])
+        self._store.write_derived("series.json", verdict["series"])
+        self._convergence_summary = verdict["convergence_check"]
         self._convergence_done = True
-        return rows
+        return verdict["residual_rows"]
 
     def audit_conservation(self, inlet_zones: list[str] | None = None, outlet_zones: list[str] | None = None) -> dict[str, Any]:
         assert self.solver is not None
@@ -994,7 +1157,7 @@ class GuardedFluentRun:
         all_zones = ins + outs
         flux_rel = "raw/flux_report.txt"
         flux_receipt_rel = "raw/flux_receipt.json"
-        flux_txt = self.run_dir / flux_rel
+        flux_txt = self._store.path_for(flux_rel)
         self._probe_call(
             "compute_boundary_flux",
             lambda: self.solver.settings.results.report.fluxes.mass_flow(
@@ -1037,7 +1200,7 @@ class GuardedFluentRun:
                 "units": "kg/s",
                 "problems": problems,
             }
-            (self.run_dir / flux_receipt_rel).write_text(json.dumps(receipt_doc, indent=2), encoding="utf-8")
+            self._store.write_json(flux_receipt_rel, receipt_doc)
             summary = {
                 "available": False,
                 "reason": "; ".join(problems),
@@ -1071,7 +1234,7 @@ class GuardedFluentRun:
             "reported_net": reported_net,
             "units": "kg/s",
         }
-        (self.run_dir / flux_receipt_rel).write_text(json.dumps(receipt_doc, indent=2), encoding="utf-8")
+        self._store.write_json(flux_receipt_rel, receipt_doc)
 
         fluxes_doc = {
             "observed_utc": _utc_now(),
@@ -1097,7 +1260,7 @@ class GuardedFluentRun:
             "relative_pct": round(rel_imb * 100.0, 6),
             "relative_criterion_id": "crit_mass_balance",
         }
-        (self.derived_dir / "fluxes.json").write_text(json.dumps(fluxes_doc, indent=2), encoding="utf-8")
+        self._store.write_derived("fluxes.json", fluxes_doc)
         self._flux_summary = fluxes_doc
         self._conservation_done = True
         return fluxes_doc
@@ -1183,14 +1346,14 @@ class GuardedFluentRun:
             },
             "global_audit": global_aud,
         }
-        (self.derived_dir / "wall_resolution.json").write_text(json.dumps(wall_doc, indent=2), encoding="utf-8")
+        self._store.write_derived("wall_resolution.json", wall_doc)
         self._wall_summary = wall_doc
         self._wall_yplus_done = True
         return wall_doc
 
     def _covered_license(self) -> bool:
         try:
-            rs = json.loads((self.run_dir / "resource_status.json").read_text(encoding="utf-8"))
+            rs = json.loads(self._store.path_for("resource_status.json").read_text(encoding="utf-8"))
         except Exception:
             return False
         licenses = rs.get("licenses") if isinstance(rs.get("licenses"), list) else []
@@ -1227,7 +1390,7 @@ class GuardedFluentRun:
     def _flush_adapter_inventory(self) -> None:
         """Write the adapter receipt and run.json.adapters from probes that actually ran."""
         rel = "raw/probe-adapter.json"
-        path = self.run_dir / rel
+        path = self._store.path_for(rel)
         names = [probe["name"] for probe in self._probes if probe["present"]]
         missing = [name for name in REQUIRED_CAPABILITIES if not self._probe_present(name)]
         receipt = {
@@ -1240,9 +1403,9 @@ class GuardedFluentRun:
             "inventory_complete": not missing,
             "missing_capabilities": missing,
         }
-        path.write_text(json.dumps(receipt, indent=2), encoding="utf-8")
+        self._store.write_json(rel, receipt)
 
-        run_path = self.run_dir / "run.json"
+        run_path = self._store.path_for("run.json")
         run_obj = json.loads(run_path.read_text(encoding="utf-8"))
         environment = run_obj.get("environment") if isinstance(run_obj.get("environment"), dict) else {}
         solver = environment.get("solver") if isinstance(environment.get("solver"), dict) else {}
@@ -1268,11 +1431,9 @@ class GuardedFluentRun:
             if names
             else []
         )
-        run_path.write_text(json.dumps(run_obj, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+        self._store.write_json("run.json", run_obj)
 
     def finalize_and_validate(self) -> dict[str, Any]:
-        from gate_table import default_contract
-
         now = _utc_now()
         self._flush_adapter_inventory()
 
@@ -1286,22 +1447,19 @@ class GuardedFluentRun:
                     "has no inventory and the run carries no live route"
                 ),
             }
-            (self.run_dir / "validation_receipt.json").write_text(
-                json.dumps(receipt, indent=2), encoding="utf-8"
-            )
+            self._store.write_json("validation_receipt.json", receipt)
             self._validation_result = receipt
             raise GateValidationError(
                 f"{self.run_dir}: no capability was probed before exit; attach or launch a "
                 "solver and exercise at least one read before finalizing"
             )
 
-        run_path = self.run_dir / "run.json"
+        run_path = self._store.path_for("run.json")
         run_obj = json.loads(run_path.read_text(encoding="utf-8"))
         run_obj["status"] = "executing"
         run_obj["conclusion_level"] = "documented"
-        run_path.write_text(json.dumps(run_obj, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+        self._store.write_json("run.json", run_obj)
 
-        contract = default_contract()
         declared = list(self._declared_gates)
         flux_available = bool(self._flux_summary) and self._flux_summary.get("available") is not False
         mass_ok = (
@@ -1334,6 +1492,11 @@ class GuardedFluentRun:
 
         env_verdict, env_reason, env_evidence = self._environment_verdict()
         plan_gate("environment", env_verdict, env_reason, env_evidence)
+        preflight_evidence = (
+            ["derived/preflight_bundle.json"]
+            if (self.derived_dir / "preflight_bundle.json").is_file()
+            else []
+        )
 
         inputs_ok = bool(self.inputs_map) and all(path.is_file() for path in self.inputs_map.values())
         plan_gate(
@@ -1344,7 +1507,7 @@ class GuardedFluentRun:
                 if inputs_ok
                 else "One or more declared inputs no longer exist on disk."
             ),
-            ["run.json"],
+            ["run.json", *preflight_evidence],
         )
         plan_gate(
             "baseline_audit",
@@ -1360,7 +1523,7 @@ class GuardedFluentRun:
             "resource_capacity",
             "EVIDENCE-COMPLETE" if self._resource_ok else "UNKNOWN",
             f"Abort threshold {self._abort.get('threshold')} {self._abort.get('units')} from {self._abort.get('basis')}.",
-            ["run.json", "resource_status.json"],
+            ["run.json", "resource_status.json", *preflight_evidence],
         )
         plan_gate(
             "mesh",
@@ -1370,7 +1533,7 @@ class GuardedFluentRun:
                 if self._mesh_complete
                 else self._mesh_reason
             ),
-            ["derived/mesh.json"],
+            ["derived/mesh.json", *preflight_evidence],
         )
         if self.mode == "resume" and self._baseline_done:
             plan_gate(
@@ -1402,13 +1565,16 @@ class GuardedFluentRun:
                 criteria=["crit_continuity"],
                 observed={"value": c_last, "units": "1", "window": "last-iter"},
             )
-        elif not self._convergence_done or outcome in (None, "no_iterations"):
+        elif not self._convergence_done or (
+            outcome == "unconverged"
+            and self._convergence_summary.get("outcome_detail") == "no_post_mutation_iterations"
+        ):
             plan_gate(
                 "convergence",
                 "UNKNOWN",
                 (
                     "No solve segment was executed in this run, so convergence was not tested."
-                    if outcome == "no_iterations"
+                    if self._convergence_summary.get("outcome_detail") == "no_post_mutation_iterations"
                     else "No monitor set was read, so convergence has no evidence."
                 ),
                 ["derived/convergence_check.json"],
@@ -1419,10 +1585,8 @@ class GuardedFluentRun:
             plan_gate(
                 "convergence",
                 "FAIL",
-                (
-                    f"Last continuity residual {c_last} exceeds the predeclared target "
-                    f"{self.limits.continuity_target}."
-                ),
+                f"Convergence outcome={outcome}; detail={self._convergence_summary.get('outcome_detail')}; "
+                f"last continuity={c_last}, target={self.limits.continuity_target}.",
                 ["derived/convergence_check.json", "derived/series.json"],
                 criteria=["crit_continuity"],
                 observed={"value": c_last, "units": "1", "window": "last-iter"},
@@ -1493,76 +1657,50 @@ class GuardedFluentRun:
             ["run.json", "events.jsonl", "gates.json", "outputs.json"],
         )
 
-        verdicts: dict[str, str] = {}
-        entries: list[dict[str, Any]] = []
-        for name in declared:
-            spec = plan.get(
-                name,
-                {
-                    "verdict": "UNKNOWN",
-                    "reason": "The wrapper produced no evidence for this declared gate.",
-                    "evidence": [],
-                    "observed": None,
-                    "criteria": None,
-                },
-            )
-            verdict = spec["verdict"]
-            reason = spec["reason"]
-            if verdict in {"PASS", "EVIDENCE-COMPLETE"}:
-                blockers = [
-                    f"{upstream}={verdicts.get(upstream, 'MISSING')}"
-                    for upstream in sorted(contract.upstream(name))
-                    if upstream in declared
-                    and verdicts.get(upstream, "MISSING")
-                    not in {"PASS", "EVIDENCE-COMPLETE", "N/A"}
-                ]
-                if blockers:
-                    verdict = "UNKNOWN"
-                    reason = f"Blocked by upstream {', '.join(blockers)}; {reason}"
-            cited = [
-                rel
-                for rel in (spec.get("evidence") or [])
-                if (self.run_dir / rel.replace("\\", "/")).is_file()
-            ]
-            if verdict in {"PASS", "EVIDENCE-COMPLETE", "FAIL"} and not cited:
-                verdict = "UNKNOWN"
-                reason = f"Evidence artifacts were absent at exit; {reason}"
-            verdicts[name] = verdict
-            definition = contract.gates[name]
-            entries.append(
-                {
-                    "name": name,
-                    "premise": definition.premise_id,
-                    "criterion_ids": list(spec.get("criteria") or []),
-                    "verdict": verdict,
-                    "reason": reason,
-                    "observed": spec.get("observed") or {"value": None, "units": "", "window": ""},
-                    "evidence": cited,
-                    "evaluated_utc": now,
-                    "approver": None,
-                    "approval_method": None,
-                    "accepted_by": None,
-                    "consequence": None,
-                }
-            )
-        gates_doc = json.loads((self.run_dir / "gates.json").read_text(encoding="utf-8"))
-        gates_doc["gates"] = entries
-        (self.run_dir / "gates.json").write_text(json.dumps(gates_doc, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+        from .l4a_gate_plan import build_l4a_gate_plan
+        for name, spec in build_l4a_gate_plan(self.run_dir).items():
+            if name == "wall_resolution" and self._wall_yplus_done:
+                continue
+            plan[name] = spec
 
-        outputs_doc = json.loads((self.run_dir / "outputs.json").read_text(encoding="utf-8"))
-        outputs_doc["outputs"] = self._saved_outputs + [
-            entry
-            for entry in [
-                {"kind": "report", "path": "derived/baseline.json", "producer": "GuardedFluentRun", "sources": ["run.json"], "metric_ids": [], "units": "1", "inspected": False},
-                {"kind": "report", "path": "derived/mesh.json", "producer": "GuardedFluentRun", "sources": ["run.json"], "metric_ids": [], "units": "1", "inspected": False},
-                {"kind": "report", "path": "derived/fluxes.json", "producer": "GuardedFluentRun", "sources": ["raw/flux_receipt.json"], "metric_ids": ["mass_imbalance_rel"], "units": "kg/s", "inspected": False},
-                {"kind": "report", "path": "derived/wall_resolution.json", "producer": "GuardedFluentRun", "sources": ["derived/baseline.json"], "metric_ids": ["wall_yplus"], "units": "1", "inspected": False},
-                {"kind": "report", "path": "derived/convergence_check.json", "producer": "GuardedFluentRun", "sources": ["derived/series.json"], "metric_ids": ["continuity_residual"], "units": "1", "inspected": False},
-                {"kind": "data", "path": "derived/series.json", "producer": "GuardedFluentRun", "sources": ["events.jsonl"], "metric_ids": ["continuity_residual"], "units": "1", "inspected": False},
-            ]
-            if (self.run_dir / entry["path"]).is_file()
-        ]
-        (self.run_dir / "outputs.json").write_text(json.dumps(outputs_doc, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+        entries = evaluate_run_gates(
+            plan, declared=declared, run_dir=self.run_dir, evaluated_utc=now
+        )
+        gates_doc = json.loads(self._store.path_for("gates.json").read_text(encoding="utf-8"))
+        gates_doc["gates"] = entries
+        self._store.write_json("gates.json", gates_doc)
+
+        for rel, kind, sources, metric_ids, units in (
+            ("derived/baseline.json", "report", ["run.json"], [], "1"),
+            ("derived/mesh.json", "report", ["run.json"], [], "1"),
+            ("derived/preflight_bundle.json", "report", ["run.json"], [], "1"),
+            ("derived/fluxes.json", "report", ["raw/flux_receipt.json"], ["mass_imbalance_rel"], "kg/s"),
+            ("derived/wall_resolution.json", "report", ["derived/baseline.json"], ["wall_yplus"], "1"),
+            ("derived/convergence_check.json", "report", ["derived/series.json"], ["continuity_residual"], "1"),
+            ("derived/series.json", "data", ["events.jsonl"], ["continuity_residual"], "1"),
+        ):
+            self._store.register_output(
+                rel,
+                kind=kind,
+                producer="GuardedFluentRun",
+                sources=sources,
+                metric_ids=metric_ids,
+                units=units,
+            )
+        for path in sorted(self.derived_dir.glob("l4a_*.json")):
+            self._store.register_output(
+                f"derived/{path.name}",
+                kind="report",
+                producer="L4a",
+                sources=["run.json"],
+            )
+        outputs_doc = json.loads(self._store.path_for("outputs.json").read_text(encoding="utf-8"))
+        merged_outputs: dict[str, dict[str, Any]] = {}
+        for item in [*(outputs_doc.get("outputs") or []), *self._saved_outputs, *self._store.outputs]:
+            if isinstance(item, dict) and item.get("path"):
+                merged_outputs[str(item["path"])] = item
+        outputs_doc["outputs"] = list(merged_outputs.values())
+        self._store.write_json("outputs.json", outputs_doc)
 
         cmd = [sys.executable, str(VALIDATE_RUN_PY), str(self.run_dir), "--check-inputs"]
         proc = subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8", errors="replace")
@@ -1584,8 +1722,12 @@ class GuardedFluentRun:
             "structural_problem_count": structural_count,
             "report": parsed,
         }
-        (self.run_dir / "validation_receipt.json").write_text(json.dumps(result, indent=2), encoding="utf-8")
+        self._store.write_json("validation_receipt.json", result)
         self._validation_result = result
+        from .human_summary import write_human_summary
+        from .run_index import upsert_run_index
+        write_human_summary(self.run_dir)
+        upsert_run_index(self.run_dir.parent, self.run_dir)
 
         if structural_count != 0 or proc.returncode not in (EXIT_OK, EXIT_UNCLOSED):
             raise GateValidationError(

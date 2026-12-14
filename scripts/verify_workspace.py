@@ -84,7 +84,7 @@ _TOOL_COUNT_PATTERN = re.compile(
     r"|\b\d+\s+(?:unique\s+)?tools\b",
     re.IGNORECASE,
 )
-_TOOL_COUNT_DOCS = ("README.md", "AGENTS.md")
+_TOOL_COUNT_DOCS = ("README.md", "AGENTS.md", "mcp-compat/README.md", "docs/README.md")
 
 
 def check_docs_tool_count(workspace: Path) -> dict[str, Any]:
@@ -144,7 +144,7 @@ def check_mcp(workspace: Path) -> tuple[list[dict[str, Any]], dict[str, Any]]:
     return checks, project
 
 
-def check_projects(workspace: Path) -> list[dict[str, Any]]:
+def check_projects(workspace: Path, *, verify_hashes: bool = True) -> list[dict[str, Any]]:
     projects = workspace / "projects"
     checks: list[dict[str, Any]] = []
     failures: list[str] = []
@@ -174,11 +174,19 @@ def check_projects(workspace: Path) -> list[dict[str, Any]]:
         pairs: dict[str, list[str]] = {}
         legacy = str(manifest.get("status", "")).startswith("legacy-migration")
         for record in records:
+            if not isinstance(record, dict):
+                failures.append(f"{directory.name}: input record must be an object")
+                continue
+            if "path" not in record:
+                # Annotation-only entry: it claims no file, so it carries no hash contract.
+                if not record.get("note"):
+                    failures.append(f"{directory.name}: input record needs a path or a note")
+                continue
             required = {
                 "id", "role", "path", "size_bytes", "modified_utc", "sha256",
                 "units", "units_status", "pair_id", "read_only",
             }
-            if not isinstance(record, dict) or not required.issubset(record):
+            if not required.issubset(record):
                 failures.append(f"{directory.name}: incomplete input record")
                 continue
             input_id = str(record["id"])
@@ -208,9 +216,10 @@ def check_projects(workspace: Path) -> list[dict[str, Any]]:
             if path.stat().st_size != record["size_bytes"]:
                 hash_failures.append(f"{directory.name}/{input_id}: size changed")
                 continue
-            actual_hash = sha256_file(path)
-            if actual_hash != record["sha256"]:
-                hash_failures.append(f"{directory.name}/{input_id}: sha256 changed")
+            if verify_hashes:
+                actual_hash = sha256_file(path)
+                if actual_hash != record["sha256"]:
+                    hash_failures.append(f"{directory.name}/{input_id}: sha256 changed")
             pair_id = record.get("pair_id")
             if pair_id:
                 pairs.setdefault(str(pair_id), []).append(str(record["role"]))
@@ -219,7 +228,10 @@ def check_projects(workspace: Path) -> list[dict[str, Any]]:
                 pair_failures.append(f"{directory.name}/{pair_id}: roles={roles}")
 
     checks.append(result("project-manifests", "PASS" if not failures else "FAIL", {"projects": project_count, "problems": failures}))
-    checks.append(result("project-input-hash", "PASS" if not hash_failures else "FAIL", hash_failures))
+    hash_detail: Any = hash_failures
+    if not verify_hashes:
+        hash_detail = {"verify_hashes": False, "problems": hash_failures}
+    checks.append(result("project-input-hash", "PASS" if not hash_failures else "FAIL", hash_detail))
     checks.append(result("project-case-data-pairs", "PASS" if not pair_failures else "FAIL", pair_failures))
     checks.append(result("project-input-location", "PASS" if not location_failures else "FAIL", location_failures))
     return checks
@@ -523,6 +535,12 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser.add_argument("--report", type=Path)
     parser.add_argument("--structure-only", action="store_true")
     parser.add_argument(
+        "--no-input-hashes",
+        action="store_true",
+        help="Skip sha256 verification of project inputs (sizes and pairs are still checked). "
+             "Used by the fast static gate.",
+    )
+    parser.add_argument(
         "--skip-test-suites",
         action="store_true",
         help="Skip re-running skill lint/tests and mcp-compat tests when already run by an outer orchestrator.",
@@ -762,7 +780,7 @@ def main(argv: list[str] | None = None) -> int:
         return _sync_tools(workspace)
 
     checks, servers = check_mcp(workspace)
-    checks.extend(check_projects(workspace))
+    checks.extend(check_projects(workspace, verify_hashes=not args.no_input_hashes))
     checks.extend(check_agents(workspace))
     if not args.structure_only:
         checks.extend(
@@ -784,6 +802,7 @@ def main(argv: list[str] | None = None) -> int:
         "workspace": str(workspace),
         "checked_utc": datetime.now(timezone.utc).isoformat().replace("+00:00", "Z"),
         "mode": "structure-only" if args.structure_only else "full",
+        "input_hashes": not args.no_input_hashes,
         "mcp_handshake": bool(args.mcp_handshake),
         "checks": checks,
     }

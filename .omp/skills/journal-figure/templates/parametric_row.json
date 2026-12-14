@@ -1,0 +1,50 @@
+{
+  "archetype": "parametric_row",
+  "journal_preset": "elsevier-2col",
+  "print_inches": [7.48, 3.10],
+  "formats": ["pdf", "png", "tiff"],
+  "output": "fig_parametric_row.pdf",
+  "captions_out": "captions.md",
+  "caption": "Velocity magnitude at the monitoring plane for three operating loads; all panels share one frozen color range.",
+  "panel_labels": true,
+  "panel_label_pos": "outside",
+  "layout": {"rows": 1, "cols": 3},
+  "style": {
+    "cmap": "viridis",
+    "discrete_levels": 12,
+    "shared_colorbar": true,
+    "colorbar_location": "bottom",
+    "colorbar_shrink": 0.72,
+    "axis_mode": "framed_minimal",
+    "rasterize_contours": true
+  },
+  "panels": [
+    {
+      "kind": "visual",
+      "time": "steady",
+      "region": "load_25",
+      "title": "25% load",
+      "layers": [
+        {"type": "contour", "data": "slice_load25.npz", "field": "velocity_magnitude", "unit": "m/s", "bar_label": "Velocity Magnitude (m/s)", "colorbar_group": "velocity"}
+      ]
+    },
+    {
+      "kind": "visual",
+      "time": "steady",
+      "region": "load_50",
+      "title": "50% load",
+      "layers": [
+        {"type": "contour", "data": "slice_load50.npz", "field": "velocity_magnitude", "unit": "m/s", "bar_label": "Velocity Magnitude (m/s)", "colorbar_group": "velocity"}
+      ]
+    },
+    {
+      "kind": "visual",
+      "time": "steady",
+      "region": "load_75",
+      "title": "75% load",
+      "layers": [
+        {"type": "contour", "data": "slice_load75.npz", "field": "velocity_magnitude", "unit": "m/s", "bar_label": "Velocity Magnitude (m/s)", "colorbar_group": "velocity"}
+      ]
+    }
+  ]
+}

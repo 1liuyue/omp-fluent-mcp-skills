@@ -8,6 +8,7 @@ child worker; this module only validates, resolves paths and verifies outputs.
 """
 from __future__ import annotations
 
+import asyncio
 import sys
 from pathlib import Path
 from typing import Any
@@ -272,7 +273,8 @@ async def render_xy_plot_tool(
             argument="out_png",
         )
 
-    payload, child_error, interpreter = run_child_module_file(
+    payload, child_error, interpreter = await asyncio.to_thread(
+        run_child_module_file,
         interpreter_env=PLOT_INTERPRETER_ENV,
         worker_file=_PLOT_RUNNER_FILE,
         params=params,
