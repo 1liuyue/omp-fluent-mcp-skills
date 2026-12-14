@@ -8,6 +8,7 @@ from gate_table import EVENT_PHASES, EVENT_STATUSES, PROCESS_ROLES, PROBE_RESULT
 from evidence_checks import _is_absolute_path, _parse_utc, _reject_constant
 from evidence_checks.numbers import _is_int, _is_number
 from evidence_checks.outputs import OutputsCheck
+from gate_projection import closure as project_closure, policy_findings
 
 class _RuntimeArtifactsMixin:
     def validate_outputs(self) -> None:
@@ -201,80 +202,14 @@ class _RuntimeArtifactsMixin:
                 if actual.hexdigest() != digest.lower():
                     self.add("input.hash", item, "sha256 changed")
 
-    def check_premise_consistency(self) -> None:
-        for name, entry in self.gates.items():
-            definition = self.contract.gates.get(name)
-            if definition is None:
-                continue
-            verdict = entry.get("verdict")
-            if definition.premise_id == "always":
-                if verdict == "N/A":
-                    self.add(
-                        "premise.verdict",
-                        f"gates.json:{name}",
-                        "a core gate is always applicable and cannot be N/A",
-                    )
-                continue
-            value = self.premises.get(definition.premise_id)
-            if value is False and verdict != "N/A":
-                self.add(
-                    "premise.verdict",
-                    f"gates.json:{name}",
-                    f"premise {definition.premise_id!r} is false, so the verdict must be N/A",
-                )
-            if value is True and verdict == "N/A":
-                self.add(
-                    "premise.verdict",
-                    f"gates.json:{name}",
-                    f"premise {definition.premise_id!r} is true, so N/A contradicts run.json",
-                )
-            if value is None and verdict in {"PASS", "EVIDENCE-COMPLETE"}:
-                self.add(
-                    "premise.verdict",
-                    f"gates.json:{name}",
-                    f"an undetermined premise cannot support {verdict}",
-                )
-
-    def check_dependency_consistency(self) -> None:
-        """Upstream FAIL/UNKNOWN/BLOCKED/MISSING blocks a downstream positive verdict."""
-        for name, entry in self.gates.items():
-            if entry.get("verdict") not in {"PASS", "EVIDENCE-COMPLETE"}:
-                continue
-            for upstream in sorted(self.contract.upstream(name)):
-                if upstream not in self.declared:
-                    continue
-                upstream_entry = self.gates.get(upstream)
-                verdict = (
-                    str(upstream_entry.get("verdict")) if upstream_entry else "MISSING"
-                )
-                if upstream_entry is None or verdict in {"FAIL", "UNKNOWN", "BLOCKED"}:
-                    self.add(
-                        "gate.dependency",
-                        f"gates.json:{name}",
-                        f"{name} is {entry.get('verdict')} while upstream {upstream} is {verdict}; "
-                        "upstream failure blocks dependent claims, and peers never "
-                        "carry each other",
-                    )
+    def check_gate_policy(self) -> None:
+        """Adapter-owned IO; attribution and verdict policy live in the kernel."""
+        relative = "derived/preflight_bundle.json"
+        bundle = self._load_json_rel(relative) if self._artifact_path(relative).is_file() else None
+        blockers = [b for b in (bundle.get("blockers") or []) if isinstance(b, dict)] if isinstance(bundle, dict) else []
+        premise_of = {name: gate.premise_id for name, gate in self.contract.gates.items()}
+        for name, code, message in policy_findings(self.gates, self.premises, premise_of, self.declared, self.contract.upstream, blockers):
+            self.add(code, f"gates.json:{name}", message)
 
     def closure(self) -> dict[str, Any]:
-        open_gates: list[dict[str, str]] = []
-        for name in sorted(self.declared):
-            entry = self.gates.get(name)
-            if entry is None:
-                open_gates.append({"name": name, "verdict": "MISSING"})
-                continue
-            verdict = str(entry.get("verdict"))
-            if verdict not in {"PASS", "N/A"}:
-                open_gates.append({"name": name, "verdict": verdict})
-        delivery_entry = self.gates.get("delivery")
-        delivery = delivery_entry.get("verdict") if isinstance(delivery_entry, dict) else None
-        closed = not open_gates and delivery == "PASS"
-        return {
-            "closed": closed,
-            "delivery": delivery,
-            "open_gates": open_gates,
-            "gates": [
-                {"name": name, "verdict": (self.gates.get(name) or {}).get("verdict")}
-                for name in sorted(self.declared)
-            ],
-        }
+        return project_closure(self.gates, self.declared)

@@ -1,15 +1,10 @@
 """Runtime gate planning: measured run facts in, contract-consistent verdicts out.
 
-``GuardedFluentRun`` collects the facts of a run; this module owns the policy that turns
-them into ``gates.json`` entries. It is the single runtime seam for three rules the
-validator already enforces:
-
-  - dependency propagation from ``gate_table.default_contract()`` (upstream failures block
-    dependent claims; peers never carry each other),
-  - attribution of each ``preflight_bundle.json`` blocker to the gate it blocks, including
-    ``baseline_audit``, with ``delivery`` seeing every blocker,
-  - preservation of a named ``FAIL-ACCEPTED`` signoff so a decision made on an earlier
-    verdict is not silently erased when the runtime re-plans the gates.
+``GuardedFluentRun`` collects the facts of a run; the portable ``gate_projection``
+kernel owns the policy that turns them into ``gates.json`` entries. This module is
+the runtime adapter: it does file IO, path/hash/time checks and signoff validation,
+then hands normalized facts to the kernel so the validator reaches the same verdict,
+reason code, open gates and closure from the same facts.
 """
 from __future__ import annotations
 
@@ -34,10 +29,13 @@ from .verdicts import (
 
 ROOT = Path(__file__).resolve().parents[1]
 SKILL_SCRIPTS = ROOT / ".omp" / "skills" / "fluent-sim-flow" / "scripts"
+if str(SKILL_SCRIPTS) not in sys.path:
+    sys.path.insert(0, str(SKILL_SCRIPTS))
+
+import gate_projection  # noqa: E402
 
 PREFLIGHT_BUNDLE_REL = "derived/preflight_bundle.json"
 DELIVERY_GATE = "delivery"
-ACCEPTED_VERDICT = FAIL_ACCEPTED
 
 _EMPTY_SPEC: dict[str, Any] = {
     "verdict": UNKNOWN,
@@ -54,8 +52,6 @@ def _utc_now() -> str:
 
 def _default_contract() -> Any:
     """Load the package gate contract from the stdlib skill kernel (one-way import)."""
-    if str(SKILL_SCRIPTS) not in sys.path:
-        sys.path.insert(0, str(SKILL_SCRIPTS))
     from gate_table import default_contract
 
     return default_contract()
@@ -76,9 +72,7 @@ def preflight_blockers(run_dir: str | Path) -> list[dict[str, Any]]:
 
 def blockers_for_gate(name: str, blockers: Sequence[Mapping[str, Any]]) -> list[Mapping[str, Any]]:
     """Attribute preflight blockers to one gate; delivery answers for every blocker."""
-    if name == DELIVERY_GATE:
-        return list(blockers)
-    return [blocker for blocker in blockers if blocker.get("gate") == name]
+    return gate_projection.attribute_blockers(name, blockers)
 
 
 def _signed_entries(run_dir: Path) -> dict[str, dict[str, Any]]:
@@ -99,6 +93,51 @@ def _signed_entries(run_dir: Path) -> dict[str, dict[str, Any]]:
     return signed
 
 
+def _facts(
+    plan: Mapping[str, Mapping[str, Any]],
+    *,
+    declared: Sequence[str],
+    run_dir: str | Path,
+    contract: Any,
+) -> dict[str, Any]:
+    """Build the adapter-owned facts (file/hash checks) for the portable kernel."""
+    base = Path(run_dir)
+    store = RunArtifactStore(base)
+    blockers = preflight_blockers(base)
+    signed = _signed_entries(base)
+    try:
+        run_doc = json.loads(store.path_for("run.json").read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError):
+        run_doc = {}
+    premises = dict(run_doc.get("premises") or {}) if isinstance(run_doc, dict) else {}
+    names = list(declared)
+    order = [n for n in contract.dependency_order if n in names]
+    order += [n for n in names if n not in order]
+    candidates: dict[str, dict[str, Any]] = {}
+    for name in names:
+        spec = plan.get(name) or _EMPTY_SPEC
+        evidence = [str(rel) for rel in (spec.get("evidence") or [])]
+        present = [rel for rel in evidence if store.path_for(rel.replace("\\", "/")).is_file()]
+        candidates[name] = {
+            "verdict": str(spec.get("verdict") or UNKNOWN),
+            "reason": str(spec.get("reason") or ""),
+            "evidence": present,
+            "evidence_ok": bool(present),
+            "signed": signed.get(name),
+            "criteria": list(spec.get("criteria") or []),
+            "observed": spec.get("observed") or {"value": None, "units": "", "window": ""},
+        }
+    return {
+        "declared": names,
+        "order": order,
+        "premises": premises,
+        "premise_of": {n: contract.gates[n].premise_id for n in names},
+        "upstream": {n: [u for u in contract.upstream(n) if u in names] for n in names},
+        "candidates": candidates,
+        "blockers": blockers,
+    }
+
+
 def evaluate_run_gates(
     plan: Mapping[str, Mapping[str, Any]],
     *,
@@ -107,91 +146,32 @@ def evaluate_run_gates(
     contract: Any = None,
     evaluated_utc: str | None = None,
 ) -> list[dict[str, Any]]:
-    """Build ``gates.json`` entries from measured facts under the validator's contract.
-
-    ``plan`` maps each gate the runtime could judge to a dict with ``verdict``, ``reason``,
-    ``evidence``, ``observed`` and ``criteria``. Gates without a plan stay ``UNKNOWN``.
-    """
-    base = Path(run_dir)
+    """Build ``gates.json`` entries from measured facts under the validator's contract."""
     contract = contract if contract is not None else _default_contract()
-    blockers = preflight_blockers(base)
-    signed = _signed_entries(base)
     stamp = evaluated_utc or _utc_now()
-    verdicts: dict[str, str] = {}
-    entries: dict[str, dict[str, Any]] = {}
-
-    # Evaluate in contract dependency order so an upstream verdict exists before any
-    # dependent gate asks for it; emit in the caller's declared order.
-    order = [name for name in contract.dependency_order if name in declared]
-    order += [name for name in declared if name not in order]
-
-    for name in order:
-        spec = plan.get(name) or _EMPTY_SPEC
-        verdict = str(spec.get("verdict") or UNKNOWN)
-        reason = str(spec.get("reason") or "")
-        accepted_by = consequence = approver = approval_method = signoff = None
-
-        previous = signed.get(name)
-        if previous is not None:
-            verdict = str(previous.get("verdict"))
-            reason = str(previous.get("reason") or reason)
-            accepted_by = previous.get("accepted_by")
-            consequence = previous.get("consequence")
-            approver = previous.get("approver")
-            approval_method = previous.get("approval_method")
-            signoff = previous.get("signoff")
-        if verdict in POSITIVE_VERDICTS:
-            blocked = blockers_for_gate(name, blockers)
-            if blocked:
-                codes = ", ".join(
-                    str(blocker.get("code") or blocker.get("check") or "preflight-blocker")
-                    for blocker in blocked
-                )
-                verdict = FAIL
-                reason = f"Preflight blockers unresolved for {name}: {codes}; {reason}"
-
-        if verdict in POSITIVE_VERDICTS:
-            upstream_blockers = [
-                f"{upstream}={verdicts.get(upstream, 'MISSING')}"
-                for upstream in sorted(contract.upstream(name))
-                if upstream in declared
-                and verdicts.get(upstream, "MISSING") in BLOCKING_VERDICTS | {"MISSING"}
-            ]
-            if upstream_blockers:
-                verdict = UNKNOWN
-                reason = f"Blocked by upstream {', '.join(upstream_blockers)}; {reason}"
-
-        cited = [
-            rel
-            for rel in ((previous or spec).get("evidence") or [])
-            if RunArtifactStore(base).path_for(str(rel).replace("\\", "/")).is_file()
-        ]
-        if verdict in CITED_VERDICTS and not cited:
-            verdict = UNKNOWN
-            reason = f"Evidence artifacts were absent at exit; {reason}"
-        if verdict != ACCEPTED_VERDICT:
-            accepted_by = consequence = None
-        if previous is not None and verdict != previous.get("verdict"):
-            approver = approval_method = signoff = None
-
-        verdicts[name] = verdict
-        definition = contract.gates[name]
-        entries[name] = {
+    facts = _facts(plan, declared=declared, run_dir=run_dir, contract=contract)
+    projected = gate_projection.project(facts)
+    entries: list[dict[str, Any]] = []
+    for gate in projected["gates"]:
+        name = gate["name"]
+        spec = facts["candidates"][name]
+        entries.append({
             "name": name,
-            "premise": definition.premise_id,
+            "premise": facts["premise_of"][name],
             "criterion_ids": list(spec.get("criteria") or []),
-            "verdict": verdict,
-            "reason": reason,
-            "observed": spec.get("observed") or {"value": None, "units": "", "window": ""},
-            "evidence": cited,
+            "verdict": gate["verdict"],
+            "reason": gate["reason"],
+            "reason_code": gate["reason_code"],
+            "observed": spec["observed"],
+            "evidence": gate["evidence"],
             "evaluated_utc": stamp,
-            "approver": approver,
-            "approval_method": approval_method,
-            "accepted_by": accepted_by,
-            "consequence": consequence,
-            "signoff": signoff,
-        }
-    return [entries[name] for name in declared]
+            "approver": gate["approver"],
+            "approval_method": gate["approval_method"],
+            "accepted_by": gate["accepted_by"],
+            "consequence": gate["consequence"],
+            "signoff": gate["signoff"],
+        })
+    return entries
 
 
 __all__ = [

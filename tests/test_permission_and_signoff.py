@@ -135,7 +135,10 @@ class VersionBoundSignoffTest(unittest.TestCase):
             gates_doc = json.loads(gates_path.read_text(encoding="utf-8"))
             gates_doc["gates"] = [entry]
             store.write_json("gates.json", gates_doc)
-            plan = {"inputs": {"verdict": "EVIDENCE-COMPLETE", "reason": "measured", "evidence": ["derived/evidence.json"]}}
+            plan = {"inputs": {
+                "verdict": "EVIDENCE-COMPLETE", "reason": "measured", "evidence": ["derived/evidence.json"],
+                "observed": {"value": 1, "units": "1", "window": "final"},
+            }}
             kept = evaluate_run_gates(plan, declared=["inputs"], run_dir=run_dir)[0]
             self.assertEqual(kept["verdict"], "PASS")
             self.assertEqual(kept["approver"], "operator:test")

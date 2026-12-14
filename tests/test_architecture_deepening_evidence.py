@@ -340,6 +340,9 @@ class M18RuntimeGatePropagationTests(unittest.TestCase):
     def test_M18_gate_evaluator_preserves_named_fail_accepted(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             run_dir = _init_run(Path(directory))
+            run_doc = json.loads(_artifact(run_dir, "run.json").read_text(encoding="utf-8"))
+            run_doc["premises"]["iteration_or_time_step"] = True
+            _write_json(_artifact(run_dir, "run.json"), run_doc)
             _write_json(_artifact(run_dir, "derived/baseline.json"), {"zones": {}})
             _write_json(_artifact(run_dir, "derived/convergence_check.json"), {"solve_outcome": "converged"})
             _write_json(_artifact(run_dir, "derived/series.json"), {"tail": []})

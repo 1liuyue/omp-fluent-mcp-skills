@@ -13,6 +13,7 @@ from evidence_checks.gates import _GatesMixin
 from evidence_checks.numbers import _is_int
 from evidence_checks.run_schema import _RunSchemaMixin
 from evidence_checks.runtime_artifacts import _RuntimeArtifactsMixin
+from gate_projection import overall
 EXIT_OK = 0
 EXIT_USAGE = 1
 EXIT_STRUCTURAL = 2
@@ -204,8 +205,7 @@ class Validator(_RunSchemaMixin, _GatesMixin, _RuntimeArtifactsMixin):
         self.validate_events()
         if check_inputs:
             self.check_inputs()
-        self.check_premise_consistency()
-        self.check_dependency_consistency()
+        self.check_gate_policy()
         closure = self.closure()
         notes = [
             "validate_run checks evidence closure only; it does not judge CFD physics correctness.",
@@ -223,18 +223,13 @@ class Validator(_RunSchemaMixin, _GatesMixin, _RuntimeArtifactsMixin):
                 "run.json",
                 "status is 'verified' while declared gates remain open",
             )
-        if self.findings:
-            status, code = "FAIL", EXIT_STRUCTURAL
-        elif not closure["closed"]:
-            status, code = "UNCLOSED", EXIT_UNCLOSED
-        elif not check_inputs:
-            status, code = "UNCLOSED", EXIT_UNCLOSED
+        status = overall(structural=bool(self.findings), closed=closure["closed"], inputs_rechecked=check_inputs)
+        code = {"FAIL": EXIT_STRUCTURAL, "UNCLOSED": EXIT_UNCLOSED, "PASS": EXIT_OK}[status]
+        if not check_inputs:
             notes.append(
                 "inputs were not rechecked with --check-inputs; a closed run without "
                 "that recheck never exits 0"
             )
-        else:
-            status, code = "PASS", EXIT_OK
         return self._result(status, code, check_inputs, closure, notes)
     def _result(self, status: str, code: int, check_inputs: bool,
                 closure: Any, notes: list[str]) -> dict[str, Any]:

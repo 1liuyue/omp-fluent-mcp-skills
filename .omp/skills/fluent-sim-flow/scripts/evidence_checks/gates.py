@@ -13,6 +13,7 @@ from evidence_checks.grid_series import grid_series_gaps, quantitative_claims
 from evidence_checks.mesh_wall import MeshWallCheck
 from evidence_checks.numbers import _is_int, _is_number
 from evidence_checks.setup_plausibility import decisions_from_reviews, pre_solve_disposition
+from gate_projection import accepted_failure
 def workflow_steps_sha256() -> str: return hashlib.sha256(STEPS_PATH.read_bytes()).hexdigest()
 def evidence_sha256(run_dir: Path, raw: str, entry: dict[str, Any]) -> str | None:
     if not (path := artifact_path(run_dir, raw)).is_file(): return None
@@ -193,7 +194,6 @@ class _GatesMixin:
         signed = verdict == "PASS"
         evidence = self._strings(entry.get("evidence"), item, "evidence")
         normalized = {self._norm_path(raw) for raw in evidence}
-        self._check_preflight_claim(name, item)
         self._check_l4a_rollback(name, item)
         hint = GATE_EVIDENCE_HINTS.get(name)
         if hint is not None and hint not in normalized:
@@ -393,30 +393,6 @@ class _GatesMixin:
                 self.add(code, item, f"{hint} must be an object")
             return None
         return payload
-    def _accepted_failure(self, name: str | None) -> bool:
-        entry = self.gates.get(name or {}, {})
-        return (
-            entry.get("verdict") == "FAIL-ACCEPTED"
-            and bool(entry.get("accepted_by"))
-            and bool(entry.get("consequence"))
-        )
-    def _check_preflight_claim(self, name: str | None, item: str) -> None:
-        if name not in {"inputs", "mesh", "resource_capacity", "baseline_audit", "delivery"}:
-            return
-        relative = "derived/preflight_bundle.json"
-        if not self._artifact_path(relative).is_file():
-            return
-        bundle = self._load_json_rel(relative)
-        if not isinstance(bundle, dict):
-            self.add("preflight.invalid", relative, "preflight bundle must be a JSON object")
-            return
-        blocked = [b for b in bundle.get("blockers") or [] if isinstance(b, dict) and (b.get("gate") == name or name == "delivery")]
-        if (blocked or (bundle.get("blockers") and name == "delivery")) and not self._accepted_failure(name):
-            self.add(
-                "preflight.blocker-unresolved",
-                relative,
-                f"{name} cannot be positive while preflight blockers remain unresolved",
-            )
     def _check_l4a_rollback(self, name: str | None, item: str) -> None:
         for relative, owner in (
             ("derived/l4a_field_validation.json", "reference_consistency"),
@@ -428,7 +404,7 @@ class _GatesMixin:
             if (
                 isinstance(payload, dict)
                 and payload.get("rollback_target") == "L0"
-                and not self._accepted_failure(owner)
+                and not accepted_failure(self.gates.get(owner))
             ):
                 self.add(
                     "l4a.rollback-to-l0-required",
