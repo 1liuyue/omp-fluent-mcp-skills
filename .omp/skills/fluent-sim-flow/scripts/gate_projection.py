@@ -13,6 +13,10 @@ CITED_VERDICTS, CLOSED_VERDICTS = frozenset({PASS, EVIDENCE_COMPLETE, FAIL, FAIL
 BLOCKER_CODE, DEPENDENCY_CODE, PREMISE_CODE, EVIDENCE_CODE = "preflight.blocker-unresolved", "gate.dependency", "premise.verdict", "gate.evidence-absent"
 _SIGNOFF_FIELDS = ("accepted_by", "consequence", "approver", "approval_method", "signoff")
 _EMPTY: dict[str, Any] = {"verdict": UNKNOWN, "reason": "", "evidence": (), "evidence_ok": False, "signed": None}
+L4A_GATE_TABLE = {name: {"gate": gate, "evidence": "derived/wall_resolution.json" if name == "l4a_yplus_audit.json" else "derived/" + name, "rollback_delivery": name in {"l4a_field_validation.json", "l4a_sensitivity.json"}, "reserved": name in {"l4a_time_step.json", "l4a_stationarity.json", "l4a_cross_run.json"}} for name, gate in (("l4a_field_validation.json", "reference_consistency"), ("l4a_yplus_audit.json", "wall_resolution"), ("l4a_gci.json", "grid_independence"), ("l4a_time_step.json", "time_step_independence"), ("l4a_stationarity.json", "statistical_stationarity"), ("l4a_cross_run.json", "cross_run_comparability"), ("l4a_sensitivity.json", "grid_independence"))}
+DELIVERY_EVIDENCE = ("run.json", "events.jsonl", "gates.json", "outputs.json")
+def weaken_verdict(verdict: str, envelope: Mapping[str, Any]) -> str:
+    return UNKNOWN if verdict in POSITIVE_VERDICTS and (envelope.get("sensitivity_only") is True or (envelope.get("status") == "WARN" and envelope.get("confidence_level") in {"LOW", "INSUFFICIENT"})) else verdict
 def premise_outcome(premise: str, verdict: str, premises: Mapping[str, Any]) -> tuple[str, str]:
     """False premise -> N/A; always/true premise + N/A invalid; null premise caps positives."""
     if premise == "always": return (UNKNOWN, "a core gate is always applicable and cannot be N/A") if verdict == NOT_APPLICABLE else (verdict, "")
@@ -21,14 +25,11 @@ def premise_outcome(premise: str, verdict: str, premises: Mapping[str, Any]) -> 
     if value is True and verdict == NOT_APPLICABLE: return UNKNOWN, f"premise {premise!r} is true, so N/A contradicts run.json"
     if value is None and verdict in POSITIVE_VERDICTS: return UNKNOWN, f"an undetermined premise cannot support {verdict}"
     return verdict, ""
-def attribute_blockers(name: str, blockers: Sequence[Mapping[str, Any]]) -> list[Mapping[str, Any]]:
-    return [b for b in blockers if name == "delivery" or b.get("gate") == name]
+def attribute_blockers(name: str, blockers: Sequence[Mapping[str, Any]]) -> list[Mapping[str, Any]]: return [b for b in blockers if name == "delivery" or b.get("gate") == name]
 def accepted_failure(entry: Any) -> bool:
     return isinstance(entry, dict) and entry.get("verdict") == FAIL_ACCEPTED and bool(entry.get("accepted_by")) and bool(entry.get("consequence")) and isinstance(entry.get("signoff"), dict) and bool(entry.get("signoff"))
 def _same_subject(candidate: Mapping[str, Any], previous: Mapping[str, Any]) -> bool:
-    return (sorted(map(str, previous.get("criterion_ids") or [])) == sorted(map(str, candidate.get("criteria") or []))
-            and (previous.get("observed") or {}) == (candidate.get("observed") or {})
-            and sorted(map(str, previous.get("evidence") or [])) == sorted(map(str, candidate.get("evidence") or [])))
+    return (sorted(map(str, previous.get("criterion_ids") or [])) == sorted(map(str, candidate.get("criteria") or [])) and (previous.get("observed") or {}) == (candidate.get("observed") or {}) and sorted(map(str, previous.get("evidence") or [])) == sorted(map(str, candidate.get("evidence") or [])))
 def policy_findings(gates, premises, premise_of, declared, upstream, blockers):
     """Yield (name, reason_code, message) for premise/blocker/dependency violations."""
     for name, entry in gates.items():
@@ -81,6 +82,7 @@ def project(facts: Mapping[str, Any]) -> dict[str, Any]:
             verdict, code = UNKNOWN, DEPENDENCY_CODE; reason = f"Blocked by upstream {', '.join(blocked_by)}; {reason}"
         if verdict in CITED_VERDICTS and not candidate.get("evidence_ok"):
             verdict, code = UNKNOWN, EVIDENCE_CODE; reason = f"Evidence artifacts were absent at exit; {reason}"
+        if isinstance(candidate.get("envelope"), dict): verdict = weaken_verdict(verdict, candidate["envelope"])
         if verdict != FAIL_ACCEPTED: fields["accepted_by"] = fields["consequence"] = None
         if isinstance(previous, dict) and verdict != previous.get("verdict"): fields.update({k: None for k in ("approver", "approval_method", "signoff")})
         verdicts[name] = verdict

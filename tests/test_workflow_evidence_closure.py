@@ -47,9 +47,11 @@ class WorkflowEvidenceClosureTests(unittest.IsolatedAsyncioTestCase):
         plan = build_l4a_gate_plan(self.run_dir)
         self.assertEqual(plan["reference_consistency"]["verdict"], "EVIDENCE-COMPLETE")
         self.assertEqual(plan["grid_independence"]["verdict"], "EVIDENCE-COMPLETE")
-        self.assertEqual(plan["time_step_independence"]["verdict"], "FAIL")
-        self.assertEqual(plan["statistical_stationarity"]["verdict"], "EVIDENCE-COMPLETE")
-        self.assertEqual(plan["cross_run_comparability"]["verdict"], "EVIDENCE-COMPLETE")
+        # time_step / stationarity / cross_run are reserved: no producer exists,
+        # so a hand-written file must never stand as projected evidence.
+        self.assertNotIn("time_step_independence", plan)
+        self.assertNotIn("statistical_stationarity", plan)
+        self.assertNotIn("cross_run_comparability", plan)
 
     def test_repeated_yplus_tool_call_creates_v2(self):
         first = audit_yplus_arrays([1.0, 2.0], face_areas=[1.0, 1.0], run_dir=self.run_dir)

@@ -21,11 +21,14 @@ for path in (ROOT, SCRIPTS):
 
 from gate_projection import (  # noqa: E402
     BLOCKER_CODE,
+    DELIVERY_EVIDENCE,
     DEPENDENCY_CODE,
     FAIL,
     FAIL_ACCEPTED,
+    L4A_GATE_TABLE,
     PASS,
     PREMISE_CODE,
+    UNKNOWN,
     accepted_failure,
     attribute_blockers,
     closure,
@@ -33,11 +36,14 @@ from gate_projection import (  # noqa: E402
     policy_findings,
     premise_outcome,
     project,
+    weaken_verdict,
 )
+from omp_platform.l4a_projection import l4a_envelope, l4a_verdict  # noqa: E402
 from gate_table import default_contract  # noqa: E402
 from init_run import init_run  # noqa: E402
 from omp_platform.evidence_io import RunArtifactStore  # noqa: E402
 from omp_platform.gate_evaluator import evaluate_run_gates  # noqa: E402
+from omp_platform.l4a_gate_plan import build_l4a_gate_plan  # noqa: E402
 from omp_platform.signoff import build_signoff  # noqa: E402
 
 
@@ -308,6 +314,214 @@ class GateProjectionMutationTests(unittest.TestCase):
                 self.assertIsNone(dropped["approver"], field)
                 self.assertIsNone(dropped["approval_method"], field)
                 self.assertIsNone(dropped["signoff"], field)
+
+
+class GateProjectionL4aParityTests(unittest.TestCase):
+    """L4a status, confidence, rollback and hints reach both adapters unchanged."""
+
+    def _kernel(self, run_dir: Path, declared: list[str], plan: dict, premises: dict) -> dict:
+        contract = default_contract()
+        store = RunArtifactStore(run_dir)
+
+        def _present(relative: str) -> bool:
+            return store.path_for(str(relative).replace("\\", "/")).is_file()
+
+        def _evidence_ok(spec: dict) -> bool:
+            return any(_present(rel) for rel in (spec.get("evidence") or []))
+
+        order = [n for n in contract.dependency_order if n in declared]
+        return project({
+            "declared": declared,
+            "order": order,
+            "premises": premises,
+            "premise_of": {n: contract.gates[n].premise_id for n in declared},
+            "upstream": {n: [u for u in contract.upstream(n) if u in declared] for n in declared},
+            "blockers": [],
+            "candidates": {
+                name: {
+                    "verdict": spec["verdict"],
+                    "reason": spec["reason"],
+                    "evidence": spec["evidence"],
+                    "evidence_ok": _evidence_ok(spec),
+                    "signed": None,
+                    "criteria": list(spec.get("criteria") or []),
+                    "observed": spec.get("observed") or {"value": None, "units": "", "window": ""},
+                    "envelope": spec.get("envelope"),
+                }
+                for name, spec in plan.items()
+            },
+        })
+
+    def test_single_table_owner_hint_and_rollback_route(self) -> None:
+        self.assertEqual(L4A_GATE_TABLE["l4a_field_validation.json"]["gate"], "reference_consistency")
+        self.assertEqual(L4A_GATE_TABLE["l4a_yplus_audit.json"]["gate"], "wall_resolution")
+        self.assertEqual(L4A_GATE_TABLE["l4a_yplus_audit.json"]["evidence"], "derived/wall_resolution.json")
+        self.assertEqual(L4A_GATE_TABLE["l4a_sensitivity.json"]["gate"], "grid_independence")
+        self.assertTrue(L4A_GATE_TABLE["l4a_field_validation.json"]["rollback_delivery"])
+        self.assertTrue(L4A_GATE_TABLE["l4a_sensitivity.json"]["rollback_delivery"])
+        self.assertEqual(set(DELIVERY_EVIDENCE), {"run.json", "events.jsonl", "gates.json", "outputs.json"})
+
+    def test_unified_envelope_supersedes_legacy_fields(self) -> None:
+        unified = {
+            "evidence_status": "WARN",
+            "status": "PASS",
+            "confidence": {"level": "LOW", "limitations": ["few samples"]},
+            "sensitivity": {"sensitivity_only": True},
+            "rollback": {"target": "L0", "reason": "class C flip"},
+        }
+        env = l4a_envelope(unified)
+        self.assertEqual(env["status"], "WARN")
+        self.assertTrue(env["sensitivity_only"])
+        self.assertTrue(env["rollback_required"])
+        self.assertEqual(env["rollback_reason"], "class C flip")
+        self.assertEqual(weaken_verdict("EVIDENCE-COMPLETE", env), UNKNOWN)
+        self.assertEqual(l4a_verdict(unified, rollback_blocks=True)[0], FAIL)
+        legacy = {"status": "WARN", "rollback_target": "L0", "rollback_reason": "legacy miss"}
+        self.assertEqual(l4a_envelope(legacy)["rollback_target"], "L0")
+        self.assertEqual(l4a_verdict(legacy, rollback_blocks=True)[0], FAIL)
+        self.assertEqual(weaken_verdict(FAIL, env), FAIL)
+
+    def _rollback_case(self, filename: str, owner: str, detail: str) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            run_dir, declared = _make_run(Path(directory), blockers=[])
+            store = RunArtifactStore(run_dir)
+            if owner not in declared:
+                declared = [*declared, owner]
+                run_doc = json.loads(store.path_for("run.json").read_text(encoding="utf-8"))
+                run_doc["gates_declared"] = declared
+                store.write_json("run.json", run_doc)
+            _write_json(_artifact(run_dir, f"derived/{filename}"), {
+                "schema_version": "l4a-evidence-receipt/1",
+                "status": "FAIL",
+                "evidence_status": "FAIL",
+                "rollback": {"required": True, "target": "L0", "reason": detail},
+                "rollback_target": "L0",
+                "rollback_reason": detail,
+                "confidence": {"level": "INSUFFICIENT", "limitations": ["measured miss"]},
+            })
+            plan = build_l4a_gate_plan(run_dir)
+            self.assertEqual(plan[owner]["verdict"], FAIL)
+            self.assertEqual(plan["delivery"]["verdict"], FAIL)
+            self.assertIn(f"derived/{filename}", plan["delivery"]["evidence"])
+            self.assertIn(detail, plan["delivery"]["reason"])
+
+            runtime = {entry["name"]: entry for entry in evaluate_run_gates(plan, declared=declared, run_dir=run_dir)}
+            self.assertEqual(runtime[owner]["verdict"], FAIL)
+            self.assertEqual(runtime["delivery"]["verdict"], FAIL)
+            self.assertTrue(set(DELIVERY_EVIDENCE).issubset(runtime["delivery"]["evidence"]))
+
+            run_doc = json.loads(store.path_for("run.json").read_text(encoding="utf-8"))
+            kernel = self._kernel(run_dir, declared, plan, run_doc["premises"])
+            self.assertEqual(kernel["verdicts"][owner], runtime[owner]["verdict"])
+            self.assertEqual(kernel["verdicts"]["delivery"], runtime["delivery"]["verdict"])
+
+            _write_entries(run_dir, list(runtime.values()))
+            report = _validate(run_dir)
+            self.assertFalse(report["closure"]["closed"])
+            self.assertEqual(report["closure"]["delivery"], FAIL)
+
+            for entry in runtime.values():
+                if entry["name"] == "delivery":
+                    entry["verdict"] = PASS
+            _write_entries(run_dir, list(runtime.values()))
+            self.assertIn("l4a.rollback-to-l0-required",
+                          {finding["code"] for finding in _validate(run_dir)["structural_problems"]})
+
+    def test_field_validation_rollback_reaches_owner_and_delivery(self) -> None:
+        self._rollback_case("l4a_field_validation.json", "reference_consistency", "MAPE too high")
+
+    def test_sensitivity_rollback_reaches_owner_and_delivery(self) -> None:
+        self._rollback_case("l4a_sensitivity.json", "grid_independence", "class C flip")
+
+    def test_live_wall_and_l4a_wall_share_confidence_rule(self) -> None:
+        weak = {
+            "status": "WARN",
+            "evidence_status": "WARN",
+            "confidence": {"level": "LOW", "limitations": ["thin coverage"]},
+        }
+        observed = {"value": 12.0, "units": "1", "window": "final"}
+        with tempfile.TemporaryDirectory() as directory:
+            live_dir, _ = _make_run(Path(directory), blockers=[])
+            _write_json(_artifact(live_dir, "derived/wall_resolution.json"), {"global_audit": weak, "zones": []})
+            live_plan = {"wall_resolution": {
+                "verdict": "EVIDENCE-COMPLETE", "reason": "live audit",
+                "evidence": ["derived/wall_resolution.json"], "criteria": [], "observed": observed,
+            }}
+            live = evaluate_run_gates(live_plan, declared=["wall_resolution"], run_dir=live_dir)[0]
+        with tempfile.TemporaryDirectory() as directory:
+            l4a_dir, _ = _make_run(Path(directory), blockers=[])
+            _write_json(_artifact(l4a_dir, "derived/l4a_yplus_audit.json"), weak)
+            l4a_plan = build_l4a_gate_plan(l4a_dir)
+            self.assertIn("derived/wall_resolution.json", l4a_plan["wall_resolution"]["evidence"])
+            l4a = evaluate_run_gates(l4a_plan, declared=["wall_resolution"], run_dir=l4a_dir)[0]
+        self.assertEqual(live["verdict"], UNKNOWN)
+        self.assertEqual(l4a["verdict"], UNKNOWN)
+        self.assertEqual(live["verdict"], l4a["verdict"])
+
+    def test_yplus_requires_canonical_wall_hint(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            run_dir, _ = _make_run(Path(directory), blockers=[])
+            _artifact(run_dir, "derived/wall_resolution.json").unlink()
+            _write_json(_artifact(run_dir, "derived/l4a_yplus_audit.json"), {
+                "schema_version": "l4a-evidence-receipt/1",
+                "status": "EVIDENCE-COMPLETE",
+                "evidence_status": "EVIDENCE-COMPLETE",
+                "confidence": {"level": "HIGH", "limitations": []},
+            })
+            plan = build_l4a_gate_plan(run_dir)
+            self.assertEqual(plan["wall_resolution"]["verdict"], UNKNOWN)
+            self.assertIn("canonical evidence", plan["wall_resolution"]["reason"])
+
+            absent = evaluate_run_gates(plan, declared=["wall_resolution"], run_dir=run_dir)[0]
+            self.assertEqual(absent["verdict"], UNKNOWN)
+            run_doc = json.loads(RunArtifactStore(run_dir).path_for("run.json").read_text(encoding="utf-8"))
+            self.assertEqual(self._kernel(run_dir, ["wall_resolution"], plan, run_doc["premises"])["verdicts"]["wall_resolution"], UNKNOWN)
+
+            _write_json(_artifact(run_dir, "derived/wall_resolution.json"), {"zones": []})
+            rebuilt = build_l4a_gate_plan(run_dir)
+            self.assertEqual(rebuilt["wall_resolution"]["verdict"], "EVIDENCE-COMPLETE")
+            present = evaluate_run_gates(rebuilt, declared=["wall_resolution"], run_dir=run_dir)[0]
+            self.assertEqual(present["verdict"], "EVIDENCE-COMPLETE")
+
+    def test_reserved_l4a_artifacts_are_not_projected(self) -> None:
+        reserved = ("l4a_time_step.json", "l4a_stationarity.json", "l4a_cross_run.json")
+        for filename in reserved:
+            self.assertTrue(L4A_GATE_TABLE[filename]["reserved"], filename)
+        with tempfile.TemporaryDirectory() as directory:
+            run_dir, _ = _make_run(Path(directory), blockers=[])
+            for filename in reserved:
+                _write_json(_artifact(run_dir, f"derived/{filename}"), {"status": "EVIDENCE-COMPLETE"})
+            plan = build_l4a_gate_plan(run_dir)
+        for gate in ("time_step_independence", "statistical_stationarity", "cross_run_comparability"):
+            self.assertNotIn(gate, plan)
+
+    def test_weakened_signed_pass_drops_signoff(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            run_dir, _ = _make_run(Path(directory), blockers=[])
+            store = RunArtifactStore(run_dir)
+            store.write_derived("evidence.json", {"value": 1})
+            entry = {
+                "name": "inputs", "premise": "always", "criterion_ids": ["crit_a"], "verdict": "PASS",
+                "reason": "signed", "observed": {"value": 1, "units": "1", "window": "final"},
+                "evidence": ["derived/evidence.json"], "evaluated_utc": "2026-01-01T00:00:00Z",
+                "approver": "operator:test", "approval_method": "operator-review",
+                "accepted_by": None, "consequence": None,
+            }
+            entry["signoff"] = build_signoff(run_dir, entry, approver="operator:test", approval_method="operator-review")
+            doc = json.loads(store.path_for("gates.json").read_text(encoding="utf-8"))
+            doc["gates"] = [entry]
+            store.write_json("gates.json", doc)
+            plan = {"inputs": {
+                "verdict": "EVIDENCE-COMPLETE", "reason": "measured", "evidence": ["derived/evidence.json"],
+                "criteria": ["crit_a"], "observed": {"value": 1, "units": "1", "window": "final"},
+                "envelope": {"status": "WARN", "confidence_level": "LOW", "sensitivity_only": False,
+                             "rollback_target": "", "rollback_reason": "", "rollback_required": False},
+            }}
+            result = evaluate_run_gates(plan, declared=["inputs"], run_dir=run_dir)[0]
+        self.assertEqual(result["verdict"], UNKNOWN)
+        self.assertIsNone(result["approver"])
+        self.assertIsNone(result["approval_method"])
+        self.assertIsNone(result["signoff"])
 
 
 if __name__ == "__main__":

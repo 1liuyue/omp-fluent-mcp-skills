@@ -15,6 +15,7 @@ import sys
 from typing import Any, Mapping, Sequence
 
 from .evidence_io import RunArtifactStore
+from .l4a_projection import l4a_envelope
 from .signoff import validate_signoff
 from .verdicts import (
     ACCEPTED_VERDICT,
@@ -117,7 +118,17 @@ def _facts(
     for name in names:
         spec = plan.get(name) or _EMPTY_SPEC
         evidence = [str(rel) for rel in (spec.get("evidence") or [])]
+        if name == DELIVERY_GATE:
+            evidence = list(dict.fromkeys([*evidence, *gate_projection.DELIVERY_EVIDENCE]))
         present = [rel for rel in evidence if store.path_for(rel.replace("\\", "/")).is_file()]
+        envelope = spec.get("envelope")
+        if not isinstance(envelope, dict) and name == "wall_resolution":
+            # The live wall audit writes its receipt into wall_resolution.json;
+            # apply the same confidence rule as a persisted L4a wall receipt.
+            read = store.read_json("derived/wall_resolution.json")
+            audit = read.data.get("global_audit") if read.ok and isinstance(read.data, dict) else None
+            if isinstance(audit, dict) and ("status" in audit or "confidence" in audit):
+                envelope = l4a_envelope(audit)
         candidates[name] = {
             "verdict": str(spec.get("verdict") or UNKNOWN),
             "reason": str(spec.get("reason") or ""),
@@ -126,6 +137,7 @@ def _facts(
             "signed": signed.get(name),
             "criteria": list(spec.get("criteria") or []),
             "observed": spec.get("observed") or {"value": None, "units": "", "window": ""},
+            "envelope": envelope,
         }
     return {
         "declared": names,
