@@ -23,7 +23,9 @@ from .error_receipt import (
     error_envelope,
     error_output_schema,
     from_not_connected,
+    persist_error_receipt,
     recovery_directive,
+    run_context,
 )
 from .error_receipt_typed import receipt_guard
 from .tool_transaction import apply_cfd_transaction_tool
@@ -40,6 +42,7 @@ from .tool_registry import (
     server_names,
     validate_binding,
     validate_catalog_bindings,
+    with_tool_identity,
 )
 from .tools import companion_domain_tools
 from .upstream import register_solve_tools
@@ -311,6 +314,9 @@ class CompatSolveMCP(SolveMCP):
                 route=COMPAT_ROUTE,
                 phase=self._workflow_phase,
             )
+            payload = persist_error_receipt(
+                payload, run_dir=run_context(arguments)
+            )
             return ToolResult(
                 structured_content=payload,
                 content=[TextContent(type="text", text=json.dumps(payload))],
@@ -424,7 +430,9 @@ class CompatSolveMCP(SolveMCP):
         _standalone_impl.__doc__ = spec.description
         set_resolved_annotations(_standalone_impl, annotations)
 
-        guarded = receipt_guard(_standalone_impl)
+        guarded = with_tool_identity(
+            receipt_guard(_standalone_impl), tool=name, route=COMPAT_ROUTE
+        )
         guarded.__signature__ = public_sig  # type: ignore[attr-defined]
         set_resolved_annotations(guarded, annotations)
         self.tool(name=name, description=spec.description)(guarded)

@@ -6,7 +6,10 @@ working while carrying the producer-declared class and recovery directive.
 
 The classes here are deliberately thin: they add fields and a projection, never
 a code-to-class table.  A producer declares ``error_class`` and ``recovery`` on
-its error subclass (or passes them to :func:`from_typed_error`).
+its error subclass (or passes them to :func:`from_typed_error`).  The guard also
+persists every returned error envelope through
+:func:`error_receipt.persist_result_error_evidence`, so run-bound failures reach
+the Evidence Store and no-run failures stay explicitly ephemeral.
 """
 from __future__ import annotations
 
@@ -31,6 +34,7 @@ from .error_receipt import (
     ErrorClass,
     SCHEMA_VERSION,
     error_envelope,
+    persist_result_error_evidence,
     recovery_directive,
     sanitize_details,
     sanitize_message,
@@ -51,6 +55,7 @@ class ErrorReceipt(TypedError):
     tool: str | None = None
     route: str | None = None
     receipt: str | None = None
+    receipt_id: str | None = None
     ephemeral: bool = False
 
     @model_validator(mode="after")
@@ -67,6 +72,8 @@ class ErrorReceipt(TypedError):
             clean["diagnostic"] = diagnostic
         self.message = safe_message
         self.details = clean
+        if "ephemeral" not in self.model_fields_set and self.receipt is None:
+            self.ephemeral = True
         return self
 
     def envelope(self) -> dict[str, Any]:
@@ -80,6 +87,7 @@ class ErrorReceipt(TypedError):
             tool=self.tool,
             route=self.route,
             receipt=self.receipt,
+            receipt_id=self.receipt_id,
             ephemeral=self.ephemeral,
         )
 
@@ -94,6 +102,7 @@ class _EnvelopeModelFields:
     tool: str | None = None
     route: str | None = None
     receipt: str | None = None
+    receipt_id: str | None = None
     ephemeral: bool = False
 
     def envelope(self) -> dict[str, Any]:
@@ -106,6 +115,7 @@ class _EnvelopeModelFields:
             tool=self.tool,
             route=self.route,
             receipt=self.receipt,
+            receipt_id=self.receipt_id,
             ephemeral=self.ephemeral,
         )
 
@@ -128,6 +138,8 @@ class RunCodeErrorResult(_EnvelopeModelFields, RunCodeResult):
             clean["diagnostic"] = diagnostic
         self.message = message
         self.details = clean
+        if "ephemeral" not in self.model_fields_set and self.receipt is None:
+            self.ephemeral = True
         return self
 
 
@@ -149,6 +161,8 @@ class ConnectErrorResult(_EnvelopeModelFields, ConnectResult):
             clean["diagnostic"] = diagnostic
         self.message = message
         self.details = clean
+        if "ephemeral" not in self.model_fields_set and self.receipt is None:
+            self.ephemeral = True
         return self
 
 
@@ -186,6 +200,7 @@ def run_code_error_result(
         tool=envelope.get("tool"),
         route=envelope.get("route"),
         receipt=envelope["receipt"],
+        receipt_id=envelope.get("receipt_id"),
         ephemeral=envelope["ephemeral"],
     )
 
@@ -246,6 +261,7 @@ def connect_error_result(
         tool=envelope.get("tool"),
         route=envelope.get("route"),
         receipt=envelope["receipt"],
+        receipt_id=envelope.get("receipt_id"),
         ephemeral=envelope["ephemeral"],
     )
 
@@ -470,13 +486,14 @@ def receipt_guard(
                     result = _coerce_typed(
                         result, tool=resolved_tool, route=resolved_route
                     )
-                    return _stamp_guard_identity(
+                    result = _stamp_guard_identity(
                         result, tool=resolved_tool, route=resolved_route
                     )
                 except Exception as exc:  # noqa: BLE001 - canonical failure envelope
-                    return exception_envelope(
+                    result = exception_envelope(
                         exc, tool=resolved_tool, route=resolved_route
                     )
+                return persist_result_error_evidence(result, arguments=kwargs)
 
             return async_wrapper
 
@@ -486,13 +503,14 @@ def receipt_guard(
                 result = _coerce_typed(
                     fn(*args, **kwargs), tool=resolved_tool, route=resolved_route
                 )
-                return _stamp_guard_identity(
+                result = _stamp_guard_identity(
                     result, tool=resolved_tool, route=resolved_route
                 )
             except Exception as exc:  # noqa: BLE001 - canonical failure envelope
-                return exception_envelope(
+                result = exception_envelope(
                     exc, tool=resolved_tool, route=resolved_route
                 )
+            return persist_result_error_evidence(result, arguments=kwargs)
 
         return wrapper
 

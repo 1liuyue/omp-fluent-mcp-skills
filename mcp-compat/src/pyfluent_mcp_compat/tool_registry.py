@@ -42,6 +42,7 @@ from ._tool_catalog import (
     TOOL_STEPS,
     ToolCatalogEntry,
 )
+from .error_receipt import persist_result_error_evidence
 
 _ROOT = Path(__file__).resolve().parents[3]
 _SKILL_SCRIPTS = _ROOT / ".omp" / "skills" / "fluent-sim-flow" / "scripts"
@@ -594,20 +595,28 @@ def _stamp_identity(result: Any, *, tool: str, route: str) -> Any:
 
 
 def with_tool_identity(handler: Handler, *, tool: str, route: str) -> Handler:
-    """One identity wrapper shared by solve, toolkit and server bindings."""
+    """One identity and error-evidence wrapper shared by solve, toolkit and server bindings.
+
+    The wrapper is the outermost wire seam: it stamps ``tool``/``route`` and
+    persists a returned error envelope through the Error Receipt contract, so a
+    run-bound failure lands in that run's Evidence Store and a failure without a
+    run is explicitly ephemeral.
+    """
     if inspect.iscoroutinefunction(handler):
 
         @functools.wraps(handler)
         async def async_wrapped(*args: Any, **kwargs: Any) -> Any:
-            return _stamp_identity(
+            result = _stamp_identity(
                 await handler(*args, **kwargs), tool=tool, route=route
             )
+            return persist_result_error_evidence(result, arguments=kwargs)
 
         return async_wrapped
 
     @functools.wraps(handler)
     def wrapped(*args: Any, **kwargs: Any) -> Any:
-        return _stamp_identity(handler(*args, **kwargs), tool=tool, route=route)
+        result = _stamp_identity(handler(*args, **kwargs), tool=tool, route=route)
+        return persist_result_error_evidence(result, arguments=kwargs)
 
     return wrapped
 
