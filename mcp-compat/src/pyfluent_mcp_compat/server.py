@@ -7,12 +7,13 @@ import tempfile
 from typing import Any, Iterable, Optional
 
 from fastmcp import Context
+from fastmcp.tools.base import ToolResult
+from mcp.types import TextContent
 from ansys.fluent.mcp.common.connection_guard import require_connected_result
 from ansys.fluent.mcp.common.errors import typed_guard
 from ansys.fluent.mcp.common.file_handlers import normalize_path_for_fluent
 from ansys.fluent.mcp.common.models import CapabilityInfo
 from ansys.fluent.mcp.solve import SolveMCP
-from ansys.fluent.mcp.solve.lib.domain_tools import get_solve_domain_tools
 
 from ._upstream_bridge import set_backend_tool_inventory
 from ._worker_pool import get_worker_pool
@@ -22,8 +23,10 @@ from .catalog import install_api_help_patch
 from .tool_transaction import apply_cfd_transaction_tool
 from .tool_workflow import MUTATING_SOLVER_TOOLS, WORKFLOW_PHASES
 from .tool_registry import (
+    COMPAT_ROUTE,
     InvocationMode,
     bind_factory,
+    capability_specs,
     catalog_entry,
     companion_names,
     local_overrides,
@@ -32,10 +35,18 @@ from .tool_registry import (
     validate_binding,
     validate_catalog_bindings,
 )
-from .tools import COMPAT_ROUTE, companion_domain_tools
+from .tools import companion_domain_tools
 from .upstream import register_solve_tools
 
 _PITFALLS_CATALOG_PATH = Path(__file__).resolve().parents[3] / "omp_platform" / "data" / "pitfalls.json"
+
+
+def _capability_description(spec: Any) -> str:
+    """Describe one capability from its binding view, including disclosed effects."""
+    description = spec.description or f"advertised by this compat leaf: {spec.name}"
+    if spec.side_effects:
+        return f"{description} Side effects: {', '.join(spec.side_effects)}."
+    return description
 
 
 def _decode_fluent_report_bytes(raw: bytes) -> tuple[str, str]:
@@ -63,8 +74,6 @@ def set_workflow_phase_binding(server: "CompatSolveMCP"):
                 "error_code": "invalid_arguments",
                 "message": f"unknown workflow phase {phase!r}",
                 "allowed_phases": sorted(WORKFLOW_PHASES),
-                "tool": "set_workflow_phase",
-                "route": COMPAT_ROUTE,
             }
         # Re-enable all registered tools first, then disable only tools outside the phase allowlist.
         # Avoids `only=True`, which could unintentionally hide MCP resources.
@@ -93,8 +102,6 @@ def set_workflow_phase_binding(server: "CompatSolveMCP"):
             "visible_tool_count": len(visible),
             "visible_tools": visible,
             "hidden_mutating_tools": hidden_mutating,
-            "tool": "set_workflow_phase",
-            "route": COMPAT_ROUTE,
         }
 
     return set_workflow_phase
@@ -121,8 +128,6 @@ def apply_cfd_transaction_binding(server: "CompatSolveMCP"):
             snapshot_dir=snapshot_dir,
             ctx=ctx,
         )
-        result.setdefault("tool", "apply_cfd_transaction")
-        result.setdefault("route", COMPAT_ROUTE)
         return result
 
     return apply_cfd_transaction
@@ -222,26 +227,43 @@ class CompatSolveMCP(SolveMCP):
         self._register_compat_resources()
         self._validate_surface_bindings()
         # Advertise the real surface on every backend so session_status answers
-        # "what can this server do" without a second tools/list handshake.
-        names = set(self._exposed) | {"set_workflow_phase", "apply_cfd_transaction"}
-        try:
-            names |= {tool.spec.name for tool in get_solve_domain_tools()}
-        except Exception:  # noqa: BLE001 - inventory is best-effort, never fatal
-            pass
-        companions = list(companion_domain_tools())
-        names |= {tool.spec.name for tool in companions}
+        # "what can this server do" without a second tools/list handshake. The
+        # inventory is projected from the same bindings the tools are registered
+        # from; it is never a second hand-written tool table.
         offline = offline_tool_names()
         inventory = [
             CapabilityInfo(
-                name=name,
-                description="advertised by this compat leaf",
+                name=spec.name,
+                description=_capability_description(spec),
                 available=True,
-                requires_connection=name not in offline,
+                requires_connection=spec.name not in offline,
             )
-            for name in sorted(names)
+            for spec in sorted(capability_specs(), key=lambda spec: spec.name)
         ]
         for backend in self._backends.values():
             set_backend_tool_inventory(backend, inventory)
+
+    async def call_tool(self, name: str, arguments: dict[str, Any] | None = None, **kwargs: Any):
+        """Reject phase-hidden tools on the actual tools/call path, not only tools/list."""
+        allowlist = WORKFLOW_PHASES.get(self._workflow_phase)
+        if allowlist is not None and name not in allowlist:
+            payload = {
+                "status": "error",
+                "error_code": "phase_tool_hidden",
+                "message": (
+                    f"tool {name!r} is hidden in workflow phase {self._workflow_phase!r}; "
+                    "call set_workflow_phase to change the active phase"
+                ),
+                "phase": self._workflow_phase,
+                "tool": name,
+                "route": COMPAT_ROUTE,
+            }
+            return ToolResult(
+                structured_content=payload,
+                content=[TextContent(type="text", text=json.dumps(payload))],
+                is_error=True,
+            )
+        return await super().call_tool(name, arguments, **kwargs)
 
     def _claim_tool_name(self, name: str) -> None:
         """Fail closed on uncatalogued or duplicate registrations."""

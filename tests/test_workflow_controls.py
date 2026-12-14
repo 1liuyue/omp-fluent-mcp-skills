@@ -23,7 +23,7 @@ from omp_platform.permission_grant import load_grant, validate_grant  # noqa: E4
 from omp_platform.signoff import validate_signoff  # noqa: E402
 from omp_platform.workflow_steps import StepRequirementError, require_step  # noqa: E402
 from pyfluent_mcp_compat._tool_catalog import CATALOG, CATALOG_BY_NAME, TOOL_STEPS  # noqa: E402
-from pyfluent_mcp_compat.tool_registry import projected_phases  # noqa: E402
+from pyfluent_mcp_compat.tool_registry import phases_for, workflow_phases  # noqa: E402
 from pyfluent_mcp_compat.tool_control import (  # noqa: E402
     approve_gate_tool,
     create_run_tool,
@@ -274,16 +274,16 @@ class WorkflowControlTests(unittest.IsolatedAsyncioTestCase):
         }
         for name, phases in expected.items():
             self.assertIn(name, CATALOG_BY_NAME)
-            self.assertEqual(set(CATALOG_BY_NAME[name].phases), phases)
+            self.assertEqual(set(phases_for(name)), phases)
             self.assertTrue(CATALOG_BY_NAME[name].toolkit_exposed)
         contract = default_contract()
         self.assertIn("mesh-write", contract.steps["audit_inputs"].mutating)
         self.assertIn("fluent-write", contract.steps["validate_setup"].mutating)
-        self.assertIn("solve", projected_phases("compute_boundary_flux", ()))
+        self.assertIn("solve", phases_for("compute_boundary_flux"))
         self.assertTrue(set(TOOL_STEPS) <= set(CATALOG_BY_NAME))
         self.assertTrue(all(step in contract.steps for steps in TOOL_STEPS.values() for step in steps))
         for entry in CATALOG:
-            self.assertTrue(set(entry.phases) <= set(projected_phases(entry.name, entry.phases)), entry.name)
+            self.assertTrue(set(phases_for(entry.name)) <= set(workflow_phases()), entry.name)
 
 
 if __name__ == "__main__":

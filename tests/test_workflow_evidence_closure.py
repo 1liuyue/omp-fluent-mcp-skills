@@ -18,6 +18,7 @@ from omp_platform.evidence_io import RunArtifactStore  # noqa: E402
 from omp_platform.l4a_gate_plan import build_l4a_gate_plan  # noqa: E402
 from omp_platform.yplus_audit import audit_yplus_arrays  # noqa: E402
 from pyfluent_mcp_compat._tool_catalog import CATALOG_BY_NAME  # noqa: E402
+from pyfluent_mcp_compat.tool_registry import phases_for  # noqa: E402
 from pyfluent_mcp_compat.tool_recovery import evaluate_recovery_tool  # noqa: E402
 
 HEALTHY_TRANSCRIPT = """iter continuity x-velocity
@@ -112,9 +113,9 @@ class WorkflowEvidenceClosureTests(unittest.IsolatedAsyncioTestCase):
 
     def test_recovery_tool_is_catalogued_in_solve_and_audit_phases(self):
         entry = CATALOG_BY_NAME["evaluate_recovery"]
-        self.assertEqual(set(entry.phases), {"solve", "post", "audit"})
+        self.assertEqual(set(phases_for("evaluate_recovery")), {"solve", "post", "audit"})
         self.assertTrue(entry.toolkit_exposed)
-        self.assertFalse(entry.mutating)
+        self.assertFalse(entry.fluent_write)
 
 
 if __name__ == "__main__":

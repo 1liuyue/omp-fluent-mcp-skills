@@ -26,10 +26,12 @@ from .sop_tools import ensure_workspace_on_path
 ensure_workspace_on_path()
 from ._worker_pool import get_worker_pool  # noqa: E402
 from .tool_registry import (  # noqa: E402
+    TOOLKIT_ROUTE,
     InvocationMode,
     ToolSpecEntry,
     toolkit_exposed_names,
     toolkit_specs,
+    with_tool_identity,
 )
 
 _PITFALLS_JSON = Path(__file__).resolve().parents[3] / "omp_platform" / "data" / "pitfalls.json"
@@ -45,9 +47,11 @@ def _toolkit_callable(spec: ToolSpecEntry):
     backend) becomes the FastMCP schema, and a thin closure supplies the
     transport-specific ``None`` backend for backend-injected handlers.
     """
-    handler = spec.handler
-    if handler is None:
+    if spec.handler is None:
         raise LookupError(f"tool {spec.name!r}: toolkit binding has no callable")
+    handler = with_tool_identity(
+        spec.handler, tool=spec.name, route=TOOLKIT_ROUTE
+    )
     canonical = handler
     while getattr(canonical, "__wrapped__", None) is not None:
         canonical = canonical.__wrapped__

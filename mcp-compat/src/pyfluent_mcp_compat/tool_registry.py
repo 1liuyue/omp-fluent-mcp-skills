@@ -38,6 +38,7 @@ from ._tool_catalog import (
     KIND_TOOLKIT,
     KIND_UPSTREAM,
     PHASES,
+    READ_ONLY_PHASES,
     TOOL_STEPS,
     ToolCatalogEntry,
 )
@@ -88,7 +89,10 @@ class ToolSpecEntry:
     annotation_profile: dict[str, bool] | None
     side_effects: tuple[str, ...]
     phases: tuple[str, ...]
-    mutating: bool
+    fluent_write: bool
+    session_control: bool
+    writes_output: bool
+    changes_view: bool
     toolkit_exposed: bool
     invocation_mode: InvocationMode = InvocationMode.BACKEND_INJECTED
     kind: str = KIND_COMPANION
@@ -170,31 +174,59 @@ def companion_side_effects() -> dict[str, tuple[str, ...]]:
     return {entry.name: entry.side_effects for entry in catalog_entries(KIND_COMPANION)}
 
 
-def projected_phases(name: str, fallback: tuple[str, ...]) -> tuple[str, ...]:
-    """Project one tool's phases from its mapped Workflow Step contract."""
+def phases_for(name: str) -> tuple[str, ...]:
+    """The one phase allowlist for ``name``, projected from its Workflow Steps."""
     steps = TOOL_STEPS.get(name)
     if not steps:
-        return fallback
+        raise ValueError(f"tool {name!r} has no Workflow Step mapping")
     contract = _default_contract()
     unknown = set(steps) - set(contract.steps)
     if unknown:
         raise ValueError(f"tool {name!r} maps to unknown workflow steps: {sorted(unknown)}")
-    phases = tuple(dict.fromkeys(phase for step in steps for phase in contract.steps[step].tool_phases))
-    if name in CATALOG_BY_NAME and CATALOG_BY_NAME[name].mutating:
-        phases = tuple(phase for phase in phases if phase in {"mesh", "solve"})
-    return phases
+    return tuple(
+        dict.fromkeys(
+            phase for step in steps for phase in contract.steps[step].tool_phases
+        )
+    )
 
-def workflow_phases() -> dict[str, set[str] | None]:
-    """Phase allowlists projected from the Workflow Step contract."""
-    phases: dict[str, set[str] | None] = {"all": None}
-    for phase in PHASES:
-        phases[phase] = {entry.name for entry in CATALOG if phase in projected_phases(entry.name, entry.phases)}
-    return phases
+
+def fluent_write_tools() -> frozenset[str]:
+    """Tools that really change solver state, mesh, case or physical setup."""
+    return frozenset(entry.name for entry in CATALOG if entry.fluent_write)
+
+
+def session_control_tools() -> frozenset[str]:
+    """Tools that change session, connection or tool-surface state."""
+    return frozenset(entry.name for entry in CATALOG if entry.session_control)
+
+
+def writes_output_tools() -> frozenset[str]:
+    """Tools that create or replace caller-visible files outside solver state."""
+    return frozenset(entry.name for entry in CATALOG if entry.writes_output)
+
+
+def changes_view_tools() -> frozenset[str]:
+    """Tools whose only observable change is the graphics view."""
+    return frozenset(entry.name for entry in CATALOG if entry.changes_view)
 
 
 def mutating_solver_tools() -> frozenset[str]:
-    """Tools hidden from the read-only ``frame`` / ``post`` / ``audit`` phases."""
-    return frozenset(entry.name for entry in CATALOG if entry.mutating)
+    """Read-only-phase hiding is derived solely from true Fluent Write tools."""
+    return fluent_write_tools()
+
+
+def workflow_phases() -> dict[str, set[str] | None]:
+    """One phase allowlist per phase, derived from the binding phase view."""
+    phases: dict[str, set[str] | None] = {"all": None}
+    hidden = mutating_solver_tools()
+    for phase in PHASES:
+        phases[phase] = {
+            entry.name
+            for entry in CATALOG
+            if phase in phases_for(entry.name)
+            and not (phase in READ_ONLY_PHASES and entry.name in hidden)
+        }
+    return phases
 
 
 def _canonical_handler(handler: Handler) -> Handler:
@@ -403,7 +435,8 @@ def bind_factory(name: str, server: Any) -> tuple[ToolSpecEntry, Handler]:
             raise
         raise RuntimeError(f"tool {name!r}: factory binding failed: {exc}") from exc
     validate_factory_handler(name, handler)
-    return replace(_spec_from_catalog(entry), handler=handler), handler
+    identified = with_tool_identity(handler, tool=name, route=COMPAT_ROUTE)
+    return replace(_spec_from_catalog(entry), handler=identified), identified
 
 
 def toolkit_specs(expected: Iterable[str] | None = None) -> tuple[ToolSpecEntry, ...]:
@@ -470,8 +503,11 @@ def _spec_from_catalog(entry: ToolCatalogEntry) -> ToolSpecEntry:
             else None
         ),
         side_effects=entry.side_effects,
-        phases=projected_phases(entry.name, entry.phases),
-        mutating=entry.mutating,
+        phases=phases_for(entry.name),
+        fluent_write=entry.fluent_write,
+        session_control=entry.session_control,
+        writes_output=entry.writes_output,
+        changes_view=entry.changes_view,
         toolkit_exposed=entry.toolkit_exposed,
         invocation_mode=(
             InvocationMode.SERVER_FACTORY
@@ -524,25 +560,76 @@ def spec_for(name: str) -> ToolSpecEntry:
     raise KeyError(name)
 
 
+def capability_specs() -> tuple[ToolSpecEntry, ...]:
+    """Solve-surface binding view behind ``session_status``'s capability inventory."""
+    return tuple(spec for spec in tool_specs() if spec.kind != KIND_TOOLKIT)
+
+
+#: Transport routes are explicit context; the tool identity is never inferred
+#: from a tool name or from a private error code.
+COMPAT_ROUTE = "pyfluent-compat"
+TOOLKIT_ROUTE = "omp-cfd-toolkit"
+
+
+def _stamp_identity(result: Any, *, tool: str, route: str) -> Any:
+    """Add tool/route to a dict result without rewriting producer semantics.
+
+    ``error_class`` and ``recovery`` belong to the receipt/error producer. This
+    wrapper never maps a private ``error_code`` to a class; it only carries the
+    producer's classification through unchanged.
+    """
+    if not isinstance(result, dict):
+        return result
+    stamped = dict(result)
+    stamped.setdefault("tool", tool)
+    stamped.setdefault("route", route)
+    return stamped
+
+
+def with_tool_identity(handler: Handler, *, tool: str, route: str) -> Handler:
+    """One identity wrapper shared by solve, toolkit and server bindings."""
+    if inspect.iscoroutinefunction(handler):
+
+        @functools.wraps(handler)
+        async def async_wrapped(*args: Any, **kwargs: Any) -> Any:
+            return _stamp_identity(
+                await handler(*args, **kwargs), tool=tool, route=route
+            )
+
+        return async_wrapped
+
+    @functools.wraps(handler)
+    def wrapped(*args: Any, **kwargs: Any) -> Any:
+        return _stamp_identity(handler(*args, **kwargs), tool=tool, route=route)
+
+    return wrapped
+
+
 __all__ = [
     "BindingKind",
+    "COMPAT_ROUTE",
+    "TOOLKIT_ROUTE",
     "InvocationMode",
     "ToolSpecEntry",
     "annotations_for",
     "bind_factory",
+    "capability_specs",
     "catalog_entries",
     "catalog_entry",
+    "changes_view_tools",
     "companion_names",
     "companion_side_effects",
     "companion_specs",
     "companion_tool_annotations",
+    "fluent_write_tools",
     "invocation_mode_for_handler",
     "local_overrides",
     "mutating_solver_tools",
     "names",
     "offline_tool_names",
-    "projected_phases",
+    "phases_for",
     "resolve_handler",
+    "session_control_tools",
     "server_names",
     "server_tool_annotations",
     "side_effects_for",
@@ -551,6 +638,8 @@ __all__ = [
     "toolkit_exposed_names",
     "toolkit_specs",
     "validate_binding",
+    "with_tool_identity",
+    "writes_output_tools",
     "validate_catalog_bindings",
     "validate_factory_handler",
     "validate_surface_handler",

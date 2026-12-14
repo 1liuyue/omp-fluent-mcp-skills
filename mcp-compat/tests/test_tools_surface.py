@@ -12,6 +12,7 @@ from pyfluent_mcp_compat.adapter_plot import render_xy_plot_tool
 from pyfluent_mcp_compat.server import CompatSolveMCP
 
 from pyfluent_mcp_compat.operations import OperationInProgressError
+from pyfluent_mcp_compat.tool_registry import COMPAT_ROUTE
 from pyfluent_mcp_compat.tools import (
     boundary_flux_tool,
     compatibility_report_tool,
@@ -727,14 +728,16 @@ class BoundaryFluxToolTests(unittest.IsolatedAsyncioTestCase):
         self.assertIn("do not retry", integral["next_step"])
         self.assertNotIn("retry once", integral["next_step"])
 
-    async def test_registered_errors_carry_an_error_class(self):
+    async def test_registered_errors_keep_identity_without_inventing_a_class(self):
         tool = next(
             item for item in companion_domain_tools() if item.spec.name == "compute_flux_balance"
         )
         out = await tool.handler(None, surface_flows={"inlet": "nope"})
         self.assertEqual(out["status"], "error")
         self.assertEqual(out["error_code"], "invalid_flux_value")
-        self.assertEqual(out["error_class"], "precondition")
+        self.assertEqual(out["tool"], "compute_flux_balance")
+        self.assertEqual(out["route"], COMPAT_ROUTE)
+        self.assertNotIn("error_class", out)
 
 _PLOT_RUN = "pyfluent_mcp_compat._adapter_base.run_script"
 
