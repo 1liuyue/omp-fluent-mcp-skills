@@ -20,6 +20,7 @@ from ._worker_pool import get_worker_pool
 from .annotations import companion_annotations_for, official_hint_override_for
 from .backend import CompatPyFluentBackend
 from .catalog import install_api_help_patch
+from .error_receipt import error_envelope, from_not_connected, recovery_directive
 from .tool_transaction import apply_cfd_transaction_tool
 from .tool_workflow import MUTATING_SOLVER_TOOLS, WORKFLOW_PHASES
 from .tool_registry import (
@@ -265,6 +266,11 @@ class CompatSolveMCP(SolveMCP):
             )
         return await super().call_tool(name, arguments, **kwargs)
 
+    def _not_connected(self, tool_name: str, *, reason: str | None = None) -> dict[str, Any]:
+        """Project the canonical not_connected envelope with legacy recovery fields."""
+        payload = super()._not_connected(tool_name, reason=reason)
+        return from_not_connected(payload, tool=tool_name, route=COMPAT_ROUTE)
+
     def _claim_tool_name(self, name: str) -> None:
         """Fail closed on uncatalogued or duplicate registrations."""
         if catalog_entry(name) is None:
@@ -380,7 +386,24 @@ class CompatSolveMCP(SolveMCP):
         async def monitors_tail_resource() -> str:
             """Bounded tail of live solver monitor sets (or honest not_connected)."""
             if not self.backend.is_connected():
-                return json.dumps({"status": "not_connected", "monitor_sets": {}}, indent=2)
+                hint = "Call connect, then read this resource again."
+                payload = error_envelope(
+                    error_code="not_connected",
+                    message="No live solve session is attached; monitor tail is unavailable.",
+                    error_class="unavailable",
+                    recovery=recovery_directive(
+                        "reconnect", retryable=True, next_tool="connect", hint=hint
+                    ),
+                    details={"monitor_sets": {}},
+                    tool="fluent://session/monitors/tail",
+                    route=COMPAT_ROUTE,
+                    monitor_sets={},
+                    retryable=True,
+                    next_tool="connect",
+                    next_tool_args=None,
+                    hint=hint,
+                )
+                return json.dumps(payload, indent=2)
             res = await self.backend.get_monitors()
             return json.dumps(res, indent=2, default=str)
 

@@ -27,7 +27,22 @@ from .contracts import (
     contract_violations,
     contract_warnings,
 )
+from .error_receipt import recovery_directive
+from .error_receipt_typed import ReceiptError
 from .upstream import arm_solver_adoption, is_detached
+
+
+class CatalogUnavailableError(BackendUnavailableError, ReceiptError):
+    """Catalog search is disabled; the producer declares class and recovery."""
+
+    error_class = "unavailable"
+    recovery = recovery_directive(
+        "fix_arguments",
+        hint=(
+            "use live probes, supply a versioned external catalog, or set "
+            "OMP_PYFLUENT_ENABLE_MERGED_CATALOG=1"
+        ),
+    )
 
 
 def _path_probe_error(exc: BaseException) -> dict[str, Any]:
@@ -534,7 +549,7 @@ class SettingsInspectionMixin:
         under: str | None = None,
     ) -> list[dict[str, Any]]:
         if self._catalog_disabled_after_memory_error:
-            raise BackendUnavailableError(
+            raise CatalogUnavailableError(
                 "Catalog search is disabled after a memory failure; use live probes."
             )
         session_version = self._live_version_key()
@@ -548,7 +563,7 @@ class SettingsInspectionMixin:
         )
         enabled = os.getenv("OMP_PYFLUENT_ENABLE_MERGED_CATALOG", "").strip().lower()
         if not exact_external_catalog and enabled not in {"1", "true", "yes", "on"}:
-            raise BackendUnavailableError(
+            raise CatalogUnavailableError(
                 "The merged offline catalog is unlabeled and disabled by default; "
                 "use live probes, supply a matching versioned external catalog, or "
                 "explicitly enable advisory catalog search."
@@ -557,7 +572,7 @@ class SettingsInspectionMixin:
             hits = await super().find_api(query, top_k=min(top_k, 25), kinds=kinds, under=under)
         except MemoryError as exc:
             self._catalog_disabled_after_memory_error = True
-            raise BackendUnavailableError(
+            raise CatalogUnavailableError(
                 "Catalog search exceeded memory and is disabled for this server; use live probes."
             ) from exc
         session_version = self._live_version_key()

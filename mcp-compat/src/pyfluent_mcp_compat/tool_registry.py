@@ -576,8 +576,15 @@ def _stamp_identity(result: Any, *, tool: str, route: str) -> Any:
 
     ``error_class`` and ``recovery`` belong to the receipt/error producer. This
     wrapper never maps a private ``error_code`` to a class; it only carries the
-    producer's classification through unchanged.
+    producer's classification through unchanged.  A typed receipt already owns
+    its class/recovery, so the seam only fills its missing identity.
     """
+    if callable(getattr(result, "envelope", None)) and hasattr(result, "tool"):
+        if result.tool is None:
+            result.tool = tool
+        if result.route is None:
+            result.route = route
+        return result
     if not isinstance(result, dict):
         return result
     stamped = dict(result)

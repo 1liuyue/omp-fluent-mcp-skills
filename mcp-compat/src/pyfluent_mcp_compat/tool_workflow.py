@@ -14,6 +14,7 @@ from __future__ import annotations
 import asyncio
 from typing import Any
 
+from .error_receipt import error_envelope, recovery_directive
 from .sop_tools import (
     audit_figure_vision_tool,
     audit_monitor_out_tool,
@@ -42,6 +43,19 @@ MUTATING_SOLVER_TOOLS: frozenset[str] = mutating_solver_tools()
 
 #: Phase allowlists; ``all`` (``None``) enables every registered tool.
 WORKFLOW_PHASES: dict[str, set[str] | None] = workflow_phases()
+
+
+def _invalid_action(tool: str, action: str, allowed: list[str]) -> dict[str, Any]:
+    """Producer-declared companion error envelope for an unknown action."""
+    return error_envelope(
+        error_code="invalid_arguments",
+        message=f"unknown {tool} action {action!r}",
+        error_class="precondition",
+        recovery=recovery_directive(
+            "fix_arguments", hint="call one of the allowed actions"
+        ),
+        allowed_actions=allowed,
+    )
 
 
 async def cfd_preflight_tool(
@@ -75,12 +89,9 @@ async def cfd_preflight_tool(
     }
     fn = dispatch.get(key)
     if fn is None:
-        return {
-            "status": "error",
-            "error_code": "invalid_arguments",
-            "message": f"unknown cfd_preflight action {action!r}",
-            "allowed_actions": sorted([*dispatch, "inspect_case_fast", "run_bundle"]),
-        }
+        return _invalid_action(
+            "cfd_preflight", action, sorted([*dispatch, "inspect_case_fast", "run_bundle"])
+        )
     return await fn(**kwargs)
 
 
@@ -104,12 +115,9 @@ async def cfd_audit_run_tool(
     }
     fn = dispatch.get(key)
     if fn is None:
-        return {
-            "status": "error",
-            "error_code": "invalid_arguments",
-            "message": f"unknown cfd_audit_run action {action!r}",
-            "allowed_actions": sorted([*dispatch, "distill_pitfall"]),
-        }
+        return _invalid_action(
+            "cfd_audit_run", action, sorted([*dispatch, "distill_pitfall"])
+        )
     return await fn(**kwargs)
 
 
@@ -126,9 +134,6 @@ async def cfd_audit_figure_tool(
         return await audit_figure_vision_tool(**kwargs)
     if key == "compose_publication_figure":
         return compose_publication_figure(**kwargs)
-    return {
-        "status": "error",
-        "error_code": "invalid_arguments",
-        "message": f"unknown cfd_audit_figure action {action!r}",
-        "allowed_actions": ["audit_figure_vision", "compose_publication_figure"],
-    }
+    return _invalid_action(
+        "cfd_audit_figure", action, ["audit_figure_vision", "compose_publication_figure"]
+    )
