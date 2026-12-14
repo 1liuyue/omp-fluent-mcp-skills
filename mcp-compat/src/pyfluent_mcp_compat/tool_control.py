@@ -19,6 +19,7 @@ if str(SCRIPTS) not in sys.path:
 
 from init_run import init_run  # noqa: E402
 from omp_platform.evidence_io import RunArtifactStore, RunLayout  # noqa: E402
+from omp_platform.gate_evaluator import read_gate_state  # noqa: E402
 from omp_platform.human_summary import write_human_summary  # noqa: E402
 from omp_platform.permission_grant import create_grant, revoke_grant  # noqa: E402
 from omp_platform.run_index import upsert_run_index  # noqa: E402
@@ -46,7 +47,6 @@ PERMISSION_OPTIONS = (
     },
 )
 _NAME_RE = re.compile(r"[a-z0-9]+(?:-[a-z0-9]+)*")
-_BLOCKING = {"FAIL", "UNKNOWN", "BLOCKED"}
 
 
 def _invalid(code: str, message: str, **projection: Any) -> dict[str, Any]:
@@ -298,8 +298,8 @@ async def approve_gate_tool(
         updated.update(
             {
                 "verdict": "FAIL-ACCEPTED",
-                "approver": accepted_by,
-                "approval_method": "operator-review",
+                "approver": None,
+                "approval_method": None,
                 "accepted_by": accepted_by,
                 "consequence": consequence,
                 "signoff": signoff,
@@ -318,9 +318,12 @@ async def approve_gate_tool(
         )
     doc["gates"] = [updated if item is entry else item for item in doc["gates"]]
     store.write_json("gates.json", doc)
-    if gate == "delivery" and verdict in {"PASS", "FAIL-ACCEPTED"}:
-        current = RunLayout(run_dir)._load_current()
-        layout = RunLayout(run_dir)
+    state = read_gate_state(run_dir)
+    layout = RunLayout(run_dir)
+    if state["closure"]["closed"] and not layout.legacy:
+        # A FAIL-ACCEPTED delivery clears its structural blocker but never closes
+        # the run, so current.json stays pending until canonical closure is true.
+        current = layout._load_current()
         layout.write_current(
             str(current.get("result_version") or "v1"),
             case_path=current.get("case_path"),
@@ -329,7 +332,12 @@ async def approve_gate_tool(
         )
     write_human_summary(run_dir)
     upsert_run_index(store.run_dir.parent, store.run_dir)
-    return {"status": "approved", "gate": updated}
+    return {
+        "status": "approved",
+        "gate": updated,
+        "closure": state["closure"],
+        "overall": state["overall"],
+    }
 
 
 async def revoke_grant_tool(run_dir: str) -> dict[str, Any]:
@@ -393,7 +401,14 @@ async def promote_round_tool(
         return _internal("promote_failed", str(exc), exc)
     write_human_summary(run_dir)
     upsert_run_index(store.run_dir.parent, store.run_dir)
-    return {"status": "promoted", "result_version": version, "case_path": copied["case_path"], "dat_path": copied["dat_path"]}
+    return {
+        "status": "promoted",
+        "result_version": version,
+        "case_path": copied["case_path"],
+        "dat_path": copied["dat_path"],
+        "closure": state["closure"],
+        "overall": state["overall"],
+    }
 
 
 __all__ = [

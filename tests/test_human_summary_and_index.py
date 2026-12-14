@@ -211,6 +211,53 @@ class HumanSummaryTest(unittest.TestCase):
         self.assertFalse((run_dir / ".evidence").exists())
 
 
+class CanonicalClosureDisplayTest(unittest.TestCase):
+    """Summary and index render the kernel's closure, not a local aggregation."""
+
+    def setUp(self) -> None:
+        self._tmp = tempfile.TemporaryDirectory()
+        self.base = Path(self._tmp.name)
+        self.run_dir = self.base / "case80-solve-1213-0520"
+        init_run(self.run_dir, mode="resume", decision="canonical closure display")
+        self.store = RunArtifactStore(self.run_dir)
+        self.gates = json.loads(self.store.path_for("gates.json").read_text(encoding="utf-8"))
+        for entry in self.gates["gates"]:
+            entry["verdict"] = "N/A"
+        self.delivery = next(entry for entry in self.gates["gates"] if entry["name"] == "delivery")
+        self.delivery.update({"verdict": "PASS", "evidence": ["run.json"]})
+        self.store.write_json("gates.json", self.gates)
+
+    def tearDown(self) -> None:
+        self._tmp.cleanup()
+
+    def _row(self) -> list[str]:
+        index = rebuild_run_index(self.base)
+        rows = [row for row in _data_rows(index) if self.run_dir.name in row]
+        self.assertEqual(len(rows), 1, index.read_text(encoding="utf-8"))
+        return [cell.strip() for cell in rows[0].split("|")[1:-1]]
+
+    def test_closed_run_renders_pass_and_no_open_gates(self) -> None:
+        text = render_human_summary(self.run_dir)
+        self.assertIn("- Overall verdict: `PASS`", text)
+        self.assertIn("- Open gates: 无", text)
+        row = self._row()
+        self.assertEqual(row[5], "PASS")
+        self.assertIn("overall=PASS", row[6])
+        self.assertIn("open=无", row[6])
+
+    def test_fail_accepted_mutation_reopens_displayed_closure(self) -> None:
+        self.delivery["verdict"] = "FAIL-ACCEPTED"
+        self.store.write_json("gates.json", self.gates)
+
+        text = render_human_summary(self.run_dir)
+        self.assertIn("- Overall verdict: `UNCLOSED`", text)
+        self.assertIn("delivery=FAIL-ACCEPTED", text)
+        self.assertNotIn("- Overall verdict: `PASS`", text)
+        row = self._row()
+        self.assertEqual(row[5], "UNCLOSED")
+        self.assertIn("open=delivery=FAIL-ACCEPTED", row[6])
+
+
 class RunIndexTest(unittest.TestCase):
     def setUp(self) -> None:
         self._tmp = tempfile.TemporaryDirectory()

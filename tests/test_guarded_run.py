@@ -217,6 +217,20 @@ class TestGuardedRun(_RunHarness):
         self.assertEqual(gr._validation_result["structural_problem_count"], 0)
         self.assertEqual(gr._validation_result["exit_code"], 3)
         self.assertEqual(gr._validation_result["closure_status"], "UNCLOSED")
+        self.assertEqual(gr._validation_result["overall"], "UNCLOSED")
+        self.assertFalse(gr._validation_result["closure"]["closed"])
+        recorded = {
+            gate["name"]: gate["verdict"]
+            for gate in json.loads(self.artifact("gates.json").read_text(encoding="utf-8"))["gates"]
+        }
+        self.assertEqual(gr._validation_result["closure"]["delivery"], recorded["delivery"])
+        self.assertIn(
+            ("delivery", recorded["delivery"]),
+            [
+                (gate["name"], gate["verdict"])
+                for gate in gr._validation_result["closure"]["open_gates"]
+            ],
+        )
         run_doc = json.loads(self.artifact("run.json").read_text(encoding="utf-8"))
         grant_id = run_doc["authorization"]["grant"]["grant_id"]
         iterate_event = next(event for event in self.events() if event["action"] == "iterate")

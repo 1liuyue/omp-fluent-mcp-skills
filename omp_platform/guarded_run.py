@@ -37,8 +37,8 @@ import numpy as np
 from .case_reader_fast import inspect_case_fast
 from .convergence_verdict import evaluate_live_convergence
 from .evidence_io import RunArtifactStore
-from .gate_evaluator import evaluate_run_gates
-from .verdicts import EVIDENCE_COMPLETE, FAIL, FAIL_ACCEPTED, NOT_APPLICABLE, PASS, UNKNOWN
+from .gate_evaluator import overall_verdict, project_run_gates
+from .verdicts import EVIDENCE_COMPLETE, FAIL, FAIL_ACCEPTED, PASS, UNKNOWN
 from .yplus_audit import audit_yplus_arrays
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -1664,9 +1664,11 @@ class GuardedFluentRun:
                 continue
             plan[name] = spec
 
-        entries = evaluate_run_gates(
+        projection = project_run_gates(
             plan, declared=declared, run_dir=self.run_dir, evaluated_utc=now
         )
+        entries = projection["gates"]
+        closure = projection["closure"]
         gates_doc = json.loads(self._store.path_for("gates.json").read_text(encoding="utf-8"))
         gates_doc["gates"] = entries
         self._store.write_json("gates.json", gates_doc)
@@ -1712,10 +1714,23 @@ class GuardedFluentRun:
             closure_status = "UNCLOSED"
         else:
             closure_status = FAIL
+        overall = overall_verdict(
+            structural=structural_count != 0,
+            closed=bool(closure["closed"]),
+        )
+        validator_status = parsed.get("status") if isinstance(parsed, dict) else None
+        if validator_status in {PASS, "UNCLOSED", FAIL} and validator_status != overall:
+            raise GateValidationError(
+                f"{self.run_dir}: canonical gate projection overall {overall!r} disagrees "
+                f"with validate_run status {validator_status!r}; gates.json and the validator "
+                "must consume the same closure"
+            )
         result = {
             "exit_code": proc.returncode,
             "closure_status": closure_status,
             "structural_problem_count": structural_count,
+            "closure": closure,
+            "overall": overall,
             "report": parsed,
         }
         self._store.write_json("validation_receipt.json", result)
@@ -1735,9 +1750,7 @@ class GuardedFluentRun:
             return result
 
         open_gates = [
-            entry["name"]
-            for entry in entries
-            if entry["verdict"] not in {PASS, NOT_APPLICABLE}
+            f"{gate['name']}={gate['verdict']}" for gate in closure["open_gates"]
         ]
         message = (
             f"{self.run_dir} is UNCLOSED (validate_run exit 3): gates {open_gates} remain "

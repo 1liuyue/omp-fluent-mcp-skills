@@ -11,11 +11,12 @@ import re
 from typing import Any, Iterable
 
 from .evidence_io import RunArtifactStore, _atomic_write_text
+from .gate_evaluator import gate_state
 from .human_summary import (
     _cell,
     _gate_entries,
+    _open_gate_text,
     _output_groups,
-    _overall_verdict,
     _read_events,
     _read_json,
     _text,
@@ -87,6 +88,7 @@ def _derived_summary(
     gates: list[dict[str, Any]],
     groups: list[tuple[str, dict[str, Any]]],
     events: list[dict[str, Any]],
+    state: dict[str, Any],
 ) -> str:
     manifest_current = manifest.get("current") if isinstance(manifest.get("current"), dict) else {}
     version = str(
@@ -97,7 +99,8 @@ def _derived_summary(
     uninspected = len(_uninspected_groups(groups))
     parts = [
         f"result={version}",
-        f"overall={_overall_verdict(gates)}",
+        f"overall={state['overall']}",
+        f"open={_open_gate_text(state['closure']['open_gates'])}",
         f"gates[{_verdict_counts(gates)}]",
         f"outputs={len([entry for group, entry in groups if group == 'outputs'])}",
         f"figures={len([entry for group, entry in groups if group == 'figures'])}",
@@ -128,12 +131,14 @@ def _row_from_run(
 
     gates = _gate_entries(gates_doc)
     groups = _output_groups(outputs_doc)
+    declared = run.get("gates_declared") if isinstance(run.get("gates_declared"), list) else None
+    state = gate_state(gates, declared=declared)
     manifest_current = manifest.get("current") if isinstance(manifest.get("current"), dict) else {}
     status_value = status if status is not None else (
         current.get("status") or manifest_current.get("status") or run.get("status") or "UNKNOWN"
     )
     summary_value = summary if summary is not None else _derived_summary(
-        store, run, manifest, gates, groups, events
+        store, run, manifest, gates, groups, events, state
     )
     return {
         "folder": run_dir.name,
@@ -141,7 +146,7 @@ def _row_from_run(
         "created": _created_utc(run, run_dir),
         "mode": str(run.get("mode") or "UNKNOWN"),
         "status": _text(status_value),
-        "verdict": _overall_verdict(gates),
+        "verdict": state["overall"],
         "summary": _text(summary_value),
     }
 

@@ -3,7 +3,9 @@
 The renderer reads only control artifacts exposed by :class:`RunArtifactStore`,
 so new layout and legacy runs use the same access seam. It never infers physical
 quantities: every value shown comes from run.json, gates.json, outputs.json,
-events.jsonl, current.json or manifest.json.
+events.jsonl, current.json or manifest.json. The overall verdict and open gates
+come from the gate projection kernel, so this view cannot drift from the
+validator's closure.
 """
 from __future__ import annotations
 
@@ -12,7 +14,8 @@ from pathlib import Path
 from typing import Any
 
 from .evidence_io import RunArtifactStore
-from .verdicts import BLOCKED, EVIDENCE_COMPLETE, FAIL, FAIL_ACCEPTED, NOT_APPLICABLE, PASS, UNKNOWN
+from .gate_evaluator import gate_state
+from .verdicts import EVIDENCE_COMPLETE, NOT_APPLICABLE, PASS, UNKNOWN
 
 SECTION_TITLES = (
     "## 1. 本轮任务与授权",
@@ -111,22 +114,11 @@ def _uninspected_groups(groups: list[tuple[str, dict[str, Any]]]) -> list[tuple[
     return [(group, entry) for group, entry in groups if not entry.get("inspected")]
 
 
-def _overall_verdict(gates: list[dict[str, Any]]) -> str:
-    """Match run_summary.py's fail-closed aggregation over reported gate verdicts."""
-    if not gates:
-        return UNKNOWN
-    verdicts = {str(gate.get("verdict") or UNKNOWN) for gate in gates}
-    if FAIL in verdicts:
-        return FAIL
-    if BLOCKED in verdicts:
-        return BLOCKED
-    if UNKNOWN in verdicts:
-        return UNKNOWN
-    if verdicts <= {PASS, EVIDENCE_COMPLETE, NOT_APPLICABLE, FAIL_ACCEPTED}:
-        if FAIL_ACCEPTED in verdicts:
-            return FAIL_ACCEPTED
-        return EVIDENCE_COMPLETE if EVIDENCE_COMPLETE in verdicts else PASS
-    return UNKNOWN
+def _open_gate_text(open_gates: list[dict[str, Any]]) -> str:
+    """Render canonical open gates as ``name=verdict`` pairs; empty means closed."""
+    return ", ".join(
+        f"{gate.get('name')}={gate.get('verdict')}" for gate in open_gates
+    ) or "无"
 
 
 def _verdict_counts(gates: list[dict[str, Any]]) -> str:
@@ -204,7 +196,10 @@ def render_human_summary(run_dir: str | Path) -> str:
     gates = _gate_entries(gates_doc)
     groups = _output_groups(outputs_doc)
     uninspected = _uninspected_groups(groups)
-    overall = _overall_verdict(gates)
+    declared = run.get("gates_declared") if isinstance(run.get("gates_declared"), list) else None
+    state = gate_state(gates, declared=declared)
+    overall = state["overall"]
+    open_gates = state["closure"]["open_gates"]
     version, case_path, dat_path, current_status = _current_facts(store, current, manifest, run)
     migration_source, migration_sha, migrated_utc = _migration_facts(run, manifest, events)
 
@@ -286,6 +281,7 @@ def render_human_summary(run_dir: str | Path) -> str:
         "",
         f"- 当前 Result Version: `{_cell(version)}`",
         f"- Overall verdict: `{_cell(overall)}`",
+        f"- Open gates: {_cell(_open_gate_text(open_gates))}",
         f"- 门禁统计: {_cell(_verdict_counts(gates))}",
         f"- 当前 case: `{_cell(case_path)}`",
         f"- 当前 data: `{_cell(dat_path)}`",

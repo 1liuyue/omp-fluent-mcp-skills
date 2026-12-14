@@ -16,6 +16,7 @@ for path in (ROOT, ROOT / "mcp-compat" / "src", ROOT / ".omp" / "skills" / "flue
     if str(path) not in sys.path:
         sys.path.insert(0, str(path))
 
+from gate_projection import BLOCKER_CODE  # noqa: E402
 from gate_table import STEPS_PATH, default_contract  # noqa: E402
 from validate_run import Validator  # noqa: E402
 from omp_platform.evidence_io import RunArtifactStore, RunLayout  # noqa: E402
@@ -207,13 +208,131 @@ class WorkflowControlTests(unittest.IsolatedAsyncioTestCase):
         for entry in gates["gates"]:
             entry["verdict"] = "N/A"
         self.write_json(run_dir, "gates.json", gates)
+        # Canonical closure needs delivery=PASS, not merely "no blocking verdict".
+        still_open = await promote_round_tool(str(run_dir), version="v1", case_path=str(case), dat_path=str(dat))
+        self.assertEqual(still_open["error_code"], "version_not_ready")
+        self.write_json(run_dir, "derived/delivery_proof.json", {"value": 1})
+        delivery = next(entry for entry in gates["gates"] if entry["name"] == "delivery")
+        delivery.update({"verdict": "EVIDENCE-COMPLETE", "evidence": ["derived/delivery_proof.json"]})
+        self.write_json(run_dir, "gates.json", gates)
+        approved = await approve_gate_tool(
+            str(run_dir),
+            gate="delivery",
+            action="confirm",
+            approver="named-operator",
+            confirmation="APPROVE",
+        )
+        self.assertEqual(approved["status"], "approved", approved)
+        self.assertTrue(approved["closure"]["closed"], approved)
+        self.assertEqual(approved["overall"], "PASS")
+        self.assertEqual(
+            Validator(run_dir, default_contract()).run_all(False)["closure"],
+            approved["closure"],
+        )
         promoted = await promote_round_tool(str(run_dir), version="v1", case_path=str(case), dat_path=str(dat))
         self.assertEqual(promoted["status"], "promoted", promoted)
+        self.assertTrue(promoted["closure"]["closed"], promoted)
         self.assertEqual((run_dir / "case" / case.name).read_bytes(), b"case")
         current = self.read_json(run_dir, "current.json")
         self.assertEqual(current["result_version"], "v1")
         self.assertEqual(current["signoff_status"], "pending-signoff")
         self.assertEqual(current["case_path"], f"case/{case.name}")
+
+    async def test_fail_accepted_gate_clears_blocker_but_never_closes_or_promotes(self):
+        source = self.base / "input.txt"
+        source.write_text("offline accepted-failure input", encoding="utf-8")
+        probe = self.base / "probe.json"
+        probe.write_text(json.dumps({"tool_names": ["inspect_saved_case"]}), encoding="utf-8")
+        created = await create_run_tool(
+            str(self.base),
+            case="case80",
+            task="check",
+            mode="resume",
+            decision="accepted failure stays open",
+            inputs=[f"case={source}"],
+            adapter_probe=str(probe),
+            adapter_inventory_kind="offline-reader",
+        )
+        self.assertEqual(created["status"], "ok", created)
+        run_dir = Path(created["run_dir"])
+        run = self.read_json(run_dir, "run.json")
+        run["premises"] = {pid: False for pid in default_contract().premises}
+        run["gates_declared"] = ["delivery"]
+        run["status"] = "documented"
+        run["conclusion_level"] = "documented"
+        self.write_json(run_dir, "run.json", run)
+        delivery = {
+            "name": "delivery",
+            "premise": "always",
+            "criterion_ids": [],
+            "verdict": "FAIL-ACCEPTED",
+            "reason": "delivery miss accepted for handover",
+            "observed": {"value": None, "units": "", "window": "final"},
+            "evidence": ["run.json"],
+            "evaluated_utc": run["created_utc"],
+            "approver": None,
+            "approval_method": None,
+            "accepted_by": "named-operator",
+            "consequence": "Handover only; delivery miss accepted",
+            "signoff": None,
+        }
+        self.write_json(run_dir, "gates.json", {
+            "contract_revision": run["contract_revision"],
+            "gates": [delivery],
+        })
+        self.write_json(run_dir, "derived/preflight_bundle.json", {
+            "overall_status": "FAIL",
+            "blockers": [{"gate": "delivery", "code": "preflight.physics-oracle-failed"}],
+            "checks": {},
+        })
+
+        # An unsigned acceptance keeps the preflight blocker as a structural finding.
+        unsigned = Validator(run_dir, default_contract()).run_all(False)
+        self.assertIn(BLOCKER_CODE, {item["code"] for item in unsigned["structural_problems"]})
+        self.assertFalse(unsigned["closure"]["closed"])
+
+        # Recording the named acceptance clears that blocker but never closes the run.
+        delivery.update({"verdict": "FAIL", "accepted_by": None, "consequence": None})
+        self.write_json(run_dir, "gates.json", {
+            "contract_revision": run["contract_revision"],
+            "gates": [delivery],
+        })
+        accepted = await approve_gate_tool(
+            str(run_dir),
+            gate="delivery",
+            action="confirm",
+            verdict="FAIL-ACCEPTED",
+            confirmation="ACCEPT",
+            accepted_by="named-operator",
+            consequence="Handover only; delivery miss accepted",
+        )
+        self.assertEqual(accepted["status"], "approved", accepted)
+        self.assertEqual(accepted["gate"]["verdict"], "FAIL-ACCEPTED")
+        self.assertIsNone(accepted["gate"]["approver"])
+        self.assertIsNone(accepted["gate"]["approval_method"])
+        self.assertFalse(accepted["closure"]["closed"], accepted)
+        self.assertEqual(accepted["overall"], "UNCLOSED")
+        self.assertEqual(
+            [(gate["name"], gate["verdict"]) for gate in accepted["closure"]["open_gates"]],
+            [("delivery", "FAIL-ACCEPTED")],
+        )
+        self.assertEqual(self.read_json(run_dir, "current.json")["signoff_status"], "pending-signoff")
+
+        report = Validator(run_dir, default_contract()).run_all(False)
+        self.assertFalse(report["closure"]["closed"])
+        self.assertEqual(report["closure"], accepted["closure"])
+        self.assertNotIn(BLOCKER_CODE, {item["code"] for item in report["structural_problems"]})
+
+        case = self.base / "current.cas.h5"
+        dat = self.base / "current.dat.h5"
+        case.write_bytes(b"case")
+        dat.write_bytes(b"data")
+        refused = await promote_round_tool(
+            str(run_dir), version="v1", case_path=str(case), dat_path=str(dat)
+        )
+        self.assertEqual(refused["error_code"], "version_not_ready")
+        self.assertIn("delivery=FAIL-ACCEPTED", refused["message"])
+        self.assertFalse((run_dir / "case" / case.name).exists())
 
     async def test_promote_round_rejects_backward_version_before_copying_case(self):
         run_dir = await self.make_run()

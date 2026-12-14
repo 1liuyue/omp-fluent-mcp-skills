@@ -51,6 +51,65 @@ def _utc_now() -> str:
     return datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
+def _read_control(store: RunArtifactStore, name: str) -> dict[str, Any]:
+    """Read one control JSON leniently; absent or broken files stay empty."""
+    try:
+        payload = json.loads(store.path_for(name).read_text(encoding="utf-8"))
+    except (OSError, ValueError, TypeError):
+        return {}
+    return payload if isinstance(payload, dict) else {}
+
+
+def _gate_entries(gates_doc: Mapping[str, Any]) -> list[dict[str, Any]]:
+    gates = gates_doc.get("gates")
+    if not isinstance(gates, list):
+        return []
+    return [gate for gate in gates if isinstance(gate, dict) and gate.get("name")]
+
+
+def gate_state(
+    entries: Sequence[Mapping[str, Any]],
+    *,
+    declared: Sequence[str] | None = None,
+) -> dict[str, Any]:
+    """Project persisted gate entries into canonical closure and overall.
+
+    Declared gates come from ``run.json``. A legacy run that predates
+    ``gates_declared`` reports the gate names it actually recorded, so its
+    verdicts stay readable without inventing gates it never declared.
+    """
+    by_name = {str(entry["name"]): entry for entry in entries}
+    names = list(by_name) if declared is None else [str(name) for name in declared if name]
+    result = gate_projection.closure(by_name, names)
+    return {
+        "declared": names,
+        "gates": [by_name[name] for name in names if name in by_name],
+        "closure": result,
+        "overall": gate_projection.overall(
+            structural=False, closed=result["closed"], inputs_rechecked=True
+        ),
+    }
+
+
+def overall_verdict(*, structural: bool, closed: bool, inputs_rechecked: bool = True) -> str:
+    """Canonical FAIL/UNCLOSED/PASS for structural, closure and input facts."""
+    return gate_projection.overall(
+        structural=structural, closed=closed, inputs_rechecked=inputs_rechecked
+    )
+
+
+def read_gate_state(run_dir: str | Path) -> dict[str, Any]:
+    """Read one run's persisted gates and project them through the kernel."""
+    store = RunArtifactStore(run_dir)
+    run_doc = _read_control(store, "run.json")
+    gates_doc = _read_control(store, "gates.json")
+    declared = run_doc.get("gates_declared")
+    return gate_state(
+        _gate_entries(gates_doc),
+        declared=declared if isinstance(declared, list) else None,
+    )
+
+
 def _default_contract() -> Any:
     """Load the package gate contract from the stdlib skill kernel (one-way import)."""
     from gate_table import default_contract
@@ -150,15 +209,15 @@ def _facts(
     }
 
 
-def evaluate_run_gates(
+def project_run_gates(
     plan: Mapping[str, Mapping[str, Any]],
     *,
     declared: Sequence[str],
     run_dir: str | Path,
     contract: Any = None,
     evaluated_utc: str | None = None,
-) -> list[dict[str, Any]]:
-    """Build ``gates.json`` entries from measured facts under the validator's contract."""
+) -> dict[str, Any]:
+    """Project measured run facts into ``gates.json`` entries, closure and overall."""
     contract = contract if contract is not None else _default_contract()
     stamp = evaluated_utc or _utc_now()
     facts = _facts(plan, declared=declared, run_dir=run_dir, contract=contract)
@@ -183,7 +242,31 @@ def evaluate_run_gates(
             "consequence": gate["consequence"],
             "signoff": gate["signoff"],
         })
-    return entries
+    return {
+        "gates": entries,
+        "closure": projected["closure"],
+        "overall": projected["overall"],
+        "verdicts": projected["verdicts"],
+        "reason_codes": projected["reason_codes"],
+    }
+
+
+def evaluate_run_gates(
+    plan: Mapping[str, Mapping[str, Any]],
+    *,
+    declared: Sequence[str],
+    run_dir: str | Path,
+    contract: Any = None,
+    evaluated_utc: str | None = None,
+) -> list[dict[str, Any]]:
+    """Thin adapter for callers that only need the projected gate entries."""
+    return project_run_gates(
+        plan,
+        declared=declared,
+        run_dir=run_dir,
+        contract=contract,
+        evaluated_utc=evaluated_utc,
+    )["gates"]
 
 
 __all__ = [
@@ -194,5 +277,9 @@ __all__ = [
     "PREFLIGHT_BUNDLE_REL",
     "blockers_for_gate",
     "evaluate_run_gates",
+    "gate_state",
+    "overall_verdict",
     "preflight_blockers",
+    "project_run_gates",
+    "read_gate_state",
 ]

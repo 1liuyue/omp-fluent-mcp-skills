@@ -42,7 +42,11 @@ from omp_platform.l4a_projection import l4a_envelope, l4a_verdict  # noqa: E402
 from gate_table import default_contract  # noqa: E402
 from init_run import init_run  # noqa: E402
 from omp_platform.evidence_io import RunArtifactStore  # noqa: E402
-from omp_platform.gate_evaluator import evaluate_run_gates  # noqa: E402
+from omp_platform.gate_evaluator import (  # noqa: E402
+    evaluate_run_gates,
+    project_run_gates,
+    read_gate_state,
+)
 from omp_platform.l4a_gate_plan import build_l4a_gate_plan  # noqa: E402
 from omp_platform.signoff import build_signoff  # noqa: E402
 
@@ -174,6 +178,59 @@ class GateProjectionParityTests(unittest.TestCase):
                             closed=expected_closure["closed"], inputs_rechecked=False),
                     name,
                 )
+
+
+class GateProjectionConsumerParityTests(unittest.TestCase):
+    """Persisted gate views consume the same kernel closure the validator does."""
+
+    def test_persisted_gate_state_matches_validator_closure(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            run_dir, declared = _make_run(Path(directory), blockers=[])
+            entries = evaluate_run_gates(_plan(declared), declared=declared, run_dir=run_dir)
+            _write_entries(run_dir, entries)
+
+            state = read_gate_state(run_dir)
+            report = _validate(run_dir)
+            self.assertEqual(state["declared"], declared)
+            self.assertEqual(state["closure"], report["closure"])
+            self.assertFalse(state["closure"]["closed"])
+            self.assertEqual(state["overall"], "UNCLOSED")
+
+            closed_entries = []
+            for entry in entries:
+                updated = {**entry, "verdict": "N/A"}
+                if entry["name"] == "delivery":
+                    updated.update({"verdict": "PASS", "evidence": ["run.json"]})
+                closed_entries.append(updated)
+            _write_entries(run_dir, closed_entries)
+
+            closed_state = read_gate_state(run_dir)
+            closed_report = _validate(run_dir)
+            self.assertEqual(closed_state["closure"], closed_report["closure"])
+            self.assertTrue(closed_state["closure"]["closed"])
+            self.assertEqual(closed_state["overall"], "PASS")
+            self.assertEqual(closed_state["closure"]["open_gates"], [])
+
+    def test_projection_facade_returns_canonical_closure_and_overall(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            run_dir, declared = _make_run(Path(directory), blockers=[])
+            plan = _plan(declared)
+            projection = project_run_gates(plan, declared=declared, run_dir=run_dir)
+            self.assertEqual(
+                projection["gates"],
+                evaluate_run_gates(plan, declared=declared, run_dir=run_dir),
+            )
+            by_name = {entry["name"]: entry for entry in projection["gates"]}
+            expected = closure(by_name, declared)
+            self.assertEqual(projection["closure"], expected)
+            self.assertEqual(
+                projection["overall"],
+                overall(structural=False, closed=expected["closed"], inputs_rechecked=True),
+            )
+            self.assertEqual(projection["overall"], "UNCLOSED")
+
+            _write_entries(run_dir, projection["gates"])
+            self.assertEqual(read_gate_state(run_dir)["closure"], expected)
 
 
 class GateProjectionMutationTests(unittest.TestCase):
