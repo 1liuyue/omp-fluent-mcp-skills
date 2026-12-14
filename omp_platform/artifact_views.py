@@ -77,7 +77,7 @@ def list_artifacts(
     by canonical id so repeated calls are stable.
     """
     _run_store(run_dir)  # validate the run directory even when the manifest is empty
-    manifest = RunLayout(run_dir).load_manifest()
+    manifest = RunLayout(run_dir).read_manifest()
     raw_artifacts = manifest.get("artifacts", {})
     if not isinstance(raw_artifacts, dict):
         raw_artifacts = {}
