@@ -1,11 +1,10 @@
 """Write, version, register, read and summarize L4a artifacts through one seam."""
 from __future__ import annotations
 
-import json
 from pathlib import Path
 from typing import Any
 
-from .evidence_io import RunArtifactStore, prepare_l4a_result_version, write_derived_json
+from .evidence_io import RunArtifactStore
 from .human_summary import write_human_summary
 from .run_index import upsert_run_index
 from .verdicts import UNKNOWN
@@ -23,6 +22,20 @@ _RESULT_METRIC_KEYS = (
     "total_area",
     "max_location",
     "metrics",
+)
+
+# Artifacts that have a real L4a producer committing through this seam. Reserved
+# filenames stay out of this set until a producer exists for them.
+L4A_PRODUCER_ARTIFACTS = (
+    "l4a_field_validation.json",
+    "l4a_yplus_audit.json",
+    "l4a_gci.json",
+    "l4a_sensitivity.json",
+)
+RESERVED_L4A_ARTIFACTS = (
+    "l4a_time_step.json",
+    "l4a_stationarity.json",
+    "l4a_cross_run.json",
 )
 
 
@@ -133,7 +146,9 @@ def commit_l4a_receipt(
         f"derived/{filename}",
         committed,
         canonical_id=canonical_id or Path(filename).stem,
-        kind=str(committed.get("kind") or "l4a_receipt"),
+        # outputs.json only accepts schema-declared kinds; the receipt's own
+        # kind stays in the payload and in the canonical manifest id.
+        kind="report",
         step="validate_results",
         producer=str(committed.get("producer") or "L4a"),
         sources=source_list,
@@ -227,33 +242,12 @@ def read_l4a_receipt(
     )
 
 
-def write_l4a_artifact(run_dir: str | Path, filename: str, payload: dict[str, Any]) -> Path:
-    """Persist one L4a artifact and refresh every human-facing projection."""
-    prepare_l4a_result_version(run_dir, filename)
-    path = write_derived_json(run_dir, filename, payload)
-    store = RunArtifactStore(run_dir)
-    entry = store.register_output(
-        f"derived/{filename}",
-        kind="report",
-        producer="L4a",
-        sources=["run.json"],
-        step="validate_results",
-    )
-    outputs_path = store.path_for("outputs.json")
-    outputs_doc = json.loads(outputs_path.read_text(encoding="utf-8")) if outputs_path.is_file() else {"contract_revision": 4, "outputs": [], "figures": []}
-    existing = [item for item in outputs_doc.get("outputs") or [] if isinstance(item, dict) and item.get("path") != entry["path"]]
-    outputs_doc["outputs"] = [*existing, entry]
-    store.write_json("outputs.json", outputs_doc)
-    write_human_summary(run_dir)
-    upsert_run_index(store.run_dir.parent, store.run_dir)
-    return path
-
-
 __all__ = [
     "L4A_RECEIPT_SCHEMA_VERSION",
+    "L4A_PRODUCER_ARTIFACTS",
+    "RESERVED_L4A_ARTIFACTS",
     "build_l4a_receipt",
     "commit_l4a_receipt",
     "adapt_legacy_l4a_receipt",
     "read_l4a_receipt",
-    "write_l4a_artifact",
 ]

@@ -1688,13 +1688,8 @@ class GuardedFluentRun:
                 metric_ids=metric_ids,
                 units=units,
             )
-        for path in sorted(self.derived_dir.glob("l4a_*.json")):
-            self._store.register_output(
-                f"derived/{path.name}",
-                kind="report",
-                producer="L4a",
-                sources=["run.json"],
-            )
+        # L4a producers register themselves through commit_l4a_receipt; a glob
+        # here would add a second, generic manifest entry for the same receipt.
         outputs_doc = json.loads(self._store.path_for("outputs.json").read_text(encoding="utf-8"))
         merged_outputs: dict[str, dict[str, Any]] = {}
         for item in [*(outputs_doc.get("outputs") or []), *self._saved_outputs, *self._store.outputs]:

@@ -334,7 +334,7 @@ class ConvergenceContractTests(unittest.TestCase):
 
 
 class L4aAndTierContractTests(unittest.TestCase):
-    def test_c8_sensitivity_persists_and_backfills_only_missing_evidence(self) -> None:
+    def test_c8_sensitivity_backfill_is_committed_in_receipt_not_run_json(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             run_dir = _init(Path(directory))
             run_path = _artifact(run_dir, "run.json")
@@ -345,6 +345,7 @@ class L4aAndTierContractTests(unittest.TestCase):
                 {"parameter": "other", "tier": "C", "source": "assumed", "sensitivity_evidence": None},
             ]
             _write_json(run_path, run)
+            run_before = run_path.read_text(encoding="utf-8")
             result = rank_sensitivity(
                 baseline_value=100.0,
                 perturbations=[
@@ -355,12 +356,12 @@ class L4aAndTierContractTests(unittest.TestCase):
             )
             self.assertEqual(result["rollback_target"], "L0")
             self.assertTrue(_artifact(run_dir, "derived/l4a_sensitivity.json").is_file())
-            updated = json.loads(run_path.read_text(encoding="utf-8"))["input_provenance"]
-            self.assertEqual(updated[0]["sensitivity_evidence"], "derived/l4a_sensitivity.json")
-            self.assertEqual(updated[1]["sensitivity_evidence"], "derived/existing.json")
-            self.assertIsNone(updated[2]["sensitivity_evidence"])
-            self.assertEqual(updated[0]["tier"], "C")
-            self.assertEqual(updated[0]["source"], "assumed")
+            self.assertEqual(run_path.read_text(encoding="utf-8"), run_before)
+            link = result["provenance"]["sensitivity_evidence"]
+            self.assertEqual(link["locator"], "derived/l4a_sensitivity.json")
+            self.assertEqual(link["parameters"], ["mass_flow", "roughness"])
+            self.assertEqual(link["backfilled_parameters"], ["roughness"])
+            self.assertEqual(result["provenance"]["sources"], ["run.json"])
 
     def test_c9_validator_requires_l0_rollback_or_acceptance(self) -> None:
         with tempfile.TemporaryDirectory() as directory:

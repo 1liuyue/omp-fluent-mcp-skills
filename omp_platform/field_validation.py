@@ -14,7 +14,11 @@ import sys
 from pathlib import Path
 from typing import Any
 
-from omp_platform.l4a_artifacts import write_l4a_artifact
+from omp_platform.l4a_artifacts import build_l4a_receipt, commit_l4a_receipt
+
+_FIELD_FILENAME = "l4a_field_validation.json"
+_FIELD_KIND = "l4a_field_validation"
+_FIELD_PRODUCER = "field_validation"
 
 
 def _read_csv_rows(path: str | Path) -> list[dict[str, str]]:
@@ -307,9 +311,31 @@ def validate_field_vs_cfd(
             f"Measured-vs-CFD MAPE {mape_pct:.3f}% exceeds the {warn_mape_pct:.3f}% "
             "acceptance limit; revisit L0 reference data and operating-point assumptions before delivery."
         )
+    measured_path = str(Path(measured_csv).expanduser().resolve())
+    cfd_path = str(Path(cfd_csv).expanduser().resolve())
+    receipt = build_l4a_receipt(
+        result,
+        kind=_FIELD_KIND,
+        producer=_FIELD_PRODUCER,
+        metrics=result["metrics"],
+        thresholds=result["thresholds"],
+        warnings=result["warnings"],
+        rollback={
+            "required": verdict == "FAIL",
+            "target": "L0" if verdict == "FAIL" else None,
+        },
+        provenance={
+            "sources": [measured_path, cfd_path] if run_dir is not None else [],
+            "measured_csv": measured_path,
+            "cfd_csv": cfd_path,
+            "units": units,
+        },
+    )
     if run_dir is not None:
-        write_l4a_artifact(run_dir, "l4a_field_validation.json", result)
-    return result
+        return commit_l4a_receipt(
+            receipt, run_dir, _FIELD_FILENAME, sources=(measured_path, cfd_path)
+        )
+    return receipt
 
 
 if __name__ == "__main__":

@@ -327,6 +327,35 @@ class TestGuardedRun(_RunHarness):
         self.assertEqual(gates["reference_consistency"]["verdict"], "FAIL")
         self.assertIn("derived/l4a_field_validation.json", gates["reference_consistency"]["evidence"])
 
+    def test_committed_l4a_receipt_is_registered_once_after_finalize(self) -> None:
+        from omp_platform.l4a_artifacts import build_l4a_receipt, commit_l4a_receipt
+
+        with self.make(strict_validate=False) as gr:
+            gr.attach_solver(_MockSolver(self.run_dir), owned=True)
+            self.prepare_solve(gr)
+            gr.iterate(3)
+            receipt = build_l4a_receipt(
+                {"status": "WARN"},
+                kind="l4a_field_validation",
+                producer="field_validation",
+            )
+            commit_l4a_receipt(
+                receipt, self.run_dir, "l4a_field_validation.json", sources=("run.json",)
+            )
+
+        manifest = json.loads(self.artifact("manifest.json").read_text(encoding="utf-8"))
+        entries = [
+            (key, item)
+            for key, item in manifest["artifacts"].items()
+            if str(item.get("path", "")).endswith("l4a_field_validation.json")
+        ]
+        self.assertEqual(len(entries), 1)
+        self.assertEqual(entries[0][0], "l4a_field_validation")
+        self.assertEqual(entries[0][1]["producer"], "field_validation")
+        outputs = json.loads(self.artifact("outputs.json").read_text(encoding="utf-8"))
+        paths = [item["path"] for item in outputs["outputs"]]
+        self.assertEqual(paths.count("derived/l4a_field_validation.json"), 1)
+
     def test_iterate_requires_active_license_receipt(self) -> None:
         with self.make() as gr:
             gr.attach_solver(_MockSolver(self.run_dir), owned=True)

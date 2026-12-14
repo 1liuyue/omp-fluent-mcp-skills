@@ -12,19 +12,35 @@ from pathlib import Path
 from typing import Any
 
 from omp_platform.evidence_io import RunArtifactStore, resolve_run_dir
-from omp_platform.l4a_artifacts import write_l4a_artifact
+from omp_platform.l4a_artifacts import build_l4a_receipt, commit_l4a_receipt
+
+_GCI_FILENAME = "l4a_gci.json"
+_SENSITIVITY_FILENAME = "l4a_sensitivity.json"
+_GCI_KIND = "l4a_gci"
+_SENSITIVITY_KIND = "l4a_sensitivity"
+_PRODUCER = "gci_sensitivity"
 
 
 def _confidence(level: str, limitations: list[str]) -> dict[str, Any]:
     return {"level": level, "limitations": limitations}
 
 
-def _backfill_sensitivity_evidence(run_dir: str | Path, parameters: set[str]) -> None:
-    """Fill only empty provenance evidence for ranked parameters, preserving every other field."""
+def _sensitivity_evidence_link(run_dir: str | Path, parameters: set[str]) -> dict[str, Any]:
+    """Describe the evidence link carried by the committed receipt.
+
+    The frozen run contract is read but never rewritten: the backfill is a
+    versioned part of the sensitivity receipt, so a re-run commits a new Result
+    Version instead of mutating run.json.input_provenance.
+    """
+    link: dict[str, Any] = {
+        "locator": f"derived/{_SENSITIVITY_FILENAME}",
+        "parameters": sorted(parameters),
+        "backfilled_parameters": [],
+    }
     base = resolve_run_dir(run_dir)
     run_path = RunArtifactStore(base).path_for("run.json")
     if not run_path.is_file():
-        return
+        return link
     target = run_path.resolve()
     if target.parent not in {base, base / ".evidence"}:
         raise ValueError(f"run.json must remain directly inside run_dir: {target}")
@@ -32,8 +48,8 @@ def _backfill_sensitivity_evidence(run_dir: str | Path, parameters: set[str]) ->
         run_data = json.load(handle)
     provenance = run_data.get("input_provenance") if isinstance(run_data, dict) else None
     if not isinstance(provenance, list):
-        return
-    changed = False
+        return link
+    backfilled = []
     for entry in provenance:
         if not isinstance(entry, dict):
             continue
@@ -42,10 +58,54 @@ def _backfill_sensitivity_evidence(run_dir: str | Path, parameters: set[str]) ->
             continue
         evidence = entry.get("sensitivity_evidence")
         if evidence is None or (isinstance(evidence, str) and not evidence.strip()):
-            entry["sensitivity_evidence"] = "derived/l4a_sensitivity.json"
-            changed = True
-    if changed:
-        RunArtifactStore(base).write_json("run.json", run_data)
+            backfilled.append(parameter)
+    link["backfilled_parameters"] = sorted(backfilled)
+    return link
+
+
+def _deliver_gci(
+    result: dict[str, Any],
+    run_dir: str | Path | None,
+    *,
+    n_fine: float,
+    n_medium: float,
+    n_coarse: float,
+    max_gci_fine_pct: float,
+) -> dict[str, Any]:
+    """Adapt the pure GCI result and commit one receipt when a run is supplied."""
+    metric_keys = (
+        "r21",
+        "r32",
+        "apparent_order_p",
+        "phi_ext_21",
+        "e_a_21_pct",
+        "e_ext_21_pct",
+        "gci_fine_21_pct",
+        "gci_32_pct",
+        "asymptotic_ratio",
+        "max_gci_fine_pct_threshold",
+    )
+    status = result.get("status")
+    receipt = build_l4a_receipt(
+        result,
+        kind=_GCI_KIND,
+        producer=_PRODUCER,
+        metrics={key: result[key] for key in metric_keys if key in result},
+        thresholds={"max_gci_fine_pct": max_gci_fine_pct},
+        warnings=result.get("warnings"),
+        sensitivity=result.get("sensitivity"),
+        rollback={
+            "required": status == "FAIL",
+            "target": "L0" if status == "FAIL" else None,
+        },
+        provenance={
+            "sources": ["run.json"] if run_dir is not None else [],
+            "grid_counts": {"fine": n_fine, "medium": n_medium, "coarse": n_coarse},
+        },
+    )
+    if run_dir is not None:
+        return commit_l4a_receipt(receipt, run_dir, _GCI_FILENAME, sources=("run.json",))
+    return receipt
 
 
 def solve_celik_order_p(
@@ -152,9 +212,14 @@ def compute_gci(
             "sensitivity": sensitivity,
             "sensitivity_only": sensitivity_only,
         }
-        if run_dir is not None:
-            write_l4a_artifact(run_dir, "l4a_gci.json", result)
-        return result
+        return _deliver_gci(
+            result,
+            run_dir,
+            n_fine=n_fine,
+            n_medium=n_medium,
+            n_coarse=n_coarse,
+            max_gci_fine_pct=max_gci_fine_pct,
+        )
 
     if abs(e21) < 1e-15 and abs(e32) < 1e-15:
         return _result(
@@ -345,7 +410,33 @@ def rank_sensitivity(
             f"Class-C dominant parameters exceed the {flip_threshold_pct}% flip threshold: "
             f"{', '.join(dominant_c)}; re-validate L0 assumptions before delivery."
         )
+    parameters = {str(item["parameter"]) for item in ranked}
+    provenance: dict[str, Any] = {}
     if run_dir is not None:
-        write_l4a_artifact(run_dir, "l4a_sensitivity.json", result)
-        _backfill_sensitivity_evidence(run_dir, {str(item["parameter"]) for item in ranked})
-    return result
+        provenance = {
+            "sources": ["run.json"],
+            "sensitivity_evidence": _sensitivity_evidence_link(run_dir, parameters),
+        }
+    receipt = build_l4a_receipt(
+        result,
+        kind=_SENSITIVITY_KIND,
+        producer=_PRODUCER,
+        metrics={
+            "baseline_value": baseline_value,
+            "flip_threshold_pct": flip_threshold_pct,
+            "ranking": ranked,
+            "dominant_class_c_parameters": dominant_c,
+        },
+        thresholds={"flip_threshold_pct": flip_threshold_pct},
+        sensitivity={
+            "ranked_parameters": sorted(parameters),
+            "dominant_class_c_parameters": dominant_c,
+        },
+        rollback={"required": bool(dominant_c), "target": "L0" if dominant_c else None},
+        provenance=provenance,
+    )
+    if run_dir is not None:
+        return commit_l4a_receipt(
+            receipt, run_dir, _SENSITIVITY_FILENAME, sources=("run.json",)
+        )
+    return receipt
