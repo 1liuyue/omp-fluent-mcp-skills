@@ -1,6 +1,6 @@
 ---
 name: ansys-license-recovery
-description: 恢复本机 Windows ANSYS/FlexNet 许可，使 Fluent 实际签出许可证。本机端点只有 1055@localhost。Fluent 打印 <Shared_Web_License_Server> 时仍恢复这个本地端点，不连接远程许可服务器。用于 checkout 失败、ansyslmd 退出、Invalid host、-95、服务在线但不可签出。
+description: 恢复本机 Windows ANSYS/FlexNet 许可，使 Fluent 实际签出许可证。用于 checkout 失败、ansyslmd 退出、Invalid host、-95、服务在线但不可签出；覆盖本地端点发现、授权最小恢复与有超时的 Fluent 探针。
 ---
 
 # ANSYS 许可证恢复
@@ -18,7 +18,7 @@ description: 恢复本机 Windows ANSYS/FlexNet 许可，使 Fluent 实际签出
 
 ## 组合接口
 
-可独立触发，也可由 Fluent 流程在 Environment 门禁失败时调用。父流程传入目标版本/可执行文件、脱敏 checkout 错误、端点、父 run id、恢复目录和授权边界；不得传入或回显许可密钥、server-info 密码。恢复目录必须是 `projects/<slug>/runs/<任务>-<UTC>/`。未传入时用 `$ProjectSlug` 新建 `projects/<slug>/runs/license-recovery-<UTC>/`。不得写入工作区根目录 `runs/`。
+可独立触发，也可由 Fluent 流程在 Environment 门禁失败时调用。父流程传入目标版本/可执行文件、脱敏 checkout 错误、端点、父 run id、恢复目录和授权边界；不得传入或回显许可密钥、server-info 密码。恢复目录遵循 `<case>-<task>-<MMDD-HHmm>`；未传入时用 `$ProjectSlug` 新建 `projects/<slug>/runs/<ProjectSlug>-license-<MMDD-HHmm>/`，同名冲突改用秒级时间。不得写入工作区根目录 `runs/`。
 
 返回：
 
@@ -38,7 +38,7 @@ description: 恢复本机 Windows ANSYS/FlexNet 许可，使 Fluent 实际签出
 
 ## 闭环
 
-1. **Discover** — 读取 `references/windows-local-flexnet.md`，发现安装、`lmutil`、服务、端点、vendor、目标 Fluent 和日志。  
+1. **Discover** — 先确认「适用能力」条件成立，再读取 `references/windows-local-flexnet.md`，发现安装、`lmutil`、服务、端点、vendor、目标 Fluent 和日志。
    **完成：** capability 条件成立，`inventory.json` 已写且无许可内容。
 2. **Observe** — 保存完整 `lmstat`，读取服务/vendor/log/Host ID/签名状态，保留原始 checkout 错误。  
    **完成：** 服务、daemon、Host ID、目标 feature 和完整性均有证据。

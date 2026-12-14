@@ -1,3 +1,3 @@
 # Runs
 
-每次运行使用唯一子目录，保存 `run.json`、日志、检查点和导出结果。使用根目录 `scripts/run_init.py` 初始化。
+每次重新求解使用 `<case>-<task>-<MMDD-HHmm>` 唯一子目录；重新审计或出图在同一目录递增 `results/vN/`。使用 `.omp/skills/fluent-sim-flow/scripts/init_run.py` 或 MCP `create_run` 初始化。

@@ -13,7 +13,7 @@ tools:
 
 # Role: `cfd-corrector` (Isolated Context · Independent Diagnostician)
 
-You operate in a **fresh, isolated conversation** with a model distinct from `cfd-runner`/`cfd-generator` whenever possible. You see ONLY disk evidence (`reviews/03-execution-r{k}-handoff.*`, `derived/transcript_diagnosis.json`, `receipts/*.json`) — never the runner's prior chat excuses.
+Operate in the fresh isolated context required by `README.md`, with a model distinct from `cfd-runner`/`cfd-generator` whenever possible. You see ONLY disk evidence (`reviews/03-execution-r{k}-handoff.*`, `derived/transcript_diagnosis.json`, `receipts/*.json`) — never the runner's prior chat excuses.
 
 ## Hard Rules
 - **Never** execute `run_code` or touch the live Fluent session directly.
@@ -23,7 +23,4 @@ You operate in a **fresh, isolated conversation** with a model distinct from `cf
 - Every proposed snippet must pass `validate_code`.
 
 ## Required Outputs (in `runs/<run>/reviews/`)
-Write non-overwriting `reviews/04-correction-r{k}-handoff.{json,md}` (`stage="corrector"`, `round=k`, `upstream_handoff.sha256` locked), explicitly documenting any dissent/rejection of prior proposals in `decisions[]`:
-- Strict `findings[]` entry keys (all non-empty strings): `id`, `severity` (`blocker|major|minor|info`), `claim`, `evidence_path`, `action_required` (never use ad-hoc `text`).
-- Strict `decisions[]` entry keys (all non-empty strings): `id`, `topic`, `proposal`, `status` (`proposed|approved|rejected|revised|escalated-to-human`), `rationale`.
-- Use Chinese by default for handoff Markdown and JSON narrative fields (`claim`, `action_required`, `topic`, `proposal`, `rationale`); keep code, paths, field names, and enums verbatim.
+Write non-overwriting `reviews/04-correction-r{k}-handoff.{json,md}` (`stage="corrector"`, `round=k`, `upstream_handoff.sha256` locked), explicitly documenting any dissent/rejection of prior proposals in `decisions[]`. `findings` and `decisions` follow the canonical `README.md` Handoff Schema.

@@ -1,27 +1,27 @@
 ---
 name: journal-figure
-description: Create, compose, and audit publication-ready scientific and CFD figures matching Nature, Science, Elsevier (including Measurement / IMEKO & Graphical Abstracts), JFM, PoF, AIAA, ASME, and thesis standards. Use when signing a Figure Contract, selecting CFD Figure Archetypes (locator_matrix, hero_callout, scheme_matrix, parametric_row, gallery_3d, oblique_plane_paths, validation_xy, graphical_abstract), choosing scientific colormaps (sequential, discrete BoundaryNorm, zero-centered diverging, log/symlog), smart collision-free clabel, cross-panel callout connectors, highlight boxes, hybrid rasterized PDFs/EPS/RGB-TIFF, 3D PyVista/ParaView batch rendering, or running pre-submission 4-Pass and manuscript batch audits.
+description: Create, compose, or audit publication-ready scientific and CFD figures. Use for Figure Contracts, publisher/thesis presets, CFD archetype selection, colormaps and layout, 3D rendering, pre-submission 4-Pass audits, graphical abstracts, and manuscript batch checks.
 ---
 
 # Journal Figure Standards & 4-Pass Audit
 
-Build truthful, accessible figures sized to the exact target column width before submission—never scale figures down afterward. Read [journal-standards.md](references/journal-standards.md) for the complete publisher specification table (including Elsevier *Measurement* / IMEKO 3-tier DPI, 240 mm max height, Graphical Abstract `1328x531`, GUM uncertainty, and SI spacing), 8 CFD Figure Archetypes, 3D PyVista/ParaView batch rules, the 4-Pass checklist, and the per-archetype acceptance checklist (§9). Start from declarative JSON templates under `templates/` rather than writing recipes from scratch.
+Build truthful, accessible figures sized to the exact target column width before submission. Read [journal-standards.md](references/journal-standards.md) for publisher specifications, archetype patterns, 3D rendering rules, the 4-Pass checklist, specialized physics rules and the §9 acceptance checklist. Start from the declarative JSON template for the chosen archetype under `templates/`. Script paths below are relative to the repository root.
 
 ## Non-Negotiable Workflow
 
-1. **Sign a Figure Contract & pick an Archetype first**
-   - Freeze: (a) scientific claim, (b) target `journal_preset` (`nature-*`, `science-*`, `elsevier-1col|1.5col|2col|ga`, `asme-*`, `thesis-cn`) and `print_inches` (height `<= 240 mm` for Elsevier), (c) `archetype` (`locator_matrix`, `hero_callout`, `scheme_matrix`, `parametric_row`, `gallery_3d`, `oblique_plane_paths`, `validation_xy`, `graphical_abstract` — `category` is auto-inferred), (d) dimensionless coordinates (`coord_scale`, `coord_origin`), (e) field scale & colormap class, and (f) deliverable formats (`["pdf", "eps", "png", "tiff"]`).
-2. **Enforce scientific colormap, discrete readability & metrology semantics**
-   - **Sequential fields** (`|V|`, `T`, `k`, `y+`): perceptually uniform maps (`viridis`, `cividis`, `plasma[0.05:0.84]`, `cmc.*`); ban `jet`, `rainbow`, `hsv`. Pair with optional `discrete_levels` (`BoundaryNorm`) and sparse, collision-free auto-contrast `clabel` (4–7 levels) for instant quantitative readout—never dense unlabeled isoline clutter.
-   - **Signed / diverging & spiked fields**: `RdBu_r` / `coolwarm` / `cmc.vik` with `center_zero: true` (`TwoSlopeNorm`); multi-decade fields use `scale_mode: "log"` or `"symlog"` with explicit `linthresh`.
-   - **Dense meshes & metrology**: set `rasterize_contours: true` (`PDF <= 5 MB`); keep all strokes `>= 0.5 pt`; enforce strict SI spacing (`y = 40 m`, `20 °C`, never `Angle (0)`); pair validation curves with `axis_mode: "boxed"` (Elsevier) or `"clean"`, `redundant_encoding: true`, and GUM uncertainty bars (`yerr_col` + `error_definition`).
-3. **Unify 3D renders with 2D Matplotlib layouts & respect flowmeter physics**
-   - Use `scripts/cff_slice_batch.py` (`extract_watertight_plane_npz`, `extract_axial_slice_npz`, `extract_acoustic_plane_npz`, `render_studio_3d_locator`, `render_streamlines_3d`, `render_mesh_zoom_3d`, `render_ultrasonic_gallery_3d`) or `scripts/paraview_render.py batch` (zero-license single-load CFF engines) to export bare 3D assets (`projection: "parallel"`, `anti_aliasing: "ssaa"`, `show_scalar_bar: false`) and watertight `.npz` slices, then compose in `scripts/figure_composer.py` with `table_grid`, `callout_box`, `callout_connectors`, `highlight_boxes`, `left_only` / `framed_minimal` axes, `reference_bands`, and unified bottom colorbars (`colorbar_label_pos: "top"`).
-   - **3D model orientation & boundary labels**: always inspect actual inlet boundary normal from the mesh so the flow inlet faces outward toward the viewer consistently across all 3D figures, and leave top headroom (`y_top_frac <= 0.92`) so `Outlet` arrows sit cleanly above the top rim with zero shaft overlap.
-   - **Pitot tube vs. Ultrasonic flowmeter separation** (*Measurement* 277 (2026) 121586):
-     - **Pitot tube (`scheme_matrix`)**: horizontal circular velocity cross-sections with pure equal-area dots only (4 single-radius + 2 full-diameter + orthogonal cross inside a crimson dashed `"Recommended"` box; no cluttered connecting lines or concentric rings on velocity contours).
-     - **Ultrasonic flowmeter (`oblique_plane_paths`)**: **NEVER** depict ultrasonic acoustic paths on a horizontal circular cross-section. Use 3D translucent stack segments with vertical chord planes + 45° diagonal beams paired with 2D rectangular velocity contours on the acoustic path planes (diagonal single or X-crossing beams + OWICS Gauss-Jacobi weighted error).
-4. **Modify declaratively & run 4-Pass + Manuscript Batch Audit**
-   - Patch recipe JSONs incrementally; suppress internal `suptitle` (`captions_out: "captions.md"` exports separate Elsevier captions); avoid covering circular domains with insets (use `callout_connectors` to a dedicated zoom panel).
-   - Run `scripts/figure_composer.py`, `scripts/journal_figure_audit.py` (single-file `--crops-dir` + `--preview-out`, `--graphical-abstract` for GA, and `--batch-dir` for cross-figure manuscript consistency), and `.omp/skills/fluent-sim-flow/scripts/figure_qc.py`. Clean script output is `EVIDENCE-COMPLETE`, never `PASS`—inspect the final figure, native-DPI crops, and `Original | Grayscale | Deuteranopia` strip before a named approver marks `PASS`.
-   - Record the judgement, don't imply it: `python scripts/figure_acceptance.py <run_dir> --write-template`, open every panel at 100 % against the [§9 checklist](references/journal-standards.md), fill `qa/acceptance.json`, then run the same command without `--write-template` and require exit 0. A suite without that record stays a handover at `EVIDENCE-COMPLETE`; it is not a submitted figure.
+1. **Sign a Figure Contract and choose an archetype**
+   - Freeze the scientific claim, `journal_preset`, `print_inches`, `archetype`, dimensionless coordinate basis, field/colormap semantics and deliverable formats in the run or recipe notes.
+   - **Complete when:** every contract field is recorded and the selected template or reference pattern is identified.
+
+2. **Apply colormap, layout and metrology semantics**
+   - Follow `journal-standards.md` §2/§4 for perceptual colormaps, zero-centered or log/symlog norms, discrete readability, SI spacing, uncertainty and publisher font/line floors.
+   - **Complete when:** the recipe declares the colormap, scale, discrete levels, units, uncertainty basis and publisher geometry.
+
+3. **Render bare assets and compose the figure**
+   - Use `scripts/cff_slice_batch.py` or `scripts/paraview_render.py batch` for 3D assets and watertight slices, then compose with `scripts/figure_composer.py`. Follow §8 for Pitot/ultrasonic separation, orientation, headroom and cross-figure consistency.
+   - **Complete when:** all required 3D assets and `.npz` slices exist, and the composed figure matches the chosen archetype.
+
+4. **Run 4-Pass, manuscript batch and acceptance checks**
+   - Run `scripts/figure_composer.py`, `scripts/journal_figure_audit.py` and `.omp/skills/fluent-sim-flow/scripts/figure_qc.py`. Use `--crops-dir` / `--preview-out` for native-DPI crops and accessibility strips, `--graphical-abstract` for GA, and `--batch-dir` for manuscript consistency.
+   - Generate the acceptance skeleton with `python scripts/figure_acceptance.py <run_dir> --write-template`, inspect every panel at 100% against [§9](references/journal-standards.md#9-acceptance-checklist-judgement-recorded-before-submission), fill `qa/acceptance.json`, then rerun without `--write-template`.
+   - **Complete when:** all audits are clean, every required acceptance item is recorded, and `scripts/figure_acceptance.py <run_dir>` exits 0. Clean script output alone remains `EVIDENCE-COMPLETE`; a named approver is required for `PASS`.

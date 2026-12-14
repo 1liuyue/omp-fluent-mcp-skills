@@ -1,0 +1,25 @@
+{
+  "archetype": "gallery_3d",
+  "journal_preset": "elsevier-2col",
+  "print_inches": [7.48, 5.20],
+  "formats": ["pdf", "png", "tiff"],
+  "output": "fig_gallery_3d.pdf",
+  "captions_out": "captions.md",
+  "caption": "Six acoustic-plane variants rendered from one camera pose and one geometric scale for direct comparison.",
+  "panel_labels": true,
+  "panel_label_pos": "outside",
+  "layout": {"rows": 2, "cols": 3},
+  "style": {
+    "shared_colorbar": false,
+    "axis_mode": "framed_minimal",
+    "rasterize_contours": true
+  },
+  "panels": [
+    {"kind": "image", "path": "gallery_variant_01.png", "title": "Variant 01"},
+    {"kind": "image", "path": "gallery_variant_02.png", "title": "Variant 02"},
+    {"kind": "image", "path": "gallery_variant_03.png", "title": "Variant 03"},
+    {"kind": "image", "path": "gallery_variant_04.png", "title": "Variant 04"},
+    {"kind": "image", "path": "gallery_variant_05.png", "title": "Variant 05"},
+    {"kind": "image", "path": "gallery_variant_06.png", "title": "Variant 06"}
+  ]
+}

@@ -243,6 +243,46 @@ class CaptionPipelineTest(unittest.TestCase):
             self.assertIn(expected_rule, fail_rules, msg=f"Missing {expected_rule} in {qc}")
         self.assertIn("QC-7", warn_rules)
 
+    def test_caption_qc_enforces_metadata_publication_and_unit_style(self) -> None:
+        complete = {
+            "kind": "contour",
+            "case_label": "case80",
+            "variable": "velocity_magnitude",
+            "units": "m/s",
+            "selection": "plane",
+            "association": "cell",
+            "time_set": "steady",
+            "display_range": [0.0, 10.0],
+            "cmap": "viridis",
+            "renderer": "host-matplotlib",
+            "dpi": 600,
+        }
+        bundle = {
+            "captions": [
+                {
+                    "scene": "missing-meta",
+                    "kind": "contour",
+                    "caption_meta": {"kind": "contour"},
+                    "caption_en": "Velocity [m/s]",
+                    "caption_zh": "速度 [m/s]",
+                },
+                {
+                    "scene": "publication-title",
+                    "kind": "contour",
+                    "publication_mode": True,
+                    "in_figure_suptitle": "Forbidden title",
+                    "caption_meta": complete,
+                    "caption_en": "Velocity (m/s)",
+                    "caption_zh": "速度 (m/s)",
+                },
+            ]
+        }
+        qc = caption_qc.audit_captions(bundle)
+        rules = {failure["rule"] for failure in qc["failures"]}
+        self.assertIn("QC-8", rules)
+        self.assertIn("QC-9", rules)
+        self.assertIn("QC-3", rules)
+
     def test_mcp_adapter_render_xy_plot_publication_passthrough(self) -> None:
         from unittest import mock
 

@@ -84,7 +84,7 @@ _TOOL_COUNT_PATTERN = re.compile(
     r"|\b\d+\s+(?:unique\s+)?tools\b",
     re.IGNORECASE,
 )
-_TOOL_COUNT_DOCS = ("README.md", "AGENTS.md")
+_TOOL_COUNT_DOCS = ("README.md", "AGENTS.md", "mcp-compat/README.md", "docs/README.md")
 
 
 def check_docs_tool_count(workspace: Path) -> dict[str, Any]:

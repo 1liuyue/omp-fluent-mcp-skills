@@ -27,4 +27,15 @@
 
 - `CaseSnapshot.from_session(base).apply_to(*workers, include_mesh=False)`: transfers full settings + Scheme `rp-vars` across refined grids while keeping each worker's mesh (strict zone-name check).
 - `PureMeshing.transfer_mesh_to_solvers(solvers=[s1, s2])`: zero-disk mesh fan-out.
-- `with using(session):`: `contextvars`-based session isolation for concurrent or async Python workflows.
+- `with using(session)`: `contextvars`-based session isolation for concurrent or async Python workflows.
+
+## 5. Read-only live inspection
+
+- Prefer `PrePost.from_install()` or `PrePost.from_connection()` for live inspection and post-processing; this route physically blocks iteration and solver setup mutation.
+- Record session ownership and verify `session_status` before reading. `PrePost` is a live read-only route, not a zero-license offline reader, and it does not authorize case replacement or initialization.
+
+## 6. Unit-safe values
+
+- Resolve field and reduction names through `VariableCatalog`; record the descriptor with every extracted value.
+- Use `state_with_units()`, `as_quantity()` and `ansys.units.Quantity` (or `(value, unit)` pairs) for unit-safe reads and writes.
+- Settings default to SI while TUI/Scheme evaluate in current Fluent units; convert explicitly before comparing and retain the conversion in the evidence.

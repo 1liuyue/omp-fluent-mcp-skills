@@ -867,6 +867,15 @@ class RegistrationTests(unittest.TestCase):
             "cfd_audit_figure",
             "search_api",
             "inspect_saved_case",
+            "create_run",
+            "request_permission_grant",
+            "approve_gate",
+            "revoke_grant",
+            "promote_round",
+            "evaluate_recovery",
+            "list_artifacts",
+            "show_artifact",
+            "export_artifact",
         ):
             self.assertIn(name, tools)
             self.assertFalse(tools[name].requires_live_session)
@@ -911,6 +920,15 @@ class RegistrationTests(unittest.TestCase):
                 "meshing_status",
                 "switch_to_solver",
                 "describe_parametric_study",
+                "create_run",
+                "request_permission_grant",
+                "approve_gate",
+                "revoke_grant",
+                "promote_round",
+                "evaluate_recovery",
+                "list_artifacts",
+                "show_artifact",
+                "export_artifact",
             },
         )
 

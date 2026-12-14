@@ -164,6 +164,156 @@ def _prepare_rerender_manifest(
     return target, None
 
 
+def _stat_fingerprint(path: Path | None) -> dict[str, Any] | None:
+    """Sample the two facts that prove a source file was not rewritten."""
+    if path is None:
+        return None
+    try:
+        stat = path.stat()
+    except (OSError, ValueError):
+        return None
+    return {
+        "path": str(path),
+        "size_bytes": int(stat.st_size),
+        "mtime_ns": int(stat.st_mtime_ns),
+    }
+
+
+def _manifest_sources(manifest_path: Path) -> list[dict[str, Any]]:
+    """Describe the case/data files an extraction manifest was built from.
+
+    The worker records absolute paths, but a relocated manifest may carry
+    relative ones; those are resolved against the manifest directory so the
+    read-only proof follows the same file the render would have read.
+    """
+    try:
+        manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError) as exc:
+        return [
+            {
+                "role": role,
+                "declared": True,
+                "path": None,
+                "unresolved": f"cannot read manifest sources: {exc}",
+            }
+            for role in ("case", "data")
+        ]
+    base = manifest_path.parent
+    entries: list[dict[str, Any]] = []
+    for role in ("case", "data"):
+        record = manifest.get(role)
+        if record is None:
+            entries.append({"role": role, "declared": False, "path": None})
+            continue
+        raw = record.get("path") if isinstance(record, dict) else record
+        if not isinstance(raw, str) or not raw.strip():
+            entries.append(
+                {
+                    "role": role,
+                    "declared": True,
+                    "path": None,
+                    "unresolved": "manifest records no source path",
+                }
+            )
+            continue
+        candidate = Path(raw).expanduser()
+        if not candidate.is_absolute():
+            candidate = base / candidate
+        try:
+            resolved = candidate.resolve()
+        except (OSError, ValueError) as exc:
+            entries.append(
+                {
+                    "role": role,
+                    "declared": True,
+                    "path": None,
+                    "unresolved": f"cannot resolve manifest source path {raw!r}: {exc}",
+                }
+            )
+            continue
+        entries.append({"role": role, "declared": True, "path": resolved})
+    return entries
+
+
+def _sample_sources(entries: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Fingerprint every declared source before or after the child render."""
+    samples: list[dict[str, Any]] = []
+    for entry in entries:
+        path = entry.get("path")
+        fingerprint = _stat_fingerprint(path)
+        record: dict[str, Any] = {
+            "role": entry["role"],
+            "declared": bool(entry.get("declared")),
+            "path": str(path) if path is not None else None,
+            "fingerprint": fingerprint,
+        }
+        if fingerprint is None:
+            record["unresolved"] = (
+                entry.get("unresolved") or "source file is missing or unreadable"
+            )
+        samples.append(record)
+    return samples
+
+
+def _compare_sources(
+    before: list[dict[str, Any]], after: list[dict[str, Any]]
+) -> tuple[dict[str, Any], list[dict[str, Any]]]:
+    """Compare pre/post samples and report truthful proof status.
+
+    ``unchanged`` is ``True`` only when both samples exist and match; a source
+    that was never resolvable stays ``None`` instead of being counted as proof.
+    """
+    sources: list[dict[str, Any]] = []
+    changed: list[dict[str, Any]] = []
+    for prev, cur in zip(before, after):
+        fp_before = prev["fingerprint"]
+        fp_after = cur["fingerprint"]
+        if fp_before is None and fp_after is None:
+            unchanged: bool | None = None
+        else:
+            unchanged = fp_before == fp_after
+        record: dict[str, Any] = {
+            "role": prev["role"],
+            "declared": prev["declared"],
+            "path": prev["path"],
+            "before": fp_before,
+            "after": fp_after,
+            "unchanged": unchanged,
+        }
+        if unchanged is None:
+            record["unresolved"] = (
+                prev.get("unresolved")
+                or cur.get("unresolved")
+                or "source file is missing or unreadable"
+            )
+        if unchanged is False:
+            changed.append(record)
+        sources.append(record)
+    declared = [item for item in sources if item["declared"]]
+    unresolved = [item for item in declared if item["unchanged"] is None]
+    complete = len(declared) == len(sources)
+    if changed:
+        status = "mutated"
+    elif not declared:
+        status = "not_supplied"
+    elif unresolved or not complete:
+        status = "unverified"
+    else:
+        status = "verified"
+    proof: dict[str, Any] = {
+        "status": status,
+        "source_flowfield_untouched": (
+            True if status == "verified" else (False if status == "mutated" else None)
+        ),
+        "sampled": "st_size+st_mtime_ns",
+        "complete": complete,
+        "declared_count": len(declared),
+        "verified_count": len([item for item in declared if item["unchanged"] is True]),
+        "sources": sources,
+    }
+    return proof, changed
+
+
 async def render_case_figure_tool(
     backend: Any,
     *,
@@ -267,6 +417,10 @@ async def render_case_figure_tool(
     if out_error is not None:
         return out_error
     assert out_path is not None
+    from .sop_tools import ensure_workspace_on_path
+    ensure_workspace_on_path()
+    from omp_platform.evidence_io import find_run_root, resolve_result_output_dir
+    out_path, result_version = resolve_result_output_dir(out_path)
 
     worker = viz_worker_path()
     if worker is None:
@@ -310,6 +464,16 @@ async def render_case_figure_tool(
         "rerender_only": rerender_only,
         "manifest": str(resolved_manifest) if resolved_manifest is not None else "",
     }
+    if rerender_only:
+        assert manifest_path is not None
+        source_entries = _manifest_sources(manifest_path.resolve())
+    else:
+        assert case_path is not None and data_path is not None
+        source_entries = [
+            {"role": "case", "declared": True, "path": case_path.resolve()},
+            {"role": "data", "declared": True, "path": data_path.resolve()},
+        ]
+    sources_before = _sample_sources(source_entries)
     payload, error, interpreter = run_child_module_file(
         interpreter_env=VIZ_INTERPRETER_ENV,
         worker_file=_VIZ_RUNNER_FILE,
@@ -317,6 +481,42 @@ async def render_case_figure_tool(
         timeout=_VIZ_TIMEOUT,
         interpreter_default=sys.executable,
     )
+    source_proof, mutated_sources = _compare_sources(
+        sources_before, _sample_sources(source_entries)
+    )
+    if mutated_sources:
+        changed_labels = ", ".join(
+            f"{item['role']} {item['path']}" for item in mutated_sources
+        )
+        result: dict[str, Any] = {
+            "status": "error",
+            "error_code": "source_flowfield_mutated",
+            "error_class": "integrity",
+            "message": (
+                "source flowfield changed while the read-only render ran: " + changed_labels
+            ),
+            "interpreter": interpreter,
+            "out_dir": str(out_path),
+            "source_flowfield_untouched": False,
+            "source_flowfield_verification": source_proof,
+            "integrity": {
+                "kind": "source_flowfield_mutated",
+                "changed_sources": [
+                    {
+                        "role": item["role"],
+                        "path": item["path"],
+                        "before": item["before"],
+                        "after": item["after"],
+                    }
+                    for item in mutated_sources
+                ],
+                "child_returncode": (payload or {}).get("_child_returncode"),
+            },
+        }
+        child_failure = (payload or {}).get("error") or error
+        if child_failure:
+            result["child_error"] = child_failure
+        return result
     if error is not None:
         return error
     assert payload is not None
@@ -384,6 +584,13 @@ async def render_case_figure_tool(
             "error": f"{type(exc).__name__}: {exc}",
         }
 
+    if result_version is not None:
+        from omp_platform.human_summary import write_human_summary
+        from omp_platform.run_index import upsert_run_index
+        run_root = find_run_root(out_path)
+        if run_root is not None:
+            write_human_summary(run_root)
+            upsert_run_index(run_root.parent, run_root)
     return {
         "status": "ok",
         "tool": "render_case_figure",
@@ -394,12 +601,15 @@ async def render_case_figure_tool(
         "interpreter": interpreter,
         "worker": str(worker),
         "out_dir": str(out_path),
+        "result_version": result_version,
         "manifest": payload.get("manifest"),
         "rerender_only": bool(payload.get("rerender_only", rerender_only)),
         "renderer": receipt.get("renderer"),
         "scene_count": len(figures),
         "figures": figures,
         "vision_critic": vision_critic,
+        "source_flowfield_untouched": source_proof["source_flowfield_untouched"],
+        "source_flowfield_verification": source_proof,
         "worker_logs": payload.get("logs"),
         "scene_sha256": payload.get("scene_sha256"),
         "case_sha256": payload.get("case_sha256"),
