@@ -39,3 +39,8 @@
 - Resolve field and reduction names through `VariableCatalog`; record the descriptor with every extracted value.
 - Use `state_with_units()`, `as_quantity()` and `ansys.units.Quantity` (or `(value, unit)` pairs) for unit-safe reads and writes.
 - Settings default to SI while TUI/Scheme evaluate in current Fluent units; convert explicitly before comparing and retain the conversion in the evidence.
+
+## 7. Direct HDF5 Species Extraction & Meshed-Area Conservation
+
+- **VTK `SV_Y` 2D-array bug**: `vtkFLUENTCFFReader` scrambles 2D `(N, n_species)` `SV_Y` cell arrays in Fluent `.dat.h5` files (producing corrupted ~0.5 column means). Never read multi-species `SV_Y` through VTK; use `omp_platform.species_and_offline.read_h5_species_mass_fraction(dat_path, species_index=0)` (`h5py` direct read of `results/1/phase-1/cells/SV_Y/1[:, idx]`) and attach the 1D array to the mesh.
+- **Meshed boundary area for small nozzles**: For dilution / injection conservation (`V_T1 = v_tracer * A_nozzle`), always use the actual discretized mesh face area from `mesh_result.json` / Fluent flux reports rather than the analytic circle area (`pi * r^2`), which can differ by ~2% on millimeter-scale polygonized nozzles and introduce systematic bias in downstream concentration error.

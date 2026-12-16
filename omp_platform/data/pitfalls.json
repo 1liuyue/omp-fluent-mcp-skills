@@ -243,6 +243,72 @@
       "summary": "Fluent Intrinsic One-Way FSI requires checking expert.include_pop_in_fsi_force (absolute vs gauge pressure load) and freezing flow equations before solving structural displacement.",
       "fix": "Set structure.expert.include_pop_in_fsi_force explicitly, freeze flow/turbulence equations, then iterate structural steps.",
       "auto_action": "verify_intrinsic_fsi_controls"
+    },
+    {
+      "id": "PF-SPECIES-VOLUMETRIC-CAR",
+      "category": "solver-species",
+      "severity": "blocker",
+      "applies_to": ["v242-sp0"],
+      "symptom_patterns": ["CAR: invalid argument \\[1\\]: wrong type \\[not a pair\\]"],
+      "code_patterns": ["\\.species\\.volumetric_species\\s*="],
+      "summary": "Assigning a Python list directly to mixture.species.volumetric_species triggers Scheme 'CAR: invalid argument [1]: wrong type [not a pair]' in Fluent 24.2.",
+      "fix": "Use omp_platform.species_and_offline.configure_two_species_mixture() or TUI define.materials.change_create(..., 'yes', '2', sp0, bulk, '0', '0', 'no', 'no', 'no', 'no', 'no', 'no'), then switch density to volume-weighted-mixing-law and disable auto-enabled energy.",
+      "auto_action": "use_tui_mixture_change_create"
+    },
+    {
+      "id": "PF-OUTLET-BACKFLOW-SPECIES",
+      "category": "solver-species",
+      "severity": "blocker",
+      "applies_to": ["v242-sp0"],
+      "symptom_patterns": ["no attribute 'species_mass_fraction'.*backflow_species_mass_fraction"],
+      "code_patterns": ["pressure_outlet\\[[^\\]]+\\]\\.species\\.species_mass_fraction"],
+      "summary": "Pressure-outlet species settings use backflow_species_mass_fraction rather than species_mass_fraction.",
+      "fix": "Set outlet.species.backflow_species_mass_fraction[species_name].value.set_state(0.0).",
+      "auto_action": "rewrite_outlet_backflow_species"
+    },
+    {
+      "id": "PF-DISC-ATTR-ASSIGN",
+      "category": "solver-numerics",
+      "severity": "blocker",
+      "applies_to": ["v242-sp0"],
+      "symptom_patterns": ["AttributeError:\\s*pressure"],
+      "code_patterns": ["discretization_scheme\\.pressure\\s*="],
+      "summary": "solution.methods.discretization_scheme is a dict-like flobject in Fluent 24.2; direct attribute assignment to .pressure raises AttributeError.",
+      "fix": "Use omp_platform.species_and_offline.set_discretization_schemes() or discretization_scheme.set_state({...}).",
+      "auto_action": "rewrite_discretization_set_state"
+    },
+    {
+      "id": "PF-SI-RETURNS-NONE",
+      "category": "solver-report",
+      "severity": "major",
+      "applies_to": ["v242-sp0"],
+      "symptom_patterns": ["'NoneType' object is not subscriptable"],
+      "code_patterns": ["surface_integrals\\.[a-z_]+\\([^)]*\\)\\[0\\]"],
+      "summary": "results.report.surface_integrals.* prints to console and returns None in Fluent 24.2, silently breaking subscripted flux/y+ diagnostics and conservation loops.",
+      "fix": "Use compute_boundary_flux, report_definitions, or scheme.eval instead of subscripting surface_integrals.* return values.",
+      "auto_action": "use_report_definitions_for_flux"
+    },
+    {
+      "id": "PF-INTERP-READ-OK",
+      "category": "solver-init",
+      "severity": "major",
+      "applies_to": ["v242-sp0"],
+      "symptom_patterns": ["Please answer o\\[k\\] or c\\[ancel\\]"],
+      "code_patterns": ["file\\.interpolate\\.read_data\\(\\s*[^\"'o]"],
+      "summary": "Calling tui.file.interpolate.read_data(path) after initialization fails on the overwrite confirmation prompt; catching the error silently falls back to a full cold solve.",
+      "fix": "Use omp_platform.species_and_offline.read_interpolation_strict(session, ip_path) which passes ('ok', str(path)) and fails loudly on error.",
+      "auto_action": "pass_ok_to_interpolate_read"
+    },
+    {
+      "id": "PF-VTK-CFF-2D-SVY",
+      "category": "post-offline",
+      "severity": "blocker",
+      "applies_to": ["all"],
+      "symptom_patterns": ["SV_Y.*0\\.5", "operands could not be broadcast.*\\(\\d+,2\\)"],
+      "code_patterns": ["cell_data\\[['\"]SV_Y['\"]\\]"],
+      "summary": "vtkFLUENTCFFReader scrambles 2D (N, n_species) SV_Y arrays in Fluent .dat.h5 files, producing corrupted ~0.5 means across columns.",
+      "fix": "Read results/1/phase-1/cells/SV_Y/1[:, species_index] directly via omp_platform.species_and_offline.read_h5_species_mass_fraction() using h5py.",
+      "auto_action": "read_sv_y_via_h5py"
     }
   ]
 }
