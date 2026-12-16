@@ -1,33 +1,32 @@
-# OMP Fluent MCP & Skills 智能仿真平台
+# OMP Fluent MCP & Skills
 
-Ansys Fluent（本机基线：2024 R2 / v242 SP0）的可复现智能体工具链。不替代 Fluent，仓库里没有 Ansys、许可证或算例。
+面向 Ansys Fluent（默认基线：2024 R2 / v242 SP0）的可复现智能体 CFD 工程平台与 MCP 工具链。本仓库提供兼容增强版 MCP 服务、工程 SOP 算子、工作流技能包与多阶段审查规范，**不包含** Ansys 安装包、许可证或具体算例数据。
 
-它在官方 [PyFluent](https://github.com/ansys/pyfluent) 与 [PyFluent-MCP](https://github.com/ansys/pyfluent-mcp) 之上补三件事：在低于官方支持基线的 SP0 上把「能连上」和「允许写」分开；规定一次运行要留下数值、定义和来源；已保存的网格和结果可以不启动 Fluent 就审计、出图。
+> **兼容声明**：v242 SP0 低于官方 PyFluent SP05 支持基线。本仓库通过本地 runtime profile 与证据门禁控制写操作风险，不声称 Ansys 官方支持。
 
-> v242 SP0 低于 PyFluent 官方 SP05 基线。本仓库只声称按证据门控，不声称 Ansys 官方支持。
+---
 
-```mermaid
-flowchart TD
-  start["打开本仓库"] --> goal{"现在要做的事"}
-  goal -->|"先判断要不要用"| what["下面两节"]
-  goal -->|"已在用官方 pyfluent MCP"| move["迁移"]
-  goal -->|"换一台 Windows"| move
-  goal -->|"只审已保存的结果"| use["使用"]
-  goal -->|"连上本机 Fluent"| setup["安装"]
-```
+## 一、项目介绍
 
-## 这是什么
+本项目构建在官方 [PyFluent](https://github.com/ansys/pyfluent) 与 [PyFluent-MCP](https://github.com/ansys/pyfluent-mcp) 之上，重点解决工程 CFD 智能体落地中的三类问题：
 
-只注册 **`pyfluent-compat`** 这一条 Fluent 入口。不要同时注册官方 `pyfluent`，两者会抢同一会话和许可证。离线进程不启动 Fluent，需要时另加，不替代主入口。
+1. **低服务包受控兼容**：在低于官方支持基线的 v242 SP0 上，将「只读连接」与「受控写操作」分离，须经本地生成的 runtime profile 与 `profile-manifest.json` 校验后方可写入。
+2. **证据优先与门禁治理**：拒绝将「工具返回成功」等同于「物理正确」。正式设置改动统一走 `apply_cfd_transaction`（校验 → 快照 → 执行 → 读回，失败自动回滚）；缺失证据记为 `UNKNOWN` 而非 `0`；机械校验与多模型审查最高仅签至 `EVIDENCE-COMPLETE`，最终 `PASS` 须由具名人工复核签核。
+3. **零许可离线审计与出版级出图**：对已保存的网格、case/data 文件，无需启动 Fluent 即可完成网格质量体检、场数据归约、DPF 探针提取与出版级可视化出图。
+
+### 架构总览
+
+客户端仅注册 **`pyfluent-compat`** 作为 Fluent 主入口（不要同时注册官方 `pyfluent`，以免争抢同一会话与许可证）；纯离线审计场景可按需启用 `omp-cfd-toolkit-mcp`。
 
 ```mermaid
 flowchart LR
-  client["OMP / Claude / VS Code"]
-  compat["pyfluent-compat"]
-  toolkit["omp-cfd-toolkit-mcp"]
-  upstream["官方 MCP + PyFluent"]
-  fluent["Fluent 与许可证"]
-  sop["omp_platform"]
+  client["OMP / Antigravity / Claude / VS Code"]
+  compat["pyfluent-compat<br/>(omp-pyfluent-mcp)"]
+  toolkit["omp-cfd-toolkit-mcp<br/>(纯离线服务)"]
+  upstream["官方 PyFluent-MCP + PyFluent"]
+  fluent["Ansys Fluent 与许可证"]
+  sop["omp_platform 工程算子"]
+
   client --> compat
   client --> toolkit
   compat --> upstream --> fluent
@@ -35,33 +34,97 @@ flowchart LR
   toolkit --> sop
 ```
 
-| 层 | 在仓库里 | 边界 |
+### 核心组件
+
+| 模块 | 路径 / 入口 | 职责与边界 |
 | --- | --- | --- |
-| 主服务 | `mcp-compat/`，命令 `omp-pyfluent-mcp` | 官方工具仍在，另加通量、场、事务回滚、阶段工具集、snapshot、journal、resilient |
-| 离线服务 | 同一包的 `omp-cfd-toolkit-mcp` | 预检、审计、出图、网格、DPF。零 Fluent 导入 |
-| 算子 | `omp_platform/` | 工况、STEP、量级、陷阱、资源、残差、`y+`、GCI、图检 |
-| 技能 | `.omp/skills/` | 求解门禁、离线数据、出版图、本机许可证恢复 |
-| 审查 | `.omp/agents/` | 正式写操作走审查链；只有 `cfd-runner` 能改求解器 |
-| 算例 | `projects/<slug>/` | 本机隔离，不入库。仓库只跟踪 `projects/_template/` |
+| 主 MCP 服务 | `mcp-compat/` (`omp-pyfluent-mcp`) | 兼容并扩展官方工具，提供通量平衡、场归约、事务回滚、工作流阶段隔离、快照、journal 与 resilient 控制 |
+| 纯离线 MCP 服务 | 同一安装包 (`omp-cfd-toolkit-mcp`) | 预检、运行审计、图检、网格 H5 审计与 DPF 探针，零 Fluent 导入 |
+| 工程 SOP 算子 | `omp_platform/` | 工况换算、STEP 几何体检、物理量级校核、陷阱库、资源预检、残差与 $y^+$ 审计、GCI 网格无关性、视觉图检 |
+| 智能体技能包 | `.omp/skills/` | 仿真全生命周期门禁、离线场数据读写、出版级配图、本机许可恢复与 MCP/恢复状态机验证 |
+| 多阶段审查代理 | `.omp/agents/` | 五阶段多模型交替审查链路，仅 `cfd-runner` 持有 Fluent 写权限 |
+| 算例模板 | `projects/_template/` | 本地算例隔离在 `projects/<slug>/`（默认 `.gitignore` 忽略，不入版本库） |
 
-不是「工具成功 = 物理正确」。没有证据是 `UNKNOWN`，不是 0。机械校验最高 `EVIDENCE-COMPLETE`。`PASS` 还要具名人工签核，不能只看回执。monitor 尾值不是收敛，场样本不是加权积分。
+### 内置技能（`.omp/skills/`）
 
-## 迁移
-
-| 从哪来 | 怎么做 |
+| 技能 | 适用场景 |
 | --- | --- |
-| 官方 `ansys-fluent-mcp` | 官方包仍是依赖，但客户端删掉 `pyfluent` 条目，只留 `pyfluent-compat`，命令指向本仓库 `.venv\Scripts\omp-pyfluent-mcp.exe`。正式改设置走 `apply_cfd_transaction`（校验、快照、执行、读回，失败则回滚） |
-| 另一台 Windows | 重新克隆、重建虚拟环境。不要拷 `.venv*`、`.mcp.json`、codegen、`profile-manifest.json`、`server-info`、许可证口令、别人的算例和 `runs/` |
-| 对话里直接 `run_code` | 公开 `run_code` 写入口已拒绝并指向 `apply_cfd_transaction`；读和后处理走只读工具。改设置前要发现路径、确认激活、校验、执行、读回。一次运行写入 `projects/<slug>/runs/<任务>-<UTC>/` |
+| [fluent-sim-flow](.omp/skills/fluent-sim-flow/SKILL.md) | 正式 CFD 仿真全生命周期：建模冻结、基线盘点、网格/设置、稳态/瞬态求解、收敛与守恒门禁、恢复与交付 |
+| [fluent-data-offline](.omp/skills/fluent-data-offline/SKILL.md) | 独立场数据与离线 case/data 读取、FieldData/SVAR 归约、快照对比与无许可后处理 |
+| [journal-figure](.omp/skills/journal-figure/SKILL.md) | 期刊与学位论文级科学/CFD 配图、色标与排版规范、投稿前 4-Pass 自审 |
+| [ansys-license-recovery](.omp/skills/ansys-license-recovery/SKILL.md) | 本机 Windows ANSYS/FlexNet 许可（`1055@localhost`）诊断与最小恢复 |
+| [verify-pyfluent-compat](.omp/skills/verify-pyfluent-compat/SKILL.md) | 验证 `pyfluent-compat` 真实 stdio 握手、工具面一致性、只读状态与阶段隔离 |
+| [verify-recovery-safety](.omp/skills/verify-recovery-safety/SKILL.md) | 对恢复状态机的检查点、硬阻断、预算与残差恶化不变量执行有界验证 |
+
+---
+
+## 二、安装指南
+
+### 环境要求
+
+- **操作系统**：Windows 10 / 11
+- **Python**：3.12 – 3.14（主环境与外设环境隔离，禁止修改全局 Python 或 Ansys 内置环境）
+- **Ansys Fluent**：默认目标为 2024 R2 / v242（已验证本机参考组合：Windows 11、Python 3.12.14、Fluent v242 SP0 build 10192、`ansys-fluent-core` 0.45.0、`ansys-fluent-mcp` 0.11.0）
+- **可选外设**：DPF（独立 `.venv-dpf`）、Workbench（独立 `.venv-workbench`）、ParaView（`pvpython.exe`）
+
+### 1. 克隆仓库并安装主环境
+
+```powershell
+git clone https://github.com/1liuyue/omp-fluent-mcp-skills.git
+cd omp-fluent-mcp-skills
+py -3.12 -m venv .venv
+.venv\Scripts\python.exe -m pip install -e .\mcp-compat
+```
+
+### 2. 配置 MCP 客户端与 Skills
+
+#### OMP / Claude Code
+
+```powershell
+Copy-Item .mcp.example.json .mcp.json
+```
+
+#### VS Code
+
+```powershell
+Copy-Item .vscode\mcp.example.json .vscode\mcp.json
+```
+
+> `.mcp.json`（键名 `mcpServers`）与 `.vscode/mcp.json`（键名 `servers`）为本机私有配置，**禁止提交入库**。
+
+#### Antigravity
+
+- **MCP 接入**：将 `pyfluent-compat` 条目添加到全局 `~/.gemini/config/mcp_config.json` 的 `mcpServers` 中（`command` 与 `env` 内路径均填写本机绝对路径），重启 Antigravity 或在 **Additional Options (...) > MCP Servers** 中刷新生效。
+- **Skills 接入**：在本仓库目录内打开 Antigravity 时，已通过 [`.agents/skills.json`](.agents/skills.json) 自动加载 `.omp/skills/`；如需在其他工作区也能全局使用，可在 `~/.gemini/config/skills.json` 中添加：
+
+```json
+{
+  "entries": [
+    {
+      "path": "<你的仓库绝对路径>/.omp/skills"
+    }
+  ]
+}
+```
+
+#### 必填配置与服务包说明
+
+编辑本地 MCP 配置时，至少修改以下三项：
+
+- `command`：改为本仓库 `.venv\Scripts\omp-pyfluent-mcp.exe` 的绝对路径。
+- `AWP_ROOT242`：改为本机 Ansys v242 安装根目录。
+- `ANSYSLMD_LICENSE_FILE`：改为本机或局域网许可证地址（如 `1055@localhost`）。
+
+若未安装 DPF、Workbench 或 ParaView，请删除对应的 `OMP_PYFLUENT_DPF_PYTHON`、`OMP_PYFLUENT_WORKBENCH_PYTHON`、`OMP_PYFLUENT_PVPYTHON` 环境变量。
 
 ```mermaid
 flowchart TD
-  sp{"本机 Fluent"}
-  sp -->|"v242 SP0"| low["保留下面五个键，指向本机生成的 codegen"]
-  sp -->|"官方支持的 SP05 或更新"| high["五个键一起删掉，用安装包自带 schema"]
+  sp{"本机 Fluent 服务包"}
+  sp -->|"v242 SP0 (低于 SP05 基线)"| low["保留以下 5 个环境变量，指向本机生成的 codegen 与 manifest"]
+  sp -->|"SP05 或更新版本"| high["成套删除这 5 个环境变量，直接使用安装包自带 schema"]
 ```
 
-五个键成套，不要指到不存在的文件，否则服务会失败关闭，不会悄悄退回安装包 schema：
+这 5 个变量必须成套配置且指向真实存在的文件，否则服务将快速失败而不会静默降级：
 
 ```text
 PYFLUENT_USE_RUNTIME_PYTHON_CLASSES
@@ -71,72 +134,82 @@ OMP_PYFLUENT_CATALOG_VERSION
 OMP_PYFLUENT_PROFILE_MANIFEST
 ```
 
-仓库只跟踪 [profile-manifest.example.json](.omp/runtime/pyfluent-profiles/v242-sp0/profile-manifest.example.json)。换安装或换 build 后重新生成再校验。`verify-profile` 给出的 `EVIDENCE-COMPLETE` 只表示安装指纹对上，不是官方支持，也不是 `PASS`。
+仓库仅跟踪模板 [profile-manifest.example.json](.omp/runtime/pyfluent-profiles/v242-sp0/profile-manifest.example.json)；更换 Fluent 安装或 build 后需重新生成并校验本机 profile。更详细的版本锁定、外设环境与故障排查见 [mcp-compat/README.md](mcp-compat/README.md)。
 
-技能不随 pip 安装。OMP 直接读 `.omp/skills` 与 `.omp/agents`；Antigravity 用 [`.agents/skills.json`](.agents/skills.json)。
+### 3. 迁移注意事项
 
-## 安装
+- **从官方 `ansys-fluent-mcp` 迁移**：保留官方依赖包，但在客户端配置中移除 `pyfluent`，仅保留 `pyfluent-compat`。
+- **迁移到另一台 Windows 主机**：重新克隆并新建虚拟环境，切勿直接拷贝 `.venv*`、`.mcp.json`、生成的 codegen、`profile-manifest.json`、`server-info`、许可证信息或算例运行目录。
 
-记录过的本机组合（2026-12-06，不是新的兼容矩阵）：Windows 11、Python 3.12.14、Fluent v242 SP0 build 10192、`ansys-fluent-core` 0.45.0、`ansys-fluent-mcp` 0.11.0。声明的 Python 范围是 3.12–3.14。
+### 4. 安装验证（不启动 Fluent）
 
-```powershell
-git clone https://github.com/1liuyue/omp-fluent-mcp-skills.git
-cd omp-fluent-mcp-skills
-py -3.12 -m venv .venv
-.venv\Scripts\python.exe -m pip install -e .\mcp-compat
-Copy-Item .mcp.example.json .mcp.json
-Copy-Item .vscode\mcp.example.json .vscode\mcp.json
-```
-
-`.mcp.json` 里必改三项：`command` 改为本仓库 `omp-pyfluent-mcp.exe` 的绝对路径，`AWP_ROOT242` 改为本机 v242 安装根，`ANSYSLMD_LICENSE_FILE` 改为你的许可证服务器。没建 `.venv-dpf`、`.venv-workbench` 或没装 ParaView 时，删掉对应的 `OMP_PYFLUENT_*` 变量。这两个 json 禁止提交。
+运行以下任一命令执行真实 MCP `initialize` 与 `tools/list` 握手检查：
 
 ```powershell
 .venv\Scripts\python.exe scripts\verify_workspace.py --mcp-handshake
 ```
 
-这条只做 `initialize` 和 `tools/list`，不启动 Fluent。工具名单以当次 `tools/list` 和 [expected-tools.json](.omp/runtime/pyfluent-profiles/v242-sp0/expected-tools.json) 为准，不要在文档里记死数量。
+或运行技能内置的 `doctor` 探针：
 
-版本钉死、DPF / Workbench / ParaView、profile 校验、实时冒烟和故障码见 [mcp-compat/README.md](mcp-compat/README.md)。
+```powershell
+.venv\Scripts\python.exe .omp\skills\verify-pyfluent-compat\scripts\mcp_verify.py --feature doctor
+```
 
-## 使用
+运行时工具清单以当次 `tools/list` 返回结果及 [expected-tools.json](.omp/runtime/pyfluent-profiles/v242-sp0/expected-tools.json) 为准。
 
-| 要做的事 | 入口 |
+---
+
+## 三、使用指南
+
+### 常见任务入口
+
+| 任务目标 | 推荐入口 |
 | --- | --- |
-| 只看已保存的 case/data | `fluent-data-offline`：先 `CaseFile` / `DataFile`，再 `FileSession`，再只读 `PrePost`。网格用 `audit_mesh_h5`，场范围用 `inspect_saved_case`，图用 `render_case_figure` |
-| 不把 Fluent 装进进程 | `omp-cfd-toolkit-mcp`：`cfd_preflight`、`cfd_audit_run`、`cfd_audit_figure`、出图、DPF、`cfd://` 资源 |
-| 新建本机算例 | `.venv\Scripts\python.exe scripts\project_init.py <slug>`。输入放进 `inputs/` 并登记 SHA-256，不要覆盖源文件 |
-| 正式求解或改物理 | 下图。写操作只交给 `cfd-runner` |
+| 离线分析已保存的 case/data | 激活 `fluent-data-offline`；网格体检用 `audit_mesh_h5`，场范围与摘要用 `inspect_saved_case`，离线渲染用 `render_case_figure` |
+| 不加载 Fluent 执行工程审计 | 使用 `omp-cfd-toolkit-mcp` 或复合工具 `cfd_preflight`、`cfd_audit_run`、`cfd_audit_figure`、DPF 探针 |
+| 初始化本地隔离算例 | 运行 `.venv\Scripts\python.exe scripts\project_init.py <slug>`，原始输入放入 `projects/<slug>/inputs/` 并登记 SHA-256 |
+| 实时求解、物理/网格改动与交付 | 激活 `fluent-sim-flow`，正式写操作统一经 `apply_cfd_transaction` 执行 |
+| 制作论文/报告级配图 | 激活 `journal-figure`，交付前完成逐 panel 自审并通过 `scripts/figure_acceptance.py <run_dir>` |
+| 恢复本机 FlexNet 许可 | 激活 `ansys-license-recovery`（仅限本机 `1055@localhost` 恢复） |
+
+### 标准仿真工作流与审查链
+
+对于正式 `fresh-solve`、`resume`、网格/物理改动或对外交付任务，遵循五阶段门禁流程：
 
 ```mermaid
 flowchart LR
-  frame["Frame 冻结目标"] --> base["Baseline 只读盘点"]
-  base --> exec["Execute 最小改动并读回"]
-  exec --> verify["Verify 逐条门禁"]
-  verify --> decide["Decide 分级交接"]
+  frame["Frame<br/>冻结目标与边界"] --> base["Baseline<br/>只读盘点与指纹"]
+  base --> exec["Execute<br/>最小事务改动并读回"]
+  exec --> verify["Verify<br/>收敛/守恒/证据门禁"]
+  verify --> decide["Decide<br/>分级交接与人工签核"]
 ```
 
-审查链是 `cfd-pre-checker` → `cfd-generator` → `cfd-runner` ↔ `cfd-corrector` → `cfd-final-reviewer`。常规 `setup` / `resume` 可以收成「只读提案一次，再由 runner 用事务执行」，写权限不变。终审最多写 `recommend-evidence-complete`。
+多模型隔离审查链路为：`cfd-pre-checker` → `cfd-generator` → `cfd-runner` ↔ `cfd-corrector` → `cfd-final-reviewer`。其中只有 `cfd-runner` 拥有 Fluent 写权限，终审最高仅给出 `recommend-evidence-complete`，最终 `PASS` 须由具名人工签认。只读体检、离线后处理与单次快速出图可在单会话内直接按 `fluent-sim-flow` 执行。
 
-| 技能 | 何时打开 |
-| --- | --- |
-| [fluent-sim-flow](.omp/skills/fluent-sim-flow/SKILL.md) | 设置、网格、求解、收敛、守恒、正式交付 |
-| [fluent-data-offline](.omp/skills/fluent-data-offline/SKILL.md) | 只读数据、场与 SVAR、快照转移 |
-| [journal-figure](.omp/skills/journal-figure/SKILL.md) | 期刊与学位论文的图 |
-| [ansys-license-recovery](.omp/skills/ansys-license-recovery/SKILL.md) | 只恢复本机 `1055@localhost`，不改去连远程许可服务器 |
-| [verify-pyfluent-compat](.omp/skills/verify-pyfluent-compat/SKILL.md) | 验证 MCP 真实启动、工具面、只读状态、兼容报告与阶段隔离 |
-| [verify-recovery-safety](.omp/skills/verify-recovery-safety/SKILL.md) | 有界穷举验证恢复状态机的检查点、硬阻断、预算与残差恶化安全不变量 |
+### 运行期关键约定
 
-求解进行中只查 `session_status`。`get_monitors` 和 `interrupt_solver` 可以中途调用，其他求解器工具会返回 `operation_in_progress` 且不排队。Windows 中文环境下 Fluent 输出是 GBK。
+- **异步与长耗时操作**：客户端单次工具调用超时为 30 秒。求解进行中仅查询 `session_status`（`get_monitors` 与 `interrupt_solver` 支持中途调用）；其他求解器工具会立即返回 `operation_in_progress` 且不排队，完整回执落盘至 `receipts/*.json`。
+- **只读与落盘隔离**：源几何、网格、case/data 与 Workbench 工程始终只读；新运行统一写入 `projects/<slug>/runs/<case>-<task>-<MMDD-HHmm>/`。
+- **编码与安全红线**：Windows 中文环境下 Fluent transcript 为 GBK 编码，读取时勿按 UTF-8 硬解码。任何日志、证据、报告或提交中均**严禁**包含 `server-info`、许可证口令、`.mcp.json`、`.venv*` 或未脱敏算例数据。
 
-分享出去的应是源码、技能、模板和你有权给的证据。不应出现 `.mcp.json`、`.venv*`、真实算例、case/data/mesh、`server-info` 或许可证口令。
+### 仓库自检（面向贡献者）
+
+```powershell
+# 全仓自检
+.venv\Scripts\python.exe scripts\check_all.py
+
+# 仅运行静态检查与门禁（钩子 / CI 默认分组）
+.venv\Scripts\python.exe scripts\check_all.py --group static
+```
+
+---
 
 ## 许可与延伸阅读
 
-代码采用 [MIT License](LICENSE)。Ansys、PyFluent、PyVista、ParaView 遵循各自许可证，不随本仓库分发。
-
-- 概念：[docs/pyfluent-mcp-introduction.md](docs/pyfluent-mcp-introduction.md)
-- 工具契约：[mcp-compat/README.md](mcp-compat/README.md)
-- 操作边界：[AGENTS.md](AGENTS.md)
-- 上游文档：<https://fluent.docs.pyansys.com/version/stable/> 、<https://fluent-mcp.docs.pyansys.com/version/stable/>
-
-问题开在本仓库 Issue。附版本、`compatibility_report` 摘要和原始错误。不要粘贴 `server-info` 或许可证口令。
+- **开源协议**：本仓库源码采用 [MIT License](LICENSE)。Ansys、PyFluent、PyVista、ParaView 等第三方软件遵循各自许可证，不随本仓库分发。
+- **延伸文档**：
+  - 环境事实与硬边界：[AGENTS.md](AGENTS.md)
+  - MCP 工具契约与故障排查：[mcp-compat/README.md](mcp-compat/README.md)
+  - 平台架构与设计理念：[docs/pyfluent-mcp-introduction.md](docs/pyfluent-mcp-introduction.md)
+  - 上游官方文档：[PyFluent Docs](https://fluent.docs.pyansys.com/version/stable/) · [PyFluent-MCP Docs](https://fluent-mcp.docs.pyansys.com/version/stable/)
+- **问题反馈**：请在本仓库提交 Issue，附上系统/Ansys/Python 版本、`compatibility_report` 摘要与原始报错（注意脱敏，勿粘贴 `server-info` 或许可证口令）。
