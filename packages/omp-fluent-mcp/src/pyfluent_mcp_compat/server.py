@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import re
 from pathlib import Path
 import tempfile
 from typing import Any, Iterable, Optional
@@ -88,9 +89,79 @@ Async rule: client tool calls time out after 30 s. While a long operation is run
 
 Contract documentation resources (read on demand):
 - `omp://policy` (active policy mode `standard`|`strict` and tool profile `core`|`full`)
+- `omp://docs` (index: slugs, headings, char/token estimates for progressive reading)
+- `omp://docs/<slug>` (full document) and `omp://docs/<slug>/<section-anchor>` (one section)
 - `omp://docs/gates`, `omp://docs/modes`, `omp://docs/steps`, `omp://docs/templates`, `omp://docs/validator-map`
 - `fluent://pitfalls/catalog`, `fluent://workflow/phase`, `fluent://session/monitors/tail`
 """
+
+
+def _markdown_doc_sections(text: str) -> list[dict[str, Any]]:
+    """Split a markdown document into heading-level sections with stable anchors."""
+    lines = text.splitlines()
+    sections: list[dict[str, Any]] = []
+    index = 0
+    while index < len(lines):
+        match = re.match(r"^(#{1,6})\s+(.+?)\s*$", lines[index])
+        if not match:
+            index += 1
+            continue
+        level = len(match.group(1))
+        title = match.group(2).strip()
+        anchor = re.sub(r"[^a-z0-9]+", "-", title.lower()).strip("-") or f"section-{len(sections) + 1}"
+        end = index + 1
+        while end < len(lines):
+            next_match = re.match(r"^(#{1,6})\s+", lines[end])
+            if next_match and len(next_match.group(1)) <= level:
+                break
+            end += 1
+        body = "\n".join(lines[index:end]).strip()
+        sections.append(
+            {
+                "level": level,
+                "title": title,
+                "anchor": anchor,
+                "lines": end - index,
+                "chars": len(body),
+                "estimated_tokens": max(1, len(body) // 4),
+            }
+        )
+        index = end
+    return sections
+
+
+def _contract_doc_section(slug: str, anchor: str) -> str:
+    if slug not in _CONTRACT_DOC_SLUGS:
+        return (
+            f"# Unknown document `{slug}`\n\n"
+            f"Available documents: {', '.join(_CONTRACT_DOC_SLUGS)}\n"
+        )
+    path = _omp_contract_file(f"{slug}.md")
+    if not path.is_file():
+        return f"# {slug}\n\nContract document not found.\n"
+    text = path.read_text(encoding="utf-8")
+    wanted = anchor.strip().lower()
+    lines = text.splitlines()
+    sections = _markdown_doc_sections(text)
+    for section in sections:
+        if section["anchor"] != wanted:
+            continue
+        start = next(
+            i
+            for i, line in enumerate(lines)
+            if re.match(r"^#{1,6}\s+", line)
+            and re.sub(r"[^a-z0-9]+", "-", re.match(r"^#{1,6}\s+(.+?)\s*$", line).group(1).lower()).strip("-") == wanted
+        )
+        level = section["level"]
+        end = start + 1
+        while end < len(lines):
+            next_match = re.match(r"^(#{1,6})\s+", lines[end])
+            if next_match and len(next_match.group(1)) <= level:
+                break
+            end += 1
+        return "\n".join(lines[start:end]).strip() + "\n"
+    anchors = ", ".join(section["anchor"] for section in sections)
+    return f"# Section `{anchor}` not found in `{slug}`\n\nAvailable sections: {anchors}\n"
 
 #: Core tool profile (~27 tools) covering the full CFD lifecycle with minimal context cost.
 CORE_TOOL_PROFILE: frozenset[str] = frozenset({
@@ -631,6 +702,34 @@ class CompatSolveMCP(SolveMCP):
                 indent=2,
             )
 
+        @self.resource("omp://docs", mime_type="application/json")
+        def docs_index_resource() -> str:
+            """Index of contract docs with heading-level sections and token estimates."""
+            documents = []
+            for _slug in _CONTRACT_DOC_SLUGS:
+                path = _omp_contract_file(f"{_slug}.md")
+                if not path.is_file():
+                    continue
+                text = path.read_text(encoding="utf-8")
+                sections = _markdown_doc_sections(text)
+                documents.append(
+                    {
+                        "slug": _slug,
+                        "uri": f"omp://docs/{_slug}",
+                        "title": sections[0]["title"] if sections else _slug,
+                        "chars": len(text),
+                        "estimated_tokens": max(1, len(text) // 4),
+                        "sections": sections,
+                    }
+                )
+            return json.dumps(
+                {
+                    "docs": documents,
+                    "howto": "Read omp://docs/<slug> for the full document or omp://docs/<slug>/<anchor> for one section.",
+                },
+                indent=2,
+            )
+
         @self.resource("omp://policy", mime_type="application/json")
         def policy_resource() -> str:
             """Active governance policy mode, tool profile, enforced invariants, and contract doc URIs."""
@@ -645,9 +744,16 @@ class CompatSolveMCP(SolveMCP):
                         "owned session cleanup only; never kill unrelated processes or expose server-info credentials",
                     ],
                     "available_docs": [f"omp://docs/{slug}" for slug in _CONTRACT_DOC_SLUGS],
+                    "docs_index": "omp://docs",
+                    "docs_section_template": "omp://docs/{slug}/{anchor}",
                 },
                 indent=2,
             )
+
+        @self.resource("omp://docs/{slug}/{anchor}", mime_type="text/markdown")
+        def contract_doc_section_resource(slug: str, anchor: str) -> str:
+            """Read one heading section of a contract document on demand."""
+            return _contract_doc_section(slug, anchor)
 
         for _slug in _CONTRACT_DOC_SLUGS:
             def _make_doc_reader(doc_slug: str):

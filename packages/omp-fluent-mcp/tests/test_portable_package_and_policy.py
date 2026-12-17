@@ -217,6 +217,7 @@ class MCPInstructionsProfilesAndPolicyTests(unittest.IsolatedAsyncioTestCase):
         uris = {str(r.uri) for r in resources}
         for required in (
             "omp://policy",
+            "omp://docs",
             "omp://docs/gates",
             "omp://docs/modes",
             "omp://docs/steps",
@@ -233,6 +234,16 @@ class MCPInstructionsProfilesAndPolicyTests(unittest.IsolatedAsyncioTestCase):
 
         gates_res = await srv.read_resource("omp://docs/gates")
         self.assertIn("Environment", gates_res.contents[0].content)
+
+        docs_index = json.loads((await srv.read_resource("omp://docs")).contents[0].content)
+        gates_doc = next(doc for doc in docs_index["docs"] if doc["slug"] == "gates")
+        self.assertGreater(gates_doc["estimated_tokens"], 100)
+        self.assertTrue(gates_doc["sections"])
+        anchor = gates_doc["sections"][0]["anchor"]
+        section_res = await srv.read_resource(f"omp://docs/gates/{anchor}")
+        self.assertIn(gates_doc["sections"][0]["title"], section_res.contents[0].content)
+        missing = await srv.read_resource("omp://docs/gates/no-such-section")
+        self.assertIn("Available sections", missing.contents[0].content)
 
     async def test_tool_profiles_filter_visible_tools_cleanly(self) -> None:
         srv_full = CompatSolveMCP(policy="strict", tool_profile="full")
