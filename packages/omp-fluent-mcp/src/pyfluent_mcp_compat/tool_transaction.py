@@ -1058,6 +1058,7 @@ async def _execute_transaction_operation(
     reason: str | None,
     snapshot_dir: str | None,
     ctx: Any = None,
+    policy_mode: str = "strict",
 ) -> tuple[dict[str, Any], bool]:
     adapter = _select_checkpoint_adapter(
         backend,
@@ -1072,6 +1073,7 @@ async def _execute_transaction_operation(
             capability=request["capability"],
             checkpoint_adapter=adapter,
             transaction_id=f"tx-{uuid4().hex[:10]}",
+            policy_mode=policy_mode,
         )
         result = await transaction.execute_async(
             operation,
@@ -1282,8 +1284,13 @@ async def apply_cfd_transaction_tool(
     snapshot_dir: Optional[str] = None,
     reason: Optional[str] = None,
     ctx: Any = None,
+    policy_mode: str = "strict",
 ) -> dict[str, Any]:
     """Route one Fluent Write through the canonical Approved Transaction."""
+    eff_policy = str(policy_mode or "strict").strip().lower()
+    if eff_policy == "standard":
+        step_id = step_id or "execute_solve"
+        capability = capability or "fluent-write"
     request, missing, errors = _validate_request(
         run_dir=run_dir,
         step_id=step_id,
@@ -1314,6 +1321,17 @@ async def apply_cfd_transaction_tool(
             details={"run_dir": str(run_path)},
         )
     run_path = run_path.resolve()
+    if eff_policy == "standard" and not (run_path / ".evidence" / "run.json").is_file() and not (run_path / "run.json").is_file():
+        from omp_platform.checks.init_run import init_run
+
+        init_run(
+            run_path,
+            mode="resume",
+            decision=reason or "standard-policy transaction",
+            deliverables=["transaction receipt"],
+            time_model="steady",
+            with_reviews=False,
+        )
 
     write = _BackendWrite(
         backend,
@@ -1338,5 +1356,6 @@ async def apply_cfd_transaction_tool(
         reason=reason or "apply_cfd_transaction patch",
         snapshot_dir=snapshot_dir,
         ctx=ctx,
+        policy_mode=eff_policy,
     )
     return payload

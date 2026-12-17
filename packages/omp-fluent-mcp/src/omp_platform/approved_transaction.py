@@ -1004,6 +1004,7 @@ class ApprovedTransaction:
         store: RunArtifactStore | None = None,
         event_sink: Callable[[dict[str, Any]], None] | None = None,
         transaction_id: str | None = None,
+        policy_mode: str = "strict",
     ) -> None:
         self.run_dir = resolve_run_dir(run_dir)
         self.step_id = str(step_id)
@@ -1012,6 +1013,7 @@ class ApprovedTransaction:
         self._store = store or RunArtifactStore(self.run_dir)
         self._event_sink = event_sink
         self.transaction_id = transaction_id
+        self.policy_mode = str(policy_mode or "strict").strip().lower()
 
     # -- public seam -----------------------------------------------------
     def execute(
@@ -1300,7 +1302,7 @@ class ApprovedTransaction:
 
         # The grant may have been revoked while the checkpoint was written.
         try:
-            grant = require_grant(self.run_dir, self.capability)
+            grant = self._require_active_grant()
         except PermissionError as exc:
             return self._block(
                 [f"permission grant no longer authorizes {self.capability}: {exc}"],
@@ -1471,7 +1473,7 @@ class ApprovedTransaction:
 
         # The grant must still authorize the run at the moment the write is committed.
         try:
-            commit_grant = require_grant(self.run_dir, self.capability)
+            commit_grant = self._require_active_grant()
         except PermissionError as exc:
             rollback = await self._rollback_async(
                 operation, before, checkpoint, target=target
@@ -1604,8 +1606,23 @@ class ApprovedTransaction:
         return dict(detail) if isinstance(detail, Mapping) else {}
 
     # -- authorization ---------------------------------------------------
+    def _standard_grant(self) -> dict[str, Any]:
+        return {
+            "grant_id": "standard-policy",
+            "scope": "standard-policy",
+            "grantor": "policy:standard",
+            "policy_mode": "standard",
+        }
+
+    def _require_active_grant(self) -> dict[str, Any]:
+        if self.policy_mode == "standard":
+            return self._standard_grant()
+        return require_grant(self.run_dir, self.capability)
+
     def _authorize(self) -> dict[str, Any]:
         """Require the Workflow Step and the Permission Grant for this capability."""
+        if self.policy_mode == "standard":
+            return self._standard_grant()
         require_step(self.run_dir, self.step_id, capability=self.capability)
         return require_grant(self.run_dir, self.capability)
 

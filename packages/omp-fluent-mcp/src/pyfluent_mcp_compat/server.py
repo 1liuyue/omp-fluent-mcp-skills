@@ -51,9 +51,86 @@ from .tool_registry import (
 from .tools import companion_domain_tools
 from .upstream import register_solve_tools
 
-from omp_fluent_mcp._resources import data_file as _omp_data_file
+from omp_fluent_mcp._resources import (
+    contract_file as _omp_contract_file,
+    data_file as _omp_data_file,
+)
+from omp_fluent_mcp.config import resolve_policy_mode, resolve_tool_profile
 
 _PITFALLS_CATALOG_PATH = _omp_data_file("pitfalls.json")
+
+#: Concise self-describing instructions shipped with the MCP server so users
+#: without custom skills still know the four hard safety floors and tool map.
+SERVER_INSTRUCTIONS = """\
+Ansys Fluent 2024 R2 (v242) MCP server (`omp-fluent-mcp`).
+
+Enforced safety invariants (apply regardless of which skill or prompt is used):
+1. Source geometry, mesh, case, and data files are strictly read-only; write all outputs to a dedicated run directory.
+2. Direct `run_code` is disabled; every Fluent write must go through `apply_cfd_transaction` (checkpoint -> execute -> readback -> rollback on failure).
+3. Missing fields, failed loaders, and non-finite values (NaN/Inf) are never reported as zero or success.
+4. Only close sessions owned by this server (`disconnect`); never kill external Fluent processes or expose `server-info` credentials.
+
+Tool families:
+- Session & discovery: `connect`, `disconnect`, `session_status`, `solver_status`, `get_state`, `search_api`, `settings_outline`, `describe_path`, `summarize_setup`
+- Meshing: `meshing_status`, `mesh_quality`, `switch_to_solver`
+- Fields, monitors & flux: `get_field_data`, `compute_field_reduction`, `get_monitors`, `interrupt_solver`, `compute_flux_balance`, `compute_boundary_flux`
+- Offline & rendering (zero Fluent license): `inspect_saved_case`, `audit_step_geometry`, `audit_mesh_h5`, `render_case_figure`
+- Composite SOP audits: `cfd_preflight`, `cfd_audit_run`, `cfd_audit_figure`
+- Controlled writes: `apply_cfd_transaction`, `validate_code`
+
+Async rule: client tool calls time out after 30 s. While a long operation is running, poll `session_status` only (`operation=` and `state=`); other solver tools return `operation_in_progress`.
+
+Contract documentation resources (read on demand):
+- `omp://policy` (active policy mode `standard`|`strict` and tool profile `core`|`full`)
+- `omp://docs/gates`, `omp://docs/modes`, `omp://docs/steps`, `omp://docs/templates`, `omp://docs/validator-map`
+- `fluent://pitfalls/catalog`, `fluent://workflow/phase`, `fluent://session/monitors/tail`
+"""
+
+#: Core tool profile (~27 tools) covering the full CFD lifecycle with minimal context cost.
+CORE_TOOL_PROFILE: frozenset[str] = frozenset({
+    "apply_cfd_transaction",
+    "audit_mesh_h5",
+    "audit_step_geometry",
+    "cfd_audit_figure",
+    "cfd_audit_run",
+    "cfd_preflight",
+    "compute_boundary_flux",
+    "compute_field_reduction",
+    "compute_flux_balance",
+    "connect",
+    "describe_path",
+    "disconnect",
+    "get_field_data",
+    "get_monitors",
+    "get_state",
+    "inspect_saved_case",
+    "interrupt_solver",
+    "mesh_quality",
+    "meshing_status",
+    "render_case_figure",
+    "search_api",
+    "session_status",
+    "settings_outline",
+    "solver_status",
+    "summarize_setup",
+    "switch_to_solver",
+    "validate_code",
+})
+
+#: Administrative governance tools hidden from MCP under ``policy="standard"`` (still available via CLI or ``policy="strict"``).
+STRICT_ADMIN_TOOLS: frozenset[str] = frozenset({
+    "approve_gate",
+    "create_run",
+    "export_artifact",
+    "list_artifacts",
+    "promote_round",
+    "request_permission_grant",
+    "revoke_grant",
+    "set_workflow_phase",
+    "show_artifact",
+})
+
+_CONTRACT_DOC_SLUGS = ("gates", "modes", "steps", "templates", "validator-map")
 
 
 def _capability_description(spec: Any) -> str:
@@ -98,8 +175,16 @@ def set_workflow_phase_binding(server: "CompatSolveMCP"):
         server.enable(components={"tool"})
         all_tool_names = {t.name for t in await server.list_tools()}
         allowlist = WORKFLOW_PHASES[key]
-        if allowlist is not None:
-            to_disable = all_tool_names - set(allowlist)
+        profile_allowed = server._profile_allowed_tools()
+        effective_allowed: set[str] | None = None
+        if allowlist is not None and profile_allowed is not None:
+            effective_allowed = set(allowlist) & set(profile_allowed)
+        elif allowlist is not None:
+            effective_allowed = set(allowlist)
+        elif profile_allowed is not None:
+            effective_allowed = set(profile_allowed)
+        if effective_allowed is not None:
+            to_disable = all_tool_names - effective_allowed
             if to_disable:
                 server.disable(names=to_disable, components={"tool"})
         server._workflow_phase = key
@@ -161,6 +246,7 @@ def apply_cfd_transaction_binding(server: "CompatSolveMCP"):
             snapshot_dir=snapshot_dir,
             reason=reason,
             ctx=ctx,
+            policy_mode=server._policy_mode,
         )
         return result
 
@@ -256,18 +342,29 @@ def summarize_setup_binding(server: "CompatSolveMCP"):
 class CompatSolveMCP(SolveMCP):
     """Official SolveMCP with version-aware grounding and bounded comparison."""
 
-    def __init__(self, *, expose_tools: Iterable[str] | None = None, **kwargs: Any) -> None:
+    def __init__(
+        self,
+        *,
+        expose_tools: Iterable[str] | None = None,
+        policy: str | None = None,
+        tool_profile: str | None = None,
+        **kwargs: Any,
+    ) -> None:
         install_api_help_patch()
         validate_catalog_bindings()
         install_leaf_error_guard(receipt_guard)
         self._workflow_phase: str = "all"
+        self._policy_mode: str = resolve_policy_mode(policy, default="strict")
+        self._tool_profile: str = resolve_tool_profile(tool_profile, default="full")
         self._surface_registrations: set[str] = set()
         backends = kwargs.pop("backends", None) or {"pyfluent": CompatPyFluentBackend()}
+        kwargs.setdefault("instructions", SERVER_INSTRUCTIONS)
         super().__init__(expose_tools=expose_tools, backends=backends, **kwargs)
         self._register_phase_and_transaction_tools()
         self._register_compat_resources()
         self._validate_surface_bindings()
         self._ensure_error_output_schemas()
+        self._apply_profile_visibility()
         # Advertise the real surface on every backend so session_status answers
         # "what can this server do" without a second tools/list handshake. The
         # inventory is projected from the same bindings the tools are registered
@@ -459,6 +556,38 @@ class CompatSolveMCP(SolveMCP):
         set_resolved_annotations(guarded, annotations)
         self.tool(name=name, description=spec.description)(guarded)
 
+    def _all_registered_tool_names(self) -> set[str]:
+        """Return every tool name registered on this server (upstream + companion + server)."""
+        names = set(self._surface_registrations)
+        provider = getattr(self, "_local_provider", None)
+        components = getattr(provider, "_components", None)
+        if isinstance(components, dict):
+            for key, comp in components.items():
+                if str(key).startswith("tool:"):
+                    tname = getattr(comp, "name", None)
+                    if isinstance(tname, str) and tname:
+                        names.add(tname)
+        return names
+
+    def _profile_allowed_tools(self) -> frozenset[str] | None:
+        """Return the tool allowlist imposed by ``tool_profile`` and ``policy_mode``, or None for all."""
+        if self._tool_profile == "core":
+            allowed = CORE_TOOL_PROFILE
+            if self._policy_mode == "standard":
+                allowed = allowed - STRICT_ADMIN_TOOLS
+            return allowed
+        if self._policy_mode == "standard":
+            return frozenset(self._all_registered_tool_names()) - STRICT_ADMIN_TOOLS
+        return None
+
+    def _apply_profile_visibility(self) -> None:
+        allowed = self._profile_allowed_tools()
+        if allowed is None:
+            return
+        to_disable = self._all_registered_tool_names() - set(allowed)
+        if to_disable:
+            self.disable(names=to_disable, components={"tool"})
+
     def _register_phase_and_transaction_tools(self) -> None:
         self._register_server_binding("set_workflow_phase")
         self._register_server_binding("apply_cfd_transaction")
@@ -498,15 +627,49 @@ class CompatSolveMCP(SolveMCP):
 
         @self.resource("fluent://workflow/phase", mime_type="application/json")
         def workflow_phase_resource() -> str:
-            """Active workflow phase, allowed phases, and warm worker pool telemetry."""
+            """Active workflow phase, policy mode, tool profile, and warm worker pool telemetry."""
             return json.dumps(
                 {
                     "active_phase": self._workflow_phase,
+                    "policy_mode": self._policy_mode,
+                    "tool_profile": self._tool_profile,
                     "allowed_phases": sorted(WORKFLOW_PHASES),
                     "worker_pool": get_worker_pool().stats(),
                 },
                 indent=2,
             )
+
+        @self.resource("omp://policy", mime_type="application/json")
+        def policy_resource() -> str:
+            """Active governance policy mode, tool profile, enforced invariants, and contract doc URIs."""
+            return json.dumps(
+                {
+                    "policy_mode": self._policy_mode,
+                    "tool_profile": self._tool_profile,
+                    "enforced_invariants": [
+                        "read-only source geometry/mesh/case/data",
+                        "writes isolated to a run directory via apply_cfd_transaction (checkpoint -> readback -> rollback)",
+                        "non-finite or missing field data never reported as zero or success",
+                        "owned session cleanup only; never kill unrelated processes or expose server-info credentials",
+                    ],
+                    "available_docs": [f"omp://docs/{slug}" for slug in _CONTRACT_DOC_SLUGS],
+                },
+                indent=2,
+            )
+
+        for _slug in _CONTRACT_DOC_SLUGS:
+            def _make_doc_reader(doc_slug: str):
+                def _read_doc() -> str:
+                    path = _omp_contract_file(f"{doc_slug}.md")
+                    if path.is_file():
+                        return path.read_text(encoding="utf-8")
+                    return f"# {doc_slug}\n\nContract document not found.\n"
+
+                _read_doc.__name__ = f"omp_doc_{doc_slug.replace('-', '_')}"
+                _read_doc.__doc__ = f"Canonical contract document: {doc_slug}.md"
+                return _read_doc
+
+            self.resource(f"omp://docs/{_slug}", mime_type="text/markdown")(_make_doc_reader(_slug))
 
     def tool_annotations_for(self, tool_name: str | None) -> dict[str, bool] | None:
         """Return truthful behavior hints, overrides first.
@@ -742,12 +905,14 @@ def _parser() -> argparse.ArgumentParser:
     parser.add_argument("--transport", choices=("stdio", "http"), default="stdio")
     parser.add_argument("--host", default="127.0.0.1")
     parser.add_argument("--port", type=int, default=8000)
+    parser.add_argument("--policy", choices=("standard", "strict"), default=None)
+    parser.add_argument("--tool-profile", choices=("core", "full"), default=None)
     return parser
 
 
 def launcher(argv: list[str] | None = None) -> None:
     args = _parser().parse_args(argv)
-    server = CompatSolveMCP()
+    server = CompatSolveMCP(policy=args.policy, tool_profile=args.tool_profile)
     if args.transport == "stdio":
         server.run(transport="stdio")
     else:

@@ -234,12 +234,19 @@ def check_local_flexnet_daemon(
     """Lightweight preflight check confirming local FlexNet ``ansyslmd: UP`` before batch runs."""
     exe: Path | None = Path(lmutil_path) if lmutil_path is not None else None
     if exe is None:
+        roots: list[Path] = []
+        try:
+            from omp_fluent_mcp.config import detect_ansys_install_parent
+
+            detected_parent = detect_ansys_install_parent()
+            if detected_parent is not None:
+                roots.append(detected_parent)
+        except Exception:
+            pass
         awp = os.environ.get("AWP_ROOT242") or os.environ.get("AWP_ROOT241")
-        roots = []
         if awp:
-            p = Path(awp)
+            p = Path(awp.strip().strip('"'))
             roots.append(p.parent if re.fullmatch(r"v\d{3}", p.name, re.IGNORECASE) else p)
-        roots.extend([Path(r"D:\Program Files\ANSYS Inc"), Path(r"C:\Program Files\ANSYS Inc")])
         for r in roots:
             cand = r / "Shared Files" / "fnp" / "winx64" / "lmutil.exe"
             if cand.is_file():
