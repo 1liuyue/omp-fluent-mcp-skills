@@ -15,7 +15,7 @@ for path in (ROOT, ROOT / "packages" / "omp-fluent-mcp" / "src"):
 from omp_platform.checks.evidence_checks.setup_plausibility import assert_setup_allows_iteration  # noqa: E402
 from omp_platform.checks.init_run import init_run  # noqa: E402
 from omp_platform.evidence_io import RunArtifactStore  # noqa: E402
-from omp_platform.l4a_gate_plan import build_l4a_gate_plan  # noqa: E402
+from omp_platform.l4a_artifacts import build_l4a_gate_plan  # noqa: E402
 from omp_platform.yplus_audit import audit_yplus_arrays  # noqa: E402
 from pyfluent_mcp_compat._tool_catalog import CATALOG_BY_NAME  # noqa: E402
 from pyfluent_mcp_compat.tool_registry import phases_for  # noqa: E402

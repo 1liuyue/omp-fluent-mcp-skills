@@ -1171,24 +1171,39 @@ def _fetch_2d_cff_vtk(case_path: Path, data_path: Path, scene: dict) -> list[dic
     return payloads
 
 
+class _FieldSource:
+    """Extraction seam with two adapters: FileSession and 2D CFF VTK+h5py fallback."""
+
+    def __init__(self, case_path: Path, data_path: Path):
+        self.case_path = case_path
+        self.data_path = data_path
+        self.use_2d_fallback = _is_2d_cff_case(case_path)
+        if self.use_2d_fallback:
+            self.module = None
+            self.field_data = None
+        else:
+            self.module = contract()
+            self.field_data = open_session(case_path, data_path).fields.field_data
+
+    def fetch(self, scene: dict) -> list[dict]:
+        if self.use_2d_fallback:
+            return _fetch_2d_cff_vtk(self.case_path, self.data_path, scene)
+        known(self.field_data, scene)
+        return fetch(self.field_data, scene, self.module)
+
+
 def cmd_extract(args: argparse.Namespace) -> int:
     case_path, data_path = inputs(args.case, args.data)
-    module = contract()
     scenes = json.loads(Path(args.scene).read_text(encoding="utf-8"))
     out = Path(args.out).expanduser().resolve()
     out.mkdir(parents=True, exist_ok=True)
-    use_2d_fallback = _is_2d_cff_case(case_path)
-    field_data = None if use_2d_fallback else open_session(case_path, data_path).fields.field_data
+    source = _FieldSource(case_path, data_path)
     entries = []
     for scene in scenes:
         if scene["kind"] == "stack":
             entries.append({"scene": dict(scene), "surfaces": []})
             continue
-        if use_2d_fallback:
-            payloads = _fetch_2d_cff_vtk(case_path, data_path, scene)
-        else:
-            known(field_data, scene)
-            payloads = fetch(field_data, scene, module)
+        payloads = source.fetch(scene)
         records = []
         for payload in payloads:
             record = payload["record"]
@@ -1199,7 +1214,7 @@ def cmd_extract(args: argparse.Namespace) -> int:
         entries.append({"scene": dict(scene), "surfaces": records})
     route = (
         "vtkFLUENTCFFReader + h5py 2D fallback (FileSession lacks 2D reshape)"
-        if use_2d_fallback
+        if source.use_2d_fallback
         else "ansys-fluent-core FileSession batch field_data"
     )
     manifest = {
@@ -1281,10 +1296,8 @@ def _resolve_anim_frame_npzs(frame: dict, base: Path, scene: dict, idx: int, cac
         return [p], str(p)
     if frame.get("case") and frame.get("data"):
         case_path, data_path = inputs(str(frame["case"]), str(frame["data"]))
-        module = contract()
-        field_data = open_session(case_path, data_path).fields.field_data
-        known(field_data, scene)
-        payloads = fetch(field_data, scene, module)
+        source = _FieldSource(case_path, data_path)
+        payloads = source.fetch(scene)
         cache_dir.mkdir(parents=True, exist_ok=True)
         paths = []
         for payload in payloads:

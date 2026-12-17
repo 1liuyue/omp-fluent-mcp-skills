@@ -2,11 +2,13 @@
 from __future__ import annotations
 
 from pathlib import Path
-from typing import Any
+from typing import Any, Mapping
 
 from .evidence_io import RunArtifactStore
 from .human_summary import refresh_human_views
-from .verdicts import UNKNOWN
+from .verdicts import EVIDENCE_COMPLETE, FAIL, NOT_APPLICABLE, UNKNOWN
+
+from .checks import gate_projection
 
 L4A_RECEIPT_SCHEMA_VERSION = "l4a-evidence-receipt/1"
 
@@ -241,6 +243,144 @@ def read_l4a_receipt(
     )
 
 
+def l4a_envelope(payload: Mapping[str, Any]) -> dict[str, Any]:
+    """Project one stable L4a envelope onto the fields gate policy consumes."""
+    status = str(payload.get("evidence_status") or payload.get("status") or UNKNOWN)
+    confidence = payload.get("confidence")
+    level = str(confidence.get("level") or "") if isinstance(confidence, dict) else ""
+    sensitivity = payload.get("sensitivity")
+    sensitivity_only = bool(
+        isinstance(sensitivity, dict) and sensitivity.get("sensitivity_only") is True
+    )
+    rollback = payload.get("rollback")
+    target = str(rollback.get("target") or "") if isinstance(rollback, dict) else ""
+    reason = str(rollback.get("reason") or "") if isinstance(rollback, dict) else ""
+    return {
+        "status": status,
+        "confidence_level": level,
+        "sensitivity_only": sensitivity_only,
+        "rollback_target": target,
+        "rollback_reason": reason,
+        "rollback_required": target == "L0",
+    }
+
+
+def l4a_call_envelope(
+    receipt: Mapping[str, Any], *, call_status: str = "ok"
+) -> dict[str, Any]:
+    """Return the call/evidence status pair and locator for one L4a receipt."""
+    return {
+        "call_status": str(call_status),
+        "evidence_status": l4a_envelope(receipt)["status"],
+        "receipt_locator": receipt.get("locator"),
+    }
+
+
+def l4a_verdict(payload: Mapping[str, Any], *, rollback_blocks: bool = False) -> tuple[str, dict[str, Any]]:
+    """Project an L4a envelope to a gate verdict; an L0 rollback can force FAIL."""
+    envelope = l4a_envelope(payload)
+    verdict = EVIDENCE_COMPLETE if envelope["status"] in {EVIDENCE_COMPLETE, "WARN"} else envelope["status"]
+    if verdict not in {EVIDENCE_COMPLETE, FAIL, UNKNOWN, NOT_APPLICABLE}:
+        verdict = UNKNOWN
+    if rollback_blocks and envelope["rollback_required"]:
+        return FAIL, envelope
+    return gate_projection.weaken_verdict(verdict, envelope), envelope
+
+
+_OBSERVED = {"value": None, "units": "", "window": "artifact"}
+_VERDICT_RANK = {
+    gate_projection.FAIL: 3,
+    gate_projection.UNKNOWN: 2,
+    gate_projection.EVIDENCE_COMPLETE: 1,
+    gate_projection.NOT_APPLICABLE: 0,
+}
+
+
+def _merge(plan: dict[str, dict[str, Any]], gate: str, spec: dict[str, Any]) -> None:
+    """Merge two projections of one gate: strongest verdict wins, evidence unions."""
+    previous = plan.get(gate)
+    if previous is None:
+        plan[gate] = spec
+        return
+    if _VERDICT_RANK.get(spec["verdict"], 1) > _VERDICT_RANK.get(previous["verdict"], 1):
+        previous["verdict"] = spec["verdict"]
+    reasons = [item for item in (previous["reason"], spec["reason"]) if item]
+    previous["reason"] = "; ".join(dict.fromkeys(reasons))
+    previous["evidence"] = list(dict.fromkeys([*previous["evidence"], *spec["evidence"]]))
+    previous["criteria"] = list(dict.fromkeys([*previous["criteria"], *spec["criteria"]]))
+    previous["observed"] = previous["observed"] or spec["observed"]
+    envelope = spec.get("envelope")
+    old_envelope = previous.get("envelope")
+    if isinstance(envelope, dict) and not isinstance(old_envelope, dict):
+        previous["envelope"] = envelope
+
+
+def _spec(verdict: str, reason: str, evidence: list[str],
+          envelope: dict[str, Any] | None = None) -> dict[str, Any]:
+    return {
+        "verdict": verdict,
+        "reason": reason,
+        "evidence": evidence,
+        "observed": dict(_OBSERVED),
+        "criteria": [],
+        "envelope": envelope,
+    }
+
+
+def build_l4a_gate_plan(run_dir: str | Path) -> dict[str, dict[str, Any]]:
+    """Return gate specs for every valid L4a artifact present in the run."""
+    store = RunArtifactStore(run_dir)
+    plan: dict[str, dict[str, Any]] = {}
+    present: list[str] = []
+    rollbacks: list[tuple[str, dict[str, Any]]] = []
+
+    for filename, spec in gate_projection.L4A_GATE_TABLE.items():
+        if spec.get("reserved"):
+            continue
+        relative = f"derived/{filename}"
+        payload = read_l4a_receipt(store.run_dir, filename)
+        if payload is None:
+            continue
+        present.extend([spec["evidence"], relative])
+        owner = spec["gate"]
+        verdict, envelope = l4a_verdict(
+            payload, rollback_blocks=bool(spec["rollback_delivery"])
+        )
+        status = envelope["status"]
+        if envelope["rollback_required"]:
+            rollbacks.append((filename, envelope))
+            detail = envelope["rollback_reason"] or "no reason recorded"
+            reason = f"L4a artifact {filename} requires rollback to L0: {detail}."
+        elif verdict == gate_projection.UNKNOWN and status == "WARN":
+            reason = (
+                f"L4a artifact {filename} reported status={status} with weak confidence "
+                f"or sensitivity-only evidence and cannot close {owner}."
+            )
+        else:
+            reason = f"L4a artifact {filename} reported status={status}."
+        if verdict == gate_projection.EVIDENCE_COMPLETE and not store.path_for(spec["evidence"]).is_file():
+            verdict = gate_projection.UNKNOWN
+            reason = (
+                f"L4a artifact {filename} exists but canonical evidence {spec['evidence']} "
+                f"is absent; {owner} cannot close."
+            )
+        _merge(plan, owner, _spec(verdict, reason,
+                                  list(dict.fromkeys([spec["evidence"], relative])), envelope))
+
+    if rollbacks:
+        evidence = list(dict.fromkeys([*gate_projection.DELIVERY_EVIDENCE, *present]))
+        names = ", ".join(filename for filename, _ in rollbacks)
+        reasons = "; ".join(env["rollback_reason"] for _, env in rollbacks if env["rollback_reason"])
+        reason = (
+            f"L4a rollback to L0 from {names} requires rollback or a named FAIL-ACCEPTED decision"
+            + (f": {reasons}" if reasons else "")
+            + "."
+        )
+        _merge(plan, "delivery", _spec(gate_projection.FAIL, reason, evidence))
+
+    return plan
+
+
 __all__ = [
     "L4A_RECEIPT_SCHEMA_VERSION",
     "L4A_PRODUCER_ARTIFACTS",
@@ -249,4 +389,8 @@ __all__ = [
     "commit_l4a_receipt",
     "adapt_legacy_l4a_receipt",
     "read_l4a_receipt",
+    "l4a_envelope",
+    "l4a_call_envelope",
+    "l4a_verdict",
+    "build_l4a_gate_plan",
 ]

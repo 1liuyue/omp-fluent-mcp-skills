@@ -15,7 +15,7 @@ import sys
 from typing import Any, Mapping, Sequence
 
 from .evidence_io import RunArtifactStore
-from .l4a_projection import l4a_envelope
+from .l4a_artifacts import l4a_envelope
 from .signoff import validate_signoff
 from .verdicts import (
     ACCEPTED_VERDICT,

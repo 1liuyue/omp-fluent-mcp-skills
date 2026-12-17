@@ -25,7 +25,7 @@ ensure_workspace_on_path()
 from omp_platform.autopilot import evaluate_transcript_and_plan
 from omp_platform.field_validation import validate_field_vs_cfd
 from omp_platform.gci_sensitivity import compute_gci, rank_sensitivity
-from omp_platform.l4a_projection import l4a_call_envelope
+from omp_platform.l4a_artifacts import l4a_call_envelope
 from omp_platform.monitor_audit import audit_monitor_file
 from omp_platform.operating_point import convert_and_crosscheck
 from omp_platform.physics_oracle import run_oracle
