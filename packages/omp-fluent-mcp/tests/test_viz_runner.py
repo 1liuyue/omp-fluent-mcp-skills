@@ -272,6 +272,37 @@ def main(argv=None):
         self.assertTrue(qc["in_plane"])
         self.assertEqual(qc["shading_mode"], "smooth-nodal (area-weighted cell-to-point)")
 
+    def test_animation_frame_uses_2d_cff_fallback(self):
+        import h5py
+        from unittest.mock import patch
+
+        from omp_platform.render import fluent_viz_worker as worker
+
+        with tempfile.TemporaryDirectory() as directory:
+            base = Path(directory)
+            cas2d = base / "channel_2d.cas.h5"
+            with h5py.File(cas2d, "w") as f:
+                f.create_dataset("meshes/1/nodes/coords/1", data=np.zeros((6, 2), dtype=float))
+            dat2d = base / "channel_2d.dat.h5"
+            dat2d.write_bytes(b"")
+            scene = {"name": "anim", "kind": "contour", "field": "pressure"}
+            payload = [
+                {
+                    "record": {"surface": "2d-domain"},
+                    "arrays": {"values": np.array([1.0, 2.0], dtype=float)},
+                }
+            ]
+            with patch.object(worker, "_fetch_2d_cff_vtk", return_value=payload) as fallback, patch.object(
+                worker, "open_session", side_effect=AssertionError("FileSession must not be used for 2D CFF")
+            ):
+                paths, source_label = worker._resolve_anim_frame_npzs(
+                    {"case": str(cas2d), "data": str(dat2d)}, base, scene, 0, base / "cache"
+                )
+            fallback.assert_called_once()
+            self.assertEqual(source_label, "channel_2d.cas.h5 / channel_2d.dat.h5")
+            self.assertEqual(len(paths), 1)
+            self.assertTrue(paths[0].is_file())
+
     def test_2d_cff_detection_and_scalar_reader(self):
         import h5py
 

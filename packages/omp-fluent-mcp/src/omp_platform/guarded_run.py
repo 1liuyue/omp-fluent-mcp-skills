@@ -1693,7 +1693,7 @@ class GuardedFluentRun:
             ["run.json", "events.jsonl", "gates.json", "outputs.json"],
         )
 
-        from .l4a_gate_plan import build_l4a_gate_plan
+        from .l4a_artifacts import build_l4a_gate_plan
         for name, spec in build_l4a_gate_plan(self.run_dir).items():
             if name == "wall_resolution" and self._wall_yplus_done:
                 continue

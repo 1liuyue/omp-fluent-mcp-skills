@@ -23,7 +23,7 @@ from omp_platform.l4a_artifacts import (  # noqa: E402
     RESERVED_L4A_ARTIFACTS,
     read_l4a_receipt,
 )
-from omp_platform.l4a_gate_plan import build_l4a_gate_plan  # noqa: E402
+from omp_platform.l4a_artifacts import build_l4a_gate_plan  # noqa: E402
 from omp_platform.yplus_audit import audit_yplus_arrays  # noqa: E402
 
 ENVELOPE_KEYS = {

@@ -17,7 +17,7 @@ from omp_platform import verdicts  # noqa: E402
 CRITICAL_FILES = (
     "packages/omp-fluent-mcp/src/omp_platform/gate_evaluator.py",
     "packages/omp-fluent-mcp/src/omp_platform/human_summary.py",
-    "packages/omp-fluent-mcp/src/omp_platform/l4a_gate_plan.py",
+    "packages/omp-fluent-mcp/src/omp_platform/l4a_artifacts.py",
     "packages/omp-fluent-mcp/src/omp_platform/guarded_run.py",
     "packages/omp-fluent-mcp/src/omp_platform/step_audit.py",
 )

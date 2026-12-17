@@ -25,8 +25,7 @@ for path in (
 from omp_platform.checks.init_run import init_run  # noqa: E402
 from omp_platform.evidence_io import RunArtifactStore  # noqa: E402
 from omp_platform.human_summary import render_human_summary  # noqa: E402
-from omp_platform.l4a_gate_plan import build_l4a_gate_plan  # noqa: E402
-from omp_platform.l4a_projection import l4a_envelope  # noqa: E402
+from omp_platform.l4a_artifacts import build_l4a_gate_plan, l4a_envelope  # noqa: E402
 from pyfluent_mcp_compat.sop_tools import (  # noqa: E402
     audit_yplus_distribution_tool,
     compute_gci_sensitivity_tool,

@@ -7,7 +7,7 @@ from pathlib import Path
 
 from omp_platform.field_validation import validate_field_vs_cfd
 from omp_platform.gci_sensitivity import compute_gci
-from omp_platform.l4a_gate_plan import build_l4a_gate_plan
+from omp_platform.l4a_artifacts import build_l4a_gate_plan
 from omp_platform.yplus_audit import audit_yplus_arrays
 
 

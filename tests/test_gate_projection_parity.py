@@ -38,8 +38,7 @@ from omp_platform.checks.gate_projection import (  # noqa: E402
     project,
     weaken_verdict,
 )
-from omp_platform.l4a_artifacts import adapt_legacy_l4a_receipt  # noqa: E402
-from omp_platform.l4a_projection import l4a_envelope, l4a_verdict  # noqa: E402
+from omp_platform.l4a_artifacts import adapt_legacy_l4a_receipt, l4a_envelope, l4a_verdict  # noqa: E402
 from omp_platform.checks.gate_table import default_contract  # noqa: E402
 from omp_platform.checks.init_run import init_run  # noqa: E402
 from omp_platform.evidence_io import RunArtifactStore  # noqa: E402
@@ -48,7 +47,7 @@ from omp_platform.gate_evaluator import (  # noqa: E402
     project_run_gates,
     read_gate_state,
 )
-from omp_platform.l4a_gate_plan import build_l4a_gate_plan  # noqa: E402
+from omp_platform.l4a_artifacts import build_l4a_gate_plan  # noqa: E402
 from omp_platform.signoff import build_signoff  # noqa: E402
 
 
