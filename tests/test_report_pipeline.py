@@ -10,11 +10,12 @@ import unittest
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-SCRIPTS = ROOT / ".omp" / "skills" / "fluent-sim-flow" / "scripts"
+SCRIPTS = ROOT / "packages" / "omp-fluent-mcp" / "src" / "omp_platform" / "checks"
 VALIDATE = SCRIPTS / "validate_run.py"
 SUMMARY = SCRIPTS / "run_summary.py"
 BUILD = SCRIPTS / "build_report.py"
-LINT = SCRIPTS / "lint.py"
+LINT = ROOT / ".omp" / "skills" / "fluent-sim-flow" / "scripts" / "lint.py"
+SKILL_PACKAGE = LINT.parents[1]
 
 
 def _run(*args: str, timeout: int = 60) -> subprocess.CompletedProcess:
@@ -166,11 +167,11 @@ class LintTests(unittest.TestCase):
     def test_nested_script_counts_against_the_budget(self):
         with tempfile.TemporaryDirectory() as directory:
             copy = Path(directory) / "fluent-sim-flow"
-            shutil.copytree(SCRIPTS.parent, copy, ignore=shutil.ignore_patterns("__pycache__"))
+            shutil.copytree(SKILL_PACKAGE, copy, ignore=shutil.ignore_patterns("__pycache__"))
             budget_path = copy / "budget.json"
             budget_doc = json.loads(budget_path.read_text(encoding="utf-8"))
             budget_cap = int(budget_doc["limits"]["max_script_lines_total"])
-            (copy / "scripts" / "evidence_checks" / "oversized.py").write_text(
+            (copy / "scripts" / "oversized.py").write_text(
                 "# counted as skill source\n" * (budget_cap + 100), encoding="utf-8"
             )
             proc = _run(str(copy / "scripts" / "lint.py"))

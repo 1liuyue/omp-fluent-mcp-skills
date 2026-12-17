@@ -1,7 +1,7 @@
 """Controlled finite-step convergence recovery state machine.
 
-Composes ``scripts/fluent_error_locator.py`` (M2 fault detection) with
-``scripts/solver_event_logger.py`` (append-only ``events.jsonl``), enforcing
+Composes ``omp_platform.fluent_error_locator`` (M2 fault detection) with
+``omp_platform.solver_event_logger`` (append-only ``events.jsonl``), enforcing
 AGENTS.md hard boundaries:
 - Never auto-tune on license errors, negative cell volume, or invalid wall y*.
 - Never proceed without a saved checkpoint.
@@ -18,9 +18,9 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Callable
 
-from .fluent_error_locator import _load_diagnose_module, locate_errors
-from .solver_event_logger import SolverEventLogger
-from .evidence_io import RunArtifactStore, atomic_write_json
+from omp_platform.fluent_error_locator import _load_diagnose_module, locate_errors
+from omp_platform.solver_event_logger import SolverEventLogger
+from omp_platform.evidence_io import RunArtifactStore, atomic_write_json
 
 RECOVERY_PLAN_LOCATOR = "derived/recovery_plan.json"
 RECOVERY_PLAN_ID = "recovery_plan"

@@ -12,13 +12,13 @@ import unittest
 from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[1]
-for path in (ROOT, ROOT / "mcp-compat" / "src", ROOT / ".omp" / "skills" / "fluent-sim-flow" / "scripts"):
+for path in (ROOT, ROOT / "packages" / "omp-fluent-mcp" / "src"):
     if str(path) not in sys.path:
         sys.path.insert(0, str(path))
 
-from gate_projection import BLOCKER_CODE  # noqa: E402
-from gate_table import STEPS_PATH, default_contract  # noqa: E402
-from validate_run import Validator  # noqa: E402
+from omp_platform.checks.gate_projection import BLOCKER_CODE  # noqa: E402
+from omp_platform.checks.gate_table import STEPS_PATH, default_contract  # noqa: E402
+from omp_platform.checks.validate_run import Validator  # noqa: E402
 from omp_platform.evidence_io import RunArtifactStore, RunLayout  # noqa: E402
 from omp_platform.permission_grant import load_grant, validate_grant  # noqa: E402
 from omp_platform.signoff import validate_signoff  # noqa: E402

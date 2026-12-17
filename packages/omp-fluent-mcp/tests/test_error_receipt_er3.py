@@ -25,13 +25,13 @@ import unittest
 from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[3]
-SCRIPTS = ROOT / ".omp" / "skills" / "fluent-sim-flow" / "scripts"
+SCRIPTS = ROOT / "packages" / "omp-fluent-mcp" / "src"
 SRC = ROOT / "packages" / "omp-fluent-mcp" / "src"
 for _path in (ROOT, SCRIPTS, SRC):
     if str(_path) not in sys.path:
         sys.path.insert(0, str(_path))
 
-from init_run import init_run  # noqa: E402
+from omp_platform.checks.init_run import init_run  # noqa: E402
 from omp_platform.artifact_views import list_artifacts  # noqa: E402
 from omp_platform.evidence_io import RunArtifactStore  # noqa: E402
 from omp_platform.permission_grant import create_grant  # noqa: E402

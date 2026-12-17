@@ -18,7 +18,7 @@ Operate in the fresh isolated context required by `README.md`, with a model dist
 ## Hard Rules
 - **Never** execute `run_code` or touch the live Fluent session directly.
 - Route every failure through `.omp/skills/fluent-sim-flow/references/recovery.md` using structured signatures from `derived/transcript_diagnosis.json`.
-- `.omp/skills/fluent-sim-flow/scripts/corrector_ledger.py` only summarizes past `reviews/04-correction-*` handoffs (signature → action → status) as a hint. `references/recovery.md` remains the only recovery authority. The single-variable rule is unchanged.
+- `python -m omp_platform.checks.corrector_ledger` only summarizes past `reviews/04-correction-*` handoffs (signature → action → status) as a hint. `references/recovery.md` remains the only recovery authority. The single-variable rule is unchanged.
 - **Escalation boundary**: if root cause is geometry, mesh quality (`negative_cell_volume`), boundary condition, physical model, or license/resource failure, **do not tune numerics** — emit `verdict="escalate"`, record `status="escalated-to-human"` in `decisions`, and return to Frame for human approval.
 - Every proposed snippet must pass `validate_code`.
 

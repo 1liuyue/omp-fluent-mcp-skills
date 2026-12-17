@@ -14,12 +14,12 @@ import unittest
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-SCRIPTS = ROOT / ".omp" / "skills" / "fluent-sim-flow" / "scripts"
+SCRIPTS = ROOT / "packages" / "omp-fluent-mcp" / "src"
 for path in (ROOT, SCRIPTS):
     if str(path) not in sys.path:
         sys.path.insert(0, str(path))
 
-from evidence_checks.convergence import SOLVE_OUTCOMES, adjudicate_rows, parse_residual_table  # noqa: E402
+from omp_platform.checks.evidence_checks.convergence import SOLVE_OUTCOMES, adjudicate_rows, parse_residual_table  # noqa: E402
 from omp_platform import autopilot, transcript_core  # noqa: E402
 from omp_platform.convergence_verdict import (  # noqa: E402
     evaluate_live_convergence,
@@ -60,7 +60,7 @@ def _without_clock(payload: dict) -> dict:
 
 class M7KernelWiringTests(unittest.TestCase):
     def test_M7_production_facade_calls_portable_kernel(self) -> None:
-        import evidence_checks.convergence as kernel
+        import omp_platform.checks.evidence_checks.convergence as kernel
         import omp_platform.convergence_verdict as facade
 
         self.assertIn("evidence_checks/convergence.py", Path(kernel.__file__).as_posix())
@@ -283,7 +283,7 @@ class M9TranscriptCoreTests(unittest.TestCase):
         self.assertIn(monitor_report["solve_outcome"], SOLVE_OUTCOMES)
 
     def test_M9_transcript_core_decodes_gbk_and_arbitrary_equations(self) -> None:
-        import evidence_checks.convergence as kernel
+        import omp_platform.checks.evidence_checks.convergence as kernel
 
         self.assertIs(transcript_core._kernel_rows, kernel.parse_residual_table)
         self.assertIs(transcript_core._kernel_decode, kernel.decode_transcript_bytes)

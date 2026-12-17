@@ -7,11 +7,11 @@ import tempfile
 import unittest
 from pathlib import Path
 
-SCRIPTS = Path(__file__).resolve().parents[1] / "scripts"
+SCRIPTS = Path(__file__).resolve().parents[4] / "packages" / "omp-fluent-mcp" / "src"
 if str(SCRIPTS) not in sys.path:
     sys.path.insert(0, str(SCRIPTS))
 
-from init_run import init_run  # noqa: E402
+from omp_platform.checks.init_run import init_run  # noqa: E402
 
 
 class InitRunTest(unittest.TestCase):
@@ -38,7 +38,7 @@ class InitRunTest(unittest.TestCase):
             self.assertEqual(summary["inputs_recorded"], 1)
 
             proc = subprocess.run(
-                [sys.executable, str(SCRIPTS / "validate_run.py"), str(run_dir)],
+                [sys.executable, str(SCRIPTS / "omp_platform" / "checks" / "validate_run.py"), str(run_dir)],
                 capture_output=True,
                 text=True,
                 encoding="utf-8",
@@ -77,7 +77,7 @@ class InitRunTest(unittest.TestCase):
 
             def codes() -> list[str]:
                 proc = subprocess.run(
-                    [sys.executable, str(SCRIPTS / "validate_run.py"), str(run_dir)],
+                    [sys.executable, str(SCRIPTS / "omp_platform" / "checks" / "validate_run.py"), str(run_dir)],
                     capture_output=True,
                     text=True,
                     encoding="utf-8",

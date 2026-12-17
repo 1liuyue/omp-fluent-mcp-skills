@@ -8,7 +8,7 @@ entry, the entry names the archetype and a non-receipt-only inspection method, i
 required item as passed, and it reviewed as many panels as the recipe renders.
 
 Usage:
-    python scripts/figure_acceptance.py <run_dir> [--write-template]
+    python -m omp_platform.render.figure_acceptance <run_dir> [--write-template]
 """
 from __future__ import annotations
 

@@ -8,10 +8,11 @@ import unittest
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-if str(ROOT / "scripts") not in sys.path:
-    sys.path.insert(0, str(ROOT / "scripts"))
+PKG_SRC = ROOT / "packages" / "omp-fluent-mcp" / "src"
+if str(PKG_SRC) not in sys.path:
+    sys.path.insert(0, str(PKG_SRC))
 
-import figure_acceptance as fa  # noqa: E402
+from omp_platform.render import figure_acceptance as fa  # noqa: E402
 
 STANDARDS = ROOT / ".omp" / "skills" / "journal-figure" / "references" / "journal-standards.md"
 

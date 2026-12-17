@@ -10,20 +10,20 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-SCRIPTS = ROOT / ".omp" / "skills" / "fluent-sim-flow" / "scripts"
+SCRIPTS = ROOT / "packages" / "omp-fluent-mcp" / "src"
 sys.path.insert(0, str(SCRIPTS))
 
-from benchmark_contract import frozen_benchmark  # noqa: E402
-from corrector_ledger import build_ledger  # noqa: E402
-from evidence_checks.convergence import check_convergence  # noqa: E402
-from evidence_checks.setup_plausibility import (  # noqa: E402
+from omp_platform.checks.benchmark_contract import frozen_benchmark  # noqa: E402
+from omp_platform.checks.corrector_ledger import build_ledger  # noqa: E402
+from omp_platform.checks.evidence_checks.convergence import check_convergence  # noqa: E402
+from omp_platform.checks.evidence_checks.setup_plausibility import (  # noqa: E402
     assert_setup_allows_iteration,
     check_setup_plausibility,
     pre_solve_disposition,
 )
-from figure_qc import _field_checks  # noqa: E402
-from gate_table import default_contract  # noqa: E402
-from validate_run import Validator  # noqa: E402
+from omp_platform.checks.figure_qc import _field_checks  # noqa: E402
+from omp_platform.checks.gate_table import default_contract  # noqa: E402
+from omp_platform.checks.validate_run import Validator  # noqa: E402
 
 _STACK_SCRIPTS = ROOT / "projects" / "stack-legacy" / "scripts"
 if _STACK_SCRIPTS.is_dir():

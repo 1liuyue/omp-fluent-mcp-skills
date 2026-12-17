@@ -56,7 +56,6 @@ PORTABLE_ADAPTER_FILES = frozenset(
 BOOTSTRAP_FILES = frozenset(
     {
         "packages/omp-fluent-mcp/src/omp_platform/checks/init_run.py",
-        ".omp/skills/fluent-sim-flow/scripts/init_run.py",
     }
 )
 

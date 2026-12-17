@@ -10,19 +10,19 @@ import tempfile
 import unittest
 
 ROOT = Path(__file__).resolve().parents[1]
-SCRIPTS = ROOT / ".omp" / "skills" / "fluent-sim-flow" / "scripts"
-SUMMARY = SCRIPTS / "run_summary.py"
+SCRIPTS = ROOT / "packages" / "omp-fluent-mcp" / "src"
+SUMMARY = SCRIPTS / "omp_platform" / "checks" / "run_summary.py"
 for path in (ROOT, SCRIPTS):
     if str(path) not in sys.path:
         sys.path.insert(0, str(path))
 
-from init_run import init_run  # noqa: E402
+from omp_platform.checks.init_run import init_run  # noqa: E402
 from omp_platform.evidence_io import RunArtifactStore  # noqa: E402
 from omp_platform.human_summary import (  # noqa: E402
     load_human_summary_facts,
     project_human_summary,
 )
-import summary_projection  # noqa: E402
+from omp_platform.checks import summary_projection  # noqa: E402
 
 
 def _run_cli(run_dir: Path) -> dict:

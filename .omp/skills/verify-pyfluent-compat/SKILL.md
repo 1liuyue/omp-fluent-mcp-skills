@@ -1,6 +1,6 @@
 ---
 name: verify-pyfluent-compat
-description: Verify the real pyfluent-compat stdio MCP server, including its tool surface, read-only session status, compatibility report, and workflow-phase isolation. Use after changes to mcp-compat, omp_platform, MCP configuration, or tool registration.
+description: Verify the real pyfluent-compat stdio MCP server, including its tool surface, read-only session status, compatibility report, and workflow-phase isolation. Use after changes to packages/omp-fluent-mcp, MCP configuration, or tool registration.
 ---
 
 # Verify pyfluent-compat

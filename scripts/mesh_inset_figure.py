@@ -25,9 +25,11 @@ from matplotlib.collections import PolyCollection
 from matplotlib.patches import Rectangle
 import numpy as np
 
-if str(Path(__file__).resolve().parent) not in sys.path:
-    sys.path.insert(0, str(Path(__file__).resolve().parent))
-from _viz_common import BANNED_CMAPS, reject_banned_cmap  # noqa: E402
+ROOT = Path(__file__).resolve().parents[1]
+PKG_SRC = ROOT / "packages" / "omp-fluent-mcp" / "src"
+if str(PKG_SRC) not in sys.path:
+    sys.path.insert(0, str(PKG_SRC))
+from omp_platform.render._viz_common import BANNED_CMAPS, reject_banned_cmap  # noqa: E402
 
 JOURNAL_PRESETS: dict[str, tuple[float, float]] = {
     "elsevier-1col": (3.54, 2.65),

@@ -5,10 +5,10 @@ import sys
 import unittest
 from pathlib import Path
 
-SCRIPTS = Path(__file__).resolve().parents[1] / "scripts"
+SCRIPTS = Path(__file__).resolve().parents[4] / "packages" / "omp-fluent-mcp" / "src"
 sys.path.insert(0, str(SCRIPTS))
 
-from evidence_checks.convergence import (  # noqa: E402
+from omp_platform.checks.evidence_checks.convergence import (  # noqa: E402
     check_convergence,
     criteria_from_documents,
 )

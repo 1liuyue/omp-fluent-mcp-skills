@@ -12,13 +12,13 @@ import unittest
 from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[3]
-SCRIPTS = ROOT / ".omp" / "skills" / "fluent-sim-flow" / "scripts"
 SRC = ROOT / "packages" / "omp-fluent-mcp" / "src"
+SCRIPTS = SRC
 for path in (ROOT, SCRIPTS, SRC):
     if str(path) not in sys.path:
         sys.path.insert(0, str(path))
 
-from init_run import init_run  # noqa: E402
+from omp_platform.checks.init_run import init_run  # noqa: E402
 from omp_platform.evidence_io import RunArtifactStore  # noqa: E402
 from omp_platform.run_index import rebuild_run_index  # noqa: E402
 from pyfluent_mcp_compat.receipts import persist_measurement  # noqa: E402

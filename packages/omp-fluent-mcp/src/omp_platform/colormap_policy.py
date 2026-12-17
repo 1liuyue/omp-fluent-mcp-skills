@@ -1,7 +1,7 @@
 """Single source of truth for banned publication colormaps.
 
 The offline MCP figure pipeline (``figure_pipeline``), the adversarial vision
-critic, and the host-side renderers (``scripts/_viz_common.py``) all import this
+critic, and the host-side renderers (``omp_platform.render._viz_common``) all import this
 module, so a colour-policy change lands in exactly one place.
 
 Standard library only: the vision critic must stay importable without

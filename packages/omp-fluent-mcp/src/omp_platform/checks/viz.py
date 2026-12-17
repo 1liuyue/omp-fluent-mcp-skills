@@ -7,15 +7,14 @@ the caller supplies:
 
     --worker <path>            explicit
     FLUENT_VIZ_WORKER=<path>   environment
-    scripts/fluent_viz_worker.py   default, relative to the working directory
+    scripts/fluent_viz_worker.py   optional project-local worker
+    bundled omp_platform.render.fluent_viz_worker.py fallback
 
-``scripts/fluent_viz_worker.py`` in the reference project is the worked example.
-
-    python scripts/viz.py probe   --case c.cas.h5 --data c.dat.h5
-    python scripts/viz.py figure  --case c.cas.h5 --data c.dat.h5 \
+    python -m omp_platform.checks.viz probe   --case c.cas.h5 --data c.dat.h5
+    python -m omp_platform.checks.viz figure  --case c.cas.h5 --data c.dat.h5 \
                                   --scene scene.json --out runs/<run>/figures
-    python scripts/viz.py extract --case ... --data ... --scene ... --out <dir>
-    python scripts/viz.py render  --manifest <dir>/manifest.json
+    python -m omp_platform.checks.viz extract --case ... --data ... --scene ... --out <dir>
+    python -m omp_platform.checks.viz render  --manifest <dir>/manifest.json
 
 ``extract`` and ``render`` split the reader from the renderer, for environments
 where they live in different interpreters. ``figure`` does both.
@@ -48,6 +47,7 @@ KINDS = {"contour", "vector", "mesh", "stack"}
 VIEWS = {"isometric", "xy", "xz", "yz", "yx", "zx", "zy"}
 FORMATS = {"png", "pdf", "svg", "eps", "ps"}
 DEFAULT_WORKER = Path("scripts") / "fluent_viz_worker.py"
+BUNDLED_WORKER = Path(__file__).resolve().parents[1] / "render" / "fluent_viz_worker.py"
 _UNIT_ALIASES = {
     "pascal": "Pa", "pascals": "Pa", "pascal(s)": "Pa", "meter": "m", "meters": "m", "metre": "m", "metres": "m",
     "kelvin": "K", "sec": "s", "second": "s", "seconds": "s", "degree": "deg", "degrees": "deg",
@@ -171,6 +171,8 @@ def worker_path(raw: str | None) -> Path:
     candidate = raw or os.environ.get("FLUENT_VIZ_WORKER")
     path = Path(candidate).expanduser() if candidate else DEFAULT_WORKER
     path = path.resolve()
+    if not path.is_file() and not candidate and BUNDLED_WORKER.is_file():
+        path = BUNDLED_WORKER
     if not path.is_file():
         die(
             f"worker not found at {path}; pass --worker, set FLUENT_VIZ_WORKER, or "

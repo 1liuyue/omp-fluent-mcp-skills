@@ -22,17 +22,22 @@ import sys
 from typing import Any
 
 ROOT = Path(__file__).resolve().parents[1]
-SKILL_SCRIPTS = ROOT / ".omp" / "skills" / "fluent-sim-flow" / "scripts"
-for path in (ROOT, SKILL_SCRIPTS):
+PKG_SRC = ROOT / "packages" / "omp-fluent-mcp" / "src"
+for path in (ROOT, PKG_SRC):
     if str(path) not in sys.path:
         sys.path.insert(0, str(path))
 
-from gate_table import CONTRACT_REVISION, STEPS_PATH, default_contract, required_gates  # noqa: E402
-from init_run import init_run  # noqa: E402
+from omp_platform.checks.gate_table import (  # noqa: E402
+    CONTRACT_REVISION,
+    STEPS_PATH,
+    default_contract,
+    required_gates,
+)
+from omp_platform.checks.init_run import init_run  # noqa: E402
 from omp_platform.evidence_io import RunArtifactStore  # noqa: E402
 from omp_platform.human_summary import refresh_human_views  # noqa: E402
 
-VALIDATE_RUN = SKILL_SCRIPTS / "validate_run.py"
+VALIDATE_RUN = PKG_SRC / "omp_platform" / "checks" / "validate_run.py"
 CONTROL_FILES = {
     "run.json",
     "gates.json",

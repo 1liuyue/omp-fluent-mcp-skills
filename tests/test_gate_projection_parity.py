@@ -14,12 +14,12 @@ import tempfile
 import unittest
 
 ROOT = Path(__file__).resolve().parents[1]
-SCRIPTS = ROOT / ".omp" / "skills" / "fluent-sim-flow" / "scripts"
+SCRIPTS = ROOT / "packages" / "omp-fluent-mcp" / "src"
 for path in (ROOT, SCRIPTS):
     if str(path) not in sys.path:
         sys.path.insert(0, str(path))
 
-from gate_projection import (  # noqa: E402
+from omp_platform.checks.gate_projection import (  # noqa: E402
     BLOCKER_CODE,
     DELIVERY_EVIDENCE,
     DEPENDENCY_CODE,
@@ -40,8 +40,8 @@ from gate_projection import (  # noqa: E402
 )
 from omp_platform.l4a_artifacts import adapt_legacy_l4a_receipt  # noqa: E402
 from omp_platform.l4a_projection import l4a_envelope, l4a_verdict  # noqa: E402
-from gate_table import default_contract  # noqa: E402
-from init_run import init_run  # noqa: E402
+from omp_platform.checks.gate_table import default_contract  # noqa: E402
+from omp_platform.checks.init_run import init_run  # noqa: E402
 from omp_platform.evidence_io import RunArtifactStore  # noqa: E402
 from omp_platform.gate_evaluator import (  # noqa: E402
     evaluate_run_gates,
@@ -98,7 +98,7 @@ def _plan(declared: list[str], *, override: dict[str, str] | None = None) -> dic
 
 def _validate(run_dir: Path) -> dict:
     proc = subprocess.run(
-        [sys.executable, str(SCRIPTS / "validate_run.py"), str(run_dir)],
+        [sys.executable, str(SCRIPTS / "omp_platform" / "checks" / "validate_run.py"), str(run_dir)],
         capture_output=True, text=True, encoding="utf-8", errors="replace",
     )
     return json.loads(proc.stdout)

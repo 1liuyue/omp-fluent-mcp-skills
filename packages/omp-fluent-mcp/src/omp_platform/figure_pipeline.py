@@ -1,6 +1,6 @@
 """Closed-loop publication figure pipeline (compose -> 4-Pass audit -> autofix).
 
-Combines ``scripts/figure_composer.py``, ``scripts/journal_figure_audit.py``,
+Combines ``omp_platform.render.figure_composer``, ``omp_platform.render.journal_figure_audit``,
 and ``omp_platform/vision_critic.py`` into a single deterministic autofix loop
 so publication figures are composed, audited (DPI, BBox, PDF size, colormap,
 colorblind CVD strip, sparse whitespace), and automatically repaired up to
@@ -268,7 +268,7 @@ def _write_portable_spec(spec_file: Path, spec: dict[str, Any]) -> None:
 
 
 def _acceptance_status(python_executable: str, run_dir: str) -> dict[str, Any]:
-    """Run ``scripts/figure_acceptance.py`` and normalize its checklist verdict."""
+    """Run ``omp_platform.render.figure_acceptance`` and normalize its checklist verdict."""
     root = Path(run_dir).expanduser().resolve()
     status: dict[str, Any] = {"run_dir": str(root), "submission_ready": False}
     if not _ACCEPTANCE_SCRIPT.is_file():

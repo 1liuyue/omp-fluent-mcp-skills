@@ -12,13 +12,13 @@ from pathlib import Path
 from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[1]
-for extra in (ROOT, ROOT / "scripts", ROOT / ".omp" / "skills" / "fluent-sim-flow" / "scripts"):
+for extra in (ROOT, ROOT / "scripts", ROOT / "packages" / "omp-fluent-mcp" / "src"):
     if str(extra) not in sys.path:
         sys.path.insert(0, str(extra))
 
-import figure_acceptance  # noqa: E402
-import journal_figure_audit  # noqa: E402
-from init_run import init_run  # noqa: E402
+from omp_platform.render import figure_acceptance  # noqa: E402
+from omp_platform.render import journal_figure_audit  # noqa: E402
+from omp_platform.checks.init_run import init_run  # noqa: E402
 from omp_platform import figure_pipeline as fp  # noqa: E402
 
 

@@ -1,6 +1,6 @@
 # `scripts/` 共享脚本架构
 
-本目录仅存放**跨项目复用的平台校验、可视化出图、后处理算子与求解器诊断工具**（单算例历史脚本已下沉至对应 `projects/<slug>/scripts/`）。
+本目录仅存放**跨项目复用的仓库治理脚本与单算例后处理算子**（单算例历史脚本已下沉至对应 `projects/<slug>/scripts/`）。原 MCP 服务、平台校验与出版出图实现已收口至独立安装包 `packages/omp-fluent-mcp/src/omp_platform/` 与 `pyfluent_mcp_compat/`，可用 `python -m omp_platform.checks.<name>` / `python -m omp_platform.render.<name>` 调用。
 
 ## 1. 工作区治理与自检（Governance）
 
@@ -20,9 +20,9 @@
 
 | 脚本 | 职责 |
 | --- | --- |
-| `fluent_viz_worker.py` / `_viz_common.py` | 宿主侧 PyVista/CFF 离线抽场与平滑渲染 worker（供 MCP `render_case_figure` 与技能 `viz.py` 调用） |
-| `figure_composer.py` / `figure_style.py` | 声明式 2D/混合出版级多面板拼图引擎（期刊栏宽预设、混合栅格化 PDF、零中心/对数色标） |
-| `journal_figure_audit.py` / `figure_qc.py` | 投稿前 4-Pass 图像审计（Type 42 字体、线宽、BBox 重叠、留白率、原生 DPI 裁切与色盲条带）与物理元数据质检 |
+| `omp_platform.render.fluent_viz_worker` / `_viz_common.py`（包内） | 宿主侧 PyVista/CFF 离线抽场与平滑渲染 worker（供 MCP `render_case_figure` 与 `checks.viz` 调用） |
+| `omp_platform.render.figure_composer`（包内） | 声明式 2D/混合出版级多面板拼图引擎（期刊栏宽预设、混合栅格化 PDF、零中心/对数色标） |
+| `omp_platform.render.journal_figure_audit` / `omp_platform.checks.figure_qc`（包内） | 投稿前 4-Pass 图像审计（Type 42 字体、线宽、BBox 重叠、留白率、原生 DPI 裁切与色盲条带）与物理元数据质检 |
 | `paraview_render.py` | 基于 `pvpython` 的 3D 体切片、流线与出版级离屏渲染 |
 | `pyfluent_legacy_shim.py` / `viz_live_probe.py` | 旧版 PyFluent 可视化接口导入兼容桩与自有实时会话平面/Scheme 探测 |
 | `mesh_inset_figure.py` | 网格局部放大插图（Zoomed Inset）出版级渲染组件 |
@@ -44,15 +44,15 @@
 
 | 脚本 | 职责 |
 | --- | --- |
-| `parse_transcript.py` / `fluent_error_locator.py` | Fluent GBK/UTF-8 transcript 解析与报错/发散定位 |
-| `recovery_state_machine.py` / `review_to_contract.py` | 求解异常安全恢复状态机与多模型审查结论转契约 |
+| `parse_transcript.py` / `omp_platform.fluent_error_locator`（包内） | Fluent GBK/UTF-8 transcript 解析与报错/发散定位 |
+| `omp_platform.recovery_state_machine`（包内） / `review_to_contract.py` | 求解异常安全恢复状态机与多模型审查结论转契约 |
 | `migrate_run.py` | 将历史 revision 3 run 只读迁移到新 revision 4 目录，重算输入哈希并清空旧签认 |
 | `update_run_index.py` | 从现有 run 目录全量重建 `projects/<slug>/runs/INDEX.md` 人工索引 |
-| `sim_dashboard_server.py` / `solver_event_logger.py` / `solver_metrics_bus.py` | 本地仿真实时监控面板后端（前端 `web/sim-dashboard/` 不在本仓库分发）与事件总线 |
+| `sim_dashboard_server.py` / `omp_platform.solver_event_logger`（包内） / `solver_metrics_bus.py` | 本地仿真实时监控面板后端（前端 `web/sim-dashboard/` 不在本仓库分发）与事件总线 |
 
 ## 5. 新增代码放置规则
 
 - **单项目专用脚本**：放入 `projects/<slug>/scripts/`，禁止平铺到本目录。
-- **零外部依赖的工程 SOP 核心库**：放入 `omp_platform/`（通过 `mcp-compat` `sop_tools.py` 暴露为 MCP 工具）。
-- **可移植技能自带校验/治理脚本（仅依赖 Python 标准库）**：放入 `.omp/skills/fluent-sim-flow/scripts/`。
-- **MCP 子进程运行期 worker**：放入 `mcp-compat/src/pyfluent_mcp_compat/_workers/`。
+- **跨项目共享的工程 SOP 核心库**：放入 `packages/omp-fluent-mcp/src/omp_platform/`（通过 `pyfluent_mcp_compat/tool_registry.py` 暴露为 MCP 工具）。
+- **可分发 skill 参考内容**：放入 `skills/`（纯 Markdown；编写规范见 `skills/AUTHORING.md`）。
+- **MCP 子进程运行期 worker**：放入 `packages/omp-fluent-mcp/src/pyfluent_mcp_compat/_workers/`。

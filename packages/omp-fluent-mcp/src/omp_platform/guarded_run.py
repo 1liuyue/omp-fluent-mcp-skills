@@ -1,6 +1,6 @@
 """Mandatory-gate Python runtime wrapper for Ansys Fluent simulations (fluent-sim-flow v4).
 
-Builds directly on .omp/skills/fluent-sim-flow/scripts/init_run.py and validate_run.py
+Builds directly on omp_platform.checks.init_run and omp_platform.checks.validate_run
 so every run directory satisfies schema-v4 evidence closure without hand-written boilerplate:
   - Initializes run.json / gates.json / outputs.json / events.jsonl via init_run.py
   - Derives limits.abort from measured commit headroom, and records the basis it used

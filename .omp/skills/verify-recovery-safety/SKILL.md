@@ -1,6 +1,6 @@
 ---
 name: verify-recovery-safety
-description: Formally check the bounded recovery state machine in scripts/recovery_state_machine.py. Use after changes to recovery decisions, hard-boundary classification, checkpoint handling, attempt budgets, residual-worsening halts, or recovery event ordering.
+description: Formally check the bounded recovery state machine in omp_platform.recovery_state_machine. Use after changes to recovery decisions, hard-boundary classification, checkpoint handling, attempt budgets, residual-worsening halts, or recovery event ordering.
 ---
 
 # Verify recovery safety
@@ -36,13 +36,13 @@ Not covered: live Fluent behavior, real license checkout, concurrent writers, fi
 
 ## Coverage record
 
-- `scripts/recovery_state_machine.py`
+- `omp_platform/recovery_state_machine.py`
   - `evaluate_recovery_step`
   - `_next_single_variable_trial`
   - `_record_events`
-- `scripts/fluent_error_locator.py`
+- `omp_platform/fluent_error_locator.py`
   - `locate_errors`
-- `scripts/solver_event_logger.py`
+- `omp_platform/solver_event_logger.py`
   - event records observed through `events.jsonl`
 - Last confirmed sync commit: `12d4ed920095960613359080aa4bb25a6d21bc06`
 - Covered module SHA-256 at sync: `55a704dd76c1fae2ee0322ad8a52841fd5e99dcc972124192aa11022b497b4a7`

@@ -277,7 +277,7 @@ A successful mutating event must carry `target`, `before`, `after`, `reason` and
       "observed": {"value": 0.004, "units": "kg/s", "window": "last 50 iterations"},
       "evidence": ["derived/convergence_check.json", "derived/series.json"],
       "evaluated_utc": "2026-01-01T00:00:00Z",
-      "approver": "operator:liuyue",
+      "approver": "operator:<name>",
       "approval_method": "operator-review",
       "accepted_by": null,
       "consequence": null

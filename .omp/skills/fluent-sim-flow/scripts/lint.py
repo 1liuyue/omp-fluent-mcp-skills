@@ -14,10 +14,8 @@ import sys
 from pathlib import Path
 from typing import Any
 
-sys.path.insert(0, str(Path(__file__).resolve().parent))
-
-from markdown_helpers import parse_sections, parse_table, section, strip_cell  # noqa: E402
-from gate_table import (  # noqa: E402
+from omp_platform.checks.markdown_helpers import parse_sections, parse_table, section, strip_cell  # noqa: E402
+from omp_platform.checks.gate_table import (  # noqa: E402
     ADAPTER_CAPABILITIES,
     ADAPTER_KEYS,
     CHILD_STATUSES,
@@ -230,7 +228,7 @@ def _scan_scripts(problems: list[dict[str, str]]) -> list[str]:
             elif isinstance(node, ast.ImportFrom):
                 if node.level == 0 and node.module:
                     roots.add(node.module.split(".")[0])
-        third_party = sorted(roots - stdlib - local)
+        third_party = sorted(roots - stdlib - local - {"omp_platform"})
         if third_party:
             _add(problems, 'script.dependency', rel(path), f'non-stdlib imports: {third_party}')
     return [path.relative_to(SCRIPTS).as_posix() for path in scripts]

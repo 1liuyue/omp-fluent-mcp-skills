@@ -259,8 +259,27 @@ def save_config(cfg: OmpFluentConfig, path: Path | None = None) -> Path:
     return cfg_path
 
 
-def resolve_policy_mode(explicit: str | None = None, *, default: str = "strict") -> str:
-    """Resolve active policy mode (explicit > env > OMP_FLUENT_CONFIG > default)."""
+def _config_for_resolution(config_path: Path | None = None) -> OmpFluentConfig | None:
+    """Load the selected config when a path is explicit or OMP_FLUENT_CONFIG is set.
+
+    Library callers keep deterministic defaults; the CLI launcher passes the
+    default machine-local config path explicitly so a bare ``omp-pyfluent-mcp``
+    invocation honors ``omp-fluent setup`` without extra environment variables.
+    """
+    if config_path is not None:
+        return load_config(config_path)
+    if os.environ.get("OMP_FLUENT_CONFIG"):
+        return load_config()
+    return None
+
+
+def resolve_policy_mode(
+    explicit: str | None = None,
+    *,
+    default: str = "strict",
+    config_path: Path | None = None,
+) -> str:
+    """Resolve active policy mode (explicit > env > config > default)."""
     if explicit is not None:
         val = explicit.strip().lower()
         if val not in VALID_POLICIES:
@@ -271,15 +290,19 @@ def resolve_policy_mode(explicit: str | None = None, *, default: str = "strict")
         if env_val not in VALID_POLICIES:
             raise ValueError(f"invalid OMP_FLUENT_POLICY={env_val!r}; expected one of {sorted(VALID_POLICIES)}")
         return env_val
-    if os.environ.get("OMP_FLUENT_CONFIG"):
-        cfg = load_config()
-        if cfg is not None:
-            return cfg.policy_mode
+    cfg = _config_for_resolution(config_path)
+    if cfg is not None:
+        return cfg.policy_mode
     return default
 
 
-def resolve_tool_profile(explicit: str | None = None, *, default: str = "full") -> str:
-    """Resolve active MCP tool profile (explicit > env > OMP_FLUENT_CONFIG > default)."""
+def resolve_tool_profile(
+    explicit: str | None = None,
+    *,
+    default: str = "full",
+    config_path: Path | None = None,
+) -> str:
+    """Resolve active MCP tool profile (explicit > env > config > default)."""
     if explicit is not None:
         val = explicit.strip().lower()
         if val not in VALID_TOOL_PROFILES:
@@ -294,11 +317,37 @@ def resolve_tool_profile(explicit: str | None = None, *, default: str = "full") 
                 f"invalid OMP_FLUENT_TOOL_PROFILE={env_val!r}; expected one of {sorted(VALID_TOOL_PROFILES)}"
             )
         return env_val
-    if os.environ.get("OMP_FLUENT_CONFIG"):
-        cfg = load_config()
-        if cfg is not None:
-            return cfg.tool_profile
+    cfg = _config_for_resolution(config_path)
+    if cfg is not None:
+        return cfg.tool_profile
     return default
+
+
+def apply_config_to_environment(cfg: OmpFluentConfig) -> None:
+    """Populate MCP runtime env vars from config without overriding explicit values."""
+    if cfg.ansys_root:
+        os.environ.setdefault("AWP_ROOT242", str(cfg.ansys_root))
+    if cfg.license_file:
+        os.environ.setdefault("ANSYSLMD_LICENSE_FILE", str(cfg.license_file))
+    if cfg.profile_dir:
+        profile_dir = Path(cfg.profile_dir).expanduser().resolve()
+        os.environ.setdefault("PYFLUENT_CODEGEN_OUTDIR", str(profile_dir))
+        api_objects = profile_dir / "api_tree" / "api_objects.json"
+        if api_objects.is_file():
+            os.environ.setdefault("FLUIDS_MCP_API_OBJECTS_PATH", str(api_objects))
+        os.environ.setdefault("PYFLUENT_USE_RUNTIME_PYTHON_CLASSES", "1")
+        os.environ.setdefault("OMP_PYFLUENT_CATALOG_VERSION", SUPPORTED_ANSYS_VERSION)
+    if cfg.profile_manifest:
+        os.environ.setdefault("OMP_PYFLUENT_PROFILE_MANIFEST", str(cfg.profile_manifest))
+    if cfg.workspace_root:
+        os.environ.setdefault("OMP_FLUENT_WORKSPACE", str(cfg.workspace_root))
+    for env_name, value in (
+        ("OMP_PYFLUENT_DPF_PYTHON", cfg.dpf_python),
+        ("OMP_PYFLUENT_WORKBENCH_PYTHON", cfg.workbench_python),
+        ("OMP_PYFLUENT_PVPYTHON", cfg.pvpython),
+    ):
+        if value:
+            os.environ.setdefault(env_name, str(value))
 
 
 def validate_v242_version(ansys_root: Path) -> tuple[bool, str]:
@@ -319,6 +368,7 @@ __all__ = [
     "DEFAULT_DISTRIBUTED_TOOL_PROFILE",
     "OmpFluentConfig",
     "SUPPORTED_ANSYS_VERSION",
+    "apply_config_to_environment",
     "VALID_POLICIES",
     "VALID_TOOL_PROFILES",
     "default_config_dir",

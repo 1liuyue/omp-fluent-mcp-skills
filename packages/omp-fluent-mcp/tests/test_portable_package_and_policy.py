@@ -12,8 +12,11 @@ from omp_fluent_mcp.config import (
     DEFAULT_DISTRIBUTED_POLICY,
     DEFAULT_DISTRIBUTED_TOOL_PROFILE,
     OmpFluentConfig,
+    apply_config_to_environment,
     detect_ansys_v242,
     load_config,
+    resolve_policy_mode,
+    resolve_tool_profile,
     save_config,
     validate_v242_version,
 )
@@ -141,6 +144,66 @@ class ConfigAndSetupCLITests(unittest.TestCase):
             found, reason = detect_ansys_v242(Path(td) / "nonexistent")
             self.assertIsNone(found)
             self.assertIn("not a valid Ansys v242", reason)
+    def test_resolution_reads_config_path_and_precedence(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            base = Path(td)
+            cfg_path = base / "config.toml"
+            save_config(
+                OmpFluentConfig(
+                    ansys_root=str(base / "v242"),
+                    license_file="1055@localhost",
+                    profile_dir=str(base / "profile"),
+                    profile_manifest=str(base / "profile" / "profile-manifest.json"),
+                    workspace_root=str(base / "workspace"),
+                    policy_mode="standard",
+                    tool_profile="core",
+                    dpf_python=str(base / "dpf-python"),
+                ),
+                cfg_path,
+            )
+            env_clear = {
+                key: value
+                for key, value in os.environ.items()
+                if key
+                not in {
+                    "OMP_FLUENT_POLICY",
+                    "OMP_FLUENT_TOOL_PROFILE",
+                    "OMP_FLUENT_CONFIG",
+                    "AWP_ROOT242",
+                    "ANSYSLMD_LICENSE_FILE",
+                    "PYFLUENT_CODEGEN_OUTDIR",
+                    "OMP_PYFLUENT_PROFILE_MANIFEST",
+                    "OMP_FLUENT_WORKSPACE",
+                    "OMP_PYFLUENT_DPF_PYTHON",
+                }
+            }
+            with patch.dict(os.environ, env_clear, clear=True):
+                self.assertEqual(resolve_policy_mode(config_path=cfg_path), "standard")
+                self.assertEqual(resolve_tool_profile(config_path=cfg_path), "core")
+                self.assertEqual(resolve_policy_mode("strict", config_path=cfg_path), "strict")
+                os.environ["OMP_FLUENT_POLICY"] = "strict"
+                self.assertEqual(resolve_policy_mode(config_path=cfg_path), "strict")
+                self.assertEqual(resolve_policy_mode(), "strict")
+                os.environ.pop("OMP_FLUENT_POLICY")
+                self.assertEqual(resolve_policy_mode(), "strict")  # library default without config path
+
+            with patch.dict(os.environ, env_clear, clear=True):
+                cfg = load_config(cfg_path)
+                self.assertIsNotNone(cfg)
+                assert cfg is not None
+                apply_config_to_environment(cfg)
+                self.assertEqual(os.environ["AWP_ROOT242"], str(base / "v242"))
+                self.assertEqual(os.environ["ANSYSLMD_LICENSE_FILE"], "1055@localhost")
+                self.assertEqual(os.environ["PYFLUENT_CODEGEN_OUTDIR"], str((base / "profile").resolve()))
+                self.assertEqual(
+                    os.environ["OMP_PYFLUENT_PROFILE_MANIFEST"],
+                    str(base / "profile" / "profile-manifest.json"),
+                )
+                self.assertEqual(os.environ["OMP_FLUENT_WORKSPACE"], str(base / "workspace"))
+                self.assertEqual(os.environ["OMP_PYFLUENT_DPF_PYTHON"], str(base / "dpf-python"))
+                os.environ["AWP_ROOT242"] = "explicit-root"
+                apply_config_to_environment(cfg)
+                self.assertEqual(os.environ["AWP_ROOT242"], "explicit-root")
 
 
 class MCPInstructionsProfilesAndPolicyTests(unittest.IsolatedAsyncioTestCase):
@@ -199,6 +262,11 @@ class MCPInstructionsProfilesAndPolicyTests(unittest.IsolatedAsyncioTestCase):
                 deliverables=["receipt"],
                 time_model="steady",
                 with_reviews=False,
+                policy_mode="standard",
+            )
+            self.assertEqual(
+                json.loads((run_dir / ".evidence" / "run.json").read_text(encoding="utf-8"))["policy_mode"],
+                "standard",
             )
 
             # 1. Strict policy still blocks without grant
@@ -239,6 +307,7 @@ class MCPInstructionsProfilesAndPolicyTests(unittest.IsolatedAsyncioTestCase):
             )
             result = tx_ok.execute(node_ok, 0.3, target="urf.p", reason="test", idempotency_key="k-ok")
             self.assertEqual(result.verdict, "EVIDENCE-COMPLETE")
+            self.assertEqual(result.receipt["policy_mode"], "standard")
             self.assertTrue((run_dir / result.receipt_path).is_file())
             self.assertEqual(node_ok.value, 0.3)
             self.assertEqual(cp_ok.armed, 1)

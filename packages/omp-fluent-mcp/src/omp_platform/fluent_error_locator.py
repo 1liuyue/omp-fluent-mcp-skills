@@ -1,6 +1,6 @@
 """Fluent Error Locator & deterministic single-variable recovery decision tree (M2).
 
-Builds on ``.omp/skills/fluent-sim-flow/scripts/diagnose_transcript.py`` without
+Builds on ``omp_platform.checks.diagnose_transcript`` without
 modifying the portable skill budget. Maps transcript signatures, residual
 trajectories, and optional wall-resolution audits to structured root causes,
 checkpoint rollback directives, and single-variable numerical adjustments
@@ -18,7 +18,7 @@ DIAG_SCRIPT = Path(__file__).resolve().parent / "checks" / "diagnose_transcript.
 
 
 def _load_diagnose_module():
-    from .checks import diagnose_transcript
+    from omp_platform.checks import diagnose_transcript
 
     return diagnose_transcript
 

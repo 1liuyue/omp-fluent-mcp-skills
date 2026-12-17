@@ -60,7 +60,10 @@ class ReviewToContractTests(unittest.TestCase):
             self.assertEqual(cand["max_severity"], "blocker")
             self.assertEqual(cand["count"], 2)
             self.assertEqual(cand["priority_score"], 6)
-            self.assertEqual(cand["suggested_target"], "mcp-compat/src/pyfluent_mcp_compat/contracts.py")
+            self.assertEqual(
+                cand["suggested_target"],
+                "packages/omp-fluent-mcp/src/pyfluent_mcp_compat/contracts.py",
+            )
 
             md = render_markdown(report)
             self.assertIn("Review-to-Contract Left-Shift Report", md)

@@ -16,20 +16,20 @@ import h5py
 import numpy as np
 
 ROOT = Path(__file__).resolve().parents[1]
-SCRIPTS = ROOT / ".omp" / "skills" / "fluent-sim-flow" / "scripts"
-for path in (ROOT, ROOT / "mcp-compat" / "src", SCRIPTS):
+SCRIPTS = ROOT / "packages" / "omp-fluent-mcp" / "src"
+for path in (ROOT, ROOT / "packages" / "omp-fluent-mcp" / "src", SCRIPTS):
     if str(path) not in sys.path:
         sys.path.insert(0, str(path))
 
-from evidence_checks.convergence import SOLVE_OUTCOMES  # noqa: E402
-from gate_table import default_contract  # noqa: E402
-from init_run import init_run  # noqa: E402
+from omp_platform.checks.evidence_checks.convergence import SOLVE_OUTCOMES  # noqa: E402
+from omp_platform.checks.gate_table import default_contract  # noqa: E402
+from omp_platform.checks.init_run import init_run  # noqa: E402
 from omp_platform.gci_sensitivity import rank_sensitivity  # noqa: E402
 from omp_platform.evidence_io import RunArtifactStore  # noqa: E402
 from omp_platform.guarded_run import GuardedFluentRun, MutationError  # noqa: E402
 from omp_platform.monitor_audit import audit_monitor_file  # noqa: E402
 from omp_platform.preflight_bundle import run_preflight_bundle  # noqa: E402
-from validate_run import Validator  # noqa: E402
+from omp_platform.checks.validate_run import Validator  # noqa: E402
 
 
 def _write_json(path: Path, payload: object) -> None:
@@ -61,7 +61,7 @@ def _init(base: Path, *, tier: str | None = None) -> Path:
 
 def _validate(run_dir: Path) -> tuple[int, dict]:
     proc = subprocess.run(
-        [sys.executable, str(SCRIPTS / "validate_run.py"), str(run_dir)],
+        [sys.executable, str(SCRIPTS / "omp_platform" / "checks" / "validate_run.py"), str(run_dir)],
         capture_output=True,
         text=True,
         encoding="utf-8",

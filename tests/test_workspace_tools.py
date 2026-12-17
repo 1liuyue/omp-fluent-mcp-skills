@@ -134,7 +134,7 @@ def write_minimal_agents(workspace: Path) -> None:
             ),
             encoding="utf-8",
         )
-    archive_script = workspace / ".omp" / "skills" / "fluent-sim-flow" / "scripts" / "review_archive.py"
+    archive_script = workspace / "packages" / "omp-fluent-mcp" / "src" / "omp_platform" / "checks" / "review_archive.py"
     archive_script.parent.mkdir(parents=True, exist_ok=True)
     archive_script.write_text(
         'STAGES = ("pre-checker", "generator", "runner", "corrector", "final-reviewer")\n',

@@ -28,6 +28,10 @@ EXPECTED_TOOLS_CONFIG = (
     Path(__file__).resolve().parents[1]
     / ".omp" / "runtime" / "pyfluent-profiles" / "v242-sp0" / "expected-tools.json"
 )
+PACKAGE_EXPECTED_TOOLS_CONFIG = (
+    Path(__file__).resolve().parents[1]
+    / "packages" / "omp-fluent-mcp" / "src" / "omp_platform" / "data" / "expected-tools.json"
+)
 
 
 def _load_expected_tools(config_path: Path = EXPECTED_TOOLS_CONFIG) -> frozenset[str]:
@@ -107,28 +111,45 @@ def check_docs_tool_count(workspace: Path) -> dict[str, Any]:
     )
 
 
-def check_mcp(workspace: Path) -> tuple[list[dict[str, Any]], dict[str, Any]]:
+def check_mcp(
+    workspace: Path, *, require_local_config: bool = True
+) -> tuple[list[dict[str, Any]], dict[str, Any]]:
     checks: list[dict[str, Any]] = []
     checks.append(check_docs_tool_count(workspace))
-    try:
-        project = json.loads((workspace / ".mcp.json").read_text(encoding="utf-8"))["mcpServers"]
-        vscode = json.loads((workspace / ".vscode" / "mcp.json").read_text(encoding="utf-8"))["servers"]
-    except Exception as error:
-        return [result("mcp-config", "FAIL", repr(error))], {}
+    local_missing = not (workspace / ".mcp.json").is_file() or not (
+        workspace / ".vscode" / "mcp.json"
+    ).is_file()
+    project: dict[str, Any] = {}
+    if local_missing and not require_local_config:
+        checks.append(
+            result(
+                "mcp-config-local",
+                "PASS",
+                {"skipped": True, "reason": "local .mcp.json/.vscode/mcp.json not present (private machine config)"},
+            )
+        )
+    else:
+        try:
+            project = json.loads((workspace / ".mcp.json").read_text(encoding="utf-8"))["mcpServers"]
+            vscode = json.loads((workspace / ".vscode" / "mcp.json").read_text(encoding="utf-8"))["servers"]
+        except Exception as error:
+            return [result("mcp-config", "FAIL", repr(error))], {}
 
-    checks.append(result("mcp-config-match", "PASS" if project == vscode else "FAIL", sorted(project)))
-    missing = [item["command"] for item in project.values() if not Path(item["command"]).is_file()]
-    checks.append(result("mcp-command-paths", "PASS" if not missing else "FAIL", missing))
+        checks.append(result("mcp-config-match", "PASS" if project == vscode else "FAIL", sorted(project)))
+        missing = [item["command"] for item in project.values() if not Path(item["command"]).is_file()]
+        checks.append(result("mcp-command-paths", "PASS" if not missing else "FAIL", missing))
     try:
         project_example = json.loads((workspace / ".mcp.example.json").read_text(encoding="utf-8"))["mcpServers"]
         vscode_example = json.loads((workspace / ".vscode" / "mcp.example.json").read_text(encoding="utf-8"))["servers"]
-        encoded = json.dumps(project_example, ensure_ascii=False)
+        encoded = json.dumps({"mcpServers": project_example, "servers": vscode_example}, ensure_ascii=False)
         machine_paths = re.findall(r"(?:[A-Za-z]:\\\\|\\\\\\\\)[^\"\\s]*", encoded)
+        # Generated configs come from ``omp-fluent mcp-config``; the checked-in
+        # template only needs the machine-local config pointer and no secrets.
+        example_entry = project_example.get("pyfluent-compat")
         env_keys_match = True
-        if "pyfluent-compat" in project and "pyfluent-compat" in project_example:
-            env_keys_match = set(project["pyfluent-compat"].get("env") or {}) == set(
-                project_example["pyfluent-compat"].get("env") or {}
-            )
+        if isinstance(example_entry, dict):
+            example_env = set(example_entry.get("env") or {})
+            env_keys_match = {"FLUIDS_MCP_LOG_LEVEL", "OMP_FLUENT_CONFIG"}.issubset(example_env)
         portable = project_example == vscode_example and not machine_paths and env_keys_match
         checks.append(result(
             "mcp-example-portability",
@@ -568,8 +589,8 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
 
 
 def check_run_dir(workspace: Path, run_dir: Path) -> dict[str, Any]:
-    """Validate one run directory via the skill's validate_run.py."""
-    validator = workspace / ".omp" / "skills" / "fluent-sim-flow" / "scripts" / "validate_run.py"
+    """Validate one run directory via the packaged validate_run module."""
+    validator = workspace / "packages" / "omp-fluent-mcp" / "src" / "omp_platform" / "checks" / "validate_run.py"
     if not validator.is_file():
         return {
             "name": f"run:{run_dir.name}",
@@ -609,7 +630,7 @@ _EXPECTED_CFD_AGENTS = (
     ("cfd-corrector", "corrector"),
     ("cfd-final-reviewer", "final-reviewer"),
 )
-_AGENT_SCRIPT_REF_RE = re.compile(r"\.omp/skills/fluent-sim-flow/scripts/([A-Za-z0-9_./-]+\.py)")
+_AGENT_SCRIPT_REF_RE = re.compile(r"python\s+-m\s+(omp_platform(?:\.[A-Za-z0-9_]+)+)")
 
 
 def _parse_frontmatter(text: str) -> dict[str, str]:
@@ -647,17 +668,16 @@ def check_agents(workspace: Path) -> list[dict[str, Any]]:
         for req_key in ("description", "model"):
             if not meta.get(req_key):
                 problems.append(f"{agent_name}.md: missing frontmatter {req_key!r}")
-        for script_rel in sorted(set(_AGENT_SCRIPT_REF_RE.findall(text))):
-            target = workspace / ".omp" / "skills" / "fluent-sim-flow" / "scripts" / script_rel
-            if not target.is_file():
-                problems.append(f"{agent_name}.md: missing referenced script {script_rel}")
+        pkg_src = workspace / "packages" / "omp-fluent-mcp" / "src"
+        for module_ref in sorted(set(_AGENT_SCRIPT_REF_RE.findall(text))):
+            module_path = pkg_src.joinpath(*module_ref.split("."))
+            if not (module_path.with_suffix(".py").is_file() or (module_path / "__init__.py").is_file()):
+                problems.append(f"{agent_name}.md: missing referenced module {module_ref}")
         # Ensure review_archive.py knows this stage
         if stage not in text:
             problems.append(f"{agent_name}.md: does not mention stage {stage!r}")
 
     archive_script = workspace / "packages" / "omp-fluent-mcp" / "src" / "omp_platform" / "checks" / "review_archive.py"
-    if not archive_script.is_file():
-        archive_script = workspace / ".omp" / "skills" / "fluent-sim-flow" / "scripts" / "review_archive.py"
     if archive_script.is_file():
         archive_text = archive_script.read_text(encoding="utf-8")
         for _, stage in _EXPECTED_CFD_AGENTS:
@@ -764,8 +784,11 @@ def _sync_tools(workspace: Path) -> int:
         "tool_count": len(tool_names),
         "tool_names": tool_names,
     }
+    payload = json.dumps(config_data, indent=2, ensure_ascii=False) + "\n"
     try:
-        config_path.write_text(json.dumps(config_data, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+        config_path.write_text(payload, encoding="utf-8")
+        if PACKAGE_EXPECTED_TOOLS_CONFIG.is_file():
+            PACKAGE_EXPECTED_TOOLS_CONFIG.write_text(payload, encoding="utf-8")
     except OSError as exc:
         print(f"verify_workspace.py: cannot write config: {exc}", file=sys.stderr)
         return 1
@@ -781,7 +804,7 @@ def main(argv: list[str] | None = None) -> int:
     if args.sync_tools:
         return _sync_tools(workspace)
 
-    checks, servers = check_mcp(workspace)
+    checks, servers = check_mcp(workspace, require_local_config=not args.structure_only)
     checks.extend(check_projects(workspace, verify_hashes=not args.no_input_hashes))
     checks.extend(check_agents(workspace))
     if not args.structure_only:

@@ -11,13 +11,14 @@ matplotlib.use("Agg")
 import matplotlib.pyplot as plt
 
 ROOT = Path(__file__).resolve().parents[1]
-if str(ROOT / "scripts") not in sys.path:
-    sys.path.insert(0, str(ROOT / "scripts"))
+PKG_SRC = ROOT / "packages" / "omp-fluent-mcp" / "src"
+if str(PKG_SRC) not in sys.path:
+    sys.path.insert(0, str(PKG_SRC))
 
-from _figkit.annotations import draw_annotation_layer  # noqa: E402
-from _figkit.pitot import PITOT_SCHEMES, sample_points_for_scheme  # noqa: E402
-from _figkit.presets import export_captions_md  # noqa: E402
-from _figkit.theme import apply_theme_to_recipe, load_theme  # noqa: E402
+from omp_platform.render._figkit.annotations import draw_annotation_layer  # noqa: E402
+from omp_platform.render._figkit.pitot import PITOT_SCHEMES, sample_points_for_scheme  # noqa: E402
+from omp_platform.render._figkit.presets import export_captions_md  # noqa: E402
+from omp_platform.render._figkit.theme import apply_theme_to_recipe, load_theme  # noqa: E402
 
 
 class TestFigkitV2Refactor(unittest.TestCase):

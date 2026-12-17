@@ -34,7 +34,7 @@
 2. **不是锁文件。** 仓库没有 requirements、lock、hash 或索引来源记录；`pip freeze --all` 只是已安装状态的快照。用它做 `pip install -r` 不属于本清单的支持范围，尤其 `.venv` 还包含 editable 本地包与 `pip` 本身。
 3. **解释器来源不同。** 主环境与 Workbench 环境基于 uv 管理的 CPython 3.12；`.venv-dpf` 基于 `D:\Program Files\ANSYS Inc\v242\commonfiles\CPython\3_10\winx64\Release\python`。后者缺失时无法按原样重建，且 3.10/3.12 的 Ansys 二进制包不得互相混装。
 4. **产品依赖不在 pip 清单内。** Fluent/DPF/Workbench 的实际安装、补丁级别、许可证和 Server 版本需另行核对。本机按项目约定为 Ansys 2024 R2 SP0；`ansys-fluent-core` 0.43.0 的上游前提是 2024 R2 SP05，因此主环境处于未支持/降级状态，本清单不证明可启动或求解。
-5. **本地 editable 包。** `.venv` 的 `omp-pyfluent-mcp-compat==0.1.0` 来自 `mcp-compat/`，不在 PyPI；清单中的 requirement 路径已脱敏，重建需保留该源码目录。
+5. **本地 editable 包。** 主环境的本地包来自 `packages/omp-fluent-mcp/`，不在 PyPI；清单中的 requirement 路径已脱敏，重建需保留该源码目录。
 6. **只覆盖 Windows x64。** 未记录代理、私有索引、环境变量或系统 DLL 状态；换工作站时这些差异可能导致不同解析结果或导入失败。
 7. **`pip check` 的边界。** 它只检查已安装包之间的元数据依赖，不执行导入，也不检查 Ansys 产品、许可证或运行时 ABI。
 

@@ -14,12 +14,11 @@ import unittest
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-SCRIPTS = ROOT / ".omp" / "skills" / "fluent-sim-flow" / "scripts"
+SCRIPTS = ROOT / "packages" / "omp-fluent-mcp" / "src"
 sys.path.insert(0, str(SCRIPTS))
-sys.path.insert(0, str(ROOT / "mcp-compat" / "src"))
 
-from gate_table import default_contract  # noqa: E402
-from validate_run import Validator  # noqa: E402
+from omp_platform.checks.gate_table import default_contract  # noqa: E402
+from omp_platform.checks.validate_run import Validator  # noqa: E402
 from omp_platform.signoff import build_signoff  # noqa: E402
 
 

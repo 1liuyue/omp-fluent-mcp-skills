@@ -16,11 +16,12 @@ import pyvista as pv
 from PIL import Image, ImageChops
 from vtkmodules.vtkIOFLUENTCFF import vtkFLUENTCFFReader
 
-SCRIPTS_DIR = Path(__file__).resolve().parent
-if str(SCRIPTS_DIR) not in sys.path:
-    sys.path.insert(0, str(SCRIPTS_DIR))
+ROOT = Path(__file__).resolve().parents[1]
+PKG_SRC = ROOT / "packages" / "omp-fluent-mcp" / "src"
+if str(PKG_SRC) not in sys.path:
+    sys.path.insert(0, str(PKG_SRC))
 
-from _figkit.pitot import PITOT_SCHEMES, sample_points_for_scheme  # noqa: E402
+from omp_platform.render._figkit.pitot import PITOT_SCHEMES, sample_points_for_scheme  # noqa: E402
 
 
 def load_cff_volume(case_path: str | Path) -> tuple[pv.UnstructuredGrid, pv.PolyData]:

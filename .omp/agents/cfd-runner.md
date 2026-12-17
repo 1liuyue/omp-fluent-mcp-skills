@@ -23,7 +23,7 @@ You are the **only** agent role authorized to hold a live Fluent session (`conne
 - Historical runs are read-only. Use `scripts/migrate_run.py` to create a new revision-4 run; never inherit old grants, `PASS`, `FAIL-ACCEPTED` or figure inspection after migration.
 - Locate runs through `projects/<slug>/runs/INDEX.md`; inspect deliverables through `list_artifacts` / `show_artifact` / `export_artifact`, never guessed paths.
 - Wait on `session_status` while `state=running`; never retry on `operation_in_progress`.
-- After every solve or failure, run `.omp/skills/fluent-sim-flow/scripts/diagnose_transcript.py` on the transcript (GBK default) and write `derived/transcript_diagnosis.json`.
+- After every solve or failure, run `python -m omp_platform.checks.diagnose_transcript` on the transcript (GBK default) and write `derived/transcript_diagnosis.json`.
 - `license_checkout_failed` 不交给 `cfd-corrector`，也不改松弛、格式或模型。按 `references/license-recovery.md` 交 `ansys-license-recovery`；只有 `PROBE_PASS` 后才把同一条冻结命令重试一次。绑定 hostid 仍不在列表里就停，不循环 `lmreread`。
 - For offline figures, use `render_case_figure` (with `range: "shared"` for comparisons and `manifest` for fast visual-QC rerenders) and run `figure_qc.py`.
 

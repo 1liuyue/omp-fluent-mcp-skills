@@ -10,7 +10,7 @@ from pathlib import Path
 import numpy as np
 
 ROOT = Path(__file__).resolve().parents[1]
-WORKER = ROOT / "scripts" / "fluent_viz_worker.py"
+WORKER = ROOT / "packages" / "omp-fluent-mcp" / "src" / "omp_platform" / "render" / "fluent_viz_worker.py"
 
 
 def _write_quad_npz(path: Path, values: list[float]) -> None:

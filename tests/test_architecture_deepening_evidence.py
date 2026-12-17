@@ -16,13 +16,13 @@ import unittest
 import numpy as np
 
 ROOT = Path(__file__).resolve().parents[1]
-SCRIPTS = ROOT / ".omp" / "skills" / "fluent-sim-flow" / "scripts"
+SCRIPTS = ROOT / "packages" / "omp-fluent-mcp" / "src"
 for path in (ROOT, ROOT / "scripts", SCRIPTS):
     if str(path) not in sys.path:
         sys.path.insert(0, str(path))
 
 from check_architecture_contracts import check_guarded_run  # noqa: E402
-from init_run import init_run  # noqa: E402
+from omp_platform.checks.init_run import init_run  # noqa: E402
 from omp_platform.evidence_io import RunArtifactStore  # noqa: E402
 from omp_platform.gate_evaluator import evaluate_run_gates  # noqa: E402
 from omp_platform.guarded_run import GuardedFluentRun, RunLimits  # noqa: E402
@@ -53,7 +53,7 @@ def _init_run(base: Path) -> Path:
 
 def _validate(run_dir: Path) -> tuple[int, dict]:
     proc = subprocess.run(
-        [sys.executable, str(SCRIPTS / "validate_run.py"), str(run_dir)],
+        [sys.executable, str(SCRIPTS / "omp_platform" / "checks" / "validate_run.py"), str(run_dir)],
         capture_output=True,
         text=True,
         encoding="utf-8",

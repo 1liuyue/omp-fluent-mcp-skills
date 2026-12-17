@@ -87,6 +87,16 @@ def _cmd_init_run(args: argparse.Namespace) -> int:
     return int(init_run.main(list(args.extra)))
 
 
+def _cmd_audit_legacy_run(args: argparse.Namespace) -> int:
+    from omp_platform.light_audit import audit_legacy_run, write_legacy_audit
+
+    report = audit_legacy_run(args.run_dir)
+    if args.write:
+        report["written"] = str(write_legacy_audit(args.run_dir, report))
+    print(json.dumps(report, ensure_ascii=False, indent=2))
+    return 0
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="omp-fluent",
@@ -133,12 +143,29 @@ def build_parser() -> argparse.ArgumentParser:
     p_init.add_argument("extra", nargs=argparse.REMAINDER)
     p_init.set_defaults(func=_cmd_init_run)
 
+    p_audit = sub.add_parser(
+        "audit-legacy-run",
+        help="Write a truthful non-destructive sidecar audit for legacy or light-policy run evidence.",
+    )
+    p_audit.add_argument("run_dir", type=Path, help="Run directory containing .evidence/run.json (or legacy run.json).")
+    p_audit.add_argument("--write", action="store_true", help="Write legacy_audit.json next to run evidence.")
+    p_audit.set_defaults(func=_cmd_audit_legacy_run)
+
     return parser
 
 
 def main(argv: Sequence[str] | None = None) -> int:
+    raw = list(argv) if argv is not None else sys.argv[1:]
+    if raw and raw[0] in {"init-run", "validate-run"}:
+        if raw[0] == "init-run":
+            from omp_platform.checks import init_run
+
+            return int(init_run.main(raw[1:]))
+        from omp_platform.checks import validate_run
+
+        return int(validate_run.main(raw[1:]))
     parser = build_parser()
-    args = parser.parse_args(list(argv) if argv is not None else None)
+    args = parser.parse_args(raw)
     return int(args.func(args))
 
 

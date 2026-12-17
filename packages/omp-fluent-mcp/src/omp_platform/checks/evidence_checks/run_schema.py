@@ -43,6 +43,13 @@ class _RunSchemaMixin:
             )
         else:
             self.mode = mode
+        policy_mode = data.get("policy_mode")
+        if policy_mode is not None and policy_mode not in {"standard", "strict"}:
+            self.add(
+                "schema.enum",
+                "run.json.policy_mode",
+                "policy_mode must be 'standard' or 'strict' when recorded",
+            )
         status = data.get("status")
         if status not in STATUSES:
             self.add("schema.enum", "run.json", f"status must be one of {sorted(STATUSES)}")

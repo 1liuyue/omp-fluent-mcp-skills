@@ -15,13 +15,13 @@ import tempfile
 import unittest
 
 ROOT = Path(__file__).resolve().parents[3]
-SCRIPTS = ROOT / ".omp" / "skills" / "fluent-sim-flow" / "scripts"
 SRC = ROOT / "packages" / "omp-fluent-mcp" / "src"
+SCRIPTS = SRC
 for _path in (ROOT, SCRIPTS, SRC):
     if str(_path) not in sys.path:
         sys.path.insert(0, str(_path))
 
-from init_run import init_run  # noqa: E402
+from omp_platform.checks.init_run import init_run  # noqa: E402
 from omp_platform.permission_grant import create_grant  # noqa: E402
 
 from pyfluent_mcp_compat.server import CompatSolveMCP  # noqa: E402
@@ -272,6 +272,32 @@ class TransactionWireTests(unittest.IsolatedAsyncioTestCase):
             "expected_readback|verification_probe",
             no_evidence["missing_required_fields"],
         )
+
+    async def test_standard_policy_auto_initializes_truthful_light_evidence(self):
+        backend = _FakeBackend()
+        new_run = self.base / "standard-light-run"
+        new_run.mkdir()
+        server = CompatSolveMCP(policy="standard", tool_profile="core", backends={"pyfluent": backend})
+        result = await server.call_tool(
+            "apply_cfd_transaction",
+            {
+                "run_dir": str(new_run),
+                "idempotency_key": "std-light-key-1",
+                "patch_code": "session.settings.solution.methods = 'new'",
+                "expected_readback": {"solution.methods": "new"},
+                "reason": "daily setup tweak",
+            },
+        )
+        payload = _payload(result)
+        self.assertNotEqual(payload.get("status"), "error", payload)
+        run_json = json.loads((new_run / ".evidence" / "run.json").read_text(encoding="utf-8"))
+        self.assertEqual(run_json["policy_mode"], "standard")
+        gate_verdicts = json.loads((new_run / ".evidence" / "gates.json").read_text(encoding="utf-8"))["gates"]
+        self.assertTrue(gate_verdicts)
+        self.assertEqual({gate["verdict"] for gate in gate_verdicts}, {"UNKNOWN"})
+        receipt = json.loads((new_run / str(payload["receipt"])).read_text(encoding="utf-8"))
+        self.assertEqual(receipt["policy_mode"], "standard")
+        self.assertEqual(receipt["verdict"], "EVIDENCE-COMPLETE")
 
     async def test_validation_failure_blocks_before_checkpoint_or_write(self):
         backend = _FakeBackend(validation="error")

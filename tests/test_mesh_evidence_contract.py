@@ -8,11 +8,11 @@ import tempfile
 import unittest
 from pathlib import Path
 
-SCRIPTS = Path(__file__).resolve().parents[1] / ".omp" / "skills" / "fluent-sim-flow" / "scripts"
+SCRIPTS = Path(__file__).resolve().parents[1] / "packages" / "omp-fluent-mcp" / "src"
 sys.path.insert(0, str(SCRIPTS))
 
-from gate_table import default_contract  # noqa: E402
-from validate_run import Validator  # noqa: E402
+from omp_platform.checks.gate_table import default_contract  # noqa: E402
+from omp_platform.checks.validate_run import Validator  # noqa: E402
 
 
 def _mesh():

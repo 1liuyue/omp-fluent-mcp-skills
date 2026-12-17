@@ -9,7 +9,7 @@ from pathlib import Path
 
 import numpy as np
 
-WORKER = Path(__file__).resolve().parents[1] / "scripts" / "fluent_viz_worker.py"
+WORKER = Path(__file__).resolve().parents[1] / "packages" / "omp-fluent-mcp" / "src" / "omp_platform" / "render" / "fluent_viz_worker.py"
 spec = importlib.util.spec_from_file_location("fluent_viz_worker_under_test", WORKER)
 worker = importlib.util.module_from_spec(spec)
 assert spec.loader is not None
@@ -168,7 +168,7 @@ class DistributionTests(unittest.TestCase):
         import subprocess
         from types import SimpleNamespace
 
-        qc_mod_path = Path(__file__).resolve().parents[1] / ".omp" / "skills" / "fluent-sim-flow" / "scripts" / "figure_qc.py"
+        qc_mod_path = Path(__file__).resolve().parents[1] / "packages" / "omp-fluent-mcp" / "src" / "omp_platform" / "checks" / "figure_qc.py"
         qc_spec = importlib.util.spec_from_file_location("figure_qc_under_test", qc_mod_path)
         qc_mod = importlib.util.module_from_spec(qc_spec)
         assert qc_spec.loader is not None

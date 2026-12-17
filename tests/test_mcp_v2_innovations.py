@@ -9,12 +9,12 @@ from pathlib import Path
 from types import SimpleNamespace
 
 ROOT = Path(__file__).resolve().parents[1]
-SCRIPTS = ROOT / ".omp" / "skills" / "fluent-sim-flow" / "scripts"
+SCRIPTS = ROOT / "packages" / "omp-fluent-mcp" / "src"
 for _path in (ROOT, SCRIPTS):
     if str(_path) not in sys.path:
         sys.path.insert(0, str(_path))
 
-from init_run import init_run
+from omp_platform.checks.init_run import init_run
 from omp_platform.distill_pitfall import distill_pitfall
 from omp_platform.gate_schema import verify_gate_schema
 from omp_platform.gci_sensitivity import solve_celik_order_p

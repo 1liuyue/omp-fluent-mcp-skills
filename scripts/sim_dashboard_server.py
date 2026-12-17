@@ -27,7 +27,8 @@ from typing import Any
 
 ROOT = Path(__file__).resolve().parents[1]
 SCRIPTS_DIR = Path(__file__).resolve().parent
-for _p in (str(ROOT), str(SCRIPTS_DIR)):
+PKG_SRC = ROOT / "packages" / "omp-fluent-mcp" / "src"
+for _p in (str(ROOT), str(SCRIPTS_DIR), str(PKG_SRC)):
     if _p not in sys.path:
         sys.path.insert(0, _p)
 WEB_DIR = ROOT / "web" / "sim-dashboard"
@@ -725,7 +726,7 @@ def make_handler(root: Path = ROOT, web_dir: Path = WEB_DIR):
                 qs = urllib.parse.parse_qs(parsed.query)
                 try:
                     import tempfile
-                    import fluent_error_locator
+                    from omp_platform import fluent_error_locator
 
                     urf_p = float((qs.get("urf_p") or ["0.30"])[0])
                     raw_dt = (qs.get("dt_s") or [""])[0]

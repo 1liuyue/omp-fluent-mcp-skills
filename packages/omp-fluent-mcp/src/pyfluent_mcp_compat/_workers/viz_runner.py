@@ -46,7 +46,7 @@ def sha256_file(path: Path | str) -> str:
 def resolve_manifest_ranges(manifest: dict[str, Any]) -> dict[str, Any]:
     """Resolve null / 'shared' / explicit [min, max] ranges in a worker manifest.
 
-    Mirrors ``.omp/skills/fluent-sim-flow/scripts/viz.py::resolve_ranges`` so MCP
+    Mirrors ``omp_platform.checks.viz::resolve_ranges`` so MCP
     and CLI share identical cross-scene colour-scale semantics.
     """
     entries = manifest.get("scenes") or []

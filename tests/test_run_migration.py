@@ -11,15 +11,15 @@ import tempfile
 import unittest
 
 ROOT = Path(__file__).resolve().parents[1]
-for path in (ROOT, ROOT / "scripts", ROOT / ".omp" / "skills" / "fluent-sim-flow" / "scripts"):
+for path in (ROOT, ROOT / "scripts", ROOT / "packages" / "omp-fluent-mcp" / "src"):
     if str(path) not in sys.path:
         sys.path.insert(0, str(path))
 
-from gate_table import CONTRACT_REVISION, STEPS_PATH, default_contract  # noqa: E402
-from init_run import init_run  # noqa: E402
+from omp_platform.checks.gate_table import CONTRACT_REVISION, STEPS_PATH, default_contract  # noqa: E402
+from omp_platform.checks.init_run import init_run  # noqa: E402
 from migrate_run import migrate_run  # noqa: E402
 from omp_platform.evidence_io import RunArtifactStore  # noqa: E402
-from validate_run import Validator  # noqa: E402
+from omp_platform.checks.validate_run import Validator  # noqa: E402
 
 
 def _write_json(path: Path, payload: object) -> None:

@@ -9,15 +9,15 @@ import tempfile
 import unittest
 
 ROOT = Path(__file__).resolve().parents[1]
-SCRIPTS = ROOT / ".omp" / "skills" / "fluent-sim-flow" / "scripts"
+SCRIPTS = ROOT / "packages" / "omp-fluent-mcp" / "src"
 for path in (ROOT, SCRIPTS):
     if str(path) not in sys.path:
         sys.path.insert(0, str(path))
 
-from init_run import init_run  # noqa: E402
+from omp_platform.checks.init_run import init_run  # noqa: E402
 from omp_platform.evidence_io import RunArtifactStore, RunLayout, resolve_result_output_dir  # noqa: E402
 from omp_platform.l4a_artifacts import build_l4a_receipt, commit_l4a_receipt  # noqa: E402
-from scripts.figure_acceptance import evaluate as evaluate_figures  # noqa: E402
+from omp_platform.render.figure_acceptance import evaluate as evaluate_figures  # noqa: E402
 
 
 def _sha(path: Path) -> str:

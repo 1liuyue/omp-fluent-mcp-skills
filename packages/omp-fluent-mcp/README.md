@@ -1,6 +1,6 @@
 # PyFluent MCP compatibility companion
 
-> New to this repository? Start with the root [README.md](../README.md) for prerequisites, environment setup, MCP client configuration, and the reproducible live smoke test.
+> New to another computer or to this package? Start with [INSTALL.md](../../INSTALL.md) for prerequisites, machine-local setup, MCP client configuration, and verification. Repository-internal contributors can use the root [README.md](../../README.md).
 
 Project-owned companion for the official `ansys-fluent-mcp`. It does not modify Ansys or `site-packages` source files.
 
@@ -20,14 +20,14 @@ Tool behavior is defined by `src/pyfluent_mcp_compat/_tool_catalog.py`, the hand
 
 ## Install
 
-See the root [README.md](../README.md) for the single supported installation command and MCP configuration.
+See [INSTALL.md](../../INSTALL.md) for the supported installation commands (`omp-fluent-mcp` wheel or `packages/omp-fluent-mcp` source), `omp-fluent setup/doctor/mcp-config`, and MCP client configuration.
 
 ## Offline compatibility probe
 
 ```powershell
-.venv\Scripts\omp-pyfluent-compat.exe `
-  --ansys-root "D:\Program Files\ANSYS Inc\v242" `
-  --profile-manifest ".omp\runtime\pyfluent-profiles\v242-sp0\profile-manifest.json"
+omp-pyfluent-compat `
+  --ansys-root "<ANSYS_V242_ROOT>" `
+  --profile-manifest "<PROFILE_MANIFEST_JSON>"
 ```
 
 Exit code `0` means the current line is officially supported. Exit code `2` covers degraded and unsupported verdicts; inspect `reasons` and `runtime_line`. Use `--legacy-verified` only to report an independently verified legacy route; it does not launch or register that endpoint.
@@ -35,9 +35,9 @@ Exit code `0` means the current line is officially supported. Exit code `2` cove
 Static profile validation:
 
 ```powershell
-.venv\Scripts\omp-pyfluent-compat.exe verify-profile `
-  --manifest ".omp\runtime\pyfluent-profiles\v242-sp0\profile-manifest.json" `
-  --ansys-root "D:\Program Files\ANSYS Inc\v242" `
+omp-pyfluent-compat verify-profile `
+  --manifest "<PROFILE_MANIFEST_JSON>" `
+  --ansys-root "<ANSYS_V242_ROOT>" `
   --report "runs\profile-verification.json"
 ```
 
@@ -46,7 +46,7 @@ Exit code `0` here means the install matches the recorded fingerprint. `EVIDENCE
 Live compatibility probe (licensed; launches two serial owned sessions that read the source mesh and compare read-only settings/field observations; no Fluent Write, initialization, iteration, or case/data checkpoint is performed):
 
 ```powershell
-.venv\Scripts\omp-pyfluent-compat.exe verify-profile-live `
+omp-pyfluent-compat verify-profile-live `
   --mesh "<official-small-mesh.msh.h5>" `
   --run-dir "projects/<slug>/runs/profile-live-<UTC>" `
   --iterations 5 `
@@ -60,7 +60,7 @@ The same `EVIDENCE-COMPLETE` ceiling applies to live compatibility closure.
 Branch evidence is derived from a live probe dump, never hand-written:
 
 ```powershell
-.venv\Scripts\omp-pyfluent-compat.exe capability-matrix `
+omp-pyfluent-compat capability-matrix `
   --probe "projects/<slug>/runs/sp0-capability-<UTC>/combined-probe.json" `
   --base "projects/<slug>/runs/sp0-capability-<UTC>/capability-matrix.json" `
   --report "projects/<slug>/runs/sp0-capability-<UTC>/capability-matrix.json"
@@ -132,7 +132,7 @@ find candidate → probe live path → check active/writable/allowed values → 
 
 ```powershell
 $env:PYTHONPATH = "src"
-..\.venv\Scripts\python.exe -m unittest discover -s tests -v
+python -m unittest discover -s tests -v
 ```
 
 Tests cover profile verification/fingerprints, compatibility verdicts and service-pack provenance, catalog routing, structured reports, the explicit flux-balance denominator contract (undeclared, single-sided and every declared denominator), the `validate_code` seam before solver execution, truncated surface discovery versus truly unknown names, sequential session residency, compare cleanup proof and cleanup failure, server tool registration, and companion tool annotations. The live verifier separately launches Fluent and requires a license.

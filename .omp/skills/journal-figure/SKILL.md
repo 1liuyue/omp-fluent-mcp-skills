@@ -18,10 +18,10 @@ Build truthful, accessible figures sized to the exact target column width before
    - **Complete when:** the recipe declares the colormap, scale, discrete levels, units, uncertainty basis and publisher geometry.
 
 3. **Render bare assets and compose the figure**
-   - Use `scripts/cff_slice_batch.py` or `scripts/paraview_render.py batch` for 3D assets and watertight slices, then compose with `scripts/figure_composer.py`. Follow §8 for Pitot/ultrasonic separation, orientation, headroom and cross-figure consistency.
+   - Use `scripts/cff_slice_batch.py` or `scripts/paraview_render.py batch` for 3D assets and watertight slices, then compose with `python -m omp_platform.render.figure_composer`. Follow §8 for Pitot/ultrasonic separation, orientation, headroom and cross-figure consistency.
    - **Complete when:** all required 3D assets and `.npz` slices exist, and the composed figure matches the chosen archetype.
 
 4. **Run 4-Pass, manuscript batch and acceptance checks**
-   - Run `scripts/figure_composer.py`, `scripts/journal_figure_audit.py` and `.omp/skills/fluent-sim-flow/scripts/figure_qc.py`. Use `--crops-dir` / `--preview-out` for native-DPI crops and accessibility strips, `--graphical-abstract` for GA, and `--batch-dir` for manuscript consistency.
-   - Generate the acceptance skeleton with `python scripts/figure_acceptance.py <run_dir> --write-template`, inspect every panel at 100% against [§9](references/journal-standards.md#9-acceptance-checklist-judgement-recorded-before-submission), fill `qa/acceptance.json`, then rerun without `--write-template`.
-   - **Complete when:** all audits are clean, every required acceptance item is recorded, and `scripts/figure_acceptance.py <run_dir>` exits 0. Clean script output alone remains `EVIDENCE-COMPLETE`; a named approver is required for `PASS`.
+   - Run `python -m omp_platform.render.figure_composer`, `python -m omp_platform.render.journal_figure_audit` and `python -m omp_platform.checks.figure_qc`. Use `--crops-dir` / `--preview-out` for native-DPI crops and accessibility strips, `--graphical-abstract` for GA, and `--batch-dir` for manuscript consistency.
+   - Generate the acceptance skeleton with `python -m omp_platform.render.figure_acceptance <run_dir> --write-template`, inspect every panel at 100% against [§9](references/journal-standards.md#9-acceptance-checklist-judgement-recorded-before-submission), fill `qa/acceptance.json`, then rerun without `--write-template`.
+   - **Complete when:** all audits are clean, every required acceptance item is recorded, and `python -m omp_platform.render.figure_acceptance <run_dir>` exits 0. Clean script output alone remains `EVIDENCE-COMPLETE`; a named approver is required for `PASS`.

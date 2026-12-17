@@ -22,6 +22,6 @@ Operate in the fresh isolated context required by `README.md`. Read ONLY the ups
 - Keep proposals **minimal, grouped, and reversible** with explicit checkpoint and readback assertions.
 
 ## Required Outputs (in `runs/<run>/reviews/`)
-1. Compute `sha256` of the upstream handoff using `.omp/skills/fluent-sim-flow/scripts/review_archive.py hash <file>`.
+1. Compute `sha256` of the upstream handoff using `python -m omp_platform.checks.review_archive hash <file>`.
 2. Write paired `reviews/02-proposal-handoff.json` (`stage="generator"`, `upstream_handoff={path, sha256}`, `verdict="proceed"|"escalate"|"block"`) and `reviews/02-proposal-handoff.md`. `findings` and `decisions` follow the canonical `README.md` Handoff Schema.
 3. Include exact `validate_code` results, target paths, expected old/new values, units, readback assertions, and `next_stage_contract` for `cfd-runner`.

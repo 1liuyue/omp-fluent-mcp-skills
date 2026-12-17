@@ -12,13 +12,13 @@ from pathlib import Path
 from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[1]
-SCRIPTS = ROOT / ".omp" / "skills" / "fluent-sim-flow" / "scripts"
-for _path in (ROOT, SCRIPTS, ROOT / "scripts", ROOT / "mcp-compat" / "src"):
+SCRIPTS = ROOT / "packages" / "omp-fluent-mcp" / "src"
+for _path in (ROOT, SCRIPTS, ROOT / "scripts"):
     if str(_path) not in sys.path:
         sys.path.insert(0, str(_path))
 
 import check_architecture_contracts as contracts  # noqa: E402
-from init_run import init_run  # noqa: E402
+from omp_platform.checks.init_run import init_run  # noqa: E402
 from omp_platform import figure_pipeline as fp  # noqa: E402
 from omp_platform.evidence_io import (  # noqa: E402
     ArtifactCollisionError,
@@ -26,7 +26,7 @@ from omp_platform.evidence_io import (  # noqa: E402
     RunArtifactStore,
     resolve_result_output_dir,
 )
-from recovery_state_machine import evaluate_recovery_step  # noqa: E402
+from omp_platform.recovery_state_machine import evaluate_recovery_step  # noqa: E402
 from pyfluent_mcp_compat.peripheral_adapters import (  # noqa: E402
     RESULT_MARKER,
     ScriptRun,

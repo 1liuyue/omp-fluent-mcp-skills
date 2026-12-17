@@ -12,6 +12,7 @@ _P14_SCRIPTS = ROOT / "projects" / "p1-4-benchmark" / "scripts"
 if not _P14_SCRIPTS.is_dir():
     raise unittest.SkipTest("local p1-4-benchmark scripts are excluded from portable repo")
 sys.path.insert(0, str(_P14_SCRIPTS))
+sys.path.insert(0, str(ROOT / "packages" / "omp-fluent-mcp" / "src"))
 
 from p14_benchmark import (  # noqa: E402
     case_frame,
@@ -47,7 +48,7 @@ class P14BenchmarkTests(unittest.TestCase):
             stored = json.loads((run / "run.json").read_text(encoding="utf-8"))
             self.assertEqual(stored["quantitative_claims"], [])
             (run / "derived" / "setup_plausibility.json").unlink()
-            from evidence_checks.setup_plausibility import assert_setup_allows_iteration
+            from omp_platform.checks.evidence_checks.setup_plausibility import assert_setup_allows_iteration
 
             with self.assertRaises(RuntimeError):
                 assert_setup_allows_iteration(run)
