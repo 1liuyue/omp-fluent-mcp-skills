@@ -59,6 +59,18 @@ $env:OMP_LIVE_FLUENT = "1"
 - 3D live solver：**11/11 PASS**（Ansys Fluent 2024 R2，`--dimension 3`，1 processor；`connect solver`、`load case`、`settings outline`、`initialize`、`iterate 5`、`field scalar (pressure)`、`field reduction (area)`、`monitors`、`solver status actual iteration`、`snapshot capture`、`journal`；`EXIT=0`，`failures=[]`）。
 - 限制（不构成物理验证）：STEP 导入后所有边界合并为单一 `freeparts-____-____5:1` 边界区（全 wall，无 inlet/outlet 划分），因此仅验证 3D 网格/加载/求解器会话/场读取链路，不是烟囱流场物理结果或 gate PASS。源 STEP/case/data 未修改；求解快照与 journal 在 `runs/_scratch/chimney-small-3d-live/`。
 
+### 2.3 FreeCAD MCP 建模的 1:50 小型 3D 烟囱（2026-12-17）
+
+- 建模链路：FreeCAD 26.3 GUI + FreeCADMCP XML-RPC（`127.0.0.1:9875`，仅本机回环；本次 owned 进程，建模后已关闭并释放 9875 端口）。
+  - 参考全尺寸：底座 D=8 m → 主体 D=6 m → 出口 D=4 m，高 150 m；等比例 1:50 → 底座 D=0.16 m、主体 D=0.12 m、出口 D=0.08 m、高 3.0 m。
+  - FreeCAD 文档 `ChimneySmall3D` / 对象 `ChimneyFluid`：`Part.makeCone(80,60,300)` + `makeCylinder(60,2100)` + `makeCone(60,40,600)`（单位 mm）融合并 `removeSplitter`；单一有效实体，体积 0.033175 m³，bbox 160 × 158.8 × 3000 mm。
+  - 产物：`demo/chimney_freecad_small_1to50.step`（5,569 B，sha256 `9e6302b4…d12b2ab`）、`demo/chimney_freecad_small_1to50.FCStd`（6,254 B，sha256 `1f93562c…eb2389`）。
+- Fluent 网格（Fluent Meshing 2024 R2，Watertight Geometry，LengthUnit mm，1 core，poly-hexcore，surface MinSize 5 mm / MaxSize 20 mm，无边界层）：
+  - 输出：`projects/sandbox/runs/chimney-freecad-3d-20261217T151450Z/case/chimney_freecad.msh.h5`（2,328,503 B，sha256 `4f70847b…160e295`）与 `chimney_freecad.cas.h5`（2,305,991 B，sha256 `870deb3e…0b30f6aa`）。
+  - 审计：**12,059 cells**、**57,391 nodes**、1 cell zone；bbox 与 mm 模型一致；边界区仅一个 `freeparts-open-cascade-step-translator-8.0-1:1`（all-wall，未划 inlet/outlet）。
+- 3D live solver：**11/11 PASS**（Fluent 2024 R2，`--dimension 3`，1 processor；`connect solver`、`load case`、`settings outline`、`initialize`、`iterate 5`、`field scalar (pressure)`、`field reduction (area)`、`monitors`、`solver status actual iteration`、`snapshot capture`、`journal`；`EXIT=0`，`failures=[]`）。
+- 限制：同 2.2，全 wall 单边界仅验证 3D 建模→网格→求解器链路，不是烟囱流场物理结果或 gate PASS；源文件/输入未覆写，快照与 journal 在 `runs/_scratch/chimney-freecad-3d-live/`。
+
 ## 3. 目标机（另一台 v242 机器）验收步骤
 
 1. 按 [INSTALL.md](../../INSTALL.md) 安装 wheel 或源码包，执行 `omp-fluent setup`、`doctor`、`mcp-config`。
