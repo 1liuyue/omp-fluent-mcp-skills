@@ -12,6 +12,39 @@ from typing import Any
 
 from .colormap_policy import is_banned, replacement_for
 
+AUTOFIX_DPI = 600
+SPARSE_LAYOUT_KEYS = ("wspace", "hspace")
+SPARSE_LAYOUT_VALUE = 0.02
+PDF_SIZE_LIMIT_BYTES = 5 * 1024 * 1024
+
+
+def _add_patch_op(
+    patch_ops: list[dict[str, Any]],
+    seen_paths: set[str],
+    path: str,
+    value: Any,
+) -> None:
+    if path in seen_paths:
+        return
+    seen_paths.add(path)
+    patch_ops.append({"path": path, "value": value})
+
+
+def _sparse_layout_ops(recipe: dict[str, Any] | None) -> list[dict[str, Any]]:
+    layout = recipe.get("layout") if isinstance(recipe, dict) else None
+    if not isinstance(layout, dict):
+        layout = {}
+    ops: list[dict[str, Any]] = []
+    for key in SPARSE_LAYOUT_KEYS:
+        current = layout.get(key)
+        try:
+            too_loose = current is None or float(current) > SPARSE_LAYOUT_VALUE
+        except (TypeError, ValueError):
+            too_loose = True
+        if too_loose:
+            ops.append({"path": f"layout.{key}", "value": SPARSE_LAYOUT_VALUE})
+    return ops
+
 
 @dataclass(frozen=True)
 class CriticFinding:
@@ -58,10 +91,12 @@ def critique_figure(
     image_path: str | Path | None = None,
     min_width_px: int = 800,
     min_dpi: float = 150.0,
+    pdf_size_bytes: int | None = None,
 ) -> dict[str, Any]:
     """Run adversarial rule-based critique and emit declarative recipe patch ops."""
     findings: list[CriticFinding] = []
     patch_ops: list[dict[str, Any]] = []
+    seen_paths: set[str] = set()
 
     if recipe:
         if recipe.get("journal_preset") and recipe.get("suptitle") and recipe.get("show_suptitle", False):
@@ -135,6 +170,14 @@ def critique_figure(
                     )
                 )
 
+    seen_paths = {
+        str(op.get("path"))
+        for op in patch_ops
+        if isinstance(op, dict) and isinstance(op.get("path"), str)
+    }
+    sparse_ops = _sparse_layout_ops(recipe)
+    sparse_patch = {op["path"]: op["value"] for op in sparse_ops}
+
     if audit_report:
         ink = audit_report.get("non_white_fraction")
         if isinstance(ink, (int, float)) and ink < 0.10:
@@ -142,8 +185,11 @@ def critique_figure(
                 CriticFinding(
                     "layout.sparse-canvas", "major", "audit.non_white_fraction",
                     f"Sparse canvas ink density {ink:.3f} < 0.10; tighten margins or figsize.",
+                    dict(sparse_patch) or None,
                 )
             )
+            for op in sparse_ops:
+                _add_patch_op(patch_ops, seen_paths, op["path"], op["value"])
         if (audit_report.get("text_overlaps") or 0) > 0:
             findings.append(
                 CriticFinding(
@@ -167,23 +213,45 @@ def critique_figure(
                 CriticFinding(
                     "layout.sparse-canvas", "major", str(image_path),
                     f"Sparse canvas ink density {image_stats['non_white_fraction']:.3f} < 0.08; tighten margins.",
+                    dict(sparse_patch) or None,
                 )
             )
+            for op in sparse_ops:
+                _add_patch_op(patch_ops, seen_paths, op["path"], op["value"])
         if image_stats["width_px"] < min_width_px:
             findings.append(
                 CriticFinding(
                     "image.low-resolution", "major", str(image_path),
                     f"Image width {image_stats['width_px']}px < {min_width_px}px publication floor.",
+                    {"dpi": AUTOFIX_DPI},
                 )
             )
+            _add_patch_op(patch_ops, seen_paths, "dpi", AUTOFIX_DPI)
         dpi_vals = image_stats.get("dpi")
         if isinstance(dpi_vals, list) and dpi_vals and min(dpi_vals) < min_dpi:
             findings.append(
                 CriticFinding(
                     "image.low-dpi", "major", str(image_path),
                     f"Image DPI {dpi_vals} below minimum {min_dpi:.0f} DPI floor.",
+                    {"dpi": AUTOFIX_DPI},
                 )
             )
+            _add_patch_op(patch_ops, seen_paths, "dpi", AUTOFIX_DPI)
+
+    if isinstance(pdf_size_bytes, (int, float)) and pdf_size_bytes > PDF_SIZE_LIMIT_BYTES:
+        findings.append(
+            CriticFinding(
+                "pdf.size-budget",
+                "major",
+                "export.pdf",
+                (
+                    f"PDF size {int(pdf_size_bytes)} bytes exceeds {PDF_SIZE_LIMIT_BYTES} bytes; "
+                    "enable style['rasterize_contours'] to downsample contour layers."
+                ),
+                {"style": {"rasterize_contours": True}},
+            )
+        )
+        _add_patch_op(patch_ops, seen_paths, "style.rasterize_contours", True)
 
     has_blocker = any(f.severity == "blocker" for f in findings)
     has_major = any(f.severity == "major" for f in findings)

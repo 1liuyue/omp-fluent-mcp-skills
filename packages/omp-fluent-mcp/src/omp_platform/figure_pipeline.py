@@ -79,10 +79,6 @@ def _load_journal_presets() -> dict[str, Any]:
 
 JOURNAL_PRESETS: dict[str, Any] = _load_journal_presets()
 
-_LOW_DPI_CODES = frozenset({"image.low-dpi", "image.low-resolution"})
-_PDF_SIZE_LIMIT_BYTES = 5 * 1024 * 1024
-_SPARSE_LAYOUT_KEYS = ("wspace", "hspace")
-_SPARSE_LAYOUT_VALUE = 0.02
 _PATCH_PATH_RE = re.compile(r"([A-Za-z0-9_\-]+)|\[(\d+)\]")
 
 
@@ -200,38 +196,6 @@ def _apply_patch_ops(
     return applied
 
 
-def _spec_dpi(spec: dict[str, Any]) -> float:
-    raw = spec.get("dpi", 300)
-    try:
-        return float(raw)
-    except (TypeError, ValueError):
-        return 300.0
-
-
-def _tighten_layout(spec: dict[str, Any], *, round_index: int, log: list[str]) -> bool:
-    """Tighten the composer's real ``layout`` spacing keys (constrained layout has no margins)."""
-    layout = spec.get("layout")
-    if not isinstance(layout, dict):
-        layout = {}
-        spec["layout"] = layout
-    changed = False
-    for key in _SPARSE_LAYOUT_KEYS:
-        current = layout.get(key)
-        try:
-            too_loose = current is None or float(current) > _SPARSE_LAYOUT_VALUE
-        except (TypeError, ValueError):
-            too_loose = True
-        if too_loose:
-            layout[key] = _SPARSE_LAYOUT_VALUE
-            changed = True
-    if changed:
-        log.append(
-            f"round {round_index}: layout.sparse-canvas detected; "
-            f"tightened layout wspace/hspace to {_SPARSE_LAYOUT_VALUE}"
-        )
-    return changed
-
-
 def _vision_autofix(
     spec: dict[str, Any],
     vision: dict[str, Any],
@@ -239,23 +203,14 @@ def _vision_autofix(
     round_index: int,
     log: list[str],
 ) -> bool:
-    """Consume one ``vision_critic`` verdict and return whether the spec changed."""
+    """Apply the critic's declarative autofix plan; policy stays in ``vision_critic``."""
     if vision.get("verdict") != "revise":
         return False
-    needs_fix = False
-    if _apply_patch_ops(spec, vision.get("patch_ops") or [], round_index=round_index, log=log):
-        needs_fix = True
-    for finding in vision.get("findings") or []:
-        code = str(finding.get("code") or "")
-        if code in _LOW_DPI_CODES:
-            if _spec_dpi(spec) < 600:
-                spec["dpi"] = 600
-                log.append(f"round {round_index}: {code} detected; bumped dpi to 600")
-                needs_fix = True
-        elif code == "layout.sparse-canvas":
-            if _tighten_layout(spec, round_index=round_index, log=log):
-                needs_fix = True
-    return needs_fix
+    return bool(
+        _apply_patch_ops(
+            spec, vision.get("patch_ops") or [], round_index=round_index, log=log
+        )
+    )
 
 
 def _write_portable_spec(spec_file: Path, spec: dict[str, Any]) -> None:
@@ -468,9 +423,16 @@ def compose_publication_figure(
                         step="compose_figure",
                     )
 
-        # Run Vision Critic on PNG
+        # Run Vision Critic on PNG (and PDF size budget when a PDF exists)
         if final_png is not None and final_png.is_file():
-            last_vision = critique_figure(image_path=str(final_png))
+            pdf_size_bytes = (
+                final_pdf.stat().st_size
+                if final_pdf is not None and final_pdf.is_file()
+                else None
+            )
+            last_vision = critique_figure(
+                image_path=str(final_png), pdf_size_bytes=pdf_size_bytes
+            )
             round_info["vision_verdict"] = last_vision.get("verdict")
             round_info["vision_findings"] = last_vision.get("findings", [])
 
@@ -545,16 +507,6 @@ def compose_publication_figure(
 
         # Decide whether autofix is needed
         needs_fix = False
-        if final_pdf is not None and final_pdf.is_file() and final_pdf.stat().st_size > _PDF_SIZE_LIMIT_BYTES:
-            style = current_spec.setdefault("style", {})
-            if isinstance(style, dict) and not style.get("rasterize_contours"):
-                style["rasterize_contours"] = True
-                autofix_log.append(
-                    f"round {attempt}: PDF exceeded 5 MB ({final_pdf.stat().st_size} B); "
-                    "enabled style['rasterize_contours']=True"
-                )
-                needs_fix = True
-
         if last_vision and _vision_autofix(
             current_spec, last_vision, round_index=attempt, log=autofix_log
         ):
