@@ -20,6 +20,7 @@ import asyncio
 import hashlib
 import json
 import math
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Mapping, Optional
 from uuid import uuid4
@@ -38,6 +39,7 @@ from omp_platform.approved_transaction import (  # noqa: E402
     TransactionContention,
     TransactionFailed,
     TransactionResult,
+    TransactionRevisionConflict,
     ValidationOutcome,
     VerificationOutcome,
     states_equal,
@@ -898,6 +900,38 @@ def _failure_payload(exc: Any) -> dict[str, Any]:
             retryable=True,
         )
 
+    if isinstance(exc, TransactionRevisionConflict):
+        current_revision = int(getattr(exc, "current_revision", 0))
+        expected_revision = int(getattr(exc, "expected_revision", 0))
+        return error_envelope(
+            error_code="revision_conflict",
+            message=str(exc),
+            error_class="integrity",
+            recovery=recovery_directive(
+                "fix_arguments",
+                next_tool="apply_cfd_transaction",
+                hint=(
+                    f"refresh to run revision {current_revision} and resubmit; "
+                    "use a new idempotency_key if the previous request did not commit"
+                ),
+            ),
+            details={
+                "expected_revision": expected_revision,
+                "current_revision": current_revision,
+            },
+            repair={
+                "kind": "revise_request",
+                "fields": ["revision"],
+                "current_revision": current_revision,
+                "hint": f"resubmit with revision={current_revision}",
+            },
+            transaction_id=transaction_id,
+            transaction_status="blocked",
+            receipt=receipt_path,
+            transaction_receipt=transaction_receipt,
+            **projection_args,
+        )
+
     if isinstance(exc, TransactionConflict):
         return error_envelope(
             error_code="idempotency_conflict",
@@ -971,6 +1005,17 @@ def _failure_payload(exc: Any) -> dict[str, Any]:
             transaction_status=status,
             receipt=receipt_path,
             transaction_receipt=transaction_receipt,
+            **(
+                {
+                    "repair": {
+                        "kind": "revise_request",
+                        "fields": ["patch_code"],
+                        "hint": "fix patch_code until static validation accepts it; the solver was untouched",
+                    }
+                }
+                if error_code == "validation_failed"
+                else {}
+            ),
             **projection_args,
         )
 
@@ -1059,6 +1104,7 @@ async def _execute_transaction_operation(
     snapshot_dir: str | None,
     ctx: Any = None,
     policy_mode: str = "strict",
+    expected_revision: int | None = None,
 ) -> tuple[dict[str, Any], bool]:
     adapter = _select_checkpoint_adapter(
         backend,
@@ -1074,6 +1120,7 @@ async def _execute_transaction_operation(
             checkpoint_adapter=adapter,
             transaction_id=f"tx-{uuid4().hex[:10]}",
             policy_mode=policy_mode,
+            expected_revision=expected_revision,
         )
         result = await transaction.execute_async(
             operation,
@@ -1108,255 +1155,270 @@ async def _execute_transaction_operation(
     return _success_payload(result), True
 
 
-async def execute_approved_action_tool(
-    backend: Any,
-    *,
-    action: str,
-    apply_callable: Any,
-    target: str,
-    reason: str | None = None,
-    run_dir: Any = None,
-    step_id: Any = None,
-    capability: Any = None,
-    idempotency_key: Any = None,
-    expected_readback: Any = None,
-    verification_probe: Any = None,
-    verify_iters: Any = 0,
-    monitor_sets: Any = None,
-    rollback_on: Any = None,
-    write_scope: Any = "settings",
-    snapshot_dir: Any = None,
-    validation_callable: Any = None,
-    ctx: Any = None,
-) -> tuple[dict[str, Any], Any]:
-    """Route one backend action through the canonical Approved Transaction."""
-    request, missing, errors = _validate_action_request(
-        run_dir=run_dir,
-        step_id=step_id,
-        capability=capability,
-        idempotency_key=idempotency_key,
-        expected_readback=expected_readback,
-        verification_probe=verification_probe,
-        monitor_sets=monitor_sets,
-        verify_iters=verify_iters,
-        rollback_on=rollback_on,
-        write_scope=write_scope,
-        snapshot_dir=snapshot_dir,
-    )
-    if request is None:
-        labels = [*missing, *errors]
-        return (
-            _invalid_action_arguments(
-                f"{action} requires explicit Approved Transaction fields: "
-                + ", ".join(dict.fromkeys(labels)),
-                missing=missing,
-                details=errors,
-            ),
-            None,
-        )
-    run_path = Path(request["run_dir"]).expanduser()
-    if not run_path.is_dir():
-        return (
-            _invalid_action_arguments(
-                "run_dir must be an existing run directory",
-                details={"run_dir": str(run_path)},
-            ),
-            None,
-        )
-    run_path = run_path.resolve()
-    operation = _BackendActionWrite(
-        backend,
-        action=action,
-        apply_callable=apply_callable,
-        validation_callable=validation_callable,
-        expected_readback=request["expected_readback"],
-        verification_probe=request["verification_probe"],
-        monitor_sets=request["monitor_sets"],
-        verify_iters=request["verify_iters"],
-        triggers=request["triggers"],
-        write_scope=request["write_scope"],
-        ctx=ctx,
-    )
-    payload, committed = await _execute_transaction_operation(
-        backend,
-        operation,
-        request=request,
-        run_path=run_path,
-        target=target,
-        reason=reason or f"{action} via Approved Transaction",
-        snapshot_dir=snapshot_dir,
-        ctx=ctx,
-    )
-    return payload, (operation.action_result if committed else None)
+@dataclass(frozen=True)
+class ApprovedTransactionRequest:
+    """One backend write request over the single Approved Transaction seam."""
+
+    backend: Any
+    run_dir: Any = None
+    step_id: Any = None
+    capability: Any = None
+    idempotency_key: Any = None
+    expected_readback: Any = None
+    verification_probe: Any = None
+    verify_iters: Any = 0
+    monitor_sets: Any = None
+    rollback_on: Any = None
+    write_scope: Any = "solution"
+    snapshot_dir: Any = None
+    reason: str | None = None
+    ctx: Any = None
+    policy_mode: str = "strict"
+    revision: Any = None
+    patch_code: Any = None
+    action: str | None = None
+    apply_callable: Any = None
+    validation_callable: Any = None
+    target: str | None = None
 
 
-async def execute_approved_code_action_tool(
-    backend: Any,
+@dataclass(frozen=True)
+class ApprovedTransactionOutcome:
+    """Canonical envelope plus an optional adapter-specific action result."""
+
+    payload: dict[str, Any]
+    action_result: Any = None
+
+
+def _repair(fields: list[str], hint: str, **extra: Any) -> dict[str, Any]:
+    return {"kind": "revise_request", "fields": fields, "hint": hint, **extra}
+
+
+def _invalid_request(
+    message: str,
     *,
-    patch_code: str,
-    target: str,
-    reason: str | None = None,
-    run_dir: Any = None,
-    step_id: Any = None,
-    capability: Any = None,
-    idempotency_key: Any = None,
-    expected_readback: Any = None,
-    verification_probe: Any = None,
-    verify_iters: Any = 0,
-    monitor_sets: Any = None,
-    rollback_on: Any = None,
-    write_scope: Any = "settings",
-    snapshot_dir: Any = None,
-    ctx: Any = None,
+    missing: list[str] | None = None,
+    details: Mapping[str, Any] | None = None,
+    repair: Mapping[str, Any] | None = None,
+    action_mode: bool = False,
 ) -> dict[str, Any]:
-    """Route one internally generated backend code write through Approved Transaction."""
-    request, missing, errors = _validate_action_request(
-        run_dir=run_dir,
-        step_id=step_id,
-        capability=capability,
-        idempotency_key=idempotency_key,
-        expected_readback=expected_readback,
-        verification_probe=verification_probe,
-        monitor_sets=monitor_sets,
-        verify_iters=verify_iters,
-        rollback_on=rollback_on,
-        write_scope=write_scope,
-        snapshot_dir=snapshot_dir,
-    )
-    if request is None:
-        labels = [*missing, *errors]
-        return _invalid_action_arguments(
-            "action requires explicit Approved Transaction fields: "
-            + ", ".join(dict.fromkeys(labels)),
-            missing=missing,
-            details=errors,
-        )
-    if not isinstance(patch_code, str) or not patch_code.strip():
-        return _invalid_action_arguments(
-            "the generated patch_code must be a non-empty string",
-            details={"patch_code": patch_code},
-        )
-    run_path = Path(request["run_dir"]).expanduser()
-    if not run_path.is_dir():
-        return _invalid_action_arguments(
-            "run_dir must be an existing run directory",
-            details={"run_dir": str(run_path)},
-        )
-    run_path = run_path.resolve()
-    write = _BackendWrite(
-        backend,
-        patch_code=patch_code,
-        expected_readback=request["expected_readback"],
-        verification_probe=request["verification_probe"],
-        monitor_sets=request["monitor_sets"],
-        verify_iters=request["verify_iters"],
-        triggers=request["triggers"],
-        write_scope=request["write_scope"],
-        ctx=ctx,
-    )
-    payload, _ = await _execute_transaction_operation(
-        backend,
-        write,
-        request=request,
-        run_path=run_path,
-        target=target,
-        reason=reason or f"{target} via Approved Transaction",
-        snapshot_dir=snapshot_dir,
-        ctx=ctx,
-    )
-    return payload
+    envelope = _invalid_action_arguments(message, missing=missing, details=details)
+    if repair is not None:
+        envelope["repair"] = dict(repair)
+    return envelope
 
 
-async def apply_cfd_transaction_tool(
-    backend: Any,
-    *,
-    run_dir: Optional[str] = None,
-    step_id: Optional[str] = None,
-    capability: Optional[str] = None,
-    patch_code: Optional[str] = None,
-    idempotency_key: Optional[str] = None,
-    expected_readback: Optional[dict[str, Any]] = None,
-    verification_probe: Optional[dict[str, Any]] = None,
-    verify_iters: int = 0,
-    monitor_sets: Optional[list[str]] = None,
-    rollback_on: Optional[list[str]] = None,
-    write_scope: str = "solution",
-    snapshot_dir: Optional[str] = None,
-    reason: Optional[str] = None,
-    ctx: Any = None,
-    policy_mode: str = "strict",
-) -> dict[str, Any]:
-    """Route one Fluent Write through the canonical Approved Transaction."""
-    eff_policy = str(policy_mode or "strict").strip().lower()
+async def execute_approved_transaction(
+    request: ApprovedTransactionRequest,
+) -> ApprovedTransactionOutcome:
+    """Single entry: validate -> normalize -> bound operation -> execute -> envelope."""
+    backend = request.backend
+    eff_policy = str(request.policy_mode or "strict").strip().lower()
+    if eff_policy not in {"standard", "strict"}:
+        return ApprovedTransactionOutcome(
+            _invalid_request(
+                "policy_mode must be 'standard' or 'strict'",
+                details={"policy_mode": eff_policy},
+                repair=_repair(["policy_mode"], "use policy_mode='standard' or 'strict'"),
+            )
+        )
+    action_mode = request.action is not None
+    code_mode = request.patch_code is not None
+    if action_mode == code_mode:
+        return ApprovedTransactionOutcome(
+            _invalid_request(
+                "exactly one of patch_code or action is required",
+                details={"patch_code": code_mode, "action": action_mode},
+                repair=_repair(["patch_code|action"], "supply exactly one write form"),
+            )
+        )
+    if code_mode and (
+        not isinstance(request.patch_code, str) or not request.patch_code.strip()
+    ):
+        return ApprovedTransactionOutcome(
+            _invalid_request(
+                "the generated patch_code must be a non-empty string",
+                details={"patch_code": request.patch_code},
+                repair=_repair(["patch_code"], "supply a non-empty patch_code string"),
+            )
+        )
+    if action_mode and (
+        not isinstance(request.action, str) or not request.action.strip()
+    ):
+        return ApprovedTransactionOutcome(
+            _invalid_request(
+                "action must be a non-empty string",
+                details={"action": request.action},
+                repair=_repair(["action"], "supply a non-empty action name"),
+                action_mode=True,
+            )
+        )
+    if action_mode and (
+        not isinstance(request.target, str) or not request.target.strip()
+    ):
+        return ApprovedTransactionOutcome(
+            _invalid_request(
+                "action writes require a stable target",
+                details={"target": request.target},
+                repair=_repair(["target"], "supply a stable transaction target"),
+                action_mode=True,
+            )
+        )
+
+    revision: int | None = None
+    if request.revision is not None:
+        raw_revision = request.revision
+        if isinstance(raw_revision, int) and not isinstance(raw_revision, bool):
+            revision = raw_revision if raw_revision >= 0 else None
+        elif isinstance(raw_revision, str) and raw_revision.strip().isdigit():
+            revision = int(raw_revision.strip())
+        if revision is None:
+            return ApprovedTransactionOutcome(
+                _invalid_request(
+                    "revision must be a non-negative integer",
+                    details={"revision": request.revision},
+                    repair=_repair(
+                        ["revision"],
+                        "supply the current run revision as a non-negative integer",
+                    ),
+                )
+            )
+
+    step_id = request.step_id
+    capability = request.capability
     if eff_policy == "standard":
         step_id = step_id or "execute_solve"
         capability = capability or "fluent-write"
-    request, missing, errors = _validate_request(
-        run_dir=run_dir,
-        step_id=step_id,
-        capability=capability,
-        patch_code=patch_code,
-        idempotency_key=idempotency_key,
-        expected_readback=expected_readback,
-        verification_probe=verification_probe,
-        monitor_sets=monitor_sets,
-        verify_iters=verify_iters,
-        rollback_on=rollback_on,
-        write_scope=write_scope,
-        snapshot_dir=snapshot_dir,
-    )
-    if request is None:
+    if code_mode:
+        request_fields, missing, errors = _validate_request(
+            run_dir=request.run_dir,
+            step_id=step_id,
+            capability=capability,
+            patch_code=request.patch_code,
+            idempotency_key=request.idempotency_key,
+            expected_readback=request.expected_readback,
+            verification_probe=request.verification_probe,
+            monitor_sets=request.monitor_sets,
+            verify_iters=request.verify_iters,
+            rollback_on=request.rollback_on,
+            write_scope=request.write_scope,
+            snapshot_dir=request.snapshot_dir,
+        )
+    else:
+        request_fields, missing, errors = _validate_action_request(
+            run_dir=request.run_dir,
+            step_id=step_id,
+            capability=capability,
+            idempotency_key=request.idempotency_key,
+            expected_readback=request.expected_readback,
+            verification_probe=request.verification_probe,
+            monitor_sets=request.monitor_sets,
+            verify_iters=request.verify_iters,
+            rollback_on=request.rollback_on,
+            write_scope=request.write_scope,
+            snapshot_dir=request.snapshot_dir,
+        )
+    if request_fields is None:
         labels = [*missing, *errors]
-        return _invalid_arguments(
-            "apply_cfd_transaction requires explicit transaction fields: "
-            + ", ".join(dict.fromkeys(labels)),
-            missing=missing,
-            details=errors,
+        prefix = (
+            f"{request.action} requires explicit Approved Transaction fields: "
+            if action_mode
+            else "apply_cfd_transaction requires explicit transaction fields: "
+        )
+        return ApprovedTransactionOutcome(
+            _invalid_request(
+                prefix + ", ".join(dict.fromkeys(labels)),
+                missing=missing,
+                details=errors,
+                repair=_repair(
+                    sorted(set(missing) | set(errors)),
+                    "fill or correct the listed Approved Transaction fields and resubmit",
+                ),
+                action_mode=action_mode,
+            )
         )
 
-    run_path = Path(request["run_dir"]).expanduser()
+    run_path = Path(request_fields["run_dir"]).expanduser()
     if not run_path.is_dir():
-        return _invalid_arguments(
-            "run_dir must be an existing run directory",
-            details={"run_dir": str(run_path)},
+        return ApprovedTransactionOutcome(
+            _invalid_request(
+                "run_dir must be an existing run directory",
+                details={"run_dir": str(run_path)},
+                repair=_repair(
+                    ["run_dir"],
+                    "create the run directory (or run omp-fluent init-run) and resubmit",
+                ),
+                action_mode=action_mode,
+            )
         )
     run_path = run_path.resolve()
-    if eff_policy == "standard" and not (run_path / ".evidence" / "run.json").is_file() and not (run_path / "run.json").is_file():
+    if (
+        eff_policy == "standard"
+        and not (run_path / ".evidence" / "run.json").is_file()
+        and not (run_path / "run.json").is_file()
+    ):
         from omp_platform.checks.init_run import init_run
 
         init_run(
             run_path,
             mode="resume",
-            decision=reason or "standard-policy transaction",
+            decision=request.reason or "standard-policy transaction",
             deliverables=["transaction receipt"],
             time_model="steady",
             with_reviews=False,
             policy_mode=eff_policy,
         )
 
-    write = _BackendWrite(
+    if code_mode:
+        target = request.target or (
+            "code:" + hashlib.sha256(request.patch_code.encode("utf-8")).hexdigest()[:16]
+        )
+        operation: Any = _BackendWrite(
+            backend,
+            patch_code=request.patch_code,
+            expected_readback=request_fields["expected_readback"],
+            verification_probe=request_fields["verification_probe"],
+            monitor_sets=request_fields["monitor_sets"],
+            verify_iters=request_fields["verify_iters"],
+            triggers=request_fields["triggers"],
+            write_scope=request_fields["write_scope"],
+            ctx=request.ctx,
+        )
+        default_reason = request.reason or "apply_cfd_transaction patch"
+    else:
+        target = str(request.target)
+        operation = _BackendActionWrite(
+            backend,
+            action=request.action,
+            apply_callable=request.apply_callable,
+            validation_callable=request.validation_callable,
+            expected_readback=request_fields["expected_readback"],
+            verification_probe=request_fields["verification_probe"],
+            monitor_sets=request_fields["monitor_sets"],
+            verify_iters=request_fields["verify_iters"],
+            triggers=request_fields["triggers"],
+            write_scope=request_fields["write_scope"],
+            ctx=request.ctx,
+        )
+        default_reason = (
+            request.reason or f"{request.action} via Approved Transaction"
+        )
+
+    payload, committed = await _execute_transaction_operation(
         backend,
-        patch_code=request["patch_code"],
-        expected_readback=request["expected_readback"],
-        verification_probe=request["verification_probe"],
-        monitor_sets=request["monitor_sets"],
-        verify_iters=request["verify_iters"],
-        triggers=request["triggers"],
-        write_scope=request["write_scope"],
-        ctx=ctx,
-    )
-    payload, _ = await _execute_transaction_operation(
-        backend,
-        write,
-        request=request,
+        operation,
+        request=request_fields,
         run_path=run_path,
-        target=(
-            "code:"
-            + hashlib.sha256(request["patch_code"].encode("utf-8")).hexdigest()[:16]
-        ),
-        reason=reason or "apply_cfd_transaction patch",
-        snapshot_dir=snapshot_dir,
-        ctx=ctx,
+        target=target,
+        reason=default_reason,
+        snapshot_dir=request.snapshot_dir,
+        ctx=request.ctx,
         policy_mode=eff_policy,
+        expected_revision=revision,
     )
-    return payload
+    return ApprovedTransactionOutcome(
+        payload=payload,
+        action_result=(
+            operation.action_result if (action_mode and committed) else None
+        ),
+    )

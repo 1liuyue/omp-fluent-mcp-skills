@@ -48,7 +48,6 @@ from pyfluent_mcp_compat.error_receipt import (  # noqa: E402
 )
 from pyfluent_mcp_compat.server import CompatSolveMCP  # noqa: E402
 from pyfluent_mcp_compat.toolkit_server import create_toolkit_server  # noqa: E402
-from pyfluent_mcp_compat.tool_transaction import apply_cfd_transaction_tool  # noqa: E402
 
 
 def _payload(result) -> dict:

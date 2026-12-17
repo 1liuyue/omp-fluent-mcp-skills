@@ -50,7 +50,10 @@ from pyfluent_mcp_compat.error_receipt_typed import (  # noqa: E402
     receipt_guard,
 )
 from pyfluent_mcp_compat.server import CompatSolveMCP  # noqa: E402
-from pyfluent_mcp_compat.tool_transaction import apply_cfd_transaction_tool  # noqa: E402
+from pyfluent_mcp_compat.tool_transaction import (  # noqa: E402
+    ApprovedTransactionRequest,
+    execute_approved_transaction,
+)
 from pyfluent_mcp_compat.toolkit_server import create_toolkit_server  # noqa: E402
 
 CORE = set(ENVELOPE_FIELDS)
@@ -437,15 +440,19 @@ class ProducerRegressionTests(unittest.IsolatedAsyncioTestCase):
             create_grant(
                 run_dir, grantor="er2-test-human", scope="write-approved"
             )
-            result = await apply_cfd_transaction_tool(
-                _InvalidBackend(),
-                run_dir=str(run_dir),
-                step_id="validate_setup",
-                capability="fluent-write",
-                patch_code="import sys\n",
-                idempotency_key="er2-validation",
-                expected_readback={"solution.methods": "new"},
-            )
+            result = (
+                await execute_approved_transaction(
+                    ApprovedTransactionRequest(
+                        backend=_InvalidBackend(),
+                        run_dir=str(run_dir),
+                        step_id="validate_setup",
+                        capability="fluent-write",
+                        patch_code="import sys\n",
+                        idempotency_key="er2-validation",
+                        expected_readback={"solution.methods": "new"},
+                    )
+                )
+            ).payload
         _assert_envelope(self, result)
         self.assertEqual(result["error_code"], "validation_failed")
         self.assertEqual(result["error_class"], "validation")

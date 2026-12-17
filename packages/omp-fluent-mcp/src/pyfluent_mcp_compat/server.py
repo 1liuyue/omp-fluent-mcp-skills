@@ -29,9 +29,9 @@ from .error_receipt import (
 )
 from .error_receipt_typed import receipt_guard
 from .tool_transaction import (
+    ApprovedTransactionRequest,
     action_target,
-    apply_cfd_transaction_tool,
-    execute_approved_code_action_tool,
+    execute_approved_transaction,
 )
 from .tool_workflow import MUTATING_SOLVER_TOOLS, WORKFLOW_PHASES
 from .tool_registry import (
@@ -233,28 +233,32 @@ def apply_cfd_transaction_binding(server: "CompatSolveMCP"):
         rollback_on: Optional[list[str]] = None,
         write_scope: str = "solution",
         snapshot_dir: Optional[str] = None,
+        revision: Optional[int] = None,
         reason: Optional[str] = None,
         ctx: Context | None = None,
     ) -> dict[str, Any]:
-        result = await apply_cfd_transaction_tool(
-            server.backend,
-            run_dir=run_dir,
-            step_id=step_id,
-            capability=capability,
-            patch_code=patch_code,
-            idempotency_key=idempotency_key,
-            expected_readback=expected_readback,
-            verification_probe=verification_probe,
-            verify_iters=verify_iters,
-            monitor_sets=monitor_sets,
-            rollback_on=rollback_on,
-            write_scope=write_scope,
-            snapshot_dir=snapshot_dir,
-            reason=reason,
-            ctx=ctx,
-            policy_mode=server._policy_mode,
+        outcome = await execute_approved_transaction(
+            ApprovedTransactionRequest(
+                backend=server.backend,
+                run_dir=run_dir,
+                step_id=step_id,
+                capability=capability,
+                patch_code=patch_code,
+                idempotency_key=idempotency_key,
+                expected_readback=expected_readback,
+                verification_probe=verification_probe,
+                verify_iters=verify_iters,
+                monitor_sets=monitor_sets,
+                rollback_on=rollback_on,
+                write_scope=write_scope,
+                snapshot_dir=snapshot_dir,
+                reason=reason,
+                ctx=ctx,
+                policy_mode=server._policy_mode,
+                revision=revision,
+            )
         )
-        return result
+        return outcome.payload
 
     return apply_cfd_transaction
 
@@ -843,25 +847,29 @@ def simulation_report_binding(server: "CompatSolveMCP"):
                 f"report_name={report_name!r}, file_name={out!r})"
             )
         if action == "generate":
-            payload = await execute_approved_code_action_tool(
-                server.backend,
-                patch_code=snippet,
-                target=action_target(
-                    "simulation_report", "generate", report_name=report_name
-                ),
-                reason=reason or f"simulation_report generate {report_name}",
-                run_dir=run_dir,
-                step_id=step_id,
-                capability=capability,
-                idempotency_key=idempotency_key,
-                expected_readback=expected_readback,
-                verification_probe=verification_probe,
-                verify_iters=verify_iters,
-                monitor_sets=monitor_sets,
-                rollback_on=rollback_on,
-                write_scope=write_scope,
-                snapshot_dir=snapshot_dir,
-            )
+            payload = (
+                await execute_approved_transaction(
+                    ApprovedTransactionRequest(
+                        backend=server.backend,
+                        patch_code=snippet,
+                        target=action_target(
+                            "simulation_report", "generate", report_name=report_name
+                        ),
+                        reason=reason or f"simulation_report generate {report_name}",
+                        run_dir=run_dir,
+                        step_id=step_id,
+                        capability=capability,
+                        idempotency_key=idempotency_key,
+                        expected_readback=expected_readback,
+                        verification_probe=verification_probe,
+                        verify_iters=verify_iters,
+                        monitor_sets=monitor_sets,
+                        rollback_on=rollback_on,
+                        write_scope=write_scope,
+                        snapshot_dir=snapshot_dir,
+                    )
+                )
+            ).payload
             if payload.get("status") != "ok":
                 return payload
             execution = payload.get("execution")

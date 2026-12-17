@@ -24,7 +24,10 @@ from pyfluent_mcp_compat._worker_pool import WarmWorkerPool
 from pyfluent_mcp_compat.backend import CompatPyFluentBackend
 from pyfluent_mcp_compat.catalog import install_api_help_patch, resolve_help_cache_dir
 from pyfluent_mcp_compat.server import CompatSolveMCP
-from pyfluent_mcp_compat.tool_transaction import apply_cfd_transaction_tool
+from pyfluent_mcp_compat.tool_transaction import (
+    ApprovedTransactionRequest,
+    execute_approved_transaction,
+)
 from pyfluent_mcp_compat.toolkit_server import create_toolkit_server
 
 
@@ -275,18 +278,29 @@ class TestMcpV2Async(unittest.IsolatedAsyncioTestCase):
 
             # 1. Validation abort
             b_val = _FakeTxBackend()
-            r_val = await apply_cfd_transaction_tool(
-                b_val, **args(patch_code="import sys\n", idempotency_key="v2-validation")
-            )
+            r_val = (
+                await execute_approved_transaction(
+                    ApprovedTransactionRequest(
+                        backend=b_val,
+                        **args(patch_code="import sys\n", idempotency_key="v2-validation"),
+                    )
+                )
+            ).payload
             self.assertEqual(r_val["transaction_status"], "aborted_validation")
             self.assertFalse(b_val.checkpointed)
 
             # 2. Happy path commit + progress streaming
             b_ok = _FakeTxBackend()
             prog = _ProgressCollector()
-            r_ok = await apply_cfd_transaction_tool(
-                b_ok, **args(verify_iters=5, idempotency_key="v2-commit"), ctx=prog
-            )
+            r_ok = (
+                await execute_approved_transaction(
+                    ApprovedTransactionRequest(
+                        backend=b_ok,
+                        **args(verify_iters=5, idempotency_key="v2-commit"),
+                        ctx=prog,
+                    )
+                )
+            ).payload
             self.assertEqual(r_ok["status"], "ok")
             self.assertEqual(r_ok["transaction_status"], "committed")
             self.assertTrue(b_ok.checkpointed)
@@ -295,17 +309,25 @@ class TestMcpV2Async(unittest.IsolatedAsyncioTestCase):
 
             # 3. Auto-rollback on NaN
             b_nan = _FakeTxBackend(inject_nan=True)
-            r_nan = await apply_cfd_transaction_tool(
-                b_nan, **args(verify_iters=5, idempotency_key="v2-nan")
-            )
+            r_nan = (
+                await execute_approved_transaction(
+                    ApprovedTransactionRequest(
+                        backend=b_nan, **args(verify_iters=5, idempotency_key="v2-nan")
+                    )
+                )
+            ).payload
             self.assertEqual(r_nan["transaction_status"], "rolled_back")
             self.assertTrue(b_nan.rolled_back)
 
             # 4. Auto-rollback on divergence
             b_div = _FakeTxBackend(diverge=True)
-            r_div = await apply_cfd_transaction_tool(
-                b_div, **args(verify_iters=5, idempotency_key="v2-diverge")
-            )
+            r_div = (
+                await execute_approved_transaction(
+                    ApprovedTransactionRequest(
+                        backend=b_div, **args(verify_iters=5, idempotency_key="v2-diverge")
+                    )
+                )
+            ).payload
             self.assertEqual(r_div["transaction_status"], "rolled_back")
             self.assertTrue(b_div.rolled_back)
 

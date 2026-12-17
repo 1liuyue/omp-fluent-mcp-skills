@@ -299,6 +299,107 @@ class TransactionWireTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(receipt["policy_mode"], "standard")
         self.assertEqual(receipt["verdict"], "EVIDENCE-COMPLETE")
 
+    async def test_revision_guard_rejects_stale_request_without_side_effects(self):
+        backend = _FakeBackend()
+        revision_run = self.base / "revision-run"
+        revision_run.mkdir()
+        server = CompatSolveMCP(
+            policy="standard", tool_profile="core", backends={"pyfluent": backend}
+        )
+
+        def args(key: str, revision: int | None = None) -> dict:
+            payload = {
+                "run_dir": str(revision_run),
+                "idempotency_key": key,
+                "patch_code": "session.settings.solution.methods = 'new'",
+                "expected_readback": {"solution.methods": "new"},
+                "revision": revision,
+            }
+            return payload
+
+        first = _payload(
+            await server.call_tool("apply_cfd_transaction", args("rev-1", 0))
+        )
+        self.assertEqual(first["status"], "ok", first)
+        run_doc = json.loads(
+            (revision_run / ".evidence" / "run.json").read_text(encoding="utf-8")
+        )
+        self.assertEqual(run_doc["transaction_revision"], 1)
+        first_receipt = json.loads(
+            (revision_run / str(first["receipt"])).read_text(encoding="utf-8")
+        )
+        self.assertEqual(first_receipt["revision"], 1)
+        self.assertEqual(first_receipt["previous_revision"], 0)
+        run_codes_before = list(backend.run_codes)
+        checkpoints_before = backend.checkpoint_calls
+
+        stale = _payload(
+            await server.call_tool("apply_cfd_transaction", args("rev-stale", 0))
+        )
+        self.assertEqual(stale["status"], "error")
+        self.assertEqual(stale["error_code"], "revision_conflict")
+        self.assertEqual(stale["details"]["expected_revision"], 0)
+        self.assertEqual(stale["details"]["current_revision"], 1)
+        self.assertEqual(stale["repair"]["fields"], ["revision"])
+        self.assertEqual(stale["repair"]["current_revision"], 1)
+        self.assertEqual(backend.run_codes, run_codes_before)
+        self.assertEqual(backend.checkpoint_calls, checkpoints_before)
+        run_doc = json.loads(
+            (revision_run / ".evidence" / "run.json").read_text(encoding="utf-8")
+        )
+        self.assertEqual(run_doc["transaction_revision"], 1)
+
+        retry = _payload(
+            await server.call_tool("apply_cfd_transaction", args("rev-2", 1))
+        )
+        self.assertEqual(retry["status"], "ok", retry)
+        run_doc = json.loads(
+            (revision_run / ".evidence" / "run.json").read_text(encoding="utf-8")
+        )
+        self.assertEqual(run_doc["transaction_revision"], 2)
+        second_receipt = json.loads(
+            (revision_run / str(retry["receipt"])).read_text(encoding="utf-8")
+        )
+        self.assertEqual(second_receipt["revision"], 2)
+        self.assertEqual(second_receipt["previous_revision"], 1)
+
+    async def test_invalid_revision_is_rejected_before_any_write(self):
+        backend = _FakeBackend()
+        revision_run = self.base / "invalid-revision-run"
+        init_run(
+            revision_run,
+            mode="resume",
+            decision="invalid revision guard",
+            deliverables=["receipt"],
+            time_model="steady",
+            policy_mode="standard",
+        )
+        server = CompatSolveMCP(
+            policy="standard", tool_profile="core", backends={"pyfluent": backend}
+        )
+        result = _payload(
+            await server.call_tool(
+                "apply_cfd_transaction",
+                {
+                    "run_dir": str(revision_run),
+                    "idempotency_key": "bad-revision",
+                    "patch_code": "session.settings.solution.methods = 'new'",
+                    "expected_readback": {"solution.methods": "new"},
+                    "revision": -1,
+                },
+            )
+        )
+        self.assertEqual(result["status"], "error")
+        self.assertEqual(result["error_code"], "invalid_arguments")
+        self.assertEqual(result["repair"]["fields"], ["revision"])
+        self.assertEqual(backend.run_codes, [])
+        self.assertEqual(backend.checkpoint_calls, 0)
+        run_doc = json.loads(
+            (revision_run / ".evidence" / "run.json").read_text(encoding="utf-8")
+        )
+        self.assertEqual(run_doc["policy_mode"], "standard")
+        self.assertNotIn("transaction_revision", run_doc)
+
     async def test_validation_failure_blocks_before_checkpoint_or_write(self):
         backend = _FakeBackend(validation="error")
         payload = await self._call(backend)
