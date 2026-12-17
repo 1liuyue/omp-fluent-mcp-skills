@@ -13,7 +13,7 @@ import re
 from pathlib import Path
 from typing import Any
 
-from evidence_checks.numbers import _criterion_matches
+from .numbers import _criterion_matches
 
 HEADER_RE = re.compile(r"^\s*iter\s+(?P<cols>.+?)\s*$", re.IGNORECASE)
 NUM_RE = re.compile(r"^[-+]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][-+]?\d+)?$")
@@ -342,7 +342,3 @@ def write_convergence_check(path: Path, report: dict[str, Any]) -> None:
     )
 
 
-import sys as _sys  # noqa: E402
-
-_sys.modules.setdefault("evidence_checks.convergence", _sys.modules[__name__])
-_sys.modules.setdefault("omp_platform.checks.evidence_checks.convergence", _sys.modules[__name__])

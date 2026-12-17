@@ -5,14 +5,14 @@ import json
 from pathlib import Path
 from typing import Any
 from gate_table import INSPECTION_METHODS, STATUSES, STEPS_PATH
-from evidence_checks import GATE_EVIDENCE_HINTS, _reject_constant, artifact_path, permission_grant_problems
-from evidence_checks.conservation import ConservationCheck
-from evidence_checks.convergence import SOLVE_OUTCOMES
-from evidence_checks.field_comparison import declaration_gaps
-from evidence_checks.grid_series import grid_series_gaps, quantitative_claims
-from evidence_checks.mesh_wall import MeshWallCheck
-from evidence_checks.numbers import _is_int, _is_number
-from evidence_checks.setup_plausibility import decisions_from_reviews, pre_solve_disposition
+from . import GATE_EVIDENCE_HINTS, _reject_constant, artifact_path, permission_grant_problems
+from .conservation import ConservationCheck
+from .convergence import SOLVE_OUTCOMES
+from .field_comparison import declaration_gaps
+from .grid_series import grid_series_gaps, quantitative_claims
+from .mesh_wall import MeshWallCheck
+from .numbers import _is_int, _is_number
+from .setup_plausibility import decisions_from_reviews, pre_solve_disposition
 from gate_projection import accepted_failure
 def workflow_steps_sha256() -> str: return hashlib.sha256(STEPS_PATH.read_bytes()).hexdigest()
 def evidence_sha256(run_dir: Path, raw: str, entry: dict[str, Any]) -> str | None:

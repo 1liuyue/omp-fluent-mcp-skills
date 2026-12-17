@@ -5,9 +5,9 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 from gate_table import EVENT_PHASES, EVENT_STATUSES, PROCESS_ROLES, PROBE_RESULTS, RESOURCE_ABORT_METRICS, RESOURCE_DECISIONS, RESOURCE_LAYERS
-from evidence_checks import _is_absolute_path, _parse_utc, _reject_constant
-from evidence_checks.numbers import _is_int, _is_number
-from evidence_checks.outputs import OutputsCheck
+from . import _is_absolute_path, _parse_utc, _reject_constant
+from .numbers import _is_int, _is_number
+from .outputs import OutputsCheck
 from gate_projection import closure as project_closure, policy_findings
 
 class _RuntimeArtifactsMixin:

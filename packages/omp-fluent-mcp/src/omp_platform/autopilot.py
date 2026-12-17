@@ -13,7 +13,7 @@ from pathlib import Path
 from typing import Any
 
 from omp_platform.monitor_audit import relative_drift
-from omp_platform.transcript_core import parse_residual_rows
+from omp_platform.convergence_verdict import evaluate_saved_convergence
 
 
 @dataclass(frozen=True)
@@ -228,9 +228,10 @@ def evaluate_telemetry(
     )
 
 
-def parse_fluent_transcript_residuals(transcript_path: str | Path) -> dict[str, list[float]]:
-    """Parse iteration residual columns from a Fluent GBK/UTF-8 transcript."""
-    columns, rows = parse_residual_rows(transcript_path)
+def _series_from_saved_verdict(verdict: dict[str, Any]) -> dict[str, list[float]]:
+    check = verdict["convergence_check"]
+    columns = [str(column) for column in (check.get("columns") or [])]
+    rows = [row for row in (verdict.get("residual_rows") or []) if isinstance(row, dict)]
     names = {column.lower(): column for column in columns}
     series: dict[str, list[float]] = {name: [] for name in names}
     for row in rows:
@@ -238,6 +239,12 @@ def parse_fluent_transcript_residuals(transcript_path: str | Path) -> dict[str, 
             value = row.get(column)
             series[name].append(float("nan") if value is None else float(value))
     return {name: values for name, values in series.items() if values}
+
+
+def parse_fluent_transcript_residuals(transcript_path: str | Path) -> dict[str, list[float]]:
+    """Parse residual series through the canonical saved-convergence verdict."""
+    verdict = evaluate_saved_convergence(transcript_path)
+    return _series_from_saved_verdict(verdict)
 
 
 def evaluate_transcript_and_plan(
@@ -254,8 +261,10 @@ def evaluate_transcript_and_plan(
 ) -> dict[str, Any]:
     """Closed-loop L3 solver guard: parse transcript + host commit + emit next action plan."""
     res_data = dict(residuals or {})
+    saved_verdict: dict[str, Any] | None = None
     if transcript_path is not None and not res_data:
-        res_data = parse_fluent_transcript_residuals(transcript_path)
+        saved_verdict = evaluate_saved_convergence(transcript_path)
+        res_data = _series_from_saved_verdict(saved_verdict)
 
     commit_free_gb: float | None = None
     commit_probe_error: str | None = None
@@ -326,4 +335,7 @@ def evaluate_transcript_and_plan(
         "commit_probe_error": commit_probe_error,
         "scheme_order": scheme_order,
         "next_pyfluent_plan": next_pyfluent_plan,
+        "convergence_check": (
+            saved_verdict["convergence_check"] if saved_verdict is not None else None
+        ),
     }

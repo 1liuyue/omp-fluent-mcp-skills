@@ -3,9 +3,9 @@ from __future__ import annotations
 import hashlib, re
 from typing import Any
 from gate_table import CHILD_STATUSES, CONCLUSION_LEVELS, ContractError, LOCATIONS, OPERATORS, REFERENCE_KINDS, RESOURCE_ABORT_METRICS, RISK_TIERS, RUN_KEYS, STATUSES, CONTRACT_REVISION, SCHEMA_VERSION, STEPS_PATH, required_gates
-from evidence_checks import _is_absolute_path, permission_grant_problems
-from evidence_checks.environment import EnvironmentCheck
-from evidence_checks.numbers import _is_int, _is_number
+from . import _is_absolute_path, permission_grant_problems
+from .environment import EnvironmentCheck
+from .numbers import _is_int, _is_number
 class _RunSchemaMixin:
     def validate_run(self) -> None:
         data = self._read_json("run.json")
