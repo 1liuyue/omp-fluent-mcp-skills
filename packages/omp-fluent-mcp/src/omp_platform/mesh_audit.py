@@ -232,7 +232,9 @@ def audit_mesh_h5(
             if coordinate_arrays:
                 points = np.vstack(coordinate_arrays)
                 total_nodes = int(len(points))
-                x, y, z = points[:, 0], points[:, 1], points[:, 2]
+                x = points[:, 0]
+                y = points[:, 1] if points.shape[1] >= 2 else np.zeros(total_nodes, dtype=points.dtype)
+                z = points[:, 2] if points.shape[1] >= 3 else np.zeros(total_nodes, dtype=points.dtype)
                 bbox_m = {
                     "xmin": round(float(x.min()), 6),
                     "xmax": round(float(x.max()), 6),
