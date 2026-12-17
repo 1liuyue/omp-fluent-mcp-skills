@@ -50,6 +50,15 @@ $env:OMP_LIVE_FLUENT = "1"
 - 本次实测修复了两个 smoke 脚本问题：相对 case/data/journal 路径在 Fluent `cwd` 下无法解析 → 统一解析为绝对路径；2D case 默认 3D 启动会报 `File has wrong dimensions (2)` 且 `run_code` 仍可能返回 `status=ok` → 新增 `--dimension 2` 并让 `load case` 预定条件检查 stdout 不含 `Error:`。
 - 该 smoke 覆盖启动/加载/场读取/归约/初始化/5 步迭代/快照/journal；不构成物理收敛或 gate PASS，目标机仍需按第 3 节验收。
 
+### 2.2 3D 小型烟囱模型测试（1:50 等比例模型，2026-12-17）
+
+- 模型：`demo/chimney_small_1to50.step`（由只读源 `demo/stack_fluid_domain.STEP` 等比例缩放 1:50，源文件 sha256 `b83f1c8d…e54dac8e` 不变；新模型 sha256 `4e3cc5f1…7666402f`，STEP 单位 m；bbox `x[-0.56, 0] × y[-0.254, 3.4] × z[-0.078, 0.26] m`）。
+- 网格：Fluent Meshing 2024 R2 Watertight Geometry（1 core，poly-hexcore，surface MinSize 0.02 m / MaxSize 0.15 m，无边界层）。
+  - 输出：`projects/sandbox/runs/chimney-small-3d-20261217T150655Z/case/chimney_small.msh.h5`（2,003,726 B，sha256 `01f90c95…120bf74b`）与 `chimney_small.cas.h5`。
+  - 网格审计：**9,979 cells**（724 hex / 9,255 poly）、47,525 nodes、1 cell zone；bmesh bbox 与模型一致；网格最小 Orthogonal Quality 0.30。
+- 3D live solver：**11/11 PASS**（Ansys Fluent 2024 R2，`--dimension 3`，1 processor；`connect solver`、`load case`、`settings outline`、`initialize`、`iterate 5`、`field scalar (pressure)`、`field reduction (area)`、`monitors`、`solver status actual iteration`、`snapshot capture`、`journal`；`EXIT=0`，`failures=[]`）。
+- 限制（不构成物理验证）：STEP 导入后所有边界合并为单一 `freeparts-____-____5:1` 边界区（全 wall，无 inlet/outlet 划分），因此仅验证 3D 网格/加载/求解器会话/场读取链路，不是烟囱流场物理结果或 gate PASS。源 STEP/case/data 未修改；求解快照与 journal 在 `runs/_scratch/chimney-small-3d-live/`。
+
 ## 3. 目标机（另一台 v242 机器）验收步骤
 
 1. 按 [INSTALL.md](../../INSTALL.md) 安装 wheel 或源码包，执行 `omp-fluent setup`、`doctor`、`mcp-config`。
