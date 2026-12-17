@@ -1032,20 +1032,163 @@ def _json_default(value):
     return value.item() if isinstance(value, np.generic) else str(value)
 
 
+def _is_2d_cff_case(case_path: Path) -> bool:
+    """Return True when ``case_path`` is an HDF5 CFF case whose node coords are 2D."""
+    if not case_path.name.lower().endswith(".h5"):
+        return False
+    try:
+        import h5py
+
+        with h5py.File(case_path, "r") as handle:
+            coords = handle.get("meshes/1/nodes/coords")
+            if coords is None:
+                return False
+            for key in coords.keys():
+                ds = coords[key]
+                if isinstance(ds, h5py.Dataset) and ds.ndim == 2:
+                    return int(ds.shape[1]) == 2
+    except Exception:
+        return False
+    return False
+
+
+_CFF_2D_SCALAR_ALIASES: dict[str, str] = {
+    "x-velocity": "SV_U",
+    "y-velocity": "SV_V",
+    "pressure": "SV_P",
+    "static-pressure": "SV_P",
+    "density": "SV_DENSITY",
+    "turb-kinetic-energy": "SV_K",
+    "specific-diss-rate": "SV_O",
+    "viscosity-turb": "SV_MU_T",
+    "viscosity-lam": "SV_MU_LAM",
+}
+
+
+def _read_2d_cell_scalar(dat_handle, field_name: str, n_cells: int) -> np.ndarray:
+    """Read a 1D cell scalar (or derived velocity-magnitude) from a 2D CFF ``.dat.h5``."""
+    cells_grp = dat_handle.get("results/1/phase-1/cells")
+    if cells_grp is None:
+        die("2D CFF data file has no 'results/1/phase-1/cells' group")
+
+    def _load_raw(name: str) -> np.ndarray:
+        grp = cells_grp.get(name)
+        if grp is None:
+            available = sorted(k for k in cells_grp.keys() if k != "fields")
+            die(
+                f"2D CFF field {name!r} not found in data file; "
+                f"available cell fields: {available} (plus derived 'velocity-magnitude')"
+            )
+        ds = grp["1"] if "1" in grp else next(iter(grp.values()))
+        arr = np.asarray(ds[:], dtype=float)
+        if arr.ndim != 1 or int(arr.shape[0]) != n_cells:
+            die(
+                f"2D CFF field {name!r} has shape {arr.shape}, expected ({n_cells},)"
+            )
+        return arr
+
+    if field_name == "velocity-magnitude":
+        u = _load_raw("SV_U")
+        v = _load_raw("SV_V")
+        return np.hypot(u, v)
+    canonical = _CFF_2D_SCALAR_ALIASES.get(field_name, field_name)
+    return _load_raw(canonical)
+
+
+def _fetch_2d_cff_vtk(case_path: Path, data_path: Path, scene: dict) -> list[dict]:
+    """Extract 2D CFF polygon mesh via VTK and cell fields directly from ``data_path`` via h5py.
+
+    Used when ``FileSession`` cannot read 2D cases because upstream
+    ``ansys-fluent-core`` hardcodes ``vertices.reshape(-1, 3)``.
+    """
+    import h5py
+    import pyvista as pv
+    import vtk
+
+    reader = vtk.vtkFLUENTCFFReader()
+    reader.SetFileName(str(case_path))
+    reader.DisableAllCellArrays()
+    reader.Update()
+    multi = pv.wrap(reader.GetOutput())
+    grid = None
+    for idx in range(multi.n_blocks):
+        block = multi[idx]
+        if block is not None and getattr(block, "n_cells", 0) > 0:
+            grid = block
+            break
+    if grid is None:
+        die(f"2D CFF reader found no cells in {case_path}")
+
+    surf = grid.extract_surface()
+    vertices = np.asarray(surf.points, dtype=float).reshape(-1)
+    connectivity = np.asarray(surf.faces, dtype=np.int64).reshape(-1)
+    n_cells = int(surf.n_cells)
+
+    surfaces = list(scene["surfaces"])
+    if not surfaces:
+        surfaces = ["2d-domain"]
+
+    payloads: list[dict] = []
+    with h5py.File(data_path, "r") as dat_handle:
+        for name in surfaces:
+            arrays: dict[str, object] = {
+                "vertices": vertices,
+                "connectivity": connectivity,
+            }
+            record: dict[str, object] = {
+                "surface": name,
+                "vertex_count": int(vertices.size),
+                "connectivity_count": int(connectivity.size),
+            }
+            if scene["kind"] == "contour":
+                values = _read_2d_cell_scalar(dat_handle, str(scene["field"]), n_cells)
+                arrays["values"] = values
+                record.update(
+                    {
+                        "field": scene["field"],
+                        "association": "cell",
+                        "value_count": int(values.size),
+                        "finite": int(np.isfinite(values).sum()),
+                        "min": float(np.nanmin(values)),
+                        "max": float(np.nanmax(values)),
+                    }
+                )
+            elif scene["kind"] == "vector":
+                u = _read_2d_cell_scalar(dat_handle, "SV_U", n_cells)
+                v = _read_2d_cell_scalar(dat_handle, "SV_V", n_cells)
+                vectors = np.column_stack([u, v, np.zeros(n_cells, dtype=float)])
+                arrays["vectors"] = vectors
+                magnitudes = np.linalg.norm(vectors, axis=1)
+                record.update(
+                    {
+                        "vector_field": scene["field"],
+                        "vector_shape": [int(size) for size in vectors.shape],
+                        "min": float(np.nanmin(magnitudes)),
+                        "max": float(np.nanmax(magnitudes)),
+                    }
+                )
+            payloads.append({"record": record, "arrays": arrays})
+    return payloads
+
+
 def cmd_extract(args: argparse.Namespace) -> int:
     case_path, data_path = inputs(args.case, args.data)
     module = contract()
     scenes = json.loads(Path(args.scene).read_text(encoding="utf-8"))
     out = Path(args.out).expanduser().resolve()
     out.mkdir(parents=True, exist_ok=True)
-    field_data = open_session(case_path, data_path).fields.field_data
+    use_2d_fallback = _is_2d_cff_case(case_path)
+    field_data = None if use_2d_fallback else open_session(case_path, data_path).fields.field_data
     entries = []
     for scene in scenes:
         if scene["kind"] == "stack":
             entries.append({"scene": dict(scene), "surfaces": []})
             continue
-        known(field_data, scene)
-        payloads = fetch(field_data, scene, module)
+        if use_2d_fallback:
+            payloads = _fetch_2d_cff_vtk(case_path, data_path, scene)
+        else:
+            known(field_data, scene)
+            payloads = fetch(field_data, scene, module)
         records = []
         for payload in payloads:
             record = payload["record"]
@@ -1054,11 +1197,16 @@ def cmd_extract(args: argparse.Namespace) -> int:
             record["npz"] = npz.name
             records.append(record)
         entries.append({"scene": dict(scene), "surfaces": records})
+    route = (
+        "vtkFLUENTCFFReader + h5py 2D fallback (FileSession lacks 2D reshape)"
+        if use_2d_fallback
+        else "ansys-fluent-core FileSession batch field_data"
+    )
     manifest = {
         "schema_version": SCHEMA_VERSION,
         "tool": "scripts/fluent_viz_worker.py",
         "stage": "extract",
-        "route": "ansys-fluent-core FileSession batch field_data",
+        "route": route,
         "core_version": core_version(),
         "case": {
             "path": str(case_path),

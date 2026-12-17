@@ -272,6 +272,42 @@ def main(argv=None):
         self.assertTrue(qc["in_plane"])
         self.assertEqual(qc["shading_mode"], "smooth-nodal (area-weighted cell-to-point)")
 
+    def test_2d_cff_detection_and_scalar_reader(self):
+        import h5py
+
+        from omp_platform.render.fluent_viz_worker import (
+            _is_2d_cff_case,
+            _read_2d_cell_scalar,
+        )
+
+        with tempfile.TemporaryDirectory() as directory:
+            base = Path(directory)
+            cas2d = base / "channel_2d.cas.h5"
+            with h5py.File(cas2d, "w") as f:
+                f.create_dataset("meshes/1/nodes/coords/1", data=np.zeros((6, 2), dtype=float))
+            cas3d = base / "box_3d.cas.h5"
+            with h5py.File(cas3d, "w") as f:
+                f.create_dataset("meshes/1/nodes/coords/1", data=np.zeros((8, 3), dtype=float))
+            legacy = base / "legacy.cas"
+            legacy.write_bytes(b"not-hdf5")
+
+            self.assertTrue(_is_2d_cff_case(cas2d))
+            self.assertFalse(_is_2d_cff_case(cas3d))
+            self.assertFalse(_is_2d_cff_case(legacy))
+
+            dat2d = base / "channel_2d.dat.h5"
+            with h5py.File(dat2d, "w") as f:
+                f.create_dataset("results/1/phase-1/cells/SV_U/1", data=np.array([3.0, 0.0, 1.0]))
+                f.create_dataset("results/1/phase-1/cells/SV_V/1", data=np.array([4.0, 2.0, 0.0]))
+                f.create_dataset("results/1/phase-1/cells/SV_P/1", data=np.array([10.0, 5.0, 0.0]))
+
+            with h5py.File(dat2d, "r") as f:
+                np.testing.assert_allclose(_read_2d_cell_scalar(f, "SV_U", 3), [3.0, 0.0, 1.0])
+                np.testing.assert_allclose(_read_2d_cell_scalar(f, "pressure", 3), [10.0, 5.0, 0.0])
+                np.testing.assert_allclose(_read_2d_cell_scalar(f, "velocity-magnitude", 3), [5.0, 2.0, 1.0])
+                with self.assertRaises(SystemExit):
+                    _read_2d_cell_scalar(f, "nonexistent-field", 3)
+
 
 if __name__ == "__main__":
     unittest.main()
