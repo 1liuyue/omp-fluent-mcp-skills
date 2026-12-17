@@ -111,18 +111,33 @@ def check_docs_tool_count(workspace: Path) -> dict[str, Any]:
     )
 
 
-def check_mcp(workspace: Path) -> tuple[list[dict[str, Any]], dict[str, Any]]:
+def check_mcp(
+    workspace: Path, *, require_local_config: bool = True
+) -> tuple[list[dict[str, Any]], dict[str, Any]]:
     checks: list[dict[str, Any]] = []
     checks.append(check_docs_tool_count(workspace))
-    try:
-        project = json.loads((workspace / ".mcp.json").read_text(encoding="utf-8"))["mcpServers"]
-        vscode = json.loads((workspace / ".vscode" / "mcp.json").read_text(encoding="utf-8"))["servers"]
-    except Exception as error:
-        return [result("mcp-config", "FAIL", repr(error))], {}
+    local_missing = not (workspace / ".mcp.json").is_file() or not (
+        workspace / ".vscode" / "mcp.json"
+    ).is_file()
+    project: dict[str, Any] = {}
+    if local_missing and not require_local_config:
+        checks.append(
+            result(
+                "mcp-config-local",
+                "PASS",
+                {"skipped": True, "reason": "local .mcp.json/.vscode/mcp.json not present (private machine config)"},
+            )
+        )
+    else:
+        try:
+            project = json.loads((workspace / ".mcp.json").read_text(encoding="utf-8"))["mcpServers"]
+            vscode = json.loads((workspace / ".vscode" / "mcp.json").read_text(encoding="utf-8"))["servers"]
+        except Exception as error:
+            return [result("mcp-config", "FAIL", repr(error))], {}
 
-    checks.append(result("mcp-config-match", "PASS" if project == vscode else "FAIL", sorted(project)))
-    missing = [item["command"] for item in project.values() if not Path(item["command"]).is_file()]
-    checks.append(result("mcp-command-paths", "PASS" if not missing else "FAIL", missing))
+        checks.append(result("mcp-config-match", "PASS" if project == vscode else "FAIL", sorted(project)))
+        missing = [item["command"] for item in project.values() if not Path(item["command"]).is_file()]
+        checks.append(result("mcp-command-paths", "PASS" if not missing else "FAIL", missing))
     try:
         project_example = json.loads((workspace / ".mcp.example.json").read_text(encoding="utf-8"))["mcpServers"]
         vscode_example = json.loads((workspace / ".vscode" / "mcp.example.json").read_text(encoding="utf-8"))["servers"]
@@ -789,7 +804,7 @@ def main(argv: list[str] | None = None) -> int:
     if args.sync_tools:
         return _sync_tools(workspace)
 
-    checks, servers = check_mcp(workspace)
+    checks, servers = check_mcp(workspace, require_local_config=not args.structure_only)
     checks.extend(check_projects(workspace, verify_hashes=not args.no_input_hashes))
     checks.extend(check_agents(workspace))
     if not args.structure_only:

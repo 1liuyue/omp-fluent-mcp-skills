@@ -36,6 +36,7 @@ ALLOWED_TOP_LEVEL_ENTRIES = frozenset({
     "INSTALL.md",
     "LICENSE",
     "README.md",
+    "demo",
     "docs",
     "packages",
     "projects",
