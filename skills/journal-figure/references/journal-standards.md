@@ -56,7 +56,7 @@ Freeze this contract in the run/recipe notes before writing plotting code:
 
 ## 5. 3D PyVista & ParaView Studio Rendering & Batch Engine
 
-- Use `scripts/paraview_render.py batch --case <cas.h5> --spec <batch.json> --out <dir>` to load `.cas.h5/.dat.h5` **once** (zero Ansys license) and batch-export: (a) multi-elevation or oblique `.npz` slices (with thin-slab `Clip (Crinkleclip=1) -> Tetrahedralize -> Slice -> CellDatatoPointData` and optional derived scalars like `flow_deviation_angle`), (b) transparent 3D translucent-shell geometry locators with elevation highlight rings, and (c) 3D streamlines or multi-variant 3D acoustic-plane galleries.
+- For batch/high-volume rendering, use a host-provided ParaView batch renderer when available (for example a `paraview_render.py batch --case <cas.h5> --spec <batch.json> --out <dir>` helper) to load `.cas.h5/.dat.h5` **once** (zero Ansys license) and batch-export: (a) multi-elevation or oblique `.npz` slices (with thin-slab `Clip (Crinkleclip=1) -> Tetrahedralize -> Slice -> CellDatatoPointData` and optional derived scalars like `flow_deviation_angle`), (b) transparent 3D translucent-shell geometry locators with elevation highlight rings, and (c) 3D streamlines or multi-variant 3D acoustic-plane galleries.
 - In PyVista (`fluent_viz_worker.py`), enable `"projection": "parallel"`, `"anti_aliasing": "ssaa"`, optional `"ssao"`/`"edl"`, `"show_scalar_bar": false`, `"transparent_background": true`, then compose in `figure_composer.py` for unified Matplotlib typography and colorbars.
 
 ## 6. Mandatory 4-Pass Pre-Submission QA & Composition Redlines
