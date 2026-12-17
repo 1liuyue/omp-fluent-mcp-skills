@@ -282,6 +282,38 @@ class M9TranscriptCoreTests(unittest.TestCase):
         self.assertTrue(monitor_report["monitors"][0]["met"])
         self.assertIn(monitor_report["solve_outcome"], SOLVE_OUTCOMES)
 
+    def test_M10_autopilot_offline_path_consumes_saved_verdict(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            path = _write_transcript(
+                Path(directory) / "offline.trn",
+                [
+                    _residual_row(1, 1.0e-1),
+                    _residual_row(2, 1.0e-2),
+                    _residual_row(3, 1.0e-3),
+                    _residual_row(4, 1.0e-4),
+                ],
+            )
+            verdict = evaluate_saved_convergence(path)
+            plan = autopilot.evaluate_transcript_and_plan(
+                transcript_path=path, probe_host_commit=False
+            )
+            saved_check = plan.get("convergence_check")
+            self.assertIsInstance(saved_check, dict)
+            self.assertEqual(
+                _without_clock(saved_check),
+                _without_clock(verdict["convergence_check"]),
+            )
+            self.assertEqual(plan["iterations_parsed"], len(verdict["residual_rows"]))
+            series = autopilot.parse_fluent_transcript_residuals(path)
+            columns = verdict["convergence_check"]["columns"]
+            for column in columns:
+                self.assertEqual(
+                    len(series[column.lower()]),
+                    len(verdict["residual_rows"]),
+                    column,
+                )
+            self.assertIn("continuity", series)
+
     def test_M9_transcript_core_decodes_gbk_and_arbitrary_equations(self) -> None:
         import omp_platform.checks.evidence_checks.convergence as kernel
 

@@ -9,7 +9,7 @@ import json
 import math
 from pathlib import Path
 from typing import Any
-from evidence_checks import artifact_path
+from . import artifact_path
 
 DEFAULT_DECADES = 1.0
 
