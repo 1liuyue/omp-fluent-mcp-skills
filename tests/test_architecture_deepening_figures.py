@@ -131,7 +131,7 @@ class FigurePipelineArchitectureTest(unittest.TestCase):
         first = {
             "verdict": "revise",
             "findings": [{"code": "image.low-dpi", "severity": "major"}],
-            "patch_ops": [],
+            "patch_ops": [{"path": "dpi", "value": 600}],
         }
         second = {"verdict": "recommend-evidence-complete", "findings": [], "patch_ops": []}
         with patch.object(fp.subprocess, "run", side_effect=_fake_runner(calls)), patch.object(
@@ -147,7 +147,7 @@ class FigurePipelineArchitectureTest(unittest.TestCase):
         self.assertEqual(result["final_spec"]["dpi"], 600)
         round_one_spec = json.loads((self.out_dir / "figure_spec_round1.json").read_text(encoding="utf-8"))
         self.assertEqual(round_one_spec["dpi"], 600)
-        self.assertTrue(any("image.low-dpi" in line for line in result["autofix_log"]))
+        self.assertTrue(any("patch dpi = 600" in line for line in result["autofix_log"]))
 
     def test_M3_patch_ops_replace_banned_cmap(self) -> None:
         _write_outputs(self.out_dir)
@@ -178,16 +178,24 @@ class FigurePipelineArchitectureTest(unittest.TestCase):
     def test_M4_oversized_pdf_uses_style_rasterize_contours(self) -> None:
         _write_outputs(self.out_dir, pdf_bytes=b"0" * (5 * 1024 * 1024 + 1))
         calls: list[list[str]] = []
-        recommend = {"verdict": "recommend-evidence-complete", "findings": [], "patch_ops": []}
+        first = {
+            "verdict": "revise",
+            "findings": [{"code": "pdf.size-budget", "severity": "major"}],
+            "patch_ops": [{"path": "style.rasterize_contours", "value": True}],
+        }
+        second = {"verdict": "recommend-evidence-complete", "findings": [], "patch_ops": []}
         with patch.object(fp.subprocess, "run", side_effect=_fake_runner(calls)), patch.object(
-            fp, "critique_figure", return_value=recommend
-        ):
+            fp, "critique_figure", side_effect=[first, second]
+        ) as critic:
             result = fp.compose_publication_figure(
                 spec=_base_spec(), out_dir=str(self.out_dir), journal="nature_double", max_autofix=2
             )
 
         self.assertEqual(result["status"], "ok", result)
         self.assertEqual(len(result["rounds"]), 2)
+        self.assertGreater(
+            critic.call_args_list[0].kwargs["pdf_size_bytes"], 5 * 1024 * 1024
+        )
         final_spec = result["final_spec"]
         self.assertIs(final_spec["style"]["rasterize_contours"], True)
         self.assertNotIn("rasterize_contours", final_spec)
@@ -202,7 +210,10 @@ class FigurePipelineArchitectureTest(unittest.TestCase):
         first = {
             "verdict": "revise",
             "findings": [{"code": "layout.sparse-canvas", "severity": "major"}],
-            "patch_ops": [],
+            "patch_ops": [
+                {"path": "layout.wspace", "value": 0.02},
+                {"path": "layout.hspace", "value": 0.02},
+            ],
         }
         second = {"verdict": "recommend-evidence-complete", "findings": [], "patch_ops": []}
         with patch.object(fp.subprocess, "run", side_effect=_fake_runner(calls)), patch.object(
