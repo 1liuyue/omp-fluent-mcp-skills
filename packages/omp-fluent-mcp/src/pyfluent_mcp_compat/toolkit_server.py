@@ -14,10 +14,8 @@ single binding view; this module only adapts them to FastMCP's transport.
 from __future__ import annotations
 
 import argparse
-import inspect
 import json
 from pathlib import Path
-from typing import Any, get_type_hints
 
 from fastmcp import FastMCP
 
@@ -30,9 +28,9 @@ from .tool_registry import (  # noqa: E402
     TOOLKIT_ROUTE,
     InvocationMode,
     ToolSpecEntry,
+    bind_wire_callable,
     toolkit_exposed_names,
     toolkit_specs,
-    with_tool_identity,
 )
 
 from omp_fluent_mcp._resources import data_file as _omp_data_file
@@ -44,69 +42,19 @@ TOOLKIT_EXPOSED: frozenset[str] = toolkit_exposed_names()
 
 
 def _toolkit_callable(spec: ToolSpecEntry):
-    """Build one wire callable from the canonical handler and its signature.
-
-    No parameter is redeclared here: the canonical signature (minus an injected
-    backend) becomes the FastMCP schema, and a thin closure supplies the
-    transport-specific ``None`` backend for backend-injected handlers.
-    """
+    """Build one toolkit wire callable through the shared binding seam."""
     if spec.handler is None:
         raise LookupError(f"tool {spec.name!r}: toolkit binding has no callable")
-    handler = with_tool_identity(
-        guard_errors(spec.handler), tool=spec.name, route=TOOLKIT_ROUTE
+    return bind_wire_callable(
+        spec.handler,
+        tool=spec.name,
+        route=TOOLKIT_ROUTE,
+        error_guard=guard_errors,
+        invocation_mode=spec.invocation_mode,
+        backend_arg=None,
+        name=spec.name,
+        qualname=f"toolkit.{spec.name}",
     )
-    canonical = handler
-    while getattr(canonical, "__wrapped__", None) is not None:
-        canonical = canonical.__wrapped__
-    try:
-        hints = get_type_hints(canonical, include_extras=True)
-    except Exception as exc:  # noqa: BLE001 - fail closed with the owning tool
-        raise ValueError(
-            f"tool {spec.name!r}: cannot resolve canonical annotations: {exc}"
-        ) from exc
-
-    signature = inspect.signature(handler)
-    params = [
-        param.replace(annotation=hints.get(param.name, param.annotation))
-        for param in signature.parameters.values()
-        if not (
-            param.name == "backend"
-            and spec.invocation_mode is InvocationMode.BACKEND_INJECTED
-        )
-    ]
-    return_annotation = hints.get("return", signature.return_annotation)
-    public_signature = inspect.Signature(params, return_annotation=return_annotation)
-
-    is_async = inspect.iscoroutinefunction(handler)
-    if spec.invocation_mode is InvocationMode.BACKEND_INJECTED:
-        if is_async:
-
-            async def bound(**kwargs: Any) -> Any:
-                return await handler(None, **kwargs)
-
-        else:
-
-            def bound(**kwargs: Any) -> Any:  # type: ignore[no-redef]
-                return handler(None, **kwargs)
-
-    elif is_async:
-
-        async def bound(**kwargs: Any) -> Any:  # type: ignore[no-redef]
-            return await handler(**kwargs)
-
-    else:
-
-        def bound(**kwargs: Any) -> Any:  # type: ignore[no-redef]
-            return handler(**kwargs)
-
-    bound.__name__ = spec.name
-    bound.__qualname__ = f"toolkit.{spec.name}"
-    bound.__doc__ = getattr(canonical, "__doc__", None)
-    bound.__signature__ = public_signature  # type: ignore[attr-defined]
-    bound.__annotations__ = {param.name: param.annotation for param in params}
-    if return_annotation is not inspect.Signature.empty:
-        bound.__annotations__["return"] = return_annotation
-    return bound
 
 
 def _toolkit_tool(

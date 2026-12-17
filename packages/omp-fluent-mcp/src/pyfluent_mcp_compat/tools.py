@@ -38,8 +38,8 @@ from .tool_registry import (
     COMPAT_ROUTE,
     BindingKind,
     InvocationMode,
+    bind_wire_callable,
     companion_specs,
-    with_tool_identity,
 )
 
 
@@ -64,12 +64,13 @@ def companion_domain_tools() -> list[DomainTool]:
     return [
         CompatDomainTool(
             spec=DomainToolSpec(name=spec.name, description=spec.description),
-            handler=with_tool_identity(
-                receipt_guard(
-                    spec.handler, tool=spec.name, route=COMPAT_ROUTE
-                ),
+            handler=bind_wire_callable(
+                spec.handler,
                 tool=spec.name,
                 route=COMPAT_ROUTE,
+                error_guard=lambda fn, _name=spec.name: receipt_guard(
+                    fn, tool=_name, route=COMPAT_ROUTE
+                ),
             ),
             requires_live_session=spec.requires_live_session,
             invocation_mode=spec.invocation_mode,

@@ -24,7 +24,7 @@ from pathlib import Path
 import sys
 from collections.abc import Iterable
 from dataclasses import dataclass, replace
-from typing import Any, Callable
+from typing import Any, Callable, get_type_hints
 
 from ._tool_catalog import (
     ANNOTATION_PROFILES,
@@ -42,7 +42,7 @@ from ._tool_catalog import (
     TOOL_STEPS,
     ToolCatalogEntry,
 )
-from .error_receipt import persist_result_error_evidence
+from .error_receipt import persist_result_error_evidence, stamp_tool_identity
 
 _PKG_ROOT = Path(__file__).resolve().parents[1]
 if str(_PKG_ROOT) not in sys.path:
@@ -435,7 +435,9 @@ def bind_factory(name: str, server: Any) -> tuple[ToolSpecEntry, Handler]:
             raise
         raise RuntimeError(f"tool {name!r}: factory binding failed: {exc}") from exc
     validate_factory_handler(name, handler)
-    identified = with_tool_identity(handler, tool=name, route=COMPAT_ROUTE)
+    identified = bind_wire_callable(
+        handler, tool=name, route=COMPAT_ROUTE, error_guard=None
+    )
     return replace(_spec_from_catalog(entry), handler=identified), identified
 
 
@@ -571,26 +573,104 @@ COMPAT_ROUTE = "pyfluent-compat"
 TOOLKIT_ROUTE = "omp-cfd-toolkit"
 
 
-def _stamp_identity(result: Any, *, tool: str, route: str) -> Any:
-    """Add tool/route to a dict result without rewriting producer semantics.
+def bind_wire_callable(
+    handler: Handler,
+    *,
+    tool: str,
+    route: str,
+    error_guard: Callable[[Handler], Handler] | None = None,
+    invocation_mode: "InvocationMode | None" = None,
+    backend_arg: Any = None,
+    name: str | None = None,
+    qualname: str | None = None,
+    doc: str | None = None,
+) -> Handler:
+    """Build one wire callable: guard -> identity/persistence -> public signature.
 
-    ``error_class`` and ``recovery`` belong to the receipt/error producer. This
-    wrapper never maps a private ``error_code`` to a class; it only carries the
-    producer's classification through unchanged.  A typed receipt already owns
-    its class/recovery, so the seam only fills its missing identity.
+    ``invocation_mode`` selects the public signature shape:
+    - ``BACKEND_INJECTED``: strip the leading ``backend`` wire param and inject
+      ``backend_arg`` at call time;
+    - ``STANDALONE``: keep every wire param and call the handler with kwargs only;
+    - ``None``: preserve the handler signature (companion/factory registrations).
     """
-    if callable(getattr(result, "envelope", None)) and hasattr(result, "tool"):
-        if result.tool is None:
-            result.tool = tool
-        if result.route is None:
-            result.route = route
-        return result
-    if not isinstance(result, dict):
-        return result
-    stamped = dict(result)
-    stamped.setdefault("tool", tool)
-    stamped.setdefault("route", route)
-    return stamped
+    canonical = handler
+    while getattr(canonical, "__wrapped__", None) is not None:
+        canonical = canonical.__wrapped__
+    rebuild = invocation_mode is not None
+    public_sig = None
+    annotations: dict[str, Any] = {}
+    if rebuild:
+        try:
+            hints = get_type_hints(canonical, include_extras=True)
+        except Exception:  # noqa: BLE001 - declared annotations remain authoritative
+            hints = {}
+        signature = inspect.signature(handler)
+        drop_backend = invocation_mode is InvocationMode.BACKEND_INJECTED
+        params = []
+        for param in signature.parameters.values():
+            if drop_backend and param.name == _BACKEND_PARAM:
+                continue
+            if param.kind in (
+                inspect.Parameter.VAR_POSITIONAL,
+                inspect.Parameter.VAR_KEYWORD,
+                inspect.Parameter.POSITIONAL_ONLY,
+            ):
+                raise ValueError(
+                    f"tool {tool!r}: parameter {param.name!r} has unsupported kind "
+                    f"{param.kind.name}"
+                )
+            if param.annotation is inspect.Parameter.empty:
+                raise ValueError(
+                    f"tool {tool!r}: parameter {param.name!r} is missing a type annotation"
+                )
+            params.append(
+                param.replace(annotation=hints.get(param.name, param.annotation))
+            )
+        return_annotation = hints.get("return", signature.return_annotation)
+        public_sig = inspect.Signature(params, return_annotation=return_annotation)
+        annotations = {param.name: param.annotation for param in params}
+        if return_annotation is not inspect.Signature.empty:
+            annotations["return"] = return_annotation
+
+    if invocation_mode is InvocationMode.BACKEND_INJECTED:
+        if inspect.iscoroutinefunction(handler):
+
+            async def invoke(**kwargs: Any) -> Any:
+                return await handler(backend_arg, **kwargs)
+
+        else:
+
+            def invoke(**kwargs: Any) -> Any:  # type: ignore[no-redef]
+                return handler(backend_arg, **kwargs)
+
+    elif rebuild:
+        if inspect.iscoroutinefunction(handler):
+
+            async def invoke(**kwargs: Any) -> Any:  # type: ignore[no-redef]
+                return await handler(**kwargs)
+
+        else:
+
+            def invoke(**kwargs: Any) -> Any:  # type: ignore[no-redef]
+                return handler(**kwargs)
+
+    else:
+        invoke = handler
+
+    guarded = error_guard(invoke) if error_guard is not None else invoke
+    wrapped = with_tool_identity(guarded, tool=tool, route=route)
+    if rebuild or name is not None or qualname is not None or doc is not None:
+        if public_sig is not None:
+            wrapped.__signature__ = public_sig  # type: ignore[attr-defined]
+            wrapped.__annotations__ = annotations
+        if name is not None:
+            wrapped.__name__ = name
+            wrapped.__qualname__ = qualname or name
+        if doc is not None:
+            wrapped.__doc__ = doc
+        elif name is not None:
+            wrapped.__doc__ = getattr(canonical, "__doc__", None)
+    return wrapped
 
 
 def with_tool_identity(handler: Handler, *, tool: str, route: str) -> Handler:
@@ -605,7 +685,7 @@ def with_tool_identity(handler: Handler, *, tool: str, route: str) -> Handler:
 
         @functools.wraps(handler)
         async def async_wrapped(*args: Any, **kwargs: Any) -> Any:
-            result = _stamp_identity(
+            result = stamp_tool_identity(
                 await handler(*args, **kwargs), tool=tool, route=route
             )
             return persist_result_error_evidence(result, arguments=kwargs)
@@ -614,7 +694,7 @@ def with_tool_identity(handler: Handler, *, tool: str, route: str) -> Handler:
 
     @functools.wraps(handler)
     def wrapped(*args: Any, **kwargs: Any) -> Any:
-        result = _stamp_identity(handler(*args, **kwargs), tool=tool, route=route)
+        result = stamp_tool_identity(handler(*args, **kwargs), tool=tool, route=route)
         return persist_result_error_evidence(result, arguments=kwargs)
 
     return wrapped
@@ -628,6 +708,7 @@ __all__ = [
     "ToolSpecEntry",
     "annotations_for",
     "bind_factory",
+    "bind_wire_callable",
     "capability_specs",
     "catalog_entries",
     "catalog_entry",

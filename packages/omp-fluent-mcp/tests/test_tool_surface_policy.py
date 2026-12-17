@@ -82,6 +82,24 @@ class PhaseGuardWireTests(unittest.IsolatedAsyncioTestCase):
         self.assertFalse(allowed.is_error)
         self.assertEqual(_payload(allowed)["status"], "ok")
 
+    async def test_profile_hidden_tool_is_rejected_by_tools_call(self):
+        server = CompatSolveMCP(policy="standard", tool_profile="core")
+        visible = {tool.name for tool in await server.list_tools()}
+        self.assertNotIn("set_workflow_phase", visible)
+        rejected = await server.call_tool("set_workflow_phase", {"phase": "post"})
+        self.assertTrue(rejected.is_error)
+        body = _payload(rejected)
+        self.assertEqual(body["status"], "error")
+        self.assertEqual(body["error_code"], "profile_tool_hidden")
+        self.assertEqual(body["tool"], "set_workflow_phase")
+        self.assertEqual(body["route"], tool_registry.COMPAT_ROUTE)
+        self.assertEqual(body["policy_mode"], "standard")
+        self.assertEqual(body["tool_profile"], "core")
+        allowed = await server.call_tool(
+            "compute_flux_balance", {"surface_flows": {"inlet": 1.0}}
+        )
+        self.assertFalse(allowed.is_error)
+
     async def test_post_and_audit_keep_view_and_report_tools(self):
         server = CompatSolveMCP()
         for phase in ("post", "audit"):
