@@ -220,7 +220,7 @@ class SpeciesAndOfflineTests(unittest.TestCase):
         self.assertAlmostEqual(out["q_meas_m3_s"], q_true, places=6)
 
     def test_new_pitfalls_registered_and_valid(self) -> None:
-        raw = json.loads((ROOT / "omp_platform" / "data" / "pitfalls.json").read_text(encoding="utf-8"))
+        raw = json.loads((ROOT / "packages" / "omp-fluent-mcp" / "src" / "omp_platform" / "data" / "pitfalls.json").read_text(encoding="utf-8"))
         ids = {p["id"] for p in raw["pitfalls"]}
         expected = {
             "PF-SPECIES-VOLUMETRIC-CAR",

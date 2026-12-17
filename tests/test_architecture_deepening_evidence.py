@@ -17,7 +17,7 @@ import numpy as np
 
 ROOT = Path(__file__).resolve().parents[1]
 SCRIPTS = ROOT / ".omp" / "skills" / "fluent-sim-flow" / "scripts"
-for path in (ROOT, SCRIPTS):
+for path in (ROOT, ROOT / "scripts", SCRIPTS):
     if str(path) not in sys.path:
         sys.path.insert(0, str(path))
 
@@ -115,7 +115,7 @@ def _baseline_preflight_bundle() -> dict:
 
 class M5WriteSeamTests(unittest.TestCase):
     def test_M5_guarded_run_has_no_direct_artifact_writes(self) -> None:
-        self.assertEqual(check_guarded_run(ROOT / "omp_platform" / "guarded_run.py"), [])
+        self.assertEqual(check_guarded_run(ROOT / "packages" / "omp-fluent-mcp" / "src" / "omp_platform" / "guarded_run.py"), [])
 
 
 class M6RunArtifactStoreTests(unittest.TestCase):

@@ -167,8 +167,11 @@ class LintTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             copy = Path(directory) / "fluent-sim-flow"
             shutil.copytree(SCRIPTS.parent, copy, ignore=shutil.ignore_patterns("__pycache__"))
+            budget_path = copy / "budget.json"
+            budget_doc = json.loads(budget_path.read_text(encoding="utf-8"))
+            budget_cap = int(budget_doc["limits"]["max_script_lines_total"])
             (copy / "scripts" / "evidence_checks" / "oversized.py").write_text(
-                "# counted as skill source\n" * 100, encoding="utf-8"
+                "# counted as skill source\n" * (budget_cap + 100), encoding="utf-8"
             )
             proc = _run(str(copy / "scripts" / "lint.py"))
             self.assertNotEqual(proc.returncode, 0)

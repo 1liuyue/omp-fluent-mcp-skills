@@ -14,7 +14,7 @@ from typing import Any
 ALLOWED_ROOT_FILES = frozenset({"README.md", "workspace-verification.json", "profile-verification.json"})
 SCRATCH_DIR_NAME = "_scratch"
 EPHEMERAL_PREFIXES = ("smoke-", "drill-", "verify-", "tmp-", "workspace-check-")
-SCAN_ROOTS = ("tests", "scripts", "omp_platform", "mcp-compat", "projects", "docs", "web", ".omp/skills", ".omp/agents", "README.md", "AGENTS.md")
+SCAN_ROOTS = ("tests", "scripts", "packages", "projects", "docs", "web", ".omp/skills", ".omp/agents", "README.md", "AGENTS.md")
 TEXT_SUFFIXES = frozenset({".py", ".md", ".json", ".txt", ".yml", ".yaml", ".ps1", ".vbs"})
 ALLOWED_TOP_LEVEL_ENTRIES = frozenset({
     ".agents",
@@ -38,6 +38,7 @@ ALLOWED_TOP_LEVEL_ENTRIES = frozenset({
     "docs",
     "mcp-compat",
     "omp_platform",
+    "packages",
     "projects",
     "runs",
     "scripts",

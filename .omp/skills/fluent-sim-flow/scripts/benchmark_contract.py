@@ -1,25 +1,19 @@
-"""Frozen P1-4 benchmark contract. This module does not launch a solver."""
+"""Compatibility shim forwarding to ``omp_platform.checks.benchmark_contract``."""
 from __future__ import annotations
 
-from typing import Any
+import importlib
+from pathlib import Path
+import sys
 
+_PKG_SRC = Path(__file__).resolve().parents[4] / "packages" / "omp-fluent-mcp" / "src"
+if _PKG_SRC.is_dir() and str(_PKG_SRC) not in sys.path:
+    sys.path.insert(0, str(_PKG_SRC))
 
-def frozen_benchmark() -> dict[str, Any]:
-    """n is 3 until a run contract names another count. Solver authorization is off."""
-    return {
-        "id": "p1-4-small-benchmark",
-        "n": 3,
-        "cases": [
-            {"id": "poiseuille", "reference": "analytical"},
-            {"id": "backward-facing-step", "reference": "published"},
-        ],
-        "metrics": [
-            "completion_rate",
-            "gate_success_rate",
-            "false_success_rate",
-            "correction_rounds",
-            "wall_clock_s",
-            "human_interventions",
-        ],
-        "solver_authorized": False,
-    }
+_MOD = importlib.import_module('omp_platform.checks.benchmark_contract')
+globals().update({k: v for k, v in vars(_MOD).items() if k not in {"__name__", "__file__", "__package__", "__spec__", "__loader__", "__cached__"}})
+if __name__ != "__main__":
+    sys.modules[__name__] = _MOD
+else:
+    _main = getattr(_MOD, "main", None)
+    if callable(_main):
+        raise SystemExit(_main())

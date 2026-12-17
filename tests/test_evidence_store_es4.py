@@ -19,7 +19,7 @@ from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[1]
 SCRIPTS = ROOT / ".omp" / "skills" / "fluent-sim-flow" / "scripts"
-for _path in (ROOT, SCRIPTS, ROOT / "scripts", ROOT / "mcp-compat" / "src"):
+for _path in (ROOT, SCRIPTS, ROOT / "scripts", ROOT / "packages" / "omp-fluent-mcp" / "src"):
     if str(_path) not in sys.path:
         sys.path.insert(0, str(_path))
 
@@ -54,7 +54,7 @@ class DirectWriteGuardClosureTest(unittest.TestCase):
         self.assertEqual(contracts.check(ROOT), [])
 
     def test_reintroduced_direct_write_fails_the_guard(self) -> None:
-        source = (ROOT / "omp_platform" / "l4a_artifacts.py").read_text(encoding="utf-8")
+        source = (ROOT / "packages" / "omp-fluent-mcp" / "src" / "omp_platform" / "l4a_artifacts.py").read_text(encoding="utf-8")
         mutated = source.replace(
             "    store = RunArtifactStore(run_dir)\n    locator = f\"derived/{filename}\"\n",
             "    store = RunArtifactStore(run_dir)\n"
@@ -66,14 +66,14 @@ class DirectWriteGuardClosureTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             base = Path(tmp)
             for relative in (
-                "omp_platform/guarded_run.py",
-                "omp_platform/transcript_core.py",
-                "mcp-compat/src/pyfluent_mcp_compat/tool_flux.py",
+                "packages/omp-fluent-mcp/src/omp_platform/guarded_run.py",
+                "packages/omp-fluent-mcp/src/omp_platform/transcript_core.py",
+                "packages/omp-fluent-mcp/src/pyfluent_mcp_compat/tool_flux.py",
             ):
                 target = base / relative
                 target.parent.mkdir(parents=True, exist_ok=True)
                 shutil.copyfile(ROOT / relative, target)
-            target = base / "omp_platform" / "l4a_artifacts.py"
+            target = base / "packages" / "omp-fluent-mcp" / "src" / "omp_platform" / "l4a_artifacts.py"
             target.write_text(mutated, encoding="utf-8")
             problems = contracts.check(base)
         self.assertIn(
@@ -127,8 +127,8 @@ class DirectWriteGuardClosureTest(unittest.TestCase):
     def test_new_store_consumer_with_a_direct_write_fails_the_inventory(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             base = Path(tmp)
-            (base / "omp_platform").mkdir()
-            (base / "omp_platform" / "new_producer.py").write_text(
+            (base / "packages" / "omp-fluent-mcp" / "src" / "omp_platform").mkdir(parents=True)
+            (base / "packages" / "omp-fluent-mcp" / "src" / "omp_platform" / "new_producer.py").write_text(
                 "from .evidence_io import RunArtifactStore\n\n"
                 "def emit(run_dir):\n"
                 "    RunArtifactStore(run_dir).path_for('derived/x.json')\n"

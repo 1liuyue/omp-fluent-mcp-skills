@@ -58,7 +58,7 @@ class CaptionPipelineTest(unittest.TestCase):
             self.assertNotIn(".cas.h5", bundle["captions"][0]["caption_en"])
 
     def test_plot_runner_publication_mode_suppresses_title_and_sets_panel(self) -> None:
-        worker = REPO_ROOT / "mcp-compat" / "src" / "pyfluent_mcp_compat" / "_workers" / "plot_runner.py"
+        worker = REPO_ROOT / "packages" / "omp-fluent-mcp" / "src" / "pyfluent_mcp_compat" / "_workers" / "plot_runner.py"
         with tempfile.TemporaryDirectory() as tmp:
             out_png = Path(tmp) / "pub_xy.png"
             req = {
@@ -287,7 +287,7 @@ class CaptionPipelineTest(unittest.TestCase):
     def test_mcp_adapter_render_xy_plot_publication_passthrough(self) -> None:
         from unittest import mock
 
-        mcp_src = str(REPO_ROOT / "mcp-compat" / "src")
+        mcp_src = str(REPO_ROOT / "packages" / "omp-fluent-mcp" / "src")
         if mcp_src not in sys.path:
             sys.path.insert(0, mcp_src)
         from pyfluent_mcp_compat import adapter_plot

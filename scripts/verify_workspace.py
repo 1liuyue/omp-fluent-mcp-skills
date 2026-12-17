@@ -84,7 +84,7 @@ _TOOL_COUNT_PATTERN = re.compile(
     r"|\b\d+\s+(?:unique\s+)?tools\b",
     re.IGNORECASE,
 )
-_TOOL_COUNT_DOCS = ("README.md", "AGENTS.md", "mcp-compat/README.md", "docs/README.md")
+_TOOL_COUNT_DOCS = ("README.md", "AGENTS.md", "packages/omp-fluent-mcp/README.md", "docs/README.md")
 
 
 def check_docs_tool_count(workspace: Path) -> dict[str, Any]:
@@ -513,7 +513,7 @@ def external_checks(
     if not skip_test_suites:
         checks.append(run_check(
             "mcp-compat-tests",
-            [str(python), "-m", "unittest", "discover", "-s", "mcp-compat/tests"],
+            [str(python), "-m", "unittest", "discover", "-s", "packages/omp-fluent-mcp/tests"],
             workspace,
         ))
         checks.append(run_check(
@@ -655,7 +655,9 @@ def check_agents(workspace: Path) -> list[dict[str, Any]]:
         if stage not in text:
             problems.append(f"{agent_name}.md: does not mention stage {stage!r}")
 
-    archive_script = workspace / ".omp" / "skills" / "fluent-sim-flow" / "scripts" / "review_archive.py"
+    archive_script = workspace / "packages" / "omp-fluent-mcp" / "src" / "omp_platform" / "checks" / "review_archive.py"
+    if not archive_script.is_file():
+        archive_script = workspace / ".omp" / "skills" / "fluent-sim-flow" / "scripts" / "review_archive.py"
     if archive_script.is_file():
         archive_text = archive_script.read_text(encoding="utf-8")
         for _, stage in _EXPECTED_CFD_AGENTS:

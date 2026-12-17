@@ -16,7 +16,7 @@ sys.path.insert(0, str(ROOT / "scripts"))
 from mesh_gci_toolkit import compute_gci, plan_boundary_layer
 from mesh_inset_figure import check_colormap_policy, render_mesh_with_inset
 
-PLOT_RUNNER = ROOT / "mcp-compat" / "src" / "pyfluent_mcp_compat" / "_workers" / "plot_runner.py"
+PLOT_RUNNER = ROOT / "packages" / "omp-fluent-mcp" / "src" / "pyfluent_mcp_compat" / "_workers" / "plot_runner.py"
 
 
 class PublicationPresetAndInsetTest(unittest.TestCase):

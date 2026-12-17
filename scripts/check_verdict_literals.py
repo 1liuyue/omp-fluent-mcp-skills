@@ -7,17 +7,19 @@ import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-if str(ROOT) not in sys.path:
-    sys.path.insert(0, str(ROOT))
+PKG_SRC = ROOT / "packages" / "omp-fluent-mcp" / "src"
+for _p in (PKG_SRC, ROOT):
+    if str(_p) not in sys.path:
+        sys.path.insert(0, str(_p))
 
 from omp_platform import verdicts  # noqa: E402
 
 CRITICAL_FILES = (
-    "omp_platform/gate_evaluator.py",
-    "omp_platform/human_summary.py",
-    "omp_platform/l4a_gate_plan.py",
-    "omp_platform/guarded_run.py",
-    "omp_platform/step_audit.py",
+    "packages/omp-fluent-mcp/src/omp_platform/gate_evaluator.py",
+    "packages/omp-fluent-mcp/src/omp_platform/human_summary.py",
+    "packages/omp-fluent-mcp/src/omp_platform/l4a_gate_plan.py",
+    "packages/omp-fluent-mcp/src/omp_platform/guarded_run.py",
+    "packages/omp-fluent-mcp/src/omp_platform/step_audit.py",
 )
 NAMES = {
     verdicts.PASS: "PASS",

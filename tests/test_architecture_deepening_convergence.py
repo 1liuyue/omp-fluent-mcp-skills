@@ -63,7 +63,7 @@ class M7KernelWiringTests(unittest.TestCase):
         import evidence_checks.convergence as kernel
         import omp_platform.convergence_verdict as facade
 
-        self.assertIn(".omp", Path(kernel.__file__).as_posix())
+        self.assertIn("evidence_checks/convergence.py", Path(kernel.__file__).as_posix())
         self.assertIs(facade.adjudicate_rows, kernel.adjudicate_rows)
         self.assertIs(facade.parse_residual_table, kernel.parse_residual_table)
         self.assertIs(facade.SOLVE_OUTCOMES, kernel.SOLVE_OUTCOMES)

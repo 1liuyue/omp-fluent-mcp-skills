@@ -7,7 +7,8 @@ import json
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-PACKAGE_DIR = ROOT / "mcp-compat" / "src" / "pyfluent_mcp_compat"
+PKG_SRC = ROOT / "packages" / "omp-fluent-mcp" / "src"
+PACKAGE_DIR = PKG_SRC / "pyfluent_mcp_compat"
 
 PORTABLE_ADAPTER_MARKER = "omp-portable-adapter"
 
@@ -15,24 +16,24 @@ PORTABLE_ADAPTER_MARKER = "omp-portable-adapter"
 #: commit through ``RunArtifactStore``; a direct run-artifact write fails the
 #: guard. Keep this list explicit so a new producer is a reviewable change.
 RUN_BOUND_PRODUCERS = (
-    "omp_platform/approved_transaction.py",
-    "omp_platform/artifact_views.py",
-    "omp_platform/figure_pipeline.py",
-    "omp_platform/guarded_run.py",
-    "omp_platform/human_summary.py",
-    "omp_platform/l4a_artifacts.py",
-    "omp_platform/preflight_bundle.py",
-    "omp_platform/run_index.py",
-    "mcp-compat/src/pyfluent_mcp_compat/_workers/viz_runner.py",
-    "mcp-compat/src/pyfluent_mcp_compat/adapter_viz.py",
-    "mcp-compat/src/pyfluent_mcp_compat/error_receipt.py",
-    "mcp-compat/src/pyfluent_mcp_compat/operations.py",
-    "mcp-compat/src/pyfluent_mcp_compat/receipts.py",
-    "mcp-compat/src/pyfluent_mcp_compat/tool_control.py",
-    "mcp-compat/src/pyfluent_mcp_compat/tool_transaction.py",
-    "scripts/figure_composer.py",
+    "packages/omp-fluent-mcp/src/omp_platform/approved_transaction.py",
+    "packages/omp-fluent-mcp/src/omp_platform/artifact_views.py",
+    "packages/omp-fluent-mcp/src/omp_platform/figure_pipeline.py",
+    "packages/omp-fluent-mcp/src/omp_platform/guarded_run.py",
+    "packages/omp-fluent-mcp/src/omp_platform/human_summary.py",
+    "packages/omp-fluent-mcp/src/omp_platform/l4a_artifacts.py",
+    "packages/omp-fluent-mcp/src/omp_platform/preflight_bundle.py",
+    "packages/omp-fluent-mcp/src/omp_platform/recovery_state_machine.py",
+    "packages/omp-fluent-mcp/src/omp_platform/run_index.py",
+    "packages/omp-fluent-mcp/src/omp_platform/render/figure_composer.py",
+    "packages/omp-fluent-mcp/src/pyfluent_mcp_compat/_workers/viz_runner.py",
+    "packages/omp-fluent-mcp/src/pyfluent_mcp_compat/adapter_viz.py",
+    "packages/omp-fluent-mcp/src/pyfluent_mcp_compat/error_receipt.py",
+    "packages/omp-fluent-mcp/src/pyfluent_mcp_compat/operations.py",
+    "packages/omp-fluent-mcp/src/pyfluent_mcp_compat/receipts.py",
+    "packages/omp-fluent-mcp/src/pyfluent_mcp_compat/tool_control.py",
+    "packages/omp-fluent-mcp/src/pyfluent_mcp_compat/tool_transaction.py",
     "scripts/migrate_run.py",
-    "scripts/recovery_state_machine.py",
 )
 
 #: Explicit portable-adapter exceptions: these producers also emit portable
@@ -41,20 +42,20 @@ RUN_BOUND_PRODUCERS = (
 #: five lines above it, so an accidental run-artifact write still fails.
 PORTABLE_ADAPTER_FILES = frozenset(
     {
-        "omp_platform/artifact_views.py",
-        "omp_platform/figure_pipeline.py",
-        "omp_platform/run_index.py",
-        "mcp-compat/src/pyfluent_mcp_compat/_workers/viz_runner.py",
-        "mcp-compat/src/pyfluent_mcp_compat/adapter_viz.py",
-        "scripts/figure_composer.py",
-        "scripts/recovery_state_machine.py",
+        "packages/omp-fluent-mcp/src/omp_platform/artifact_views.py",
+        "packages/omp-fluent-mcp/src/omp_platform/figure_pipeline.py",
+        "packages/omp-fluent-mcp/src/omp_platform/recovery_state_machine.py",
+        "packages/omp-fluent-mcp/src/omp_platform/run_index.py",
+        "packages/omp-fluent-mcp/src/omp_platform/render/figure_composer.py",
+        "packages/omp-fluent-mcp/src/pyfluent_mcp_compat/_workers/viz_runner.py",
+        "packages/omp-fluent-mcp/src/pyfluent_mcp_compat/adapter_viz.py",
     }
 )
 
-#: Explicit bootstrap exceptions: portable skill scripts that create a run
-#: before any Store exists and may not import ``omp_platform``.
+#: Explicit bootstrap exceptions: scripts that create a run before any Store exists.
 BOOTSTRAP_FILES = frozenset(
     {
+        "packages/omp-fluent-mcp/src/omp_platform/checks/init_run.py",
         ".omp/skills/fluent-sim-flow/scripts/init_run.py",
     }
 )
@@ -248,8 +249,8 @@ def check_producer_inventory(root: Path = ROOT) -> list[dict[str, object]]:
             )
     listed = set(RUN_BOUND_PRODUCERS) | set(PORTABLE_ADAPTER_FILES) | set(BOOTSTRAP_FILES)
     for base in (
-        root / "omp_platform",
-        root / "mcp-compat" / "src" / "pyfluent_mcp_compat",
+        root / "packages" / "omp-fluent-mcp" / "src" / "omp_platform",
+        root / "packages" / "omp-fluent-mcp" / "src" / "pyfluent_mcp_compat",
         root / "scripts",
     ):
         if not base.is_dir():
@@ -273,10 +274,11 @@ def check_producer_inventory(root: Path = ROOT) -> list[dict[str, object]]:
 
 
 def check(root: Path = ROOT) -> list[dict[str, object]]:
-    problems = check_guarded_run(root / "omp_platform" / "guarded_run.py")
-    problems.extend(check_tool_flux(root / "mcp-compat" / "src" / "pyfluent_mcp_compat" / "tool_flux.py"))
-    problems.extend(check_package_names(root / "mcp-compat" / "src" / "pyfluent_mcp_compat"))
-    problems.extend(check_transcript_core(root / "omp_platform" / "transcript_core.py"))
+    pkg_src = root / "packages" / "omp-fluent-mcp" / "src"
+    problems = check_guarded_run(pkg_src / "omp_platform" / "guarded_run.py")
+    problems.extend(check_tool_flux(pkg_src / "pyfluent_mcp_compat" / "tool_flux.py"))
+    problems.extend(check_package_names(pkg_src / "pyfluent_mcp_compat"))
+    problems.extend(check_transcript_core(pkg_src / "omp_platform" / "transcript_core.py"))
     problems.extend(report_run_artifact_direct_writes(root)["bypasses"])
     problems.extend(check_producer_inventory(root))
     return problems

@@ -11,8 +11,8 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / ".omp" / "skills" / "fluent-sim-flow" / "scripts"))
-sys.path.insert(0, str(ROOT / "mcp-compat" / "src"))
-sys.path.insert(0, str(ROOT / "mcp-compat" / "tests"))
+sys.path.insert(0, str(ROOT / "packages" / "omp-fluent-mcp" / "src"))
+sys.path.insert(0, str(ROOT / "packages" / "omp-fluent-mcp" / "tests"))
 
 from gate_table import default_contract  # noqa: E402
 from pyfluent_mcp_compat.tools import companion_domain_tools  # noqa: E402
