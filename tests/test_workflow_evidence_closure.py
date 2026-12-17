@@ -8,12 +8,12 @@ import tempfile
 import unittest
 
 ROOT = Path(__file__).resolve().parents[1]
-for path in (ROOT, ROOT / "mcp-compat" / "src", ROOT / ".omp" / "skills" / "fluent-sim-flow" / "scripts"):
+for path in (ROOT, ROOT / "packages" / "omp-fluent-mcp" / "src"):
     if str(path) not in sys.path:
         sys.path.insert(0, str(path))
 
-from evidence_checks.setup_plausibility import assert_setup_allows_iteration  # noqa: E402
-from init_run import init_run  # noqa: E402
+from omp_platform.checks.evidence_checks.setup_plausibility import assert_setup_allows_iteration  # noqa: E402
+from omp_platform.checks.init_run import init_run  # noqa: E402
 from omp_platform.evidence_io import RunArtifactStore  # noqa: E402
 from omp_platform.l4a_gate_plan import build_l4a_gate_plan  # noqa: E402
 from omp_platform.yplus_audit import audit_yplus_arrays  # noqa: E402

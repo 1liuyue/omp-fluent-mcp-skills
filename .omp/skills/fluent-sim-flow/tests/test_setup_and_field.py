@@ -5,12 +5,12 @@ import sys
 import unittest
 from pathlib import Path
 
-SCRIPTS = Path(__file__).resolve().parents[1] / "scripts"
+SCRIPTS = Path(__file__).resolve().parents[4] / "packages" / "omp-fluent-mcp" / "src"
 sys.path.insert(0, str(SCRIPTS))
 
-from evidence_checks.field_comparison import field_comparison  # noqa: E402
-from evidence_checks.reference_crosscheck import crosscheck_references, reproduce_receipt  # noqa: E402
-from evidence_checks.setup_plausibility import check_setup_plausibility  # noqa: E402
+from omp_platform.checks.evidence_checks.field_comparison import field_comparison  # noqa: E402
+from omp_platform.checks.evidence_checks.reference_crosscheck import crosscheck_references, reproduce_receipt  # noqa: E402
+from omp_platform.checks.evidence_checks.setup_plausibility import check_setup_plausibility  # noqa: E402
 
 
 class SetupPlausibilityTest(unittest.TestCase):

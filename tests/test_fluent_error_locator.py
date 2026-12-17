@@ -7,9 +7,11 @@ import tempfile
 import unittest
 from pathlib import Path
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
+PKG_SRC = Path(__file__).resolve().parents[1] / "packages" / "omp-fluent-mcp" / "src"
+if str(PKG_SRC) not in sys.path:
+    sys.path.insert(0, str(PKG_SRC))
 
-from fluent_error_locator import locate_errors
+from omp_platform.fluent_error_locator import locate_errors
 
 
 class FluentErrorLocatorTest(unittest.TestCase):

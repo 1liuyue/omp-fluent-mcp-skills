@@ -52,7 +52,7 @@ Choose the cheapest route that can close the declared gate; escalate only when i
 | Workbench control plane | status tool or client launch/connect | none | connectivity, version & cleanup only |
 | offline result reading | DPF client & server (explicit config) | none | read-only facts with cleanup proof |
 | offline HDF5 mesh/BOI audit | `audit_mesh_h5` (or `h5py`) | read-only solver check | zones/ctypes/BOI density; never replaces live quality |
-| saved-field figure | `scripts/figure_composer.py` (2D), `render_xy_plot` (XY), `render_case_figure` (3D/stack/mesh) | solver screenshot only for live view claims | receipt + visual inspection; renderer recorded |
+| saved-field figure | `python -m omp_platform.render.figure_composer` (2D), `render_xy_plot` (XY), `render_case_figure` (3D/stack/mesh) | solver screenshot only for live view claims | receipt + visual inspection; renderer recorded |
 
 ## Companion tools
 
@@ -129,6 +129,6 @@ Treat capabilities as discovered, not guaranteed. Probe `ansys.fluent.core.offli
 
 ## Renderers, errors & missing capabilities
 
-- **Renderers**: route 2D contours/vectors/streamlines to `scripts/figure_composer.py`, XY curves to `render_xy_plot`, 3D/stack/mesh to `render_case_figure` (`references/visualization.md`), and live-view claims to solver screenshots. Receipts prove export/extent only; Figure/table integrity requires recorded visual inspection.
+- **Renderers**: route 2D contours/vectors/streamlines to `python -m omp_platform.render.figure_composer`, XY curves to `render_xy_plot`, 3D/stack/mesh to `render_case_figure` (`references/visualization.md`), and live-view claims to solver screenshots. Receipts prove export/extent only; Figure/table integrity requires recorded visual inspection.
 - **Structured errors**: `references/recovery.md` owns the authoritative error-class table and recovery actions.
 - **Absent capability**: use an equivalent supported route or keep the gate `UNKNOWN`/`BLOCKED` — never weaken criteria or substitute placeholders.

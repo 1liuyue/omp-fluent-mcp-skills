@@ -10,7 +10,7 @@ from pathlib import Path
 from postprocess_budget import bounded_worker
 from probe_cff_pressure import ROOT, file_record, load, save
 
-WORKER = ROOT / 'scripts/fluent_viz_worker.py'
+WORKER = ROOT / 'packages' / 'omp-fluent-mcp' / 'src' / 'omp_platform' / 'render' / 'fluent_viz_worker.py'
 
 
 def cache_revision(run: Path, manifest: Path, number: int, scene_name: str, key: str, replacement: str, reason: str) -> None:

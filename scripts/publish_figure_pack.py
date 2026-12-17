@@ -67,7 +67,7 @@ def run_publish_pack(
         receipt_path = receipt_path.resolve()
 
     # 1. figure_qc.py manifest --floor <dpi>
-    figure_qc_script = ROOT / ".omp" / "skills" / "fluent-sim-flow" / "scripts" / "figure_qc.py"
+    figure_qc_script = ROOT / "packages" / "omp-fluent-mcp" / "src" / "omp_platform" / "checks" / "figure_qc.py"
     qc_proc = subprocess.run(
         [
             sys.executable,

@@ -4,20 +4,20 @@ Owns contour, vector, mesh, stack, and animation rendering from `.cas.h5`/`.dat.
 
 ## Renderer split & contract
 
-- **2D vs 3D**: use Matplotlib (`scripts/figure_composer.py` / `render_xy_plot`) for 2D planar contours, vectors, streamlines, curves, and 2D slice animations; reserve PyVista (`render_case_figure` / `scripts/viz.py`) for 3D oblique views, 3D walls, and multi-plane `stack` renders. Neither replaces a solver-native renderer when a claim depends on Fluent's own drawing, a live plane/iso-surface, or an interactive window.
+- **2D vs 3D**: use Matplotlib (`python -m omp_platform.render.figure_composer` / `render_xy_plot`) for 2D planar contours, vectors, streamlines, curves, and 2D slice animations; reserve PyVista (`render_case_figure` / `python -m omp_platform.checks.viz`) for 3D oblique views, 3D walls, and multi-plane `stack` renders. Neither replaces a solver-native renderer when a claim depends on Fluent's own drawing, a live plane/iso-surface, or an interactive window.
 - **Public facade only**: do not require or auto-install a separate visualization package, and never patch installed packages. If the environment already provides the optional `Graphics(session=file_session)` adapter, it may be used as a separate route; its failure does not upgrade field or figure evidence. The local baseline could install `ansys.fluent.visualization` but its import failed with a missing `_get_active_session`; probe import and treat that failure as an unavailable adapter, not as a reason to patch packages. Project workers bind only to `ansys.fluent.core.fields.field_data` (`ScalarFieldDataRequest`, `SurfaceFieldDataRequest`, `VectorFieldDataRequest`, `SurfaceDataType`); a missing symbol is a hard stop. `PathlinesFieldDataRequest`/batch probes are documented but the current worker does not implement offline pathlines; do not claim them without a live seed or an implemented worker.
-- **Two layers**: `scripts/viz.py` (stdlib-only portable driver: scene validation, shared-range resolution, dispatch, receipt merge) calls the project worker (`--worker` > `FLUENT_VIZ_WORKER` > `scripts/fluent_viz_worker.py`, which uses `ansys-fluent-core`, `pyvista`, `vtk`). `--python` selects the worker interpreter; `extract` and `render` split environments when reader and renderer live apart.
+- **Two layers**: `python -m omp_platform.checks.viz` (driver: scene validation, shared-range resolution, dispatch, receipt merge) calls the worker (`--worker` > `FLUENT_VIZ_WORKER` > bundled `omp_platform.render.fluent_viz_worker` > `scripts/fluent_viz_worker.py` project override, which uses `ansys-fluent-core`, `pyvista`, `vtk`). `--python` selects the worker interpreter; `extract` and `render` split environments when reader and renderer live apart.
 
 ## Commands & MCP route
 
 Prefer the MCP `render_case_figure` tool when available (wraps the same worker, resolves `"range": "shared"` identically, returns manifest + per-figure QC receipts). For camera/zoom/colormap/range tweaks, pass the previous `manifest` path to re-render cached `.npz` arrays without re-reading case/data; changing `surfaces`, `field`, or `kind` is refused.
 
 ```bash
-python .omp/skills/fluent-sim-flow/scripts/viz.py probe --case c.cas.h5 --data c.dat.h5
-python .omp/skills/fluent-sim-flow/scripts/viz.py figure --case c.cas.h5 --data c.dat.h5 --scene scene.json --out runs/<run>/figures --formats png,pdf
-python .omp/skills/fluent-sim-flow/scripts/viz.py extract --case ... --data ... --scene ... --out <dir>
-python .omp/skills/fluent-sim-flow/scripts/viz.py render --manifest <dir>/manifest.json --formats png
-python .omp/skills/fluent-sim-flow/scripts/viz.py animate --spec anim_spec.json --out runs/<run>/animations
+python -m omp_platform.checks.viz probe --case c.cas.h5 --data c.dat.h5
+python -m omp_platform.checks.viz figure --case c.cas.h5 --data c.dat.h5 --scene scene.json --out runs/<run>/figures --formats png,pdf
+python -m omp_platform.checks.viz extract --case ... --data ... --scene ... --out <dir>
+python -m omp_platform.checks.viz render --manifest <dir>/manifest.json --formats png
+python -m omp_platform.checks.viz animate --spec anim_spec.json --out runs/<run>/animations
 ```
 
 `probe` must run one real scalar request before writing a scene; listing names alone is not proof.
@@ -47,9 +47,9 @@ Measure resolution at placed page size, never from nominal export `dpi`. Default
 - **Formula**: `effective_dpi = embedded_pixel_width / placed_width_inches` (docx: `drawing_extent_cx / 914400`). Re-render when below target; upsampling is labelled `resized`, never `re-rendered`.
 
 ```bash
-python .omp/skills/fluent-sim-flow/scripts/figure_qc.py manifest --manifest <dir>/manifest.json --receipt <dir>/render-receipt.json --floor 600 --out <run>/figure-qc-manifest.json
-python .omp/skills/fluent-sim-flow/scripts/figure_qc.py figures --outputs <run>/outputs.json --run <run> --out <run>/figure-qc-outputs.json
-python .omp/skills/fluent-sim-flow/scripts/figure_qc.py docx --file <report>.docx --floor 600 --out <run>/figure-qc.json
+python -m omp_platform.checks.figure_qc manifest --manifest <dir>/manifest.json --receipt <dir>/render-receipt.json --floor 600 --out <run>/figure-qc-manifest.json
+python -m omp_platform.checks.figure_qc figures --outputs <run>/outputs.json --run <run> --out <run>/figure-qc-outputs.json
+python -m omp_platform.checks.figure_qc docx --file <report>.docx --floor 600 --out <run>/figure-qc.json
 ```
 
 All QC commands exit non-zero on FAIL or UNKNOWN. `manifest` requires 1:1 scene-to-receipt parity and aspect-ratio parity; vector formats (PDF/EMF/SVG) are checked for non-empty graphic content.
@@ -64,7 +64,7 @@ All QC commands exit non-zero on FAIL or UNKNOWN. `manifest` requires 1:1 scene-
 
 - **Seam welding & contours**: weld duplicate cut-plane seam vertices (`tolerance=1e-6`) before nodal averaging and boundary extraction; record `welded_duplicate_vertices` and `outline_loops`. Default filled contours render pure smooth color + crisp outer wall outline with zero unlabeled iso-lines (overlay 1–2 explicit physical-threshold lines only when requested). Open native-resolution crops to check facets vs pixels.
 - **2D Matplotlib vectors (`figure_composer.py`)**: require `angles="xy"`, `scale_units="xy"`, `pivot="mid"` (`angles="uv"` with inverted axes is refused), frozen `scale` across panels with `quiverkey`, `boundary_margin` against wall overhang, and colour-bar parity (`velocity_in_plane_mag` vs explicit 3D `|V|`).
-- **Colormaps, journal standards & 3D+2D**: use perceptually uniform sequential maps (`viridis`, `cividis`, `plasma[0.05:0.84]`, `cmc.batlow`) or zero-centered diverging maps (`RdBu_r`, `coolwarm` with `center_zero: true`); `jet`, `rainbow`, `hsv`, `gist_rainbow`, `fluent`, `fluent_rainbow` (and slices/`_r`) are rejected by `reject_banned_cmap` (`turbo` is exploratory/slides only, not grayscale-monotonic). Keep 5–7 rounded colorbar ticks with SI units. Mount clean 3D PyVista/ParaView renders (`show_scalar_bar: false` / `--no-title --transparent`) inside `figure_composer.py` with one Matplotlib colorbar. For ParaView 6.x Fluent CFF polyhedral slices (`scripts/paraview_render.py`), use thin-slab `Clip -> Tetrahedralize -> Slice`, outer-shell wall lines, flat 2D lighting, and `std::format` labels. For full publisher presets, Okabe-Ito/uncertainty bands, and 4-Pass PDF/TIFF/CVD audit (`scripts/journal_figure_audit.py`), follow the `journal-figure` skill.
+- **Colormaps, journal standards & 3D+2D**: use perceptually uniform sequential maps (`viridis`, `cividis`, `plasma[0.05:0.84]`, `cmc.batlow`) or zero-centered diverging maps (`RdBu_r`, `coolwarm` with `center_zero: true`); `jet`, `rainbow`, `hsv`, `gist_rainbow`, `fluent`, `fluent_rainbow` (and slices/`_r`) are rejected by `reject_banned_cmap` (`turbo` is exploratory/slides only, not grayscale-monotonic). Keep 5–7 rounded colorbar ticks with SI units. Mount clean 3D PyVista/ParaView renders (`show_scalar_bar: false` / `--no-title --transparent`) inside `python -m omp_platform.render.figure_composer` with one Matplotlib colorbar. For ParaView 6.x Fluent CFF polyhedral slices (`scripts/paraview_render.py`), use thin-slab `Clip -> Tetrahedralize -> Slice`, outer-shell wall lines, flat 2D lighting, and `std::format` labels. For full publisher presets, Okabe-Ito/uncertainty bands, and 4-Pass PDF/TIFF/CVD audit (`python -m omp_platform.render.journal_figure_audit`), follow the `journal-figure` skill.
 - **Mesh & `y+` diagnostics**: pair spatial contour (`min_location`/`max_location`) with `histogram`/quantiles; label offline `mesh_geometry` as `surface-geometry-check` (never solver Orthogonal Quality/Skewness); distinguish post-solve measured wall `y+` from pre-solve sizing.
 - **Adversarial checklist before `PASS`**: (1) verify vector signs in opposite sectors against `quadrant_mean_vectors` and streamlines (especially with `invert_x`/`invert_y`), (2) confirm shared `scale`/`range` + `quiverkey` across A/B panels, (3) verify arrow quantity matches colour-bar label/unit, (4) verify white-background contrast and zero wall overhang, (5) inspect first/middle/last animation frames and any scene with `welded_duplicate_vertices > 0` or `outline_loops > 1`.
 - **Final docx/PDF**: the delivered document is the acceptance surface; regenerate and inspect PDF after any docx edit (Word can downsample/JPEG-compress figures). Close resident Office tools before external zip/XML edits; avoid parallel mutations; keep table captions above and figure captions below; sync narrative with layout changes.

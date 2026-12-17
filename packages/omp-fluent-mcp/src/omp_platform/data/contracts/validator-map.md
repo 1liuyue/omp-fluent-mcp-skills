@@ -64,7 +64,7 @@ Read this file instead of grepping the checker when a verdict surprises you.
    A missing solver-reported net leaves the gate `UNKNOWN`; it is never backfilled.
 10. **Figure inspection is recorded, not implied.** `figure_table_integrity` requires
     `inspected: true` with a non-`receipt-only` method for every figure and table once promoted;
-    `scripts/figure_acceptance.py` additionally refuses a suite whose per-figure acceptance
+    `python -m omp_platform.render.figure_acceptance` additionally refuses a suite whose per-figure acceptance
     checklist (the `journal-figure` skill's §9 acceptance checklist) is missing or incomplete.
 11. **Preflight blockers are real gates.** A present `derived/preflight_bundle.json` with
     blockers prevents Inputs, Baseline audit, Mesh, Resource capacity and Delivery from becoming

@@ -14,7 +14,8 @@ import tempfile
 from typing import Any, Callable
 
 ROOT = Path(__file__).resolve().parents[4]
-SCRIPTS = ROOT / "scripts"
+PKG_SRC = ROOT / "packages" / "omp-fluent-mcp" / "src"
+SCRIPTS = PKG_SRC / "omp_platform"
 DEFAULT_MODULE = SCRIPTS / "recovery_state_machine.py"
 
 HEALTHY = """iter continuity x-velocity
@@ -127,13 +128,18 @@ def _cases() -> list[Case]:
 
 
 def _load_module(path: Path) -> Any:
-    if str(SCRIPTS) not in sys.path:
-        sys.path.insert(0, str(SCRIPTS))
+    if str(PKG_SRC) not in sys.path:
+        sys.path.insert(0, str(PKG_SRC))
     spec = importlib.util.spec_from_file_location("recovery_state_machine_under_test", path)
     if spec is None or spec.loader is None:
         raise RuntimeError(f"cannot load {path}")
     module = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(module)
+    sys.modules["recovery_state_machine_under_test"] = module
+    try:
+        spec.loader.exec_module(module)
+    except Exception:
+        sys.modules.pop("recovery_state_machine_under_test", None)
+        raise
     return module
 
 
@@ -288,12 +294,10 @@ def mutation_check(module_path: Path) -> dict[str, Any]:
             state = ESCALATE_HUMAN
             reason = "no_stable_checkpoint"
 ''', 1)
-    broken_path = SCRIPTS / "_recovery_state_machine_mutation.py"
-    try:
+    with tempfile.TemporaryDirectory(prefix="omp-recovery-mutation-") as directory:
+        broken_path = Path(directory) / "_recovery_state_machine_mutation.py"
         broken_path.write_text(broken, encoding="utf-8")
         report = verify(broken_path, stop_on_first=True)
-    finally:
-        broken_path.unlink(missing_ok=True)
     caught = report["status"] == "FAIL" and any(
         "without a checkpoint" in problem
         for failure in report["failures"]

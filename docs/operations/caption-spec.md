@@ -1,6 +1,6 @@
 # CFD 图注与图内标注规范（Caption & In-Figure Annotation Spec）
 
-本规范适用于 `e:\case\omp-case` 仓库所有离线与实时 CFD 出图，对齐 Elsevier / CJA、AIAA 及 ASME V&V 20 出版体例，并与 `AGENTS.md` 和 `.omp/skills/fluent-sim-flow/references/visualization.md` 的可视化证据契约保持一致。
+本规范适用于本仓库所有离线与实时 CFD 出图，对齐 Elsevier / CJA、AIAA 及 ASME V&V 20 出版体例，并与 `AGENTS.md` 和 `skills/fluent-sim-flow/references/visualization.md` 的可视化证据契约保持一致。
 
 ## 1. 职责分离
 

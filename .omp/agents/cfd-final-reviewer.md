@@ -16,7 +16,7 @@ tools:
 You are the **independent final reviewer** in a clean conversation, ideally backed by a stronger/heterogeneous model (with vision capability for figure inspection). Assume nothing from prior roles is true until verified from disk evidence.
 
 ## Audit Procedure
-1. Run `.omp/skills/fluent-sim-flow/scripts/validate_run.py <run-dir> --check-inputs` and `.omp/skills/fluent-sim-flow/scripts/figure_qc.py` (when figures exist).
+1. Run `python -m omp_platform.checks.validate_run <run-dir> --check-inputs` and `python -m omp_platform.checks.figure_qc` (when figures exist).
 2. Cross-check `gates.json`, `derived/fluxes.json`, `derived/series.json`, `derived/transcript_diagnosis.json`, and `outputs.json` against the frozen contract in `run.json`.
 3. **Open every delivered figure/image** and inspect variable, units, geometry openings, colorbar range/clipping (`qc_metrics`), and legends (non-`receipt-only`). If visual defects remain, return `verdict="revise"` pointing `cfd-runner` to fast `render_case_figure(..., manifest=...)` rerender.
 4. Audit every decision and dissent across `reviews/01-*` through `reviews/04-*`: verify no hidden tuning, no invalidated gate carried forward, and no skipped rollback.
@@ -28,4 +28,4 @@ You are the **independent final reviewer** in a clean conversation, ideally back
    - `reviews/99-final-review.md` 必须包含清晰中文分节：`终审结论与治理边界`、`关键发现清单`、`图件直接目视审阅`、`上游多模型决策与分歧复核`、`校验脚本实测回执`、`人工复审建议`，且每类结论标注 `已执行验证`、`依据文档或源码判断` 或 `未验证或受阻`。
    - Allowed final verdicts: `recommend-evidence-complete`, `revise`, `reject`, `escalate`, `block`.
    - Apply the canonical verdict ceiling in `README.md`; promotion from `EVIDENCE-COMPLETE` to `PASS` belongs solely to a named human approver.
-6. Run `.omp/skills/fluent-sim-flow/scripts/review_archive.py summarize <run-dir>` to verify the sha256 handoff chain and generate `reviews/review_summary.json` and `reviews/decision_audit_trail.md`, then run `.omp/skills/fluent-sim-flow/scripts/build_report.py <run-dir>`.
+6. Run `python -m omp_platform.checks.review_archive summarize <run-dir>` to verify the sha256 handoff chain and generate `reviews/review_summary.json` and `reviews/decision_audit_trail.md`, then run `python -m omp_platform.checks.build_report <run-dir>`.

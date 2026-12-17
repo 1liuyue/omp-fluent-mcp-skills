@@ -37,8 +37,6 @@ ALLOWED_TOP_LEVEL_ENTRIES = frozenset({
     "LICENSE",
     "README.md",
     "docs",
-    "mcp-compat",
-    "omp_platform",
     "packages",
     "projects",
     "runs",

@@ -6,11 +6,11 @@ import tempfile
 import unittest
 from pathlib import Path
 
-SCRIPTS = Path(__file__).resolve().parents[1] / "scripts"
+SCRIPTS = Path(__file__).resolve().parents[4] / "packages" / "omp-fluent-mcp" / "src"
 if str(SCRIPTS) not in sys.path:
     sys.path.insert(0, str(SCRIPTS))
 
-from review_archive import main as archive_main, sha256_file, verify_reviews  # noqa: E402
+from omp_platform.checks.review_archive import main as archive_main, sha256_file, verify_reviews  # noqa: E402
 
 
 def _write_packet(

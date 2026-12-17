@@ -4,7 +4,7 @@ Composes multi-panel and multi-layer figures from offline Fluent exports
 (``fluent_viz_worker.py extract`` ``.npz`` surfaces, MCP-exported 2D ``.json``
 surfaces, existing rendered 3D/stack PNGs, and CSV/JSON curve tables).
 Emits ``manifest.json`` and ``render-receipt.json`` compatible with
-``.omp/skills/fluent-sim-flow/scripts/figure_qc.py manifest``.
+``python -m omp_platform.checks.figure_qc manifest``.
 """
 from __future__ import annotations
 

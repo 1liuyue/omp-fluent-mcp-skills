@@ -18,13 +18,13 @@ from pathlib import Path
 from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[1]
-SCRIPTS = ROOT / ".omp" / "skills" / "fluent-sim-flow" / "scripts"
-for _path in (ROOT, SCRIPTS, ROOT / "scripts", ROOT / "packages" / "omp-fluent-mcp" / "src"):
+SCRIPTS = ROOT / "packages" / "omp-fluent-mcp" / "src"
+for _path in (ROOT, SCRIPTS, ROOT / "scripts"):
     if str(_path) not in sys.path:
         sys.path.insert(0, str(_path))
 
 import check_architecture_contracts as contracts  # noqa: E402
-from init_run import init_run  # noqa: E402
+from omp_platform.checks.init_run import init_run  # noqa: E402
 from omp_platform.evidence_io import RunArtifactStore  # noqa: E402
 from omp_platform.l4a_artifacts import (  # noqa: E402
     build_l4a_receipt,

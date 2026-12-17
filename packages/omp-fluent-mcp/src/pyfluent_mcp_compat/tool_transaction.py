@@ -1331,6 +1331,7 @@ async def apply_cfd_transaction_tool(
             deliverables=["transaction receipt"],
             time_model="steady",
             with_reviews=False,
+            policy_mode=eff_policy,
         )
 
     write = _BackendWrite(

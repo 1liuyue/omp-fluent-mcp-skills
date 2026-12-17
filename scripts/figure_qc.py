@@ -1,7 +1,7 @@
 """Check rendered figures against the declared print size and a 300 dpi floor.
 
 NOTE: Frozen stack-legacy single-case DPI checker (see scripts/README.md).
-New projects should use ``.omp/skills/fluent-sim-flow/scripts/figure_qc.py``
+New projects should use ``omp_platform.checks.figure_qc``
 as the single authoritative figure QC entrypoint.
 
 A figure is only "publication resolution" if the pixel width divided by the width

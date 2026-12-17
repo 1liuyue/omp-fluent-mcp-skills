@@ -88,7 +88,7 @@ Freeze this contract in the run/recipe notes before writing plotting code:
 
 A clean 4-Pass audit is `EVIDENCE-COMPLETE`, not acceptance. Acceptance is a per-figure
 judgement: open **every panel** at 100 %, mark every item below, and record it in
-`qa/acceptance.json`. `scripts/figure_acceptance.py <run_dir>` refuses the suite until each
+`qa/acceptance.json`. `python -m omp_platform.render.figure_acceptance <run_dir>` refuses the suite until each
 rendered figure has an entry with the matching archetype, a non-`receipt-only`
 `inspection_method`, `panels_reviewed` equal to the rendered panel count, and every required
 item `true`. Generate the skeleton with `--write-template`, then fill it by looking.
@@ -123,5 +123,5 @@ Archetype items (both required, on top of the universal three):
 | | `no_title_or_caption_inside` | No title, caption, or `Graphical Abstract` heading inside the image |
 
 Completion criterion: **every rendered figure has an entry whose every required item is
-`true`, and `scripts/figure_acceptance.py` exits 0.** An incomplete checklist is a handover at
+`true`, and `python -m omp_platform.render.figure_acceptance` exits 0.** An incomplete checklist is a handover at
 `EVIDENCE-COMPLETE`, never a submitted figure.

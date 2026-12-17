@@ -4,13 +4,13 @@ The skill package stays standard-library-only so it can be copied between
 projects; this worker holds the two project-dependent halves: reading fields
 through ``ansys-fluent-core`` and rendering through PyVista.
 
-Called by ``.omp/skills/fluent-sim-flow/scripts/viz.py``; not meant as a stable
+Called by ``omp_platform.checks.viz``; not meant as a stable
 end-user interface. Run it directly only to debug a figure.
 
-    python scripts/fluent_viz_worker.py probe   --case c.cas.h5 --data c.dat.h5
-    python scripts/fluent_viz_worker.py extract --case c.cas.h5 --data c.dat.h5 \
+    python -m omp_platform.render.fluent_viz_worker probe   --case c.cas.h5 --data c.dat.h5
+    python -m omp_platform.render.fluent_viz_worker extract --case c.cas.h5 --data c.dat.h5 \
                                                 --scene scene.json --out dir
-    python scripts/fluent_viz_worker.py render  --manifest dir/manifest.json
+    python -m omp_platform.render.fluent_viz_worker render  --manifest dir/manifest.json
 
 The worker binds to core's public field-data facade and proves these names exist
 before reading: ScalarFieldDataRequest, SurfaceFieldDataRequest,

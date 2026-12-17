@@ -158,10 +158,14 @@ def init_run(
     adapter_route: str = "pyfluent-compat",
     adapter_capability: str = "live-solver",
     adapter_inventory_kind: str = "mcp-tools-list",
+    policy_mode: str = "strict",
 ) -> dict[str, Any]:
     contract = default_contract()
     if mode not in contract.mode_floors:
         raise ValueError(f"unknown mode {mode!r}; choose from {sorted(contract.mode_floors)}")
+    policy_mode = str(policy_mode or "strict").strip().lower()
+    if policy_mode not in {"standard", "strict"}:
+        raise ValueError(f"unknown policy_mode {policy_mode!r}; choose 'standard' or 'strict'")
 
     target = run_dir.expanduser().resolve()
     if (target / "run.json").exists() or (target / ".evidence" / "run.json").exists():
@@ -230,6 +234,7 @@ def init_run(
         "steps_sha256": hashlib.sha256(STEPS_PATH.read_bytes()).hexdigest(),
         "steps": [step._asdict() for step in contract.steps.values()],
         "mode": mode,
+        "policy_mode": policy_mode,
         **({"risk_tier": tier} if tier is not None else {}),
         "objective": {
             "decision": decision,
@@ -381,6 +386,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--adapter-route", default="pyfluent-compat")
     parser.add_argument("--adapter-capability", default="live-solver")
     parser.add_argument("--adapter-inventory-kind", default="mcp-tools-list")
+    parser.add_argument("--policy-mode", choices=("standard", "strict"), default="strict")
     args = parser.parse_args(argv)
 
     try:
@@ -398,6 +404,7 @@ def main(argv: list[str] | None = None) -> int:
             adapter_route=args.adapter_route,
             adapter_capability=args.adapter_capability,
             adapter_inventory_kind=args.adapter_inventory_kind,
+            policy_mode=args.policy_mode,
         )
     except (ValueError, FileExistsError, OSError) as exc:
         print(json.dumps({"status": "error", "message": str(exc)}, ensure_ascii=False), file=sys.stderr)

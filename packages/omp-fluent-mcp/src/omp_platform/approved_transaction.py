@@ -1883,6 +1883,7 @@ class ApprovedTransaction:
             "contract_revision": run_doc.get("contract_revision"),
             "step": self.step_id,
             "capability": self.capability,
+            "policy_mode": self.policy_mode,
             "grant_id": grant_id,
             "grant_scope": grant.get("scope") if isinstance(grant, Mapping) else None,
             "transaction_id": transaction_id,

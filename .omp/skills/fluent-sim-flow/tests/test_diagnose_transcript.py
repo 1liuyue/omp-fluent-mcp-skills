@@ -5,11 +5,12 @@ import tempfile
 import unittest
 from pathlib import Path
 
-SCRIPTS = Path(__file__).resolve().parents[1] / "scripts"
+SKILL_ROOT = Path(__file__).resolve().parents[1]
+SCRIPTS = Path(__file__).resolve().parents[4] / "packages" / "omp-fluent-mcp" / "src"
 if str(SCRIPTS) not in sys.path:
     sys.path.insert(0, str(SCRIPTS))
 
-from diagnose_transcript import diagnose  # noqa: E402
+from omp_platform.checks.diagnose_transcript import diagnose  # noqa: E402
 
 
 class DiagnoseTranscriptTest(unittest.TestCase):
@@ -53,7 +54,7 @@ class DiagnoseTranscriptTest(unittest.TestCase):
         self.assertIn("unbound_pm_boundaries", codes)
 
     def test_recovery_refs_name_real_headings(self):
-        root = SCRIPTS.parent
+        root = SKILL_ROOT
         sample = (
             "Divergence detected in AMG solver: pressure\n"
             "negative cell volume\n"

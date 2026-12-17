@@ -17,7 +17,7 @@ from comparison_error import comparison_error
 
 ROOT = Path(__file__).resolve().parents[1]
 PROJECT = ROOT / 'projects/stack-legacy'
-DPF = ROOT / 'mcp-compat/src/pyfluent_mcp_compat/_workers/dpf_runner.py'
+DPF = ROOT / 'packages/omp-fluent-mcp/src/pyfluent_mcp_compat/_workers/dpf_runner.py'
 VTK_SOURCE = 'https://github.com/Kitware/VTK/blob/v9.5.2/IO/FLUENTCFF/vtkFLUENTCFFReader.cxx'
 MARKER = '@@OMP_MCP_RESULT@@'
 

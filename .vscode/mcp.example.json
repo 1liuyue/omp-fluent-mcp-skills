@@ -2,19 +2,12 @@
   "servers": {
     "pyfluent-compat": {
       "type": "stdio",
-      "command": ".venv\\Scripts\\omp-pyfluent-mcp.exe",
+      "command": "<USER_ENV>\\Scripts\\omp-pyfluent-mcp.exe",
       "env": {
         "FLUIDS_MCP_LOG_LEVEL": "INFO",
-        "AWP_ROOT242": "<ANSYS_V242_ROOT>",
-        "ANSYSLMD_LICENSE_FILE": "<LICENSE_SERVER>",
-        "PYFLUENT_USE_RUNTIME_PYTHON_CLASSES": "1",
-        "PYFLUENT_CODEGEN_OUTDIR": ".omp\\runtime\\pyfluent-profiles\\v242-sp0",
-        "FLUIDS_MCP_API_OBJECTS_PATH": ".omp\\runtime\\pyfluent-profiles\\v242-sp0\\api_tree\\api_objects.json",
-        "OMP_PYFLUENT_CATALOG_VERSION": "242",
-        "OMP_PYFLUENT_PROFILE_MANIFEST": ".omp\\runtime\\pyfluent-profiles\\v242-sp0\\profile-manifest.json",
-        "OMP_PYFLUENT_DPF_PYTHON": ".venv-dpf\\Scripts\\python.exe",
-        "OMP_PYFLUENT_WORKBENCH_PYTHON": ".venv-workbench\\Scripts\\python.exe",
-        "OMP_PYFLUENT_PVPYTHON": "<PARAVIEW_PVPYTHON>"
+        "OMP_FLUENT_CONFIG": "<USER_CONFIG_DIR>\\omp-fluent\\config.toml",
+        "OMP_FLUENT_POLICY": "standard",
+        "OMP_FLUENT_TOOL_PROFILE": "core"
       }
     }
   }

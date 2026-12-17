@@ -11,7 +11,7 @@ from pathlib import Path
 from typing import Any
 
 ROOT = Path(__file__).resolve().parents[1]
-MCP_COMPAT_SRC = ROOT / "mcp-compat" / "src"
+MCP_COMPAT_SRC = ROOT / "packages" / "omp-fluent-mcp" / "src"
 if str(MCP_COMPAT_SRC) not in sys.path:
     sys.path.insert(0, str(MCP_COMPAT_SRC))
 
@@ -32,10 +32,10 @@ def _match_contract_rules(text: str, catalog: list[dict[str, Any]]) -> list[str]
 def _suggest_target(text: str) -> str:
     low = text.lower()
     if any(tok in low for tok in ("pyfluent", "run_code", "import", "settings.", "arguments", "workflow", "task.", "solver.", "meshing.")):
-        return "mcp-compat/src/pyfluent_mcp_compat/contracts.py"
+        return "packages/omp-fluent-mcp/src/pyfluent_mcp_compat/contracts.py"
     if any(tok in low for tok in ("residual", "urf", "divergence", "checkpoint", "continuity", "dt ", "relax")):
-        return "scripts/recovery_state_machine.py"
-    return ".omp/skills/fluent-sim-flow/scripts/validate_run.py"
+        return "packages/omp-fluent-mcp/src/omp_platform/recovery_state_machine.py"
+    return "packages/omp-fluent-mcp/src/omp_platform/checks/validate_run.py"
 
 
 def _normalize_topic(text: str) -> str:

@@ -66,11 +66,11 @@ def main() -> int:
         ("offline_unit_tests", unit_cmd),
         (
             "mcp_sync_tests",
-            [py, "-m", "unittest", "discover", "-s", "mcp-compat/tests", "-t", "mcp-compat/tests", "-p", "test_*runner*.py"],
+            [py, "-m", "unittest", "discover", "-s", "packages/omp-fluent-mcp/tests", "-t", "packages/omp-fluent-mcp/tests", "-p", "test_*runner*.py"],
         ),
         (
             "mcp_diagnostics_sync_tests",
-            [py, "-m", "unittest", "discover", "-s", "mcp-compat/tests", "-t", "mcp-compat/tests", "-p", "test_diagnostics_sync.py"],
+            [py, "-m", "unittest", "discover", "-s", "packages/omp-fluent-mcp/tests", "-t", "packages/omp-fluent-mcp/tests", "-p", "test_diagnostics_sync.py"],
         ),
         ("skill_lint", [py, ".omp/skills/fluent-sim-flow/scripts/lint.py"]),
         ("runs_audit", [py, "scripts/audit_runs.py"]),

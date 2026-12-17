@@ -25,6 +25,7 @@ from omp_platform.vision_critic import critique_figure
 from omp_platform.yplus_audit import audit_yplus_arrays
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
+CHECKS_DIR = REPO_ROOT / "packages" / "omp-fluent-mcp" / "src" / "omp_platform" / "checks"
 
 
 class TestSop11Items(unittest.TestCase):
@@ -32,7 +33,7 @@ class TestSop11Items(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             d = Path(tmp) / "run_prov"
             subprocess.check_call(
-                [sys.executable, str(REPO_ROOT / ".omp/skills/fluent-sim-flow/scripts/init_run.py"), "--run-dir", str(d), "--mode", "audit", "--decision", "prov test"],
+                [sys.executable, str(CHECKS_DIR / "init_run.py"), "--run-dir", str(d), "--mode", "audit", "--decision", "prov test"],
                 stdout=subprocess.DEVNULL,
             )
             r = json.loads((d / ".evidence" / "run.json").read_text(encoding="utf-8"))
@@ -52,7 +53,7 @@ class TestSop11Items(unittest.TestCase):
                 if entry["name"] == "delivery":
                     entry.update({"verdict": "PASS", "approver": "eng", "approval_method": "human-visual"})
             (d / ".evidence" / "gates.json").write_text(json.dumps(g), encoding="utf-8")
-            p1 = subprocess.run([sys.executable, str(REPO_ROOT / ".omp/skills/fluent-sim-flow/scripts/validate_run.py"), str(d)], capture_output=True, text=True)
+            p1 = subprocess.run([sys.executable, str(CHECKS_DIR / "validate_run.py"), str(d)], capture_output=True, text=True)
             self.assertIn("provenance.c-high-unverified", p1.stdout)
 
     def test_02_l0_operating_point_conversion_and_conflict(self) -> None:

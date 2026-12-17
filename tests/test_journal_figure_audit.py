@@ -10,9 +10,11 @@ import numpy as np
 from PIL import Image
 
 ROOT = Path(__file__).resolve().parents[1]
-sys.path.insert(0, str(ROOT / "scripts"))
-import figure_composer  # noqa: E402
-import journal_figure_audit  # noqa: E402
+PKG_SRC = ROOT / "packages" / "omp-fluent-mcp" / "src"
+if str(PKG_SRC) not in sys.path:
+    sys.path.insert(0, str(PKG_SRC))
+from omp_platform.render import figure_composer  # noqa: E402
+from omp_platform.render import journal_figure_audit  # noqa: E402
 
 
 class JournalFigureAuditTest(unittest.TestCase):

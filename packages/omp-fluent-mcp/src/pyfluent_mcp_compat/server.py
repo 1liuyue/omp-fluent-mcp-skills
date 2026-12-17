@@ -55,7 +55,13 @@ from omp_fluent_mcp._resources import (
     contract_file as _omp_contract_file,
     data_file as _omp_data_file,
 )
-from omp_fluent_mcp.config import resolve_policy_mode, resolve_tool_profile
+from omp_fluent_mcp.config import (
+    apply_config_to_environment,
+    default_config_path,
+    load_config,
+    resolve_policy_mode,
+    resolve_tool_profile,
+)
 
 _PITFALLS_CATALOG_PATH = _omp_data_file("pitfalls.json")
 
@@ -912,7 +918,14 @@ def _parser() -> argparse.ArgumentParser:
 
 def launcher(argv: list[str] | None = None) -> None:
     args = _parser().parse_args(argv)
-    server = CompatSolveMCP(policy=args.policy, tool_profile=args.tool_profile)
+    config_path = default_config_path()
+    cfg = load_config(config_path)
+    if cfg is not None:
+        apply_config_to_environment(cfg)
+    server = CompatSolveMCP(
+        policy=resolve_policy_mode(args.policy, config_path=config_path),
+        tool_profile=resolve_tool_profile(args.tool_profile, config_path=config_path),
+    )
     if args.transport == "stdio":
         server.run(transport="stdio")
     else:

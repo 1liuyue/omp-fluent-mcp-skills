@@ -1,7 +1,7 @@
 """Single in-process convergence verdict for live and saved Fluent runs.
 
 Adapters over the portable stdlib kernel
-``.omp/skills/fluent-sim-flow/scripts/evidence_checks/convergence.py``. Both
+``omp_platform.checks.evidence_checks.convergence``. Both
 entry points emit the same ``convergence_check`` / ``series`` payloads, so the
 live solver guard and offline replay cannot disagree on ``solve_outcome``,
 ``valid_from_iter``, or ``monitor_audits``.

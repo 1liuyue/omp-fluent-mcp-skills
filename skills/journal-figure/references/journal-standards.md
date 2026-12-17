@@ -65,7 +65,7 @@ Freeze this contract in the run/recipe notes before writing plotting code:
 2. **Pass 1 — Typography, Collision, SI & Lineweight**: `layout_overlaps == []`, `text_overlaps == []`, `min_linewidth_pt >= 0.5`, `min_font_pt >= publisher floor`, `height_mm <= 240 mm` (Elsevier), zero SI/glyph typos (`Angle (0)`, missing SI spaces).
 3. **Pass 2 — Data & Physical Fidelity**: `center_zero` places `0` at white, sibling panels share frozen color ranges, `quadrant_mean_vectors` match streamlines, and zoom connectors never cross ROI interiors.
 4. **Pass 3 — Accessibility & Monochrome Print**: inspect `Original | Grayscale | Deuteranopia` (`--preview-out`), native 600-DPI `--crops-dir` crops (and `500x200 px` TOC preview for Graphical Abstracts); grayscale dynamic range `>= 0.15`, adaptive ink floor (`>= 0.10` contours, `>= 0.04` minimalist XY), zero suspected rainbow maps.
-5. **Pass 4 — Format, RGB & Manuscript Batch Hygiene**: PDF `<= 5 MB` (Type 42, zero Type 3), RGB LZW-TIFF (zero alpha, never CMYK), EPS vector optional; run `journal_figure_audit.py --batch-dir` across all manuscript figures + `figure_qc.py`. Clean script output is `EVIDENCE-COMPLETE`; visual inspection by a named approver is required for `PASS`.
+5. **Pass 4 — Format, RGB & Manuscript Batch Hygiene**: PDF `<= 5 MB` (Type 42, zero Type 3), RGB LZW-TIFF (zero alpha, never CMYK), EPS vector optional; run `python -m omp_platform.render.journal_figure_audit --batch-dir` across all manuscript figures + `python -m omp_platform.checks.figure_qc`. Clean script output is `EVIDENCE-COMPLETE`; visual inspection by a named approver is required for `PASS`.
 
 ## 7. Specialized Physics Figure Rules
 
@@ -88,7 +88,7 @@ Freeze this contract in the run/recipe notes before writing plotting code:
 
 A clean 4-Pass audit is `EVIDENCE-COMPLETE`, not acceptance. Acceptance is a per-figure
 judgement: open **every panel** at 100 %, mark every item below, and record it in
-`qa/acceptance.json`. `scripts/figure_acceptance.py <run_dir>` refuses the suite until each
+`qa/acceptance.json`. `python -m omp_platform.render.figure_acceptance <run_dir>` refuses the suite until each
 rendered figure has an entry with the matching archetype, a non-`receipt-only`
 `inspection_method`, `panels_reviewed` equal to the rendered panel count, and every required
 item `true`. Generate the skeleton with `--write-template`, then fill it by looking.
@@ -123,5 +123,5 @@ Archetype items (both required, on top of the universal three):
 | | `no_title_or_caption_inside` | No title, caption, or `Graphical Abstract` heading inside the image |
 
 Completion criterion: **every rendered figure has an entry whose every required item is
-`true`, and `scripts/figure_acceptance.py` exits 0.** An incomplete checklist is a handover at
+`true`, and `python -m omp_platform.render.figure_acceptance` exits 0.** An incomplete checklist is a handover at
 `EVIDENCE-COMPLETE`, never a submitted figure.

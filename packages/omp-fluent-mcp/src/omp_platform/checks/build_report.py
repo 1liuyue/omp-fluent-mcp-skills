@@ -53,17 +53,20 @@ def build_report(run_dir: Path) -> tuple[int, str]:
     # 1. lint
     lines.append("## Contract lint")
     lines.append("")
-    rc, out, err = _run_script("lint.py")
-    if rc == 0:
-        lines.append("✓ Vocabulary and contract consistency: clean")
+    if (_SCRIPTS / "lint.py").is_file():
+        rc, out, err = _run_script("lint.py")
+        if rc == 0:
+            lines.append("✓ Vocabulary and contract consistency: clean")
+        else:
+            lines.append(f"✗ Lint failed (exit {rc})")
+            if err.strip():
+                lines.append("")
+                lines.append("```")
+                lines.append(err.strip()[:2000])
+                lines.append("```")
+            overall_exit = max(overall_exit, 2)
     else:
-        lines.append(f"✗ Lint failed (exit {rc})")
-        if err.strip():
-            lines.append("")
-            lines.append("```")
-            lines.append(err.strip()[:2000])
-            lines.append("```")
-        overall_exit = max(overall_exit, 2)
+        lines.append("• Contract lint is not bundled with this package; run skill lint separately.")
     lines.append("")
 
     # 2. validate_run

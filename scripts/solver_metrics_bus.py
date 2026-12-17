@@ -8,7 +8,7 @@ from pathlib import Path
 from typing import Any
 
 ROOT = Path(__file__).resolve().parents[1]
-MCP_COMPAT_SRC = ROOT / "mcp-compat" / "src"
+MCP_COMPAT_SRC = ROOT / "packages" / "omp-fluent-mcp" / "src"
 if str(MCP_COMPAT_SRC) not in sys.path:
     sys.path.insert(0, str(MCP_COMPAT_SRC))
 

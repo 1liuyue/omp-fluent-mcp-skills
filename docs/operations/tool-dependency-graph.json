@@ -77,16 +77,16 @@
     "cfd_audit_figure": {"group": "sop", "requires_connection": false, "mutating": false, "outputs": ["vision_critic_report", "composed_figure"]}
   },
   "offline_operators": {
-    "viz_probe": {"script": ".omp/skills/fluent-sim-flow/scripts/viz.py", "subcommand": "probe", "renderer": "host-pyvista-filesession", "requires": ["cff_pair"], "outputs": ["surface_catalog"]},
-    "figure_composer": {"script": "scripts/figure_composer.py", "renderer": "host-matplotlib", "requires": ["figure_manifest"], "outputs": ["composed_figure"]},
+    "viz_probe": {"script": "packages/omp-fluent-mcp/src/omp_platform/checks/viz.py", "subcommand": "probe", "renderer": "host-pyvista-filesession", "requires": ["cff_pair"], "outputs": ["surface_catalog"]},
+    "figure_composer": {"script": "packages/omp-fluent-mcp/src/omp_platform/render/figure_composer.py", "renderer": "host-matplotlib", "requires": ["figure_manifest"], "outputs": ["composed_figure"]},
     "paraview_render": {"script": "scripts/paraview_render.py", "renderer": "host-paraview-pvpython", "requires": ["cff_pair"], "outputs": ["paraview_figure"]},
     "section_pressure": {"script": "scripts/section_pressure.py", "renderer": "host-pyvista-filesession", "requires": ["cff_pair", "figure_manifest"], "outputs": ["op_pressure_result"]},
     "section_velocity_ops": {"script": "scripts/section_velocity_ops.py", "renderer": "host-vtk-cff", "requires": ["cff_pair"], "outputs": ["op_section_velocity", "op_line_sample"]},
     "probe_cff_velocity": {"script": "scripts/probe_cff_velocity.py", "renderer": "host-vtk-cff", "requires": ["cff_pair", "dpf_stats"], "outputs": ["velocity_proof", "wls_gradient_vtp", "streamline_vtp"]},
-    "fluent_error_locator": {"script": "scripts/fluent_error_locator.py", "requires": ["transcript_file"], "outputs": ["error_diagnosis"]},
-    "figure_qc": {"script": ".omp/skills/fluent-sim-flow/scripts/figure_qc.py", "requires": ["figure_manifest"], "outputs": ["figure_qc_report"]},
-    "journal_figure_audit": {"script": "scripts/journal_figure_audit.py", "requires": ["figure_png"], "outputs": ["journal_audit_report"]},
-    "validate_run": {"script": ".omp/skills/fluent-sim-flow/scripts/validate_run.py", "requires": ["run_dir"], "outputs": ["closure_verdict"]}
+    "fluent_error_locator": {"script": "packages/omp-fluent-mcp/src/omp_platform/fluent_error_locator.py", "requires": ["transcript_file"], "outputs": ["error_diagnosis"]},
+    "figure_qc": {"script": "packages/omp-fluent-mcp/src/omp_platform/checks/figure_qc.py", "requires": ["figure_manifest"], "outputs": ["figure_qc_report"]},
+    "journal_figure_audit": {"script": "packages/omp-fluent-mcp/src/omp_platform/render/journal_figure_audit.py", "requires": ["figure_png"], "outputs": ["journal_audit_report"]},
+    "validate_run": {"script": "packages/omp-fluent-mcp/src/omp_platform/checks/validate_run.py", "requires": ["run_dir"], "outputs": ["closure_verdict"]}
   },
   "prohibited_substitutions": [
     {

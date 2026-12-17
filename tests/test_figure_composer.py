@@ -13,8 +13,10 @@ from unittest.mock import patch
 import numpy as np
 
 ROOT = Path(__file__).resolve().parents[1]
-sys.path.insert(0, str(ROOT / "scripts"))
-import figure_composer  # noqa: E402
+PKG_SRC = ROOT / "packages" / "omp-fluent-mcp" / "src"
+if str(PKG_SRC) not in sys.path:
+    sys.path.insert(0, str(PKG_SRC))
+from omp_platform.render import figure_composer  # noqa: E402
 
 
 def _make_json_surface(path: Path, *, offset_x: float = 0.0, scale: float = 1.0, surface: str = "plane_z1"):
@@ -88,7 +90,7 @@ class FigureComposerTest(unittest.TestCase):
         }], "fig_a.png", dpi=100, print_inches=[4.0, 3.0])
         out_a = figure_composer.render(rec_a, out_dir=self.base / "out_a")
         self.assertTrue(out_a.is_file())
-        qc_script = ROOT / ".omp" / "skills" / "fluent-sim-flow" / "scripts" / "figure_qc.py"
+        qc_script = PKG_SRC / "omp_platform" / "checks" / "figure_qc.py"
         qc_proc = subprocess.run(
             [sys.executable, str(qc_script), "manifest",
              "--manifest", str(self.base / "out_a" / "manifest.json"),

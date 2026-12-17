@@ -72,7 +72,22 @@ python -m venv .venv
 
 ---
 
-## 四、切换严格治理档位（正式交付 / 论文终版）
+## 四、日常轻量档用法与历史记录审计
+
+默认 `standard` 档不要求授权与门禁签认，但记录保持真实：
+
+- **新建/选择运行目录**：可以先用 CLI 初始化，或直接把一个已存在的目录作为 `run_dir` 传给 `apply_cfd_transaction`（首次写入会自动创建 `.evidence/run.json` 并记录 `policy_mode=standard`）。
+  ```powershell
+  .\.venv\Scripts\omp-fluent.exe init-run --run-dir "D:\cfd-runs\my-case" --mode setup --decision "daily setup change" --policy-mode standard
+  ```
+- **事务回执**：每次写入仍经过检查点 → 写入 → 读回 → 失败回滚，回执中记录 `policy_mode=standard`；不会被标成 `PASS` 或正式门禁结论。
+- **历史/绕过流程的旧 run**：只读审计并生成不覆盖原记录的事实副档：
+  ```powershell
+  .\.venv\Scripts\omp-fluent.exe audit-legacy-run "D:\cfd-runs\old-run" --write
+  ```
+  副档写入 `legacy_audit.json`，列出已声明状态、门禁 verdict、磁盘实际产物与不一致项，`verification` 固定为 `unverified-observed-only`。
+
+## 五、切换严格治理档位（正式交付 / 论文终版）
 
 日常使用默认 `standard` + `core`。若需要完整的授权（`Permission Grant`）、冻结步骤、全门禁校验与具名签认（`Physical PASS`）：
 

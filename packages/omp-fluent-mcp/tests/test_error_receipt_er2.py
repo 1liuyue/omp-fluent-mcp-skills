@@ -20,7 +20,7 @@ from unittest.mock import AsyncMock, patch
 
 ROOT = Path(__file__).resolve().parents[3]
 SRC = ROOT / "packages" / "omp-fluent-mcp" / "src"
-SCRIPTS = ROOT / ".omp" / "skills" / "fluent-sim-flow" / "scripts"
+SCRIPTS = SRC
 PACKAGE = SRC / "pyfluent_mcp_compat"
 for _path in (str(SRC), str(ROOT), str(SCRIPTS)):
     if _path not in sys.path:
@@ -29,7 +29,7 @@ for _path in (str(SRC), str(ROOT), str(SCRIPTS)):
 import jsonschema  # noqa: E402
 
 from ansys.fluent.mcp.common.models import TypedError  # noqa: E402
-from init_run import init_run  # noqa: E402
+from omp_platform.checks.init_run import init_run  # noqa: E402
 from omp_platform.permission_grant import create_grant  # noqa: E402
 
 from pyfluent_mcp_compat import tool_registry  # noqa: E402

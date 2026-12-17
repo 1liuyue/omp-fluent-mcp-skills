@@ -14,11 +14,12 @@ import numpy as np
 from PIL import Image
 
 ROOT = Path(__file__).resolve().parents[1]
-if str(ROOT / "scripts") not in sys.path:
-    sys.path.insert(0, str(ROOT / "scripts"))
+PKG_SRC = ROOT / "packages" / "omp-fluent-mcp" / "src"
+if str(PKG_SRC) not in sys.path:
+    sys.path.insert(0, str(PKG_SRC))
 
-import figure_composer as fc  # noqa: E402
-import journal_figure_audit as jfa  # noqa: E402
+from omp_platform.render import figure_composer as fc  # noqa: E402
+from omp_platform.render import journal_figure_audit as jfa  # noqa: E402
 
 
 def _make_circular_npz(path: Path, radius: float = 3.0) -> Path:

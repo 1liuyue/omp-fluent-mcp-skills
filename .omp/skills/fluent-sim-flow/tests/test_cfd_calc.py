@@ -5,11 +5,11 @@ import sys
 import unittest
 from pathlib import Path
 
-SCRIPTS = Path(__file__).resolve().parents[1] / "scripts"
+SCRIPTS = Path(__file__).resolve().parents[4] / "packages" / "omp-fluent-mcp" / "src"
 if str(SCRIPTS) not in sys.path:
     sys.path.insert(0, str(SCRIPTS))
 
-from cfd_calc import calc_aero_coeffs, calc_inlet_turbulence, calc_reynolds, calc_yplus  # noqa: E402
+from omp_platform.checks.cfd_calc import calc_aero_coeffs, calc_inlet_turbulence, calc_reynolds, calc_yplus  # noqa: E402
 
 
 class CfdCalcTest(unittest.TestCase):

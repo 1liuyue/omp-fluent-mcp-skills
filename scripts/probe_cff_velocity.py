@@ -13,9 +13,9 @@ from postprocess_budget import GiB, bounded_worker, host
 from probe_cff_pressure import PROJECT, ROOT, adapter, baseline_inputs, cff_metadata, event, load, now, save
 
 SCRIPT = Path(__file__).resolve()
-SKILL = ROOT / '.omp/skills/fluent-sim-flow/scripts'
+PKG_SRC = ROOT / 'packages/omp-fluent-mcp/src'
 SOURCE = ROOT / 'scripts/cff_velocity_source.py'
-WORKER = ROOT / 'scripts/fluent_viz_worker.py'
+WORKER = PKG_SRC / 'omp_platform/render/fluent_viz_worker.py'
 DPF_PYTHON = ROOT / '.venv-dpf/Scripts/python.exe'
 VELOCITY = ('SV_U', 'SV_V', 'SV_W')
 EVIDENCE = {
@@ -25,9 +25,10 @@ EVIDENCE = {
 
 
 def frame(prior: Path) -> Path:
-    sys.path.insert(0, str(SKILL))
-    from gate_table import default_contract, required_gates
-    from init_run import init_run
+    if str(PKG_SRC) not in sys.path:
+        sys.path.insert(0, str(PKG_SRC))
+    from omp_platform.checks.gate_table import default_contract, required_gates
+    from omp_platform.checks.init_run import init_run
 
     prior = prior.resolve()
     last = load(prior / 'run.json')

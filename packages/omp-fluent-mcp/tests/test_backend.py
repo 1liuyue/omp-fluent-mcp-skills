@@ -12,11 +12,11 @@ from ansys.fluent.mcp.common.errors import BackendUnavailableError
 from ansys.fluent.mcp.solve.backends.pyfluent import PyFluentBackend
 
 ROOT = Path(__file__).resolve().parents[3]
-SKILL_SCRIPTS = ROOT / ".omp" / "skills" / "fluent-sim-flow" / "scripts"
-if str(SKILL_SCRIPTS) not in sys.path:
-    sys.path.insert(0, str(SKILL_SCRIPTS))
+PKG_SRC = ROOT / "packages" / "omp-fluent-mcp" / "src"
+if str(PKG_SRC) not in sys.path:
+    sys.path.insert(0, str(PKG_SRC))
 
-from init_run import init_run  # noqa: E402
+from omp_platform.checks.init_run import init_run  # noqa: E402
 from pyfluent_mcp_compat.backend import CompatPyFluentBackend, _merge_transcript_capture
 from pyfluent_mcp_compat.contracts import contract_violations
 from pyfluent_mcp_compat.operations import OperationInProgressError

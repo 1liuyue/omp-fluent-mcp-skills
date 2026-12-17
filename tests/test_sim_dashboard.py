@@ -11,7 +11,7 @@ import unittest
 from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[1]
-for _path in (ROOT, ROOT / "scripts", ROOT / ".omp" / "skills" / "fluent-sim-flow" / "scripts"):
+for _path in (ROOT, ROOT / "scripts", ROOT / "packages" / "omp-fluent-mcp" / "src"):
     if str(_path) not in sys.path:
         sys.path.insert(0, str(_path))
 
@@ -253,7 +253,7 @@ class DashboardProjectionAdapterTest(unittest.TestCase):
             cli = subprocess.run(
                 [
                     sys.executable,
-                    str(ROOT / ".omp" / "skills" / "fluent-sim-flow" / "scripts" / "run_summary.py"),
+                    str(ROOT / "packages" / "omp-fluent-mcp" / "src" / "omp_platform" / "checks" / "run_summary.py"),
                     str(run_dir),
                     "--json",
                 ],
@@ -465,7 +465,7 @@ class SimDashboardServerTest(unittest.TestCase):
 
     def test_p2_solver_event_logger_produces_dashboard_events(self):
         import tempfile
-        import solver_event_logger
+        from omp_platform import solver_event_logger
 
         with tempfile.TemporaryDirectory() as tmp:
             run_dir = Path(tmp)
@@ -483,7 +483,7 @@ class SimDashboardServerTest(unittest.TestCase):
 
     def test_signoff_cockpit_api_aggregates_gates_recovery_metrics_and_reviews(self):
         import tempfile
-        import solver_event_logger
+        from omp_platform import solver_event_logger
 
         with tempfile.TemporaryDirectory() as tmp:
             tmp_root = Path(tmp)

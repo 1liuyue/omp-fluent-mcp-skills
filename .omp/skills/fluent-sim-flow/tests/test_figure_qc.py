@@ -10,8 +10,8 @@ import zipfile
 from pathlib import Path
 from xml.etree import ElementTree as ET
 
-ROOT = Path(__file__).resolve().parents[1]
-SCRIPT = ROOT / "scripts" / "figure_qc.py"
+ROOT = Path(__file__).resolve().parents[4]
+SCRIPT = ROOT / "packages" / "omp-fluent-mcp" / "src" / "omp_platform" / "checks" / "figure_qc.py"
 PYTHON = sys.executable
 
 

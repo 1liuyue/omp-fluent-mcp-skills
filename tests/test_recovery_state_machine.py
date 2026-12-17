@@ -7,9 +7,9 @@ import unittest
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-sys.path.insert(0, str(ROOT / "scripts"))
+sys.path.insert(0, str(ROOT / "packages" / "omp-fluent-mcp" / "src"))
 
-from recovery_state_machine import (  # noqa: E402
+from omp_platform.recovery_state_machine import (  # noqa: E402
     ESCALATE_HUMAN,
     HALTED_BUDGET_EXHAUSTED,
     HALTED_RESIDUAL_WORSENED,

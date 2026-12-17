@@ -1,7 +1,7 @@
 """Canonical platform bridge to the portable evidence-gate engine.
 
 Exposes ``load_evidence_module(name)`` and direct helpers so ``omp_platform``
-and ``mcp-compat`` can invoke ``validate_run``, ``init_run``, ``gate_table``,
+and ``pyfluent_mcp_compat`` can invoke ``validate_run``, ``init_run``, ``gate_table``,
 ``review_archive``, ``build_report``, ``figure_qc``, and ``diagnose_transcript``
 through one stable package path without hardcoding ``.omp/skills/`` lookups.
 """

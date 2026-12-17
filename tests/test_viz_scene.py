@@ -8,11 +8,11 @@ import unittest
 
 
 ROOT = Path(__file__).resolve().parents[1]
-SKILL_SCRIPTS = ROOT / ".omp" / "skills" / "fluent-sim-flow" / "scripts"
-sys.path.insert(0, str(SKILL_SCRIPTS))
-sys.path.insert(0, str(ROOT / "scripts"))
-import fluent_viz_worker  # noqa: E402
-import viz  # noqa: E402
+PKG_SRC = ROOT / "packages" / "omp-fluent-mcp" / "src"
+if str(PKG_SRC) not in sys.path:
+    sys.path.insert(0, str(PKG_SRC))
+from omp_platform.render import fluent_viz_worker  # noqa: E402
+from omp_platform.checks import viz  # noqa: E402
 
 
 def _scenes(payload) -> list[dict]:

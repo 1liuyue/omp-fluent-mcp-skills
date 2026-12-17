@@ -16,13 +16,13 @@ from types import SimpleNamespace
 import unittest
 
 ROOT = Path(__file__).resolve().parents[3]
-SCRIPTS = ROOT / ".omp" / "skills" / "fluent-sim-flow" / "scripts"
+SCRIPTS = ROOT / "packages" / "omp-fluent-mcp" / "src"
 SRC = ROOT / "packages" / "omp-fluent-mcp" / "src"
 for _path in (ROOT, SCRIPTS, SRC):
     if str(_path) not in sys.path:
         sys.path.insert(0, str(_path))
 
-from init_run import init_run  # noqa: E402
+from omp_platform.checks.init_run import init_run  # noqa: E402
 from omp_platform.permission_grant import create_grant  # noqa: E402
 
 from pyfluent_mcp_compat import tool_registry  # noqa: E402

@@ -8,14 +8,14 @@ import tempfile
 import unittest
 
 ROOT = Path(__file__).resolve().parents[1]
-for path in (ROOT, ROOT / "mcp-compat" / "src", ROOT / ".omp" / "skills" / "fluent-sim-flow" / "scripts"):
+for path in (ROOT, ROOT / "packages" / "omp-fluent-mcp" / "src"):
     if str(path) not in sys.path:
         sys.path.insert(0, str(path))
 
-from gate_table import default_contract  # noqa: E402
+from omp_platform.checks.gate_table import default_contract  # noqa: E402
 from omp_platform.evidence_io import RunArtifactStore  # noqa: E402
 from pyfluent_mcp_compat.tool_control import approve_gate_tool, create_run_tool  # noqa: E402
-from validate_run import Validator  # noqa: E402
+from omp_platform.checks.validate_run import Validator  # noqa: E402
 
 
 class WorkflowFullClosureTests(unittest.IsolatedAsyncioTestCase):
