@@ -58,6 +58,36 @@ class L4aReceiptTests(unittest.TestCase):
     def _raw_path(self, version: str | None = None) -> Path:
         return RunArtifactStore(self.run_dir).path_for(LOCATOR, version=version)
 
+    def test_build_and_legacy_adapt_share_one_envelope_builder(self) -> None:
+        result = {
+            "status": "EVIDENCE-COMPLETE",
+            "confidence": {"level": "MEDIUM", "limitations": ["coarse mesh"]},
+            "reasons": ["limiters active"],
+            "area_fraction_pct": 99.2,
+            "thresholds": {"min": 30.0},
+            "rollback": {"required": False, "target": None},
+            "provenance": {"sources": ["yplus.csv"]},
+        }
+        built = build_l4a_receipt(
+            result,
+            kind="l4a_yplus_audit",
+            producer="yplus_audit",
+            thresholds=result["thresholds"],
+            rollback=result["rollback"],
+            provenance=result["provenance"],
+            result_version="v1",
+            locator="derived/l4a_yplus_audit.json",
+        )
+        adapted = adapt_legacy_l4a_receipt(
+            result,
+            "l4a_yplus_audit.json",
+            kind="l4a_yplus_audit",
+            producer="yplus_audit",
+            result_version="v1",
+        )
+        self.assertEqual(built, adapted)
+        self.assertEqual(set(RECEIPT_KEYS) - set(built), set())
+
     def test_schema_envelope_is_complete_in_memory(self) -> None:
         receipt = audit_yplus_arrays(
             [40.0, 60.0, 120.0],
