@@ -17,8 +17,9 @@ import json
 import re
 import subprocess
 import sys
+from dataclasses import dataclass
 from pathlib import Path
-from typing import Any
+from typing import Any, Protocol
 
 from .colormap_policy import sanitize_cmap_fields
 from .evidence_io import CommitIntent, RunArtifactStore, atomic_write_json, find_run_root, resolve_result_output_dir
@@ -34,6 +35,36 @@ _ACCEPTANCE_SCRIPT = _RENDER_DIR / "figure_acceptance.py"
 _FIGURE_QC_SCRIPT = _CHECKS_DIR / "figure_qc.py"
 
 _AUDIT_COLUMNS = frozenset({"1col", "1.5col", "2col"})
+
+
+@dataclass(frozen=True)
+class ChildResult:
+    returncode: int
+    stdout: str = ""
+    stderr: str = ""
+
+
+class ChildRunner(Protocol):
+    def run(self, command: list[str], *, timeout: int, label: str) -> ChildResult:
+        ...
+
+
+class SubprocessChildRunner:
+    """Default adapter: one place that knows how to execute child scripts."""
+
+    def run(self, command: list[str], *, timeout: int, label: str) -> ChildResult:
+        proc = subprocess.run(
+            command,
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            timeout=timeout,
+        )
+        return ChildResult(proc.returncode, proc.stdout or "", proc.stderr or "")
+
+
+DEFAULT_CHILD_RUNNER: ChildRunner = SubprocessChildRunner()
 
 #: journal alias -> (publisher, column, composer journal preset)
 _JOURNAL_TARGETS: dict[str, tuple[str, str, str]] = {
@@ -222,8 +253,11 @@ def _write_portable_spec(spec_file: Path, spec: dict[str, Any]) -> None:
     atomic_write_json(spec_file, spec)
 
 
-def _acceptance_status(python_executable: str, run_dir: str) -> dict[str, Any]:
+def _acceptance_status(
+    python_executable: str, run_dir: str, *, runner: ChildRunner | None = None
+) -> dict[str, Any]:
     """Run ``omp_platform.render.figure_acceptance`` and normalize its checklist verdict."""
+    active_runner = runner or DEFAULT_CHILD_RUNNER
     root = Path(run_dir).expanduser().resolve()
     status: dict[str, Any] = {"run_dir": str(root), "submission_ready": False}
     if not _ACCEPTANCE_SCRIPT.is_file():
@@ -233,13 +267,10 @@ def _acceptance_status(python_executable: str, run_dir: str) -> dict[str, Any]:
         status["error"] = f"acceptance_run_dir does not exist: {root}"
         return status
     try:
-        proc = subprocess.run(
+        proc = active_runner.run(
             [python_executable, str(_ACCEPTANCE_SCRIPT), str(root)],
-            capture_output=True,
-            text=True,
-            encoding="utf-8",
-            errors="replace",
             timeout=60,
+            label="figure_acceptance",
         )
     except (OSError, subprocess.SubprocessError) as exc:
         status["error"] = f"figure_acceptance failed to run: {exc}"
@@ -263,8 +294,15 @@ def _acceptance_status(python_executable: str, run_dir: str) -> dict[str, Any]:
     return status
 
 
-def _figure_qc_status(python_executable: str, run_dir: str, out_dir: str) -> dict[str, Any]:
+def _figure_qc_status(
+    python_executable: str,
+    run_dir: str,
+    out_dir: str,
+    *,
+    runner: ChildRunner | None = None,
+) -> dict[str, Any]:
     """Run the stdlib figure QC checker against a run's outputs manifest."""
+    active_runner = runner or DEFAULT_CHILD_RUNNER
     root = Path(run_dir).expanduser().resolve()
     evidence = root / ".evidence"
     outputs = (evidence if evidence.is_dir() else root) / "outputs.json"
@@ -275,13 +313,20 @@ def _figure_qc_status(python_executable: str, run_dir: str, out_dir: str) -> dic
         return status
     report_path = Path(out_dir).expanduser().resolve() / "figure_qc.json"
     try:
-        proc = subprocess.run(
-            [python_executable, str(_FIGURE_QC_SCRIPT), "figures", "--outputs", str(outputs), "--run", str(root), "--out", str(report_path)],
-            capture_output=True,
-            text=True,
-            encoding="utf-8",
-            errors="replace",
+        proc = active_runner.run(
+            [
+                python_executable,
+                str(_FIGURE_QC_SCRIPT),
+                "figures",
+                "--outputs",
+                str(outputs),
+                "--run",
+                str(root),
+                "--out",
+                str(report_path),
+            ],
             timeout=60,
+            label="figure_qc",
         )
     except (OSError, subprocess.SubprocessError) as exc:
         status["error"] = f"figure_qc failed to run: {exc}"
@@ -311,8 +356,10 @@ def compose_publication_figure(
     max_autofix: int = 2,
     python_executable: str | None = None,
     acceptance_run_dir: str | None = None,
+    runner: ChildRunner | None = None,
 ) -> dict[str, Any]:
     """Compose a publication figure, run 4-Pass + Vision Critic audit, and autofix violations."""
+    active_runner = runner or DEFAULT_CHILD_RUNNER
     resolved = _resolve_journal(
         journal, spec.get("journal_preset") if isinstance(spec, dict) else None
     )
@@ -380,13 +427,10 @@ def compose_publication_figure(
         else:
             _write_portable_spec(spec_file, current_spec)
 
-        proc = subprocess.run(
+        proc = active_runner.run(
             [py, str(_COMPOSER_SCRIPT), str(spec_file), "--out-dir", str(out_path)],
-            capture_output=True,
-            text=True,
-            encoding="utf-8",
-            errors="replace",
             timeout=180,
+            label="figure_composer",
         )
         round_info: dict[str, Any] = {
             "round": attempt,
@@ -445,7 +489,7 @@ def compose_publication_figure(
             audit_dir.mkdir(parents=True, exist_ok=True)
             audit_json = audit_dir / "audit_report.json"
             try:
-                audit_proc = subprocess.run(
+                audit_proc = active_runner.run(
                     [
                         py,
                         str(_AUDIT_SCRIPT),
@@ -460,11 +504,8 @@ def compose_publication_figure(
                         "--out",
                         str(audit_json),
                     ],
-                    capture_output=True,
-                    text=True,
-                    encoding="utf-8",
-                    errors="replace",
                     timeout=120,
+                    label="journal_figure_audit",
                 )
             except (OSError, subprocess.SubprocessError) as exc:
                 round_info["journal_audit_error"] = f"journal_figure_audit failed to run: {exc}"
@@ -539,8 +580,12 @@ def compose_publication_figure(
         "final_spec": current_spec,
     }
     if acceptance_root is not None:
-        result["figure_qc_status"] = _figure_qc_status(py, acceptance_root, str(out_path))
-        result["acceptance_status"] = _acceptance_status(py, acceptance_root)
+        result["figure_qc_status"] = _figure_qc_status(
+            py, acceptance_root, str(out_path), runner=active_runner
+        )
+        result["acceptance_status"] = _acceptance_status(
+            py, acceptance_root, runner=active_runner
+        )
     else:
         result["figure_qc_status"] = {"status": "SKIPPED", "submission_ready": False, "reason": "out_dir is not associated with a run"}
         result["acceptance_status"] = {"submission_ready": False, "reason": "out_dir is not associated with a run"}
