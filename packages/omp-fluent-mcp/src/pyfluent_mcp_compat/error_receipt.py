@@ -597,6 +597,24 @@ def persist_result_error_evidence(
     return persisted
 
 
+def stamp_tool_identity(
+    result: Any, *, tool: str | None, route: str | None
+) -> Any:
+    """Fill missing ``tool``/``route`` identity without rewriting producer semantics."""
+    if callable(getattr(result, "envelope", None)) and hasattr(result, "tool"):
+        if result.tool is None:
+            result.tool = tool
+        if result.route is None:
+            result.route = route
+        return result
+    if not isinstance(result, dict):
+        return result
+    stamped = dict(result)
+    stamped.setdefault("tool", tool)
+    stamped.setdefault("route", route)
+    return stamped
+
+
 def guard_errors(func: Any) -> Any:
     """Convert uncaught handler exceptions into a canonical error envelope.
 
@@ -733,5 +751,6 @@ __all__ = [
     "run_context",
     "sanitize_details",
     "sanitize_message",
+    "stamp_tool_identity",
     "trim_diagnostic",
 ]

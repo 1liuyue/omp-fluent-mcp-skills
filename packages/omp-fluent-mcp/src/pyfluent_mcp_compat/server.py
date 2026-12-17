@@ -38,6 +38,7 @@ from .tool_registry import (
     COMPAT_ROUTE,
     InvocationMode,
     bind_factory,
+    bind_wire_callable,
     capability_specs,
     catalog_entry,
     companion_names,
@@ -46,7 +47,6 @@ from .tool_registry import (
     server_names,
     validate_binding,
     validate_catalog_bindings,
-    with_tool_identity,
 )
 from .tools import companion_domain_tools
 from .upstream import register_solve_tools
@@ -425,23 +425,39 @@ class CompatSolveMCP(SolveMCP):
                 continue
 
     async def call_tool(self, name: str, arguments: dict[str, Any] | None = None, **kwargs: Any):
-        """Reject phase-hidden tools on the actual tools/call path, not only tools/list."""
+        """Reject phase- or profile-hidden tools on the actual tools/call path."""
         allowlist = WORKFLOW_PHASES.get(self._workflow_phase)
-        if allowlist is not None and name not in allowlist:
-            payload = error_envelope(
-                error_code="phase_tool_hidden",
-                message=(
+        profile_allowed = self._profile_allowed_tools()
+        phase_hidden = allowlist is not None and name not in allowlist
+        profile_hidden = profile_allowed is not None and name not in profile_allowed
+        if phase_hidden or profile_hidden:
+            if phase_hidden:
+                error_code = "phase_tool_hidden"
+                message = (
                     f"tool {name!r} is hidden in workflow phase {self._workflow_phase!r}; "
                     "call set_workflow_phase to change the active phase"
-                ),
+                )
+                hint = "call set_workflow_phase with an allowed phase"
+            else:
+                error_code = "profile_tool_hidden"
+                message = (
+                    f"tool {name!r} is hidden by tool profile {self._tool_profile!r} "
+                    f"and policy {self._policy_mode!r}"
+                )
+                hint = (
+                    "use tool_profile='full' (and policy 'strict' for formal-only tools) "
+                    "to expose this tool"
+                )
+            payload = error_envelope(
+                error_code=error_code,
+                message=message,
                 error_class="precondition",
-                recovery=recovery_directive(
-                    "fix_arguments",
-                    hint="call set_workflow_phase with an allowed phase",
-                ),
+                recovery=recovery_directive("fix_arguments", hint=hint),
                 tool=name,
                 route=COMPAT_ROUTE,
                 phase=self._workflow_phase,
+                policy_mode=self._policy_mode,
+                tool_profile=self._tool_profile,
             )
             payload = persist_error_receipt(
                 payload, run_dir=run_context(arguments)
@@ -512,57 +528,23 @@ class CompatSolveMCP(SolveMCP):
 
     def _register_standalone_domain_tool(self, tool: Any) -> None:
         """Bind a standalone handler with its full wire schema and no backend."""
-        from inspect import Parameter, Signature, signature
-        from typing import get_type_hints
-
         from ansys.fluent.mcp.common.host import set_resolved_annotations
 
         spec = tool.spec
         name = spec.name
-        handler = tool.handler
-        canonical = handler
-        while getattr(canonical, "__wrapped__", None) is not None:
-            canonical = canonical.__wrapped__
-        try:
-            resolved_hints = get_type_hints(canonical, include_extras=True)
-        except Exception:  # noqa: BLE001 - fall back to the declared annotations
-            resolved_hints = {}
-
-        sig = signature(handler)
-        public_params: list[Any] = []
-        for param in sig.parameters.values():
-            if param.kind in (Parameter.VAR_POSITIONAL, Parameter.VAR_KEYWORD):
-                raise ValueError(
-                    f"tool {name!r}: standalone parameter {param.name!r} must be "
-                    f"keyword-only with an annotation, got kind={param.kind.name}"
-                )
-            if param.annotation is Parameter.empty:
-                raise ValueError(
-                    f"tool {name!r}: standalone parameter {param.name!r} is missing "
-                    f"a type annotation required by the wire schema"
-                )
-            public_params.append(
-                param.replace(annotation=resolved_hints.get(param.name, param.annotation))
-            )
-        return_annotation = resolved_hints.get("return", sig.return_annotation)
-        public_sig = Signature(public_params, return_annotation=return_annotation)
-
-        async def _standalone_impl(**kwargs: Any) -> Any:
-            return await handler(**kwargs)
-
-        annotations = {param.name: param.annotation for param in public_params}
-        if return_annotation is not Signature.empty:
-            annotations["return"] = return_annotation
-        _standalone_impl.__signature__ = public_sig  # type: ignore[attr-defined]
-        _standalone_impl.__name__ = name
-        _standalone_impl.__qualname__ = f"CompatSolveMCP._standalone.{name}"
-        _standalone_impl.__doc__ = spec.description
-        set_resolved_annotations(_standalone_impl, annotations)
-
-        guarded = with_tool_identity(
-            receipt_guard(_standalone_impl), tool=name, route=COMPAT_ROUTE
+        guarded = bind_wire_callable(
+            tool.handler,
+            tool=name,
+            route=COMPAT_ROUTE,
+            error_guard=lambda fn, _name=name: receipt_guard(
+                fn, tool=_name, route=COMPAT_ROUTE
+            ),
+            invocation_mode=InvocationMode.STANDALONE,
+            name=name,
+            qualname=f"CompatSolveMCP._standalone.{name}",
+            doc=spec.description,
         )
-        guarded.__signature__ = public_sig  # type: ignore[attr-defined]
+        annotations = dict(getattr(guarded, "__annotations__", {}) or {})
         set_resolved_annotations(guarded, annotations)
         self.tool(name=name, description=spec.description)(guarded)
 

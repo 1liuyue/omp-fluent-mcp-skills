@@ -379,10 +379,10 @@ class CompatibilityReportRootTests(unittest.IsolatedAsyncioTestCase):
                 )
                 environment["OMP_PYFLUENT_PROFILE_MANIFEST"] = str(manifest_path)
             with patch.dict(os.environ, environment, clear=True), patch(
-                "pyfluent_mcp_compat.tools.discover_environment",
+                "pyfluent_mcp_compat.tool_compat._discover_environment",
                 return_value=_FakeReport(),
             ) as discover, patch(
-                "pyfluent_mcp_compat.tools._generated_root",
+                "pyfluent_mcp_compat.tool_compat.generated_root",
                 return_value=Path(td) / "generated",
             ):
                 out = await compatibility_report_tool(None, ansys_root=ansys_root)

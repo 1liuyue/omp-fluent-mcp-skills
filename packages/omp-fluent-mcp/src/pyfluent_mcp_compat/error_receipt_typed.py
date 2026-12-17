@@ -38,6 +38,7 @@ from .error_receipt import (
     recovery_directive,
     sanitize_details,
     sanitize_message,
+    stamp_tool_identity,
     trim_diagnostic,
 )
 
@@ -437,27 +438,6 @@ def _coerce_typed(
     )
 
 
-def _stamp_guard_identity(
-    result: Any,
-    *,
-    tool: str | None,
-    route: str | None,
-) -> Any:
-    if callable(getattr(result, "envelope", None)) and hasattr(result, "tool"):
-        if result.tool is None:
-            result.tool = tool
-        if result.route is None:
-            result.route = route
-        return result
-    if isinstance(result, dict) and result.get("status") == "error":
-        if "error_code" in result or "error_class" in result:
-            stamped = dict(result)
-            stamped.setdefault("tool", tool)
-            stamped.setdefault("route", route)
-            return stamped
-    return result
-
-
 def receipt_guard(
     func: Any = None,
     *,
@@ -486,7 +466,7 @@ def receipt_guard(
                     result = _coerce_typed(
                         result, tool=resolved_tool, route=resolved_route
                     )
-                    result = _stamp_guard_identity(
+                    result = stamp_tool_identity(
                         result, tool=resolved_tool, route=resolved_route
                     )
                 except Exception as exc:  # noqa: BLE001 - canonical failure envelope
@@ -503,7 +483,7 @@ def receipt_guard(
                 result = _coerce_typed(
                     fn(*args, **kwargs), tool=resolved_tool, route=resolved_route
                 )
-                result = _stamp_guard_identity(
+                result = stamp_tool_identity(
                     result, tool=resolved_tool, route=resolved_route
                 )
             except Exception as exc:  # noqa: BLE001 - canonical failure envelope
