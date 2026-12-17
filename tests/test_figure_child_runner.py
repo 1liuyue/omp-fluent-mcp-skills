@@ -52,7 +52,7 @@ class FigureChildRunnerTests(unittest.TestCase):
                 "critique_figure",
                 return_value={"verdict": "recommend-evidence-complete", "findings": [], "patch_ops": []},
             ):
-                result = fp.compose_publication_figure(
+                result = fp.render_publication_figure(
                     spec=spec,
                     out_dir=str(out_dir),
                     journal="nature_double",

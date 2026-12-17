@@ -348,7 +348,7 @@ def _figure_qc_status(
     return status
 
 
-def compose_publication_figure(
+def render_publication_figure(
     *,
     spec: dict[str, Any],
     out_dir: str,
@@ -600,3 +600,23 @@ def compose_publication_figure(
     if acceptance_path is not None and acceptance_path.is_dir() and ((acceptance_path / "run.json").is_file() or (acceptance_path / ".evidence" / "run.json").is_file()):
         refresh_human_views(acceptance_path, runs_dir=acceptance_path.parent)
     return result
+
+
+def compose_publication_figure(
+    *,
+    spec: dict[str, Any],
+    out_dir: str,
+    journal: str = "nature_double",
+    max_autofix: int = 2,
+    python_executable: str | None = None,
+    acceptance_run_dir: str | None = None,
+) -> dict[str, Any]:
+    """MCP-facing facade; test seams use ``render_publication_figure(..., runner=...)``."""
+    return render_publication_figure(
+        spec=spec,
+        out_dir=out_dir,
+        journal=journal,
+        max_autofix=max_autofix,
+        python_executable=python_executable,
+        acceptance_run_dir=acceptance_run_dir,
+    )
