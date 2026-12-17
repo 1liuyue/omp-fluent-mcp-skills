@@ -112,22 +112,84 @@ def _default_contract() -> Any:
     return default_contract()
 
 
-def preflight_blockers(run_dir: str | Path) -> list[dict[str, Any]]:
-    """Return the blocker records of the run's preflight bundle, if one exists."""
+def read_preflight_bundle(run_dir: str | Path) -> dict[str, Any] | None:
+    """Read the one preflight bundle; absence returns None, corruption fails closed."""
     path = RunArtifactStore(run_dir).path_for(PREFLIGHT_BUNDLE_REL)
     if not path.is_file():
-        return []
+        return None
     try:
         bundle = json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, json.JSONDecodeError):
-        return []
-    blockers = bundle.get("blockers") if isinstance(bundle, dict) else None
-    return [blocker for blocker in blockers or [] if isinstance(blocker, dict)]
+    except (OSError, json.JSONDecodeError) as exc:
+        return {
+            "overall_status": FAIL,
+            "blockers": [{"gate": "inputs", "message": str(exc)}],
+        }
+    if not isinstance(bundle, dict):
+        return {
+            "overall_status": FAIL,
+            "blockers": [{"gate": "inputs", "message": "invalid preflight bundle"}],
+        }
+    return bundle
 
 
-def blockers_for_gate(name: str, blockers: Sequence[Mapping[str, Any]]) -> list[Mapping[str, Any]]:
-    """Attribute preflight blockers to one gate; delivery answers for every blocker."""
-    return gate_projection.attribute_blockers(name, blockers)
+def preflight_resolution(
+    run_dir: str | Path,
+    *,
+    gates: Sequence[Mapping[str, Any]] | None = None,
+) -> dict[str, Any]:
+    """One interpretation of preflight blockers and prior FAIL-ACCEPTED gates."""
+    store = RunArtifactStore(run_dir)
+    bundle = read_preflight_bundle(run_dir)
+    if bundle is None:
+        return {
+            "present": False,
+            "overall_status": None,
+            "blockers": [],
+            "unresolved_blockers": [],
+            "by_gate": {},
+            "accepted_gates": [],
+        }
+    blockers: list[dict[str, Any]] = []
+    for raw in bundle.get("blockers") or []:
+        if isinstance(raw, Mapping):
+            blocker = dict(raw)
+            blocker["gate"] = str(blocker.get("gate") or "inputs")
+        else:
+            blocker = {"gate": "inputs", "message": str(raw)}
+        blockers.append(blocker)
+    overall = str(bundle.get("overall_status") or UNKNOWN)
+    if overall == FAIL and not blockers:
+        blockers = [{"gate": "inputs", "message": "invalid preflight bundle"}]
+    entries = (
+        [entry for entry in gates if isinstance(entry, Mapping)]
+        if gates is not None
+        else _gate_entries(_read_control(store, "gates.json"))
+    )
+    accepted = sorted(
+        {
+            str(entry.get("name"))
+            for entry in entries
+            if entry.get("verdict") == FAIL_ACCEPTED
+        }
+    )
+    accepted_set = set(accepted)
+    by_gate: dict[str, list[dict[str, Any]]] = {}
+    for blocker in blockers:
+        by_gate.setdefault(blocker["gate"], []).append(blocker)
+    unresolved = [blocker for blocker in blockers if blocker["gate"] not in accepted_set]
+    return {
+        "present": True,
+        "overall_status": overall,
+        "blockers": blockers,
+        "unresolved_blockers": unresolved,
+        "by_gate": by_gate,
+        "accepted_gates": accepted,
+    }
+
+
+def preflight_blockers(run_dir: str | Path) -> list[dict[str, Any]]:
+    """Return the blocker records of the run's preflight bundle, if one exists."""
+    return preflight_resolution(run_dir)["blockers"]
 
 
 def _signed_entries(run_dir: Path) -> dict[str, dict[str, Any]]:
@@ -246,6 +308,29 @@ def project_run_gates(
     }
 
 
+def write_run_gates(
+    plan: Mapping[str, Mapping[str, Any]],
+    *,
+    declared: Sequence[str],
+    run_dir: str | Path,
+    contract: Any = None,
+    evaluated_utc: str | None = None,
+) -> dict[str, Any]:
+    """Project and persist ``gates.json`` through the single runtime gate seam."""
+    projection = project_run_gates(
+        plan,
+        declared=declared,
+        run_dir=run_dir,
+        contract=contract,
+        evaluated_utc=evaluated_utc,
+    )
+    store = RunArtifactStore(run_dir)
+    gates_doc = _read_control(store, "gates.json")
+    gates_doc["gates"] = projection["gates"]
+    store.write_json("gates.json", gates_doc)
+    return projection
+
+
 def evaluate_run_gates(
     plan: Mapping[str, Mapping[str, Any]],
     *,
@@ -270,11 +355,13 @@ __all__ = [
     "DELIVERY_GATE",
     "POSITIVE_VERDICTS",
     "PREFLIGHT_BUNDLE_REL",
-    "blockers_for_gate",
     "evaluate_run_gates",
     "gate_state",
     "overall_verdict",
     "preflight_blockers",
+    "preflight_resolution",
     "project_run_gates",
     "read_gate_state",
+    "read_preflight_bundle",
+    "write_run_gates",
 ]
