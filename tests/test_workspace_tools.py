@@ -11,6 +11,7 @@ import unittest
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "scripts"))
 from verify_workspace import EXPECTED_COMPAT_TOOLS, EXPECTED_COMPAT_TOOL_NAMES  # noqa: E402
+from audit_runs import audit_layout  # noqa: E402
 PROJECT_INIT = ROOT / "scripts" / "project_init.py"
 VERIFY_WORKSPACE = ROOT / "scripts" / "verify_workspace.py"
 EMPTY_SHA256 = "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
@@ -220,7 +221,60 @@ class ProjectInitCliTests(unittest.TestCase):
             self.assertIn("already exists", repeated.stderr)
 
 
+class AuditLayoutTests(unittest.TestCase):
+    def test_demo_directory_is_an_allowed_top_level_entry(self):
+        with tempfile.TemporaryDirectory() as directory:
+            workspace = Path(directory)
+            (workspace / "demo").mkdir()
+            (workspace / "demo" / "stack_fluid_domain.STEP").write_text("solid", encoding="utf-8")
+            report = audit_layout(workspace)
+            self.assertEqual(report["status"], "PASS", report)
+            self.assertEqual(report["violations"], [])
+
+
 class VerifyWorkspaceCliTests(unittest.TestCase):
+    def test_structure_only_without_private_mcp_config_is_ci_safe(self):
+        with tempfile.TemporaryDirectory() as directory:
+            workspace = Path(directory)
+            write_minimal_project(workspace)
+            write_minimal_agents(workspace)
+            example = {
+                "mcpServers": {
+                    "pyfluent-compat": {
+                        "type": "stdio",
+                        "command": ".venv/Scripts/omp-pyfluent-mcp.exe",
+                        "env": {
+                            "FLUIDS_MCP_LOG_LEVEL": "INFO",
+                            "OMP_FLUENT_CONFIG": "<USER_CONFIG_DIR>/omp-fluent/config.toml",
+                        },
+                    }
+                }
+            }
+            (workspace / ".mcp.example.json").write_text(json.dumps(example), encoding="utf-8")
+            (workspace / ".vscode").mkdir()
+            (workspace / ".vscode" / "mcp.example.json").write_text(
+                json.dumps({"servers": example["mcpServers"]}), encoding="utf-8"
+            )
+            result = subprocess.run(
+                [
+                    sys.executable,
+                    str(VERIFY_WORKSPACE),
+                    "--workspace",
+                    str(workspace),
+                    "--structure-only",
+                    "--no-input-hashes",
+                    "--report",
+                    str(workspace / "verification.json"),
+                ],
+                text=True,
+                capture_output=True,
+            )
+            report = json.loads((workspace / "verification.json").read_text(encoding="utf-8"))
+            checks = {check["name"]: check for check in report["checks"]}
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+            self.assertEqual(report["status"], "PASS", checks)
+            self.assertTrue(checks["mcp-config-local"]["detail"]["skipped"])
+
     def test_reports_valid_workspace_and_detects_changed_input(self):
         empty_sha256 = "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
         with tempfile.TemporaryDirectory() as directory:

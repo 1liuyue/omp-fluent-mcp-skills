@@ -943,11 +943,13 @@ CATALOG: tuple[ToolCatalogEntry, ...] = (
         "patch_code, idempotency_key and an expected readback or verification probe. "
         "Validates, arms a checkpoint, applies the patch, checks strict readback and "
         "bounded verification iterations (<=200), then commits or rolls back on "
-        "NaN/Inf/pre-divergence/divergence/error. Resilient rollback is preferred; a "
-        "CaseSnapshot fallback restores setup/settings only (mesh and .dat.h5 solution "
-        "fields are not restored) and cannot stand in for a solution write. Returns "
-        "the canonical transaction receipt. Streams MCP progress notifications when "
-        "supported by the client."
+        "NaN/Inf/pre-divergence/divergence/error. Optional revision (non-negative "
+        "integer) rejects stale writes with revision_conflict and a repair target. "
+        "Resilient rollback is preferred; a CaseSnapshot fallback restores "
+        "setup/settings only (mesh and .dat.h5 solution fields are not restored) and "
+        "cannot stand in for a solution write. Returns the canonical transaction "
+        "receipt with revision/previous_revision. Streams MCP progress notifications "
+        "when supported by the client."
     ),
     handler_ref="server:apply_cfd_transaction_binding",
     requires_live_session=True,

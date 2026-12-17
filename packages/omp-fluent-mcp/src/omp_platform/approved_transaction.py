@@ -865,6 +865,28 @@ class TransactionConflict(TransactionBlocked):
         super().__init__(message, blockers=list(blockers or []), **kwargs)
 
 
+class TransactionRevisionConflict(TransactionBlocked):
+    """Raised when a caller submits a write against a stale run revision."""
+
+    failure_kind = "revision-conflict"
+
+    def __init__(
+        self,
+        message: str,
+        *,
+        expected_revision: int,
+        current_revision: int,
+        **kwargs: Any,
+    ) -> None:
+        self.expected_revision = int(expected_revision)
+        self.current_revision = int(current_revision)
+        super().__init__(
+            message,
+            blockers=[f"revision: expected {self.expected_revision}, current {self.current_revision}"],
+            **kwargs,
+        )
+
+
 class TransactionFailed(ApprovedTransactionError):
     """Raised when a write or its readback failed; rollback proof is attached."""
 
@@ -1005,6 +1027,7 @@ class ApprovedTransaction:
         event_sink: Callable[[dict[str, Any]], None] | None = None,
         transaction_id: str | None = None,
         policy_mode: str = "strict",
+        expected_revision: int | None = None,
     ) -> None:
         self.run_dir = resolve_run_dir(run_dir)
         self.step_id = str(step_id)
@@ -1014,6 +1037,7 @@ class ApprovedTransaction:
         self._event_sink = event_sink
         self.transaction_id = transaction_id
         self.policy_mode = str(policy_mode or "strict").strip().lower()
+        self.expected_revision = expected_revision
 
     # -- public seam -----------------------------------------------------
     def execute(
@@ -1094,6 +1118,17 @@ class ApprovedTransaction:
                 run_doc=run_doc,
                 recovery_route="stop",
                 missing_evidence=[".evidence"],
+            )
+        current_revision = int(run_doc.get("transaction_revision", 0) or 0)
+        if self.expected_revision is not None and current_revision != int(self.expected_revision):
+            raise TransactionRevisionConflict(
+                f"run revision is {current_revision}, but the request expected {self.expected_revision}",
+                expected_revision=int(self.expected_revision),
+                current_revision=current_revision,
+                target=target,
+                step_id=self.step_id,
+                capability=self.capability,
+                transaction_id=transaction_id,
             )
 
         try:
@@ -1500,6 +1535,7 @@ class ApprovedTransaction:
         grant = commit_grant
 
         detail = await self._operation_detail(operation)
+        next_revision = current_revision + 1
         payload = self._receipt_payload(
             transaction_id=transaction_id,
             target=target,
@@ -1524,9 +1560,22 @@ class ApprovedTransaction:
             },
             error=None,
             extra=detail,
+            revision=next_revision,
+            previous_revision=current_revision,
         )
-        receipt, receipt_error = self._commit(payload, receipt_id=receipt_id)
+        revision_written = False
+        try:
+            self._write_run_revision(run_doc, next_revision)
+            revision_written = True
+            receipt, receipt_error = self._commit(payload, receipt_id=receipt_id)
+        except Exception as exc:  # noqa: BLE001 - surfaced as a failed commit
+            receipt, receipt_error = None, f"{type(exc).__name__}: {exc}"
         if receipt is None:
+            if revision_written:
+                try:
+                    self._write_run_revision(run_doc, current_revision)
+                except Exception:  # noqa: BLE001 - keep original receipt error
+                    pass
             rollback = await self._rollback_async(
                 operation, before, checkpoint, target=target
             )
@@ -1804,6 +1853,11 @@ class ApprovedTransaction:
             detail=dict(payload.get("write") or {}),
         )
 
+    def _write_run_revision(self, run_doc: Mapping[str, Any], revision: int) -> None:
+        updated = dict(run_doc)
+        updated["transaction_revision"] = int(revision)
+        self._store.write_json("run.json", updated)
+
     def _commit(
         self, payload: dict[str, Any], *, receipt_id: str | None
     ) -> tuple[dict[str, Any] | None, str | None]:
@@ -1841,6 +1895,8 @@ class ApprovedTransaction:
         error: str | None,
         extra: Mapping[str, Any] | None = None,
         transaction_status: str | None = None,
+        revision: int | None = None,
+        previous_revision: int | None = None,
     ) -> dict[str, Any]:
         run_id = run_doc.get("run_id") if isinstance(run_doc, dict) else None
         run_identifier = run_id or self.run_dir.name
@@ -1881,6 +1937,16 @@ class ApprovedTransaction:
             },
             "run_id": run_identifier,
             "contract_revision": run_doc.get("contract_revision"),
+            "revision": (
+                int(run_doc.get("transaction_revision", 0) or 0)
+                if revision is None
+                else int(revision)
+            ),
+            "previous_revision": (
+                int(run_doc.get("transaction_revision", 0) or 0)
+                if previous_revision is None
+                else int(previous_revision)
+            ),
             "step": self.step_id,
             "capability": self.capability,
             "policy_mode": self.policy_mode,

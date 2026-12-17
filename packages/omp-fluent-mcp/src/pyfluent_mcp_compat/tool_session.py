@@ -12,7 +12,11 @@ from typing import Any, Literal
 
 from .error_receipt import error_envelope, recovery_directive
 from .receipts import persist_measurement
-from .tool_transaction import action_target, execute_approved_action_tool
+from .tool_transaction import (
+    ApprovedTransactionRequest,
+    action_target,
+    execute_approved_transaction,
+)
 
 _RESILIENT_WRITE_ACTIONS = frozenset({"rollback", "undo", "redo", "disable"})
 _RESILIENT_ARTIFACT_ACTIONS = frozenset(
@@ -98,26 +102,29 @@ async def case_snapshot_tool(
             case_file=str(case_file),
             include_mesh=bool(include_mesh),
         )
-        payload, action_result = await execute_approved_action_tool(
-            backend,
-            action="case_snapshot_apply",
-            apply_callable=lambda: backend.apply_snapshot(
-                case_file=case_file, include_mesh=include_mesh
-            ),
-            target=target,
-            reason=reason or "case_snapshot apply",
-            run_dir=run_dir,
-            step_id=step_id,
-            capability=capability,
-            idempotency_key=idempotency_key,
-            expected_readback=expected_readback,
-            verification_probe=verification_probe,
-            verify_iters=verify_iters,
-            monitor_sets=monitor_sets,
-            rollback_on=rollback_on,
-            write_scope=write_scope,
-            snapshot_dir=snapshot_dir,
+        outcome = await execute_approved_transaction(
+            ApprovedTransactionRequest(
+                backend=backend,
+                action="case_snapshot_apply",
+                apply_callable=lambda: backend.apply_snapshot(
+                    case_file=case_file, include_mesh=include_mesh
+                ),
+                target=target,
+                reason=reason or "case_snapshot apply",
+                run_dir=run_dir,
+                step_id=step_id,
+                capability=capability,
+                idempotency_key=idempotency_key,
+                expected_readback=expected_readback,
+                verification_probe=verification_probe,
+                verify_iters=verify_iters,
+                monitor_sets=monitor_sets,
+                rollback_on=rollback_on,
+                write_scope=write_scope,
+                snapshot_dir=snapshot_dir,
+            )
         )
+        payload, action_result = outcome.payload, outcome.action_result
         return _merge_action_transaction(
             payload,
             action_result,
@@ -190,27 +197,30 @@ async def resilient_control_tool(
             clear_events=bool(clear_events),
             resync=bool(resync),
         )
-        payload, action_result = await execute_approved_action_tool(
-            backend,
-            action=f"resilient_{verb}",
-            apply_callable=lambda: backend.resilient_control(
-                action=verb,
-                name=name,
-            ),
-            target=target,
-            reason=reason or f"resilient_control {verb}",
-            run_dir=run_dir,
-            step_id=step_id,
-            capability=capability,
-            idempotency_key=idempotency_key,
-            expected_readback=expected_readback,
-            verification_probe=verification_probe,
-            verify_iters=verify_iters,
-            monitor_sets=monitor_sets,
-            rollback_on=rollback_on,
-            write_scope=scope,
-            snapshot_dir=snapshot_dir,
+        outcome = await execute_approved_transaction(
+            ApprovedTransactionRequest(
+                backend=backend,
+                action=f"resilient_{verb}",
+                apply_callable=lambda: backend.resilient_control(
+                    action=verb,
+                    name=name,
+                ),
+                target=target,
+                reason=reason or f"resilient_control {verb}",
+                run_dir=run_dir,
+                step_id=step_id,
+                capability=capability,
+                idempotency_key=idempotency_key,
+                expected_readback=expected_readback,
+                verification_probe=verification_probe,
+                verify_iters=verify_iters,
+                monitor_sets=monitor_sets,
+                rollback_on=rollback_on,
+                write_scope=scope,
+                snapshot_dir=snapshot_dir,
+            )
         )
+        payload, action_result = outcome.payload, outcome.action_result
         return _merge_action_transaction(
             payload,
             action_result,
