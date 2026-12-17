@@ -38,3 +38,15 @@ runs/*
 docs/environments/*.json
 docs/references/
 docs/research/
+
+# Local scratch, planning notes & downloads (untracked workspace material)
+TODO.md
+临时.md
+_lic_recover_r1.ps1
+cleanup-fluent-*.bat
+docs/current-flow-sop.md
+docs/fluent-yplus-control-guide.md
+docs/operations/simulation-workflow-control.png
+docs/plans/
+downloads/
+tests/test_colormap_policy.py
