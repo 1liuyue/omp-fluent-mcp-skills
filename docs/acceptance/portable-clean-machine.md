@@ -71,6 +71,24 @@ $env:OMP_LIVE_FLUENT = "1"
 - 3D live solver：**11/11 PASS**（Fluent 2024 R2，`--dimension 3`，1 processor；`connect solver`、`load case`、`settings outline`、`initialize`、`iterate 5`、`field scalar (pressure)`、`field reduction (area)`、`monitors`、`solver status actual iteration`、`snapshot capture`、`journal`；`EXIT=0`，`failures=[]`）。
 - 限制：同 2.2，全 wall 单边界仅验证 3D 建模→网格→求解器链路，不是烟囱流场物理结果或 gate PASS；源文件/输入未覆写，快照与 journal 在 `runs/_scratch/chimney-freecad-3d-live/`。
 
+### 2.4 按 demo/stack_fluid_domain.STEP 等比例缩小（1:50）的 FreeCAD MCP 模型与稳态 CFD 实测（2026-12-18）
+
+- 建模：FreeCAD 26.3 GUI + FreeCADMCP XML-RPC（`127.0.0.1:9875`，本机回环；owned 进程，完成后关闭并释放端口）。
+  - 源文件：`demo/stack_fluid_domain.STEP`（只读，sha256 `b83f1c8d…e54dac8e`）；FreeCAD 导入后原 bbox 约 `(-28…3.87) × (-12.7…170) × (-3.9…13) m`。
+  - 缩放：`Shape.scale(0.02)` 均匀 1:50；单一有效实体，17 faces / 1 solid，体积 0.10552 m³，bbox `-560…78 × -254…3400 × -78…260 mm`。
+  - 产物：`demo/stack_chimney_small_1to50.step`（20,565 B，sha256 `78857ff5…45cc439`）、`demo/stack_chimney_small_1to50.FCStd`（12,013 B，sha256 `752f1f0e…2401e1e`）。
+- 网格（Fluent Meshing 2024 R2，Watertight Geometry，LengthUnit mm，1 core，poly-hexcore，surface MinSize 6 / MaxSize 16 mm，2 BL layers；`CadImportOptions.OneZonePer=Face` 保留 17 个 CAD 面区）：
+  - 输出：`projects/sandbox/runs/stack-small-cfd-20261217T160311Z/case/stack_small.msh.h5`（9,384,534 B，sha256 `e2063cbb…781f5a`）。
+  - 审计：**78,646 cells**，17 boundary face zones；识别入口 `…-1.7`（x=-0.56 m 平面，面积 0.067006 m²，对应原型 F07 167.515 m²/2500）与出口 `…-1.4`（y=3.4 m 顶面，面积 0.018780 m²）。
+- 边界条件与模型（按 `demo/test.md`，施加于 1:50 几何）：净烟气 ρ=1.16 kg/m³、μ=1.72e-5 Pa·s；入口 velocity-inlet 6.75 m/s（I=5%，Dh=0.2395 m）；出口 pressure-outlet 0 Pa 表压（backflow I=5%，Dh=0.156 m）；其余 wall 无滑移；SST k-omega；steady。
+- 求解与核验：
+  - 迭代：80 步 first-order 预热 + 300 步 second-order SIMPLE + 1000 步 second-order SIMPLEC，共 1380 步。
+  - 最终 scaled residuals：continuity `9.892e-4`、x-vel `1.859e-6`、y-vel `2.737e-6`、z-vel `1.343e-6`、k `7.905e-6`、omega `7.047e-6`（max ≤ 1e-3，达标）。
+  - 质量守恒（Flux Report）：入口 `+0.524657 kg/s`、出口 `-0.524658 kg/s`、净差 `-8.75e-7 kg/s`，相对不平衡 `1.68e-6`（0.00017%）。
+  - 截面速度（scaled y / prototype y）：0.7/35 m 平均 25.21 m/s（max 38.15）；1.2/60 m 平均 23.43（max 32.57）；2.0/100 m 平均 23.03（max 29.93）；2.8/140 m 平均 22.83（max 28.34）；各截面 212–223 个面心点。
+  - 输出：`case/stack_small_converged.cas.h5`（sha256 `be3089b3…10510a`）、`stack_small_converged.dat.h5`（sha256 `70281103…705c2`）、`derived/simulation_summary_final.json`、`derived/sections_final.npz`、`figures_final/velocity_sec_y{070,120,200,280}.png` 与 `velocity_sections_combined.png`。
+- 限制（非正式 PASS）：仅几何 1:50，入口速度沿用原型 6.75 m/s（Re 降低约 50 倍，非动力相似）；78k 单元粗网格、2 层边界层、无能量方程；出口面网格面积较 CAD 小约 1.7%；结果为 demo 数值验证，不作 grid-independence 或 Physical PASS。
+
 ## 3. 目标机（另一台 v242 机器）验收步骤
 
 1. 按 [INSTALL.md](../../INSTALL.md) 安装 wheel 或源码包，执行 `omp-fluent setup`、`doctor`、`mcp-config`。
