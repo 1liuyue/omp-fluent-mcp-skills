@@ -5,10 +5,12 @@ Never runs during ``check_all.py``. Enable explicitly:
   set OMP_LIVE_FLUENT=1
   set OMP_LIVE_CASE=...\\case.cas.h5
   set OMP_LIVE_DATA=...\\data.h5
-  .venv\\Scripts\\python.exe scripts\\live_smoke.py
+  .venv\\Scripts\\python.exe scripts\\live_smoke.py --dimension 2
 
 Use a small case: live field requests materialize solver arrays and a large
-case can exhaust memory. ``--skip-fields`` skips those checks.
+case can exhaust memory. ``--skip-fields`` skips those checks. Pass
+``--dimension 2`` for 2D cases (Fluent defaults to 3D and rejects 2D cases
+with "File has wrong dimensions").
 """
 from __future__ import annotations
 
@@ -68,25 +70,34 @@ async def main() -> int:
     parser.add_argument("--cwd", default=str(ROOT / "runs" / "_scratch" / "live-smoke"))
     parser.add_argument("--skip-fields", action="store_true")
     parser.add_argument("--surface", default=os.getenv("OMP_LIVE_SURFACE", ""))
+    parser.add_argument("--dimension", type=int, choices=(2, 3), default=None)
     args = parser.parse_args()
-    if not args.case or not Path(args.case).is_file():
+    case_path = Path(args.case).expanduser().resolve() if args.case else None
+    data_path = Path(args.data).expanduser().resolve() if args.data else None
+    if case_path is None or not case_path.is_file():
         print("SKIP: pass --case or set OMP_LIVE_CASE to an existing case file")
         return 0
+    if data_path is not None and not data_path.is_file():
+        print(f"SKIP: data file not found: {data_path}")
+        return 0
     load_mcp_env()
-    scratch = Path(args.cwd)
+    scratch = Path(args.cwd).expanduser().resolve()
     shutil.rmtree(scratch, ignore_errors=True)
     scratch.mkdir(parents=True, exist_ok=True)
     backend = CompatPyFluentBackend()
     try:
+        connect_kwargs = {
+            "product_version": "24.2",
+            "mode": "solver",
+            "ui_mode": "no_gui",
+            "processor_count": 1,
+            "cwd": str(scratch),
+        }
+        if args.dimension is not None:
+            connect_kwargs["dimension"] = args.dimension
         connected = await attempt(
             "connect solver",
-            lambda: backend.connect(
-                product_version="24.2",
-                mode="solver",
-                ui_mode="no_gui",
-                processor_count=1,
-                cwd=str(scratch),
-            ),
+            lambda: backend.connect(**connect_kwargs),
             lambda value: getattr(value, "status", None) == "ok",
         )
         if connected is None:
@@ -94,15 +105,15 @@ async def main() -> int:
         await attempt(
             "load case",
             lambda: backend.run_code(
-                f'solver.settings.file.read_case(file_name={args.case!r})'
+                f'solver.settings.file.read_case(file_name={str(case_path)!r})'
             ),
-            lambda value: value.status == "ok",
+            lambda value: value.status == "ok" and "Error:" not in (value.stdout or ""),
         )
-        if args.data and Path(args.data).is_file():
+        if data_path is not None:
             await attempt(
                 "load data",
                 lambda: backend.run_code(
-                    f'solver.settings.file.read_data(file_name={args.data!r})'
+                    f'solver.settings.file.read_data(file_name={str(data_path)!r})'
                 ),
                 lambda value: value.status == "ok",
             )
@@ -158,10 +169,10 @@ async def main() -> int:
             lambda value: value.get("error_code") is None
             and value.get("actual_iteration") is not None,
         )
-        if args.data and Path(args.data).is_file():
+        if data_path is not None and surface:
             await attempt(
                 "inspect saved case",
-                lambda: _inspect(args.case, args.data, surface),
+                lambda: _inspect(str(case_path), str(data_path), surface),
                 lambda value: value.get("status") == "ok",
             )
         await attempt(
@@ -205,8 +216,8 @@ async def _inspect(case_file: str, data_file: str, surface: str) -> dict:
 
     return await inspect_saved_case_tool(
         None,
-        case_file=case_file,
-        data_file=data_file,
+        case_file=str(Path(case_file).expanduser().resolve()),
+        data_file=str(Path(data_file).expanduser().resolve()),
         fields=["pressure"],
         surfaces=[surface],
         sample_limit=2,

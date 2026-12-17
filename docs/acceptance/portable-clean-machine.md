@@ -26,14 +26,29 @@ python -m venv <clean-venv>
 - `audit-legacy-run` 输出 `record_status=light-observed-only`、`verification=unverified-observed-only`，`--write` 写入 `.evidence/legacy_audit.json` 且不改写 `run.json`。
 - `mcp-config` 生成绝对路径命令与 `OMP_FLUENT_CONFIG` / `standard` / `core` 环境；无机器路径硬编码在包源码中。
 
-## 2. v242 + 许可证环境（配置与本机握手已验证）
+## 2. v242 + 许可证环境（配置、握手与 live Fluent smoke 已验证）
 
-本机使用仓库 `.mcp.json` 的环境变量执行只读检查（未输出任何许可证口令，未启动或迭代 Fluent）：
+本机使用仓库 `.mcp.json` 的环境变量执行检查（未输出任何许可证口令）：
 
 - `omp-fluent doctor`（本地环境）：`ansys_v242=OK`（`AWP_ROOT242` 指向 v242）、`license_env=OK`、`runtime_profile=OK`（`EVIDENCE-COMPLETE`）、`extra_figures=OK`、DPF/Workbench/ParaView 解释器均 `OK`。
 - `scripts/verify_workspace.py --mcp-handshake`：`mcp-handshake=PASS`，`server_name=ansys-fluent-mcp-solve`、`protocol_version=2025-06-18`、`tool_count=72`（72 个唯一工具）。
 - 本机 `.venv` 的 `strict-profile` 检查因缺少 `Scripts\omp-pyfluent-compat.exe` 命名入口而单独失败（本地环境安装命名问题，不影响 MCP 握手）。
-- 未执行 live Fluent 会话、求解或物理验证；那需要目标机上的显式授权。
+
+### 2.1 本机 live Fluent smoke（2026-12-17，13/13 PASS）
+
+```powershell
+$env:OMP_LIVE_FLUENT = "1"
+.venv\Scripts\python.exe scripts\live_smoke.py --dimension 2 `
+  --case projects\sandbox\runs\portable-mcp-live-smoke-1217-1233\case\channel_smoke.cas.h5 `
+  --data projects\sandbox\runs\portable-mcp-live-smoke-1217-1233\case\channel_smoke.dat.h5 `
+  --cwd runs\_scratch\live-smoke-local
+```
+
+- 环境：Ansys Fluent 2024 R2（`AWP_ROOT242`），许可证 `1055@localhost`，1 processor，`dimension=2`；小通道 case（60 cells / 136 faces / 77 nodes）。
+- 13 项全部 PASS：`connect solver`、`load case`、`load data`、`settings outline`、`field scalar`、`field reduction`、`initialize`、`iterate 5`、`monitors`、`solver status actual iteration`、`inspect saved case`、`snapshot capture`、`journal`。
+- 副作用边界：源 case/data 只读；initialization/5 iterations 仅影响本次 owned solver 会话；snapshot 与 journal 写入 `runs/_scratch/live-smoke-local`；结束时 `disconnect`，未按进程名强杀。
+- 本次实测修复了两个 smoke 脚本问题：相对 case/data/journal 路径在 Fluent `cwd` 下无法解析 → 统一解析为绝对路径；2D case 默认 3D 启动会报 `File has wrong dimensions (2)` 且 `run_code` 仍可能返回 `status=ok` → 新增 `--dimension 2` 并让 `load case` 预定条件检查 stdout 不含 `Error:`。
+- 该 smoke 覆盖启动/加载/场读取/归约/初始化/5 步迭代/快照/journal；不构成物理收敛或 gate PASS，目标机仍需按第 3 节验收。
 
 ## 3. 目标机（另一台 v242 机器）验收步骤
 
@@ -42,10 +57,9 @@ python -m venv <clean-venv>
 3. 有许可证场景：按客户端配置启动 `pyfluent-compat`，确认 `mcp-handshake` 与 `tools/list` 成功；需要 live 求解时显式启用对应 server 模式并完成授权。
 4. 记录结果时保留 `doctor --json`、MCP 握手报告与生成配置（脱敏，不含 `server-info`/许可证口令）。
 
-## 4. 自动化回归基线（同次改动）
+## 4. 自动化回归基线
 
-- `packages/omp-fluent-mcp/tests`：512 tests OK
-- 根 `tests`：571 tests OK（1 skipped）
-- `.omp/skills/fluent-sim-flow/tests`：61 tests OK
-- `scripts/check_all.py --group static --fast`：8/9 PASS（仅既有 `layout-audit` WARN：根目录 tracked `stack_fluid_domain.STEP`、`test.md`）
-- `verify_recovery.py`：864/864 cases PASS
+- CI `.github/workflows/guardrails.yml`：`static` 与 `offline-tests` 两个 job 均通过（PR #43/#44 之后）。
+- 本地静态门禁：`scripts/check_all.py --group static --fast` → **9/9 PASS**（`demo/` 已安置原根目录素材，`layout-audit` 通过）。
+- 本地离线契约测试（干净 venv 无第三方依赖）：`tests/test_scenario_dsl.py`、`tests/test_workspace_tools.py`、`tests/test_preflight_resolution.py`、`packages/omp-fluent-mcp/tests/test_package_isolation.py`、`packages/omp-fluent-mcp/tests/test_light_audit.py`、`tests/test_skills_pack_contract.py`。
+- `verify_recovery.py`：864/864 cases PASS。
