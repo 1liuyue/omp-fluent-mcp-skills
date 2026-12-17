@@ -97,6 +97,24 @@ def _cmd_audit_legacy_run(args: argparse.Namespace) -> int:
     return 0
 
 
+def _cmd_compile_flow(args: argparse.Namespace) -> int:
+    from omp_platform.scenario_dsl import compile_scenario_flow
+
+    text = args.file.read_text(encoding="utf-8")
+    report = compile_scenario_flow(
+        text,
+        run_dir=str(args.run_dir),
+        revision=args.revision,
+        idempotency_key=args.idempotency_key,
+        step_id=args.step_id,
+        capability=args.capability,
+        write_scope=args.write_scope,
+        reason=args.reason,
+    )
+    print(json.dumps(report, ensure_ascii=False, indent=2))
+    return 0 if report.get("status") == "ok" else 2
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="omp-fluent",
@@ -150,6 +168,20 @@ def build_parser() -> argparse.ArgumentParser:
     p_audit.add_argument("run_dir", type=Path, help="Run directory containing .evidence/run.json (or legacy run.json).")
     p_audit.add_argument("--write", action="store_true", help="Write legacy_audit.json next to run evidence.")
     p_audit.set_defaults(func=_cmd_audit_legacy_run)
+
+    p_flow = sub.add_parser(
+        "compile-flow",
+        help="Compile a compact scenario flow into a canonical apply_cfd_transaction request (offline).",
+    )
+    p_flow.add_argument("file", type=Path, help="Flow DSL file to compile.")
+    p_flow.add_argument("--run-dir", required=True, help="Run directory for the generated request.")
+    p_flow.add_argument("--revision", type=int, default=None, help="Optional expected run revision.")
+    p_flow.add_argument("--idempotency-key", default=None, help="Optional idempotency key.")
+    p_flow.add_argument("--step-id", default=None, help="Optional step id (default execute_solve).")
+    p_flow.add_argument("--capability", default=None, help="Optional capability (default fluent-write).")
+    p_flow.add_argument("--write-scope", default=None, help="Optional write scope (default solution).")
+    p_flow.add_argument("--reason", default=None, help="Optional human reason for the transaction.")
+    p_flow.set_defaults(func=_cmd_compile_flow)
 
     return parser
 
