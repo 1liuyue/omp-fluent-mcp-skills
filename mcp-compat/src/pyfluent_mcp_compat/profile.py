@@ -1,6 +1,5 @@
 from __future__ import annotations
 import hashlib, json, re
-from importlib import metadata
 from pathlib import Path
 from typing import Mapping
 
@@ -64,6 +63,8 @@ def runtime_facts(ansys_root: Path) -> dict[str, object]:
 
 
 def package_versions() -> dict[str, str]:
+    from importlib import metadata  # lazy: importlib.metadata costs ~115 ms at startup
+
     out: dict[str, str] = {}
     for name in ("ansys-fluent-core", "ansys-fluent-mcp", "ansys-api-fluent"):
         try:

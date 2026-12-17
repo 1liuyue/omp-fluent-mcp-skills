@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 import json
 import subprocess
 import sys
@@ -296,11 +297,7 @@ class CaptionPipelineTest(unittest.TestCase):
             return run_plot_job(params), None, sys.executable
 
         def _run_sync(coro):
-            try:
-                coro.send(None)
-            except StopIteration as stop:
-                return stop.value
-            raise AssertionError("render_xy_plot_tool unexpectedly suspended")
+            return asyncio.run(coro)
 
         with tempfile.TemporaryDirectory() as tmp, mock.patch.object(
             adapter_plot, "run_child_module_file", side_effect=_inproc_child

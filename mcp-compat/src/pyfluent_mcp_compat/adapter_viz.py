@@ -1,6 +1,7 @@
 """Figure adapter — offline contours/vectors/meshes via project viz worker."""
 from __future__ import annotations
 
+import asyncio
 import json
 import math
 import sys
@@ -511,7 +512,8 @@ async def render_case_figure_tool(
             {"role": "data", "declared": True, "path": data_path.resolve()},
         ]
     sources_before = _sample_sources(source_entries)
-    payload, error, interpreter = run_child_module_file(
+    payload, error, interpreter = await asyncio.to_thread(
+        run_child_module_file,
         interpreter_env=VIZ_INTERPRETER_ENV,
         worker_file=_VIZ_RUNNER_FILE,
         params=params,

@@ -5,5 +5,7 @@
   - `caption-spec.md`：中英文双语学术图注生成与 9 项质检规则说明。
 - `environments/`：Python 隔离环境（`.venv`、`.venv-dpf`、`.venv-workbench`）职责与快照脱敏规范（本机快照 JSON 由 `.gitignore` 忽略）。
 - `pyfluent-mcp-introduction.md`：PyFluent / PyFluent-MCP 概念介绍与本平台工作总览（依据文档与源码判断）。
+- `current-flow-sop.md`：当前系统流程 SOP（按三阶段六环节与回退矩阵组织），标注强制/校验/工具/文档四级约束。
+- `fluent-yplus-control-guide.md`：Ansys Fluent 近壁 $y^+$ 选型标准、三步控制闭环、公式权威溯源复核及本项目审计入口。
 
 仿真操作硬边界与门禁细则见根目录 `AGENTS.md` 与 `.omp/skills/`。

@@ -22,6 +22,13 @@ Species `model.option` values include `off`, `species-transport`, `non-premixed-
 
 Enabling a species or transport model can rewrite the mixture and zone-material assignment, and can change discretization state. Snapshot affected paths and zone materials before and after. Toggling the model off does not restore the original mixture or schemes; recover by reloading the saved case.
 
+### Trace-species & micro-nozzle dilution
+
+- **CAD & meshing (internal floating nozzle cavity)**: Model small internal injection nozzles (e.g., Ø9–10 mm inside a multi-meter duct/stack) by subtracting a short floating cylindrical cavity directly from the fluid domain—no external supply pipe needed. Assign lateral + bottom faces as wall (`wall1` or merged `wall`) and the downstream flat disk as `velocity-inlet` (`Normal to Boundary`). Apply ~1 mm local face sizing on nozzle faces, grow boundary layers on **main walls only** (`GrowOn = selected-labels`, skipping micro-nozzle walls to avoid negative volumes/low OQ), and mark any separate internal void region `dead` in Fluent Meshing.
+- **Precision, species order & zone material**: Always use double precision (`3ddp`) for ppm-level (`1e-6`) dilution. Place the bulk carrier species (`smoke`/`air`) **LAST** in the mixture list (e.g. `(sf6 smoke)`, never `(smoke sf6)`) so the trace species is solved directly instead of via `1 - Y_carrier` subtraction. After enabling Species Transport, explicitly re-verify and record the fluid-zone material (do not leave Fluent's default `air` when flue gas / `smoke` is specified).
+- **BCs & solver selection**: Specify actual hydraulic diameter `D_h` on both main inlet and micro-nozzle (avoid leaving Fluent's default `Viscosity Ratio = 10` on millimeter nozzles), and explicitly set outlet backflow species to pure carrier (`Y_tracer = 0`, never leave default `Y_carrier = 0`). Prefer steady `Coupled + Pseudo-Time` with `Second Order` pressure when RAM permits; fall back to `SIMPLEC` only when memory-bound (e.g. >5M cells), and expect several thousand iterations.
+- **Convergence gate**: Never declare a tracer dilution solve converged solely on an iteration cap or flat residual tail. Require: (1) global and downstream cross-section tracer mass conservation (`< 0.1%–0.5%` using exact meshed nozzle area), (2) zero negative `Y_tracer` cells, and (3) stabilized downstream cross-section mean/RSD monitors.
+
 ## Multiphase
 
 Record Eulerian/Lagrangian formulation, phases, primary phase, interaction laws, diameter/distribution, injection definitions and phase-specific BCs. Balance each phase with interphase transfer and accumulation made explicit. Metrics name the phase and location. Transient averaging and statistical sufficiency often apply even when the carrier appears steady.

@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 from dataclasses import asdict, dataclass
-from importlib import metadata
 import os
 from pathlib import Path
 import re
@@ -62,6 +61,8 @@ def choose_catalog_policy(*, session_version: str, catalog_version: str | None) 
 
 def resolve_settings_help_file() -> Path:
     """Locate PyFluent generated solver settings.py (vNNN/solver/settings.py or settings_NNN.py)."""
+    from importlib import metadata  # lazy: importlib.metadata costs ~115 ms at startup
+
     preferred_ver = os.getenv("OMP_PYFLUENT_CATALOG_VERSION", "").strip()
     codegen_raw = os.getenv("PYFLUENT_CODEGEN_OUTDIR", "").strip().strip('"')
     if codegen_raw:

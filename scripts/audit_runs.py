@@ -6,6 +6,7 @@ from datetime import datetime, timezone
 import json
 from pathlib import Path
 import shutil
+import subprocess
 import sys
 from typing import Any
 
@@ -45,6 +46,24 @@ ALLOWED_TOP_LEVEL_ENTRIES = frozenset({
 })
 
 
+def _git_tracked_paths(workspace: Path) -> set[str] | None:
+    """Tracked, non-ignored paths as POSIX relatives; ``None`` when git is unavailable."""
+    try:
+        completed = subprocess.run(
+            ["git", "-C", str(workspace), "ls-files", "-z"],
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            timeout=30,
+        )
+    except (OSError, subprocess.SubprocessError):
+        return None
+    if completed.returncode != 0:
+        return None
+    return {chunk for chunk in completed.stdout.split("\0") if chunk}
+
+
 def _dir_stats(path: Path) -> tuple[int, int, float]:
     total_bytes = 0
     h5_count = 0
@@ -59,21 +78,57 @@ def _dir_stats(path: Path) -> tuple[int, int, float]:
     return total_bytes, h5_count, latest_mtime
 
 
-def _collect_reference_corpus(workspace: Path) -> list[tuple[str, str]]:
-    """Read maintained source/test/doc files outside runs/, archive/, and audit_runs.py."""
+def _shallow_mtime(path: Path) -> float:
+    """Newest mtime of ``path`` and its direct children: enough to age a run directory."""
+    latest = path.stat().st_mtime
+    for item in path.iterdir():
+        try:
+            latest = max(latest, item.stat().st_mtime)
+        except OSError:
+            continue
+    return latest
+
+
+def _collect_reference_corpus(workspace: Path, tracked: set[str] | None = None) -> list[tuple[str, str]]:
+    """Read maintained source/test/doc files outside runs/, archive/, and audit_runs.py.
+
+    Tracked files only when git is available: ignored project data (``projects/*``,
+    multi-GB ``runs/``) is not a documentation corpus and must not be walked by a hook.
+    """
+    if tracked is None:
+        tracked = _git_tracked_paths(workspace)
     corpus: list[tuple[str, str]] = []
+    self_rel = "scripts/audit_runs.py"
+
+    if tracked is not None:
+        candidates = sorted(
+            rel
+            for rel in tracked
+            if rel != self_rel
+            and "__pycache__" not in rel
+            and Path(rel).suffix.lower() in TEXT_SUFFIXES
+            and any(rel == root or rel.startswith(f"{root}/") for root in SCAN_ROOTS)
+        )
+        for rel in candidates:
+            item = workspace / rel
+            try:
+                corpus.append((rel, item.read_text(encoding="utf-8", errors="ignore")))
+            except OSError:
+                continue
+        return corpus
+
     self_resolved = Path(__file__).resolve()
     for rel_root in SCAN_ROOTS:
         root = workspace / rel_root
         if not root.exists():
             continue
-        candidates = [root] if root.is_file() else sorted(root.rglob("*"))
-        for item in candidates:
+        candidates_iter = [root] if root.is_file() else sorted(root.rglob("*"))
+        for item in candidates_iter:
             if not item.is_file() or "__pycache__" in item.parts:
                 continue
             if item.suffix.lower() not in TEXT_SUFFIXES:
                 continue
-            if item.resolve() == self_resolved or item.relative_to(workspace).as_posix() == "scripts/audit_runs.py":
+            if item.resolve() == self_resolved or item.relative_to(workspace).as_posix() == self_rel:
                 continue
             corpus.append((
                 item.relative_to(workspace).as_posix(),
@@ -82,11 +137,17 @@ def _collect_reference_corpus(workspace: Path) -> list[tuple[str, str]]:
     return corpus
 
 
-def audit_runs(workspace: Path, *, max_ephemeral_days: float = 3.0) -> dict[str, Any]:
+def audit_runs(
+    workspace: Path,
+    *,
+    max_ephemeral_days: float = 3.0,
+    tracked_only: bool = False,
+) -> dict[str, Any]:
     workspace = workspace.resolve()
     runs_dir = workspace / "runs"
     now_ts = datetime.now(timezone.utc).timestamp()
-    corpus = _collect_reference_corpus(workspace)
+    tracked = _git_tracked_paths(workspace)
+    corpus = _collect_reference_corpus(workspace, tracked)
 
     root_entries: list[dict[str, Any]] = []
     violations: list[dict[str, Any]] = []
@@ -98,9 +159,17 @@ def audit_runs(workspace: Path, *, max_ephemeral_days: float = 3.0) -> dict[str,
                 if entry.name in ALLOWED_ROOT_FILES:
                     root_entries.append({"name": entry.name, "kind": "file", "category": "allowed_root_file", "bytes": size})
                 else:
-                    record = {"name": entry.name, "kind": "file", "category": "stray_root_file", "bytes": size}
+                    rel = f"runs/{entry.name}"
+                    is_tracked = rel in (tracked or set())
+                    record = {
+                        "name": entry.name,
+                        "kind": "file",
+                        "category": "stray_root_file" if (is_tracked or not tracked_only) else "untracked_root_file",
+                        "bytes": size,
+                    }
                     root_entries.append(record)
-                    violations.append({"code": "stray_root_file", "path": f"runs/{entry.name}", "bytes": size})
+                    if is_tracked or not tracked_only:
+                        violations.append({"code": "stray_root_file", "path": rel, "bytes": size})
                 continue
 
             if entry.name == SCRATCH_DIR_NAME:
@@ -110,12 +179,12 @@ def audit_runs(workspace: Path, *, max_ephemeral_days: float = 3.0) -> dict[str,
                 root_entries.append({
                     "name": entry.name,
                     "kind": "dir",
-                    "category": "scratch",
+                    "category": "scratch_in_use" if (child_names and tracked_only) else "scratch",
                     "child_count": len(child_names),
                     "children": child_names,
                     "bytes": total_bytes,
                 })
-                if child_names:
+                if child_names and not tracked_only:
                     violations.append({
                         "code": "non_empty_scratch",
                         "path": f"runs/{SCRATCH_DIR_NAME}",
@@ -166,9 +235,13 @@ def audit_runs(workspace: Path, *, max_ephemeral_days: float = 3.0) -> dict[str,
                 if not item.is_dir():
                     continue
                 run_count += 1
-                size, h5_count, latest_mtime = _dir_stats(item)
-                proj_h5 += h5_count
-                proj_bytes += size
+                if tracked_only:
+                    latest_mtime = _shallow_mtime(item)
+                    size = 0
+                else:
+                    size, h5_count, latest_mtime = _dir_stats(item)
+                    proj_h5 += h5_count
+                    proj_bytes += size
                 age_days = (now_ts - latest_mtime) / 86400.0
                 if item.name.startswith(EPHEMERAL_PREFIXES) and age_days > max_ephemeral_days:
                     violations.append({
@@ -189,6 +262,7 @@ def audit_runs(workspace: Path, *, max_ephemeral_days: float = 3.0) -> dict[str,
         "status": "PASS" if not violations else "WARN",
         "workspace": str(workspace),
         "checked_utc": datetime.now(timezone.utc).isoformat().replace("+00:00", "Z"),
+        "tracked_only": tracked_only,
         "root_runs": root_entries,
         "projects": projects_summary,
         "violations": violations,
@@ -223,18 +297,24 @@ def clean_scratch(workspace: Path, *, apply: bool) -> dict[str, Any]:
     }
 
 
-def audit_layout(workspace: Path) -> dict[str, Any]:
+def audit_layout(workspace: Path, *, tracked_only: bool = False) -> dict[str, Any]:
     ws = workspace.resolve()
+    tracked = _git_tracked_paths(ws) if tracked_only else None
+    tracked_top = {rel.split("/", 1)[0] for rel in (tracked or set())}
     entries: list[dict[str, Any]] = []
     violations: list[dict[str, Any]] = []
     for entry in sorted(ws.iterdir(), key=lambda p: p.name):
         allowed = entry.name in ALLOWED_TOP_LEVEL_ENTRIES
-        entries.append({
+        is_tracked = entry.name in tracked_top
+        record = {
             "name": entry.name,
             "kind": "dir" if entry.is_dir() else "file",
             "allowed": allowed,
-        })
-        if not allowed:
+        }
+        if tracked_only:
+            record["tracked"] = is_tracked
+        entries.append(record)
+        if not allowed and (not tracked_only or is_tracked):
             violations.append({
                 "code": "unexpected_top_level",
                 "path": entry.name,
@@ -245,6 +325,7 @@ def audit_layout(workspace: Path) -> dict[str, Any]:
         "status": "PASS" if not violations else "WARN",
         "workspace": str(ws),
         "checked_utc": datetime.now(timezone.utc).isoformat().replace("+00:00", "Z"),
+        "tracked_only": tracked_only,
         "top_level_entries": entries,
         "violations": violations,
     }
@@ -259,6 +340,12 @@ def _build_parser() -> argparse.ArgumentParser:
         p.add_argument("--strict", action="store_true", help="Exit 1 if any hygiene violations exist")
         p.add_argument("--json", action="store_true", help="Print full JSON report")
         p.add_argument("--max-ephemeral-days", type=float, default=3.0)
+        p.add_argument(
+            "--tracked-only",
+            action="store_true",
+            help="Judge only git-tracked paths (hook/CI mode): untracked local scratch, "
+                 "in-progress runs/_scratch and ignored project data never fail the gate.",
+        )
 
     add_audit_flags(parser)
     p_audit = sub.add_parser("audit", help="Audit runs/ and projects/*/runs/")
@@ -268,6 +355,11 @@ def _build_parser() -> argparse.ArgumentParser:
     p_layout.add_argument("--workspace", type=Path, default=Path("."))
     p_layout.add_argument("--strict", action="store_true", help="Exit 1 if any unexpected top-level entries exist")
     p_layout.add_argument("--json", action="store_true", help="Print full JSON report")
+    p_layout.add_argument(
+        "--tracked-only",
+        action="store_true",
+        help="Judge only git-tracked top-level entries (hook/CI mode).",
+    )
 
     p_clean = sub.add_parser("clean-scratch", help="Dry-run or clean children of runs/_scratch/")
     p_clean.add_argument("--workspace", type=Path, default=Path("."))
@@ -284,7 +376,7 @@ def main(argv: list[str] | None = None) -> int:
         return 0
 
     if args.cmd == "layout":
-        report = audit_layout(args.workspace)
+        report = audit_layout(args.workspace, tracked_only=bool(args.tracked_only))
         if args.json:
             print(json.dumps(report, indent=2, ensure_ascii=False))
         else:
@@ -293,7 +385,11 @@ def main(argv: list[str] | None = None) -> int:
                 print(f"  ! {v['code']}: {v['path']}")
         return 1 if (args.strict and report["violations"]) else 0
 
-    report = audit_runs(args.workspace, max_ephemeral_days=args.max_ephemeral_days)
+    report = audit_runs(
+        args.workspace,
+        max_ephemeral_days=args.max_ephemeral_days,
+        tracked_only=bool(args.tracked_only),
+    )
     if args.json:
         print(json.dumps(report, indent=2, ensure_ascii=False))
     else:

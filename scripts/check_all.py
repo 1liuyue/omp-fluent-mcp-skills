@@ -21,6 +21,7 @@ STATIC_STEPS = frozenset(
         "architecture-contracts",
         "runs-audit",
         "layout-audit",
+        "config-check",
         "tool-graph",
         "compileall",
     }
@@ -36,8 +37,10 @@ def _check_specs(fast: bool) -> list[tuple[str, list[str]]]:
         ("fluent-sim-flow-lint", [py, ".omp/skills/fluent-sim-flow/scripts/lint.py"]),
         ("agent-docs", [py, "scripts/check_agent_docs.py"]),
         ("verdict-literals", [py, "scripts/check_verdict_literals.py"]),
-        ("runs-audit", [py, "scripts/audit_runs.py", "--strict"]),
-        ("layout-audit", [py, "scripts/audit_runs.py", "layout", "--strict"]),
+        ("architecture-contracts", [py, "scripts/check_architecture_contracts.py"]),
+        ("runs-audit", [py, "scripts/audit_runs.py", "--strict", "--tracked-only"]),
+        ("layout-audit", [py, "scripts/audit_runs.py", "layout", "--strict", "--tracked-only"]),
+        ("config-check", [py, "scripts/verify_workspace.py", "--structure-only", "--no-input-hashes"]),
         ("tool-graph", [py, "scripts/tool_graph_validator.py"]),
         (
             "compileall",
