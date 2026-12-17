@@ -8,7 +8,7 @@ import sys
 from typing import Any
 
 from .evidence_io import RunArtifactStore, resolve_run_dir
-from .gate_evaluator import preflight_blockers
+from .gate_evaluator import preflight_resolution
 from .permission_grant import require_grant
 
 from .checks.gate_table import CONTRACT_REVISION, STEPS_PATH, default_contract
@@ -75,10 +75,10 @@ def require_step(
         mesh = json.loads(store.path_for("derived/mesh.json").read_text(encoding="utf-8"))
         if not isinstance(mesh, dict) or mesh.get("complete") is not True:
             _fail(step, "execute_solve requires complete mesh evidence", ["derived/mesh.json"])
-        bundle_path = store.path_for("derived/preflight_bundle.json")
-        if not bundle_path.is_file():
+        resolution = preflight_resolution(store.run_dir)
+        if not resolution["present"]:
             _fail(step, "execute_solve requires derived/preflight_bundle.json", ["derived/preflight_bundle.json"])
-        if preflight_blockers(store.run_dir):
+        if resolution["blockers"]:
             _fail(step, "execute_solve requires a preflight bundle without blockers", ["derived/preflight_bundle.json"])
 
     if step["approval"] == "write-grant" and capability is not None:

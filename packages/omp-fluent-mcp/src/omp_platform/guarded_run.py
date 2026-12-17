@@ -37,7 +37,7 @@ import numpy as np
 from .case_reader_fast import inspect_case_fast
 from .convergence_verdict import evaluate_live_convergence
 from .evidence_io import RunArtifactStore
-from .gate_evaluator import overall_verdict, project_run_gates
+from .gate_evaluator import overall_verdict, preflight_resolution, write_run_gates
 from .verdicts import EVIDENCE_COMPLETE, FAIL, FAIL_ACCEPTED, PASS, UNKNOWN
 from .yplus_audit import audit_yplus_arrays
 
@@ -789,33 +789,15 @@ class GuardedFluentRun:
     def _enforce_preflight(self, target: str) -> None:
         if not self.enforce_preflight or self.mode not in {"mesh", "setup", "resume", "fresh-solve"}:
             return
-        path = self.derived_dir / "preflight_bundle.json"
-        if not path.is_file():
+        resolution = preflight_resolution(self.run_dir)
+        if not resolution["present"] or resolution["overall_status"] != FAIL:
             return
-        try:
-            bundle = json.loads(path.read_text(encoding="utf-8"))
-        except (OSError, json.JSONDecodeError) as exc:
-            bundle = {"overall_status": FAIL, "blockers": [{"gate": "inputs", "message": str(exc)}]}
-        if bundle.get("overall_status") != FAIL:
-            return
-        gates_path = self._store.path_for("gates.json")
-        try:
-            gates = {
-                entry.get("name"): entry
-                for entry in json.loads(gates_path.read_text(encoding="utf-8")).get("gates", [])
-                if isinstance(entry, dict)
-            }
-        except (OSError, json.JSONDecodeError, AttributeError):
-            gates = {}
-        blockers = bundle.get("blockers") or [{"gate": "inputs", "message": "invalid preflight bundle"}]
-        unresolved = [
-            blocker
-            for blocker in blockers
-            if not isinstance(blocker, dict)
-            or gates.get(blocker.get("gate"), {}).get("verdict") != FAIL_ACCEPTED
-        ]
+        unresolved = resolution["unresolved_blockers"]
         if unresolved:
-            reason = "; ".join(str(blocker.get("message") or blocker.get("code") or "preflight blocker") for blocker in unresolved)
+            reason = "; ".join(
+                str(blocker.get("message") or blocker.get("code") or "preflight blocker")
+                for blocker in unresolved
+            )
             self._log_event(
                 phase="execute",
                 action="preflight_block",
@@ -1699,14 +1681,10 @@ class GuardedFluentRun:
                 continue
             plan[name] = spec
 
-        projection = project_run_gates(
+        projection = write_run_gates(
             plan, declared=declared, run_dir=self.run_dir, evaluated_utc=now
         )
-        entries = projection["gates"]
         closure = projection["closure"]
-        gates_doc = json.loads(self._store.path_for("gates.json").read_text(encoding="utf-8"))
-        gates_doc["gates"] = entries
-        self._store.write_json("gates.json", gates_doc)
 
         for rel, kind, sources, metric_ids, units in (
             ("derived/baseline.json", "report", ["run.json"], [], "1"),

@@ -23,6 +23,7 @@ if str(_PKG_ROOT) not in sys.path:
     sys.path.insert(0, str(_PKG_ROOT))
 
 from omp_platform.evidence import load_evidence_module
+from omp_platform.evidence_io import RunLayout
 
 INSPECTION_METHODS = frozenset(load_evidence_module("gate_table").INSPECTION_METHODS)
 ALLOWED_INSPECTION_METHODS = INSPECTION_METHODS - {"receipt-only"}
@@ -54,19 +55,14 @@ def _load_json(path: Path) -> Any:
 
 
 def _layout_paths(run_dir: Path) -> tuple[Path, Path]:
-    evidence = run_dir / ".evidence"
-    if not evidence.is_dir():
-        return run_dir / "figures", run_dir / "qa"
-    version = "v1"
-    current_path = evidence / "current.json"
-    if current_path.is_file():
-        try:
-            current = _load_json(current_path)
-            if isinstance(current, dict) and isinstance(current.get("result_version"), str):
-                version = current["result_version"]
-        except Exception:
-            pass
-    return run_dir / "results" / version / "figures", evidence / version / "qa"
+    layout = RunLayout(run_dir)
+    if layout.legacy:
+        return layout.run_dir / "figures", layout.run_dir / "qa"
+    version = layout.current_version
+    return (
+        layout.run_dir / "results" / version / "figures",
+        layout.version_dir(version) / "qa",
+    )
 
 
 def load_recipes(run_dir: Path) -> dict[str, dict[str, Any]]:
