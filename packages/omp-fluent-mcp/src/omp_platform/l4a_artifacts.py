@@ -68,6 +68,58 @@ def _normalize_confidence(confidence: Any) -> dict[str, Any]:
     return normalized
 
 
+def _derive_metrics(source: Mapping[str, Any], metrics: Any) -> dict[str, Any]:
+    if isinstance(metrics, dict):
+        return dict(metrics)
+    return {key: source[key] for key in _RESULT_METRIC_KEYS if key in source}
+
+
+def _normalize_sensitivity(source: Mapping[str, Any], sensitivity: Any) -> dict[str, Any]:
+    payload = dict(sensitivity) if isinstance(sensitivity, dict) else {}
+    if source.get("sensitivity_only") is True:
+        payload["sensitivity_only"] = True
+    return payload
+
+
+def _envelope_receipt(
+    source: Mapping[str, Any],
+    *,
+    kind: str,
+    producer: str,
+    metrics: dict[str, Any],
+    thresholds: Mapping[str, Any] | None,
+    warnings: list[str],
+    sensitivity: dict[str, Any],
+    rollback: dict[str, Any],
+    provenance: dict[str, Any],
+    result_version: str | None,
+    locator: str | None,
+) -> dict[str, Any]:
+    """Apply the one canonical L4a envelope vocabulary to a producer payload."""
+    receipt = dict(source)
+    status = str(source.get("status") or UNKNOWN)
+    receipt.update(
+        {
+            "schema_version": L4A_RECEIPT_SCHEMA_VERSION,
+            "kind": kind,
+            "producer": producer,
+            "status": status,
+            # Stable evidence verdict read by gate projection and Human View.
+            "evidence_status": status,
+            "confidence": _normalize_confidence(source.get("confidence")),
+            "warnings": warnings,
+            "metrics": dict(metrics),
+            "thresholds": dict(thresholds or {}),
+            "sensitivity": dict(sensitivity),
+            "rollback": dict(rollback),
+            "provenance": dict(provenance),
+            "result_version": result_version,
+            "locator": locator,
+        }
+    )
+    return receipt
+
+
 def build_l4a_receipt(
     result: dict[str, Any],
     *,
@@ -89,34 +141,19 @@ def build_l4a_receipt(
     common receipt vocabulary. The envelope is purely in memory: persistence is
     handled by :func:`commit_l4a_receipt`.
     """
-    receipt = dict(result)
-    status = str(result.get("status") or UNKNOWN)
-    if metrics is None:
-        metrics = {key: result[key] for key in _RESULT_METRIC_KEYS if key in result}
-    confidence = _normalize_confidence(result.get("confidence"))
-    sensitivity_payload = dict(sensitivity or {})
-    if result.get("sensitivity_only") is True:
-        sensitivity_payload["sensitivity_only"] = True
-    receipt.update(
-        {
-            "schema_version": L4A_RECEIPT_SCHEMA_VERSION,
-            "kind": kind,
-            "producer": producer,
-            "status": status,
-            # Stable evidence verdict read by gate projection and Human View.
-            "evidence_status": status,
-            "confidence": confidence,
-            "warnings": _warning_list(result, warnings),
-            "metrics": dict(metrics),
-            "thresholds": dict(thresholds or {}),
-            "sensitivity": sensitivity_payload,
-            "rollback": dict(rollback or {}),
-            "provenance": dict(provenance or {}),
-            "result_version": result_version,
-            "locator": locator,
-        }
+    return _envelope_receipt(
+        result,
+        kind=kind,
+        producer=producer,
+        metrics=_derive_metrics(result, metrics),
+        thresholds=thresholds,
+        warnings=_warning_list(result, warnings),
+        sensitivity=_normalize_sensitivity(result, sensitivity),
+        rollback=dict(rollback or {}),
+        provenance=dict(provenance or {}),
+        result_version=result_version,
+        locator=locator,
     )
-    return receipt
 
 
 def commit_l4a_receipt(
@@ -172,40 +209,23 @@ def adapt_legacy_l4a_receipt(
 
     Read-only: the input mapping is copied, never rewritten on disk.
     """
-    receipt = dict(payload)
-    status = str(payload.get("status") or UNKNOWN)
-    metrics = payload.get("metrics")
-    if not isinstance(metrics, dict):
-        metrics = {key: payload[key] for key in _RESULT_METRIC_KEYS if key in payload}
-    confidence = _normalize_confidence(payload.get("confidence"))
     rollback = payload.get("rollback")
     if not isinstance(rollback, dict):
         target = payload.get("rollback_target")
         rollback = {"required": target == "L0", "target": target if target == "L0" else None}
-    sensitivity = payload.get("sensitivity")
-    if not isinstance(sensitivity, dict):
-        sensitivity = {}
-    if payload.get("sensitivity_only") is True:
-        sensitivity = {**sensitivity, "sensitivity_only": True}
-    receipt.update(
-        {
-            "schema_version": L4A_RECEIPT_SCHEMA_VERSION,
-            "kind": kind or Path(filename).stem,
-            "producer": producer or "legacy-L4a",
-            "status": status,
-            "evidence_status": status,
-            "confidence": confidence,
-            "warnings": _warning_list(payload, None),
-            "metrics": dict(metrics),
-            "thresholds": dict(payload.get("thresholds") or {}),
-            "sensitivity": dict(sensitivity),
-            "rollback": dict(rollback),
-            "provenance": dict(payload.get("provenance") or {}),
-            "result_version": result_version,
-            "locator": f"derived/{filename}",
-        }
+    return _envelope_receipt(
+        payload,
+        kind=kind or Path(filename).stem,
+        producer=producer or "legacy-L4a",
+        metrics=_derive_metrics(payload, payload.get("metrics")),
+        thresholds=payload.get("thresholds"),
+        warnings=_warning_list(payload, None),
+        sensitivity=_normalize_sensitivity(payload, payload.get("sensitivity")),
+        rollback=dict(rollback),
+        provenance=dict(payload.get("provenance") or {}),
+        result_version=result_version,
+        locator=f"derived/{filename}",
     )
-    return receipt
 
 
 def read_l4a_receipt(
