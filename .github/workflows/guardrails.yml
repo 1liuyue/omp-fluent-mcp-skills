@@ -18,3 +18,21 @@ jobs:
         run: python -m pip install --no-deps -e ./packages/omp-fluent-mcp
       - name: Static guardrails
         run: python scripts/check_all.py --group static
+
+  offline-tests:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install workspace package
+        run: python -m pip install --no-deps -e ./packages/omp-fluent-mcp
+      - name: Offline contract tests (no Fluent or license)
+        run: |
+          python -m unittest \
+            tests/test_scenario_dsl.py \
+            tests/test_workspace_tools.py \
+            tests/test_preflight_resolution.py \
+            packages/omp-fluent-mcp/tests/test_package_isolation.py \
+            packages/omp-fluent-mcp/tests/test_light_audit.py
