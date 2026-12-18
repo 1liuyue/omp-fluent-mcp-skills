@@ -36,4 +36,6 @@ jobs:
             tests/test_preflight_resolution.py \
             packages/omp-fluent-mcp/tests/test_package_isolation.py \
             packages/omp-fluent-mcp/tests/test_light_audit.py \
-            tests/test_skills_pack_contract.py
+            packages/omp-fluent-mcp/tests/test_setting_probe.py \
+            tests/test_skills_pack_contract.py \
+            tests/test_demo_stack_small.py

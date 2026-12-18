@@ -28,6 +28,8 @@ runs/*
 *.trn
 *.STEP
 *.step
+!demo/inputs/*.STEP
+!demo/models/*.step
 *server-info*
 
 # Machine-bound runtime codegen & local environment/research dumps
