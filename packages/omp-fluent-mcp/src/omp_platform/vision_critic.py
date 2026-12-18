@@ -218,25 +218,33 @@ def critique_figure(
             )
             for op in sparse_ops:
                 _add_patch_op(patch_ops, seen_paths, op["path"], op["value"])
+        recipe_dpi = (
+            float(recipe["dpi"])
+            if isinstance(recipe, dict) and isinstance(recipe.get("dpi"), (int, float))
+            else None
+        )
+        should_bump_dpi = recipe_dpi is None or recipe_dpi < AUTOFIX_DPI
         if image_stats["width_px"] < min_width_px:
             findings.append(
                 CriticFinding(
                     "image.low-resolution", "major", str(image_path),
                     f"Image width {image_stats['width_px']}px < {min_width_px}px publication floor.",
-                    {"dpi": AUTOFIX_DPI},
+                    {"dpi": AUTOFIX_DPI} if should_bump_dpi else None,
                 )
             )
-            _add_patch_op(patch_ops, seen_paths, "dpi", AUTOFIX_DPI)
+            if should_bump_dpi:
+                _add_patch_op(patch_ops, seen_paths, "dpi", AUTOFIX_DPI)
         dpi_vals = image_stats.get("dpi")
         if isinstance(dpi_vals, list) and dpi_vals and min(dpi_vals) < min_dpi:
             findings.append(
                 CriticFinding(
                     "image.low-dpi", "major", str(image_path),
                     f"Image DPI {dpi_vals} below minimum {min_dpi:.0f} DPI floor.",
-                    {"dpi": AUTOFIX_DPI},
+                    {"dpi": AUTOFIX_DPI} if should_bump_dpi else None,
                 )
             )
-            _add_patch_op(patch_ops, seen_paths, "dpi", AUTOFIX_DPI)
+            if should_bump_dpi:
+                _add_patch_op(patch_ops, seen_paths, "dpi", AUTOFIX_DPI)
 
     if isinstance(pdf_size_bytes, (int, float)) and pdf_size_bytes > PDF_SIZE_LIMIT_BYTES:
         findings.append(

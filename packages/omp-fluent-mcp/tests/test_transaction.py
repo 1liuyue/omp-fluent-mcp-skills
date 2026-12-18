@@ -624,6 +624,40 @@ class TransactionWireTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(first["transaction_status"], "committed")
         self.assertEqual(backend.checkpoint_calls, 1)
 
+    async def test_empty_monitor_sets_cannot_bypass_verification(self):
+        backend = _FakeBackend()
+        payload = await self._call(
+            backend,
+            expected_readback=None,
+            verification_probe=None,
+            monitor_sets=[],
+            verify_iters=0,
+        )
+        self.assertEqual(payload["status"], "error")
+        self.assertEqual(payload["error_code"], "invalid_arguments")
+        self.assertIn("monitor_sets", payload["argument_errors"])
+        self.assertEqual(backend.run_codes, [])
+
+    async def test_fluent_tui_error_message_is_preserved_in_transaction_failure(self):
+        from types import SimpleNamespace
+
+        backend = _FakeBackend()
+
+        async def _tui_error(code: str):
+            backend.run_codes.append(code)
+            return SimpleNamespace(
+                status="error",
+                error_code="fluent_tui_error",
+                message="Error: invalid inlet velocity zone",
+                stdout="Error: invalid inlet velocity zone\n",
+                stderr="",
+            )
+
+        backend.run_code = _tui_error
+        payload = await self._call(backend, idempotency_key="tui-err-1")
+        self.assertEqual(payload["status"], "error")
+        self.assertIn("invalid inlet velocity zone", payload["message"])
+
 
 if __name__ == "__main__":
     unittest.main()

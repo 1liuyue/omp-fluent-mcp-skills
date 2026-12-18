@@ -1132,7 +1132,7 @@ class ApprovedTransaction:
             )
 
         try:
-            grant = self._authorize()
+            grant = self._authorize(run_doc)
         except StepRequirementError as exc:
             return self._block(
                 [str(exc)],
@@ -1337,7 +1337,7 @@ class ApprovedTransaction:
 
         # The grant may have been revoked while the checkpoint was written.
         try:
-            grant = self._require_active_grant()
+            grant = self._require_active_grant(run_doc)
         except PermissionError as exc:
             return self._block(
                 [f"permission grant no longer authorizes {self.capability}: {exc}"],
@@ -1574,8 +1574,11 @@ class ApprovedTransaction:
             if revision_written:
                 try:
                     self._write_run_revision(run_doc, current_revision)
-                except Exception:  # noqa: BLE001 - keep original receipt error
-                    pass
+                except Exception as revert_exc:  # noqa: BLE001 - surface alongside receipt error
+                    receipt_error = (
+                        f"{receipt_error}; revision revert to {current_revision} failed: "
+                        f"{type(revert_exc).__name__}: {revert_exc}"
+                    )
             rollback = await self._rollback_async(
                 operation, before, checkpoint, target=target
             )
@@ -1655,6 +1658,16 @@ class ApprovedTransaction:
         return dict(detail) if isinstance(detail, Mapping) else {}
 
     # -- authorization ---------------------------------------------------
+    def _effective_policy_mode(self, run_doc: Mapping[str, Any] | None = None) -> str:
+        """Never allow a standard-policy caller to downgrade a strict run."""
+        if self.policy_mode == "strict":
+            return "strict"
+        if isinstance(run_doc, Mapping):
+            run_policy = str(run_doc.get("policy_mode") or "strict").strip().lower()
+            if run_policy != "standard":
+                return "strict"
+        return self.policy_mode
+
     def _standard_grant(self) -> dict[str, Any]:
         return {
             "grant_id": "standard-policy",
@@ -1663,14 +1676,14 @@ class ApprovedTransaction:
             "policy_mode": "standard",
         }
 
-    def _require_active_grant(self) -> dict[str, Any]:
-        if self.policy_mode == "standard":
+    def _require_active_grant(self, run_doc: Mapping[str, Any] | None = None) -> dict[str, Any]:
+        if self._effective_policy_mode(run_doc) == "standard":
             return self._standard_grant()
         return require_grant(self.run_dir, self.capability)
 
-    def _authorize(self) -> dict[str, Any]:
+    def _authorize(self, run_doc: Mapping[str, Any] | None = None) -> dict[str, Any]:
         """Require the Workflow Step and the Permission Grant for this capability."""
-        if self.policy_mode == "standard":
+        if self._effective_policy_mode(run_doc) == "standard":
             return self._standard_grant()
         require_step(self.run_dir, self.step_id, capability=self.capability)
         return require_grant(self.run_dir, self.capability)
@@ -1854,7 +1867,12 @@ class ApprovedTransaction:
         )
 
     def _write_run_revision(self, run_doc: Mapping[str, Any], revision: int) -> None:
-        updated = dict(run_doc)
+        # Reload latest run.json so long-running writes never clobber concurrent metadata updates.
+        try:
+            fresh = self._load_run()
+        except TransactionBlocked:
+            fresh = dict(run_doc)
+        updated = dict(fresh)
         updated["transaction_revision"] = int(revision)
         self._store.write_json("run.json", updated)
 
@@ -1949,7 +1967,7 @@ class ApprovedTransaction:
             ),
             "step": self.step_id,
             "capability": self.capability,
-            "policy_mode": self.policy_mode,
+            "policy_mode": self._effective_policy_mode(run_doc),
             "grant_id": grant_id,
             "grant_scope": grant.get("scope") if isinstance(grant, Mapping) else None,
             "transaction_id": transaction_id,
@@ -2290,6 +2308,7 @@ __all__ = [
     "TransactionContention",
     "TransactionFailed",
     "TransactionResult",
+    "TransactionRevisionConflict",
     "ValidationOutcome",
     "VerificationOutcome",
     "WriteOperation",

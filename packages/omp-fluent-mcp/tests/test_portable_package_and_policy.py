@@ -238,12 +238,22 @@ class MCPInstructionsProfilesAndPolicyTests(unittest.IsolatedAsyncioTestCase):
         docs_index = json.loads((await srv.read_resource("omp://docs")).contents[0].content)
         gates_doc = next(doc for doc in docs_index["docs"] if doc["slug"] == "gates")
         self.assertGreater(gates_doc["estimated_tokens"], 100)
-        self.assertTrue(gates_doc["sections"])
-        anchor = gates_doc["sections"][0]["anchor"]
-        section_res = await srv.read_resource(f"omp://docs/gates/{anchor}")
-        self.assertIn(gates_doc["sections"][0]["title"], section_res.contents[0].content)
+        self.assertGreater(len(gates_doc["sections"]), 3)
+        sub_section = next(sec for sec in gates_doc["sections"] if sec["level"] >= 2)
+        section_res = await srv.read_resource(f"omp://docs/gates/{sub_section['anchor']}")
+        self.assertIn(sub_section["title"], section_res.contents[0].content)
+        self.assertLess(len(section_res.contents[0].content), len(gates_res.contents[0].content))
         missing = await srv.read_resource("omp://docs/gates/no-such-section")
         self.assertIn("Available sections", missing.contents[0].content)
+
+        # Fenced code blocks and non-ASCII headings must not corrupt section anchors.
+        from pyfluent_mcp_compat.server import _markdown_doc_sections
+
+        sample = "# 标题\n```python\n# not a heading\n```\n## 二级标题\nbody\n"
+        parsed = _markdown_doc_sections(sample)
+        self.assertEqual([s["title"] for s in parsed], ["标题", "二级标题"])
+        self.assertEqual(parsed[0]["anchor"], "section-1")
+        self.assertEqual(parsed[1]["anchor"], "section-2")
 
     async def test_tool_profiles_filter_visible_tools_cleanly(self) -> None:
         srv_full = CompatSolveMCP(policy="strict", tool_profile="full")
@@ -338,6 +348,39 @@ class MCPInstructionsProfilesAndPolicyTests(unittest.IsolatedAsyncioTestCase):
                 tx_bad.execute(node_bad, 0.2, target="urf.p", reason="test", idempotency_key="k-bad")
             self.assertEqual(cp_bad.restored, 1)
             self.assertEqual(node_bad.value, 0.5)
+
+    async def test_standard_caller_cannot_downgrade_strict_run(self) -> None:
+        from omp_platform.checks.init_run import init_run
+
+        with tempfile.TemporaryDirectory() as td:
+            strict_dir = Path(td) / "formal-strict-run"
+            init_run(
+                strict_dir,
+                mode="resume",
+                decision="formal run",
+                deliverables=["receipt"],
+                time_model="steady",
+                with_reviews=False,
+                policy_mode="strict",
+            )
+            node = _DummyNode(0.5)
+            tx = ApprovedTransaction(
+                strict_dir,
+                step_id="execute_solve",
+                capability="fluent-write",
+                checkpoint_adapter=_InMemoryCheckpoint(node),
+                policy_mode="standard",
+            )
+            with self.assertRaises(TransactionBlocked):
+                tx.execute(node, 0.3, target="urf.p", reason="downgrade attempt", idempotency_key="k-downgrade")
+            self.assertEqual(node.value, 0.5)
+
+    async def test_profile_hidden_takes_priority_over_phase_hidden(self) -> None:
+        srv = CompatSolveMCP(policy="standard", tool_profile="core")
+        srv._workflow_phase = "inspect"
+        result = await srv.call_tool("create_run", {})
+        payload = json.loads(result.content[0].text)
+        self.assertEqual(payload["error_code"], "profile_tool_hidden")
 
 
 if __name__ == "__main__":

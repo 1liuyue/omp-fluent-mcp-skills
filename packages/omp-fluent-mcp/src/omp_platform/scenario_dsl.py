@@ -24,12 +24,23 @@ from __future__ import annotations
 
 import hashlib
 import json
+import keyword
 import math
 import re
 from typing import Any
 
 DSL_SCHEMA = "scenario-flow-dsl/1"
-_PATH_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*(\.[A-Za-z0-9_]+)*$")
+_PATH_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*(\.[A-Za-z_][A-Za-z0-9_]*)*$")
+_ALLOWED_WRITE_SCOPES = frozenset({"settings", "setup", "solution", "mesh", "case"})
+
+
+def _valid_settings_path(path: str) -> bool:
+    if not _PATH_RE.fullmatch(path) or path.startswith("session."):
+        return False
+    for segment in path.split("."):
+        if not segment.isidentifier() or keyword.iskeyword(segment) or segment.startswith("__"):
+            return False
+    return True
 _DIRECTIVE_FIELDS = {
     "step": "step_id",
     "capability": "capability",
@@ -145,6 +156,8 @@ def compile_scenario_flow(
             name, raw_value = parts[0], parts[1].strip()
             try:
                 if name == "revision":
+                    if "revision" in directives:
+                        raise ValueError("duplicate directive @revision")
                     if not re.fullmatch(r"\d+", raw_value):
                         raise ValueError("revision must be a non-negative integer")
                     directives["revision"] = int(raw_value)
@@ -192,7 +205,7 @@ def compile_scenario_flow(
             )
             continue
         path, raw_value = (part.strip() for part in rest.split("=", 1))
-        if not _PATH_RE.fullmatch(path) or path.startswith("session."):
+        if not _valid_settings_path(path):
             errors.append(
                 _error(
                     line_number,
@@ -266,6 +279,23 @@ def compile_scenario_flow(
         errors.append(
             _error(1, "directive", "revision must be a non-negative integer", "pass a non-negative integer revision")
         )
+    if resolved["write_scope"] is not None:
+        normalized_scope = str(resolved["write_scope"]).strip().lower()
+        if normalized_scope not in _ALLOWED_WRITE_SCOPES:
+            errors.append(
+                _error(
+                    1,
+                    "directive",
+                    f"invalid write_scope {resolved['write_scope']!r}",
+                    f"choose one of {sorted(_ALLOWED_WRITE_SCOPES)}",
+                )
+            )
+        else:
+            resolved["write_scope"] = normalized_scope
+    if not str(run_dir or "").strip():
+        errors.append(
+            _error(1, "request", "run_dir must be a non-empty path", "pass a non-empty run_dir")
+        )
 
     if errors:
         errors.sort(key=lambda item: (int(item["line"]), item["stage"]))
@@ -320,31 +350,37 @@ def compile_scenario_flow(
 
 
 def patch_scenario_flow(text: str, operations: list[dict[str, Any]]) -> str:
-    """Apply line-oriented repair operations to DSL text (one-based line numbers)."""
+    """Apply line-oriented repair operations to DSL text (one-based original line numbers)."""
     trailing_newline = text.endswith("\n")
     lines = text.splitlines()
-    for operation in operations:
+    indexed: list[tuple[int, int, str, str]] = []
+    appends: list[str] = []
+    for order, operation in enumerate(operations):
         kind = operation.get("op")
         line_number = operation.get("line")
         replace_text = str(operation.get("text", ""))
         if kind == "append":
-            lines.append(replace_text)
+            appends.append(replace_text)
             continue
+        if kind not in {"replace", "delete", "insert"}:
+            raise ValueError(f"unsupported line patch operation {kind!r}")
         if not isinstance(line_number, int) or isinstance(line_number, bool):
             raise ValueError("line patch operations require an integer line number")
+        if kind == "replace" and not 1 <= line_number <= len(lines):
+            raise ValueError(f"replace line {line_number} is outside 1..{len(lines)}")
+        if kind == "delete" and not 1 <= line_number <= len(lines):
+            raise ValueError(f"delete line {line_number} is outside 1..{len(lines)}")
+        if kind == "insert" and not 1 <= line_number <= len(lines) + 1:
+            raise ValueError(f"insert line {line_number} is outside 1..{len(lines) + 1}")
+        indexed.append((line_number, order, kind, replace_text))
+    # Apply from bottom to top so earlier 1-based line numbers remain valid across a batch.
+    for line_number, _order, kind, replace_text in sorted(indexed, key=lambda item: (-item[0], item[1])):
         if kind == "replace":
-            if not 1 <= line_number <= len(lines):
-                raise ValueError(f"replace line {line_number} is outside 1..{len(lines)}")
             lines[line_number - 1] = replace_text
         elif kind == "delete":
-            if not 1 <= line_number <= len(lines):
-                raise ValueError(f"delete line {line_number} is outside 1..{len(lines)}")
             del lines[line_number - 1]
         elif kind == "insert":
-            if not 1 <= line_number <= len(lines) + 1:
-                raise ValueError(f"insert line {line_number} is outside 1..{len(lines) + 1}")
             lines.insert(line_number - 1, replace_text)
-        else:
-            raise ValueError(f"unsupported line patch operation {kind!r}")
+    lines.extend(appends)
     result = "\n".join(lines)
     return result + ("\n" if trailing_newline and result else "")

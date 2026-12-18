@@ -300,16 +300,21 @@ class _BackendWriteBase:
             self.verification = {
                 "requested_iters": self._verify_iters,
                 "status": status,
+                "upstream_error_code": _result_field(result, "error_code", None),
+                "message": _result_field(result, "message", ""),
                 "stderr": _result_field(result, "stderr", ""),
             }
             if status.lower() != "ok":
+                reason_text = (
+                    self.verification.get("message")
+                    or self.verification.get("stderr")
+                    or self.verification.get("upstream_error_code")
+                    or status
+                )
                 return VerificationOutcome(
                     performed=True,
                     healthy=False,
-                    reason=(
-                        "verification iterate() failed: "
-                        + str(self.verification.get("stderr") or status)
-                    ),
+                    reason="verification iterate() failed: " + str(reason_text),
                     detail={"verification": self.verification},
                 )
 
@@ -436,14 +441,20 @@ class _BackendWrite(_BackendWriteBase):
         status = str(_result_field(result, "status", "error"))
         self.execution = {
             "status": status,
+            "upstream_error_code": _result_field(result, "error_code", None),
+            "message": _result_field(result, "message", ""),
             "stdout": _result_field(result, "stdout", ""),
             "stderr": _result_field(result, "stderr", ""),
         }
         if status.lower() != "ok":
-            raise RuntimeError(
-                "patch execution failed: "
-                + str(self.execution["stderr"] or status or "unknown error")
+            reason_text = (
+                self.execution.get("message")
+                or self.execution.get("stderr")
+                or self.execution.get("upstream_error_code")
+                or status
+                or "unknown error"
             )
+            raise RuntimeError("patch execution failed: " + str(reason_text))
         return result
 
     async def receipt_detail(self) -> Mapping[str, Any]:
@@ -590,10 +601,12 @@ def _validate_request_fields(
     elif isinstance(verification_probe, Mapping) and not verification_probe:
         errors["verification_probe"] = "must not be empty"
     if monitor_sets is not None:
-        if not isinstance(monitor_sets, list) or any(
-            not isinstance(name, str) or not name.strip() for name in monitor_sets
+        if (
+            not isinstance(monitor_sets, list)
+            or not monitor_sets
+            or any(not isinstance(name, str) or not name.strip() for name in monitor_sets)
         ):
-            errors["monitor_sets"] = "must be a list of monitor-set names"
+            errors["monitor_sets"] = "must be a non-empty list of monitor-set names"
 
     scope = str(write_scope or "solution").strip().lower()
     if scope not in WRITE_SCOPES:
@@ -645,6 +658,8 @@ def _validate_request_fields(
         probe = {"monitor_sets": list(monitor_sets)}
     elif probe is not None and monitor_sets:
         probe = {**probe, "monitor_sets": list(monitor_sets)}
+    if not expected_readback and probe is None:
+        return None, ["expected_readback|verification_probe"], {}
     return (
         {
             "expected_readback": dict(expected_readback or {}),
@@ -1202,7 +1217,8 @@ def _invalid_request(
     repair: Mapping[str, Any] | None = None,
     action_mode: bool = False,
 ) -> dict[str, Any]:
-    envelope = _invalid_action_arguments(message, missing=missing, details=details)
+    builder = _invalid_action_arguments if action_mode else _invalid_arguments
+    envelope = builder(message, missing=missing, details=details)
     if repair is not None:
         envelope["repair"] = dict(repair)
     return envelope
@@ -1318,6 +1334,7 @@ async def execute_approved_transaction(
             write_scope=request.write_scope,
             snapshot_dir=request.snapshot_dir,
         )
+    action_envelope = action_mode or (request.target is not None)
     if request_fields is None:
         labels = [*missing, *errors]
         prefix = (
@@ -1334,7 +1351,7 @@ async def execute_approved_transaction(
                     sorted(set(missing) | set(errors)),
                     "fill or correct the listed Approved Transaction fields and resubmit",
                 ),
-                action_mode=action_mode,
+                action_mode=action_envelope,
             )
         )
 
@@ -1348,7 +1365,7 @@ async def execute_approved_transaction(
                     ["run_dir"],
                     "create the run directory (or run omp-fluent init-run) and resubmit",
                 ),
-                action_mode=action_mode,
+                action_mode=action_envelope,
             )
         )
     run_path = run_path.resolve()

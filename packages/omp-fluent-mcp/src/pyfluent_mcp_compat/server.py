@@ -96,38 +96,55 @@ Contract documentation resources (read on demand):
 """
 
 
-def _markdown_doc_sections(text: str) -> list[dict[str, Any]]:
-    """Split a markdown document into heading-level sections with stable anchors."""
+def _markdown_doc_sections_with_spans(text: str) -> list[dict[str, Any]]:
+    """Parse all markdown headings (ignoring fenced code blocks) with line spans."""
     lines = text.splitlines()
-    sections: list[dict[str, Any]] = []
-    index = 0
-    while index < len(lines):
-        match = re.match(r"^(#{1,6})\s+(.+?)\s*$", lines[index])
-        if not match:
-            index += 1
+    headings: list[tuple[int, int, str]] = []
+    in_fence = False
+    for index, line in enumerate(lines):
+        if re.match(r"^\s*```", line):
+            in_fence = not in_fence
             continue
-        level = len(match.group(1))
-        title = match.group(2).strip()
-        anchor = re.sub(r"[^a-z0-9]+", "-", title.lower()).strip("-") or f"section-{len(sections) + 1}"
-        end = index + 1
-        while end < len(lines):
-            next_match = re.match(r"^(#{1,6})\s+", lines[end])
-            if next_match and len(next_match.group(1)) <= level:
+        if in_fence:
+            continue
+        match = re.match(r"^(#{1,6})\s+(.+?)\s*$", line)
+        if match:
+            headings.append((index, len(match.group(1)), match.group(2).strip()))
+
+    sections: list[dict[str, Any]] = []
+    seen_anchors: dict[str, int] = {}
+    for pos, (start, level, title) in enumerate(headings):
+        end = len(lines)
+        for next_start, next_level, _ in headings[pos + 1 :]:
+            if next_level <= level:
+                end = next_start
                 break
-            end += 1
-        body = "\n".join(lines[index:end]).strip()
+        base_anchor = re.sub(r"[^a-z0-9]+", "-", title.lower()).strip("-") or f"section-{pos + 1}"
+        count = seen_anchors.get(base_anchor, 0) + 1
+        seen_anchors[base_anchor] = count
+        anchor = base_anchor if count == 1 else f"{base_anchor}-{count}"
+        body = "\n".join(lines[start:end]).strip()
         sections.append(
             {
                 "level": level,
                 "title": title,
                 "anchor": anchor,
-                "lines": end - index,
+                "lines": end - start,
                 "chars": len(body),
                 "estimated_tokens": max(1, len(body) // 4),
+                "_start": start,
+                "_end": end,
             }
         )
-        index = end
     return sections
+
+
+def _markdown_doc_sections(text: str) -> list[dict[str, Any]]:
+    """Split a markdown document into heading-level sections with stable anchors."""
+    return [
+        {k: v for k, v in section.items() if not k.startswith("_")}
+        for section in _markdown_doc_sections_with_spans(text)
+    ]
 
 
 def _contract_doc_section(slug: str, anchor: str) -> str:
@@ -142,24 +159,10 @@ def _contract_doc_section(slug: str, anchor: str) -> str:
     text = path.read_text(encoding="utf-8")
     wanted = anchor.strip().lower()
     lines = text.splitlines()
-    sections = _markdown_doc_sections(text)
+    sections = _markdown_doc_sections_with_spans(text)
     for section in sections:
-        if section["anchor"] != wanted:
-            continue
-        start = next(
-            i
-            for i, line in enumerate(lines)
-            if re.match(r"^#{1,6}\s+", line)
-            and re.sub(r"[^a-z0-9]+", "-", re.match(r"^#{1,6}\s+(.+?)\s*$", line).group(1).lower()).strip("-") == wanted
-        )
-        level = section["level"]
-        end = start + 1
-        while end < len(lines):
-            next_match = re.match(r"^(#{1,6})\s+", lines[end])
-            if next_match and len(next_match.group(1)) <= level:
-                break
-            end += 1
-        return "\n".join(lines[start:end]).strip() + "\n"
+        if section["anchor"] == wanted:
+            return "\n".join(lines[section["_start"] : section["_end"]]).strip() + "\n"
     anchors = ", ".join(section["anchor"] for section in sections)
     return f"# Section `{anchor}` not found in `{slug}`\n\nAvailable sections: {anchors}\n"
 
@@ -502,14 +505,7 @@ class CompatSolveMCP(SolveMCP):
         phase_hidden = allowlist is not None and name not in allowlist
         profile_hidden = profile_allowed is not None and name not in profile_allowed
         if phase_hidden or profile_hidden:
-            if phase_hidden:
-                error_code = "phase_tool_hidden"
-                message = (
-                    f"tool {name!r} is hidden in workflow phase {self._workflow_phase!r}; "
-                    "call set_workflow_phase to change the active phase"
-                )
-                hint = "call set_workflow_phase with an allowed phase"
-            else:
+            if profile_hidden:
                 error_code = "profile_tool_hidden"
                 message = (
                     f"tool {name!r} is hidden by tool profile {self._tool_profile!r} "
@@ -519,6 +515,13 @@ class CompatSolveMCP(SolveMCP):
                     "use tool_profile='full' (and policy 'strict' for formal-only tools) "
                     "to expose this tool"
                 )
+            else:
+                error_code = "phase_tool_hidden"
+                message = (
+                    f"tool {name!r} is hidden in workflow phase {self._workflow_phase!r}; "
+                    "call set_workflow_phase to change the active phase"
+                )
+                hint = "call set_workflow_phase with an allowed phase"
             payload = error_envelope(
                 error_code=error_code,
                 message=message,
@@ -955,6 +958,7 @@ def simulation_report_binding(server: "CompatSolveMCP"):
                         rollback_on=rollback_on,
                         write_scope=write_scope,
                         snapshot_dir=snapshot_dir,
+                        policy_mode=server._policy_mode,
                     )
                 )
             ).payload
