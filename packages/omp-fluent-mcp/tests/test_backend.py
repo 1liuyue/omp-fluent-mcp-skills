@@ -1197,7 +1197,12 @@ class ApiHelpPatchTests(unittest.TestCase):
         self.assertTrue(install_api_help_patch())
         self.assertTrue(getattr(mcp_help._resolve_settings_file, "_compat_patched", False))
 
-        profile_root = Path(__file__).resolve().parents[3] / ".omp" / "runtime" / "pyfluent-profiles" / "v242-sp0"
+        # Check the version preference without any machine-generated API tree.
+        profile_root = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        for version in ("v242", "v251"):
+            settings = profile_root / version / "solver" / "settings.py"
+            settings.parent.mkdir(parents=True)
+            settings.write_text("# mock catalog path\n", encoding="utf-8")
         with patch.dict(
             os.environ,
             {
