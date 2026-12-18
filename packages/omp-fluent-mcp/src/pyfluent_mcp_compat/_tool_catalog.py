@@ -349,7 +349,7 @@ CATALOG: tuple[ToolCatalogEntry, ...] = (
     ToolCatalogEntry(name="inspect_saved_case",
     description=(
         "Inspect a saved .cas.h5/.dat.h5 pair offline with FileSession: surfaces, scalar/vector fields, "
-        "global ranges and bounded samples. Never launches Fluent or checks out a license. Side effects: "
+        "global ranges and bounded samples. Set metadata_only=true for CaseFile/DataFile without field samples. Never launches Fluent or checks out a license. Side effects: "
         "spawns a child interpreter and reads the input files; verifies inputs unchanged."
     ),
     handler_ref="adapter_file:inspect_saved_case_tool",
