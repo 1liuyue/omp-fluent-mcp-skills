@@ -52,9 +52,9 @@ def build(wheel, out):
     shutil.copyfile(wheel, out / wheel.name)
     archive(out / "skills.zip", [*skills, "LICENSE"])
     archive(out / "offline-demo.zip", [*fixtures, "demo/README.md", "demo/verify.py", "demo/replay.py",
-                                      "INSTALL.md", "LICENSE", "docs/gallery/README.md",
+                                      "QUICKSTART.md", "LICENSE", "docs/gallery/README.md",
                                       "docs/gallery/acceptance.gif", "docs/prompts/README.md"])
-    for name in ("INSTALL.md", "LICENSE", "CHANGELOG.md"):
+    for name in ("INSTALL.md", "QUICKSTART.md", "LICENSE", "CHANGELOG.md"):
         shutil.copyfile(ROOT / name, out / name)
     lines = []
     for path in sorted(out.iterdir()):

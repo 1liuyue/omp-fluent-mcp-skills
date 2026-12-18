@@ -1,8 +1,15 @@
 # Windows 安装与第一次验收
 
-从[项目首页](README.zh-CN.md)进入。推荐 64 位 Python 3.12 和 PowerShell。首次安装需要依赖源或本地 wheelhouse。运行已装好的离线 Demo 不需要 Ansys。不要在 Ansys 内置 Python 或系统 Python 中装项目依赖。
+本文件是完整指南，覆盖两条路径：源码安装（§§1–7 全量）与构建产物安装（wheel + `offline-demo.zip`）。从构建产物开始时，ZIP 内的 [QUICKSTART.md](QUICKSTART.md) 是短版入口，只到 Codex 首条离线 Prompt；实时主服务、技能、项目模板与正式运行仍按本文件回到源码或额外下载 `skills.zip`。推荐 64 位 Python 3.12 和 PowerShell。首次安装需要依赖源或本地 wheelhouse。运行已装好的离线 Demo 不需要 Ansys。不要在 Ansys 内置 Python 或系统 Python 中装项目依赖。
+
+| 路径 | 覆盖范围 | 需要额外获取 |
+| --- | --- | --- |
+| 源码 checkout | §§1–7 全部 | 无 |
+| wheel + `offline-demo.zip` | wheel、六项 Demo、doctor、Codex、首条 Prompt | 技能取 `skills.zip`；§§5–7 取源码 |
 
 ## 1 · 新建独立环境
+
+### 源码路径
 
 已有本仓库时从第三行开始。每次重新打开 PowerShell 都要在仓库根目录重设 `$py`。
 
@@ -18,16 +25,18 @@ $py = (Resolve-Path .\.venv\Scripts\python.exe).Path
 
 需要 PyVista、VTK 和 Matplotlib 时用 `& $py -m pip install -e ".\packages\omp-fluent-mcp[figures]"`。开发者可改为 `[figures,test]`。DPF、Workbench 分别使用 `.venv-dpf` 和 `.venv-workbench`，配置时传 `--dpf-python` 或 `--workbench-python` 的绝对路径。无需安装 ansys-fluent-visualization。
 
-**使用构建产物**时可跳过源码安装。在新目录中放入一个 wheel 和 offline-demo.zip，按上面命令创建虚拟环境和 `$py`，再执行下列命令。压缩包内没有 Ansys、Python 依赖或许可证。已有同名目录请先选新的解压位置。
+### 构建产物路径
+
+在新目录中放入同一次发布的 wheel、`offline-demo.zip` 和 `SHA256SUMS`。按上面的 venv 命令创建 `$py`，然后执行下列命令；随后按随包 [QUICKSTART.md](QUICKSTART.md) 完成 §§1–4。压缩包内没有 Ansys、Python 依赖、许可证、`projects/_template` 或完整 `docs/`。已有同名目录请先选新的解压位置。
 
 ```powershell
 Get-FileHash .\omp_fluent_mcp-*.whl -Algorithm SHA256
 $wheel = Get-Item .\omp_fluent_mcp-*.whl
 & $py -m pip install $wheel.FullName
-Expand-Archive .\offline-demo.zip -DestinationPath .
+Expand-Archive .\offline-demo.zip -DestinationPath . -Force
 ```
 
-核对发布包中的 SHA256SUMS。无网络的机器需要另备适合本机的全部依赖，可在安装命令中添加 `--no-index --find-links D:\wheelhouse`。
+核对发布目录中的 SHA256SUMS。无网络的机器需要另备适合本机的全部依赖，可在安装命令中添加 `--no-index --find-links D:\wheelhouse`。
 
 ## 2 · 在接入客户端前验证
 
@@ -78,7 +87,7 @@ if (!(Test-Path $cfg)) {
 
 ## 5 · 可选的实时主服务
 
-实时路径需要本机 Fluent 2024 R2、可用许可和匹配的 profile。先检查 `$env:AWP_ROOT242`。仅在当前终端补齐已确认的实际安装目录。SP0 用户须准备**本机生成**并核验的 profile，含 `api_tree/api_objects.json`、`v242/` 和 `profile-manifest.json`。setup 不会生成这些运行时代码。没有合格 profile 时停留在离线或只读路径。[兼容范围](docs/compatibility.md)列出了验证边界。
+本节要求源码 checkout；构建产物没有 `scripts/` 或 runtime profile。实时路径需要本机 Fluent 2024 R2、可用许可和匹配的 profile。先检查 `$env:AWP_ROOT242`。仅在当前终端补齐已确认的实际安装目录。SP0 用户须准备**本机生成**并核验的 profile，含 `api_tree/api_objects.json`、`v242/` 和 `profile-manifest.json`。setup 不会生成这些运行时代码。没有合格 profile 时停留在离线或只读路径。[兼容范围](docs/compatibility.md)列出了验证边界。
 
 ```powershell
 $live = Join-Path $env:LOCALAPPDATA "omp-fluent\live.toml"
@@ -106,11 +115,11 @@ finally { Remove-Item Env:OMP_LIVE_FLUENT -ErrorAction SilentlyContinue }
 
 主服务用 `--tool-profile minimal|core|meshing|solver|offline|post|research|full` 选择一个档位。工具以当次 `tools/list` 为准。`--policy standard` 适合轻量记录，`--policy strict --tool-profile full` 用于显式治理及签核工作。可见性不会授予写权限。
 
-按客户端技能目录约定完整复制所需 `skills/<name>/`，同时保留 SKILL.md 和 references。仓库内验证另有 `.omp/skills`，两者不要混装。[Prompt 示例](docs/prompts/README.md)覆盖首次检查、续算、后处理、恢复与交付。
+`offline-demo.zip` 不含技能；构建产物用户需另取同版本 `skills.zip`。按客户端技能目录约定完整复制所需 `skills/<name>/`，同时保留 SKILL.md 和 references。仓库内验证另有 `.omp/skills`，两者不要混装。[Prompt 示例](docs/prompts/README.md)覆盖首次检查、续算、后处理、恢复与交付。
 
 ## 7 · 首个可复核项目
 
-复制 `projects/_template` 到新的 `projects/<slug>`，在 project.json 里填工况和单位，将只读源文件放到 inputs。本例仅初始化记录并进行审计。空记录的校验会报告未完成项。
+本节同样要求源码 checkout；`offline-demo.zip` 不含 `projects/_template`。复制 `projects/_template` 到新的 `projects/<slug>`，在 project.json 里填工况和单位，将只读源文件放到 inputs。本例仅初始化记录并进行审计。空记录的校验会报告未完成项。
 
 ```powershell
 $run = Join-Path $PWD ("projects\sandbox\runs\example-audit-" + (Get-Date -Format "MMdd-HHmmss"))

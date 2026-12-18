@@ -4,7 +4,7 @@
 
 ## 01 · 引导安装
 
-> 当前目录是 omp-fluent-mcp-skills。只检查本机 Windows、Python 3.12、.venv、项目安装和配置可写性。先列缺项与将执行的命令，确认后按 INSTALL.md 的离线路径安装。只用 .venv 的 python -m pip。运行 doctor --target offline --server toolkit --handshake 及六项 Demo。输出可合并的 Codex MCP 配置，隐去本机身份信息，保留现有配置。不要启动 Fluent。
+> 当前目录是 omp-fluent-mcp-skills 或已解压的 offline-demo。只检查本机 Windows、Python 3.12、.venv、wheel 安装和配置可写性。先列缺项与将执行的命令，确认后按随包 QUICKSTART.md 的离线路径安装。只用 .venv 的 python -m pip。运行 doctor --target offline --server toolkit --handshake 及六项 Demo。输出可合并的 Codex MCP 配置，隐去本机身份信息，保留现有配置。不要启动 Fluent。
 
 ## 02 · 连通性
 
@@ -54,4 +54,4 @@
 
 > 对 <run> 只读执行 validate-run --check-inputs，并用 generate_simulation_report 生成稳态证据摘要。将原始监控、解析对照、数值误差、可用图件、异常、未关闭项和来源路径分开写。自动检查最多 EVIDENCE-COMPLETE，不代签 PASS。若为瞬态，改列时间步对照和周期稳定性要求。
 
-[可执行的 JSON 调用与回放方法](../../benchmarks/README.md)可用来识别工具参数漂移。自然语言任务需要另行记录客户端调用轨迹。
+[可执行的 JSON 调用与回放方法](https://github.com/1liuyue/omp-fluent-mcp-skills/blob/main/benchmarks/README.md)可用来识别工具参数漂移。自然语言任务需要另行记录客户端调用轨迹。

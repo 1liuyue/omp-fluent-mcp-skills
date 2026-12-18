@@ -43,7 +43,7 @@ class DistributionTests(unittest.TestCase):
         self.assertNotIn("setup-headless-display", str(spec["jobs"]["licensed"]))
 
     def test_public_links(self):
-        pages = ["README.md", "README.zh-CN.md", "INSTALL.md", "docs/README.md", "demo/README.md",
+        pages = ["README.md", "README.zh-CN.md", "INSTALL.md", "QUICKSTART.md", "docs/README.md", "demo/README.md",
                  "docs/operations/workflow.md", "docs/operations/release.md", "docs/gallery/README.md",
                  "docs/prompts/README.md", "CONTRIBUTING.md", "SUPPORT.md", "docs/faq.md",
                  "docs/troubleshooting.md", "docs/compatibility.md"]
@@ -71,3 +71,12 @@ class DistributionTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 RELEASE["build"](folder / "wrong.whl", folder / "out")
             self.assertFalse((folder / "out").exists())
+
+    def test_markdown_link_checker_rejects_missing_relative_target(self):
+        checker = runpy.run_path(str(ROOT / "scripts/check_markdown_links.py"))
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "README.md").write_text("[missing](missing.md)\n", encoding="utf-8")
+            self.assertEqual(checker["find_broken_links"](root), ["README.md:1: missing missing.md"])
+            (root / "missing.md").write_text("ok\n", encoding="utf-8")
+            self.assertEqual(checker["find_broken_links"](root), [])

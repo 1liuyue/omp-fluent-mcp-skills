@@ -4,8 +4,8 @@
 
 ```powershell
 .\.venv\Scripts\python.exe demo\verify.py
-.\.venv\Scripts\python.exe demo\verify.py --server toolkit
-.\.venv\Scripts\python.exe demo\verify.py --server compat --record
+.\.venv\Scripts\python.exe demo\verify.py --server toolkit --record
+.\.venv\Scripts\python.exe demo\verify.py --server compat
 ```
 
 默认直接调用工程算子。两个 server 选项各自启动真实 stdio 子进程，完成 initialize 和 tools/list，确认不暴露写事务，然后经 cfd_preflight 和 cfd_audit_run 逐项核对。任何数值偏离、项目缺失或协议失败都以非零状态退出。加 --record 会在本机 projects/sandbox/runs 下创建独立验收记录。历史结果不会被覆盖。
@@ -23,4 +23,4 @@
 
 ## 带许可证的独立验收
 
-安装并配置主服务后，先执行 [安装指南](../INSTALL.md) 的空白连接检查。正式求解应在独立项目用受控事务完成，保留真实网格、case/data 与监控回执。公开示例不依赖个人算例。旧烟囱案例可在 [历史版本](https://github.com/1liuyue/omp-fluent-mcp-skills/tree/dd36bdf/demo) 查阅。
+构建产物用户先按 [随包 QUICKSTART](../QUICKSTART.md) 完成握手；源码用户再执行 [仓库最新安装指南](https://github.com/1liuyue/omp-fluent-mcp-skills/blob/main/INSTALL.md) 的空白连接检查。正式求解应在独立项目用受控事务完成，保留真实网格、case/data 与监控回执。公开示例不依赖个人算例。旧烟囱案例可在 [历史版本](https://github.com/1liuyue/omp-fluent-mcp-skills/tree/dd36bdf/demo) 查阅。

@@ -21,4 +21,4 @@
 & $py demo\replay.py "<verification.json 的完整路径>" "$env:TEMP\acceptance.gif"
 ```
 
-独立实机路径见[安装指南](../../INSTALL.md)。公开参考记录不具备真实网格、求解器收敛或出版图件的证明效力。
+随包入口见 [QUICKSTART](../../QUICKSTART.md)；独立实机路径见[仓库最新安装指南](https://github.com/1liuyue/omp-fluent-mcp-skills/blob/main/INSTALL.md)。公开参考记录不具备真实网格、求解器收敛或出版图件的证明效力。

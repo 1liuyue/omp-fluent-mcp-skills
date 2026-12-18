@@ -87,6 +87,8 @@ jobs:
           python -m pip install $wheel.FullName
       - run: python -m pip check
       - run: Expand-Archive assets/offline-demo.zip -DestinationPath "$env:RUNNER_TEMP/demo-test"
+      - name: Check packaged Markdown links
+        run: python scripts/check_markdown_links.py "$env:RUNNER_TEMP/demo-test"
       - name: Inspect wheel and replay both service transports
         run: |
           $ErrorActionPreference = 'Stop'
