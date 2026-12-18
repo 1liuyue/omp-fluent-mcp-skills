@@ -28,8 +28,9 @@ runs/*
 *.trn
 *.STEP
 *.step
-!demo/inputs/*.STEP
-!demo/models/*.step
+mcp-config.json
+.omp-local/
+packages/omp-fluent-mcp/dist/
 *server-info*
 
 # Machine-bound runtime codegen & local environment/research dumps

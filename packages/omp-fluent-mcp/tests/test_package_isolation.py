@@ -91,7 +91,7 @@ class PackageIsolationTests(unittest.TestCase):
             payload = json.loads(completed.stdout)
             self.assertTrue(Path(payload["omp_fluent_mcp"]).is_relative_to(site.resolve()))
             self.assertTrue(Path(payload["contracts"]).is_relative_to(site.resolve()))
-            self.assertEqual(Path(payload["command"]).name, "omp-pyfluent-mcp.exe" if sys.platform == "win32" else "omp-pyfluent-mcp")
+            self.assertTrue(Path(payload["command"]).is_file())
 
 
 if __name__ == "__main__":

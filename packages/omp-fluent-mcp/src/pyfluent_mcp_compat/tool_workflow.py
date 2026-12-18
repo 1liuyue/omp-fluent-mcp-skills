@@ -160,8 +160,11 @@ async def cfd_audit_figure_tool(
     kwargs = dict(params or {})
     if key == "audit_figure_vision":
         return await audit_figure_vision_tool(**kwargs)
+    if key == "render_figure_suite":
+        from omp_platform.render.suite import render_suite
+        return await _workflow_call(render_suite, kwargs)
     if key == "compose_publication_figure":
         return compose_publication_figure(**kwargs)
     return _invalid_action(
-        "cfd_audit_figure", action, ["audit_figure_vision", "compose_publication_figure"]
+        "cfd_audit_figure", action, ["audit_figure_vision", "compose_publication_figure", "render_figure_suite"]
     )

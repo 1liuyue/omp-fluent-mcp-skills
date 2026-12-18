@@ -5,7 +5,6 @@ import importlib
 import json
 import os
 from pathlib import Path
-import shutil
 import sys
 from typing import Any
 
@@ -21,6 +20,7 @@ from .config import (
     default_workspace_root,
     detect_ansys_v242,
     load_config,
+    profile_environment,
     save_config,
     validate_v242_version,
 )
@@ -33,10 +33,7 @@ def _find_script_executable(name: str) -> str:
     for cand in candidates:
         if cand.is_file():
             return str(cand)
-    found = shutil.which(name)
-    if found:
-        return str(Path(found).resolve())
-    return str(candidates[0])
+    return str(Path(sys.executable).resolve())
 
 
 def run_setup(
@@ -127,7 +124,7 @@ def _check_optional_module(name: str) -> bool:
         return False
 
 
-def run_doctor(*, config_path: Path | None = None) -> dict[str, Any]:
+def run_doctor(*, config_path: Path | None = None, target="live", handshake=False, server="pyfluent-compat") -> dict[str, Any]:
     """Diagnose local Ansys v242, license, profile, workspace, and optional extras."""
     cfg_path = config_path or default_config_path()
     checks: list[dict[str, Any]] = []
@@ -252,6 +249,20 @@ def run_doctor(*, config_path: Path | None = None) -> dict[str, Any]:
             "path": val or None,
         })
 
+    if target == "offline":
+        for check in checks:
+            if check["name"] in {"ansys_v242", "license_env", "runtime_profile"}:
+                check["live_status"] = check["status"]
+                check["status"] = "NOT_REQUIRED"
+    if handshake:
+        try:
+            import asyncio
+            from .transport_check import probe
+            doc = build_mcp_config(server=server, config_path=cfg_path)
+            entry = next(iter(doc["mcpServers"].values()))
+            checks.append(asyncio.run(probe(entry, toolkit=server == "toolkit")))
+        except Exception as exc:
+            checks.append(dict(name="mcp_handshake", status="FAIL", detail=type(exc).__name__))
     # Overall status: FAIL only if core Ansys or config syntax failed
     core_failed = any(c["status"] == "FAIL" for c in checks)
     degraded = any(c["status"] == "DEGRADED" for c in checks)
@@ -307,15 +318,7 @@ def build_mcp_config(
                 ansys_root = str(detected)
         if ansys_root:
             env["AWP_ROOT242"] = ansys_root
-        env["PYFLUENT_USE_RUNTIME_PYTHON_CLASSES"] = "1"
-        env["OMP_PYFLUENT_CATALOG_VERSION"] = "242"
-        if cfg.profile_dir:
-            env["PYFLUENT_CODEGEN_OUTDIR"] = str(Path(cfg.profile_dir).expanduser().resolve())
-            api_objects = Path(cfg.profile_dir).expanduser().resolve() / "api_tree" / "api_objects.json"
-            if api_objects.is_file():
-                env["FLUIDS_MCP_API_OBJECTS_PATH"] = str(api_objects)
-        if cfg.profile_manifest:
-            env["OMP_PYFLUENT_PROFILE_MANIFEST"] = str(Path(cfg.profile_manifest).expanduser().resolve())
+        env.update(profile_environment(cfg))
     if cfg.dpf_python:
         env["OMP_PYFLUENT_DPF_PYTHON"] = str(Path(cfg.dpf_python).expanduser().resolve())
     if cfg.workbench_python:
@@ -328,6 +331,9 @@ def build_mcp_config(
         "command": cmd,
         "env": env,
     }
+    if cmd == str(Path(sys.executable).resolve()):
+        module = "toolkit_server" if server == "toolkit" else "server"
+        entry["args"] = ["-m", "pyfluent_mcp_compat." + module]
     # VS Code uses top-level "servers"; Antigravity / Claude / OMP use "mcpServers"
     root_key = "servers" if client.lower() == "vscode" else "mcpServers"
     return {root_key: {server_key: entry}}

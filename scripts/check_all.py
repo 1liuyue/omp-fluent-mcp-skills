@@ -23,6 +23,7 @@ STATIC_STEPS = frozenset(
         "layout-audit",
         "config-check",
         "tool-graph",
+        "contract-mirrors",
         "compileall",
     }
 )
@@ -41,6 +42,7 @@ def _check_specs(fast: bool) -> list[tuple[str, list[str]]]:
         ("runs-audit", [py, "scripts/audit_runs.py", "--strict", "--tracked-only"]),
         ("layout-audit", [py, "scripts/audit_runs.py", "layout", "--strict", "--tracked-only"]),
         ("config-check", [py, "scripts/verify_workspace.py", "--structure-only", "--no-input-hashes"]),
+        ("contract-mirrors", [py, "scripts/sync_contracts.py"]),
         ("tool-graph", [py, "scripts/tool_graph_validator.py"]),
         (
             "compileall",

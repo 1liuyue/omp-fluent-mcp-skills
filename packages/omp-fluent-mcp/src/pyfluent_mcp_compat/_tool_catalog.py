@@ -914,7 +914,7 @@ CATALOG: tuple[ToolCatalogEntry, ...] = (
     ToolCatalogEntry(name="cfd_audit_figure",
     description=(
         "High-cohesion L4b figure audit & closed-loop publication figure composition dispatcher: "
-        "audit_figure_vision, compose_publication_figure. Offline. Side effects: dispatches the audit "
+        "audit_figure_vision, compose_publication_figure, render_figure_suite (specs, run_dir). Offline. Side effects: dispatches the audit "
         "and the closed-loop composition; optional writes of figures under out_dir."
     ),
     handler_ref="tool_workflow:cfd_audit_figure_tool",
@@ -945,7 +945,9 @@ CATALOG: tuple[ToolCatalogEntry, ...] = (
     ),
     ToolCatalogEntry(name="apply_cfd_transaction",
     description=(
-        "Run one Approved Transaction: requires run_dir, step_id, capability, "
+        "dry_run=true validates the request shape without solver contact or grant. "
+          "Pass returned preview_sha256 unchanged on execution to reject stale parameters. "
+          "Run one Approved Transaction: requires run_dir, step_id, capability, "
         "patch_code, idempotency_key and an expected readback or verification probe. "
         "Validates, arms a checkpoint, applies the patch, checks strict readback and "
         "bounded verification iterations (<=200), then commits or rolls back on "

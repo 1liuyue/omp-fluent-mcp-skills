@@ -480,17 +480,24 @@ def mcp_handshake(
                 thread.join(timeout=1.0)
         detail["stderr_tail"] = "".join(stderr_lines)[-MCP_STDERR_TAIL_CHARS:]
 
+    expected = EXPECTED_COMPAT_TOOL_NAMES
+    env = config.get("env") or {}
+    if env.get("OMP_FLUENT_TOOL_PROFILE") or env.get("OMP_FLUENT_POLICY"):
+        from omp_fluent_mcp.tool_profiles import visible_names
+        expected = visible_names(expected, env.get("OMP_FLUENT_POLICY", "strict"),
+                                 env.get("OMP_FLUENT_TOOL_PROFILE", "full"))
+        detail["expected_tool_count"] = len(expected)
     if "error" not in detail:
         if detail["duplicate_tools"]:
             detail["error"] = "duplicate tool names reported by server"
-        elif detail["unique_tool_count"] != EXPECTED_COMPAT_TOOLS:
+        elif detail["unique_tool_count"] != len(expected):
             detail["error"] = (
-                f"expected {EXPECTED_COMPAT_TOOLS} unique tools, got {detail['unique_tool_count']}"
+                f"expected {len(expected)} unique tools, got {detail['unique_tool_count']}"
             )
         else:
             seen = set(detail["tool_names"])
-            missing = sorted(EXPECTED_COMPAT_TOOL_NAMES - seen)
-            extra = sorted(seen - EXPECTED_COMPAT_TOOL_NAMES)
+            missing = sorted(expected - seen)
+            extra = sorted(seen - expected)
             detail["missing_tools"] = missing
             detail["extra_tools"] = extra
             if missing or extra:
@@ -743,6 +750,11 @@ def _sync_tools(workspace: Path) -> int:
     config_path = EXPECTED_TOOLS_CONFIG
     servers = _load_mcp_config(workspace)
     config = servers.get("pyfluent-compat", {})
+    env = config.get("env") or {}
+    if (env.get("OMP_FLUENT_TOOL_PROFILE", "full") != "full"
+            or env.get("OMP_FLUENT_POLICY", "strict") != "strict"):
+        print("sync-tools requires strict/full inventory", file=sys.stderr)
+        return 1
     command = config.get("command")
     if not command:
         print("verify_workspace.py: pyfluent-compat server not configured in .mcp.json", file=sys.stderr)

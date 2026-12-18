@@ -56,6 +56,7 @@ from omp_fluent_mcp._resources import (
     contract_file as _omp_contract_file,
     data_file as _omp_data_file,
 )
+from omp_fluent_mcp.tool_profiles import CORE_TOOL_PROFILE, STRICT_ADMIN_TOOLS, VALID_TOOL_PROFILES, visible_names
 from omp_fluent_mcp.config import (
     apply_config_to_environment,
     default_config_path,
@@ -88,7 +89,7 @@ Tool families:
 Async rule: client tool calls time out after 30 s. While a long operation is running, poll `session_status` only (`operation=` and `state=`); other solver tools return `operation_in_progress`.
 
 Contract documentation resources (read on demand):
-- `omp://policy` (active policy mode `standard`|`strict` and tool profile `core`|`full`)
+- `omp://policy` (active policy mode `standard`|`strict` and active domain tool profile)
 - `omp://docs` (index: slugs, headings, char/token estimates for progressive reading)
 - `omp://docs/<slug>` (full document) and `omp://docs/<slug>/<section-anchor>` (one section)
 - `omp://docs/gates`, `omp://docs/modes`, `omp://docs/steps`, `omp://docs/templates`, `omp://docs/validator-map`
@@ -165,50 +166,6 @@ def _contract_doc_section(slug: str, anchor: str) -> str:
             return "\n".join(lines[section["_start"] : section["_end"]]).strip() + "\n"
     anchors = ", ".join(section["anchor"] for section in sections)
     return f"# Section `{anchor}` not found in `{slug}`\n\nAvailable sections: {anchors}\n"
-
-#: Core tool profile (~27 tools) covering the full CFD lifecycle with minimal context cost.
-CORE_TOOL_PROFILE: frozenset[str] = frozenset({
-    "apply_cfd_transaction",
-    "audit_mesh_h5",
-    "audit_step_geometry",
-    "cfd_audit_figure",
-    "cfd_audit_run",
-    "cfd_preflight",
-    "compute_boundary_flux",
-    "compute_field_reduction",
-    "compute_flux_balance",
-    "connect",
-    "describe_path",
-    "disconnect",
-    "get_field_data",
-    "get_monitors",
-    "get_state",
-    "inspect_saved_case",
-    "interrupt_solver",
-    "mesh_quality",
-    "meshing_status",
-    "render_case_figure",
-    "search_api",
-    "session_status",
-    "settings_outline",
-    "solver_status",
-    "summarize_setup",
-    "switch_to_solver",
-    "validate_code",
-})
-
-#: Administrative governance tools hidden from MCP under ``policy="standard"`` (still available via CLI or ``policy="strict"``).
-STRICT_ADMIN_TOOLS: frozenset[str] = frozenset({
-    "approve_gate",
-    "create_run",
-    "export_artifact",
-    "list_artifacts",
-    "promote_round",
-    "request_permission_grant",
-    "revoke_grant",
-    "set_workflow_phase",
-    "show_artifact",
-})
 
 _CONTRACT_DOC_SLUGS = ("gates", "modes", "steps", "templates", "validator-map")
 
@@ -309,8 +266,36 @@ def apply_cfd_transaction_binding(server: "CompatSolveMCP"):
         snapshot_dir: Optional[str] = None,
         revision: Optional[int] = None,
         reason: Optional[str] = None,
+        dry_run: bool = False,
+        preview_sha256: Optional[str] = None,
         ctx: Context | None = None,
     ) -> dict[str, Any]:
+        if dry_run or preview_sha256 is not None:
+            from .tool_transaction import _validate_request
+            from omp_platform.workflow.planning import digest
+
+            resolved, missing, errors = _validate_request(
+                run_dir=run_dir, step_id=step_id, capability=capability, patch_code=patch_code,
+                idempotency_key=idempotency_key, expected_readback=expected_readback,
+                verification_probe=verification_probe, monitor_sets=monitor_sets,
+                verify_iters=verify_iters, rollback_on=rollback_on, write_scope=write_scope,
+                snapshot_dir=snapshot_dir,
+            )
+            if resolved is None:
+                return error_envelope(error_code="invalid_arguments", message="Invalid preview request",
+                                      error_class="precondition", missing=missing, details=errors,
+                                      recovery=recovery_directive("fix_arguments"))
+            fingerprint = digest(dict(request={**resolved, "triggers": sorted(resolved["triggers"])},
+                                      snapshot_dir=snapshot_dir, revision=revision, reason=reason,
+                                      policy=server._policy_mode))
+            if preview_sha256 is not None and preview_sha256 != fingerprint:
+                return error_envelope(error_code="invalid_arguments", message="Stale preview digest",
+                                      error_class="precondition", recovery=recovery_directive("fix_arguments"))
+            if dry_run:
+                return dict(status="ok", dry_run=True, preview_sha256=fingerprint, authorized=False,
+                            validation="request-shape-only", step_id=step_id, capability=capability,
+                            write_scope=write_scope, expected_readback=expected_readback,
+                            verification_probe=verification_probe, verify_iters=verify_iters)
         outcome = await execute_approved_transaction(
             ApprovedTransactionRequest(
                 backend=server.backend,
@@ -637,14 +622,9 @@ class CompatSolveMCP(SolveMCP):
 
     def _profile_allowed_tools(self) -> frozenset[str] | None:
         """Return the tool allowlist imposed by ``tool_profile`` and ``policy_mode``, or None for all."""
-        if self._tool_profile == "core":
-            allowed = CORE_TOOL_PROFILE
-            if self._policy_mode == "standard":
-                allowed = allowed - STRICT_ADMIN_TOOLS
-            return allowed
-        if self._policy_mode == "standard":
-            return frozenset(self._all_registered_tool_names()) - STRICT_ADMIN_TOOLS
-        return None
+        if self._tool_profile == "full" and self._policy_mode == "strict":
+            return None
+        return visible_names(self._all_registered_tool_names(), self._policy_mode, self._tool_profile)
 
     def _apply_profile_visibility(self) -> None:
         allowed = self._profile_allowed_tools()
@@ -1012,7 +992,7 @@ def _parser() -> argparse.ArgumentParser:
     parser.add_argument("--host", default="127.0.0.1")
     parser.add_argument("--port", type=int, default=8000)
     parser.add_argument("--policy", choices=("standard", "strict"), default=None)
-    parser.add_argument("--tool-profile", choices=("core", "full"), default=None)
+    parser.add_argument("--tool-profile", choices=sorted(VALID_TOOL_PROFILES), default=None)
     return parser
 
 

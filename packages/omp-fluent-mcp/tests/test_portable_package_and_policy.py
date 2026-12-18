@@ -161,6 +161,10 @@ class ConfigAndSetupCLITests(unittest.TestCase):
                 ),
                 cfg_path,
             )
+            (base / "profile" / "v242").mkdir(parents=True)
+            (base / "profile" / "api_tree").mkdir()
+            for name in ("profile-manifest.json", "api_tree/api_objects.json"):
+                (base / "profile" / name).write_text("{}", encoding="utf-8")
             env_clear = {
                 key: value
                 for key, value in os.environ.items()
