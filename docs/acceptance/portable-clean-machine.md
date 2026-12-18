@@ -1,3 +1,5 @@
+> Historical record for [dd36bdf](https://github.com/1liuyue/omp-fluent-mcp-skills/tree/dd36bdf). Paths and commands below refer to that snapshot only.
+
 # 干净环境与有/无许可证验收记录（`omp-fluent-mcp` 0.2.0）
 
 - 日期：2026-12-17

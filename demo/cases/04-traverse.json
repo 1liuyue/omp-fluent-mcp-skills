@@ -1,0 +1,29 @@
+{
+  "type": "traverse",
+  "input": {
+    "radii_m": [
+      0,
+      0.25,
+      0.5
+    ],
+    "axial_m_s": [
+      4,
+      2
+    ],
+    "replicates_m3_s": [
+      1.95,
+      1.96,
+      1.97
+    ],
+    "components_m3_s": [
+      0.01
+    ]
+  },
+  "expected": {
+    "reference.volume_m3_s": 1.96349540849,
+    "reference.point_mean_m_s": 3,
+    "reference.area_mean_m_s": 2.5,
+    "mean": 1.96,
+    "expanded": 0.02309401077
+  }
+}
