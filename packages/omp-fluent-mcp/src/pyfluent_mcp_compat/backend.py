@@ -55,6 +55,20 @@ from ._upstream_bridge import (
 from .upstream import arm_solver_adoption, attach_operation_guard, is_detached
 
 
+_FLUENT_ERROR_LINE_RE = re.compile(r"(?im)^\s*Error(?:\s+Object)?\s*:\s*(.+?)\s*$")
+
+
+def _fluent_error_text(*texts: Any) -> str | None:
+    """Return the first Fluent TUI error line found in captured output, if any."""
+    for text in texts:
+        if not isinstance(text, str) or not text:
+            continue
+        match = _FLUENT_ERROR_LINE_RE.search(text)
+        if match:
+            return match.group(1).strip() or match.group(0).strip()
+    return None
+
+
 def _path_probe_error(exc: BaseException) -> dict[str, Any]:
     return {
         "type": type(exc).__name__,
@@ -421,6 +435,25 @@ class CompatPyFluentBackend(
             if notes:
                 result.warnings = list(result.warnings or []) + notes
             if getattr(result, "status", None) == "ok":
+                error_line = _fluent_error_text(
+                    getattr(result, "stdout", ""),
+                    getattr(result, "stderr", ""),
+                )
+                if error_line:
+                    return run_code_error_result(
+                        error_code="fluent_tui_error",
+                        message=error_line,
+                        error_class="output",
+                        recovery=recovery_directive(
+                            "fix_arguments",
+                            hint="Fluent reported an error in its output; check the command arguments and transcript before retrying",
+                        ),
+                        details={"fluent_error": error_line},
+                        stdout=getattr(result, "stdout", "") or "",
+                        stderr=getattr(result, "stderr", "") or "",
+                        return_value=getattr(result, "return_value", None),
+                        warnings=list(getattr(result, "warnings", []) or []),
+                    )
                 self._remember_case_path(code)
             return coerce_run_code_result(result)
 

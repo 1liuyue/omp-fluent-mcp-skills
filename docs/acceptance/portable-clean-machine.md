@@ -52,7 +52,7 @@ $env:OMP_LIVE_FLUENT = "1"
 
 ### 2.2 3D 小型烟囱模型测试（1:50 等比例模型，2026-12-17）
 
-- 模型：`demo/chimney_small_1to50.step`（由只读源 `demo/stack_fluid_domain.STEP` 等比例缩放 1:50，源文件 sha256 `b83f1c8d…e54dac8e` 不变；新模型 sha256 `4e3cc5f1…7666402f`，STEP 单位 m；bbox `x[-0.56, 0] × y[-0.254, 3.4] × z[-0.078, 0.26] m`）。
+- 模型：`demo/models/chimney_small_1to50.step`（由只读源 `demo/inputs/stack_fluid_domain.STEP` 等比例缩放 1:50，源文件 sha256 `b83f1c8d…e54dac8e` 不变；新模型 sha256 `4e3cc5f1…7666402f`，STEP 单位 m；bbox `x[-0.56, 0] × y[-0.254, 3.4] × z[-0.078, 0.26] m`）。
 - 网格：Fluent Meshing 2024 R2 Watertight Geometry（1 core，poly-hexcore，surface MinSize 0.02 m / MaxSize 0.15 m，无边界层）。
   - 输出：`projects/sandbox/runs/chimney-small-3d-20261217T150655Z/case/chimney_small.msh.h5`（2,003,726 B，sha256 `01f90c95…120bf74b`）与 `chimney_small.cas.h5`。
   - 网格审计：**9,979 cells**（724 hex / 9,255 poly）、47,525 nodes、1 cell zone；bmesh bbox 与模型一致；网格最小 Orthogonal Quality 0.30。
@@ -64,24 +64,24 @@ $env:OMP_LIVE_FLUENT = "1"
 - 建模链路：FreeCAD 26.3 GUI + FreeCADMCP XML-RPC（`127.0.0.1:9875`，仅本机回环；本次 owned 进程，建模后已关闭并释放 9875 端口）。
   - 参考全尺寸：底座 D=8 m → 主体 D=6 m → 出口 D=4 m，高 150 m；等比例 1:50 → 底座 D=0.16 m、主体 D=0.12 m、出口 D=0.08 m、高 3.0 m。
   - FreeCAD 文档 `ChimneySmall3D` / 对象 `ChimneyFluid`：`Part.makeCone(80,60,300)` + `makeCylinder(60,2100)` + `makeCone(60,40,600)`（单位 mm）融合并 `removeSplitter`；单一有效实体，体积 0.033175 m³，bbox 160 × 158.8 × 3000 mm。
-  - 产物：`demo/chimney_freecad_small_1to50.step`（5,569 B，sha256 `9e6302b4…d12b2ab`）、`demo/chimney_freecad_small_1to50.FCStd`（6,254 B，sha256 `1f93562c…eb2389`）。
+  - 产物：`demo/models/chimney_freecad_small_1to50.step`（5,569 B，sha256 `9e6302b4…d12b2ab`）、`demo/models/chimney_freecad_small_1to50.FCStd`（6,254 B，sha256 `1f93562c…eb2389`）。
 - Fluent 网格（Fluent Meshing 2024 R2，Watertight Geometry，LengthUnit mm，1 core，poly-hexcore，surface MinSize 5 mm / MaxSize 20 mm，无边界层）：
   - 输出：`projects/sandbox/runs/chimney-freecad-3d-20261217T151450Z/case/chimney_freecad.msh.h5`（2,328,503 B，sha256 `4f70847b…160e295`）与 `chimney_freecad.cas.h5`（2,305,991 B，sha256 `870deb3e…0b30f6aa`）。
   - 审计：**12,059 cells**、**57,391 nodes**、1 cell zone；bbox 与 mm 模型一致；边界区仅一个 `freeparts-open-cascade-step-translator-8.0-1:1`（all-wall，未划 inlet/outlet）。
 - 3D live solver：**11/11 PASS**（Fluent 2024 R2，`--dimension 3`，1 processor；`connect solver`、`load case`、`settings outline`、`initialize`、`iterate 5`、`field scalar (pressure)`、`field reduction (area)`、`monitors`、`solver status actual iteration`、`snapshot capture`、`journal`；`EXIT=0`，`failures=[]`）。
 - 限制：同 2.2，全 wall 单边界仅验证 3D 建模→网格→求解器链路，不是烟囱流场物理结果或 gate PASS；源文件/输入未覆写，快照与 journal 在 `runs/_scratch/chimney-freecad-3d-live/`。
 
-### 2.4 按 demo/stack_fluid_domain.STEP 等比例缩小（1:50）的 FreeCAD MCP 模型与稳态 CFD 实测（2026-12-18）
+### 2.4 按 demo/inputs/stack_fluid_domain.STEP 等比例缩小（1:50）的 FreeCAD MCP 模型与稳态 CFD 实测（2026-12-18）
 
 - 可复现入口：`demo/examples/stack_small_1to50.json`、`demo/scripts/stack_small_model.py`、`demo/scripts/stack_small_cfd.py`（详见 `demo/README.md` 与 `demo/scripts/README.md`）。
 - 建模：FreeCAD 26.3 GUI + FreeCADMCP XML-RPC（`127.0.0.1:9875`，本机回环；owned 进程，完成后关闭并释放端口；见 `docs/tools/freecad-mcp.md`）。
-  - 源文件：`demo/stack_fluid_domain.STEP`（只读，sha256 `b83f1c8d…e54dac8e`）；FreeCAD 导入后原 bbox 约 `(-28…3.87) × (-12.7…170) × (-3.9…13) m`。
+  - 源文件：`demo/inputs/stack_fluid_domain.STEP`（只读，sha256 `b83f1c8d…e54dac8e`）；FreeCAD 导入后原 bbox 约 `(-28…3.87) × (-12.7…170) × (-3.9…13) m`。
   - 缩放：`Shape.scale(0.02)` 均匀 1:50；单一有效实体，17 faces / 1 solid，体积 0.10552 m³，bbox `-560…78 × -254…3400 × -78…260 mm`。
-  - 产物：`demo/stack_chimney_small_1to50.step`（20,565 B，sha256 `78857ff5…45cc439`）、`demo/stack_chimney_small_1to50.FCStd`（12,013 B，sha256 `752f1f0e…2401e1e`）。
+  - 产物：`demo/models/stack_chimney_small_1to50.step`（20,565 B，sha256 `78857ff5…45cc439`）、`demo/models/stack_chimney_small_1to50.FCStd`（12,013 B，sha256 `752f1f0e…2401e1e`）。
 - 网格（Fluent Meshing 2024 R2，Watertight Geometry，LengthUnit mm，1 core，poly-hexcore，surface MinSize 6 / MaxSize 16 mm，2 BL layers；`CadImportOptions.OneZonePer=Face` 保留 17 个 CAD 面区）：
   - 输出：`projects/sandbox/runs/demo-stack-small-20261218T013641Z/case/stack_small.msh.h5`（9,606,992 B，sha256 `caac5ff8…`）。
   - 审计：**78,646 cells**、243,750 nodes、17 boundary face zones；识别入口 `…-1.7`（x=-0.56 m 平面，面积 0.067006 m²）与出口 `…-1.4`（y=3.4 m 顶面，面积 0.018780 m²）；面积检查通过（入口误差 0，出口误差 1.76e-5 < 2%）。
-- 边界条件与模型（按 `demo/test.md`，施加于 1:50 几何）：净烟气 ρ=1.16 kg/m³、μ=1.72e-5 Pa·s；入口 velocity-inlet 6.75 m/s（I=5%，Dh=0.2395 m）；出口 pressure-outlet 0 Pa 表压（backflow I=5%，Dh=0.156 m）；其余 wall 无滑移；SST k-omega；steady。
+- 边界条件与模型（按 `demo/inputs/test.md`，施加于 1:50 几何）：净烟气 ρ=1.16 kg/m³、μ=1.72e-5 Pa·s；入口 velocity-inlet 6.75 m/s（I=5%，Dh=0.2395 m）；出口 pressure-outlet 0 Pa 表压（backflow I=5%，Dh=0.156 m）；其余 wall 无滑移；SST k-omega；steady。
 - 相似性口径（`similarity_mode=geometric-only`）：仅几何 1:50，入口速度沿用原型 6.75 m/s；`Re_prototype=5.45e6`（Dh_proto=11.975 m），`Re_model=1.09e5`（Dh_model=0.2395 m），低约 50 倍，非动力相似；脚本提供 `reynolds-matched` 选项（需要入口速度 337.5 m/s，会警告高马赫数，本次未运行）。
 - 求解与核验（light-policy run，`init-run --policy-mode standard`；`light_audit` 返回 `policy_mode=standard`、`record_status=light-observed-only`、`verification=unverified-observed-only`、`mismatches=[]`）：
   - 迭代：80 步 first-order 预热 + 300 步 second-order SIMPLE + 1000 步 second-order SIMPLEC，共 1380 步；求解历史记录在 summary 的 `solver_history`（含 SIMPLE→SIMPLEC 切换与 checkpoint）。
