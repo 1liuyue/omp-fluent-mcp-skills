@@ -92,6 +92,38 @@ class ScenarioDslTests(unittest.TestCase):
         self.assertIn((2, "path"), stages)
         self.assertIn((1, "request"), stages)  # no expect statements
 
+    def test_rejects_bad_path_segments_duplicate_revision_and_invalid_write_scope(self) -> None:
+        text = "\n".join(
+            [
+                "@revision 0",
+                "@revision 1",
+                "@write_scope bogus",
+                "set a.0 = 1",
+                "set setup.class = 1",
+                "set setup.__init__ = 1",
+                "expect a.b = 1",
+            ]
+        )
+        report = compile_scenario_flow(text, run_dir="runs/x")
+        self.assertEqual(report["status"], "invalid")
+        messages = " | ".join(item["message"] for item in report["errors"])
+        self.assertIn("duplicate directive @revision", messages)
+        self.assertIn("invalid write_scope", messages)
+        self.assertIn("'a.0'", messages)
+        self.assertIn("'setup.class'", messages)
+        self.assertIn("'setup.__init__'", messages)
+
+    def test_line_patch_batch_preserves_original_line_numbers(self) -> None:
+        text = "line1\nline2\nline3\nline4\n"
+        patched = patch_scenario_flow(
+            text,
+            [
+                {"op": "insert", "line": 2, "text": "inserted"},
+                {"op": "delete", "line": 4},
+            ],
+        )
+        self.assertEqual(patched.splitlines(), ["line1", "inserted", "line2", "line3"])
+
     def test_line_patch_appends_and_deletes(self) -> None:
         text = "@revision 0\nset solution.methods = \"SIMPLE\"\n"
         patched = patch_scenario_flow(

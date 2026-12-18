@@ -336,18 +336,14 @@ def _load_review_bundle(store: RunArtifactStore) -> dict[str, Any] | None:
     if not isinstance(summary, dict):
         packets = [p for p in reviews_dir.glob("*.json") if p.name != "review_summary.json"]
         if packets:
-            archive_script = ROOT / ".omp" / "skills" / "fluent-sim-flow" / "scripts" / "review_archive.py"
-            if archive_script.is_file():
-                try:
-                    spec = importlib.util.spec_from_file_location("omp_review_archive_ro", archive_script)
-                    if spec is not None and spec.loader is not None:
-                        mod = importlib.util.module_from_spec(spec)
-                        spec.loader.exec_module(mod)
-                        verified = mod.verify_reviews(run_dir)
-                        if isinstance(verified, dict):
-                            summary = verified
-                except Exception:  # noqa: BLE001
-                    summary = None
+            try:
+                from omp_platform.checks.review_archive import verify_reviews
+
+                verified = verify_reviews(run_dir)
+                if isinstance(verified, dict):
+                    summary = verified
+            except Exception:  # noqa: BLE001
+                summary = None
     trail_path = store.path_for("reviews/decision_audit_trail.md")
     audit_trail_md = ""
     if trail_path.is_file():

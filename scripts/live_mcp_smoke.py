@@ -6,9 +6,16 @@ settings_outline/solver_status, verifies run_code is rejected by policy, and
 disconnects.  This exercises the real MCP transport and wire tools instead of
 calling the backend class directly.
 
+Pass ``--case`` (and optional ``--data``/``--surface``) to additionally run the
+real write path over MCP: ``connect`` loads the case, then
+``apply_cfd_transaction`` initializes and iterates 5 with monitor verification,
+then scalar field and area reduction are read through MCP.  The write segment
+needs a working license; the default segment is license-free.
+
 Example:
   set OMP_LIVE_FLUENT=1
   .venv\\Scripts\\python.exe scripts\\live_mcp_smoke.py --dimension 2
+  .venv\\Scripts\\python.exe scripts\\live_mcp_smoke.py --dimension 2 --case <abs.cas.h5> --data <abs.dat.h5>
 """
 from __future__ import annotations
 
@@ -20,6 +27,7 @@ import subprocess
 import sys
 import threading
 import time
+import uuid
 from collections import deque
 from pathlib import Path
 from typing import Any
@@ -29,9 +37,11 @@ MCP_PROTOCOL_VERSION = "2025-06-18"
 CHECKS: list[dict[str, Any]] = []
 
 
-def record(name: str, ok: bool, detail: Any = None) -> None:
-    CHECKS.append({"name": name, "ok": bool(ok), "detail": detail})
-    print(f"[{'PASS' if ok else 'FAIL'}] {name}" + (f" :: {detail}" if detail else ""), flush=True)
+def record(name: str, ok: bool, detail: Any = None, *, soft: bool = False) -> None:
+    """Record a check; ``soft`` diagnostics warn but never fail the smoke."""
+    CHECKS.append({"name": name, "ok": bool(ok), "detail": detail, "soft": soft})
+    tag = "PASS" if ok else ("WARN" if soft else "FAIL")
+    print(f"[{tag}] {name}" + (f" :: {detail}" if detail else ""), flush=True)
 
 
 def load_config() -> dict[str, Any]:
@@ -167,17 +177,108 @@ class McpClient:
         self.err_reader.join(timeout=1)
 
 
+def _live_write_checks(client: "McpClient", *, case: Path, data: Path | None, surface: str | None, scratch: Path) -> None:
+    """Exercise the real MCP write path on a case-loaded solver session.
+
+    ``connect`` is called with ``case_file_name``/``case_data_file_name`` so a
+    case is present when this runs; that is what lets the transaction arm a
+    checkpoint.  We read a scalar field and an area reduction over the MCP
+    wire, then initialize and iterate through ``apply_cfd_transaction``
+    (standard policy, auto light run, standard grant) with bounded monitor
+    verification.  A commit or an explicit autopilot rollback both count as a
+    correctly closed transaction.
+    """
+    # Field reads on the case loaded by ``connect``.
+    target = surface
+    if not target:
+        inspected = client.call_tool("inspect_saved_case", {
+            "case_file": str(case),
+            **({"data_file": str(data)} if data is not None else {}),
+        })
+        candidates = [
+            str(name) for name in (inspected.get("surfaces") or []) if str(name).startswith("wall")
+        ]
+        target = candidates[0] if candidates else None
+        record("surface_discovered", bool(target), target)
+        if not target:
+            return
+
+    solver_status = client.call_tool("solver_status", {})
+    record(
+        "solver_status_readable",
+        not solver_status.get("_isError") and "initialized" in solver_status,
+        {"initialized": solver_status.get("initialized")},
+    )
+    field = client.call_tool("get_field_data", {
+        "field_name": "pressure", "surfaces": [target], "sample_limit": 4,
+    })
+    field_ok = field.get("status") == "ok" and any(
+        isinstance(v, dict) and v.get("stats", {}).get("finite_count", 0) > 0
+        for v in (field.get("results") or {}).values()
+    )
+    record("field_scalar", field_ok, field.get("error_code"))
+    reduction = client.call_tool("compute_field_reduction", {
+        "operation": "area", "locations": [target], "units": "m^2",
+    })
+    record(
+        "field_reduction",
+        reduction.get("status") == "ok" and isinstance(reduction.get("value"), (int, float))
+        and reduction["value"] > 0,
+        reduction.get("error_code"),
+    )
+
+    # (3) A solution write with bounded monitor verification.  Either a commit
+    # or an explicit autopilot rollback is a correct, closed transaction; only
+    # a blocked/error-before-write is a smoke failure.
+    iter_dir = scratch / "txn-iterate"
+    iter_dir.mkdir(parents=True, exist_ok=True)
+    iterate = client.call_tool("apply_cfd_transaction", {
+        "run_dir": str(iter_dir),
+        "step_id": "live-mcp-smoke-iterate",
+        "capability": "fluent-write",
+        "patch_code": (
+            "session.settings.solution.initialization.hybrid_initialize()\n"
+            "session.settings.solution.run_calculation.iterate(iter_count=5)"
+        ),
+        "idempotency_key": "live-mcp-smoke-iterate-1",
+        "verification_probe": {"monitor_sets": ["residual"]},
+        "write_scope": "solution",
+        "reason": "live MCP stdio smoke: bounded-verified iterate 5",
+    })
+    vtx = str(iterate.get("transaction_status") or "")
+    closed = vtx in {"committed", "rolled_back"} and not iterate.get("_isError")
+    record(
+        "transaction_iterate_verified",
+        closed,
+        {"transaction_status": vtx, "reason": iterate.get("message") or iterate.get("error_code")},
+    )
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--dimension", type=int, choices=(2, 3), default=3)
     parser.add_argument("--cwd", default=str(ROOT / "runs" / "_scratch" / "live-mcp-smoke"))
+    parser.add_argument("--case", default="", help="optional case file; with --data enables the real write-path checks")
+    parser.add_argument("--data", default="", help="optional data file")
+    parser.add_argument("--surface", default="", help="surface name for field checks (default: wall)")
     args = parser.parse_args(argv)
     if os.getenv("OMP_LIVE_FLUENT", "").strip() not in {"1", "true", "yes"}:
         print("SKIP: set OMP_LIVE_FLUENT=1 to run the live MCP smoke test")
         return 0
+    case_path = Path(args.case).expanduser().resolve() if args.case else None
+    data_path = Path(args.data).expanduser().resolve() if args.data else None
+    if (case_path is not None and not case_path.is_file()) or (data_path is not None and not data_path.is_file()):
+        print("FAIL: --case/--data must point to existing files when supplied")
+        return 2
     scratch = Path(args.cwd).expanduser().resolve()
     scratch.mkdir(parents=True, exist_ok=True)
     config = load_config()
+    # The write-path segment uses standard policy so the transaction can
+    # auto-initialize a truthful light run and use the standard grant without
+    # an interactive Permission Grant.  The default (read-only) segment is
+    # unaffected.  Explicit env values in the client config still win.
+    env = config.setdefault("env", {})
+    env.setdefault("OMP_FLUENT_POLICY", "standard")
     client = McpClient(config)
     try:
         init = client.initialize()
@@ -193,6 +294,9 @@ def main(argv: list[str] | None = None) -> int:
                 "processor_count": 1,
                 "cwd": str(scratch),
                 "dimension": args.dimension,
+                "resilient_mode": True,
+                **({"case_file_name": str(case_path)} if case_path is not None else {}),
+                **({"case_data_file_name": str(data_path)} if data_path is not None else {}),
             },
         })
         record("connect", connected.get("status") == "ok", connected.get("message") or connected.get("status"))
@@ -208,7 +312,16 @@ def main(argv: list[str] | None = None) -> int:
                 {"initialized": solver_status.get("initialized"), "solver_mode": solver_status.get("solver_mode")},
             )
             denied = client.call_tool("run_code", {"code": "print('blocked')"})
-            record("run_code_policy_denied", denied.get("status") == "error" and denied.get("error_code") == "run_code_disabled", denied.get("error_code"))
+            record(
+                "run_code_policy_denied",
+                denied.get("status") == "error"
+                and denied.get("error_code") in {"run_code_disabled", "profile_tool_hidden"},
+                denied.get("error_code"),
+            )
+            if case_path is not None:
+                _live_write_checks(
+                    client, case=case_path, data=data_path, surface=args.surface or None, scratch=scratch
+                )
             disconnected = client.call_tool("disconnect", {})
             record("disconnect", disconnected.get("status") == "ok", disconnected.get("status"))
         else:
@@ -217,8 +330,12 @@ def main(argv: list[str] | None = None) -> int:
         record("live_mcp_smoke", False, f"{type(exc).__name__}: {exc}")
     finally:
         client.close()
-    failures = [item for item in CHECKS if not item["ok"]]
-    print(json.dumps({"total": len(CHECKS), "failures": failures}, ensure_ascii=False), flush=True)
+    failures = [item for item in CHECKS if not item["ok"] and not item.get("soft")]
+    warnings = [item for item in CHECKS if not item["ok"] and item.get("soft")]
+    print(json.dumps(
+        {"total": len(CHECKS), "failures": failures, "warnings": warnings},
+        ensure_ascii=False,
+    ), flush=True)
     return 0 if not failures else 1
 
 

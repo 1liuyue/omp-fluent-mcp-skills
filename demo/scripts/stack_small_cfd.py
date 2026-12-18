@@ -237,15 +237,17 @@ def _render_contours(planes: dict[str, dict[str, np.ndarray]], sections: dict[st
     fig_dir.mkdir(parents=True, exist_ok=True)
     all_v = np.concatenate([d["vmag"] for d in planes.values()])
     vmin, vmax = float(all_v.min()), float(all_v.max())
+    shared_levels = np.linspace(vmin, vmax, 21) if vmax > vmin else 20
+    cmap = "viridis"
     saved: list[str] = []
     for pname, data in planes.items():
-        fig, ax = plt.subplots(figsize=(5.2, 4.4), dpi=150)
+        fig, ax = plt.subplots(figsize=(5.4, 4.5), dpi=150, layout="constrained")
         x, z, v = data["x"], data["z"], data["vmag"]
         tri = mtri.Triangulation(x, z)
         try:
-            cs = ax.tricontourf(tri, v, levels=20, cmap="turbo", vmin=vmin, vmax=vmax)
+            cs = ax.tricontourf(tri, v, levels=shared_levels, cmap=cmap, vmin=vmin, vmax=vmax)
         except Exception:
-            cs = ax.scatter(x, z, c=v, s=8, cmap="turbo", vmin=vmin, vmax=vmax)
+            cs = ax.scatter(x, z, c=v, s=8, cmap=cmap, vmin=vmin, vmax=vmax)
         fig.colorbar(cs, ax=ax, label="velocity magnitude (m/s)")
         ax.set_aspect("equal", adjustable="box")
         ax.set_xlabel("x (m)")
@@ -255,27 +257,26 @@ def _render_contours(planes: dict[str, dict[str, np.ndarray]], sections: dict[st
             f"(prototype y={sections[pname]['prototype_y_m']:.0f} m)"
         )
         out = fig_dir / f"velocity_{pname}.png"
-        fig.tight_layout()
         fig.savefig(out)
         plt.close(fig)
         saved.append(str(out))
-    fig, axes = plt.subplots(2, 2, figsize=(10, 8), dpi=150)
+    fig, axes = plt.subplots(2, 2, figsize=(10.6, 8.4), dpi=150, layout="constrained")
     for ax, (pname, data) in zip(axes.ravel(), planes.items()):
         x, z, v = data["x"], data["z"], data["vmag"]
         tri = mtri.Triangulation(x, z)
         try:
-            cs = ax.tricontourf(tri, v, levels=20, cmap="turbo", vmin=vmin, vmax=vmax)
+            cs = ax.tricontourf(tri, v, levels=shared_levels, cmap=cmap, vmin=vmin, vmax=vmax)
         except Exception:
-            cs = ax.scatter(x, z, c=v, s=5, cmap="turbo", vmin=vmin, vmax=vmax)
+            cs = ax.scatter(x, z, c=v, s=5, cmap=cmap, vmin=vmin, vmax=vmax)
         ax.set_aspect("equal", adjustable="box")
         ax.set_title(
             f"y={sections[pname]['scaled_y_m']:.2f} m (proto {sections[pname]['prototype_y_m']:.0f} m)"
         )
         ax.set_xlabel("x (m)")
         ax.set_ylabel("z (m)")
-    fig.colorbar(cs, ax=axes.ravel().tolist(), label="velocity magnitude (m/s)", shrink=0.8)
+    fig.colorbar(cs, ax=axes.ravel().tolist(), label="velocity magnitude (m/s)", shrink=0.85)
     out = fig_dir / "velocity_sections_combined.png"
-    fig.savefig(out, bbox_inches="tight")
+    fig.savefig(out)
     plt.close(fig)
     saved.append(str(out))
     return saved
@@ -587,13 +588,14 @@ def solve_stage(run_dir: Path, cfg: dict[str, Any], summary: dict[str, Any], mes
             return converged
 
         disc.set_state(disc_first)
-        converged = run_batch("first-order", int(sc["first_order_iters"]), "SIMPLE", "first-order-upwind", "startup stability")
-        if not converged:
-            disc.set_state(disc_second)
-            for batch_idx in range(int(sc["simple_max_batches"])):
-                converged = run_batch(f"simple-second-{batch_idx + 1}", int(sc["second_order_batch"]), "SIMPLE", "second-order-upwind", "second-order SIMPLE continuation")
-                if converged:
-                    break
+        run_batch("first-order", int(sc["first_order_iters"]), "SIMPLE", "first-order-upwind", "startup stability")
+        # Always promote to second-order upwind after first-order startup.
+        disc.set_state(disc_second)
+        converged = False
+        for batch_idx in range(int(sc["simple_max_batches"])):
+            converged = run_batch(f"simple-second-{batch_idx + 1}", int(sc["second_order_batch"]), "SIMPLE", "second-order-upwind", "second-order SIMPLE continuation")
+            if converged:
+                break
         if not converged:
             # checkpoint before switching scheme
             checkpoint = run_dir / "case" / "stack_small_simple_checkpoint.cas.h5"
@@ -641,12 +643,13 @@ def solve_stage(run_dir: Path, cfg: dict[str, Any], summary: dict[str, Any], mes
         figures = _render_contours(planes, section_cfg, run_dir / "figures")
         summary["figures"] = figures
         summary["figure_checks"] = _verify_figures(figures)
-        case_out = run_dir / "case" / "stack_small_converged.cas.h5"
+        case_stem = "stack_small_converged" if converged else "stack_small_not_converged"
+        case_out = run_dir / "case" / f"{case_stem}.cas.h5"
         solver.settings.file.write_case_data(file_name=str(case_out).replace("\\", "/"))
         summary["case_file"] = str(case_out)
-        summary["data_file"] = str(run_dir / "case" / "stack_small_converged.dat.h5")
+        data_path = run_dir / "case" / f"{case_stem}.dat.h5"
+        summary["data_file"] = str(data_path)
         summary["case_sha256"] = _sha256(case_out)
-        data_path = run_dir / "case" / "stack_small_converged.dat.h5"
         summary["data_sha256"] = _sha256(data_path) if data_path.is_file() else None
     finally:
         try:
@@ -710,7 +713,7 @@ def main(argv: list[str] | None = None) -> int:
                 raise FileNotFoundError(f"mesh not found for solve stage: {mesh_path}")
             solve_stage(run_dir, cfg, summary, mesh_path, deadline=deadline)
             if args.stage == "solve":
-                summary["status"] = "ok"
+                summary["status"] = "ok" if summary.get("converged_residuals_le_tol") else "not_converged"
         if args.stage == "post":
             post_stage(run_dir, cfg, summary)
             summary["status"] = "ok"

@@ -54,6 +54,30 @@ class VisionAutofixPlanTests(unittest.TestCase):
         self.assertFalse(fp._vision_autofix(spec, vision, round_index=0, log=[]))
         self.assertEqual(spec, {"dpi": 300})
 
+    def test_critic_never_downgrades_high_dpi_or_loosens_tight_layout(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            png = Path(directory) / "small_high_dpi.png"
+            image = Image.new("RGB", (120, 80), "white")
+            ImageDraw.Draw(image).rectangle((10, 10, 69, 15), fill="black")
+            image.save(png, dpi=(72, 72))
+            recipe = {"dpi": 900, "layout": {"wspace": 0.01, "hspace": 0.01}}
+            report = vision_critic.critique_figure(image_path=png, recipe=recipe)
+            ops = {op["path"]: op["value"] for op in report["patch_ops"]}
+            self.assertNotIn("dpi", ops)
+            self.assertNotIn("layout.wspace", ops)
+            self.assertNotIn("layout.hspace", ops)
+
+    def test_critic_checks_pdf_size_without_png(self) -> None:
+        report = vision_critic.critique_figure(
+            image_path=None,
+            pdf_size_bytes=vision_critic.PDF_SIZE_LIMIT_BYTES + 1024,
+        )
+        self.assertEqual(report["verdict"], "revise")
+        self.assertIn(
+            {"path": "style.rasterize_contours", "value": True},
+            report["patch_ops"],
+        )
+
 
 if __name__ == "__main__":
     unittest.main()

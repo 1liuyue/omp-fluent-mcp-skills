@@ -37,13 +37,34 @@ class DemoStackSmallContractTests(unittest.TestCase):
 
     def test_demo_scripts_are_tracked_and_not_machine_bound(self):
         scripts = ROOT / "demo" / "scripts"
-        for name in ("stack_small_model.py", "stack_small_cfd.py", "freecad_mcp.py", "README.md"):
+        for name in (
+            "stack_small_model.py", "stack_small_cfd.py", "freecad_mcp.py",
+            "export_results.py", "README.md",
+        ):
             self.assertTrue((scripts / name).is_file(), name)
-        for name in ("stack_small_model.py", "stack_small_cfd.py", "freecad_mcp.py"):
+        for name in ("stack_small_model.py", "stack_small_cfd.py", "freecad_mcp.py", "export_results.py", "README.md"):
             text = (scripts / name).read_text(encoding="utf-8")
             self.assertNotIn("E:/case", text)
             self.assertNotIn("E:\\\\case", text)
+            self.assertNotIn("E:\\case", text)
             self.assertNotIn("D:/software/FreeCAD", text)
+            self.assertNotIn("D:\\software\\FreeCAD", text)
+        for doc in (ROOT / "demo" / "README.md", ROOT / "docs" / "tools" / "freecad-mcp.md"):
+            text = doc.read_text(encoding="utf-8")
+            self.assertNotIn("D:\\software\\FreeCAD", text)
+            self.assertNotIn("D:/software/FreeCAD", text)
+        cfd_text = (scripts / "stack_small_cfd.py").read_text(encoding="utf-8")
+        self.assertNotIn('cmap="turbo"', cfd_text)
+
+    def test_committed_snapshots_have_no_machine_paths(self):
+        for name in ("stack_small_summary.json", "stack_small_run_config.json"):
+            text = (ROOT / "demo" / "results" / name).read_text(encoding="utf-8")
+            self.assertNotIn("E:/case", text)
+            self.assertNotIn("E:\\\\case", text)
+        # The task note links its geometry by relative path, not a file:/// URL.
+        task = (ROOT / "demo" / "inputs" / "test.md").read_text(encoding="utf-8")
+        self.assertNotIn("file:///E:", task)
+        self.assertIn("(stack_fluid_domain.STEP)", task)
 
 
 if __name__ == "__main__":

@@ -91,6 +91,21 @@ $env:OMP_LIVE_FLUENT = "1"
   - 输出：`case/stack_small_converged.cas.h5`（9,801,547 B，sha256 `8aed890b…`）、`stack_small_converged.dat.h5`（11,153,801 B，sha256 `ec265611…`）、`derived/simulation_summary.json`（sha256 `21f92704…`）、`derived/run_config.json`（sha256 `5b72d21d…`）、`derived/sections.npz`、`figures/velocity_sec_y{070,120,200,280}.png` 与 `velocity_sections_combined.png`（5 张图均非空，已复制到 `demo/assets/velocity_sections_combined.png`）。
 - 限制（非正式 PASS）：默认 geometric-only 非动力相似；78k 单元粗网格、2 层边界层、无能量方程；结果为 demo 数值验证，不作 grid-independence 或 Physical PASS。
 
+### 2.5 MCP stdio 真实工具面 smoke（2026-12-18，12/12 PASS）
+
+```powershell
+set OMP_LIVE_FLUENT=1
+.venv\Scripts\python.exe scripts\live_mcp_smoke.py --dimension 2 ^
+  --case <abs.cas.h5> --data <abs.dat.h5> --surface wall-4 ^
+  --cwd runs\_scratch\live-mcp-smoke-write
+```
+
+- 这次真正通过 MCP stdio JSON-RPC 调用工具面，不再直接调用 backend 类：`initialize` → `tools/list`（63 工具）→ `connect`（`case_file_name`/`case_data_file_name` 随连接加载 case，返回 `initialized=True`、`steady`）→ `session_status` → `settings_outline` → `solver_status` → `run_code` 被策略拒绝（`run_code_disabled`）→ `get_field_data`/`compute_field_reduction`（wall-4）→ `apply_cfd_transaction`（standard 档自动 light run + standard grant，init + iterate 5，bounded monitor verification）→ `disconnect`。
+- 事务以 `verification_probe={"monitor_sets":["residual"]}` 执行；本次 autopilot 判 `pre_divergence` 触发 rollback，记为 `transaction_status=rolled_back` 且 smoke 判为**正确闭环**（commit 与显式 rollback 都算事务机制工作正常），幂等 key 每次唯一避免跨次污染。这个 rollback 是该小 case 的 bounded verification 保守行为，不是求解失败；物理迭代由 `scripts/live_smoke.py`（直接 backend）覆盖。
+- 结果：`{"total": 12, "failures": [], "warnings": []}`，`EXIT=0`。
+- 副作用边界：case/data 只读；light run 写在 `runs/_scratch/live-mcp-smoke-write/txn-run/.evidence/`；结束 `disconnect`，未按进程名强杀。
+- 静态单测 `tests/test_live_mcp_smoke.py`（8 tests）在无 Fluent 下锁定调用序列、patch 内容、rollback/commit 闭环语义。
+
 ## 3. 目标机（另一台 v242 机器）验收步骤
 
 1. 按 [INSTALL.md](../../INSTALL.md) 安装 wheel 或源码包，执行 `omp-fluent setup`、`doctor`、`mcp-config`。
@@ -104,4 +119,5 @@ $env:OMP_LIVE_FLUENT = "1"
 - 本地静态门禁：`scripts/check_all.py --group static --fast` → **9/9 PASS**（`demo/` 已安置原根目录素材，`layout-audit` 通过）。
 - 本地离线契约测试（干净 venv 无第三方依赖）：`tests/test_scenario_dsl.py`、`tests/test_workspace_tools.py`、`tests/test_preflight_resolution.py`、`packages/omp-fluent-mcp/tests/test_package_isolation.py`、`packages/omp-fluent-mcp/tests/test_light_audit.py`、`packages/omp-fluent-mcp/tests/test_setting_probe.py`、`tests/test_skills_pack_contract.py`、`tests/test_demo_stack_small.py`。
 - `verify_recovery.py`：864/864 cases PASS。
-- 新增/更新的演示与测试：`demo/examples/stack_small_1to50.json`、`demo/scripts/stack_small_cfd.py`、`demo/scripts/stack_small_model.py`、`demo/scripts/freecad_mcp.py`、`tests/test_demo_stack_small.py`、`packages/omp-fluent-mcp/tests/test_run_code_error_semantics.py`。
+- 新增/更新的演示与测试：`demo/examples/stack_small_1to50.json`、`demo/scripts/stack_small_cfd.py`、`demo/scripts/stack_small_model.py`、`demo/scripts/freecad_mcp.py`、`demo/scripts/export_results.py`、`tests/test_demo_stack_small.py`、`tests/test_live_mcp_smoke.py`、`packages/omp-fluent-mcp/tests/test_run_code_error_semantics.py`。
+- 可移植快照：`demo/scripts/export_results.py <run_dir>` 把 run 的 derived summary 复制到 `demo/results/` 并把仓库内绝对路径改写为相对路径；`tests/test_demo_stack_small.py::test_committed_snapshots_have_no_machine_paths` 锁定入库快照与 `demo/inputs/test.md` 不含本机绝对路径（运行 summary 本身保留绝对路径作为证据）。

@@ -1,4 +1,4 @@
-请使用几何文件[stack_fluid_domain.STEP](file:///E:/case/omp/stack_fluid_domain.STEP)完成一次稳态 CFD 仿真：
+请使用几何文件 [stack_fluid_domain.STEP](stack_fluid_domain.STEP) 完成一次稳态 CFD 仿真：
 
 - 介质：净烟气，密度 ρ = 1.16 kg/m³，动力黏度 μ = 1.72e-5 Pa·s
 - 边界条件：侧向烟道为速度入口（80% 负荷 v = 6.75 m/s），烟囱顶部为压力出口（表压 0 Pa），其余壁面无滑移

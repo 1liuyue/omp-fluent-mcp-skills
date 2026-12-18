@@ -15,15 +15,15 @@
     "Demo verification only; not a formal Physical PASS or delivery sign-off."
   ],
   "source_step": {
-    "path": "E:\\case\\omp\\demo\\inputs\\stack_fluid_domain.STEP",
+    "path": "demo/inputs/stack_fluid_domain.STEP",
     "sha256": "b83f1c8dd0d3f8cf7a83097ed44649562b220b3c5da6f487478747f1e54dac8e"
   },
   "model_step": {
-    "path": "E:\\case\\omp\\demo\\models\\stack_chimney_small_1to50.step",
+    "path": "demo/models/stack_chimney_small_1to50.step",
     "sha256": "6d263d8d97e4393d88b17d4dbfd378b1618621c6b8c9fb468e221c96314b6754"
   },
   "config": {
-    "path": "E:\\case\\omp\\demo\\examples\\stack_small_1to50.json",
+    "path": "demo/examples/stack_small_1to50.json",
     "sha256": "56e9247f156fd2183b693848ea7ceaa0b1224d6e18f02a0f3e38eb92f48bdf05"
   }
 }

@@ -23,7 +23,7 @@
 
 ```powershell
 # 可选：重新生成 1:50 模型（需要 FreeCAD + FreeCADMCP，见 docs/tools/freecad-mcp.md）
-.venv\Scripts\python.exe demo\scripts\stack_small_model.py --freecad-exe "D:\software\FreeCAD\bin\freecad.exe"
+.venv\Scripts\python.exe demo\scripts\stack_small_model.py --freecad-exe "<FREECAD_INSTALL_DIR>\bin\freecad.exe"
 
 # 网格 + 求解 + 后处理（默认 geometric-only；自动 init-run --policy-mode standard）
 .venv\Scripts\python.exe demo\scripts\stack_small_cfd.py --stage all

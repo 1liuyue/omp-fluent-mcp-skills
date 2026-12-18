@@ -467,15 +467,15 @@ def render_publication_figure(
                         step="compose_figure",
                     )
 
-        # Run Vision Critic on PNG (and PDF size budget when a PDF exists)
-        if final_png is not None and final_png.is_file():
-            pdf_size_bytes = (
-                final_pdf.stat().st_size
-                if final_pdf is not None and final_pdf.is_file()
-                else None
-            )
+        # Run Vision Critic on PNG and/or PDF size budget (including PDF-only exports)
+        has_png = final_png is not None and final_png.is_file()
+        has_pdf = final_pdf is not None and final_pdf.is_file()
+        if has_png or has_pdf:
+            pdf_size_bytes = final_pdf.stat().st_size if has_pdf and final_pdf is not None else None
             last_vision = critique_figure(
-                image_path=str(final_png), pdf_size_bytes=pdf_size_bytes
+                image_path=str(final_png) if has_png and final_png is not None else None,
+                recipe=current_spec,
+                pdf_size_bytes=pdf_size_bytes,
             )
             round_info["vision_verdict"] = last_vision.get("verdict")
             round_info["vision_findings"] = last_vision.get("findings", [])

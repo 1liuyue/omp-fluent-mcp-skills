@@ -12,11 +12,11 @@ FreeCAD MCP 不是 `omp-fluent-mcp` 的依赖，也不属于 MCP 的安全底线
 ## 配置
 
 ```powershell
-$env:FREECAD_EXE = "D:\software\FreeCAD\bin\freecad.exe"
+$env:FREECAD_EXE = "<FREECAD_INSTALL_DIR>\bin\freecad.exe"
 # 或每次传 --freecad-exe
 ```
 
-默认端口 9875；需要时用 `--port` 修改。`freecad.exe` 必须是带 GUI 的 FreeCAD（FreeCADMCP 需要 GUI）。
+默认端口 9875（由 FreeCADMCP 绑定；仅支持默认端口）。`freecad.exe` 必须是带 GUI 的 FreeCAD（FreeCADMCP 需要 GUI）。
 
 ## 启动、执行与关闭
 
@@ -24,14 +24,14 @@ $env:FREECAD_EXE = "D:\software\FreeCAD\bin\freecad.exe"
 
 ```powershell
 # 生成 1:50 小型烟囱模型（读取 demo/inputs/stack_fluid_domain.STEP，只读）
-.venv\Scripts\python.exe demo\scripts\stack_small_model.py --freecad-exe "D:\software\FreeCAD\bin\freecad.exe"
+.venv\Scripts\python.exe demo\scripts\stack_small_model.py --freecad-exe "<FREECAD_INSTALL_DIR>\bin\freecad.exe"
 ```
 
 也可以单独运行一个 FreeCAD Python 片段：
 
 ```powershell
 .venv\Scripts\python.exe demo\scripts\freecad_mcp.py `
-  --freecad-exe "D:\software\FreeCAD\bin\freecad.exe" `
+  --freecad-exe "<FREECAD_INSTALL_DIR>\bin\freecad.exe" `
   --code "import FreeCAD; print(FreeCAD.Version())"
 ```
 

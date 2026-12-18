@@ -1,13 +1,13 @@
 {
-  "run_dir": "E:\\case\\omp\\projects\\sandbox\\runs\\demo-stack-small-20261218T013641Z",
+  "run_dir": "projects/sandbox/runs/demo-stack-small-20261218T013641Z",
   "stage": "all",
   "config": {
     "schema": "demo-stack-small/1",
     "description": "1:50 scaled stack chimney demo contract (geometry, BCs, mesh, solver, sections).",
-    "source_step": "E:\\case\\omp\\demo\\inputs\\stack_fluid_domain.STEP",
-    "test_md": "E:\\case\\omp\\demo\\inputs\\test.md",
-    "model_step": "E:\\case\\omp\\demo\\models\\stack_chimney_small_1to50.step",
-    "model_fcstd": "E:\\case\\omp\\demo\\models\\stack_chimney_small_1to50.FCStd",
+    "source_step": "demo/inputs/stack_fluid_domain.STEP",
+    "test_md": "demo/inputs/test.md",
+    "model_step": "demo/models/stack_chimney_small_1to50.step",
+    "model_fcstd": "demo/models/stack_chimney_small_1to50.FCStd",
     "scale": 0.02,
     "length_unit": "mm",
     "similarity_mode": "geometric-only",
@@ -80,7 +80,7 @@
       "Coarse demo mesh (about 78k cells, 2 boundary layers), steady isothermal SST k-omega; no energy equation or mesh-independence study.",
       "Demo verification only; not a formal Physical PASS or delivery sign-off."
     ],
-    "config_path": "E:\\case\\omp\\demo\\examples\\stack_small_1to50.json",
+    "config_path": "demo/examples/stack_small_1to50.json",
     "config_sha256": "56e9247f156fd2183b693848ea7ceaa0b1224d6e18f02a0f3e38eb92f48bdf05"
   },
   "similarity": {
@@ -99,11 +99,11 @@
     "Demo verification only; not a formal Physical PASS or delivery sign-off."
   ],
   "mesh": {
-    "path": "E:\\case\\omp\\projects\\sandbox\\runs\\demo-stack-small-20261218T013641Z\\case\\stack_small.msh.h5",
+    "path": "projects/sandbox/runs/demo-stack-small-20261218T013641Z/case/stack_small.msh.h5",
     "sha256": "caac5ff8abf9242f829656aca237d8bdada662f214f8b3b3bea1330f5e3b34a4",
     "audit": {
       "status": "ok",
-      "path": "E:\\case\\omp\\projects\\sandbox\\runs\\demo-stack-small-20261218T013641Z\\case\\stack_small.msh.h5",
+      "path": "projects/sandbox/runs/demo-stack-small-20261218T013641Z/case/stack_small.msh.h5",
       "size_bytes": 9606992,
       "sha256": "caac5ff8abf9242f829656aca237d8bdada662f214f8b3b3bea1330f5e3b34a4",
       "boundary_zone_count": 17,
@@ -535,7 +535,7 @@
       "note": "geometric-only keeps prototype velocity; Re_model is lower by the scale ratio"
     }
   },
-  "simple_checkpoint": "E:\\case\\omp\\projects\\sandbox\\runs\\demo-stack-small-20261218T013641Z\\case\\stack_small_simple_checkpoint.cas.h5",
+  "simple_checkpoint": "projects/sandbox/runs/demo-stack-small-20261218T013641Z/case/stack_small_simple_checkpoint.cas.h5",
   "solver_history": [
     {
       "label": "first-order",
@@ -784,7 +784,7 @@
     "net_kg_s": -1.3899999999900103e-06,
     "relative_imbalance": 2.6493465477084848e-06
   },
-  "sections_npz": "E:\\case\\omp\\projects\\sandbox\\runs\\demo-stack-small-20261218T013641Z\\derived\\sections.npz",
+  "sections_npz": "projects/sandbox/runs/demo-stack-small-20261218T013641Z/derived/sections.npz",
   "sections": {
     "sec_y070": {
       "scaled_y_m": 0.7,
@@ -824,51 +824,51 @@
     }
   },
   "figures": [
-    "E:\\case\\omp\\projects\\sandbox\\runs\\demo-stack-small-20261218T013641Z\\figures\\velocity_sec_y070.png",
-    "E:\\case\\omp\\projects\\sandbox\\runs\\demo-stack-small-20261218T013641Z\\figures\\velocity_sec_y120.png",
-    "E:\\case\\omp\\projects\\sandbox\\runs\\demo-stack-small-20261218T013641Z\\figures\\velocity_sec_y200.png",
-    "E:\\case\\omp\\projects\\sandbox\\runs\\demo-stack-small-20261218T013641Z\\figures\\velocity_sec_y280.png",
-    "E:\\case\\omp\\projects\\sandbox\\runs\\demo-stack-small-20261218T013641Z\\figures\\velocity_sections_combined.png"
+    "projects/sandbox/runs/demo-stack-small-20261218T013641Z/figures/velocity_sec_y070.png",
+    "projects/sandbox/runs/demo-stack-small-20261218T013641Z/figures/velocity_sec_y120.png",
+    "projects/sandbox/runs/demo-stack-small-20261218T013641Z/figures/velocity_sec_y200.png",
+    "projects/sandbox/runs/demo-stack-small-20261218T013641Z/figures/velocity_sec_y280.png",
+    "projects/sandbox/runs/demo-stack-small-20261218T013641Z/figures/velocity_sections_combined.png"
   ],
   "figure_checks": [
     {
-      "path": "E:\\case\\omp\\projects\\sandbox\\runs\\demo-stack-small-20261218T013641Z\\figures\\velocity_sec_y070.png",
+      "path": "projects/sandbox/runs/demo-stack-small-20261218T013641Z/figures/velocity_sec_y070.png",
       "bytes": 50137,
       "width": 780,
       "height": 660,
       "non_blank": true
     },
     {
-      "path": "E:\\case\\omp\\projects\\sandbox\\runs\\demo-stack-small-20261218T013641Z\\figures\\velocity_sec_y120.png",
+      "path": "projects/sandbox/runs/demo-stack-small-20261218T013641Z/figures/velocity_sec_y120.png",
       "bytes": 48806,
       "width": 780,
       "height": 660,
       "non_blank": true
     },
     {
-      "path": "E:\\case\\omp\\projects\\sandbox\\runs\\demo-stack-small-20261218T013641Z\\figures\\velocity_sec_y200.png",
+      "path": "projects/sandbox/runs/demo-stack-small-20261218T013641Z/figures/velocity_sec_y200.png",
       "bytes": 52313,
       "width": 780,
       "height": 660,
       "non_blank": true
     },
     {
-      "path": "E:\\case\\omp\\projects\\sandbox\\runs\\demo-stack-small-20261218T013641Z\\figures\\velocity_sec_y280.png",
+      "path": "projects/sandbox/runs/demo-stack-small-20261218T013641Z/figures/velocity_sec_y280.png",
       "bytes": 53133,
       "width": 780,
       "height": 660,
       "non_blank": true
     },
     {
-      "path": "E:\\case\\omp\\projects\\sandbox\\runs\\demo-stack-small-20261218T013641Z\\figures\\velocity_sections_combined.png",
+      "path": "projects/sandbox/runs/demo-stack-small-20261218T013641Z/figures/velocity_sections_combined.png",
       "bytes": 124661,
       "width": 1250,
       "height": 1050,
       "non_blank": true
     }
   ],
-  "case_file": "E:\\case\\omp\\projects\\sandbox\\runs\\demo-stack-small-20261218T013641Z\\case\\stack_small_converged.cas.h5",
-  "data_file": "E:\\case\\omp\\projects\\sandbox\\runs\\demo-stack-small-20261218T013641Z\\case\\stack_small_converged.dat.h5",
+  "case_file": "projects/sandbox/runs/demo-stack-small-20261218T013641Z/case/stack_small_converged.cas.h5",
+  "data_file": "projects/sandbox/runs/demo-stack-small-20261218T013641Z/case/stack_small_converged.dat.h5",
   "case_sha256": "8aed890b4e9561c9a071379ae7bb33cea08bb2ff2ee0a1af77643cb98c0499eb",
   "data_sha256": "ec26561153c58e7635898bafc6a57ba921eab28388ac5bab649427880dd66b05",
   "status": "ok",

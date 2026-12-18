@@ -283,6 +283,18 @@ def evaluate_transcript_and_plan(
         current_urf=current_urf,
         config=config,
     )
+    if (
+        saved_verdict is not None
+        and saved_verdict.get("convergence_check", {}).get("solve_outcome") == "diverged"
+        and decision.state != "diverged"
+    ):
+        decision = AutopilotDecision(
+            state="diverged",
+            action="stop_and_rollback",
+            rationale="Saved transcript convergence check reported solver divergence.",
+            triggers=list(decision.triggers) + ["transcript_solve_outcome:diverged"],
+            metrics=dict(decision.metrics),
+        )
 
     next_pyfluent_plan: list[str] = []
     if decision.state == "converged_candidate":
