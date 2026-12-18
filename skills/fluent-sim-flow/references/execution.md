@@ -15,7 +15,7 @@ For every setting or workflow change:
 4. Execute through `apply_cfd_transaction` (which arms a checkpoint, applies the patch, reads back `expected_readback` or `verification_probe`, and rolls back automatically on failure).
 
 ## 3. Meshing Workflow Protocol
-- Copy source CAD to `<run_dir>/geometry/`; if STEP contains non-ASCII labels (`freeparts-____`), generate an ASCII-cleaned copy via `audit_step_geometry` (`clean_ascii=true`) and verify `topology_match=true`.
+- Copy source CAD to `<run_dir>/geometry/`; if STEP contains non-ASCII labels (`freeparts-____`), generate an ASCII-cleaned copy via `audit_step_geometry` (`clean_output_path=<new run-owned STEP path>`) and verify `topology_match=true`.
 - Open a meshing workflow factory (`watertight`, `fault_tolerant`, etc.) once per session; switching factories requires a new session.
 - Read/write task arguments on live `task._task.Arguments` (public `arguments()` cache is not live readback); probe `.is_active()` on conditional controls (e.g., `BufferLayers` is active only when `UseSizeField == "no"`).
 - **Multi-wall merge**: if > 1 boundary zone is neither inlet nor outlet, ask the user whether to merge before meshing/solving. Keep CAD faces separate through volume mesh and merge post-volume (`merge_face_zones`), verifying relative area diff `< 1e-3`.

@@ -45,3 +45,9 @@ Check active server policy via MCP resource `omp://policy`:
 | [visualization.md](references/visualization.md) | rendering contours, vectors, meshes, stacks, or publication plots | 2D vs 3D split, colormaps, seam welding, 600 DPI & adversarial QC |
 | [branches.md](references/branches.md) | transient, species, multiphase, rotating, CHT, parametric, or DPF | branch-specific setup deltas and convergence gates |
 | [strict-delivery.md](references/strict-delivery.md) | `policy="strict"` or formal thesis/client handover | grant, gates, `omp-fluent validate-run`, optional review trail, signoff |
+
+## Tested requests and boundaries
+
+Read [workflow examples](references/workflow-examples.md) for executable calls. Check the current tool schema and return UNKNOWN for missing evidence. A read-only request never authorizes a live write. Escalate out-of-scope operations instead of silently changing modes.
+
+Use [specialist tasks](references/specialists.md) for geometry, meshing, physics, convergence, recovery, validation, studies, optimization, reports and figures.

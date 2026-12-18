@@ -12,8 +12,7 @@ def pairs():
         yield REF / filename, DATA / "contracts" / filename
     for skill in ("fluent-sim-flow", "fluent-data-offline", "journal-figure", "ansys-license-recovery"):
         src = ROOT / "skills" / skill / "references/workflow-examples.md"
-        if src.is_file():
-            yield src, ROOT / ".omp/skills" / skill / "references" / src.name
+        yield src, ROOT / ".omp/skills" / skill / "examples" / src.name
 
 
 def check(write=False):

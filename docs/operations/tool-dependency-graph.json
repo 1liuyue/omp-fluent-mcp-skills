@@ -72,9 +72,9 @@
     "approve_gate": {"group": "workflow", "requires_connection": false, "mutating": false, "requires": ["run_contract", "gate_evidence"], "outputs": ["gate_signoff"]},
     "revoke_grant": {"group": "workflow", "requires_connection": false, "mutating": false, "requires": ["run_contract"], "outputs": ["permission_grant"]},
     "promote_round": {"group": "workflow", "requires_connection": false, "mutating": false, "requires": ["run_contract", "gate_verdicts", "case_data_pair"], "outputs": ["current_result_version"]},
-    "cfd_preflight": {"group": "sop", "requires_connection": false, "mutating": false, "outputs": ["preflight_report"]},
-    "cfd_audit_run": {"group": "sop", "requires_connection": false, "mutating": false, "outputs": ["run_audit_report", "pitfall_entry"]},
-    "cfd_audit_figure": {"group": "sop", "requires_connection": false, "mutating": false, "outputs": ["vision_critic_report", "composed_figure"]}
+    "cfd_preflight": {"group": "sop", "requires_connection": false, "mutating": false, "outputs": ["preflight_report", "simulation_plan", "setup_diff", "study_design", "startup_diagnostic"]},
+    "cfd_audit_run": {"group": "sop", "requires_connection": false, "mutating": false, "outputs": ["run_audit_report", "pitfall_entry", "simulation_health", "grid_study", "uncertainty_estimate"]},
+    "cfd_audit_figure": {"group": "sop", "requires_connection": false, "mutating": false, "outputs": ["vision_critic_report", "composed_figure", "suite_preview"]}
   },
   "offline_operators": {
     "viz_probe": {"script": "packages/omp-fluent-mcp/src/omp_platform/checks/viz.py", "subcommand": "probe", "renderer": "host-pyvista-filesession", "requires": ["cff_pair"], "outputs": ["surface_catalog"]},
