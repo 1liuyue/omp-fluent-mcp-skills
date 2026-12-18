@@ -1,0 +1,8 @@
+{
+  "type": "missing",
+  "input": {},
+  "expected": {
+    "overall": "UNKNOWN",
+    "recommended_next_action": "collect_fresh_evidence"
+  }
+}

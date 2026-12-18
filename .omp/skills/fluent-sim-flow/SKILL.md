@@ -82,3 +82,5 @@ Use each project's run index, INDEX.md, to locate runs. Inspect artifacts throug
 | `references/resource-recovery.md` | low memory/commit/disk, memory failure, unexpected exit, or resource planning | diagnosis, containment, continuation |
 | `references/pyfluent-api.md` | before any session, settings, field/SVAR, event, offline reader, journal, resilient or legacy call | exact client API names, capability probes and boundary conditions |
 | `references/official-basis.md` | auditing thresholds or provenance | official versus project rules |
+
+See [tested offline calls](examples/workflow-examples.md) when the client needs concrete request examples.

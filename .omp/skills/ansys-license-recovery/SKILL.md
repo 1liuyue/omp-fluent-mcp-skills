@@ -61,3 +61,5 @@ description: 恢复本机 Windows ANSYS/FlexNet 许可，使 Fluent 实际签出
 ## Self-check
 
 修改后运行 `python tests/run-tests.py`；`--live` 会执行真实许可探针，仅在需要且已授权时使用。
+
+See [tested offline calls](examples/workflow-examples.md) when the client needs concrete request examples.

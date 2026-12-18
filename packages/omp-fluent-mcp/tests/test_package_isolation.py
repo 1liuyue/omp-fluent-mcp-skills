@@ -61,7 +61,7 @@ print(json.dumps({
 class PackageIsolationTests(unittest.TestCase):
     def test_copied_packages_run_outside_repo_with_shadow_modules(self) -> None:
         with tempfile.TemporaryDirectory() as folder:
-            base = Path(folder)
+            base = Path(folder).resolve()
             site = base / "site"
             site.mkdir()
             for package in ("omp_fluent_mcp", "omp_platform", "pyfluent_mcp_compat"):
@@ -91,7 +91,7 @@ class PackageIsolationTests(unittest.TestCase):
             payload = json.loads(completed.stdout)
             self.assertTrue(Path(payload["omp_fluent_mcp"]).is_relative_to(site.resolve()))
             self.assertTrue(Path(payload["contracts"]).is_relative_to(site.resolve()))
-            self.assertEqual(Path(payload["command"]).name, "omp-pyfluent-mcp.exe" if sys.platform == "win32" else "omp-pyfluent-mcp")
+            self.assertTrue(Path(payload["command"]).is_file())
 
 
 if __name__ == "__main__":

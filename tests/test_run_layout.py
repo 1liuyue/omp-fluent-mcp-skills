@@ -27,7 +27,7 @@ def _sha(path: Path) -> str:
 class RunLayoutTest(unittest.TestCase):
     def test_new_run_has_only_the_human_view_at_root(self):
         with tempfile.TemporaryDirectory() as directory:
-            base = Path(directory)
+            base = Path(directory).resolve()
             source = base / "initial.cas.h5"
             source.write_bytes(b"initial-case")
             run_dir = base / "case80-solve-1213-0520"
@@ -49,7 +49,7 @@ class RunLayoutTest(unittest.TestCase):
 
     def test_derived_writes_use_current_evidence_version(self):
         with tempfile.TemporaryDirectory() as directory:
-            run_dir = Path(directory) / "run"
+            run_dir = Path(directory).resolve() / "run"
             init_run(run_dir, mode="audit", decision="layout contract")
             store = RunArtifactStore(run_dir)
             first = store.write_derived("audit.json", {"round": 1})
@@ -67,7 +67,7 @@ class RunLayoutTest(unittest.TestCase):
 
     def test_manifest_and_promote_version_keep_case_and_history(self):
         with tempfile.TemporaryDirectory() as directory:
-            base = Path(directory)
+            base = Path(directory).resolve()
             run_dir = base / "run"
             init_run(run_dir, mode="fresh-solve", decision="layout contract")
             store = RunArtifactStore(run_dir)
@@ -98,7 +98,7 @@ class RunLayoutTest(unittest.TestCase):
 
     def test_rerender_allocates_next_result_version_and_preserves_history(self):
         with tempfile.TemporaryDirectory() as directory:
-            run_dir = Path(directory) / "run"
+            run_dir = Path(directory).resolve() / "run"
             init_run(run_dir, mode="post-only", decision="auto version")
             figures = run_dir / "results" / "v1" / "figures"
             (figures / "old.png").write_bytes(b"old")
@@ -112,7 +112,7 @@ class RunLayoutTest(unittest.TestCase):
 
     def test_explicit_old_render_directory_never_rolls_current_back(self):
         with tempfile.TemporaryDirectory() as directory:
-            run_dir = Path(directory) / "run"
+            run_dir = Path(directory).resolve() / "run"
             init_run(run_dir, mode="post-only", decision="monotonic version")
             store = RunArtifactStore(run_dir)
             store.layout.create_version("v2")
@@ -130,7 +130,7 @@ class RunLayoutTest(unittest.TestCase):
 
     def test_repeated_l4a_audit_allocates_new_result_version(self):
         with tempfile.TemporaryDirectory() as directory:
-            run_dir = Path(directory) / "run"
+            run_dir = Path(directory).resolve() / "run"
             init_run(run_dir, mode="post-only", decision="L4a auto version")
 
             def audit(round_number: int) -> dict:
@@ -160,7 +160,7 @@ class RunLayoutTest(unittest.TestCase):
 
     def test_figure_acceptance_reads_result_version_layout(self):
         with tempfile.TemporaryDirectory() as directory:
-            run_dir = Path(directory) / "run"
+            run_dir = Path(directory).resolve() / "run"
             init_run(run_dir, mode="post-only", decision="figure layout")
             figs = run_dir / "results" / "v1" / "figures"
             qa = run_dir / ".evidence" / "v1" / "qa"

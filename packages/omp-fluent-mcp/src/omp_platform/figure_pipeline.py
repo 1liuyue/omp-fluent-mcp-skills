@@ -357,6 +357,7 @@ def render_publication_figure(
     python_executable: str | None = None,
     acceptance_run_dir: str | None = None,
     runner: ChildRunner | None = None,
+    _stage_only: bool = False,
 ) -> dict[str, Any]:
     """Compose a publication figure, run 4-Pass + Vision Critic audit, and autofix violations."""
     active_runner = runner or DEFAULT_CHILD_RUNNER
@@ -382,9 +383,9 @@ def render_publication_figure(
             "message": f"figure_composer.py not found at {_COMPOSER_SCRIPT}",
         }
 
-    inferred_run = find_run_root(out_dir)
+    inferred_run = None if _stage_only else find_run_root(out_dir)
     acceptance_root = acceptance_run_dir or (str(inferred_run) if inferred_run else None)
-    out_path, result_version = resolve_result_output_dir(out_dir)
+    out_path, result_version = (Path(out_dir), None) if _stage_only else resolve_result_output_dir(out_dir)
     out_path.mkdir(parents=True, exist_ok=True)
 
     run_store: RunArtifactStore | None = None

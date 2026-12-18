@@ -1,0 +1,25 @@
+{
+  "type": "thermal",
+  "input": {
+    "layers_m_W_mK": [
+      [
+        0.02,
+        0.4
+      ],
+      [
+        0.1,
+        2
+      ]
+    ],
+    "hot_h": 20,
+    "cold_h": 20,
+    "hot_K": 340,
+    "cold_K": 300,
+    "area_m2": 2
+  },
+  "expected": {
+    "reference.power_W": 400,
+    "overall": "MET",
+    "checks.energy.value": 0
+  }
+}

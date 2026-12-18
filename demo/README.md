@@ -1,32 +1,26 @@
-# Demo 演示素材
+# 六个小型验收案例
 
-目录结构（参考 scut-comsol 的 examples/assets/bench 分层，本仓库用 demo 承载）：
-
-- `inputs/`：只读输入
-  - `stack_fluid_domain.STEP`：示例几何输入（只读演示素材）。
-  - `test.md`：原始仿真任务描述示例（边界条件/工况依据）。
-- `models/`：由输入生成的 1:50 小型 3D 烟囱模型
-  - `chimney_small_1to50.step`：由 `inputs/stack_fluid_domain.STEP` 等比例缩放 1:50 得到（bbox 0.56 × 3.4 × 0.34 m），9,979 单元网格 + 3D live smoke 11/11 PASS。
-  - `chimney_freecad_small_1to50.step` / `.FCStd`：FreeCAD MCP 建模的 1:50 烟囱流体域（底座 D=0.16 m → 主体 D=0.12 m → 出口 D=0.08 m，高 3.0 m），12,059 单元网格 + 3D live smoke 11/11 PASS。
-  - `stack_chimney_small_1to50.step` / `.FCStd`：FreeCAD MCP 导入 `inputs/stack_fluid_domain.STEP` 后等比例 1:50 缩放导出（bbox 638 × 3654 × 338 mm，体积 0.10552 m³）；按 `inputs/test.md` 完成 78,646 单元稳态 CFD 实测。
-- `examples/`：可复现场景契约
-  - `stack_small_1to50.json`：几何/边界条件/网格/求解/截面/相似性模式与限制。
-- `scripts/`：可复现脚本
-  - `stack_small_model.py`：可选 FreeCAD MCP 建模/缩放；
-  - `stack_small_cfd.py`：网格 + 求解 + 后处理，默认 light-policy run；
-  - `freecad_mcp.py`：FreeCAD MCP 启动/执行/关闭辅助；
-  - 详见 `scripts/README.md`。
-- `results/`：提交入库的摘要/验收结果（来自最新 light run）。
-- `assets/`：提交入库的关键图（如 `velocity_sections_combined.png`）。
-
-## 运行
+这些数值参考和合成监控数据可以在无 Fluent、无许可证的机器上运行。需要已安装本项目的 Python 环境。所有命令都从仓库根目录执行。
 
 ```powershell
-# 可选：重新生成 1:50 模型（需要 FreeCAD + FreeCADMCP，见 docs/tools/freecad-mcp.md）
-.venv\Scripts\python.exe demo\scripts\stack_small_model.py --freecad-exe "<FREECAD_INSTALL_DIR>\bin\freecad.exe"
-
-# 网格 + 求解 + 后处理（默认 geometric-only；自动 init-run --policy-mode standard）
-.venv\Scripts\python.exe demo\scripts\stack_small_cfd.py --stage all
+.\.venv\Scripts\python.exe demo\verify.py
+.\.venv\Scripts\python.exe demo\verify.py --server toolkit --record
+.\.venv\Scripts\python.exe demo\verify.py --server compat
 ```
 
-产物写入 `projects/sandbox/runs/demo-stack-small-<UTC>/`（不入库），其中包含 `.evidence/` light 记录、`derived/simulation_summary.json`、`derived/run_config.json` 与 `figures/`。
+默认直接调用工程算子。两个 server 选项各自启动真实 stdio 子进程，完成 initialize 和 tools/list，确认不暴露写事务，然后经 cfd_preflight 和 cfd_audit_run 逐项核对。任何数值偏离、项目缺失或协议失败都以非零状态退出。加 --record 会在本机 projects/sandbox/runs 下创建独立验收记录。历史结果不会被覆盖。
+
+| 输入与预期 | 核对项 | 适用范围 |
+|---|---|---|
+| [01 通道](cases/01-channel.json) | 压降 3 Pa，外推均速 0.1 m/s，表观阶 2 | 充分发展平行板流，轴向不变，在横向对黏性动量方程作中心有限体积离散，壁面采用反对称虚单元，三对角消元。三组等比网格均按 n×n 的二维延拓计数 |
+| [02 圆管](cases/02-pipe.json) | Re 500，压降 16 Pa | 圆管充分发展层流，压降按 32 μUL/D² 计算。入口段不适用 |
+| [03 热阻](cases/03-heat.json) | 两层平壁、两侧对流，总功率 400 W | 串联热阻解析值，向健康检查输入闭合的合成能流。没有执行耦合求解 |
+| [04 烟道测量](cases/04-traverse.json) | 点均值 3，环带面积均值 2.5 m/s | 用环带面积积分轴向速度。重复测量的标准误与独立标准不确定度平方和开根，扩展因子 2 |
+| [05 瞬态](cases/05-transient.json) | 后向 Euler 衰减误差随加密降低，稳态判据返回 UNKNOWN | 与 exp(−t/τ) 对比，真实瞬态仍需周期或统计稳定性和时间步验证 |
+| [06 缺项](cases/06-missing.json) | 最新 x 速度残差缺失，返回 UNKNOWN | 故障注入。其余数据达标仍不得放行 |
+
+`MET` 仅说明输入序列满足示例判据。相对数值容差为 1e-6，绝对容差为 1e-10。案例中的合成序列、解析基准和数值离散均不构成 Fluent 求解或人工签核。
+
+## 带许可证的独立验收
+
+构建产物用户先按 [随包 QUICKSTART](../QUICKSTART.md) 完成握手；源码用户再执行 [仓库最新安装指南](https://github.com/1liuyue/omp-fluent-mcp-skills/blob/main/INSTALL.md) 的空白连接检查。正式求解应在独立项目用受控事务完成，保留真实网格、case/data 与监控回执。公开示例不依赖个人算例。旧烟囱案例可在 [历史版本](https://github.com/1liuyue/omp-fluent-mcp-skills/tree/dd36bdf/demo) 查阅。

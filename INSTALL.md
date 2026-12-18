@@ -1,123 +1,130 @@
-# 安装与迁移指南（`omp-fluent-mcp` + 可选 `skills/`）
+# Windows 安装与第一次验收
 
-本指南面向在新 Windows 电脑上部署 **Ansys Fluent 2024 R2 (`v242`)** MCP 服务的用户。MCP 服务与 skill 完全分离：你可以只装 MCP 使用，也可以按需挂载官方 `skills/` 或编写自己的 skill。
+本文件是完整指南，覆盖两条路径：源码安装（§§1–7 全量）与构建产物安装（wheel + `offline-demo.zip`）。从构建产物开始时，ZIP 内的 [QUICKSTART.md](QUICKSTART.md) 是短版入口，只到 Codex 首条离线 Prompt；实时主服务、技能、项目模板与正式运行仍按本文件回到源码或额外下载 `skills.zip`。推荐 64 位 Python 3.12 和 PowerShell。首次安装需要依赖源或本地 wheelhouse。运行已装好的离线 Demo 不需要 Ansys。不要在 Ansys 内置 Python 或系统 Python 中装项目依赖。
 
----
-
-## 一、前置条件
-
-- **操作系统**：Windows 10 / 11（64 位）
-- **Ansys 版本**：**Ansys 2024 R2（`v242`）**（仅支持 `v242`；如无本机许可，离线读取与离线渲染工具仍可正常使用）
-- **Python**：3.12（建议 3.12.x，使用独立虚拟环境，勿改全局 Python 或 Ansys 内置 Python）
-
----
-
-## 二、三步完成安装
-
-### 第 1 步：创建虚拟环境并安装 MCP 包
-
-```powershell
-python -m venv .venv
-.\.venv\Scripts\python.exe -m pip install --upgrade pip
-
-# 方式 A：安装分发的 wheel（含离线出图与出版拼图推荐加 [figures]）
-.\.venv\Scripts\python.exe -m pip install "omp_fluent_mcp-0.2.0-py3-none-any.whl[figures]"
-
-# 方式 B：从本仓库源码安装
-.\.venv\Scripts\python.exe -m pip install -e ".\packages\omp-fluent-mcp[figures]"
-```
-
-> 仅需基础求解器/离线读取而不需要 PyVista/Matplotlib 出图时，可省略 `[figures]`。
-
-### 第 2 步：初始化本机配置（自动探测 v242）
-
-```powershell
-.\.venv\Scripts\omp-fluent.exe setup
-```
-
-- 自动探测 `AWP_ROOT242`、Windows 注册表及各盘 `Program Files\ANSYS Inc\v242`，并在当前用户目录写入本机专属的 `%APPDATA%\omp-fluent\config.toml`（不入版本库、不含任何密码或口令）。
-- 默认配置为 **`policy = "standard"`**（强制执行 4 条安全底线 + 写前检查点/读回/失败回滚）与 **`tool_profile = "core"`**（约 27 个核心工具，低上下文开销）。
-- 若需自定义工作区目录或显式指定 Ansys 路径：
-  ```powershell
-  .\.venv\Scripts\omp-fluent.exe setup --ansys-root "C:\Program Files\ANSYS Inc\v242" --workspace "D:\cfd-runs"
-  ```
-- 若当前电脑仅做离线读取/出图（未装 Ansys），追加 `--allow-missing-ansys`。
-
-### 第 3 步：体检并生成客户端 MCP 配置
-
-```powershell
-# 1. 环境体检
-.\.venv\Scripts\omp-fluent.exe doctor
-
-# 2. 生成绝对路径 MCP 配置（按客户端选择 antigravity / claude / vscode）
-.\.venv\Scripts\omp-fluent.exe mcp-config --client antigravity
-# 或直接写入文件：
-.\.venv\Scripts\omp-fluent.exe mcp-config --client vscode --out .vscode\mcp.json
-```
-
-把输出的 JSON 填入对应 AI 客户端的 MCP 配置即可立即使用。
-
----
-
-## 三、`omp-fluent doctor` 诊断结果说明
-
-| 检查项 | 状态 | 含义与处理方法 |
+| 路径 | 覆盖范围 | 需要额外获取 |
 | --- | --- | --- |
-| `ansys_v242` | `FAIL` | 未找到 Ansys 2024 R2 (`v242`)。请确认安装目录以 `v242` 结尾，或设置 `AWP_ROOT242` 后重跑 `omp-fluent setup --ansys-root ...` |
-| `license_env` | `DEGRADED` | 未设置 `ANSYSLMD_LICENSE_FILE`。离线工具（`inspect_saved_case`、`audit_mesh_h5`、`render_case_figure`）仍可正常使用；实时求解需配置许可变量 |
-| `runtime_profile` | `DEGRADED` | 未配置 `v242` runtime profile 清单。只读与离线可用；若需在 v242 SP0 上执行实时写操作，请生成本地 profile 并在 `config.toml` 中指向 `profile-manifest.json` |
-| `workspace` | `DEGRADED` | 工作区目录不存在或不可写。运行 `omp-fluent setup --workspace <可写目录>` |
-| `extra_figures` | `OPTIONAL_MISSING` | 未安装 `matplotlib` / `pyvista` / `vtk`。需要离线出图时执行 `pip install "omp-fluent-mcp[figures]"` |
-| `optional_dpf` / `workbench` / `pvpython` | `OPTIONAL_MISSING` | 可选外设解释器未配置，不影响主 Fluent MCP 使用 |
+| 源码 checkout | §§1–7 全部 | 无 |
+| wheel + `offline-demo.zip` | wheel、六项 Demo、doctor、Codex、首条 Prompt | 技能取 `skills.zip`；§§5–7 取源码 |
 
----
+## 1 · 新建独立环境
 
-## 四、日常轻量档用法与历史记录审计
+### 源码路径
 
-默认 `standard` 档不要求授权与门禁签认，但记录保持真实：
-
-- **新建/选择运行目录**：可以先用 CLI 初始化，或直接把一个已存在的目录作为 `run_dir` 传给 `apply_cfd_transaction`（首次写入会自动创建 `.evidence/run.json` 并记录 `policy_mode=standard`）。
-  ```powershell
-  .\.venv\Scripts\omp-fluent.exe init-run --run-dir "D:\cfd-runs\my-case" --mode setup --decision "daily setup change" --policy-mode standard
-  ```
-- **事务回执**：每次写入仍经过检查点 → 写入 → 读回 → 失败回滚，回执中记录 `policy_mode=standard`；不会被标成 `PASS` 或正式门禁结论。
-- **历史/绕过流程的旧 run**：只读审计并生成不覆盖原记录的事实副档：
-  ```powershell
-  .\.venv\Scripts\omp-fluent.exe audit-legacy-run "D:\cfd-runs\old-run" --write
-  ```
-  副档写入 `legacy_audit.json`，列出已声明状态、门禁 verdict、磁盘实际产物与不一致项，`verification` 固定为 `unverified-observed-only`。
-
-## 五、切换严格治理档位（正式交付 / 论文终版）
-
-日常使用默认 `standard` + `core`。若需要完整的授权（`Permission Grant`）、冻结步骤、全门禁校验与具名签认（`Physical PASS`）：
+已有本仓库时从第三行开始。每次重新打开 PowerShell 都要在仓库根目录重设 `$py`。
 
 ```powershell
-.\.venv\Scripts\omp-fluent.exe mcp-config --client antigravity --policy strict --tool-profile full
+git clone https://github.com/1liuyue/omp-fluent-mcp-skills.git
+Set-Location omp-fluent-mcp-skills
+py -3.12 -m venv .venv
+$py = (Resolve-Path .\.venv\Scripts\python.exe).Path
+& $py -m pip install -e ".\packages\omp-fluent-mcp"
+& $py -m pip check
+& $py -m omp_fluent_mcp.cli --help
 ```
 
-也可随时通过 CLI 校验任意运行目录：
+需要 PyVista、VTK 和 Matplotlib 时用 `& $py -m pip install -e ".\packages\omp-fluent-mcp[figures]"`。开发者可改为 `[figures,test]`。DPF、Workbench 分别使用 `.venv-dpf` 和 `.venv-workbench`，配置时传 `--dpf-python` 或 `--workbench-python` 的绝对路径。无需安装 ansys-fluent-visualization。
+
+### 构建产物路径
+
+在新目录中放入同一次发布的 wheel、`offline-demo.zip` 和 `SHA256SUMS`。按上面的 venv 命令创建 `$py`，然后执行下列命令；随后按随包 [QUICKSTART.md](QUICKSTART.md) 完成 §§1–4。压缩包内没有 Ansys、Python 依赖、许可证、`projects/_template` 或完整 `docs/`。已有同名目录请先选新的解压位置。
 
 ```powershell
-.\.venv\Scripts\omp-fluent.exe validate-run <run_dir> --check-inputs
+Get-FileHash .\omp_fluent_mcp-*.whl -Algorithm SHA256
+$wheel = Get-Item .\omp_fluent_mcp-*.whl
+& $py -m pip install $wheel.FullName
+Expand-Archive .\offline-demo.zip -DestinationPath . -Force
 ```
 
----
+核对发布目录中的 SHA256SUMS。无网络的机器需要另备适合本机的全部依赖，可在安装命令中添加 `--no-index --find-links D:\wheelhouse`。
 
-## 六、挂载 Skill 或编写自己的 Skill（完全可选）
-
-MCP 本身自带使用说明（`instructions`）和契约资源（`omp://policy`、`omp://docs/*`），**不装任何 skill 也能独立安全使用**。
-
-- **使用官方参考 skill**：将本仓库的 `skills/` 目录复制到你的机器，并在客户端配置中挂载：
-  - Antigravity：在项目 `.agents/skills.json` 中写入 `{"entries": [{"path": "skills"}]}`
-  - Claude Code / OMP：将 `skills/` 下需要的子目录放入 `.claude/skills/` 或 `~/.claude/skills/`
-- **编写自己的 skill**：阅读 [skills/AUTHORING.md](skills/AUTHORING.md)，复制 [skills/templates/my-fluent-workflow/SKILL.md](skills/templates/my-fluent-workflow/SKILL.md) 或参考完全独立的示例 [skills/examples/quick-check/SKILL.md](skills/examples/quick-check/SKILL.md)。
-
----
-
-## 七、打包分发（维护者）
+## 2 · 在接入客户端前验证
 
 ```powershell
-uv build --wheel packages/omp-fluent-mcp
+& $py demo\verify.py
+& $py demo\verify.py --server toolkit --record
+& $py demo\verify.py --server compat
 ```
 
-产物位于 `packages/omp-fluent-mcp/dist/omp_fluent_mcp-0.2.0-py3-none-any.whl`，连同 `skills/` 目录与本 `INSTALL.md` 一并分发即可。分发包不包含任何本机 `config.toml`、`server-info` 口令或个人算例。
+按顺序验证算子、工具箱服务和主服务离线档。三次都应退出 0。圆管输出 Re 500，热阻输出 400 W，最后的缺项示例返回 UNKNOWN。若第一条通过、后两条失败，优先看 stdio 日志、启动解释器和 `tools/list`。[查看结果说明](demo/README.md)。
+
+## 3 · 创建本机配置
+
+以下命令为本次安装单独创建用户配置。已有配置时保留原文件，单独运行 doctor。setup 的 `--allow-missing-ansys` 允许只有离线依赖的机器完成配置。
+
+```powershell
+$cfg = Join-Path $env:LOCALAPPDATA "omp-fluent\offline.toml"
+$workspace = Join-Path $PWD "projects"
+New-Item -ItemType Directory -Force -Path $workspace | Out-Null
+if (!(Test-Path $cfg)) {
+    & $py -m omp_fluent_mcp.cli setup --config $cfg --workspace $workspace --allow-missing-ansys --tool-profile offline
+}
+& $py -m omp_fluent_mcp.cli doctor --config $cfg --target offline --server toolkit --handshake
+```
+
+`doctor` 报告每项检查，缺少可选组件时按自身任务决定是否安装。检查握手项是否成功。握手只启动 MCP 服务并检查工具发现。它无法证明许可证可签出或求解器可启动。
+
+## 4 · 接入一个客户端
+
+以下命令选择一条执行。复制输出中的服务条目，合并到已有配置，保留其他服务。`--out` 只能创建新文件。生成内容包含本机绝对路径，迁移机器需重做，勿提交或贴到公共 Issue。
+
+```powershell
+& $py -m omp_fluent_mcp.cli mcp-config --config $cfg --server toolkit --client codex
+& $py -m omp_fluent_mcp.cli mcp-config --config $cfg --server toolkit --client claude
+& $py -m omp_fluent_mcp.cli mcp-config --config $cfg --server toolkit --client antigravity
+& $py -m omp_fluent_mcp.cli mcp-config --config $cfg --server toolkit --client vscode
+```
+
+| 客户端 | 合并位置 |
+| --- | --- |
+| Codex | 用户 `.codex/config.toml` 的 `mcp_servers` 下对应 TOML 子表，避免重复声明 |
+| Claude / Antigravity | 客户端 MCP JSON 的 `mcpServers` 对象中，仓库示例见 [.mcp.example.json](.mcp.example.json) |
+| VS Code | `.vscode/mcp.json` 的 `servers` 中，见[示例](.vscode/mcp.example.json) |
+
+重载客户端后，粘贴以下提示词。若主服务在另一个目录，请先核对生成的 command 和 args 是否仍指向本项目虚拟环境。
+
+> 只通过新配置的 toolkit 获取 tools/list。确认存在 cfd_preflight 后，调用 operating_scales。ρ=1000 kg/m³，速度 0.05 m/s，直径 0.01 m，动力黏度 0.001 Pa·s，面积 7.85398163397e-5 m²。返回 Re、单位和原始 action 名称。禁止连接 Fluent。若工具不可见就报告缺项。
+
+## 5 · 可选的实时主服务
+
+本节要求源码 checkout；构建产物没有 `scripts/` 或 runtime profile。实时路径需要本机 Fluent 2024 R2、可用许可和匹配的 profile。先检查 `$env:AWP_ROOT242`。仅在当前终端补齐已确认的实际安装目录。SP0 用户须准备**本机生成**并核验的 profile，含 `api_tree/api_objects.json`、`v242/` 和 `profile-manifest.json`。setup 不会生成这些运行时代码。没有合格 profile 时停留在离线或只读路径。[兼容范围](docs/compatibility.md)列出了验证边界。
+
+```powershell
+$live = Join-Path $env:LOCALAPPDATA "omp-fluent\live.toml"
+$profileDir = Join-Path $PWD ".omp\runtime\pyfluent-profiles\v242-sp0"
+if (!(Test-Path $live)) {
+    & $py -m omp_fluent_mcp.cli setup --config $live --workspace $workspace --ansys-root $env:AWP_ROOT242 --profile-dir $profileDir --policy strict --tool-profile core
+}
+& $py -m omp_fluent_mcp.cli doctor --config $live --target live --handshake
+& $py -m pyfluent_mcp_compat.cli verify-profile --manifest "$profileDir\profile-manifest.json" --ansys-root $env:AWP_ROOT242
+& $py -m omp_fluent_mcp.cli mcp-config --config $live --client claude --server pyfluent-compat
+```
+
+上例针对 SP0，对其他服务包请使用匹配的目录。将生成的服务条目合并到仓库本机 `.mcp.json` 后，可在**源码版**中按需做一次空白探针。它会占用本机许可。无需打开任何已有工程。
+
+```powershell
+$probe = Join-Path $PWD ("projects\sandbox\runs\fluent-probe-" + (Get-Date -Format "MMdd-HHmmss"))
+$env:OMP_LIVE_FLUENT = "1"
+try { & $py scripts\live_mcp_smoke.py --cwd $probe --dimension 3 }
+finally { Remove-Item Env:OMP_LIVE_FLUENT -ErrorAction SilentlyContinue }
+```
+
+检查 connect、session_status 和 disconnect。探针不要传 `--case`，该选项会进入写入测试。遇到错误先看[分层排错](docs/troubleshooting.md)。仅关闭自己启动的进程。
+
+## 6 · 选择工作档和技能
+
+主服务用 `--tool-profile minimal|core|meshing|solver|offline|post|research|full` 选择一个档位。工具以当次 `tools/list` 为准。`--policy standard` 适合轻量记录，`--policy strict --tool-profile full` 用于显式治理及签核工作。可见性不会授予写权限。
+
+`offline-demo.zip` 不含技能；构建产物用户需另取同版本 `skills.zip`。按客户端技能目录约定完整复制所需 `skills/<name>/`，同时保留 SKILL.md 和 references。仓库内验证另有 `.omp/skills`，两者不要混装。[Prompt 示例](docs/prompts/README.md)覆盖首次检查、续算、后处理、恢复与交付。
+
+## 7 · 首个可复核项目
+
+本节同样要求源码 checkout；`offline-demo.zip` 不含 `projects/_template`。复制 `projects/_template` 到新的 `projects/<slug>`，在 project.json 里填工况和单位，将只读源文件放到 inputs。本例仅初始化记录并进行审计。空记录的校验会报告未完成项。
+
+```powershell
+$run = Join-Path $PWD ("projects\sandbox\runs\example-audit-" + (Get-Date -Format "MMdd-HHmmss"))
+& $py -m omp_fluent_mcp.cli init-run --run-dir $run --mode audit --decision "inspect inputs" --policy-mode strict --with-reviews
+& $py -m omp_fluent_mcp.cli validate-run $run --check-inputs
+```
+
+正式运行遵循[流程说明](docs/operations/workflow.md)。卸载时先停用本项目的客户端条目，再在专用环境执行 `& $py -m pip uninstall omp-fluent-mcp`。保留项目、证据和用户配置。

@@ -184,7 +184,7 @@ class FieldMonitorMixin:
                         item["nan_count"] + item["inf_count"]
                         for item in components.values()
                     )
-                    entry.update(sample_rows(array.tolist(), limit))
+                    entry.update(sample_rows(array, limit))
                 else:
                     stats = finite_stats(array)
                     entry["stats"] = stats

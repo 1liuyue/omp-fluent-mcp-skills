@@ -7,6 +7,7 @@
 | 脚本 | 职责 |
 | --- | --- |
 | `check_all.py` | 一键全量自检（技能/agent 文档 lint、runs/layout 巡检、全部单测与 `verify_workspace.py`） |
+| `check_markdown_links.py` | 校验解压发布目录内 Markdown 相对链接均存在（stdlib，无额外依赖） |
 | `check_agent_docs.py` | 校验 Skill 链接、图件模板/规范同步、agent 模型绑定与文档结构 |
 | `verify_workspace.py` | 项目输入哈希、代理契约、profile 与 `pyfluent-compat` MCP 握手验证（`--mcp-handshake` / `--sync-tools`） |
 | `audit_runs.py` | 巡检 `runs/`、`projects/*/runs/` 与顶层目录白名单（`--strict` / `layout --strict` / `clean-scratch`） |

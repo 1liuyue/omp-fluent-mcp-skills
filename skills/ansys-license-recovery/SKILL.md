@@ -44,3 +44,7 @@ description: 恢复本机 Windows ANSYS/FlexNet 许可，使 Fluent 2024 R2 (v24
 | --- | --- | --- |
 | [windows-local-flexnet.md](references/windows-local-flexnet.md) | 适用条件成立后 | Windows 本地动态发现、分类、恢复、120 s 有超时探针 |
 | [recurrence.md](references/recurrence.md) | 复发、Host ID/完整性异常、UNKNOWN、服务动作或防复发 | 常见根因排查、完整性检查与需授权防复发方案 |
+
+## Tested requests and boundaries
+
+Read [workflow examples](references/workflow-examples.md) for executable calls. Check the current tool schema and return UNKNOWN for missing evidence. A read-only request never authorizes a live write. Escalate out-of-scope operations instead of silently changing modes.

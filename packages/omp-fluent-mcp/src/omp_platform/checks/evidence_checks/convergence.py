@@ -27,7 +27,9 @@ DEFAULT_WINDOW = 50
 DEFAULT_RISE_STEPS = 5
 DEFAULT_STALL_RELATIVE = 0.05
 def decode_transcript_bytes(raw: bytes) -> tuple[str, str]:
-    for enc in ("mbcs", "utf-8", "gbk"):
+    # A Western Windows ANSI code page can silently accept Chinese bytes
+    # as unrelated characters. Try the transcript encodings before the host.
+    for enc in ("utf-8", "gbk", "mbcs"):
         try:
             return raw.decode(enc), enc
         except UnicodeDecodeError:

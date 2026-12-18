@@ -36,41 +36,38 @@ class MonitorColumnReport:
 
 
 def parse_fluent_out(path: str | Path) -> tuple[list[str], dict[str, list[float]]]:
-    raw = Path(path).expanduser().resolve().read_bytes()
+    source = Path(path).expanduser().resolve()
+    # Retry the full stream with GBK only when strict UTF-8 fails.
     try:
-        text = raw.decode("utf-8")
+        with source.open(encoding="utf-8-sig") as stream:
+            return _read_rows(stream)
     except UnicodeDecodeError:
-        text = raw.decode("gbk", errors="replace")
+        with source.open(encoding="gbk", errors="replace") as stream:
+            return _read_rows(stream)
 
-    columns: list[str] = []
-    rows: list[list[float]] = []
 
-    for line in text.splitlines():
+def _read_rows(stream):
+    columns = []
+    series = {}
+    for line in stream:
         s = line.strip()
         if not s:
             continue
         if s.startswith("(") and '"' in s and not s.lower().startswith("(title"):
             quoted = _QUOTED_RE.findall(s)
-            if len(quoted) >= 2:
+            if not series and len(quoted) >= 2:
                 columns = quoted
             continue
         parts = s.split()
         if len(parts) >= 2 and all(FLOAT_TOKEN.match(p) for p in parts):
-            rows.append([parse_float_token(p) for p in parts])
-
-    if not rows:
-        return [], {}
-    ncols = len(rows[0])
-    if len(columns) != ncols:
-        columns = ["iteration"] + [f"col_{i}" for i in range(1, ncols)]
-
-    series: dict[str, list[float]] = {col: [] for col in columns}
-    for row in rows:
-        if len(row) != ncols:
-            continue
-        for col, val in zip(columns, row):
-            series[col].append(val)
-    return columns, series
+            if not series:
+                if len(columns) != len(parts):
+                    columns = ["iteration"] + [f"col_{i}" for i in range(1, len(parts))]
+                series = {col: [] for col in columns}
+            if len(parts) == len(columns):
+                for col, token in zip(columns, parts):
+                    series[col].append(parse_float_token(token))
+    return (columns, series) if series else ([], {})
 
 
 _INDEX_COL_NAMES = frozenset({"iteration", "iter", "time-step", "time_step", "timestep", "flow-time", "flow_time", "time"})

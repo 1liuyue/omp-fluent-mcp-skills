@@ -1,44 +1,135 @@
-name: guardrails
+name: Windows guardrails
 
 on:
   push:
-    branches-ignore:
-      - "archive/**"
+    branches-ignore: ["archive/**"]
   pull_request:
+  workflow_dispatch:
+    inputs:
+      live:
+        description: Run a blank licensed Fluent session on the trusted Windows runner
+        required: false
+        default: false
+        type: boolean
+
+permissions:
+  contents: read
+
+env:
+  PYTHONUTF8: "1"
+  MPLBACKEND: Agg
+  PIP_DISABLE_PIP_VERSION_CHECK: "1"
 
 jobs:
   static:
-    runs-on: ubuntu-latest
+    runs-on: windows-latest
+    timeout-minutes: 12
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
-      - name: Install workspace package
-        run: python -m pip install --no-deps -e ./packages/omp-fluent-mcp
-      - name: Static guardrails
-        run: python scripts/check_all.py --group static
+      - run: python -m pip install --no-deps -e ./packages/omp-fluent-mcp
+      - run: python scripts/check_all.py --group static
 
-  offline-tests:
-    runs-on: ubuntu-latest
+  offline:
+    runs-on: windows-latest
+    timeout-minutes: 35
+    needs: static
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
-      - name: Install workspace package
-        run: python -m pip install --no-deps -e ./packages/omp-fluent-mcp
-      - name: Offline contract tests (no Fluent or license)
+          cache: pip
+          cache-dependency-path: packages/omp-fluent-mcp/pyproject.toml
+      - run: python -m pip install -e "./packages/omp-fluent-mcp[figures,test]"
+      - run: python -m pip check
+      # Off-screen PyVista still needs an OpenGL implementation. Keep this
+      # setup on the disposable GitHub-hosted VM only, never the Fluent host.
+      - name: Install Mesa for off-screen VTK
+        uses: pyvista/setup-headless-display-action@64a01f40f6d177dfcc261cdc4e8aafba95260cfc
+        with:
+          mesa3d-release: "25.0.7"
+          install-mesa3d-offscreen: "true"
+      - name: Verify the OSMesa backend and a real frame in a separate process
+        run: python -X faulthandler scripts/check_vtk_render.py --expect vtkOSOpenGLRenderWindow
+      - name: Workspace tests
+        run: python -X faulthandler -m unittest discover -v -s tests
+      - name: Skill contract tests
+        run: python -X faulthandler -m unittest discover -v -s .omp/skills/fluent-sim-flow/tests
+      - name: Server and toolkit tests
+        run: python -X faulthandler -m unittest discover -v -s packages/omp-fluent-mcp/tests
+      - run: python benchmarks/prompts/check.py
+      - run: python benchmarks/measure.py --repeat 3 --handshake > timing.json
+      - uses: actions/upload-artifact@v4
+        with:
+          name: windows-timing
+          path: timing.json
+
+  wheel:
+    needs: static
+    runs-on: windows-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: python -m pip wheel --no-deps -w wheels ./packages/omp-fluent-mcp
+      - name: Assemble public files
         run: |
-          python -m unittest \
-            tests/test_scenario_dsl.py \
-            tests/test_workspace_tools.py \
-            tests/test_preflight_resolution.py \
-            packages/omp-fluent-mcp/tests/test_package_isolation.py \
-            packages/omp-fluent-mcp/tests/test_light_audit.py \
-            packages/omp-fluent-mcp/tests/test_setting_probe.py \
-            tests/test_skills_pack_contract.py \
-            tests/test_demo_stack_small.py \
-            tests/test_figure_child_runner.py \
-            tests/test_live_mcp_smoke.py \
-            packages/omp-fluent-mcp/tests/test_omp_cli.py
+          $wheel = Get-Item wheels/omp_fluent_mcp-*.whl
+          python scripts/build_release.py --wheel $wheel.FullName --out assets
+      - name: Install without an editable source checkout
+        run: |
+          $wheel = Get-Item assets/omp_fluent_mcp-*.whl
+          python -m pip install $wheel.FullName
+      - run: python -m pip check
+      - run: Expand-Archive assets/offline-demo.zip -DestinationPath "$env:RUNNER_TEMP/demo-test"
+      - name: Check packaged Markdown links
+        run: python scripts/check_markdown_links.py "$env:RUNNER_TEMP/demo-test"
+      - name: Inspect wheel and replay both service transports
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $PSNativeCommandUseErrorActionPreference = $true
+          Set-Location "$env:RUNNER_TEMP/demo-test"
+          python -c "import omp_fluent_mcp as p; assert 'site-packages' in p.__file__"
+          New-Item -ItemType Directory projects | Out-Null
+          python -m omp_fluent_mcp.cli setup --allow-missing-ansys --workspace "$PWD/projects" --config demo.toml --tool-profile offline
+          python -m omp_fluent_mcp.cli doctor --config demo.toml --target offline --server toolkit --handshake
+          python -m omp_fluent_mcp.cli doctor --config demo.toml --target offline --server pyfluent-compat --handshake
+          python demo/verify.py --server toolkit
+          python demo/verify.py --server compat
+      - uses: actions/upload-artifact@v4
+        with:
+          name: windows-development-assets
+          path: assets/
+          if-no-files-found: error
+
+  licensed:
+    if: github.event_name == 'workflow_dispatch' && inputs.live && github.ref == 'refs/heads/main'
+    runs-on: [self-hosted, Windows, fluent-v242]
+    needs: [offline, wheel]
+    environment: fluent-lab
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Probe an empty session with the runner-provided interpreter and configuration
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          if (!(Test-Path -LiteralPath $env:OMP_RUNNER_PYTHON -PathType Leaf)) { throw 'Missing dedicated interpreter' }
+          $privateConfig = Join-Path $PWD '.mcp.json'
+          if (Test-Path $privateConfig) { throw 'Refusing to overwrite configuration' }
+          $dir = Join-Path $PWD ("projects/sandbox/runs/fluent-probe-" + (Get-Date -Format "MMdd-HHmmss"))
+          try {
+            Copy-Item -LiteralPath $env:OMP_RUNNER_MCP_CONFIG -Destination $privateConfig
+            $env:OMP_LIVE_FLUENT = '1'
+            & $env:OMP_RUNNER_PYTHON scripts/live_mcp_smoke.py --cwd $dir *> "$env:RUNNER_TEMP/omp-probe-$env:GITHUB_RUN_ID.log"
+            if ($LASTEXITCODE) { throw 'Blank probe failed. Review the private runner log.' }
+          } finally {
+            Remove-Item -LiteralPath $privateConfig -ErrorAction SilentlyContinue
+          }

@@ -18,7 +18,7 @@ from typing import Any
 
 SUPPORTED_ANSYS_VERSION = "242"
 VALID_POLICIES = frozenset({"standard", "strict"})
-VALID_TOOL_PROFILES = frozenset({"core", "full"})
+from .tool_profiles import VALID_TOOL_PROFILES
 
 DEFAULT_DISTRIBUTED_POLICY = "standard"
 DEFAULT_DISTRIBUTED_TOOL_PROFILE = "core"
@@ -323,22 +323,28 @@ def resolve_tool_profile(
     return default
 
 
+def profile_environment(cfg: OmpFluentConfig) -> dict[str, str]:
+    """Publish all runtime paths together. The live backend still verifies the profile."""
+    if not cfg.profile_manifest or not cfg.profile_dir:
+        return {}
+    root = Path(cfg.profile_dir).expanduser().resolve()
+    manifest = Path(cfg.profile_manifest).expanduser().resolve()
+    api = root / "api_tree" / "api_objects.json"
+    if not manifest.is_file() or not api.is_file() or not (root / "v242").is_dir():
+        raise ValueError("incomplete v242 runtime profile (manifest, api_tree, v242)")
+    return {"PYFLUENT_CODEGEN_OUTDIR": str(root), "FLUIDS_MCP_API_OBJECTS_PATH": str(api),
+            "PYFLUENT_USE_RUNTIME_PYTHON_CLASSES": "1", "OMP_PYFLUENT_CATALOG_VERSION": SUPPORTED_ANSYS_VERSION,
+            "OMP_PYFLUENT_PROFILE_MANIFEST": str(manifest)}
+
+
 def apply_config_to_environment(cfg: OmpFluentConfig) -> None:
     """Populate MCP runtime env vars from config without overriding explicit values."""
     if cfg.ansys_root:
         os.environ.setdefault("AWP_ROOT242", str(cfg.ansys_root))
     if cfg.license_file:
         os.environ.setdefault("ANSYSLMD_LICENSE_FILE", str(cfg.license_file))
-    if cfg.profile_dir:
-        profile_dir = Path(cfg.profile_dir).expanduser().resolve()
-        os.environ.setdefault("PYFLUENT_CODEGEN_OUTDIR", str(profile_dir))
-        api_objects = profile_dir / "api_tree" / "api_objects.json"
-        if api_objects.is_file():
-            os.environ.setdefault("FLUIDS_MCP_API_OBJECTS_PATH", str(api_objects))
-        os.environ.setdefault("PYFLUENT_USE_RUNTIME_PYTHON_CLASSES", "1")
-        os.environ.setdefault("OMP_PYFLUENT_CATALOG_VERSION", SUPPORTED_ANSYS_VERSION)
-    if cfg.profile_manifest:
-        os.environ.setdefault("OMP_PYFLUENT_PROFILE_MANIFEST", str(cfg.profile_manifest))
+    for key, value in profile_environment(cfg).items():
+        os.environ.setdefault(key, value)
     if cfg.workspace_root:
         os.environ.setdefault("OMP_FLUENT_WORKSPACE", str(cfg.workspace_root))
     for env_name, value in (

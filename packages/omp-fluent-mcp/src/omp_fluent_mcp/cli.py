@@ -9,7 +9,7 @@ from typing import Sequence
 
 from . import __version__
 from ._resources import checks_dir, contracts_dir, data_dir, render_dir
-from .config import DEFAULT_DISTRIBUTED_POLICY, DEFAULT_DISTRIBUTED_TOOL_PROFILE
+from .config import DEFAULT_DISTRIBUTED_POLICY, DEFAULT_DISTRIBUTED_TOOL_PROFILE, VALID_TOOL_PROFILES
 from .setup_cli import build_mcp_config, run_doctor, run_setup
 
 
@@ -45,7 +45,8 @@ def _cmd_setup(args: argparse.Namespace) -> int:
 
 
 def _cmd_doctor(args: argparse.Namespace) -> int:
-    report = run_doctor(config_path=Path(args.config) if args.config else None)
+    report = run_doctor(config_path=Path(args.config) if args.config else None, target=args.target,
+                        handshake=args.handshake, server=args.server)
     if args.as_json:
         print(json.dumps(report, ensure_ascii=False, indent=2))
     else:
@@ -65,10 +66,22 @@ def _cmd_mcp_config(args: argparse.Namespace) -> int:
         config_path=Path(args.config) if args.config else None,
     )
     rendered = json.dumps(doc, ensure_ascii=False, indent=2) + "\n"
+    if args.client == "codex":
+        key, entry = next(iter(doc["mcpServers"].items()))
+        lines = [f"[mcp_servers.{key}]", "command = " + json.dumps(entry["command"], ensure_ascii=False),
+                 "args = " + json.dumps(entry.get("args", []), ensure_ascii=False),
+                 f"[mcp_servers.{key}.env]"]
+        lines.extend(f"{k} = {json.dumps(v, ensure_ascii=False)}" for k, v in entry["env"].items())
+        rendered = "\n".join(lines) + "\n"
     if args.out:
         out_path = Path(args.out).expanduser().resolve()
         out_path.parent.mkdir(parents=True, exist_ok=True)
-        out_path.write_text(rendered, encoding="utf-8")
+        try:
+            with out_path.open("x", encoding="utf-8") as stream:
+                stream.write(rendered)
+        except FileExistsError:
+            print("Existing configuration preserved. Print and merge the service entry.", file=sys.stderr)
+            return 2
         print(f"Wrote MCP config to {out_path}")
     else:
         print(rendered, end="")
@@ -131,7 +144,7 @@ def build_parser() -> argparse.ArgumentParser:
     p_setup.add_argument("--profile-dir", default=None, help="Directory for v242 runtime profile.")
     p_setup.add_argument("--license-file", default=None, help="Optional ANSYSLMD_LICENSE_FILE value.")
     p_setup.add_argument("--policy", choices=("standard", "strict"), default=DEFAULT_DISTRIBUTED_POLICY)
-    p_setup.add_argument("--tool-profile", choices=("core", "full"), default=DEFAULT_DISTRIBUTED_TOOL_PROFILE)
+    p_setup.add_argument("--tool-profile", choices=sorted(VALID_TOOL_PROFILES), default=DEFAULT_DISTRIBUTED_TOOL_PROFILE)
     p_setup.add_argument("--dpf-python", default="", help="Optional DPF venv python executable.")
     p_setup.add_argument("--workbench-python", default="", help="Optional Workbench venv python executable.")
     p_setup.add_argument("--pvpython", default="", help="Optional ParaView pvpython executable.")
@@ -142,15 +155,18 @@ def build_parser() -> argparse.ArgumentParser:
     p_doc = sub.add_parser("doctor", help="Check Ansys v242, license, profile, workspace, and optional extras.")
     p_doc.add_argument("--config", default=None, help="Override config.toml path.")
     p_doc.add_argument("--json", action="store_true", dest="as_json", help="Emit JSON report.")
+    p_doc.add_argument("--target", choices=("live", "offline"), default="live")
+    p_doc.add_argument("--handshake", action="store_true")
+    p_doc.add_argument("--server", choices=("pyfluent-compat", "toolkit"), default="pyfluent-compat")
     p_doc.set_defaults(func=_cmd_doctor)
 
     p_mcp = sub.add_parser("mcp-config", help="Generate client-ready MCP JSON config with absolute paths.")
-    p_mcp.add_argument("--client", choices=("antigravity", "claude", "vscode"), default="antigravity")
+    p_mcp.add_argument("--client", choices=("antigravity", "claude", "vscode", "codex"), default="antigravity")
     p_mcp.add_argument("--server", choices=("pyfluent-compat", "toolkit"), default="pyfluent-compat")
     p_mcp.add_argument("--policy", choices=("standard", "strict"), default=None)
-    p_mcp.add_argument("--tool-profile", choices=("core", "full"), default=None)
+    p_mcp.add_argument("--tool-profile", choices=sorted(VALID_TOOL_PROFILES), default=None)
     p_mcp.add_argument("--config", default=None, help="Override config.toml path.")
-    p_mcp.add_argument("--out", default=None, help="Write JSON to this file instead of stdout.")
+    p_mcp.add_argument("--out", default=None, help="Create a new JSON or Codex TOML file instead of printing.")
     p_mcp.set_defaults(func=_cmd_mcp_config)
 
     p_val = sub.add_parser("validate-run", help="Validate a Fluent run directory.")

@@ -1,0 +1,16 @@
+{
+  "type": "transient",
+  "input": {
+    "steps": [
+      10,
+      20,
+      40
+    ],
+    "end_s": 1,
+    "tau_s": 1
+  },
+  "expected": {
+    "reference.abs_error": 0.004551182526363995,
+    "overall": "UNKNOWN"
+  }
+}

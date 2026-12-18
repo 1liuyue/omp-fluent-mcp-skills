@@ -60,7 +60,7 @@ def _schema_info(generated_root: Path, preferred: str | None) -> tuple[str | Non
 
 
 def _product_version(ansys_root: Path, schema_version: str | None) -> str:
-    match = re.search(r"v(\d{3})", ansys_root.name, flags=re.IGNORECASE)
+    match = re.fullmatch(r"v(\d{3})", ansys_root.name, flags=re.IGNORECASE)
     compact = match.group(1) if match else schema_version
     if compact and len(compact) == 3:
         return f"{int(compact[:2])}.{int(compact[2])}.0"
@@ -171,7 +171,7 @@ def discover_environment(
     profile_manifest: Path | None = None,
 ) -> CompatibilityReport:
     versions = dict(package_versions or installed_package_versions())
-    preferred_match = re.search(r"v(\d{3})", ansys_root.name, flags=re.IGNORECASE)
+    preferred_match = re.fullmatch(r"v(\d{3})", ansys_root.name, flags=re.IGNORECASE)
     preferred = preferred_match.group(1) if preferred_match else None
     schema_version, schema_sp_from_tree = _schema_info(generated_root, preferred)
     product_version = _product_version(ansys_root, schema_version)

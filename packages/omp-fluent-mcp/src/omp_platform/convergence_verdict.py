@@ -98,19 +98,22 @@ def _read_transcript(
     path: str | Path, byte_offset: int = 0
 ) -> tuple[str, dict[str, Any]]:
     resolved = Path(path).expanduser().resolve()
-    raw = resolved.read_bytes()
+    length = resolved.stat().st_size
     if (
         isinstance(byte_offset, bool)
         or not isinstance(byte_offset, int)
         or byte_offset < 0
-        or byte_offset > len(raw)
+        or byte_offset > length
     ):
-        raise ValueError(f"byte_offset {byte_offset!r} outside transcript length {len(raw)}")
-    text, encoding = decode_transcript_bytes(raw[byte_offset:])
+        raise ValueError(f"byte_offset {byte_offset!r} outside transcript length {length}")
+    with resolved.open("rb") as handle:
+        handle.seek(byte_offset)
+        raw = handle.read(length - byte_offset)
+    text, encoding = decode_transcript_bytes(raw)
     return text, {
         "path": str(resolved),
         "start_byte": byte_offset,
-        "end_byte": len(raw),
+        "end_byte": byte_offset + len(raw),
         "encoding": encoding,
     }
 

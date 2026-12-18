@@ -1,0 +1,20 @@
+{
+  "type": "channel",
+  "input": {
+    "gap_m": 0.02,
+    "mean_m_s": 0.1,
+    "length_m": 1,
+    "mu_Pa_s": 0.001,
+    "strips": [
+      8,
+      16,
+      32
+    ]
+  },
+  "expected": {
+    "reference.dp_Pa": 3,
+    "gci.apparent_order_p": 2,
+    "gci.phi_ext_21": 0.1,
+    "applicability": "MONOTONIC"
+  }
+}

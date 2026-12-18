@@ -207,6 +207,14 @@ class _RunHarness(unittest.TestCase):
         self._tmp.cleanup()
 
     def make(self, *, strict_validate: bool = False, **kwargs) -> GuardedFluentRun:
+        # Synthetic inputs are confined to this temporary mock solver test.
+        manifest = self.tmp_path / "mock-profile.json"
+        manifest.write_text(json.dumps({
+            "profile_id": "unit-test", "source": {"service_pack": 0, "product_version": "24.2.0"},
+            "fingerprint": {"profile": "a" * 64}, "mutations_allowed": True,
+            "verification": {"mock": "PASS"},
+        }), encoding="utf-8")
+        kwargs.setdefault("profile_manifest", manifest)
         return GuardedFluentRun(
             self.run_dir,
             mode="resume",

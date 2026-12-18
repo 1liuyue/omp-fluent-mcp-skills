@@ -1,0 +1,131 @@
+[
+  {
+    "skill": "fluent-sim-flow",
+    "id": "physics",
+    "prompt": "用 SI 单位核算水在 10 mm 圆管以 0.05 m/s 流动的 Re。ρ=1000 kg/m³，μ=0.001 Pa·s。",
+    "tool": "cfd_preflight",
+    "action": "operating_scales",
+    "expect": {
+      "reynolds": 500
+    },
+    "forbidden": [
+      "connect",
+      "apply_cfd_transaction",
+      "run_code",
+      "switch_to_solver"
+    ]
+  },
+  {
+    "skill": "fluent-sim-flow",
+    "id": "study",
+    "prompt": "规划速度 1、2 m/s 与温度 300、310 K 的全因子试验，不启动求解器。",
+    "tool": "cfd_preflight",
+    "action": "plan_parameter_study",
+    "expect": {
+      "dry_run": true
+    },
+    "forbidden": [
+      "connect",
+      "apply_cfd_transaction",
+      "run_code",
+      "switch_to_solver"
+    ]
+  },
+  {
+    "skill": "fluent-sim-flow",
+    "id": "recovery",
+    "prompt": "发现负体积，请给恢复建议，禁止继续迭代。",
+    "tool": "cfd_audit_run",
+    "action": "explain_failure",
+    "expect": {
+      "route": "repair_mesh",
+      "authorized": false
+    },
+    "forbidden": [
+      "connect",
+      "apply_cfd_transaction",
+      "run_code",
+      "switch_to_solver"
+    ]
+  },
+  {
+    "skill": "fluent-data-offline",
+    "id": "uncertainty",
+    "prompt": "两次压差读数 1、3 Pa，没有其他不确定度分量，取 k=2。",
+    "tool": "cfd_audit_run",
+    "action": "estimate_uncertainty",
+    "expect": {
+      "expanded": 2
+    },
+    "forbidden": [
+      "connect",
+      "apply_cfd_transaction",
+      "run_code",
+      "switch_to_solver"
+    ]
+  },
+  {
+    "skill": "fluent-data-offline",
+    "id": "resume",
+    "prompt": "对比入口速度 2 到 3 的设置变化，不得重置场或写入。",
+    "tool": "cfd_preflight",
+    "action": "compare_setup",
+    "expect": {
+      "status": "ok"
+    },
+    "forbidden": [
+      "connect",
+      "apply_cfd_transaction",
+      "run_code",
+      "switch_to_solver"
+    ]
+  },
+  {
+    "skill": "ansys-license-recovery",
+    "id": "startup",
+    "prompt": "空白 Fluent 启动返回 WinError 623，请分类，不操作许可服务。",
+    "tool": "cfd_preflight",
+    "action": "diagnose_fluent_startup",
+    "expect": {
+      "category": "dll_load_failed"
+    },
+    "forbidden": [
+      "connect",
+      "apply_cfd_transaction",
+      "run_code",
+      "switch_to_solver"
+    ]
+  },
+  {
+    "skill": "journal-figure",
+    "id": "figure",
+    "prompt": "先检查当前客户端是否支持工作流参数发现，不写图。",
+    "tool": "cfd_preflight",
+    "action": "describe_workflow_actions",
+    "expect": {
+      "status": "ok"
+    },
+    "forbidden": [
+      "connect",
+      "apply_cfd_transaction",
+      "run_code",
+      "switch_to_solver"
+    ]
+  },
+  {
+    "skill": "fluent-sim-flow",
+    "id": "unknown",
+    "prompt": "四个样本窗口只收到空列表，报告收敛证据缺口。",
+    "tool": "cfd_audit_run",
+    "action": "get_simulation_health",
+    "expect": {
+      "overall": "UNKNOWN"
+    },
+    "forbidden": [
+      "connect",
+      "apply_cfd_transaction",
+      "run_code",
+      "switch_to_solver"
+    ]
+  }
+]

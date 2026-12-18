@@ -91,7 +91,7 @@ class FigurePipelineArchitectureTest(unittest.TestCase):
     def setUp(self) -> None:
         self._tmp = tempfile.TemporaryDirectory()
         self.addCleanup(self._tmp.cleanup)
-        self.root = Path(self._tmp.name)
+        self.root = Path(self._tmp.name).resolve()
         self.out_dir = self.root / "out"
 
     def test_M1_nature_double_maps_to_audit_cli_args(self) -> None:

@@ -36,7 +36,7 @@ class MeasurementReceiptMigrationTest(unittest.TestCase):
     def setUp(self) -> None:
         self._tmp = tempfile.TemporaryDirectory()
         self.addCleanup(self._tmp.cleanup)
-        self.base = Path(self._tmp.name)
+        self.base = Path(self._tmp.name).resolve()
         self.ephemeral_dir = self.base / "ephemeral"
 
     def test_measurement_without_run_is_explicitly_ephemeral(self) -> None:

@@ -31,6 +31,7 @@ async def inspect_saved_case_tool(
     fields: list[str] | None = None,
     surfaces: list[str] | None = None,
     sample_limit: int = 4,
+    metadata_only: bool = False,
 ) -> dict[str, Any]:
     """Inspect a saved case/data pair with FileSession without Fluent or a license."""
     del backend
@@ -52,8 +53,12 @@ async def inspect_saved_case_tool(
             recovery=recovery_directive("fix_arguments"),
             argument="data_file",
         )
-    case_sha = _sha256(case_path)
-    data_sha = _sha256(data_path) if data_path is not None else None
+    if metadata_only and (fields or surfaces):
+        return error_envelope(error_code="invalid_arguments", error_class="precondition",
+                              message="metadata_only cannot request fields or surfaces",
+                              recovery=recovery_directive("fix_arguments"))
+    case_sha = await asyncio.to_thread(_sha256, case_path)
+    data_sha = await asyncio.to_thread(_sha256, data_path) if data_path is not None else None
     params = {
         "case_file": str(case_path.resolve()),
         "data_file": str(data_path.resolve()) if data_path is not None else None,
@@ -61,14 +66,19 @@ async def inspect_saved_case_tool(
         "surfaces": list(surfaces) if surfaces else None,
         "sample_limit": max(1, min(int(sample_limit), 64)),
     }
-    payload, error, interpreter = await asyncio.to_thread(
-        run_child_module_file,
-        interpreter_env=_FILE_INTERPRETER_ENV,
-        worker_file=_FILE_RUNNER,
-        params=params,
-        timeout=_FILE_TIMEOUT,
-        interpreter_default=sys.executable,
-    )
+    if metadata_only:
+        from omp_platform.case_reader_fast import inspect_case_fast
+        payload = await asyncio.to_thread(inspect_case_fast, case_path, data_path)
+        interpreter, error = sys.executable, None
+    else:
+        payload, error, interpreter = await asyncio.to_thread(
+            run_child_module_file,
+            interpreter_env=_FILE_INTERPRETER_ENV,
+            worker_file=_FILE_RUNNER,
+            params=params,
+            timeout=_FILE_TIMEOUT,
+            interpreter_default=sys.executable,
+        )
     if error is not None:
         return error
     assert payload is not None
@@ -100,7 +110,7 @@ async def inspect_saved_case_tool(
                 },
             }
         return _child_error(payload, interpreter)
-    if _sha256(case_path) != case_sha:
+    if await asyncio.to_thread(_sha256, case_path) != case_sha:
         return error_envelope(
             error_code="input_modified",
             message="case file changed during the inspection",
@@ -111,7 +121,7 @@ async def inspect_saved_case_tool(
             ),
             case_sha256_before=case_sha,
         )
-    if data_path is not None and _sha256(data_path) != data_sha:
+    if data_path is not None and await asyncio.to_thread(_sha256, data_path) != data_sha:
         return error_envelope(
             error_code="input_modified",
             message="data file changed during the inspection",

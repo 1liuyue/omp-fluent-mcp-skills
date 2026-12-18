@@ -342,18 +342,22 @@ class SimDashboardServerTest(unittest.TestCase):
             self.assertEqual(status_esc, 404)
 
     def test_runs_api_and_detail_payload(self):
-        status, _, body = _DummyHandler.dispatch(self.handler_cls, "/api/runs")
-        self.assertEqual(status, 200)
-        runs = json.loads(body.decode("utf-8"))["runs"]
-        self.assertGreaterEqual(len(runs), 1)
-        first = runs[0]
-        status_d, _, body_d = _DummyHandler.dispatch(
-            self.handler_cls, f"/api/runs/{first['project']}/{first['run_id']}"
-        )
-        self.assertEqual(status_d, 200)
-        detail = json.loads(body_d.decode("utf-8"))
-        self.assertEqual(detail["run_id"], first["run_id"])
-        self.assertTrue(detail["fingerprint"])
+        with tempfile.TemporaryDirectory() as tmp:
+            base = Path(tmp)
+            _make_new_layout_run(base, "demo", "fixture")
+            handler = srv.make_handler(base, srv.WEB_DIR)
+            status, _, body = _DummyHandler.dispatch(handler, "/api/runs")
+            self.assertEqual(status, 200)
+            runs = json.loads(body.decode("utf-8"))["runs"]
+            self.assertGreaterEqual(len(runs), 1)
+            first = runs[0]
+            status_d, _, body_d = _DummyHandler.dispatch(
+                handler, f"/api/runs/{first['project']}/{first['run_id']}"
+            )
+            self.assertEqual(status_d, 200)
+            detail = json.loads(body_d.decode("utf-8"))
+            self.assertEqual(detail["run_id"], first["run_id"])
+            self.assertTrue(detail["fingerprint"])
 
     def test_blocks_path_traversal_and_server_info(self):
         for bad in ("/api/artifact?path=../AGENTS.md", "/api/artifact?path=projects/server-info.txt"):

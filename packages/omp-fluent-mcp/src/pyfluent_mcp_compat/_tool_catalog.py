@@ -349,7 +349,7 @@ CATALOG: tuple[ToolCatalogEntry, ...] = (
     ToolCatalogEntry(name="inspect_saved_case",
     description=(
         "Inspect a saved .cas.h5/.dat.h5 pair offline with FileSession: surfaces, scalar/vector fields, "
-        "global ranges and bounded samples. Never launches Fluent or checks out a license. Side effects: "
+        "global ranges and bounded samples. Set metadata_only=true for CaseFile/DataFile without field samples. Never launches Fluent or checks out a license. Side effects: "
         "spawns a child interpreter and reads the input files; verifies inputs unchanged."
     ),
     handler_ref="adapter_file:inspect_saved_case_tool",
@@ -871,6 +871,9 @@ CATALOG: tuple[ToolCatalogEntry, ...] = (
     ),
     ToolCatalogEntry(name="cfd_preflight",
     description=(
+        "Use describe_workflow_actions for workflow parameters including plan_simulation, "
+        "validate_simulation_plan, operating_scales, diagnose_fluent_startup, compare_setup, "
+        "plan_parameter_study and estimate_simulation_cost. inspect_case_fast for metadata. "
         "High-cohesion L0-L2 offline preflight dispatcher: convert_operating_point, audit_step_geometry, "
         "physics_oracle_check, query_pitfalls, preflight_resources, and run_bundle. run_bundle writes "
         "derived/preflight_bundle.json and fails closed on blockers. Offline."
@@ -888,6 +891,9 @@ CATALOG: tuple[ToolCatalogEntry, ...] = (
     ),
     ToolCatalogEntry(name="cfd_audit_run",
     description=(
+        "Use get_simulation_health, get_convergence_report, generate_simulation_report, next_step, "
+        "grid_study, explain_failure, estimate_uncertainty, compare_runs, query_simulation_history "
+        "with supplied evidence (see cfd_preflight.describe_workflow_actions). "
         "High-cohesion L3-L4a offline run audit & pitfall flywheel dispatcher: autopilot_evaluate, "
         "audit_monitor_out, validate_vs_field, audit_yplus_distribution, compute_gci_sensitivity, "
         "distill_pitfall. Offline. Side effects: dispatches offline audits; optional writes to the "
@@ -908,7 +914,7 @@ CATALOG: tuple[ToolCatalogEntry, ...] = (
     ToolCatalogEntry(name="cfd_audit_figure",
     description=(
         "High-cohesion L4b figure audit & closed-loop publication figure composition dispatcher: "
-        "audit_figure_vision, compose_publication_figure. Offline. Side effects: dispatches the audit "
+        "audit_figure_vision, compose_publication_figure, render_figure_suite (specs, run_dir). Offline. Side effects: dispatches the audit "
         "and the closed-loop composition; optional writes of figures under out_dir."
     ),
     handler_ref="tool_workflow:cfd_audit_figure_tool",
@@ -939,7 +945,9 @@ CATALOG: tuple[ToolCatalogEntry, ...] = (
     ),
     ToolCatalogEntry(name="apply_cfd_transaction",
     description=(
-        "Run one Approved Transaction: requires run_dir, step_id, capability, "
+        "dry_run=true validates the request shape without solver contact or grant. "
+          "Pass returned preview_sha256 unchanged on execution to reject stale parameters. "
+          "Run one Approved Transaction: requires run_dir, step_id, capability, "
         "patch_code, idempotency_key and an expected readback or verification probe. "
         "Validates, arms a checkpoint, applies the patch, checks strict readback and "
         "bounded verification iterations (<=200), then commits or rolls back on "

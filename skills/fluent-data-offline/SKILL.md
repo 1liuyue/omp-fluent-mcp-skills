@@ -24,3 +24,7 @@ Use this skill for standalone data work. For full meshing/solving lifecycles or 
 ## Reference
 
 Read [references/data-and-offline.md](references/data-and-offline.md) for exact PyFluent API patterns, `Reduction` operator boundaries, and HDF5 CFF layout notes.
+
+## Tested requests and boundaries
+
+Read [workflow examples](references/workflow-examples.md) for executable calls. Check the current tool schema and return UNKNOWN for missing evidence. A read-only request never authorizes a live write. Escalate out-of-scope operations instead of silently changing modes.

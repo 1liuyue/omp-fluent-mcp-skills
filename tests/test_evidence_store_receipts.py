@@ -52,7 +52,7 @@ class CommitReceiptTest(unittest.TestCase):
     def setUp(self) -> None:
         self._tmp = tempfile.TemporaryDirectory()
         self.addCleanup(self._tmp.cleanup)
-        self.base = Path(self._tmp.name)
+        self.base = Path(self._tmp.name).resolve()
         self.run_dir = _init(self.base)
         self.store = RunArtifactStore(self.run_dir)
 
@@ -227,7 +227,7 @@ class AtomicBootstrapTest(unittest.TestCase):
     def setUp(self) -> None:
         self._tmp = tempfile.TemporaryDirectory()
         self.addCleanup(self._tmp.cleanup)
-        self.base = Path(self._tmp.name)
+        self.base = Path(self._tmp.name).resolve()
 
     def test_new_run_has_six_control_files_and_readme_without_temp_residue(self) -> None:
         run_dir = self.base / "run"

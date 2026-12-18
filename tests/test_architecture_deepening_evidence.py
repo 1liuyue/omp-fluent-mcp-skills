@@ -291,8 +291,16 @@ class M18RuntimeGatePropagationTests(unittest.TestCase):
 
     def test_M18_baseline_blocker_degrades_downstream_without_structural_conflict(self) -> None:
         run_dir = self.base / "run"
+        # Synthetic inputs are confined to this temporary mock solver test.
+        manifest = self.base / "mock-profile.json"
+        manifest.write_text(json.dumps({
+            "profile_id": "unit-test", "source": {"service_pack": 0, "product_version": "24.2.0"},
+            "fingerprint": {"profile": "a" * 64}, "mutations_allowed": True,
+            "verification": {"mock": "PASS"},
+        }), encoding="utf-8")
         guarded = GuardedFluentRun(
             run_dir,
+            profile_manifest=manifest,
             mode="resume",
             decision="M18 upstream preflight blocker propagation",
             inputs={"case": self.source},

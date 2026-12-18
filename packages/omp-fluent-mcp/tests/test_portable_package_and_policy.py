@@ -146,7 +146,7 @@ class ConfigAndSetupCLITests(unittest.TestCase):
             self.assertIn("not a valid Ansys v242", reason)
     def test_resolution_reads_config_path_and_precedence(self) -> None:
         with tempfile.TemporaryDirectory() as td:
-            base = Path(td)
+            base = Path(td).resolve()
             cfg_path = base / "config.toml"
             save_config(
                 OmpFluentConfig(
@@ -161,6 +161,10 @@ class ConfigAndSetupCLITests(unittest.TestCase):
                 ),
                 cfg_path,
             )
+            (base / "profile" / "v242").mkdir(parents=True)
+            (base / "profile" / "api_tree").mkdir()
+            for name in ("profile-manifest.json", "api_tree/api_objects.json"):
+                (base / "profile" / name).write_text("{}", encoding="utf-8")
             env_clear = {
                 key: value
                 for key, value in os.environ.items()

@@ -3,10 +3,14 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from pyfluent_mcp_compat.discovery import _runtime_profile, discover_environment
+from pyfluent_mcp_compat.discovery import _product_version, _runtime_profile, discover_environment
 
 
 class EnvironmentDiscoveryTests(unittest.TestCase):
+    def test_ignore_embedded_digits_in_temp_directory(self):
+        self.assertEqual(_product_version(Path("tmpv619ab"), "242"), "24.2.0")
+        self.assertEqual(_product_version(Path("v251"), "242"), "25.1.0")
+
     def test_local_v242_sp0_is_compared_to_generated_sp5_schema(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)

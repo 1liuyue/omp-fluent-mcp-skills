@@ -2,3 +2,11 @@
 # so recorded SHA-256 digests do not drift on LF/CRLF conversion.
 *.step -text
 *.STEP -text
+
+# Freeze bytes for the version-bound contracts and public fixtures.
+.omp/skills/fluent-sim-flow/references/*.md text eol=lf
+packages/omp-fluent-mcp/src/omp_platform/data/contracts/*.md text eol=lf
+**/expected-tools.json text eol=lf
+demo/**/*.json text eol=lf
+demo/**/*.csv text eol=lf
+benchmarks/**/*.json text eol=lf

@@ -24,3 +24,5 @@ Use this skill for standalone data work. For formal solves, setup/mesh mutations
 ## Reference
 
 Read [references/data-and-offline.md](references/data-and-offline.md) for exact PyFluent API patterns, `Reduction` operator boundaries, and zero-license reader capabilities.
+
+See [tested offline calls](examples/workflow-examples.md) when the client needs concrete request examples.

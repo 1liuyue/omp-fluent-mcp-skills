@@ -20,10 +20,14 @@ Build truthful, colorblind-safe figures sized to the exact target column width b
    - **Complete when:** the recipe declares colormap, scale, discrete levels, units, uncertainty basis, and publisher geometry.
 
 3. **Render bare assets and compose the figure**
-   - Render 3D oblique/wall/stack assets offline via MCP `render_case_figure` (`show_scalar_bar: false` for bare 3D panels mounted inside a composite figure), then compose and audit via MCP `cfd_audit_figure` (`action="compose"` or `"full_pipeline"`).
+   - Render 3D oblique/wall/stack assets offline via MCP `render_case_figure` (`show_scalar_bar: false` for bare 3D panels mounted inside a composite figure), then compose and audit via MCP `cfd_audit_figure` (`action="compose_publication_figure"` or `action="render_figure_suite"`).
    - **Complete when:** all required 3D assets and `.npz` slices exist and the composed figure matches the chosen archetype without touching source case/data files (`source_flowfield_untouched=true`).
 
 4. **Run 4-Pass audit, vision critique, and §9 acceptance**
    - Run MCP `cfd_audit_figure` (`audit_figure_vision` + publisher DPI/BBox/PDF-size/CVD audit) and inspect native-DPI crops at 100% against [§9](references/journal-standards.md#9-acceptance-checklist-judgement-recorded-before-submission).
    - Record per-figure non-`receipt-only` visual acceptance in `qa/acceptance.json` and confirm `submission_ready=true`.
    - **Complete when:** all automated audits and acceptance checks pass (`EVIDENCE-COMPLETE`); a named human approver is required for `PASS`.
+
+## Tested requests and boundaries
+
+Read [workflow examples](references/workflow-examples.md) for executable calls. Check the current tool schema and return UNKNOWN for missing evidence. A read-only request never authorizes a live write. Escalate out-of-scope operations instead of silently changing modes.

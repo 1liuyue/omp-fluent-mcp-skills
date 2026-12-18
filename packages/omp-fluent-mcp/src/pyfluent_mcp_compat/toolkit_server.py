@@ -19,6 +19,7 @@ from pathlib import Path
 
 from fastmcp import FastMCP
 
+from ._stdio import run_stdio
 from .sop_tools import ensure_workspace_on_path
 
 ensure_workspace_on_path()
@@ -135,7 +136,7 @@ def launcher(argv: list[str] | None = None) -> None:
     args = _parser().parse_args(argv)
     server = create_toolkit_server()
     if args.transport == "stdio":
-        server.run(transport="stdio")
+        run_stdio(server)
     else:
         server.run(transport="http", host=args.host, port=args.port)
 
