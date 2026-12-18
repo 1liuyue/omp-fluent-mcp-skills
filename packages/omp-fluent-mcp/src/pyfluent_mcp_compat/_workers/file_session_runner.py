@@ -11,6 +11,8 @@ from typing import Any
 
 import numpy as np
 
+from pyfluent_mcp_compat.serialization import finite_stats, sample_rows
+
 try:
     from ._protocol import run_worker_main
 except ImportError:  # direct file execution
@@ -70,23 +72,12 @@ def _safe(value: Any) -> Any:
 
 
 def _stats(values: Any) -> dict[str, Any]:
-    array = np.asarray(values)
-    numeric = array.dtype.kind in "fc"
-    finite = array[np.isfinite(array)] if numeric else array
-    return {
-        "count": int(array.size),
-        "finite_count": int(finite.size),
-        "nan_count": int(np.isnan(array).sum()) if numeric else 0,
-        "inf_count": int(np.isinf(array).sum()) if numeric else 0,
-        "min": _safe(float(np.min(finite))) if finite.size else None,
-        "max": _safe(float(np.max(finite))) if finite.size else None,
-        "mean": _safe(float(np.mean(finite))) if finite.size else None,
-    }
+    return finite_stats(np.asarray(values))
 
 
 def _sample(values: Any, limit: int) -> dict[str, Any]:
     array = np.asarray(values)
-    flat = array.reshape(-1)[:limit]
+    flat = array.flat[:limit]
     return {
         "sample": _safe(flat.tolist()),
         "sample_indices": list(range(len(flat))),
@@ -117,7 +108,7 @@ def _field_result(
                     f"component_{index}": _stats(array[:, index])
                     for index in range(array.shape[1])
                 },
-                **_sample(array, limit),
+                **sample_rows(array, limit),
             }
         else:
             entry[str(key)] = {

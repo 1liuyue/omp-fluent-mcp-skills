@@ -31,6 +31,11 @@ from .error_receipt import error_envelope, recovery_directive
 from .upstream import arm_solver_adoption, is_detached
 
 
+def _file_info(path: Path) -> tuple[int, str]:
+    with path.open("rb") as stream:
+        return path.stat().st_size, hashlib.file_digest(stream, "sha256").hexdigest()
+
+
 def _path_probe_error(exc: BaseException) -> dict[str, Any]:
     return {
         "type": type(exc).__name__,
@@ -77,15 +82,15 @@ class SnapshotResilienceMixin:
                 version = jsonable(snapshot.fluent_version)
             finally:
                 snapshot.close()
-            data = Path(saved).read_bytes()
+            size, digest = _file_info(Path(saved))
             return {
                 "status": "ok",
                 "action": "capture",
                 "out_file": str(saved),
                 "source": "session",
                 "fluent_version": version,
-                "size": len(data),
-                "sha256": hashlib.sha256(data).hexdigest(),
+                "size": size,
+                "sha256": digest,
             }
 
         try:
@@ -235,9 +240,9 @@ class SnapshotResilienceMixin:
                 self._journal_state = None
                 path = Path(state.get("file_name", ""))
                 if path.is_file():
-                    data = path.read_bytes()
+                    size, digest = _file_info(path)
                     state.update(
-                        {"size": len(data), "sha256": hashlib.sha256(data).hexdigest()}
+                        {"size": size, "sha256": digest}
                     )
                 return {"status": "ok", "action": "stop", **state}
 
