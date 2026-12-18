@@ -73,21 +73,23 @@ $env:OMP_LIVE_FLUENT = "1"
 
 ### 2.4 按 demo/stack_fluid_domain.STEP 等比例缩小（1:50）的 FreeCAD MCP 模型与稳态 CFD 实测（2026-12-18）
 
-- 建模：FreeCAD 26.3 GUI + FreeCADMCP XML-RPC（`127.0.0.1:9875`，本机回环；owned 进程，完成后关闭并释放端口）。
+- 可复现入口：`demo/examples/stack_small_1to50.json`、`demo/scripts/stack_small_model.py`、`demo/scripts/stack_small_cfd.py`（详见 `demo/README.md` 与 `demo/scripts/README.md`）。
+- 建模：FreeCAD 26.3 GUI + FreeCADMCP XML-RPC（`127.0.0.1:9875`，本机回环；owned 进程，完成后关闭并释放端口；见 `docs/tools/freecad-mcp.md`）。
   - 源文件：`demo/stack_fluid_domain.STEP`（只读，sha256 `b83f1c8d…e54dac8e`）；FreeCAD 导入后原 bbox 约 `(-28…3.87) × (-12.7…170) × (-3.9…13) m`。
   - 缩放：`Shape.scale(0.02)` 均匀 1:50；单一有效实体，17 faces / 1 solid，体积 0.10552 m³，bbox `-560…78 × -254…3400 × -78…260 mm`。
   - 产物：`demo/stack_chimney_small_1to50.step`（20,565 B，sha256 `78857ff5…45cc439`）、`demo/stack_chimney_small_1to50.FCStd`（12,013 B，sha256 `752f1f0e…2401e1e`）。
 - 网格（Fluent Meshing 2024 R2，Watertight Geometry，LengthUnit mm，1 core，poly-hexcore，surface MinSize 6 / MaxSize 16 mm，2 BL layers；`CadImportOptions.OneZonePer=Face` 保留 17 个 CAD 面区）：
-  - 输出：`projects/sandbox/runs/stack-small-cfd-20261217T160311Z/case/stack_small.msh.h5`（9,384,534 B，sha256 `e2063cbb…781f5a`）。
-  - 审计：**78,646 cells**，17 boundary face zones；识别入口 `…-1.7`（x=-0.56 m 平面，面积 0.067006 m²，对应原型 F07 167.515 m²/2500）与出口 `…-1.4`（y=3.4 m 顶面，面积 0.018780 m²）。
+  - 输出：`projects/sandbox/runs/demo-stack-small-20261218T013641Z/case/stack_small.msh.h5`（9,606,992 B，sha256 `caac5ff8…`）。
+  - 审计：**78,646 cells**、243,750 nodes、17 boundary face zones；识别入口 `…-1.7`（x=-0.56 m 平面，面积 0.067006 m²）与出口 `…-1.4`（y=3.4 m 顶面，面积 0.018780 m²）；面积检查通过（入口误差 0，出口误差 1.76e-5 < 2%）。
 - 边界条件与模型（按 `demo/test.md`，施加于 1:50 几何）：净烟气 ρ=1.16 kg/m³、μ=1.72e-5 Pa·s；入口 velocity-inlet 6.75 m/s（I=5%，Dh=0.2395 m）；出口 pressure-outlet 0 Pa 表压（backflow I=5%，Dh=0.156 m）；其余 wall 无滑移；SST k-omega；steady。
-- 求解与核验：
-  - 迭代：80 步 first-order 预热 + 300 步 second-order SIMPLE + 1000 步 second-order SIMPLEC，共 1380 步。
-  - 最终 scaled residuals：continuity `9.892e-4`、x-vel `1.859e-6`、y-vel `2.737e-6`、z-vel `1.343e-6`、k `7.905e-6`、omega `7.047e-6`（max ≤ 1e-3，达标）。
-  - 质量守恒（Flux Report）：入口 `+0.524657 kg/s`、出口 `-0.524658 kg/s`、净差 `-8.75e-7 kg/s`，相对不平衡 `1.68e-6`（0.00017%）。
+- 相似性口径（`similarity_mode=geometric-only`）：仅几何 1:50，入口速度沿用原型 6.75 m/s；`Re_prototype=5.45e6`（Dh_proto=11.975 m），`Re_model=1.09e5`（Dh_model=0.2395 m），低约 50 倍，非动力相似；脚本提供 `reynolds-matched` 选项（需要入口速度 337.5 m/s，会警告高马赫数，本次未运行）。
+- 求解与核验（light-policy run，`init-run --policy-mode standard`；`light_audit` 返回 `policy_mode=standard`、`record_status=light-observed-only`、`verification=unverified-observed-only`、`mismatches=[]`）：
+  - 迭代：80 步 first-order 预热 + 300 步 second-order SIMPLE + 1000 步 second-order SIMPLEC，共 1380 步；求解历史记录在 summary 的 `solver_history`（含 SIMPLE→SIMPLEC 切换与 checkpoint）。
+  - 最终 scaled residuals：continuity `9.917e-4`、x-vel `1.903e-6`、y-vel `3.134e-6`、z-vel `1.512e-6`、k `8.618e-6`、omega `7.216e-6`（max ≤ 1e-3，达标）。
+  - 质量守恒（Flux Report）：入口 `+0.524657 kg/s`、出口 `-0.524658 kg/s`、净差 `-1.39e-6 kg/s`，相对不平衡 `2.65e-6`（0.00027%）。
   - 截面速度（scaled y / prototype y）：0.7/35 m 平均 25.21 m/s（max 38.15）；1.2/60 m 平均 23.43（max 32.57）；2.0/100 m 平均 23.03（max 29.93）；2.8/140 m 平均 22.83（max 28.34）；各截面 212–223 个面心点。
-  - 输出：`case/stack_small_converged.cas.h5`（sha256 `be3089b3…10510a`）、`stack_small_converged.dat.h5`（sha256 `70281103…705c2`）、`derived/simulation_summary_final.json`、`derived/sections_final.npz`、`figures_final/velocity_sec_y{070,120,200,280}.png` 与 `velocity_sections_combined.png`。
-- 限制（非正式 PASS）：仅几何 1:50，入口速度沿用原型 6.75 m/s（Re 降低约 50 倍，非动力相似）；78k 单元粗网格、2 层边界层、无能量方程；出口面网格面积较 CAD 小约 1.7%；结果为 demo 数值验证，不作 grid-independence 或 Physical PASS。
+  - 输出：`case/stack_small_converged.cas.h5`（9,801,547 B，sha256 `8aed890b…`）、`stack_small_converged.dat.h5`（11,153,801 B，sha256 `ec265611…`）、`derived/simulation_summary.json`（sha256 `21f92704…`）、`derived/run_config.json`（sha256 `5b72d21d…`）、`derived/sections.npz`、`figures/velocity_sec_y{070,120,200,280}.png` 与 `velocity_sections_combined.png`（5 张图均非空，已复制到 `demo/assets/velocity_sections_combined.png`）。
+- 限制（非正式 PASS）：默认 geometric-only 非动力相似；78k 单元粗网格、2 层边界层、无能量方程；结果为 demo 数值验证，不作 grid-independence 或 Physical PASS。
 
 ## 3. 目标机（另一台 v242 机器）验收步骤
 
@@ -100,5 +102,6 @@ $env:OMP_LIVE_FLUENT = "1"
 
 - CI `.github/workflows/guardrails.yml`：`static` 与 `offline-tests` 两个 job 均通过（PR #43/#44 之后）。
 - 本地静态门禁：`scripts/check_all.py --group static --fast` → **9/9 PASS**（`demo/` 已安置原根目录素材，`layout-audit` 通过）。
-- 本地离线契约测试（干净 venv 无第三方依赖）：`tests/test_scenario_dsl.py`、`tests/test_workspace_tools.py`、`tests/test_preflight_resolution.py`、`packages/omp-fluent-mcp/tests/test_package_isolation.py`、`packages/omp-fluent-mcp/tests/test_light_audit.py`、`tests/test_skills_pack_contract.py`。
+- 本地离线契约测试（干净 venv 无第三方依赖）：`tests/test_scenario_dsl.py`、`tests/test_workspace_tools.py`、`tests/test_preflight_resolution.py`、`packages/omp-fluent-mcp/tests/test_package_isolation.py`、`packages/omp-fluent-mcp/tests/test_light_audit.py`、`packages/omp-fluent-mcp/tests/test_setting_probe.py`、`tests/test_skills_pack_contract.py`、`tests/test_demo_stack_small.py`。
 - `verify_recovery.py`：864/864 cases PASS。
+- 新增/更新的演示与测试：`demo/examples/stack_small_1to50.json`、`demo/scripts/stack_small_cfd.py`、`demo/scripts/stack_small_model.py`、`demo/scripts/freecad_mcp.py`、`tests/test_demo_stack_small.py`、`packages/omp-fluent-mcp/tests/test_run_code_error_semantics.py`。
