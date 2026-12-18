@@ -88,7 +88,7 @@ def _data_rows(index_path: Path) -> list[str]:
 class HumanSummaryTest(unittest.TestCase):
     def setUp(self) -> None:
         self._tmp = tempfile.TemporaryDirectory()
-        self.base = Path(self._tmp.name)
+        self.base = Path(self._tmp.name).resolve()
 
     def tearDown(self) -> None:
         self._tmp.cleanup()
@@ -223,7 +223,7 @@ class CanonicalClosureDisplayTest(unittest.TestCase):
 
     def setUp(self) -> None:
         self._tmp = tempfile.TemporaryDirectory()
-        self.base = Path(self._tmp.name)
+        self.base = Path(self._tmp.name).resolve()
         self.run_dir = self.base / "case80-solve-1213-0520"
         init_run(self.run_dir, mode="resume", decision="canonical closure display")
         self.store = RunArtifactStore(self.run_dir)
@@ -268,7 +268,7 @@ class CanonicalClosureDisplayTest(unittest.TestCase):
 class RunIndexTest(unittest.TestCase):
     def setUp(self) -> None:
         self._tmp = tempfile.TemporaryDirectory()
-        self.base = Path(self._tmp.name)
+        self.base = Path(self._tmp.name).resolve()
         self.runs_dir = self.base / "projects" / "demo" / "runs"
         self.runs_dir.mkdir(parents=True)
         self.legacy = _legacy_run(
@@ -371,7 +371,7 @@ class RunIndexTest(unittest.TestCase):
 class RefreshHumanViewsTest(unittest.TestCase):
     def setUp(self) -> None:
         self._tmp = tempfile.TemporaryDirectory()
-        self.base = Path(self._tmp.name)
+        self.base = Path(self._tmp.name).resolve()
         self.runs_dir = self.base / "projects" / "demo" / "runs"
         self.runs_dir.mkdir(parents=True)
         self.run_dir = _new_run(

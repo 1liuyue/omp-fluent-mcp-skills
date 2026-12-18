@@ -144,7 +144,7 @@ class EvidenceStoreClosureTest(unittest.TestCase):
     def setUp(self) -> None:
         self._tmp = tempfile.TemporaryDirectory()
         self.addCleanup(self._tmp.cleanup)
-        self.base = Path(self._tmp.name)
+        self.base = Path(self._tmp.name).resolve()
         self.run_dir = self.base / "run"
         init_run(self.run_dir, mode="post-only", decision="evidence store closure")
         self.ephemeral = self.base / "ephemeral"

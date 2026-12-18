@@ -146,7 +146,7 @@ class ConfigAndSetupCLITests(unittest.TestCase):
             self.assertIn("not a valid Ansys v242", reason)
     def test_resolution_reads_config_path_and_precedence(self) -> None:
         with tempfile.TemporaryDirectory() as td:
-            base = Path(td)
+            base = Path(td).resolve()
             cfg_path = base / "config.toml"
             save_config(
                 OmpFluentConfig(

@@ -13,7 +13,7 @@ from omp_platform.light_audit import audit_legacy_run, write_legacy_audit
 class LightAuditTests(unittest.TestCase):
     def test_standard_run_audit_is_observed_only_and_non_destructive(self) -> None:
         with tempfile.TemporaryDirectory() as td:
-            run_dir = Path(td) / "daily-run"
+            run_dir = Path(td).resolve() / "daily-run"
             init_run(
                 run_dir,
                 mode="resume",

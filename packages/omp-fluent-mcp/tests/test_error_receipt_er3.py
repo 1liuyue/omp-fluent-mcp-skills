@@ -104,7 +104,7 @@ class FormalReceiptWireTests(unittest.IsolatedAsyncioTestCase):
     def setUp(self) -> None:
         self._tmp = tempfile.TemporaryDirectory()
         self.addCleanup(self._tmp.cleanup)
-        self.base = Path(self._tmp.name)
+        self.base = Path(self._tmp.name).resolve()
         self.run_dir = _init_run(self.base)
         self.server = CompatSolveMCP()
 
@@ -321,7 +321,7 @@ class EphemeralExclusionTests(unittest.IsolatedAsyncioTestCase):
     def setUp(self) -> None:
         self._tmp = tempfile.TemporaryDirectory()
         self.addCleanup(self._tmp.cleanup)
-        self.base = Path(self._tmp.name)
+        self.base = Path(self._tmp.name).resolve()
         self.runs_dir = self.base / "runs"
         self.runs_dir.mkdir()
         self.run_dir = _init_run(self.runs_dir, "case80-check-1214-1200")

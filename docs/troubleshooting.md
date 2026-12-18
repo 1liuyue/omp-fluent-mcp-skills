@@ -13,3 +13,12 @@
 | 图验收失败 | 查看预览、同量对比色标、裁剪范围、单位和审图记录 | 每个面板复核并通过 figure_acceptance |
 
 提交问题前参考 [SUPPORT.md](../SUPPORT.md)。
+
+## Windows CI 的离线测试中断
+
+先打开失败的 job，找最后一个运行中的测试名。若出现 VTK 像素格式错误或缺失 `osmesa.dll`，先核对 `Install Mesa for off-screen VTK`，再看独立画面检查输出的后端名。托管 Windows 的 offline 作业要求 `vtkOSOpenGLRenderWindow`。本机可运行 `python scripts/check_vtk_render.py`，允许使用已有的 Windows OpenGL 驱动。该检查不启动 Fluent。
+
+- PDF 审核使用 PyMuPDF。请在工作区虚拟环境安装 `packages/omp-fluent-mcp[figures,test]`。
+- 若断言中的路径含有 `~1` 等 Windows 短名称，先对已创建的临时目录调用 `Path.resolve()`，再生成期望路径。保留文件和内容断言。
+- 中文 transcript 先按严格 UTF-8 和 GBK 解码，最后再尝试系统代码页。仅设置 PYTHONUTF8 无法改变 mbcs 的代码页。
+- 没有 unittest 汇总时，检查日志前部的 FAIL 和 ERROR。渲染原生进程中断可能掩盖更早的失败。使用 `python -X faulthandler -m unittest discover -v -s tests` 重现。

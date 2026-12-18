@@ -28,6 +28,7 @@ Issues = "https://github.com/1liuyue/omp-fluent-mcp-skills/issues"
 test = ["jsonschema>=4", "pyyaml>=6"]
 figures = [
   "matplotlib>=3.8",
+  "PyMuPDF>=1.25",
   "pyvista>=0.43",
   "vtk>=9.3",
 ]
@@ -39,6 +40,7 @@ workbench = [
 ]
 all = [
   "matplotlib>=3.8",
+  "PyMuPDF>=1.25",
   "pyvista>=0.43",
   "vtk>=9.3",
 ]

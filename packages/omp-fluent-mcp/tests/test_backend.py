@@ -779,7 +779,7 @@ class SessionHandoffTests(unittest.IsolatedAsyncioTestCase):
         backend = CompatPyFluentBackend()
         backend._solver = _Meshing()
         with tempfile.TemporaryDirectory() as directory:
-            run_dir = Path(directory) / "run"
+            run_dir = Path(directory).resolve() / "run"
             init_run(run_dir, mode="post-only", decision="operation receipt test")
             receipts_dir = run_dir / ".evidence" / "v1" / "receipts"
             with patch.object(backend, "_profile_gate", return_value=None), patch.object(PyFluentBackend, "connect", new=AsyncMock(return_value=SimpleNamespace(status="ok"))):

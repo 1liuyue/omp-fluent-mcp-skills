@@ -28,6 +28,20 @@ class DistributionTests(unittest.TestCase):
                 self.assertEqual(job["runs-on"], "windows-latest")
                 self.assertNotIn("OMP_LIVE_FLUENT", str(job))
 
+    def test_offscreen_rendering_is_verified_before_windows_tests(self):
+        import yaml
+        spec = yaml.load((ROOT / ".github/workflows/guardrails.yml").read_bytes(), Loader=yaml.BaseLoader)
+        steps = spec["jobs"]["offline"]["steps"]
+        setup = next(i for i, s in enumerate(steps)
+                     if s.get("uses", "").startswith("pyvista/setup-headless-display-action@"))
+        self.assertEqual(steps[setup]["with"]["install-mesa3d-offscreen"], "true")
+        smoke = next(i for i, s in enumerate(steps)
+                     if "check_vtk_render.py --expect vtkOSOpenGLRenderWindow" in s.get("run", ""))
+        suite = next(i for i, s in enumerate(steps) if "unittest discover" in s.get("run", ""))
+        self.assertLess(setup, smoke)
+        self.assertLess(smoke, suite)
+        self.assertNotIn("setup-headless-display", str(spec["jobs"]["licensed"]))
+
     def test_public_links(self):
         pages = ["README.md", "README.zh-CN.md", "INSTALL.md", "docs/README.md", "demo/README.md",
                  "docs/operations/workflow.md", "docs/operations/release.md", "docs/gallery/README.md",

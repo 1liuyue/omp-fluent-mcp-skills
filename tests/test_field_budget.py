@@ -29,6 +29,19 @@ class FieldBudget(unittest.TestCase):
         self.assertIsNone(finite_stats(a[:1])["mean"])
         json.dumps(sample_rows(a.reshape(-1, 2), 2), allow_nan=False)
 
+    def test_transcript_decoding_is_independent_of_windows_ansi_page(self):
+        from omp_platform.transcript_core import decode_transcript_bytes
+
+        class WesternBytes(bytes):
+            def decode(self, encoding="utf-8", errors="strict"):
+                return super().decode("cp1252" if encoding == "mbcs" else encoding, errors)
+
+        for encoding in ("utf-8", "gbk"):
+            with self.subTest(encoding=encoding):
+                raw = WesternBytes("迭代".encode(encoding))
+                self.assertNotEqual(raw.decode("mbcs"), "迭代")
+                self.assertEqual(decode_transcript_bytes(raw), ("迭代", encoding))
+
     def test_transcript_offset_gbk(self):
         from tempfile import TemporaryDirectory
         from pathlib import Path

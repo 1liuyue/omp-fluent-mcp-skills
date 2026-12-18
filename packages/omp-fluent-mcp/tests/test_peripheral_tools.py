@@ -655,7 +655,7 @@ class RenderXyPlotToolTests(unittest.IsolatedAsyncioTestCase):
     def setUp(self) -> None:
         self._tmp = tempfile.TemporaryDirectory()
         self.addCleanup(self._tmp.cleanup)
-        self.root = Path(self._tmp.name)
+        self.root = Path(self._tmp.name).resolve()
 
     async def test_success_verifies_the_written_png(self):
         png = self.root / "series.png"

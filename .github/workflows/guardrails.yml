@@ -45,9 +45,21 @@ jobs:
           cache-dependency-path: packages/omp-fluent-mcp/pyproject.toml
       - run: python -m pip install -e "./packages/omp-fluent-mcp[figures,test]"
       - run: python -m pip check
-      - run: python -m unittest discover -s tests
-      - run: python -m unittest discover -s .omp/skills/fluent-sim-flow/tests
-      - run: python -m unittest discover -s packages/omp-fluent-mcp/tests
+      # Off-screen PyVista still needs an OpenGL implementation. Keep this
+      # setup on the disposable GitHub-hosted VM only, never the Fluent host.
+      - name: Install Mesa for off-screen VTK
+        uses: pyvista/setup-headless-display-action@64a01f40f6d177dfcc261cdc4e8aafba95260cfc
+        with:
+          mesa3d-release: "25.0.7"
+          install-mesa3d-offscreen: "true"
+      - name: Verify the OSMesa backend and a real frame in a separate process
+        run: python -X faulthandler scripts/check_vtk_render.py --expect vtkOSOpenGLRenderWindow
+      - name: Workspace tests
+        run: python -X faulthandler -m unittest discover -v -s tests
+      - name: Skill contract tests
+        run: python -X faulthandler -m unittest discover -v -s .omp/skills/fluent-sim-flow/tests
+      - name: Server and toolkit tests
+        run: python -X faulthandler -m unittest discover -v -s packages/omp-fluent-mcp/tests
       - run: python benchmarks/prompts/check.py
       - run: python benchmarks/measure.py --repeat 3 --handshake > timing.json
       - uses: actions/upload-artifact@v4

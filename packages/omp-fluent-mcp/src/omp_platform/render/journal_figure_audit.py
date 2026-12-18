@@ -305,9 +305,9 @@ def audit_figure(
 
     suffix = path.suffix.lower()
     if suffix == ".pdf":
-        import fitz  # PyMuPDF
+        import pymupdf
 
-        with fitz.open(path) as doc:
+        with pymupdf.open(path) as doc:
             if len(doc) == 0:
                 raise ValueError(f"Empty PDF: {path}")
             page = doc[0]
