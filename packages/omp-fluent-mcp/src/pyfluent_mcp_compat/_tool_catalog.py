@@ -871,6 +871,9 @@ CATALOG: tuple[ToolCatalogEntry, ...] = (
     ),
     ToolCatalogEntry(name="cfd_preflight",
     description=(
+        "Use describe_workflow_actions for workflow parameters including plan_simulation, "
+        "validate_simulation_plan, operating_scales, diagnose_fluent_startup, compare_setup, "
+        "plan_parameter_study and estimate_simulation_cost. inspect_case_fast for metadata. "
         "High-cohesion L0-L2 offline preflight dispatcher: convert_operating_point, audit_step_geometry, "
         "physics_oracle_check, query_pitfalls, preflight_resources, and run_bundle. run_bundle writes "
         "derived/preflight_bundle.json and fails closed on blockers. Offline."
@@ -888,6 +891,9 @@ CATALOG: tuple[ToolCatalogEntry, ...] = (
     ),
     ToolCatalogEntry(name="cfd_audit_run",
     description=(
+        "Use get_simulation_health, get_convergence_report, generate_simulation_report, next_step, "
+        "grid_study, explain_failure, estimate_uncertainty, compare_runs, query_simulation_history "
+        "with supplied evidence (see cfd_preflight.describe_workflow_actions). "
         "High-cohesion L3-L4a offline run audit & pitfall flywheel dispatcher: autopilot_evaluate, "
         "audit_monitor_out, validate_vs_field, audit_yplus_distribution, compute_gci_sensitivity, "
         "distill_pitfall. Offline. Side effects: dispatches offline audits; optional writes to the "

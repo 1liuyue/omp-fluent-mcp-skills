@@ -14,6 +14,8 @@ from __future__ import annotations
 import asyncio
 from typing import Any
 
+from omp_platform.workflow.actions import AUDIT, PREFLIGHT, describe_actions
+
 from .error_receipt import error_envelope, recovery_directive
 from .sop_tools import (
     audit_figure_vision_tool,
@@ -58,6 +60,17 @@ def _invalid_action(tool: str, action: str, allowed: list[str]) -> dict[str, Any
     )
 
 
+async def _workflow_call(fn, kwargs):
+    try:
+        return await asyncio.to_thread(fn, **kwargs)
+    except (ValueError, TypeError, KeyError, AttributeError, ArithmeticError) as exc:
+        return error_envelope(
+            error_code="invalid_arguments", error_class="precondition",
+            message=f"{fn.__name__}: {exc}",
+            recovery=recovery_directive("fix_arguments", hint="use describe_workflow_actions"),
+        )
+
+
 async def cfd_preflight_tool(
     backend: Any,
     *,
@@ -67,8 +80,12 @@ async def cfd_preflight_tool(
     """Unified L0-L1 offline preflight dispatcher (operating point, STEP, oracle, pitfalls, resources)."""
     key = str(action or "").strip().lower()
     kwargs = dict(params or {})
+    if key == "describe_workflow_actions":
+        return describe_actions()
+    if key in PREFLIGHT:
+        return await _workflow_call(PREFLIGHT[key], kwargs)
     if key == "inspect_case_fast":
-        return inspect_case_fast(**kwargs)
+        return await _workflow_call(inspect_case_fast, kwargs)
     if key == "run_bundle":
         try:
             return await asyncio.to_thread(run_preflight_bundle, **kwargs)
@@ -99,7 +116,7 @@ async def cfd_preflight_tool(
     fn = dispatch.get(key)
     if fn is None:
         return _invalid_action(
-            "cfd_preflight", action, sorted([*dispatch, "inspect_case_fast", "run_bundle"])
+            "cfd_preflight", action, sorted([*dispatch, *PREFLIGHT, "describe_workflow_actions", "inspect_case_fast", "run_bundle"])
         )
     return await fn(**kwargs)
 
@@ -113,6 +130,8 @@ async def cfd_audit_run_tool(
     """Unified L3-L4a offline run audit & pitfall distillation dispatcher."""
     key = str(action or "").strip().lower()
     kwargs = dict(params or {})
+    if key in AUDIT:
+        return await _workflow_call(AUDIT[key], kwargs)
     if key == "distill_pitfall":
         return distill_pitfall(**kwargs)
     dispatch = {
@@ -125,7 +144,7 @@ async def cfd_audit_run_tool(
     fn = dispatch.get(key)
     if fn is None:
         return _invalid_action(
-            "cfd_audit_run", action, sorted([*dispatch, "distill_pitfall"])
+            "cfd_audit_run", action, sorted([*dispatch, *AUDIT, "distill_pitfall"])
         )
     return await fn(**kwargs)
 
