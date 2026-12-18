@@ -155,5 +155,3 @@ class WriteOperation(Protocol):
 
     def readback_matches(self, observed: Any) -> Any:
         """Return True when the observed readback satisfies the request."""
-
-
