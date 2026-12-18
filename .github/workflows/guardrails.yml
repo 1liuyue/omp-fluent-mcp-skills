@@ -38,4 +38,7 @@ jobs:
             packages/omp-fluent-mcp/tests/test_light_audit.py \
             packages/omp-fluent-mcp/tests/test_setting_probe.py \
             tests/test_skills_pack_contract.py \
-            tests/test_demo_stack_small.py
+            tests/test_demo_stack_small.py \
+            tests/test_figure_child_runner.py \
+            tests/test_live_mcp_smoke.py \
+            packages/omp-fluent-mcp/tests/test_omp_cli.py

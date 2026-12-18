@@ -103,7 +103,7 @@ python -m venv .venv
 
 ---
 
-## 五、挂载 Skill 或编写自己的 Skill（完全可选）
+## 六、挂载 Skill 或编写自己的 Skill（完全可选）
 
 MCP 本身自带使用说明（`instructions`）和契约资源（`omp://policy`、`omp://docs/*`），**不装任何 skill 也能独立安全使用**。
 
@@ -114,7 +114,7 @@ MCP 本身自带使用说明（`instructions`）和契约资源（`omp://policy`
 
 ---
 
-## 六、打包分发（维护者）
+## 七、打包分发（维护者）
 
 ```powershell
 uv build --wheel packages/omp-fluent-mcp

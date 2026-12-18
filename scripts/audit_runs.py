@@ -22,6 +22,7 @@ ALLOWED_TOP_LEVEL_ENTRIES = frozenset({
     ".github",
     ".claude",
     ".git",
+    ".gitattributes",
     ".gitignore",
     ".mcp.example.json",
     ".mcp.json",

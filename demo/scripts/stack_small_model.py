@@ -47,9 +47,9 @@ def build_model(config: dict, *, freecad_exe: str | None = None, port: int = 987
     scale = float(config["scale"])
     code = f'''
 import FreeCAD, Part
-source = {str(source).replace("\\\\", "/")!r}
-out_step = {str(output_step).replace("\\\\", "/")!r}
-out_fcstd = {str(output_fcstd).replace("\\\\", "/")!r}
+source = {source.as_posix()!r}
+out_step = {output_step.as_posix()!r}
+out_fcstd = {output_fcstd.as_posix()!r}
 scale = {scale!r}
 doc = FreeCAD.newDocument("StackChimneySmall")
 shape = Part.Shape()
@@ -64,7 +64,8 @@ if obj.Shape.isNull() or not obj.Shape.isValid():
 obj.Shape.exportStep(out_step)
 doc.saveAs(out_fcstd)
 print("bbox_mm", obj.Shape.BoundBox.XMin, obj.Shape.BoundBox.XMax, obj.Shape.BoundBox.YMin, obj.Shape.BoundBox.YMax, obj.Shape.BoundBox.ZMin, obj.Shape.BoundBox.ZMax)
-print("volume_m3", obj.Shape.Volume)
+print("volume_mm3", obj.Shape.Volume)
+print("volume_m3", obj.Shape.Volume / 1e9)
 print("faces", len(obj.Shape.Faces))
 FreeCAD.closeDocument(doc.Name)
 '''

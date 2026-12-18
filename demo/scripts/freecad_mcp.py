@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import argparse
 import contextlib
+import http.client
 import json
 import os
 import shutil
@@ -40,12 +41,27 @@ def port_open(port: int, host: str = "127.0.0.1") -> bool:
         return sock.connect_ex((host, port)) == 0
 
 
-def _rpc(port: int) -> xmlrpc.client.ServerProxy:
-    return xmlrpc.client.ServerProxy(f"http://127.0.0.1:{port}", allow_none=True)
+class _TimeoutTransport(xmlrpc.client.Transport):
+    """XML-RPC transport with an explicit socket timeout so hung RPCs never block forever."""
+
+    def __init__(self, timeout: float = 30.0) -> None:
+        super().__init__()
+        self._timeout = float(timeout)
+
+    def make_connection(self, host: Any) -> http.client.HTTPConnection:
+        return http.client.HTTPConnection(host, timeout=self._timeout)
+
+
+def _rpc(port: int, *, timeout: float = 30.0) -> xmlrpc.client.ServerProxy:
+    return xmlrpc.client.ServerProxy(
+        f"http://127.0.0.1:{port}",
+        transport=_TimeoutTransport(timeout=timeout),
+        allow_none=True,
+    )
 
 
 def execute_code(port: int, code: str, *, timeout: int = 120) -> dict[str, Any]:
-    result = _rpc(port).execute_code(code, int(timeout), False)
+    result = _rpc(port, timeout=max(float(timeout) + 15.0, 30.0)).execute_code(code, int(timeout), False)
     if not isinstance(result, dict):
         raise RuntimeError(f"unexpected FreeCAD RPC response: {result!r}")
     if result.get("error"):
@@ -56,7 +72,7 @@ def execute_code(port: int, code: str, *, timeout: int = 120) -> dict[str, Any]:
 def _shutdown(port: int, process: subprocess.Popen[Any]) -> None:
     """Ask the owned FreeCAD GUI to close, then terminate only our process."""
     try:
-        _rpc(port).execute_code(
+        _rpc(port, timeout=5.0).execute_code(
             "import FreeCADGui; FreeCADGui.getMainWindow().close()", 10, False
         )
     except Exception:
@@ -83,6 +99,11 @@ def freecad_session(
     startup_timeout: float = 60.0,
 ) -> Iterator[dict[str, Any]]:
     exe = find_freecad_exe(freecad_exe)
+    if int(port) != DEFAULT_PORT:
+        raise ValueError(
+            f"custom FreeCAD RPC port {port} is unsupported because FreeCADMCP binds {DEFAULT_PORT}; "
+            f"omit --port or use {DEFAULT_PORT}"
+        )
     if port_open(port):
         raise RuntimeError(
             f"port {port} is already in use; refusing to attach to or kill an unknown FreeCAD process"
@@ -98,7 +119,7 @@ def freecad_session(
                 )
             if port_open(port):
                 try:
-                    status = _rpc(port).get_rpc_status()
+                    status = _rpc(port, timeout=5.0).get_rpc_status()
                     if status:
                         break
                 except Exception as exc:  # noqa: BLE001 - retry until deadline

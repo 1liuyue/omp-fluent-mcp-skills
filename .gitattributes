@@ -1,0 +1,4 @@
+# Keep CAD STEP geometry files byte-identical across Windows and Linux checkouts
+# so recorded SHA-256 digests do not drift on LF/CRLF conversion.
+*.step -text
+*.STEP -text

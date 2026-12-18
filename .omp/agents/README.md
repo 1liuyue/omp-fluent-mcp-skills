@@ -32,8 +32,8 @@
 完成终审后运行：
 
 ```powershell
-.venv\Scripts\python.exe .omp\skills\fluent-sim-flow\scripts\review_archive.py summarize projects\<slug>\runs\<run-id>
-.venv\Scripts\python.exe .omp\skills\fluent-sim-flow\scripts\build_report.py projects\<slug>\runs\<run-id>
+.venv\Scripts\python.exe -m omp_platform.checks.review_archive summarize projects\<slug>\runs\<run-id>
+.venv\Scripts\python.exe -m omp_platform.checks.build_report projects\<slug>\runs\<run-id>
 ```
 
 自动产出并校验：
