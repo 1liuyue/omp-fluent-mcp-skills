@@ -1,14 +1,11 @@
-# 文档索引（`docs/`）
+# 文档导航
 
-- `operations/`：MCP 与离线算子机器可读契约及出图规范：
-  - `tool-dependency-graph.json`：`pyfluent-compat` MCP 工具、离线后处理算子及严禁替代边界图谱（与 `expected-tools.json` 联动校验）。
-  - `caption-spec.md`：中英文双语学术图注生成与 9 项质检规则说明。
-- `environments/`：Python 隔离环境（`.venv`、`.venv-dpf`、`.venv-workbench`）职责与快照脱敏规范（本机快照 JSON 由 `.gitignore` 忽略）。
-- `acceptance/`：干净环境安装、无许可证离线模式与 v242 有许可证握手的验收记录。
-- `tools/`：可选外部工具集成说明（如 `freecad-mcp.md`：FreeCAD MCP 启动/关闭/信任边界）。
-- `pyfluent-mcp-introduction.md`：PyFluent / PyFluent-MCP 概念介绍与本平台工作总览（依据文档与源码判断）。
-- `current-flow-sop.md`：当前系统流程 SOP（按三阶段六环节与回退矩阵组织），标注强制/校验/工具/文档四级约束。
-- `fluent-yplus-control-guide.md`：Ansys Fluent 近壁 $y^+$ 选型标准、三步控制闭环、公式权威溯源复核及本项目审计入口。
-- 演示资产与可复现脚本：`demo/README.md`、`demo/examples/stack_small_1to50.json`、`demo/scripts/`。
-
-仿真操作硬边界与门禁细则见根目录 `AGENTS.md` 与 `skills/`；仓库内验证技能保留在 `.omp/skills/`。
+| 想完成的工作 | 入口 |
+| --- | --- |
+| 安装与配置 | [安装](../INSTALL.md) · [兼容性](compatibility.md) · [环境隔离](environments/README.md) |
+| 第一次对话 | [提示词](prompts/README.md) · [小型验收案例](../demo/README.md) · [结果回放](gallery/README.md) |
+| 控制一次运行 | [工作流](operations/workflow.md) · [术语](../GLOSSARY.md) · [架构决策](adr/0001-version-bound-workflow-contract-and-delegated-authority.md) |
+| 查看能力边界 | [服务说明](../packages/omp-fluent-mcp/README.md) · [工具依赖](operations/tool-dependency-graph.json) · [FreeCAD](tools/freecad-mcp.md) |
+| 整理图和结果 | [图注规范](operations/caption-spec.md) · [科学配图](../skills/journal-figure/SKILL.md) |
+| 排查问题 | [FAQ](faq.md) · [排错](troubleshooting.md) · [历史环境验收](acceptance/portable-clean-machine.md) |
+| 参与开发 | [贡献](../CONTRIBUTING.md) · [守卫](operations/architecture-guardrails.md) · [阶段进度](operations/verified-workflows.md) |

@@ -1,0 +1,8 @@
+cff-version: 1.2.0
+message: "Please cite this software and identify the commit used for your results."
+title: "OMP Fluent MCP and Skills"
+type: software
+authors:
+  - name: "1liuyue"
+repository-code: "https://github.com/1liuyue/omp-fluent-mcp-skills"
+license: MIT

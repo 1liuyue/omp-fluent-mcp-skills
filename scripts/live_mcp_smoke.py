@@ -2,15 +2,14 @@
 
 Enable with ``OMP_LIVE_FLUENT=1``.  Starts the configured ``pyfluent-compat``
 stdio server, performs initialize/tools-list, calls connect/session_status/
-settings_outline/solver_status, verifies run_code is rejected by policy, and
+settings_outline/solver_status, checks run_code visibility or rejection, and
 disconnects.  This exercises the real MCP transport and wire tools instead of
 calling the backend class directly.
 
 Pass ``--case`` (and optional ``--data``/``--surface``) to additionally run the
 real write path over MCP: ``connect`` loads the case, then
 ``apply_cfd_transaction`` initializes and iterates 5 with monitor verification,
-then scalar field and area reduction are read through MCP.  The write segment
-needs a working license; the default segment is license-free.
+then scalar field and area reduction are read through MCP.  Both segments start Fluent and require a working license.
 
 Example:
   set OMP_LIVE_FLUENT=1
@@ -311,13 +310,16 @@ def main(argv: list[str] | None = None) -> int:
                 not solver_status.get("_isError") and "initialized" in solver_status,
                 {"initialized": solver_status.get("initialized"), "solver_mode": solver_status.get("solver_mode")},
             )
-            denied = client.call_tool("run_code", {"code": "print('blocked')"})
-            record(
-                "run_code_policy_denied",
-                denied.get("status") == "error"
-                and denied.get("error_code") in {"run_code_disabled", "profile_tool_hidden"},
-                denied.get("error_code"),
-            )
+            if "run_code" in tools:
+                denied = client.call_tool("run_code", {"code": "print('blocked')"})
+                record(
+                    "run_code_policy_denied",
+                    denied.get("status") == "error"
+                    and denied.get("error_code") in {"run_code_disabled", "profile_tool_hidden"},
+                    denied.get("error_code"),
+                )
+            else:
+                record("run_code_hidden", True, "absent from tools/list")
             if case_path is not None:
                 _live_write_checks(
                     client, case=case_path, data=data_path, surface=args.surface or None, scratch=scratch

@@ -166,7 +166,7 @@ def build_parser() -> argparse.ArgumentParser:
     p_mcp.add_argument("--policy", choices=("standard", "strict"), default=None)
     p_mcp.add_argument("--tool-profile", choices=sorted(VALID_TOOL_PROFILES), default=None)
     p_mcp.add_argument("--config", default=None, help="Override config.toml path.")
-    p_mcp.add_argument("--out", default=None, help="Write JSON to this file instead of stdout.")
+    p_mcp.add_argument("--out", default=None, help="Create a new JSON or Codex TOML file instead of printing.")
     p_mcp.set_defaults(func=_cmd_mcp_config)
 
     p_val = sub.add_parser("validate-run", help="Validate a Fluent run directory.")
