@@ -15,6 +15,7 @@ from ansys.fluent.mcp.common.file_handlers import normalize_path_for_fluent
 from ansys.fluent.mcp.common.models import CapabilityInfo
 from ansys.fluent.mcp.solve import SolveMCP
 
+from ._stdio import run_stdio
 from ._upstream_bridge import install_leaf_error_guard, set_backend_tool_inventory
 from ._worker_pool import get_worker_pool
 from .annotations import companion_annotations_for, official_hint_override_for
@@ -1007,7 +1008,7 @@ def launcher(argv: list[str] | None = None) -> None:
         tool_profile=resolve_tool_profile(args.tool_profile, config_path=config_path),
     )
     if args.transport == "stdio":
-        server.run(transport="stdio")
+        run_stdio(server)
     else:
         server.run(transport="http", host=args.host, port=args.port)
 
