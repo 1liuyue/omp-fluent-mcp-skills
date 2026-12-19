@@ -11,6 +11,7 @@ import json
 import os
 import subprocess
 import tempfile
+import time
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -284,6 +285,7 @@ def run_child_module_file(
     if run_script is _DEFAULT_RUN_SCRIPT and not extra_env:
         from ._worker_pool import get_worker_pool
 
+        started = time.monotonic()
         warm_payload, used_warm = get_worker_pool().call(
             interpreter=interpreter,
             worker_file=worker_file,
@@ -295,6 +297,21 @@ def run_child_module_file(
             warm_payload["_child_returncode"] = 0
             warm_payload["_child_stderr_tail"] = ""
             return warm_payload, None, str(interpreter)
+        remaining = timeout - (time.monotonic() - started)
+        if remaining <= 0.05:
+            return (
+                None,
+                error_envelope(
+                    error_code="script_failed",
+                    message=f"child worker timed out after {timeout:g} s",
+                    error_class="internal",
+                    recovery=recovery_directive("retry", retryable=True),
+                    interpreter=str(interpreter),
+                    stderr_tail="",
+                ),
+                str(interpreter),
+            )
+        timeout = remaining
 
     run = run_script(
         [str(interpreter), str(worker_file)],

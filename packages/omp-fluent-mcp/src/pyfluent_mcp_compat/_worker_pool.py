@@ -1,12 +1,18 @@
 """Persistent warm worker pool for heavy offline adapters (viz, plot, DPF).
 
 Eliminates repeated cold Python + PyVista/VTK/Matplotlib/DPF startup overhead
-across consecutive MCP calls while keeping strict process isolation, idle
-eviction, crash fallback, and clean ``atexit`` shutdown.
+across consecutive MCP calls while keeping strict process isolation, single
+flight per pool key, busy-worker protection, idle eviction, crash fallback and
+clean ``atexit`` shutdown.
+
+Each pool key carries ``STARTING`` / ``IDLE`` / ``BUSY`` / ``DEAD`` state and a
+non-sensitive runtime fingerprint so concurrent cold starts share one spawn and
+an in-flight request can never be evicted out from under its caller.
 """
 from __future__ import annotations
 
 import atexit
+import hashlib
 import json
 import os
 import subprocess
@@ -22,6 +28,17 @@ _PERSISTENT_LOOP = Path(__file__).resolve().parent / "_workers" / "persistent_lo
 _WARM_MARKER = "OMP_WARM_RESULT:"
 _DEFAULT_IDLE_SECONDS = 600.0
 _WARM_ELIGIBLE_WORKERS = frozenset({"viz_runner.py", "plot_runner.py", "dpf_runner.py"})
+_RELEVANT_ENV_PREFIXES = ("OMP_",)
+_RELEVANT_ENV_KEYS = frozenset(
+    {
+        "PYTHONPATH",
+        "PYTHONHOME",
+        "PYTHONUTF8",
+        "PYTHONIOENCODING",
+        "VIRTUAL_ENV",
+        "CONDA_PREFIX",
+    }
+)
 
 
 def warm_workers_enabled() -> bool:
@@ -36,33 +53,69 @@ def worker_idle_timeout() -> float:
         return _DEFAULT_IDLE_SECONDS
 
 
+def runtime_fingerprint(
+    interpreter: Path | str, worker_file: Path | str, env: dict[str, str] | None
+) -> str:
+    """Hash only non-sensitive configuration that changes worker behavior."""
+    relevant = {
+        key: str(value)
+        for key, value in sorted((env or {}).items())
+        if key in _RELEVANT_ENV_KEYS or key.startswith(_RELEVANT_ENV_PREFIXES)
+    }
+    worker_meta: list[int] | None = None
+    try:
+        stat = Path(worker_file).stat()
+        worker_meta = [stat.st_size, stat.st_mtime_ns]
+    except OSError:
+        worker_meta = None
+    payload = json.dumps(
+        {
+            "interpreter": str(interpreter),
+            "worker": str(worker_file),
+            "worker_stat": worker_meta,
+            "env": relevant,
+        },
+        sort_keys=True,
+        separators=(",", ":"),
+        default=str,
+    )
+    return hashlib.sha256(payload.encode("utf-8")).hexdigest()[:16]
+
+
 @dataclass
 class _WarmWorkerProcess:
-    key: tuple[str, str]
-    proc: subprocess.Popen[str]
+    key: tuple[str, str, str]
+    proc: subprocess.Popen[str] | None = None
+    state: str = "STARTING"
     lock: threading.Lock = field(default_factory=threading.Lock)
     last_used: float = field(default_factory=time.monotonic)
     calls_served: int = 0
 
     def is_alive(self) -> bool:
-        return self.proc.poll() is None
+        return self.proc is not None and self.proc.poll() is None
 
     def close(self) -> None:
+        proc = self.proc
+        if proc is None:
+            return
         try:
-            if self.is_alive() and self.proc.stdin is not None:
+            if proc.poll() is None and proc.stdin is not None:
                 try:
-                    self.proc.stdin.write(json.dumps({"cmd": "shutdown"}) + "\n")
-                    self.proc.stdin.flush()
-                    self.proc.stdin.close()
+                    proc.stdin.write(json.dumps({"cmd": "shutdown"}) + "\n")
+                    proc.stdin.flush()
+                    proc.stdin.close()
                 except OSError:
                     pass
                 try:
-                    self.proc.wait(timeout=3.0)
+                    proc.wait(timeout=3.0)
                 except subprocess.TimeoutExpired:
-                    self.proc.kill()
-                    self.proc.wait(timeout=2.0)
+                    proc.kill()
+                    try:
+                        proc.wait(timeout=2.0)
+                    except subprocess.TimeoutExpired:
+                        pass
         finally:
-            for stream in (self.proc.stdin, self.proc.stdout, self.proc.stderr):
+            for stream in (proc.stdin, proc.stdout, proc.stderr):
                 if stream is not None:
                     try:
                         stream.close()
@@ -73,22 +126,44 @@ class _WarmWorkerProcess:
 class WarmWorkerPool:
     """Thread-safe pool of persistent stdio JSON-lines worker processes."""
 
-    def __init__(self) -> None:
-        self._guard = threading.Lock()
-        self._workers: dict[tuple[str, str], _WarmWorkerProcess] = {}
+    def __init__(self, max_workers: int = 8) -> None:
+        self._guard = threading.RLock()
+        self._cond = threading.Condition(self._guard)
+        self._workers: dict[tuple[str, str, str], _WarmWorkerProcess] = {}
+        self._max_workers = max(1, int(max_workers))
 
     def _evict_idle_locked(self) -> None:
+        """Close DEAD workers and IDLE workers past their TTL. Never touches BUSY/STARTING."""
         now = time.monotonic()
         ttl = worker_idle_timeout()
         stale = [
             key
             for key, worker in self._workers.items()
-            if (not worker.is_alive()) or (now - worker.last_used > ttl)
+            if worker.state == "DEAD"
+            or (
+                worker.state == "IDLE"
+                and (not worker.is_alive() or now - worker.last_used > ttl)
+            )
         ]
         for key in stale:
             worker = self._workers.pop(key, None)
             if worker is not None:
+                worker.state = "DEAD"
                 worker.close()
+
+    def _evict_oldest_idle_locked(self) -> bool:
+        idle = [
+            (worker.last_used, key, worker)
+            for key, worker in self._workers.items()
+            if worker.state == "IDLE"
+        ]
+        if not idle:
+            return False
+        _, key, worker = min(idle, key=lambda item: item[0])
+        self._workers.pop(key, None)
+        worker.state = "DEAD"
+        worker.close()
+        return True
 
     def _spawn_worker(
         self,
@@ -108,7 +183,6 @@ class WarmWorkerPool:
             cwd=tempfile.gettempdir(),
             env=env,
         )
-        # Wait for ready banner with bounded timeout via helper thread.
         ready_line: list[str] = []
 
         def _read_ready() -> None:
@@ -135,29 +209,122 @@ class WarmWorkerPool:
         except ValueError:
             proc.kill()
             return None
-        return _WarmWorkerProcess(key=(str(interpreter), str(worker_file)), proc=proc)
+        return _WarmWorkerProcess(
+            key=(str(interpreter), str(worker_file), ""), proc=proc, state="IDLE"
+        )
 
-    def _get_or_start(
+    def _lease_worker(
         self,
         interpreter: Path,
         worker_file: Path,
         env: dict[str, str],
+        *,
+        timeout: float,
     ) -> _WarmWorkerProcess | None:
-        key = (str(interpreter), str(worker_file))
-        with self._guard:
-            self._evict_idle_locked()
-            existing = self._workers.get(key)
-            if existing is not None and existing.is_alive():
-                return existing
-            if existing is not None:
+        """Acquire an IDLE worker or single-flight a cold spawn within ``timeout``."""
+        key = (
+            str(interpreter),
+            str(worker_file),
+            runtime_fingerprint(interpreter, worker_file, env),
+        )
+        deadline = time.monotonic() + max(0.0, timeout)
+        waited_start: _WarmWorkerProcess | None = None
+        with self._cond:
+            while True:
+                if waited_start is not None:
+                    if waited_start.state == "FAILED":
+                        return None
+                    waited_start = None
+                self._evict_idle_locked()
+                existing = self._workers.get(key)
+                if existing is None:
+                    if len(self._workers) >= self._max_workers:
+                        if self._evict_oldest_idle_locked():
+                            continue
+                        remaining = deadline - time.monotonic()
+                        if remaining <= 0:
+                            return None
+                        self._cond.wait(timeout=remaining)
+                        continue
+                    slot = _WarmWorkerProcess(key=key, proc=None, state="STARTING")
+                    self._workers[key] = slot
+                    break
+                if existing.state == "IDLE":
+                    if not existing.is_alive():
+                        self._workers.pop(key, None)
+                        existing.state = "DEAD"
+                        existing.close()
+                        continue
+                    existing.state = "BUSY"
+                    existing.last_used = time.monotonic()
+                    return existing
+                if existing.state == "DEAD":
+                    self._workers.pop(key, None)
+                    existing.close()
+                    continue
+                # STARTING or BUSY: wait for the owner to publish state.
+                remaining = deadline - time.monotonic()
+                if remaining <= 0:
+                    return None
+                if existing.state == "STARTING":
+                    waited_start = existing
+                self._cond.wait(timeout=remaining)
+
+        remaining = deadline - time.monotonic()
+        spawned: _WarmWorkerProcess | None = None
+        if remaining > 0:
+            try:
+                spawned = self._spawn_worker(
+                    interpreter, worker_file, env, startup_timeout=min(45.0, remaining)
+                )
+            except Exception:  # noqa: BLE001 - spawn failure is shared with waiters
+                spawned = None
+        with self._cond:
+            current = self._workers.get(key)
+            if current is not slot:
+                if spawned is not None:
+                    spawned.close()
+                self._cond.notify_all()
+                return None
+            if spawned is None:
                 self._workers.pop(key, None)
-                existing.close()
-        spawned = self._spawn_worker(interpreter, worker_file, env)
-        if spawned is None:
-            return None
-        with self._guard:
+                slot.state = "FAILED"
+                self._cond.notify_all()
+                return None
+            slot.state = "REPLACED"
+            spawned.key = key
+            spawned.state = "BUSY"
+            spawned.last_used = time.monotonic()
             self._workers[key] = spawned
-        return spawned
+            self._cond.notify_all()
+            return spawned
+
+    def _release_worker(self, worker: _WarmWorkerProcess, *, healthy: bool) -> None:
+        should_close = False
+        with self._cond:
+            current = self._workers.get(worker.key)
+            if current is worker:
+                if healthy and worker.is_alive():
+                    worker.state = "IDLE"
+                    worker.last_used = time.monotonic()
+                else:
+                    self._workers.pop(worker.key, None)
+                    worker.state = "DEAD"
+                    should_close = True
+            elif not healthy:
+                worker.state = "DEAD"
+                should_close = True
+            self._cond.notify_all()
+        if should_close:
+            worker.close()
+
+    def _drop_worker(self, worker: _WarmWorkerProcess) -> None:
+        with self._cond:
+            if self._workers.get(worker.key) is worker:
+                self._workers.pop(worker.key, None)
+            worker.state = "DEAD"
+            self._cond.notify_all()
+        worker.close()
 
     def call(
         self,
@@ -170,78 +337,109 @@ class WarmWorkerPool:
     ) -> tuple[dict[str, Any] | None, bool]:
         """Invoke a warm worker. Returns ``(payload, used_warm_pool)``.
 
-        If the warm worker cannot start, crashes, or times out, returns
-        ``(None, False)`` so the caller can fall back cleanly to one-shot execution.
+        Queueing, startup and execution share one overall timeout budget. On
+        failure/timeout the worker is dropped by identity and ``(None, False)``
+        lets the caller fall back to one-shot execution, with the remaining
+        budget enforced by the caller.
         """
         if not warm_workers_enabled() or worker_file.name not in _WARM_ELIGIBLE_WORKERS:
             return None, False
-        worker = self._get_or_start(interpreter, worker_file, env)
+        deadline = time.monotonic() + max(0.0, timeout)
+        worker = self._lease_worker(interpreter, worker_file, env, timeout=timeout)
         if worker is None:
             return None, False
 
         req_id = uuid.uuid4().hex
         req_line = json.dumps({"id": req_id, "params": params}, default=str) + "\n"
-        with worker.lock:
-            if not worker.is_alive() or worker.proc.stdin is None or worker.proc.stdout is None:
-                self._drop_worker(worker.key)
+        dropped = False
+        healthy = False
+        try:
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
                 return None, False
-            try:
-                worker.proc.stdin.write(req_line)
-                worker.proc.stdin.flush()
-            except OSError:
-                self._drop_worker(worker.key)
-                return None, False
+            with worker.lock:
+                if (
+                    not worker.is_alive()
+                    or worker.proc is None
+                    or worker.proc.stdin is None
+                    or worker.proc.stdout is None
+                ):
+                    self._drop_worker(worker)
+                    dropped = True
+                    return None, False
+                try:
+                    worker.proc.stdin.write(req_line)
+                    worker.proc.stdin.flush()
+                except OSError:
+                    self._drop_worker(worker)
+                    dropped = True
+                    return None, False
 
-            result_holder: list[str] = []
+                result_holder: list[str] = []
 
-            def _read_resp() -> None:
-                assert worker.proc.stdout is not None
-                for line in worker.proc.stdout:
-                    if line.startswith(_WARM_MARKER):
-                        result_holder.append(line[len(_WARM_MARKER) :].strip())
-                        return
+                def _read_resp() -> None:
+                    assert worker.proc is not None and worker.proc.stdout is not None
+                    for line in worker.proc.stdout:
+                        if line.startswith(_WARM_MARKER):
+                            result_holder.append(line[len(_WARM_MARKER) :].strip())
+                            return
 
-            reader = threading.Thread(target=_read_resp, daemon=True)
-            reader.start()
-            reader.join(timeout=timeout)
-            if not result_holder:
-                self._drop_worker(worker.key)
-                return None, False
+                reader = threading.Thread(target=_read_resp, daemon=True)
+                reader.start()
+                reader.join(timeout=remaining)
+                if not result_holder:
+                    self._drop_worker(worker)
+                    dropped = True
+                    return None, False
 
-            worker.last_used = time.monotonic()
-            worker.calls_served += 1
-            try:
-                envelope = json.loads(result_holder[0])
-            except ValueError:
-                self._drop_worker(worker.key)
-                return None, False
+                worker.calls_served += 1
+                try:
+                    envelope = json.loads(result_holder[0])
+                except ValueError:
+                    self._drop_worker(worker)
+                    dropped = True
+                    return None, False
 
-            if envelope.get("id") != req_id or not envelope.get("ok"):
-                return None, False
-            payload = envelope.get("payload")
-            if not isinstance(payload, dict):
-                return None, False
-            payload = dict(payload)
-            payload["_warm_worker"] = True
-            payload["_warm_worker_calls"] = worker.calls_served
-            return payload, True
-
-    def _drop_worker(self, key: tuple[str, str]) -> None:
-        with self._guard:
-            worker = self._workers.pop(key, None)
-        if worker is not None:
-            worker.close()
+                if envelope.get("id") != req_id:
+                    self._drop_worker(worker)
+                    dropped = True
+                    return None, False
+                healthy = True
+                if not envelope.get("ok"):
+                    return None, False
+                payload = envelope.get("payload")
+                if not isinstance(payload, dict):
+                    healthy = False
+                    self._drop_worker(worker)
+                    dropped = True
+                    return None, False
+                payload = dict(payload)
+                payload["_warm_worker"] = True
+                payload["_warm_worker_calls"] = worker.calls_served
+                return payload, True
+        except Exception:  # noqa: BLE001
+            healthy = False
+            if not dropped:
+                self._drop_worker(worker)
+                dropped = True
+            return None, False
+        finally:
+            if not dropped:
+                self._release_worker(worker, healthy=healthy)
 
     def stats(self) -> dict[str, Any]:
-        with self._guard:
+        with self._cond:
             self._evict_idle_locked()
             return {
                 "enabled": warm_workers_enabled(),
+                "max_workers": self._max_workers,
                 "active_workers": [
                     {
                         "interpreter": k[0],
                         "worker": Path(k[1]).name,
-                        "pid": w.proc.pid,
+                        "config_fingerprint": k[2],
+                        "pid": w.proc.pid if w.proc is not None else None,
+                        "state": w.state,
                         "alive": w.is_alive(),
                         "calls_served": w.calls_served,
                     }
@@ -250,9 +448,12 @@ class WarmWorkerPool:
             }
 
     def shutdown_all(self) -> None:
-        with self._guard:
+        with self._cond:
             workers = list(self._workers.values())
             self._workers.clear()
+            for worker in workers:
+                worker.state = "DEAD"
+            self._cond.notify_all()
         for worker in workers:
             worker.close()
 
