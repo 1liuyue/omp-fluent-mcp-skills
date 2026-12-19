@@ -541,12 +541,15 @@ class F6HealthBaseline(unittest.TestCase):
         conservation = simulation_health(criteria=criteria, samples=conservation_rows, iteration=13)
         self.assertEqual(conservation["overall"], "UNMET")
 
-    def test_criteria_without_mass_relative_error_is_rejected(self) -> None:
+    def test_criteria_without_mass_relative_error_is_accepted(self) -> None:
         from omp_platform.workflow.health import simulation_health
 
         criteria = {"residuals": {"cont": 1e-3}, "monitors": {"qoi": 1e-3}, "window": 2, "windows": 2}
-        with self.assertRaises(ValueError):
-            simulation_health(criteria=criteria, samples=self._rows([1.0] * 4), iteration=13)
+        report = simulation_health(criteria=criteria, samples=self._rows([1.0] * 4), iteration=13)
+        self.assertEqual(report["overall"], "MET")
+        self.assertEqual(report["checks"]["monitors.qoi"]["status"], "MET")
+        self.assertNotIn("mass", report["checks"])
+        self.assertFalse(report["physical_signoff"])
 
 
 if __name__ == "__main__":
