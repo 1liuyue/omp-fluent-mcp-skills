@@ -408,84 +408,97 @@ class F5WorkerPoolBaseline(unittest.TestCase):
         def wait(self, timeout=None):
             return 0
 
-    class _FakeWorker:
-        def __init__(self, key, pid: int):
-            self.key = key
-            self.proc = F5WorkerPoolBaseline._FakeProc(pid)
-            self.lock = threading.Lock()
-            self.last_used = time.monotonic()
-            self.calls_served = 0
-            self.closed = False
+    def _fake_worker(self, key, pid: int):
+        import pyfluent_mcp_compat._worker_pool as worker_pool
 
-        def is_alive(self):
-            return not self.closed
+        return worker_pool._WarmWorkerProcess(
+            key=key, proc=self._FakeProc(pid), state="IDLE"
+        )
 
-        def close(self):
-            self.closed = True
-
-    def test_same_key_concurrent_cold_start_spawns_two_workers(self) -> None:
+    def test_same_key_concurrent_cold_start_spawns_one_worker(self) -> None:
         import pyfluent_mcp_compat._worker_pool as worker_pool
 
         pool = worker_pool.WarmWorkerPool()
-        barrier = threading.Barrier(2, timeout=5)
         counter = {"spawns": 0}
         lock = threading.Lock()
+        spawn_entered = threading.Event()
+        allow_spawn = threading.Event()
+        first_leased = threading.Event()
+        release_first = threading.Event()
 
         def fake_spawn(interpreter, worker_file, env, startup_timeout=45.0):
             with lock:
                 counter["spawns"] += 1
                 pid = counter["spawns"]
-            barrier.wait()
-            return self._FakeWorker((str(interpreter), str(worker_file)), pid=pid)
+            spawn_entered.set()
+            allow_spawn.wait(5)
+            return self._fake_worker((str(interpreter), str(worker_file), ""), pid)
 
         pool._spawn_worker = fake_spawn  # type: ignore[method-assign]
-        results: list[int] = []
-        threads = [
-            threading.Thread(
-                target=lambda: results.append(
-                    pool._get_or_start(Path("py"), Path("viz_runner.py"), {}).proc.pid
-                )
-            )
-            for _ in range(2)
-        ]
-        for thread in threads:
-            thread.start()
-        for thread in threads:
-            thread.join()
-        self.addCleanup(pool.shutdown_all)
-        self.assertEqual(counter["spawns"], 2)
-        self.assertEqual(len(pool._workers), 1)
-        self.assertEqual(sorted(results), [1, 2])
+        results: dict[str, int | None] = {}
 
-    def test_busy_worker_is_evicted_while_request_lock_is_held(self) -> None:
+        def t1():
+            w = pool._lease_worker(Path("py"), Path("viz_runner.py"), {}, timeout=5)
+            results["a"] = w.proc.pid if w else None
+            first_leased.set()
+            release_first.wait(5)
+            if w:
+                pool._release_worker(w, healthy=True)
+
+        def t2():
+            w = pool._lease_worker(Path("py"), Path("viz_runner.py"), {}, timeout=5)
+            results["b"] = w.proc.pid if w else None
+            if w:
+                pool._release_worker(w, healthy=True)
+
+        ta = threading.Thread(target=t1)
+        tb = threading.Thread(target=t2)
+        ta.start()
+        self.assertTrue(spawn_entered.wait(5))
+        tb.start()
+        allow_spawn.set()
+        self.assertTrue(first_leased.wait(5))
+        time.sleep(0.05)
+        release_first.set()
+        ta.join(5)
+        tb.join(5)
+        self.addCleanup(pool.shutdown_all)
+        self.assertEqual(counter["spawns"], 1)
+        self.assertEqual(len(pool._workers), 1)
+        self.assertEqual(results, {"a": 1, "b": 1})
+
+    def test_busy_worker_is_not_evicted(self) -> None:
         import pyfluent_mcp_compat._worker_pool as worker_pool
 
         pool = worker_pool.WarmWorkerPool()
-        key = ("py", "viz_runner.py")
-        busy = self._FakeWorker(key, pid=10)
+        key = ("py", "viz_runner.py", worker_pool.runtime_fingerprint(Path("py"), Path("viz_runner.py"), {}))
+        busy = self._fake_worker(key, pid=10)
+        busy.state = "BUSY"
         busy.last_used = time.monotonic() - 10_000
         pool._workers[key] = busy
-        replacement = self._FakeWorker(key, pid=11)
-        pool._spawn_worker = lambda *a, **k: replacement  # type: ignore[method-assign]
-        busy.lock.acquire()
-        try:
-            got = pool._get_or_start(Path("py"), Path("viz_runner.py"), {})
-        finally:
-            busy.lock.release()
+        pool._evict_idle_locked()
         self.addCleanup(pool.shutdown_all)
-        self.assertTrue(busy.closed)
-        self.assertIs(got, replacement)
+        self.assertIs(pool._workers.get(key), busy)
+        self.assertFalse(busy.state == "DEAD")
+        pool._release_worker(busy, healthy=True)
+        busy.last_used = time.monotonic() - 10_000
+        pool._evict_idle_locked()
+        self.assertNotIn(key, pool._workers)
 
-    def test_pool_key_ignores_environment(self) -> None:
+    def test_pool_key_fingerprints_runtime_environment(self) -> None:
         import pyfluent_mcp_compat._worker_pool as worker_pool
 
-        pool = worker_pool.WarmWorkerPool()
-        key = ("py", "viz_runner.py")
-        existing = self._FakeWorker(key, pid=20)
-        pool._workers[key] = existing
-        got = pool._get_or_start(Path("py"), Path("viz_runner.py"), {"OMP_CFG": "different"})
-        self.addCleanup(pool.shutdown_all)
-        self.assertIs(got, existing)
+        base = worker_pool.runtime_fingerprint(
+            Path("py"), Path("viz_runner.py"), {"OMP_CFG": "a", "UNRELATED": "1"}
+        )
+        same = worker_pool.runtime_fingerprint(
+            Path("py"), Path("viz_runner.py"), {"OMP_CFG": "a", "UNRELATED": "2"}
+        )
+        changed = worker_pool.runtime_fingerprint(
+            Path("py"), Path("viz_runner.py"), {"OMP_CFG": "b"}
+        )
+        self.assertEqual(base, same)
+        self.assertNotEqual(base, changed)
 
 
 class F6HealthBaseline(unittest.TestCase):

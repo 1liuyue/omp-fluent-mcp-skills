@@ -4,7 +4,7 @@
 
 ## 发现 → 阶段 → 测试
 
-| ID | 现象（基线行为；阶段 1A 起 F1、阶段 1B 起 F2、阶段 2A 起 F3、阶段 2B 起 F4 已翻转为修复后断言） | 修复阶段 | 回归测试 |
+| ID | 现象（基线行为；阶段 1A 起 F1、阶段 1B 起 F2、阶段 2A 起 F3、阶段 2B 起 F4、阶段 3 起 F5 已翻转为修复后断言） | 修复阶段 | 回归测试 |
 | --- | --- | --- | --- |
 | F1a | 4 个计划 ID 仅 2 个匹配仍返回 `EVIDENCE-COMPLETE`，结果无覆盖率字段 | 1A | `F1FieldCoverageBaseline.test_unmatched_planned_ids_still_report_evidence_complete` |
 | F1b | CFD 重复 ID 静默取最后一个值 | 1A | `F1FieldCoverageBaseline.test_duplicate_cfd_id_rejected_by_default` |
@@ -19,6 +19,8 @@
 | F5c | 池键不区分运行环境 | 3 | `F5WorkerPoolBaseline.test_pool_key_ignores_environment` |
 | F6a | 恒零监控量 `UNKNOWN`、恒非零 `MET`、断档 `UNKNOWN`、守恒超限 `UNMET` | 4 | `F6HealthBaseline.test_monitor_zero_and_nonzero_and_gap` |
 | F6b | 未提供 `mass_relative_error` 的 criteria 恒被拒绝（`health.py:33-35`） | 4 | `F6HealthBaseline.test_criteria_without_mass_relative_error_is_rejected` |
+
+阶段 3 将 warm worker 池改为 `STARTING/IDLE/BUSY/DEAD` 状态机：同键单启动并共享失败结果、忙进程不淘汰、空闲 TTL 回收、按身份丢弃、崩溃重建、并发上限与空闲 LRU 腾位、非敏感运行配置指纹入池键；排队/启动/执行共享总预算，超时不再盲重试一次性进程。
 
 阶段 2B 新增 `probes` 结构化状态与 `partial` 顶层状态，失败字段返回 `null`，`surface_count` 报已知总量，`primary_phase` 不再默认 `phase-1`；迁移说明见 [case-reader-semantics.md](case-reader-semantics.md)。
 
