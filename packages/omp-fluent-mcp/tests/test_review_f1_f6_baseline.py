@@ -1,0 +1,447 @@
+"""Baseline characterization tests for the 2026-12-19 review findings (F1-F6).
+
+Each test pins the behavior observed on main@5e64a07 so later phase PRs can flip
+one finding at a time with an explicit before/after signal. These tests use
+synthetic inputs only: no Fluent session, license, or repository writes.
+"""
+from __future__ import annotations
+
+import csv
+import json
+import sys
+import tempfile
+import threading
+import time
+import types
+import unittest
+from pathlib import Path
+from unittest import mock
+
+
+def _write_csv(path: Path, header: list[str], rows: list[list[object]]) -> None:
+    with path.open("w", newline="", encoding="utf-8") as handle:
+        writer = csv.writer(handle)
+        writer.writerow(header)
+        writer.writerows(rows)
+
+
+class F1FieldCoverageBaseline(unittest.TestCase):
+    def test_unmatched_planned_ids_still_report_evidence_complete(self) -> None:
+        from omp_platform.field_validation import validate_field_vs_cfd
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            measured = root / "measured.csv"
+            cfd = root / "cfd.csv"
+            _write_csv(measured, ["id", "v"], [[1, 10.0], [2, 20.0], [3, 30.0], [4, 40.0]])
+            _write_csv(cfd, ["id", "v"], [[1, 10.0], [2, 20.0]])
+            result = validate_field_vs_cfd(
+                measured_csv=measured,
+                cfd_csv=cfd,
+                measured_col="v",
+                cfd_col="v",
+                id_col="id",
+            )
+            self.assertEqual(result["status"], "EVIDENCE-COMPLETE")
+            self.assertEqual(result["points_compared"], 2)
+            self.assertEqual(result["metrics"]["mape_pct"], 0.0)
+            for key in ("coverage", "planned_points", "matched_points"):
+                self.assertNotIn(key, result)
+
+    def test_duplicate_cfd_id_silently_uses_last_value(self) -> None:
+        from omp_platform.field_validation import validate_field_vs_cfd
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            measured = root / "measured.csv"
+            cfd = root / "cfd.csv"
+            _write_csv(measured, ["id", "v"], [[1, 10.0], [2, 20.0]])
+            _write_csv(cfd, ["id", "v"], [[1, 10.0], [1, 999.0], [2, 20.0]])
+            result = validate_field_vs_cfd(
+                measured_csv=measured,
+                cfd_csv=cfd,
+                measured_col="v",
+                cfd_col="v",
+                id_col="id",
+                max_mape_pct=1e9,
+                warn_mape_pct=1e9,
+            )
+            self.assertEqual(result["points"][0]["cfd"], 999.0)
+
+    def test_row_pairing_truncates_to_shorter_table(self) -> None:
+        from omp_platform.field_validation import validate_field_vs_cfd
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            measured = root / "measured.csv"
+            cfd = root / "cfd.csv"
+            _write_csv(measured, ["v"], [[1.0], [2.0], [3.0], [4.0]])
+            _write_csv(cfd, ["v"], [[1.0], [2.0]])
+            result = validate_field_vs_cfd(
+                measured_csv=measured,
+                cfd_csv=cfd,
+                measured_col="v",
+                cfd_col="v",
+                max_mape_pct=100,
+                warn_mape_pct=100,
+            )
+            self.assertEqual(result["points_compared"], 2)
+            self.assertEqual(result["status"], "EVIDENCE-COMPLETE")
+
+    def test_near_zero_measured_value_explodes_relative_error(self) -> None:
+        from omp_platform.field_validation import validate_field_vs_cfd
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            measured = root / "measured.csv"
+            cfd = root / "cfd.csv"
+            _write_csv(measured, ["id", "v"], [[1, 0.0], [2, 0.0]])
+            _write_csv(cfd, ["id", "v"], [[1, 1e-6], [2, 1e-6]])
+            result = validate_field_vs_cfd(
+                measured_csv=measured,
+                cfd_csv=cfd,
+                measured_col="v",
+                cfd_col="v",
+                id_col="id",
+            )
+            self.assertEqual(result["status"], "FAIL")
+            self.assertAlmostEqual(result["metrics"]["mape_pct"], 1e8, delta=1.0)
+
+
+class F2FigureAcceptanceBaseline(unittest.TestCase):
+    def _write_suite(self, root: Path, recipe: dict) -> None:
+        figures = root / "figures"
+        qa = root / "qa"
+        figures.mkdir(parents=True, exist_ok=True)
+        qa.mkdir(parents=True, exist_ok=True)
+        (figures / "recipe_fig01.json").write_text(json.dumps(recipe), encoding="utf-8")
+        items = {
+            "panel_completeness": True,
+            "units_and_legend": True,
+            "no_blank_or_clipped": True,
+            "uncertainty_definition_visible": True,
+            "axes_and_ticks_inward": True,
+        }
+        acceptance = {
+            "figures": {
+                "fig01": {
+                    "archetype": "validation_xy",
+                    "inspection_method": "operator-visual",
+                    "panels_reviewed": 2,
+                    "items": items,
+                    "notes": "",
+                }
+            }
+        }
+        (qa / "acceptance.json").write_text(json.dumps(acceptance), encoding="utf-8")
+
+    def test_checklist_survives_recipe_change_and_missing_artifact(self) -> None:
+        from omp_platform.render.figure_acceptance import evaluate
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            recipe = {
+                "fig_id": "fig01",
+                "archetype": "validation_xy",
+                "panels": [{"id": "a", "series": [1, 2, 3]}, {"id": "b", "series": [4, 5, 6]}],
+                "colorbar": {"range": [0, 10]},
+            }
+            self._write_suite(root, recipe)
+            self.assertTrue(evaluate(root)["submission_ready"])
+
+            changed = dict(recipe)
+            changed["colorbar"] = {"range": [0, 100]}
+            changed["panels"] = [
+                {"id": "a", "series": [9, 9, 9]},
+                {"id": "b", "series": [8, 8, 8]},
+            ]
+            (root / "figures" / "recipe_fig01.json").write_text(json.dumps(changed), encoding="utf-8")
+            result = evaluate(root)
+            self.assertTrue(result["submission_ready"])
+            self.assertEqual(result["problems"], [])
+
+
+class F3SetupOverwriteBaseline(unittest.TestCase):
+    def test_second_setup_without_optional_flags_resets_values(self) -> None:
+        from omp_fluent_mcp.config import load_config
+        from omp_fluent_mcp.setup_cli import run_setup
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            fake_v242 = root / "ANSYS" / "v242"
+            (fake_v242 / "fluent").mkdir(parents=True, exist_ok=True)
+            cfg_path = root / "cfg" / "config.toml"
+            run_setup(
+                ansys_root=str(fake_v242),
+                workspace=str(root / "ws1"),
+                profile_dir=str(root / "prof"),
+                license_file=str(root / "license.dat"),
+                policy="strict",
+                tool_profile="full",
+                dpf_python="D:/envs/dpf/Scripts/python.exe",
+                workbench_python="D:/envs/wb/Scripts/python.exe",
+                pvpython="D:/pv/bin/pvpython.exe",
+                config_path=cfg_path,
+            )
+            first = load_config(cfg_path)
+            self.assertEqual(first.policy_mode, "strict")
+            self.assertTrue(first.dpf_python)
+
+            run_setup(
+                ansys_root=str(fake_v242),
+                workspace=str(root / "ws2"),
+                config_path=cfg_path,
+            )
+            second = load_config(cfg_path)
+            self.assertEqual(second.license_file, "")
+            self.assertEqual(second.dpf_python, "")
+            self.assertEqual(second.workbench_python, "")
+            self.assertEqual(second.pvpython, "")
+            self.assertEqual(second.policy_mode, "standard")
+            self.assertEqual(second.tool_profile, "core")
+
+
+class F4CaseReaderBaseline(unittest.TestCase):
+    def _fake_modules(self):
+        class _Mesh:
+            def get_surface_names(self):
+                raise RuntimeError("simulated surface read failure")
+
+        class FakeCaseFile:
+            def __init__(self, case_file_name):
+                pass
+
+            def precision(self):
+                return "double"
+
+            def num_dimensions(self):
+                return 3
+
+            def input_parameters(self):
+                raise RuntimeError("simulated input-parameter read failure")
+
+            def output_parameters(self):
+                return []
+
+            def get_mesh(self):
+                return _Mesh()
+
+            def rp_vars(self):
+                return {"a": 1}
+
+        class FakeDataFile:
+            def __init__(self, data_file_name):
+                pass
+
+            def get_phases(self):
+                return []
+
+            def get_face_variables(self, phase):
+                raise RuntimeError("simulated face-variable read failure")
+
+            def get_cell_variables(self, phase):
+                raise RuntimeError("simulated cell-variable read failure")
+
+            def variables(self):
+                return {"flow-time": 1.0}
+
+        modules = {
+            name: types.ModuleType(name)
+            for name in (
+                "ansys",
+                "ansys.fluent",
+                "ansys.fluent.core",
+                "ansys.fluent.core.filereader",
+                "ansys.fluent.core.filereader.case_file",
+                "ansys.fluent.core.filereader.data_file",
+            )
+        }
+        modules["ansys.fluent.core.filereader.case_file"].CaseFile = FakeCaseFile
+        modules["ansys.fluent.core.filereader.data_file"].DataFile = FakeDataFile
+        return modules, FakeCaseFile
+
+    def test_read_errors_report_ok_and_empty_collections(self) -> None:
+        from omp_platform.case_reader_fast import inspect_case_fast
+
+        modules, _ = self._fake_modules()
+        with tempfile.TemporaryDirectory() as tmp, mock.patch.dict(sys.modules, modules):
+            root = Path(tmp)
+            cas = root / "x.cas.h5"
+            dat = root / "x.dat.h5"
+            cas.write_bytes(b"fake")
+            dat.write_bytes(b"fake")
+            result = inspect_case_fast(cas, dat)
+            self.assertEqual(result["status"], "ok")
+            self.assertEqual(result["surfaces"], [])
+            self.assertEqual(result["surface_count"], 0)
+            self.assertEqual(result["input_parameters"], {})
+            self.assertEqual(result["face_variables"], [])
+            self.assertEqual(result["phases"], [])
+
+    def test_surface_count_reports_truncated_length(self) -> None:
+        from omp_platform.case_reader_fast import inspect_case_fast
+
+        modules, fake_case = self._fake_modules()
+
+        class _ManyMesh:
+            def get_surface_names(self):
+                return [f"s{i}" for i in range(250)]
+
+        fake_case.get_mesh = lambda self: _ManyMesh()
+        with tempfile.TemporaryDirectory() as tmp, mock.patch.dict(sys.modules, modules):
+            cas = Path(tmp) / "x.cas.h5"
+            cas.write_bytes(b"fake")
+            result = inspect_case_fast(cas, max_surfaces=200)
+            self.assertEqual(result["status"], "ok")
+            self.assertEqual(len(result["surfaces"]), 200)
+            self.assertEqual(result["surface_count"], 200)
+            self.assertNotIn("total_surfaces", result)
+
+
+class F5WorkerPoolBaseline(unittest.TestCase):
+    class _FakeProc:
+        def __init__(self, pid: int):
+            self.pid = pid
+            self.stdin = None
+            self.stdout = None
+            self.stderr = None
+
+        def poll(self):
+            return None
+
+        def kill(self):
+            pass
+
+        def wait(self, timeout=None):
+            return 0
+
+    class _FakeWorker:
+        def __init__(self, key, pid: int):
+            self.key = key
+            self.proc = F5WorkerPoolBaseline._FakeProc(pid)
+            self.lock = threading.Lock()
+            self.last_used = time.monotonic()
+            self.calls_served = 0
+            self.closed = False
+
+        def is_alive(self):
+            return not self.closed
+
+        def close(self):
+            self.closed = True
+
+    def test_same_key_concurrent_cold_start_spawns_two_workers(self) -> None:
+        import pyfluent_mcp_compat._worker_pool as worker_pool
+
+        pool = worker_pool.WarmWorkerPool()
+        barrier = threading.Barrier(2, timeout=5)
+        counter = {"spawns": 0}
+        lock = threading.Lock()
+
+        def fake_spawn(interpreter, worker_file, env, startup_timeout=45.0):
+            with lock:
+                counter["spawns"] += 1
+                pid = counter["spawns"]
+            barrier.wait()
+            return self._FakeWorker((str(interpreter), str(worker_file)), pid=pid)
+
+        pool._spawn_worker = fake_spawn  # type: ignore[method-assign]
+        results: list[int] = []
+        threads = [
+            threading.Thread(
+                target=lambda: results.append(
+                    pool._get_or_start(Path("py"), Path("viz_runner.py"), {}).proc.pid
+                )
+            )
+            for _ in range(2)
+        ]
+        for thread in threads:
+            thread.start()
+        for thread in threads:
+            thread.join()
+        self.addCleanup(pool.shutdown_all)
+        self.assertEqual(counter["spawns"], 2)
+        self.assertEqual(len(pool._workers), 1)
+        self.assertEqual(sorted(results), [1, 2])
+
+    def test_busy_worker_is_evicted_while_request_lock_is_held(self) -> None:
+        import pyfluent_mcp_compat._worker_pool as worker_pool
+
+        pool = worker_pool.WarmWorkerPool()
+        key = ("py", "viz_runner.py")
+        busy = self._FakeWorker(key, pid=10)
+        busy.last_used = time.monotonic() - 10_000
+        pool._workers[key] = busy
+        replacement = self._FakeWorker(key, pid=11)
+        pool._spawn_worker = lambda *a, **k: replacement  # type: ignore[method-assign]
+        busy.lock.acquire()
+        try:
+            got = pool._get_or_start(Path("py"), Path("viz_runner.py"), {})
+        finally:
+            busy.lock.release()
+        self.addCleanup(pool.shutdown_all)
+        self.assertTrue(busy.closed)
+        self.assertIs(got, replacement)
+
+    def test_pool_key_ignores_environment(self) -> None:
+        import pyfluent_mcp_compat._worker_pool as worker_pool
+
+        pool = worker_pool.WarmWorkerPool()
+        key = ("py", "viz_runner.py")
+        existing = self._FakeWorker(key, pid=20)
+        pool._workers[key] = existing
+        got = pool._get_or_start(Path("py"), Path("viz_runner.py"), {"OMP_CFG": "different"})
+        self.addCleanup(pool.shutdown_all)
+        self.assertIs(got, existing)
+
+
+class F6HealthBaseline(unittest.TestCase):
+    def _rows(self, qoi_values: list[float]) -> list[dict]:
+        return [
+            {
+                "iteration": 10 + idx,
+                "residuals": {"cont": 1e-5},
+                "monitors": {"qoi": value},
+                "mass_in_kg_s": 1.0,
+                "mass_out_kg_s": -1.0,
+            }
+            for idx, value in enumerate(qoi_values)
+        ]
+
+    def test_monitor_zero_and_nonzero_and_gap(self) -> None:
+        from omp_platform.workflow.health import simulation_health
+
+        criteria = {
+            "residuals": {"cont": 1e-3},
+            "monitors": {"qoi": 1e-3},
+            "mass_relative_error": 1e-3,
+            "window": 2,
+            "windows": 2,
+        }
+        zero = simulation_health(criteria=criteria, samples=self._rows([0.0] * 4), iteration=13)
+        self.assertEqual(zero["checks"]["monitors.qoi"]["status"], "UNKNOWN")
+        nonzero = simulation_health(criteria=criteria, samples=self._rows([5.0] * 4), iteration=13)
+        self.assertEqual(nonzero["checks"]["monitors.qoi"]["status"], "MET")
+
+        gap_rows = self._rows([5.0] * 4)
+        gap_rows[2]["iteration"] = 99
+        gap = simulation_health(criteria=criteria, samples=gap_rows, iteration=13)
+        self.assertEqual(gap["overall"], "UNKNOWN")
+        self.assertEqual(gap["reason"], "stale_or_discontinuous_history")
+
+        conservation_rows = self._rows([5.0] * 4)
+        for row in conservation_rows:
+            row["mass_out_kg_s"] = -1.05
+        conservation = simulation_health(criteria=criteria, samples=conservation_rows, iteration=13)
+        self.assertEqual(conservation["overall"], "UNMET")
+
+    def test_criteria_without_mass_relative_error_is_rejected(self) -> None:
+        from omp_platform.workflow.health import simulation_health
+
+        criteria = {"residuals": {"cont": 1e-3}, "monitors": {"qoi": 1e-3}, "window": 2, "windows": 2}
+        with self.assertRaises(ValueError):
+            simulation_health(criteria=criteria, samples=self._rows([1.0] * 4), iteration=13)
+
+
+if __name__ == "__main__":
+    unittest.main()
