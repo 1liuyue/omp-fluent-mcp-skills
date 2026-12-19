@@ -1,0 +1,10 @@
+ 9:29:50 (lmgrd) Starting vendor daemon
+ 9:29:53 (ansyslmd) Wrong hostid on SERVER line for license file:
+ 9:29:53 (ansyslmd) 	D:\ANSYS\Shared Files\Licensing\license_files\ansyslmd.lic
+ 9:29:53 (ansyslmd) SERVER line says 001122334455, hostid is "0011223344aa 0011223344bb"
+ 9:29:53 (ansyslmd) Invalid hostid on SERVER line
+ 9:29:54 (ansyslmd) Disabling 100 licenses from feature cfd_base(SYNTHETIC)
+ 9:31:53 (ansyslmd) (@ansyslmd-SLOG@) HostID of the License Server: "0011223344aa 0011223344cc"
+ 9:31:53 (ansyslmd) No valid hostids, exiting
+ 9:31:53 (ansyslmd) (@ansyslmd-SLOG@) Number of VD restarts since LS startup: 0
+ 9:31:58 (lmgrd) ansyslmd exited with status 25 (Invalid host)

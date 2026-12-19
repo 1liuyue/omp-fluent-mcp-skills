@@ -28,6 +28,22 @@ Expected return follows `references/license-recovery-contract.json`:
   "functional_recovery": null,
   "integrity_compliance": "PASS|RISK|UNKNOWN",
   "branch": "ONLINE|DAEMON_EXITED|SERVICE_DOWN|HOSTID_MISMATCH|UNKNOWN",
+  "diagnosis": "ONLINE|STARTUP_HOSTID_ENUMERATION_GAP|HOSTID_TYPE_UNSUPPORTED|ENDPOINT_CONFIG_MISMATCH|...",
+  "endpoint_valid": true,
+  "license_ambiguous": false,
+  "root_ambiguous": false,
+  "service_ambiguous": false,
+  "root_cause_eliminated": false,
+  "log_parse_status": "OK|LOG_MISSING|LOG_READ_FAILED",
+  "integrity_findings": [
+    {"path": "<path>", "signature_status": "Valid|HashMismatch|...", "sha256": "..."}
+  ],
+  "inventory_summary": {
+    "root_selection": "...",
+    "service": "...",
+    "port": "1055@localhost",
+    "vendor": "ansyslmd"
+  },
   "evidence_directory": "<path>",
   "probe": {
     "product_version": "...",
@@ -42,7 +58,7 @@ Expected return follows `references/license-recovery-contract.json`:
 }
 ```
 
-`PROBE_PASS → true`, `BLOCKED → false`, `UNKNOWN → null`. Functional recovery and license integrity/compliance are separate conclusions; an integrity risk may remain after a successful checkout.
+`PROBE_PASS → true`, `BLOCKED → false`, `UNKNOWN → null`. Functional recovery and license integrity/compliance are separate conclusions; an integrity risk may remain after a successful checkout. `branch` stays within the five-value enum; diagnostic fields such as `diagnosis`, `endpoint_valid`, `license_ambiguous`, `root_ambiguous`, `service_ambiguous`, `root_cause_eliminated`, `log_parse_status`, `integrity_findings` and `inventory_summary` are reported independently and do not change branch semantics. When `integrity_compliance=RISK`, keep the evidence and do not authorize simulation or modify license artifacts on the strength of a functional `PROBE_PASS`.
 
 ## Closed loop
 
@@ -60,4 +76,4 @@ Expected return follows `references/license-recovery-contract.json`:
 
 ## Recurrence
 
-A successful reread/restart may be functional recovery without root-cause removal. Link recurrence evidence and state whether prevention needs service configuration, official installation repair, reissued entitlement or infrastructure support. Repeated blind rereads/restarts are not a recovery loop.
+A successful reread/restart may be functional recovery without root-cause removal. Link recurrence evidence and state whether prevention needs service configuration or infrastructure support. Repeated blind rereads/restarts are not a recovery loop.

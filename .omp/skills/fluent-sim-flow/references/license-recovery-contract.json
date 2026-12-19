@@ -6,6 +6,17 @@
     "manager": "local-ansys-flexnet",
     "requires": ["lmutil", "local-administered-endpoint", "authorized-operations"]
   },
+  "diagnostic_fields": [
+    "diagnosis",
+    "endpoint_valid",
+    "license_ambiguous",
+    "root_ambiguous",
+    "service_ambiguous",
+    "root_cause_eliminated",
+    "log_parse_status",
+    "integrity_findings",
+    "inventory_summary"
+  ],
   "returns": {
     "PROBE_PASS": {
       "functional_recovery": true,
