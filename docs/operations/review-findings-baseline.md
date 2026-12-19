@@ -4,10 +4,10 @@
 
 ## 发现 → 阶段 → 测试
 
-| ID | 现象（基线行为） | 修复阶段 | 回归测试 |
+| ID | 现象（基线行为，阶段 1A 起 F1 已翻转为修复后断言） | 修复阶段 | 回归测试 |
 | --- | --- | --- | --- |
 | F1a | 4 个计划 ID 仅 2 个匹配仍返回 `EVIDENCE-COMPLETE`，结果无覆盖率字段 | 1A | `F1FieldCoverageBaseline.test_unmatched_planned_ids_still_report_evidence_complete` |
-| F1b | CFD 重复 ID 静默取最后一个值 | 1A | `F1FieldCoverageBaseline.test_duplicate_cfd_id_silently_uses_last_value` |
+| F1b | CFD 重复 ID 静默取最后一个值 | 1A | `F1FieldCoverageBaseline.test_duplicate_cfd_id_rejected_by_default` |
 | F1c | 无 ID/坐标时隐式按较短表截断 | 1A | `F1FieldCoverageBaseline.test_row_pairing_truncates_to_shorter_table` |
 | F1d | 实测近零值相对误差放大到 1e8% 并判 `FAIL` | 1A | `F1FieldCoverageBaseline.test_near_zero_measured_value_explodes_relative_error` |
 | F2 | 改配方色标/面板内容或缺少渲染成品后旧清单仍 `submission_ready=true` | 1B | `F2FigureAcceptanceBaseline.test_checklist_survives_recipe_change_and_missing_artifact` |
@@ -19,6 +19,8 @@
 | F5c | 池键不区分运行环境 | 3 | `F5WorkerPoolBaseline.test_pool_key_ignores_environment` |
 | F6a | 恒零监控量 `UNKNOWN`、恒非零 `MET`、断档 `UNKNOWN`、守恒超限 `UNMET` | 4 | `F6HealthBaseline.test_monitor_zero_and_nonzero_and_gap` |
 | F6b | 未提供 `mass_relative_error` 的 criteria 恒被拒绝（`health.py:33-35`） | 4 | `F6HealthBaseline.test_criteria_without_mass_relative_error_is_rejected` |
+
+阶段 1A 新增 `tests/test_l4a_field_coverage.py`，覆盖计划点/面积覆盖率、重复 ID、显式预览、坐标预排序与重复坐标、近零绝对容差/参考尺度、越界与非有限值、Demo 04 两环带面积比与 L4a 回执投影。
 
 ## 未验证项
 

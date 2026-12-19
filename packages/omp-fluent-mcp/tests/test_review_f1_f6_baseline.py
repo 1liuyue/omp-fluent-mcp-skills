@@ -42,13 +42,18 @@ class F1FieldCoverageBaseline(unittest.TestCase):
                 cfd_col="v",
                 id_col="id",
             )
-            self.assertEqual(result["status"], "EVIDENCE-COMPLETE")
+            self.assertNotEqual(result["status"], "EVIDENCE-COMPLETE")
+            self.assertEqual(result["status"], "WARN")
             self.assertEqual(result["points_compared"], 2)
             self.assertEqual(result["metrics"]["mape_pct"], 0.0)
-            for key in ("coverage", "planned_points", "matched_points"):
-                self.assertNotIn(key, result)
+            coverage = result["coverage"]
+            self.assertEqual(coverage["planned_points"], 4)
+            self.assertEqual(coverage["matched_points"], 2)
+            self.assertEqual(coverage["coverage_pct"], 50.0)
+            self.assertFalse(coverage["meets_requirement"])
+            self.assertEqual(coverage["missing_in_cfd"], ["3", "4"])
 
-    def test_duplicate_cfd_id_silently_uses_last_value(self) -> None:
+    def test_duplicate_cfd_id_rejected_by_default(self) -> None:
         from omp_platform.field_validation import validate_field_vs_cfd
 
         with tempfile.TemporaryDirectory() as tmp:
@@ -57,16 +62,27 @@ class F1FieldCoverageBaseline(unittest.TestCase):
             cfd = root / "cfd.csv"
             _write_csv(measured, ["id", "v"], [[1, 10.0], [2, 20.0]])
             _write_csv(cfd, ["id", "v"], [[1, 10.0], [1, 999.0], [2, 20.0]])
+            with self.assertRaises(ValueError):
+                validate_field_vs_cfd(
+                    measured_csv=measured,
+                    cfd_csv=cfd,
+                    measured_col="v",
+                    cfd_col="v",
+                    id_col="id",
+                    max_mape_pct=1e9,
+                    warn_mape_pct=1e9,
+                )
             result = validate_field_vs_cfd(
                 measured_csv=measured,
                 cfd_csv=cfd,
                 measured_col="v",
                 cfd_col="v",
                 id_col="id",
+                duplicate_policy="mean",
                 max_mape_pct=1e9,
                 warn_mape_pct=1e9,
             )
-            self.assertEqual(result["points"][0]["cfd"], 999.0)
+            self.assertEqual(result["points"][0]["cfd"], 504.5)
 
     def test_row_pairing_truncates_to_shorter_table(self) -> None:
         from omp_platform.field_validation import validate_field_vs_cfd
@@ -77,6 +93,15 @@ class F1FieldCoverageBaseline(unittest.TestCase):
             cfd = root / "cfd.csv"
             _write_csv(measured, ["v"], [[1.0], [2.0], [3.0], [4.0]])
             _write_csv(cfd, ["v"], [[1.0], [2.0]])
+            with self.assertRaises(ValueError):
+                validate_field_vs_cfd(
+                    measured_csv=measured,
+                    cfd_csv=cfd,
+                    measured_col="v",
+                    cfd_col="v",
+                    max_mape_pct=100,
+                    warn_mape_pct=100,
+                )
             result = validate_field_vs_cfd(
                 measured_csv=measured,
                 cfd_csv=cfd,
@@ -84,9 +109,11 @@ class F1FieldCoverageBaseline(unittest.TestCase):
                 cfd_col="v",
                 max_mape_pct=100,
                 warn_mape_pct=100,
+                preview=True,
             )
             self.assertEqual(result["points_compared"], 2)
-            self.assertEqual(result["status"], "EVIDENCE-COMPLETE")
+            self.assertEqual(result["status"], "WARN")
+            self.assertTrue(result["preview"])
 
     def test_near_zero_measured_value_explodes_relative_error(self) -> None:
         from omp_platform.field_validation import validate_field_vs_cfd
@@ -103,9 +130,32 @@ class F1FieldCoverageBaseline(unittest.TestCase):
                 measured_col="v",
                 cfd_col="v",
                 id_col="id",
+                abs_tol=1e-5,
             )
-            self.assertEqual(result["status"], "FAIL")
-            self.assertAlmostEqual(result["metrics"]["mape_pct"], 1e8, delta=1.0)
+            self.assertNotEqual(result["status"], "FAIL")
+            self.assertTrue(result["metrics"]["near_zero_ok"])
+            self.assertIsNone(result["metrics"]["mape_pct"])
+            self.assertIsNone(result["points"][0]["rel_err_pct"])
+
+            scaled = validate_field_vs_cfd(
+                measured_csv=measured,
+                cfd_csv=cfd,
+                measured_col="v",
+                cfd_col="v",
+                id_col="id",
+                reference_scale=0.01,
+            )
+            self.assertAlmostEqual(scaled["metrics"]["mape_pct"], 0.01, delta=1e-6)
+
+            failed = validate_field_vs_cfd(
+                measured_csv=measured,
+                cfd_csv=cfd,
+                measured_col="v",
+                cfd_col="v",
+                id_col="id",
+                abs_tol=1e-7,
+            )
+            self.assertEqual(failed["status"], "FAIL")
 
 
 class F2FigureAcceptanceBaseline(unittest.TestCase):
