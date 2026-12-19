@@ -354,12 +354,18 @@ class F4CaseReaderBaseline(unittest.TestCase):
             cas.write_bytes(b"fake")
             dat.write_bytes(b"fake")
             result = inspect_case_fast(cas, dat)
-            self.assertEqual(result["status"], "ok")
-            self.assertEqual(result["surfaces"], [])
-            self.assertEqual(result["surface_count"], 0)
-            self.assertEqual(result["input_parameters"], {})
-            self.assertEqual(result["face_variables"], [])
+            self.assertEqual(result["status"], "partial")
+            self.assertTrue(result["warnings"])
+            self.assertIsNone(result["surfaces"])
+            self.assertIsNone(result["surface_count"])
+            self.assertIsNone(result["input_parameters"])
+            self.assertIsNone(result["face_variables"])
             self.assertEqual(result["phases"], [])
+            self.assertEqual(result["probes"]["surfaces"]["state"], "read_error")
+            self.assertEqual(result["probes"]["input_parameters"]["state"], "read_error")
+            self.assertEqual(result["probes"]["output_parameters"]["state"], "empty")
+            self.assertEqual(result["probes"]["phases"]["state"], "empty")
+            self.assertEqual(result["probes"]["face_variables"]["state"], "unsupported")
 
     def test_surface_count_reports_truncated_length(self) -> None:
         from omp_platform.case_reader_fast import inspect_case_fast
@@ -375,10 +381,14 @@ class F4CaseReaderBaseline(unittest.TestCase):
             cas = Path(tmp) / "x.cas.h5"
             cas.write_bytes(b"fake")
             result = inspect_case_fast(cas, max_surfaces=200)
-            self.assertEqual(result["status"], "ok")
+            self.assertEqual(result["status"], "partial")
             self.assertEqual(len(result["surfaces"]), 200)
-            self.assertEqual(result["surface_count"], 200)
-            self.assertNotIn("total_surfaces", result)
+            self.assertEqual(result["surface_count"], 250)
+            probe = result["probes"]["surfaces"]
+            self.assertEqual(probe["state"], "available")
+            self.assertEqual(probe["returned_count"], 200)
+            self.assertEqual(probe["total_count"], 250)
+            self.assertTrue(probe["truncated"])
 
 
 class F5WorkerPoolBaseline(unittest.TestCase):
