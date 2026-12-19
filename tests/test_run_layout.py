@@ -17,7 +17,7 @@ for path in (ROOT, SCRIPTS):
 from omp_platform.checks.init_run import init_run  # noqa: E402
 from omp_platform.evidence_io import RunArtifactStore, RunLayout, resolve_result_output_dir  # noqa: E402
 from omp_platform.l4a_artifacts import build_l4a_receipt, commit_l4a_receipt  # noqa: E402
-from omp_platform.render.figure_acceptance import evaluate as evaluate_figures  # noqa: E402
+from omp_platform.render.figure_acceptance import build_review_subject, evaluate as evaluate_figures  # noqa: E402
 
 
 def _sha(path: Path) -> str:
@@ -166,10 +166,11 @@ class RunLayoutTest(unittest.TestCase):
             qa = run_dir / ".evidence" / "v1" / "qa"
             figs.mkdir(parents=True, exist_ok=True)
             qa.mkdir(parents=True, exist_ok=True)
-            (figs / "recipe_demo.json").write_text(
-                json.dumps({"fig_id": "demo", "archetype": "validation_xy", "panels": [{}]}),
-                encoding="utf-8",
-            )
+            recipe = {"fig_id": "demo", "archetype": "validation_xy", "panels": [{}],
+                      "output": "demo.png"}
+            recipe_path = figs / "recipe_demo.json"
+            recipe_path.write_text(json.dumps(recipe), encoding="utf-8")
+            (figs / "demo.png").write_bytes(b"demo-artifact")
             (qa / "acceptance.json").write_text(
                 json.dumps(
                     {
@@ -185,6 +186,7 @@ class RunLayoutTest(unittest.TestCase):
                                     "uncertainty_definition_visible": True,
                                     "axes_and_ticks_inward": True,
                                 },
+                                "review_subject": build_review_subject(recipe, recipe_path, run_revision="v1"),
                             }
                         }
                     }
