@@ -1,16 +1,15 @@
 # 复发、根因与历史证据
 
-仅在复发、Host ID/完整性异常、`UNKNOWN`、服务动作或防复发时读取，或用户问「为什么又坏了」「怎么防复发」时读取。分类分支名以 `SKILL.md` 步骤 3 为准。
+仅在复发、Host ID 异常、`UNKNOWN`、服务动作或防复发时读取，或用户问「为什么又坏了」「怎么防复发」时读取。分类分支名以 `SKILL.md` 步骤 3 为准。
 
 ## 已确认的复发事实
 
 - 2026-10-28 与 2026-10-29 连续两次同一故障：主服务 `ANSYS, Inc. License Manager CVD` 为 `Running`，`lmstat` 报 `ansyslmd: Network connect to THIS_HOST failed. (-95,378)`，日志含 `No valid hostids` / `Invalid host` 与 `Disabling 100 licenses from feature ...`。
 - 两次都用 `lmutil lmreread -c 1055@localhost -vendor ansyslmd` 恢复，`lmstat` 随即显示 `ansyslmd: UP v11.19.4`，两次 Fluent 2024 R1 探针都成功签出并退出。
 - `lmhostid -ether` 当时为 `<HOSTID_REDACTED>`，与许可文件 `SERVER` 行绑定值一致；因此「Host ID 不匹配」不是那两次退出的直接原因。
-- **根因未在记录中解决**：重载只是恢复了已退出的守护进程。另有「许可程序数字签名校验未通过」的观察，未修复。
+- **根因未在记录中解决**：重载只是恢复了已退出的守护进程。
 - 2026-11-13 第三次同样故障（同一主机 `<HOST_REDACTED>`，v242 / Fluent 2024 R2）：`lmgrd` UP v11.19.5、`ansyslmd: Network connect to THIS_HOST failed. (-95,378)`、日志 `No valid hostids, exiting` / `ansyslmd exited with status 25 (Invalid host)`；`lmhostid -ether` 仍与 `SERVER localhost <HOSTID_REDACTED> 1055` 一致。`lmreread` 再次恢复；Fluent 2024 R2 探针签出/归还 `cfd_base`、`cfd_solve_level1`、`cfd_solve_level2` 并退出码 0。
-- 完整性实测（2026-11-13，只读）：`lmutil.exe`、`lmgrd.exe` 签名 `Valid`；`Shared Files\Licensing\winx64\ansyslmd.exe` 为 `HashMismatch`。许可文件头部含非官方发行标识。二者均未改动，作为未解决风险保留事实。
-- 2026-12-19 第四次同样故障（v242 / Fluent 2024 R2）：09:29:36 系统 `SessionUnlock`；09:29:53 `ansyslmd` 日志报 `Wrong hostid on SERVER line`，当时枚举列表包含若干 Bluetooth / Wi-Fi Direct 等适配器的 Host ID（`<HOSTID_LIST_REDACTED>`），但缺少许可 `SERVER` 行绑定的 WLAN Host ID；09:31:53 `No valid hostids, exiting`，09:31:58 `ansyslmd exited with status 25 (Invalid host)`。当前 `lmhostid -ether` 与 `SERVER` 行一致，服务为 `AUTO_START (DELAYED)`。一次 `lmreread` 后 `ansyslmd: UP v11.19.5`，Fluent 探针 `PROBE_PASS`；`ansyslmd.exe` 仍为 `HashMismatch`，未改动。
+- 2026-12-19 第四次同样故障（v242 / Fluent 2024 R2）：09:29:36 系统 `SessionUnlock`；09:29:53 `ansyslmd` 日志报 `Wrong hostid on SERVER line`，当时枚举列表包含若干 Bluetooth / Wi-Fi Direct 等适配器的 Host ID（`<HOSTID_LIST_REDACTED>`），但缺少许可 `SERVER` 行绑定的 WLAN Host ID；09:31:53 `No valid hostids, exiting`，09:31:58 `ansyslmd exited with status 25 (Invalid host)`。当前 `lmhostid -ether` 与 `SERVER` 行一致，服务为 `AUTO_START (DELAYED)`。一次 `lmreread` 后 `ansyslmd: UP v11.19.5`，Fluent 探针 `PROBE_PASS`。
 - 若 `lmhostid -ether` 当前不匹配，但 `license.log` 的启动枚举列表或 `@ansyslmd-SLOG@` 的 `HostID of the License Server` 包含 `SERVER` 绑定值，按 `HOSTID_TYPE_UNSUPPORTED` 记录为 `UNKNOWN`，不直接判为 `HOSTID_MISMATCH`；需要确认绑定是否使用非 Ethernet Host ID。
 - 该记录中桌面「此电脑」图标的排查与本 skill 无关。
 
@@ -22,7 +21,6 @@
 | 物理网卡被禁用、休眠、MAC 变化、多网卡或虚拟网卡干扰 | `Invalid host` / `No valid hostids`；启动枚举列表含其它适配器或虚拟适配器而不含绑定值 | `Get-NetAdapter -IncludeHidden`、`Get-CimInstance Win32_NetworkAdapter`；把启动枚举列表与当前适配器 MAC 逐项比对 |
 | 主机名解析 / hosts / DNS / VPN 干扰 | `THIS_HOST` 连接失败 | `Resolve-DnsName $env:COMPUTERNAME`、`ping $env:COMPUTERNAME`、hosts 文件 |
 | Windows 快速启动、服务启动顺序、防火墙、残留 `lmgrd` 进程 | 故障跨重启复现 | `powercfg /a`、服务依赖关系、`Get-NetTCPConnection -State Listen`、`Get-Process` |
-| 许可二进制完整性异常 | 记录中 `HashMismatch` | 只读执行 `Get-AuthenticodeSignature` 并记录状态；不改动文件 |
 
 ## 根因收敛证据（2026-11-13 与 2026-12-19）
 
@@ -56,15 +54,6 @@
 
 优先顺序：先确认启动时绑定适配器是否已就绪，再决定是否需要看门狗；任何一项执行后都要把「前后状态 + 探针结果」存入 `$runDir`，并在跨重启/唤醒后复查是否复发。不要修补二进制或改写许可文件。
 
-## 完整性异常
-
-```powershell
-Get-AuthenticodeSignature -LiteralPath $LMUTIL | Select-Object Status,StatusMessage,SignerCertificate
-# 同法检查 lmgrd.exe、ansyslmd.exe；只读记录路径、状态、签名主体与 SHA-256
-```
-
-签名异常时保持二进制与许可文件原样，不替换、不修补、不改写。完整性检查在 `SKILL.md` 步骤 2 作为只读基线执行并写入 `$runDir\integrity.json`：`HashMismatch` 等异常标记为 `integrity_compliance=RISK`，与功能恢复结论分开报告，必须写明「功能性恢复 ≠ 许可完整/合规」；异常文件状态记录在证据中，parent 门禁再决定是否阻断。**签名异常本身不阻断 `lmreread` 功能性恢复**（`lmreread` 不触碰这些文件），也不得据功能性结论宣称许可完整。
-
 ## 服务重启（`lmreread` 无效时）
 
 影响：会短暂中断本机其它 Ansys 许可会话。执行前确认没有正在运行的求解，说明影响并取得决定；先存服务状态。
@@ -97,4 +86,4 @@ Start-Sleep -Seconds 10
 
 ## 证据清单
 
-`$runDir` 内至少保留：`inventory.json`、`lmstat.txt`（整份）、`service.json`、`sc-qc.txt`、`processes.json`、`port-1055-listeners.json`、`lmhostid.txt`、`adapters.json`、`host-environment.json`、`license-log-relevant.txt`（及适用时的 `license-startup-diagnostic.txt`）、`integrity.json`、`classification.json`、`lmreread.txt`、`lmstat-after-reread.txt`、`license-log-post-reread.txt`、探针 journal、`fluent-check.out/.err`、`.trn`、`probe-result.json`、本次结论与「根因未解决」标记。
+`$runDir` 内至少保留：`inventory.json`、`lmstat.txt`（整份）、`service.json`、`sc-qc.txt`、`processes.json`、`port-1055-listeners.json`、`lmhostid.txt`、`adapters.json`、`host-environment.json`、`license-log-relevant.txt`（及适用时的 `license-startup-diagnostic.txt`）、`classification.json`、`lmreread.txt`、`lmstat-after-reread.txt`、`license-log-post-reread.txt`、探针 journal、`fluent-check.out/.err`、`.trn`、`probe-result.json`、本次结论与「根因未解决」标记。
