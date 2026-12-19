@@ -631,11 +631,9 @@ def check_run_dir(workspace: Path, run_dir: Path) -> dict[str, Any]:
 
 
 _EXPECTED_CFD_AGENTS = (
-    ("cfd-pre-checker", "pre-checker"),
-    ("cfd-generator", "generator"),
+    ("cfd-planner", "planner"),
     ("cfd-runner", "runner"),
-    ("cfd-corrector", "corrector"),
-    ("cfd-final-reviewer", "final-reviewer"),
+    ("cfd-reviewer", "reviewer"),
 )
 _AGENT_SCRIPT_REF_RE = re.compile(r"python\s+-m\s+(omp_platform(?:\.[A-Za-z0-9_]+)+)")
 

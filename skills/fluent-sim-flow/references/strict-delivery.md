@@ -23,5 +23,5 @@ Inspect the canonical contract documents directly from the MCP server resources 
    omp-fluent validate-run <run_dir> --check-inputs
    ```
    Exit code `0` is mandatory before claiming `EVIDENCE-COMPLETE`.
-5. **Optional multi-agent review trail**: if your workspace enables multi-model review roles (`cfd-pre-checker` / `cfd-runner` / `cfd-final-reviewer`), archive the decision trail to `.evidence/reviews/decision_audit_trail.md` before final sign-off.
+5. **Optional multi-agent review trail**: if your workspace enables multi-model review roles (`cfd-planner` / `cfd-runner` / `cfd-reviewer`), archive the decision trail to `.evidence/reviews/decision_audit_trail.md` before final sign-off.
 6. **Human sign-off & promotion**: mechanical validation caps at `EVIDENCE-COMPLETE`. Record named human `Physical PASS` (or `FAIL-ACCEPTED`) via `approve_gate` after non-`receipt-only` inspection, then promote the active result version with `promote_round`.

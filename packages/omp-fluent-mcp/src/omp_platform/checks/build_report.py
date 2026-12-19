@@ -22,6 +22,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import subprocess
 import sys
 from datetime import datetime, timezone
@@ -30,9 +31,11 @@ from pathlib import Path
 _SCRIPTS = Path(__file__).resolve().parent
 sys.path.insert(0, str(_SCRIPTS))
 from evidence_checks import artifact_path
+from review_archive import verify_reviews
 def _run_script(name: str, *args: str) -> tuple[int, str, str]:
     cmd = [sys.executable, str(_SCRIPTS / name), *args]
-    proc = subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8", errors="replace")
+    proc = subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8", errors="replace",
+                          env={**os.environ, "PYTHONIOENCODING": "utf-8"})
     return proc.returncode, proc.stdout, proc.stderr
 def _is_within(path: Path, base: Path) -> bool:
     try:
@@ -139,6 +142,12 @@ def build_report(run_dir: Path) -> tuple[int, str]:
         lines.append("")
         try:
             review = json.loads(review_summary_path.read_text(encoding="utf-8"))
+            if "final_review_path" in review:
+                current = verify_reviews(run_dir)
+                fields = ("roster", "status", "final_review_path", "final_ai_verdict", "heterogeneous_final_review")
+                if any(current[key] != review.get(key) for key in fields):
+                    lines.append("交接记录与归档摘要不一致，须重新运行 review_archive summarize 后再引用终审结论。")
+                    return max(overall_exit, 2), "\n".join(lines) + "\n"
             lines.append(
                 f"- 交接链完整性: **{review.get('status', 'UNKNOWN')}**"
                 f"（交接包=`{review.get('packet_count', 0)}`，分歧项=`{review.get('dissent_count', 0)}`）"
@@ -148,8 +157,9 @@ def build_report(run_dir: Path) -> tuple[int, str]:
                 f"（异构独立终审=`{review.get('heterogeneous_final_review')}`）"
             )
             lines.append("- 决策留痕文档: `reviews/decision_audit_trail.md`")
-            if artifact_path(run_dir, "reviews/99-final-review.md").is_file():
-                lines.append("- 终审汇报文档: `reviews/99-final-review.md`")
+            final_path = review.get("final_review_path", "reviews/99-final-review.md")
+            if final_path and artifact_path(run_dir, final_path).is_file():
+                lines.append(f"- 终审汇报文档: `{final_path}`")
             if review.get("status") != "PASS":
                 overall_exit = max(overall_exit, 2)
         except (OSError, ValueError) as exc:
@@ -192,4 +202,6 @@ def main() -> int:
 
     return exit_code
 if __name__ == "__main__":
+    if not sys.stdout.isatty():
+        sys.stdout.reconfigure(encoding="utf-8")
     sys.exit(main())

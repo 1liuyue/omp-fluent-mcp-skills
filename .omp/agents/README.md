@@ -1,42 +1,37 @@
-# Multi-Model Alternating Simulation Review Agents (`.omp/agents/`)
+# Fluent 三角色审查
 
-本目录定义面向 Fluent 仿真的 5 个隔离上下文 OMP Subagent，实现 `pre-checker → generator → runner ↔ corrector → final-reviewer` 的多模型交替审查与留存闭环。
+主会话持有冻结的运行契约并按根目录 `AGENTS.md` 选路。角色绑定见 [项目配置](../config.yml)，改动对新子会话生效。每次派发使用全新上下文，仿真生命周期仍按 `.omp/skills/fluent-sim-flow/references/steps.md`。
 
-## 角色与模型绑定
-
-- **完整 5 阶段隔离审查**（默认用于正式对外交付、高风险物理/网格变更或争议复盘）：`pre-checker → generator → runner ↔ corrector → final-reviewer`。
-- **2 阶段快轨（Fast Track）**（适用于常规 `setup` / `resume` / 参数微调）：合并只读准备为 **Plan-Propose**（单次探针 + `validate_code`），再由 `cfd-runner` 走 `apply_cfd_transaction` 执行并由终审核验收据（**Execute-Audit**），仍强制保留 `cfd-runner` 唯一写权限与 `decision_audit_trail.md` 留痕。
-
-各 agent 的 `model` 引用 [项目角色映射](../config.yml)，`thinking-level` 在各 agent 内设置。CFD 角色不依赖全局模型槽位，也不继承其默认回退链。修改后对新启动的子会话生效。交接中的 `actor.model_id` 记录实际运行模型；若无法确认实际模型或终审与生成／执行落到同一模型，不得称为跨模型独立终审。
-
-| Agent | 模型与推理档位 | Fluent 会话权限 | 交接输出 |
+| Agent | 模型与推理档位 | 权限 | 交接文件名（不含扩展名） |
 | --- | --- | --- | --- |
-| `cfd-pre-checker` | `@cfd_analysis` · `high` | 只读探针，禁 `run_code` | `reviews/01-precheck-handoff.{json,md}` |
-| `cfd-generator` | `@cfd_execution` · `high` | 只读 API 发现 + `validate_code` | `reviews/02-proposal-handoff.{json,md}` |
-| `cfd-runner` | `@cfd_execution` · `medium` | **唯一独占** `connect`/`run_code`/`disconnect` | `reviews/03-execution-r{k}-handoff.{json,md}` |
-| `cfd-corrector` | `@cfd_analysis` · `xhigh` | 只读证据 + `validate_code` | `reviews/04-correction-r{k}-handoff.{json,md}` |
-| `cfd-final-reviewer` | `@cfd_final_review` · `xhigh` | 只读证据 + 图像审阅 + 校验脚本 | `reviews/99-final-review.{json,md}` |
+| `cfd-planner` | `@cfd_execution` · high | 只读探针、静态校验、编写提案 | `02-proposal-r{k}-handoff` |
+| `cfd-runner` | `@cfd_execution` · medium | 唯一获准操作实时会话和提交 Fluent 事务的角色 | `03-execution-r{k}-handoff` |
+| `cfd-reviewer` | `@cfd_review` · xhigh | 只读检查原始证据、打开图件、生成审查文档 | 预审 `01-plan-review-r{k}`、诊断 `04-correction-r{k}-handoff`、终审 `99-final-review-r{k}` |
+
+## 派发与退回
+
+- 规划通过后交执行，高风险先交预审。预审 `proceed` 后执行者同时核对原提案和预审意见。修改提案后旧预审失效。
+- 执行成功交终审，异常交诊断。审查员只给诊断、证据与复验条件。改变数值策略必须由规划者修订。仅需重绘或按原方案补证时直接退执行。复验必须打开新上下文。
+- `revise` 写明目标角色、需要补齐的证据和复验条件。只重做受影响步骤，保留既有轮次。重试扣减已冻结的恢复预算。无授权、预算耗尽、`block`、`reject` 或 `escalate` 时停止自动推进。
+- 单独复核旧成果时仅在当前交接目录或回复中记录结论。缺少原生产模型信息时标注独立性未核实，不向历史运行追加文件。
 
 ## Handoff Schema
 
-`review_archive.py` 是机器校验者；所有角色共用以下接口，不再各自复制字段表。
+当前运行的 `.evidence/reviews/` 下成对写 JSON 和中文 Markdown。每种文件按轮次追加，禁止覆盖。以 `upstream_handoff` 串联实际顺序，文件名前缀只区分用途。
 
-- 每条 `findings[]`：`id`、`severity`（`blocker|major|minor|info`）、`claim`、`evidence_path`、`action_required`，全部为非空字符串。
-- 每条 `decisions[]`：`id`、`topic`、`proposal`、`status`（`proposed|approved|rejected|revised|escalated-to-human`）、`rationale`，全部为非空字符串。
-- `actor.fresh_context` 必须为 `true`；`upstream_handoff.sha256` 必须与上游文件匹配。
-- Markdown 与 JSON 叙述字段默认中文；代码、路径、字段名、命令与枚举保留原文。
-- 多模型终审最高给出 `recommend-evidence-complete`（对应机械天花板 `EVIDENCE-COMPLETE`），绝不越权替代具名人工 `PASS`。
+- `schema_version=1`，`handoff_id` 在本次运行内唯一，另填 `run_id`、`round`、带时区的 `created_utc`、`stage`（`planner`、`runner`、`reviewer`）、`verdict`、`evidence_refs[]`、`findings[]`、`decisions[]` 和 `next_stage_contract`（`target_agent`、`allowed_actions`、`must_verify`）。审查员另填 `review_kind`（`plan`、`diagnosis`、`final`）。
+- `actor` 记录 `agent`、实际 `model_id` 和 `fresh_context=true`。使用模型本身的标识，不用角色别名、推理档位或上下文长度区分模型。实际身份不可核实时记录 `unknown`。审查模型与规划和执行分组隔离，回退不能跨组。
+- 首份 `upstream_handoff=null`。后续提供上份 JSON 的逻辑路径 `path`（如 `reviews/02-proposal-r1-handoff.json`）与 `sha256`，可用 `python -m omp_platform.checks.review_archive hash <file>` 计算。交接前核对原始证据与范围。
+- `findings[]` 每项含非空字符串 `id`、`severity`（`blocker|major|minor|info`）、`claim`、`evidence_path`、`action_required`。
+- `decisions[]` 每项含非空字符串 `id`、`topic`、`proposal`、`status`（`proposed|approved|rejected|revised|escalated-to-human`）、`rationale`。逐项记录分歧和处置。
 
-## 留存与人工复审
-
-完成终审后运行：
+## 归档与验收
 
 ```powershell
 .venv\Scripts\python.exe -m omp_platform.checks.review_archive summarize projects\<slug>\runs\<run-id>
 .venv\Scripts\python.exe -m omp_platform.checks.build_report projects\<slug>\runs\<run-id>
 ```
 
-自动产出并校验：
+在 `.evidence/reviews/` 核对 `review_summary.json` 和 `decision_audit_trail.md`。归档 `status=PASS` 仅代表交接链校验通过。跨模型终审须同时满足 `chain_intact`、`has_final_review`、`heterogeneous_final_review` 为真，且末次 `final_ai_verdict=recommend-evidence-complete`。任何新提案、执行或诊断都会使上次终审过期。AI 终审最高建议 `EVIDENCE-COMPLETE`，签核另按契约执行。
 
-- `projects/<slug>/runs/<run-id>/.evidence/reviews/review_summary.json`（结构化索引与交接链 `sha256` 校验结果）
-- `projects/<slug>/runs/<run-id>/.evidence/reviews/decision_audit_trail.md`（中文决策留痕文档：汇总终审结论、模型分工矩阵、关键决策与分歧时间线、人工复审签核清单）
+旧五角色交接由归档器兼容读取，禁止改名或回写历史记录。

@@ -117,11 +117,9 @@ def write_minimal_agents(workspace: Path) -> None:
     agents_dir = workspace / ".omp" / "agents"
     agents_dir.mkdir(parents=True, exist_ok=True)
     stages = (
-        ("cfd-pre-checker", "pre-checker"),
-        ("cfd-generator", "generator"),
+        ("cfd-planner", "planner"),
         ("cfd-runner", "runner"),
-        ("cfd-corrector", "corrector"),
-        ("cfd-final-reviewer", "final-reviewer"),
+        ("cfd-reviewer", "reviewer"),
     )
     for agent_name, stage in stages:
         (agents_dir / f"{agent_name}.md").write_text(
@@ -138,7 +136,7 @@ def write_minimal_agents(workspace: Path) -> None:
     archive_script = workspace / "packages" / "omp-fluent-mcp" / "src" / "omp_platform" / "checks" / "review_archive.py"
     archive_script.parent.mkdir(parents=True, exist_ok=True)
     archive_script.write_text(
-        'STAGES = ("pre-checker", "generator", "runner", "corrector", "final-reviewer")\n',
+        'STAGES = ("planner", "runner", "reviewer")\n',
         encoding="utf-8",
     )
 

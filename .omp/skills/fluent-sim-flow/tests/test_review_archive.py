@@ -5,11 +5,13 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 SCRIPTS = Path(__file__).resolve().parents[4] / "packages" / "omp-fluent-mcp" / "src"
 if str(SCRIPTS) not in sys.path:
     sys.path.insert(0, str(SCRIPTS))
 
+from omp_platform.checks import build_report  # noqa: E402
 from omp_platform.checks.review_archive import main as archive_main, sha256_file, verify_reviews  # noqa: E402
 
 
@@ -24,6 +26,7 @@ def _write_packet(
     agent: str,
     model_id: str,
     verdict: str,
+    review_kind: str | None = None,
     upstream_rel: str | None = None,
     evidence_refs: list[str] | None = None,
     findings: list[dict] | None = None,
@@ -49,10 +52,114 @@ def _write_packet(
         "decisions": decisions or [],
         "next_stage_contract": {"target_agent": "next", "allowed_actions": [], "must_verify": []},
     }
+    if review_kind is not None:
+        payload["review_kind"] = review_kind
     json_path = reviews / filename
     json_path.write_text(json.dumps(payload, indent=2), encoding="utf-8")
     json_path.with_suffix(".md").write_text(f"# Handoff {handoff_id}\n\nVerified.\n", encoding="utf-8")
     return json_path
+
+
+class ThreeRoleReviewTest(unittest.TestCase):
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.root = Path(temp.name)
+        self.store = self.root / ".evidence"
+        self.store.mkdir()
+        self.last = None
+        self.number = 0
+
+    def packet(self, stage, name, verdict="proceed", *, kind=None, model=None, minute=None):
+        self.number += 1
+        model = model or ("review-b" if stage == "reviewer" else "solver-a")
+        stamp = minute if minute is not None else self.number
+        path = _write_packet(
+            self.store, name + ".json", handoff_id=name, stage=stage, round_num=self.number,
+            created_utc=f"2026-11-20T10:{stamp:02}:00Z", agent="cfd-" + stage,
+            model_id=model, verdict=verdict, review_kind=kind, upstream_rel=self.last,
+        )
+        self.last = "reviews/" + path.name
+        return path
+
+    def test_recovery_and_pre_review_order_follows_upstream_not_filename(self):
+        self.packet("planner", "02-proposal-r1-handoff")
+        self.packet("reviewer", "01-plan-review-r1", kind="plan")
+        self.packet("runner", "03-execution-r1-handoff", "revise")
+        self.packet("reviewer", "04-correction-r1-handoff", "revise", kind="diagnosis")
+        self.packet("planner", "02-proposal-r2-handoff")
+        self.packet("reviewer", "01-plan-review-r2", kind="plan")
+        self.packet("runner", "03-execution-r2-handoff")
+        self.packet("reviewer", "99-final-review-r2", "recommend-evidence-complete", kind="final")
+        result = verify_reviews(self.root)
+        self.assertEqual(result["problems"], [])
+        self.assertEqual([row["round"] for row in result["roster"]], list(range(1, 9)))
+        self.assertTrue(result["heterogeneous_final_review"])
+        self.assertEqual(result["final_review_path"], ".evidence/reviews/99-final-review-r2.md")
+
+    @patch.object(build_report, "_run_script", return_value=(0, "{}", ""))
+    def test_report_only_links_current_final(self, _run_script):
+        self.packet("planner", "plan")
+        self.packet("runner", "execute")
+        self.packet("reviewer", "99-final-review-r1", "recommend-evidence-complete", kind="final")
+        summary = verify_reviews(self.root)
+        (self.store / "reviews" / "review_summary.json").write_text(json.dumps(summary), encoding="utf-8")
+        code, report = build_report.build_report(self.root)
+        self.assertEqual(code, 0)
+        self.assertIn("99-final-review-r1.md", report)
+        self.packet("planner", "revised")
+        code, report = build_report.build_report(self.root)
+        self.assertEqual(code, 2)
+        self.assertIn("review_archive summarize", report)
+        self.assertNotIn("recommend-evidence-complete", report)
+
+    def test_intermediate_reviews_and_superseded_final_do_not_close_run(self):
+        self.packet("planner", "plan")
+        self.packet("reviewer", "pre", kind="plan")
+        self.assertFalse(verify_reviews(self.root)["has_final_review"])
+        self.packet("runner", "execute")
+        self.packet("reviewer", "audit", "revise", kind="final")
+        self.assertEqual(verify_reviews(self.root)["final_ai_verdict"], "revise")
+        self.packet("planner", "changed-plan")
+        result = verify_reviews(self.root)
+        self.assertEqual(result["status"], "PASS")
+        self.assertFalse(result["has_final_review"])
+        self.assertIsNone(result["final_ai_verdict"])
+        self.packet("runner", "retry", "revise")
+        self.packet("reviewer", "diagnosis", "revise", kind="diagnosis")
+        self.assertFalse(verify_reviews(self.root)["has_final_review"])
+
+    def test_model_fallback_context_size_and_aliases_do_not_prove_independence(self):
+        self.packet("planner", "plan", model="magpie/auto/step-5:high")
+        self.packet("runner", "execute", model="third-model")
+        for i, model in enumerate(("step-5@256k", "third-model", "UNKNOWN", "@cfd_review")):
+            self.packet("reviewer", f"audit-{i}", "recommend-evidence-complete", kind="final", model=model)
+            result = verify_reviews(self.root)
+            self.assertEqual(result["status"], "PASS")
+            self.assertFalse(result["heterogeneous_final_review"])
+
+    def test_standalone_audit_cannot_claim_cross_model_independence(self):
+        self.packet("reviewer", "audit", "recommend-evidence-complete", kind="final")
+        self.assertFalse(verify_reviews(self.root)["heterogeneous_final_review"])
+
+    def test_invalid_review_or_backdated_packet_is_blocked(self):
+        self.packet("planner", "plan", minute=7)
+        self.packet("reviewer", "pre", "recommend-evidence-complete", kind="plan", minute=6)
+        self.packet("reviewer", "missing-kind", minute=8)
+        result = verify_reviews(self.root)
+        self.assertEqual({p["code"] for p in result["problems"]},
+                         {"timestamp_regressed", "premature_recommendation", "invalid_review_kind"})
+        self.assertFalse(result["chain_intact"])
+
+    def test_fork_cannot_supply_a_final_review(self):
+        self.packet("planner", "plan")
+        parent = self.last
+        self.packet("runner", "execute")
+        self.last = parent
+        self.packet("reviewer", "audit", "recommend-evidence-complete", kind="final")
+        result = verify_reviews(self.root)
+        self.assertIn("forked_chain", {p["code"] for p in result["problems"]})
+        self.assertFalse(result["has_final_review"])
 
 
 class ReviewArchiveTest(unittest.TestCase):

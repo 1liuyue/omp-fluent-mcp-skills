@@ -4,7 +4,7 @@ Builds on ``omp_platform.checks.diagnose_transcript`` without
 modifying the portable skill budget. Maps transcript signatures, residual
 trajectories, and optional wall-resolution audits to structured root causes,
 checkpoint rollback directives, and single-variable numerical adjustments
-compatible with ``cfd-corrector`` and ``sim-dashboard``.
+compatible with ``cfd-reviewer`` and ``sim-dashboard``.
 """
 from __future__ import annotations
 

@@ -15,6 +15,7 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
+import re
 import sys
 from datetime import datetime, timezone
 from pathlib import Path
@@ -22,7 +23,9 @@ from typing import Any
 
 from evidence_checks import artifact_path
 
-STAGES = frozenset({"pre-checker", "generator", "runner", "corrector", "final-reviewer"})
+STAGES = frozenset({"planner", "runner", "reviewer", "pre-checker", "generator", "corrector", "final-reviewer"})
+REVIEW_KINDS = frozenset({"plan", "diagnosis", "final"})
+Packet = tuple[Path, dict[str, Any], str]
 VERDICTS = frozenset({"proceed", "revise", "escalate", "block", "recommend-evidence-complete", "reject"})
 SEVERITIES = frozenset({"blocker", "major", "minor", "info"})
 DECISION_STATUSES = frozenset({"proposed", "approved", "rejected", "revised", "escalated-to-human"})
@@ -57,24 +60,84 @@ def _discover_packets(reviews_dir: Path) -> list[Path]:
 def _actor(data: dict) -> dict:
     actor = data.get("actor")
     return actor if isinstance(actor, dict) else {}
+
+def _is_final(data: dict) -> bool:
+    return data.get("stage") == "final-reviewer" or (
+        data.get("stage") == "reviewer" and data.get("review_kind") == "final"
+    )
+
+
+def _model_key(data: dict) -> str:
+    raw = _actor(data).get("model_id")
+    if not isinstance(raw, str) or raw.strip().casefold() == "n/a":
+        return ""
+    name = raw.strip().casefold().rsplit("/", 1)[-1]
+    name = re.sub(r"(@\d+[km]?|:(low|medium|high|xhigh))+$", "", name)
+    if name.startswith(("@", "cfd_")) or name in {"unknown", "none", "null", "unspecified", "unverified", "auto"}:
+        return ""
+    return name
+
+
+def _ordered_chain(run_dir: Path, packets: list[Packet], problems: list[dict[str, str]]) -> list[Packet]:
+    """Follow the single upstream chain, including legacy role-prefixed round names."""
+    by_path = {packet[0]: packet for packet in packets}
+    successor: dict[Path | None, Path] = {}
+    seen_ids: set[str] = set()
+    for path, data, _ in packets:
+        location = path.relative_to(run_dir).as_posix()
+        handoff_id = data.get("handoff_id")
+        if not isinstance(handoff_id, str) or not handoff_id.strip() or handoff_id in seen_ids:
+            problems.append({"code": "invalid_handoff_id", "location": location, "message": "expected a unique handoff ID"})
+        else:
+            seen_ids.add(handoff_id)
+
+        upstream = data.get("upstream_handoff")
+        parent = None
+        if upstream is not None:
+            if not isinstance(upstream, dict) or not upstream.get("path") or not upstream.get("sha256"):
+                problems.append({"code": "malformed_upstream_ref", "location": location, "message": "upstream_handoff needs path and sha256"})
+                continue
+            parent = artifact_path(run_dir, str(upstream["path"]).replace("\\", "/"))
+            if parent not in by_path:
+                problems.append({"code": "missing_upstream_file", "location": location, "message": "upstream must be a packet in this archive"})
+                continue
+            _, previous, digest = by_path[parent]
+            if digest != upstream["sha256"]:
+                problems.append({"code": "upstream_hash_mismatch", "location": location, "message": f"sha256 mismatch for {parent.name}"})
+            before = _parse_utc(previous.get("created_utc"))
+            after = _parse_utc(data.get("created_utc"))
+            if before and after and after < before:
+                problems.append({"code": "timestamp_regressed", "location": location, "message": "created_utc precedes upstream packet"})
+
+        if parent in successor:
+            problems.append({"code": "forked_chain", "location": location, "message": "multiple roots or successors"})
+            continue
+        successor[parent] = path
+
+    ordered: list[Packet] = []
+    current = successor.get(None)
+    while current in by_path:
+        ordered.append(by_path.pop(current))
+        current = successor.get(current)
+    if by_path:
+        problems.append({"code": "disconnected_chain", "location": "reviews/", "message": "unreachable or cyclic handoffs"})
+        ordered.extend(by_path.values())  # Keep the offending records visible in the audit.
+    return ordered
+
+
 def verify_reviews(run_dir: Path) -> dict[str, Any]:
     run_dir = run_dir.resolve()
     reviews_dir = artifact_path(run_dir, "reviews")
     packets = _discover_packets(reviews_dir)
     problems: list[dict[str, str]] = []
-    loaded: list[tuple[Path, dict[str, Any], str]] = []
+    loaded: list[Packet] = []
 
     if not packets:
         problems.append({"code": "no_review_packets", "location": "reviews/", "message": "no handoff JSON packets found"})
-        return {"status": "FAIL", "problems": problems, "packets": [], "models": [], "decisions": [], "findings": []}
-
-    by_rel_hash: dict[str, str] = {}
-    prev_utc: datetime | None = None
 
     for path in packets:
         rel_path = path.relative_to(run_dir).as_posix()
         file_hash = sha256_file(path)
-        by_rel_hash[rel_path] = file_hash
         try:
             data = json.loads(path.read_text(encoding="utf-8"))
         except (OSError, json.JSONDecodeError) as exc:
@@ -90,11 +153,11 @@ def verify_reviews(run_dir: Path) -> dict[str, Any]:
                 problems.append({"code": "missing_key", "location": rel_path, "message": f"missing required field {key!r}"})
 
         stage = data.get("stage")
-        if stage not in STAGES:
+        if not isinstance(stage, str) or stage not in STAGES:
             problems.append({"code": "invalid_stage", "location": rel_path, "message": f"unknown stage {stage!r}"})
 
         verdict = data.get("verdict")
-        if verdict not in VERDICTS:
+        if not isinstance(verdict, str) or verdict not in VERDICTS:
             problems.append(
                 {
                     "code": "invalid_verdict",
@@ -106,42 +169,32 @@ def verify_reviews(run_dir: Path) -> dict[str, Any]:
         dt = _parse_utc(data.get("created_utc"))
         if dt is None:
             problems.append({"code": "invalid_timestamp", "location": rel_path, "message": "created_utc must be ISO-8601 with timezone"})
-        else:
-            if prev_utc is not None and dt < prev_utc:
-                problems.append({"code": "timestamp_regressed", "location": rel_path, "message": "created_utc precedes earlier packet"})
-            prev_utc = dt
-
         actor = data.get("actor") if isinstance(data.get("actor"), dict) else {}
         if not str(actor.get("agent") or "").strip() or not str(actor.get("model_id") or "").strip():
             problems.append({"code": "incomplete_actor", "location": rel_path, "message": "actor.agent and actor.model_id are required"})
         if actor.get("fresh_context") is not True:
             problems.append({"code": "context_not_isolated", "location": rel_path, "message": "actor.fresh_context must be true"})
 
-        upstream = data.get("upstream_handoff")
-        if upstream is not None:
-            if not isinstance(upstream, dict) or not upstream.get("path") or not upstream.get("sha256"):
-                problems.append({"code": "malformed_upstream_ref", "location": rel_path, "message": "upstream_handoff needs path and sha256"})
-            else:
-                up_rel = str(upstream["path"]).replace("\\", "/")
-                up_path = artifact_path(run_dir, up_rel)
-                if not up_path.is_file():
-                    problems.append({"code": "missing_upstream_file", "location": rel_path, "message": f"upstream file missing: {up_rel}"})
-                else:
-                    actual = by_rel_hash.get(up_rel) or sha256_file(up_path)
-                    if actual != str(upstream["sha256"]):
-                        problems.append(
-                            {
-                                "code": "upstream_hash_mismatch",
-                                "location": rel_path,
-                                "message": f"upstream {up_rel} sha256 mismatch (expected {upstream['sha256']}, actual {actual})",
-                            }
-                        )
+        if isinstance(stage, str) and stage in STAGES and actor.get("agent") != f"cfd-{stage}":
+            problems.append({"code": "role_mismatch", "location": rel_path, "message": "actor.agent does not match stage"})
+        kind = data.get("review_kind")
+        if stage == "reviewer":
+            if not isinstance(kind, str) or kind not in REVIEW_KINDS:
+                problems.append({"code": "invalid_review_kind", "location": rel_path, "message": "expected plan, diagnosis or final"})
+            elif kind == "final" and verdict == "proceed":
+                problems.append({"code": "invalid_verdict", "location": rel_path, "message": "final review requires an explicit verdict"})
+        if verdict == "recommend-evidence-complete" and not _is_final(data):
+            problems.append({"code": "premature_recommendation", "location": rel_path, "message": "only final review may recommend completion"})
 
         md_pair = path.with_suffix(".md")
         if not md_pair.is_file() or md_pair.stat().st_size == 0:
             problems.append({"code": "missing_markdown_handoff", "location": rel_path, "message": f"companion markdown missing: {md_pair.name}"})
 
-        for ref in data.get("evidence_refs") or []:
+        refs = data.get("evidence_refs")
+        if not isinstance(refs, list):
+            problems.append({"code": "invalid_evidence_refs", "location": rel_path, "message": "evidence_refs must be a list"})
+            refs = []
+        for ref in refs:
             ref_path = artifact_path(run_dir, str(ref)).resolve()
             if not ref_path.is_file():
                 problems.append({"code": "missing_evidence_ref", "location": rel_path, "message": f"evidence file missing: {ref}"})
@@ -151,7 +204,7 @@ def verify_reviews(run_dir: Path) -> dict[str, Any]:
             problems.append({"code": "invalid_finding", "location": rel_path, "message": "findings must be a list"})
         for item in (findings if isinstance(findings, list) else []):
             missing = [k for k in FINDING_REQUIRED_STRINGS if not isinstance(item, dict) or not _nonempty_str(item, k)]
-            if not isinstance(item, dict) or item.get("severity") not in SEVERITIES or missing:
+            if not isinstance(item, dict) or missing or item.get("severity") not in SEVERITIES:
                 problems.append({"code": "invalid_finding", "location": rel_path, "message": f"invalid finding (missing={missing}): {item!r}"})
 
         decisions = data.get("decisions")
@@ -159,25 +212,20 @@ def verify_reviews(run_dir: Path) -> dict[str, Any]:
             problems.append({"code": "invalid_decision", "location": rel_path, "message": "decisions must be a list"})
         for dec in (decisions if isinstance(decisions, list) else []):
             missing = [k for k in DECISION_REQUIRED_STRINGS if not isinstance(dec, dict) or not _nonempty_str(dec, k)]
-            if not isinstance(dec, dict) or dec.get("status") not in DECISION_STATUSES or missing:
+            if not isinstance(dec, dict) or missing or dec.get("status") not in DECISION_STATUSES:
                 problems.append({"code": "invalid_decision", "location": rel_path, "message": f"invalid decision (missing={missing}): {dec!r}"})
 
         loaded.append((path, data, file_hash))
 
-    # Cross-model independence check for final-reviewer
-    exec_models = {
-        str(_actor(d).get("model_id"))
-        for _, d, _ in loaded
-        if d.get("stage") in {"generator", "runner"}
+    loaded = _ordered_chain(run_dir, loaded, problems)
+    producers = {
+        _model_key(data)
+        for _, data, _ in loaded
+        if data.get("stage") in ("planner", "generator", "runner")
     }
-    final_packets = [(p, d, h) for p, d, h in loaded if d.get("stage") == "final-reviewer"]
-    heterogeneous_final = False
-    final_verdict = None
-    if final_packets:
-        _, final_data, _ = final_packets[-1]
-        final_model = str(_actor(final_data).get("model_id"))
-        heterogeneous_final = bool(final_model and final_model not in exec_models)
-        final_verdict = final_data.get("verdict")
+    final = loaded[-1] if loaded and not problems and _is_final(loaded[-1][1]) else None
+    final_model = _model_key(final[1]) if final else ""
+    heterogeneous_final = bool(producers and "" not in producers and final_model and final_model not in producers)
 
     all_findings: list[dict[str, Any]] = []
     all_decisions: list[dict[str, Any]] = []
@@ -190,6 +238,7 @@ def verify_reviews(run_dir: Path) -> dict[str, Any]:
             {
                 "handoff_id": data.get("handoff_id"),
                 "stage": data.get("stage"),
+                "review_kind": data.get("review_kind"),
                 "round": data.get("round"),
                 "agent": actor.get("agent"),
                 "model_id": actor.get("model_id"),
@@ -201,9 +250,13 @@ def verify_reviews(run_dir: Path) -> dict[str, Any]:
                 "sha256": file_hash,
             }
         )
-        for item in data.get("findings") or []:
+        for item in data["findings"] if isinstance(data.get("findings"), list) else []:
+            if not isinstance(item, dict):
+                continue
             all_findings.append({"handoff_id": data.get("handoff_id"), "stage": data.get("stage"), "model_id": actor.get("model_id"), **item})
-        for dec in data.get("decisions") or []:
+        for dec in data["decisions"] if isinstance(data.get("decisions"), list) else []:
+            if not isinstance(dec, dict):
+                continue
             all_decisions.append({"handoff_id": data.get("handoff_id"), "stage": data.get("stage"), "model_id": actor.get("model_id"), **dec})
 
     severity_counts = {sev: sum(1 for f in all_findings if f.get("severity") == sev) for sev in ("blocker", "major", "minor", "info")}
@@ -216,8 +269,9 @@ def verify_reviews(run_dir: Path) -> dict[str, Any]:
         "status": "PASS" if not problems else "FAIL",
         "chain_intact": not problems,
         "packet_count": len(loaded),
-        "has_final_review": bool(final_packets),
-        "final_ai_verdict": final_verdict,
+        "has_final_review": final is not None,
+        "final_ai_verdict": final[1]["verdict"] if final else None,
+        "final_review_path": roster[-1]["md_path"] if final else None,
         "heterogeneous_final_review": heterogeneous_final,
         "human_review_required": True,
         "severity_counts": severity_counts,
@@ -243,7 +297,7 @@ def render_audit_trail(run_dir: Path, summary: dict[str, Any]) -> str:
     ]
     for row in summary["roster"]:
         lines.append(
-            f"| `{_cell(row['handoff_id'])}` | `{_cell(row['stage'])}` | {row['round']} | `{_cell(row['agent'])}` | "
+            f"| `{_cell(row['handoff_id'])}` | `{_cell(row.get('review_kind') or row['stage'])}` | {row['round']} | `{_cell(row['agent'])}` | "
             f"`{_cell(row['model_id'])}` | `{row['fresh_context']}` | `{_cell(row['verdict'])}` | "
             f"`{_cell(row['md_path'])}` | `{str(row['sha256'])[:12]}` |"
         )
@@ -277,7 +331,7 @@ def render_audit_trail(run_dir: Path, summary: dict[str, Any]) -> str:
         "## 4. 人工复审与签核清单",
         "",
         "- [ ] 已核对防篡改交接链完整性（`status == PASS`）及终审模型异构独立性",
-        "- [ ] 已逐项复核所有 `blocker` / `major` 发现及 `corrector` 提出的数值调整方案",
+        "- [ ] 已逐项复核所有 `blocker` / `major` 发现及历轮数值调整方案",
         "- [ ] 已直接打开检查全部交付图件/表格（非仅凭 `receipt-only` 放行）",
         "- [ ] 已确认 `gates.json` 判据及 `outputs.json` 指标符合物理仿真目标",
         "",
@@ -329,4 +383,6 @@ def main(argv: list[str] | None = None) -> int:
     print(json.dumps(summary, ensure_ascii=False, indent=2))
     return 0 if summary["status"] == "PASS" else 2
 if __name__ == "__main__":
+    if not sys.stdout.isatty():
+        sys.stdout.reconfigure(encoding="utf-8")
     raise SystemExit(main())

@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import json
+import os
 import shutil
 import subprocess
 import sys
@@ -132,6 +133,19 @@ class RunSummaryTests(unittest.TestCase):
 
 
 class BuildReportTests(unittest.TestCase):
+    def test_redirected_report_is_utf8_under_gbk(self):
+        with tempfile.TemporaryDirectory() as td:
+            run_dir = _make_minimal_run(Path(td))
+            reviews = run_dir / "reviews"
+            reviews.mkdir()
+            (reviews / "review_summary.json").write_text('{"status":"PASS"}', encoding="utf-8")
+            proc = subprocess.run(
+                [sys.executable, str(BUILD), str(run_dir)], capture_output=True, timeout=60,
+                env={**os.environ, "PYTHONIOENCODING": "gbk"},
+            )
+            self.assertIn(proc.returncode, (0, 2, 3), proc.stderr)
+            self.assertIn("多模型审查留痕", proc.stdout.decode("utf-8"))
+
     def test_report_contains_all_sections(self):
         with tempfile.TemporaryDirectory() as td:
             run_dir = _make_minimal_run(Path(td))
