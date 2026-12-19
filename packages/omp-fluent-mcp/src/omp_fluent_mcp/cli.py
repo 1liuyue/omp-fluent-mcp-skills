@@ -27,19 +27,27 @@ def _cmd_info(_args: argparse.Namespace) -> int:
 
 
 def _cmd_setup(args: argparse.Namespace) -> int:
-    report = run_setup(
-        ansys_root=args.ansys_root,
-        workspace=args.workspace,
-        profile_dir=args.profile_dir,
-        license_file=args.license_file,
-        policy=args.policy,
-        tool_profile=args.tool_profile,
-        dpf_python=args.dpf_python or "",
-        workbench_python=args.workbench_python or "",
-        pvpython=args.pvpython or "",
-        config_path=Path(args.config) if args.config else None,
-        allow_missing_ansys=args.allow_missing_ansys,
-    )
+    try:
+        report = run_setup(
+            ansys_root=args.ansys_root,
+            workspace=args.workspace,
+            profile_dir=args.profile_dir,
+            license_file=args.license_file,
+            policy=args.policy,
+            tool_profile=args.tool_profile,
+            dpf_python=args.dpf_python,
+            workbench_python=args.workbench_python,
+            pvpython=args.pvpython,
+            clear_fields=args.clear or None,
+            reset=args.reset,
+            dry_run=args.dry_run,
+            config_path=Path(args.config) if args.config else None,
+            allow_missing_ansys=args.allow_missing_ansys,
+        )
+    except ValueError as exc:
+        report = {"status": "FAIL", "error": str(exc)}
+        print(json.dumps(report, ensure_ascii=False, indent=2))
+        return 2
     print(json.dumps(report, ensure_ascii=False, indent=2))
     return 0 if report.get("status") in {"OK", "DEGRADED"} else 2
 
@@ -143,11 +151,22 @@ def build_parser() -> argparse.ArgumentParser:
     p_setup.add_argument("--workspace", default=None, help="Default workspace directory for runs.")
     p_setup.add_argument("--profile-dir", default=None, help="Directory for v242 runtime profile.")
     p_setup.add_argument("--license-file", default=None, help="Optional ANSYSLMD_LICENSE_FILE value.")
-    p_setup.add_argument("--policy", choices=("standard", "strict"), default=DEFAULT_DISTRIBUTED_POLICY)
-    p_setup.add_argument("--tool-profile", choices=sorted(VALID_TOOL_PROFILES), default=DEFAULT_DISTRIBUTED_TOOL_PROFILE)
-    p_setup.add_argument("--dpf-python", default="", help="Optional DPF venv python executable.")
-    p_setup.add_argument("--workbench-python", default="", help="Optional Workbench venv python executable.")
-    p_setup.add_argument("--pvpython", default="", help="Optional ParaView pvpython executable.")
+    p_setup.add_argument("--policy", choices=("standard", "strict"), default=None, help="Omit to keep the existing policy (or default on first setup).")
+    p_setup.add_argument("--tool-profile", choices=sorted(VALID_TOOL_PROFILES), default=None, help="Omit to keep the existing tool profile (or default on first setup).")
+    p_setup.add_argument("--dpf-python", default=None, help="Optional DPF venv python executable; omit to preserve.")
+    p_setup.add_argument("--workbench-python", default=None, help="Optional Workbench venv python executable; omit to preserve.")
+    p_setup.add_argument("--pvpython", default=None, help="Optional ParaView pvpython executable; omit to preserve.")
+    p_setup.add_argument(
+        "--clear",
+        action="append",
+        choices=sorted(
+            ("license", "license-file", "dpf-python", "workbench-python", "pvpython", "profile-manifest")
+        ),
+        default=None,
+        help="Explicitly clear one optional reference field (repeatable).",
+    )
+    p_setup.add_argument("--reset", action="store_true", help="Ignore the existing config and rebuild from defaults plus explicit options.")
+    p_setup.add_argument("--dry-run", action="store_true", help="Show the redacted config diff without writing files or creating directories.")
     p_setup.add_argument("--config", default=None, help="Override config.toml path.")
     p_setup.add_argument("--allow-missing-ansys", action="store_true", help="Write config even when Ansys v242 is not installed (offline-only machine).")
     p_setup.set_defaults(func=_cmd_setup)
