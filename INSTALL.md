@@ -100,6 +100,8 @@ if (!(Test-Path $live)) {
 & $py -m omp_fluent_mcp.cli mcp-config --config $live --client claude --server pyfluent-compat
 ```
 
+`setup` 默认合并更新现有配置：未显式传入的字段保留原值；`--dry-run` 只输出脱敏差异，不写文件也不创建目录；主动清空使用 `--clear license|dpf-python|workbench-python|pvpython|profile-manifest`，重新初始化使用 `--reset`。
+
 上例针对 SP0，对其他服务包请使用匹配的目录。将生成的服务条目合并到仓库本机 `.mcp.json` 后，可在**源码版**中按需做一次空白探针。它会占用本机许可。无需打开任何已有工程。
 
 ```powershell

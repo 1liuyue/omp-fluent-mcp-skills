@@ -275,12 +275,13 @@ class F3SetupOverwriteBaseline(unittest.TestCase):
                 config_path=cfg_path,
             )
             second = load_config(cfg_path)
-            self.assertEqual(second.license_file, "")
-            self.assertEqual(second.dpf_python, "")
-            self.assertEqual(second.workbench_python, "")
-            self.assertEqual(second.pvpython, "")
-            self.assertEqual(second.policy_mode, "standard")
-            self.assertEqual(second.tool_profile, "core")
+            self.assertEqual(second.license_file, first.license_file)
+            self.assertEqual(second.dpf_python, first.dpf_python)
+            self.assertEqual(second.workbench_python, first.workbench_python)
+            self.assertEqual(second.pvpython, first.pvpython)
+            self.assertEqual(second.policy_mode, "strict")
+            self.assertEqual(second.tool_profile, "full")
+            self.assertEqual(second.workspace_root, str((root / "ws2").resolve()))
 
 
 class F4CaseReaderBaseline(unittest.TestCase):

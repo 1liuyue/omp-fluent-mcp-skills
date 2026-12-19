@@ -13,6 +13,7 @@ from .config import (
     DEFAULT_DISTRIBUTED_POLICY,
     DEFAULT_DISTRIBUTED_TOOL_PROFILE,
     OmpFluentConfig,
+    SUPPORTED_ANSYS_VERSION,
     VALID_POLICIES,
     VALID_TOOL_PROFILES,
     default_config_path,
@@ -36,27 +37,134 @@ def _find_script_executable(name: str) -> str:
     return str(Path(sys.executable).resolve())
 
 
+_CLEAR_ALIASES = {
+    "license": "license_file",
+    "license-file": "license_file",
+    "dpf-python": "dpf_python",
+    "workbench-python": "workbench_python",
+    "pvpython": "pvpython",
+    "profile-manifest": "profile_manifest",
+}
+_CLEARABLE_FIELDS = frozenset(_CLEAR_ALIASES.values())
+_CONFIG_FIELDS = (
+    "ansys_root",
+    "license_file",
+    "profile_dir",
+    "profile_manifest",
+    "workspace_root",
+    "policy_mode",
+    "tool_profile",
+    "dpf_python",
+    "workbench_python",
+    "pvpython",
+)
+
+
+def _normalize_clear(clear_fields: Any) -> set[str]:
+    if clear_fields is None:
+        return set()
+    if isinstance(clear_fields, str):
+        items = [clear_fields]
+    elif isinstance(clear_fields, (list, tuple, set)):
+        items = list(clear_fields)
+    else:
+        raise ValueError("clear_fields must be a list of field names")
+    resolved: set[str] = set()
+    for item in items:
+        raw = str(item).strip()
+        mapped = _CLEAR_ALIASES.get(raw, raw)
+        if mapped not in _CLEARABLE_FIELDS:
+            raise ValueError(
+                f"unknown clear field {item!r}; expected one of {sorted(_CLEAR_ALIASES)}"
+            )
+        resolved.add(mapped)
+    return resolved
+
+
+def _config_diff(existing: OmpFluentConfig | None, cfg: OmpFluentConfig) -> dict[str, dict[str, Any]]:
+    changes: dict[str, dict[str, Any]] = {}
+    for field in _CONFIG_FIELDS:
+        old = getattr(existing, field) if existing is not None else None
+        new = getattr(cfg, field)
+        if old == new:
+            continue
+        if field == "license_file":
+            old, new = ("<redacted>" if old else ""), ("<redacted>" if new else "")
+        changes[field] = {"old": old, "new": new}
+    return changes
+
+
 def run_setup(
     *,
     ansys_root: str | None = None,
     workspace: str | None = None,
     profile_dir: str | None = None,
     license_file: str | None = None,
-    policy: str = DEFAULT_DISTRIBUTED_POLICY,
-    tool_profile: str = DEFAULT_DISTRIBUTED_TOOL_PROFILE,
-    dpf_python: str = "",
-    workbench_python: str = "",
-    pvpython: str = "",
+    policy: str | None = None,
+    tool_profile: str | None = None,
+    dpf_python: str | None = None,
+    workbench_python: str | None = None,
+    pvpython: str | None = None,
+    clear_fields: Any = None,
+    reset: bool = False,
+    dry_run: bool = False,
     config_path: Path | None = None,
     allow_missing_ansys: bool = False,
 ) -> dict[str, Any]:
-    """Discover local Ansys v242 environment and persist machine-local ``config.toml``."""
-    if policy not in VALID_POLICIES:
-        raise ValueError(f"invalid policy {policy!r}; expected {sorted(VALID_POLICIES)}")
-    if tool_profile not in VALID_TOOL_PROFILES:
-        raise ValueError(f"invalid tool_profile {tool_profile!r}; expected {sorted(VALID_TOOL_PROFILES)}")
+    """Discover local Ansys v242 environment and merge machine-local ``config.toml``.
 
-    detected_root, source = detect_ansys_v242(ansys_root)
+    Omitted arguments preserve the existing configuration; only explicitly passed
+    fields are changed. ``clear_fields`` empties selected optional references,
+    ``reset`` rebuilds from defaults, and ``dry_run`` reports a redacted diff
+    without creating directories or writing files.
+    """
+    target_path = (
+        config_path.expanduser() if config_path is not None else default_config_path()
+    )
+    existing: OmpFluentConfig | None = None
+    if not reset and target_path.is_file():
+        existing = load_config(target_path)
+
+    clear = _normalize_clear(clear_fields)
+    explicit: dict[str, str | None] = {
+        "license_file": license_file,
+        "dpf_python": dpf_python,
+        "workbench_python": workbench_python,
+        "pvpython": pvpython,
+    }
+    for field, value in explicit.items():
+        if field in clear and value is not None:
+            raise ValueError(f"cannot both set and clear {field}")
+
+    resolved_policy = (
+        policy
+        if policy is not None
+        else (existing.policy_mode if existing is not None else DEFAULT_DISTRIBUTED_POLICY)
+    )
+    if resolved_policy not in VALID_POLICIES:
+        raise ValueError(f"invalid policy {resolved_policy!r}; expected {sorted(VALID_POLICIES)}")
+    resolved_tool_profile = (
+        tool_profile
+        if tool_profile is not None
+        else (
+            existing.tool_profile
+            if existing is not None
+            else DEFAULT_DISTRIBUTED_TOOL_PROFILE
+        )
+    )
+    if resolved_tool_profile not in VALID_TOOL_PROFILES:
+        raise ValueError(
+            f"invalid tool_profile {resolved_tool_profile!r}; expected {sorted(VALID_TOOL_PROFILES)}"
+        )
+
+    if ansys_root is not None:
+        detected_root, source = detect_ansys_v242(ansys_root)
+    elif existing is not None and existing.ansys_root:
+        detected_root, source = detect_ansys_v242(existing.ansys_root)
+        if detected_root is not None:
+            source = "config:preserved"
+    else:
+        detected_root, source = detect_ansys_v242(None)
     if detected_root is None and not allow_missing_ansys:
         return {
             "status": "FAIL",
@@ -73,34 +181,89 @@ def run_setup(
 
         runtime_info = dict(runtime_facts(detected_root))
 
-    if profile_dir:
-        prof_dir = Path(profile_dir).expanduser().resolve()
+    if profile_dir is not None:
+        profile_source = profile_dir
+    elif existing is not None and existing.profile_dir:
+        profile_source = existing.profile_dir
     elif config_path is not None:
-        prof_dir = config_path.expanduser().resolve().parent / "profiles" / "v242"
+        profile_source = str(config_path.expanduser().resolve().parent / "profiles" / "v242")
     else:
-        prof_dir = default_profile_dir()
-    prof_dir.mkdir(parents=True, exist_ok=True)
+        profile_source = str(default_profile_dir())
+    prof_dir = Path(profile_source).expanduser().resolve()
     manifest_path = prof_dir / "profile-manifest.json"
+    profile_dir_changed = (
+        existing is not None
+        and existing.profile_dir
+        and Path(existing.profile_dir).expanduser().resolve() != prof_dir
+    )
+    if "profile_manifest" in clear:
+        manifest_value = ""
+    elif existing is not None and existing.profile_manifest and not profile_dir_changed:
+        manifest_value = existing.profile_manifest
+    else:
+        manifest_value = str(manifest_path) if manifest_path.is_file() else ""
 
-    ws_root = Path(workspace).expanduser().resolve() if workspace else default_workspace_root()
-    ws_root.mkdir(parents=True, exist_ok=True)
+    if workspace is not None:
+        ws_root = Path(workspace).expanduser().resolve()
+    elif existing is not None and existing.workspace_root:
+        ws_root = Path(existing.workspace_root).expanduser().resolve()
+    else:
+        ws_root = default_workspace_root()
+
+    license_value = (
+        ""
+        if "license_file" in clear
+        else (
+            license_file
+            if license_file is not None
+            else (existing.license_file if existing is not None else "")
+        )
+    )
+    dpf_value = (
+        ""
+        if "dpf_python" in clear
+        else (
+            dpf_python
+            if dpf_python is not None
+            else (existing.dpf_python if existing is not None else "")
+        )
+    )
+    workbench_value = (
+        ""
+        if "workbench_python" in clear
+        else (
+            workbench_python
+            if workbench_python is not None
+            else (existing.workbench_python if existing is not None else "")
+        )
+    )
+    pvpython_value = (
+        ""
+        if "pvpython" in clear
+        else (
+            pvpython
+            if pvpython is not None
+            else (existing.pvpython if existing is not None else "")
+        )
+    )
 
     cfg = OmpFluentConfig(
+        ansys_version=existing.ansys_version if existing is not None else SUPPORTED_ANSYS_VERSION,
         ansys_root=str(detected_root) if detected_root is not None else "",
-        license_file=license_file if license_file is not None else "",
+        license_file=str(license_value),
         profile_dir=str(prof_dir),
-        profile_manifest=str(manifest_path) if manifest_path.is_file() else "",
+        profile_manifest=manifest_value,
         workspace_root=str(ws_root),
-        policy_mode=policy,
-        tool_profile=tool_profile,
-        dpf_python=dpf_python,
-        workbench_python=workbench_python,
-        pvpython=pvpython,
+        policy_mode=resolved_policy,
+        tool_profile=resolved_tool_profile,
+        dpf_python=str(dpf_value),
+        workbench_python=str(workbench_value),
+        pvpython=str(pvpython_value),
     )
-    saved = save_config(cfg, config_path)
-    return {
+    changes = _config_diff(existing, cfg)
+    report: dict[str, Any] = {
         "status": "OK" if detected_root is not None else "DEGRADED",
-        "config_path": str(saved),
+        "config_path": str(target_path),
         "ansys_root": cfg.ansys_root,
         "ansys_source": source,
         "runtime": runtime_info,
@@ -109,11 +272,22 @@ def run_setup(
         "workspace_root": cfg.workspace_root,
         "policy_mode": cfg.policy_mode,
         "tool_profile": cfg.tool_profile,
+        "dry_run": bool(dry_run),
+        "changed": bool(changes) or existing is None,
+        "changes": changes,
         "next_steps": [
             "omp-fluent doctor",
             "omp-fluent mcp-config --client antigravity",
         ],
     }
+    if dry_run:
+        return report
+
+    prof_dir.mkdir(parents=True, exist_ok=True)
+    ws_root.mkdir(parents=True, exist_ok=True)
+    saved = save_config(cfg, config_path)
+    report["config_path"] = str(saved)
+    return report
 
 
 def _check_optional_module(name: str) -> bool:

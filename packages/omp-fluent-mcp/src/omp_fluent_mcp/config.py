@@ -250,12 +250,22 @@ def load_config(path: Path | None = None) -> OmpFluentConfig | None:
 
 
 def save_config(cfg: OmpFluentConfig, path: Path | None = None) -> Path:
-    """Write ``config.toml`` atomically and return its path."""
+    """Write ``config.toml`` atomically and return its path.
+
+    The previous file stays intact if serialization or replacement fails.
+    """
     cfg_path = path or default_config_path()
     cfg_path.parent.mkdir(parents=True, exist_ok=True)
     tmp = cfg_path.with_suffix(".toml.tmp")
-    tmp.write_text(cfg.to_toml(), encoding="utf-8")
-    os.replace(tmp, cfg_path)
+    try:
+        tmp.write_text(cfg.to_toml(), encoding="utf-8")
+        os.replace(tmp, cfg_path)
+    except BaseException:
+        try:
+            tmp.unlink()
+        except OSError:
+            pass
+        raise
     return cfg_path
 
 
