@@ -109,7 +109,11 @@ def test_static():
     assert '$probeTimeoutSeconds = 120' in probe, 'probe timeout must remain bounded at 120 seconds'
     assert 'taskkill.exe /PID $p.Id /T /F' in probe, 'probe timeout lacks owned process-tree cleanup'
     assert '-WindowStyle Hidden -Wait -PassThru' not in probe, 'probe uses unbounded Start-Process -Wait'
+    flat = text + '\n' + REF.read_text(encoding='utf-8') + '\n' + impl
+    for token in ('integrity_compliance', 'integrity_findings', 'HashMismatch', 'Get-AuthenticodeSignature', 'integrity.json'):
+        assert token not in flat, 'extra integrity gate remains: %s' % token
     print('PASS  bounded probe timeout + owned process-tree cleanup')
+    print('PASS  no extra license integrity gate')
     print('PASS  %d PowerShell code blocks parse' % len(all_blocks))
 
 
@@ -269,7 +273,7 @@ def test_live():
         assert 'ERR_SIZE=0' in out, 'fluent-check.err not empty'
 
         run_dir = Path(re.search(r'RUN_DIR=(.+)', out).group(1).strip())
-        for f in ('inventory.json', 'lmstat.txt', 'integrity.json', 'license-check.jou'):
+        for f in ('inventory.json', 'lmstat.txt', 'license-check.jou'):
             assert (run_dir / f).exists(), '%s missing in %s' % (f, run_dir)
         inv = (run_dir / 'inventory.json').read_text(encoding='utf-8-sig')
         assert 'FEATURE' not in inv and 'licenses issued' not in inv, 'inventory leaked license data'

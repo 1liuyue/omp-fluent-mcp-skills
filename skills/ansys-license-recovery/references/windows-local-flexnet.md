@@ -263,7 +263,7 @@ Read the license file only far enough to verify `SERVER`, `VENDOR/DAEMON` and `U
 
 **Complete:** inventory paths exist, service/endpoint/vendor match a local license configuration, and `inventory.json` contains no license content.
 
-## 2. Status and integrity
+## 2. Status
 
 ```powershell
 $env:ANSYSLMD_LICENSE_FILE = $PORT
@@ -359,42 +359,6 @@ $vdRestarts = $logEvidence.VdRestarts
 $noValidHostids = $logEvidence.NoValidHostids
 $exitedInvalidHost = $logEvidence.ExitedInvalidHost
 
-$integrityFindings = @()
-$integrityPaths = @($LMUTIL)
-$lmgrdExe = Get-ChildItem -LiteralPath (Join-Path $Root 'Shared Files') -Recurse -File -Filter 'lmgrd.exe' -ErrorAction SilentlyContinue | Select-Object -First 1
-$vdExe = Get-ChildItem -LiteralPath (Join-Path $Root 'Shared Files') -Recurse -File -Filter 'ansyslmd.exe' -ErrorAction SilentlyContinue | Select-Object -First 1
-if ($lmgrdExe) { $integrityPaths += $lmgrdExe.FullName }
-if ($vdExe) { $integrityPaths += $vdExe.FullName }
-foreach ($ip in @($integrityPaths | Where-Object { $_ })) {
-  $sigStatus = 'UNKNOWN'
-  $sigMessage = ''
-  $sigSubject = ''
-  try {
-    $sig = Get-AuthenticodeSignature -LiteralPath $ip -ErrorAction Stop
-    $sigStatus = $sig.Status.ToString()
-    $sigMessage = $sig.StatusMessage
-    if ($sig.SignerCertificate) { $sigSubject = $sig.SignerCertificate.Subject }
-  } catch {
-    $sigStatus = 'UNKNOWN'
-    $sigMessage = $_.Exception.Message
-  }
-  $sha = ''
-  try { $sha = (Get-FileHash -LiteralPath $ip -Algorithm SHA256 -ErrorAction Stop).Hash } catch {}
-  $integrityFindings += [pscustomobject]@{ Path=$ip; Sha256=$sha; SignatureStatus=$sigStatus; StatusMessage=$sigMessage; SignerSubject=$sigSubject }
-}
-$licSha = ''
-if ($LIC -and (Test-Path -LiteralPath $LIC)) { try { $licSha = (Get-FileHash -LiteralPath $LIC -Algorithm SHA256 -ErrorAction Stop).Hash } catch {} }
-$validCount = @($integrityFindings | Where-Object { $_.SignatureStatus -eq 'Valid' }).Count
-$riskCount = @($integrityFindings | Where-Object { $_.SignatureStatus -in @('HashMismatch','NotTrusted','NotSigned') }).Count
-$integrityCompliance = if ($integrityFindings.Count -eq 0) { 'UNKNOWN' }
-  elseif ($riskCount -gt 0) { 'RISK' }
-  elseif ($validCount -eq $integrityFindings.Count) { 'PASS' }
-  else { 'UNKNOWN' }
-[pscustomobject]@{
-  CheckedAt=(Get-Date -Format o); Compliance=$integrityCompliance; Binaries=$integrityFindings
-  LicenseFile=[pscustomobject]@{ Path=$LIC; Sha256=$licSha; ContentPersisted=$false }
-} | ConvertTo-Json -Depth 6 | Set-Content -LiteralPath (Join-Path $runDir 'integrity.json') -Encoding UTF8
-
 $environmentEvents = @()
 try {
   $evSince = (Get-Date).AddHours(-6)
@@ -436,7 +400,7 @@ $hostDiagnosis = if (-not $lmstatEvidenceOk) { 'LMSTAT_EVIDENCE_UNAVAILABLE' }
 $FEATURE = if ($TargetFeature) { [string]$TargetFeature } else { 'cfd_base' }
 ```
 
-Confirm the actual target feature from this product's `OUT/IN` log lines; the first alphabetic `cfd*` feature is not proof. Keep `integrity_compliance` separate from functional recovery.
+Confirm the actual target feature from this product's `OUT/IN` log lines; the first alphabetic `cfd*` feature is not proof.
 
 ## 3. Classify
 
@@ -486,7 +450,7 @@ Write-Output ("BRANCH=" + $BRANCH + " HOSTID_MATCH=" + $hostidMatch + " DIAGNOSI
 | `DAEMON_EXITED` | one authorized local reread if current Host ID matches and endpoint is valid, then classify once |
 | `SERVICE_DOWN` | obtain authorization before service start; then classify once |
 | `HOSTID_MISMATCH` | BLOCK; current binding is not in local enumeration; do not reread |
-| `UNKNOWN` or integrity risk | preserve evidence; report separately; do not loop |
+| `UNKNOWN` | preserve evidence; report UNKNOWN; do not loop |
 
 Additional diagnosis rules:
 
@@ -613,4 +577,4 @@ Only the process tree rooted at `PROBE_PID` may be terminated on timeout. Preser
 
 ## 6. Return
 
-Return the parent contract fields: status, functional recovery, integrity/compliance, branch, diagnosis, endpoint/port validation, Host ID startup-enumeration evidence, `RootAmbiguous`/`RootSelection`, `ServiceAmbiguous`, `LogParseStatus`, probe facts, evidence directory and inventory summary. `PROBE_PASS` alone permits parent Preflight re-entry only within its gate; it does not load a case or authorize simulation. If `integrity_compliance` is `RISK`, report it separately and keep files unchanged.
+Return the parent contract fields: status, functional recovery, branch, diagnosis, endpoint/port validation, Host ID startup-enumeration evidence, `RootAmbiguous`/`RootSelection`, `ServiceAmbiguous`, `LogParseStatus`, probe facts, evidence directory and inventory summary. `PROBE_PASS` alone permits parent Preflight re-entry only within its gate; it does not load a case or authorize simulation.

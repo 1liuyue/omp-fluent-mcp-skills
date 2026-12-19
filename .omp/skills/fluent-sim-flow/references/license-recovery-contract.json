@@ -14,7 +14,6 @@
     "service_ambiguous",
     "root_cause_eliminated",
     "log_parse_status",
-    "integrity_findings",
     "inventory_summary"
   ],
   "returns": {

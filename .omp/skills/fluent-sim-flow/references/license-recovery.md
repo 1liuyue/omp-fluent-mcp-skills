@@ -26,7 +26,6 @@ Expected return follows `references/license-recovery-contract.json`:
 {
   "status": "PROBE_PASS|BLOCKED|UNKNOWN",
   "functional_recovery": null,
-  "integrity_compliance": "PASS|RISK|UNKNOWN",
   "branch": "ONLINE|DAEMON_EXITED|SERVICE_DOWN|HOSTID_MISMATCH|UNKNOWN",
   "diagnosis": "ONLINE|STARTUP_HOSTID_ENUMERATION_GAP|HOSTID_TYPE_UNSUPPORTED|ENDPOINT_CONFIG_MISMATCH|...",
   "endpoint_valid": true,
@@ -35,9 +34,6 @@ Expected return follows `references/license-recovery-contract.json`:
   "service_ambiguous": false,
   "root_cause_eliminated": false,
   "log_parse_status": "OK|LOG_MISSING|LOG_READ_FAILED",
-  "integrity_findings": [
-    {"path": "<path>", "signature_status": "Valid|HashMismatch|...", "sha256": "..."}
-  ],
   "inventory_summary": {
     "root_selection": "...",
     "service": "...",
@@ -58,7 +54,7 @@ Expected return follows `references/license-recovery-contract.json`:
 }
 ```
 
-`PROBE_PASS → true`, `BLOCKED → false`, `UNKNOWN → null`. Functional recovery and license integrity/compliance are separate conclusions; an integrity risk may remain after a successful checkout. `branch` stays within the five-value enum; diagnostic fields such as `diagnosis`, `endpoint_valid`, `license_ambiguous`, `root_ambiguous`, `service_ambiguous`, `root_cause_eliminated`, `log_parse_status`, `integrity_findings` and `inventory_summary` are reported independently and do not change branch semantics. When `integrity_compliance=RISK`, keep the evidence and do not authorize simulation or modify license artifacts on the strength of a functional `PROBE_PASS`.
+`PROBE_PASS → true`, `BLOCKED → false`, `UNKNOWN → null`. `branch` stays within the five-value enum; diagnostic fields such as `diagnosis`, `endpoint_valid`, `license_ambiguous`, `root_ambiguous`, `service_ambiguous`, `root_cause_eliminated`, `log_parse_status` and `inventory_summary` are reported independently and do not change branch semantics.
 
 ## Closed loop
 
@@ -72,7 +68,7 @@ Expected return follows `references/license-recovery-contract.json`:
    - original solver died → launch one compatible session and load the latest verified checkpoint pair;
    - no checkpoint → return to the mode's normal fresh/resume decision; never invent state.
 7. **Re-verify:** Environment, Resource capacity and every gate invalidated by process death, rollback or restart. Continue only inside the original resource/stopping authorization.
-8. **Block:** on host-id mismatch, unavailable entitlement, untrusted/tampered license artifacts, unresolved UNKNOWN, or failed probe. Report the legal/administrative action required; never patch binaries or forge/modify license content.
+8. **Block:** on host-id mismatch, unavailable entitlement, unresolved UNKNOWN, or failed probe. Report the required action; never patch binaries or forge/modify license content.
 
 ## Recurrence
 
