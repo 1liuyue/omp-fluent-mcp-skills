@@ -6,6 +6,7 @@ Default: static checks + state-classifier tests against captured lmstat outputs.
          against this machine (headless Fluent probe; brief license checkout).
 """
 import argparse
+import json
 import re
 import shutil
 import subprocess
@@ -65,6 +66,7 @@ def test_static():
             assert (f.parent / link).exists(), '%s -> %s missing' % (f.name, link)
             pointers += 1
     assert (FIXTURES / 'lmstat-daemon-down.txt').exists()
+    assert (FIXTURES / 'license-log-startup-gap.txt').exists()
     print('PASS  %d reference pointers + fixtures resolve' % pointers)
 
     all_blocks = ([(SKILL.name, i, b) for i, b in enumerate(code_blocks(text), 1)] +
@@ -111,6 +113,72 @@ def test_static():
     print('PASS  %d PowerShell code blocks parse' % len(all_blocks))
 
 
+def test_portability_and_mirror():
+    impl = IMPL.read_text(encoding='utf-8')
+    ref = REF.read_text(encoding='utf-8')
+    skill = SKILL.read_text(encoding='utf-8')
+    code = '\n'.join(code_blocks(impl) + code_blocks(ref) + code_blocks(skill))
+    forbidden = ('WIN-J50JJKC13JJ', '401c83a0d4cb', 'E:\\case\\omp', 'AWP_ROOT242')
+    for token in forbidden:
+        assert token not in code, 'machine-specific token in code blocks: %s' % token
+    assert 'AWP_ROOT*' in code, 'AWP_ROOT* dynamic discovery missing'
+    assert 'function Invoke-LmUtil' in code, 'bounded lmutil helper missing'
+    assert 'function Get-LicenseLogEvidence' in code, 'license-log helper missing'
+    assert 'WaitForExit($TimeoutSeconds * 1000)' in code, 'lmutil timeout missing'
+    assert 'Get-CimInstance Win32_Service' in code, 'service discovery must use executable path/CIM'
+    assert 'Get-NetAdapter -IncludeHidden' in code, 'adapter discovery missing'
+    assert 'LogParseStatus' in code, 'license log parse status missing'
+    assert 'HOSTID_TYPE_UNSUPPORTED' in code, 'non-Ethernet Host ID diagnosis missing'
+    assert 'MaxVersion' in code and 'TargetVersionToken' in code, 'version-aware root selection missing'
+    assert 'HOSTID_EVIDENCE_UNAVAILABLE' in code and 'LMSTAT_EVIDENCE_UNAVAILABLE' in code, 'evidence-unknown diagnosis missing'
+    assert '& $LMUTIL' not in code, 'unbounded direct lmutil call remains in skill blocks'
+
+    root = SKILL_DIR.parents[2]
+    dist = root / 'skills' / 'ansys-license-recovery'
+    for rel in ('references/windows-local-flexnet.md', 'references/recurrence.md'):
+        assert (dist / rel).read_text(encoding='utf-8') == (SKILL_DIR / rel).read_text(encoding='utf-8'), \
+            'distribution mirror drift: %s' % rel
+    assert (dist / 'references' / 'workflow-examples.md').exists()
+    dist_skill = (dist / 'SKILL.md').read_text(encoding='utf-8')
+    assert 'references/workflow-examples.md' in dist_skill
+    def core_skill(value):
+        return value.split('## Self-check')[0].split('## Tested requests and boundaries')[0].strip()
+    assert core_skill(skill) == core_skill(dist_skill), 'distribution SKILL.md core sections drift'
+    print('PASS  portability guards + distribution mirror')
+
+
+def test_log_parser():
+    helper = block_with(IMPL.read_text(encoding='utf-8'), 'function Get-LicenseLogEvidence')
+    fixture = FIXTURES / 'license-log-startup-gap.txt'
+    with tempfile.TemporaryDirectory(prefix='ansys-skill-log-') as td:
+        tmp = Path(td)
+        evidence_path = tmp / 'log-evidence.json'
+        missing_path = tmp / 'missing-evidence.json'
+        script = '\n'.join([
+            helper,
+            "$r = Get-LicenseLogEvidence -LogPath '%s' -ServerHostid '001122334455'" % fixture,
+            "$r | ConvertTo-Json -Depth 5 | Set-Content -LiteralPath '%s' -Encoding UTF8" % evidence_path,
+            "$m = Get-LicenseLogEvidence -LogPath '%s' -ServerHostid '001122334455'" % (tmp / 'missing.log'),
+            "$m | ConvertTo-Json -Depth 5 | Set-Content -LiteralPath '%s' -Encoding UTF8" % missing_path,
+        ])
+        r = run_ps(script, timeout=60)
+        assert r.returncode == 0, 'log parser failed: %s' % r.stderr[-1000:]
+        evidence = json.loads(evidence_path.read_text(encoding='utf-8-sig'))
+        missing = json.loads(missing_path.read_text(encoding='utf-8-sig'))
+        assert evidence['ParseStatus'] == 'OK'
+        assert evidence['WrongHostidInLog'] is True
+        assert evidence['StartupHostidList'] == ['0011223344aa', '0011223344bb']
+        assert evidence['StartupBindingPresent'] is False
+        assert evidence['BindingInServerEnumeration'] is False
+        assert evidence['SlogHostidList'] == ['0011223344aa', '0011223344cc']
+        assert evidence['NoValidHostids'] is True
+        assert evidence['ExitedInvalidHost'] is True
+        assert evidence['VdRestarts'] == 0
+        assert all('Disabling' not in line for line in evidence['StartupBlock'])
+        assert missing['ParseStatus'] == 'LOG_MISSING'
+        print('PASS  log parser startup gap + missing log')
+
+
 def test_classifier():
     text = SKILL.read_text(encoding='utf-8') + "\n" + IMPL.read_text(encoding='utf-8')
     classifier = block_with(text, 'BRANCH=')
@@ -131,51 +199,90 @@ def test_classifier():
             print('PASS  classifier %-26s -> %s' % (filename, m.group(1)))
 
 
+def test_diagnostics():
+    text = SKILL.read_text(encoding='utf-8') + "\n" + IMPL.read_text(encoding='utf-8')
+    classifier = block_with(text, 'BRANCH=')
+    cases = [
+        ('lmstat-daemon-down.txt', {'hostidMatch': True, 'endpointValid': True, 'startupBindingPresent': False},
+         'DAEMON_EXITED', 'STARTUP_HOSTID_ENUMERATION_GAP'),
+        ('lmstat-daemon-down.txt', {'hostidMatch': True, 'endpointValid': True, 'startupBindingPresent': True},
+         'DAEMON_EXITED', 'VENDOR_DAEMON_EXITED'),
+        ('lmstat-online.txt', {'hostidMatch': True, 'endpointValid': False},
+         'UNKNOWN', 'ENDPOINT_CONFIG_MISMATCH'),
+        ('lmstat-online.txt', {'hostidMatch': False, 'endpointValid': True, 'bindingInServerEnumeration': True},
+         'UNKNOWN', 'HOSTID_TYPE_UNSUPPORTED'),
+        ('lmstat-daemon-down.txt', {'hostidMatch': False, 'endpointValid': True, 'bindingInServerEnumeration': False},
+         'HOSTID_MISMATCH', 'HOSTID_BINDING_MISMATCH'),
+        ('lmstat-online.txt', {'hostidMatch': True, 'endpointValid': True, 'lmstatEvidenceOk': False},
+         'UNKNOWN', 'LMSTAT_EVIDENCE_UNAVAILABLE'),
+        ('lmstat-online.txt', {'hostidMatch': False, 'endpointValid': True, 'hostidEvidenceComplete': False},
+         'UNKNOWN', 'HOSTID_EVIDENCE_UNAVAILABLE'),
+    ]
+    for filename, variables, expected_branch, expected_diag in cases:
+        with tempfile.TemporaryDirectory(prefix='ansys-skill-') as td:
+            run = Path(td)
+            shutil.copyfile(FIXTURES / filename, run / 'lmstat.txt')
+            preamble = "$runDir = '%s'\n" % str(run).replace("'", "''")
+            for key, value in variables.items():
+                preamble += '$%s = $%s\n' % (key, str(value).lower())
+            r = run_ps(preamble + classifier, timeout=60)
+            mb = re.search(r'BRANCH=(\w+)', r.stdout)
+            md = re.search(r'DIAGNOSIS=(\w+)', r.stdout)
+            assert mb and md, 'missing classifier output: %s %s' % (r.stdout, r.stderr)
+            assert mb.group(1) == expected_branch, '%s: branch %s want %s' % (filename, mb.group(1), expected_branch)
+            assert md.group(1) == expected_diag, '%s: diag %s want %s' % (filename, md.group(1), expected_diag)
+            print('PASS  diagnosis %-26s -> %s / %s' % (filename, mb.group(1), md.group(1)))
+
+
 def test_live():
     text = SKILL.read_text(encoding='utf-8') + "\n" + IMPL.read_text(encoding='utf-8')
     b1 = block_with(text, '$candidates =')
     b2 = block_with(text, 'HOSTID_LOCAL=')
     b3 = block_with(text, 'BRANCH=')
     b5 = block_with(text, 'PROBE_EXITCODE=')
-    script = '\n'.join([
-        b1,
-        'Write-Output ("RUN_DIR=" + $runDir)',
-        b2,
-        b3,
-        'if ($BRANCH -ne "ONLINE") { Write-Output ("LIVE_SKIP_PROBE: BRANCH=" + $BRANCH); exit 2 }',
-        b5,
-        'Write-Output ("ERR_SIZE=" + (Get-Item -LiteralPath (Join-Path $runDir "fluent-check.err")).Length)',
-        'Write-Output ("PROBE_PROCESS_ALIVE=" + [bool](Get-Process -Id $p.Id -ErrorAction SilentlyContinue))',
-    ])
-    r = run_ps(script, timeout=300)
-    out = r.stdout
-    print('--- live skill output (tail) ---')
-    print('\n'.join(out.strip().splitlines()[-35:]))
-    if r.stderr.strip():
-        print('--- stderr ---')
-        print(r.stderr.strip()[-800:])
-    assert r.returncode == 0, 'live run exit=%s (BRANCH not ONLINE?)' % r.returncode
-    assert 'BRANCH=ONLINE' in out, 'classifier did not report ONLINE'
-    assert 'HOSTID_LOCAL=' in out and 'MATCH=True' in out, 'Host ID comparison missing/false'
-    assert 'PROBE_EXITCODE=0' in out, 'Fluent probe exit code not 0'
-    assert 'PROBE_PROCESS_ALIVE=False' in out, 'probe root process left behind'
-    assert 'ERR_SIZE=0' in out, 'fluent-check.err not empty'
+    helper = block_with(IMPL.read_text(encoding='utf-8'), 'function Invoke-LmUtil')
+    with tempfile.TemporaryDirectory(prefix='ansys-skill-live-') as td:
+        script = '\n'.join([
+            "$RecoveryDir = '%s'" % td.replace("'", "''"),
+            helper,
+            b1,
+            'Write-Output ("RUN_DIR=" + $runDir)',
+            b2,
+            b3,
+            'if ($BRANCH -ne "ONLINE") { Write-Output ("LIVE_SKIP_PROBE: BRANCH=" + $BRANCH); exit 2 }',
+            b5,
+            'Write-Output ("ERR_SIZE=" + (Get-Item -LiteralPath (Join-Path $runDir "fluent-check.err")).Length)',
+            'Write-Output ("PROBE_PROCESS_ALIVE=" + [bool](Get-Process -Id $p.Id -ErrorAction SilentlyContinue))',
+        ])
+        r = run_ps(script, timeout=300)
+        out = r.stdout
+        print('--- live skill output (tail) ---')
+        print('\n'.join(out.strip().splitlines()[-35:]))
+        if r.stderr.strip():
+            print('--- stderr ---')
+            print(r.stderr.strip()[-800:])
+        assert r.returncode == 0, 'live run exit=%s (BRANCH not ONLINE?)' % r.returncode
+        assert 'BRANCH=ONLINE' in out, 'classifier did not report ONLINE'
+        assert 'HOSTID_LOCAL=' in out and 'MATCH=True' in out, 'Host ID comparison missing/false'
+        assert 'PROBE_EXITCODE=0' in out, 'Fluent probe exit code not 0'
+        assert 'PROBE_PROCESS_ALIVE=False' in out, 'probe root process left behind'
+        assert 'ERR_SIZE=0' in out, 'fluent-check.err not empty'
 
-    run_dir = Path(re.search(r'RUN_DIR=(.+)', out).group(1).strip())
-    for f in ('inventory.json', 'lmstat.txt', 'integrity.json', 'license-check.jou'):
-        assert (run_dir / f).exists(), '%s missing in %s' % (f, run_dir)
-    inv = (run_dir / 'inventory.json').read_text(encoding='utf-8-sig')
-    assert 'FEATURE' not in inv and 'licenses issued' not in inv, 'inventory leaked license data'
+        run_dir = Path(re.search(r'RUN_DIR=(.+)', out).group(1).strip())
+        for f in ('inventory.json', 'lmstat.txt', 'integrity.json', 'license-check.jou'):
+            assert (run_dir / f).exists(), '%s missing in %s' % (f, run_dir)
+        inv = (run_dir / 'inventory.json').read_text(encoding='utf-8-sig')
+        assert 'FEATURE' not in inv and 'licenses issued' not in inv, 'inventory leaked license data'
 
-    trns = sorted(run_dir.glob('*.trn'))
-    assert trns, 'no Fluent transcript'
-    trn = trns[-1].read_bytes().decode('gbk', errors='replace')
-    assert 'Welcome to ANSYS Fluent' in trn, 'no Fluent welcome banner'
-    assert 'Auto-Transcript Stop Time' in trn, 'transcript did not end cleanly'
+        trns = sorted(run_dir.glob('*.trn'))
+        assert trns, 'no Fluent transcript'
+        trn = trns[-1].read_bytes().decode('gbk', errors='replace')
+        assert 'Welcome to ANSYS Fluent' in trn, 'no Fluent welcome banner'
+        assert 'Auto-Transcript Stop Time' in trn, 'transcript did not end cleanly'
 
-    log = LICENSE_LOG.read_bytes().decode('gbk', errors='replace')
-    assert 'OUT:' in log[-6000:] and 'IN:' in log[-6000:], 'no checkout/return in license.log'
-    print('PASS  live end-to-end: %s' % run_dir)
+        log = LICENSE_LOG.read_bytes().decode('gbk', errors='replace')
+        assert 'OUT:' in log[-6000:] and 'IN:' in log[-6000:], 'no checkout/return in license.log'
+        print('PASS  live end-to-end: %s' % run_dir)
 
 
 def main():
@@ -183,7 +290,10 @@ def main():
     ap.add_argument('--live', action='store_true', help='also run the verbatim skill blocks on this machine')
     args = ap.parse_args()
     test_static()
+    test_portability_and_mirror()
+    test_log_parser()
     test_classifier()
+    test_diagnostics()
     if args.live:
         test_live()
     else:
