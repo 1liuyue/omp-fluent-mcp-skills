@@ -283,8 +283,11 @@ class FigurePipelineArchitectureTest(unittest.TestCase):
         run_dir = self.root / "suite"
         (run_dir / "figures").mkdir(parents=True)
         (run_dir / "qa").mkdir()
-        recipe = {"fig_id": "fig01", "archetype": "validation_xy", "panels": [{"kind": "visual"}]}
-        (run_dir / "figures" / "recipe_fig01.json").write_text(json.dumps(recipe), encoding="utf-8")
+        recipe = {"fig_id": "fig01", "archetype": "validation_xy", "panels": [{"kind": "visual"}],
+                  "output": "fig01.png"}
+        recipe_path = run_dir / "figures" / "recipe_fig01.json"
+        recipe_path.write_text(json.dumps(recipe), encoding="utf-8")
+        (run_dir / "figures" / "fig01.png").write_bytes(b"fake-figure")
         items = {item: True for item in figure_acceptance.required_items("validation_xy")}
         acceptance = {
             "figures": {
@@ -293,6 +296,9 @@ class FigurePipelineArchitectureTest(unittest.TestCase):
                     "inspection_method": "operator-visual",
                     "panels_reviewed": 1,
                     "items": items,
+                    "review_subject": figure_acceptance.build_review_subject(
+                        recipe, recipe_path, run_revision="legacy"
+                    ),
                 }
             }
         }
@@ -343,8 +349,10 @@ class FigurePipelineArchitectureTest(unittest.TestCase):
             ),
             encoding="utf-8",
         )
-        recipe = {"fig_id": "fig01", "archetype": "validation_xy", "panels": [{"kind": "visual"}]}
-        (figures / "recipe_fig01.json").write_text(json.dumps(recipe), encoding="utf-8")
+        recipe = {"fig_id": "fig01", "archetype": "validation_xy", "panels": [{"kind": "visual"}],
+                  "output": "fig01.png"}
+        recipe_path = figures / "recipe_fig01.json"
+        recipe_path.write_text(json.dumps(recipe), encoding="utf-8")
         items = {item: True for item in figure_acceptance.required_items("validation_xy")}
         (qa / "acceptance.json").write_text(
             json.dumps(
@@ -355,6 +363,9 @@ class FigurePipelineArchitectureTest(unittest.TestCase):
                             "inspection_method": "operator-visual",
                             "panels_reviewed": 1,
                             "items": items,
+                            "review_subject": figure_acceptance.build_review_subject(
+                                recipe, recipe_path, run_revision="v1"
+                            ),
                         }
                     }
                 }

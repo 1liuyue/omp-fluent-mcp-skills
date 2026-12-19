@@ -159,33 +159,35 @@ class F1FieldCoverageBaseline(unittest.TestCase):
 
 
 class F2FigureAcceptanceBaseline(unittest.TestCase):
-    def _write_suite(self, root: Path, recipe: dict) -> None:
+    def _write_suite(self, root: Path, recipe: dict, *, bind: bool = True) -> None:
+        from omp_platform.render.figure_acceptance import build_review_subject
+
         figures = root / "figures"
         qa = root / "qa"
         figures.mkdir(parents=True, exist_ok=True)
         qa.mkdir(parents=True, exist_ok=True)
-        (figures / "recipe_fig01.json").write_text(json.dumps(recipe), encoding="utf-8")
-        items = {
-            "panel_completeness": True,
-            "units_and_legend": True,
-            "no_blank_or_clipped": True,
-            "uncertainty_definition_visible": True,
-            "axes_and_ticks_inward": True,
+        recipe_path = figures / "recipe_fig01.json"
+        recipe_path.write_text(json.dumps(recipe), encoding="utf-8")
+        (figures / "fig01.png").write_bytes(b"rendered-figure-v1")
+        entry = {
+            "archetype": "validation_xy",
+            "inspection_method": "operator-visual",
+            "panels_reviewed": 2,
+            "items": {
+                "panel_completeness": True,
+                "units_and_legend": True,
+                "no_blank_or_clipped": True,
+                "uncertainty_definition_visible": True,
+                "axes_and_ticks_inward": True,
+            },
+            "notes": "",
         }
-        acceptance = {
-            "figures": {
-                "fig01": {
-                    "archetype": "validation_xy",
-                    "inspection_method": "operator-visual",
-                    "panels_reviewed": 2,
-                    "items": items,
-                    "notes": "",
-                }
-            }
-        }
+        if bind:
+            entry["review_subject"] = build_review_subject(recipe, recipe_path, run_revision="legacy")
+        acceptance = {"figures": {"fig01": entry}}
         (qa / "acceptance.json").write_text(json.dumps(acceptance), encoding="utf-8")
 
-    def test_checklist_survives_recipe_change_and_missing_artifact(self) -> None:
+    def test_recipe_or_artifact_change_stales_bound_checklist(self) -> None:
         from omp_platform.render.figure_acceptance import evaluate
 
         with tempfile.TemporaryDirectory() as tmp:
@@ -193,6 +195,7 @@ class F2FigureAcceptanceBaseline(unittest.TestCase):
             recipe = {
                 "fig_id": "fig01",
                 "archetype": "validation_xy",
+                "output": "fig01.png",
                 "panels": [{"id": "a", "series": [1, 2, 3]}, {"id": "b", "series": [4, 5, 6]}],
                 "colorbar": {"range": [0, 10]},
             }
@@ -207,8 +210,37 @@ class F2FigureAcceptanceBaseline(unittest.TestCase):
             ]
             (root / "figures" / "recipe_fig01.json").write_text(json.dumps(changed), encoding="utf-8")
             result = evaluate(root)
-            self.assertTrue(result["submission_ready"])
-            self.assertEqual(result["problems"], [])
+            self.assertFalse(result["submission_ready"])
+            self.assertEqual(result["figures"]["fig01"]["review_status"], "STALE")
+
+            # Restore recipe, swap rendered artifact instead.
+            (root / "figures" / "recipe_fig01.json").write_text(json.dumps(recipe), encoding="utf-8")
+            (root / "figures" / "fig01.png").write_bytes(b"rendered-figure-v2")
+            swapped = evaluate(root)
+            self.assertFalse(swapped["submission_ready"])
+            self.assertEqual(swapped["figures"]["fig01"]["review_status"], "STALE")
+
+    def test_unverified_checklist_and_missing_artifact_are_not_ready(self) -> None:
+        from omp_platform.render.figure_acceptance import evaluate
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            recipe = {
+                "fig_id": "fig01",
+                "archetype": "validation_xy",
+                "output": "fig01.png",
+                "panels": [{"id": "a"}, {"id": "b"}],
+            }
+            self._write_suite(root, recipe, bind=False)
+            legacy = evaluate(root)
+            self.assertFalse(legacy["submission_ready"])
+            self.assertEqual(legacy["figures"]["fig01"]["review_status"], "UNVERIFIED")
+
+            self._write_suite(root, recipe, bind=True)
+            (root / "figures" / "fig01.png").unlink()
+            missing = evaluate(root)
+            self.assertFalse(missing["submission_ready"])
+            self.assertEqual(missing["figures"]["fig01"]["review_status"], "UNVERIFIED")
 
 
 class F3SetupOverwriteBaseline(unittest.TestCase):

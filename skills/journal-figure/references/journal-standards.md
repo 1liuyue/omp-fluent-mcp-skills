@@ -91,7 +91,12 @@ judgement: open **every panel** at 100 %, mark every item below, and record it i
 `qa/acceptance.json`. `python -m omp_platform.render.figure_acceptance <run_dir>` refuses the suite until each
 rendered figure has an entry with the matching archetype, a non-`receipt-only`
 `inspection_method`, `panels_reviewed` equal to the rendered panel count, and every required
-item `true`. Generate the skeleton with `--write-template`, then fill it by looking.
+item `true`, and the entry's `review_subject` matches the current run revision, normalized
+recipe digest, panel IDs and rendered artifact digests. Generate the skeleton with `--write-template`
+(which records the current `review_subject`), then fill it by looking. If the recipe or any rendered
+artifact changes afterwards, the old checklist is reported as `STALE` and keeps its history; entries
+without `review_subject` are reported as `UNVERIFIED` and cannot be marked submission-ready. Machine QA
+is recorded separately (`machine_qa`) and never substitutes for the human checklist.
 
 Universal items (every archetype):
 
