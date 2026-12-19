@@ -3,6 +3,10 @@
 Aligns measured experimental/DCS CSV data with CFD CSV profiles (by ID or 1D
 coordinate linear interpolation), computes MAE, RMSE, systematic Bias, MAPE%,
 max relative error, R^2, and optionally renders a 2-panel validation figure.
+
+Alignment, coverage, metrics and verdict are kept as separate stages. Formal
+evidence is gated on coverage against an explicit planned point set; implicit
+row pairing is preview-only.
 """
 from __future__ import annotations
 
@@ -19,6 +23,7 @@ from omp_platform.l4a_artifacts import build_l4a_receipt, commit_l4a_receipt
 _FIELD_FILENAME = "l4a_field_validation.json"
 _FIELD_KIND = "l4a_field_validation"
 _FIELD_PRODUCER = "field_validation"
+_DUPLICATE_POLICIES = frozenset({"error", "last", "mean"})
 
 
 def _read_csv_rows(path: str | Path) -> list[dict[str, str]]:
@@ -29,10 +34,9 @@ def _read_csv_rows(path: str | Path) -> list[dict[str, str]]:
         return list(csv.DictReader(handle))
 
 
-def _interp1d(xs: list[float], ys: list[float], x_target: float) -> float:
-    if not xs:
+def _interp1d_pairs(pairs: list[tuple[float, float]], x_target: float) -> float:
+    if not pairs:
         raise ValueError("Empty CFD coordinate series")
-    pairs = sorted(zip(xs, ys), key=lambda p: p[0])
     if x_target <= pairs[0][0]:
         return pairs[0][1]
     if x_target >= pairs[-1][0]:
@@ -44,6 +48,54 @@ def _interp1d(xs: list[float], ys: list[float], x_target: float) -> float:
             t = (x_target - x0) / (x1 - x0)
             return y0 + t * (y1 - y0)
     return pairs[-1][1]
+
+
+def _interp1d(xs: list[float], ys: list[float], x_target: float) -> float:
+    pairs = sorted(zip(xs, ys), key=lambda p: p[0])
+    return _interp1d_pairs(pairs, x_target)
+
+
+def _prepare_coord_pairs(
+    rows: list[dict[str, str]], coord_col: str, value_col: str
+) -> list[tuple[float, float]]:
+    """Sort CFD coordinates once and collapse identical duplicates."""
+    pairs = sorted((float(row[coord_col]), float(row[value_col])) for row in rows)
+    if not pairs:
+        raise ValueError("Empty CFD coordinate series")
+    deduped: list[tuple[float, float]] = []
+    for x, y in pairs:
+        if deduped and abs(x - deduped[-1][0]) < 1e-15:
+            if abs(y - deduped[-1][1]) > 1e-12:
+                raise ValueError(f"Duplicate CFD coordinates with conflicting values at {x}")
+            continue
+        deduped.append((x, y))
+    return deduped
+
+
+def _parse_id_groups(
+    rows: list[dict[str, str]], id_col: str, value_col: str
+) -> dict[str, list[float]]:
+    groups: dict[str, list[float]] = {}
+    for row in rows:
+        if id_col in row and value_col in row:
+            key = row[id_col].strip()
+            groups.setdefault(key, []).append(float(row[value_col]))
+    return groups
+
+
+def _resolve_duplicate_groups(
+    groups: dict[str, list[float]], policy: str, side: str
+) -> tuple[dict[str, float], dict[str, int]]:
+    duplicates = {key: len(vals) for key, vals in groups.items() if len(vals) > 1}
+    if duplicates and policy == "error":
+        raise ValueError(f"Duplicate IDs in {side} data: {sorted(duplicates)}")
+    resolved: dict[str, float] = {}
+    for key, vals in groups.items():
+        if len(vals) == 1 or policy == "last":
+            resolved[key] = vals[-1]
+        else:  # mean
+            resolved[key] = sum(vals) / len(vals)
+    return resolved, duplicates
 
 
 def _render_validation_plot(
@@ -117,6 +169,14 @@ def validate_field_vs_cfd(
     max_mape_pct: float = 10.0,
     warn_mape_pct: float = 20.0,
     max_loa_pct: float | None = None,
+    planned_ids: list[str] | None = None,
+    planned_weights: dict[str, float] | None = None,
+    min_coverage_pct: float | None = None,
+    min_area_coverage_pct: float | None = None,
+    duplicate_policy: str = "error",
+    abs_tol: float | None = None,
+    reference_scale: float | None = None,
+    preview: bool = False,
     plot_path: str | Path | None = None,
     isolate_plot_process: bool = False,
     run_dir: str | Path | None = None,
@@ -130,39 +190,120 @@ def validate_field_vs_cfd(
         raise ValueError("max_mape_pct and warn_mape_pct must be finite")
     if max_loa_pct is not None and not math.isfinite(float(max_loa_pct)):
         raise ValueError("max_loa_pct must be finite when provided")
+    if duplicate_policy not in _DUPLICATE_POLICIES:
+        raise ValueError(f"duplicate_policy must be one of {sorted(_DUPLICATE_POLICIES)}")
+    if abs_tol is not None and (not math.isfinite(float(abs_tol)) or float(abs_tol) < 0):
+        raise ValueError("abs_tol must be finite and >= 0")
+    if reference_scale is not None and (
+        not math.isfinite(float(reference_scale)) or float(reference_scale) <= 0
+    ):
+        raise ValueError("reference_scale must be finite and > 0")
+    for name, value in (
+        ("min_coverage_pct", min_coverage_pct),
+        ("min_area_coverage_pct", min_area_coverage_pct),
+    ):
+        if value is not None and (
+            not math.isfinite(float(value)) or not 0.0 <= float(value) <= 100.0
+        ):
+            raise ValueError(f"{name} must be finite and within [0, 100]")
+    planned_plan: list[str] | None = None
+    if planned_ids is not None:
+        if not isinstance(planned_ids, (list, tuple)) or not planned_ids:
+            raise ValueError("planned_ids must be a non-empty list")
+        planned_plan = [str(item).strip() for item in planned_ids]
+        if any(not item for item in planned_plan):
+            raise ValueError("planned_ids must not contain empty ids")
+        if len(set(planned_plan)) != len(planned_plan):
+            raise ValueError("planned_ids contains duplicate ids")
+    if planned_weights is not None:
+        if not isinstance(planned_weights, dict) or not planned_weights:
+            raise ValueError("planned_weights must be a non-empty mapping")
+        total_weights = 0.0
+        for weight in planned_weights.values():
+            if not math.isfinite(float(weight)) or float(weight) < 0:
+                raise ValueError("planned_weights values must be finite and >= 0")
+            total_weights += float(weight)
+        if total_weights <= 0:
+            raise ValueError("planned_weights must sum to a positive value")
+    if planned_plan is not None and not id_col:
+        raise ValueError("planned_ids requires id_col")
+    if planned_weights is not None and not id_col:
+        raise ValueError("planned_weights requires id_col")
 
     c_col = cfd_col or measured_col
     aligned: list[dict[str, Any]] = []
     out_of_bounds_points: list[dict[str, Any]] = []
+    missing_in_cfd: list[str] = []
+    missing_in_measured: list[str] = []
+    duplicate_ids: dict[str, dict[str, int]] = {}
     warnings: list[str] = []
+    pairing_mode = "id" if id_col else ("coord" if coord_col else "row_preview")
 
     if id_col:
-        c_map = {r[id_col].strip(): float(r[c_col]) for r in c_rows if id_col in r and c_col in r}
-        for idx, r in enumerate(m_rows):
-            key = r[id_col].strip()
+        if planned_plan is None:
+            planned_plan = list(dict.fromkeys(row[id_col].strip() for row in m_rows))
+        m_groups = _parse_id_groups(m_rows, id_col, measured_col)
+        c_groups = _parse_id_groups(c_rows, id_col, c_col)
+        m_map, m_dups = _resolve_duplicate_groups(m_groups, duplicate_policy, "measured")
+        c_map, c_dups = _resolve_duplicate_groups(c_groups, duplicate_policy, "CFD")
+        duplicate_ids = {"measured": m_dups, "cfd": c_dups}
+        if m_dups or c_dups:
+            warnings.append(
+                f"Duplicate IDs were resolved with duplicate_policy={duplicate_policy!r}."
+            )
+        for idx, key in enumerate(planned_plan):
+            if key not in m_map:
+                missing_in_measured.append(key)
             if key not in c_map:
-                continue
-            aligned.append({"label": key, "coord": float(idx), "measured": float(r[measured_col]), "cfd": c_map[key]})
+                missing_in_cfd.append(key)
+            if key in m_map and key in c_map:
+                aligned.append(
+                    {
+                        "label": key,
+                        "coord": float(idx),
+                        "measured": m_map[key],
+                        "cfd": c_map[key],
+                    }
+                )
     elif coord_col:
-        c_xs = [float(r[coord_col]) for r in c_rows]
-        c_ys = [float(r[c_col]) for r in c_rows]
-        c_min, c_max = min(c_xs), max(c_xs)
-        for idx, r in enumerate(m_rows):
-            x = float(r[coord_col])
-            y_m = float(r[measured_col])
+        pairs = _prepare_coord_pairs(c_rows, coord_col, c_col)
+        c_min, c_max = pairs[0][0], pairs[-1][0]
+        for idx, row in enumerate(m_rows):
+            x = float(row[coord_col])
+            y_m = float(row[measured_col])
             clamped = x < c_min or x > c_max
-            y_c = _interp1d(c_xs, c_ys, x)
+            y_c = _interp1d_pairs(pairs, x)
             pt_label = f"pt_{idx+1}"
-            aligned.append({"label": pt_label, "coord": x, "measured": y_m, "cfd": y_c, "extrapolated_clamped": clamped})
+            aligned.append(
+                {
+                    "label": pt_label,
+                    "coord": x,
+                    "measured": y_m,
+                    "cfd": y_c,
+                    "extrapolated_clamped": clamped,
+                }
+            )
             if clamped:
-                out_of_bounds_points.append({"label": pt_label, "coord": x, "cfd_range": [c_min, c_max]})
+                out_of_bounds_points.append(
+                    {"label": pt_label, "coord": x, "cfd_range": [c_min, c_max]}
+                )
+        planned_plan = [f"pt_{idx+1}" for idx in range(len(m_rows))]
         if out_of_bounds_points:
             warnings.append(
                 f"{len(out_of_bounds_points)} measured point(s) fell outside CFD {coord_col} range [{c_min}, {c_max}] and were endpoint-clamped."
             )
     else:
-        n = min(len(m_rows), len(c_rows))
-        for idx in range(n):
+        if not preview:
+            raise ValueError(
+                "Neither id_col nor coord_col was given; implicit row pairing is "
+                "preview-only. Pass id_col/coord_col, or set preview=True to inspect "
+                "row-paired subset statistics."
+            )
+        warnings.append(
+            "Row pairing is explicit preview mode (preview=True) and cannot produce formal L4a evidence."
+        )
+        n_rows = min(len(m_rows), len(c_rows))
+        for idx in range(n_rows):
             aligned.append(
                 {
                     "label": f"row_{idx+1}",
@@ -172,14 +313,85 @@ def validate_field_vs_cfd(
                 }
             )
 
+    if preview and pairing_mode != "row_preview":
+        warnings.append("Preview mode requested; results cannot be formal L4a evidence.")
+
     if not aligned:
-        raise ValueError("No overlapping points could be aligned between measured_csv and cfd_csv")
+        missing_hint = ""
+        if missing_in_cfd or missing_in_measured:
+            missing_hint = (
+                f" (missing in CFD: {missing_in_cfd}; missing in measured: {missing_in_measured})"
+            )
+        raise ValueError(
+            "No overlapping points could be aligned between measured_csv and cfd_csv" + missing_hint
+        )
+
+    # Coverage stage: planned set against aligned points (optionally area-weighted).
+    matched_points = len(aligned)
+    planned_points = len(planned_plan) if planned_plan is not None else None
+    coverage_pct = (
+        (matched_points / planned_points) * 100.0 if planned_points else None
+    )
+    effective_min_coverage = (
+        float(min_coverage_pct) if min_coverage_pct is not None else 100.0
+    )
+    area_coverage_pct: float | None = None
+    area_requirement: float | None = None
+    if planned_weights is not None:
+        if planned_plan is not None and all(key in planned_weights for key in planned_plan):
+            total_weight = sum(float(planned_weights[key]) for key in planned_plan)
+            matched_labels = {point["label"] for point in aligned}
+            if total_weight > 0:
+                matched_weight = sum(
+                    float(planned_weights[key])
+                    for key in planned_plan
+                    if key in matched_labels
+                )
+                area_coverage_pct = (matched_weight / total_weight) * 100.0
+                area_requirement = (
+                    float(min_area_coverage_pct)
+                    if min_area_coverage_pct is not None
+                    else effective_min_coverage
+                )
+        else:
+            warnings.append(
+                "Area weights do not cover every planned point; only point coverage is reported."
+            )
+
+    if pairing_mode == "row_preview":
+        coverage_ok = False
+        effective_min_coverage_reported: float | None = None
+    else:
+        effective_min_coverage_reported = effective_min_coverage
+        coverage_ok = coverage_pct is not None and (
+            coverage_pct + 1e-9 >= effective_min_coverage
+        )
+        if coverage_pct is not None and not coverage_ok:
+            detail = []
+            if missing_in_cfd:
+                detail.append("missing in CFD: " + ", ".join(missing_in_cfd))
+            if missing_in_measured:
+                detail.append("missing in measured: " + ", ".join(missing_in_measured))
+            suffix = f" ({'; '.join(detail)})" if detail else ""
+            warnings.append(
+                f"Planned-point coverage {coverage_pct:.1f}% is below the required "
+                f"{effective_min_coverage:.1f}%{suffix}."
+            )
+        if area_coverage_pct is not None and area_requirement is not None and (
+            area_coverage_pct + 1e-9 < area_requirement
+        ):
+            coverage_ok = False
+            warnings.append(
+                f"Planned-area coverage {area_coverage_pct:.1f}% is below the required "
+                f"{area_requirement:.1f}%."
+            )
 
     errs: list[float] = []
     abs_errs: list[float] = []
     rel_errs_pct: list[float] = []
     m_vals: list[float] = []
     c_vals: list[float] = []
+    near_zero_abs_errs: list[float] = []
 
     for pt in aligned:
         m = pt["measured"]
@@ -187,12 +399,22 @@ def validate_field_vs_cfd(
         if not (math.isfinite(m) and math.isfinite(c)):
             raise ValueError(f"Non-finite value detected at {pt['label']}")
         diff = c - m
-        rel_pct = (abs(diff) / max(abs(m), 1e-12)) * 100.0
+        near_zero = abs_tol is not None and abs(m) <= float(abs_tol)
+        if near_zero:
+            rel_pct: float | None = None
+            near_zero_abs_errs.append(abs(diff))
+            pt["near_zero"] = True
+        else:
+            denominator_floor = (
+                float(reference_scale) if reference_scale is not None else 1e-12
+            )
+            rel_pct = (abs(diff) / max(abs(m), denominator_floor)) * 100.0
+            rel_errs_pct.append(rel_pct)
         pt["diff_cfd_minus_meas"] = round(diff, 6)
-        pt["rel_err_pct"] = round(rel_pct, 3)
+        pt["rel_err_pct"] = round(rel_pct, 3) if rel_pct is not None else None
+        pt["abs_err"] = round(abs(diff), 6)
         errs.append(diff)
         abs_errs.append(abs(diff))
-        rel_errs_pct.append(rel_pct)
         m_vals.append(m)
         c_vals.append(c)
 
@@ -200,15 +422,23 @@ def validate_field_vs_cfd(
     mae = sum(abs_errs) / n
     rmse = math.sqrt(sum(e * e for e in errs) / n)
     bias = sum(errs) / n
-    mape_pct = sum(rel_errs_pct) / n
+    mape_pct = (sum(rel_errs_pct) / len(rel_errs_pct)) if rel_errs_pct else None
     max_abs_err = max(abs_errs)
-    max_rel_err_pct = max(rel_errs_pct)
+    max_rel_err_pct = max(rel_errs_pct) if rel_errs_pct else None
+    near_zero_max_abs_err = max(near_zero_abs_errs) if near_zero_abs_errs else None
+    near_zero_ok: bool | None = None
+    if abs_tol is not None:
+        near_zero_ok = (
+            near_zero_max_abs_err is None
+            or near_zero_max_abs_err <= float(abs_tol)
+        )
 
     m_mean = sum(m_vals) / n
     ss_tot = sum((m - m_mean) ** 2 for m in m_vals)
     ss_res = sum(e * e for e in errs)
     r2_raw = 1.0 - (ss_res / ss_tot) if ss_tot > 1e-30 else None
     r2 = round(r2_raw, 4) if r2_raw is not None and r2_raw > 0.5 else None
+    r2_raw_value = round(r2_raw, 4) if r2_raw is not None else None
     if r2 is None:
         warnings.append(
             "R² is not reported because measured variance is zero or the coefficient is not above 0.5."
@@ -234,15 +464,30 @@ def validate_field_vs_cfd(
         agreement_reason = "Bland-Altman 95% limits-of-agreement width exceeds the declared limit."
         warnings.append(agreement_reason)
 
-    if mape_pct <= max_mape_pct:
-        verdict = "WARN" if out_of_bounds_points else "EVIDENCE-COMPLETE"
+    if mape_pct is None:
+        mape_state = "PASS" if near_zero_ok else "FAIL"
+    elif mape_pct <= max_mape_pct:
+        mape_state = "PASS"
     elif mape_pct <= warn_mape_pct:
+        mape_state = "WARN"
+    else:
+        mape_state = "FAIL"
+    if near_zero_ok is False:
+        mape_state = "FAIL"
+
+    if mape_state == "PASS":
+        verdict = "WARN" if out_of_bounds_points else "EVIDENCE-COMPLETE"
+    elif mape_state == "WARN":
         verdict = "WARN"
     else:
         verdict = "FAIL"
     if r2 is None and verdict != "FAIL":
         verdict = "WARN"
     if method_agreement == "OUTSIDE_LIMIT" and verdict != "FAIL":
+        verdict = "WARN"
+    if preview and verdict != "FAIL":
+        verdict = "WARN"
+    if pairing_mode != "row_preview" and not coverage_ok and verdict != "FAIL":
         verdict = "WARN"
 
     limitations: list[str] = []
@@ -252,6 +497,24 @@ def validate_field_vs_cfd(
         limitations.append(agreement_reason)
     if out_of_bounds_points:
         limitations.append("Endpoint-clamped points limit profile-agreement claims.")
+    if abs_tol is not None:
+        limitations.append(
+            f"Near-zero measured points (|measured| <= abs_tol={abs_tol}) were judged by absolute tolerance."
+        )
+    if preview or pairing_mode == "row_preview":
+        limitations.append("Preview alignment limits formal profile-agreement claims.")
+    if pairing_mode != "row_preview" and not coverage_ok and coverage_pct is not None:
+        limitations.append(
+            f"Planned-point coverage {coverage_pct:.1f}% is below the required {effective_min_coverage:.1f}%."
+        )
+    if (
+        area_coverage_pct is not None
+        and area_requirement is not None
+        and area_coverage_pct + 1e-9 < area_requirement
+    ):
+        limitations.append(
+            f"Planned-area coverage {area_coverage_pct:.1f}% is below the required {area_requirement:.1f}%."
+        )
     if verdict == "FAIL":
         confidence_level = "INSUFFICIENT"
     elif verdict == "WARN":
@@ -260,6 +523,40 @@ def validate_field_vs_cfd(
         confidence_level = "HIGH"
     else:
         confidence_level = "MEDIUM"
+
+    coverage = {
+        "pairing_mode": pairing_mode,
+        "planned_points": planned_points,
+        "matched_points": matched_points,
+        "coverage_pct": round(coverage_pct, 3) if coverage_pct is not None else None,
+        "area_coverage_pct": round(area_coverage_pct, 3) if area_coverage_pct is not None else None,
+        "min_coverage_pct": (
+            round(effective_min_coverage_reported, 3)
+            if effective_min_coverage_reported is not None
+            else None
+        ),
+        "min_area_coverage_pct": (
+            round(area_requirement, 3) if area_requirement is not None else None
+        ),
+        "meets_requirement": coverage_ok,
+        "missing_in_cfd": missing_in_cfd,
+        "missing_in_measured": missing_in_measured,
+        "duplicate_ids": duplicate_ids,
+    }
+
+    thresholds: dict[str, Any] = {
+        "max_mape_pct": max_mape_pct,
+        "warn_mape_pct": warn_mape_pct,
+        "max_loa_pct": max_loa_pct,
+    }
+    if min_coverage_pct is not None:
+        thresholds["min_coverage_pct"] = min_coverage_pct
+    if min_area_coverage_pct is not None:
+        thresholds["min_area_coverage_pct"] = min_area_coverage_pct
+    if abs_tol is not None:
+        thresholds["abs_tol"] = abs_tol
+    if reference_scale is not None:
+        thresholds["reference_scale"] = reference_scale
 
     plot_out: str | None = None
     if plot_path:
@@ -272,7 +569,7 @@ def validate_field_vs_cfd(
             "measured_col": measured_col,
             "units": units,
             "max_mape_pct": max_mape_pct,
-            "mape_pct": mape_pct,
+            "mape_pct": mape_pct if mape_pct is not None else 0.0,
             "r2": r2,
         }
         plot_out = render_validation_plot_isolated(plot_payload) if isolate_plot_process else _render_validation_plot(**plot_payload)
@@ -285,19 +582,25 @@ def validate_field_vs_cfd(
             "mae": round(mae, 6),
             "rmse": round(rmse, 6),
             "bias_cfd_minus_meas": round(bias, 6),
-            "mape_pct": round(mape_pct, 3),
+            "mape_pct": round(mape_pct, 3) if mape_pct is not None else None,
             "max_abs_err": round(max_abs_err, 6),
-            "max_rel_err_pct": round(max_rel_err_pct, 3),
+            "max_rel_err_pct": round(max_rel_err_pct, 3) if max_rel_err_pct is not None else None,
             "r_squared": r2,
+            "r_squared_raw": r2_raw_value,
             "loa_lower": round(loa_lower, 6) if loa_lower is not None else None,
             "loa_upper": round(loa_upper, 6) if loa_upper is not None else None,
             "loa_width_pct": round(loa_width_pct, 3) if loa_width_pct is not None else None,
+            "near_zero_points": len(near_zero_abs_errs),
+            "near_zero_max_abs_err": (
+                round(near_zero_max_abs_err, 6)
+                if near_zero_max_abs_err is not None
+                else None
+            ),
+            "near_zero_ok": near_zero_ok,
         },
-        "thresholds": {
-            "max_mape_pct": max_mape_pct,
-            "warn_mape_pct": warn_mape_pct,
-            "max_loa_pct": max_loa_pct,
-        },
+        "thresholds": thresholds,
+        "coverage": coverage,
+        "preview": bool(preview),
         "method_agreement": method_agreement,
         "confidence": {"level": confidence_level, "limitations": limitations},
         "out_of_bounds_points": out_of_bounds_points,
@@ -307,10 +610,16 @@ def validate_field_vs_cfd(
     }
     if verdict == "FAIL":
         result["rollback_target"] = "L0"
-        result["rollback_reason"] = (
-            f"Measured-vs-CFD MAPE {mape_pct:.3f}% exceeds the {warn_mape_pct:.3f}% "
-            "acceptance limit; revisit L0 reference data and operating-point assumptions before delivery."
-        )
+        if mape_pct is not None:
+            result["rollback_reason"] = (
+                f"Measured-vs-CFD MAPE {mape_pct:.3f}% exceeds the {warn_mape_pct:.3f}% "
+                "acceptance limit; revisit L0 reference data and operating-point assumptions before delivery."
+            )
+        else:
+            result["rollback_reason"] = (
+                f"Near-zero absolute error {near_zero_max_abs_err} exceeds abs_tol {abs_tol}; "
+                "revisit L0 reference data and operating-point assumptions before delivery."
+            )
     measured_path = str(Path(measured_csv).expanduser().resolve())
     cfd_path = str(Path(cfd_csv).expanduser().resolve())
     receipt = build_l4a_receipt(
@@ -329,6 +638,7 @@ def validate_field_vs_cfd(
             "measured_csv": measured_path,
             "cfd_csv": cfd_path,
             "units": units,
+            "coverage": coverage,
         },
     )
     if run_dir is not None:
