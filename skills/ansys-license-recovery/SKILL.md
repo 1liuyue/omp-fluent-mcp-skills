@@ -63,4 +63,4 @@ description: 恢复本机 Windows ANSYS/FlexNet 本地许可，使 Fluent 实际
 
 ## Tested requests and boundaries
 
-Read [workflow examples](references/workflow-examples.md) for executable calls. Check the current tool schema and return UNKNOWN for missing evidence. A read-only request never authorizes a live write. Escalate out-of-scope operations instead of silently changing modes. Repo verification copy: `.omp/skills/ansys-license-recovery/tests/run-tests.py` (`--live` only with explicit authorization).
+Read [workflow examples](references/workflow-examples.md) for executable calls. Check the current tool schema and return UNKNOWN for missing evidence. A read-only request never authorizes a live write. Escalate out-of-scope operations instead of silently changing modes. `--live` verification runs only with explicit authorization.
