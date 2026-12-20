@@ -2,7 +2,6 @@
 from __future__ import annotations
 
 import asyncio
-import hashlib
 from pathlib import Path
 import sys
 from typing import Any
@@ -15,12 +14,7 @@ _FILE_TIMEOUT = 300.0
 _FILE_RUNNER = Path(__file__).resolve().parent / "_workers" / "file_session_runner.py"
 
 
-def _sha256(path: Path) -> str:
-    digest = hashlib.sha256()
-    with path.open("rb") as stream:
-        for chunk in iter(lambda: stream.read(8 * 1024 * 1024), b""):
-            digest.update(chunk)
-    return digest.hexdigest()
+from omp_platform._primitives import sha256_file as _sha256
 
 
 async def inspect_saved_case_tool(

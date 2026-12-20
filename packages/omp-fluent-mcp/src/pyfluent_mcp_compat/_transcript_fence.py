@@ -2,11 +2,29 @@
 from __future__ import annotations
 
 import asyncio
+import re
 import threading
 import uuid
 from typing import Any
 
 _TRANSCRIPT_FENCE_TOKENS = ("results.report.", "mesh.quality(", "mesh.check(")
+_WS_RE = re.compile(r"\s+")
+
+
+def _norm_line(line: str) -> str:
+    return _WS_RE.sub(" ", line.strip())
+
+
+def _is_ordered_subsequence(needle: list[str], haystack: list[str]) -> bool:
+    if not needle:
+        return True
+    idx = 0
+    for item in haystack:
+        if item == needle[idx]:
+            idx += 1
+            if idx == len(needle):
+                return True
+    return False
 
 
 def _trim_blank_lines(text: str) -> list[str]:
@@ -36,12 +54,18 @@ def _merge_transcript_capture(stdout: str, captured: str) -> str:
         return stdout
     if not out_lines:
         return captured
-    if len(out_lines) <= len(cap_lines) and cap_lines[: len(out_lines)] == out_lines:
+    out_key = [_norm_line(ln) for ln in out_lines]
+    cap_key = [_norm_line(ln) for ln in cap_lines]
+    if len(out_key) <= len(cap_key) and cap_key[: len(out_key)] == out_key:
         return captured
-    max_k = min(len(out_lines), len(cap_lines))
+    cap_nonempty = [ln for ln in cap_key if ln]
+    out_nonempty = [ln for ln in out_key if ln]
+    if _is_ordered_subsequence(cap_nonempty, out_nonempty):
+        return stdout
+    max_k = min(len(out_key), len(cap_key))
     overlap = 0
     for k in range(max_k, 0, -1):
-        if out_lines[-k:] == cap_lines[:k]:
+        if out_key[-k:] == cap_key[:k]:
             overlap = k
             break
     if overlap:

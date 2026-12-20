@@ -226,6 +226,21 @@ def init_run(
             }
         )
 
+    memory_snapshot: dict[str, Any] | None = None
+    try:
+        from omp_platform.memory_store import resolve_pack as _resolve_memory_pack
+
+        pack = _resolve_memory_pack({"stage": "frame", "time_model": time_model})
+        memory_snapshot = {
+            "status": pack["status"],
+            "max_tokens": pack["max_tokens"],
+            "refs": pack["refs"],
+            "conflicts": pack["conflicts"],
+            "omitted_ids": pack["omitted_ids"],
+        }
+    except Exception:  # noqa: BLE001 - keep init_run functional when copied standalone
+        memory_snapshot = None
+
     run_record: dict[str, Any] = {
         "schema_version": SCHEMA_VERSION,
         "run_id": (run_id or target.name).strip(),
@@ -236,6 +251,7 @@ def init_run(
         "mode": mode,
         "policy_mode": policy_mode,
         **({"risk_tier": tier} if tier is not None else {}),
+        **({"memory": memory_snapshot} if memory_snapshot is not None else {}),
         "objective": {
             "decision": decision,
             "deliverables": deliverables or ["gate report"],

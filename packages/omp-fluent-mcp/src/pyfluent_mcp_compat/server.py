@@ -420,6 +420,7 @@ class CompatSolveMCP(SolveMCP):
         install_leaf_error_guard(receipt_guard)
         self._workflow_phase: str = "all"
         self._phase_lock: asyncio.Lock = asyncio.Lock()
+        self._report_export_locks: dict[tuple[int, Path], asyncio.Lock] = {}
         self._policy_mode: str = resolve_policy_mode(policy, default="strict")
         self._tool_profile: str = resolve_tool_profile(tool_profile, default="full")
         self._surface_registrations: set[str] = set()
@@ -737,10 +738,34 @@ class CompatSolveMCP(SolveMCP):
 
         @self.resource("omp://memory/index", mime_type="application/json")
         def memory_index_resource() -> str:
-            """L0 compact catalog of project-independent CFD memory cards and pitfalls."""
+            """L0 compact catalog of core CFD memory cards (with projection counts)."""
             from omp_platform.memory_store import list_index
 
             return json.dumps(list_index(), ensure_ascii=False, indent=2)
+
+        @self.resource("omp://memory/index/{layer}", mime_type="application/json")
+        def memory_index_layer_resource(layer: str) -> str:
+            """L0 catalog slice for one layer: core, pitfall, glossary, contract, or all."""
+            from omp_platform.memory_store import INDEX_LAYERS, list_index
+
+            key = str(layer or "core").strip().lower()
+            if key not in INDEX_LAYERS:
+                return json.dumps(
+                    error_envelope(
+                        error_code="invalid_arguments",
+                        message=f"unknown memory index layer {layer!r}",
+                        error_class="precondition",
+                        recovery=recovery_directive(
+                            "fix_arguments",
+                            hint=f"choose one of {list(INDEX_LAYERS)}",
+                        ),
+                        tool="omp://memory/index/{layer}",
+                        route=COMPAT_ROUTE,
+                    ),
+                    ensure_ascii=False,
+                    indent=2,
+                )
+            return json.dumps(list_index(layer=key), ensure_ascii=False, indent=2)
 
         @self.resource("omp://memory/pack/{stage}", mime_type="application/json")
         def memory_pack_resource(stage: str) -> str:
@@ -881,6 +906,19 @@ def refuse_existing_report_export(
 
 
 
+def _report_export_lock(server: "CompatSolveMCP", output_path: Optional[str]) -> Optional[asyncio.Lock]:
+    if not output_path:
+        return None
+    loop_id = id(asyncio.get_running_loop())
+    key = (loop_id, Path(output_path).expanduser().resolve())
+    locks = server._report_export_locks
+    lock = locks.get(key)
+    if lock is None:
+        lock = asyncio.Lock()
+        locks[key] = lock
+    return lock
+
+
 def simulation_report_binding(server: "CompatSolveMCP"):
     """Canonical factory for the local override of ``simulation_report``."""
 
@@ -995,7 +1033,19 @@ def simulation_report_binding(server: "CompatSolveMCP"):
                 "stdout": stdout,
                 "note": "Simulation report generate committed via Approved Transaction.",
             }
-        result = require_connected_result(await server.backend.run_code(snippet))
+        export_lock = (
+            _report_export_lock(server, output_path)
+            if action in {"export_html", "export_pdf", "export_pptx"} and output_path
+            else None
+        )
+        if export_lock is not None:
+            async with export_lock:
+                refused = refuse_existing_report_export(action, output_path)
+                if refused is not None:
+                    return refused
+                result = require_connected_result(await server.backend.run_code(snippet))
+        else:
+            result = require_connected_result(await server.backend.run_code(snippet))
         if getattr(result, "status", "") != "ok":
             return error_envelope(
                 error_code="report_failed",

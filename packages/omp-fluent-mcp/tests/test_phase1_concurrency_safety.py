@@ -460,6 +460,87 @@ class Phase1SafetyTests(unittest.TestCase):
             self.assertEqual(next_event_seq(ev), 11)
             self.assertEqual(next_event_seq(ev, floor=20), 21)
 
+    def test_sc12_merge_transcript_capture_dedups_normalized_and_subsequence(self) -> None:
+        from pyfluent_mcp_compat._transcript_fence import _merge_transcript_capture
+
+        stdout = "  Mass Flow Rate   (kg/s)\nwarning: transient log\ninlet   1.2500\n"
+        captured = "Mass Flow Rate (kg/s)\ninlet 1.2500\n"
+        self.assertEqual(_merge_transcript_capture(stdout, captured), stdout)
+        captured_with_tail = "inlet 1.2500\noutlet -1.2500\n"
+        merged = _merge_transcript_capture(stdout, captured_with_tail)
+        self.assertEqual(merged.count("inlet"), 1)
+        self.assertIn("outlet -1.2500", merged)
+
+    def test_sc07c_commit_receipt_runs_before_write_run_revision(self) -> None:
+        from omp_platform.permission_grant import create_grant
+
+        with tempfile.TemporaryDirectory() as td:
+            run_dir = Path(td) / "run-sc07c"
+            init_run(
+                run_dir,
+                mode="resume",
+                decision="test sc07c ordering",
+                deliverables=["receipt"],
+                time_model="steady",
+                with_reviews=False,
+                policy_mode="strict",
+            )
+            create_grant(run_dir, grantor="alice", scope="write-approved")
+            tx = ApprovedTransaction(
+                run_dir,
+                step_id="execute_solve",
+                capability="fluent-write",
+                checkpoint_adapter=_NoopAdapter(),
+            )
+            order: list[str] = []
+            orig_commit = tx._commit
+            orig_rev = tx._write_run_revision
+
+            def spy_commit(*args, **kwargs):
+                order.append("commit")
+                return orig_commit(*args, **kwargs)
+
+            def spy_rev(*args, **kwargs):
+                order.append("revision")
+                return orig_rev(*args, **kwargs)
+
+            with mock.patch("omp_platform.approved_transaction.require_step"), mock.patch.object(
+                tx, "_commit", side_effect=spy_commit
+            ), mock.patch.object(tx, "_write_run_revision", side_effect=spy_rev):
+                tx.execute(_DummyNode(0.3), 0.25, target="urf.p", reason="sc07c", idempotency_key="k-sc07c")
+            self.assertEqual(order, ["commit", "revision"])
+
+    def test_sc14_simulation_report_export_serializes_same_target_toctou(self) -> None:
+        from types import SimpleNamespace
+        from pyfluent_mcp_compat.server import CompatSolveMCP, simulation_report_binding
+
+        with tempfile.TemporaryDirectory() as td:
+            out_file = Path(td) / "report.pdf"
+            srv = CompatSolveMCP()
+            tool = simulation_report_binding(srv)
+            calls = 0
+
+            async def fake_run_code(snippet: str):
+                nonlocal calls
+                calls += 1
+                await asyncio.sleep(0.02)
+                out_file.write_bytes(b"%PDF-1.4")
+                return SimpleNamespace(status="ok", stdout="exported", stderr="", return_value=None)
+
+            async def _run():
+                with mock.patch.object(
+                    srv.backend, "run_code", side_effect=fake_run_code
+                ), mock.patch("pyfluent_mcp_compat.server.require_connected_result", side_effect=lambda r: r):
+                    return await asyncio.gather(
+                        tool(action="export_pdf", report_name="r", output_path=str(out_file)),
+                        tool(action="export_pdf", report_name="r", output_path=str(out_file)),
+                    )
+
+            r1, r2 = asyncio.run(_run())
+            self.assertEqual(calls, 1)
+            codes = sorted(str(r.get("error_code") or "ok") for r in (r1, r2))
+            self.assertEqual(codes, ["ok", "output_exists"])
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -47,7 +47,8 @@
 | `parse_transcript.py` / `omp_platform.fluent_error_locator`（包内） | Fluent GBK/UTF-8 transcript 解析与报错/发散定位 |
 | `omp_platform.recovery_state_machine`（包内） / `review_to_contract.py` | 求解异常安全恢复状态机与多模型审查结论转契约 |
 | `migrate_run.py` | 将历史 revision 3 run 只读迁移到新 revision 4 目录，重算输入哈希并清空旧签认 |
-| `sim_dashboard_server.py` / `omp_platform.solver_event_logger`（包内） | 本地仿真实时监控面板后端（前端 `web/sim-dashboard/` 不在本仓库分发）与事件总线（索引与总线 CLI 已并入 `omp-fluent update-index` / `metrics-bus`） |
+| `sim_dashboard_server.py` / `omp_platform.solver_event_logger`（包内） | 本地仿真实时监控面板后端（前端 `web/sim-dashboard/` 不在本仓库分发）与事件总线 |
+| `omp-fluent` CLI（包内 `omp_fluent_mcp.cli`） | 统一纳管 `omp-fluent update-index`、`omp-fluent metrics-bus` 与独立渐进式记忆库 `omp-fluent memory validate\|index\|resolve\|get\|propose\|promote`（MCP 另暴露只读 `omp://memory/*` Resources） |
 
 ## 5. 新增代码放置规则
 

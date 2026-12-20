@@ -30,8 +30,15 @@ class MemoryStoreTests(unittest.TestCase):
             rep = validate_store(user_dir=Path(td))
             self.assertEqual(rep["status"], "PASS", rep["problems"])
             idx = list_index(user_dir=Path(td))
-            self.assertTrue(any(e["id"].startswith("pitfall:") for e in idx["entries"]))
+            self.assertEqual(idx["layer"], "core")
+            self.assertLess(idx["estimated_tokens"], 900)
+            self.assertEqual(idx["count"], 14)
+            self.assertGreater(idx["projections"]["pitfall"], 0)
+            self.assertGreater(idx["projections"]["glossary"], 0)
+            self.assertGreater(idx["projections"]["contract"], 0)
             self.assertTrue(all(set(e.keys()) == {"id", "kind", "status", "gist", "tags"} for e in idx["entries"]))
+            full_idx = list_index(include_projections=True, user_dir=Path(td))
+            self.assertTrue(any(e["id"].startswith("pitfall:") for e in full_idx["entries"]))
 
     def test_l1_resolve_respects_budget_and_omits_overflow(self) -> None:
         with tempfile.TemporaryDirectory() as td:
@@ -174,10 +181,43 @@ class MemoryStoreTests(unittest.TestCase):
         import asyncio
         from pyfluent_mcp_compat.server import CompatSolveMCP
 
-        pid = next(e["id"] for e in list_index()["entries"] if e["id"].startswith("pitfall:"))
+        pid = next(e["id"] for e in list_index(layer="pitfall")["entries"] if e["id"].startswith("pitfall:"))
         srv = CompatSolveMCP()
         res = asyncio.run(srv.read_resource(f"omp://memory/card/{pid}"))
         self.assertIn(pid, str(res))
+        gloss = asyncio.run(srv.read_resource("omp://memory/index/glossary"))
+        self.assertIn("glossary:", str(gloss))
+
+    def test_projections_include_glossary_and_contracts_without_bloating_l1(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            idx = list_index(layer="all", user_dir=Path(td))
+            ids = [e["id"] for e in idx["entries"]]
+            self.assertTrue(any(i.startswith("glossary:") for i in ids))
+            self.assertTrue(any(i.startswith("contract:") for i in ids))
+            g_id = next(i for i in ids if i.startswith("glossary:"))
+            card = get_card(g_id, user_dir=Path(td))
+            self.assertEqual(card["layer"], "glossary")
+            c_id = next(i for i in ids if i.startswith("contract:"))
+            c_card = get_card(c_id, user_dir=Path(td))
+            self.assertTrue(str(c_card.get("resource_uri", "")).startswith("omp://docs/"))
+            # L1 pack stays structured and lean (<800 tokens, no glossary/contract dump).
+            pack = resolve_pack({"stage": "frame", "time_model": "steady"}, user_dir=Path(td))
+            self.assertEqual(pack["status"], "ok")
+            self.assertLessEqual(pack["estimated_tokens"], DEFAULT_MAX_TOKENS)
+            self.assertFalse(any(r["id"].startswith(("glossary:", "contract:")) for r in pack["refs"]))
+
+    def test_init_run_records_memory_refs_without_overwriting_config(self) -> None:
+        from omp_platform.checks.init_run import init_run
+
+        with tempfile.TemporaryDirectory() as td:
+            run_dir = Path(td) / "case-mem-1220-1130"
+            init_run(run_dir, mode="resume", decision="verify memory refs", time_model="steady", with_reviews=False)
+            rec = json.loads((run_dir / ".evidence" / "run.json").read_text(encoding="utf-8"))
+            self.assertIn("memory", rec)
+            self.assertEqual(rec["memory"]["status"], "ok")
+            self.assertTrue(rec["memory"]["refs"])
+            # Explicit limits stay unauthorized/zero (memory never overrides run config).
+            self.assertEqual(rec["limits"]["max_iterations"], 0)
 
     def test_cli_memory_validate_and_resolve(self) -> None:
         with tempfile.TemporaryDirectory() as td:

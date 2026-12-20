@@ -111,12 +111,7 @@ def recipe_panel_ids(recipe: dict[str, Any]) -> list[str]:
     return ids
 
 
-def _sha256_file(path: Path) -> str:
-    digest = hashlib.sha256()
-    with path.open("rb") as handle:
-        for chunk in iter(lambda: handle.read(1 << 20), b""):
-            digest.update(chunk)
-    return digest.hexdigest()
+from omp_platform._primitives import sha256_file as _sha256_file
 
 
 def _artifact_entries(

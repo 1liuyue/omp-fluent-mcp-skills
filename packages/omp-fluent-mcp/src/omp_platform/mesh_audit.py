@@ -1,7 +1,6 @@
 """Read-only offline HDF5 mesh and BOI auditor (zero Fluent session/license)."""
 from __future__ import annotations
 
-import hashlib
 import math
 from pathlib import Path
 from typing import Any
@@ -18,12 +17,7 @@ CELL_TYPE_MAP: dict[int, str] = {
 }
 
 
-def _sha256_file(path: Path) -> str:
-    digest = hashlib.sha256()
-    with path.open("rb") as handle:
-        for chunk in iter(lambda: handle.read(1 << 20), b""):
-            digest.update(chunk)
-    return digest.hexdigest()
+from omp_platform._primitives import sha256_file as _sha256_file
 
 
 def _decode_str(raw: Any) -> str:

@@ -13,7 +13,6 @@ Usage:
 from __future__ import annotations
 
 import argparse
-import hashlib
 import json
 import re
 import sys
@@ -35,12 +34,7 @@ def _nonempty_str(obj: dict[str, Any], key: str) -> bool:
     return isinstance(obj.get(key), str) and bool(obj[key].strip())
 def _cell(val: Any) -> str:
     return str(val or "").replace("\r", " ").replace("\n", " ").replace("|", "\\|").strip()
-def sha256_file(path: Path) -> str:
-    digest = hashlib.sha256()
-    with path.open("rb") as handle:
-        for chunk in iter(lambda: handle.read(65536), b""):
-            digest.update(chunk)
-    return digest.hexdigest()
+from omp_platform._primitives import sha256_file
 def _parse_utc(raw: Any) -> datetime | None:
     if not isinstance(raw, str) or not raw.strip():
         return None

@@ -150,7 +150,14 @@ def _cmd_memory(args: argparse.Namespace) -> int:
     if action == "index":
         tags = [t.strip() for t in (args.tags or "").split(",") if t.strip()] or None
         kinds = [k.strip() for k in (args.kinds or "").split(",") if k.strip()] or None
-        report = list_index(stage=args.stage, tags=tags, kinds=kinds, user_dir=u_dir)
+        report = list_index(
+            stage=args.stage,
+            tags=tags,
+            kinds=kinds,
+            layer=args.layer,
+            include_projections=args.include_projections,
+            user_dir=u_dir,
+        )
         print(json.dumps(report, ensure_ascii=False, indent=2))
         return 0
     if action == "resolve":
@@ -302,6 +309,17 @@ def build_parser() -> argparse.ArgumentParser:
     p_mi.add_argument("--stage", default=None)
     p_mi.add_argument("--tags", default=None)
     p_mi.add_argument("--kinds", default=None)
+    p_mi.add_argument(
+        "--layer",
+        choices=("core", "pitfall", "glossary", "contract", "all"),
+        default="core",
+        help="Catalog slice (default: core, keeps L0 compact).",
+    )
+    p_mi.add_argument(
+        "--include-projections",
+        action="store_true",
+        help="Include pitfall, glossary, and contract projections (alias for --layer all).",
+    )
     p_mr = mem_sub.add_parser("resolve", help="Resolve bounded L1 defaults/rules pack.")
     p_mr.add_argument("--stage", default=None)
     p_mr.add_argument("--time-model", default=None)

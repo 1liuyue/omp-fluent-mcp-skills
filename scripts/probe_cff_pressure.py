@@ -16,7 +16,6 @@ from time import perf_counter
 from comparison_error import comparison_error
 
 ROOT = Path(__file__).resolve().parents[1]
-PROJECT = ROOT / 'projects/stack-legacy'
 DPF = ROOT / 'packages/omp-fluent-mcp/src/pyfluent_mcp_compat/_workers/dpf_runner.py'
 VTK_SOURCE = 'https://github.com/Kitware/VTK/blob/v9.5.2/IO/FLUENTCFF/vtkFLUENTCFFReader.cxx'
 MARKER = '@@OMP_MCP_RESULT@@'
@@ -45,16 +44,17 @@ def file_record(path: Path) -> dict:
             'mtime_utc': datetime.fromtimestamp(st.st_mtime, timezone.utc).isoformat(), 'sha256': sha}
 
 
-def baseline_inputs() -> list[dict]:
+def baseline_inputs(project: Path, pair_id: str | None = None) -> list[dict]:
+    allowed_pairs = (pair_id,) if pair_id else ('stack-baseline', 'stack-180w-80pct')
     entries = [
-        row for row in load(PROJECT / 'project.json')['inputs']
-        if row['pair_id'] in ('stack-baseline', 'stack-180w-80pct')
+        row for row in load(project / 'project.json')['inputs']
+        if row['pair_id'] in allowed_pairs
     ]
     if sorted(row['role'] for row in entries) != ['case', 'data']:
-        raise ValueError('expected exactly one stack-baseline case and data')
+        raise ValueError(f'expected exactly one case and data for pair_id={pair_id or allowed_pairs}')
     result = []
     for row in entries:
-        record = file_record((PROJECT / row['path']).resolve())
+        record = file_record((project / row['path']).resolve())
         expected = (row['size_bytes'], row['sha256'], datetime.fromisoformat(row['modified_utc']))
         actual = (record['size'], record['sha256'], datetime.fromisoformat(record['mtime_utc']))
         if not row['read_only'] or actual != expected:
@@ -224,20 +224,25 @@ def compare(mapping: dict, vtk: dict, dpf: dict, operations: list[dict]) -> dict
 
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--project', type=Path, help='Project directory containing project.json')
+    parser.add_argument('--pair-id', default=None, help='Optional pair_id to select from project.json inputs')
     parser.add_argument('--worker', type=Path, metavar='RUN')
     parser.add_argument('--metadata-only', action='store_true')
     args = parser.parse_args()
     if args.worker:
         vtk_probe(args.worker, metadata_only=args.metadata_only)
         return
+    if args.project is None:
+        parser.error('--project is required when not running with --worker')
+    project = args.project.expanduser().resolve()
 
     from postprocess_budget import GiB, bounded_worker, host
     import psutil
 
     created = now()
-    paths = baseline_inputs()
+    paths = baseline_inputs(project, pair_id=args.pair_id)
     pair = {row['role']: row['path'] for row in paths}
-    run = PROJECT / 'runs' / ('cff-probe-' + datetime.now(timezone.utc).strftime('%Y%m%dT%H%M%S%fZ'))
+    run = project / 'runs' / ('cff-probe-' + datetime.now(timezone.utc).strftime('%Y%m%dT%H%M%S%fZ'))
     run.mkdir()
     print(run, flush=True)
     observed = host(run)

@@ -44,8 +44,8 @@ Not covered: live Fluent behavior, real license checkout, concurrent writers, fi
   - `locate_errors`
 - `omp_platform/solver_event_logger.py`
   - event records observed through `events.jsonl`
-- Last confirmed sync commit: `12d4ed920095960613359080aa4bb25a6d21bc06`
-- Covered module SHA-256 at sync: `55a704dd76c1fae2ee0322ad8a52841fd5e99dcc972124192aa11022b497b4a7`
+- Last confirmed sync commit: `480bac62a251aa9fdf477a9a0a7735f4b982e97a`
+- Covered module SHA-256 at sync: `3eb16707c2df861bcb8f71ff613eb5fea8c69d68742042676e5302834f63ec5e`
 
 If any covered file changes after the sync commit, treat the verification as stale until it is rerun. Move the sync commit forward only after the verifier and mutation check both describe the new code.
 

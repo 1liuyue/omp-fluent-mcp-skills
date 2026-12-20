@@ -1418,22 +1418,14 @@ class ApprovedTransaction:
             revision=next_revision,
             previous_revision=current_revision,
         )
-        revision_written = False
         try:
-            self._write_run_revision(run_doc, next_revision)
-            revision_written = True
+            # Commit durable idempotency receipt BEFORE bumping run.json revision (SC-07c):
+            # a crash between the two leaves a replayable receipt instead of a bumped revision
+            # with no receipt that would re-run apply() on retry.
             receipt, receipt_error = self._commit(payload, receipt_id=receipt_id)
         except Exception as exc:  # noqa: BLE001 - surfaced as a failed commit
             receipt, receipt_error = None, f"{type(exc).__name__}: {exc}"
         if receipt is None:
-            if revision_written:
-                try:
-                    self._write_run_revision(run_doc, current_revision)
-                except Exception as revert_exc:  # noqa: BLE001 - surface alongside receipt error
-                    receipt_error = (
-                        f"{receipt_error}; revision revert to {current_revision} failed: "
-                        f"{type(revert_exc).__name__}: {revert_exc}"
-                    )
             rollback = await self._rollback_async(
                 operation, before, checkpoint, target=target
             )
@@ -1478,6 +1470,20 @@ class ApprovedTransaction:
                 rollback=rollback.to_dict() if isinstance(rollback, RollbackProof) else rollback,
             )
 
+        try:
+            self._write_run_revision(run_doc, next_revision)
+        except Exception as rev_exc:  # noqa: BLE001 - durable receipt is already committed
+            # Do NOT roll back after the durable idempotency receipt is committed;
+            # retries with the same key replay cleanly as duplicate=True.
+            import logging
+
+            logging.getLogger(__name__).warning(
+                "approved transaction %s committed receipt %s but failed to bump run.json revision to %s: %s",
+                transaction_id,
+                receipt_id,
+                next_revision,
+                rev_exc,
+            )
         self._emit_set_event(
             target=target,
             status="success",

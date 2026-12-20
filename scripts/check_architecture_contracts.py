@@ -280,28 +280,38 @@ _FORBIDDEN_CORE_PATTERNS = (
     "projects/stack-legacy",
     "projects/absorber-chimney-precheck",
     "projects/thesis-ch",
+    "1055@localhost",
 )
+_PORTABILITY_ALLOWLIST_SCRIPTS = frozenset({
+    "audit_stack_paths.py",
+    "check_architecture_contracts.py",
+    "figure_qc.py",
+})
 
 
-def check_shared_layer_portability(pkg_src: Path) -> list[dict[str, object]]:
-    """Refuse machine-bound or concrete-project paths inside the installable package."""
+def check_shared_layer_portability(pkg_src: Path, scripts_dir: Path | None = None) -> list[dict[str, object]]:
+    """Refuse machine-bound, concrete-project paths, or hardcoded license endpoints in shared code."""
     problems: list[dict[str, object]] = []
-    for path in sorted(pkg_src.rglob("*.py")):
-        if "__pycache__" in path.parts:
-            continue
-        text = path.read_text(encoding="utf-8", errors="ignore")
-        for lineno, line in enumerate(text.splitlines(), 1):
-            for token in _FORBIDDEN_CORE_PATTERNS:
-                if token in line:
-                    problems.append(
-                        _problem(
-                            path,
-                            lineno,
-                            "shared-layer-portability",
-                            f"forbidden machine/project-bound path token {token!r} in core package",
+    targets = [pkg_src] + ([scripts_dir] if scripts_dir is not None and scripts_dir.is_dir() else [])
+    for target in targets:
+        for path in sorted(target.rglob("*.py")):
+            if "__pycache__" in path.parts:
+                continue
+            if target == scripts_dir and path.name in _PORTABILITY_ALLOWLIST_SCRIPTS:
+                continue
+            text = path.read_text(encoding="utf-8", errors="ignore")
+            for lineno, line in enumerate(text.splitlines(), 1):
+                for token in _FORBIDDEN_CORE_PATTERNS:
+                    if token in line:
+                        problems.append(
+                            _problem(
+                                path,
+                                lineno,
+                                "shared-layer-portability",
+                                f"forbidden machine/project/license token {token!r} in shared layer",
+                            )
                         )
-                    )
-                    break
+                        break
     return problems
 
 
@@ -313,7 +323,7 @@ def check(root: Path = ROOT) -> list[dict[str, object]]:
     problems.extend(check_transcript_core(pkg_src / "omp_platform" / "transcript_core.py"))
     problems.extend(report_run_artifact_direct_writes(root)["bypasses"])
     problems.extend(check_producer_inventory(root))
-    problems.extend(check_shared_layer_portability(pkg_src))
+    problems.extend(check_shared_layer_portability(pkg_src, root / "scripts"))
     return problems
 
 

@@ -227,11 +227,14 @@ def compute_tracer_dilution_error(
 
 def check_local_flexnet_daemon(
     *,
-    port: str = "1055@localhost",
+    port: str | None = None,
     lmutil_path: str | Path | None = None,
     timeout_s: float = 10.0,
 ) -> dict[str, Any]:
     """Lightweight preflight check confirming local FlexNet ``ansyslmd: UP`` before batch runs."""
+    endpoint = (port or os.environ.get("ANSYSLMD_LICENSE_FILE") or "").strip()
+    if not endpoint:
+        return {"status": "unknown", "daemon_up": False, "reason": "license_endpoint_unset"}
     exe: Path | None = Path(lmutil_path) if lmutil_path is not None else None
     if exe is None:
         roots: list[Path] = []
@@ -257,7 +260,7 @@ def check_local_flexnet_daemon(
 
     try:
         proc = subprocess.run(
-            [str(exe), "lmstat", "-a", "-c", port],
+            [str(exe), "lmstat", "-a", "-c", endpoint],
             capture_output=True,
             text=True,
             timeout=timeout_s,
@@ -269,7 +272,7 @@ def check_local_flexnet_daemon(
             "status": "ok" if (lmgrd_up and daemon_up) else "daemon_down",
             "lmgrd_up": lmgrd_up,
             "daemon_up": daemon_up,
-            "port": port,
+            "port": endpoint,
             "lmutil": str(exe),
             "returncode": proc.returncode,
         }

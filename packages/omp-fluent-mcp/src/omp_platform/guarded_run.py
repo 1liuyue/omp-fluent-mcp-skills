@@ -414,9 +414,9 @@ class GuardedFluentRun:
             "processes": [{"role": "solver", "owned": True}],
             "licenses": [
                 {
-                    "endpoint": license_endpoint or "1055@localhost",
-                    "endpoint_source": "env:ANSYSLMD_LICENSE_FILE" if license_endpoint else "default-local-endpoint",
-                    "status": "pending",
+                    "endpoint": license_endpoint or None,
+                    "endpoint_source": "env:ANSYSLMD_LICENSE_FILE" if license_endpoint else "unset",
+                    "status": "pending" if license_endpoint else "unset",
                 }
             ],
             "abort_rule": self._abort,
@@ -835,8 +835,7 @@ class GuardedFluentRun:
         endpoint = os.environ.get("ANSYSLMD_LICENSE_FILE")
         if not endpoint:
             raise RuntimeError(
-                "cannot launch Fluent: ANSYSLMD_LICENSE_FILE is unset; this workspace's "
-                "local endpoint is 1055@localhost"
+                "cannot launch Fluent: ANSYSLMD_LICENSE_FILE is unset; set it to your FlexNet license endpoint"
             )
         procs = int(processor_count or self.limits.processor_count)
         solver = pyfluent.launch_fluent(
@@ -1069,6 +1068,42 @@ class GuardedFluentRun:
                 missing_evidence=exc.missing_evidence,
             ) from exc
         return result.after
+
+    def resume_variant(
+        self,
+        project_dir_or_json: str | Path,
+        pair_id: str,
+        *,
+        node: Any,
+        value: Any,
+        target: str,
+        reason: str,
+        iter_count: int = 0,
+        idempotency_key: str | None = None,
+        mesh_evidence: dict[str, Any] | None = None,
+        verify_sha256: bool = True,
+    ) -> dict[str, Any]:
+        """Resume one verified Case/Data pair, apply one transactional change, and optionally iterate."""
+        from .project_inputs import resolve_case_pair
+
+        pair = resolve_case_pair(project_dir_or_json, pair_id, verify_sha256=verify_sha256)
+        loaded = self.load_case_data(pair["case"]["path"], mesh_evidence=mesh_evidence)
+        after = self.set_and_readback(
+            node,
+            value,
+            target=target,
+            reason=reason,
+            step_id="execute_solve",
+            capability="fluent-write",
+            idempotency_key=idempotency_key,
+        )
+        rows = self.iterate(iter_count) if iter_count > 0 else []
+        return {
+            "pair": pair,
+            "loaded": loaded,
+            "after": after,
+            "iterations": len(rows),
+        }
 
     def iterate(self, iter_count: int) -> list[dict[str, float]]:
         assert self.solver is not None
