@@ -40,6 +40,9 @@ class OmpFluentConfig:
 
 
 def default_config_path() -> Path:
+    env_override = os.environ.get("OMP_FLUENT_CONFIG", "").strip()
+    if env_override:
+        return Path(env_override).expanduser()
     if sys.platform == "win32":
         appdata = os.environ.get("APPDATA")
         if appdata:

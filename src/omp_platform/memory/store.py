@@ -1,12 +1,27 @@
 """Progressive L0/L1/L2 Markdown+YAML memory store with explicit overlay overrides."""
 from __future__ import annotations
 
+import importlib.resources
 import re
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Sequence
 
 import yaml
+
+
+def resolve_default_memory_root() -> Path:
+    """Resolve canonical memory root: repo `memory/` in dev, falling back to wheel `_bundled_memory/`."""
+    repo_candidate = Path(__file__).resolve().parents[3] / "memory"
+    if repo_candidate.is_dir():
+        return repo_candidate
+    try:
+        bundled = Path(str(importlib.resources.files("omp_fluent_mcp").joinpath("_bundled_memory")))
+        if bundled.is_dir():
+            return bundled
+    except (ModuleNotFoundError, TypeError, ValueError):
+        pass
+    return repo_candidate
 
 _REQUIRED_FIELDS = ("id", "kind", "title", "stage", "tags", "summary", "applies_to")
 _ALLOWED_KINDS = frozenset(

@@ -10,7 +10,7 @@ import sys
 from pathlib import Path
 from typing import Sequence
 
-from omp_platform.memory import MemoryError, MemoryStore, promote_candidate
+from omp_platform.memory import MemoryError, MemoryStore, promote_candidate, resolve_default_memory_root
 from omp_platform.post import build_offline_report
 from omp_platform.project import (
     ArtifactView,
@@ -176,13 +176,13 @@ def build_parser() -> argparse.ArgumentParser:
     mem_sub = p_mem.add_subparsers(dest="mem_cmd", required=True)
 
     p_m_idx = mem_sub.add_parser("index", help="Build dynamic L0 memory index.")
-    p_m_idx.add_argument("--memory-root", type=Path, default=Path("memory"))
+    p_m_idx.add_argument("--memory-root", type=Path, default=None)
     p_m_idx.add_argument("--user-overlay", type=Path, default=None)
     p_m_idx.add_argument("--project-overlay", type=Path, default=None)
     p_m_idx.add_argument("--project-slug", default=None)
 
     p_m_rec = mem_sub.add_parser("recall", help="Recall Top-K L1 memory cards by stage, tags, or query.")
-    p_m_rec.add_argument("--memory-root", type=Path, default=Path("memory"))
+    p_m_rec.add_argument("--memory-root", type=Path, default=None)
     p_m_rec.add_argument("--stage", default=None)
     p_m_rec.add_argument("--tag", action="append", default=[], dest="tags")
     p_m_rec.add_argument("--kind", default=None)
@@ -191,10 +191,10 @@ def build_parser() -> argparse.ArgumentParser:
 
     p_m_rd = mem_sub.add_parser("read", help="Read full L2 memory card body.")
     p_m_rd.add_argument("card_id")
-    p_m_rd.add_argument("--memory-root", type=Path, default=Path("memory"))
+    p_m_rd.add_argument("--memory-root", type=Path, default=None)
 
     p_m_pf = mem_sub.add_parser("pitfalls", help="Precision Top-K pitfall recall by error text, code, or tuple.")
-    p_m_pf.add_argument("--memory-root", type=Path, default=Path("memory"))
+    p_m_pf.add_argument("--memory-root", type=Path, default=None)
     p_m_pf.add_argument("--error-text", default=None)
     p_m_pf.add_argument("--code-snippet", default=None)
     p_m_pf.add_argument("--solver-type", default=None)
@@ -333,9 +333,10 @@ def main(argv: Sequence[str] | None = None) -> int:
             print(json.dumps(out, ensure_ascii=False, indent=2))
             return 0
         if args.command == "memory":
+            mem_root = args.memory_root if getattr(args, "memory_root", None) else resolve_default_memory_root()
             if args.mem_cmd == "index":
                 store = MemoryStore(
-                    args.memory_root,
+                    mem_root,
                     user_overlay=args.user_overlay,
                     project_overlay=args.project_overlay,
                     project_slug=args.project_slug,
@@ -343,7 +344,7 @@ def main(argv: Sequence[str] | None = None) -> int:
                 print(json.dumps(store.build_l0_index(), ensure_ascii=False, indent=2))
                 return 0
             if args.mem_cmd == "recall":
-                store = MemoryStore(args.memory_root)
+                store = MemoryStore(mem_root)
                 res = store.recall_l1(
                     stage=args.stage,
                     tags=args.tags,
@@ -354,11 +355,11 @@ def main(argv: Sequence[str] | None = None) -> int:
                 print(json.dumps(res, ensure_ascii=False, indent=2))
                 return 0
             if args.mem_cmd == "read":
-                store = MemoryStore(args.memory_root)
+                store = MemoryStore(mem_root)
                 print(json.dumps(store.read_l2(args.card_id), ensure_ascii=False, indent=2))
                 return 0
             if args.mem_cmd == "pitfalls":
-                store = MemoryStore(args.memory_root)
+                store = MemoryStore(mem_root)
                 res = store.recall_pitfalls(
                     error_text=args.error_text,
                     code_snippet=args.code_snippet,

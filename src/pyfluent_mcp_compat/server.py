@@ -10,7 +10,7 @@ from pathlib import Path
 from typing import Any, Sequence
 
 from omp_platform.geometry import audit_step_file, clean_step_non_ascii
-from omp_platform.memory import MemoryError, MemoryStore, distill_candidate
+from omp_platform.memory import MemoryError, MemoryStore, distill_candidate, resolve_default_memory_root
 from omp_platform.meshing import audit_mesh_h5, evaluate_mesh_quality
 from omp_platform.physics import (
     audit_yplus,
@@ -36,9 +36,6 @@ from .catalog import TOOL_CATALOG
 from .layers import check_layer_access, validate_layer_name
 from .profile import profile_status
 
-_DEFAULT_MEMORY_ROOT = Path(__file__).resolve().parents[2] / "memory"
-
-
 class OmpMcpServer:
     """Session-isolated, stable-surface 29-tool MCP dispatcher."""
 
@@ -53,7 +50,7 @@ class OmpMcpServer:
         self.session_id = session_id or f"stdio-{os.getpid()}-{secrets.token_hex(4)}"
         self.backend = backend or FakeFluentBackend()
         self.allowed_roots = list(allowed_roots) if allowed_roots is not None else None
-        self.memory_root = Path(memory_root).resolve() if memory_root else _DEFAULT_MEMORY_ROOT
+        self.memory_root = Path(memory_root).resolve() if memory_root else resolve_default_memory_root()
 
     def list_tools(self) -> list[dict[str, Any]]:
         """Return the stable 29-tool catalog with pure MCP ToolAnnotations."""
@@ -250,6 +247,8 @@ class OmpMcpServer:
                 return {"status": "error", "error_code": "run_not_found", "message": "Run not initialized"}
             safe_src = self._confine(args["step_path"], must_exist=True)
             out_name = Path(str(args.get("output_name") or f"{safe_src.stem}_ascii{safe_src.suffix}")).name
+            if not out_name or out_name in {".", ".."}:
+                return {"status": "error", "error_code": "invalid_output_name", "message": "Invalid output_name."}
             dst = store.run_dir / "setup" / "geometry" / out_name
             cleaned = clean_step_non_ascii(safe_src, dst)
             art = store.register_artifact(path=dst, role="prepared_geometry", producer="geometry_prepare")
