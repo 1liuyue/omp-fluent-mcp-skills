@@ -12,7 +12,7 @@
 1. **你的电脑有没有装 Ansys Fluent？**
    - **没装也没关系！** 照样可以完整安装，用来做离线几何检查、网格质量体检、已有结果复算、科研画图和免费跑通 6 个离线演示。
    - **装了 Ansys Fluent 2024 R2 (v242)**：除了上述全部离线功能外，还可以让 AI 直接帮你画网格、跑计算、监控收敛。
-2. **你手头有一个能帮你在电脑上操作文件的 AI 助手**（例如 OMP、Antigravity、Claude Code、VS Code Copilot 等），以及至少一个大模型的 API 密钥（如 Gemini、DeepSeek、GPT 等，后面第三步才会用到）。
+2. **你手头有一个能帮你在电脑上操作文件的 AI 助手**（推荐使用 OMP，**同样可以使用 WorkBuddy、豆包、Antigravity、Claude Code、VS Code Copilot 等支持 MCP 的 AI 客户端接入本工具**），以及至少一个大模型的 API 密钥（如 Gemini、DeepSeek、GPT 等，后面第三步才会用到）。
 
 ---
 

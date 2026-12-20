@@ -15,7 +15,7 @@ OMP Fluent 让 AI Agent 能够通过 **29 个扁平纯注解分层 MCP 工具** 
 ## 核心能力一览
 
 - **Fluent 24.2 SP0 适配与 4 轴诚实报告**：`omp-fluent profile generate|verify` 诚实区分 `official_support`（`unsupported-below-sp05`）与本机实测兼容性；许可就绪严格以功能探针 `PROBE_PASS` 为准（**不设 `HashMismatch` 阻断门禁**）。
-- **L0–L5 六层 29 工具 MCP（`omp-pyfluent-mcp`）**：稳定 `tools/list`、100% 纯 `readOnlyHint`/`destructiveHint` 注解、按 `(session_id, run_id)` 隔离写门禁；**激活授权与签发 `Physical PASS` 必须经带外 CLI 人工确认**。
+- **L0–L5 六层 29 工具 MCP（`omp-pyfluent-mcp`）**：稳定 `tools/list`、100% 纯 `readOnlyHint`/`destructiveHint` 注解、按 `(session_id, run_id)` 隔离写门禁；兼容 **OMP、WorkBuddy、豆包、Antigravity、Claude Code、VS Code** 等支持 MCP 的 AI 客户端接入；**激活授权与签发 `Physical PASS` 必须经带外 CLI 人工确认**。
 - **单一统一发行包（`omp-fluent-mcp`）**：无 `standard/strict` 或 `core/full` 产品分叉；Fluent、PyVista、ParaView、FreeCAD、Gmsh 均按需探测，缺失诚实报 `unavailable`。
 - **不可变 `projects/<slug>/` 与安全清理检查点**：`inputs/` 全程只读、FreeCAD 草稿经双签核 `promote-geometry` 晋级、`--from-parent` 构建 Run DAG 血缘、`cleanup-run` 实时重算 `solve/final/` SHA-256 且永不删除终产与 `.evidence/state.db*`。
 - **渐进式 `memory/` 与踩坑免疫飞轮**：38 张规范 MD+YAML 卡片（含 28 条 Fluent 24.2 SP0 实战踩坑），动态 L0/L1/L2 按需召回，支持 `user/*` 与 `project/<slug>/*` 显式 `overrides` 叠加，隔离区 `candidates/` 经人工审阅晋级。

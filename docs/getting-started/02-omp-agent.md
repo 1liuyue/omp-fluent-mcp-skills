@@ -9,13 +9,13 @@
 ## 步骤 2.1：检查并准备你的 AI 助手软件
 
 ### 1. 目的
-确认你准备用哪款 AI 助手（推荐使用 OMP，也可以是 Antigravity、Claude Code、VS Code 等支持 MCP 的助手），并找到它的设置文件位置。
+确认你准备用哪款 AI 助手（推荐使用 OMP，**同样可以使用 WorkBuddy、豆包、Antigravity、Claude Code、VS Code 等支持 MCP 的助手接入本工具**），并找到它的设置文件位置。
 
 ### 2. 给 AI 的 Prompt
 ```text
-请帮我检查我电脑上正在使用的 AI 助手（例如 OMP / Antigravity / Claude Code / VS Code）：
+请帮我检查我电脑上正在使用的 AI 助手（例如 OMP / WorkBuddy / 豆包 / Antigravity / Claude Code / VS Code）：
 
-我目前打算使用的 AI 助手是：【请填写，例如 OMP，或者填写你正在用的软件名】
+我目前打算使用的 AI 助手是：【请填写，例如 OMP / WorkBuddy / 豆包，或者填写你正在用的软件名】
 
 请你完成以下操作（本步只查看，不要改动任何文件）：
 1. 找到我这款 AI 助手存放“外部工具连接配置（MCP）”和“操作手册（Skills）”的位置。
