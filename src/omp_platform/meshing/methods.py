@@ -102,9 +102,11 @@ def select_meshing_method(
     method_dir.mkdir(parents=True, exist_ok=True)
 
     try:
-        safe_mesh = resolve_confined_path(mesh_file, [rdir], must_exist=True)
+        safe_mesh = resolve_confined_path(mesh_file, [rdir / "setup" / "mesh"], must_exist=True)
     except PathSecurityError as exc:
-        raise ValueError(f"Mesh file must reside inside run_dir: {exc}") from exc
+        raise ValueError(f"Mesh file must reside inside run_dir/setup/mesh/: {exc}") from exc
+    if not safe_mesh.is_file():
+        raise ValueError(f"Mesh path is not a regular file: {safe_mesh}")
 
     quality = evaluate_mesh_quality(quality_metrics, profile=profile)
     if quality["overall_verdict"] in {Verdict.BLOCKED.value, Verdict.FAIL.value}:
@@ -118,6 +120,15 @@ def select_meshing_method(
     h5_info: dict[str, Any] | None = None
     if safe_mesh.suffix.lower() == ".h5":
         h5_info = audit_mesh_h5(safe_mesh, declared_unit=coord_unit if coord_unit in {"m", "mm"} else None)
+        if h5_info.get("verdict") == Verdict.FAIL.value:
+            return {
+                "status": "rejected",
+                "verdict": Verdict.FAIL.value,
+                "method_id": method_id,
+                "reason": "h5_audit_failed",
+                "quality": quality,
+                "h5_audit": h5_info,
+            }
 
     selected_payload = {
         "schema_version": 1,

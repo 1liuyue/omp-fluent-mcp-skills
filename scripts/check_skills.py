@@ -123,6 +123,17 @@ def main() -> int:
                 "detail": f"Expected 14 specialist references, found {len(ref_files)}",
             }
         )
+    else:
+        fsf_text = (USER_SKILLS_DIR / "fluent-sim-flow" / "SKILL.md").read_text(encoding="utf-8")
+        for ref_file in ref_files:
+            if f"references/{ref_file.name}" not in fsf_text:
+                violations.append(
+                    {
+                        "rule": "S5b_orphan_reference",
+                        "file": f"skills/fluent-sim-flow/references/{ref_file.name}",
+                        "detail": "Reference file is not linked from skills/fluent-sim-flow/SKILL.md",
+                    }
+                )
 
     if not AGENTS_MANIFEST.is_file():
         violations.append({"rule": "S6_agents_manifest", "file": ".agents/skills.json", "detail": "Missing manifest"})

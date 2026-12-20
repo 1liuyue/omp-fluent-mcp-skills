@@ -45,6 +45,13 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--dry-run", action="store_true", help="Print meshing plan JSON without invoking Gmsh.")
     args = parser.parse_args(argv)
 
+    if args.lc_min <= 0 or args.lc_max <= 0 or args.lc_min > args.lc_max:
+        print(json.dumps({"status": "error", "error_code": "invalid_mesh_size", "message": "Require 0 < lc_min <= lc_max"}), file=sys.stderr)
+        return 2
+    if not args.no_bl and (args.h0 <= 0 or args.growth <= 1.0 or args.total_thickness <= 0):
+        print(json.dumps({"status": "error", "error_code": "invalid_bl_params", "message": "Require h0 > 0, growth > 1.0, total_thickness > 0"}), file=sys.stderr)
+        return 2
+
     plan = build_plan(args)
     if args.dry_run:
         print(json.dumps({"status": "dry_run", "plan": plan}, indent=2, ensure_ascii=False))
@@ -83,10 +90,15 @@ def main(argv: list[str] | None = None) -> int:
         gmsh.option.setNumber("Mesh.CharacteristicLengthMin", args.lc_min)
         gmsh.option.setNumber("Mesh.CharacteristicLengthMax", args.lc_max)
         if not args.no_bl:
+            all_surfaces = [tag for _dim, tag in gmsh.model.getEntities(dim=2)]
+            open_set = set(args.open_faces or [])
+            wall_surfaces = [t for t in all_surfaces if t not in open_set]
             f_bl = gmsh.model.mesh.field.add("BoundaryLayer")
             gmsh.model.mesh.field.setNumber(f_bl, "Size", args.h0)
             gmsh.model.mesh.field.setNumber(f_bl, "Ratio", args.growth)
             gmsh.model.mesh.field.setNumber(f_bl, "Thickness", args.total_thickness)
+            if wall_surfaces:
+                gmsh.model.mesh.field.setNumbers(f_bl, "SurfacesList", wall_surfaces)
             gmsh.model.mesh.field.setAsBoundaryLayer(f_bl)
         gmsh.model.mesh.generate(3)
         gmsh.write(str(out_path))

@@ -38,6 +38,10 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--dry-run", action="store_true", help="Print ingest plan JSON without launching Fluent.")
     args = parser.parse_args(argv)
 
+    if args.cores < 1:
+        print(json.dumps({"status": "error", "error_code": "invalid_cores", "message": "cores must be >= 1"}), file=sys.stderr)
+        return 2
+
     plan = build_ingest_plan(args)
     if args.dry_run:
         print(json.dumps({"status": "dry_run", "plan": plan}, indent=2, ensure_ascii=False))

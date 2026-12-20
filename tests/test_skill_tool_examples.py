@@ -131,6 +131,35 @@ class TestSkillToolExamplesAndMeshing(unittest.TestCase):
             self.assertEqual(ing_out["status"], "dry_run")
             self.assertEqual(ing_out["plan"]["method_id"], "gmsh-hxt-bl-poly")
 
+            # Mesh outside setup/mesh/ rejected
+            outside_mesh = run_dir / "input" / "stray.cgns"
+            outside_mesh.parent.mkdir(parents=True, exist_ok=True)
+            outside_mesh.write_bytes(b"STRAY")
+            with self.assertRaises(ValueError):
+                select_meshing_method(
+                    run_dir,
+                    method_id="external-mesh-import",
+                    mesh_file=outside_mesh,
+                    quality_metrics={"min_cell_volume": 1e-8, "min_orthogonal_quality": 0.35, "max_skewness": 0.65},
+                )
+
+            # Invalid parameters rejected by scripts
+            bad_gmsh = subprocess.run(
+                [sys.executable, "scripts/gmsh_step_mesh.py", "--step", "a.step", "--out", "a.msh", "--growth", "0.9", "--dry-run"],
+                cwd=ROOT,
+                text=True,
+                capture_output=True,
+            )
+            self.assertEqual(bad_gmsh.returncode, 2)
+
+            bad_ing = subprocess.run(
+                [sys.executable, "scripts/fluent_poly_ingest.py", "--mesh", "a.msh", "--out-cas", "a.cas.h5", "--cores", "0", "--dry-run"],
+                cwd=ROOT,
+                text=True,
+                capture_output=True,
+            )
+            self.assertEqual(bad_ing.returncode, 2)
+
 
 if __name__ == "__main__":
     unittest.main()
