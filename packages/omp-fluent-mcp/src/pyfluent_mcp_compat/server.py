@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import argparse
+import asyncio
 import json
 import re
 from pathlib import Path
@@ -179,14 +180,7 @@ def _capability_description(spec: Any) -> str:
     return description
 
 
-def _decode_fluent_report_bytes(raw: bytes) -> tuple[str, str]:
-    """Decode Fluent report output as UTF-8 first, then Windows GBK without mojibake."""
-    for enc in ("utf-8", "gbk"):
-        try:
-            return raw.decode(enc), enc
-        except UnicodeDecodeError:
-            continue
-    return raw.decode("gbk", errors="replace"), "gbk+replace"
+from omp_platform._primitives import decode_fluent_text as _decode_fluent_report_bytes
 
 
 def set_workflow_phase_binding(server: "CompatSolveMCP"):
@@ -208,35 +202,36 @@ def set_workflow_phase_binding(server: "CompatSolveMCP"):
                 ),
                 allowed_phases=sorted(WORKFLOW_PHASES),
             )
-        # Re-enable all registered tools first, then disable only tools outside the phase allowlist.
-        # Avoids `only=True`, which could unintentionally hide MCP resources.
-        server.enable(components={"tool"})
-        all_tool_names = {t.name for t in await server.list_tools()}
-        allowlist = WORKFLOW_PHASES[key]
-        profile_allowed = server._profile_allowed_tools()
-        effective_allowed: set[str] | None = None
-        if allowlist is not None and profile_allowed is not None:
-            effective_allowed = set(allowlist) & set(profile_allowed)
-        elif allowlist is not None:
-            effective_allowed = set(allowlist)
-        elif profile_allowed is not None:
-            effective_allowed = set(profile_allowed)
-        if effective_allowed is not None:
-            to_disable = all_tool_names - effective_allowed
-            if to_disable:
-                server.disable(names=to_disable, components={"tool"})
-        server._workflow_phase = key
-        visible = sorted(t.name for t in await server.list_tools())
-        hidden_mutating = sorted(MUTATING_SOLVER_TOOLS - set(visible))
-        if ctx is not None:
-            send_notif = getattr(ctx, "send_notification", None)
-            if callable(send_notif):
-                try:
-                    from mcp.types import ToolListChangedNotification
+        async with server._phase_lock:
+            # Re-enable all registered tools first, then disable only tools outside the phase allowlist.
+            # Avoids `only=True`, which could unintentionally hide MCP resources.
+            server.enable(components={"tool"})
+            all_tool_names = {t.name for t in await server.list_tools()}
+            allowlist = WORKFLOW_PHASES[key]
+            profile_allowed = server._profile_allowed_tools()
+            effective_allowed: set[str] | None = None
+            if allowlist is not None and profile_allowed is not None:
+                effective_allowed = set(allowlist) & set(profile_allowed)
+            elif allowlist is not None:
+                effective_allowed = set(allowlist)
+            elif profile_allowed is not None:
+                effective_allowed = set(profile_allowed)
+            if effective_allowed is not None:
+                to_disable = all_tool_names - effective_allowed
+                if to_disable:
+                    server.disable(names=to_disable, components={"tool"})
+            server._workflow_phase = key
+            visible = sorted(t.name for t in await server.list_tools())
+            hidden_mutating = sorted(MUTATING_SOLVER_TOOLS - set(visible))
+            if ctx is not None:
+                send_notif = getattr(ctx, "send_notification", None)
+                if callable(send_notif):
+                    try:
+                        from mcp.types import ToolListChangedNotification
 
-                    await send_notif(ToolListChangedNotification())
-                except Exception:  # noqa: BLE001
-                    pass
+                        await send_notif(ToolListChangedNotification())
+                    except Exception:  # noqa: BLE001
+                        pass
         return {
             "status": "ok",
             "phase": key,
@@ -424,6 +419,7 @@ class CompatSolveMCP(SolveMCP):
         validate_catalog_bindings()
         install_leaf_error_guard(receipt_guard)
         self._workflow_phase: str = "all"
+        self._phase_lock: asyncio.Lock = asyncio.Lock()
         self._policy_mode: str = resolve_policy_mode(policy, default="strict")
         self._tool_profile: str = resolve_tool_profile(tool_profile, default="full")
         self._surface_registrations: set[str] = set()
@@ -738,6 +734,48 @@ class CompatSolveMCP(SolveMCP):
         def contract_doc_section_resource(slug: str, anchor: str) -> str:
             """Read one heading section of a contract document on demand."""
             return _contract_doc_section(slug, anchor)
+
+        @self.resource("omp://memory/index", mime_type="application/json")
+        def memory_index_resource() -> str:
+            """L0 compact catalog of project-independent CFD memory cards and pitfalls."""
+            from omp_platform.memory_store import list_index
+
+            return json.dumps(list_index(), ensure_ascii=False, indent=2)
+
+        @self.resource("omp://memory/pack/{stage}", mime_type="application/json")
+        def memory_pack_resource(stage: str) -> str:
+            """L1 token-bounded memory pack for one simulation stage (max_tokens=800)."""
+            from omp_platform.memory_store import DEFAULT_MAX_TOKENS, resolve_pack
+
+            return json.dumps(
+                resolve_pack({"stage": stage}, max_tokens=DEFAULT_MAX_TOKENS),
+                ensure_ascii=False,
+                indent=2,
+            )
+
+        @self.resource("omp://memory/card/{card_id}", mime_type="application/json")
+        def memory_card_resource(card_id: str) -> str:
+            """L2 full JSON for one memory card (or projected pitfall) by exact ID."""
+            from omp_platform.memory_store import get_card
+
+            card = get_card(card_id)
+            if card is None:
+                return json.dumps(
+                    error_envelope(
+                        error_code="memory_card_not_found",
+                        message=f"memory card {card_id!r} not found",
+                        error_class="precondition",
+                        recovery=recovery_directive(
+                            "fix_arguments",
+                            hint="read omp://memory/index to list valid card IDs",
+                        ),
+                        tool="omp://memory/card/{card_id}",
+                        route=COMPAT_ROUTE,
+                    ),
+                    ensure_ascii=False,
+                    indent=2,
+                )
+            return json.dumps(card, ensure_ascii=False, indent=2)
 
         for _slug in _CONTRACT_DOC_SLUGS:
             def _make_doc_reader(doc_slug: str):

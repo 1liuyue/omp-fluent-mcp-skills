@@ -18,6 +18,18 @@ from .error_receipt import error_envelope, recovery_directive
 _BUSY_NEXT = "call session_status and wait until state=finished; do not retry yet"
 
 
+def path_probe_error(exc: BaseException) -> dict[str, Any]:
+    """Structured fallback when probing one solver settings/field path raises."""
+    return {
+        "type": type(exc).__name__,
+        "message": str(exc),
+        "error_code": "path_probe_failed",
+        "error_class": "probe",
+        "exists": None,
+        "is_active": None,
+    }
+
+
 def busy_payload(message: str) -> dict[str, Any]:
     return error_envelope(
         error_code="operation_in_progress",

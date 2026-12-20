@@ -272,6 +272,39 @@ def check_producer_inventory(root: Path = ROOT) -> list[dict[str, object]]:
     return problems
 
 
+_FORBIDDEN_CORE_PATTERNS = (
+    "E:\\case\\omp",
+    "E:/case/omp",
+    "e:\\case\\omp",
+    "e:/case/omp",
+    "projects/stack-legacy",
+    "projects/absorber-chimney-precheck",
+    "projects/thesis-ch",
+)
+
+
+def check_shared_layer_portability(pkg_src: Path) -> list[dict[str, object]]:
+    """Refuse machine-bound or concrete-project paths inside the installable package."""
+    problems: list[dict[str, object]] = []
+    for path in sorted(pkg_src.rglob("*.py")):
+        if "__pycache__" in path.parts:
+            continue
+        text = path.read_text(encoding="utf-8", errors="ignore")
+        for lineno, line in enumerate(text.splitlines(), 1):
+            for token in _FORBIDDEN_CORE_PATTERNS:
+                if token in line:
+                    problems.append(
+                        _problem(
+                            path,
+                            lineno,
+                            "shared-layer-portability",
+                            f"forbidden machine/project-bound path token {token!r} in core package",
+                        )
+                    )
+                    break
+    return problems
+
+
 def check(root: Path = ROOT) -> list[dict[str, object]]:
     pkg_src = root / "packages" / "omp-fluent-mcp" / "src"
     problems = check_guarded_run(pkg_src / "omp_platform" / "guarded_run.py")
@@ -280,6 +313,7 @@ def check(root: Path = ROOT) -> list[dict[str, object]]:
     problems.extend(check_transcript_core(pkg_src / "omp_platform" / "transcript_core.py"))
     problems.extend(report_run_artifact_direct_writes(root)["bypasses"])
     problems.extend(check_producer_inventory(root))
+    problems.extend(check_shared_layer_portability(pkg_src))
     return problems
 
 

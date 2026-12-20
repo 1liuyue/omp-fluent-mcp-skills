@@ -523,7 +523,7 @@ CATALOG: tuple[ToolCatalogEntry, ...] = (
         "(quantity='field-stats' or 'surface-flux'). Never launches Fluent. Side effects: spawns child "
         "interpreter; optional out_dir writes dpf_probe_results.json."
     ),
-    handler_ref="peripheral_adapters:dpf_probe_results_tool",
+    handler_ref="adapter_dpf:dpf_probe_results_tool",
     requires_live_session=False,
     annotation_profile=PROFILE_WRITES_OUTPUT,
     side_effects=(
@@ -539,7 +539,7 @@ CATALOG: tuple[ToolCatalogEntry, ...] = (
         "version/state query, and verify process/port cleanup. Side effects: spawns child interpreter & "
         "headless Workbench; optional out_dir writes workbench_status.json."
     ),
-    handler_ref="peripheral_adapters:workbench_status_tool",
+    handler_ref="adapter_workbench:workbench_status_tool",
     requires_live_session=False,
     annotation_profile=PROFILE_WRITES_OUTPUT,
     side_effects=(
@@ -556,7 +556,7 @@ CATALOG: tuple[ToolCatalogEntry, ...] = (
         "matplotlib Agg with unit compatibility checks and PNG/PDF/SVG verification receipts. Side effects: "
         "spawns child interpreter, reads source data files, creates/overwrites output files."
     ),
-    handler_ref="peripheral_adapters:render_xy_plot_tool",
+    handler_ref="adapter_plot:render_xy_plot_tool",
     requires_live_session=False,
     annotation_profile=PROFILE_WRITES_OUTPUT,
     side_effects=(
@@ -577,7 +577,7 @@ CATALOG: tuple[ToolCatalogEntry, ...] = (
         "inspect). Checks source case/data size and mtime before and after rendering. Side effects: spawns "
         "child process and writes arrays, figures, and receipts."
     ),
-    handler_ref="peripheral_adapters:render_case_figure_tool",
+    handler_ref="adapter_viz:render_case_figure_tool",
     requires_live_session=False,
     annotation_profile=PROFILE_WRITES_OUTPUT,
     side_effects=(

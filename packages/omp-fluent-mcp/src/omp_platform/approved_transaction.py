@@ -46,7 +46,7 @@ from .transactions.contracts import (
     VerificationOutcome, WriteOperation, _jsonable,
 )
 
-from .evidence_io import RunArtifactStore, resolve_run_dir
+from .evidence_io import RunArtifactStore, resolve_run_dir, run_transaction
 from .permission_grant import require_grant
 from .verdicts import BLOCKED, EVIDENCE_COMPLETE, FAIL
 from .workflow_steps import StepRequirementError, require_step
@@ -96,8 +96,7 @@ def _run_coroutine_sync(coro: Any) -> Any:
     return box.get("value")
 
 
-def _utc_now() -> str:
-    return datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+from ._primitives import utc_now as _utc_now
 
 
 def _epoch_utc(value: Any) -> str | None:
@@ -1613,6 +1612,16 @@ class ApprovedTransaction:
                         recovery_route="stop",
                     )
             return None
+        if not self._store.layout.legacy:
+            artifacts = self._store.layout.load_manifest().get("artifacts")
+            if not (isinstance(artifacts, dict) and receipt_id in artifacts):
+                raise TransactionBlocked(
+                    f"integrity: unregistered orphan receipt exists for {receipt_id!r} at {path.relative_to(self.run_dir).as_posix()}",
+                    step_id=self.step_id,
+                    capability=self.capability,
+                    missing_evidence=["manifest.json"],
+                    recovery_route="stop",
+                )
         try:
             payload = json.loads(path.read_text(encoding="utf-8"))
         except (OSError, ValueError) as exc:
@@ -1723,14 +1732,16 @@ class ApprovedTransaction:
         )
 
     def _write_run_revision(self, run_doc: Mapping[str, Any], revision: int) -> None:
-        # Reload latest run.json so long-running writes never clobber concurrent metadata updates.
-        try:
-            fresh = self._load_run()
-        except TransactionBlocked:
-            fresh = dict(run_doc)
-        updated = dict(fresh)
-        updated["transaction_revision"] = int(revision)
-        self._store.write_json("run.json", updated)
+        # Reload latest run.json under the run transaction lock so concurrent
+        # grant revocations or metadata updates are never overwritten.
+        with run_transaction(self.run_dir):
+            try:
+                fresh = self._load_run()
+            except TransactionBlocked:
+                fresh = dict(run_doc)
+            updated = dict(fresh)
+            updated["transaction_revision"] = int(revision)
+            self._store.write_json("run.json", updated)
 
     def _commit(
         self, payload: dict[str, Any], *, receipt_id: str | None

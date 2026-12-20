@@ -1,0 +1,16 @@
+{
+  "schema_version": 1,
+  "entries": [
+    {
+      "id": "recipe.figure.source_binding",
+      "kind": "recipe",
+      "gist": "Bind figures to explicit source case/data SHA-256 and disclose if not latest run",
+      "tags": ["figure", "post", "provenance"],
+      "applies_when": {"stage": ["post", "audit"]},
+      "status": "active",
+      "physical_signoff": false,
+      "source": {"type": "workflow_contract", "ref": "visualization.md"},
+      "supersedes": null
+    }
+  ]
+}

@@ -13,9 +13,37 @@ Strictly append-only inside the run directory; never mutates source cases.
 from __future__ import annotations
 
 import json
+import os
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
+
+from omp_platform._primitives import utc_now as _utc_now
+from omp_platform.evidence_io import run_transaction
+
+
+def next_event_seq(events_path: Path, *, floor: int = 0) -> int:
+    """Return the next monotonic sequence number for an append-only events.jsonl."""
+    max_seq = max(0, int(floor))
+    count = 0
+    if events_path.is_file():
+        try:
+            lines = events_path.read_text(encoding="utf-8", errors="replace").splitlines()
+        except OSError:
+            lines = []
+        for line in lines:
+            line = line.strip()
+            if not line:
+                continue
+            count += 1
+            try:
+                rec = json.loads(line)
+                val = rec.get("seq") if isinstance(rec, dict) else None
+                if isinstance(val, int) and not isinstance(val, bool) and val > max_seq:
+                    max_seq = val
+            except json.JSONDecodeError:
+                pass
+    return max(max_seq, count) + 1
 
 
 class SolverEventLogger:
@@ -24,12 +52,10 @@ class SolverEventLogger:
         self.run_dir.mkdir(parents=True, exist_ok=True)
         evidence = self.run_dir / ".evidence"
         self.path = (evidence if evidence.is_dir() else self.run_dir) / "events.jsonl"
-        self._seq = self._existing_count()
+        self._seq = self._next_seq() - 1
 
-    def _existing_count(self) -> int:
-        if not self.path.is_file():
-            return 0
-        return sum(1 for line in self.path.read_text(encoding="utf-8").splitlines() if line.strip())
+    def _next_seq(self) -> int:
+        return next_event_seq(self.path)
 
     def emit(
         self,
@@ -47,26 +73,29 @@ class SolverEventLogger:
         reason: str = "",
         iteration: int | None = None,
     ) -> dict[str, Any]:
-        self._seq += 1
-        record: dict[str, Any] = {
-            "seq": self._seq,
-            "utc": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
-            "phase": phase,
-            "action": action,
-            "target": target,
-            "before": before,
-            "after": after,
-            "units": units,
-            "status": status,
-            "mutating": bool(mutating),
-            "readback": readback,
-            "checkpoint": checkpoint,
-            "reason": reason,
-            "iteration": iteration,
-        }
-        with self.path.open("a", encoding="utf-8") as fh:
-            fh.write(json.dumps(record, ensure_ascii=False) + "\n")
-        return record
+        with run_transaction(self.run_dir):
+            self._seq = self._next_seq()
+            record: dict[str, Any] = {
+                "seq": self._seq,
+                "utc": _utc_now(),
+                "phase": phase,
+                "action": action,
+                "target": target,
+                "before": before,
+                "after": after,
+                "units": units,
+                "status": status,
+                "mutating": bool(mutating),
+                "readback": readback,
+                "checkpoint": checkpoint,
+                "reason": reason,
+                "iteration": iteration,
+            }
+            with self.path.open("a", encoding="utf-8", newline="\n") as fh:
+                fh.write(json.dumps(record, ensure_ascii=False) + "\n")
+                fh.flush()
+                os.fsync(fh.fileno())
+            return record
 
     def checkpoint_save(self, *, checkpoint: str, iteration: int, reason: str = "") -> dict[str, Any]:
         return self.emit(

@@ -36,15 +36,7 @@ def _file_info(path: Path) -> tuple[int, str]:
         return path.stat().st_size, hashlib.file_digest(stream, "sha256").hexdigest()
 
 
-def _path_probe_error(exc: BaseException) -> dict[str, Any]:
-    return {
-        "type": type(exc).__name__,
-        "message": str(exc),
-        "error_code": "path_probe_failed",
-        "error_class": "probe",
-        "exists": None,
-        "is_active": None,
-    }
+from ._helpers import path_probe_error as _path_probe_error
 
 
 class SnapshotResilienceMixin:
@@ -270,7 +262,7 @@ class SnapshotResilienceMixin:
         name: str | None = None,
         timeout: float | None = None,
         clear_events: bool = False,
-        resync: bool = True,
+        resync: bool = False,
     ) -> dict[str, Any]:
         """Inspect or control resilient mode on the current solver."""
         from ansys.fluent.core.resilient import is_resilient

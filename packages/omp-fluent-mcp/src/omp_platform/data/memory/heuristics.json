@@ -1,0 +1,41 @@
+{
+  "schema_version": 1,
+  "entries": [
+    {
+      "id": "heuristic.recover.negative_volume",
+      "kind": "heuristic",
+      "gist": "Negative cell volume is a hard boundary: halt tuning and repair mesh",
+      "tags": ["recovery", "mesh", "blocker"],
+      "applies_when": {"stage": ["recover", "solve"]},
+      "action": "return_to_mesh_repair",
+      "status": "active",
+      "physical_signoff": false,
+      "source": {"type": "workflow_contract", "ref": "recovery.md"},
+      "supersedes": null
+    },
+    {
+      "id": "heuristic.recover.limit_cycle",
+      "kind": "heuristic",
+      "gist": "Residual limit-cycle plateau: checkpoint first, check unsteady/backflow, tune one variable only",
+      "tags": ["recovery", "convergence", "steady"],
+      "applies_when": {"stage": ["recover", "solve"], "time_model": "steady"},
+      "action": "checkpoint_then_single_variable_trial",
+      "status": "active",
+      "physical_signoff": false,
+      "source": {"type": "workflow_contract", "ref": "recovery.md"},
+      "supersedes": null
+    },
+    {
+      "id": "heuristic.recover.missing_field",
+      "kind": "heuristic",
+      "gist": "Missing fields or non-finite values stay UNKNOWN/FAIL; never coerce to zero",
+      "tags": ["safety", "audit", "post"],
+      "applies_when": {"stage": ["audit", "post"]},
+      "action": "report_unknown_or_fail",
+      "status": "active",
+      "physical_signoff": false,
+      "source": {"type": "workflow_contract", "ref": "gates.md"},
+      "supersedes": null
+    }
+  ]
+}

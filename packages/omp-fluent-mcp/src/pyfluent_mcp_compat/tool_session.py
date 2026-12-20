@@ -171,7 +171,7 @@ async def resilient_control_tool(
     name: str | None = None,
     timeout: float | None = None,
     clear_events: bool = False,
-    resync: bool = True,
+    resync: bool = False,
     run_dir: str | None = None,
     step_id: str | None = None,
     capability: str | None = None,

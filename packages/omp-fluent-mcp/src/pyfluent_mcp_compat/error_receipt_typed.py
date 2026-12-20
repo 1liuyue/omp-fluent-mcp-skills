@@ -438,6 +438,16 @@ def _coerce_typed(
     )
 
 
+def _bound_arguments(fn: Any, args: tuple[Any, ...], kwargs: dict[str, Any]) -> dict[str, Any]:
+    if not args:
+        return kwargs
+    try:
+        bound = inspect.signature(fn).bind_partial(*args, **kwargs)
+        return dict(bound.arguments)
+    except (TypeError, ValueError):
+        return kwargs
+
+
 def receipt_guard(
     func: Any = None,
     *,
@@ -473,7 +483,9 @@ def receipt_guard(
                     result = exception_envelope(
                         exc, tool=resolved_tool, route=resolved_route
                     )
-                return persist_result_error_evidence(result, arguments=kwargs)
+                return persist_result_error_evidence(
+                    result, arguments=_bound_arguments(fn, args, kwargs)
+                )
 
             return async_wrapper
 
@@ -490,7 +502,9 @@ def receipt_guard(
                 result = exception_envelope(
                     exc, tool=resolved_tool, route=resolved_route
                 )
-            return persist_result_error_evidence(result, arguments=kwargs)
+            return persist_result_error_evidence(
+                result, arguments=_bound_arguments(fn, args, kwargs)
+            )
 
         return wrapper
 

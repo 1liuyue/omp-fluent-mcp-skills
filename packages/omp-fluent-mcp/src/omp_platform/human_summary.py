@@ -499,6 +499,7 @@ def refresh_human_views(
     suppresses the other, and the returned ``status`` is ``complete`` only when
     both writes succeed.
     """
+    from .evidence_io import run_transaction
     from .run_index import upsert_run_index
 
     run_path = Path(run_dir).expanduser().resolve()
@@ -510,10 +511,11 @@ def refresh_human_views(
         "index": None,
         "errors": [],
     }
-    try:
-        result["readme"] = str(write_human_summary(run_path))
-    except (OSError, ValueError) as exc:
-        result["errors"].append({"artifact": "README.md", "error": str(exc)})
+    with run_transaction(run_path):
+        try:
+            result["readme"] = str(write_human_summary(run_path))
+        except (OSError, ValueError) as exc:
+            result["errors"].append({"artifact": "README.md", "error": str(exc)})
     try:
         result["index"] = str(upsert_run_index(base, run_path, status=status, summary=summary))
     except (OSError, ValueError) as exc:

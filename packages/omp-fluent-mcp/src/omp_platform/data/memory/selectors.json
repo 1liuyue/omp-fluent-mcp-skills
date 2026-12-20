@@ -1,0 +1,31 @@
+{
+  "schema_version": 1,
+  "entries": [
+    {
+      "id": "selector.zone.inlet",
+      "kind": "selector",
+      "gist": "Match inlet boundaries by BC type or regex; confirm manually if ambiguous",
+      "tags": ["zones", "inlet", "bc"],
+      "applies_when": {"stage": ["frame", "mesh", "audit"]},
+      "selector": {"boundary_types": ["velocity-inlet", "mass-flow-inlet", "pressure-inlet"], "name_regex": "(?i)(inlet|inflow)"},
+      "fallback": "require_manual_confirmation",
+      "status": "active",
+      "physical_signoff": false,
+      "source": {"type": "convention", "ref": "generic-cfd-zones"},
+      "supersedes": null
+    },
+    {
+      "id": "selector.zone.outlet",
+      "kind": "selector",
+      "gist": "Match outlet boundaries by BC type or regex; confirm manually if ambiguous",
+      "tags": ["zones", "outlet", "bc"],
+      "applies_when": {"stage": ["frame", "mesh", "audit"]},
+      "selector": {"boundary_types": ["pressure-outlet", "outflow"], "name_regex": "(?i)(outlet|outflow|exit)"},
+      "fallback": "require_manual_confirmation",
+      "status": "active",
+      "physical_signoff": false,
+      "source": {"type": "convention", "ref": "generic-cfd-zones"},
+      "supersedes": null
+    }
+  ]
+}

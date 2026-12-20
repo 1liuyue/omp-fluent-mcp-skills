@@ -19,14 +19,7 @@ def _is_finite(value: Any) -> bool:
     return isinstance(value, (int, float)) and not isinstance(value, bool) and math.isfinite(float(value))
 
 
-def decode_report_bytes(raw: bytes) -> tuple[str, str]:
-    """Decode Fluent report output as UTF-8 first, then Windows GBK without mojibake."""
-    for enc in ("utf-8", "gbk"):
-        try:
-            return raw.decode(enc), enc
-        except UnicodeDecodeError:
-            continue
-    return raw.decode("gbk", errors="replace"), "gbk+replace"
+from omp_platform._primitives import decode_fluent_text as decode_report_bytes
 
 
 def _compute_flux_balance(

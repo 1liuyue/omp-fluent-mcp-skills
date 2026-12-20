@@ -118,22 +118,98 @@ def _cmd_audit_legacy_run(args: argparse.Namespace) -> int:
     return 0
 
 
-def _cmd_compile_flow(args: argparse.Namespace) -> int:
-    from omp_platform.scenario_dsl import compile_scenario_flow
+def _cmd_update_index(args: argparse.Namespace) -> int:
+    from omp_platform.run_index import rebuild_run_index
 
-    text = args.file.read_text(encoding="utf-8")
-    report = compile_scenario_flow(
-        text,
-        run_dir=str(args.run_dir),
-        revision=args.revision,
-        idempotency_key=args.idempotency_key,
-        step_id=args.step_id,
-        capability=args.capability,
-        write_scope=args.write_scope,
-        reason=args.reason,
+    try:
+        path = rebuild_run_index(args.runs_dir)
+    except (OSError, ValueError) as exc:
+        print(json.dumps({"status": "error", "message": str(exc)}, ensure_ascii=False), file=sys.stderr)
+        return 2
+    print(json.dumps({"status": "ok", "index": str(path)}, ensure_ascii=False))
+    return 0
+
+
+def _cmd_memory(args: argparse.Namespace) -> int:
+    from omp_platform.memory_store import (
+        DEFAULT_MAX_TOKENS,
+        get_card,
+        list_index,
+        promote_candidate,
+        propose_candidate,
+        resolve_pack,
+        validate_store,
     )
-    print(json.dumps(report, ensure_ascii=False, indent=2))
-    return 0 if report.get("status") == "ok" else 2
+
+    u_dir = Path(args.user_dir) if args.user_dir else None
+    action = args.memory_command
+    if action == "validate":
+        report = validate_store(user_dir=u_dir)
+        print(json.dumps(report, ensure_ascii=False, indent=2))
+        return 0 if report["status"] == "PASS" else 2
+    if action == "index":
+        tags = [t.strip() for t in (args.tags or "").split(",") if t.strip()] or None
+        kinds = [k.strip() for k in (args.kinds or "").split(",") if k.strip()] or None
+        report = list_index(stage=args.stage, tags=tags, kinds=kinds, user_dir=u_dir)
+        print(json.dumps(report, ensure_ascii=False, indent=2))
+        return 0
+    if action == "resolve":
+        ctx: dict = {}
+        if args.stage:
+            ctx["stage"] = args.stage
+        if args.time_model:
+            ctx["time_model"] = args.time_model
+        if args.fluid:
+            ctx["fluid"] = args.fluid
+        if args.tags:
+            ctx["tags"] = [t.strip() for t in args.tags.split(",") if t.strip()]
+        report = resolve_pack(ctx, max_tokens=args.max_tokens or DEFAULT_MAX_TOKENS, user_dir=u_dir)
+        print(json.dumps(report, ensure_ascii=False, indent=2))
+        return 0 if report["status"] == "ok" else 2
+    if action == "get":
+        card = get_card(args.card_id, user_dir=u_dir)
+        if card is None:
+            print(json.dumps({"status": "error", "error_code": "not_found", "id": args.card_id}, ensure_ascii=False))
+            return 2
+        print(json.dumps(card, ensure_ascii=False, indent=2))
+        return 0
+    if action == "propose":
+        entry = json.loads(args.file.read_text(encoding="utf-8"))
+        report = propose_candidate(entry, user_dir=u_dir)
+        print(json.dumps(report, ensure_ascii=False, indent=2))
+        return 0 if report["status"] == "ok" else 2
+    if action == "promote":
+        report = promote_candidate(args.card_id, reviewer=args.reviewer, user_dir=u_dir)
+        print(json.dumps(report, ensure_ascii=False, indent=2))
+        return 0 if report["status"] == "ok" else 2
+    return 2
+
+
+def _cmd_metrics_bus(args: argparse.Namespace) -> int:
+    from pyfluent_mcp_compat.metrics_bus import (
+        build_metrics_bundle,
+        from_boundary_flux_receipt,
+        normalize_report_definition_result,
+        parse_flux_report_file,
+        write_metrics_bus,
+    )
+
+    entries = []
+    if args.flux_file is not None:
+        entries.append(parse_flux_report_file(args.flux_file.resolve(), metric_name=args.metric_name))
+    if args.flux_receipt is not None:
+        receipt = json.loads(args.flux_receipt.resolve().read_text(encoding="utf-8"))
+        entries.append(from_boundary_flux_receipt(receipt, metric_name=args.metric_name))
+    if args.report_def_json is not None:
+        raw_def = json.loads(args.report_def_json.resolve().read_text(encoding="utf-8"))
+        entries.append(
+            normalize_report_definition_result(raw_def, metric_name=args.metric_name, units=args.units)
+        )
+    bundle = build_metrics_bundle(entries, case_ref=args.case_ref)
+    if args.out is not None:
+        write_metrics_bus(bundle, args.out)
+    print(json.dumps(bundle, ensure_ascii=False, indent=2))
+    return 0 if bundle.get("finite_ok") else 2
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -204,19 +280,42 @@ def build_parser() -> argparse.ArgumentParser:
     p_audit.add_argument("--write", action="store_true", help="Write legacy_audit.json next to run evidence.")
     p_audit.set_defaults(func=_cmd_audit_legacy_run)
 
-    p_flow = sub.add_parser(
-        "compile-flow",
-        help="Compile a compact scenario flow into a canonical apply_cfd_transaction request (offline).",
-    )
-    p_flow.add_argument("file", type=Path, help="Flow DSL file to compile.")
-    p_flow.add_argument("--run-dir", required=True, help="Run directory for the generated request.")
-    p_flow.add_argument("--revision", type=int, default=None, help="Optional expected run revision.")
-    p_flow.add_argument("--idempotency-key", default=None, help="Optional idempotency key.")
-    p_flow.add_argument("--step-id", default=None, help="Optional step id (default execute_solve).")
-    p_flow.add_argument("--capability", default=None, help="Optional capability (default fluent-write).")
-    p_flow.add_argument("--write-scope", default=None, help="Optional write scope (default solution).")
-    p_flow.add_argument("--reason", default=None, help="Optional human reason for the transaction.")
-    p_flow.set_defaults(func=_cmd_compile_flow)
+    p_idx = sub.add_parser("update-index", help="Rebuild projects/<slug>/runs/INDEX.md from existing run directories.")
+    p_idx.add_argument("runs_dir", type=Path, help="projects/<slug>/runs directory")
+    p_idx.set_defaults(func=_cmd_update_index)
+
+    p_bus = sub.add_parser("metrics-bus", help="Normalize solver flux/report-definition artifacts into metrics_bus.json.")
+    p_bus.add_argument("--flux-file", type=Path, default=None, help="Fluent mass-flow file output path")
+    p_bus.add_argument("--flux-receipt", type=Path, default=None, help="Saved compute_boundary_flux receipt JSON")
+    p_bus.add_argument("--report-def-json", type=Path, default=None, help="Saved report_definitions.compute JSON")
+    p_bus.add_argument("--metric-name", default="mass_flow", help="Metric name label")
+    p_bus.add_argument("--units", default="kg/s", help="Units label for report-def JSON")
+    p_bus.add_argument("--case-ref", default=None, help="Optional case/data identifier")
+    p_bus.add_argument("--out", type=Path, default=None, help="Optional output metrics_bus.json path")
+    p_bus.set_defaults(func=_cmd_metrics_bus)
+
+    p_mem = sub.add_parser("memory", help="Project-independent progressive-disclosure CFD memory store (L0/L1/L2).")
+    p_mem.add_argument("--user-dir", default=None, help="Override user memory dir (default ~/.omp/memory or OMP_MEMORY_DIR).")
+    mem_sub = p_mem.add_subparsers(dest="memory_command", required=True)
+    mem_sub.add_parser("validate", help="Validate schema, uniqueness, conflicts, and portability.")
+    p_mi = mem_sub.add_parser("index", help="Emit L0 minimal catalog.")
+    p_mi.add_argument("--stage", default=None)
+    p_mi.add_argument("--tags", default=None)
+    p_mi.add_argument("--kinds", default=None)
+    p_mr = mem_sub.add_parser("resolve", help="Resolve bounded L1 defaults/rules pack.")
+    p_mr.add_argument("--stage", default=None)
+    p_mr.add_argument("--time-model", default=None)
+    p_mr.add_argument("--fluid", default=None)
+    p_mr.add_argument("--tags", default=None)
+    p_mr.add_argument("--max-tokens", type=int, default=800)
+    p_mg = mem_sub.add_parser("get", help="Fetch one L2 full card by exact ID.")
+    p_mg.add_argument("card_id")
+    p_mp = mem_sub.add_parser("propose", help="Write one candidate card into the user layer.")
+    p_mp.add_argument("--file", type=Path, required=True)
+    p_mpr = mem_sub.add_parser("promote", help="Promote one user candidate card to active.")
+    p_mpr.add_argument("card_id")
+    p_mpr.add_argument("--reviewer", required=True)
+    p_mem.set_defaults(func=_cmd_memory)
 
     return parser
 

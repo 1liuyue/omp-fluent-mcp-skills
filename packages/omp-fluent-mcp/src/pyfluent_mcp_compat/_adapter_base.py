@@ -286,17 +286,41 @@ def run_child_module_file(
         from ._worker_pool import get_worker_pool
 
         started = time.monotonic()
-        warm_payload, used_warm = get_worker_pool().call(
-            interpreter=interpreter,
-            worker_file=worker_file,
-            params=params,
-            timeout=timeout,
-            env=env,
-        )
+        pool = get_worker_pool()
+        if hasattr(pool, "call_with_status"):
+            warm_payload, used_warm, dispatched, warm_error = pool.call_with_status(
+                interpreter=interpreter,
+                worker_file=worker_file,
+                params=params,
+                timeout=timeout,
+                env=env,
+            )
+        else:
+            warm_payload, used_warm = pool.call(
+                interpreter=interpreter,
+                worker_file=worker_file,
+                params=params,
+                timeout=timeout,
+                env=env,
+            )
+            dispatched, warm_error = False, None
         if used_warm and warm_payload is not None:
             warm_payload["_child_returncode"] = 0
             warm_payload["_child_stderr_tail"] = ""
             return warm_payload, None, str(interpreter)
+        if dispatched:
+            return (
+                None,
+                error_envelope(
+                    error_code="script_failed",
+                    message=warm_error or f"child worker failed after dispatch ({worker_file.name})",
+                    error_class="internal",
+                    recovery=recovery_directive("retry", retryable=True),
+                    interpreter=str(interpreter),
+                    stderr_tail="",
+                ),
+                str(interpreter),
+            )
         remaining = timeout - (time.monotonic() - started)
         if remaining <= 0.05:
             return (

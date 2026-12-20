@@ -14,7 +14,7 @@ from .sop_tools import ensure_workspace_on_path
 ensure_workspace_on_path()
 
 from omp_platform.checks.init_run import init_run  # noqa: E402
-from omp_platform.evidence_io import RunArtifactStore, RunLayout  # noqa: E402
+from omp_platform.evidence_io import RunArtifactStore, RunLayout, run_transaction  # noqa: E402
 from omp_platform.gate_evaluator import read_gate_state  # noqa: E402
 from omp_platform.human_summary import refresh_human_views  # noqa: E402
 from omp_platform.permission_grant import create_grant, revoke_grant  # noqa: E402
@@ -202,128 +202,138 @@ async def approve_gate_tool(
 ) -> dict[str, Any]:
     """Request or record a Physical PASS, FAIL-ACCEPTED or Delegated PASS."""
     try:
-        store, doc = _load_gates(run_dir)
-    except (OSError, ValueError, json.JSONDecodeError) as exc:
+        store = RunArtifactStore(run_dir)
+    except (OSError, ValueError) as exc:
         return error_envelope(
             error_code="gates_unavailable",
             message=str(exc),
             error_class="unavailable",
             recovery=recovery_directive("fix_arguments"),
         )
-    entry = next((item for item in doc["gates"] if isinstance(item, dict) and item.get("name") == gate), None)
-    if not isinstance(entry, dict):
-        return _invalid("unknown_gate", f"gate {gate!r} is not declared")
-    if action == "request":
-        return {
-            "status": "pending",
-            "gate": gate,
-            "current_verdict": entry.get("verdict"),
-            "evidence": entry.get("evidence") or [],
-            "criterion_ids": entry.get("criterion_ids") or [],
-            "observed": entry.get("observed"),
-            "confirm_with": {"action": "confirm", "verdict": verdict, "confirmation": "APPROVE" if verdict == "PASS" else "ACCEPT"},
-        }
-    if action != "confirm":
-        return _invalid("invalid_action", "action must be 'request' or 'confirm'")
-    if verdict not in {"PASS", "FAIL-ACCEPTED"}:
-        return _invalid(
-            "invalid_verdict", "approve_gate only records PASS or FAIL-ACCEPTED"
-        )
-
-    updated = dict(entry)
-    if delegated:
-        if verdict != "PASS" or not ai_approver:
-            return _invalid(
-                "invalid_delegation",
-                "delegated approval only applies to PASS and needs ai_approver",
-            )
-        if entry.get("verdict") not in {"EVIDENCE-COMPLETE", "PASS"}:
-            return _invalid(
-                "gate_not_ready",
-                f"gate {gate!r} is {entry.get('verdict')!r}, not EVIDENCE-COMPLETE",
-            )
+    with run_transaction(store.run_dir):
         try:
-            signoff = build_delegated_pass(run_dir, updated, ai_approver=ai_approver)
-        except (ValueError, PermissionError, OSError) as exc:
-            return _internal("permission_denied", str(exc), exc)
-        updated.update({"verdict": "PASS", "approver": ai_approver, "approval_method": "delegated", "signoff": signoff})
-    elif verdict == "PASS":
-        if confirmation != "APPROVE" or not approver:
-            return _confirm(
-                "approval_unconfirmed",
-                "Physical PASS needs a named approver and confirmation='APPROVE'",
-                confirm_with={
-                    "action": "confirm",
-                    "confirm_key": "APPROVE",
-                    "requires": ["approver", "confirmation"],
-                },
+            store, doc = _load_gates(store.run_dir)
+        except (OSError, ValueError, json.JSONDecodeError) as exc:
+            return error_envelope(
+                error_code="gates_unavailable",
+                message=str(exc),
+                error_class="unavailable",
+                recovery=recovery_directive("fix_arguments"),
             )
-        if entry.get("verdict") not in {"EVIDENCE-COMPLETE", "PASS"}:
-            return _invalid(
-                "gate_not_ready",
-                f"gate {gate!r} is {entry.get('verdict')!r}, not EVIDENCE-COMPLETE",
-            )
-        signoff = build_signoff(run_dir, updated, approver=approver, approval_method="operator-review")
-        updated.update({"verdict": "PASS", "approver": approver, "approval_method": "operator-review", "signoff": signoff})
-    else:
-        if confirmation != "ACCEPT" or not accepted_by or not consequence:
-            return _confirm(
-                "acceptance_unconfirmed",
-                "FAIL-ACCEPTED needs accepted_by, consequence and confirmation='ACCEPT'",
-                confirm_with={
-                    "action": "confirm",
-                    "confirm_key": "ACCEPT",
-                    "requires": ["accepted_by", "consequence", "confirmation"],
-                },
-            )
-        if entry.get("verdict") != "FAIL":
-            return _invalid(
-                "gate_not_ready",
-                f"gate {gate!r} is {entry.get('verdict')!r}, not FAIL",
-            )
-        signoff = build_signoff(
-            run_dir,
-            updated,
-            approver=accepted_by,
-            approval_method="operator-review",
-            accepted_by=accepted_by,
-            consequence=consequence,
-        )
-        updated.update(
-            {
-                "verdict": "FAIL-ACCEPTED",
-                "approver": None,
-                "approval_method": None,
-                "accepted_by": accepted_by,
-                "consequence": consequence,
-                "signoff": signoff,
+        entry = next((item for item in doc["gates"] if isinstance(item, dict) and item.get("name") == gate), None)
+        if not isinstance(entry, dict):
+            return _invalid("unknown_gate", f"gate {gate!r} is not declared")
+        if action == "request":
+            return {
+                "status": "pending",
+                "gate": gate,
+                "current_verdict": entry.get("verdict"),
+                "evidence": entry.get("evidence") or [],
+                "criterion_ids": entry.get("criterion_ids") or [],
+                "observed": entry.get("observed"),
+                "confirm_with": {"action": "confirm", "verdict": verdict, "confirmation": "APPROVE" if verdict == "PASS" else "ACCEPT"},
             }
-        )
-    problems = validate_signoff(run_dir, updated)
-    if problems:
-        return error_envelope(
-            error_code="signoff_invalid",
-            message="; ".join(problems),
-            error_class="permission",
-            recovery=recovery_directive(
-                "escalate_human",
-                hint="repair the version-bound signoff fields before retrying",
-            ),
-        )
-    doc["gates"] = [updated if item is entry else item for item in doc["gates"]]
-    store.write_json("gates.json", doc)
-    state = read_gate_state(run_dir)
-    layout = RunLayout(run_dir)
-    if state["closure"]["closed"] and not layout.legacy:
-        # A FAIL-ACCEPTED delivery clears its structural blocker but never closes
-        # the run, so current.json stays pending until canonical closure is true.
-        current = layout._load_current()
-        layout.write_current(
-            str(current.get("result_version") or "v1"),
-            case_path=current.get("case_path"),
-            dat_path=current.get("dat_path"),
-            signoff_status="signed",
-        )
+        if action != "confirm":
+            return _invalid("invalid_action", "action must be 'request' or 'confirm'")
+        if verdict not in {"PASS", "FAIL-ACCEPTED"}:
+            return _invalid(
+                "invalid_verdict", "approve_gate only records PASS or FAIL-ACCEPTED"
+            )
+
+        updated = dict(entry)
+        if delegated:
+            if verdict != "PASS" or not ai_approver:
+                return _invalid(
+                    "invalid_delegation",
+                    "delegated approval only applies to PASS and needs ai_approver",
+                )
+            if entry.get("verdict") not in {"EVIDENCE-COMPLETE", "PASS"}:
+                return _invalid(
+                    "gate_not_ready",
+                    f"gate {gate!r} is {entry.get('verdict')!r}, not EVIDENCE-COMPLETE",
+                )
+            try:
+                signoff = build_delegated_pass(run_dir, updated, ai_approver=ai_approver)
+            except (ValueError, PermissionError, OSError) as exc:
+                return _internal("permission_denied", str(exc), exc)
+            updated.update({"verdict": "PASS", "approver": ai_approver, "approval_method": "delegated", "signoff": signoff})
+        elif verdict == "PASS":
+            if confirmation != "APPROVE" or not approver:
+                return _confirm(
+                    "approval_unconfirmed",
+                    "Physical PASS needs a named approver and confirmation='APPROVE'",
+                    confirm_with={
+                        "action": "confirm",
+                        "confirm_key": "APPROVE",
+                        "requires": ["approver", "confirmation"],
+                    },
+                )
+            if entry.get("verdict") not in {"EVIDENCE-COMPLETE", "PASS"}:
+                return _invalid(
+                    "gate_not_ready",
+                    f"gate {gate!r} is {entry.get('verdict')!r}, not EVIDENCE-COMPLETE",
+                )
+            signoff = build_signoff(run_dir, updated, approver=approver, approval_method="operator-review")
+            updated.update({"verdict": "PASS", "approver": approver, "approval_method": "operator-review", "signoff": signoff})
+        else:
+            if confirmation != "ACCEPT" or not accepted_by or not consequence:
+                return _confirm(
+                    "acceptance_unconfirmed",
+                    "FAIL-ACCEPTED needs accepted_by, consequence and confirmation='ACCEPT'",
+                    confirm_with={
+                        "action": "confirm",
+                        "confirm_key": "ACCEPT",
+                        "requires": ["accepted_by", "consequence", "confirmation"],
+                    },
+                )
+            if entry.get("verdict") != "FAIL":
+                return _invalid(
+                    "gate_not_ready",
+                    f"gate {gate!r} is {entry.get('verdict')!r}, not FAIL",
+                )
+            signoff = build_signoff(
+                run_dir,
+                updated,
+                approver=accepted_by,
+                approval_method="operator-review",
+                accepted_by=accepted_by,
+                consequence=consequence,
+            )
+            updated.update(
+                {
+                    "verdict": "FAIL-ACCEPTED",
+                    "approver": None,
+                    "approval_method": None,
+                    "accepted_by": accepted_by,
+                    "consequence": consequence,
+                    "signoff": signoff,
+                }
+            )
+        problems = validate_signoff(run_dir, updated)
+        if problems:
+            return error_envelope(
+                error_code="signoff_invalid",
+                message="; ".join(problems),
+                error_class="permission",
+                recovery=recovery_directive(
+                    "escalate_human",
+                    hint="repair the version-bound signoff fields before retrying",
+                ),
+            )
+        doc["gates"] = [updated if item is entry else item for item in doc["gates"]]
+        store.write_json("gates.json", doc)
+        state = read_gate_state(run_dir)
+        layout = RunLayout(run_dir)
+        if state["closure"]["closed"] and not layout.legacy:
+            # A FAIL-ACCEPTED delivery clears its structural blocker but never closes
+            # the run, so current.json stays pending until canonical closure is true.
+            current = layout._load_current()
+            layout.write_current(
+                str(current.get("result_version") or "v1"),
+                case_path=current.get("case_path"),
+                dat_path=current.get("dat_path"),
+                signoff_status="signed",
+            )
     refresh_human_views(store.run_dir, runs_dir=store.run_dir.parent)
     return {
         "status": "approved",
@@ -365,44 +375,54 @@ async def promote_round_tool(
             f"refusing to promote {version} behind current v{current_number}",
         )
     try:
-        store, doc = _load_gates(run_dir)
-    except (OSError, ValueError, json.JSONDecodeError) as exc:
+        store = RunArtifactStore(run_dir)
+    except (OSError, ValueError) as exc:
         return error_envelope(
             error_code="gates_unavailable",
             message=str(exc),
             error_class="unavailable",
             recovery=recovery_directive("fix_arguments"),
         )
-    state = read_gate_state(run_dir)
-    if not state["closure"]["closed"]:
-        open_gates = [
-            f"{gate['name']}={gate['verdict']}" for gate in state["closure"]["open_gates"]
-        ]
-        if state["closure"]["delivery"] != "PASS" and not any(
-            gate["name"] == "delivery" for gate in state["closure"]["open_gates"]
-        ):
-            open_gates.append(f"delivery={state['closure']['delivery']}")
-        return _invalid(
-            "version_not_ready",
-            f"open gates block promotion: {', '.join(open_gates) or 'no declared gates'}",
-        )
-    for entry in doc["gates"]:
-        if isinstance(entry, dict) and entry.get("verdict") in {"PASS", "FAIL-ACCEPTED"}:
-            problems = validate_signoff(run_dir, entry)
-            if problems:
-                return error_envelope(
-                    error_code="signoff_invalid",
-                    message=f"{entry.get('name')}: {'; '.join(problems)}",
-                    error_class="permission",
-                    recovery=recovery_directive(
-                        "escalate_human",
-                        hint="repair the version-bound signoff fields before promoting",
-                    ),
-                )
-    try:
-        copied = RunLayout(run_dir).promote_version(version, case_path, dat_path)
-    except (ValueError, OSError) as exc:
-        return _internal("promote_failed", str(exc), exc)
+    with run_transaction(store.run_dir):
+        try:
+            store, doc = _load_gates(store.run_dir)
+        except (OSError, ValueError, json.JSONDecodeError) as exc:
+            return error_envelope(
+                error_code="gates_unavailable",
+                message=str(exc),
+                error_class="unavailable",
+                recovery=recovery_directive("fix_arguments"),
+            )
+        state = read_gate_state(run_dir)
+        if not state["closure"]["closed"]:
+            open_gates = [
+                f"{gate['name']}={gate['verdict']}" for gate in state["closure"]["open_gates"]
+            ]
+            if state["closure"]["delivery"] != "PASS" and not any(
+                gate["name"] == "delivery" for gate in state["closure"]["open_gates"]
+            ):
+                open_gates.append(f"delivery={state['closure']['delivery']}")
+            return _invalid(
+                "version_not_ready",
+                f"open gates block promotion: {', '.join(open_gates) or 'no declared gates'}",
+            )
+        for entry in doc["gates"]:
+            if isinstance(entry, dict) and entry.get("verdict") in {"PASS", "FAIL-ACCEPTED"}:
+                problems = validate_signoff(run_dir, entry)
+                if problems:
+                    return error_envelope(
+                        error_code="signoff_invalid",
+                        message=f"{entry.get('name')}: {'; '.join(problems)}",
+                        error_class="permission",
+                        recovery=recovery_directive(
+                            "escalate_human",
+                            hint="repair the version-bound signoff fields before promoting",
+                        ),
+                    )
+        try:
+            copied = RunLayout(run_dir).promote_version(version, case_path, dat_path)
+        except (ValueError, OSError) as exc:
+            return _internal("promote_failed", str(exc), exc)
     refresh_human_views(store.run_dir, runs_dir=store.run_dir.parent)
     return {
         "status": "promoted",

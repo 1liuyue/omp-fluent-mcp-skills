@@ -69,15 +69,7 @@ def _fluent_error_text(*texts: Any) -> str | None:
     return None
 
 
-def _path_probe_error(exc: BaseException) -> dict[str, Any]:
-    return {
-        "type": type(exc).__name__,
-        "message": str(exc),
-        "error_code": "path_probe_failed",
-        "error_class": "probe",
-        "exists": None,
-        "is_active": None,
-    }
+from ._helpers import path_probe_error as _path_probe_error
 
 
 from ._backend_fields import FieldMonitorMixin
@@ -186,64 +178,71 @@ class CompatPyFluentBackend(
             )
         async with self._lifecycle.track("connect", cwd=kwargs.get("cwd")) as finish:
             result = await super().connect(**kwargs)
-            finish(result)
-        if result.status == "ok":
-            for key in ("case_file_name", "case_data_file_name"):
-                value = kwargs.get(key)
-                if isinstance(value, str) and value:
-                    self._case_path = value
-            solver_now = getattr(self, "_solver", None)
-            if solver_now is not None:
-                def _on_finalize() -> None:
-                    self._journal_state = None
-                    self._call_notes.append("connection_finalizer_invoked")
+            if result.status == "ok":
+                for key in ("case_file_name", "case_data_file_name"):
+                    value = kwargs.get(key)
+                    if isinstance(value, str) and value:
+                        self._case_path = value
+                solver_now = getattr(self, "_solver", None)
+                if solver_now is not None:
+                    def _on_finalize() -> None:
+                        self._journal_state = None
+                        self._call_notes.append("connection_finalizer_invoked")
 
-                register_connection_finalizer(solver_now, _on_finalize)
-            if resilient_mode:
-                is_clean_launch = not any(
-                    kwargs.get(k) for k in ("ip", "port", "server_info_file", "case_file_name", "case_data_file_name")
-                )
-                try:
-                    await asyncio.to_thread(
-                        self._enable_resilient,
-                        checkpoint_dir=resilient_checkpoint_dir,
-                        keep_last=resilient_keep_last,
-                        include_data=resilient_include_data,
-                        pool_size=resilient_pool_size,
-                        auto_checkpoint=resilient_auto_checkpoint,
-                        auto_rollback=resilient_auto_rollback,
-                        journal_max_ops=resilient_journal_max_ops,
-                        pool_launch_kwargs=resilient_pool_launch_kwargs,
-                        journal_complete=is_clean_launch,
+                    register_connection_finalizer(solver_now, _on_finalize)
+                if resilient_mode:
+                    is_clean_launch = not any(
+                        kwargs.get(k) for k in ("ip", "port", "server_info_file", "case_file_name", "case_data_file_name")
                     )
-                except Exception as exc:  # noqa: BLE001 - fail closed on requested resilient mode
-                    await self.disconnect()
-                    return connect_error_result(
-                        error_code="resilient_enable_failed",
-                        message=f"{type(exc).__name__}: {exc}",
-                        error_class="configuration",
-                        recovery=recovery_directive(
-                            "retry",
-                            retryable=True,
-                            hint="inspect details.diagnostic and retry with valid resilient options",
-                        ),
-                        details={
-                            "diagnostic": {
-                                "exception": type(exc).__name__,
-                                "message": str(exc),
-                            }
-                        },
-                        backend_kind=self.kind,
-                    )
+                    try:
+                        await asyncio.to_thread(
+                            self._enable_resilient,
+                            checkpoint_dir=resilient_checkpoint_dir,
+                            keep_last=resilient_keep_last,
+                            include_data=resilient_include_data,
+                            pool_size=resilient_pool_size,
+                            auto_checkpoint=resilient_auto_checkpoint,
+                            auto_rollback=resilient_auto_rollback,
+                            journal_max_ops=resilient_journal_max_ops,
+                            pool_launch_kwargs=resilient_pool_launch_kwargs,
+                            journal_complete=is_clean_launch,
+                        )
+                    except Exception as exc:  # noqa: BLE001 - fail closed on requested resilient mode
+                        await self.disconnect()
+                        error_res = connect_error_result(
+                            error_code="resilient_enable_failed",
+                            message=f"{type(exc).__name__}: {exc}",
+                            error_class="configuration",
+                            recovery=recovery_directive(
+                                "retry",
+                                retryable=True,
+                                hint="inspect details.diagnostic and retry with valid resilient options",
+                            ),
+                            details={
+                                "diagnostic": {
+                                    "exception": type(exc).__name__,
+                                    "message": str(exc),
+                                }
+                            },
+                            backend_kind=self.kind,
+                        )
+                        finish(error_res)
+                        return error_res
+            finish(result)
         return coerce_connect_result(result, backend_kind=self.kind)
 
     async def disconnect(self) -> Any:
         try:
-            return await super().disconnect()
+            result = await super().disconnect()
+            self._case_path = None
+            self._resilient_events.clear()
+            return result
         except Exception as exc:  # noqa: BLE001 - tolerate remote wait_process_finished error
             if type(exc).__name__ == "UnsupportedRemoteFluentInstance":
                 self._solver = None
                 self._journal_state = None
+                self._case_path = None
+                self._resilient_events.clear()
                 return {"status": "ok", "note": "remote session disconnected (wait_process_finished skipped)"}
             raise
 
@@ -430,7 +429,6 @@ class CompatPyFluentBackend(
             finally:
                 if fence is not None:
                     fence.close()
-            finish(result)
             notes = list(self._call_notes) + contract_warnings(code)
             if notes:
                 result.warnings = list(result.warnings or []) + notes
@@ -440,7 +438,7 @@ class CompatPyFluentBackend(
                     getattr(result, "stderr", ""),
                 )
                 if error_line:
-                    return run_code_error_result(
+                    err_result = run_code_error_result(
                         error_code="fluent_tui_error",
                         message=error_line,
                         error_class="output",
@@ -454,7 +452,10 @@ class CompatPyFluentBackend(
                         return_value=getattr(result, "return_value", None),
                         warnings=list(getattr(result, "warnings", []) or []),
                     )
+                    finish(err_result)
+                    return err_result
                 self._remember_case_path(code)
+            finish(result)
             return coerce_run_code_result(result)
 
     def _remember_case_path(self, code: str) -> None:

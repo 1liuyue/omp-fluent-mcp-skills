@@ -1,0 +1,67 @@
+{
+  "schema_version": 1,
+  "entries": [
+    {
+      "id": "concept.reynolds_number",
+      "kind": "concept",
+      "gist": "Re = rho * V * D / mu; internal pipe turbulent above ~4000",
+      "tags": ["dimensionless", "flow", "frame"],
+      "applies_when": {"stage": ["frame", "audit"]},
+      "formula": "Re = rho * V * D_h / mu",
+      "units": {"Re": "1", "rho": "kg/m^3", "V": "m/s", "D_h": "m", "mu": "Pa*s"},
+      "status": "active",
+      "physical_signoff": false,
+      "source": {"type": "textbook", "ref": "standard-fluid-mechanics"},
+      "supersedes": null
+    },
+    {
+      "id": "concept.mach_incompressible",
+      "kind": "concept",
+      "gist": "Ma = V / a; compressibility review required when Ma >= 0.3",
+      "tags": ["dimensionless", "compressibility", "frame"],
+      "applies_when": {"stage": ["frame"]},
+      "formula": "Ma = V / a",
+      "units": {"Ma": "1", "V": "m/s", "a": "m/s"},
+      "status": "active",
+      "physical_signoff": false,
+      "source": {"type": "textbook", "ref": "standard-gas-dynamics"},
+      "supersedes": null
+    },
+    {
+      "id": "concept.mass_imbalance_rel",
+      "kind": "concept",
+      "gist": "Relative mass imbalance = |sum(flux)| / total_inflow (never max or zero)",
+      "tags": ["conservation", "mass", "audit"],
+      "applies_when": {"stage": ["audit", "solve"]},
+      "formula": "|sum(m_dot)| / sum(m_dot > 0)",
+      "units": {"mass_imbalance_rel": "1"},
+      "status": "active",
+      "physical_signoff": false,
+      "source": {"type": "workflow_contract", "ref": "gates.md"},
+      "supersedes": null
+    },
+    {
+      "id": "concept.yplus_sst_windows",
+      "kind": "concept",
+      "gist": "k-omega SST y+-insensitive wall: target y+ <= 1 (viscous) or 30..300 (log-law)",
+      "tags": ["yplus", "mesh", "wall", "sst"],
+      "applies_when": {"stage": ["mesh", "audit"]},
+      "units": {"yplus": "1"},
+      "status": "active",
+      "physical_signoff": false,
+      "source": {"type": "solver_guide", "ref": "ansys-fluent-sst-wall-treatment"},
+      "supersedes": null
+    },
+    {
+      "id": "concept.case_data_pair",
+      "kind": "concept",
+      "gist": "Always pair .cas.h5/.dat.h5 by SHA-256; resume must never re-initialize",
+      "tags": ["inputs", "resume", "safety"],
+      "applies_when": {"stage": ["frame", "solve"]},
+      "status": "active",
+      "physical_signoff": false,
+      "source": {"type": "workflow_contract", "ref": "modes.md"},
+      "supersedes": null
+    }
+  ]
+}

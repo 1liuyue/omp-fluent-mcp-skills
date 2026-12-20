@@ -82,6 +82,49 @@ def runtime_fingerprint(
     return hashlib.sha256(payload.encode("utf-8")).hexdigest()[:16]
 
 
+def _close_proc(proc: subprocess.Popen[str] | None, *, graceful: bool = True) -> None:
+    """Bounded subprocess termination that never blocks indefinitely on a stuck stdin pipe."""
+    if proc is None:
+        return
+    try:
+        if proc.poll() is None:
+            if graceful and proc.stdin is not None:
+                stdin = proc.stdin
+
+                def _send_shutdown() -> None:
+                    try:
+                        stdin.write(json.dumps({"cmd": "shutdown"}) + "\n")
+                        stdin.flush()
+                        stdin.close()
+                    except OSError:
+                        pass
+
+                sender = threading.Thread(target=_send_shutdown, daemon=True)
+                sender.start()
+                sender.join(timeout=1.0)
+                if not sender.is_alive():
+                    try:
+                        proc.wait(timeout=3.0)
+                    except subprocess.TimeoutExpired:
+                        pass
+            if proc.poll() is None:
+                try:
+                    proc.kill()
+                except OSError:
+                    pass
+                try:
+                    proc.wait(timeout=2.0)
+                except subprocess.TimeoutExpired:
+                    pass
+    finally:
+        for stream in (proc.stdin, proc.stdout, proc.stderr):
+            if stream is not None:
+                try:
+                    stream.close()
+                except OSError:
+                    pass
+
+
 @dataclass
 class _WarmWorkerProcess:
     key: tuple[str, str, str]
@@ -95,32 +138,7 @@ class _WarmWorkerProcess:
         return self.proc is not None and self.proc.poll() is None
 
     def close(self) -> None:
-        proc = self.proc
-        if proc is None:
-            return
-        try:
-            if proc.poll() is None and proc.stdin is not None:
-                try:
-                    proc.stdin.write(json.dumps({"cmd": "shutdown"}) + "\n")
-                    proc.stdin.flush()
-                    proc.stdin.close()
-                except OSError:
-                    pass
-                try:
-                    proc.wait(timeout=3.0)
-                except subprocess.TimeoutExpired:
-                    proc.kill()
-                    try:
-                        proc.wait(timeout=2.0)
-                    except subprocess.TimeoutExpired:
-                        pass
-        finally:
-            for stream in (proc.stdin, proc.stdout, proc.stderr):
-                if stream is not None:
-                    try:
-                        stream.close()
-                    except OSError:
-                        pass
+        _close_proc(self.proc, graceful=True)
 
 
 class WarmWorkerPool:
@@ -196,18 +214,15 @@ class WarmWorkerPool:
         reader.start()
         reader.join(timeout=startup_timeout)
         if not ready_line:
-            try:
-                proc.kill()
-            except Exception:  # noqa: BLE001
-                pass
+            _close_proc(proc, graceful=False)
             return None
         try:
             banner = json.loads(ready_line[0])
             if not banner.get("ready"):
-                proc.kill()
+                _close_proc(proc, graceful=False)
                 return None
         except ValueError:
-            proc.kill()
+            _close_proc(proc, graceful=False)
             return None
         return _WarmWorkerProcess(
             key=(str(interpreter), str(worker_file), ""), proc=proc, state="IDLE"
@@ -293,8 +308,13 @@ class WarmWorkerPool:
                 return None
             slot.state = "REPLACED"
             spawned.key = key
-            spawned.state = "BUSY"
             spawned.last_used = time.monotonic()
+            if deadline - time.monotonic() <= 0:
+                spawned.state = "IDLE"
+                self._workers[key] = spawned
+                self._cond.notify_all()
+                return None
+            spawned.state = "BUSY"
             self._workers[key] = spawned
             self._cond.notify_all()
             return spawned
@@ -335,28 +355,47 @@ class WarmWorkerPool:
         timeout: float,
         env: dict[str, str],
     ) -> tuple[dict[str, Any] | None, bool]:
-        """Invoke a warm worker. Returns ``(payload, used_warm_pool)``.
+        """Invoke a warm worker. Returns ``(payload, used_warm_pool)``."""
+        payload, used, _dispatched, _err = self.call_with_status(
+            interpreter=interpreter,
+            worker_file=worker_file,
+            params=params,
+            timeout=timeout,
+            env=env,
+        )
+        return payload, used
 
-        Queueing, startup and execution share one overall timeout budget. On
-        failure/timeout the worker is dropped by identity and ``(None, False)``
-        lets the caller fall back to one-shot execution, with the remaining
-        budget enforced by the caller.
+    def call_with_status(
+        self,
+        *,
+        interpreter: Path,
+        worker_file: Path,
+        params: dict[str, Any],
+        timeout: float,
+        env: dict[str, str],
+    ) -> tuple[dict[str, Any] | None, bool, bool, str | None]:
+        """Invoke a warm worker and distinguish pre-dispatch miss from in-flight failure.
+
+        Returns ``(payload, used_warm_pool, dispatched, error_message)``.
+        Callers must NOT fall back to one-shot execution when ``dispatched=True``.
         """
         if not warm_workers_enabled() or worker_file.name not in _WARM_ELIGIBLE_WORKERS:
-            return None, False
+            return None, False, False, None
         deadline = time.monotonic() + max(0.0, timeout)
         worker = self._lease_worker(interpreter, worker_file, env, timeout=timeout)
         if worker is None:
-            return None, False
+            return None, False, False, None
 
         req_id = uuid.uuid4().hex
         req_line = json.dumps({"id": req_id, "params": params}, default=str) + "\n"
         dropped = False
         healthy = False
+        dispatched = False
         try:
             remaining = deadline - time.monotonic()
             if remaining <= 0:
-                return None, False
+                healthy = True
+                return None, False, False, None
             with worker.lock:
                 if (
                     not worker.is_alive()
@@ -366,14 +405,15 @@ class WarmWorkerPool:
                 ):
                     self._drop_worker(worker)
                     dropped = True
-                    return None, False
+                    return None, False, False, None
                 try:
                     worker.proc.stdin.write(req_line)
                     worker.proc.stdin.flush()
+                    dispatched = True
                 except OSError:
                     self._drop_worker(worker)
                     dropped = True
-                    return None, False
+                    return None, False, False, None
 
                 result_holder: list[str] = []
 
@@ -390,7 +430,7 @@ class WarmWorkerPool:
                 if not result_holder:
                     self._drop_worker(worker)
                     dropped = True
-                    return None, False
+                    return None, False, True, f"warm worker timed out after {timeout:g} s"
 
                 worker.calls_served += 1
                 try:
@@ -398,31 +438,32 @@ class WarmWorkerPool:
                 except ValueError:
                     self._drop_worker(worker)
                     dropped = True
-                    return None, False
+                    return None, False, True, "warm worker emitted invalid JSON response"
 
                 if envelope.get("id") != req_id:
                     self._drop_worker(worker)
                     dropped = True
-                    return None, False
+                    return None, False, True, "warm worker response id mismatch"
                 healthy = True
                 if not envelope.get("ok"):
-                    return None, False
+                    msg = str(envelope.get("message") or "warm worker job failed")
+                    return None, False, True, msg
                 payload = envelope.get("payload")
                 if not isinstance(payload, dict):
                     healthy = False
                     self._drop_worker(worker)
                     dropped = True
-                    return None, False
+                    return None, False, True, "warm worker returned non-dict payload"
                 payload = dict(payload)
                 payload["_warm_worker"] = True
                 payload["_warm_worker_calls"] = worker.calls_served
-                return payload, True
-        except Exception:  # noqa: BLE001
+                return payload, True, True, None
+        except Exception as exc:  # noqa: BLE001
             healthy = False
             if not dropped:
                 self._drop_worker(worker)
                 dropped = True
-            return None, False
+            return None, False, dispatched, f"{type(exc).__name__}: {exc}"
         finally:
             if not dropped:
                 self._release_worker(worker, healthy=healthy)

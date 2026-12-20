@@ -13,7 +13,7 @@ from pathlib import Path
 import re
 from typing import Any, Iterable
 
-from .evidence_io import atomic_write_json, atomic_write_text
+from .evidence_io import atomic_write_json, atomic_write_text, exclusive_file_lock
 from .human_summary import (
     display_text,
     format_cell,
@@ -26,6 +26,7 @@ from .human_summary import (
 
 INDEX_NAME = "INDEX.md"
 OVERRIDES_NAME = "INDEX.overrides.json"
+INDEX_LOCK_NAME = ".index.lock"
 HEADERS = (
     "Run 文件夹",
     "Case/Task",
@@ -271,7 +272,8 @@ def _discover_rows(
 def rebuild_run_index(runs_dir: str | Path) -> Path:
     """Rebuild INDEX.md from every direct child run of ``runs_dir``."""
     base = Path(runs_dir).expanduser().resolve()
-    return _write_index(base, _discover_rows(base, _read_overrides(base)).values())
+    with exclusive_file_lock(base / INDEX_LOCK_NAME):
+        return _write_index(base, _discover_rows(base, _read_overrides(base)).values())
 
 
 def upsert_run_index(
@@ -293,28 +295,29 @@ def upsert_run_index(
     if child.parent != base or not child.is_dir():
         raise ValueError(f"run_dir must be a direct child run of {base}: {run_dir}")
 
-    rows = _parse_index(base / INDEX_NAME)
-    overrides = _read_overrides(base)
-    entry = dict(overrides.get(child.name) or {})
-    changed = False
-    if status is not None:
-        entry["status"] = display_text(status)
-        changed = True
-    if summary is not None:
-        entry["summary"] = display_text(summary)
-        changed = True
-    if entry:
-        overrides[child.name] = entry
-    else:
-        overrides.pop(child.name, None)
-    if changed:
-        _write_overrides(base, overrides)
+    with exclusive_file_lock(base / INDEX_LOCK_NAME):
+        rows = _parse_index(base / INDEX_NAME)
+        overrides = _read_overrides(base)
+        entry = dict(overrides.get(child.name) or {})
+        changed = False
+        if status is not None:
+            entry["status"] = display_text(status)
+            changed = True
+        if summary is not None:
+            entry["summary"] = display_text(summary)
+            changed = True
+        if entry:
+            overrides[child.name] = entry
+        else:
+            overrides.pop(child.name, None)
+        if changed:
+            _write_overrides(base, overrides)
 
-    if _has_run_marker(child):
-        rows[child.name] = _row_from_run(child, override=entry or None)
-    else:
-        rows[child.name] = _fallback_row(child, override=entry or None)
-    return _write_index(base, rows.values())
+        if _has_run_marker(child):
+            rows[child.name] = _row_from_run(child, override=entry or None)
+        else:
+            rows[child.name] = _fallback_row(child, override=entry or None)
+        return _write_index(base, rows.values())
 
 
 __all__ = [

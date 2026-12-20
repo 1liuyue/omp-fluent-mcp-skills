@@ -7,12 +7,12 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from pyfluent_mcp_compat.peripheral_adapters import (
+from pyfluent_mcp_compat._adapter_base import (
     RESULT_MARKER,
     ScriptRun,
     VIZ_WORKER_ENV,
-    render_case_figure_tool,
 )
+from pyfluent_mcp_compat.adapter_viz import render_case_figure_tool
 
 _RUN = "pyfluent_mcp_compat._adapter_base.run_script"
 

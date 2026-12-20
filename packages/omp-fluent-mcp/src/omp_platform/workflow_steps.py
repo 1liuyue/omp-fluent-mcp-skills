@@ -40,12 +40,7 @@ def _fail(step: dict[str, Any], message: str, missing: list[str] | None = None) 
     )
 
 
-def _load_run(run_dir: str | Path) -> tuple[RunArtifactStore, dict[str, Any]]:
-    store = RunArtifactStore(resolve_run_dir(run_dir))
-    run_doc = json.loads(store.path_for("run.json").read_text(encoding="utf-8"))
-    if not isinstance(run_doc, dict):
-        raise StepRequirementError("run.json must contain an object")
-    return store, run_doc
+from ._primitives import load_run_doc as _load_run
 
 
 def require_step(

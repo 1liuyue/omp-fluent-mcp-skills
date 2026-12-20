@@ -33,12 +33,12 @@ def run_publish_pack(
     case_path: Path | None = None,
     manifest_path: Path | None = None,
     receipt_path: Path | None = None,
-    stem: str = "stack-y30-mesh-inset-pub",
-    y_plane: float = 30.0,
+    stem: str = "mesh-inset-pub",
+    y_plane: float = 0.0,
     preset: str = "elsevier-1.5col",
     dpi: int = 600,
     unit_style: str = "bracket",
-    case_label: str = "stack baseline case",
+    case_label: str = "case",
     topology: str = "poly-hexcore",
 ) -> dict[str, Any]:
     run_dir = run_dir.resolve()

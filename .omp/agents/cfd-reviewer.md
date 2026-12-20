@@ -21,7 +21,7 @@ tools:
 
 ## diagnosis · 异常诊断
 
-从执行回执、最后有效检查点和 `derived/transcript_diagnosis.json` 确定故障类型。按 `.omp/skills/fluent-sim-flow/references/recovery.md` 分流。`python -m omp_platform.checks.corrector_ledger` 仅作历史参考。
+从执行回执、最后有效检查点和 `derived/transcript_diagnosis.json` 确定故障类型。按 `.omp/skills/fluent-sim-flow/references/recovery.md` 分流。
 
 - 可恢复的数值问题给出证据、单变量修订方向和复验条件，以 `revise` 退规划。补证或重绘可在原授权内退执行。
 - 几何、网格质量、物理或边界问题用 `escalate` 返回 Frame，记录 `escalated-to-human`。许可或资源故障转专项恢复，禁止通过数值调整掩盖故障。

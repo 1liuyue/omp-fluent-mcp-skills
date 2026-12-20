@@ -8,7 +8,7 @@ from pathlib import Path
 from typing import Any
 from uuid import uuid4
 
-from .evidence_io import RunArtifactStore, resolve_run_dir
+from .evidence_io import RunArtifactStore, resolve_run_dir, run_transaction
 
 SCOPES = frozenset({"read-only", "write-approved", "full-delegation"})
 SCOPE_CAPABILITIES = {
@@ -18,8 +18,7 @@ SCOPE_CAPABILITIES = {
 }
 
 
-def _utc_now() -> str:
-    return datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+from ._primitives import load_run_doc as _load_run, utc_now as _utc_now
 
 
 def _task_text(run_doc: dict[str, Any]) -> str:
@@ -29,15 +28,6 @@ def _task_text(run_doc: dict[str, Any]) -> str:
 
 def _task_sha256(text: str) -> str:
     return hashlib.sha256(text.encode("utf-8")).hexdigest()
-
-
-def _load_run(run_dir: str | Path) -> tuple[RunArtifactStore, dict[str, Any]]:
-    store = RunArtifactStore(resolve_run_dir(run_dir))
-    run_path = store.path_for("run.json")
-    run_doc = json.loads(run_path.read_text(encoding="utf-8"))
-    if not isinstance(run_doc, dict):
-        raise ValueError("run.json must be an object")
-    return store, run_doc
 
 
 def create_grant(
@@ -56,24 +46,26 @@ def create_grant(
         raise ValueError("grantor must be a named human")
     if scope not in SCOPES:
         raise ValueError(f"unknown authorization scope {scope!r}; choose from {sorted(SCOPES)}")
-    store, run_doc = _load_run(run_dir)
-    authorization = run_doc.setdefault("authorization", {})
-    existing = authorization.get("grant") if isinstance(authorization, dict) else None
-    if isinstance(existing, dict) and existing.get("status") == "active" and not replace:
-        raise ValueError("an active Permission Grant already exists; revoke it before replacing")
-    text = _task_text(run_doc) if task_text is None else str(task_text)
-    grant = {
-        "grant_id": grant_id or uuid4().hex,
-        "grantor": grantor,
-        "scope": scope,
-        "task_sha256": _task_sha256(text),
-        "contract_revision": run_doc.get("contract_revision"),
-        "granted_utc": granted_utc or _utc_now(),
-        "status": "active",
-        "revoked_utc": None,
-    }
-    authorization["grant"] = grant
-    store.write_json("run.json", run_doc)
+    store = RunArtifactStore(resolve_run_dir(run_dir))
+    with run_transaction(store.run_dir):
+        _, run_doc = _load_run(store.run_dir)
+        authorization = run_doc.setdefault("authorization", {})
+        existing = authorization.get("grant") if isinstance(authorization, dict) else None
+        if isinstance(existing, dict) and existing.get("status") == "active" and not replace:
+            raise ValueError("an active Permission Grant already exists; revoke it before replacing")
+        text = _task_text(run_doc) if task_text is None else str(task_text)
+        grant = {
+            "grant_id": grant_id or uuid4().hex,
+            "grantor": grantor,
+            "scope": scope,
+            "task_sha256": _task_sha256(text),
+            "contract_revision": run_doc.get("contract_revision"),
+            "granted_utc": granted_utc or _utc_now(),
+            "status": "active",
+            "revoked_utc": None,
+        }
+        authorization["grant"] = grant
+        store.write_json("run.json", run_doc)
     return grant
 
 
@@ -119,12 +111,15 @@ def require_grant(run_dir: str | Path, capability: str) -> dict[str, Any]:
 
 def revoke_grant(run_dir: str | Path, *, revoked_utc: str | None = None) -> dict[str, Any]:
     """Revoke the active Permission Grant immediately."""
-    store, run_doc = _load_run(run_dir)
-    grant = load_grant(run_dir)
-    if not isinstance(grant, dict):
-        raise ValueError("no Permission Grant exists")
-    grant["status"] = "revoked"
-    grant["revoked_utc"] = revoked_utc or _utc_now()
-    run_doc["authorization"]["grant"] = grant
-    store.write_json("run.json", run_doc)
+    store = RunArtifactStore(resolve_run_dir(run_dir))
+    with run_transaction(store.run_dir):
+        _, run_doc = _load_run(store.run_dir)
+        authorization = run_doc.get("authorization")
+        grant = authorization.get("grant") if isinstance(authorization, dict) else None
+        if not isinstance(grant, dict):
+            raise ValueError("no Permission Grant exists")
+        grant["status"] = "revoked"
+        grant["revoked_utc"] = revoked_utc or _utc_now()
+        run_doc["authorization"]["grant"] = grant
+        store.write_json("run.json", run_doc)
     return grant

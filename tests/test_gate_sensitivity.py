@@ -13,8 +13,6 @@ ROOT = Path(__file__).resolve().parents[1]
 SCRIPTS = ROOT / "packages" / "omp-fluent-mcp" / "src"
 sys.path.insert(0, str(SCRIPTS))
 
-from omp_platform.checks.benchmark_contract import frozen_benchmark  # noqa: E402
-from omp_platform.checks.corrector_ledger import build_ledger  # noqa: E402
 from omp_platform.checks.evidence_checks.convergence import check_convergence  # noqa: E402
 from omp_platform.checks.evidence_checks.setup_plausibility import (  # noqa: E402
     assert_setup_allows_iteration,
@@ -166,25 +164,6 @@ class GateSensitivityTest(unittest.TestCase):
             expect("pass-without-approver", any(item.code == "gate.approver" for item in validator.findings))
 
         self.assertEqual(leaks, [], f"leak rate {len(leaks)}/{9}: {leaks}")
-
-
-class CorrectorLedgerTest(unittest.TestCase):
-    def test_ledger_maps_signature_to_action_and_status(self):
-        with tempfile.TemporaryDirectory() as directory:
-            reviews = Path(directory) / "run-a" / "reviews"
-            reviews.mkdir(parents=True)
-            (reviews / "04-correction-r1-handoff.json").write_text(json.dumps({
-                "findings": [{"id": "f1", "signature": "divergence_amg", "severity": "blocker",
-                              "claim": "AMG", "evidence_path": "derived/transcript_diagnosis.json",
-                              "action_required": "stop"}],
-                "decisions": [{"id": "d1", "topic": "urf", "proposal": "lower pressure URF 0.3 to 0.2",
-                               "status": "proposed", "rationale": "single variable"}],
-            }), encoding="utf-8")
-            ledger = build_ledger(Path(directory))
-        self.assertEqual(ledger["authority"], "references/recovery.md")
-        self.assertEqual(ledger["rows"][0]["signature"], "divergence_amg")
-        self.assertEqual(ledger["rows"][0]["action"], "lower pressure URF 0.3 to 0.2")
-        self.assertEqual(ledger["rows"][0]["status"], "proposed")
 
 
 def _positive_gate(name: str, evidence: list[str]) -> dict:
@@ -371,16 +350,6 @@ class ContractEvidenceTest(unittest.TestCase):
             summary = close_run(run)
             self.assertEqual(summary["verdicts"]["grid_independence"], "UNKNOWN")
             self.assertNotEqual(summary["verdicts"]["delivery"], "EVIDENCE-COMPLETE")
-
-    def test_benchmark_contract_freezes_three_runs_and_does_not_start_a_solver(self):
-        contract = frozen_benchmark()
-        self.assertEqual(contract["n"], 3)
-        self.assertEqual(
-            [item["id"] for item in contract["cases"]],
-            ["poiseuille", "backward-facing-step"],
-        )
-        self.assertFalse(contract["solver_authorized"])
-
 
 if __name__ == "__main__":
     unittest.main()

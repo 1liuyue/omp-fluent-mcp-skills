@@ -42,8 +42,7 @@ _EMPTY_SPEC: dict[str, Any] = {
 }
 
 
-def _utc_now() -> str:
-    return datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+from omp_platform._primitives import utc_now as _utc_now
 
 
 def _read_control(store: RunArtifactStore, name: str) -> dict[str, Any]:

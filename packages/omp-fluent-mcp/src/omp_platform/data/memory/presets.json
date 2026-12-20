@@ -1,0 +1,44 @@
+{
+  "schema_version": 1,
+  "entries": [
+    {
+      "id": "preset.fluid.air_20c_1atm",
+      "kind": "preset",
+      "gist": "Dry air 20C 1atm incompressible defaults (rho, mu, cp, k)",
+      "tags": ["fluid", "air", "incompressible", "preset"],
+      "applies_when": {"fluid": "air", "compressible": false},
+      "value": {"rho": 1.204, "mu": 1.825e-5, "cp": 1006.0, "k_thermal": 0.0257},
+      "units": {"rho": "kg/m^3", "mu": "Pa*s", "cp": "J/(kg*K)", "k_thermal": "W/(m*K)"},
+      "status": "active",
+      "physical_signoff": false,
+      "source": {"type": "handbook", "ref": "standard-air-20c-1atm"},
+      "supersedes": null
+    },
+    {
+      "id": "preset.convergence.steady_defaults",
+      "kind": "preset",
+      "gist": "Steady convergence defaults: continuity<=1e-4, mass imbalance<=0.1%",
+      "tags": ["convergence", "steady", "solve"],
+      "applies_when": {"time_model": "steady", "stage": ["frame", "solve"]},
+      "value": {"continuity_target": 1e-4, "mass_imbalance_limit_pct": 0.1},
+      "units": {"continuity_target": "1", "mass_imbalance_limit_pct": "%"},
+      "status": "active",
+      "physical_signoff": false,
+      "source": {"type": "workflow_contract", "ref": "fluent-steady-guidelines"},
+      "supersedes": null
+    },
+    {
+      "id": "preset.solver.steady_sst_urf",
+      "kind": "preset",
+      "gist": "Conservative steady pressure-based URF starting point (P=0.3, M=0.7)",
+      "tags": ["urf", "steady", "solve", "sst"],
+      "applies_when": {"time_model": "steady", "stage": ["solve"]},
+      "value": {"urf_pressure": 0.3, "urf_momentum": 0.7},
+      "units": {"urf_pressure": "1", "urf_momentum": "1"},
+      "status": "active",
+      "physical_signoff": false,
+      "source": {"type": "solver_guide", "ref": "fluent-pressure-based-defaults"},
+      "supersedes": null
+    }
+  ]
+}

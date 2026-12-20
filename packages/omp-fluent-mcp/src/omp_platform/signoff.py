@@ -14,16 +14,7 @@ from .permission_grant import load_grant, require_grant, validate_grant
 from .checks.evidence_checks.gates import evidence_sha256, signoff_subject, workflow_steps_sha256
 
 
-def _utc_now() -> str:
-    return datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
-
-
-def _load_run(run_dir: str | Path) -> tuple[RunArtifactStore, dict[str, Any]]:
-    store = RunArtifactStore(resolve_run_dir(run_dir))
-    run_doc = json.loads(store.path_for("run.json").read_text(encoding="utf-8"))
-    if not isinstance(run_doc, dict):
-        raise ValueError("run.json must be an object")
-    return store, run_doc
+from ._primitives import load_run_doc as _load_run, utc_now as _utc_now
 
 
 def _digests(run_dir: Path, run_doc: dict[str, Any], entry: dict[str, Any]) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:

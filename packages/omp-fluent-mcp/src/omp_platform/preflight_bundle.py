@@ -19,8 +19,7 @@ _PASS_STATUSES = {"CONSISTENT", "EVIDENCE-COMPLETE", "ok"}
 _WARN_STATUSES = {"WARN", "UNKNOWN"}
 
 
-def _utc_now() -> str:
-    return datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+from omp_platform._primitives import utc_now as _utc_now
 
 
 def _blocker(check: str, code: str, message: str, gate: str) -> dict[str, str]:

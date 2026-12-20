@@ -14,7 +14,6 @@
 | `project_init.py` | 从 `projects/_template/` 创建隔离的新项目目录 |
 | `tool_graph_validator.py` | 校验 `docs/operations/tool-dependency-graph.json` 与 `expected-tools.json` 一致性并做工具链规划 |
 | `audit_stack_paths.py` | 审计历史单算例路径引用与只读迁移门禁 |
-| `run_offline_suite.py` | 离线算子与门禁冒烟测试套件 |
 | `live_smoke.py` | 显式启用的本机 Fluent 实测冒烟（`OMP_LIVE_FLUENT=1`，不进入 `check_all.py`） |
 
 ## 2. 可视化、出版级拼图与图注质检（Visualization & Publication）
@@ -48,8 +47,7 @@
 | `parse_transcript.py` / `omp_platform.fluent_error_locator`（包内） | Fluent GBK/UTF-8 transcript 解析与报错/发散定位 |
 | `omp_platform.recovery_state_machine`（包内） / `review_to_contract.py` | 求解异常安全恢复状态机与多模型审查结论转契约 |
 | `migrate_run.py` | 将历史 revision 3 run 只读迁移到新 revision 4 目录，重算输入哈希并清空旧签认 |
-| `update_run_index.py` | 从现有 run 目录全量重建 `projects/<slug>/runs/INDEX.md` 人工索引 |
-| `sim_dashboard_server.py` / `omp_platform.solver_event_logger`（包内） / `solver_metrics_bus.py` | 本地仿真实时监控面板后端（前端 `web/sim-dashboard/` 不在本仓库分发）与事件总线 |
+| `sim_dashboard_server.py` / `omp_platform.solver_event_logger`（包内） | 本地仿真实时监控面板后端（前端 `web/sim-dashboard/` 不在本仓库分发）与事件总线（索引与总线 CLI 已并入 `omp-fluent update-index` / `metrics-bus`） |
 
 ## 5. 新增代码放置规则
 

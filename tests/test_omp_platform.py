@@ -1,4 +1,4 @@
-"""Unit tests for omp_platform modules (pitfalls, autopilot, physics_oracle, vision_critic, living_report)."""
+"""Unit tests for omp_platform modules (pitfalls, autopilot, physics_oracle, vision_critic)."""
 from __future__ import annotations
 
 import json
@@ -12,7 +12,7 @@ ROOT = Path(__file__).resolve().parents[1]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
-from omp_platform import autopilot, living_report, physics_oracle, pitfalls, surrogate, vision_critic
+from omp_platform import autopilot, physics_oracle, pitfalls, vision_critic
 
 
 class PitfallsTests(unittest.TestCase):
@@ -136,53 +136,6 @@ class VisionCriticTests(unittest.TestCase):
             }.issubset(codes)
         )
         self.assertGreaterEqual(len(res["patch_ops"]), 4)
-
-
-class LivingReportTests(unittest.TestCase):
-    def test_renders_bindings_and_diffs_runs(self) -> None:
-        tmpl = "Mass flow = {{derived/metrics.json:mass_flow_kg_s|:.2f}} kg/s, err = {{derived/metrics.json:err_pct|:.1f}}%"
-        with tempfile.TemporaryDirectory() as td:
-            ra = Path(td) / "run_a"
-            rb = Path(td) / "run_b"
-            (ra / "derived").mkdir(parents=True)
-            (rb / "derived").mkdir(parents=True)
-            (ra / "derived" / "metrics.json").write_text(json.dumps({"mass_flow_kg_s": 120.456, "err_pct": 2.4}), encoding="utf-8")
-            (rb / "derived" / "metrics.json").write_text(json.dumps({"mass_flow_kg_s": 122.0, "err_pct": 1.2}), encoding="utf-8")
-
-            rendered = living_report.render_living_template(tmpl, ra)
-            self.assertEqual(rendered["status"], "EVIDENCE-COMPLETE")
-            self.assertEqual(rendered["rendered_text"], "Mass flow = 120.46 kg/s, err = 2.4%")
-
-            diff = living_report.diff_runs_for_template(tmpl, ra, rb)
-            self.assertEqual(diff["status"], "EVIDENCE-COMPLETE")
-            self.assertEqual(len(diff["rows"]), 2)
-
-            bad = living_report.render_living_template("{{derived/metrics.json:missing_key}}", ra)
-            self.assertEqual(bad["status"], "FAIL")
-
-
-class SurrogateTests(unittest.TestCase):
-    def test_fit_loocv_extrapolation_guard_and_min_abs_screening(self) -> None:
-        # Synthetic sensor error surface: error = (h - 15)^2 + 0.01*(theta - 90)^2
-        xs, ys = [], []
-        for h in (5.0, 10.0, 15.0, 20.0, 25.0):
-            for th in (0.0, 45.0, 90.0, 135.0, 180.0):
-                xs.append([h, th])
-                ys.append((h - 15.0) ** 2 + 0.005 * (th - 90.0) ** 2)
-        model = surrogate.ScalarSurrogate(["height_m", "angle_deg"], "error_pct").fit(xs, ys)
-        cv = model.loocv()
-        self.assertGreater(cv.r2, 0.94)
-        self.assertLess(cv.rmse, 10.0)
-
-        with self.assertRaises(ValueError):
-            model.predict([[30.0, 90.0]])  # outside [5, 25]
-
-        report = model.screen_grid(points_per_dim=21, objective="min_abs", top_k=3)
-        self.assertTrue(report["screening_only"])
-        best = report["top_candidates"][0]
-        self.assertAlmostEqual(best["height_m"], 15.0, delta=1.5)
-        self.assertAlmostEqual(best["angle_deg"], 90.0, delta=10.0)
-        self.assertLess(abs(best["predicted_error_pct"]), 0.5)
 
 
 if __name__ == "__main__":

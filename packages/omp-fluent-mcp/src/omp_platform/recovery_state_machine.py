@@ -20,7 +20,7 @@ from typing import Any, Callable
 
 from omp_platform.fluent_error_locator import _load_diagnose_module, locate_errors
 from omp_platform.solver_event_logger import SolverEventLogger
-from omp_platform.evidence_io import RunArtifactStore, atomic_write_json
+from omp_platform.evidence_io import RunArtifactStore, atomic_write_json, run_transaction
 
 RECOVERY_PLAN_LOCATOR = "derived/recovery_plan.json"
 RECOVERY_PLAN_ID = "recovery_plan"
@@ -33,8 +33,7 @@ HALTED_BUDGET_EXHAUSTED = "HALTED_BUDGET_EXHAUSTED"
 HALTED_RESIDUAL_WORSENED = "HALTED_RESIDUAL_WORSENED"
 
 
-def _utc_now() -> str:
-    return datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+from omp_platform._primitives import utc_now as _utc_now
 
 
 def _latest_continuity(transcript_path: Path, encoding: str = "gbk") -> tuple[float | None, bool]:
@@ -183,6 +182,46 @@ def evaluate_recovery_step(
     """Evaluate one bounded recovery decision step and optionally commit recovery telemetry."""
     run_root = Path(run_dir).resolve()
     store = RunArtifactStore(run_root)
+    with run_transaction(run_root):
+        return _evaluate_recovery_step_locked(
+            run_root,
+            store,
+            transcript_path,
+            last_checkpoint=last_checkpoint,
+            current_iter=current_iter,
+            current_urf_p=current_urf_p,
+            current_urf_m=current_urf_m,
+            current_dt_s=current_dt_s,
+            checkpoint_continuity=checkpoint_continuity,
+            continuity_target=continuity_target,
+            max_attempts=max_attempts,
+            wall_json=wall_json,
+            dry_run=dry_run,
+            write_plan=write_plan,
+            apply_callback=apply_callback,
+            encoding=encoding,
+        )
+
+
+def _evaluate_recovery_step_locked(
+    run_root: Path,
+    store: RunArtifactStore,
+    transcript_path: Path,
+    *,
+    last_checkpoint: str | None,
+    current_iter: int | None = None,
+    current_urf_p: float = 0.30,
+    current_urf_m: float = 0.70,
+    current_dt_s: float | None = None,
+    checkpoint_continuity: float | None = None,
+    continuity_target: float = 1e-4,
+    max_attempts: int = 3,
+    wall_json: Path | None = None,
+    dry_run: bool = True,
+    write_plan: bool = True,
+    apply_callback: Callable[[dict[str, Any]], dict[str, Any]] | None = None,
+    encoding: str = "gbk",
+) -> dict[str, Any]:
     prior = _load_prior_plan(store)
     attempts_used = int(prior.get("attempts_used") or 0)
     history = list(prior.get("history") or [])

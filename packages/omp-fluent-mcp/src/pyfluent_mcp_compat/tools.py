@@ -11,7 +11,7 @@ stays with the producer. Tool implementations live in dedicated modules:
   - tool_surface: surface integrals and flux balance
   - tool_flux: boundary flux reports
   - tool_mesh: offline HDF5 mesh/BOI auditor
-  - peripheral_adapters: DPF, Workbench, XY and viz adapters
+  - adapter_{dpf,workbench,plot,viz}: DPF, Workbench, XY and viz adapters
   - sop_tools: offline L0-L4b CFD SOP & diagnostic tools backed by omp_platform
 """
 from __future__ import annotations

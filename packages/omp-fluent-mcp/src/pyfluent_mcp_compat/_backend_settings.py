@@ -45,15 +45,7 @@ class CatalogUnavailableError(BackendUnavailableError, ReceiptError):
     )
 
 
-def _path_probe_error(exc: BaseException) -> dict[str, Any]:
-    return {
-        "type": type(exc).__name__,
-        "message": str(exc),
-        "error_code": "path_probe_failed",
-        "error_class": "probe",
-        "exists": None,
-        "is_active": None,
-    }
+from ._helpers import path_probe_error as _path_probe_error
 
 
 class SettingsInspectionMixin:

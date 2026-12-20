@@ -14,12 +14,10 @@ ROOT = Path(__file__).resolve().parents[1]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
-from omp_platform.acoustics_modes import compute_fft_spl, decompose_tyler_sofrin_modes
 from omp_platform.autopilot import evaluate_transcript_and_plan
 from omp_platform.monitor_audit import audit_monitor_file
 from omp_platform.physics_oracle import run_oracle
 from omp_platform.pitfalls import load_pitfalls, match_text
-from omp_platform.surrogate import load_table
 from pyfluent_mcp_compat._upstream_bridge import get_connection_diagnostics, verify_upstream_contracts
 from pyfluent_mcp_compat.contracts import contract_warnings
 from pyfluent_mcp_compat.tool_flux import boundary_flux_tool
@@ -111,36 +109,6 @@ class TestPyFluentDocsUpgrades(unittest.TestCase):
         self.assertIn("species_mass_fraction_sum", names)
         self.assertIn("electrochem_voltage_sanity", names)
         self.assertNotIn("reynolds_regime", names)
-
-    def test_surrogate_loads_fluent_two_row_design_table(self) -> None:
-        with tempfile.TemporaryDirectory() as td:
-            csv_file = Path(td) / "dp_table.csv"
-            csv_file.write_text(
-                "Name,inlet_v,dp_pa\n"
-                ",[m s^-1],[Pa]\n"
-                "DP0,1.0,12.5\n"
-                "DP1,2.0,48.0\n"
-                "DP2,3.0,105.0\n"
-                "DP3,4.0,185.0\n",
-                encoding="utf-8",
-            )
-            X, y = load_table(csv_file, ["inlet_v"], "dp_pa")
-            self.assertEqual(X.shape, (4, 1))
-            self.assertAlmostEqual(float(y[0]), 12.5)
-
-    def test_acoustics_fft_and_tyler_sofrin_modes(self) -> None:
-        dt = 1.0 / 1000.0
-        t = np.arange(1000) * dt
-        sig = 2.0 * np.sin(2.0 * math.pi * 100.0 * t)
-        fft_res = compute_fft_spl(sig, dt, window="none")
-        self.assertAlmostEqual(fft_res["top_peaks"][0]["freq_hz"], 100.0, places=2)
-        self.assertAlmostEqual(fft_res["top_peaks"][0]["amplitude_pa"], 2.0, places=2)
-
-        theta = np.linspace(0.0, 2.0 * math.pi, 72, endpoint=False)
-        pc = 5.0 * np.exp(1j * 4 * theta)
-        ts_res = decompose_tyler_sofrin_modes(theta, pc, m_min=-10, m_max=10)
-        self.assertEqual(ts_res["dominant_modes"][0]["m"], 4)
-        self.assertAlmostEqual(ts_res["dominant_modes"][0]["magnitude_pa"], 5.0, places=1)
 
 
 class TestFluxTypeAsync(unittest.IsolatedAsyncioTestCase):

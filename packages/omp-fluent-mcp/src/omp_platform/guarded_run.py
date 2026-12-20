@@ -36,7 +36,7 @@ import numpy as np
 
 from .case_reader_fast import inspect_case_fast
 from .convergence_verdict import evaluate_live_convergence
-from .evidence_io import RunArtifactStore
+from .evidence_io import RunArtifactStore, run_transaction
 from .gate_evaluator import overall_verdict, preflight_resolution, write_run_gates
 from .verdicts import EVIDENCE_COMPLETE, FAIL, FAIL_ACCEPTED, PASS, UNKNOWN
 from .yplus_audit import audit_yplus_arrays
@@ -135,16 +135,7 @@ class MutationError(RuntimeError):
         self.missing_evidence = list(missing_evidence or [])
 
 
-def _utc_now() -> str:
-    return datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
-
-
-def _sha256_file(path: Path) -> str:
-    h = hashlib.sha256()
-    with path.open("rb") as fh:
-        for chunk in iter(lambda: fh.read(65536), b""):
-            h.update(chunk)
-    return h.hexdigest()
+from ._primitives import sha256_file as _sha256_file, utc_now as _utc_now
 
 
 def _host_stats() -> dict[str, Any]:
@@ -591,30 +582,33 @@ class GuardedFluentRun:
         checkpoint: str | None = None,
         at_iter: int | None = None,
     ) -> dict[str, Any]:
-        self._seq += 1
-        rec: dict[str, Any] = {
-            "utc": _utc_now(),
-            "seq": self._seq,
-            "phase": phase,
-            "action": action,
-            "target": str(target),
-            "mutating": bool(mutating),
-            "before": str(before) if before is not None else None,
-            "after": str(after) if after is not None else None,
-            "units": "",
-            "reason": str(reason or self.decision),
-            "validation": "passed",
-            "readback": str(readback) if readback is not None else (str(after) if (mutating and status == "success") else None),
-            "checkpoint": checkpoint,
-            "status": status,
-            "retry_of": None,
-        }
-        if at_iter is not None:
-            rec["at_iter"] = int(at_iter)
-        if self._active_grant_id:
-            rec["grant_id"] = self._active_grant_id
-        self._store.append_jsonl("events.jsonl", rec)
-        return rec
+        from .solver_event_logger import next_event_seq
+
+        with run_transaction(self.run_dir):
+            self._seq = next_event_seq(self._events_path, floor=self._seq)
+            rec: dict[str, Any] = {
+                "utc": _utc_now(),
+                "seq": self._seq,
+                "phase": phase,
+                "action": action,
+                "target": str(target),
+                "mutating": bool(mutating),
+                "before": str(before) if before is not None else None,
+                "after": str(after) if after is not None else None,
+                "units": "",
+                "reason": str(reason or self.decision),
+                "validation": "passed",
+                "readback": str(readback) if readback is not None else (str(after) if (mutating and status == "success") else None),
+                "checkpoint": checkpoint,
+                "status": status,
+                "retry_of": None,
+            }
+            if at_iter is not None:
+                rec["at_iter"] = int(at_iter)
+            if self._active_grant_id:
+                rec["grant_id"] = self._active_grant_id
+            self._store.append_jsonl("events.jsonl", rec)
+            return rec
 
     def _transaction_event(self, event: dict[str, Any]) -> None:
         """Relay one Approved Transaction event into this run's events.jsonl."""

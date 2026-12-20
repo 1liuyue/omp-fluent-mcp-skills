@@ -1,6 +1,6 @@
 """Contract tests for the peripheral domain tools (DPF, Workbench, plotting).
 
-Every test fakes the subprocess boundary (``peripheral_adapters.run_script``),
+Every test fakes the subprocess boundary (``_adapter_base.run_script``),
 so no real DPF or Workbench server is started here.
 """
 
@@ -14,18 +14,18 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from pyfluent_mcp_compat.peripheral_adapters import (
+from pyfluent_mcp_compat._adapter_base import (
     DPF_INTERPRETER_ENV,
     PLOT_INTERPRETER_ENV,
     RESULT_MARKER,
     WORKBENCH_INTERPRETER_ENV,
     ScriptRun,
-    dpf_probe_results_tool,
     parse_child_result,
-    render_xy_plot_tool,
     run_script,
-    workbench_status_tool,
 )
+from pyfluent_mcp_compat.adapter_dpf import dpf_probe_results_tool
+from pyfluent_mcp_compat.adapter_plot import render_xy_plot_tool
+from pyfluent_mcp_compat.adapter_workbench import workbench_status_tool
 from pyfluent_mcp_compat.tools import companion_domain_tools
 
 _RUN = "pyfluent_mcp_compat._adapter_base.run_script"

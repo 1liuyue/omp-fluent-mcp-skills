@@ -74,6 +74,48 @@ def run_lock(run_dir: str | Path) -> threading.RLock:
 
 
 @contextlib.contextmanager
+def exclusive_file_lock(lock_path: str | Path) -> Iterator[None]:
+    """Serialize threads and processes through a dedicated lock file."""
+    resolved = Path(lock_path).expanduser().resolve()
+    resolved.parent.mkdir(parents=True, exist_ok=True)
+    with run_lock(resolved):
+        depths = getattr(_LOCK_DEPTH, "files", None)
+        if depths is None:
+            depths = _LOCK_DEPTH.files = {}
+        key = str(resolved)
+        if depths.get(key):
+            depths[key] += 1
+            try:
+                yield
+            finally:
+                depths[key] -= 1
+            return
+        depths[key] = 1
+        try:
+            with resolved.open("a+b") as handle:
+                handle.seek(0, os.SEEK_END)
+                if handle.tell() == 0:
+                    handle.write(b"\0")
+                    handle.flush()
+                    os.fsync(handle.fileno())
+                handle.seek(0)
+                if _msvcrt is not None:
+                    _msvcrt.locking(handle.fileno(), _msvcrt.LK_LOCK, 1)
+                elif _fcntl is not None:
+                    _fcntl.flock(handle.fileno(), _fcntl.LOCK_EX)
+                try:
+                    yield
+                finally:
+                    handle.seek(0)
+                    if _msvcrt is not None:
+                        _msvcrt.locking(handle.fileno(), _msvcrt.LK_UNLCK, 1)
+                    elif _fcntl is not None:
+                        _fcntl.flock(handle.fileno(), _fcntl.LOCK_UN)
+        finally:
+            depths[key] -= 1
+
+
+@contextlib.contextmanager
 def _exclusive_run_lock(run_dir: Path) -> Iterator[None]:
     """Serialize producers in different processes through a run-owned lock file.
 
@@ -84,26 +126,8 @@ def _exclusive_run_lock(run_dir: Path) -> Iterator[None]:
     if not evidence.is_dir():
         yield
         return
-    lock_path = evidence / ".run.lock"
-    with lock_path.open("a+b") as handle:
-        handle.seek(0, os.SEEK_END)
-        if handle.tell() == 0:
-            handle.write(b"\0")
-            handle.flush()
-            os.fsync(handle.fileno())
-        handle.seek(0)
-        if _msvcrt is not None:
-            _msvcrt.locking(handle.fileno(), _msvcrt.LK_LOCK, 1)
-        elif _fcntl is not None:
-            _fcntl.flock(handle.fileno(), _fcntl.LOCK_EX)
-        try:
-            yield
-        finally:
-            handle.seek(0)
-            if _msvcrt is not None:
-                _msvcrt.locking(handle.fileno(), _msvcrt.LK_UNLCK, 1)
-            elif _fcntl is not None:
-                _fcntl.flock(handle.fileno(), _fcntl.LOCK_UN)
+    with exclusive_file_lock(evidence / ".run.lock"):
+        yield
 
 
 @contextlib.contextmanager
@@ -419,18 +443,7 @@ class RunLayout:
             return copied
 
 
-def _utc_now() -> str:
-    from datetime import datetime, timezone
-    return datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
-
-
-def _sha256_file(path: Path) -> str:
-    import hashlib
-    digest = hashlib.sha256()
-    with path.open("rb") as handle:
-        for chunk in iter(lambda: handle.read(1024 * 1024), b""):
-            digest.update(chunk)
-    return digest.hexdigest()
+from ._primitives import sha256_file as _sha256_file, utc_now as _utc_now
 
 
 def find_run_root(path: str | Path) -> Path | None:
@@ -1032,8 +1045,9 @@ class RunArtifactStore:
 
             locator = f"raw/{rid}.json"
             physical = self.path_for(locator)
+            existed_before = physical.exists()
             duplicate = False
-            if physical.exists():
+            if existed_before:
                 if (
                     not physical.is_file()
                     or (
@@ -1050,30 +1064,53 @@ class RunArtifactStore:
                 duplicate = True
             _atomic_write_bytes(physical, data)
 
-            physical_rel = physical.relative_to(self.run_dir).as_posix()
-            effective_producer = producer or tool
-            output_entry: dict[str, Any] = {
-                "kind": "report",
-                "path": physical_rel,
-                "producer": effective_producer,
-                "sources": list(sources),
-                "metric_ids": list(metric_ids),
-                "units": units,
-                "inspected": False,
-            }
-            self._persist_output(output_entry)
-            self._outputs.append(output_entry)
-            entry = self.layout.register_artifact(
-                rid,
-                locator,
-                kind="receipt",
-                step=step,
-                producer=effective_producer,
-                sources=sources,
-                inspected=False,
-                version=self.layout.current_version,
-                identity=artifact_identity(locator, "receipt"),
-            )
+            outputs_path = self.layout.control_path("outputs.json")
+            outputs_existed = outputs_path.exists()
+            outputs_prev = outputs_path.read_bytes() if outputs_existed else None
+            outputs_len = len(self._outputs)
+            outputs_written = False
+            try:
+                physical_rel = physical.relative_to(self.run_dir).as_posix()
+                effective_producer = producer or tool
+                output_entry: dict[str, Any] = {
+                    "kind": "report",
+                    "path": physical_rel,
+                    "producer": effective_producer,
+                    "sources": list(sources),
+                    "metric_ids": list(metric_ids),
+                    "units": units,
+                    "inspected": False,
+                }
+                self._persist_output(output_entry)
+                outputs_written = True
+                self._outputs.append(output_entry)
+                entry = self.layout.register_artifact(
+                    rid,
+                    locator,
+                    kind="receipt",
+                    step=step,
+                    producer=effective_producer,
+                    sources=sources,
+                    inspected=False,
+                    version=self.layout.current_version,
+                    identity=artifact_identity(locator, "receipt"),
+                )
+            except BaseException:
+                if outputs_written:
+                    del self._outputs[outputs_len:]
+                    try:
+                        if outputs_existed and outputs_prev is not None:
+                            _atomic_write_bytes(outputs_path, outputs_prev)
+                        elif not outputs_existed:
+                            outputs_path.unlink(missing_ok=True)
+                    except OSError:
+                        pass
+                if not existed_before:
+                    try:
+                        physical.unlink(missing_ok=True)
+                    except OSError:
+                        pass
+                raise
             return {
                 "receipt_id": rid,
                 "canonical_id": rid,

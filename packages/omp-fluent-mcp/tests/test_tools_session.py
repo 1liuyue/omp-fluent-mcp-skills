@@ -31,7 +31,7 @@ class SessionToolWrapperTests(unittest.IsolatedAsyncioTestCase):
         )
         await resilient_control_tool(backend, action="status")
         backend.resilient_control.assert_awaited_once_with(
-            action="status", name=None, timeout=None, clear_events=False, resync=True
+            action="status", name=None, timeout=None, clear_events=False, resync=False
         )
 
 
@@ -192,12 +192,36 @@ class ResilientBackendTests(unittest.IsolatedAsyncioTestCase):
         backend._solver = SimpleNamespace(resilient=resilient)
         with patch("ansys.fluent.core.resilient.is_resilient", return_value=True):
             result = await backend.resilient_control(
-                action="wait_for_standbys", timeout=5
+                action="wait_for_standbys", timeout=5, resync=True
             )
         self.assertTrue(result["in_sync"])
         self.assertTrue(result["ready_for_failover"])
         self.assertEqual(result["resync"]["checkpoint"]["name"], "auto-resync")
         self.assertEqual(resilient.checkpoint_name, "auto-resync")
+
+    async def test_wait_for_standbys_default_does_not_checkpoint(self):
+        backend = CompatPyFluentBackend()
+
+        class _Resilient:
+            def __init__(self):
+                self.checkpoint_calls = 0
+
+            def wait_for_standbys(self, timeout=None):
+                return False
+
+            def checkpoint(self, name):
+                self.checkpoint_calls += 1
+                return SimpleNamespace(to_dict=lambda: {"name": name})
+
+        resilient = _Resilient()
+        backend._solver = SimpleNamespace(resilient=resilient)
+        with patch("ansys.fluent.core.resilient.is_resilient", return_value=True):
+            result = await backend.resilient_control(
+                action="wait_for_standbys", timeout=5
+            )
+        self.assertFalse(result["in_sync"])
+        self.assertIsNone(result["resync"])
+        self.assertEqual(resilient.checkpoint_calls, 0)
 
     async def test_action_requires_resilient_mode(self):
         backend = self._backend()

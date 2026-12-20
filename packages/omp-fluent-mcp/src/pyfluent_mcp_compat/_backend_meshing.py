@@ -31,15 +31,7 @@ from .error_receipt import error_envelope, recovery_directive
 from .upstream import arm_solver_adoption, is_detached
 
 
-def _path_probe_error(exc: BaseException) -> dict[str, Any]:
-    return {
-        "type": type(exc).__name__,
-        "message": str(exc),
-        "error_code": "path_probe_failed",
-        "error_class": "probe",
-        "exists": None,
-        "is_active": None,
-    }
+from ._helpers import path_probe_error as _path_probe_error
 
 
 class MeshingParametricMixin:

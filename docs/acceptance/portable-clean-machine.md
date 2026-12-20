@@ -119,7 +119,7 @@ set OMP_LIVE_FLUENT=1
 
 - CI `.github/workflows/guardrails.yml`：`static` 与 `offline-tests` 两个 job 均通过（PR #43/#44 之后）。
 - 本地静态门禁：`scripts/check_all.py --group static --fast` → **9/9 PASS**（`demo/` 已安置原根目录素材，`layout-audit` 通过）。
-- 本地离线契约测试（干净 venv 无第三方依赖）：`tests/test_scenario_dsl.py`、`tests/test_workspace_tools.py`、`tests/test_preflight_resolution.py`、`packages/omp-fluent-mcp/tests/test_package_isolation.py`、`packages/omp-fluent-mcp/tests/test_light_audit.py`、`packages/omp-fluent-mcp/tests/test_setting_probe.py`、`tests/test_skills_pack_contract.py`、`tests/test_demo_stack_small.py`。
+- 本地离线契约测试（干净 venv 无第三方依赖）：`tests/test_workspace_tools.py`、`tests/test_preflight_resolution.py`、`packages/omp-fluent-mcp/tests/test_package_isolation.py`、`packages/omp-fluent-mcp/tests/test_light_audit.py`、`tests/test_skills_pack_contract.py`、`tests/test_demo_stack_small.py`。
 - `verify_recovery.py`：864/864 cases PASS。
 - 新增/更新的演示与测试：`demo/examples/stack_small_1to50.json`、`demo/scripts/stack_small_cfd.py`、`demo/scripts/stack_small_model.py`、`demo/scripts/freecad_mcp.py`、`demo/scripts/export_results.py`、`tests/test_demo_stack_small.py`、`tests/test_live_mcp_smoke.py`、`packages/omp-fluent-mcp/tests/test_run_code_error_semantics.py`。
 - 可移植快照：`demo/scripts/export_results.py <run_dir>` 把 run 的 derived summary 复制到 `demo/results/` 并把仓库内绝对路径改写为相对路径；`tests/test_demo_stack_small.py::test_committed_snapshots_have_no_machine_paths` 锁定入库快照与 `demo/inputs/test.md` 不含本机绝对路径（运行 summary 本身保留绝对路径作为证据）。

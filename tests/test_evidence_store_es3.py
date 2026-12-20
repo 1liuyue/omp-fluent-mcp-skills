@@ -27,12 +27,12 @@ from omp_platform.evidence_io import (  # noqa: E402
     resolve_result_output_dir,
 )
 from omp_platform.recovery_state_machine import evaluate_recovery_step  # noqa: E402
-from pyfluent_mcp_compat.peripheral_adapters import (  # noqa: E402
+from pyfluent_mcp_compat._adapter_base import (  # noqa: E402
     RESULT_MARKER,
     ScriptRun,
     VIZ_WORKER_ENV,
-    render_case_figure_tool,
 )
+from pyfluent_mcp_compat.adapter_viz import render_case_figure_tool  # noqa: E402
 
 _RUN = "pyfluent_mcp_compat._adapter_base.run_script"
 _HEALTHY_TRN = """iter continuity x-velocity
