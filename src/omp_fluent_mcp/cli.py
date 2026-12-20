@@ -22,7 +22,7 @@ from omp_platform.project import (
     promote_geometry,
 )
 from omp_platform.store import RunStore
-from omp_platform.verdicts import MECHANICAL_MAX_VERDICT
+from omp_platform.verdicts import MECHANICAL_MAX_VERDICT, Verdict
 from pyfluent_mcp_compat.profile import generate_profile, profile_status, verify_profile
 from pyfluent_mcp_compat.server import OmpMcpServer
 
@@ -239,6 +239,24 @@ def build_parser() -> argparse.ArgumentParser:
     p_ga.add_argument("--nonce", required=True)
     p_ga.add_argument("--grantor", required=True)
 
+    p_gate = sub.add_parser("gate", help="Out-of-band human gate sign-off (including Physical PASS).")
+    gate_sub = p_gate.add_subparsers(dest="gate_cmd", required=True)
+    p_gate_app = gate_sub.add_parser("approve", help="Issue an out-of-band gate verdict (including Physical PASS).")
+    p_gate_app.add_argument("run_dir", type=Path)
+    p_gate_app.add_argument("--gate", required=True, dest="gate_id")
+    p_gate_app.add_argument(
+        "--verdict",
+        choices=(
+            Verdict.PASS.value,
+            Verdict.EVIDENCE_COMPLETE.value,
+            Verdict.FAIL.value,
+            Verdict.FAIL_ACCEPTED.value,
+        ),
+        required=True,
+    )
+    p_gate_app.add_argument("--reviewer", required=True)
+    p_gate_app.add_argument("--reason", required=True)
+
     p_rec = sub.add_parser("recover-tx", help="Explicitly reconcile an unknown-interrupted transaction.")
     p_rec.add_argument("run_dir", type=Path)
     p_rec.add_argument("--tx", required=True)
@@ -403,6 +421,16 @@ def main(argv: Sequence[str] | None = None) -> int:
         return 1
     if args.command == "grant" and args.grant_cmd == "approve":
         res = RunStore(args.run_dir).approve_grant_oob(nonce=args.nonce, grantor=args.grantor)
+        print(json.dumps(res, ensure_ascii=False, indent=2))
+        return 0
+    if args.command == "gate" and args.gate_cmd == "approve":
+        verdict_enum = Verdict(args.verdict)
+        res = RunStore(args.run_dir).set_gate(
+            gate_id=args.gate_id,
+            verdict=verdict_enum,
+            reason=f"[oob-reviewer:{args.reviewer.strip()}] {args.reason.strip()}",
+            allow_physical_pass=True,
+        )
         print(json.dumps(res, ensure_ascii=False, indent=2))
         return 0
     if args.command == "recover-tx":

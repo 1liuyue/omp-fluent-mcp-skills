@@ -413,6 +413,7 @@ TOOL_CATALOG: tuple[ToolSpec, ...] = (
                 "figure_id": {"type": "string"},
                 "backend": {"type": "string", "enum": ["auto", "pyvista", "paraview"]},
                 "template": {"type": "string"},
+                "preset": {"type": "string", "enum": ["thesis-cn", "sci-double-col", "sci-single-col", "slide-16x9"]},
             },
             ("run_dir", "figure_id"),
         ),

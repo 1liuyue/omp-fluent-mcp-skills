@@ -104,6 +104,39 @@ class TestP4Mcp29ToolsAndProfile(unittest.TestCase):
             self.assertEqual(ok_ec["status"], "ok")
             self.assertEqual(ok_ec["gate"]["verdict"], Verdict.EVIDENCE_COMPLETE.value)
 
+            # Out-of-band CLI gate approve CAN issue Physical PASS
+            rc_pass = cli_main(
+                [
+                    "gate",
+                    "approve",
+                    str(run_dir),
+                    "--gate",
+                    "delivery",
+                    "--verdict",
+                    Verdict.PASS.value,
+                    "--reviewer",
+                    "lead-engineer",
+                    "--reason",
+                    "physical checks verified",
+                ]
+            )
+            self.assertEqual(rc_pass, 0)
+            gates_after = {g["gate_id"]: g["verdict"] for g in RunStore(run_dir).list_gates()}
+            self.assertEqual(gates_after["delivery"], Verdict.PASS.value)
+
+            # figure_render accepts preset parameter cleanly
+            fr = srv.call_tool(
+                "figure_render",
+                {
+                    "run_dir": str(run_dir),
+                    "figure_id": "fig_demo",
+                    "template": "geometry_locator_sections",
+                    "preset": "sci-double-col",
+                    "backend": "auto",
+                },
+            )
+            self.assertIn(fr["status"], {"unavailable", "recipe_ready"})
+
             # L5 distill_pitfall refuses non-candidates directory
             bad_dp = srv.call_tool(
                 "distill_pitfall",

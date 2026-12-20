@@ -465,11 +465,13 @@ class OmpMcpServer:
                 return {"status": "error", "error_code": "run_not_found", "message": "Run not initialized"}
             backend = str(args.get("backend", "auto")).strip().lower()
             template = str(args.get("template") or "contour_2d")
+            preset = str(args.get("preset") or "thesis-cn")
             return render_figure_contract(
                 store.run_dir,
                 figure_id=str(args["figure_id"]),
                 template=template,
                 backend=backend,
+                preset=preset,
             )
 
         if name == "figure_audit":
