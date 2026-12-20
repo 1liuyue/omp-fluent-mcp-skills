@@ -44,6 +44,15 @@ def check_image_content(
             "reason": "empty_roi_region",
         }
 
+    non_finite_count = int((~np.isfinite(region)).sum())
+    if non_finite_count > 0:
+        return {
+            "verdict": Verdict.FAIL.value,
+            "reason": "non_finite_pixels",
+            "roi_checked": roi_box is not None,
+            "non_finite_count": non_finite_count,
+        }
+
     channel_std = region.std(axis=(0, 1))
     dynamic_range = np.ptp(region, axis=(0, 1))
     max_range = float(np.max(dynamic_range))
@@ -81,30 +90,36 @@ def check_text_bbox_collisions(
     """
     collisions: list[dict[str, Any]] = []
     clipped: list[dict[str, Any]] = []
+    invalid_boxes: list[dict[str, Any]] = []
 
     items = list(bboxes)
+    valid_items: list[tuple[int, str, float, float, float, float]] = []
     for idx, b in enumerate(items):
+        label = str(b.get("label", f"box_{idx}"))
         x0, y0, x1, y1 = float(b["x0"]), float(b["y0"]), float(b["x1"]), float(b["y1"])
+        if not (all(math.isfinite(v) for v in (x0, y0, x1, y1)) and x0 < x1 and y0 < y1):
+            invalid_boxes.append({"label": label, "bbox": [x0, y0, x1, y1]})
+            continue
+        valid_items.append((idx, label, x0, y0, x1, y1))
         if canvas_size is not None:
             cw, ch = float(canvas_size[0]), float(canvas_size[1])
             if x0 < 0.0 or y0 < 0.0 or x1 > cw or y1 > ch:
-                clipped.append({"label": b.get("label", f"box_{idx}"), "bbox": [x0, y0, x1, y1]})
+                clipped.append({"label": label, "bbox": [x0, y0, x1, y1]})
 
-        for j in range(idx + 1, len(items)):
-            other = items[j]
-            ox0, oy0, ox1, oy1 = float(other["x0"]), float(other["y0"]), float(other["x1"]), float(other["y1"])
+    for pos, (_idx, lbl, x0, y0, x1, y1) in enumerate(valid_items):
+        for _j, other_lbl, ox0, oy0, ox1, oy1 in valid_items[pos + 1 :]:
             inter_w = min(x1, ox1) - max(x0, ox0)
             inter_h = min(y1, oy1) - max(y0, oy0)
             if inter_w > 0.0 and inter_h > 0.0:
                 collisions.append(
                     {
-                        "a": b.get("label", f"box_{idx}"),
-                        "b": other.get("label", f"box_{j}"),
+                        "a": lbl,
+                        "b": other_lbl,
                         "overlap_area": round(inter_w * inter_h, 4),
                     }
                 )
 
-    verdict = Verdict.FAIL if (collisions or clipped) else MECHANICAL_MAX_VERDICT
+    verdict = Verdict.FAIL if (collisions or clipped or invalid_boxes) else MECHANICAL_MAX_VERDICT
     return {
         "verdict": verdict.value,
         "checked_boxes": len(items),
@@ -112,6 +127,8 @@ def check_text_bbox_collisions(
         "collisions": collisions,
         "clipped_count": len(clipped),
         "clipped": clipped,
+        "invalid_count": len(invalid_boxes),
+        "invalid_boxes": invalid_boxes,
     }
 
 

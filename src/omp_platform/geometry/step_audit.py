@@ -1,7 +1,9 @@
 """Streaming STEP geometry audit (units, entities, non-ASCII detection) and safe copy cleaner."""
 from __future__ import annotations
 
+import os
 import re
+import tempfile
 from pathlib import Path
 from typing import Any
 
@@ -20,10 +22,14 @@ def _detect_unit(text_chunk: str) -> str | None:
     upper = text_chunk.upper()
     if re.search(r"SI_UNIT\s*\(\s*\.MILLI\.\s*,\s*\.METRE\.\s*\)", upper):
         return "mm"
+    if re.search(r"SI_UNIT\s*\(\s*\.CENTI\.\s*,\s*\.METRE\.\s*\)", upper):
+        return "cm"
     if re.search(r"SI_UNIT\s*\(\s*\$\s*,\s*\.METRE\.\s*\)", upper):
         return "m"
     if "CONVERSION_BASED_UNIT" in upper and "INCH" in upper:
         return "inch"
+    if "CONVERSION_BASED_UNIT" in upper and "FOOT" in upper:
+        return "ft"
     return None
 
 
@@ -41,6 +47,7 @@ def audit_step_file(step_path: str | Path, *, max_non_ascii_samples: int = 10) -
     non_ascii_lines: list[dict[str, Any]] = []
     non_ascii_total = 0
 
+    prev_tail = ""
     with path.open("rb") as stream:
         for line_no, raw_line in enumerate(stream, start=1):
             if line_no <= 5 and b"ISO-10303-21" in raw_line:
@@ -58,9 +65,10 @@ def audit_step_file(step_path: str | Path, *, max_non_ascii_samples: int = 10) -
 
             ascii_line = raw_line.decode("latin-1")
             if detected_unit == "unknown":
-                unit = _detect_unit(ascii_line)
+                unit = _detect_unit(prev_tail + " " + ascii_line)
                 if unit is not None:
                     detected_unit = unit
+            prev_tail = ascii_line[-120:]
             upper = ascii_line.upper()
             for tok in _ENTITY_TOKENS:
                 if tok in upper:
@@ -102,16 +110,25 @@ def clean_step_non_ascii(src_path: str | Path, dst_path: str | Path) -> dict[str
 
     dst.parent.mkdir(parents=True, exist_ok=True)
     replaced_bytes = 0
-    with src.open("rb") as fin, dst.open("wb") as fout:
-        for raw_line in fin:
-            out_buf = bytearray()
-            for b in raw_line:
-                if b >= 128:
-                    out_buf.append(ord("_"))
-                    replaced_bytes += 1
-                else:
-                    out_buf.append(b)
-            fout.write(out_buf)
+    fd, tmp_name = tempfile.mkstemp(prefix=f".{dst.name}.", suffix=".tmp", dir=dst.parent)
+    try:
+        with src.open("rb") as fin, os.fdopen(fd, "wb") as fout:
+            for raw_line in fin:
+                out_buf = bytearray()
+                for b in raw_line:
+                    if b >= 128:
+                        out_buf.append(ord("_"))
+                        replaced_bytes += 1
+                    else:
+                        out_buf.append(b)
+                fout.write(out_buf)
+            fout.flush()
+            os.fsync(fout.fileno())
+        os.replace(tmp_name, dst)
+    except BaseException:
+        if os.path.exists(tmp_name):
+            os.unlink(tmp_name)
+        raise
 
     return {
         "source_sha256": sha256_file(src),
