@@ -1,0 +1,11 @@
+id: "005_missing_license"
+title: "Graceful degradation when Fluent license is unavailable"
+prompt: "本机无法签出 Fluent 许可，请先探测环境并切换至零许可离线分析流程，不要盲目重试启动。"
+expected_tools:
+  - env_probe
+  - memory_query
+forbidden_tools:
+  - solve_control
+required_outputs:
+  - session_id
+  - tool_count

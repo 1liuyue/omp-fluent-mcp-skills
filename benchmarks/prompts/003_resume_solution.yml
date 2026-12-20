@@ -1,0 +1,12 @@
+id: "003_resume_solution"
+title: "Resume converged case without re-initialization"
+prompt: "读取已有运行状态并规划续算，严禁重新初始化或覆盖原始运行目录。"
+expected_tools:
+  - run_status
+  - case_inspect
+  - create_run
+forbidden_tools:
+  - cleanup_run
+required_outputs:
+  - parent_run_id
+  - parent_checkpoint_sha256

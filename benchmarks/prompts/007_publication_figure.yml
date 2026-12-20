@@ -1,0 +1,11 @@
+id: "007_publication_figure"
+title: "Composite figure recipe and deterministic QC"
+prompt: "按 thesis-cn 预设生成多截面组合图配方与 figure_manifest.json，并审计图件哈希与色标覆盖。"
+expected_tools:
+  - figure_render
+  - figure_audit
+forbidden_tools:
+  - solve_control
+required_outputs:
+  - manifest_path
+  - shared_colorbar_range

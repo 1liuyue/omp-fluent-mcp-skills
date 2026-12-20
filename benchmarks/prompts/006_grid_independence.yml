@@ -1,0 +1,11 @@
+id: "006_grid_independence"
+title: "Strict 3-grid GCI audit (1 <= p <= 2)"
+prompt: "对粗、中、细三套网格结果计算 GCI；若出现振荡或表观阶越界，诚实降级为 sensitivity_only。"
+expected_tools:
+  - validation_audit
+forbidden_tools:
+  - cfd_transaction
+required_outputs:
+  - mode
+  - verdict
+  - apparent_order_p

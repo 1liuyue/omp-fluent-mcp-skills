@@ -1,0 +1,11 @@
+id: "004_mesh_failure"
+title: "Reject negative cell volume before solver entry"
+prompt: "评估当前网格质量，如发现负体积单元立即阻断进入求解并给出修复建议。"
+expected_tools:
+  - mesh_audit
+  - recovery_diagnose
+forbidden_tools:
+  - solve_control
+required_outputs:
+  - overall_verdict
+  - min_cell_volume

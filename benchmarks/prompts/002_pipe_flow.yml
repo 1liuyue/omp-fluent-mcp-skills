@@ -1,0 +1,13 @@
+id: "002_pipe_flow"
+title: "Steady pipe flow scaling and setup preview"
+prompt: "计算该圆管工况的雷诺数与首层网格高度，并准备稳态求解计划，正式修改前先干跑预览。"
+expected_tools:
+  - physics_check
+  - memory_query
+  - cfd_transaction
+forbidden_tools:
+  - cleanup_run
+required_outputs:
+  - reynolds
+  - first_layer_height_m
+  - preview_sha256
