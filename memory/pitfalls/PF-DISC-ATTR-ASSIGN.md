@@ -25,4 +25,4 @@ solution.methods.discretization_scheme is a dict-like flobject in Fluent 24.2; d
 
 ## Verified Fix
 
-Use omp_platform.species_and_offline.set_discretization_schemes() or discretization_scheme.set_state({...}).
+Pass a mapping to `solution.methods.discretization_scheme.set_state({...})` instead of direct attribute assignment.

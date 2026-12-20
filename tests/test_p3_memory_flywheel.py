@@ -70,6 +70,44 @@ class TestP3MemoryAndFlywheel(unittest.TestCase):
             self.assertEqual(resolved["layer"], "user")
             self.assertIn("Strict user y+ body.", resolved["body"])
 
+            # Chained project -> user -> omp-public override resolves transparently
+            (proj_dir / "proj-yplus.md").write_text(
+                "---\n"
+                "id: project/demo/yplus-ultra\n"
+                "overrides: user/concepts/yplus-strict\n"
+                "kind: concept\n"
+                "title: Project ultra y+ policy\n"
+                "stage: [L2]\n"
+                "tags: [yplus]\n"
+                "summary: Project override requiring y+ <= 0.5.\n"
+                "applies_to: [all]\n"
+                "---\n\nUltra project y+ body.\n",
+                encoding="utf-8",
+            )
+            chained = MemoryStore(REPO_MEMORY, user_overlay=user_dir, project_overlay=proj_dir, project_slug="demo")
+            res_chain = chained.read_l2("omp-public/concepts/yplus-wall-treatment")
+            self.assertEqual(res_chain["id"], "project/demo/yplus-ultra")
+            self.assertEqual(res_chain["layer"], "project")
+            (proj_dir / "proj-yplus.md").unlink()
+
+            # Invalid stage enum rejected
+            (proj_dir / "bad-stage.md").write_text(
+                "---\n"
+                "id: project/demo/bad-stage\n"
+                "kind: concept\n"
+                "title: Bad stage\n"
+                "stage: [L9]\n"
+                "tags: [test]\n"
+                "summary: Invalid stage.\n"
+                "applies_to: [all]\n"
+                "---\n\nBody.\n",
+                encoding="utf-8",
+            )
+            with self.assertRaises(MemoryError) as st_ctx:
+                MemoryStore(REPO_MEMORY, project_overlay=proj_dir, project_slug="demo")
+            self.assertEqual(st_ctx.exception.code, "invalid_stage")
+            (proj_dir / "bad-stage.md").unlink()
+
             # Dangling override must fail closed
             (proj_dir / "bad-override.md").write_text(
                 "---\n"
@@ -141,6 +179,19 @@ class TestP3MemoryAndFlywheel(unittest.TestCase):
                 evidence_ref="run-001/tx-004",
             )
             self.assertEqual(distilled["status"], "quarantined")
+            # Second distillation with same title/error_code does not overwrite first candidate
+            distilled2 = distill_candidate(
+                candidates_dir=cand_dir,
+                title="Coupled pseudo-transient oscillation",
+                solver_type="pressure-based",
+                turbulence="sst-k-omega",
+                error_code="CONTINUITY_OSC",
+                symptom_pattern="continuity.*oscillat",
+                minimal_fix="Second fix.",
+                verified_result="Second verified.",
+                evidence_ref="run-002/tx-001",
+            )
+            self.assertNotEqual(distilled["candidate_path"], distilled2["candidate_path"])
             store_before = MemoryStore(mem_root)
             self.assertEqual(store_before.recall_pitfalls(error_code="CONTINUITY_OSC"), [])
 

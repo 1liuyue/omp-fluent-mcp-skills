@@ -25,4 +25,4 @@ Assigning a Python list directly to mixture.species.volumetric_species triggers 
 
 ## Verified Fix
 
-Use omp_platform.species_and_offline.configure_two_species_mixture() or TUI define.materials.change_create(..., 'yes', '2', sp0, bulk, '0', '0', 'no', 'no', 'no', 'no', 'no', 'no'), then switch density to volume-weighted-mixing-law and disable auto-enabled energy.
+Use TUI `define.materials.change_create(..., 'yes', '2', sp0, bulk, '0', '0', 'no', 'no', 'no', 'no', 'no', 'no')`, then switch density to `volume-weighted-mixing-law` and disable auto-enabled energy if isothermal.

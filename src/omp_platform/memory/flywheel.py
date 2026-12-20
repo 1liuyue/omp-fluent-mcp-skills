@@ -17,6 +17,7 @@ _PITFALL_ID_RE = re.compile(r"^PF-[A-Z0-9]+(?:-[A-Z0-9]+)+$")
 _SENSITIVE_PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = (
     ("windows_abs_path", re.compile(r"(?<![A-Za-z0-9])[A-Za-z]:\\[^\s\"'`]+")),
     ("unc_path", re.compile(r"(?<!:)\\\\[A-Za-z0-9_.-]+\\[^\s\"'`]+")),
+    ("project_slug_ref", re.compile(r"\bprojects(?:/|\\)(?!_template\b|<slug>\b|\*)[A-Za-z0-9_.-]+")),
     ("license_endpoint", re.compile(r"\b\d{2,5}@[A-Za-z0-9._-]+\.[A-Za-z]{2,}\b")),
     ("server_info_ref", re.compile(r"(?i)\bserver[-_]?info\.(txt|json|dat|log)\b")),
 )
@@ -78,10 +79,15 @@ def distill_candidate(
     cand_dir = Path(candidates_dir).resolve()
     cand_dir.mkdir(parents=True, exist_ok=True)
     out_path = cand_dir / f"{slug}.md"
+    suffix = 2
+    while out_path.exists():
+        out_path = cand_dir / f"{slug}-{suffix}.md"
+        suffix += 1
+    final_slug = out_path.stem
 
     summary = f"{error_code} ({solver_type}/{turbulence}): {minimal_fix}"[:200]
     frontmatter = {
-        "id": f"candidate/pitfalls/{slug}",
+        "id": f"candidate/pitfalls/{final_slug}",
         "kind": "candidate",
         "title": title.strip(),
         "stage": list(stage),

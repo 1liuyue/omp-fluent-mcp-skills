@@ -26,4 +26,4 @@ vtkFLUENTCFFReader scrambles 2D (N, n_species) SV_Y arrays in Fluent .dat.h5 fil
 
 ## Verified Fix
 
-Read results/1/phase-1/cells/SV_Y/1[:, species_index] directly via omp_platform.species_and_offline.read_h5_species_mass_fraction() using h5py.
+Read `results/1/phase-1/cells/SV_Y/1[:, species_index]` directly from `.dat.h5` via `h5py` instead of `vtkFLUENTCFFReader`.

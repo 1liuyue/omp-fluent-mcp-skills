@@ -12,6 +12,7 @@ _REQUIRED_FIELDS = ("id", "kind", "title", "stage", "tags", "summary", "applies_
 _ALLOWED_KINDS = frozenset(
     {"concept", "preset", "selector", "heuristic", "recipe", "contract", "pitfall", "candidate"}
 )
+_ALLOWED_STAGES = frozenset({"L0", "L1", "L2", "L3", "L4", "L5", "all"})
 
 
 class MemoryError(ValueError):
@@ -93,7 +94,10 @@ def parse_memory_card(path: str | Path, *, layer: str = "canonical") -> MemoryCa
     if len(parts) < 3:
         raise MemoryError("unterminated_frontmatter", f"Card {p.name} has unterminated YAML frontmatter.")
 
-    raw_meta = yaml.safe_load(parts[1])
+    try:
+        raw_meta = yaml.safe_load(parts[1])
+    except yaml.YAMLError as exc:
+        raise MemoryError("invalid_yaml", f"Card {p.name} has invalid YAML frontmatter: {exc}") from exc
     if not isinstance(raw_meta, dict):
         raise MemoryError("invalid_frontmatter", f"Card {p.name} YAML frontmatter must be a mapping.")
 
@@ -105,6 +109,11 @@ def parse_memory_card(path: str | Path, *, layer: str = "canonical") -> MemoryCa
     kind = str(raw_meta["kind"]).strip().lower()
     if kind not in _ALLOWED_KINDS:
         raise MemoryError("invalid_kind", f"Card {card_id!r} has unsupported kind {kind!r}.")
+
+    stages = _as_str_tuple(raw_meta["stage"], "stage")
+    bad_stages = [s for s in stages if s not in _ALLOWED_STAGES]
+    if not stages or bad_stages:
+        raise MemoryError("invalid_stage", f"Card {card_id!r} has unsupported stage values: {bad_stages!r}.")
 
     known = {
         "id",
@@ -129,7 +138,7 @@ def parse_memory_card(path: str | Path, *, layer: str = "canonical") -> MemoryCa
         id=card_id,
         kind=kind,
         title=str(raw_meta["title"]).strip(),
-        stage=_as_str_tuple(raw_meta["stage"], "stage"),
+        stage=stages,
         tags=_as_str_tuple(raw_meta["tags"], "tags"),
         summary=str(raw_meta["summary"]).strip(),
         applies_to=_as_str_tuple(raw_meta["applies_to"], "applies_to"),
@@ -245,11 +254,15 @@ class MemoryStore:
             seen_in_layer.add(card.id)
             cards[card.id] = card
             if card.overrides:
-                if card.overrides not in effective:
+                if card.overrides not in effective and card.overrides not in cards:
                     raise MemoryError(
                         "dangling_override",
                         f"Card {card.id!r} declares overrides={card.overrides!r}, which does not exist upstream.",
                     )
+                # Update direct target and any upstream canonical alias currently pointing to card.overrides
+                for key, current in list(effective.items()):
+                    if key == card.overrides or current.id == card.overrides:
+                        effective[key] = card
                 effective[card.overrides] = card
             else:
                 effective[card.id] = card

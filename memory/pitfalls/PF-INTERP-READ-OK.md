@@ -26,4 +26,4 @@ Calling tui.file.interpolate.read_data(path) after initialization fails on the o
 
 ## Verified Fix
 
-Use omp_platform.species_and_offline.read_interpolation_strict(session, ip_path) which passes ('ok', str(path)) and fails loudly on error.
+Pass explicit overwrite confirmation `tui.file.interpolate.read_data('ok', str(ip_path))` and fail loudly on any TUI error instead of silently falling back to a cold solve.
