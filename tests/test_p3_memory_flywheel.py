@@ -13,16 +13,20 @@ REPO_MEMORY = ROOT / "memory"
 
 
 class TestP3MemoryAndFlywheel(unittest.TestCase):
-    def test_canonical_repo_memory_loads_all_28_pitfalls_and_concepts(self) -> None:
+    def test_canonical_repo_memory_loads_all_30_pitfalls_and_concepts(self) -> None:
         store = MemoryStore(REPO_MEMORY)
         l0 = store.build_l0_index()
         pitfalls = [item for item in l0 if item["kind"] == "pitfall"]
-        self.assertEqual(len(pitfalls), 28)
-        self.assertGreaterEqual(len(l0), 38)
+        self.assertEqual(len(pitfalls), 30)
+        self.assertGreaterEqual(len(l0), 50)
 
         # L1 recall by stage + query
         yplus_hits = store.recall_l1(stage="L2", query="y+", top_k=3)
         self.assertTrue(any(h["id"] == "omp-public/concepts/yplus-wall-treatment" for h in yplus_hits))
+
+        # New atomic concept recall (OWICS / Gauss-Jacobi ultrasonic quadrature)
+        owics_hits = store.recall_l1(stage="L4", query="OWICS Gauss-Jacobi", top_k=3)
+        self.assertTrue(any(h["id"] == "omp-public/concepts/ultrasonic-quadrature-weights" for h in owics_hits))
 
         # L2 read
         card = store.read_l2("omp-public/concepts/yplus-wall-treatment")
@@ -35,6 +39,18 @@ class TestP3MemoryAndFlywheel(unittest.TestCase):
         )
         self.assertEqual(len(pf_hits), 1)
         self.assertEqual(pf_hits[0]["id"], "omp-public/pitfalls/PF-FLUX-PM-BOUNDARIES")
+
+        pf_fd = store.recall_pitfalls(
+            error_text="AttributeError: 'LiveFieldData' object has no attribute 'get_surface_data'",
+            top_k=2,
+        )
+        self.assertEqual(pf_fd[0]["id"], "omp-public/pitfalls/PF-PYFLUENT-043-FIELD-DATA")
+
+        pf_rake = store.recall_pitfalls(
+            error_text="Value is not in range / Error Object: (2 1000)",
+            top_k=2,
+        )
+        self.assertEqual(pf_rake[0]["id"], "omp-public/pitfalls/PF-RAKE-POINTS-LIMIT-1000")
 
         pf_code = store.recall_pitfalls(
             code_snippet="task.arguments.set_state({'FileName': 'a.step'})",
