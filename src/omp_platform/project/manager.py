@@ -16,6 +16,7 @@ from omp_platform.tx import freeze_spec_snapshot
 from omp_platform.verdicts import MECHANICAL_MAX_VERDICT, Verdict
 
 _SLUG_RE = re.compile(r"^[a-z0-9][a-z0-9_-]{1,62}$")
+_RUN_ID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$")
 _INPUT_CATEGORIES = frozenset({"drawings", "geometry", "prompts", "reference"})
 
 
@@ -304,7 +305,12 @@ def promote_geometry(
 
     draft_hash = sha256_file(safe_draft)
     declared_hash = dim_data.get("draft_sha256")
-    if declared_hash is not None and str(declared_hash) != draft_hash:
+    if not isinstance(declared_hash, str) or not declared_hash.strip():
+        raise ProjectError(
+            "missing_draft_sha256",
+            "dimension-check.json must include a non-empty 'draft_sha256' bound to the signed draft.",
+        )
+    if declared_hash.strip() != draft_hash:
         raise ProjectError(
             "draft_hash_mismatch",
             f"Draft SHA-256 {draft_hash} does not match dimension-check draft_sha256 {declared_hash}.",
@@ -396,8 +402,8 @@ def init_project_run(
     runs_root = proj / "runs"
     runs_root.mkdir(parents=True, exist_ok=True)
 
-    rid = run_id or f"run-{datetime.now(timezone.utc).strftime('%Y%m%dT%H%M%SZ')}"
-    if "/" in rid or "\\" in rid or ".." in rid:
+    rid = run_id if run_id is not None else f"run-{datetime.now(timezone.utc).strftime('%Y%m%dT%H%M%SZ')}"
+    if not _RUN_ID_RE.match(rid) or ".." in rid:
         raise ProjectError("invalid_run_id", f"Invalid run_id: {rid!r}")
 
     run_dir = runs_root / rid

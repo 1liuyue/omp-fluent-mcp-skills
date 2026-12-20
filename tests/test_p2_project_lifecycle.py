@@ -84,6 +84,20 @@ class TestP2ProjectLifecycle(unittest.TestCase):
             promote_geometry(proj, draft, dimension_check_path=dim_check, operator="op-1")
         self.assertEqual(so_ctx.exception.code, "signoff_incomplete")
 
+        # Missing draft_sha256 -> rejected (hash binding is mandatory)
+        dim_check.write_text(
+            json.dumps(
+                {
+                    "ai_check": {"status": "verified"},
+                    "human_signoff": {"approved": True, "reviewer": "engineer-a"},
+                }
+            ),
+            encoding="utf-8",
+        )
+        with self.assertRaises(ProjectError) as mh_ctx:
+            promote_geometry(proj, draft, dimension_check_path=dim_check, operator="op-1")
+        self.assertEqual(mh_ctx.exception.code, "missing_draft_sha256")
+
         # Stale hash -> rejected
         dim_check.write_text(
             json.dumps(
@@ -217,6 +231,25 @@ class TestP2ProjectLifecycle(unittest.TestCase):
         self.assertEqual(rc2, 0)
         rc3 = cli_main(["inspect-artifacts", str(proj / "runs" / "run-001"), "--verify-hashes"])
         self.assertEqual(rc3, 0)
+
+        # Invalid run_id rejected
+        with self.assertRaises(ProjectError) as rid_ctx:
+            init_project_run(proj, run_id="bad:id*", decision="bad id")
+        self.assertEqual(rid_ctx.exception.code, "invalid_run_id")
+
+        # project.json operating_point.target_mass_flow_kg_s works seamlessly with SpecCompiler
+        from omp_platform.tx import precheck_transaction
+
+        spec_data = json.loads((proj / "project.json").read_text(encoding="utf-8"))
+        spec_data["operating_point"]["target_mass_flow_kg_s"] = 0.602
+        spec_data["operating_point"]["inlet_boundary"] = "inlet"
+        pre = precheck_transaction(
+            spec_data,
+            {"boundary": "inlet", "velocity_m_s": 10.0},
+            boundary_areas={"inlet": 0.1},
+        )
+        self.assertEqual(pre["overall_verdict"], Verdict.BLOCKED.value)
+        self.assertAlmostEqual(pre["repairs"][0]["suggested_value"], 5.0, places=5)
 
 
 if __name__ == "__main__":

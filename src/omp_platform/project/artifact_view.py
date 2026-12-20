@@ -100,7 +100,10 @@ class ArtifactView:
             parent_id = meta.get("parent_run_id")
             if not parent_id:
                 break
-            next_dir = runs_root / str(parent_id)
+            try:
+                next_dir = resolve_confined_path(runs_root / str(parent_id), [runs_root], must_exist=False)
+            except PathSecurityError:
+                break
             if not (next_dir / ".evidence" / "state.db").is_file():
                 break
             current_dir = next_dir

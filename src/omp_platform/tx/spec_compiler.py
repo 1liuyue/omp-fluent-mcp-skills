@@ -123,9 +123,13 @@ def precheck_transaction(
             "repairs": repairs,
         }
 
+    operating_point = spec.get("operating_point") if isinstance(spec.get("operating_point"), dict) else {}
+
     # 2. Mass-flow dimensional consistency check
     target_mdot = spec.get("target_mass_flow_kg_s")
-    inlet_name = patch.get("boundary") or spec.get("inlet_boundary")
+    if target_mdot is None:
+        target_mdot = operating_point.get("target_mass_flow_kg_s")
+    inlet_name = patch.get("boundary") or spec.get("inlet_boundary") or operating_point.get("inlet_boundary")
     velocity = patch.get("velocity_m_s")
     rho = patch.get("density_kg_m3", fluid.get("density_kg_m3"))
 
@@ -207,8 +211,15 @@ def precheck_transaction(
 
     # 3. Thermal heat-load consistency check
     target_q = spec.get("target_heat_load_w")
+    if target_q is None:
+        target_q = operating_point.get("target_heat_load_w")
     heat_flux = patch.get("heat_flux_w_m2")
-    thermal_boundary = patch.get("thermal_boundary") or patch.get("boundary") or spec.get("heated_boundary")
+    thermal_boundary = (
+        patch.get("thermal_boundary")
+        or patch.get("boundary")
+        or spec.get("heated_boundary")
+        or operating_point.get("heated_boundary")
+    )
 
     if target_q is not None or heat_flux is not None:
         if not is_thermal:

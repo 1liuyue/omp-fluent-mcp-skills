@@ -76,8 +76,8 @@ def cleanup_run(
 
     Default is `dry_run=True` (preview only).
     """
-    if keep_latest_checkpoints < 0:
-        raise CleanupError("invalid_keep_count", "keep_latest_checkpoints must be >= 0.")
+    if isinstance(keep_latest_checkpoints, bool) or keep_latest_checkpoints < 0:
+        raise CleanupError("invalid_keep_count", "keep_latest_checkpoints must be a non-negative integer.")
 
     store = RunStore(run_dir)
     if not store.db_path.is_file():
