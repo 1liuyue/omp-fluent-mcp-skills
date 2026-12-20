@@ -11,6 +11,8 @@ from unittest.mock import patch
 import numpy as np
 
 from omp_platform.post import load_cff_fields, read_cff_sv_y, reconstruct_cff_cell_centroids
+from omp_platform.store import RunStore
+from omp_platform.tx import SagaExecutor
 from pyfluent_mcp_compat.backends import (
     BackendUnavailableError,
     FakeFluentBackend,
@@ -174,6 +176,16 @@ class TestBackendArchitecture(unittest.TestCase):
             self.assertFalse(rb_bad["verified"])
             self.assertIn("hash mismatch", rb_bad["error"])
 
+            # Path traversal in checkpoint label must be rejected
+            with self.assertRaises(ValueError):
+                bk.checkpoint("../../outside")
+
+            # Parameter validation must happen BEFORE mutating Fluent (no partial side effects)
+            prev_iters = list(mock_sess.settings.iter_calls)
+            with self.assertRaises(ValueError):
+                bk.apply_patch({"iterations": 9, "turbulence_model": "nonexistent-model"})
+            self.assertEqual(mock_sess.settings.iter_calls, prev_iters)
+
             cas, dat = bk.save_case_data(work_dir / "solve" / "final")
             self.assertTrue(cas.is_file() and dat.is_file())
             rl = bk.reload_case_data(cas, dat)
@@ -182,6 +194,74 @@ class TestBackendArchitecture(unittest.TestCase):
             disc = bk.disconnect()
             self.assertFalse(disc["connected"])
             self.assertTrue(mock_sess.exited)
+
+    def test_saga_auto_rollback_on_live_readback_mismatch(self) -> None:
+        mock_sess = _MockFluentSession()
+        # Simulate Fluent silently keeping 'laminar' even when asked to switch to 'sst-k-omega'
+        mock_sess.settings.setup.models.viscous.model.value = "laminar"
+
+        def stubborn_set_state(val: Any) -> None:
+            # Silently ignore write to simulate solver refusing the change
+            pass
+
+        mock_sess.settings.setup.models.viscous.model.set_state = stubborn_set_state  # type: ignore[method-assign]
+
+        with tempfile.TemporaryDirectory() as tmp:
+            run_dir = Path(tmp) / "run_saga"
+            store = RunStore(run_dir)
+            store.init_run(decision="Saga auto-rollback verification")
+            proposed = store.propose_grant(scope="write-approved", allow_actions=["solve"])
+            store.approve_grant_oob(nonce=str(proposed["challenge_nonce"]), grantor="human")
+
+            bk = PyFluentBackend(dimension=2, work_dir=run_dir, launcher=lambda **_: mock_sess)
+            bk.connect()
+            saga = SagaExecutor(store, bk)
+            patch = {"turbulence_model": "sst-k-omega"}
+            preview = saga.dry_run(layer="solve", patch=patch)
+            res = saga.execute(
+                idempotency_key="tx-mismatch-001",
+                layer="solve",
+                patch=patch,
+                preview_sha256=preview["preview_sha256"],
+            )
+            self.assertEqual(res["status"], "rolled_back")
+            self.assertNotIn("turbulence_model", bk._shadow_state)
+
+    def test_server_round2_security_guards(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            run_a = Path(tmp) / "run_a"
+            run_b = Path(tmp) / "run_b"
+            store_a = RunStore(run_a)
+            store_a.init_run(decision="Round 2 guard checks")
+            prop = store_a.propose_grant(scope="write-approved", allow_actions=["solve"])
+            store_a.approve_grant_oob(nonce=str(prop["challenge_nonce"]), grantor="human")
+            store_a.set_session_layer("s-r2", "solve")
+
+            class _FailingReloadBackend(FakeFluentBackend):
+                def reload_case_data(self, cas_path: Path, dat_path: Path) -> dict[str, Any]:
+                    return {"reloaded": False, "finite_ok": False, "error": "corrupt_file"}
+
+            srv = OmpMcpServer(session_id="s-r2", backend=_FailingReloadBackend())
+            # Binding session to run_a blocks silent switch to run_b until disconnected
+            self.assertEqual(srv.call_tool("connect", {"run_dir": str(run_a)})["status"], "ok")
+            sw = srv.call_tool("connect", {"run_dir": str(run_b)})
+            self.assertEqual(sw["error_code"], "session_bound_to_other_run")
+
+            # save_reload failure must NOT report status=ok or write reload receipt
+            sr = srv.call_tool("solve_control", {"run_dir": str(run_a), "action": "save_reload"})
+            self.assertEqual(sr["status"], "error")
+            self.assertEqual(sr["error_code"], "reload_verification_failed")
+            self.assertFalse((run_a / "solve" / "final" / "reload-receipt.json").exists())
+
+            # recover_tx via MCP must require out-of-band CLI even with active grant and fake operator
+            rec = srv.call_tool(
+                "recover_tx",
+                {"run_dir": str(run_a), "tx_id": "tx-1", "resolution": "mark-aborted", "operator": "alice"},
+            )
+            self.assertEqual(rec["error_code"], "oob_cli_required")
+
+            srv.call_tool("disconnect", {})
+            self.assertEqual(srv.call_tool("connect", {"run_dir": str(run_b)})["status"], "ok")
 
 
 class TestCffHdf5Reader(unittest.TestCase):
@@ -249,6 +329,15 @@ class TestCffHdf5Reader(unittest.TestCase):
             loaded = load_cff_fields(cas, dat, field_names=("SV_U", "SV_Y"))
             self.assertEqual(loaded["n_cells"], 2)
             self.assertIn("SV_U", loaded["fields"])
+
+            # Multi-zone CFF face groups must fail closed instead of silently dropping faces
+            cas_multi = root / "multi.cas.h5"
+            with h5py.File(cas_multi, "w") as chf:
+                chf.create_dataset("meshes/1/nodes/coords/1", data=coords)
+                chf.create_dataset("meshes/1/faces/c0/1", data=c0)
+                chf.create_dataset("meshes/1/faces/c0/2", data=c0)
+            with self.assertRaises(NotImplementedError):
+                reconstruct_cff_cell_centroids(cas_multi)
 
 
 if __name__ == "__main__":

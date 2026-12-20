@@ -65,6 +65,7 @@ class OmpMcpServer:
             self.backend = create_backend(self.backend_mode, work_dir=resolved_work_dir)
         self.allowed_roots = list(allowed_roots) if allowed_roots is not None else None
         self.memory_root = Path(memory_root).resolve() if memory_root else resolve_default_memory_root()
+        self._bound_run_dir: Path | None = None
 
     def list_tools(self) -> list[dict[str, Any]]:
         """Return the stable 29-tool catalog with pure MCP ToolAnnotations."""
@@ -251,10 +252,22 @@ class OmpMcpServer:
             }
 
         if name == "connect":
-            return {"status": "ok", **self.backend.connect()}
+            req_run = self._confine(args["run_dir"], must_exist=False) if args.get("run_dir") else None
+            if self.backend.connected and self._bound_run_dir is not None and req_run is not None and req_run != self._bound_run_dir:
+                return {
+                    "status": "error",
+                    "error_code": "session_bound_to_other_run",
+                    "message": f"Backend session is bound to {self._bound_run_dir}; disconnect before connecting to {req_run}.",
+                }
+            res = self.backend.connect()
+            if req_run is not None:
+                self._bound_run_dir = req_run
+            return {"status": "ok", **res, "bound_run_dir": str(self._bound_run_dir) if self._bound_run_dir else None}
 
         if name == "disconnect":
-            return {"status": "ok", **self.backend.disconnect()}
+            res = self.backend.disconnect()
+            self._bound_run_dir = None
+            return {"status": "ok", **res}
 
         # --- L2: mesh ---
         if name == "geometry_audit":
@@ -376,11 +389,18 @@ class OmpMcpServer:
             if action == "save_reload":
                 cas, dat = self.backend.save_case_data(store.run_dir / "solve" / "final")
                 reloaded = self.backend.reload_case_data(cas, dat)
+                if not (reloaded.get("reloaded") is True and reloaded.get("finite_ok") is True):
+                    return {
+                        "status": "error",
+                        "error_code": "reload_verification_failed",
+                        "message": "save_reload failed integrity verification; artifacts were not promoted as final.",
+                        "reloaded": reloaded,
+                    }
                 art_cas = store.register_artifact(path=cas, role="final_case", producer="solve_control")
                 art_dat = store.register_artifact(path=dat, role="final_data", producer="solve_control")
                 receipt = store.run_dir / "solve" / "final" / "reload-receipt.json"
                 receipt.write_text(
-                    json.dumps({"schema_version": 1, "reloaded": True, **reloaded}, indent=2) + "\n",
+                    json.dumps({"schema_version": 1, **reloaded, "reloaded": True}, indent=2) + "\n",
                     encoding="utf-8",
                 )
                 art_rcpt = store.register_artifact(path=receipt, role="reload_receipt", producer="solve_control")
@@ -413,19 +433,12 @@ class OmpMcpServer:
                     "error_code": "permission_denied",
                     "message": "Active out-of-band Permission Grant is required to reconcile unknown-interrupted via MCP.",
                 }
-            operator = str(args["operator"]).strip()
-            if not operator or operator.lower().startswith("mcp:"):
-                return {
-                    "status": "error",
-                    "error_code": "invalid_operator",
-                    "message": "Non-empty human operator identifier is required for recover_tx.",
-                }
-            res = store.recover_transaction(
-                tx_id=str(args["tx_id"]),
-                resolution=str(args["resolution"]),
-                operator=operator,
-            )
-            return {"status": "ok", **res}
+            # Unfreezing unknown-interrupted writes cannot rely on a free-text operator string from LLM/MCP.
+            return {
+                "status": "error",
+                "error_code": "oob_cli_required",
+                "message": "Clearing unknown-interrupted requires out-of-band CLI: `omp-fluent recover-tx <run_dir> --tx <tx_id> --resolution <...> --operator <human>`.",
+            }
 
         # --- L4: post ---
         if name == "field_extract":

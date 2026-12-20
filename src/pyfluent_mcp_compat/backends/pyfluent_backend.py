@@ -270,11 +270,18 @@ class PyFluentBackend:
 
     def checkpoint(self, label: str) -> str:
         session = self._require_session()
+        raw_label = str(label)
+        if not raw_label or ".." in raw_label or "/" in raw_label or "\\" in raw_label:
+            raise ValueError(f"Invalid checkpoint label (path traversal forbidden): {raw_label!r}")
         cwd = self._ensure_work_dir()
-        ckpt_dir = cwd / "checkpoints"
+        ckpt_dir = (cwd / "checkpoints").resolve()
         ckpt_dir.mkdir(parents=True, exist_ok=True)
-        safe_label = "".join(ch if (ch.isalnum() or ch in "-_.") else "_" for ch in str(label))
-        stem = ckpt_dir / safe_label
+        safe_label = "".join(ch if (ch.isalnum() or ch in "-_.") else "_" for ch in raw_label).strip(".")
+        if not safe_label:
+            raise ValueError(f"Invalid checkpoint label: {raw_label!r}")
+        stem = (ckpt_dir / safe_label).resolve()
+        if not stem.is_relative_to(ckpt_dir):
+            raise ValueError(f"Checkpoint path escapes checkpoints directory: {raw_label!r}")
         session.settings.file.write_case_data(file_name=str(stem))
         cas = stem.with_suffix(".cas.h5")
         dat = stem.with_suffix(".dat.h5")
@@ -296,22 +303,28 @@ class PyFluentBackend:
         if unsupported:
             raise ValueError(f"unsupported_patch_keys: {unsupported}")
 
+        # Validate ALL fields before issuing any mutating call to Fluent.
+        validated_iters: int | None = None
         if "iterations" in patch:
-            iters = int(patch["iterations"])
-            if iters < 0:
+            validated_iters = int(patch["iterations"])
+            if validated_iters < 0:
                 raise ValueError("iterations must be >= 0")
-            if iters > 0:
-                session.settings.solution.run_calculation.iterate(iter_count=iters)
+
+        validated_tm: str | None = None
         if "turbulence_model" in patch:
-            tm = str(patch["turbulence_model"]).strip().lower()
+            validated_tm = str(patch["turbulence_model"]).strip().lower()
+            if validated_tm not in {"laminar", "sst-k-omega", "k-omega-sst"}:
+                raise ValueError(f"Unsupported turbulence_model: {validated_tm!r}")
+
+        if validated_iters is not None and validated_iters > 0:
+            session.settings.solution.run_calculation.iterate(iter_count=validated_iters)
+        if validated_tm is not None:
             visc = session.settings.setup.models.viscous
-            if tm == "laminar":
+            if validated_tm == "laminar":
                 visc.model.set_state("laminar")
-            elif tm in {"sst-k-omega", "k-omega-sst"}:
+            else:
                 visc.model.set_state("k-omega")
                 visc.k_omega_model.set_state("sst")
-            else:
-                raise ValueError(f"Unsupported turbulence_model: {tm!r}")
         self._shadow_state.update(copy.deepcopy(patch))
         return copy.deepcopy(self._shadow_state)
 

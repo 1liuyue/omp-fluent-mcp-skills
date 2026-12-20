@@ -67,10 +67,11 @@ def read_cff_sv_y(dat_path: str | Path, *, species_index: int = 0) -> dict[str, 
 
 
 def reconstruct_cff_cell_centroids(cas_path: str | Path, *, n_cells: int | None = None) -> np.ndarray:
-    """Reconstruct approximate cell centroids from CFF .cas.h5 face connectivity.
+    """Reconstruct approximate cell centroids (`face_midpoint_average`) from CFF .cas.h5.
 
     Handles the CFF layout where `faces/c0/1` covers all faces (interior + boundary)
-    while `faces/c1/1` covers only interior faces.
+    while `faces/c1/1` covers only interior faces. Fails closed if multiple face
+    partitions exist under `meshes/1/faces/c0`.
     """
     h5py = _require_h5py()
     path = Path(cas_path).resolve()
@@ -83,7 +84,12 @@ def reconstruct_cff_cell_centroids(cas_path: str | Path, *, n_cells: int | None 
         coords = np.asarray(nodes_grp[node_key][:], dtype=np.float64)
         dim = int(coords.shape[1])
 
-        c0_ds = chf["meshes/1/faces/c0/1"]
+        c0_grp = chf["meshes/1/faces/c0"]
+        if len(c0_grp.keys()) > 1:
+            raise NotImplementedError(
+                f"Multi-zone CFF face groups under meshes/1/faces/c0 ({sorted(c0_grp.keys())}) are not yet supported."
+            )
+        c0_ds = c0_grp["1"]
         c0 = np.asarray(c0_ds[:], dtype=np.int64)
         c1_grp = chf["meshes/1/faces/c1"] if "meshes/1/faces/c1" in chf else None
         if c1_grp is not None and "1" in c1_grp:
