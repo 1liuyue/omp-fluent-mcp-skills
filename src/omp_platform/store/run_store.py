@@ -275,14 +275,18 @@ class RunStore:
         self.export_projections()
         return self.get_run_meta()
 
-    def get_run_meta(self) -> dict[str, Any]:
+    def get_run_meta(self, *, flush_projections: bool = True) -> dict[str, Any]:
         with self._connect(write=False) as conn:
             row = conn.execute("SELECT * FROM run_meta WHERE id = 1").fetchone()
             assert row is not None
             data = dict(row)
-        if data.get("projection_dirty"):
-            self.export_projections()
-            data["projection_dirty"] = 0
+        if flush_projections and data.get("projection_dirty"):
+            try:
+                self.export_projections()
+                data["projection_dirty"] = 0
+            except (OSError, sqlite3.OperationalError):
+                # Keep projection_dirty=1 honestly when inspected on read-only storage
+                pass
         return data
 
     def append_event(

@@ -273,8 +273,11 @@ class PyFluentBackend:
         raw_label = str(label)
         if not raw_label or ".." in raw_label or "/" in raw_label or "\\" in raw_label:
             raise ValueError(f"Invalid checkpoint label (path traversal forbidden): {raw_label!r}")
-        cwd = self._ensure_work_dir()
-        ckpt_dir = (cwd / "checkpoints").resolve()
+        if self._explicit_work_dir is not None:
+            ckpt_dir = (self._explicit_work_dir / "solve" / "checkpoints").resolve()
+        else:
+            cwd = self._ensure_work_dir()
+            ckpt_dir = (cwd / "checkpoints").resolve()
         ckpt_dir.mkdir(parents=True, exist_ok=True)
         safe_label = "".join(ch if (ch.isalnum() or ch in "-_.") else "_" for ch in raw_label).strip(".")
         if not safe_label:

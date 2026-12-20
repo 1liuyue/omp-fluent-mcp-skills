@@ -83,12 +83,12 @@ def cleanup_run(
     if not store.db_path.is_file():
         raise CleanupError("run_not_found", f"Run state.db not found in {store.run_dir}")
 
-    # Block cleanup if any transaction is in unknown-interrupted
-    interrupted = [tx for tx in store.list_transactions() if tx.get("status") == "unknown-interrupted"]
-    if interrupted:
+    # Block cleanup if any transaction is in unknown-interrupted or pending
+    unresolved = [tx for tx in store.list_transactions() if tx.get("status") in {"unknown-interrupted", "pending"}]
+    if unresolved:
         raise CleanupError(
             "run_interrupted",
-            "Refusing to clean checkpoints while an unknown-interrupted transaction exists; recover first.",
+            "Refusing to clean checkpoints while pending or unknown-interrupted transactions exist; resolve first.",
         )
 
     verified_final: list[dict[str, Any]] = []
@@ -110,10 +110,29 @@ def cleanup_run(
                 continue
             candidates.append(safe_item)
 
-    # Sort newest first so keep_latest_checkpoints retains the most recent files
-    candidates.sort(key=lambda p: (p.stat().st_mtime, p.name), reverse=True)
-    kept = candidates[:keep_latest_checkpoints]
-    to_delete = candidates[keep_latest_checkpoints:]
+    def _ckpt_group_key(path: Path) -> str:
+        rel_posix = path.relative_to(ckpt_dir).as_posix()
+        for suffix in (".cas.h5", ".dat.h5", ".cas", ".dat"):
+            if rel_posix.endswith(suffix):
+                return rel_posix[: -len(suffix)]
+        return rel_posix
+
+    # Group paired checkpoint artifacts (e.g. foo.cas.h5 + foo.dat.h5) so keep_latest never splits a pair.
+    groups: dict[str, list[Path]] = {}
+    for p in candidates:
+        groups.setdefault(_ckpt_group_key(p), []).append(p)
+    ordered_groups = sorted(
+        groups.items(),
+        key=lambda kv: (max(f.stat().st_mtime for f in kv[1]), kv[0]),
+        reverse=True,
+    )
+    kept: list[Path] = []
+    to_delete: list[Path] = []
+    for idx, (_gkey, gfiles) in enumerate(ordered_groups):
+        if idx < keep_latest_checkpoints:
+            kept.extend(gfiles)
+        else:
+            to_delete.extend(gfiles)
 
     reclaim_bytes = sum(p.stat().st_size for p in to_delete)
     deleted_rel: list[str] = []

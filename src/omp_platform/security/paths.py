@@ -54,6 +54,8 @@ def resolve_confined_path(
         raise PathSecurityError(f"UNC network paths are forbidden: {raw!r}")
     if _has_ads_colon(raw):
         raise PathSecurityError(f"Alternate Data Stream syntax is forbidden: {raw!r}")
+    if len(raw) >= 3 and raw[0].isalpha() and raw[1] == ":" and raw[2] not in ("\\", "/"):
+        raise PathSecurityError(f"Windows drive-relative paths are forbidden: {raw!r}")
 
     roots = [Path(os.path.realpath(str(r))) for r in allowed_roots]
     if not roots:

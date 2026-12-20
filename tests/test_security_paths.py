@@ -46,6 +46,10 @@ class TestSecurityPaths(unittest.TestCase):
         with self.assertRaises(PathSecurityError):
             resolve_confined_path(f"{self.sample}:hidden", [self.root])
 
+    def test_rejects_windows_drive_relative(self) -> None:
+        with self.assertRaises(PathSecurityError):
+            resolve_confined_path("E:relative\\secret.txt", [self.root])
+
     def test_rejects_parent_escape(self) -> None:
         escape = self.root / ".." / "outside" / "secret.txt"
         with self.assertRaises(PathSecurityError):

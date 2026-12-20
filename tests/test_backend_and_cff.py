@@ -11,6 +11,7 @@ from unittest.mock import patch
 import numpy as np
 
 from omp_platform.post import load_cff_fields, read_cff_sv_y, reconstruct_cff_cell_centroids
+from omp_platform.project import CleanupError, cleanup_run
 from omp_platform.store import RunStore
 from omp_platform.tx import SagaExecutor
 from pyfluent_mcp_compat.backends import (
@@ -262,6 +263,57 @@ class TestBackendArchitecture(unittest.TestCase):
 
             srv.call_tool("disconnect", {})
             self.assertEqual(srv.call_tool("connect", {"run_dir": str(run_b)})["status"], "ok")
+
+    def test_round3_cleanup_pairing_pending_and_saga_float_tol(self) -> None:
+        import os
+
+        with tempfile.TemporaryDirectory() as tmp:
+            run_dir = Path(tmp) / "run_r3"
+            store = RunStore(run_dir)
+            store.init_run(decision="Round 3 verification")
+            # Register valid final artifact under solve/final/
+            final_cas = run_dir / "solve" / "final" / "final.cas.h5"
+            final_cas.parent.mkdir(parents=True, exist_ok=True)
+            final_cas.write_bytes(b"final-cas")
+            store.register_artifact(path=final_cas, role="final_case", producer="test")
+
+            # Two paired checkpoints (older c1, newer c2)
+            ckpt_dir = run_dir / "solve" / "checkpoints"
+            ckpt_dir.mkdir(parents=True, exist_ok=True)
+            c1_cas, c1_dat = ckpt_dir / "c1.cas.h5", ckpt_dir / "c1.dat.h5"
+            c2_cas, c2_dat = ckpt_dir / "c2.cas.h5", ckpt_dir / "c2.dat.h5"
+            c1_cas.write_bytes(b"1"); c1_dat.write_bytes(b"1")
+            c2_cas.write_bytes(b"2"); c2_dat.write_bytes(b"2")
+            os.utime(c1_cas, (1000, 1000)); os.utime(c1_dat, (1010, 1010))
+            # Deliberately make c2.cas slightly older than c2.dat to catch file-level splitting bugs
+            os.utime(c2_cas, (1005, 1005)); os.utime(c2_dat, (1020, 1020))
+
+            # Pending transaction must block cleanup
+            store.begin_transaction(idempotency_key="pending-1", layer="solve", preview_sha256="abc", request={})
+            with self.assertRaises(CleanupError) as ctx:
+                cleanup_run(run_dir, dry_run=False, keep_latest_checkpoints=1)
+            self.assertEqual(ctx.exception.code, "run_interrupted")
+
+            # Mark resolved, then keep_latest_checkpoints=1 must keep BOTH c2.cas.h5 and c2.dat.h5
+            txs = store.list_transactions()
+            store.finalize_transaction(tx_id=str(txs[0]["tx_id"]), status="committed")
+            res = cleanup_run(run_dir, dry_run=False, keep_latest_checkpoints=1)
+            self.assertTrue(c2_cas.exists() and c2_dat.exists())
+            self.assertFalse(c1_cas.exists() or c1_dat.exists())
+            self.assertEqual(len(res["kept_checkpoints"]), 2)
+
+            # PyFluentBackend checkpoint writes into <work_dir>/solve/checkpoints/
+            bk = PyFluentBackend(dimension=2, work_dir=run_dir, launcher=lambda **_: _MockFluentSession())
+            bk.connect()
+            bk.checkpoint("unified")
+            self.assertTrue((run_dir / "solve" / "checkpoints" / "unified.cas.h5").is_file())
+            bk.disconnect()
+
+            # SagaExecutor float comparison tolerates IEEE 754 noise (1e-17) and rejects NaN
+            from omp_platform.tx.saga import _values_match
+            self.assertTrue(_values_match(0.075, 0.07500000000000001))
+            self.assertFalse(_values_match(0.075, float("nan")))
+            self.assertFalse(_values_match(True, 1.0))
 
 
 class TestCffHdf5Reader(unittest.TestCase):

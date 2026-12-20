@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import math
 from typing import Any, Protocol
 
 from ..store import RunStore
@@ -32,6 +33,18 @@ class SagaError(RuntimeError):
     def __init__(self, code: str, message: str) -> None:
         super().__init__(message)
         self.code = code
+
+
+def _values_match(expected: Any, observed: Any) -> bool:
+    if isinstance(expected, bool) or isinstance(observed, bool):
+        return type(observed) is type(expected) and observed == expected
+    if isinstance(expected, (int, float)) and isinstance(observed, (int, float)):
+        exp_f = float(expected)
+        obs_f = float(observed)
+        if not (math.isfinite(exp_f) and math.isfinite(obs_f)):
+            return False
+        return math.isclose(obs_f, exp_f, rel_tol=1e-9, abs_tol=1e-12)
+    return observed == expected
 
 
 def compute_preview_sha256(layer: str, patch: dict[str, Any], expected_readback: dict[str, Any]) -> str:
@@ -146,7 +159,7 @@ class SagaExecutor:
             mismatches = {
                 k: {"expected": v, "observed": observed.get(k)}
                 for k, v in expected.items()
-                if observed.get(k) != v
+                if not _values_match(v, observed.get(k))
             }
             if mismatches:
                 raise ValueError(f"readback mismatch: {mismatches}")
