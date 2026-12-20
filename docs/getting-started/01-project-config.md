@@ -1,81 +1,106 @@
-# 第一步：项目的配置（Python `.venv`、本机 `config.toml` 与离线冒烟）
+# 第一步：把项目下载并装到电脑里
 
-> 返回 [安装总导航](README.md) · 下一步：[第二步：Agent 的安装与使用（OMP）](02-omp-agent.md)
+> 返回 [安装总导航](README.md) · 下一步：[第二步：安装并连接 AI 助手（OMP）](02-omp-agent.md)
 
----
-
-## 步骤 1.1：检查本机环境并创建独立虚拟环境
-
-### 1. 目的
-确认本机 Windows、Git、Python 3.12 与可选 Ansys Fluent 24.2 安装状态，并在项目内创建独立 `.venv`（绝不污染全局 Python）。
-
-### 2. 给 AI 的 Prompt
-```text
-请帮我在当前目录配置 OMP Fluent 项目（不要修改全局 Python，不要改动 Ansys 安装）：
-1. 检查本机 Git、Python 3.12（`py -3.12 --version`）和环境变量 `AWP_ROOT242`。
-2. 在项目根目录创建独立虚拟环境 `.venv` 并升级 pip。
-3. 使用 `.\.venv\Scripts\python.exe -m pip install -e ".[figures]"`（若本机已装 Fluent 24.2 则改为 `".[all]"`）安装核心包。
-4. 运行 `.\.venv\Scripts\python.exe -m pip check` 核对依赖无冲突。
-最后告诉我 `.venv` Python 绝对路径、已安装的可选能力以及任何缺失项。
-```
-
-### 3. 预期现象与回执
-- `.venv\Scripts\python.exe` 创建成功，`pip check` 输出 `No broken requirements found`。
-- 未装 Fluent 的电脑只装 `.[figures]` 或 `.` 同样可以零报错完成。
-
-### 4. 常见排障
-- 提示找不到 `py -3.12`：请先从 python.org 安装 Python 3.12（勾选 Add to PATH）。
-- 仅做离线体验时遇到 `ansys-fluent-core` 下载慢：改用 `pip install -e .` 即可，Fluent 依赖完全可选。
-
-### 5. 进入下一步前提
-`.venv\Scripts\python.exe -m omp_fluent_mcp.cli doctor --json` 可以正常输出 JSON。
+这一步的目标是：**把 OMP Fluent 安稳地装进你电脑的一个独立文件夹里**，绝不影响你电脑上原来装好的软件。
 
 ---
 
-## 步骤 1.2：写入本机 `config.toml` 并执行 `doctor` 体检
+## 步骤 1.1：下载项目并准备独立运行环境
 
 ### 1. 目的
-以合并安全方式记录本机可选外部软件路径（Ansys、ParaView `pvpython`、FreeCAD 等），绝不把本机绝对路径或敏感许可端点写进 Git 仓库。
+让 AI 帮你检查电脑基础条件，把 OMP Fluent 下载到你指定的文件夹，并在文件夹里建一个“独立运行环境”（就像给这个项目单独配一间办公室，不会把你电脑原有的设置搞乱）。
 
 ### 2. 给 AI 的 Prompt
+复制下面整段话发给你的 AI（把【】里的内容改成你自己的，不改也能直接用默认值）：
+
 ```text
-请先帮我探测本机是否存在 Ansys v242、`pvpython`（ParaView）与 `freecadcmd`（FreeCAD），
-然后使用 `.\.venv\Scripts\python.exe -m omp_fluent_mcp.cli config --dry-run ...` 预览将要写入本机 `config.toml` 的变更；
-确认无误后再去掉 `--dry-run` 写入，最后执行 `.\.venv\Scripts\python.exe -m omp_fluent_mcp.cli doctor --json`。
-不要把许可证文件真实内容或口令写入任何仓库文件。
+你好，我不是计算机专业，不懂命令行和代码，请你一步步帮我把 OMP Fluent 安装到我的电脑上。
+请全程使用通俗易懂的中文向我汇报，不要只甩给我一堆专业代码。
+
+我的基本情况如下：
+- 我想把项目放到电脑的这个文件夹：【请填写路径，例如 D:\CFD\omp-fluent，不填就放在当前目录】
+- 我电脑上是否安装了 Ansys Fluent 2024 R2：【请填写：已安装 / 未安装 / 不确定，请你帮我查】
+
+请你按顺序帮我做以下几件事：
+1. 检查我电脑上有没有安装 Git 和 Python 3.12。如果缺少哪一个，请直接用大白话告诉我下载安装步骤，并暂停等我装好。
+2. 如果当前目录还没有 OMP Fluent 项目文件，请帮我从 GitHub（https://github.com/1liuyue/omp-fluent-mcp-skills）下载到我上面指定的文件夹里。
+3. 在项目文件夹内部创建一个独立的 Python 虚拟环境，并安装 OMP Fluent 及其绘图组件（如果我电脑装了 Fluent，请一并安装 Fluent 连接组件；如果没装，只装离线和绘图组件即可）。
+4. 绝对不要修改我电脑上的全局 Python，绝对不要改动我原本的 Ansys 安装目录。
+5. 安装完成后，帮我检查所有组件有没有冲突。
+
+最后请用一份通俗的清单告诉我：
+- 项目装在了哪个文件夹？
+- 哪些功能已经可以用了？
+- 哪些可选软件（如 Fluent、ParaView、FreeCAD）目前没装、不影响先用离线功能？
 ```
 
 ### 3. 预期现象与回执
-- `config` 输出脱敏 diff（`license_file` 显示 `<REDACTED_LICENSE>`）。
-- `doctor --json` 返回 `overall: "OK"`（已装 Fluent）或 `"DEGRADED"`（纯离线可用，绝不报 `FAIL`）。
+- AI 会告诉你项目已经下载完成，并汇报“独立运行环境已建好，依赖检查无冲突”。
+- 即使你电脑没装 Fluent，AI 也会明确告诉你“离线体检、几何检查、数据处理和科研绘图已就绪”。
 
 ### 4. 常见排障
-- `pvpython` 显示 `unavailable`：如需使用 ParaView 后端，请把 ParaView 安装目录下的 `bin\pvpython.exe` 路径通过 `--pvpython` 写入 `config.toml`。
+- **AI 说电脑缺少 Python 3.12**：直接回复 AI：“请给我 Python 3.12 官网安装包链接，并提醒我安装时要勾选哪一项（Add to PATH）”。装完后重新发一遍上面的 Prompt 即可。
+- **下载速度慢或网络超时**：直接回复 AI：“网络太慢了，请换国内镜像源重新帮我安装”。
 
 ### 5. 进入下一步前提
-`doctor --json` 成功返回且关键离线依赖均为 `available`/`OK`。
+AI 明确告诉你“安装完成，没有冲突报错”，就可以进入下一步。
 
 ---
 
-## 步骤 1.3：生成 `v242-sp0` 本机 Profile 并跑通 6 个 Tier A 离线演示
+## 步骤 1.2：让 AI 自动寻找本机软件并保存本机设置
 
 ### 1. 目的
-生成本机 `profile-lock.json`（不复用示例模板），并零许可一键跑通 6 个 Tier A 离线演示与全套静态自检。
+让 AI 自动去扫描你电脑上有没有装 Ansys Fluent、ParaView（专业三维画图软件）或 FreeCAD（免费三维建模软件），把它们的位置记在本机配置文件里，以后每次仿真就不用再手动找了。
 
 ### 2. 给 AI 的 Prompt
 ```text
-请帮我完成两项验收：
-1. 运行 `.\.venv\Scripts\python.exe -m omp_fluent_mcp.cli profile generate` 生成本机 `profile-lock.json`，再运行 `profile verify` 核对结果。
-2. 运行 `.\.venv\Scripts\python.exe demo\run_tier_a.py` 与 `.\.venv\Scripts\python.exe scripts\check_all.py --group all`。
-请把 Tier A 6 个案例的结果摘要与 `check_all.py` 的 PASS 状态汇总给我。
+请帮我扫描电脑上已经安装的相关工程软件，并保存好本机配置（不要改动项目源码）：
+
+我已知的软件位置（如果你不知道，全部留空让 AI 自动找即可）：
+- Ansys Fluent 安装目录：【请填写，例如 D:\Program Files\ANSYS Inc\v242，不知道就留空】
+- ParaView 安装目录（可选）：【不知道就留空】
+- FreeCAD 安装目录（可选）：【不知道就留空】
+
+请你完成以下操作：
+1. 先帮我自动查找这几个软件在我电脑上的位置。
+2. 先用“预览模式（不真正写入）”把准备保存的配置展示给我看，确认不会泄露我的许可证信息或密码。
+3. 确认安全后，把本机配置写入我电脑专属的配置文件中（不要写进 Git 仓库里）。
+4. 运行一次环境体检，用大白话把体检结果做成一张简单的表格发给我：哪些软件“已就绪”，哪些软件“未安装（可选）”。
 ```
 
 ### 3. 预期现象与回执
-- `profile verify` 返回 `EVIDENCE-COMPLETE`（`official_support` 诚实标为 `unsupported-below-sp05`）。
-- `demo/run_tier_a.py` 输出 `case_count: 6`，产物仅落在 `demo/.runs/tier-a/`；`check_all.py` 全项 `PASS`。
+- AI 会先给你看一份脱敏后的配置预览，再写入你电脑自己的配置文件。
+- 环境体检结果会显示“正常”或“纯离线可用”（没装 Fluent 也绝不会报故障红灯）。
 
 ### 4. 常见排障
-- 若本机许可证服务离线导致后续实算失败，请直接使用 `ansys-license-recovery` Skill（仅以 `PROBE_PASS` 为准，无 `HashMismatch` 阻断）。
+- **电脑明明装了 Fluent 或 ParaView，但 AI 没找到**：把你桌面图标右键 →“打开文件所在的位置”看到的路径复制给 AI，说：“我找到了，路径在这里，请帮我补录进本机配置”。
 
 ### 5. 进入下一步前提
-`check_all.py --group all` 与 `demo/run_tier_a.py` 均为 `PASS` → 进入 [第二步：Agent 的安装与使用（OMP）](02-omp-agent.md)。
+AI 发来一份清晰的软件就绪表格，且核心离线工具显示正常。
+
+---
+
+## 步骤 1.3：做一次免费离线体检（不消耗任何软件许可）
+
+### 1. 目的
+在真正接入 AI 助手之前，先让项目自带的 **6 个免费离线小测试** 跑一遍，确保几何检查、网格门禁、数据统计、$y^+$/GCI 核算、知识记忆库和科研图件质检全都能在你的电脑上正常工作。
+
+### 2. 给 AI 的 Prompt
+```text
+请帮我做一次完整的“零许可离线体检”（不要启动 Fluent，不要消耗许可证，不要修改任何项目文件）：
+
+1. 为我这台电脑生成并核验一次本机 Fluent 24.2 适配档案（如果我没装 Fluent，请按离线模式生成并告诉我结果）。
+2. 运行项目自带的 6 个离线演示案例，把结果输出到演示专用临时目录里。
+3. 运行一次全项目自检，确认记忆库、29 个工具、操作手册和全部基础测试都通过。
+4. 用通俗易懂的中文总结结果：告诉我是不是全部通过了；如果有任何一项没通过，请直接告诉我原因和下一步怎么办。
+```
+
+### 3. 预期现象与回执
+- AI 会汇报：**6 个离线演示全部通过**、**全部基础检查与测试通过**。
+
+### 4. 常见排障
+- 如果提示某项离线测试失败，直接把 AI 的报错贴回给它并说：“请帮我排查刚才这项失败的原因，不要改动我的全局环境”。
+
+### 5. 进入下一步前提
+离线演示和全项目自检全部通过 → 恭喜！点击进入 **[第二步：安装并连接 AI 助手（OMP）](02-omp-agent.md)**。

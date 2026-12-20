@@ -1,77 +1,89 @@
-# 第二步：Agent 的安装与使用（OMP + MCP 与 Skill 挂载）
+# 第二步：安装并连接 AI 助手（OMP）
 
-> 上一步：[第一步：项目的配置](01-project-config.md) · 下一步：[第三步：模型的接入与多角色审查](03-model-connect.md)
+> 上一步：[第一步：把项目下载并装到电脑里](01-project-config.md) · 下一步：[第三步：接入大模型与三角色审查](03-model-connect.md)
 
----
-
-## 步骤 2.1：安装并验证 OMP Agent 客户端
-
-### 1. 目的
-在本地安装 OMP（Oh My Pi / 兼容 MCP + Skills 的 Agent 宿主），确认能在项目工作区中发现 `.omp/` 与 `.agents/skills.json`。
-
-### 2. 给 AI 的 Prompt
-```text
-请检查本机是否已安装 OMP（或当前使用的 MCP 客户端，如 Claude Code / VS Code / Antigravity / Codex）：
-1. 检查客户端配置文件路径，但不要直接覆盖已有配置。
-2. 核对仓库根目录的 `.mcp.example.json`、`.vscode/mcp.example.json` 与 `.agents/skills.json`。
-3. 告诉我当前宿主客户端类型及推荐的 MCP 配置文件位置。
-```
-
-### 3. 预期现象与回执
-- AI 准确识别宿主配置文件路径，并确认仓库内 4 个对外用户 Skill（`fluent-sim-flow`、`fluent-data-offline`、`journal-figure`、`ansys-license-recovery`）均可被发现。
-
-### 4. 常见排障
-- 客户端未自动读取 `.agents/skills.json`：按客户端文档将 `skills/` 目录加入 Skill 搜索路径（切勿把 `.omp/skills/` 下的内部校验技能暴露给日常仿真会话）。
-
-### 5. 进入下一步前提
-已明确本机客户端的 MCP 配置文件路径。
+第一步我们已经把“CFD 工具箱”装到了电脑里；这一步要做的，就是**把工具箱递到你的 AI 助手手里**，让 AI 以后能直接帮你查记忆、审几何、控求解、画图件。
 
 ---
 
-## 步骤 2.2：安全合并 `omp-fluent` MCP 服务配置（不覆盖已有服务）
+## 步骤 2.1：检查并准备你的 AI 助手软件
 
 ### 1. 目的
-将 `omp-fluent`（运行 `.venv\Scripts\python.exe -m pyfluent_mcp_compat.server`）合并进客户端 MCP 配置，同时保留你原有的其他 MCP 服务（如 FreeCADMCP）。
+确认你准备用哪款 AI 助手（推荐使用 OMP，也可以是 Antigravity、Claude Code、VS Code 等支持 MCP 的助手），并找到它的设置文件位置。
 
 ### 2. 给 AI 的 Prompt
 ```text
-请参照仓库里的 `.mcp.example.json`（VS Code 则参照 `.vscode/mcp.example.json`），
-将 `omp-fluent` 服务安全合并进我的 MCP 客户端配置文件：
-- `command` 填入第一步生成的 `.venv\Scripts\python.exe` 绝对路径；
-- `args` 为 `["-m", "pyfluent_mcp_compat.server"]`；
-- `env.OMP_FLUENT_CONFIG` 指向第一步生成的本机 `config.toml` 绝对路径；
-- 严格保留配置文件中已存在的其他 MCP 服务，修改前先给我看 diff 预览。
+请帮我检查我电脑上正在使用的 AI 助手（例如 OMP / Antigravity / Claude Code / VS Code）：
+
+我目前打算使用的 AI 助手是：【请填写，例如 OMP，或者填写你正在用的软件名】
+
+请你完成以下操作（本步只查看，不要改动任何文件）：
+1. 找到我这款 AI 助手存放“外部工具连接配置（MCP）”和“操作手册（Skills）”的位置。
+2. 检查我原来的配置文件里是不是已经连接了其他工具（比如 FreeCAD 建模工具或其他插件）。
+3. 核对 OMP Fluent 项目里自带的 4 本用户操作手册（仿真全流程、离线数据分析、科研绘图、许可恢复）是否齐全。
+4. 用大白话告诉我：配置文件在哪里、原来有哪些工具需要保留。
 ```
 
 ### 3. 预期现象与回执
-- AI 展示合并 diff，经你确认后写入客户端配置，原有 MCP 服务完好无损。
+- AI 会告诉你配置文件的具体位置，并确认已经看到本项目自带的 4 本操作手册。
 
 ### 4. 常见排障
-- 重启客户端后看不到工具：检查 `command` 是否误填了全局 `python` 而非 `.venv\Scripts\python.exe`（后者才安装了官方 `mcp` SDK）。
+- **我还没装 OMP**：直接回复 AI：“我电脑上还没装 OMP，请给我最简单的安装教程，一步一步教我装好”。
 
 ### 5. 进入下一步前提
-重启或重载 MCP 客户端后，能够看到 `omp-fluent` 服务在线。
+AI 已经确认了你所用助手的配置文件位置。
 
 ---
 
-## 步骤 2.3：验证 29 工具面握手与只读探针
+## 步骤 2.2：把 OMP Fluent 工具箱安全接入 AI 助手（不覆盖原有工具）
 
 ### 1. 目的
-确认客户端实际拉取到的 `tools/list` 为精确的 29 个纯注解扁平工具，且只读探针 `env_probe` 与记忆召回 `memory_query` 正常响应。
+把 OMP Fluent 的工具服务添加到你的 AI 助手里，同时**原封不动地保留你原来配置好的其他工具**。
 
 ### 2. 给 AI 的 Prompt
 ```text
-请通过刚刚挂载的 `omp-fluent` MCP 服务执行只读验收（不要启动 Fluent，不要修改任何文件）：
-1. 调用 `env_probe()`，确认返回 `tool_count: 29` 与 `session_id`。
-2. 调用 `memory_query(mode="l1", stage="L2", query="y+")`，确认能够按需召回渐进记忆卡。
-3. 调用 `memory_query(mode="pitfalls", error_text="unbound variable pm/boundaries")`，确认踩坑免疫库命中 `PF-FLUX-PM-BOUNDARIES`。
+请帮我把第一步装好的 OMP Fluent 工具箱，安全地接入我的 AI 助手里：
+
+要求如下：
+1. 必须使用第一步在项目里建好的“独立运行环境”来启动工具箱，不要用系统全局 Python。
+2. 关联第一步保存好的本机配置文件。
+3. 绝对不要清空或覆盖我配置文件里原来就有的其他工具服务！
+4. 在真正修改配置文件之前，请先把“准备新增的内容”展示给我看，等我回复“确认”后再写入。
+5. 同时帮我确认 4 本用户操作手册（仿真全流程、离线分析、科研绘图、许可恢复）已经挂载好，且不要把开发者内部自检手册混进来。
+6. 写完之后，告诉我是否需要重启一下 AI 助手才能生效。
 ```
 
 ### 3. 预期现象与回执
-- 3 个只读调用无需人工写授权即可直接返回 `status: "ok"`，且 `tool_count` 为 `29`。
+- AI 会先给你看清晰的修改预览；你回复“确认”后，AI 完成写入并提醒你重启或刷新 AI 助手。
 
 ### 4. 常见排障
-- 提示 `Official mcp SDK is not installed`：回到第一步确认已在 `.venv` 中执行 `pip install -e .`。
+- **重启后 AI 看不到新工具**：最常见的原因是配置里路径写成了系统 Python 而不是第一步建的独立环境；直接对 AI 说：“重启后我看不到 omp-fluent 工具，请帮我检查配置里的启动路径是不是指向了项目自己的独立环境”。
 
 ### 5. 进入下一步前提
-29 工具握手与 L0 只读探针全部通过 → 进入 [第三步：模型的接入与多角色审查](03-model-connect.md)。
+重启 AI 助手后，进入下一步发一句测试话验证连接。
+
+---
+
+## 步骤 2.3：发一句测试话，验证 AI 已经连上工具箱
+
+### 1. 目的
+用一句简单的只读测试，确认 AI 真的能调通 29 个工具、能查阅工程记忆库、还能命中 Fluent 24.2 踩坑经验。
+
+### 2. 给 AI 的 Prompt
+```text
+请用你刚刚连上的 omp-fluent 工具箱做 3 个只读测试（不要启动 Fluent，不要修改任何文件）：
+1. 探测一下当前工具箱是否在线，确认能看到完整的 29 个工具。
+2. 帮我从记忆库里查一下“壁面 y+ 核验标准”的简要说明。
+3. 假设我现在遇到了一个 Fluent 报错“unbound variable pm/boundaries”，请你从踩坑记忆库里帮我查出避坑办法。
+
+最后请用大白话告诉我：3 项测试是不是都成功了？
+```
+
+### 3. 预期现象与回执
+- AI 不需要你额外审批就能直接完成这 3 个只读查询，并准确汇报：工具箱在线（29 个工具）、查出了 $y^+$ 分段标准、查出了通量报错的避坑办法。
+
+### 4. 常见排障
+- **AI 回复“找不到 omp-fluent 工具”**：检查刚才是否重启了 AI 助手，或者把报错截图发给 AI 让它检查第一步的独立环境里是否安装完整。
+
+### 5. 进入下一步前提
+3 项只读测试全部通过 → 恭喜！点击进入最后一步 **[第三步：接入大模型与三角色审查](03-model-connect.md)**。

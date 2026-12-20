@@ -41,10 +41,19 @@ class TestP7DocsPromptsAndBenchmarks(unittest.TestCase):
         self.assertTrue(cfg["policy"]["require_fresh_context_final_review"])
         self.assertTrue(cfg["policy"]["require_heterogeneous_final_review"])
 
-    def test_20_copy_paste_prompts_present(self) -> None:
+    def test_20_plus_copy_paste_prompts_with_placeholders_and_memory_prompts(self) -> None:
         prompts_md = (ROOT / "docs" / "prompts" / "README.md").read_text(encoding="utf-8")
         numbered = re.findall(r"^### (\d+)\.\s+", prompts_md, flags=re.MULTILINE)
-        self.assertEqual([int(n) for n in numbered], list(range(1, 21)))
+        self.assertGreaterEqual(len(numbered), 20)
+        self.assertEqual([int(n) for n in numbered], list(range(1, len(numbered) + 1)))
+        # Every prompt must be inside a copyable ```text block
+        code_blocks = re.findall(r"```text\r?\n[\s\S]*?```", prompts_md)
+        self.assertGreaterEqual(len(code_blocks), len(numbered))
+        # Must include fill-in-the-blank placeholders and memory-addition prompts
+        self.assertIn("【请填写", prompts_md)
+        self.assertIn("添加进全局记忆库", prompts_md)
+        self.assertIn("项目添加私有记忆", prompts_md)
+        self.assertIn("踩坑免疫记忆库", prompts_md)
 
     def test_three_role_agents_defined(self) -> None:
         agents_dir = ROOT / ".omp" / "agents"
