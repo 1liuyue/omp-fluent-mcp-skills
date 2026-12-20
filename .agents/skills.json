@@ -1,7 +1,25 @@
 {
-  "entries": [
+  "schema_version": 1,
+  "skills": [
     {
-      "path": "skills"
+      "name": "fluent-sim-flow",
+      "path": "skills/fluent-sim-flow/SKILL.md",
+      "audience": "user"
+    },
+    {
+      "name": "fluent-data-offline",
+      "path": "skills/fluent-data-offline/SKILL.md",
+      "audience": "user"
+    },
+    {
+      "name": "journal-figure",
+      "path": "skills/journal-figure/SKILL.md",
+      "audience": "user"
+    },
+    {
+      "name": "ansys-license-recovery",
+      "path": "skills/ansys-license-recovery/SKILL.md",
+      "audience": "user"
     }
   ]
 }

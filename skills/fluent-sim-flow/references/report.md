@@ -1,0 +1,5 @@
+# 仿真证据报告与安全交付（`references/report.md`）
+
+1. **生成离线报告**：切至 `L5 (deliver)`，调用 `report_build(run_dir=...)` 从 SQLite `state.db` 投影输出 `result/report.md` 并登记产物哈希。
+2. **门禁与签核分离**：调用 `approve_gate(run_dir=..., gate_id=..., verdict="EVIDENCE-COMPLETE", reason=...)` 仅推进机械完备性；`Physical PASS` 必须交由人工带外 CLI 签发。
+3. **安全清理中间检查点**：先调用 `cleanup_run(run_dir=..., dry_run=True)` 预览，再在有效带外授权下执行清理；系统实时重算 `solve/final/` 哈希且永不删除终产与 `.evidence/state.db*`。

@@ -1,0 +1,42 @@
+---
+name: fluent-data-offline
+description: 零许可离线 Fluent 几何/网格/场数据巡检、内存安全向量采样、分块统计与规格对账，绝不启动 Fluent 或消耗许可。
+---
+
+# fluent-data-offline
+
+## When to use
+
+- 在未安装 Fluent 或不消耗实时许可的前提下，审计 STEP 几何、HDF5 网格、已保存运行产物或提取截面场统计。
+- 对已有仿真结果进行独立复算、误差对账或离线报告生成。
+
+## When not to use
+
+- 需要实时启动 Fluent 划分网格、修改边界或继续迭代求解（请使用 `fluent-sim-flow`）。
+
+## Available MCP capabilities
+
+- 只读工具（跨层随时可用）：`env_probe`、`memory_query`、`run_status`、`case_inspect`、`geometry_audit`、`mesh_audit`、`field_extract`、`flux_audit`、`validation_audit`、`figure_audit`。
+
+## Execution workflow
+
+1. **只读巡检运行台账**：调用 `case_inspect(run_dir=..., verify_hashes=True)` 获取阶段文件统计、Run DAG 血缘与终产实时 SHA-256。
+2. **几何与网格离线审计**：调用 `geometry_audit(step_path=...)` 检出非 ASCII 隐患；调用 `mesh_audit(h5_path=...)` 读取 `bbox_raw` 与 `coord_unit`（未确认单位一律保持 `unknown`）。
+3. **内存安全场采样与归约**：调用 `field_extract(values=..., sample_limit=5)` 获取不截断矢量分量的采样与分块 `finite_stats`（诚实报告 `nan_count`/`inf_count`）。
+4. **物理对账与验证**：调用 `flux_audit(...)` 与 `validation_audit(mode="yplus"|"gci"|"field_coverage", ...)` 输出机械裁决。
+
+## Failure handling
+
+- 若缺少可选依赖（如 `h5py`），诚实报告 `unavailable` 与 `UNKNOWN`，绝不伪造 `0` 或通过结论。
+- 禁止在本 Skill 流程中调用 `connect`、`cfd_transaction` 或 `solve_control`。
+
+## Completion criteria
+
+- 所有源文件保持只读且哈希未变；输出带 SHA-256 溯源的统计表与明确局限性说明。
+
+## Example tool calls
+
+```mcp-tool-example
+field_extract(values=[[1.0, 2.0, 3.0], [4.0, 5.0, 6.0]], sample_limit=1)
+validation_audit(mode="yplus", yplus_values=[0.4, 0.8, 1.1], wall_treatment="low_re")
+```

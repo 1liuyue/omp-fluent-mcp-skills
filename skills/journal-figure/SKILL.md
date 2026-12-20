@@ -1,0 +1,43 @@
+---
+name: journal-figure
+description: 科研级单图与通用组合图制作、PyVista/ParaView 双后端离线渲染、共享色标与 ROI 碰撞审计及图件溯源清单。
+---
+
+# journal-figure
+
+## When to use
+
+- 基于已有 Fluent case/data 或提取的截面数据制作学位论文/期刊单图、多工况对比图或几何定位+截面组合图。
+- 对已生成图件执行 ROI 非空白、文本框碰撞、共享色标一致性与 4-Pass 视觉审计。
+
+## When not to use
+
+- 尚未完成求解或需要修改求解器边界条件（请使用 `fluent-sim-flow`）。
+
+## Available MCP capabilities
+
+- `figure_render` `[W]`（支持 `backend="auto"|"pyvista"|"paraview"`）
+- `figure_audit` `[R]`（校验图件与 `figure_manifest.json` 哈希及视觉质检）
+- `memory_query` `[R]`（查询 `omp-public/concepts/postprocessing-averaging`）
+
+## Execution workflow
+
+1. **明确图件契约**：确认单图或 9 类通用组合图模板（如 `geometry_locator_sections`、`multi_branch_shared_colorbar`）、SI 单位、感知均匀色标（如 `viridis`/`cividis`）与出版预设。
+2. **数据与渲染分离**：所有定量均值（面积加权/质量流量加权）严格基于原始网格数据计算，禁止为视觉平滑篡改极值。
+3. **离线双后端渲染**：切至 `L5 (deliver)` 后调用 `figure_render(run_dir=..., figure_id=..., backend="auto")`，同时输出 `figure_manifest.json` 绑定 `data_sha256`、`recipe_sha256`、`image_sha256`。
+4. **4-Pass 确定性与目视审计**：调用 `figure_audit(...)` 核查 ROI 有效覆盖、全白/全黑/单色异常、文本 bbox 碰撞与共享色标端点覆盖，并人工目视复核。
+
+## Failure handling
+
+- 若所选后端（`pyvista` 或 `pvpython`）不可用，诚实报告 `unavailable` 并给出切换建议，不输出伪造占位图。
+- 图件与摘要哈希不一致时阻断交付，要求重新导出一致的 `figure_manifest.json`。
+
+## Completion criteria
+
+- 图件包含规范 `(a)`/`(b)` 编号、真实比例、SI 单位与完整色标，且 `figure_manifest.json` 与磁盘图片 SHA-256 100% 一致。
+
+## Example tool calls
+
+```mcp-tool-example
+memory_query(mode="l2", card_id="omp-public/concepts/postprocessing-averaging")
+```
