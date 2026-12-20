@@ -13,12 +13,12 @@ REPO_MEMORY = ROOT / "memory"
 
 
 class TestP3MemoryAndFlywheel(unittest.TestCase):
-    def test_canonical_repo_memory_loads_all_30_pitfalls_and_concepts(self) -> None:
+    def test_canonical_repo_memory_loads_all_pitfalls_and_concepts(self) -> None:
         store = MemoryStore(REPO_MEMORY)
         l0 = store.build_l0_index()
         pitfalls = [item for item in l0 if item["kind"] == "pitfall"]
-        self.assertEqual(len(pitfalls), 30)
-        self.assertGreaterEqual(len(l0), 50)
+        self.assertGreaterEqual(len(pitfalls), 34)
+        self.assertGreaterEqual(len(l0), 54)
 
         # L1 recall by stage + query
         yplus_hits = store.recall_l1(stage="L2", query="y+", top_k=3)
@@ -57,6 +57,37 @@ class TestP3MemoryAndFlywheel(unittest.TestCase):
             top_k=2,
         )
         self.assertEqual(pf_code[0]["id"], "omp-public/pitfalls/PF-MESH-ARGUMENTS-CACHE")
+
+        # Natural-language keyword fallback recall when exact regex does not match
+        pf_nl = store.recall_pitfalls(
+            error_text="backflow species mass fraction SV_Y 2D VTK CFF",
+            top_k=5,
+        )
+        nl_ids = {item["id"] for item in pf_nl}
+        self.assertIn("omp-public/pitfalls/PF-OUTLET-BACKFLOW-SPECIES", nl_ids)
+        self.assertIn("omp-public/pitfalls/PF-VTK-CFF-2D-SVY", nl_ids)
+        self.assertTrue(all(any(r.startswith("keyword_fallback:") for r in item["match_reasons"]) for item in pf_nl))
+
+        # Newly verified Fluent 24.2 SP0 / CFF / .msh pitfalls
+        self.assertEqual(
+            store.recall_pitfalls(error_text="Skipping zone inlet (not referenced by grid).", top_k=1)[0]["id"],
+            "omp-public/pitfalls/PF-MSH-SECTION45-DEC-HEX",
+        )
+        self.assertEqual(
+            store.recall_pitfalls(error_text="WARNING: left-handed faces detected on zone 17", top_k=1)[0]["id"],
+            "omp-public/pitfalls/PF-MSH-3D-FACE-ORIENTATION",
+        )
+        self.assertEqual(
+            store.recall_pitfalls(
+                error_text="IndexError: boolean index did not match indexed array along axis 0",
+                top_k=1,
+            )[0]["id"],
+            "omp-public/pitfalls/PF-CFF-FACES-C0-C1-LENGTH",
+        )
+        self.assertEqual(
+            store.recall_pitfalls(error_text="Error Object: (constant is_not_in (incompressible-ideal-gas", top_k=1)[0]["id"],
+            "omp-public/pitfalls/PF-SPECIES-MIXTURE-DENSITY",
+        )
 
     def test_overlay_explicit_overrides_and_fail_closed_conflicts(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:

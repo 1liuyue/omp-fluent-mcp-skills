@@ -356,13 +356,12 @@ class MemoryStore:
         error_code: str | None = None,
         top_k: int = 2,
     ) -> list[dict[str, Any]]:
-        """Precision Top-K pitfall recall by regex symptom/code patterns and (solver_type, turbulence, error_code)."""
+        """Precision Top-K pitfall recall with honest keyword fallback for natural-language queries."""
         unique_effective = list({card.id: card for card in self._effective_by_target.values()}.values())
+        pitfall_cards = [card for card in unique_effective if card.kind == "pitfall"]
         scored: list[tuple[int, str, list[str], MemoryCard]] = []
 
-        for card in unique_effective:
-            if card.kind != "pitfall":
-                continue
+        for card in pitfall_cards:
             score = 0
             reasons: list[str] = []
 
@@ -396,6 +395,27 @@ class MemoryStore:
 
             if score > 0:
                 scored.append((score, card.id, reasons, card))
+
+        # Two-stage recall: only fall back to lexical keyword scoring when exact regex/tuple recall yields nothing.
+        if not scored and (error_text or code_snippet):
+            stop_words = {
+                "the", "and", "for", "with", "that", "this", "from", "are", "was", "were",
+                "has", "have", "not", "but", "into", "when", "use", "using", "error", "object",
+            }
+            raw_query = f"{error_text or ''} {code_snippet or ''}".lower()
+            tokens = [
+                tok
+                for tok in dict.fromkeys(re.split(r"[^a-z0-9_./+-]+", raw_query))
+                if len(tok) >= 2 and tok not in stop_words
+            ]
+            for card in pitfall_cards:
+                haystack = f"{card.id} {card.title} {card.summary} {' '.join(card.tags)}".lower()
+                matched_tokens = [tok for tok in tokens if tok in haystack]
+                # Require either >=2 distinct keyword hits or a specific technical token hit
+                if len(matched_tokens) >= 2 or any("_" in t or "/" in t or "-" in t for t in matched_tokens):
+                    kw_score = len(matched_tokens) * 2
+                    kw_reasons = [f"keyword_fallback:{t}" for t in matched_tokens[:5]]
+                    scored.append((kw_score, card.id, kw_reasons, card))
 
         scored.sort(key=lambda item: (-item[0], item[1]))
         out: list[dict[str, Any]] = []

@@ -23,6 +23,15 @@ py -3.12 demo/run_tier_a.py
 
 需本机已安装 Ansys Fluent 24.2 SP0、通过 `omp-fluent profile verify` 且许可探针 `PROBE_PASS`：
 
+- **依赖环境**：`ansys-fluent-core`（`[fluent]`）、`h5py`、`numpy`、`matplotlib`、`Pillow`（`pyvista` / `pvpython` / `gmsh` 为可选增强，缺失时诚实报 `unavailable`）。
+- **快速自检 / 运行**：
+  ```powershell
+  # 零许可环境与参数预检
+  python demo/run_tier_b.py --dry-run
+  # 完整隔离执行（使用已安装 pyfluent 的解释器，所有输出仅写入 demo/.runs/tier-b/）
+  <pyfluent-python> demo/run_tier_b.py
+  ```
+
 | 编号 | 目录 | 物理验证目标 |
 | --- | --- | --- |
 | B01 | `tier-b/01-laminar-channel-exact` | 2D 平行板充分发展层流解析解 $u(y)=\frac{3}{2}\bar{U}[1-(2y/H)^2]$ 验证 |
