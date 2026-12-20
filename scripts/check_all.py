@@ -17,6 +17,7 @@ ROOT = Path(__file__).resolve().parents[1]
 def _static_steps(py: str) -> list[tuple[str, list[str]]]:
     return [
         ("architecture", [py, "scripts/check_architecture.py"]),
+        ("memory", [py, "scripts/check_memory.py"]),
         ("markdown-links", [py, "scripts/check_markdown_links.py"]),
         ("compileall", [py, "-m", "compileall", "-q", "src", "scripts", "tests"]),
     ]

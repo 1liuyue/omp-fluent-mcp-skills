@@ -1,0 +1,174 @@
+"""Pitfall Replay Flywheel: distill sanitized candidate cards and promote after human review."""
+from __future__ import annotations
+
+import os
+import re
+import tempfile
+from datetime import datetime, timezone
+from pathlib import Path
+from typing import Any, Sequence
+
+import yaml
+
+from .store import MemoryError, parse_memory_card
+
+_SLUG_RE = re.compile(r"[^a-z0-9]+")
+_PITFALL_ID_RE = re.compile(r"^PF-[A-Z0-9]+(?:-[A-Z0-9]+)+$")
+_SENSITIVE_PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = (
+    ("windows_abs_path", re.compile(r"(?<![A-Za-z0-9])[A-Za-z]:\\[^\s\"'`]+")),
+    ("unc_path", re.compile(r"(?<!:)\\\\[A-Za-z0-9_.-]+\\[^\s\"'`]+")),
+    ("license_endpoint", re.compile(r"\b\d{2,5}@[A-Za-z0-9._-]+\.[A-Za-z]{2,}\b")),
+    ("server_info_ref", re.compile(r"(?i)\bserver[-_]?info\.(txt|json|dat|log)\b")),
+)
+
+
+def _utc_now() -> str:
+    return datetime.now(timezone.utc).isoformat(timespec="seconds")
+
+
+def _atomic_write_text(path: Path, content: str) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    fd, tmp_name = tempfile.mkstemp(prefix=f".{path.name}.", suffix=".tmp", dir=path.parent)
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8", newline="\n") as handle:
+            handle.write(content)
+            handle.flush()
+            os.fsync(handle.fileno())
+        os.replace(tmp_name, path)
+    except BaseException:
+        if os.path.exists(tmp_name):
+            os.unlink(tmp_name)
+        raise
+
+
+def _assert_sanitized(*texts: str) -> None:
+    combined = "\n".join(texts)
+    for label, pattern in _SENSITIVE_PATTERNS:
+        match = pattern.search(combined)
+        if match:
+            raise MemoryError(
+                "unsanitized_content",
+                f"Candidate pitfall contains forbidden sensitive pattern {label}: {match.group(0)!r}",
+            )
+
+
+def _render_card(frontmatter: dict[str, Any], body: str) -> str:
+    fm_yaml = yaml.safe_dump(frontmatter, sort_keys=False, allow_unicode=True).strip()
+    return f"---\n{fm_yaml}\n---\n\n{body.strip()}\n"
+
+
+def distill_candidate(
+    *,
+    candidates_dir: str | Path,
+    title: str,
+    solver_type: str,
+    turbulence: str,
+    error_code: str,
+    symptom_pattern: str,
+    minimal_fix: str,
+    verified_result: str,
+    evidence_ref: str,
+    applies_to: Sequence[str] = ("v242-sp0",),
+    severity: str = "major",
+    stage: Sequence[str] = ("L3",),
+) -> dict[str, Any]:
+    """Distill a sanitized 60-80 token micro-pitfall candidate into the quarantine `memory/candidates/` folder."""
+    _assert_sanitized(title, symptom_pattern, minimal_fix, verified_result, evidence_ref)
+    slug = _SLUG_RE.sub("-", f"{error_code}-{title}".lower()).strip("-")[:56] or "candidate"
+    cand_dir = Path(candidates_dir).resolve()
+    cand_dir.mkdir(parents=True, exist_ok=True)
+    out_path = cand_dir / f"{slug}.md"
+
+    summary = f"{error_code} ({solver_type}/{turbulence}): {minimal_fix}"[:200]
+    frontmatter = {
+        "id": f"candidate/pitfalls/{slug}",
+        "kind": "candidate",
+        "title": title.strip(),
+        "stage": list(stage),
+        "tags": ["pitfall-candidate", solver_type.strip().lower(), turbulence.strip().lower()],
+        "summary": summary,
+        "applies_to": list(applies_to),
+        "severity": severity,
+        "solver_type": solver_type.strip(),
+        "turbulence": turbulence.strip(),
+        "error_code": error_code.strip(),
+        "symptom_patterns": [symptom_pattern.strip()],
+        "evidence_ref": evidence_ref.strip(),
+        "distilled_utc": _utc_now(),
+        "quarantined": True,
+    }
+    body = (
+        f"## Minimal Fix\n\n{minimal_fix.strip()}\n\n"
+        f"## Verified Result\n\n{verified_result.strip()}\n\n"
+        f"## Evidence Reference\n\n`{evidence_ref.strip()}`\n"
+    )
+    _atomic_write_text(out_path, _render_card(frontmatter, body))
+    return {
+        "status": "quarantined",
+        "candidate_path": str(out_path),
+        "card_id": frontmatter["id"],
+    }
+
+
+def promote_candidate(
+    *,
+    candidate_path: str | Path,
+    target_pitfalls_dir: str | Path,
+    pitfall_id: str,
+    reviewer: str,
+    remove_candidate: bool = True,
+) -> dict[str, Any]:
+    """Promote a reviewed quarantine candidate into canonical `omp-public/pitfalls/<PF-...>`."""
+    pid = pitfall_id.strip().upper()
+    if not _PITFALL_ID_RE.match(pid):
+        raise MemoryError("invalid_pitfall_id", f"Pitfall ID {pitfall_id!r} must match ^PF-[A-Z0-9]+(-[A-Z0-9]+)+$.")
+    if not reviewer or not reviewer.strip():
+        raise MemoryError("missing_reviewer", "Human reviewer name is required to promote a pitfall candidate.")
+
+    cand = parse_memory_card(candidate_path, layer="candidate")
+    if cand.kind != "candidate":
+        raise MemoryError("not_a_candidate", f"Card {cand.id!r} has kind={cand.kind!r}, expected 'candidate'.")
+
+    _assert_sanitized(cand.title, cand.summary, cand.body)
+
+    pit_dir = Path(target_pitfalls_dir).resolve()
+    pit_dir.mkdir(parents=True, exist_ok=True)
+    target_path = pit_dir / f"{pid}.md"
+    if target_path.exists():
+        raise MemoryError("pitfall_exists", f"Canonical pitfall already exists: {target_path.name}")
+
+    tags = [t for t in cand.tags if t != "pitfall-candidate"]
+    if "pitfall" not in tags:
+        tags.insert(0, "pitfall")
+
+    frontmatter: dict[str, Any] = {
+        "id": f"omp-public/pitfalls/{pid}",
+        "kind": "pitfall",
+        "title": cand.title,
+        "stage": list(cand.stage),
+        "tags": tags,
+        "summary": cand.summary,
+        "applies_to": list(cand.applies_to),
+        "severity": cand.severity or "major",
+        "symptom_patterns": list(cand.symptom_patterns),
+        "code_patterns": list(cand.code_patterns),
+        "solver_type": cand.solver_type,
+        "turbulence": cand.turbulence,
+        "error_code": cand.error_code,
+        "promoted_by": reviewer.strip(),
+        "promoted_utc": _utc_now(),
+    }
+    # Drop None optional fields to keep frontmatter crisp
+    frontmatter = {k: v for k, v in frontmatter.items() if v is not None}
+
+    _atomic_write_text(target_path, _render_card(frontmatter, cand.body))
+    if remove_candidate:
+        Path(candidate_path).resolve().unlink(missing_ok=True)
+
+    return {
+        "status": "promoted",
+        "pitfall_id": pid,
+        "card_id": frontmatter["id"],
+        "target_path": str(target_path),
+        "reviewer": reviewer.strip(),
+    }

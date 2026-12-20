@@ -25,8 +25,10 @@ def main() -> int:
     checked = 0
     for md_file in _iter_markdown_files():
         text = md_file.read_text(encoding="utf-8")
-        # Strip fenced code blocks before scanning links
-        stripped = re.sub(r"```[\s\S]*?```", "", text)
+        # Strip YAML frontmatter, fenced code blocks, and inline code spans before scanning links
+        stripped = re.sub(r"\A---\r?\n[\s\S]*?\r?\n---\r?\n", "", text)
+        stripped = re.sub(r"```[\s\S]*?```", "", stripped)
+        stripped = re.sub(r"`[^`\n]+`", "", stripped)
         for match in _LINK_RE.finditer(stripped):
             raw_target = match.group(1).strip().split()[0]
             if (

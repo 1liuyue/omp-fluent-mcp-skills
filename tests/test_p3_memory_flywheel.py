@@ -1,0 +1,180 @@
+"""P3 tests for progressive MemoryStore (L0/L1/L2, overlays, overrides) and Pitfall Replay Flywheel."""
+from __future__ import annotations
+
+import tempfile
+import unittest
+from pathlib import Path
+
+from omp_fluent_mcp.cli import main as cli_main
+from omp_platform.memory import MemoryError, MemoryStore, distill_candidate, promote_candidate
+
+ROOT = Path(__file__).resolve().parents[1]
+REPO_MEMORY = ROOT / "memory"
+
+
+class TestP3MemoryAndFlywheel(unittest.TestCase):
+    def test_canonical_repo_memory_loads_all_28_pitfalls_and_concepts(self) -> None:
+        store = MemoryStore(REPO_MEMORY)
+        l0 = store.build_l0_index()
+        pitfalls = [item for item in l0 if item["kind"] == "pitfall"]
+        self.assertEqual(len(pitfalls), 28)
+        self.assertGreaterEqual(len(l0), 38)
+
+        # L1 recall by stage + query
+        yplus_hits = store.recall_l1(stage="L2", query="y+", top_k=3)
+        self.assertTrue(any(h["id"] == "omp-public/concepts/yplus-wall-treatment" for h in yplus_hits))
+
+        # L2 read
+        card = store.read_l2("omp-public/concepts/yplus-wall-treatment")
+        self.assertIn("resolved_le_1", card["body"])
+
+        # Precision pitfall recall by Scheme symptom and code pattern
+        pf_hits = store.recall_pitfalls(
+            error_text="Error: unbound variable pm/boundaries in flux report",
+            top_k=2,
+        )
+        self.assertEqual(len(pf_hits), 1)
+        self.assertEqual(pf_hits[0]["id"], "omp-public/pitfalls/PF-FLUX-PM-BOUNDARIES")
+
+        pf_code = store.recall_pitfalls(
+            code_snippet="task.arguments.set_state({'FileName': 'a.step'})",
+            top_k=2,
+        )
+        self.assertEqual(pf_code[0]["id"], "omp-public/pitfalls/PF-MESH-ARGUMENTS-CACHE")
+
+    def test_overlay_explicit_overrides_and_fail_closed_conflicts(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            user_dir = root / "user_mem"
+            proj_dir = root / "proj_mem"
+            user_dir.mkdir()
+            proj_dir.mkdir()
+
+            # Valid user override of canonical y+ concept
+            (user_dir / "custom-yplus.md").write_text(
+                "---\n"
+                "id: user/concepts/yplus-strict\n"
+                "overrides: omp-public/concepts/yplus-wall-treatment\n"
+                "kind: concept\n"
+                "title: User strict y+ policy\n"
+                "stage: [L2, L3]\n"
+                "tags: [yplus]\n"
+                "summary: User override requiring y+ <= 0.8.\n"
+                "applies_to: [all]\n"
+                "---\n\nStrict user y+ body.\n",
+                encoding="utf-8",
+            )
+            store = MemoryStore(REPO_MEMORY, user_overlay=user_dir)
+            resolved = store.read_l2("omp-public/concepts/yplus-wall-treatment")
+            self.assertEqual(resolved["id"], "user/concepts/yplus-strict")
+            self.assertEqual(resolved["layer"], "user")
+            self.assertIn("Strict user y+ body.", resolved["body"])
+
+            # Dangling override must fail closed
+            (proj_dir / "bad-override.md").write_text(
+                "---\n"
+                "id: project/demo/bad\n"
+                "overrides: omp-public/does-not-exist\n"
+                "kind: concept\n"
+                "title: Bad override\n"
+                "stage: [L2]\n"
+                "tags: [test]\n"
+                "summary: Points to missing upstream.\n"
+                "applies_to: [all]\n"
+                "---\n\nBody.\n",
+                encoding="utf-8",
+            )
+            with self.assertRaises(MemoryError) as ctx:
+                MemoryStore(REPO_MEMORY, project_overlay=proj_dir, project_slug="demo")
+            self.assertEqual(ctx.exception.code, "dangling_override")
+
+            # Wrong namespace in overlay must fail closed
+            (proj_dir / "bad-override.md").write_text(
+                "---\n"
+                "id: omp-public/hijack\n"
+                "kind: concept\n"
+                "title: Hijack\n"
+                "stage: [L2]\n"
+                "tags: [test]\n"
+                "summary: Wrong namespace.\n"
+                "applies_to: [all]\n"
+                "---\n\nBody.\n",
+                encoding="utf-8",
+            )
+            with self.assertRaises(MemoryError) as ns_ctx:
+                MemoryStore(REPO_MEMORY, project_overlay=proj_dir, project_slug="demo")
+            self.assertEqual(ns_ctx.exception.code, "invalid_namespace")
+
+    def test_pitfall_flywheel_distill_quarantine_and_promote(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            mem_root = root / "memory"
+            cand_dir = mem_root / "candidates"
+            pit_dir = mem_root / "pitfalls"
+            pit_dir.mkdir(parents=True)
+
+            # Unsanitized sensitive string (license endpoint) must be rejected
+            with self.assertRaises(MemoryError) as san_ctx:
+                distill_candidate(
+                    candidates_dir=cand_dir,
+                    title="Bad leak",
+                    solver_type="pressure-based",
+                    turbulence="sst-k-omega",
+                    error_code="ERR_TEST",
+                    symptom_pattern="1055@lic.example.com",
+                    minimal_fix="none",
+                    verified_result="none",
+                    evidence_ref="tx-001",
+                )
+            self.assertEqual(san_ctx.exception.code, "unsanitized_content")
+
+            # Valid sanitized distillation goes to quarantine candidates/ (excluded from normal recall!)
+            distilled = distill_candidate(
+                candidates_dir=cand_dir,
+                title="Coupled pseudo-transient oscillation",
+                solver_type="pressure-based",
+                turbulence="sst-k-omega",
+                error_code="CONTINUITY_OSC",
+                symptom_pattern="continuity.*oscillat",
+                minimal_fix="Reduce pseudo-time-step factor from 1.0 to 0.25.",
+                verified_result="Continuity dropped below 1e-4 within 120 iterations.",
+                evidence_ref="run-001/tx-004",
+            )
+            self.assertEqual(distilled["status"], "quarantined")
+            store_before = MemoryStore(mem_root)
+            self.assertEqual(store_before.recall_pitfalls(error_code="CONTINUITY_OSC"), [])
+
+            # Promote after human review -> immediately recallable by tuple & symptom!
+            promoted = promote_candidate(
+                candidate_path=distilled["candidate_path"],
+                target_pitfalls_dir=pit_dir,
+                pitfall_id="PF-SOLVER-PSEUDO-DT",
+                reviewer="engineer-b",
+            )
+            self.assertEqual(promoted["status"], "promoted")
+            self.assertFalse(Path(distilled["candidate_path"]).exists())
+
+            store_after = MemoryStore(mem_root)
+            hits = store_after.recall_pitfalls(
+                solver_type="pressure-based",
+                turbulence="sst-k-omega",
+                error_code="CONTINUITY_OSC",
+                top_k=2,
+            )
+            self.assertEqual(len(hits), 1)
+            self.assertEqual(hits[0]["id"], "omp-public/pitfalls/PF-SOLVER-PSEUDO-DT")
+
+    def test_cli_memory_commands(self) -> None:
+        self.assertEqual(cli_main(["memory", "index", "--memory-root", str(REPO_MEMORY)]), 0)
+        self.assertEqual(
+            cli_main(["memory", "recall", "--memory-root", str(REPO_MEMORY), "--stage", "L2", "--query", "mesh"]),
+            0,
+        )
+        self.assertEqual(
+            cli_main(["memory", "pitfalls", "--memory-root", str(REPO_MEMORY), "--error-text", "pm/boundaries"]),
+            0,
+        )
+
+
+if __name__ == "__main__":
+    unittest.main()

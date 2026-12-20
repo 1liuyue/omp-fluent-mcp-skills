@@ -1,6 +1,27 @@
-# OMP Fluent 公共记忆库（Canonical Source: `omp-public/*`）
+# OMP Fluent 渐进式工程记忆库（`memory/`）
 
-- 全部采用 **Markdown + YAML Frontmatter（`.md`）**，随 GitHub 推送并在构建 Wheel 时打包入 `_bundled_memory/`（显式排除 `candidates/*.md`）。
-- **不提交 `index.json`**：L0 紧凑索引在运行时基于 Frontmatter 动态生成，杜绝 Git 合并冲突。
-- **叠加层覆盖**：用户本地 `~/.omp/memory/`（`user/*`）与项目私有 `projects/<slug>/memory/`（`project/<slug>/*`）通过显式 `overrides` + `base_version` + `rationale` 定制公共卡片。
-- **脱敏红线**：禁止任何 Windows/UNC 绝对路径、真实项目名、运行时间戳、许可端点、口令或 `server-info`。
+本目录是 OMP Fluent 的规范知识真源（命名空间 `omp-public/*`），整体随仓库推送至 GitHub，并在构建 wheel 时自动打入 `omp_fluent_mcp/_bundled_memory/`（显式排除隔离区 `candidates/`）。
+
+## 目录结构
+
+- `schema/`：Frontmatter 字段契约（[card-frontmatter.schema.json](schema/card-frontmatter.schema.json)）
+- `concepts/`：CFD 核心概念与核验标准（$y^+$、网格质量、收敛与守恒、后处理平均与插值）
+- `presets/`：按物理工况参数化的标准阈值预设（`MeshProfile` 等）
+- `selectors/`：模型与方法选型决策树（湍流模型、3 种正交网格方法）
+- `heuristics/`：发散诊断与单变量恢复矩阵
+- `recipes/`：离线巡检与常用高频操作配方
+- `contracts/`：裁决上限与带外授权边界契约
+- `pitfalls/`：已验证的 Fluent 24.2 SP0 / PyFluent 踩坑免疫卡（28 条起步，随 Flywheel 持续演进）
+- `candidates/`：**隔离区**（Pitfall Replay Flywheel 自动蒸馏产物，不参与正式召回，不打入 wheel；人工审阅后经 `omp-fluent memory promote-pitfall` 晋级至 `pitfalls/`）
+
+## L0 / L1 / L2 按需召回与叠加层
+
+1. **零静态索引漂移**：运行时由 `MemoryStore` 动态扫描内存建 L0 目录，**不提交 `index.json`**。
+2. **三层按需加载**：
+   - `L0`：目录清单（`id`/`title`/`stage`/`tags`/`summary`）
+   - `L1`：按当前仿真阶段（`L0`–`L5`）、标签或关键词召回 Top-K 摘要（60–80 token/条）
+   - `L2`：仅对命中的 1–2 张卡片按需读取正文
+3. **叠加层规则**：
+   - 本机用户层：`user/*`
+   - 项目私有层：`projects/<slug>/memory/`（`project/<slug>/*`）
+   - 若覆盖上游卡片，**必须**在 Frontmatter 中显式声明 `overrides: omp-public/...`；同层重名或悬空 `overrides` 一律 Fail-Closed 报错。

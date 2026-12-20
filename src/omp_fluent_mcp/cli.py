@@ -10,6 +10,7 @@ import sys
 from pathlib import Path
 from typing import Sequence
 
+from omp_platform.memory import MemoryError, MemoryStore, promote_candidate
 from omp_platform.post import build_offline_report
 from omp_platform.project import (
     ArtifactView,
@@ -169,6 +170,43 @@ def build_parser() -> argparse.ArgumentParser:
     p_art.add_argument("--role", default=None)
     p_art.add_argument("--verify-hashes", action="store_true")
 
+    p_mem = sub.add_parser("memory", help="Progressive L0/L1/L2 memory recall and pitfall flywheel administration.")
+    mem_sub = p_mem.add_subparsers(dest="mem_cmd", required=True)
+
+    p_m_idx = mem_sub.add_parser("index", help="Build dynamic L0 memory index.")
+    p_m_idx.add_argument("--memory-root", type=Path, default=Path("memory"))
+    p_m_idx.add_argument("--user-overlay", type=Path, default=None)
+    p_m_idx.add_argument("--project-overlay", type=Path, default=None)
+    p_m_idx.add_argument("--project-slug", default=None)
+
+    p_m_rec = mem_sub.add_parser("recall", help="Recall Top-K L1 memory cards by stage, tags, or query.")
+    p_m_rec.add_argument("--memory-root", type=Path, default=Path("memory"))
+    p_m_rec.add_argument("--stage", default=None)
+    p_m_rec.add_argument("--tag", action="append", default=[], dest="tags")
+    p_m_rec.add_argument("--kind", default=None)
+    p_m_rec.add_argument("--query", default=None)
+    p_m_rec.add_argument("--top-k", type=int, default=5)
+
+    p_m_rd = mem_sub.add_parser("read", help="Read full L2 memory card body.")
+    p_m_rd.add_argument("card_id")
+    p_m_rd.add_argument("--memory-root", type=Path, default=Path("memory"))
+
+    p_m_pf = mem_sub.add_parser("pitfalls", help="Precision Top-K pitfall recall by error text, code, or tuple.")
+    p_m_pf.add_argument("--memory-root", type=Path, default=Path("memory"))
+    p_m_pf.add_argument("--error-text", default=None)
+    p_m_pf.add_argument("--code-snippet", default=None)
+    p_m_pf.add_argument("--solver-type", default=None)
+    p_m_pf.add_argument("--turbulence", default=None)
+    p_m_pf.add_argument("--error-code", default=None)
+    p_m_pf.add_argument("--top-k", type=int, default=2)
+
+    p_m_pr = mem_sub.add_parser("promote-pitfall", help="Promote a reviewed quarantine candidate into canonical pitfalls/.")
+    p_m_pr.add_argument("candidate_path", type=Path)
+    p_m_pr.add_argument("--target-dir", type=Path, default=Path("memory/pitfalls"))
+    p_m_pr.add_argument("--id", required=True, dest="pitfall_id")
+    p_m_pr.add_argument("--reviewer", required=True)
+    p_m_pr.add_argument("--keep-candidate", action="store_true")
+
     p_grant = sub.add_parser("grant", help="Out-of-band Permission Grant administration.")
     grant_sub = p_grant.add_subparsers(dest="grant_cmd", required=True)
     p_ga = grant_sub.add_parser("approve", help="Approve a pending grant using its challenge_nonce.")
@@ -269,7 +307,54 @@ def main(argv: Sequence[str] | None = None) -> int:
             }
             print(json.dumps(out, ensure_ascii=False, indent=2))
             return 0
-    except (ProjectError, CleanupError) as exc:
+        if args.command == "memory":
+            if args.mem_cmd == "index":
+                store = MemoryStore(
+                    args.memory_root,
+                    user_overlay=args.user_overlay,
+                    project_overlay=args.project_overlay,
+                    project_slug=args.project_slug,
+                )
+                print(json.dumps(store.build_l0_index(), ensure_ascii=False, indent=2))
+                return 0
+            if args.mem_cmd == "recall":
+                store = MemoryStore(args.memory_root)
+                res = store.recall_l1(
+                    stage=args.stage,
+                    tags=args.tags,
+                    kind=args.kind,
+                    query=args.query,
+                    top_k=args.top_k,
+                )
+                print(json.dumps(res, ensure_ascii=False, indent=2))
+                return 0
+            if args.mem_cmd == "read":
+                store = MemoryStore(args.memory_root)
+                print(json.dumps(store.read_l2(args.card_id), ensure_ascii=False, indent=2))
+                return 0
+            if args.mem_cmd == "pitfalls":
+                store = MemoryStore(args.memory_root)
+                res = store.recall_pitfalls(
+                    error_text=args.error_text,
+                    code_snippet=args.code_snippet,
+                    solver_type=args.solver_type,
+                    turbulence=args.turbulence,
+                    error_code=args.error_code,
+                    top_k=args.top_k,
+                )
+                print(json.dumps(res, ensure_ascii=False, indent=2))
+                return 0
+            if args.mem_cmd == "promote-pitfall":
+                res = promote_candidate(
+                    candidate_path=args.candidate_path,
+                    target_pitfalls_dir=args.target_dir,
+                    pitfall_id=args.pitfall_id,
+                    reviewer=args.reviewer,
+                    remove_candidate=not args.keep_candidate,
+                )
+                print(json.dumps(res, ensure_ascii=False, indent=2))
+                return 0
+    except (ProjectError, CleanupError, MemoryError) as exc:
         print(json.dumps({"status": "error", "error_code": exc.code, "message": str(exc)}, ensure_ascii=False), file=sys.stderr)
         return 1
     if args.command == "grant" and args.grant_cmd == "approve":
