@@ -11,6 +11,15 @@ from pathlib import Path
 from typing import Sequence
 
 from omp_platform.post import build_offline_report
+from omp_platform.project import (
+    ArtifactView,
+    CleanupError,
+    ProjectError,
+    cleanup_run,
+    init_project,
+    init_project_run,
+    promote_geometry,
+)
 from omp_platform.store import RunStore
 from pyfluent_mcp_compat.server import OmpMcpServer
 
@@ -129,9 +138,36 @@ def build_parser() -> argparse.ArgumentParser:
     p_cfg.add_argument("--reset", action="store_true")
     p_cfg.add_argument("--dry-run", action="store_true")
 
-    p_init = sub.add_parser("init-run", help="Initialize a SQLite-backed run directory.")
-    p_init.add_argument("run_dir", type=Path)
+    p_proj = sub.add_parser("init-project", help="Create a clean project workspace under projects/<slug>/.")
+    p_proj.add_argument("projects_root", type=Path)
+    p_proj.add_argument("slug")
+    p_proj.add_argument("--title", default=None)
+    p_proj.add_argument("--physics-regime", default="incompressible-internal-rans")
+
+    p_init = sub.add_parser("init-run", help="Initialize a SQLite-backed run directory (standalone or under a project).")
+    p_init.add_argument("run_dir", type=Path, nargs="?", default=None)
+    p_init.add_argument("--project-dir", type=Path, default=None)
+    p_init.add_argument("--run-id", default=None)
+    p_init.add_argument("--from-parent", default=None)
+    p_init.add_argument("--parent-checkpoint", default=None)
     p_init.add_argument("--decision", required=True)
+
+    p_prom = sub.add_parser("promote-geometry", help="Promote double-signed geometry from work/geometry/ to inputs/geometry/.")
+    p_prom.add_argument("project_dir", type=Path)
+    p_prom.add_argument("draft_path", type=Path)
+    p_prom.add_argument("--dim-check", type=Path, required=True)
+    p_prom.add_argument("--operator", required=True)
+    p_prom.add_argument("--name", default=None, dest="target_name")
+
+    p_cln = sub.add_parser("cleanup-run", help="Clean intermediate solve/checkpoints/ after verifying live solve/final/ SHA-256.")
+    p_cln.add_argument("run_dir", type=Path)
+    p_cln.add_argument("--apply", action="store_true", help="Actually delete checkpoints (default is dry-run preview).")
+    p_cln.add_argument("--keep-latest", type=int, default=0)
+
+    p_art = sub.add_parser("inspect-artifacts", help="Read-only ArtifactView over a run's artifacts, stages, and lineage.")
+    p_art.add_argument("run_dir", type=Path)
+    p_art.add_argument("--role", default=None)
+    p_art.add_argument("--verify-hashes", action="store_true")
 
     p_grant = sub.add_parser("grant", help="Out-of-band Permission Grant administration.")
     grant_sub = p_grant.add_subparsers(dest="grant_cmd", required=True)
@@ -178,10 +214,64 @@ def main(argv: Sequence[str] | None = None) -> int:
         )
         print(json.dumps(res, ensure_ascii=False, indent=2))
         return 0
-    if args.command == "init-run":
-        meta = RunStore(args.run_dir).init_run(decision=args.decision)
-        print(json.dumps(meta, ensure_ascii=False, indent=2))
-        return 0
+    try:
+        if args.command == "init-project":
+            res = init_project(
+                args.projects_root,
+                args.slug,
+                title=args.title,
+                physics_regime=args.physics_regime,
+            )
+            print(json.dumps(res, ensure_ascii=False, indent=2))
+            return 0
+        if args.command == "init-run":
+            if args.project_dir is not None:
+                res = init_project_run(
+                    args.project_dir,
+                    decision=args.decision,
+                    run_id=args.run_id,
+                    from_parent=args.from_parent,
+                    parent_checkpoint_rel=args.parent_checkpoint,
+                )
+                print(json.dumps(res, ensure_ascii=False, indent=2))
+                return 0
+            if args.run_dir is None:
+                print(json.dumps({"status": "error", "error_code": "missing_run_dir"}), file=sys.stderr)
+                return 2
+            meta = RunStore(args.run_dir).init_run(decision=args.decision, run_id=args.run_id)
+            print(json.dumps(meta, ensure_ascii=False, indent=2))
+            return 0
+        if args.command == "promote-geometry":
+            res = promote_geometry(
+                args.project_dir,
+                args.draft_path,
+                dimension_check_path=args.dim_check,
+                operator=args.operator,
+                target_name=args.target_name,
+            )
+            print(json.dumps(res, ensure_ascii=False, indent=2))
+            return 0
+        if args.command == "cleanup-run":
+            res = cleanup_run(
+                args.run_dir,
+                dry_run=not args.apply,
+                keep_latest_checkpoints=args.keep_latest,
+            )
+            print(json.dumps(res, ensure_ascii=False, indent=2))
+            return 0
+        if args.command == "inspect-artifacts":
+            view = ArtifactView(args.run_dir)
+            out = {
+                "artifacts": view.list_artifacts(role=args.role, verify_hashes=args.verify_hashes),
+                "stages": view.get_stage_summary(),
+                "lineage": view.get_lineage(),
+                "final_integrity": view.verify_final_integrity(),
+            }
+            print(json.dumps(out, ensure_ascii=False, indent=2))
+            return 0
+    except (ProjectError, CleanupError) as exc:
+        print(json.dumps({"status": "error", "error_code": exc.code, "message": str(exc)}, ensure_ascii=False), file=sys.stderr)
+        return 1
     if args.command == "grant" and args.grant_cmd == "approve":
         res = RunStore(args.run_dir).approve_grant_oob(nonce=args.nonce, grantor=args.grantor)
         print(json.dumps(res, ensure_ascii=False, indent=2))

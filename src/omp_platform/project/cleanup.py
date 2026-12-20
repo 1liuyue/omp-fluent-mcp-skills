@@ -1,0 +1,154 @@
+"""Safe checkpoint cleanup: verifies live SHA-256 of solve/final/ and never deletes state.db* or final results."""
+from __future__ import annotations
+
+from pathlib import Path
+from typing import Any
+
+from omp_platform.security import PathSecurityError, resolve_confined_path
+from omp_platform.store import RunStore, sha256_file
+from omp_platform.verdicts import MECHANICAL_MAX_VERDICT
+
+_PROTECTED_PREFIXES = (
+    "solve/final/",
+    ".evidence/",
+    "input/",
+    "result/",
+)
+_PROTECTED_FILES = frozenset({"run.json", "manifest.json", "README.md"})
+
+
+class CleanupError(RuntimeError):
+    """Structured error raised when checkpoint cleanup preconditions fail."""
+
+    def __init__(self, code: str, message: str) -> None:
+        super().__init__(message)
+        self.code = code
+
+
+def _is_protected(rel_posix: str) -> bool:
+    if rel_posix in _PROTECTED_FILES:
+        return True
+    return any(rel_posix.startswith(prefix) for prefix in _PROTECTED_PREFIXES)
+
+
+def _verify_final_artifacts_live(store: RunStore) -> list[dict[str, Any]]:
+    """Recompute live SHA-256 of every registered solve/final/ artifact in state.db."""
+    artifacts = store.list_artifacts()
+    final_arts = [
+        art
+        for art in artifacts
+        if str(art.get("rel_path", "")).replace("\\", "/").startswith("solve/final/")
+    ]
+    if not final_arts:
+        raise CleanupError(
+            "final_artifact_missing",
+            "Refusing to clean checkpoints: no registered artifacts under solve/final/ in state.db.",
+        )
+
+    verified: list[dict[str, Any]] = []
+    for art in final_arts:
+        rel = str(art["rel_path"]).replace("\\", "/")
+        expected_sha = str(art["sha256"])
+        try:
+            target = resolve_confined_path(store.run_dir / rel, [store.run_dir / "solve" / "final"], must_exist=True)
+        except PathSecurityError as exc:
+            raise CleanupError("final_artifact_unverified", f"Final artifact missing or unsafe ({rel}): {exc}") from exc
+        if not target.is_file():
+            raise CleanupError("final_artifact_unverified", f"Final artifact is not a regular file: {rel}")
+        live_sha = sha256_file(target)
+        if live_sha != expected_sha:
+            raise CleanupError(
+                "final_artifact_hash_mismatch",
+                f"Live SHA-256 mismatch for {rel}: expected {expected_sha}, got {live_sha}.",
+            )
+        verified.append({"rel_path": rel, "sha256": live_sha, "size_bytes": target.stat().st_size})
+    return verified
+
+
+def cleanup_run(
+    run_dir: str | Path,
+    *,
+    dry_run: bool = True,
+    keep_latest_checkpoints: int = 0,
+    require_final_artifacts: bool = True,
+) -> dict[str, Any]:
+    """Clean intermediate files under `solve/checkpoints/` while protecting `solve/final/` and `.evidence/state.db*`.
+
+    Default is `dry_run=True` (preview only).
+    """
+    if keep_latest_checkpoints < 0:
+        raise CleanupError("invalid_keep_count", "keep_latest_checkpoints must be >= 0.")
+
+    store = RunStore(run_dir)
+    if not store.db_path.is_file():
+        raise CleanupError("run_not_found", f"Run state.db not found in {store.run_dir}")
+
+    # Block cleanup if any transaction is in unknown-interrupted
+    interrupted = [tx for tx in store.list_transactions() if tx.get("status") == "unknown-interrupted"]
+    if interrupted:
+        raise CleanupError(
+            "run_interrupted",
+            "Refusing to clean checkpoints while an unknown-interrupted transaction exists; recover first.",
+        )
+
+    verified_final: list[dict[str, Any]] = []
+    if require_final_artifacts:
+        verified_final = _verify_final_artifacts_live(store)
+
+    ckpt_dir = store.run_dir / "solve" / "checkpoints"
+    candidates: list[Path] = []
+    if ckpt_dir.is_dir():
+        for item in ckpt_dir.rglob("*"):
+            if not item.is_file():
+                continue
+            rel = item.relative_to(store.run_dir).as_posix()
+            if _is_protected(rel):
+                continue
+            try:
+                safe_item = resolve_confined_path(item, [ckpt_dir], must_exist=True)
+            except PathSecurityError:
+                continue
+            candidates.append(safe_item)
+
+    # Sort newest first so keep_latest_checkpoints retains the most recent files
+    candidates.sort(key=lambda p: (p.stat().st_mtime, p.name), reverse=True)
+    kept = candidates[:keep_latest_checkpoints]
+    to_delete = candidates[keep_latest_checkpoints:]
+
+    reclaim_bytes = sum(p.stat().st_size for p in to_delete)
+    deleted_rel: list[str] = []
+    kept_rel = [p.relative_to(store.run_dir).as_posix() for p in kept]
+    planned_rel = [p.relative_to(store.run_dir).as_posix() for p in to_delete]
+
+    if not dry_run and to_delete:
+        for path in to_delete:
+            rel = path.relative_to(store.run_dir).as_posix()
+            # Double-check confinement right before unlink
+            safe = resolve_confined_path(path, [ckpt_dir], must_exist=True)
+            safe.unlink()
+            deleted_rel.append(rel)
+        store.append_event(
+            phase="deliver",
+            action="cleanup_checkpoints",
+            target="solve/checkpoints",
+            mutating=True,
+            status="ok",
+            detail={
+                "deleted_count": len(deleted_rel),
+                "reclaimed_bytes": reclaim_bytes,
+                "kept_count": len(kept_rel),
+                "verified_final_count": len(verified_final),
+            },
+        )
+
+    return {
+        "status": "preview" if dry_run else "cleaned",
+        "dry_run": dry_run,
+        "verdict": MECHANICAL_MAX_VERDICT.value,
+        "run_dir": str(store.run_dir),
+        "verified_final_artifacts": verified_final,
+        "planned_delete": planned_rel,
+        "deleted": deleted_rel,
+        "kept_checkpoints": kept_rel,
+        "reclaim_bytes": reclaim_bytes,
+    }

@@ -1,0 +1,479 @@
+"""Project workspace manager: init-project, immutable inputs, double-signoff promote-geometry, and Run DAG init."""
+from __future__ import annotations
+
+import json
+import os
+import re
+import shutil
+import tempfile
+from datetime import datetime, timezone
+from pathlib import Path
+from typing import Any
+
+from omp_platform.security import PathSecurityError, resolve_confined_path
+from omp_platform.store import RunStore, sha256_file
+from omp_platform.tx import freeze_spec_snapshot
+from omp_platform.verdicts import MECHANICAL_MAX_VERDICT, Verdict
+
+_SLUG_RE = re.compile(r"^[a-z0-9][a-z0-9_-]{1,62}$")
+_INPUT_CATEGORIES = frozenset({"drawings", "geometry", "prompts", "reference"})
+
+
+class ProjectError(RuntimeError):
+    """Structured error raised when a project invariant or gate is violated."""
+
+    def __init__(self, code: str, message: str) -> None:
+        super().__init__(message)
+        self.code = code
+
+
+def _utc_now() -> str:
+    return datetime.now(timezone.utc).isoformat(timespec="seconds")
+
+
+def _atomic_write_text(path: Path, content: str) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    fd, tmp_name = tempfile.mkstemp(prefix=f".{path.name}.", suffix=".tmp", dir=path.parent)
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8", newline="\n") as handle:
+            handle.write(content)
+            handle.flush()
+            os.fsync(handle.fileno())
+        os.replace(tmp_name, path)
+    except BaseException:
+        if os.path.exists(tmp_name):
+            os.unlink(tmp_name)
+        raise
+
+
+def validate_project_slug(slug: str) -> str:
+    """Validate project slug (lowercase alphanumeric, hyphen, underscore; rejects _template)."""
+    cleaned = slug.strip()
+    if cleaned == "_template" or not _SLUG_RE.match(cleaned):
+        raise ProjectError(
+            "invalid_slug",
+            f"Invalid project slug {slug!r}: must match ^[a-z0-9][a-z0-9_-]{{1,62}}$ and cannot be '_template'.",
+        )
+    return cleaned
+
+
+def _load_input_manifest(project_dir: Path) -> dict[str, Any]:
+    manifest_path = project_dir / "inputs" / "input_manifest.json"
+    if not manifest_path.is_file():
+        return {"schema_version": 1, "entries": []}
+    data = json.loads(manifest_path.read_text(encoding="utf-8"))
+    if not isinstance(data, dict) or not isinstance(data.get("entries"), list):
+        raise ProjectError("corrupt_input_manifest", f"Invalid input_manifest.json in {project_dir}")
+    return data
+
+
+def _save_input_manifest(project_dir: Path, manifest: dict[str, Any]) -> None:
+    manifest_path = project_dir / "inputs" / "input_manifest.json"
+    _atomic_write_text(manifest_path, json.dumps(manifest, indent=2, ensure_ascii=False) + "\n")
+
+
+def init_project(
+    projects_root: str | Path,
+    slug: str,
+    *,
+    title: str | None = None,
+    physics_regime: str = "incompressible-internal-rans",
+) -> dict[str, Any]:
+    """Create a clean, isolated project workspace under `projects_root/<slug>/`."""
+    valid_slug = validate_project_slug(slug)
+    root = Path(projects_root).resolve()
+    root.mkdir(parents=True, exist_ok=True)
+    project_dir = root / valid_slug
+    if project_dir.exists():
+        raise ProjectError("project_exists", f"Project directory already exists: {project_dir}")
+
+    for rel in (
+        "inputs/drawings",
+        "inputs/geometry",
+        "inputs/prompts",
+        "inputs/reference",
+        "work/geometry",
+        "memory",
+        "runs",
+        "reports",
+        "scripts",
+    ):
+        (project_dir / rel).mkdir(parents=True, exist_ok=True)
+
+    spec_payload = {
+        "schema_version": 1,
+        "project_slug": valid_slug,
+        "title": title or valid_slug,
+        "physics_regime": physics_regime,
+        "regime": {
+            "energy": False,
+            "compressible": False,
+            "turbulent": True,
+        },
+        "fluid": {
+            "name": "air",
+            "density_kg_m3": 1.204,
+            "viscosity_pa_s": 1.825e-5,
+        },
+        "operating_point": {
+            "characteristic_length_m": None,
+            "characteristic_velocity_m_s": None,
+            "target_mass_flow_kg_s": None,
+            "target_heat_load_w": None,
+        },
+        "tolerances": {
+            "mass_balance_rel_tol": 0.001,
+            "energy_balance_rel_tol": 0.01,
+        },
+        "resource_limits": {
+            "max_cores": 4,
+            "max_ram_gb": 16,
+        },
+    }
+    _atomic_write_text(
+        project_dir / "project.json",
+        json.dumps(spec_payload, indent=2, ensure_ascii=False) + "\n",
+    )
+    _save_input_manifest(
+        project_dir,
+        {
+            "schema_version": 1,
+            "project_slug": valid_slug,
+            "created_utc": _utc_now(),
+            "entries": [],
+        },
+    )
+    _atomic_write_text(
+        project_dir / "README.md",
+        f"# {title or valid_slug}\n\n"
+        f"- Slug: `{valid_slug}`\n"
+        f"- Physics regime: `{physics_regime}`\n"
+        "- `inputs/` is strictly immutable; drafts belong in `work/geometry/` and enter `inputs/geometry/` only via `omp-fluent promote-geometry`.\n",
+    )
+    rebuild_runs_index(project_dir)
+
+    return {
+        "status": "ok",
+        "project_slug": valid_slug,
+        "project_dir": str(project_dir),
+        "spec_file": str(project_dir / "project.json"),
+    }
+
+
+def register_input_file(
+    project_dir: str | Path,
+    src_file: str | Path,
+    *,
+    category: str = "geometry",
+    target_name: str | None = None,
+) -> dict[str, Any]:
+    """Copy an external input file into immutable `inputs/<category>/` without overwriting existing files."""
+    if category not in _INPUT_CATEGORIES:
+        raise ProjectError("invalid_category", f"Unsupported input category {category!r}")
+    proj = Path(project_dir).resolve()
+    src = Path(src_file).resolve()
+    if not src.is_file():
+        raise ProjectError("source_not_found", f"Input source file not found: {src}")
+
+    name = Path(target_name or src.name).name
+    if not name or name in {".", ".."}:
+        raise ProjectError("invalid_target_name", f"Invalid target file name: {target_name!r}")
+
+    dst_dir = proj / "inputs" / category
+    dst_dir.mkdir(parents=True, exist_ok=True)
+    dst = dst_dir / name
+    if dst.exists():
+        raise ProjectError(
+            "immutable_input_exists",
+            f"Refusing to overwrite immutable input {dst.relative_to(proj).as_posix()}; use a new versioned filename.",
+        )
+
+    tmp_dst = dst_dir / f".{name}.import.tmp"
+    try:
+        shutil.copy2(src, tmp_dst)
+        os.replace(tmp_dst, dst)
+    except BaseException:
+        tmp_dst.unlink(missing_ok=True)
+        raise
+
+    digest = sha256_file(dst)
+    rel_path = dst.relative_to(proj).as_posix()
+    entry = {
+        "rel_path": rel_path,
+        "category": category,
+        "sha256": digest,
+        "size_bytes": dst.stat().st_size,
+        "source_type": "direct_import",
+        "registered_utc": _utc_now(),
+    }
+    manifest = _load_input_manifest(proj)
+    manifest["entries"].append(entry)
+    _save_input_manifest(proj, manifest)
+    return entry
+
+
+def verify_inputs_integrity(project_dir: str | Path) -> dict[str, Any]:
+    """Verify live SHA-256 hashes of every file registered in `inputs/input_manifest.json`."""
+    proj = Path(project_dir).resolve()
+    manifest = _load_input_manifest(proj)
+    entries = manifest.get("entries", [])
+    mismatches: list[dict[str, Any]] = []
+    missing: list[str] = []
+
+    for entry in entries:
+        rel = str(entry["rel_path"])
+        expected = str(entry["sha256"])
+        try:
+            target = resolve_confined_path(proj / rel, [proj / "inputs"], must_exist=False)
+        except PathSecurityError as exc:
+            mismatches.append({"rel_path": rel, "reason": str(exc)})
+            continue
+        if not target.is_file():
+            missing.append(rel)
+            continue
+        actual = sha256_file(target)
+        if actual != expected:
+            mismatches.append(
+                {
+                    "rel_path": rel,
+                    "expected_sha256": expected,
+                    "actual_sha256": actual,
+                }
+            )
+
+    if missing or mismatches:
+        verdict = Verdict.FAIL
+    elif entries:
+        verdict = MECHANICAL_MAX_VERDICT
+    else:
+        verdict = Verdict.NOT_APPLICABLE
+
+    return {
+        "verdict": verdict.value,
+        "checked_count": len(entries),
+        "missing": missing,
+        "mismatches": mismatches,
+    }
+
+
+def promote_geometry(
+    project_dir: str | Path,
+    draft_path: str | Path,
+    *,
+    dimension_check_path: str | Path,
+    operator: str,
+    target_name: str | None = None,
+) -> dict[str, Any]:
+    """Promote a geometry draft from `work/geometry/` to immutable `inputs/geometry/` after AI+human double sign-off."""
+    if not operator or not operator.strip():
+        raise ProjectError("missing_operator", "Non-empty operator name is required for geometry promotion.")
+
+    proj = Path(project_dir).resolve()
+    work_geom_root = proj / "work" / "geometry"
+    inputs_geom_root = proj / "inputs" / "geometry"
+    inputs_geom_root.mkdir(parents=True, exist_ok=True)
+
+    try:
+        safe_draft = resolve_confined_path(draft_path, [work_geom_root], must_exist=True)
+        safe_check = resolve_confined_path(dimension_check_path, [work_geom_root], must_exist=True)
+    except PathSecurityError as exc:
+        raise ProjectError("path_security_error", str(exc)) from exc
+
+    if not safe_draft.is_file():
+        raise ProjectError("draft_not_file", f"Draft path is not a file: {safe_draft}")
+    if not safe_check.is_file():
+        raise ProjectError("dimension_check_not_file", f"Dimension check file not found: {safe_check}")
+
+    try:
+        dim_data = json.loads(safe_check.read_text(encoding="utf-8"))
+    except json.JSONDecodeError as exc:
+        raise ProjectError("invalid_dimension_check", f"Invalid JSON in dimension-check file: {exc}") from exc
+
+    if not isinstance(dim_data, dict):
+        raise ProjectError("invalid_dimension_check", "dimension-check file must contain a JSON object.")
+
+    ai_check = dim_data.get("ai_check") if isinstance(dim_data.get("ai_check"), dict) else {}
+    human_signoff = dim_data.get("human_signoff") if isinstance(dim_data.get("human_signoff"), dict) else {}
+    ai_ok = str(ai_check.get("status", "")).strip().lower() == "verified"
+    human_ok = human_signoff.get("approved") is True and bool(str(human_signoff.get("reviewer", "")).strip())
+    if not (ai_ok and human_ok):
+        raise ProjectError(
+            "signoff_incomplete",
+            "Geometry promotion requires both ai_check.status='verified' and human_signoff.approved=true with reviewer.",
+        )
+
+    draft_hash = sha256_file(safe_draft)
+    declared_hash = dim_data.get("draft_sha256")
+    if declared_hash is not None and str(declared_hash) != draft_hash:
+        raise ProjectError(
+            "draft_hash_mismatch",
+            f"Draft SHA-256 {draft_hash} does not match dimension-check draft_sha256 {declared_hash}.",
+        )
+
+    final_name = Path(target_name or safe_draft.name).name
+    if not final_name or final_name in {".", ".."}:
+        raise ProjectError("invalid_target_name", f"Invalid promoted filename: {target_name!r}")
+
+    dst = inputs_geom_root / final_name
+    if dst.exists():
+        raise ProjectError(
+            "immutable_input_exists",
+            f"Refusing to overwrite existing immutable geometry {dst.relative_to(proj).as_posix()}; bump version name.",
+        )
+
+    tmp_dst = inputs_geom_root / f".{final_name}.promote.tmp"
+    try:
+        shutil.copy2(safe_draft, tmp_dst)
+        os.replace(tmp_dst, dst)
+    except BaseException:
+        tmp_dst.unlink(missing_ok=True)
+        raise
+
+    check_hash = sha256_file(safe_check)
+    rel_path = dst.relative_to(proj).as_posix()
+    entry = {
+        "rel_path": rel_path,
+        "category": "geometry",
+        "sha256": draft_hash,
+        "size_bytes": dst.stat().st_size,
+        "source_type": "promoted_from_work_geometry",
+        "draft_rel_path": safe_draft.relative_to(proj).as_posix(),
+        "dimension_check_rel_path": safe_check.relative_to(proj).as_posix(),
+        "dimension_check_sha256": check_hash,
+        "human_reviewer": str(human_signoff["reviewer"]).strip(),
+        "operator": operator.strip(),
+        "registered_utc": _utc_now(),
+    }
+    manifest = _load_input_manifest(proj)
+    manifest["entries"].append(entry)
+    _save_input_manifest(proj, manifest)
+
+    return {
+        "status": "promoted",
+        "verdict": MECHANICAL_MAX_VERDICT.value,
+        "entry": entry,
+    }
+
+
+def _resolve_parent_checkpoint(parent_dir: Path, parent_checkpoint_rel: str | None) -> tuple[str, str]:
+    if parent_checkpoint_rel:
+        try:
+            ckpt = resolve_confined_path(parent_dir / parent_checkpoint_rel, [parent_dir], must_exist=True)
+        except PathSecurityError as exc:
+            raise ProjectError("invalid_parent_checkpoint", str(exc)) from exc
+        if not ckpt.is_file():
+            raise ProjectError("invalid_parent_checkpoint", f"Parent checkpoint is not a file: {ckpt}")
+        return ckpt.relative_to(parent_dir).as_posix(), sha256_file(ckpt)
+
+    # Auto-discover latest final artifact or checkpoint in parent run
+    for subdir in (parent_dir / "solve" / "final", parent_dir / "solve" / "checkpoints"):
+        if subdir.is_dir():
+            candidates = sorted(
+                (p for p in subdir.iterdir() if p.is_file()),
+                key=lambda p: (p.stat().st_mtime, p.name),
+                reverse=True,
+            )
+            if candidates:
+                chosen = candidates[0]
+                return chosen.relative_to(parent_dir).as_posix(), sha256_file(chosen)
+
+    raise ProjectError(
+        "parent_checkpoint_missing",
+        f"No checkpoint or final artifact found in parent run {parent_dir.name}; pass parent_checkpoint_rel explicitly.",
+    )
+
+
+def init_project_run(
+    project_dir: str | Path,
+    *,
+    decision: str,
+    run_id: str | None = None,
+    from_parent: str | None = None,
+    parent_checkpoint_rel: str | None = None,
+) -> dict[str, Any]:
+    """Initialize a staged run inside `project_dir/runs/<run_id>` with frozen spec snapshot and optional Run DAG lineage."""
+    proj = Path(project_dir).resolve()
+    runs_root = proj / "runs"
+    runs_root.mkdir(parents=True, exist_ok=True)
+
+    rid = run_id or f"run-{datetime.now(timezone.utc).strftime('%Y%m%dT%H%M%SZ')}"
+    if "/" in rid or "\\" in rid or ".." in rid:
+        raise ProjectError("invalid_run_id", f"Invalid run_id: {rid!r}")
+
+    run_dir = runs_root / rid
+    if (run_dir / ".evidence" / "state.db").is_file():
+        raise ProjectError("run_exists", f"Run already initialized: {run_dir}")
+
+    parent_run_id: str | None = None
+    parent_ckpt_sha256: str | None = None
+    parent_ckpt_used: str | None = None
+    if from_parent:
+        parent_dir = (runs_root / from_parent).resolve()
+        try:
+            parent_dir = resolve_confined_path(parent_dir, [runs_root], must_exist=True)
+        except PathSecurityError as exc:
+            raise ProjectError("invalid_parent_run", str(exc)) from exc
+        if not (parent_dir / ".evidence" / "state.db").is_file():
+            raise ProjectError("parent_run_not_initialized", f"Parent run has no state.db: {parent_dir}")
+        parent_meta = RunStore(parent_dir).get_run_meta()
+        parent_run_id = str(parent_meta["run_id"])
+        parent_ckpt_used, parent_ckpt_sha256 = _resolve_parent_checkpoint(parent_dir, parent_checkpoint_rel)
+
+    spec_sha256: str | None = None
+    project_json = proj / "project.json"
+    if project_json.is_file():
+        snap = freeze_spec_snapshot(project_json, run_dir)
+        spec_sha256 = str(snap["spec_sha256"])
+
+    meta = RunStore(run_dir).init_run(
+        decision=decision,
+        run_id=rid,
+        parent_run_id=parent_run_id,
+        parent_checkpoint_sha256=parent_ckpt_sha256,
+        spec_sha256=spec_sha256,
+    )
+    index_path = rebuild_runs_index(proj)
+
+    return {
+        "status": "ok",
+        "run_dir": str(run_dir),
+        "run_meta": meta,
+        "parent_checkpoint_rel": parent_ckpt_used,
+        "runs_index": str(index_path),
+    }
+
+
+def rebuild_runs_index(project_dir: str | Path) -> Path:
+    """Rebuild the read-only `runs/INDEX.md` projection from each run's SQLite `state.db`."""
+    proj = Path(project_dir).resolve()
+    runs_root = proj / "runs"
+    runs_root.mkdir(parents=True, exist_ok=True)
+
+    rows: list[dict[str, Any]] = []
+    for child in sorted(runs_root.iterdir()):
+        if not child.is_dir():
+            continue
+        db_file = child / ".evidence" / "state.db"
+        if not db_file.is_file():
+            continue
+        meta = RunStore(child).get_run_meta()
+        rows.append(meta)
+
+    lines = [
+        "# Runs Index (Read-Only Projection)",
+        "",
+        "| run_id | parent_run_id | status | phase | decision | created_utc |",
+        "| --- | --- | --- | --- | --- | --- |",
+    ]
+    for r in rows:
+        parent = r.get("parent_run_id") or "-"
+        decision = str(r.get("decision", "")).replace("|", "\\|")
+        lines.append(
+            f"| `{r['run_id']}` | `{parent}` | `{r['status']}` | `{r['phase']}` | {decision} | `{r['created_utc']}` |"
+        )
+    if not rows:
+        lines.append("| _(none)_ | - | - | - | - | - |")
+
+    index_path = runs_root / "INDEX.md"
+    _atomic_write_text(index_path, "\n".join(lines) + "\n")
+    return index_path
