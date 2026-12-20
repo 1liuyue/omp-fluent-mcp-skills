@@ -68,8 +68,49 @@ def _check_universality(violations: list[dict[str, str]]) -> None:
                     )
 
 
+_VERDICT_LITERALS = frozenset({"PASS", "EVIDENCE-COMPLETE", "FAIL-ACCEPTED"})
+
+
+def _check_verdict_literals(violations: list[dict[str, str]]) -> None:
+    verdicts_file = (SRC_DIR / "omp_platform" / "verdicts.py").resolve()
+    for py_file in sorted(SRC_DIR.rglob("*.py")):
+        if py_file.resolve() == verdicts_file:
+            continue
+        source = py_file.read_text(encoding="utf-8")
+        tree = ast.parse(source, filename=str(py_file))
+        for node in ast.walk(tree):
+            if isinstance(node, ast.Assign):
+                for target in node.targets:
+                    if isinstance(target, ast.Name) and "verdict" in target.id.lower():
+                        if isinstance(node.value, ast.Constant) and node.value.value in _VERDICT_LITERALS:
+                            violations.append(
+                                {
+                                    "rule": "G1_verdict_literal",
+                                    "file": py_file.relative_to(ROOT).as_posix(),
+                                    "detail": f"line {node.lineno}: hardcoded verdict literal {node.value.value!r}; import from omp_platform.verdicts",
+                                }
+                            )
+            elif isinstance(node, ast.Dict):
+                for k, v in zip(node.keys, node.values):
+                    if (
+                        isinstance(k, ast.Constant)
+                        and isinstance(k.value, str)
+                        and "verdict" in k.value.lower()
+                        and isinstance(v, ast.Constant)
+                        and v.value in _VERDICT_LITERALS
+                    ):
+                        violations.append(
+                            {
+                                "rule": "G1_verdict_literal",
+                                "file": py_file.relative_to(ROOT).as_posix(),
+                                "detail": f"line {v.lineno}: hardcoded verdict dict value {v.value!r}; import from omp_platform.verdicts",
+                            }
+                        )
+
+
 def main() -> int:
     violations: list[dict[str, str]] = []
+    _check_verdict_literals(violations)
     _check_no_sys_path_mutation(violations)
     _check_universality(violations)
     report = {

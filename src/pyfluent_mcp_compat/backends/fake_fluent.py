@@ -1,0 +1,95 @@
+"""Deterministic offline fake Fluent backend with programmable fault injection for M0/CI."""
+from __future__ import annotations
+
+import copy
+import json
+from pathlib import Path
+from typing import Any
+
+
+class FakeFluentBackend:
+    """In-memory Fluent solver stand-in supporting checkpoints, save/reload, and fault injection."""
+
+    def __init__(
+        self,
+        *,
+        initial_state: dict[str, Any] | None = None,
+        fail_apply: bool = False,
+        fail_readback: bool = False,
+        fail_rollback: bool = False,
+    ) -> None:
+        self.connected = False
+        self.state: dict[str, Any] = copy.deepcopy(
+            initial_state
+            if initial_state is not None
+            else {"inlet_velocity_m_s": 1.0, "turbulence_model": "k-omega-sst", "iterations": 0}
+        )
+        self._checkpoints: dict[str, dict[str, Any]] = {}
+        self.fail_apply = fail_apply
+        self.fail_readback = fail_readback
+        self.fail_rollback = fail_rollback
+
+    def connect(self) -> dict[str, Any]:
+        self.connected = True
+        return {"connected": True, "backend": "fake-fluent-m0", "version": "24.2-sp0-sim"}
+
+    def disconnect(self) -> dict[str, Any]:
+        self.connected = False
+        return {"connected": False}
+
+    def read_state(self) -> dict[str, Any]:
+        if not self.connected:
+            raise RuntimeError("not connected")
+        return copy.deepcopy(self.state)
+
+    def checkpoint(self, label: str) -> str:
+        if not self.connected:
+            raise RuntimeError("not connected")
+        ref = f"ckpt-{label}"
+        self._checkpoints[ref] = copy.deepcopy(self.state)
+        return ref
+
+    def apply_patch(self, patch: dict[str, Any]) -> dict[str, Any]:
+        if not self.connected:
+            raise RuntimeError("not connected")
+        if self.fail_apply:
+            raise RuntimeError("injected apply failure")
+        self.state.update(copy.deepcopy(patch))
+        return copy.deepcopy(self.state)
+
+    def readback(self, keys: list[str]) -> dict[str, Any]:
+        if not self.connected:
+            raise RuntimeError("not connected")
+        if self.fail_readback:
+            return {k: "__corrupted__" for k in keys}
+        return {k: self.state.get(k) for k in keys}
+
+    def rollback(self, checkpoint_ref: str) -> dict[str, Any]:
+        if self.fail_rollback:
+            raise RuntimeError("injected rollback failure")
+        if checkpoint_ref not in self._checkpoints:
+            return {"verified": False, "error": f"missing checkpoint {checkpoint_ref}"}
+        self.state = copy.deepcopy(self._checkpoints[checkpoint_ref])
+        return {"verified": True, "checkpoint_ref": checkpoint_ref}
+
+    def save_case_data(self, final_dir: Path) -> tuple[Path, Path]:
+        if not self.connected:
+            raise RuntimeError("not connected")
+        final_dir.mkdir(parents=True, exist_ok=True)
+        cas = final_dir / "final.cas.h5"
+        dat = final_dir / "final.dat.h5"
+        cas.write_text(json.dumps({"kind": "fake-cas", "state": self.state}, indent=2) + "\n", encoding="utf-8")
+        dat.write_text(
+            json.dumps({"kind": "fake-dat", "fields": {"velocity_mean": self.state.get("inlet_velocity_m_s", 0.0)}}, indent=2)
+            + "\n",
+            encoding="utf-8",
+        )
+        return cas, dat
+
+    def reload_case_data(self, cas_path: Path, dat_path: Path) -> dict[str, Any]:
+        if not self.connected:
+            raise RuntimeError("not connected")
+        cas_doc = json.loads(cas_path.read_text(encoding="utf-8"))
+        dat_doc = json.loads(dat_path.read_text(encoding="utf-8"))
+        self.state = copy.deepcopy(cas_doc["state"])
+        return {"reloaded": True, "fields": dat_doc["fields"], "finite_ok": True}

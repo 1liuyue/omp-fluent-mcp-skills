@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import subprocess
 import sys
 import time
@@ -29,7 +30,10 @@ def _unit_steps(py: str) -> list[tuple[str, list[str]]]:
 
 def _run_step(name: str, command: list[str]) -> dict[str, Any]:
     started = time.perf_counter()
-    completed = subprocess.run(command, cwd=ROOT, text=True, capture_output=True)
+    env = dict(os.environ)
+    src_str = str(ROOT / "src")
+    env["PYTHONPATH"] = src_str if not env.get("PYTHONPATH") else f"{src_str}{os.pathsep}{env['PYTHONPATH']}"
+    completed = subprocess.run(command, cwd=ROOT, env=env, text=True, capture_output=True)
     elapsed_s = round(time.perf_counter() - started, 3)
     return {
         "name": name,

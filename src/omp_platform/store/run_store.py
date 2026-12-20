@@ -1,0 +1,743 @@
+"""SQLite-backed RunStore (single write authority) and deterministic read-only projections.
+
+Design invariants (v4.2):
+- ``.evidence/state.db`` is the ONLY write authority for run metadata, monotonic event seq,
+  out-of-band Permission Grants, gates, Saga transactions, artifacts, and session_layers.
+- Local NTFS/ext4 uses ``journal_mode=WAL`` + ``synchronous=FULL`` + ``busy_timeout=5000``;
+  synced cloud folders (OneDrive/Dropbox/iCloud) warn and degrade to ``journal_mode=DELETE``;
+  UNC network shares are rejected fail-closed.
+- ``run.json``, ``manifest.json``, ``README.md``, and ``.evidence/events.jsonl`` are
+  deterministic read-only projections guarded by ``projection_dirty`` in ``state.db``.
+"""
+from __future__ import annotations
+
+import hashlib
+import json
+import os
+import secrets
+import sqlite3
+import tempfile
+from contextlib import contextmanager
+from datetime import datetime, timezone
+from pathlib import Path
+from typing import Any, Iterator
+
+from ..verdicts import Verdict
+
+SCHEMA_USER_VERSION = 1
+PROJECTION_SCHEMA_VERSION = 1
+_SYNC_FOLDER_MARKERS = ("onedrive", "dropbox", "google drive", "icloud", "nutstore")
+
+_DDL = """
+CREATE TABLE IF NOT EXISTS run_meta (
+    id INTEGER PRIMARY KEY CHECK (id = 1),
+    run_id TEXT NOT NULL,
+    decision TEXT NOT NULL,
+    phase TEXT NOT NULL,
+    status TEXT NOT NULL,
+    created_utc TEXT NOT NULL,
+    updated_utc TEXT NOT NULL,
+    parent_run_id TEXT,
+    parent_checkpoint_sha256 TEXT,
+    spec_sha256 TEXT,
+    journal_mode TEXT NOT NULL,
+    journal_warning TEXT,
+    projection_dirty INTEGER NOT NULL DEFAULT 1
+);
+
+CREATE TABLE IF NOT EXISTS events (
+    seq INTEGER PRIMARY KEY AUTOINCREMENT,
+    utc TEXT NOT NULL,
+    phase TEXT NOT NULL,
+    action TEXT NOT NULL,
+    target TEXT NOT NULL,
+    mutating INTEGER NOT NULL,
+    status TEXT NOT NULL,
+    detail_json TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS grants (
+    grant_id TEXT PRIMARY KEY,
+    scope TEXT NOT NULL,
+    allow_actions_json TEXT NOT NULL,
+    status TEXT NOT NULL,
+    challenge_nonce TEXT NOT NULL,
+    proposed_by TEXT NOT NULL,
+    grantor TEXT,
+    created_utc TEXT NOT NULL,
+    activated_utc TEXT,
+    revoked_utc TEXT
+);
+
+CREATE TABLE IF NOT EXISTS transactions (
+    tx_id TEXT PRIMARY KEY,
+    idempotency_key TEXT UNIQUE NOT NULL,
+    layer TEXT NOT NULL,
+    preview_sha256 TEXT NOT NULL,
+    status TEXT NOT NULL,
+    checkpoint_ref TEXT,
+    request_json TEXT NOT NULL,
+    readback_json TEXT,
+    error_json TEXT,
+    resolution TEXT,
+    operator TEXT,
+    created_utc TEXT NOT NULL,
+    updated_utc TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS artifacts (
+    artifact_id INTEGER PRIMARY KEY AUTOINCREMENT,
+    rel_path TEXT UNIQUE NOT NULL,
+    role TEXT NOT NULL,
+    sha256 TEXT NOT NULL,
+    size_bytes INTEGER NOT NULL,
+    producer TEXT NOT NULL,
+    pruned INTEGER NOT NULL DEFAULT 0,
+    registered_utc TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS gates (
+    gate_id TEXT PRIMARY KEY,
+    verdict TEXT NOT NULL,
+    reason TEXT NOT NULL,
+    approver TEXT,
+    approval_method TEXT,
+    updated_utc TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS session_layers (
+    session_id TEXT NOT NULL,
+    run_id TEXT NOT NULL,
+    active_layer TEXT NOT NULL,
+    updated_utc TEXT NOT NULL,
+    PRIMARY KEY (session_id, run_id)
+);
+"""
+
+
+class RunStoreError(RuntimeError):
+    """Raised when a RunStore invariant or safety check is violated."""
+
+
+def utc_now() -> str:
+    return datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+def sha256_file(path: Path) -> str:
+    """Stream-compute SHA-256 without loading the whole file into memory."""
+    with path.open("rb") as stream:
+        return hashlib.file_digest(stream, "sha256").hexdigest()
+
+
+def _atomic_write_text(path: Path, text: str) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    fd, tmp_name = tempfile.mkstemp(prefix=f".{path.name}.", suffix=".tmp", dir=path.parent)
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8", newline="\n") as handle:
+            handle.write(text)
+            handle.flush()
+            os.fsync(handle.fileno())
+        os.replace(tmp_name, path)
+    except BaseException:
+        if os.path.exists(tmp_name):
+            os.unlink(tmp_name)
+        raise
+
+
+def _check_storage_path(run_dir: Path) -> tuple[str, str | None]:
+    raw = str(run_dir)
+    if raw.startswith("\\\\") or raw.startswith("//"):
+        raise RunStoreError(f"UNC network paths are forbidden for RunStore: {raw}")
+    lowered = raw.lower()
+    for marker in _SYNC_FOLDER_MARKERS:
+        if marker in lowered:
+            return (
+                "DELETE",
+                f"Detected synced folder marker ({marker}); degraded SQLite journal_mode from WAL to DELETE.",
+            )
+    return ("WAL", None)
+
+
+class RunStore:
+    """SQLite-backed single write authority for one simulation run directory."""
+
+    def __init__(self, run_dir: str | Path) -> None:
+        raw_path = Path(run_dir)
+        self._desired_journal, self._journal_warning = _check_storage_path(raw_path)
+        self.run_dir = raw_path.resolve()
+        self.evidence_dir = self.run_dir / ".evidence"
+        self.db_path = self.evidence_dir / "state.db"
+
+    @contextmanager
+    def _connect(self, *, write: bool = False) -> Iterator[sqlite3.Connection]:
+        if not self.db_path.is_file():
+            raise RunStoreError(f"RunStore database not initialized: {self.db_path}")
+        conn = sqlite3.connect(str(self.db_path), timeout=5.0, isolation_level=None)
+        conn.row_factory = sqlite3.Row
+        try:
+            conn.execute("PRAGMA busy_timeout = 5000")
+            conn.execute("PRAGMA synchronous = FULL")
+            conn.execute("PRAGMA foreign_keys = ON")
+            if write:
+                conn.execute("BEGIN IMMEDIATE")
+            yield conn
+            if write:
+                conn.execute("COMMIT")
+        except BaseException:
+            if write and conn.in_transaction:
+                conn.execute("ROLLBACK")
+            raise
+        finally:
+            conn.close()
+
+    def init_run(
+        self,
+        *,
+        decision: str,
+        run_id: str | None = None,
+        parent_run_id: str | None = None,
+        parent_checkpoint_sha256: str | None = None,
+        spec_sha256: str | None = None,
+    ) -> dict[str, Any]:
+        if self.db_path.exists():
+            raise RunStoreError(f"Run already initialized: {self.run_dir}")
+
+        for rel in (
+            "input",
+            "setup/geometry",
+            "setup/mesh",
+            "setup/physics",
+            "solve/final",
+            "solve/checkpoints",
+            "solve/logs",
+            "result/metrics",
+            "result/figures/single",
+            "result/figures/composite",
+            "result/figures/assets",
+            "result/figures/qa",
+            "result/tables",
+            ".evidence/receipts",
+            ".evidence/reviews",
+        ):
+            (self.run_dir / rel).mkdir(parents=True, exist_ok=True)
+
+        now = utc_now()
+        rid = run_id or self.run_dir.name
+        conn = sqlite3.connect(str(self.db_path), timeout=5.0, isolation_level=None)
+        conn.row_factory = sqlite3.Row
+        try:
+            conn.execute("PRAGMA busy_timeout = 5000")
+            conn.execute(f"PRAGMA journal_mode = {self._desired_journal}")
+            conn.execute("PRAGMA synchronous = FULL")
+            conn.execute(f"PRAGMA user_version = {SCHEMA_USER_VERSION}")
+            conn.executescript(_DDL)
+            conn.execute("BEGIN IMMEDIATE")
+            conn.execute(
+                """
+                INSERT INTO run_meta (
+                    id, run_id, decision, phase, status, created_utc, updated_utc,
+                    parent_run_id, parent_checkpoint_sha256, spec_sha256,
+                    journal_mode, journal_warning, projection_dirty
+                ) VALUES (1, ?, ?, 'frame', 'initialized', ?, ?, ?, ?, ?, ?, ?, 1)
+                """,
+                (
+                    rid,
+                    decision,
+                    now,
+                    now,
+                    parent_run_id,
+                    parent_checkpoint_sha256,
+                    spec_sha256,
+                    self._desired_journal,
+                    self._journal_warning,
+                ),
+            )
+            for gid in ("environment", "inputs", "solve_integrity", "delivery"):
+                conn.execute(
+                    "INSERT INTO gates (gate_id, verdict, reason, updated_utc) VALUES (?, ?, ?, ?)",
+                    (gid, Verdict.UNKNOWN.value, "initialized; evidence not yet collected", now),
+                )
+            conn.execute(
+                """
+                INSERT INTO events (utc, phase, action, target, mutating, status, detail_json)
+                VALUES (?, 'frame', 'init_run', '.evidence/state.db', 0, 'ok', ?)
+                """,
+                (now, json.dumps({"decision": decision, "journal_mode": self._desired_journal})),
+            )
+            conn.execute("COMMIT")
+        except BaseException:
+            if conn.in_transaction:
+                conn.execute("ROLLBACK")
+            raise
+        finally:
+            conn.close()
+
+        self.export_projections()
+        return self.get_run_meta()
+
+    def get_run_meta(self) -> dict[str, Any]:
+        with self._connect(write=False) as conn:
+            row = conn.execute("SELECT * FROM run_meta WHERE id = 1").fetchone()
+            assert row is not None
+            data = dict(row)
+        if data.get("projection_dirty"):
+            self.export_projections()
+            data["projection_dirty"] = 0
+        return data
+
+    def append_event(
+        self,
+        *,
+        phase: str,
+        action: str,
+        target: str,
+        mutating: bool,
+        status: str,
+        detail: dict[str, Any] | None = None,
+    ) -> int:
+        now = utc_now()
+        with self._connect(write=True) as conn:
+            cur = conn.execute(
+                """
+                INSERT INTO events (utc, phase, action, target, mutating, status, detail_json)
+                VALUES (?, ?, ?, ?, ?, ?, ?)
+                """,
+                (now, phase, action, target, int(mutating), status, json.dumps(detail or {}, ensure_ascii=False)),
+            )
+            conn.execute("UPDATE run_meta SET updated_utc = ?, projection_dirty = 1 WHERE id = 1", (now,))
+            seq = int(cur.lastrowid or 0)
+        self.export_projections()
+        return seq
+
+    def set_session_layer(self, session_id: str, layer: str) -> dict[str, Any]:
+        now = utc_now()
+        with self._connect(write=True) as conn:
+            meta = conn.execute("SELECT run_id FROM run_meta WHERE id = 1").fetchone()
+            assert meta is not None
+            run_id = str(meta["run_id"])
+            conn.execute(
+                """
+                INSERT INTO session_layers (session_id, run_id, active_layer, updated_utc)
+                VALUES (?, ?, ?, ?)
+                ON CONFLICT(session_id, run_id)
+                DO UPDATE SET active_layer = excluded.active_layer, updated_utc = excluded.updated_utc
+                """,
+                (session_id, run_id, layer, now),
+            )
+            conn.execute(
+                """
+                INSERT INTO events (utc, phase, action, target, mutating, status, detail_json)
+                VALUES (?, ?, 'set_workflow_phase', 'session_layers', 0, 'ok', ?)
+                """,
+                (now, layer, json.dumps({"session_id": session_id, "active_layer": layer})),
+            )
+            conn.execute("UPDATE run_meta SET updated_utc = ?, projection_dirty = 1 WHERE id = 1", (now,))
+        self.export_projections()
+        return {"session_id": session_id, "run_id": run_id, "active_layer": layer, "updated_utc": now}
+
+    def get_session_layer(self, session_id: str) -> str:
+        with self._connect(write=False) as conn:
+            meta = conn.execute("SELECT run_id FROM run_meta WHERE id = 1").fetchone()
+            assert meta is not None
+            row = conn.execute(
+                "SELECT active_layer FROM session_layers WHERE session_id = ? AND run_id = ?",
+                (session_id, str(meta["run_id"])),
+            ).fetchone()
+            return str(row["active_layer"]) if row is not None else "env"
+
+    def propose_grant(
+        self,
+        *,
+        scope: str,
+        allow_actions: list[str] | None = None,
+        proposed_by: str = "mcp-agent",
+    ) -> dict[str, Any]:
+        if scope not in {"read-only", "write-approved", "full-delegation"}:
+            raise RunStoreError(f"Invalid grant scope: {scope!r}")
+        now = utc_now()
+        grant_id = f"grant-{secrets.token_hex(4)}"
+        nonce = secrets.token_hex(6)
+        actions = allow_actions or (["read"] if scope == "read-only" else ["read", "mesh", "solve", "deliver"])
+        with self._connect(write=True) as conn:
+            conn.execute(
+                """
+                INSERT INTO grants (
+                    grant_id, scope, allow_actions_json, status, challenge_nonce,
+                    proposed_by, created_utc
+                ) VALUES (?, ?, ?, 'pending-human', ?, ?, ?)
+                """,
+                (grant_id, scope, json.dumps(actions), nonce, proposed_by, now),
+            )
+            conn.execute(
+                """
+                INSERT INTO events (utc, phase, action, target, mutating, status, detail_json)
+                VALUES (?, 'frame', 'propose_grant', ?, 0, 'pending-human', ?)
+                """,
+                (now, grant_id, json.dumps({"scope": scope, "allow_actions": actions})),
+            )
+            conn.execute("UPDATE run_meta SET updated_utc = ?, projection_dirty = 1 WHERE id = 1", (now,))
+        self.export_projections()
+        return {
+            "grant_id": grant_id,
+            "scope": scope,
+            "allow_actions": actions,
+            "status": "pending-human",
+            "challenge_nonce": nonce,
+            "approval_command": f"omp-fluent grant approve \"{self.run_dir}\" --nonce {nonce} --grantor <your-name>",
+        }
+
+    def approve_grant_oob(self, *, nonce: str, grantor: str) -> dict[str, Any]:
+        """Out-of-band human approval of a pending Permission Grant."""
+        if not grantor or not grantor.strip():
+            raise RunStoreError("grantor must be a non-empty human identifier")
+        now = utc_now()
+        with self._connect(write=True) as conn:
+            row = conn.execute(
+                "SELECT * FROM grants WHERE challenge_nonce = ? AND status = 'pending-human'",
+                (nonce,),
+            ).fetchone()
+            if row is None:
+                raise RunStoreError(f"No pending grant matching nonce {nonce!r}")
+            grant_id = str(row["grant_id"])
+            conn.execute(
+                "UPDATE grants SET status = 'revoked', revoked_utc = ? WHERE status = 'active'",
+                (now,),
+            )
+            conn.execute(
+                "UPDATE grants SET status = 'active', grantor = ?, activated_utc = ? WHERE grant_id = ?",
+                (grantor.strip(), now, grant_id),
+            )
+            conn.execute(
+                """
+                INSERT INTO events (utc, phase, action, target, mutating, status, detail_json)
+                VALUES (?, 'frame', 'approve_grant_oob', ?, 1, 'active', ?)
+                """,
+                (now, grant_id, json.dumps({"grantor": grantor.strip(), "scope": row["scope"]})),
+            )
+            conn.execute("UPDATE run_meta SET updated_utc = ?, projection_dirty = 1 WHERE id = 1", (now,))
+        self.export_projections()
+        return {
+            "grant_id": grant_id,
+            "scope": str(row["scope"]),
+            "status": "active",
+            "grantor": grantor.strip(),
+            "activated_utc": now,
+        }
+
+    def revoke_active_grant(self, *, reason: str = "revoked") -> dict[str, Any]:
+        now = utc_now()
+        with self._connect(write=True) as conn:
+            cur = conn.execute(
+                "UPDATE grants SET status = 'revoked', revoked_utc = ? WHERE status = 'active'",
+                (now,),
+            )
+            conn.execute(
+                """
+                INSERT INTO events (utc, phase, action, target, mutating, status, detail_json)
+                VALUES (?, 'frame', 'revoke_grant', 'grants', 1, 'revoked', ?)
+                """,
+                (now, json.dumps({"revoked_count": cur.rowcount, "reason": reason})),
+            )
+            conn.execute("UPDATE run_meta SET updated_utc = ?, projection_dirty = 1 WHERE id = 1", (now,))
+        self.export_projections()
+        return {"revoked_count": cur.rowcount, "status": "revoked"}
+
+    def get_active_grant(self) -> dict[str, Any] | None:
+        with self._connect(write=False) as conn:
+            row = conn.execute("SELECT * FROM grants WHERE status = 'active' LIMIT 1").fetchone()
+            if row is None:
+                return None
+            out = dict(row)
+            out["allow_actions"] = json.loads(out.pop("allow_actions_json"))
+            return out
+
+    def has_unresolved_transactions(self) -> list[dict[str, Any]]:
+        with self._connect(write=False) as conn:
+            rows = conn.execute(
+                "SELECT tx_id, idempotency_key, status, updated_utc FROM transactions "
+                "WHERE status IN ('pending', 'unknown-interrupted')"
+            ).fetchall()
+            return [dict(r) for r in rows]
+
+    def begin_transaction(
+        self,
+        *,
+        idempotency_key: str,
+        layer: str,
+        preview_sha256: str,
+        request: dict[str, Any],
+    ) -> tuple[dict[str, Any], bool]:
+        """Insert a ``pending`` Saga row or return an existing row for ``idempotency_key``."""
+        now = utc_now()
+        with self._connect(write=True) as conn:
+            existing = conn.execute(
+                "SELECT * FROM transactions WHERE idempotency_key = ?",
+                (idempotency_key,),
+            ).fetchone()
+            if existing is not None:
+                return dict(existing), True
+
+            unresolved = conn.execute(
+                "SELECT tx_id, status FROM transactions WHERE status IN ('pending', 'unknown-interrupted')"
+            ).fetchall()
+            if unresolved:
+                ids = [f"{r['tx_id']}({r['status']})" for r in unresolved]
+                raise RunStoreError(
+                    f"Writes frozen due to unresolved transaction(s): {', '.join(ids)}. Run `omp-fluent recover-tx`."
+                )
+
+            tx_id = f"tx-{secrets.token_hex(4)}"
+            conn.execute(
+                """
+                INSERT INTO transactions (
+                    tx_id, idempotency_key, layer, preview_sha256, status,
+                    request_json, created_utc, updated_utc
+                ) VALUES (?, ?, ?, ?, 'pending', ?, ?, ?)
+                """,
+                (tx_id, idempotency_key, layer, preview_sha256, json.dumps(request, ensure_ascii=False), now, now),
+            )
+            conn.execute(
+                """
+                INSERT INTO events (utc, phase, action, target, mutating, status, detail_json)
+                VALUES (?, ?, 'tx_pending', ?, 1, 'pending', ?)
+                """,
+                (now, layer, tx_id, json.dumps({"idempotency_key": idempotency_key})),
+            )
+            conn.execute("UPDATE run_meta SET updated_utc = ?, projection_dirty = 1 WHERE id = 1", (now,))
+            row = conn.execute("SELECT * FROM transactions WHERE tx_id = ?", (tx_id,)).fetchone()
+            assert row is not None
+        self.export_projections()
+        return dict(row), False
+
+    def finalize_transaction(
+        self,
+        *,
+        tx_id: str,
+        status: str,
+        checkpoint_ref: str | None = None,
+        readback: dict[str, Any] | None = None,
+        error: dict[str, Any] | None = None,
+    ) -> dict[str, Any]:
+        if status not in {"committed", "rolled_back", "unknown-interrupted"}:
+            raise RunStoreError(f"Invalid terminal transaction status: {status!r}")
+        now = utc_now()
+        with self._connect(write=True) as conn:
+            conn.execute(
+                """
+                UPDATE transactions
+                SET status = ?, checkpoint_ref = COALESCE(?, checkpoint_ref),
+                    readback_json = ?, error_json = ?, updated_utc = ?
+                WHERE tx_id = ?
+                """,
+                (
+                    status,
+                    checkpoint_ref,
+                    json.dumps(readback, ensure_ascii=False) if readback is not None else None,
+                    json.dumps(error, ensure_ascii=False) if error is not None else None,
+                    now,
+                    tx_id,
+                ),
+            )
+            conn.execute(
+                """
+                INSERT INTO events (utc, phase, action, target, mutating, status, detail_json)
+                VALUES (?, 'solve', 'tx_finalize', ?, 1, ?, ?)
+                """,
+                (now, tx_id, status, json.dumps({"error": error} if error else {"readback_ok": True})),
+            )
+            if status == "committed":
+                conn.execute(
+                    "UPDATE gates SET verdict = ?, reason = ?, updated_utc = ? WHERE gate_id = 'solve_integrity'",
+                    (Verdict.EVIDENCE_COMPLETE.value, f"transaction {tx_id} verified via readback", now),
+                )
+            elif status == "unknown-interrupted":
+                conn.execute(
+                    "UPDATE gates SET verdict = ?, reason = ?, updated_utc = ? WHERE gate_id = 'solve_integrity'",
+                    (Verdict.BLOCKED.value, f"transaction {tx_id} entered unknown-interrupted", now),
+                )
+            conn.execute("UPDATE run_meta SET updated_utc = ?, projection_dirty = 1 WHERE id = 1", (now,))
+            row = conn.execute("SELECT * FROM transactions WHERE tx_id = ?", (tx_id,)).fetchone()
+            assert row is not None
+        self.export_projections()
+        return dict(row)
+
+    def recover_transaction(self, *, tx_id: str, resolution: str, operator: str) -> dict[str, Any]:
+        if resolution not in {"rollback-verified", "mark-aborted", "reconciled"}:
+            raise RunStoreError(f"Invalid recovery resolution: {resolution!r}")
+        if not operator or not operator.strip():
+            raise RunStoreError("operator must be a non-empty human identifier")
+        now = utc_now()
+        new_status = "committed" if resolution == "reconciled" else "rolled_back"
+        with self._connect(write=True) as conn:
+            row = conn.execute("SELECT * FROM transactions WHERE tx_id = ?", (tx_id,)).fetchone()
+            if row is None:
+                raise RunStoreError(f"Unknown transaction id: {tx_id}")
+            if row["status"] not in {"pending", "unknown-interrupted"}:
+                raise RunStoreError(f"Transaction {tx_id} is already terminal ({row['status']})")
+            conn.execute(
+                """
+                UPDATE transactions
+                SET status = ?, resolution = ?, operator = ?, updated_utc = ?
+                WHERE tx_id = ?
+                """,
+                (new_status, resolution, operator.strip(), now, tx_id),
+            )
+            conn.execute(
+                """
+                INSERT INTO events (utc, phase, action, target, mutating, status, detail_json)
+                VALUES (?, 'solve', 'recover_tx', ?, 1, ?, ?)
+                """,
+                (now, tx_id, new_status, json.dumps({"resolution": resolution, "operator": operator.strip()})),
+            )
+            conn.execute("UPDATE run_meta SET updated_utc = ?, projection_dirty = 1 WHERE id = 1", (now,))
+            updated = conn.execute("SELECT * FROM transactions WHERE tx_id = ?", (tx_id,)).fetchone()
+            assert updated is not None
+        self.export_projections()
+        return dict(updated)
+
+    def register_artifact(self, *, path: Path, role: str, producer: str) -> dict[str, Any]:
+        resolved = path.resolve()
+        if not resolved.is_file():
+            raise RunStoreError(f"Artifact file does not exist: {resolved}")
+        rel = resolved.relative_to(self.run_dir).as_posix()
+        digest = sha256_file(resolved)
+        size = resolved.stat().st_size
+        now = utc_now()
+        with self._connect(write=True) as conn:
+            conn.execute(
+                """
+                INSERT INTO artifacts (rel_path, role, sha256, size_bytes, producer, pruned, registered_utc)
+                VALUES (?, ?, ?, ?, ?, 0, ?)
+                ON CONFLICT(rel_path) DO UPDATE SET
+                    role = excluded.role,
+                    sha256 = excluded.sha256,
+                    size_bytes = excluded.size_bytes,
+                    producer = excluded.producer,
+                    pruned = 0,
+                    registered_utc = excluded.registered_utc
+                """,
+                (rel, role, digest, size, producer, now),
+            )
+            conn.execute(
+                """
+                INSERT INTO events (utc, phase, action, target, mutating, status, detail_json)
+                VALUES (?, 'deliver', 'register_artifact', ?, 1, 'ok', ?)
+                """,
+                (now, rel, json.dumps({"role": role, "sha256": digest, "size_bytes": size})),
+            )
+            conn.execute("UPDATE run_meta SET updated_utc = ?, projection_dirty = 1 WHERE id = 1", (now,))
+        self.export_projections()
+        return {"rel_path": rel, "role": role, "sha256": digest, "size_bytes": size, "producer": producer}
+
+    def list_artifacts(self) -> list[dict[str, Any]]:
+        with self._connect(write=False) as conn:
+            rows = conn.execute("SELECT * FROM artifacts ORDER BY artifact_id ASC").fetchall()
+            return [dict(r) for r in rows]
+
+    def list_gates(self) -> list[dict[str, Any]]:
+        with self._connect(write=False) as conn:
+            rows = conn.execute("SELECT * FROM gates ORDER BY gate_id ASC").fetchall()
+            return [dict(r) for r in rows]
+
+    def list_transactions(self) -> list[dict[str, Any]]:
+        with self._connect(write=False) as conn:
+            rows = conn.execute("SELECT * FROM transactions ORDER BY created_utc ASC").fetchall()
+            return [dict(r) for r in rows]
+
+    def export_projections(self) -> None:
+        """Deterministically project SQLite state into read-only human/tool files."""
+        with self._connect(write=False) as conn:
+            meta = dict(conn.execute("SELECT * FROM run_meta WHERE id = 1").fetchone())
+            grants = [dict(r) for r in conn.execute("SELECT * FROM grants ORDER BY created_utc ASC").fetchall()]
+            gates = [dict(r) for r in conn.execute("SELECT * FROM gates ORDER BY gate_id ASC").fetchall()]
+            txs = [dict(r) for r in conn.execute("SELECT * FROM transactions ORDER BY created_utc ASC").fetchall()]
+            artifacts = [dict(r) for r in conn.execute("SELECT * FROM artifacts ORDER BY artifact_id ASC").fetchall()]
+            events = [dict(r) for r in conn.execute("SELECT * FROM events ORDER BY seq ASC").fetchall()]
+
+        active_grant = next((g for g in grants if g["status"] == "active"), None)
+        run_doc = {
+            "schema_version": PROJECTION_SCHEMA_VERSION,
+            "projection_note": "Read-only projection exported from .evidence/state.db",
+            "run_id": meta["run_id"],
+            "decision": meta["decision"],
+            "phase": meta["phase"],
+            "status": meta["status"],
+            "created_utc": meta["created_utc"],
+            "updated_utc": meta["updated_utc"],
+            "parent_run": (
+                {
+                    "parent_run_id": meta["parent_run_id"],
+                    "parent_checkpoint_sha256": meta["parent_checkpoint_sha256"],
+                }
+                if meta["parent_run_id"]
+                else None
+            ),
+            "spec_sha256": meta["spec_sha256"],
+            "storage": {
+                "journal_mode": meta["journal_mode"],
+                "warning": meta["journal_warning"],
+            },
+            "active_grant": (
+                {
+                    "grant_id": active_grant["grant_id"],
+                    "scope": active_grant["scope"],
+                    "grantor": active_grant["grantor"],
+                    "activated_utc": active_grant["activated_utc"],
+                }
+                if active_grant
+                else None
+            ),
+            "gates": gates,
+            "transaction_count": len(txs),
+            "unresolved_transactions": [
+                t["tx_id"] for t in txs if t["status"] in {"pending", "unknown-interrupted"}
+            ],
+        }
+        manifest_doc = {
+            "schema_version": PROJECTION_SCHEMA_VERSION,
+            "projection_note": "Read-only projection exported from .evidence/state.db",
+            "run_id": meta["run_id"],
+            "updated_utc": meta["updated_utc"],
+            "artifacts": artifacts,
+        }
+        events_lines = "".join(
+            json.dumps(
+                {
+                    "seq": e["seq"],
+                    "utc": e["utc"],
+                    "phase": e["phase"],
+                    "action": e["action"],
+                    "target": e["target"],
+                    "mutating": bool(e["mutating"]),
+                    "status": e["status"],
+                    "detail": json.loads(e["detail_json"]),
+                },
+                ensure_ascii=False,
+            )
+            + "\n"
+            for e in events
+        )
+        readme_lines = [
+            f"# Run: {meta['run_id']}",
+            "",
+            f"- **Decision**: {meta['decision']}",
+            f"- **Phase**: `{meta['phase']}`",
+            f"- **Active Grant**: `{active_grant['scope']}` by `{active_grant['grantor']}`"
+            if active_grant
+            else "- **Active Grant**: `none` (writes blocked until out-of-band approval)",
+            f"- **Transactions**: {len(txs)} (unresolved: {len(run_doc['unresolved_transactions'])})",
+            f"- **Registered Artifacts**: {len(artifacts)}",
+            "",
+            "> Read-only projection generated from `.evidence/state.db`.",
+            "",
+        ]
+
+        _atomic_write_text(self.run_dir / "run.json", json.dumps(run_doc, ensure_ascii=False, indent=2) + "\n")
+        _atomic_write_text(
+            self.run_dir / "manifest.json", json.dumps(manifest_doc, ensure_ascii=False, indent=2) + "\n"
+        )
+        _atomic_write_text(self.evidence_dir / "events.jsonl", events_lines)
+        _atomic_write_text(self.run_dir / "README.md", "\n".join(readme_lines))
+
+        with self._connect(write=True) as conn:
+            conn.execute("UPDATE run_meta SET projection_dirty = 0 WHERE id = 1")
