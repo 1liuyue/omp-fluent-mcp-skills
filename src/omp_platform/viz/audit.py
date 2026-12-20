@@ -2,11 +2,13 @@
 from __future__ import annotations
 
 import json
+import math
 from pathlib import Path
 from typing import Any, Sequence
 
 import numpy as np
 
+from omp_platform.security import PathSecurityError, resolve_confined_path
 from omp_platform.store import sha256_file
 from omp_platform.verdicts import MECHANICAL_MAX_VERDICT, Verdict
 
@@ -126,11 +128,17 @@ def check_shared_colorbar_consistency(
             "reason": "no_panel_ranges_supplied",
         }
     cb_min, cb_max = float(colorbar_range[0]), float(colorbar_range[1])
+    if not (math.isfinite(cb_min) and math.isfinite(cb_max)):
+        return {"verdict": Verdict.FAIL.value, "reason": "non_finite_colorbar_range"}
     if cb_min > cb_max:
         return {
             "verdict": Verdict.FAIL.value,
             "reason": "inverted_colorbar_range",
         }
+
+    for lo, hi in panel_ranges:
+        if not (math.isfinite(float(lo)) and math.isfinite(float(hi))):
+            return {"verdict": Verdict.FAIL.value, "reason": "non_finite_panel_range"}
 
     global_min = min(float(lo) for lo, _ in panel_ranges)
     global_max = max(float(hi) for _, hi in panel_ranges)
@@ -165,7 +173,13 @@ def audit_figure_manifest(manifest_path: str | Path) -> dict[str, Any]:
             "manifest_path": str(mpath),
         }
 
-    data = json.loads(mpath.read_text(encoding="utf-8"))
+    try:
+        data = json.loads(mpath.read_text(encoding="utf-8"))
+    except json.JSONDecodeError as exc:
+        return {
+            "verdict": Verdict.FAIL.value,
+            "reason": f"invalid_manifest_json:{exc}",
+        }
     figures = data.get("figures") if isinstance(data, dict) else None
     if not isinstance(figures, list):
         return {
@@ -182,7 +196,11 @@ def audit_figure_manifest(manifest_path: str | Path) -> dict[str, Any]:
             exp_sha = entry.get(key_sha)
             if not rel or not exp_sha:
                 continue
-            target = (base / str(rel)).resolve()
+            try:
+                target = resolve_confined_path(base / str(rel), [base], must_exist=False)
+            except PathSecurityError as exc:
+                mismatches.append({"figure_id": fid, "field": key_path, "reason": f"path_escape:{exc}"})
+                continue
             if not target.is_file():
                 mismatches.append({"figure_id": fid, "field": key_path, "reason": "file_missing"})
                 continue

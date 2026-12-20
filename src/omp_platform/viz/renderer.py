@@ -5,6 +5,7 @@ import hashlib
 import importlib.util
 import json
 import os
+import re
 import shutil
 import tempfile
 from datetime import datetime, timezone
@@ -17,6 +18,8 @@ from omp_platform.store import sha256_file
 from omp_platform.verdicts import MECHANICAL_MAX_VERDICT, Verdict
 
 from .templates import COMPOSITE_TEMPLATES, FIGURE_PRESETS, SINGLE_FIGURE_TYPES
+
+_FIGURE_ID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$")
 
 
 def _utc_now() -> str:
@@ -31,8 +34,17 @@ def _probe_module(mod_name: str) -> bool:
 
 
 def detect_render_backends(*, pvpython: str | Path | None = None) -> dict[str, str]:
-    """Probe available offline rendering backends honestly."""
-    pv_bin = str(pvpython) if pvpython else shutil.which("pvpython")
+    """Probe available offline rendering backends honestly (honoring config.toml pvpython)."""
+    pv_bin = str(pvpython) if pvpython else None
+    if not pv_bin:
+        try:
+            from omp_fluent_mcp.config import load_config
+
+            pv_bin = load_config().pvpython
+        except Exception:  # noqa: BLE001
+            pv_bin = None
+    if not pv_bin:
+        pv_bin = shutil.which("pvpython")
     pv_ok = bool(pv_bin and (Path(pv_bin).is_file() or shutil.which(pv_bin)))
     return {
         "pyvista": "available" if _probe_module("pyvista") else "unavailable",
@@ -105,6 +117,8 @@ def render_figure_contract(
 
     Never fabricates a rendered image if the requested backend is unavailable.
     """
+    if not _FIGURE_ID_RE.match(figure_id) or ".." in figure_id:
+        raise ValueError(f"Invalid figure_id: {figure_id!r}")
     if backend not in {"auto", "pyvista", "paraview"}:
         raise ValueError(f"Unsupported backend: {backend!r}")
     if template not in SINGLE_FIGURE_TYPES and template not in COMPOSITE_TEMPLATES:

@@ -83,6 +83,10 @@ class TestP6VizAndDemos(unittest.TestCase):
         cb_ok = check_shared_colorbar_consistency([(0.0, 10.0), (1.0, 25.0)], (0.0, 25.0))
         self.assertEqual(cb_ok["verdict"], Verdict.EVIDENCE_COMPLETE.value)
 
+        # NaN in colorbar or panel range MUST fail
+        cb_nan = check_shared_colorbar_consistency([(0.0, 10.0)], (0.0, float("nan")))
+        self.assertEqual(cb_nan["verdict"], Verdict.FAIL.value)
+
     def test_render_contract_and_manifest_tamper_detection(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             run_dir = Path(tmp) / "viz-run"
@@ -100,6 +104,14 @@ class TestP6VizAndDemos(unittest.TestCase):
 
             # Tamper recipe -> manifest audit detects SHA-256 mismatch
             Path(out["recipe_path"]).write_text('{"tampered": true}\n', encoding="utf-8")
+            self.assertEqual(audit_figure_manifest(mpath)["verdict"], Verdict.FAIL.value)
+
+            # Invalid figure_id with path traversal rejected
+            with self.assertRaises(ValueError):
+                render_figure_contract(run_dir, figure_id="../escape", template="contour_2d")
+
+            # Corrupt manifest JSON returns FAIL cleanly
+            mpath.write_text("{corrupt", encoding="utf-8")
             self.assertEqual(audit_figure_manifest(mpath)["verdict"], Verdict.FAIL.value)
 
     def test_tier_a_offline_demo_suite_executes_cleanly(self) -> None:
