@@ -298,6 +298,57 @@ class M0VerticalSliceTests(unittest.TestCase):
             busy, _, _ = store.checkpoint_wal()
             self.assertEqual(busy, 0)
 
+    def test_cross_stage_path_confinement_spec_precheck_and_cli_config(self) -> None:
+        from omp_fluent_mcp.cli import main as cli_main
+        from omp_platform.tx import freeze_spec_snapshot
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            allowed = root / "allowed"
+            allowed.mkdir()
+            outside = root / "outside"
+            outside.mkdir()
+
+            srv = OmpMcpServer(allowed_roots=[allowed])
+            esc = srv.call_tool("create_run", {"run_dir": str(outside / "bad"), "decision": "escape"})
+            self.assertEqual(esc["error_code"], "path_security_error")
+
+            run_dir = allowed / "spec-run"
+            srv.call_tool("create_run", {"run_dir": str(run_dir), "decision": "spec precheck"})
+            spec_file = root / "project.json"
+            spec_file.write_text(
+                json.dumps(
+                    {
+                        "regime": {"energy": False, "compressible": False},
+                        "fluid": {"density_kg_m3": 1.0},
+                        "inlet_boundary": "inlet",
+                        "target_mass_flow_kg_s": 0.5,
+                        "tolerances": {"mass_flow_rel_tol": 0.02},
+                    }
+                ),
+                encoding="utf-8",
+            )
+            freeze_spec_snapshot(spec_file, run_dir)
+            srv.call_tool("set_workflow_phase", {"run_dir": str(run_dir), "layer": "solve"})
+            blk = srv.call_tool(
+                "cfd_transaction",
+                {
+                    "run_dir": str(run_dir),
+                    "dry_run": True,
+                    "patch": {"boundary": "inlet", "velocity_m_s": 20.0},
+                    "boundary_areas": {"inlet": 0.1},
+                },
+            )
+            self.assertEqual(blk["error_code"], "spec_precheck_blocked")
+            self.assertEqual(blk["spec_precheck"]["repairs"][0]["suggested_value"], 5.0)
+
+            cfg_path = root / "config.toml"
+            rc = cli_main(["config", "--config-path", str(cfg_path), "--pvpython", "/opt/pvpython"])
+            self.assertEqual(rc, 0)
+            doc = run_doctor(config_path=cfg_path)
+            pv_check = [c for c in doc["checks"] if c["name"] == "paraview_pvpython"][0]
+            self.assertEqual(pv_check["status"], "available")
+
 
 if __name__ == "__main__":
     unittest.main()

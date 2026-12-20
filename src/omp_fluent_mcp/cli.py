@@ -15,6 +15,7 @@ from omp_platform.store import RunStore
 from pyfluent_mcp_compat.server import OmpMcpServer
 
 from . import __version__
+from .config import load_config, merge_update_config
 
 
 def _probe_module(mod_name: str) -> str:
@@ -24,7 +25,11 @@ def _probe_module(mod_name: str) -> str:
         return "unavailable"
 
 
-def run_doctor() -> dict[str, object]:
+def run_doctor(*, config_path: Path | None = None) -> dict[str, object]:
+    cfg = load_config(config_path)
+    ansys_root = cfg.ansys_root or os.environ.get("AWP_ROOT242")
+    pvpython_bin = cfg.pvpython or shutil.which("pvpython")
+    freecad_bin = cfg.freecad_exe or shutil.which("freecadcmd")
     checks = [
         {"name": "python", "status": "OK", "detail": sys.version.split()[0]},
         {"name": "sqlite3", "status": "OK", "detail": _probe_module("sqlite3")},
@@ -34,13 +39,18 @@ def run_doctor() -> dict[str, object]:
         {"name": "pyvista", "status": _probe_module("pyvista"), "detail": "optional [figures]"},
         {
             "name": "ansys_v242_root",
-            "status": "available" if os.environ.get("AWP_ROOT242") else "unavailable",
-            "detail": "AWP_ROOT242 env var",
+            "status": "available" if ansys_root else "unavailable",
+            "detail": "config.toml or AWP_ROOT242 env var",
         },
         {
             "name": "paraview_pvpython",
-            "status": "available" if shutil.which("pvpython") else "unavailable",
-            "detail": "optional ParaView pvpython",
+            "status": "available" if pvpython_bin else "unavailable",
+            "detail": "optional ParaView pvpython (config.toml or PATH)",
+        },
+        {
+            "name": "freecad_cmd",
+            "status": "available" if freecad_bin else "unavailable",
+            "detail": "optional FreeCAD headless CLI (config.toml or PATH)",
         },
     ]
     # Core offline capability works without Fluent; missing optional adapters report DEGRADED, never FAIL
@@ -105,6 +115,19 @@ def build_parser() -> argparse.ArgumentParser:
 
     p_doc = sub.add_parser("doctor", help="Check runtime environment and optional external adapters.")
     p_doc.add_argument("--json", action="store_true", dest="as_json")
+    p_doc.add_argument("--config-path", type=Path, default=None)
+
+    p_cfg = sub.add_parser("config", help="Merge-safe machine-local config.toml administration.")
+    p_cfg.add_argument("--config-path", type=Path, default=None)
+    p_cfg.add_argument("--ansys-root", default=None)
+    p_cfg.add_argument("--license-file", default=None)
+    p_cfg.add_argument("--profile-dir", default=None)
+    p_cfg.add_argument("--workspace-root", default=None)
+    p_cfg.add_argument("--pvpython", default=None)
+    p_cfg.add_argument("--freecad-exe", default=None)
+    p_cfg.add_argument("--clear", action="append", default=[], dest="clear_fields")
+    p_cfg.add_argument("--reset", action="store_true")
+    p_cfg.add_argument("--dry-run", action="store_true")
 
     p_init = sub.add_parser("init-run", help="Initialize a SQLite-backed run directory.")
     p_init.add_argument("run_dir", type=Path)
@@ -134,8 +157,26 @@ def build_parser() -> argparse.ArgumentParser:
 def main(argv: Sequence[str] | None = None) -> int:
     args = build_parser().parse_args(argv)
     if args.command == "doctor":
-        rep = run_doctor()
+        rep = run_doctor(config_path=args.config_path)
         print(json.dumps(rep, ensure_ascii=False, indent=2))
+        return 0
+    if args.command == "config":
+        updates = {
+            "ansys_root": args.ansys_root,
+            "license_file": args.license_file,
+            "profile_dir": args.profile_dir,
+            "workspace_root": args.workspace_root,
+            "pvpython": args.pvpython,
+            "freecad_exe": args.freecad_exe,
+        }
+        res = merge_update_config(
+            config_path=args.config_path,
+            updates=updates,
+            clear_fields=args.clear_fields,
+            reset=args.reset,
+            dry_run=args.dry_run,
+        )
+        print(json.dumps(res, ensure_ascii=False, indent=2))
         return 0
     if args.command == "init-run":
         meta = RunStore(args.run_dir).init_run(decision=args.decision)

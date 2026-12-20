@@ -5,11 +5,14 @@ import json
 import os
 import secrets
 import sys
-from typing import Any
+from pathlib import Path
+from typing import Any, Sequence
 
 from omp_platform.post import build_offline_report
+from omp_platform.security import PathSecurityError, resolve_confined_path
 from omp_platform.store import RunStore, RunStoreError
-from omp_platform.tx import SagaError, SagaExecutor
+from omp_platform.tx import SagaError, SagaExecutor, precheck_transaction
+from omp_platform.verdicts import Verdict
 
 from .backends import FakeFluentBackend
 from .catalog import M0_CATALOG
@@ -24,9 +27,11 @@ class OmpMcpServer:
         *,
         session_id: str | None = None,
         backend: FakeFluentBackend | None = None,
+        allowed_roots: Sequence[str | Path] | None = None,
     ) -> None:
         self.session_id = session_id or f"stdio-{os.getpid()}-{secrets.token_hex(4)}"
         self.backend = backend or FakeFluentBackend()
+        self.allowed_roots = list(allowed_roots) if allowed_roots is not None else None
 
     def list_tools(self) -> list[dict[str, Any]]:
         """Return the stable tools/list catalog with pure MCP ToolAnnotations."""
@@ -45,6 +50,13 @@ class OmpMcpServer:
     def call_tool(self, name: str, arguments: dict[str, Any] | None = None) -> dict[str, Any]:
         args = dict(arguments or {})
         run_dir = args.get("run_dir")
+        if run_dir is not None and self.allowed_roots is not None:
+            try:
+                run_dir = str(resolve_confined_path(str(run_dir), self.allowed_roots, must_exist=False))
+                args["run_dir"] = run_dir
+            except PathSecurityError as exc:
+                return {"status": "error", "error_code": "path_security_error", "message": str(exc)}
+
         store: RunStore | None = None
         if run_dir and name != "create_run":
             candidate = RunStore(run_dir)
@@ -130,6 +142,23 @@ class OmpMcpServer:
                         "suggested_layer": "solve",
                     }
                 patch = dict(args.get("patch") or {})
+                spec_snap_path = store.run_dir / "input" / "spec-snapshot.json"
+                if spec_snap_path.is_file():
+                    snap_data = json.loads(spec_snap_path.read_text(encoding="utf-8"))
+                    spec_obj = snap_data.get("spec") if isinstance(snap_data, dict) else None
+                    if isinstance(spec_obj, dict):
+                        pre = precheck_transaction(
+                            spec_obj,
+                            patch,
+                            boundary_areas=args.get("boundary_areas"),
+                        )
+                        if pre["overall_verdict"] == Verdict.BLOCKED.value:
+                            return {
+                                "status": "error",
+                                "error_code": "spec_precheck_blocked",
+                                "message": "Patch violates frozen physical specification snapshot.",
+                                "spec_precheck": pre,
+                            }
                 expected = args.get("expected_readback")
                 if args.get("dry_run", False):
                     return executor.dry_run(layer=layer, patch=patch, expected_readback=expected)

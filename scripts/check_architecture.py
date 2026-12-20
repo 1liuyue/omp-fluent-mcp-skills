@@ -90,6 +90,34 @@ def _check_verdict_literals(violations: list[dict[str, str]]) -> None:
                                     "detail": f"line {node.lineno}: hardcoded verdict literal {node.value.value!r}; import from omp_platform.verdicts",
                                 }
                             )
+            elif isinstance(node, ast.AnnAssign):
+                if (
+                    isinstance(node.target, ast.Name)
+                    and "verdict" in node.target.id.lower()
+                    and isinstance(node.value, ast.Constant)
+                    and node.value.value in _VERDICT_LITERALS
+                ):
+                    violations.append(
+                        {
+                            "rule": "G1_verdict_literal",
+                            "file": py_file.relative_to(ROOT).as_posix(),
+                            "detail": f"line {node.lineno}: hardcoded annotated verdict literal {node.value.value!r}; import from omp_platform.verdicts",
+                        }
+                    )
+            elif isinstance(node, ast.keyword):
+                if (
+                    node.arg
+                    and "verdict" in node.arg.lower()
+                    and isinstance(node.value, ast.Constant)
+                    and node.value.value in _VERDICT_LITERALS
+                ):
+                    violations.append(
+                        {
+                            "rule": "G1_verdict_literal",
+                            "file": py_file.relative_to(ROOT).as_posix(),
+                            "detail": f"line {node.value.lineno}: hardcoded verdict keyword argument {node.value.value!r}; import from omp_platform.verdicts",
+                        }
+                    )
             elif isinstance(node, ast.Dict):
                 for k, v in zip(node.keys, node.values):
                     if (
