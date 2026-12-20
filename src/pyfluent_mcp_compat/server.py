@@ -1,4 +1,4 @@
-"""M0 stable-surface MCP server core (with optional official `mcp` stdio binding)."""
+"""29-tool layered, stable-surface MCP server with official `mcp` SDK stdio binding."""
 from __future__ import annotations
 
 import json
@@ -8,19 +8,38 @@ import sys
 from pathlib import Path
 from typing import Any, Sequence
 
-from omp_platform.post import build_offline_report
+from omp_platform.geometry import audit_step_file, clean_step_non_ascii
+from omp_platform.memory import MemoryError, MemoryStore, distill_candidate
+from omp_platform.meshing import audit_mesh_h5, evaluate_mesh_quality
+from omp_platform.physics import (
+    audit_yplus,
+    compare_field_coverage,
+    compute_gci,
+    operating_scales,
+)
+from omp_platform.post import build_offline_report, finite_stats, sample_vector_rows
+from omp_platform.project import ArtifactView, CleanupError, cleanup_run
+from omp_platform.recovery import RecoveryStateMachine
 from omp_platform.security import PathSecurityError, resolve_confined_path
-from omp_platform.store import RunStore, RunStoreError
-from omp_platform.tx import SagaError, SagaExecutor, precheck_transaction
-from omp_platform.verdicts import Verdict
+from omp_platform.store import RunStore, RunStoreError, sha256_file
+from omp_platform.tx import (
+    SagaError,
+    SagaExecutor,
+    precheck_transaction,
+    reconcile_post_solve,
+)
+from omp_platform.verdicts import MECHANICAL_MAX_VERDICT, Verdict
 
 from .backends import FakeFluentBackend
-from .catalog import M0_CATALOG
+from .catalog import TOOL_CATALOG
 from .layers import check_layer_access, validate_layer_name
+from .profile import profile_status
+
+_DEFAULT_MEMORY_ROOT = Path(__file__).resolve().parents[2] / "memory"
 
 
 class OmpMcpServer:
-    """Session-isolated, stable-surface MCP tool dispatcher."""
+    """Session-isolated, stable-surface 29-tool MCP dispatcher."""
 
     def __init__(
         self,
@@ -28,24 +47,32 @@ class OmpMcpServer:
         session_id: str | None = None,
         backend: FakeFluentBackend | None = None,
         allowed_roots: Sequence[str | Path] | None = None,
+        memory_root: str | Path | None = None,
     ) -> None:
         self.session_id = session_id or f"stdio-{os.getpid()}-{secrets.token_hex(4)}"
         self.backend = backend or FakeFluentBackend()
         self.allowed_roots = list(allowed_roots) if allowed_roots is not None else None
+        self.memory_root = Path(memory_root).resolve() if memory_root else _DEFAULT_MEMORY_ROOT
 
     def list_tools(self) -> list[dict[str, Any]]:
-        """Return the stable tools/list catalog with pure MCP ToolAnnotations."""
+        """Return the stable 29-tool catalog with pure MCP ToolAnnotations."""
         return [
             {
                 "name": spec.name,
                 "description": f"[{spec.layer}/{spec.access}] {spec.description}",
+                "inputSchema": spec.parameters,
                 "annotations": {
                     "readOnlyHint": spec.read_only_hint,
                     "destructiveHint": spec.destructive_hint,
                 },
             }
-            for spec in M0_CATALOG
+            for spec in TOOL_CATALOG
         ]
+
+    def _confine(self, raw_path: str | Path, *, must_exist: bool = False) -> Path:
+        if self.allowed_roots is not None:
+            return resolve_confined_path(str(raw_path), self.allowed_roots, must_exist=must_exist)
+        return Path(raw_path).resolve()
 
     def call_tool(self, name: str, arguments: dict[str, Any] | None = None) -> dict[str, Any]:
         args = dict(arguments or {})
@@ -68,159 +95,482 @@ class OmpMcpServer:
             return blocked
 
         try:
-            if name == "env_probe":
+            return self._dispatch(name, args, store)
+        except SagaError as exc:
+            return {"status": "error", "error_code": exc.code, "message": str(exc)}
+        except (CleanupError, MemoryError) as exc:
+            return {"status": "error", "error_code": exc.code, "message": str(exc)}
+        except PathSecurityError as exc:
+            return {"status": "error", "error_code": "path_security_error", "message": str(exc)}
+        except (RunStoreError, FileNotFoundError, KeyError, ValueError, RuntimeError) as exc:
+            return {"status": "error", "error_code": "tool_error", "message": str(exc)}
+
+    def _dispatch(self, name: str, args: dict[str, Any], store: RunStore | None) -> dict[str, Any]:
+        # --- L0: env ---
+        if name == "env_probe":
+            prof = profile_status(args["profile_lock_path"]) if args.get("profile_lock_path") else None
+            return {
+                "status": "ok",
+                "session_id": self.session_id,
+                "python": sys.version.split()[0],
+                "backend_connected": self.backend.connected,
+                "tool_count": len(TOOL_CATALOG),
+                "profile": prof,
+            }
+
+        if name == "memory_query":
+            mem = MemoryStore(self.memory_root)
+            mode = str(args.get("mode", "l0")).strip().lower()
+            if mode == "l0":
+                return {"status": "ok", "mode": "l0", "items": mem.build_l0_index()}
+            if mode == "l1":
                 return {
                     "status": "ok",
-                    "session_id": self.session_id,
-                    "python": sys.version.split()[0],
-                    "backend_connected": self.backend.connected,
+                    "mode": "l1",
+                    "items": mem.recall_l1(
+                        stage=args.get("stage"),
+                        query=args.get("query"),
+                        top_k=int(args.get("top_k", 5)),
+                    ),
                 }
-            if name == "create_run":
-                target = RunStore(args["run_dir"])
-                meta = target.init_run(
-                    decision=str(args.get("decision", "unspecified")),
-                    run_id=args.get("run_id"),
-                    parent_run_id=args.get("parent_run_id"),
-                    parent_checkpoint_sha256=args.get("parent_checkpoint_sha256"),
+            if mode == "l2":
+                return {"status": "ok", "mode": "l2", "card": mem.read_l2(str(args["card_id"]))}
+            if mode == "pitfalls":
+                return {
+                    "status": "ok",
+                    "mode": "pitfalls",
+                    "items": mem.recall_pitfalls(
+                        error_text=args.get("error_text"),
+                        code_snippet=args.get("code_snippet"),
+                        solver_type=args.get("solver_type"),
+                        turbulence=args.get("turbulence"),
+                        error_code=args.get("error_code"),
+                        top_k=int(args.get("top_k", 2)),
+                    ),
+                }
+            return {"status": "error", "error_code": "invalid_mode", "message": f"Unsupported mode: {mode}"}
+
+        # --- L1: frame ---
+        if name == "create_run":
+            target = RunStore(args["run_dir"])
+            meta = target.init_run(
+                decision=str(args.get("decision", "unspecified")),
+                run_id=args.get("run_id"),
+                parent_run_id=args.get("parent_run_id"),
+                parent_checkpoint_sha256=args.get("parent_checkpoint_sha256"),
+            )
+            return {"status": "ok", "run_meta": meta}
+
+        if name == "run_status":
+            if store is None:
+                return {"status": "error", "error_code": "run_not_found", "message": "Run not initialized"}
+            return {
+                "status": "ok",
+                "session_id": self.session_id,
+                "active_layer": store.get_session_layer(self.session_id),
+                "run_meta": store.get_run_meta(),
+                "active_grant": store.get_active_grant(),
+                "gates": store.list_gates(),
+                "transactions": store.list_transactions(),
+                "artifacts": store.list_artifacts(),
+            }
+
+        if name == "case_inspect":
+            if store is None:
+                return {"status": "error", "error_code": "run_not_found", "message": "Run not initialized"}
+            view = ArtifactView(store.run_dir)
+            return {
+                "status": "ok",
+                "artifacts": view.list_artifacts(verify_hashes=bool(args.get("verify_hashes", False))),
+                "stages": view.get_stage_summary(),
+                "lineage": view.get_lineage(),
+                "final_integrity": view.verify_final_integrity(),
+            }
+
+        if name == "api_discover":
+            q = str(args.get("query", "")).strip().lower()
+            matches = [
+                {"name": s.name, "layer": s.layer, "access": s.access, "description": s.description}
+                for s in TOOL_CATALOG
+                if not q or q in s.name.lower() or q in s.description.lower()
+            ]
+            return {"status": "ok", "count": len(matches), "matches": matches}
+
+        if name == "physics_check":
+            res = operating_scales(
+                velocity_m_s=float(args["velocity_m_s"]),
+                length_m=float(args["length_m"]),
+                density_kg_m3=float(args["density_kg_m3"]),
+                viscosity_pa_s=float(args["viscosity_pa_s"]),
+                area_m2=float(args["area_m2"]) if args.get("area_m2") is not None else None,
+                target_yplus=float(args.get("target_yplus", 1.0)),
+            )
+            return {"status": "ok", "scales": res}
+
+        if name == "set_workflow_phase":
+            if store is None:
+                return {"status": "error", "error_code": "run_not_found", "message": "Run not initialized"}
+            layer = validate_layer_name(str(args["layer"]))
+            return {"status": "ok", **store.set_session_layer(self.session_id, layer)}
+
+        if name == "grant_manage":
+            if store is None:
+                return {"status": "error", "error_code": "run_not_found", "message": "Run not initialized"}
+            action = str(args.get("action", "propose")).strip().lower()
+            if action == "propose":
+                res = store.propose_grant(
+                    scope=str(args.get("scope", "write-approved")),
+                    allow_actions=args.get("allow_actions"),
+                    proposed_by=f"mcp:{self.session_id}",
                 )
-                return {"status": "ok", "run_meta": meta}
-            if name == "run_status":
-                if store is None:
-                    return {"status": "error", "error_code": "run_not_found", "message": "Run not initialized"}
+                return {"status": "ok", **res}
+            if action == "revoke":
+                res = store.revoke_active_grant(reason=str(args.get("reason", "mcp_revoke")))
+                return {"status": "ok", **res}
+            return {
+                "status": "error",
+                "error_code": "self_approval_forbidden",
+                "message": "MCP cannot activate grants; use out-of-band `omp-fluent grant approve`.",
+            }
+
+        if name == "connect":
+            return {"status": "ok", **self.backend.connect()}
+
+        if name == "disconnect":
+            return {"status": "ok", **self.backend.disconnect()}
+
+        # --- L2: mesh ---
+        if name == "geometry_audit":
+            safe_step = self._confine(args["step_path"], must_exist=True)
+            return {"status": "ok", **audit_step_file(safe_step)}
+
+        if name == "geometry_prepare":
+            if store is None:
+                return {"status": "error", "error_code": "run_not_found", "message": "Run not initialized"}
+            safe_src = self._confine(args["step_path"], must_exist=True)
+            out_name = Path(str(args.get("output_name") or f"{safe_src.stem}_ascii{safe_src.suffix}")).name
+            dst = store.run_dir / "setup" / "geometry" / out_name
+            cleaned = clean_step_non_ascii(safe_src, dst)
+            art = store.register_artifact(path=dst, role="prepared_geometry", producer="geometry_prepare")
+            return {"status": "ok", **cleaned, "artifact": art}
+
+        if name == "mesh_audit":
+            result: dict[str, Any] = {"status": "ok"}
+            if args.get("h5_path"):
+                safe_h5 = self._confine(args["h5_path"], must_exist=True)
+                result["h5_audit"] = audit_mesh_h5(safe_h5, declared_unit=args.get("declared_unit"))
+            metric_keys = ("min_cell_volume", "min_orthogonal_quality", "max_skewness", "max_aspect_ratio")
+            metrics = {k: args[k] for k in metric_keys if k in args}
+            if metrics:
+                result["quality_audit"] = evaluate_mesh_quality(
+                    metrics,
+                    profile=str(args.get("profile", "internal-steady-rans")),
+                )
+            return result
+
+        if name == "switch_to_solver":
+            if store is None:
+                return {"status": "error", "error_code": "run_not_found", "message": "Run not initialized"}
+            grant = store.get_active_grant()
+            if grant is None or grant["scope"] == "read-only":
+                return {
+                    "status": "error",
+                    "error_code": "permission_denied",
+                    "message": "Active out-of-band Permission Grant is required for switch_to_solver.",
+                }
+            if not self.backend.connected:
+                return {"status": "error", "error_code": "not_connected", "message": "Backend is not connected."}
+            store.append_event(
+                phase="baseline",
+                action="switch_to_solver",
+                target="backend",
+                mutating=True,
+                status="ok",
+                detail={"session_id": self.session_id},
+            )
+            return {"status": "ok", "mode": "solver", "session_id": self.session_id}
+
+        # --- L3: solve ---
+        if name == "cfd_transaction":
+            if store is None:
+                return {"status": "error", "error_code": "run_not_found", "message": "Run not initialized"}
+            executor = SagaExecutor(store, self.backend)
+            layer = store.get_session_layer(self.session_id)
+            patch_scope = str(args.get("patch_scope", layer)).strip().lower()
+            if layer == "mesh" and patch_scope != "mesh":
+                return {
+                    "status": "error",
+                    "error_code": "layer_blocked",
+                    "message": f"cfd_transaction in L2 (mesh) forbids patch_scope={patch_scope!r}.",
+                    "session_id": self.session_id,
+                    "active_layer": layer,
+                    "suggested_layer": "solve",
+                }
+            patch = dict(args.get("patch") or {})
+            spec_snap_path = store.run_dir / "input" / "spec-snapshot.json"
+            if spec_snap_path.is_file():
+                snap_data = json.loads(spec_snap_path.read_text(encoding="utf-8"))
+                spec_obj = snap_data.get("spec") if isinstance(snap_data, dict) else None
+                if isinstance(spec_obj, dict):
+                    pre = precheck_transaction(
+                        spec_obj,
+                        patch,
+                        boundary_areas=args.get("boundary_areas"),
+                    )
+                    if pre["overall_verdict"] == Verdict.BLOCKED.value:
+                        return {
+                            "status": "error",
+                            "error_code": "spec_precheck_blocked",
+                            "message": "Patch violates frozen physical specification snapshot.",
+                            "spec_precheck": pre,
+                        }
+            expected = args.get("expected_readback")
+            if args.get("dry_run", False):
+                return executor.dry_run(layer=layer, patch=patch, expected_readback=expected)
+            return executor.execute(
+                idempotency_key=str(args["idempotency_key"]),
+                layer=layer,
+                patch=patch,
+                preview_sha256=str(args["preview_sha256"]),
+                expected_readback=expected,
+                simulate_crash_after_apply=bool(args.get("simulate_crash_after_apply", False)),
+            )
+
+        if name == "solve_monitor":
+            return {
+                "status": "ok",
+                "connected": self.backend.connected,
+                "state": self.backend.read_state() if self.backend.connected else None,
+            }
+
+        if name == "solve_control":
+            if store is None:
+                return {"status": "error", "error_code": "run_not_found", "message": "Run not initialized"}
+            grant = store.get_active_grant()
+            if grant is None or grant["scope"] == "read-only" or "solve" not in grant["allow_actions"]:
+                return {
+                    "status": "error",
+                    "error_code": "permission_denied",
+                    "message": "Active out-of-band Permission Grant allowing 'solve' is required for solve_control.",
+                }
+            action = str(args.get("action", "")).strip().lower()
+            if action == "save_reload":
+                cas, dat = self.backend.save_case_data(store.run_dir / "solve" / "final")
+                reloaded = self.backend.reload_case_data(cas, dat)
+                art_cas = store.register_artifact(path=cas, role="final_case", producer="solve_control")
+                art_dat = store.register_artifact(path=dat, role="final_data", producer="solve_control")
+                receipt = store.run_dir / "solve" / "final" / "reload-receipt.json"
+                receipt.write_text(
+                    json.dumps({"schema_version": 1, "reloaded": True, **reloaded}, indent=2) + "\n",
+                    encoding="utf-8",
+                )
+                art_rcpt = store.register_artifact(path=receipt, role="reload_receipt", producer="solve_control")
+                return {"status": "ok", "reloaded": reloaded, "artifacts": [art_cas, art_dat, art_rcpt]}
+            return {"status": "error", "error_code": "invalid_action", "message": f"Unsupported action: {action}"}
+
+        if name == "recovery_diagnose":
+            sm = RecoveryStateMachine()
+            dec = sm.evaluate(
+                symptom=str(args["symptom"]),
+                current_residual=args.get("current_residual"),
+                proposed_changes=args.get("proposed_changes"),
+                has_valid_checkpoint=bool(args.get("has_valid_checkpoint", True)),
+            )
+            return {
+                "status": "ok",
+                "action": dec.action,
+                "verdict": dec.verdict,
+                "reason": dec.reason,
+                "details": dec.details,
+            }
+
+        if name == "recover_tx":
+            if store is None:
+                return {"status": "error", "error_code": "run_not_found", "message": "Run not initialized"}
+            res = store.recover_transaction(
+                tx_id=str(args["tx_id"]),
+                resolution=str(args["resolution"]),
+                operator=str(args["operator"]),
+            )
+            return {"status": "ok", **res}
+
+        # --- L4: post ---
+        if name == "field_extract":
+            vals = args["values"]
+            limit = int(args.get("sample_limit", 5))
+            return {
+                "status": "ok",
+                "sample": sample_vector_rows(vals, limit=limit),
+                "stats": finite_stats(vals),
+            }
+
+        if name == "flux_audit":
+            if store is None:
+                return {"status": "error", "error_code": "run_not_found", "message": "Run not initialized"}
+            snap_path = store.run_dir / "input" / "spec-snapshot.json"
+            if not snap_path.is_file():
+                return {"status": "ok", "overall_verdict": Verdict.UNKNOWN.value, "reason": "missing_spec_snapshot"}
+            spec_obj = json.loads(snap_path.read_text(encoding="utf-8")).get("spec", {})
+            return {"status": "ok", **reconcile_post_solve(spec_obj, dict(args.get("observed_metrics") or {}))}
+
+        if name == "validation_audit":
+            mode = str(args["mode"]).strip().lower()
+            if mode == "yplus":
                 return {
                     "status": "ok",
-                    "session_id": self.session_id,
-                    "active_layer": store.get_session_layer(self.session_id),
-                    "run_meta": store.get_run_meta(),
-                    "active_grant": store.get_active_grant(),
-                    "gates": store.list_gates(),
-                    "transactions": store.list_transactions(),
-                    "artifacts": store.list_artifacts(),
+                    **audit_yplus(
+                        args["yplus_values"],
+                        wall_treatment=str(args.get("wall_treatment", "low_re")),
+                    ),
                 }
-            if name == "set_workflow_phase":
-                if store is None:
-                    return {"status": "error", "error_code": "run_not_found", "message": "Run not initialized"}
-                layer = validate_layer_name(str(args["layer"]))
-                res = store.set_session_layer(self.session_id, layer)
-                return {"status": "ok", **res}
-            if name == "grant_manage":
-                if store is None:
-                    return {"status": "error", "error_code": "run_not_found", "message": "Run not initialized"}
-                action = str(args.get("action", "propose")).strip().lower()
-                if action == "propose":
-                    res = store.propose_grant(
-                        scope=str(args.get("scope", "write-approved")),
-                        allow_actions=args.get("allow_actions"),
-                        proposed_by=f"mcp:{self.session_id}",
-                    )
-                    return {"status": "ok", **res}
-                if action == "revoke":
-                    res = store.revoke_active_grant(reason=str(args.get("reason", "mcp_revoke")))
-                    return {"status": "ok", **res}
+            if mode == "gci":
+                return {
+                    "status": "ok",
+                    **compute_gci(
+                        phi_coarse=float(args["phi_coarse"]),
+                        phi_medium=float(args["phi_medium"]),
+                        phi_fine=float(args["phi_fine"]),
+                        r21=float(args["r21"]),
+                        r32=float(args["r32"]),
+                    ),
+                }
+            if mode == "field_coverage":
+                return {
+                    "status": "ok",
+                    **compare_field_coverage(
+                        args["planned_ids"],
+                        args["observed_records"],
+                    ),
+                }
+            return {"status": "error", "error_code": "invalid_mode", "message": f"Unsupported mode: {mode}"}
+
+        # --- L5: deliver ---
+        if name == "figure_render":
+            if store is None:
+                return {"status": "error", "error_code": "run_not_found", "message": "Run not initialized"}
+            backend = str(args.get("backend", "auto")).strip().lower()
+            if backend not in {"auto", "pyvista", "paraview"}:
+                return {"status": "error", "error_code": "invalid_backend", "message": f"Invalid backend: {backend}"}
+            return {
+                "status": "unavailable",
+                "verdict": Verdict.UNKNOWN.value,
+                "reason": "render_backend_lands_in_p6",
+                "backend": backend,
+                "figure_id": str(args["figure_id"]),
+            }
+
+        if name == "figure_audit":
+            fig_path = self._confine(args["figure_path"], must_exist=True) if args.get("figure_path") else None
+            if fig_path is None or not fig_path.is_file():
+                return {"status": "ok", "verdict": Verdict.UNKNOWN.value, "reason": "figure_missing"}
+            return {
+                "status": "ok",
+                "verdict": MECHANICAL_MAX_VERDICT.value,
+                "path_name": fig_path.name,
+                "size_bytes": fig_path.stat().st_size,
+                "sha256": sha256_file(fig_path),
+            }
+
+        if name == "report_build":
+            if store is None:
+                return {"status": "error", "error_code": "run_not_found", "message": "Run not initialized"}
+            return build_offline_report(store.run_dir)
+
+        if name == "approve_gate":
+            if store is None:
+                return {"status": "error", "error_code": "run_not_found", "message": "Run not initialized"}
+            requested = str(args["verdict"]).strip()
+            if requested == Verdict.PASS.value:
                 return {
                     "status": "error",
                     "error_code": "self_approval_forbidden",
-                    "message": "MCP cannot activate grants; use out-of-band `omp-fluent grant approve`.",
+                    "message": "MCP cannot issue Physical PASS; mechanical max is EVIDENCE-COMPLETE. Use out-of-band CLI sign-off.",
                 }
-            if name == "connect":
-                return {"status": "ok", **self.backend.connect()}
-            if name == "disconnect":
-                return {"status": "ok", **self.backend.disconnect()}
-            if name == "cfd_transaction":
-                if store is None:
-                    return {"status": "error", "error_code": "run_not_found", "message": "Run not initialized"}
-                executor = SagaExecutor(store, self.backend)
-                layer = store.get_session_layer(self.session_id)
-                patch_scope = str(args.get("patch_scope", layer)).strip().lower()
-                if layer == "mesh" and patch_scope != "mesh":
-                    return {
-                        "status": "error",
-                        "error_code": "layer_blocked",
-                        "message": f"cfd_transaction in L2 (mesh) forbids patch_scope={patch_scope!r}.",
-                        "session_id": self.session_id,
-                        "active_layer": layer,
-                        "suggested_layer": "solve",
-                    }
-                patch = dict(args.get("patch") or {})
-                spec_snap_path = store.run_dir / "input" / "spec-snapshot.json"
-                if spec_snap_path.is_file():
-                    snap_data = json.loads(spec_snap_path.read_text(encoding="utf-8"))
-                    spec_obj = snap_data.get("spec") if isinstance(snap_data, dict) else None
-                    if isinstance(spec_obj, dict):
-                        pre = precheck_transaction(
-                            spec_obj,
-                            patch,
-                            boundary_areas=args.get("boundary_areas"),
-                        )
-                        if pre["overall_verdict"] == Verdict.BLOCKED.value:
-                            return {
-                                "status": "error",
-                                "error_code": "spec_precheck_blocked",
-                                "message": "Patch violates frozen physical specification snapshot.",
-                                "spec_precheck": pre,
-                            }
-                expected = args.get("expected_readback")
-                if args.get("dry_run", False):
-                    return executor.dry_run(layer=layer, patch=patch, expected_readback=expected)
-                return executor.execute(
-                    idempotency_key=str(args["idempotency_key"]),
-                    layer=layer,
-                    patch=patch,
-                    preview_sha256=str(args["preview_sha256"]),
-                    expected_readback=expected,
-                    simulate_crash_after_apply=bool(args.get("simulate_crash_after_apply", False)),
-                )
-            if name == "solve_control":
-                if store is None:
-                    return {"status": "error", "error_code": "run_not_found", "message": "Run not initialized"}
+            verdict_enum = Verdict(requested)
+            res = store.set_gate(
+                gate_id=str(args["gate_id"]),
+                verdict=verdict_enum,
+                reason=str(args.get("reason", "mcp_mechanical_update")),
+            )
+            return {"status": "ok", "gate": res}
+
+        if name == "cleanup_run":
+            if store is None:
+                return {"status": "error", "error_code": "run_not_found", "message": "Run not initialized"}
+            dry_run = bool(args.get("dry_run", True))
+            if not dry_run:
                 grant = store.get_active_grant()
-                if grant is None or grant["scope"] == "read-only" or "solve" not in grant["allow_actions"]:
+                if grant is None or grant["scope"] == "read-only":
                     return {
                         "status": "error",
                         "error_code": "permission_denied",
-                        "message": "Active out-of-band Permission Grant allowing 'solve' is required for solve_control.",
+                        "message": "Active out-of-band Permission Grant is required for non-dry-run cleanup_run.",
                     }
-                action = str(args.get("action", "")).strip().lower()
-                if action == "save_reload":
-                    cas, dat = self.backend.save_case_data(store.run_dir / "solve" / "final")
-                    reloaded = self.backend.reload_case_data(cas, dat)
-                    art_cas = store.register_artifact(path=cas, role="final_case", producer="solve_control")
-                    art_dat = store.register_artifact(path=dat, role="final_data", producer="solve_control")
-                    receipt = store.run_dir / "solve" / "final" / "reload-receipt.json"
-                    receipt.write_text(
-                        json.dumps({"schema_version": 1, "reloaded": True, **reloaded}, indent=2) + "\n",
-                        encoding="utf-8",
-                    )
-                    art_rcpt = store.register_artifact(path=receipt, role="reload_receipt", producer="solve_control")
-                    return {
-                        "status": "ok",
-                        "reloaded": reloaded,
-                        "artifacts": [art_cas, art_dat, art_rcpt],
-                    }
-                return {"status": "error", "error_code": "invalid_action", "message": f"Unsupported action: {action}"}
-            if name == "report_build":
-                if store is None:
-                    return {"status": "error", "error_code": "run_not_found", "message": "Run not initialized"}
-                return build_offline_report(store.run_dir)
-            return {"status": "error", "error_code": "unknown_tool", "message": f"Unhandled tool: {name}"}
-        except SagaError as exc:
-            return {"status": "error", "error_code": exc.code, "message": str(exc)}
-        except (RunStoreError, KeyError, ValueError, RuntimeError) as exc:
-            return {"status": "error", "error_code": "tool_error", "message": str(exc)}
+            return cleanup_run(
+                store.run_dir,
+                dry_run=dry_run,
+                keep_latest_checkpoints=int(args.get("keep_latest_checkpoints", 0)),
+            )
+
+        if name == "distill_pitfall":
+            if store is None:
+                return {"status": "error", "error_code": "run_not_found", "message": "Run not initialized"}
+            cand_dir = Path(args["candidates_dir"]) if args.get("candidates_dir") else (self.memory_root / "candidates")
+            res = distill_candidate(
+                candidates_dir=cand_dir,
+                title=str(args["title"]),
+                solver_type=str(args["solver_type"]),
+                turbulence=str(args["turbulence"]),
+                error_code=str(args["error_code"]),
+                symptom_pattern=str(args["symptom_pattern"]),
+                minimal_fix=str(args["minimal_fix"]),
+                verified_result=str(args["verified_result"]),
+                evidence_ref=str(args["evidence_ref"]),
+            )
+            return {"status": "ok", **res}
+
+        return {"status": "error", "error_code": "unknown_tool", "message": f"Unhandled tool: {name}"}
+
+
+def build_fastmcp_app(server: OmpMcpServer | None = None) -> Any:
+    """Bind all 29 pure-annotation tools onto the official `mcp` SDK FastMCP instance."""
+    from mcp.server.fastmcp import FastMCP  # type: ignore[import-not-found]
+    from mcp.types import ToolAnnotations  # type: ignore[import-not-found]
+
+    srv = server or OmpMcpServer()
+    app = FastMCP("omp-fluent")
+
+    for spec in TOOL_CATALOG:
+        def _make_handler(tool_name: str):
+            def _handler(**kwargs: Any) -> dict[str, Any]:
+                return srv.call_tool(tool_name, kwargs)
+
+            _handler.__name__ = tool_name
+            return _handler
+
+        app.add_tool(
+            _make_handler(spec.name),
+            name=spec.name,
+            description=f"[{spec.layer}/{spec.access}] {spec.description}",
+            annotations=ToolAnnotations(
+                readOnlyHint=spec.read_only_hint,
+                destructiveHint=spec.destructive_hint,
+            ),
+        )
+    return app
 
 
 def launcher() -> int:
-    """Entrypoint for `omp-pyfluent-mcp` (binds to official `mcp` SDK stdio transport)."""
+    """Entrypoint for `omp-pyfluent-mcp` (official `mcp` SDK stdio transport)."""
     try:
-        import mcp.server.fastmcp  # type: ignore[import-not-found]
+        app = build_fastmcp_app()
     except ImportError:
         print(
             "Official `mcp` SDK is not installed in this interpreter. Install via `pip install -e .` inside `.venv`.",
             file=sys.stderr,
         )
         return 2
-    _ = mcp.server.fastmcp
-    print("omp-pyfluent-mcp stdio transport ready (full 29-tool binding lands in P4).", file=sys.stderr)
+    app.run(transport="stdio")
     return 0
 
 

@@ -639,6 +639,41 @@ class RunStore:
             rows = conn.execute("SELECT * FROM gates ORDER BY gate_id ASC").fetchall()
             return [dict(r) for r in rows]
 
+    def set_gate(
+        self,
+        *,
+        gate_id: str,
+        verdict: Verdict,
+        reason: str,
+        allow_physical_pass: bool = False,
+    ) -> dict[str, Any]:
+        """Update a gate verdict in state.db (Physical PASS requires explicit out-of-band allow_physical_pass=True)."""
+        if verdict == Verdict.PASS and not allow_physical_pass:
+            raise RunStoreError("Physical PASS requires explicit out-of-band CLI confirmation.")
+        now = utc_now()
+        with self._connect(write=True) as conn:
+            conn.execute(
+                """
+                INSERT INTO gates (gate_id, verdict, reason, updated_utc)
+                VALUES (?, ?, ?, ?)
+                ON CONFLICT(gate_id) DO UPDATE SET
+                    verdict = excluded.verdict,
+                    reason = excluded.reason,
+                    updated_utc = excluded.updated_utc
+                """,
+                (gate_id, verdict.value, reason, now),
+            )
+            conn.execute(
+                """
+                INSERT INTO events (utc, phase, action, target, mutating, status, detail_json)
+                VALUES (?, 'decide', 'set_gate', ?, 1, 'ok', ?)
+                """,
+                (now, gate_id, json.dumps({"verdict": verdict.value, "reason": reason}, ensure_ascii=False)),
+            )
+            conn.execute("UPDATE run_meta SET updated_utc = ?, projection_dirty = 1 WHERE id = 1", (now,))
+        self.export_projections()
+        return {"gate_id": gate_id, "verdict": verdict.value, "reason": reason, "updated_utc": now}
+
     def list_transactions(self) -> list[dict[str, Any]]:
         with self._connect(write=False) as conn:
             rows = conn.execute("SELECT * FROM transactions ORDER BY rowid ASC").fetchall()

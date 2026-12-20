@@ -1,0 +1,279 @@
+{
+  "schema_version": 1,
+  "source": "src/pyfluent_mcp_compat/catalog.py",
+  "tool_count": 29,
+  "nodes": [
+    {
+      "name": "env_probe",
+      "layer": "env",
+      "access": "R",
+      "depends_on": [],
+      "side_effects": []
+    },
+    {
+      "name": "memory_query",
+      "layer": "env",
+      "access": "R",
+      "depends_on": [],
+      "side_effects": []
+    },
+    {
+      "name": "run_status",
+      "layer": "frame",
+      "access": "R",
+      "depends_on": [],
+      "side_effects": []
+    },
+    {
+      "name": "case_inspect",
+      "layer": "frame",
+      "access": "R",
+      "depends_on": [],
+      "side_effects": []
+    },
+    {
+      "name": "api_discover",
+      "layer": "frame",
+      "access": "R",
+      "depends_on": [],
+      "side_effects": []
+    },
+    {
+      "name": "physics_check",
+      "layer": "frame",
+      "access": "R",
+      "depends_on": [],
+      "side_effects": []
+    },
+    {
+      "name": "create_run",
+      "layer": "frame",
+      "access": "W",
+      "depends_on": [],
+      "side_effects": [
+        "sqlite_write",
+        "filesystem_create"
+      ]
+    },
+    {
+      "name": "set_workflow_phase",
+      "layer": "frame",
+      "access": "C",
+      "depends_on": [
+        "create_run"
+      ],
+      "side_effects": [
+        "session_layer_update"
+      ]
+    },
+    {
+      "name": "grant_manage",
+      "layer": "frame",
+      "access": "A",
+      "depends_on": [
+        "create_run"
+      ],
+      "side_effects": [
+        "grant_state_write"
+      ]
+    },
+    {
+      "name": "connect",
+      "layer": "frame",
+      "access": "C",
+      "depends_on": [],
+      "side_effects": [
+        "solver_session_open"
+      ]
+    },
+    {
+      "name": "disconnect",
+      "layer": "frame",
+      "access": "C",
+      "depends_on": [
+        "connect"
+      ],
+      "side_effects": [
+        "solver_session_close"
+      ]
+    },
+    {
+      "name": "geometry_audit",
+      "layer": "mesh",
+      "access": "R",
+      "depends_on": [],
+      "side_effects": []
+    },
+    {
+      "name": "geometry_prepare",
+      "layer": "mesh",
+      "access": "W",
+      "depends_on": [
+        "create_run",
+        "geometry_audit"
+      ],
+      "side_effects": [
+        "filesystem_write",
+        "artifact_register"
+      ]
+    },
+    {
+      "name": "mesh_audit",
+      "layer": "mesh",
+      "access": "R",
+      "depends_on": [],
+      "side_effects": []
+    },
+    {
+      "name": "switch_to_solver",
+      "layer": "mesh",
+      "access": "W",
+      "depends_on": [
+        "connect",
+        "mesh_audit"
+      ],
+      "side_effects": [
+        "solver_mode_transition"
+      ]
+    },
+    {
+      "name": "cfd_transaction",
+      "layer": "solve",
+      "access": "W",
+      "depends_on": [
+        "create_run",
+        "grant_manage",
+        "connect"
+      ],
+      "side_effects": [
+        "solver_state_write",
+        "sqlite_write"
+      ]
+    },
+    {
+      "name": "solve_monitor",
+      "layer": "solve",
+      "access": "R",
+      "depends_on": [],
+      "side_effects": []
+    },
+    {
+      "name": "solve_control",
+      "layer": "solve",
+      "access": "W",
+      "depends_on": [
+        "create_run",
+        "grant_manage",
+        "connect"
+      ],
+      "side_effects": [
+        "solver_control",
+        "artifact_register"
+      ]
+    },
+    {
+      "name": "recovery_diagnose",
+      "layer": "solve",
+      "access": "R",
+      "depends_on": [],
+      "side_effects": []
+    },
+    {
+      "name": "recover_tx",
+      "layer": "solve",
+      "access": "W",
+      "depends_on": [
+        "cfd_transaction"
+      ],
+      "side_effects": [
+        "sqlite_write"
+      ]
+    },
+    {
+      "name": "field_extract",
+      "layer": "post",
+      "access": "R",
+      "depends_on": [],
+      "side_effects": []
+    },
+    {
+      "name": "flux_audit",
+      "layer": "post",
+      "access": "R",
+      "depends_on": [],
+      "side_effects": []
+    },
+    {
+      "name": "validation_audit",
+      "layer": "post",
+      "access": "R",
+      "depends_on": [],
+      "side_effects": []
+    },
+    {
+      "name": "figure_render",
+      "layer": "deliver",
+      "access": "W",
+      "depends_on": [
+        "create_run"
+      ],
+      "side_effects": [
+        "filesystem_write",
+        "artifact_register"
+      ]
+    },
+    {
+      "name": "figure_audit",
+      "layer": "deliver",
+      "access": "R",
+      "depends_on": [],
+      "side_effects": []
+    },
+    {
+      "name": "report_build",
+      "layer": "deliver",
+      "access": "W",
+      "depends_on": [
+        "create_run"
+      ],
+      "side_effects": [
+        "filesystem_write",
+        "artifact_register"
+      ]
+    },
+    {
+      "name": "approve_gate",
+      "layer": "deliver",
+      "access": "A",
+      "depends_on": [
+        "create_run"
+      ],
+      "side_effects": [
+        "gate_state_write"
+      ]
+    },
+    {
+      "name": "cleanup_run",
+      "layer": "deliver",
+      "access": "D",
+      "depends_on": [
+        "solve_control"
+      ],
+      "side_effects": [
+        "filesystem_delete",
+        "sqlite_write"
+      ]
+    },
+    {
+      "name": "distill_pitfall",
+      "layer": "deliver",
+      "access": "W",
+      "depends_on": [
+        "create_run"
+      ],
+      "side_effects": [
+        "quarantine_memory_write"
+      ]
+    }
+  ]
+}

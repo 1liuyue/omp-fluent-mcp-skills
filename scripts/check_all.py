@@ -18,6 +18,7 @@ def _static_steps(py: str) -> list[tuple[str, list[str]]]:
     return [
         ("architecture", [py, "scripts/check_architecture.py"]),
         ("memory", [py, "scripts/check_memory.py"]),
+        ("tool-surface", [py, "scripts/check_tool_surface.py"]),
         ("markdown-links", [py, "scripts/check_markdown_links.py"]),
         ("compileall", [py, "-m", "compileall", "-q", "src", "scripts", "tests"]),
     ]

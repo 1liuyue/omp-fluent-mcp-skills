@@ -22,6 +22,8 @@ from omp_platform.project import (
     promote_geometry,
 )
 from omp_platform.store import RunStore
+from omp_platform.verdicts import MECHANICAL_MAX_VERDICT
+from pyfluent_mcp_compat.profile import generate_profile, profile_status, verify_profile
 from pyfluent_mcp_compat.server import OmpMcpServer
 
 from . import __version__
@@ -207,6 +209,29 @@ def build_parser() -> argparse.ArgumentParser:
     p_m_pr.add_argument("--reviewer", required=True)
     p_m_pr.add_argument("--keep-candidate", action="store_true")
 
+    p_prof = sub.add_parser("profile", help="Manage Fluent 24.2 SP0 host runtime profile-lock.json.")
+    prof_sub = p_prof.add_subparsers(dest="prof_cmd", required=True)
+    p_pg = prof_sub.add_parser("generate", help="Generate host-local profile-lock.json.")
+    p_pg.add_argument("--out-dir", type=Path, default=Path(".omp/runtime/pyfluent-profiles/v242-sp0"))
+    p_pg.add_argument("--ansys-root", type=Path, default=None)
+    p_pg.add_argument(
+        "--expected-tools",
+        type=Path,
+        default=Path(".omp/runtime/pyfluent-profiles/v242-sp0/expected-tools.json"),
+    )
+    p_pg.add_argument("--build-id", default=None)
+
+    p_pv = prof_sub.add_parser("verify", help="Verify profile-lock.json integrity and detect hash drift.")
+    p_pv.add_argument("--lock-path", type=Path, default=Path(".omp/runtime/pyfluent-profiles/v242-sp0/profile-lock.json"))
+    p_pv.add_argument(
+        "--expected-tools",
+        type=Path,
+        default=Path(".omp/runtime/pyfluent-profiles/v242-sp0/expected-tools.json"),
+    )
+
+    p_ps = prof_sub.add_parser("status", help="Show current profile-lock.json status.")
+    p_ps.add_argument("--lock-path", type=Path, default=Path(".omp/runtime/pyfluent-profiles/v242-sp0/profile-lock.json"))
+
     p_grant = sub.add_parser("grant", help="Out-of-band Permission Grant administration.")
     grant_sub = p_grant.add_subparsers(dest="grant_cmd", required=True)
     p_ga = grant_sub.add_parser("approve", help="Approve a pending grant using its challenge_nonce.")
@@ -352,6 +377,24 @@ def main(argv: Sequence[str] | None = None) -> int:
                     reviewer=args.reviewer,
                     remove_candidate=not args.keep_candidate,
                 )
+                print(json.dumps(res, ensure_ascii=False, indent=2))
+                return 0
+        if args.command == "profile":
+            if args.prof_cmd == "generate":
+                res = generate_profile(
+                    args.out_dir,
+                    ansys_root=args.ansys_root,
+                    expected_tools_path=args.expected_tools,
+                    build_id=args.build_id,
+                )
+                print(json.dumps(res, ensure_ascii=False, indent=2))
+                return 0
+            if args.prof_cmd == "verify":
+                res = verify_profile(args.lock_path, expected_tools_path=args.expected_tools)
+                print(json.dumps(res, ensure_ascii=False, indent=2))
+                return 0 if res.get("verdict") == MECHANICAL_MAX_VERDICT.value else 1
+            if args.prof_cmd == "status":
+                res = profile_status(args.lock_path)
                 print(json.dumps(res, ensure_ascii=False, indent=2))
                 return 0
     except (ProjectError, CleanupError, MemoryError) as exc:

@@ -1,0 +1,980 @@
+{
+  "schema_version": 1,
+  "source": "src/pyfluent_mcp_compat/catalog.py",
+  "tool_count": 29,
+  "tools": [
+    {
+      "name": "env_probe",
+      "layer": "env",
+      "access": "R",
+      "allowed_layers": [
+        "all"
+      ],
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false
+      },
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "config_path": {
+            "type": "string"
+          },
+          "profile_lock_path": {
+            "type": "string"
+          }
+        },
+        "required": [],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "memory_query",
+      "layer": "env",
+      "access": "R",
+      "allowed_layers": [
+        "all"
+      ],
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false
+      },
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "mode": {
+            "type": "string",
+            "enum": [
+              "l0",
+              "l1",
+              "l2",
+              "pitfalls"
+            ]
+          },
+          "card_id": {
+            "type": "string"
+          },
+          "stage": {
+            "type": "string"
+          },
+          "query": {
+            "type": "string"
+          },
+          "error_text": {
+            "type": "string"
+          },
+          "code_snippet": {
+            "type": "string"
+          },
+          "solver_type": {
+            "type": "string"
+          },
+          "turbulence": {
+            "type": "string"
+          },
+          "error_code": {
+            "type": "string"
+          },
+          "top_k": {
+            "type": "integer"
+          }
+        },
+        "required": [],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "run_status",
+      "layer": "frame",
+      "access": "R",
+      "allowed_layers": [
+        "all"
+      ],
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false
+      },
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "run_dir": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "run_dir"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "case_inspect",
+      "layer": "frame",
+      "access": "R",
+      "allowed_layers": [
+        "all"
+      ],
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false
+      },
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "run_dir": {
+            "type": "string"
+          },
+          "verify_hashes": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "run_dir"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "api_discover",
+      "layer": "frame",
+      "access": "R",
+      "allowed_layers": [
+        "all"
+      ],
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false
+      },
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "query": {
+            "type": "string"
+          },
+          "path": {
+            "type": "string"
+          }
+        },
+        "required": [],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "physics_check",
+      "layer": "frame",
+      "access": "R",
+      "allowed_layers": [
+        "all"
+      ],
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false
+      },
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "velocity_m_s": {
+            "type": "number"
+          },
+          "length_m": {
+            "type": "number"
+          },
+          "density_kg_m3": {
+            "type": "number"
+          },
+          "viscosity_pa_s": {
+            "type": "number"
+          },
+          "area_m2": {
+            "type": "number"
+          },
+          "target_yplus": {
+            "type": "number"
+          }
+        },
+        "required": [
+          "velocity_m_s",
+          "length_m",
+          "density_kg_m3",
+          "viscosity_pa_s"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "create_run",
+      "layer": "frame",
+      "access": "W",
+      "allowed_layers": [
+        "frame",
+        "all"
+      ],
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false
+      },
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "run_dir": {
+            "type": "string"
+          },
+          "decision": {
+            "type": "string"
+          },
+          "run_id": {
+            "type": "string"
+          },
+          "parent_run_id": {
+            "type": "string"
+          },
+          "parent_checkpoint_sha256": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "run_dir",
+          "decision"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "set_workflow_phase",
+      "layer": "frame",
+      "access": "C",
+      "allowed_layers": [
+        "all"
+      ],
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false
+      },
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "run_dir": {
+            "type": "string"
+          },
+          "layer": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "run_dir",
+          "layer"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "grant_manage",
+      "layer": "frame",
+      "access": "A",
+      "allowed_layers": [
+        "frame",
+        "all"
+      ],
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false
+      },
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "run_dir": {
+            "type": "string"
+          },
+          "action": {
+            "type": "string",
+            "enum": [
+              "propose",
+              "revoke"
+            ]
+          },
+          "scope": {
+            "type": "string"
+          },
+          "reason": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "run_dir",
+          "action"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "connect",
+      "layer": "frame",
+      "access": "C",
+      "allowed_layers": [
+        "all"
+      ],
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false
+      },
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "mode": {
+            "type": "string"
+          },
+          "cores": {
+            "type": "integer"
+          }
+        },
+        "required": [],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "disconnect",
+      "layer": "frame",
+      "access": "C",
+      "allowed_layers": [
+        "all"
+      ],
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false
+      },
+      "parameters": {
+        "type": "object",
+        "properties": {},
+        "required": [],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "geometry_audit",
+      "layer": "mesh",
+      "access": "R",
+      "allowed_layers": [
+        "all"
+      ],
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false
+      },
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "step_path": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "step_path"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "geometry_prepare",
+      "layer": "mesh",
+      "access": "W",
+      "allowed_layers": [
+        "mesh",
+        "all"
+      ],
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false
+      },
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "run_dir": {
+            "type": "string"
+          },
+          "step_path": {
+            "type": "string"
+          },
+          "output_name": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "run_dir",
+          "step_path"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "mesh_audit",
+      "layer": "mesh",
+      "access": "R",
+      "allowed_layers": [
+        "all"
+      ],
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false
+      },
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "h5_path": {
+            "type": "string"
+          },
+          "declared_unit": {
+            "type": "string"
+          },
+          "profile": {
+            "type": "string"
+          },
+          "min_cell_volume": {
+            "type": "number"
+          },
+          "min_orthogonal_quality": {
+            "type": "number"
+          },
+          "max_skewness": {
+            "type": "number"
+          },
+          "max_aspect_ratio": {
+            "type": "number"
+          }
+        },
+        "required": [],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "switch_to_solver",
+      "layer": "mesh",
+      "access": "W",
+      "allowed_layers": [
+        "mesh",
+        "all"
+      ],
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false
+      },
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "run_dir": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "run_dir"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "cfd_transaction",
+      "layer": "solve",
+      "access": "W",
+      "allowed_layers": [
+        "mesh",
+        "solve",
+        "all"
+      ],
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false
+      },
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "run_dir": {
+            "type": "string"
+          },
+          "dry_run": {
+            "type": "boolean"
+          },
+          "idempotency_key": {
+            "type": "string"
+          },
+          "preview_sha256": {
+            "type": "string"
+          },
+          "patch_scope": {
+            "type": "string"
+          },
+          "patch": {
+            "type": "object"
+          },
+          "expected_readback": {
+            "type": "object"
+          },
+          "boundary_areas": {
+            "type": "object"
+          },
+          "simulate_crash_after_apply": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "run_dir",
+          "patch"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "solve_monitor",
+      "layer": "solve",
+      "access": "R",
+      "allowed_layers": [
+        "all"
+      ],
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false
+      },
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "run_dir": {
+            "type": "string"
+          }
+        },
+        "required": [],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "solve_control",
+      "layer": "solve",
+      "access": "W",
+      "allowed_layers": [
+        "solve",
+        "all"
+      ],
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false
+      },
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "run_dir": {
+            "type": "string"
+          },
+          "action": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "run_dir",
+          "action"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "recovery_diagnose",
+      "layer": "solve",
+      "access": "R",
+      "allowed_layers": [
+        "all"
+      ],
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false
+      },
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "symptom": {
+            "type": "string"
+          },
+          "current_residual": {
+            "type": "number"
+          },
+          "proposed_changes": {
+            "type": "object"
+          },
+          "has_valid_checkpoint": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "symptom"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "recover_tx",
+      "layer": "solve",
+      "access": "W",
+      "allowed_layers": [
+        "solve",
+        "all"
+      ],
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false
+      },
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "run_dir": {
+            "type": "string"
+          },
+          "tx_id": {
+            "type": "string"
+          },
+          "resolution": {
+            "type": "string",
+            "enum": [
+              "rollback-verified",
+              "mark-aborted",
+              "reconciled"
+            ]
+          },
+          "operator": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "run_dir",
+          "tx_id",
+          "resolution",
+          "operator"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "field_extract",
+      "layer": "post",
+      "access": "R",
+      "allowed_layers": [
+        "all"
+      ],
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false
+      },
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "values": {
+            "type": "array"
+          },
+          "sample_limit": {
+            "type": "integer"
+          }
+        },
+        "required": [
+          "values"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "flux_audit",
+      "layer": "post",
+      "access": "R",
+      "allowed_layers": [
+        "all"
+      ],
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false
+      },
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "run_dir": {
+            "type": "string"
+          },
+          "observed_metrics": {
+            "type": "object"
+          }
+        },
+        "required": [
+          "run_dir",
+          "observed_metrics"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "validation_audit",
+      "layer": "post",
+      "access": "R",
+      "allowed_layers": [
+        "all"
+      ],
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false
+      },
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "mode": {
+            "type": "string",
+            "enum": [
+              "yplus",
+              "gci",
+              "field_coverage"
+            ]
+          },
+          "yplus_values": {
+            "type": "array"
+          },
+          "wall_treatment": {
+            "type": "string"
+          },
+          "phi_coarse": {
+            "type": "number"
+          },
+          "phi_medium": {
+            "type": "number"
+          },
+          "phi_fine": {
+            "type": "number"
+          },
+          "r21": {
+            "type": "number"
+          },
+          "r32": {
+            "type": "number"
+          },
+          "planned_ids": {
+            "type": "array"
+          },
+          "observed_records": {
+            "type": "array"
+          }
+        },
+        "required": [
+          "mode"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "figure_render",
+      "layer": "deliver",
+      "access": "W",
+      "allowed_layers": [
+        "deliver",
+        "all"
+      ],
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false
+      },
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "run_dir": {
+            "type": "string"
+          },
+          "figure_id": {
+            "type": "string"
+          },
+          "backend": {
+            "type": "string",
+            "enum": [
+              "auto",
+              "pyvista",
+              "paraview"
+            ]
+          },
+          "template": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "run_dir",
+          "figure_id"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "figure_audit",
+      "layer": "deliver",
+      "access": "R",
+      "allowed_layers": [
+        "all"
+      ],
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false
+      },
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "figure_path": {
+            "type": "string"
+          },
+          "manifest_path": {
+            "type": "string"
+          }
+        },
+        "required": [],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "report_build",
+      "layer": "deliver",
+      "access": "W",
+      "allowed_layers": [
+        "deliver",
+        "all"
+      ],
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false
+      },
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "run_dir": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "run_dir"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "approve_gate",
+      "layer": "deliver",
+      "access": "A",
+      "allowed_layers": [
+        "deliver",
+        "all"
+      ],
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false
+      },
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "run_dir": {
+            "type": "string"
+          },
+          "gate_id": {
+            "type": "string"
+          },
+          "verdict": {
+            "type": "string"
+          },
+          "reason": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "run_dir",
+          "gate_id",
+          "verdict",
+          "reason"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "cleanup_run",
+      "layer": "deliver",
+      "access": "D",
+      "allowed_layers": [
+        "deliver",
+        "all"
+      ],
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true
+      },
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "run_dir": {
+            "type": "string"
+          },
+          "dry_run": {
+            "type": "boolean"
+          },
+          "keep_latest_checkpoints": {
+            "type": "integer"
+          }
+        },
+        "required": [
+          "run_dir"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "distill_pitfall",
+      "layer": "deliver",
+      "access": "W",
+      "allowed_layers": [
+        "deliver",
+        "all"
+      ],
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false
+      },
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "run_dir": {
+            "type": "string"
+          },
+          "candidates_dir": {
+            "type": "string"
+          },
+          "title": {
+            "type": "string"
+          },
+          "solver_type": {
+            "type": "string"
+          },
+          "turbulence": {
+            "type": "string"
+          },
+          "error_code": {
+            "type": "string"
+          },
+          "symptom_pattern": {
+            "type": "string"
+          },
+          "minimal_fix": {
+            "type": "string"
+          },
+          "verified_result": {
+            "type": "string"
+          },
+          "evidence_ref": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "run_dir",
+          "title",
+          "solver_type",
+          "turbulence",
+          "error_code",
+          "symptom_pattern",
+          "minimal_fix",
+          "verified_result",
+          "evidence_ref"
+        ],
+        "additionalProperties": false
+      }
+    }
+  ]
+}

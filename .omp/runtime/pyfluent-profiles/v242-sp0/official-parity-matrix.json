@@ -1,0 +1,43 @@
+{
+  "schema_version": 1,
+  "target": "Ansys Fluent 2024 R2 (v242) SP0",
+  "honesty_policy": "Distinguishes official Ansys support from verified host runtime compatibility across 4 independent axes.",
+  "axes": {
+    "official_support": "unsupported-below-sp05",
+    "runtime_compatibility": "host-probed-via-profile-lock",
+    "api_parity": "mapped-to-29-flat-tools",
+    "mcp_parity": "stable-29-tool-annotation-pure-surface"
+  },
+  "capabilities": [
+    {
+      "domain": "session_lifecycle",
+      "official_pyfluent": "launch_fluent / exit / switch_to_solver",
+      "omp_mcp_tools": ["connect", "disconnect", "switch_to_solver"],
+      "v242_sp0_notes": "Must disconnect detached meshing handle after switch_to_solver (PF-SESSION-DETACHED)."
+    },
+    {
+      "domain": "meshing_workflow",
+      "official_pyfluent": "meshing.workflow (Watertight)",
+      "omp_mcp_tools": ["geometry_audit", "geometry_prepare", "mesh_audit", "cfd_transaction"],
+      "v242_sp0_notes": "Use InsertCompoundChildTask & task._task.Arguments (PF-MESH-ADD-CHILD, PF-MESH-ARGUMENTS-CACHE)."
+    },
+    {
+      "domain": "solver_settings_and_solve",
+      "official_pyfluent": "solver.settings.* / run_calculation",
+      "omp_mcp_tools": ["cfd_transaction", "solve_monitor", "solve_control", "recovery_diagnose", "recover_tx"],
+      "v242_sp0_notes": "All state mutations routed through Saga compensating transactions + frozen spec precheck."
+    },
+    {
+      "domain": "offline_post_and_validation",
+      "official_pyfluent": "CaseFile / DataFile / FieldData / FileSession",
+      "omp_mcp_tools": ["case_inspect", "field_extract", "flux_audit", "validation_audit"],
+      "v242_sp0_notes": "Zero-license HDF5/streaming path preferred; avoids vtkFLUENTCFFReader 2D SV_Y scramble (PF-VTK-CFF-2D-SVY)."
+    },
+    {
+      "domain": "figures_and_delivery",
+      "official_pyfluent": "PyVista / ParaView / report export",
+      "omp_mcp_tools": ["figure_render", "figure_audit", "report_build", "approve_gate", "cleanup_run", "distill_pitfall"],
+      "v242_sp0_notes": "Physical PASS and Grant activation strictly require out-of-band CLI confirmation."
+    }
+  ]
+}
