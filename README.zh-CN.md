@@ -73,12 +73,19 @@ flowchart LR
 无需安装 Ansys Fluent 或许可证，即可完整验证底座并一键跑通 **6 个 Tier A 离线演示**：
 
 ```powershell
+# 若在受限终端/沙盒中 `py -3.12` 无法识别，请直接改用 `python`
 py -3.12 -m venv .venv
-.\.venv\Scripts\python.exe -m pip install -e .
-.\.venv\Scripts\python.exe -m omp_fluent_mcp.cli doctor --json
+.\.venv\Scripts\python.exe -m pip install -e ".[all,dev]"
+.\.venv\Scripts\omp-fluent.exe doctor --json
 .\.venv\Scripts\python.exe demo\run_tier_a.py
 .\.venv\Scripts\python.exe scripts\verify_release_gates.py --suite A
 ```
+
+> **电脑已装好 ParaView / FreeCAD / Gmsh，但 `doctor` 报 `unavailable`？** `doctor` 仅检测 `%APPDATA%\omp-fluent\config.toml` 与系统 `PATH`。未加入 `PATH` 的软件（注意 FreeCAD 安装目录 `bin\` 下通常已附带 `gmsh.exe`）请用以下命令登记：
+> ```powershell
+> .\.venv\Scripts\omp-fluent.exe config --ansys-root "<ANSYS v242>" --pvpython "<ParaView>\bin\pvpython.exe" --freecad-exe "<FreeCAD>\bin\freecadcmd.exe"
+> ```
+> 完整的自动扫描规则、**软件与官方包安全更新说明**见 **[第一步：安装、配置与更新指南](docs/getting-started/01-project-config.md)**。
 
 > **非计算机专业 / 不懂命令行？** 直接打开 **[零基础保姆级三步安装指南](docs/getting-started/README.md)**——无需手敲命令，把里面的提示词复制发给 AI，授权后 AI 就能帮你自动装 Git/Python、配项目、连 OMP / WorkBuddy / 豆包、并实测三角色模型！
 

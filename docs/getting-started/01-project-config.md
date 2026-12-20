@@ -44,6 +44,7 @@
 - **自动安装时弹出 Windows 管理员确认框（UAC）**：直接点“是”放行即可；装完如果终端还没立刻识别新装的 Git/Python，AI 会自动刷新路径或提示你重开一下对话窗口继续。
 - **如果电脑受公司网络限制无法自动拉取安装包**：AI 会改用国内镜像或直接给你官方直链，你双击“下一步”装完后告诉 AI“装好了，继续”即可。
 - **下载速度慢或网络超时**：直接回复 AI：“网络太慢了，请换国内镜像源重新帮我安装”。
+- **`py -3.12` 在受限环境/沙盒里提示 `No installed Python found!`**：请改用 `python` 或直接调用项目内已建好的 `.\.venv\Scripts\python.exe`（不要依赖 Windows `py` 启动器注册表）。
 
 ### 5. 进入下一步前提
 AI 明确告诉你“安装完成，没有冲突报错”，就可以进入下一步。
@@ -65,20 +66,43 @@ AI 明确告诉你“安装完成，没有冲突报错”，就可以进入下�
 - FreeCAD 安装目录（可选）：【不知道就留空】
 
 请你完成以下操作：
-1. 先帮我自动查找这几个软件在我电脑上的位置。
-2. 先用“预览模式（不真正写入）”把准备保存的配置展示给我看，确认不会泄露我的许可证信息或密码。
-3. 确认安全后，把本机配置写入我电脑专属的配置文件中（不要写进 Git 仓库里）。
-4. 运行一次环境体检，用大白话把体检结果做成一张简单的表格发给我：哪些软件“已就绪”，哪些软件“未安装（可选）”。
+1. **不要只检查 PATH 或 config.toml！** 请主动扫描常见安装根目录（例如 `C:\Program Files`、`C:\Program Files (x86)`、`D:\Program Files`、`D:\Tools`、`D:\software`、`E:\` 及 `AppData\Local`/`Roaming`）查找 `fluent.exe`、`pvpython.exe`、`freecadcmd.exe` 和 `gmsh.exe`（注意：Gmsh 常随 FreeCAD 一同附带在 `<FreeCAD>\bin\` 下）。
+2. 先用“预览模式（`omp-fluent config --dry-run`）”把准备保存的配置展示给我看，确认不会泄露我的许可证信息或密码。
+3. 确认安全后，把本机配置写入我电脑专属的 `config.toml`（位于 `%APPDATA%\omp-fluent\config.toml`，不要写进 Git 仓库里）：
+   - `omp-fluent config --ansys-root "<ANSYS v242 目录>" --license-file "<端口@主机>" --pvpython "<ParaView>\bin\pvpython.exe" --freecad-exe "<FreeCAD>\bin\freecadcmd.exe"`
+4. 运行一次环境体检（`omp-fluent doctor --json`）与渲染后端探测，用大白话做成表格发给我：哪些软件“已就绪”，哪些软件“未安装（可选）”。
 ```
 
 ### 3. 预期现象与回执
-- AI 会先给你看一份脱敏后的配置预览，再写入你电脑自己的配置文件。
-- 环境体检结果会显示“正常”或“纯离线可用”（没装 Fluent 也绝不会报故障红灯）。
+- AI 会先给你看一份脱敏后的配置预览（许可证端点自动显示为 `<REDACTED_LICENSE>`），再写入你电脑自己的 `config.toml`。
+- 环境体检结果会显示 `overall: "OK"`（没装 Fluent 也绝不会报故障红灯，而是如实显示 `DEGRADED` 或 `unavailable`）。
 
 ### 4. 常见排障
-- **电脑明明装了 Fluent 或 ParaView，但 AI 没找到**：把你桌面图标右键 →“打开文件所在的位置”看到的路径复制给 AI，说：“我找到了，路径在这里，请帮我补录进本机配置”。
+- **电脑明明装了 Fluent / ParaView / FreeCAD，但 `doctor` 报 `unavailable`**：说明该软件不在系统 `PATH` 中，且尚未写入 `%APPDATA%\omp-fluent\config.toml`。让 AI 按上面的扫描规则找到精确的 `.exe` 路径后，用 `omp-fluent config` 补录即可；如果仍没找到，把桌面图标右键 →“打开文件所在的位置”看到的路径复制给 AI。
+- **Gmsh 已随 FreeCAD 附带但不在 `PATH`**：`scripts/gmsh_step_mesh.py` 如需调用 Gmsh，可直接使用 FreeCAD 内置 Python 或设置环境变量 `OMP_GMSH_PYTHON`。
 
-### 5. 进入下一步前提
+### 5. 软件与官方包更新说明（供 AI 执行）
+
+在后续维护或排查兼容性问题时，请严格按以下边界更新软件与官方包（**严禁破坏 `pyproject.toml` 中的版本约束与本机隔离环境**）：
+
+| 组件 | 更新方式 | 更新后必做的复核 |
+| --- | --- | --- |
+| **OMP Fluent 核心与官方 Python 包** | 在项目 `.venv` 内执行：<br>`.\.venv\Scripts\python.exe -m pip install -e ".[all,dev]"`<br>如需仅升级兼容范围内的官方包：`.\.venv\Scripts\python.exe -m pip install --upgrade "ansys-fluent-core>=0.43,<0.46" h5py pyvista matplotlib mcp pydantic` | 1. `.\.venv\Scripts\omp-fluent.exe doctor --json`<br>2. `.\.venv\Scripts\python.exe -m pytest -q`<br>3. `.\.venv\Scripts\python.exe scripts\check_all.py --group static` |
+| **Ansys Fluent 24.2（SP0–SP05）** | **不通过 `pip` 更新求解器本体**，须使用 Ansys 官方安装包 / Service Pack 补丁；更新前先关闭所有正在运行的求解会话 | 重跑 `omp-fluent profile generate` & `verify`，并做一次许可探针确认 `PROBE_PASS` |
+| **ParaView（`pvpython`）** | 从 [paraview.org](https://www.paraview.org/download/) 下载新版本官方安装器（或 `winget`）安装；若安装路径含版本号变化（如 `ParaView-6.x`），**务必更新本机配置**：`omp-fluent config --pvpython "<新路径>\bin\pvpython.exe"` | 核对 `pvpython.exe --version` 与 `omp-fluent doctor --json` 中 `paraview_pvpython: available` |
+| **FreeCAD（含内置 Gmsh）** | 从 [freecad.org](https://www.freecad.org/downloads.php) 或 `winget` 更新；若目录路径变化，更新 `omp-fluent config --freecad-exe "<新路径>\bin\freecadcmd.exe"`；检查 `<FreeCAD>\bin\gmsh.exe` 是否同步更新（独立 Gmsh 副环境用 `pip install --upgrade gmsh`） | 核对 `omp-fluent doctor --json` 中 `freecad_cmd: available` |
+
+可以直接复制下面的 Prompt 让 AI 安全检查并更新：
+
+```text
+请帮我安全检查并更新 OMP Fluent 依赖的官方 Python 包与本机外部软件（不要破坏隔离环境，也不要跳过版本约束）：
+1. 先列出当前 `.venv` 中 `omp-fluent-mcp`、`ansys-fluent-core`、`h5py`、`pyvista`、`matplotlib`、`mcp`、`pydantic` 的版本，以及本机 `config.toml` 里记录的 `ansys_root`、`pvpython`、`freecad_exe` 当前实际版本。
+2. 对比 `pyproject.toml` 的版本范围，先给我看“计划升级列表与变更影响”，等我回复“同意”后再执行更新。
+3. 如有外部软件（ParaView / FreeCAD / Gmsh）新版本路径变化，请帮我用 `omp-fluent config` 同步更新 `%APPDATA%\omp-fluent\config.toml`（不要写入 Git 仓库）。
+4. 更新完成后，重跑 `omp-fluent doctor --json`、`pytest -q` 和 `scripts/check_all.py --group static` 并用中文汇报结果。
+```
+
+### 6. 进入下一步前提
 AI 发来一份清晰的软件就绪表格，且核心离线工具显示正常。
 
 ---

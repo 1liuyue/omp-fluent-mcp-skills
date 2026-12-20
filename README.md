@@ -73,12 +73,19 @@ Use fluent-sim-flow on my promoted STEP geometry to run a steady internal CFD si
 Try the entire offline workflow and run all **6 Tier A zero-license demos** without installing Ansys Fluent:
 
 ```powershell
+# Use `python` instead of `py -3.12` if the Windows py launcher is unavailable in a restricted shell
 py -3.12 -m venv .venv
-.\.venv\Scripts\python.exe -m pip install -e .
-.\.venv\Scripts\python.exe -m omp_fluent_mcp.cli doctor --json
+.\.venv\Scripts\python.exe -m pip install -e ".[all,dev]"
+.\.venv\Scripts\omp-fluent.exe doctor --json
 .\.venv\Scripts\python.exe demo\run_tier_a.py
 .\.venv\Scripts\python.exe scripts\verify_release_gates.py --suite A
 ```
+
+> **Optional local software already installed outside `PATH`?** `doctor` checks `%APPDATA%\omp-fluent\config.toml` and `PATH` only. Register custom install locations (e.g., ParaView `pvpython.exe`, FreeCAD `freecadcmd.exe` which often bundles `gmsh.exe`) via:
+> ```powershell
+> .\.venv\Scripts\omp-fluent.exe config --ansys-root "<ANSYS v242>" --pvpython "<ParaView>\bin\pvpython.exe" --freecad-exe "<FreeCAD>\bin\freecadcmd.exe"
+> ```
+> See **[Software Detection & Update Instructions](docs/getting-started/01-project-config.md)** for full AI-guided scanning and safe upgrade procedures.
 
 > **Not a programmer?** Follow our zero-code **[3-Step AI-Driven Setup Guide](docs/getting-started/README.md)** — just copy-paste the prompts to let your AI install Git/Python, configure the project, connect your client, and live-test your models.
 
