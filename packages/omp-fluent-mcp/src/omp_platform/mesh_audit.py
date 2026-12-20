@@ -195,7 +195,18 @@ def audit_mesh_h5(
                             cell_type_counts[label] = cell_type_counts.get(label, 0) + int(count)
                             total_cells += int(count)
                     elif isinstance(obj, h5py.Group):
-                        walk_cell_types(obj)
+                        if len(obj.keys()) == 0 and all(
+                            attr in obj.attrs for attr in ("elementType", "minId", "maxId")
+                        ):
+                            etype = int(np.asarray(obj.attrs["elementType"]).ravel()[0])
+                            min_id = int(np.asarray(obj.attrs["minId"]).ravel()[0])
+                            max_id = int(np.asarray(obj.attrs["maxId"]).ravel()[0])
+                            count = max(0, max_id - min_id + 1)
+                            label = CELL_TYPE_MAP.get(etype, str(etype))
+                            cell_type_counts[label] = cell_type_counts.get(label, 0) + count
+                            total_cells += count
+                        else:
+                            walk_cell_types(obj)
 
             if "ctype" in mesh["cells"]:
                 walk_cell_types(mesh["cells/ctype"])

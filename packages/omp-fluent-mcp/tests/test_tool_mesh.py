@@ -142,6 +142,33 @@ class AuditMeshH5Test(unittest.TestCase):
             )
             self.assertEqual(bad_bounds["error_code"], "invalid_arguments")
 
+    def test_counts_homogeneous_empty_ctype_group_attributes(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            msh = Path(tmp) / "pure_poly.cas.h5"
+            with h5py.File(msh, "w") as f:
+                fz = f.create_group("meshes/1/faces/zoneTopology")
+                fz.create_dataset("name", data=np.array([b"wall"]))
+                fz.create_dataset("zoneType", data=np.asarray([3], dtype=np.int32))
+                fz.create_dataset("minId", data=np.asarray([1], dtype=np.int64))
+                fz.create_dataset("maxId", data=np.asarray([100], dtype=np.int64))
+
+                cz = f.create_group("meshes/1/cells/zoneTopology")
+                cz.create_dataset("name", data=np.array([b"fluid"]))
+
+                sec = f.create_group("meshes/1/cells/ctype/1")
+                sec.attrs["elementType"] = np.asarray([7], dtype=np.int32)
+                sec.attrs["minId"] = np.asarray([1], dtype=np.int64)
+                sec.attrs["maxId"] = np.asarray([356573], dtype=np.int64)
+
+                coords_grp = f.create_group("meshes/1/nodes/coords")
+                coords_grp.create_dataset("1", data=np.array([[0.0, 0.0, 0.0], [1.0, 2.0, 3.0]], dtype=np.float64))
+
+            res = audit_mesh_h5(msh)
+            self.assertEqual(res["status"], "ok")
+            self.assertEqual(res["total_cells"], 356573)
+            self.assertEqual(res["cell_type_counts"], {"poly": 356573})
+            self.assertAlmostEqual(res["cell_type_percentages"]["poly"], 100.0)
+
 
 if __name__ == "__main__":
     unittest.main()
