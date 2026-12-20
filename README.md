@@ -12,7 +12,7 @@
 [![MCP 29 Tools](https://img.shields.io/badge/MCP%20Surface-29%20Pure%20Tools-0EA5E9)](docs/architecture/tool-surface-contract.md)
 [![License: MIT](https://img.shields.io/badge/License-MIT-22C55E)](LICENSE)
 
-[**简体中文**](README.zh-CN.md) · [**3-Step AI Setup**](docs/getting-started/README.md) · [**23 Copy-Paste Prompts**](docs/prompts/README.md) · [**Offline Demos**](demo/README.md) · [**FreeCAD Workflow**](docs/ai/freecad-geometry.md)
+[**简体中文**](README.zh-CN.md) · [**3-Step AI Setup**](docs/getting-started/README.md) · [**26 Copy-Paste Prompts**](docs/prompts/README.md) · [**Offline Demos**](demo/README.md) · [**FreeCAD Workflow**](docs/ai/freecad-geometry.md)
 
 </div>
 
@@ -24,7 +24,7 @@
 flowchart LR
     A["2D Drawings / Prompt<br/>(FreeCAD Fluid Domain)"] -->|"Double Sign-off<br/>promote-geometry"| B["Immutable inputs/<br/>+ Frozen project.json"]
     B --> C["L0–L5 Layered MCP<br/>29 Annotation-Pure Tools"]
-    M["Progressive memory/<br/>38 Cards · 28 Pitfalls"] <-->|"L0/L1/L2 Recall<br/>+ Flywheel"| C
+    M["Progressive memory/<br/>50 Cards · 30 Pitfalls"] <-->|"L0/L1/L2 Recall<br/>+ Flywheel"| C
     C --> D["3 Orthogonal Meshing<br/>Watertight · Gmsh · Import"]
     D --> E["Saga Transactions<br/>SQLite state.db + OOB Grant"]
     E --> F["Multi-Evidence Audit<br/>Conservation · y+ · GCI"]
@@ -54,7 +54,7 @@ Use fluent-sim-flow on my promoted STEP geometry to run a steady internal CFD si
 | **MCP Tool Surface** | Bloated 70+ tools or unsafe `run_code` | **29 flat, 100% annotation-pure tools** across L0–L5 with per-`(session_id, run_id)` layer gates |
 | **State & Crash Safety** | Scattered JSON files; silent corruption on crash | **SQLite `state.db` single source of truth** + Saga compensating transactions (`unknown-interrupted` write freeze) |
 | **Authorization Boundary** | AI can self-approve or overwrite inputs | Read-only `inputs/`, **out-of-band CLI** required for `Permission Grant` activation & `Physical PASS` |
-| **Engineering Memory** | Re-hitting Fluent 24.2 TUI/Scheme quirks every chat | **38 canonical MD+YAML cards (28 v242-sp0 pitfalls)** + `user/*` / `project/*` overlays + Pitfall Replay Flywheel |
+| **Engineering Memory** | Re-hitting Fluent 24.2 TUI/Scheme quirks every chat | **50 canonical MD+YAML cards (30 v242-sp0 pitfalls)** + `user/*` / `project/*` overlays + Pitfall Replay Flywheel |
 | **Meshing Flexibility** | Locked to one workflow | **3 orthogonal methods**: `fluent-watertight-polyhexcore`, `gmsh-hxt-bl-poly` (offline), `external-mesh-import` |
 | **Publication Figures** | Blank plots, clipped colorbars, overlapping labels | **PyVista + ParaView `pvpython --batch`**, 7 single + 9 composite templates, deterministic ROI / collision / colorbar QC |
 | **Multi-Model Review** | Single model grades its own homework | **Risk-tiered 3-role routing** (`cfd-planner` / `cfd-runner` / `cfd-reviewer` in fresh heterogeneous context) |
@@ -83,7 +83,7 @@ py -3.12 -m venv .venv
 | Guide | What You'll Find |
 | --- | --- |
 | **[Getting Started (3 Steps)](docs/getting-started/README.md)** | Project config → OMP / WorkBuddy / Doubao MCP setup → 3-role model setup |
-| **[23 Copy-Paste Prompts](docs/prompts/README.md)** | Ready-to-use templates with fill-in blanks (modeling, solving, GCI, plotting, adding knowledge to `memory/`) |
+| **[26 Copy-Paste Prompts](docs/prompts/README.md)** | Ready-to-use templates with fill-in blanks (FreeCAD setup & modeling, solving, GCI, plotting, adding knowledge to `memory/`) |
 | **[Isolated Demo Library](demo/README.md)** | 6 zero-license Tier A demos + 3 core Tier B Fluent validation benchmarks |
 | **[FreeCAD Fluid-Domain Ecosystem](docs/ai/freecad-geometry.md)** | 2D drawings → fluid-domain CAD → `dimension-check.json` → AI+human double sign-off |
 | **[Multi-Model Review](docs/ai/multi-model-review.md)** | Risk-tiered scheduling and honest OMP vs `omp_platform` control boundaries |
