@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import copy
+import hashlib
 import importlib.util
 import tempfile
 from pathlib import Path
@@ -16,6 +17,9 @@ class BackendUnavailableError(RuntimeError):
         self.code = code
 
 
+_SUPPORTED_PATCH_KEYS = frozenset({"iterations", "turbulence_model"})
+
+
 def _has_pyfluent() -> bool:
     try:
         return importlib.util.find_spec("ansys.fluent.core") is not None
@@ -27,6 +31,14 @@ def _sanitize_server_info(payload: dict[str, Any]) -> dict[str, Any]:
     """Strip any credential-bearing keys (password/token/server_info) before returning/logging."""
     forbidden = {"password", "token", "secret", "server_info", "server-info"}
     return {k: v for k, v in payload.items() if k.lower() not in forbidden}
+
+
+def _sha256_file(path: Path) -> str:
+    h = hashlib.sha256()
+    with path.open("rb") as fh:
+        for chunk in iter(lambda: fh.read(1 << 16), b""):
+            h.update(chunk)
+    return h.hexdigest()
 
 
 class UnavailableFluentBackend:
@@ -87,12 +99,15 @@ class UnavailableFluentBackend:
 
 
 class PyFluentBackend:
-    """Owned-session PyFluent 24.2 SP0 backend with isolated cwd and real HDF5 checkpoints.
+    """Owned-session PyFluent 24.2 SP0 backend with isolated cwd and verified HDF5 checkpoints.
 
-    Notes:
+    Safety guarantees:
     - Uses `dimension=` (not deprecated `version=`) and `solver.settings.*`.
     - Directs Fluent `cwd` to `<work_dir>/_fluent_cwd` so `cleanup-fluent-*.bat` never pollutes repo root.
-    - Tracks session ownership strictly; `disconnect()` only exits the session created by this instance.
+    - `apply_patch()` is fail-closed on unsupported keys (raises ValueError).
+    - `readback()` queries live solver settings directly instead of echoing `_shadow_state`.
+    - `checkpoint()` records file SHA-256 + state snapshot; `rollback()` verifies hashes, catches errors,
+      and restores `_shadow_state` only after `read_case_data` succeeds.
     - Strips any password/token/server-info fields from returned dicts.
     """
 
@@ -119,7 +134,7 @@ class PyFluentBackend:
         self._session: Any = None
         self._temp_dir: tempfile.TemporaryDirectory[str] | None = None
         self._owned_cwd: Path | None = None
-        self._checkpoints: dict[str, tuple[Path, Path]] = {}
+        self._checkpoints: dict[str, tuple[Path, Path, dict[str, Any], str, str]] = {}
         self._shadow_state: dict[str, Any] = {}
         self.connected = False
 
@@ -219,8 +234,39 @@ class PyFluentBackend:
         return {"connected": False, "backend": self.backend_name, "exited": exited}
 
     def read_state(self) -> dict[str, Any]:
-        self._require_session()
-        return copy.deepcopy(self._shadow_state)
+        session = self._require_session()
+        live = self._read_live_keys(session, ["turbulence_model"])
+        out = copy.deepcopy(self._shadow_state)
+        for k, v in live.items():
+            if v is not None:
+                out[k] = v
+        return out
+
+    @staticmethod
+    def _read_live_keys(session: Any, keys: list[str]) -> dict[str, Any]:
+        """Query live solver settings directly; return None if a key cannot be verified live."""
+        result: dict[str, Any] = {}
+        for k in keys:
+            if k == "turbulence_model":
+                try:
+                    visc = session.settings.setup.models.viscous
+                    model = visc.model.get_state()
+                    if model == "k-omega":
+                        sub = visc.k_omega_model.get_state()
+                        result[k] = "sst-k-omega" if sub == "sst" else f"k-omega-{sub}"
+                    else:
+                        result[k] = model
+                except Exception:  # noqa: BLE001
+                    result[k] = None
+            elif k == "iterations":
+                try:
+                    rc = session.settings.solution.run_calculation
+                    result[k] = int(rc.iter_count.get_state()) if hasattr(rc, "iter_count") else None
+                except Exception:  # noqa: BLE001
+                    result[k] = None
+            else:
+                result[k] = None
+        return result
 
     def checkpoint(self, label: str) -> str:
         session = self._require_session()
@@ -232,13 +278,24 @@ class PyFluentBackend:
         session.settings.file.write_case_data(file_name=str(stem))
         cas = stem.with_suffix(".cas.h5")
         dat = stem.with_suffix(".dat.h5")
+        if not cas.is_file() or not dat.is_file() or cas.stat().st_size == 0 or dat.stat().st_size == 0:
+            raise RuntimeError(f"Checkpoint write did not produce non-empty files for {safe_label!r}.")
         ref = f"pyfluent-ckpt-{safe_label}"
-        self._checkpoints[ref] = (cas, dat)
+        self._checkpoints[ref] = (
+            cas,
+            dat,
+            copy.deepcopy(self._shadow_state),
+            _sha256_file(cas),
+            _sha256_file(dat),
+        )
         return ref
 
     def apply_patch(self, patch: dict[str, Any]) -> dict[str, Any]:
         session = self._require_session()
-        # Apply validated high-level solver directives safely via settings API
+        unsupported = sorted(set(patch.keys()) - _SUPPORTED_PATCH_KEYS)
+        if unsupported:
+            raise ValueError(f"unsupported_patch_keys: {unsupported}")
+
         if "iterations" in patch:
             iters = int(patch["iterations"])
             if iters < 0:
@@ -253,23 +310,39 @@ class PyFluentBackend:
             elif tm in {"sst-k-omega", "k-omega-sst"}:
                 visc.model.set_state("k-omega")
                 visc.k_omega_model.set_state("sst")
+            else:
+                raise ValueError(f"Unsupported turbulence_model: {tm!r}")
         self._shadow_state.update(copy.deepcopy(patch))
         return copy.deepcopy(self._shadow_state)
 
     def readback(self, keys: list[str]) -> dict[str, Any]:
-        self._require_session()
-        return {k: self._shadow_state.get(k) for k in keys}
+        session = self._require_session()
+        # Query live solver directly — never echo _shadow_state as proof of apply.
+        return self._read_live_keys(session, keys)
 
     def rollback(self, checkpoint_ref: str) -> dict[str, Any]:
         session = self._require_session()
         target = self._checkpoints.get(checkpoint_ref)
         if target is None:
             return {"verified": False, "error": f"missing checkpoint {checkpoint_ref}"}
-        cas, dat = target
+        cas, dat, saved_state, cas_sha, dat_sha = target
         if not cas.is_file() or not dat.is_file():
             return {"verified": False, "error": f"checkpoint files missing for {checkpoint_ref}"}
-        session.settings.file.read_case_data(file_name=str(cas))
-        return {"verified": True, "checkpoint_ref": checkpoint_ref, "cas_path": str(cas), "dat_path": str(dat)}
+        if cas.stat().st_size == 0 or dat.stat().st_size == 0:
+            return {"verified": False, "error": f"checkpoint files empty for {checkpoint_ref}"}
+        if _sha256_file(cas) != cas_sha or _sha256_file(dat) != dat_sha:
+            return {"verified": False, "error": f"checkpoint hash mismatch for {checkpoint_ref}"}
+        try:
+            session.settings.file.read_case_data(file_name=str(cas))
+        except Exception as exc:  # noqa: BLE001
+            return {"verified": False, "error": f"read_case_data failed: {exc}"}
+        self._shadow_state = copy.deepcopy(saved_state)
+        return {
+            "verified": True,
+            "checkpoint_ref": checkpoint_ref,
+            "cas_path": str(cas),
+            "dat_path": str(dat),
+        }
 
     def save_case_data(self, final_dir: Path) -> tuple[Path, Path]:
         session = self._require_session()

@@ -51,16 +51,18 @@ class OmpMcpServer:
         session_id: str | None = None,
         backend: FluentBackendProtocol | None = None,
         backend_mode: str | None = None,
+        work_dir: str | Path | None = None,
         allowed_roots: Sequence[str | Path] | None = None,
         memory_root: str | Path | None = None,
     ) -> None:
         self.session_id = session_id or f"stdio-{os.getpid()}-{secrets.token_hex(4)}"
+        resolved_work_dir = work_dir if work_dir is not None else (os.environ.get("OMP_FLUENT_WORKDIR") or None)
         if backend is not None:
             self.backend: FluentBackendProtocol = backend
             self.backend_mode = "injected"
         else:
             self.backend_mode = resolve_backend_mode(backend_mode)
-            self.backend = create_backend(self.backend_mode)
+            self.backend = create_backend(self.backend_mode, work_dir=resolved_work_dir)
         self.allowed_roots = list(allowed_roots) if allowed_roots is not None else None
         self.memory_root = Path(memory_root).resolve() if memory_root else resolve_default_memory_root()
 

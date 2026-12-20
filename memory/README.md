@@ -11,7 +11,7 @@
 - `heuristics/`：发散诊断与单变量恢复矩阵（1 张）
 - `recipes/`：离线巡检与高频操作配方（2 张：零许可离线巡检、Fluent 2024 R2 多负荷参数化设计点）
 - `contracts/`：裁决上限与带外授权边界契约（1 张）
-- `pitfalls/`：已验证的 Fluent 24.2 SP0 / PyFluent 踩坑免疫卡（30 条，随 Flywheel 持续演进）
+- `pitfalls/`：已验证的 Fluent 24.2 SP0 / PyFluent 踩坑免疫卡（34 条，随 Flywheel 持续演进）
 - `candidates/`：**隔离区**（Pitfall Replay Flywheel 自动蒸馏产物，不参与正式召回，不打入 wheel；人工审阅后经 `omp-fluent memory promote-pitfall` 晋级至 `pitfalls/`）
 
 ## L0 / L1 / L2 按需召回与叠加层

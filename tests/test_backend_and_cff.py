@@ -61,6 +61,9 @@ class _MockSettingsApi:
             def set_state(self, val: Any) -> None:
                 self.value = val
 
+            def get_state(self) -> Any:
+                return self.value
+
         class _Viscous:
             def __init__(self) -> None:
                 self.model = _Attr()
@@ -144,16 +147,32 @@ class TestBackendArchitecture(unittest.TestCase):
             self.assertEqual(Path(captured["cwd"]), work_dir.resolve() / "_fluent_cwd")
 
             ckpt = bk.checkpoint("before-solve")
+            # Unsupported patch keys must fail closed (never silently accepted)
+            with self.assertRaises(ValueError) as bad_ctx:
+                bk.apply_patch({"inlet_velocity_m_s": 2.5})
+            self.assertIn("unsupported_patch_keys", str(bad_ctx.exception))
+
             applied = bk.apply_patch({"iterations": 5, "turbulence_model": "sst-k-omega"})
             self.assertEqual(applied["iterations"], 5)
             self.assertEqual(mock_sess.settings.iter_calls, [5])
             self.assertEqual(mock_sess.settings.setup.models.viscous.model.value, "k-omega")
             self.assertEqual(mock_sess.settings.setup.models.viscous.k_omega_model.value, "sst")
-            self.assertEqual(bk.readback(["iterations"]), {"iterations": 5})
+            # readback queries live Fluent settings directly (never echoes _shadow_state)
+            self.assertEqual(bk.readback(["turbulence_model"]), {"turbulence_model": "sst-k-omega"})
+            self.assertEqual(bk.readback(["iterations"]), {"iterations": None})
 
             rb = bk.rollback(ckpt)
             self.assertTrue(rb["verified"])
             self.assertEqual(len(mock_sess.settings.file.read), 1)
+            # _shadow_state is restored to pre-patch state after successful rollback
+            self.assertNotIn("iterations", bk._shadow_state)
+
+            # Corrupt checkpoint file triggers hash mismatch and verified=False
+            ckpt_cas = Path(rb["cas_path"])
+            ckpt_cas.write_bytes(b"corrupted")
+            rb_bad = bk.rollback(ckpt)
+            self.assertFalse(rb_bad["verified"])
+            self.assertIn("hash mismatch", rb_bad["error"])
 
             cas, dat = bk.save_case_data(work_dir / "solve" / "final")
             self.assertTrue(cas.is_file() and dat.is_file())

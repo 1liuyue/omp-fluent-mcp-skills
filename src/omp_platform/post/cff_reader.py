@@ -83,8 +83,17 @@ def reconstruct_cff_cell_centroids(cas_path: str | Path, *, n_cells: int | None 
         coords = np.asarray(nodes_grp[node_key][:], dtype=np.float64)
         dim = int(coords.shape[1])
 
-        c0 = np.asarray(chf["meshes/1/faces/c0/1"][:], dtype=np.int64)
-        c1 = np.asarray(chf["meshes/1/faces/c1/1"][:], dtype=np.int64)
+        c0_ds = chf["meshes/1/faces/c0/1"]
+        c0 = np.asarray(c0_ds[:], dtype=np.int64)
+        c1_grp = chf["meshes/1/faces/c1"] if "meshes/1/faces/c1" in chf else None
+        if c1_grp is not None and "1" in c1_grp:
+            c1_ds = c1_grp["1"]
+            c1 = np.asarray(c1_ds[:], dtype=np.int64)
+            c1_min_id_attr = c1_ds.attrs.get("minId")
+            c1_start = int(np.asarray(c1_min_id_attr).reshape(-1)[0]) - 1 if c1_min_id_attr is not None else 0
+        else:
+            c1 = np.zeros(0, dtype=np.int64)
+            c1_start = 0
         nnodes_ds = chf["meshes/1/faces/nodes/1/nnodes"]
         fnodes = np.asarray(chf["meshes/1/faces/nodes/1/nodes"][:], dtype=np.int64) - 1
         nnodes = np.asarray(nnodes_ds[:], dtype=np.int64)
@@ -115,11 +124,13 @@ def reconstruct_cff_cell_centroids(cas_path: str | Path, *, n_cells: int | None 
     np.add.at(c_sum, c0[m0] - 1, f_mid[m0])
     np.add.at(c_cnt, c0[m0] - 1, 1.0)
 
-    # CFF invariant (PF-CFF-FACES-C0-C1-LENGTH): c1 only indexes the leading interior faces.
-    f_mid_c1 = f_mid[: c1.shape[0]]
-    m1 = c1 > 0
-    np.add.at(c_sum, c1[m1] - 1, f_mid_c1[m1])
-    np.add.at(c_cnt, c1[m1] - 1, 1.0)
+    # CFF invariant (PF-CFF-FACES-C0-C1-LENGTH): respect c1 minId when present.
+    if c1.size > 0:
+        c1_end = c1_start + int(c1.shape[0])
+        f_mid_c1 = f_mid[c1_start:c1_end]
+        m1 = c1 > 0
+        np.add.at(c_sum, c1[m1] - 1, f_mid_c1[m1])
+        np.add.at(c_cnt, c1[m1] - 1, 1.0)
 
     return c_sum / np.maximum(c_cnt[:, None], 1.0)
 
