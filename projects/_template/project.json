@@ -1,0 +1,25 @@
+{
+  "schema_version": 1,
+  "project_slug": "<slug>",
+  "title": "<project title>",
+  "physics_regime": "incompressible-internal-rans",
+  "fluid": {
+    "name": "air",
+    "density_kg_m3": 1.204,
+    "viscosity_pa_s": 1.825e-5
+  },
+  "operating_point": {
+    "characteristic_length_m": null,
+    "characteristic_velocity_m_s": null,
+    "target_mass_flow_kg_s": null,
+    "target_heat_load_w": null
+  },
+  "tolerances": {
+    "mass_imbalance_rel_max": 0.001,
+    "energy_imbalance_rel_max": 0.01
+  },
+  "resource_limits": {
+    "max_cores": 4,
+    "max_ram_gb": 16
+  }
+}

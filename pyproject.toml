@@ -1,0 +1,75 @@
+[build-system]
+requires = ["hatchling>=1.27"]
+build-backend = "hatchling.build"
+
+[project]
+name = "omp-fluent-mcp"
+version = "0.4.0.dev0"
+description = "AI-native CFD workflow platform for Ansys Fluent 2024 R2 (v242): layered MCP server, SQLite RunStore, Saga transactions, progressive memory, and offline post-processing"
+readme = "README.md"
+requires-python = ">=3.12,<3.15"
+license = "MIT"
+license-files = ["LICENSE"]
+dependencies = [
+  "mcp>=1.6,<2",
+  "pydantic>=2.9,<3",
+  "numpy>=1.26",
+  "h5py>=3.10",
+  "scipy>=1.12",
+  "pillow>=10.0",
+  "pyyaml>=6.0",
+]
+
+[project.urls]
+Repository = "https://github.com/1liuyue/omp-fluent-mcp-skills"
+Issues = "https://github.com/1liuyue/omp-fluent-mcp-skills/issues"
+
+[project.optional-dependencies]
+fluent = [
+  "ansys-fluent-core>=0.43,<0.46",
+]
+figures = [
+  "matplotlib>=3.8",
+  "PyMuPDF>=1.25",
+  "pyvista>=0.43",
+  "vtk>=9.3",
+]
+dpf = [
+  "ansys-dpf-core>=0.12",
+]
+workbench = [
+  "ansys-workbench-core>=0.8",
+]
+dev = [
+  "jsonschema>=4.23",
+  "pytest>=8.0",
+]
+all = [
+  "ansys-fluent-core>=0.43,<0.46",
+  "matplotlib>=3.8",
+  "PyMuPDF>=1.25",
+  "pyvista>=0.43",
+  "vtk>=9.3",
+]
+
+[project.scripts]
+omp-fluent = "omp_fluent_mcp.cli:main"
+omp-pyfluent-mcp = "pyfluent_mcp_compat.server:launcher"
+
+[tool.hatch.build.targets.wheel]
+packages = [
+  "src/omp_platform",
+  "src/pyfluent_mcp_compat",
+  "src/omp_fluent_mcp",
+]
+
+[tool.hatch.build.targets.wheel.force-include]
+"memory/README.md" = "omp_fluent_mcp/_bundled_memory/README.md"
+"memory/schema" = "omp_fluent_mcp/_bundled_memory/schema"
+"memory/concepts" = "omp_fluent_mcp/_bundled_memory/concepts"
+"memory/presets" = "omp_fluent_mcp/_bundled_memory/presets"
+"memory/selectors" = "omp_fluent_mcp/_bundled_memory/selectors"
+"memory/heuristics" = "omp_fluent_mcp/_bundled_memory/heuristics"
+"memory/recipes" = "omp_fluent_mcp/_bundled_memory/recipes"
+"memory/contracts" = "omp_fluent_mcp/_bundled_memory/contracts"
+"memory/pitfalls" = "omp_fluent_mcp/_bundled_memory/pitfalls"

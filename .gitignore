@@ -1,0 +1,46 @@
+# Python & build artifacts
+__pycache__/
+*.py[cod]
+*$py.class
+.venv/
+.venv-*/
+dist/
+build/
+*.egg-info/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+
+# Machine-local configs & secrets (never commit)
+.mcp.json
+.vscode/mcp.json
+.omp/config.yml
+*.local.yml
+*.local.toml
+
+# Local SP0 runtime profile artifacts (regenerated per host via `omp-fluent profile generate`)
+.omp/runtime/pyfluent-profiles/v242-sp0/profile-lock.json
+.omp/runtime/pyfluent-profiles/v242-sp0/profile-manifest.json
+.omp/runtime/pyfluent-profiles/v242-sp0/api_tree/
+.omp/runtime/pyfluent-profiles/v242-sp0/v242/
+.omp/runtime/pyfluent-profiles/v242-sp0/receipts/
+
+# Real user projects (only projects/_template/ is tracked)
+projects/*
+!projects/_template/
+
+# Demo temporary outputs
+demo/.runs/
+
+# Local pitfall candidates (only template/README tracked)
+memory/candidates/*.md
+!memory/candidates/README.md
+!memory/candidates/_template.md
+
+# Solver transcripts, checkpoints, SQLite WAL files, OS junk
+*.trn
+*.db
+*.db-wal
+*.db-shm
+.DS_Store
+Thumbs.db

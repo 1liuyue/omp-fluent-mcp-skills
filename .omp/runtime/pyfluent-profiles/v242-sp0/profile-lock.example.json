@@ -1,0 +1,26 @@
+{
+  "schema_version": 1,
+  "profile_id": "fluent-242-sp0-example-template",
+  "note": "Template only. Generate a host-verified profile-lock.json locally via `omp-fluent profile generate`.",
+  "source": {
+    "product_version": "24.2.0",
+    "service_pack": 0,
+    "build_id": "<local-build-id>",
+    "ansys_root_sha256": "<local-sha256>"
+  },
+  "client": {
+    "python": "3.12",
+    "ansys-fluent-core": "<installed-version>"
+  },
+  "compatibility": {
+    "official_support": "unsupported-below-sp05",
+    "runtime_compatibility": "unknown",
+    "api_parity": "unknown",
+    "mcp_parity": "unknown"
+  },
+  "digests": {
+    "api_objects_json_sha256": "<local-sha256>",
+    "codegen_tree_sha256": "<local-sha256>",
+    "expected_tools_sha256": "<local-sha256>"
+  }
+}

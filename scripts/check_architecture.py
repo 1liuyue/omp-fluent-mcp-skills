@@ -1,0 +1,86 @@
+"""Static architecture and universality guardrails for omp-rebuild."""
+from __future__ import annotations
+
+import ast
+import json
+import re
+import sys
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+SRC_DIR = ROOT / "src"
+
+_FORBIDDEN_UNIVERSALITY_PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = (
+    ("windows_abs_path", re.compile(r"(?<![A-Za-z0-9])[A-Za-z]:\\[^\s\"'`]+")),
+    ("unc_path", re.compile(r"(?<!:)\\\\[A-Za-z0-9_.-]+\\[^\s\"'`]+")),
+    ("project_slug_ref", re.compile(r"\bprojects(?:/|\\)(?!_template\b|<slug>\b|\*)[A-Za-z0-9_.-]+")),
+    ("license_endpoint", re.compile(r"\b\d{2,5}@[A-Za-z0-9._-]+\.[A-Za-z]{2,}\b")),
+)
+
+
+def _check_no_sys_path_mutation(violations: list[dict[str, str]]) -> None:
+    for py_file in sorted(SRC_DIR.rglob("*.py")):
+        source = py_file.read_text(encoding="utf-8")
+        tree = ast.parse(source, filename=str(py_file))
+        for node in ast.walk(tree):
+            if isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute):
+                if node.func.attr in {"insert", "append", "extend"}:
+                    val = node.func.value
+                    if (
+                        isinstance(val, ast.Attribute)
+                        and val.attr == "path"
+                        and isinstance(val.value, ast.Name)
+                        and val.value.id == "sys"
+                    ):
+                        violations.append(
+                            {
+                                "rule": "G2_no_sys_path",
+                                "file": py_file.relative_to(ROOT).as_posix(),
+                                "detail": f"line {node.lineno}: forbidden sys.path.{node.func.attr}() inside src/",
+                            }
+                        )
+
+
+def _check_universality(violations: list[dict[str, str]]) -> None:
+    scan_roots = [ROOT / "src", ROOT / "scripts", ROOT / "skills", ROOT / "memory"]
+    self_path = Path(__file__).resolve()
+    for base in scan_roots:
+        if not base.is_dir():
+            continue
+        for file_path in sorted(base.rglob("*")):
+            if not file_path.is_file() or file_path.resolve() == self_path:
+                continue
+            if file_path.suffix.lower() not in {".py", ".md", ".json", ".yaml", ".yml"}:
+                continue
+            if "__pycache__" in file_path.parts:
+                continue
+            text = file_path.read_text(encoding="utf-8", errors="replace")
+            for label, pattern in _FORBIDDEN_UNIVERSALITY_PATTERNS:
+                match = pattern.search(text)
+                if match:
+                    violations.append(
+                        {
+                            "rule": f"G3_universality_{label}",
+                            "file": file_path.relative_to(ROOT).as_posix(),
+                            "detail": f"matched forbidden pattern {label}: {match.group(0)!r}",
+                        }
+                    )
+
+
+def main() -> int:
+    violations: list[dict[str, str]] = []
+    _check_no_sys_path_mutation(violations)
+    _check_universality(violations)
+    report = {
+        "schema_version": 1,
+        "tool": "check_architecture.py",
+        "status": "PASS" if not violations else "FAIL",
+        "violation_count": len(violations),
+        "violations": violations,
+    }
+    print(json.dumps(report, ensure_ascii=False, indent=2))
+    return 0 if not violations else 1
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

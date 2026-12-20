@@ -1,0 +1,29 @@
+name: Guardrails
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  static-ubuntu:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Check whitespace and conflict markers
+        run: git diff --check
+      - name: Run static guardrails
+        run: python scripts/check_all.py --group static
+
+  static-windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Run static guardrails (Windows)
+        run: python scripts/check_all.py --group static

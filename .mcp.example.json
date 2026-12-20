@@ -1,0 +1,14 @@
+{
+  "mcpServers": {
+    "omp-fluent": {
+      "command": "<ABS_PATH_TO_VENV_PYTHON>",
+      "args": [
+        "-m",
+        "pyfluent_mcp_compat.server"
+      ],
+      "env": {
+        "OMP_FLUENT_CONFIG": "<ABS_PATH_TO_USER_CONFIG_TOML>"
+      }
+    }
+  }
+}

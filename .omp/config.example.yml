@@ -1,0 +1,18 @@
+# Copy to .omp/config.yml (gitignored) and replace with your configured model IDs.
+# Never commit API keys or private endpoint URLs.
+modelRoles:
+  cfd_planner: google/gemini-<configured-model-id>
+  cfd_runner: deepseek/deepseek-<configured-model-id>
+  cfd_review: openai/gpt-<configured-model-id>
+
+retry:
+  # Hard rule: fallbackChains must never cross into the reviewer model family.
+  fallbackChains:
+    cfd_planner: []
+    cfd_runner: []
+    cfd_review: []
+
+policy:
+  require_fresh_context_final_review: true
+  require_heterogeneous_final_review: true
+  heterogeneity_basis: canonical_model_family

@@ -1,0 +1,19 @@
+# Keep CAD STEP geometry byte-identical across Windows and Linux
+*.step -text
+*.STEP -text
+
+# Pin LF line endings for contracts, memory, skills, schemas, and fixtures
+# so SHA-256 digests remain identical across Windows and Linux checkouts.
+memory/**/*.md text eol=lf
+memory/**/*.json text eol=lf
+skills/**/*.md text eol=lf
+skills/**/*.json text eol=lf
+.omp/skills/**/*.md text eol=lf
+docs/architecture/*.json text eol=lf
+**/expected-tools.json text eol=lf
+demo/**/*.json text eol=lf
+demo/**/*.csv text eol=lf
+benchmarks/**/*.json text eol=lf
+benchmarks/**/*.yaml text eol=lf
+benchmarks/**/*.yml text eol=lf
+.githooks/* text eol=lf
