@@ -1,6 +1,7 @@
 """29-tool layered, stable-surface MCP server with official `mcp` SDK stdio binding."""
 from __future__ import annotations
 
+import inspect
 import json
 import os
 import secrets
@@ -387,10 +388,24 @@ class OmpMcpServer:
         if name == "recover_tx":
             if store is None:
                 return {"status": "error", "error_code": "run_not_found", "message": "Run not initialized"}
+            grant = store.get_active_grant()
+            if grant is None or grant["scope"] == "read-only":
+                return {
+                    "status": "error",
+                    "error_code": "permission_denied",
+                    "message": "Active out-of-band Permission Grant is required to reconcile unknown-interrupted via MCP.",
+                }
+            operator = str(args["operator"]).strip()
+            if not operator or operator.lower().startswith("mcp:"):
+                return {
+                    "status": "error",
+                    "error_code": "invalid_operator",
+                    "message": "Non-empty human operator identifier is required for recover_tx.",
+                }
             res = store.recover_transaction(
                 tx_id=str(args["tx_id"]),
                 resolution=str(args["resolution"]),
-                operator=str(args["operator"]),
+                operator=operator,
             )
             return {"status": "ok", **res}
 
@@ -515,7 +530,17 @@ class OmpMcpServer:
         if name == "distill_pitfall":
             if store is None:
                 return {"status": "error", "error_code": "run_not_found", "message": "Run not initialized"}
-            cand_dir = Path(args["candidates_dir"]) if args.get("candidates_dir") else (self.memory_root / "candidates")
+            default_cand = (self.memory_root / "candidates").resolve()
+            if args.get("candidates_dir"):
+                cand_dir = self._confine(args["candidates_dir"], must_exist=False)
+                if cand_dir.name.lower() != "candidates" and "candidates" not in [p.lower() for p in cand_dir.parts]:
+                    return {
+                        "status": "error",
+                        "error_code": "path_security_error",
+                        "message": "distill_pitfall may only write inside a quarantine 'candidates/' directory.",
+                    }
+            else:
+                cand_dir = default_cand
             res = distill_candidate(
                 candidates_dir=cand_dir,
                 title=str(args["title"]),
@@ -532,6 +557,21 @@ class OmpMcpServer:
         return {"status": "error", "error_code": "unknown_tool", "message": f"Unhandled tool: {name}"}
 
 
+def _build_flat_signature(parameters: dict[str, Any]) -> inspect.Signature:
+    """Build an explicit flat inspect.Signature so FastMCP exposes exact parameters instead of **kwargs."""
+    props = parameters.get("properties") if isinstance(parameters.get("properties"), dict) else {}
+    required = set(parameters.get("required") or [])
+    params: list[inspect.Parameter] = []
+    # Required params first, then optional params with default=None
+    for key in props:
+        if key in required:
+            params.append(inspect.Parameter(key, inspect.Parameter.KEYWORD_ONLY, annotation=Any))
+    for key in props:
+        if key not in required:
+            params.append(inspect.Parameter(key, inspect.Parameter.KEYWORD_ONLY, default=None, annotation=Any))
+    return inspect.Signature(parameters=params, return_annotation=dict[str, Any])
+
+
 def build_fastmcp_app(server: OmpMcpServer | None = None) -> Any:
     """Bind all 29 pure-annotation tools onto the official `mcp` SDK FastMCP instance."""
     from mcp.server.fastmcp import FastMCP  # type: ignore[import-not-found]
@@ -541,15 +581,17 @@ def build_fastmcp_app(server: OmpMcpServer | None = None) -> Any:
     app = FastMCP("omp-fluent")
 
     for spec in TOOL_CATALOG:
-        def _make_handler(tool_name: str):
+        def _make_handler(tool_name: str, schema: dict[str, Any]):
             def _handler(**kwargs: Any) -> dict[str, Any]:
-                return srv.call_tool(tool_name, kwargs)
+                filtered = {k: v for k, v in kwargs.items() if v is not None}
+                return srv.call_tool(tool_name, filtered)
 
             _handler.__name__ = tool_name
+            _handler.__signature__ = _build_flat_signature(schema)  # type: ignore[attr-defined]
             return _handler
 
         app.add_tool(
-            _make_handler(spec.name),
+            _make_handler(spec.name, spec.parameters),
             name=spec.name,
             description=f"[{spec.layer}/{spec.access}] {spec.description}",
             annotations=ToolAnnotations(

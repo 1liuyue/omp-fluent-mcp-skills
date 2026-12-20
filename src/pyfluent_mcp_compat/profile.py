@@ -169,13 +169,17 @@ def profile_status(lock_path: str | Path) -> dict[str, Any]:
     """Return concise status of a profile-lock.json file."""
     path = Path(lock_path).resolve()
     if not path.is_file():
-        return {"exists": False, "lock_path": str(path), "compatibility": None}
-    data = json.loads(path.read_text(encoding="utf-8"))
+        return {"exists": False, "valid": False, "lock_path": str(path), "compatibility": None}
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except json.JSONDecodeError as exc:
+        return {"exists": True, "valid": False, "error": f"invalid_json:{exc}", "lock_path": str(path)}
     return {
         "exists": True,
+        "valid": isinstance(data, dict),
         "lock_path": str(path),
-        "profile_id": data.get("profile_id"),
-        "generated_utc": data.get("generated_utc"),
-        "compatibility": data.get("compatibility"),
-        "digests": data.get("digests"),
+        "profile_id": data.get("profile_id") if isinstance(data, dict) else None,
+        "generated_utc": data.get("generated_utc") if isinstance(data, dict) else None,
+        "compatibility": data.get("compatibility") if isinstance(data, dict) else None,
+        "digests": data.get("digests") if isinstance(data, dict) else None,
     }

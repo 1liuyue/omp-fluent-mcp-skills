@@ -104,6 +104,24 @@ class TestP4Mcp29ToolsAndProfile(unittest.TestCase):
             self.assertEqual(ok_ec["status"], "ok")
             self.assertEqual(ok_ec["gate"]["verdict"], Verdict.EVIDENCE_COMPLETE.value)
 
+            # L5 distill_pitfall refuses non-candidates directory
+            bad_dp = srv.call_tool(
+                "distill_pitfall",
+                {
+                    "run_dir": str(run_dir),
+                    "candidates_dir": str(root / "pitfalls"),
+                    "title": "Escape",
+                    "solver_type": "pressure-based",
+                    "turbulence": "sst-k-omega",
+                    "error_code": "ESC",
+                    "symptom_pattern": "esc",
+                    "minimal_fix": "fix",
+                    "verified_result": "ok",
+                    "evidence_ref": "tx-1",
+                },
+            )
+            self.assertEqual(bad_dp["error_code"], "path_security_error")
+
             # L5 distill_pitfall writes only to quarantine candidates_dir
             cand_dir = root / "candidates"
             dp = srv.call_tool(
@@ -126,6 +144,21 @@ class TestP4Mcp29ToolsAndProfile(unittest.TestCase):
             # L5 cleanup_run dry_run=False requires active out-of-band grant
             cln_denied = srv.call_tool("cleanup_run", {"run_dir": str(run_dir), "dry_run": False})
             self.assertEqual(cln_denied["error_code"], "permission_denied")
+
+            # L3 recover_tx requires active out-of-band grant
+            srv.call_tool("set_workflow_phase", {"run_dir": str(run_dir), "layer": "solve"})
+            rec_denied = srv.call_tool(
+                "recover_tx",
+                {"run_dir": str(run_dir), "tx_id": "tx-1", "resolution": "mark-aborted", "operator": "human"},
+            )
+            self.assertEqual(rec_denied["error_code"], "permission_denied")
+
+            # Flat signature helper exposes exact parameter names for FastMCP
+            from pyfluent_mcp_compat.server import _build_flat_signature
+
+            sig = _build_flat_signature(TOOL_CATALOG[0].parameters)
+            self.assertIn("config_path", sig.parameters)
+            self.assertNotIn("kwargs", sig.parameters)
 
     def test_v242_sp0_profile_generate_verify_status_and_drift(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
@@ -162,6 +195,12 @@ class TestP4Mcp29ToolsAndProfile(unittest.TestCase):
                 0,
             )
             self.assertEqual(cli_main(["profile", "status", "--lock-path", str(lock_path)]), 0)
+
+            # Corrupt profile-lock.json returns valid=False without crashing
+            lock_path.write_text("{corrupt", encoding="utf-8")
+            bad_st = profile_status(lock_path)
+            self.assertTrue(bad_st["exists"])
+            self.assertFalse(bad_st["valid"])
 
 
 if __name__ == "__main__":

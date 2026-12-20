@@ -112,6 +112,11 @@ def main(argv: list[str] | None = None) -> int:
         if _has_oneof(spec.parameters):
             violations.append({"rule": "T4_flat_schema", "detail": f"Tool {spec.name} uses forbidden oneOf/anyOf union"})
 
+    for spec in TOOL_CATALOG:
+        for dep in spec.depends_on:
+            if dep not in seen_names:
+                violations.append({"rule": "T4b_dangling_dependency", "detail": f"Tool {spec.name} depends on unknown tool {dep!r}"})
+
     # 2. Check derived files match catalog.py exactly
     for label, path, expected_obj in (
         ("expected-tools.json", EXPECTED_TOOLS_PATH, expected_tools),
