@@ -20,9 +20,26 @@ class TestP7DocsPromptsAndBenchmarks(unittest.TestCase):
             self.assertTrue(p.is_file(), msg=f"Missing {p}")
             if name != "README.md":
                 text = p.read_text(encoding="utf-8")
-                self.assertIn("给 AI 的 Prompt", text, msg=f"Missing AI Prompt block in {name}")
-                self.assertIn("预期现象与回执", text, msg=f"Missing receipt block in {name}")
-                self.assertIn("常见排障", text, msg=f"Missing troubleshooting block in {name}")
+                for block in (
+                    "### 1. 目的",
+                    "### 2. 给 AI 的 Prompt",
+                    "### 3. 预期现象与回执",
+                    "### 4. 常见排障",
+                    "### 5. 进入下一步前提",
+                ):
+                    self.assertIn(block, text, msg=f"Missing {block!r} block in {name}")
+
+    def test_omp_config_example_enforces_heterogeneous_review_policy(self) -> None:
+        cfg = yaml.safe_load((ROOT / ".omp" / "config.example.yml").read_text(encoding="utf-8"))
+        roles = cfg["modelRoles"]
+        self.assertIn("cfd_planner", roles)
+        self.assertIn("cfd_runner", roles)
+        self.assertIn("cfd_review", roles)
+        runner_family = str(roles["cfd_runner"]).split("/", 1)[0]
+        review_family = str(roles["cfd_review"]).split("/", 1)[0]
+        self.assertNotEqual(runner_family, review_family)
+        self.assertTrue(cfg["policy"]["require_fresh_context_final_review"])
+        self.assertTrue(cfg["policy"]["require_heterogeneous_final_review"])
 
     def test_20_copy_paste_prompts_present(self) -> None:
         prompts_md = (ROOT / "docs" / "prompts" / "README.md").read_text(encoding="utf-8")
