@@ -1,0 +1,5 @@
+{
+  "u_max_rel_err_max": 0.01,
+  "dp_dx_rel_err_max": 0.02,
+  "mass_balance_rel_tol": 0.001
+}

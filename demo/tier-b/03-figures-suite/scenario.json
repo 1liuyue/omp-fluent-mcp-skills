@@ -1,0 +1,14 @@
+{
+  "schema_version": 1,
+  "case_id": "03-figures-suite",
+  "tier": "B",
+  "requires_fluent": false,
+  "requires_render_backend": "pyvista_or_paraview",
+  "preset": "thesis-cn",
+  "templates": [
+    "contour_2d",
+    "geometry_locator_sections",
+    "multi_branch_shared_colorbar",
+    "boundary_layer_yplus_panel"
+  ]
+}

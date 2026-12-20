@@ -1,0 +1,5 @@
+{
+  "mass_balance_rel_tol": 0.001,
+  "species_balance_rel_tol": 0.005,
+  "require_h5py_sv_y_read": true
+}

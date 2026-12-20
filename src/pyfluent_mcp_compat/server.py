@@ -30,6 +30,7 @@ from omp_platform.tx import (
     reconcile_post_solve,
 )
 from omp_platform.verdicts import MECHANICAL_MAX_VERDICT, Verdict
+from omp_platform.viz import audit_figure_manifest, render_figure_contract
 
 from .backends import FakeFluentBackend
 from .catalog import TOOL_CATALOG
@@ -463,17 +464,18 @@ class OmpMcpServer:
             if store is None:
                 return {"status": "error", "error_code": "run_not_found", "message": "Run not initialized"}
             backend = str(args.get("backend", "auto")).strip().lower()
-            if backend not in {"auto", "pyvista", "paraview"}:
-                return {"status": "error", "error_code": "invalid_backend", "message": f"Invalid backend: {backend}"}
-            return {
-                "status": "unavailable",
-                "verdict": Verdict.UNKNOWN.value,
-                "reason": "render_backend_lands_in_p6",
-                "backend": backend,
-                "figure_id": str(args["figure_id"]),
-            }
+            template = str(args.get("template") or "contour_2d")
+            return render_figure_contract(
+                store.run_dir,
+                figure_id=str(args["figure_id"]),
+                template=template,
+                backend=backend,
+            )
 
         if name == "figure_audit":
+            if args.get("manifest_path"):
+                safe_m = self._confine(args["manifest_path"], must_exist=True)
+                return {"status": "ok", **audit_figure_manifest(safe_m)}
             fig_path = self._confine(args["figure_path"], must_exist=True) if args.get("figure_path") else None
             if fig_path is None or not fig_path.is_file():
                 return {"status": "ok", "verdict": Verdict.UNKNOWN.value, "reason": "figure_missing"}

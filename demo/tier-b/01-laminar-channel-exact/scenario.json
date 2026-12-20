@@ -1,0 +1,11 @@
+{
+  "schema_version": 1,
+  "case_id": "01-laminar-channel-exact",
+  "tier": "B",
+  "requires_fluent": true,
+  "geometry": { "type": "2d_parallel_plates", "H_m": 0.02, "L_m": 1.0 },
+  "fluid": { "density_kg_m3": 1.0, "viscosity_pa_s": 0.001 },
+  "boundary_conditions": { "inlet_mean_velocity_m_s": 0.05, "outlet_gauge_pressure_pa": 0.0 },
+  "model": { "viscous": "laminar", "energy": false },
+  "mesh_profile": "laminar-channel"
+}

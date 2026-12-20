@@ -1,0 +1,126 @@
+"""P6 tests for 7 single types, 9 composite templates, ParaView script gen, deterministic figure QC, and Tier A demos."""
+from __future__ import annotations
+
+import json
+import subprocess
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+import numpy as np
+
+from omp_platform.verdicts import Verdict
+from omp_platform.viz import (
+    COMPOSITE_TEMPLATES,
+    FIGURE_PRESETS,
+    SINGLE_FIGURE_TYPES,
+    audit_figure_manifest,
+    build_paraview_batch_script,
+    check_image_content,
+    check_shared_colorbar_consistency,
+    check_text_bbox_collisions,
+    render_figure_contract,
+)
+
+ROOT = Path(__file__).resolve().parents[1]
+
+
+class TestP6VizAndDemos(unittest.TestCase):
+    def test_templates_and_paraview_batch_script(self) -> None:
+        self.assertEqual(len(SINGLE_FIGURE_TYPES), 7)
+        self.assertEqual(len(COMPOSITE_TEMPLATES), 9)
+        self.assertIn("geometry_locator_sections", COMPOSITE_TEMPLATES)
+        self.assertIn("thesis-cn", FIGURE_PRESETS)
+
+        script = build_paraview_batch_script(
+            case_path="final.cas.h5",
+            output_png="velocity.png",
+            field_name="velocity-magnitude",
+            scalar_range=(0.0, 25.0),
+        )
+        self.assertIn("paraview.simple", script)
+        self.assertIn("RescaleTransferFunction(0.0, 25.0)", script)
+        self.assertIn("SaveScreenshot", script)
+
+    def test_deterministic_figure_qc_catches_white_roi_collision_and_colorbar_clip(self) -> None:
+        # Pure white image MUST fail (fixes legacy getbbox() bug)
+        white = np.full((64, 64, 3), 255, dtype=np.uint8)
+        res_white = check_image_content(white)
+        self.assertEqual(res_white["verdict"], Verdict.FAIL.value)
+        self.assertTrue(res_white["all_white"])
+
+        # Border has axes/title (non-uniform full image), but ROI plot interior is pure white -> MUST fail!
+        bordered = np.full((100, 100, 3), 255, dtype=np.uint8)
+        bordered[0:10, :, :] = 0  # black title bar
+        res_full = check_image_content(bordered)
+        self.assertEqual(res_full["verdict"], Verdict.EVIDENCE_COMPLETE.value)
+        res_roi = check_image_content(bordered, roi_box=(20, 20, 80, 80))
+        self.assertEqual(res_roi["verdict"], Verdict.FAIL.value)
+        self.assertTrue(res_roi["all_white"])
+
+        # Uniform field explicitly expected -> allowed
+        res_uniform_ok = check_image_content(white, uniform_field_expected=True)
+        self.assertEqual(res_uniform_ok["verdict"], Verdict.EVIDENCE_COMPLETE.value)
+
+        # Text bbox collision & canvas clipping
+        col = check_text_bbox_collisions(
+            [
+                {"label": "a", "x0": 0, "y0": 0, "x1": 20, "y1": 20},
+                {"label": "b", "x0": 15, "y0": 10, "x1": 35, "y1": 30},
+            ],
+            canvas_size=(30, 30),
+        )
+        self.assertEqual(col["verdict"], Verdict.FAIL.value)
+        self.assertEqual(col["collision_count"], 1)
+        self.assertEqual(col["clipped_count"], 1)
+
+        # Shared colorbar clipping panel max
+        cb_bad = check_shared_colorbar_consistency([(0.0, 10.0), (1.0, 25.0)], (0.0, 10.0))
+        self.assertEqual(cb_bad["verdict"], Verdict.FAIL.value)
+        self.assertTrue(cb_bad["over_clipped"])
+
+        cb_ok = check_shared_colorbar_consistency([(0.0, 10.0), (1.0, 25.0)], (0.0, 25.0))
+        self.assertEqual(cb_ok["verdict"], Verdict.EVIDENCE_COMPLETE.value)
+
+    def test_render_contract_and_manifest_tamper_detection(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            run_dir = Path(tmp) / "viz-run"
+            out = render_figure_contract(
+                run_dir,
+                figure_id="fig_sections",
+                template="geometry_locator_sections",
+                backend="paraview",
+                panel_data=[[0.0, 5.0], [2.0, 12.0]],
+                pvpython=None,
+            )
+            self.assertEqual(out["entry"]["shared_colorbar_range"], [0.0, 12.0])
+            mpath = Path(out["manifest_path"])
+            self.assertEqual(audit_figure_manifest(mpath)["verdict"], Verdict.EVIDENCE_COMPLETE.value)
+
+            # Tamper recipe -> manifest audit detects SHA-256 mismatch
+            Path(out["recipe_path"]).write_text('{"tampered": true}\n', encoding="utf-8")
+            self.assertEqual(audit_figure_manifest(mpath)["verdict"], Verdict.FAIL.value)
+
+    def test_tier_a_offline_demo_suite_executes_cleanly(self) -> None:
+        proc = subprocess.run(
+            [sys.executable, "demo/run_tier_a.py"],
+            cwd=ROOT,
+            text=True,
+            capture_output=True,
+            check=True,
+        )
+        summary_info = json.loads(proc.stdout)
+        self.assertEqual(summary_info["status"], "ok")
+        self.assertEqual(summary_info["case_count"], 6)
+        summary_path = Path(summary_info["summary_path"])
+        self.assertTrue(summary_path.is_file())
+        data = json.loads(summary_path.read_text(encoding="utf-8"))
+        self.assertEqual(data["01-step-geometry-audit"]["cleaned_verdict"], Verdict.EVIDENCE_COMPLETE.value)
+        self.assertEqual(data["02-mesh-quality-and-bbox"]["negative_volume_mesh"]["overall_verdict"], Verdict.BLOCKED.value)
+        self.assertEqual(data["06-figure-audit-qc"]["all_white_check"]["verdict"], Verdict.FAIL.value)
+        self.assertEqual(data["06-figure-audit-qc"]["colorbar_clip_check"]["verdict"], Verdict.FAIL.value)
+
+
+if __name__ == "__main__":
+    unittest.main()

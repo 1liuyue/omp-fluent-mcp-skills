@@ -1,0 +1,6 @@
+{
+  "require_manifest_hash_match": true,
+  "allow_text_collisions": false,
+  "allow_colorbar_clipping": false,
+  "allow_blank_roi": false
+}
