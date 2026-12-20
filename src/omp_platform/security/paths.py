@@ -1,0 +1,117 @@
+"""Strict path confinement rejecting UNC, ADS, symlinks, Windows junctions, and escapes."""
+from __future__ import annotations
+
+import os
+import shutil
+import stat
+from pathlib import Path
+from typing import Sequence
+
+from ..store import sha256_file
+
+_FILE_ATTRIBUTE_REPARSE_POINT = 0x0400
+
+
+class PathSecurityError(ValueError):
+    """Raised when a path violates confinement or filesystem safety rules."""
+
+
+def _has_ads_colon(raw: str) -> bool:
+    # Allow Windows drive letter colon at index 1 only
+    rest = raw[2:] if len(raw) >= 2 and raw[1] == ":" and raw[0].isalpha() else raw
+    return ":" in rest
+
+
+def _is_reparse_or_symlink(path: Path) -> bool:
+    try:
+        st = os.lstat(path)
+    except FileNotFoundError:
+        return False
+    if stat.S_ISLNK(st.st_mode):
+        return True
+    attrs = getattr(st, "st_file_attributes", 0)
+    return bool(attrs & _FILE_ATTRIBUTE_REPARSE_POINT)
+
+
+def resolve_confined_path(
+    target: str | Path,
+    allowed_roots: Sequence[str | Path],
+    *,
+    must_exist: bool = False,
+) -> Path:
+    """Resolve ``target`` and enforce that it stays strictly inside ``allowed_roots``.
+
+    Blocks:
+    - UNC network paths (leading double backslash or double slash)
+    - Windows Alternate Data Streams (extra ``:``)
+    - Symlinks and Windows NTFS junctions / reparse points along any existing component
+    - Escapes outside ``allowed_roots`` after ``os.path.realpath`` resolution
+    """
+    raw = str(target)
+    if not raw.strip():
+        raise PathSecurityError("Empty path is forbidden.")
+    if raw.startswith("\\\\") or raw.startswith("//"):
+        raise PathSecurityError(f"UNC network paths are forbidden: {raw!r}")
+    if _has_ads_colon(raw):
+        raise PathSecurityError(f"Alternate Data Stream syntax is forbidden: {raw!r}")
+
+    roots = [Path(os.path.realpath(str(r))) for r in allowed_roots]
+    if not roots:
+        raise PathSecurityError("At least one allowed root must be specified.")
+
+    candidate = Path(raw)
+    if not candidate.is_absolute():
+        candidate = roots[0] / candidate
+
+    # Walk every existing component from root downward to reject symlinks & junctions
+    parts = candidate.parts
+    if parts:
+        cur = Path(parts[0])
+        for part in parts[1:]:
+            if part == "..":
+                # Keep walking logically; final realpath containment check will also enforce root
+                cur = cur / part
+                continue
+            cur = cur / part
+            if _is_reparse_or_symlink(cur):
+                raise PathSecurityError(f"Symlink or Windows junction/reparse point is forbidden: {cur}")
+
+    resolved = Path(os.path.realpath(str(candidate)))
+    inside = False
+    for root in roots:
+        try:
+            resolved.relative_to(root)
+            inside = True
+            break
+        except ValueError:
+            continue
+    if not inside:
+        raise PathSecurityError(f"Path escapes allowed roots: {resolved}")
+
+    if must_exist and not resolved.exists():
+        raise PathSecurityError(f"Required path does not exist: {resolved}")
+    return resolved
+
+
+def stage_verified_input(
+    *,
+    src_path: str | Path,
+    allowed_src_roots: Sequence[str | Path],
+    staging_dir: str | Path,
+    expected_sha256: str | None = None,
+) -> tuple[Path, str]:
+    """Copy a confined input file into an owned staging directory and verify SHA-256 (reduces TOCTOU)."""
+    safe_src = resolve_confined_path(src_path, allowed_src_roots, must_exist=True)
+    if not safe_src.is_file():
+        raise PathSecurityError(f"Expected a regular file: {safe_src}")
+    dst_dir = Path(os.path.realpath(str(staging_dir)))
+    dst_dir.mkdir(parents=True, exist_ok=True)
+    staged = dst_dir / safe_src.name
+    shutil.copy2(safe_src, staged)
+    digest = sha256_file(staged)
+    if expected_sha256 is not None and digest != expected_sha256:
+        staged.unlink(missing_ok=True)
+        raise PathSecurityError(
+            f"Input SHA-256 mismatch for {safe_src.name}: expected {expected_sha256}, got {digest}"
+        )
+    return staged, digest

@@ -1,0 +1,120 @@
+"""Streaming STEP geometry audit (units, entities, non-ASCII detection) and safe copy cleaner."""
+from __future__ import annotations
+
+import re
+from pathlib import Path
+from typing import Any
+
+from omp_platform.store.run_store import sha256_file
+from omp_platform.verdicts import MECHANICAL_MAX_VERDICT, Verdict
+
+_ENTITY_TOKENS = (
+    "MANIFOLD_SOLID_BREP",
+    "CLOSED_SHELL",
+    "OPEN_SHELL",
+    "ADVANCED_FACE",
+)
+
+
+def _detect_unit(text_chunk: str) -> str | None:
+    upper = text_chunk.upper()
+    if re.search(r"SI_UNIT\s*\(\s*\.MILLI\.\s*,\s*\.METRE\.\s*\)", upper):
+        return "mm"
+    if re.search(r"SI_UNIT\s*\(\s*\$\s*,\s*\.METRE\.\s*\)", upper):
+        return "m"
+    if "CONVERSION_BASED_UNIT" in upper and "INCH" in upper:
+        return "inch"
+    return None
+
+
+def audit_step_file(step_path: str | Path, *, max_non_ascii_samples: int = 10) -> dict[str, Any]:
+    """Audit a STEP file read-only without mutating the source."""
+    path = Path(step_path).resolve()
+    if not path.is_file():
+        raise FileNotFoundError(f"STEP file not found: {path}")
+
+    digest = sha256_file(path)
+    file_size = path.stat().st_size
+    has_iso_header = False
+    detected_unit = "unknown"
+    entity_counts = {tok: 0 for tok in _ENTITY_TOKENS}
+    non_ascii_lines: list[dict[str, Any]] = []
+    non_ascii_total = 0
+
+    with path.open("rb") as stream:
+        for line_no, raw_line in enumerate(stream, start=1):
+            if line_no <= 5 and b"ISO-10303-21" in raw_line:
+                has_iso_header = True
+            has_non_ascii = any(b >= 128 for b in raw_line)
+            if has_non_ascii:
+                non_ascii_total += 1
+                if len(non_ascii_lines) < max_non_ascii_samples:
+                    non_ascii_lines.append(
+                        {
+                            "line": line_no,
+                            "preview": raw_line.decode("utf-8", errors="replace").strip()[:120],
+                        }
+                    )
+
+            ascii_line = raw_line.decode("latin-1")
+            if detected_unit == "unknown":
+                unit = _detect_unit(ascii_line)
+                if unit is not None:
+                    detected_unit = unit
+            upper = ascii_line.upper()
+            for tok in _ENTITY_TOKENS:
+                if tok in upper:
+                    entity_counts[tok] += upper.count(tok)
+
+    pitfalls: list[str] = []
+    if non_ascii_total > 0:
+        pitfalls.append("PF-MESH-NONASCII-STEP")
+
+    if not has_iso_header:
+        verdict = Verdict.FAIL
+    elif non_ascii_total > 0:
+        verdict = Verdict.FAIL
+    else:
+        verdict = MECHANICAL_MAX_VERDICT
+
+    return {
+        "verdict": verdict.value,
+        "path_name": path.name,
+        "size_bytes": file_size,
+        "sha256": digest,
+        "has_iso_10303_21_header": has_iso_header,
+        "length_unit": detected_unit,
+        "entities": entity_counts,
+        "non_ascii_line_count": non_ascii_total,
+        "non_ascii_samples": non_ascii_lines,
+        "pitfalls": pitfalls,
+    }
+
+
+def clean_step_non_ascii(src_path: str | Path, dst_path: str | Path) -> dict[str, Any]:
+    """Write an ASCII-sanitized copy of a STEP file to dst_path without mutating src_path."""
+    src = Path(src_path).resolve()
+    dst = Path(dst_path).resolve()
+    if src == dst:
+        raise ValueError("clean_step_non_ascii refuses to overwrite source STEP in-place")
+    if not src.is_file():
+        raise FileNotFoundError(f"Source STEP not found: {src}")
+
+    dst.parent.mkdir(parents=True, exist_ok=True)
+    replaced_bytes = 0
+    with src.open("rb") as fin, dst.open("wb") as fout:
+        for raw_line in fin:
+            out_buf = bytearray()
+            for b in raw_line:
+                if b >= 128:
+                    out_buf.append(ord("_"))
+                    replaced_bytes += 1
+                else:
+                    out_buf.append(b)
+            fout.write(out_buf)
+
+    return {
+        "source_sha256": sha256_file(src),
+        "cleaned_sha256": sha256_file(dst),
+        "replaced_bytes": replaced_bytes,
+    }
