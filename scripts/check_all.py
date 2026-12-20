@@ -36,7 +36,9 @@ def _run_step(name: str, command: list[str]) -> dict[str, Any]:
     env = dict(os.environ)
     src_str = str(ROOT / "src")
     env["PYTHONPATH"] = src_str if not env.get("PYTHONPATH") else f"{src_str}{os.pathsep}{env['PYTHONPATH']}"
-    completed = subprocess.run(command, cwd=ROOT, env=env, text=True, capture_output=True)
+    env.setdefault("PYTHONUTF8", "1")
+    env.setdefault("PYTHONIOENCODING", "utf-8")
+    completed = subprocess.run(command, cwd=ROOT, env=env, text=True, encoding="utf-8", errors="replace", capture_output=True)
     elapsed_s = round(time.perf_counter() - started, 3)
     return {
         "name": name,

@@ -19,11 +19,13 @@ def _env_with_src() -> dict[str, str]:
     env = dict(os.environ)
     s = str(SRC_DIR)
     env["PYTHONPATH"] = s if not env.get("PYTHONPATH") else f"{s}{os.pathsep}{env['PYTHONPATH']}"
+    env.setdefault("PYTHONUTF8", "1")
+    env.setdefault("PYTHONIOENCODING", "utf-8")
     return env
 
 
 def _run_cmd(name: str, cmd: list[str]) -> dict[str, Any]:
-    proc = subprocess.run(cmd, cwd=ROOT, env=_env_with_src(), text=True, capture_output=True)
+    proc = subprocess.run(cmd, cwd=ROOT, env=_env_with_src(), text=True, encoding="utf-8", errors="replace", capture_output=True)
     return {
         "gate": name,
         "status": "PASS" if proc.returncode == 0 else "FAIL",

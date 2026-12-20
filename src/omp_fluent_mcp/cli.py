@@ -271,7 +271,21 @@ def build_parser() -> argparse.ArgumentParser:
     return parser
 
 
+def _emit_json(payload: object, *, stream: object | None = None) -> None:
+    target = stream if stream is not None else sys.stdout
+    text = json.dumps(payload, ensure_ascii=False, indent=2)
+    try:
+        print(text, file=target)  # type: ignore[arg-type]
+    except UnicodeEncodeError:
+        print(json.dumps(payload, ensure_ascii=True, indent=2), file=target)  # type: ignore[arg-type]
+
+
 def main(argv: Sequence[str] | None = None) -> int:
+    if hasattr(sys.stdout, "reconfigure"):
+        try:
+            sys.stdout.reconfigure(encoding="utf-8", errors="replace")
+        except Exception:  # noqa: BLE001
+            pass
     args = build_parser().parse_args(argv)
     if args.command == "doctor":
         rep = run_doctor(config_path=args.config_path)
@@ -359,7 +373,7 @@ def main(argv: Sequence[str] | None = None) -> int:
                     project_overlay=args.project_overlay,
                     project_slug=args.project_slug,
                 )
-                print(json.dumps(store.build_l0_index(), ensure_ascii=False, indent=2))
+                _emit_json(store.build_l0_index())
                 return 0
             if args.mem_cmd == "recall":
                 store = MemoryStore(mem_root)
@@ -370,11 +384,11 @@ def main(argv: Sequence[str] | None = None) -> int:
                     query=args.query,
                     top_k=args.top_k,
                 )
-                print(json.dumps(res, ensure_ascii=False, indent=2))
+                _emit_json(res)
                 return 0
             if args.mem_cmd == "read":
                 store = MemoryStore(mem_root)
-                print(json.dumps(store.read_l2(args.card_id), ensure_ascii=False, indent=2))
+                _emit_json(store.read_l2(args.card_id))
                 return 0
             if args.mem_cmd == "pitfalls":
                 store = MemoryStore(mem_root)
@@ -386,7 +400,7 @@ def main(argv: Sequence[str] | None = None) -> int:
                     error_code=args.error_code,
                     top_k=args.top_k,
                 )
-                print(json.dumps(res, ensure_ascii=False, indent=2))
+                _emit_json(res)
                 return 0
             if args.mem_cmd == "promote-pitfall":
                 res = promote_candidate(
@@ -396,7 +410,7 @@ def main(argv: Sequence[str] | None = None) -> int:
                     reviewer=args.reviewer,
                     remove_candidate=not args.keep_candidate,
                 )
-                print(json.dumps(res, ensure_ascii=False, indent=2))
+                _emit_json(res)
                 return 0
         if args.command == "profile":
             if args.prof_cmd == "generate":
