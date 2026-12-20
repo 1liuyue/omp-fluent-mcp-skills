@@ -14,6 +14,12 @@
 
 [**English**](README.md) · [**零基础三步安装指南**](docs/getting-started/README.md) · [**26 条实战 Prompt**](docs/prompts/README.md) · [**离线演示库**](demo/README.md) · [**FreeCAD 建模生态**](docs/ai/freecad-geometry.md)
 
+<br/>
+
+<img src="docs/assets/omp-fluent-demo.zh-CN.gif" alt="OMP Fluent v4.2 全流程演示 — Tier A 零许可门禁、Fluent 24.2 SP0 实算验收（B01/B02）与科研出图质检（B03）" width="920"/>
+
+<sub><em>基于真实 Tier A（6/6）与 Tier B（Ansys Fluent 24.2 SP0）实算数据生成的端到端演示动画 — 运行于隔离目录 <code>demo/.runs/</code>。</em></sub>
+
 </div>
 
 ---

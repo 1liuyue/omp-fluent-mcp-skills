@@ -14,6 +14,12 @@
 
 [**简体中文**](README.zh-CN.md) · [**3-Step AI Setup**](docs/getting-started/README.md) · [**26 Copy-Paste Prompts**](docs/prompts/README.md) · [**Offline Demos**](demo/README.md) · [**FreeCAD Workflow**](docs/ai/freecad-geometry.md)
 
+<br/>
+
+<img src="docs/assets/omp-fluent-demo.gif" alt="OMP Fluent v4.2 End-to-End Demo — Tier A Offline Gates, Fluent 24.2 SP0 Benchmarks (B01/B02), and Audited Scientific Figures (B03)" width="920"/>
+
+<sub><em>End-to-end showcase built directly from real Tier A (6/6) &amp; Tier B (Ansys Fluent 24.2 SP0) run outputs — isolated in <code>demo/.runs/</code>.</em></sub>
+
 </div>
 
 ---
