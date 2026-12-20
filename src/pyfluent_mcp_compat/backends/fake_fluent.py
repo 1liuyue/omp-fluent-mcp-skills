@@ -29,6 +29,14 @@ class FakeFluentBackend:
         self.fail_readback = fail_readback
         self.fail_rollback = fail_rollback
 
+    @property
+    def backend_name(self) -> str:
+        return "fake-fluent-m0"
+
+    @property
+    def backend_status(self) -> str:
+        return "simulated"
+
     def connect(self) -> dict[str, Any]:
         self.connected = True
         return {"connected": True, "backend": "fake-fluent-m0", "version": "24.2-sp0-sim"}

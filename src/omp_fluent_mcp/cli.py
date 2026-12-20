@@ -23,6 +23,7 @@ from omp_platform.project import (
 )
 from omp_platform.store import RunStore
 from omp_platform.verdicts import MECHANICAL_MAX_VERDICT, Verdict
+from pyfluent_mcp_compat.backends import FakeFluentBackend
 from pyfluent_mcp_compat.profile import generate_profile, profile_status, verify_profile
 from pyfluent_mcp_compat.server import OmpMcpServer
 
@@ -80,7 +81,7 @@ def run_doctor(*, config_path: Path | None = None) -> dict[str, object]:
 def run_walk_m0(run_dir: Path) -> dict[str, object]:
     """Execute the complete M0 vertical slice end-to-end on the offline fake backend."""
     doc = run_doctor()
-    srv = OmpMcpServer()
+    srv = OmpMcpServer(backend=FakeFluentBackend())
     srv.call_tool("create_run", {"run_dir": str(run_dir), "decision": "M0 vertical slice verification"})
     srv.call_tool("set_workflow_phase", {"run_dir": str(run_dir), "layer": "frame"})
     proposed = srv.call_tool("grant_manage", {"run_dir": str(run_dir), "action": "propose", "scope": "write-approved"})

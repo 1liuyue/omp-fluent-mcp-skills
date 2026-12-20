@@ -32,7 +32,12 @@ from omp_platform.tx import (
 from omp_platform.verdicts import MECHANICAL_MAX_VERDICT, Verdict
 from omp_platform.viz import audit_figure_manifest, render_figure_contract
 
-from .backends import FakeFluentBackend
+from .backends import (
+    BackendUnavailableError,
+    FluentBackendProtocol,
+    create_backend,
+    resolve_backend_mode,
+)
 from .catalog import TOOL_CATALOG
 from .layers import check_layer_access, validate_layer_name
 from .profile import profile_status
@@ -44,12 +49,18 @@ class OmpMcpServer:
         self,
         *,
         session_id: str | None = None,
-        backend: FakeFluentBackend | None = None,
+        backend: FluentBackendProtocol | None = None,
+        backend_mode: str | None = None,
         allowed_roots: Sequence[str | Path] | None = None,
         memory_root: str | Path | None = None,
     ) -> None:
         self.session_id = session_id or f"stdio-{os.getpid()}-{secrets.token_hex(4)}"
-        self.backend = backend or FakeFluentBackend()
+        if backend is not None:
+            self.backend: FluentBackendProtocol = backend
+            self.backend_mode = "injected"
+        else:
+            self.backend_mode = resolve_backend_mode(backend_mode)
+            self.backend = create_backend(self.backend_mode)
         self.allowed_roots = list(allowed_roots) if allowed_roots is not None else None
         self.memory_root = Path(memory_root).resolve() if memory_root else resolve_default_memory_root()
 
@@ -95,6 +106,8 @@ class OmpMcpServer:
 
         try:
             return self._dispatch(name, args, store)
+        except BackendUnavailableError as exc:
+            return {"status": "unavailable", "error_code": exc.code, "message": str(exc)}
         except SagaError as exc:
             return {"status": "error", "error_code": exc.code, "message": str(exc)}
         except (CleanupError, MemoryError) as exc:
@@ -113,6 +126,9 @@ class OmpMcpServer:
                 "session_id": self.session_id,
                 "python": sys.version.split()[0],
                 "backend_connected": self.backend.connected,
+                "backend_name": getattr(self.backend, "backend_name", "unknown"),
+                "backend_status": getattr(self.backend, "backend_status", "unknown"),
+                "backend_mode": self.backend_mode,
                 "tool_count": len(TOOL_CATALOG),
                 "profile": prof,
             }

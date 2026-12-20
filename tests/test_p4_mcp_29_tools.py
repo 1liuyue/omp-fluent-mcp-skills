@@ -21,7 +21,7 @@ DEP_GRAPH_PATH = ROOT / "docs" / "architecture" / "tool-dependency-graph.json"
 class TestP4Mcp29ToolsAndProfile(unittest.TestCase):
     def test_29_tools_surface_pure_annotations_and_blackbox_parity(self) -> None:
         self.assertEqual(len(TOOL_CATALOG), 29)
-        srv = OmpMcpServer()
+        srv = OmpMcpServer(backend_mode="fake")
         listed = srv.list_tools()
         self.assertEqual(len(listed), 29)
 
@@ -42,7 +42,7 @@ class TestP4Mcp29ToolsAndProfile(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             run_dir = root / "p4-run"
-            srv = OmpMcpServer(allowed_roots=[root])
+            srv = OmpMcpServer(allowed_roots=[root], backend_mode="fake")
 
             # L0 read-only tools work before any run exists
             probe = srv.call_tool("env_probe", {})

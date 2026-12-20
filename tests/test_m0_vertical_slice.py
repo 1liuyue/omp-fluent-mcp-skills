@@ -64,7 +64,7 @@ class M0VerticalSliceTests(unittest.TestCase):
     def test_mcp_cannot_self_approve_grant(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             run_dir = Path(tmp) / "m0-grant-check"
-            srv = OmpMcpServer()
+            srv = OmpMcpServer(backend_mode="fake")
             srv.call_tool("create_run", {"run_dir": str(run_dir), "decision": "grant test"})
             srv.call_tool("set_workflow_phase", {"run_dir": str(run_dir), "layer": "frame"})
 
@@ -171,8 +171,8 @@ class M0VerticalSliceTests(unittest.TestCase):
     def test_multi_session_layer_isolation_and_read_anywhere(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             run_dir = Path(tmp) / "m0-sessions"
-            srv_a = OmpMcpServer(session_id="stdio-a")
-            srv_b = OmpMcpServer(session_id="stdio-b")
+            srv_a = OmpMcpServer(session_id="stdio-a", backend_mode="fake")
+            srv_b = OmpMcpServer(session_id="stdio-b", backend_mode="fake")
             srv_a.call_tool("create_run", {"run_dir": str(run_dir), "decision": "isolation test"})
             srv_a.call_tool("set_workflow_phase", {"run_dir": str(run_dir), "layer": "solve"})
             srv_b.call_tool("set_workflow_phase", {"run_dir": str(run_dir), "layer": "frame"})
@@ -309,7 +309,7 @@ class M0VerticalSliceTests(unittest.TestCase):
             outside = root / "outside"
             outside.mkdir()
 
-            srv = OmpMcpServer(allowed_roots=[allowed])
+            srv = OmpMcpServer(allowed_roots=[allowed], backend_mode="fake")
             esc = srv.call_tool("create_run", {"run_dir": str(outside / "bad"), "decision": "escape"})
             self.assertEqual(esc["error_code"], "path_security_error")
 

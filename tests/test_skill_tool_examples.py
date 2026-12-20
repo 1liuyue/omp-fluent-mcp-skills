@@ -22,7 +22,7 @@ _EXAMPLE_BLOCK_RE = re.compile(r"```mcp-tool-example\r?\n([\s\S]*?)```")
 
 class TestSkillToolExamplesAndMeshing(unittest.TestCase):
     def test_all_skill_mcp_tool_examples_match_catalog_and_execute_readonly(self) -> None:
-        srv = OmpMcpServer()
+        srv = OmpMcpServer(backend_mode="fake")
         skill_files = sorted((ROOT / "skills").rglob("*.md")) + sorted((ROOT / ".omp" / "skills").rglob("*.md"))
         total_calls = 0
 
