@@ -15,8 +15,8 @@ jobs:
           python-version: "3.12"
       - name: Check whitespace and conflict markers
         run: git diff --check
-      - name: Run static guardrails
-        run: python scripts/check_all.py --group static
+      - name: Run static and unit guardrails
+        run: python scripts/check_all.py --group all
 
   static-windows:
     runs-on: windows-latest
@@ -25,5 +25,5 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
-      - name: Run static guardrails (Windows)
-        run: python scripts/check_all.py --group static
+      - name: Run static and unit guardrails (Windows)
+        run: python scripts/check_all.py --group all

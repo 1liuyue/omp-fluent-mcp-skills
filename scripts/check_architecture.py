@@ -15,6 +15,7 @@ _FORBIDDEN_UNIVERSALITY_PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = (
     ("unc_path", re.compile(r"(?<!:)\\\\[A-Za-z0-9_.-]+\\[^\s\"'`]+")),
     ("project_slug_ref", re.compile(r"\bprojects(?:/|\\)(?!_template\b|<slug>\b|\*)[A-Za-z0-9_.-]+")),
     ("license_endpoint", re.compile(r"\b\d{2,5}@[A-Za-z0-9._-]+\.[A-Za-z]{2,}\b")),
+    ("server_info_ref", re.compile(r"(?i)\bserver[-_]?info\.(txt|json|dat|log)\b")),
 )
 
 

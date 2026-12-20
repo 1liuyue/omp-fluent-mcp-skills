@@ -55,6 +55,25 @@ class P0BaselineSmokeTests(unittest.TestCase):
         for rel in required:
             self.assertTrue((ROOT / rel).is_file(), f"missing file: {rel}")
 
+    def test_architecture_guard_patterns_catch_forbidden_inputs(self) -> None:
+        import importlib.util
+
+        spec = importlib.util.spec_from_file_location(
+            "check_architecture", ROOT / "scripts" / "check_architecture.py"
+        )
+        assert spec is not None and spec.loader is not None
+        mod = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(mod)
+        patterns = dict(mod._FORBIDDEN_UNIVERSALITY_PATTERNS)
+
+        self.assertIsNotNone(patterns["windows_abs_path"].search(r"path = 'C:\Users\alice\case.cas.h5'"))
+        self.assertIsNotNone(patterns["unc_path"].search(r"path = '\\fileserver\share\mesh.msh.h5'"))
+        self.assertIsNotNone(patterns["project_slug_ref"].search("projects/real-case/inputs/a.step"))
+        self.assertIsNone(patterns["project_slug_ref"].search("projects/_template/project.json"))
+        self.assertIsNone(patterns["project_slug_ref"].search("projects/<slug>/inputs/"))
+        self.assertIsNotNone(patterns["license_endpoint"].search("1055@lic.example.com"))
+        self.assertIsNotNone(patterns["server_info_ref"].search("read server-info.txt"))
+
 
 if __name__ == "__main__":
     unittest.main()
