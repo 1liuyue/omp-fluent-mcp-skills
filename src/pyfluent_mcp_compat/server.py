@@ -1,10 +1,10 @@
 """M0 stable-surface MCP server core (with optional official `mcp` stdio binding)."""
 from __future__ import annotations
 
+import json
 import os
 import secrets
 import sys
-from pathlib import Path
 from typing import Any
 
 from omp_platform.post import build_offline_report
@@ -119,6 +119,16 @@ class OmpMcpServer:
                     return {"status": "error", "error_code": "run_not_found", "message": "Run not initialized"}
                 executor = SagaExecutor(store, self.backend)
                 layer = store.get_session_layer(self.session_id)
+                patch_scope = str(args.get("patch_scope", layer)).strip().lower()
+                if layer == "mesh" and patch_scope != "mesh":
+                    return {
+                        "status": "error",
+                        "error_code": "layer_blocked",
+                        "message": f"cfd_transaction in L2 (mesh) forbids patch_scope={patch_scope!r}.",
+                        "session_id": self.session_id,
+                        "active_layer": layer,
+                        "suggested_layer": "solve",
+                    }
                 patch = dict(args.get("patch") or {})
                 expected = args.get("expected_readback")
                 if args.get("dry_run", False):
@@ -134,6 +144,13 @@ class OmpMcpServer:
             if name == "solve_control":
                 if store is None:
                     return {"status": "error", "error_code": "run_not_found", "message": "Run not initialized"}
+                grant = store.get_active_grant()
+                if grant is None or grant["scope"] == "read-only" or "solve" not in grant["allow_actions"]:
+                    return {
+                        "status": "error",
+                        "error_code": "permission_denied",
+                        "message": "Active out-of-band Permission Grant allowing 'solve' is required for solve_control.",
+                    }
                 action = str(args.get("action", "")).strip().lower()
                 if action == "save_reload":
                     cas, dat = self.backend.save_case_data(store.run_dir / "solve" / "final")
@@ -141,8 +158,6 @@ class OmpMcpServer:
                     art_cas = store.register_artifact(path=cas, role="final_case", producer="solve_control")
                     art_dat = store.register_artifact(path=dat, role="final_data", producer="solve_control")
                     receipt = store.run_dir / "solve" / "final" / "reload-receipt.json"
-                    import json
-
                     receipt.write_text(
                         json.dumps({"schema_version": 1, "reloaded": True, **reloaded}, indent=2) + "\n",
                         encoding="utf-8",

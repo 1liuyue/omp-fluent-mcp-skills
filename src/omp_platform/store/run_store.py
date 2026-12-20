@@ -641,16 +641,22 @@ class RunStore:
 
     def list_transactions(self) -> list[dict[str, Any]]:
         with self._connect(write=False) as conn:
-            rows = conn.execute("SELECT * FROM transactions ORDER BY created_utc ASC").fetchall()
+            rows = conn.execute("SELECT * FROM transactions ORDER BY rowid ASC").fetchall()
             return [dict(r) for r in rows]
+
+    def checkpoint_wal(self) -> tuple[int, int, int]:
+        """Flush and truncate WAL before archiving or snapshotting."""
+        with self._connect(write=False) as conn:
+            row = conn.execute("PRAGMA wal_checkpoint(TRUNCATE)").fetchone()
+            return (int(row[0]), int(row[1]), int(row[2])) if row is not None else (0, 0, 0)
 
     def export_projections(self) -> None:
         """Deterministically project SQLite state into read-only human/tool files."""
         with self._connect(write=False) as conn:
             meta = dict(conn.execute("SELECT * FROM run_meta WHERE id = 1").fetchone())
-            grants = [dict(r) for r in conn.execute("SELECT * FROM grants ORDER BY created_utc ASC").fetchall()]
+            grants = [dict(r) for r in conn.execute("SELECT * FROM grants ORDER BY rowid ASC").fetchall()]
             gates = [dict(r) for r in conn.execute("SELECT * FROM gates ORDER BY gate_id ASC").fetchall()]
-            txs = [dict(r) for r in conn.execute("SELECT * FROM transactions ORDER BY created_utc ASC").fetchall()]
+            txs = [dict(r) for r in conn.execute("SELECT * FROM transactions ORDER BY rowid ASC").fetchall()]
             artifacts = [dict(r) for r in conn.execute("SELECT * FROM artifacts ORDER BY artifact_id ASC").fetchall()]
             events = [dict(r) for r in conn.execute("SELECT * FROM events ORDER BY seq ASC").fetchall()]
 

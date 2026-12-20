@@ -102,6 +102,11 @@ class SagaExecutor:
             request={"patch": patch, "expected_readback": expected},
         )
         if existed:
+            if tx_row["preview_sha256"] != preview_sha256:
+                raise SagaError(
+                    "idempotency_conflict",
+                    f"Idempotency key {idempotency_key!r} was already used with a different patch/preview digest.",
+                )
             status = tx_row["status"]
             if status == "committed":
                 return {

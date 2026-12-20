@@ -68,7 +68,7 @@ def _check_universality(violations: list[dict[str, str]]) -> None:
                     )
 
 
-_VERDICT_LITERALS = frozenset({"PASS", "EVIDENCE-COMPLETE", "FAIL-ACCEPTED"})
+_VERDICT_LITERALS = frozenset({"PASS", "EVIDENCE-COMPLETE", "FAIL", "FAIL-ACCEPTED", "UNKNOWN", "N/A", "BLOCKED"})
 
 
 def _check_verdict_literals(violations: list[dict[str, str]]) -> None:

@@ -216,6 +216,88 @@ class M0VerticalSliceTests(unittest.TestCase):
         self.assertEqual(parsed["package"], "omp-fluent-mcp")
         self.assertEqual(run_doctor()["package"], "omp-fluent-mcp")
 
+    def test_idempotency_conflict_and_rollback_failure_and_mesh_scope_guard(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            run_dir = Path(tmp) / "m0-edge"
+            backend = FakeFluentBackend()
+            srv = OmpMcpServer(backend=backend)
+            srv.call_tool("create_run", {"run_dir": str(run_dir), "decision": "edge audit"})
+            srv.call_tool("set_workflow_phase", {"run_dir": str(run_dir), "layer": "frame"})
+            prop = srv.call_tool("grant_manage", {"run_dir": str(run_dir), "action": "propose", "scope": "write-approved"})
+
+            # solve_control must be blocked before out-of-band grant approval
+            srv.call_tool("connect", {})
+            srv.call_tool("set_workflow_phase", {"run_dir": str(run_dir), "layer": "solve"})
+            sc_denied = srv.call_tool("solve_control", {"run_dir": str(run_dir), "action": "save_reload"})
+            self.assertEqual(sc_denied["error_code"], "permission_denied")
+
+            store = RunStore(run_dir)
+            store.approve_grant_oob(nonce=prop["challenge_nonce"], grantor="auditor")
+
+            # L2 (mesh) must reject solve-scoped cfd_transaction
+            srv.call_tool("set_workflow_phase", {"run_dir": str(run_dir), "layer": "mesh"})
+            mesh_blk = srv.call_tool(
+                "cfd_transaction",
+                {"run_dir": str(run_dir), "dry_run": True, "patch_scope": "solve", "patch": {"iterations": 2}},
+            )
+            self.assertEqual(mesh_blk["error_code"], "layer_blocked")
+
+            # Switch to solve, commit once, verify idempotent replay vs conflict
+            srv.call_tool("set_workflow_phase", {"run_dir": str(run_dir), "layer": "solve"})
+            p1 = srv.call_tool("cfd_transaction", {"run_dir": str(run_dir), "dry_run": True, "patch": {"iterations": 3}})
+            c1 = srv.call_tool(
+                "cfd_transaction",
+                {
+                    "run_dir": str(run_dir),
+                    "dry_run": False,
+                    "idempotency_key": "same-key",
+                    "patch": {"iterations": 3},
+                    "preview_sha256": p1["preview_sha256"],
+                },
+            )
+            self.assertEqual(c1["status"], "committed")
+            replay = srv.call_tool(
+                "cfd_transaction",
+                {
+                    "run_dir": str(run_dir),
+                    "dry_run": False,
+                    "idempotency_key": "same-key",
+                    "patch": {"iterations": 3},
+                    "preview_sha256": p1["preview_sha256"],
+                },
+            )
+            self.assertTrue(replay["duplicate"])
+
+            p_diff = srv.call_tool("cfd_transaction", {"run_dir": str(run_dir), "dry_run": True, "patch": {"iterations": 9}})
+            conflict = srv.call_tool(
+                "cfd_transaction",
+                {
+                    "run_dir": str(run_dir),
+                    "dry_run": False,
+                    "idempotency_key": "same-key",
+                    "patch": {"iterations": 9},
+                    "preview_sha256": p_diff["preview_sha256"],
+                },
+            )
+            self.assertEqual(conflict["error_code"], "idempotency_conflict")
+
+            # Unverified rollback (fail_apply + fail_rollback) -> unknown-interrupted
+            backend.fail_apply = True
+            backend.fail_rollback = True
+            rb_fail = srv.call_tool(
+                "cfd_transaction",
+                {
+                    "run_dir": str(run_dir),
+                    "dry_run": False,
+                    "idempotency_key": "rb-fail-key",
+                    "patch": {"iterations": 9},
+                    "preview_sha256": p_diff["preview_sha256"],
+                },
+            )
+            self.assertEqual(rb_fail["status"], "unknown-interrupted")
+            busy, _, _ = store.checkpoint_wal()
+            self.assertEqual(busy, 0)
+
 
 if __name__ == "__main__":
     unittest.main()
