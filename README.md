@@ -1,46 +1,102 @@
+<div align="center">
+
 # OMP Fluent
 
-**An AI-native CFD workflow platform for Ansys Fluent 2024 R2 (v242).**
+**An AI-Native CFD Workflow Platform for Ansys Fluent 2024 R2 (v242)**
 
-[中文说明](README.zh-CN.md) · [3-Step AI-Driven Setup](docs/getting-started/README.md) · [20 Copy-Paste Prompts](docs/prompts/README.md) · [Isolated Demos](demo/README.md) · [FreeCAD Fluid-Domain Workflow](docs/ai/freecad-geometry.md)
+*From natural-language intent & 2D drawings to watertight fluid domains, multi-method meshing, Saga-protected solving, verified conservation, and publication-ready figures.*
 
-OMP Fluent enables AI agents to plan, mesh, solve, verify, and plot Ansys Fluent simulations through a **29-tool flat, 100% annotation-pure layered MCP server**, backed by a **SQLite RunStore**, **Saga compensating transactions**, **host-frozen physical spec prechecks**, a **progressive Markdown+YAML memory & Pitfall Replay Flywheel**, and **dual PyVista/ParaView offline figure rendering**.
+[![CI Guardrails](https://github.com/1liuyue/omp-fluent-mcp-skills/actions/workflows/guardrails.yml/badge.svg)](https://github.com/1liuyue/omp-fluent-mcp-skills/actions/workflows/guardrails.yml)
+[![Python 3.12+](https://img.shields.io/badge/Python-3.12%2B-3776AB?logo=python&logoColor=white)](pyproject.toml)
+[![Ansys Fluent 24.2](https://img.shields.io/badge/Ansys%20Fluent-24.2%20SP0-FFB71B)](docs/architecture/tool-surface-contract.md)
+[![MCP 29 Tools](https://img.shields.io/badge/MCP%20Surface-29%20Pure%20Tools-0EA5E9)](docs/architecture/tool-surface-contract.md)
+[![License: MIT](https://img.shields.io/badge/License-MIT-22C55E)](LICENSE)
+
+[**简体中文**](README.zh-CN.md) · [**3-Step AI Setup**](docs/getting-started/README.md) · [**23 Copy-Paste Prompts**](docs/prompts/README.md) · [**Offline Demos**](demo/README.md) · [**FreeCAD Workflow**](docs/ai/freecad-geometry.md)
+
+</div>
 
 ---
 
-## What you can ask AI right away
+## End-to-End Architecture at a Glance
 
-> *"Use `fluent-sim-flow` to run a steady internal CFD simulation on my promoted STEP geometry. Compute dimensionless operating scales first, propose a Permission Grant, pick the right meshing method, run every solver mutation through Saga `dry_run` + `apply`, verify mass conservation and wall $y^+$, and generate a publication-ready composite figure with `figure_manifest.json`."*
+```mermaid
+flowchart LR
+    A["2D Drawings / Prompt<br/>(FreeCAD Fluid Domain)"] -->|"Double Sign-off<br/>promote-geometry"| B["Immutable inputs/<br/>+ Frozen project.json"]
+    B --> C["L0–L5 Layered MCP<br/>29 Annotation-Pure Tools"]
+    M["Progressive memory/<br/>38 Cards · 28 Pitfalls"] <-->|"L0/L1/L2 Recall<br/>+ Flywheel"| C
+    C --> D["3 Orthogonal Meshing<br/>Watertight · Gmsh · Import"]
+    D --> E["Saga Transactions<br/>SQLite state.db + OOB Grant"]
+    E --> F["Multi-Evidence Audit<br/>Conservation · y+ · GCI"]
+    F --> G["PyVista / ParaView<br/>7 Single · 9 Composite + QC"]
+```
 
-## Core Capabilities
+---
 
-- **Fluent 24.2 SP0 Adaptation & Honest 4-Axis Profile**: Distinguishes `official_support` (`unsupported-below-sp05`) from host-verified `runtime_compatibility`, `api_parity`, and `mcp_parity` via `omp-fluent profile generate|verify` (license readiness governed strictly by functional `PROBE_PASS` — no `HashMismatch` blocking gate).
-- **L0–L5 Layered 29-Tool MCP (`omp-pyfluent-mcp`)**: Stable `tools/list`, pure `readOnlyHint`/`destructiveHint` annotations, per-`(session_id, run_id)` layer enforcement, compatible with **OMP, WorkBuddy, Doubao (豆包), Antigravity, Claude Code, and VS Code** MCP clients, and out-of-band CLI confirmation for `Permission Grant` activation and `Physical PASS`.
-- **Single Unified Core Wheel (`omp-fluent-mcp`)**: No `standard/strict` or `core/full` product forks. Optional extras (`[fluent]`, `[figures]`, `[dpf]`, `[workbench]`, `[all]`) and external adapters (`pvpython`, `freecadcmd`, `gmsh`) degrade honestly to `unavailable`.
-- **Immutable `projects/<slug>/` + Safe Checkpoint Cleanup**: Read-only `inputs/`, double-signoff `work/geometry/` → `promote-geometry`, Run DAG `--from-parent` lineage, and `cleanup-run` that re-verifies live `solve/final/` SHA-256 and never touches `.evidence/state.db*`.
-- **Progressive `memory/` + Pitfall Replay Flywheel**: Dynamic L0/L1/L2 recall over 38 canonical Markdown+YAML cards (including 28 Fluent 24.2 SP0 pitfalls), `user/*` and `project/<slug>/*` overlays with explicit `overrides`, and quarantined `memory/candidates/` distillation.
-- **3 Orthogonal Meshing Methods**: `fluent-watertight-polyhexcore` (default), `gmsh-hxt-bl-poly` (offline open-source + mandatory Fluent polyhedra ingest, AGPLv3 notice), and `external-mesh-import`.
-- **Dual-Backend Publication Figures & Deterministic QC**: 7 single types, 9 universal composite templates, PyVista + ParaView `pvpython --batch`, ROI non-blank detection, text bbox collision detection, shared colorbar verification, and `figure_manifest.json`.
-- **Lightweight 3-Role Multi-Model Review**: Risk-tiered routing (`cfd-planner` Gemini / `cfd-runner` DeepSeek / `cfd-reviewer` GPT, freely editable in `.omp/config.yml`).
+## Just Tell Your AI
+
+Compatible with **OMP, WorkBuddy, Doubao (豆包), Antigravity, Claude Code, and VS Code** MCP clients:
+
+```text
+Use fluent-sim-flow on my promoted STEP geometry to run a steady internal CFD simulation:
+1. Estimate operating scales (Re, Ma, first-layer height h0) and recall relevant memory cards.
+2. Propose a Permission Grant for my out-of-band approval, then pick the best meshing method.
+3. Preview every Fluent change via Saga dry_run before applying; verify mass conservation and wall y+.
+4. Render a shared-colorbar composite figure with figure_manifest.json and run deterministic QC.
+```
+
+---
+
+## Why OMP Fluent?
+
+| Dimension | Fragile Ad-Hoc Scripts | OMP Fluent (v4.2) |
+| --- | --- | --- |
+| **MCP Tool Surface** | Bloated 70+ tools or unsafe `run_code` | **29 flat, 100% annotation-pure tools** across L0–L5 with per-`(session_id, run_id)` layer gates |
+| **State & Crash Safety** | Scattered JSON files; silent corruption on crash | **SQLite `state.db` single source of truth** + Saga compensating transactions (`unknown-interrupted` write freeze) |
+| **Authorization Boundary** | AI can self-approve or overwrite inputs | Read-only `inputs/`, **out-of-band CLI** required for `Permission Grant` activation & `Physical PASS` |
+| **Engineering Memory** | Re-hitting Fluent 24.2 TUI/Scheme quirks every chat | **38 canonical MD+YAML cards (28 v242-sp0 pitfalls)** + `user/*` / `project/*` overlays + Pitfall Replay Flywheel |
+| **Meshing Flexibility** | Locked to one workflow | **3 orthogonal methods**: `fluent-watertight-polyhexcore`, `gmsh-hxt-bl-poly` (offline), `external-mesh-import` |
+| **Publication Figures** | Blank plots, clipped colorbars, overlapping labels | **PyVista + ParaView `pvpython --batch`**, 7 single + 9 composite templates, deterministic ROI / collision / colorbar QC |
+| **Multi-Model Review** | Single model grades its own homework | **Risk-tiered 3-role routing** (`cfd-planner` / `cfd-runner` / `cfd-reviewer` in fresh heterogeneous context) |
+| **Distribution** | Confusing mode forks | **Single unified wheel (`omp-fluent-mcp`)** with optional extras; missing external tools honestly report `unavailable` |
+
+---
 
 ## 3-Minute Zero-License Quickstart
 
-No Ansys Fluent installation or license is required to verify the platform and run all 6 Tier A offline demos:
+Try the entire offline workflow and run all **6 Tier A zero-license demos** without installing Ansys Fluent:
 
 ```powershell
 py -3.12 -m venv .venv
 .\.venv\Scripts\python.exe -m pip install -e .
 .\.venv\Scripts\python.exe -m omp_fluent_mcp.cli doctor --json
 .\.venv\Scripts\python.exe demo\run_tier_a.py
-.\.venv\Scripts\python.exe scripts\check_all.py --group all
+.\.venv\Scripts\python.exe scripts\verify_release_gates.py --suite A
 ```
 
-For step-by-step AI-assisted installation (Project Config → OMP Agent → Model Connection), follow [docs/getting-started/README.md](docs/getting-started/README.md).
+> **Not a programmer?** Follow our zero-code **[3-Step AI-Driven Setup Guide](docs/getting-started/README.md)** — just copy-paste the prompts to let your AI install Git/Python, configure the project, connect your client, and live-test your models.
 
-## Architecture & Governance
+---
 
-- [Tool Surface Contract (29 Tools)](docs/architecture/tool-surface-contract.md)
-- [Storage & Saga Compensating Transactions](docs/architecture/storage-and-saga.md)
+## Explore Further
+
+| Guide | What You'll Find |
+| --- | --- |
+| **[Getting Started (3 Steps)](docs/getting-started/README.md)** | Project config → OMP / WorkBuddy / Doubao MCP setup → 3-role model setup |
+| **[23 Copy-Paste Prompts](docs/prompts/README.md)** | Ready-to-use templates with fill-in blanks (modeling, solving, GCI, plotting, adding knowledge to `memory/`) |
+| **[Isolated Demo Library](demo/README.md)** | 6 zero-license Tier A demos + 3 core Tier B Fluent validation benchmarks |
+| **[FreeCAD Fluid-Domain Ecosystem](docs/ai/freecad-geometry.md)** | 2D drawings → fluid-domain CAD → `dimension-check.json` → AI+human double sign-off |
+| **[Multi-Model Review](docs/ai/multi-model-review.md)** | Risk-tiered scheduling and honest OMP vs `omp_platform` control boundaries |
+
+<details>
+<summary><b>Architecture, Contracts & Governance (Click to Expand)</b></summary>
+
+- [Layered 29-Tool MCP Contract](docs/architecture/tool-surface-contract.md) & [Dependency Graph](docs/architecture/tool-dependency-graph.json)
+- [SQLite RunStore & Saga Compensating Transactions](docs/architecture/storage-and-saga.md)
 - [Threat Model & Security Boundaries](docs/architecture/threat-model.md)
-- [Multi-Model Review & Control Boundary](docs/ai/multi-model-review.md)
-- [Contributing](CONTRIBUTING.md) · [Security Policy](SECURITY.md) · [Changelog](CHANGELOG.md)
+- [Progressive Engineering Memory (`memory/`)](memory/README.md)
+- [Prompt Regression Benchmarks (`benchmarks/prompts/`)](benchmarks/prompts/README.md)
+- [P8 Dual-Suite Acceptance Report](docs/rebuild/p8-acceptance-report.md)
+- [Contributing](CONTRIBUTING.md) · [Security Policy](SECURITY.md) · [Changelog](CHANGELOG.md) · [Citation](CITATION.cff)
+
+</details>
