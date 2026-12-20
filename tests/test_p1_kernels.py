@@ -96,6 +96,16 @@ class TestSpecCompiler(unittest.TestCase):
             rec_unk = reconcile_post_solve(spec, {"mass_balance_rel_err": 1e-5})
             self.assertEqual(rec_unk["overall_verdict"], Verdict.UNKNOWN.value)
 
+            # Wall-function spec with yplus_min must check yplus_min (not yplus_max)
+            wf_spec = {
+                **spec,
+                "tolerances": {"yplus_min": 30.0, "yplus_max": 300.0},
+            }
+            rec_wf_fail = reconcile_post_solve(wf_spec, {"yplus_min": 2.0, "yplus_max": 120.0})
+            self.assertEqual(rec_wf_fail["overall_verdict"], Verdict.FAIL.value)
+            rec_wf_unk = reconcile_post_solve(wf_spec, {"yplus_max": 120.0})
+            self.assertEqual(rec_wf_unk["overall_verdict"], Verdict.UNKNOWN.value)
+
 
 class TestStreamingAndStats(unittest.TestCase):
     def test_sample_vector_rows_preserves_3d_components_at_limit_1(self) -> None:
@@ -116,6 +126,12 @@ class TestStreamingAndStats(unittest.TestCase):
         res_empty = sample_vector_rows(empty, limit=5)
         self.assertEqual(res_empty["sample"], [])
         self.assertEqual(res_empty["component_count"], 3)
+
+        # List of numpy arrays must be JSON-serializable
+        list_of_nd = [np.array([1.0, 2.0, 3.0]), np.array([4.0, 5.0, 6.0])]
+        res_lnd = sample_vector_rows(list_of_nd, limit=1)
+        self.assertEqual(res_lnd["sample"], [[1.0, 2.0, 3.0]])
+        json.dumps(res_lnd)
 
     def test_finite_stats_chunked_and_mixed(self) -> None:
         arr = np.array([1.0, 2.0, 3.0, float("nan"), float("inf"), -float("inf")], dtype=np.float64)
@@ -207,6 +223,10 @@ class TestPhysicsGeometryMeshingRecovery(unittest.TestCase):
         # Oscillatory -> sensitivity_only
         osc = compute_gci(phi_coarse=10.0, phi_medium=11.0, phi_fine=10.5, r21=1.5, r32=1.5)
         self.assertEqual(osc["reason"], "oscillatory_convergence")
+
+        # Zero medium-fine difference -> distinct reason, not oscillatory
+        zero_diff = compute_gci(phi_coarse=10.0, phi_medium=11.0, phi_fine=11.0, r21=1.5, r32=1.5)
+        self.assertEqual(zero_diff["reason"], "zero_medium_fine_difference")
 
     def test_compare_field_coverage_f1_guards(self) -> None:
         # Missing ID -> FAIL
@@ -322,6 +342,16 @@ class TestPhysicsGeometryMeshingRecovery(unittest.TestCase):
         )
         self.assertEqual(d_hb.action, "halt_hard_boundary")
         self.assertTrue(sm2.halted)
+
+        # Negative residual also halts as hard boundary
+        sm3 = RecoveryStateMachine()
+        d_neg = sm3.evaluate(
+            symptom="continuity_oscillation",
+            current_residual=-1e-4,
+            proposed_changes={"urf_p": 0.2},
+        )
+        self.assertEqual(d_neg.action, "halt_hard_boundary")
+        self.assertEqual(d_neg.reason, "hard_boundary:negative_residual")
 
     def test_config_merge_dry_run_clear_reset_and_redaction(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:

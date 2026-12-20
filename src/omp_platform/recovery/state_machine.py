@@ -92,22 +92,34 @@ class RecoveryStateMachine:
             self.history.append(decision)
             return decision
 
-        # 2. Non-finite residual is also a hard boundary
-        if current_residual is not None and (
-            isinstance(current_residual, bool)
-            or not isinstance(current_residual, (int, float))
-            or not math.isfinite(float(current_residual))
-        ):
-            self.halted = True
-            self.halt_reason = "hard_boundary:nan_or_inf"
-            decision = RecoveryDecision(
-                action="halt_hard_boundary",
-                verdict=Verdict.BLOCKED.value,
-                reason=self.halt_reason,
-                attempt_number=self.attempts,
-            )
-            self.history.append(decision)
-            return decision
+        # 2. Non-finite or negative residual is also a hard boundary
+        if current_residual is not None:
+            if (
+                isinstance(current_residual, bool)
+                or not isinstance(current_residual, (int, float))
+                or not math.isfinite(float(current_residual))
+            ):
+                self.halted = True
+                self.halt_reason = "hard_boundary:nan_or_inf"
+                decision = RecoveryDecision(
+                    action="halt_hard_boundary",
+                    verdict=Verdict.BLOCKED.value,
+                    reason=self.halt_reason,
+                    attempt_number=self.attempts,
+                )
+                self.history.append(decision)
+                return decision
+            if float(current_residual) < 0.0:
+                self.halted = True
+                self.halt_reason = "hard_boundary:negative_residual"
+                decision = RecoveryDecision(
+                    action="halt_hard_boundary",
+                    verdict=Verdict.BLOCKED.value,
+                    reason=self.halt_reason,
+                    attempt_number=self.attempts,
+                )
+                self.history.append(decision)
+                return decision
 
         # 3. Forbid weakening acceptance criteria
         if proposed_action in FORBIDDEN_RECOVERY_ACTIONS:

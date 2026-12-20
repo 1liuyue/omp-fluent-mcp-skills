@@ -93,6 +93,14 @@ class TestSecurityPaths(unittest.TestCase):
                 expected_sha256="0" * 64,
             )
 
+        # Staging directly onto source directory is refused
+        with self.assertRaises(PathSecurityError):
+            stage_verified_input(
+                src_path=self.sample,
+                allowed_src_roots=[self.root],
+                staging_dir=self.root,
+            )
+
     def test_minimal_env_strips_secrets_and_proxies(self) -> None:
         fake_env = {
             "PATH": "/usr/bin",
@@ -118,6 +126,8 @@ class TestSecurityPaths(unittest.TestCase):
             "eval('1+1')",
             "open('secret.txt')",
             "().__class__.__mro__",
+            "getattr((), '_' + '_class_' + '_')",
+            "x = __builtins__",
         ):
             with self.assertRaises(AstSecurityError, msg=bad):
                 validate_ast_snippet(bad)

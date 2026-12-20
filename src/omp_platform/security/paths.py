@@ -63,30 +63,48 @@ def resolve_confined_path(
     if not candidate.is_absolute():
         candidate = roots[0] / candidate
 
-    # Walk every existing component from root downward to reject symlinks & junctions
-    parts = candidate.parts
-    if parts:
-        cur = Path(parts[0])
-        for part in parts[1:]:
-            if part == "..":
-                # Keep walking logically; final realpath containment check will also enforce root
-                cur = cur / part
-                continue
-            cur = cur / part
-            if _is_reparse_or_symlink(cur):
-                raise PathSecurityError(f"Symlink or Windows junction/reparse point is forbidden: {cur}")
-
+    # First check logical realpath containment against trusted roots
     resolved = Path(os.path.realpath(str(candidate)))
-    inside = False
+    matched_root: Path | None = None
     for root in roots:
         try:
             resolved.relative_to(root)
-            inside = True
+            matched_root = root
             break
         except ValueError:
             continue
-    if not inside:
+    if matched_root is None:
         raise PathSecurityError(f"Path escapes allowed roots: {resolved}")
+
+    # Walk every component strictly below the trusted root to reject symlinks & junctions
+    # without falsely blocking OS-level mount/sync roots (e.g. OneDrive reparse points above root).
+    raw_roots = [Path(r).resolve() if not _is_reparse_or_symlink(Path(r)) else Path(os.path.abspath(str(r))) for r in allowed_roots]
+    walk_started = False
+    for r_cand in (matched_root, *raw_roots):
+        try:
+            rel_parts = candidate.relative_to(r_cand).parts
+            cur = r_cand
+            walk_started = True
+            for part in rel_parts:
+                if part == "..":
+                    cur = cur / part
+                    continue
+                cur = cur / part
+                if _is_reparse_or_symlink(cur):
+                    raise PathSecurityError(f"Symlink or Windows junction/reparse point is forbidden: {cur}")
+            break
+        except ValueError:
+            continue
+
+    if not walk_started:
+        # Candidate traversed outside root via '..' or an external symlink before re-entering root
+        parts = candidate.parts
+        if parts:
+            cur = Path(parts[0])
+            for part in parts[1:]:
+                cur = cur / part
+                if part != ".." and _is_reparse_or_symlink(cur):
+                    raise PathSecurityError(f"Symlink or Windows junction/reparse point is forbidden: {cur}")
 
     if must_exist and not resolved.exists():
         raise PathSecurityError(f"Required path does not exist: {resolved}")
@@ -107,7 +125,17 @@ def stage_verified_input(
     dst_dir = Path(os.path.realpath(str(staging_dir)))
     dst_dir.mkdir(parents=True, exist_ok=True)
     staged = dst_dir / safe_src.name
-    shutil.copy2(safe_src, staged)
+    if _is_reparse_or_symlink(staged):
+        raise PathSecurityError(f"Refusing to overwrite symlink/junction at staging target: {staged}")
+    if staged.resolve() == safe_src:
+        raise PathSecurityError("Staging directory must be distinct from source directory.")
+    tmp_staged = dst_dir / f".{safe_src.name}.staging.tmp"
+    try:
+        shutil.copy2(safe_src, tmp_staged)
+        os.replace(tmp_staged, staged)
+    except BaseException:
+        tmp_staged.unlink(missing_ok=True)
+        raise
     digest = sha256_file(staged)
     if expected_sha256 is not None and digest != expected_sha256:
         staged.unlink(missing_ok=True)

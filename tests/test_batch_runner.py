@@ -95,6 +95,39 @@ class TestBatchSubprocessRunner(unittest.TestCase):
         self.assertEqual(rec.status, "timeout")
         self.assertIsNone(rec.result)
 
+    def test_corrupt_result_json_returns_failed_record(self) -> None:
+        script = self.work_dir / "worker_bad_json.py"
+        script.write_text(
+            "import argparse\n"
+            "p = argparse.ArgumentParser()\n"
+            "p.add_argument('--job', required=True)\n"
+            "p.add_argument('--out', required=True)\n"
+            "args = p.parse_args()\n"
+            "open(args.out, 'w', encoding='utf-8').write('{truncated')\n",
+            encoding="utf-8",
+        )
+        runner = BatchSubprocessRunner(allowed_executables=[sys.executable])
+        rec = runner.run_batch(
+            executable=sys.executable,
+            script_path=script,
+            payload={},
+            work_dir=self.work_dir,
+            timeout_s=15.0,
+        )
+        self.assertEqual(rec.status, "failed")
+        self.assertIn("invalid_result_json", rec.stderr_tail)
+
+    def test_missing_script_rejected_before_spawn(self) -> None:
+        runner = BatchSubprocessRunner(allowed_executables=[sys.executable])
+        with self.assertRaises(JobExecutionError) as ctx:
+            runner.run_batch(
+                executable=sys.executable,
+                script_path=self.work_dir / "does_not_exist.py",
+                payload={},
+                work_dir=self.work_dir,
+            )
+        self.assertEqual(ctx.exception.code, "script_not_found")
+
 
 if __name__ == "__main__":
     unittest.main()

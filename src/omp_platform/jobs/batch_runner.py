@@ -120,6 +120,14 @@ class BatchSubprocessRunner:
                 job_id="rejected",
             )
 
+        script_resolved = Path(script_path).resolve()
+        if not script_resolved.is_file():
+            raise JobExecutionError(
+                "script_not_found",
+                f"Batch script does not exist: {script_resolved}",
+                job_id="rejected",
+            )
+
         job_id = f"job-{secrets.token_hex(4)}"
         wdir = Path(work_dir).resolve()
         wdir.mkdir(parents=True, exist_ok=True)
@@ -127,7 +135,7 @@ class BatchSubprocessRunner:
         result_file = wdir / f"{job_id}.result.json"
         job_file.write_text(json.dumps(payload, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
 
-        cmd = [exe_resolved, str(Path(script_path).resolve()), "--job", str(job_file), "--out", str(result_file), *extra_args]
+        cmd = [exe_resolved, str(script_resolved), "--job", str(job_file), "--out", str(result_file), *extra_args]
         env = build_minimal_env(extra=extra_env)
 
         started = time.perf_counter()
@@ -156,7 +164,33 @@ class BatchSubprocessRunner:
                     result=None,
                     stderr_tail=(stderr or "")[-2000:],
                 )
-            parsed = json.loads(result_file.read_text(encoding="utf-8")) if result_file.is_file() else None
+            parsed: dict[str, Any] | None = None
+            if result_file.is_file():
+                try:
+                    raw_parsed = json.loads(result_file.read_text(encoding="utf-8"))
+                except json.JSONDecodeError as exc:
+                    return AsyncJobRecord(
+                        job_id=job_id,
+                        status="failed",
+                        returncode=0,
+                        elapsed_s=elapsed,
+                        job_file=str(job_file),
+                        result_file=str(result_file),
+                        result=None,
+                        stderr_tail=f"invalid_result_json: {exc}",
+                    )
+                if not isinstance(raw_parsed, dict):
+                    return AsyncJobRecord(
+                        job_id=job_id,
+                        status="failed",
+                        returncode=0,
+                        elapsed_s=elapsed,
+                        job_file=str(job_file),
+                        result_file=str(result_file),
+                        result=None,
+                        stderr_tail="invalid_result_json: expected JSON object",
+                    )
+                parsed = raw_parsed
             return AsyncJobRecord(
                 job_id=job_id,
                 status="completed",

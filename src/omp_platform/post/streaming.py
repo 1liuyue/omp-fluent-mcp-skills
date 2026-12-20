@@ -56,10 +56,11 @@ def sample_vector_rows(values: Any, limit: int) -> dict[str, Any]:
 
     non_finite_count = 0
     cleaned: list[Any] = []
-    if sliced and isinstance(sliced[0], (list, tuple)):
+    if sliced and isinstance(sliced[0], (list, tuple, np.ndarray)):
         for row in sliced:
+            row_iter = row.tolist() if isinstance(row, np.ndarray) else row
             clean_row: list[Any] = []
-            for elem in row:
+            for elem in row_iter:
                 safe_val, is_nf = _sanitize_scalar(elem)
                 if is_nf:
                     non_finite_count += 1

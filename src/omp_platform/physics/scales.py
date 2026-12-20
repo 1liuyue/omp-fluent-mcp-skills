@@ -221,8 +221,17 @@ def compute_gci(
             "e32": e32,
         }
 
+    if e21 == 0.0:
+        return {
+            "mode": "sensitivity_only",
+            "verdict": Verdict.UNKNOWN.value,
+            "reason": "zero_medium_fine_difference",
+            "e21": e21,
+            "e32": e32,
+        }
+
     conv_ratio = e21 / e32
-    if conv_ratio <= 0.0:
+    if conv_ratio < 0.0:
         return {
             "mode": "sensitivity_only",
             "verdict": Verdict.UNKNOWN.value,

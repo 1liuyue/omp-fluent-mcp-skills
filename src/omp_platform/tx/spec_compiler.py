@@ -383,27 +383,29 @@ def reconcile_post_solve(
                 }
             )
         else:
-            obs_yplus = observed_metrics.get("yplus_max")
-            if not _is_finite_number(obs_yplus):
+            obs_yplus_max = observed_metrics.get("yplus_max")
+            obs_yplus_min = observed_metrics.get("yplus_min")
+            missing_max = yplus_max_tol is not None and not _is_finite_number(obs_yplus_max)
+            missing_min = yplus_min_tol is not None and not _is_finite_number(obs_yplus_min)
+            if missing_max or missing_min:
                 matrix.append(
                     {
                         "metric": "yplus",
-                        "observed": obs_yplus,
+                        "observed": {"min": obs_yplus_min, "max": obs_yplus_max},
                         "tolerance": {"min": yplus_min_tol, "max": yplus_max_tol},
                         "verdict": Verdict.UNKNOWN.value,
                     }
                 )
             else:
-                val = float(obs_yplus)
                 ok = True
-                if yplus_max_tol is not None and val > float(yplus_max_tol):
+                if yplus_max_tol is not None and float(obs_yplus_max) > float(yplus_max_tol):
                     ok = False
-                if yplus_min_tol is not None and val < float(yplus_min_tol):
+                if yplus_min_tol is not None and float(obs_yplus_min) < float(yplus_min_tol):
                     ok = False
                 matrix.append(
                     {
                         "metric": "yplus",
-                        "observed": val,
+                        "observed": {"min": obs_yplus_min, "max": obs_yplus_max},
                         "tolerance": {"min": yplus_min_tol, "max": yplus_max_tol},
                         "verdict": MECHANICAL_MAX_VERDICT.value if ok else Verdict.FAIL.value,
                     }

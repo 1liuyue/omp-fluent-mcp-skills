@@ -47,7 +47,26 @@ _FORBIDDEN_MODULES = frozenset(
     }
 )
 
-_FORBIDDEN_CALLS = frozenset({"eval", "exec", "compile", "__import__", "open", "input", "breakpoint"})
+_FORBIDDEN_CALLS = frozenset(
+    {
+        "eval",
+        "exec",
+        "compile",
+        "__import__",
+        "open",
+        "input",
+        "breakpoint",
+        "getattr",
+        "setattr",
+        "delattr",
+        "globals",
+        "locals",
+        "vars",
+        "type",
+        "dir",
+        "memoryview",
+    }
+)
 
 
 class AstSecurityError(ValueError):
@@ -96,3 +115,5 @@ def validate_ast_snippet(source: str) -> None:
                 raise AstSecurityError(f"Forbidden builtin call: {node.func.id}()")
         elif isinstance(node, ast.Attribute) and node.attr.startswith("__") and node.attr.endswith("__"):
             raise AstSecurityError(f"Forbidden dunder attribute access: {node.attr}")
+        elif isinstance(node, ast.Name) and node.id.startswith("__") and node.id.endswith("__"):
+            raise AstSecurityError(f"Forbidden dunder identifier access: {node.id}")
