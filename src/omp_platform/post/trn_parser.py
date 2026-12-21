@@ -90,13 +90,48 @@ def parse_fluent_trn(trn_path: str | Path) -> dict[str, Any]:
         if cont is not None and cont > 10.0:
             divergence_flags.append(f"extreme_continuity_residual:{cont:.4e}")
 
+    net_mass = mass_flux_block.get("Net") if mass_flux_block else None
+    inlet_mass = sum(v for k, v in mass_flux_block.items() if k != "Net" and v > 0.0) if mass_flux_block else 0.0
+    rel_mass_imbalance: float | None = (
+        abs(net_mass) / inlet_mass if (net_mass is not None and inlet_mass > 0.0) else None
+    )
+    if divergence_flags:
+        cont_diag = {
+            "status": "diverged",
+            "rel_mass_imbalance": rel_mass_imbalance,
+            "note": "Extreme continuity residual or solver divergence flags detected.",
+        }
+    elif high_continuity:
+        if rel_mass_imbalance is not None and rel_mass_imbalance <= 1e-3:
+            cont_diag = {
+                "status": "likely_warm_start_scaling_artifact",
+                "rel_mass_imbalance": rel_mass_imbalance,
+                "note": (
+                    "Globally scaled continuity residual > 0.1 while boundary net mass imbalance <= 0.1%; "
+                    "verify monitor steadiness and local residual contour."
+                ),
+            }
+        else:
+            cont_diag = {
+                "status": "unconverged_or_unverified_mass_balance",
+                "rel_mass_imbalance": rel_mass_imbalance,
+                "note": "Continuity residual > 0.1 without confirmed <= 0.1% net mass conservation.",
+            }
+    else:
+        cont_diag = {
+            "status": "ok",
+            "rel_mass_imbalance": rel_mass_imbalance,
+            "note": "No high continuity residual flag detected.",
+        }
+
     return {
         "path": str(path),
         "residual_row_count": residual_row_count,
         "last_coupled_residuals": last_coupled_residuals,
         "last_species_residual": last_species_residual,
         "mass_flux_kg_s": mass_flux_block if mass_flux_block else None,
-        "net_mass_flux_kg_s": mass_flux_block.get("Net") if mass_flux_block else None,
+        "net_mass_flux_kg_s": net_mass,
         "high_continuity_residual": high_continuity,
+        "continuity_diagnostic": cont_diag,
         "divergence_flags": divergence_flags,
     }

@@ -293,6 +293,52 @@ def precheck_transaction(
                         }
                     )
 
+    # 4. High-frequency Fluent 24.2 API pitfall guards (deterministic, zero memory lookup needed)
+    rake_pts = patch.get("rake_points", patch.get("number_of_points"))
+    if rake_pts is not None:
+        if not _is_finite_number(rake_pts) or int(rake_pts) < 2 or int(rake_pts) > 1000:
+            suggested = 1000 if (_is_finite_number(rake_pts) and int(rake_pts) > 1000) else 2
+            rep = {
+                "pitfall_id": "PF-RAKE-POINTS-LIMIT-1000",
+                "field": "number_of_points",
+                "current_value": rake_pts,
+                "suggested_value": suggested,
+                "reason": "Fluent rake number_of_points must be within [2, 1000].",
+            }
+            repairs.append(rep)
+            checks.append({"check": "rake_points_limit", "verdict": Verdict.BLOCKED.value, "repair": rep})
+
+    if str(patch.get("boundary_type", "")).strip().lower() == "pressure-outlet" and "species_mass_fraction" in patch:
+        rep = {
+            "pitfall_id": "PF-OUTLET-BACKFLOW-SPECIES",
+            "field": "species_mass_fraction",
+            "suggested_field": "backflow_species_mass_fraction",
+            "reason": "Pressure-outlet uses backflow_species_mass_fraction instead of species_mass_fraction.",
+        }
+        repairs.append(rep)
+        checks.append({"check": "outlet_backflow_species_key", "verdict": Verdict.BLOCKED.value, "repair": rep})
+
+    if "tliquidus" in patch:
+        rep = {
+            "pitfall_id": "PF-SOLIDIFICATION-TYPO-DELH",
+            "field": "tliquidus",
+            "suggested_field": "tliqidus",
+            "reason": "Fluent solidification liquidus key is spelled 'tliqidus' (missing second 'u').",
+        }
+        repairs.append(rep)
+        checks.append({"check": "solidification_key_spelling", "verdict": Verdict.BLOCKED.value, "repair": rep})
+
+    if patch.get("species_transport") is True and str(patch.get("mixture_density_option", "")).strip().lower() == "constant":
+        rep = {
+            "pitfall_id": "PF-SPECIES-MIXTURE-DENSITY",
+            "field": "mixture_density_option",
+            "current_value": "constant",
+            "suggested_value": "volume-weighted-mixing-law",
+            "reason": "With species-transport enabled in Fluent 24.2 SP0, mixture-template density cannot stay 'constant'.",
+        }
+        repairs.append(rep)
+        checks.append({"check": "species_mixture_density_option", "verdict": Verdict.BLOCKED.value, "repair": rep})
+
     verdicts = [item["verdict"] for item in checks]
     if Verdict.BLOCKED.value in verdicts or Verdict.FAIL.value in verdicts:
         overall = Verdict.BLOCKED

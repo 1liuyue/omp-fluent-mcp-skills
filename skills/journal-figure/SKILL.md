@@ -22,10 +22,10 @@ description: 科研级单图与通用组合图制作、PyVista/ParaView 双后�
 
 ## Execution workflow
 
-1. **明确图件契约**：确认单图或 9 类通用组合图模板（如 `geometry_locator_sections`、`multi_branch_shared_colorbar`）、SI 单位、感知均匀色标（如 `viridis`/`cividis`）与出版预设。
-2. **数据与渲染分离**：所有定量均值（面积加权/质量流量加权）严格基于原始网格数据计算，禁止为视觉平滑篡改极值。
-3. **离线双后端渲染**：切至 `L5 (deliver)` 后调用 `figure_render(run_dir=..., figure_id=..., backend="auto")`，同时输出 `figure_manifest.json` 绑定 `data_sha256`、`recipe_sha256`、`image_sha256`。
-4. **4-Pass 确定性与目视审计**：调用 `figure_audit(...)` 核查 ROI 有效覆盖、全白/全黑/单色异常、文本 bbox 碰撞与共享色标端点覆盖，并人工目视复核。
+1. **明确图件契约**：确认单图或 9 类通用组合图模板（如 `geometry_locator_sections`、`multi_branch_shared_colorbar`）、SI 单位、感知均匀色标（如 `viridis`/`cividis`）与出版预设；色标须满足 `colorbar_policy`（等距、统一小数位、零截断、诚实对数标签）。
+2. **数据与渲染分离（硬防错）**：所有定量均值（面积加权/质量流量加权）严格基于原始网格数据计算，禁止为视觉平滑篡改极值；Matplotlib `quiver` 配合反转坐标轴时禁用 `angles='uv'`（改用 `angles='xy'` 防箭头反向）；3D/2D 切片须焊缝合并重复顶点，防止分区接缝出现伪黑框。
+3. **离线双后端渲染**：切至 `L5 (deliver)` 后调用 `figure_render(run_dir=..., figure_id=..., backend="auto")`，同时输出 `figure_manifest.json` 绑定 `data_sha256`、`recipe_sha256`、`image_sha256`、`pdf_sha256`。
+4. **4-Pass 确定性与目视审计**：调用 `figure_audit(...)` 与 `check_colorbar_ticks(...)` 核查 ROI 有效覆盖、全白/全黑/单色异常、文本 bbox 碰撞与共享色标端点覆盖，并人工目视复核。
 
 ## Failure handling
 

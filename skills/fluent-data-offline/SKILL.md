@@ -22,7 +22,7 @@ description: 零许可离线 Fluent 几何/网格/场数据巡检、内存安全
 
 1. **只读巡检运行台账**：调用 `case_inspect(run_dir=..., verify_hashes=True)` 获取阶段文件统计、Run DAG 血缘与终产实时 SHA-256。
 2. **几何与网格离线审计**：调用 `geometry_audit(step_path=...)` 检出非 ASCII 隐患；调用 `mesh_audit(h5_path=...)` 读取 `bbox_raw` 与 `coord_unit`（未确认单位一律保持 `unknown`）。
-3. **内存安全场采样与归约**：调用 `field_extract(values=..., sample_limit=5)` 获取不截断矢量分量的采样与分块 `finite_stats`（诚实报告 `nan_count`/`inf_count`）。
+3. **内存安全场采样与 CFF/日志硬防错**：调用 `field_extract(values=..., sample_limit=5)` 获取不截断矢量分量的采样与分块 `finite_stats`（诚实报告 `nan_count`/`inf_count`）；离线读 HDF5 多片面场/壁面 `y+`/2D `SV_Y` 与 Windows GBK `.trn` 日志必须使用 `omp_platform.post` 专用函数（`read_cff_face_field_merged`、`extract_wall_yplus_stats`、`read_cff_sv_y`、`parse_fluent_trn`），禁止裸用 `vtkFLUENTCFFReader` 读 2D `SV_Y` 或仅读单片面场。
 4. **物理对账与验证**：调用 `flux_audit(...)` 与 `validation_audit(mode="yplus"|"gci"|"field_coverage", ...)` 输出机械裁决。
 
 ## Failure handling

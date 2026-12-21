@@ -29,6 +29,10 @@ def operating_scales(
     target_yplus: float = 1.0,
     turbulence_intensity: float = 0.05,
     length_scale_ratio: float = 0.07,
+    delta_density_kg_m3: float | None = None,
+    gravity_m_s2: float = 9.81,
+    specific_heat_j_kg_k: float | None = None,
+    thermal_conductivity_w_m_k: float | None = None,
 ) -> dict[str, Any]:
     """Compute dimensionless numbers, boundary-layer scales, and inlet turbulence estimates."""
     u = _require_positive_finite("velocity_m_s", velocity_m_s)
@@ -49,6 +53,30 @@ def operating_scales(
         area = _require_positive_finite("area_m2", area_m2)
         mass_flow = rho * area * u
 
+    # Optional buoyancy Richardson number (Ri = g * |delta_rho| * L / (rho * u^2))
+    richardson: float | None = None
+    buoyancy_significant: bool | None = None
+    buoyancy_regime: str | None = None
+    if delta_density_kg_m3 is not None:
+        if isinstance(delta_density_kg_m3, bool) or not isinstance(delta_density_kg_m3, (int, float)) or not math.isfinite(float(delta_density_kg_m3)):
+            raise ValueError(f"delta_density_kg_m3 must be a finite number, got {delta_density_kg_m3!r}")
+        g_val = _require_positive_finite("gravity_m_s2", gravity_m_s2)
+        richardson = g_val * abs(float(delta_density_kg_m3)) * l_char / (rho * u * u)
+        buoyancy_significant = richardson >= 0.05
+        if richardson < 0.05:
+            buoyancy_regime = "forced_convection"
+        elif richardson <= 10.0:
+            buoyancy_regime = "mixed_convection"
+        else:
+            buoyancy_regime = "buoyancy_dominated"
+
+    # Optional Prandtl number (Pr = mu * cp / k)
+    prandtl: float | None = None
+    if specific_heat_j_kg_k is not None and thermal_conductivity_w_m_k is not None:
+        cp_val = _require_positive_finite("specific_heat_j_kg_k", specific_heat_j_kg_k)
+        k_val = _require_positive_finite("thermal_conductivity_w_m_k", thermal_conductivity_w_m_k)
+        prandtl = mu * cp_val / k_val
+
     # Schlichting turbulent flat-plate estimate for initial boundary-layer sizing
     cf = 0.058 * (reynolds ** -0.2)
     tau_w = 0.5 * cf * rho * u * u
@@ -63,7 +91,7 @@ def operating_scales(
     epsilon_inlet = (c_mu ** 0.75) * (k_inlet ** 1.5) / l_turb
     omega_inlet = math.sqrt(k_inlet) / ((c_mu ** 0.25) * l_turb)
 
-    return {
+    out: dict[str, Any] = {
         "reynolds": reynolds,
         "mach": mach,
         "compressible_warning": mach >= 0.3,
@@ -77,6 +105,13 @@ def operating_scales(
         "inlet_epsilon_m2_s3": epsilon_inlet,
         "inlet_omega_1_s": omega_inlet,
     }
+    if richardson is not None:
+        out["richardson"] = richardson
+        out["buoyancy_significant"] = buoyancy_significant
+        out["buoyancy_regime"] = buoyancy_regime
+    if prandtl is not None:
+        out["prandtl"] = prandtl
+    return out
 
 
 def audit_yplus(
@@ -425,4 +460,78 @@ def compare_field_coverage(
         "planned_count": len(planned_list),
         "matched_count": len(items),
         "items": items,
+    }
+
+
+def evaluate_velocity_profile_validation(
+    simulated: Any,
+    observed: Any,
+    *,
+    denominator_mode: str = "range",
+    max_nrmse: float = 0.10,
+    max_mae: float | None = None,
+) -> dict[str, Any]:
+    """Evaluate 1D/profile CFD vs experimental validation using ASME V&V 20 amplitude metrics.
+
+    Uses RMSE, MAE, max_abs_error, and NRMSE (with explicit denominator) as primary gates;
+    Pearson r is reported strictly as an auxiliary shape indicator and never passes alone.
+    """
+    if denominator_mode not in {"range", "mean_abs", "rms"}:
+        raise ValueError(f"Unsupported denominator_mode: {denominator_mode!r}")
+
+    sim = np.asarray(simulated, dtype=np.float64).reshape(-1)
+    obs = np.asarray(observed, dtype=np.float64).reshape(-1)
+    if sim.size == 0 or obs.size == 0 or sim.size != obs.size:
+        return {
+            "verdict": Verdict.UNKNOWN.value,
+            "reason": "empty_or_mismatched_lengths",
+            "count": int(min(sim.size, obs.size)),
+        }
+    if not (np.all(np.isfinite(sim)) and np.all(np.isfinite(obs))):
+        return {
+            "verdict": Verdict.FAIL.value,
+            "reason": "non_finite_values",
+            "count": int(sim.size),
+        }
+
+    diff = sim - obs
+    rmse = float(np.sqrt(np.mean(diff * diff)))
+    mae = float(np.mean(np.abs(diff)))
+    max_abs = float(np.max(np.abs(diff)))
+    mean_bias = float(np.mean(diff))
+
+    if denominator_mode == "range":
+        denom = float(np.max(obs) - np.min(obs))
+    elif denominator_mode == "mean_abs":
+        denom = float(np.mean(np.abs(obs)))
+    else:
+        denom = float(np.sqrt(np.mean(obs * obs)))
+
+    nrmse: float | None = rmse / denom if denom > 1e-12 else None
+
+    pearson_r: float | None = None
+    if sim.size >= 2 and float(np.std(sim)) > 0.0 and float(np.std(obs)) > 0.0:
+        pearson_r = float(np.corrcoef(sim, obs)[0, 1])
+
+    failures: list[str] = []
+    if nrmse is None:
+        failures.append("near_zero_denominator")
+    elif nrmse > float(max_nrmse):
+        failures.append("nrmse_exceeds_tolerance")
+    if max_mae is not None and mae > float(max_mae):
+        failures.append("mae_exceeds_tolerance")
+
+    verdict = Verdict.FAIL if failures else MECHANICAL_MAX_VERDICT
+    return {
+        "verdict": verdict.value,
+        "count": int(sim.size),
+        "rmse": rmse,
+        "mae": mae,
+        "max_abs_error": max_abs,
+        "mean_bias": mean_bias,
+        "denominator_mode": denominator_mode,
+        "denominator_value": denom,
+        "nrmse": nrmse,
+        "pearson_r_auxiliary": pearson_r,
+        "failures": failures,
     }

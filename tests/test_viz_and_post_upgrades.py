@@ -203,6 +203,7 @@ class TestVizAndPostUpgrades(unittest.TestCase):
             self.assertAlmostEqual(parsed["last_species_residual"]["values"]["sf6"], 5.7428e-7)
             self.assertAlmostEqual(parsed["net_mass_flux_kg_s"], -0.020049)
             self.assertTrue(parsed["high_continuity_residual"])
+            self.assertEqual(parsed["continuity_diagnostic"]["status"], "likely_warm_start_scaling_artifact")
             self.assertEqual(parsed["divergence_flags"], [])
 
     def test_step_audit_flags_brep_with_voids(self) -> None:
@@ -307,6 +308,60 @@ class TestVizAndPostUpgrades(unittest.TestCase):
             with_fig_bad = check_report_sync(run_dir, manifest_path=manifest)
             self.assertEqual(with_fig_bad["status"], "stale")
             self.assertTrue(any(e["section"] == "figure_hashes" for e in with_fig_bad["sync_errors"]))
+
+    def test_stage2_code_distilled_scales_profile_trn_and_pitfall_guards(self) -> None:
+        from omp_platform.physics import evaluate_velocity_profile_validation, operating_scales
+        from omp_platform.tx import precheck_transaction
+
+        # 1. operating_scales Ri and Pr
+        sc = operating_scales(
+            velocity_m_s=2.0,
+            length_m=1.0,
+            density_kg_m3=1.2,
+            viscosity_pa_s=1.8e-5,
+            delta_density_kg_m3=0.5,
+            specific_heat_j_kg_k=1005.0,
+            thermal_conductivity_w_m_k=0.026,
+        )
+        self.assertGreater(sc["richardson"], 0.05)
+        self.assertTrue(sc["buoyancy_significant"])
+        self.assertEqual(sc["buoyancy_regime"], "mixed_convection")
+        self.assertAlmostEqual(sc["prandtl"], 1.8e-5 * 1005.0 / 0.026, places=5)
+
+        # 2. Velocity profile validation rejects perfect Pearson r=1.0 with 30% amplitude bias
+        obs = [1.0, 2.0, 3.0, 4.0, 5.0]
+        sim_biased = [v * 1.3 for v in obs]
+        v_bad = evaluate_velocity_profile_validation(sim_biased, obs, denominator_mode="mean_abs", max_nrmse=0.10)
+        self.assertAlmostEqual(v_bad["pearson_r_auxiliary"], 1.0, places=6)
+        self.assertEqual(v_bad["verdict"], Verdict.FAIL.value)
+        self.assertIn("nrmse_exceeds_tolerance", v_bad["failures"])
+
+        v_ok = evaluate_velocity_profile_validation([1.02, 1.98, 3.01, 3.99, 5.03], obs, max_nrmse=0.05)
+        self.assertEqual(v_ok["verdict"], Verdict.EVIDENCE_COMPLETE.value)
+
+        # 3. Pitfall precheck guards in precheck_transaction
+        pre = precheck_transaction(
+            {"regime": {"turbulent": True}},
+            {
+                "number_of_points": 2000,
+                "boundary_type": "pressure-outlet",
+                "species_mass_fraction": 0.0,
+                "tliquidus": 933.0,
+                "species_transport": True,
+                "mixture_density_option": "constant",
+            },
+        )
+        self.assertEqual(pre["overall_verdict"], Verdict.BLOCKED.value)
+        pids = {r["pitfall_id"] for r in pre["repairs"]}
+        self.assertEqual(
+            pids,
+            {
+                "PF-RAKE-POINTS-LIMIT-1000",
+                "PF-OUTLET-BACKFLOW-SPECIES",
+                "PF-SOLIDIFICATION-TYPO-DELH",
+                "PF-SPECIES-MIXTURE-DENSITY",
+            },
+        )
 
 
 if __name__ == "__main__":

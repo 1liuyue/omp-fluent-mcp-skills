@@ -14,7 +14,9 @@ build/
 # Machine-local configs & secrets (never commit)
 .mcp.json
 .vscode/mcp.json
+.omp/mcp.json
 .omp/config.yml
+.agents/skills/
 *.local.yml
 *.local.toml
 
