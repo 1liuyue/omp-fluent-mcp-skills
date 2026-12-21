@@ -194,14 +194,14 @@ class TestP4Mcp29ToolsAndProfile(unittest.TestCase):
             self.assertNotIn("kwargs", sig.parameters)
 
     def test_mcp_v2_server_tools_legacy_client_and_skills_delivery(self) -> None:
+        import contextlib
+        import io
         import warnings
-        import anyio
-        from mcp.client import Client
-        from mcp.extensions.skills.client import SkillsClient, SkillsClientExtension
-        from pyfluent_mcp_compat.server import build_mcp_app
-        from pyfluent_mcp_compat.skills_ext import resolve_default_skills_root
 
-        # 1. Bundled skills take precedence over repo skills when present
+        from pyfluent_mcp_compat.server import build_mcp_app
+        from pyfluent_mcp_compat.skills_ext import build_skills_extensions, resolve_default_skills_root
+
+        # 1. Bundled skills take precedence over repo skills when present; missing dir warns on stderr
         with tempfile.TemporaryDirectory() as tmp:
             troot = Path(tmp)
             bundled = troot / "_bundled_skills"
@@ -210,6 +210,23 @@ class TestP4Mcp29ToolsAndProfile(unittest.TestCase):
             repo_sk.mkdir()
             self.assertEqual(resolve_default_skills_root(bundled_root=bundled, repo_root=repo_sk), bundled)
             self.assertEqual(resolve_default_skills_root(bundled_root=troot / "missing", repo_root=repo_sk), repo_sk)
+
+            err_buf = io.StringIO()
+            with contextlib.redirect_stderr(err_buf):
+                exts = build_skills_extensions(troot / "does-not-exist")
+            self.assertEqual(exts, [])
+            self.assertIn("WARNING: skills directory not found", err_buf.getvalue())
+
+        try:
+            import anyio
+            from mcp.client import Client
+            from mcp.extensions.skills.client import SkillsClient, SkillsClientExtension
+        except ImportError as exc:
+            self.skipTest(
+                'MCP Python SDK v2.4+ with [skills] extra not installed '
+                '(install via `pip install "mcp[skills]>=2.4,<3"`): '
+                f"{exc}"
+            )
 
         # 2. Building MCPServer with 29 tools emits zero deprecation warnings
         srv = OmpMcpServer(backend_mode="fake")

@@ -6,6 +6,7 @@ so future upstream SDK changes require updating only one file.
 from __future__ import annotations
 
 import importlib.resources
+import sys
 from pathlib import Path
 from typing import Any
 
@@ -36,10 +37,16 @@ def resolve_default_skills_root(
 def build_skills_extensions(skills_root: str | Path | None = None) -> list[Any]:
     """Build the ``extensions`` list for ``MCPServer`` using the provisional Skills extension.
 
-    Returns an empty list if no skills directory can be resolved so the server still starts cleanly.
+    Logs a warning to ``stderr`` and returns an empty list if no skills directory can be resolved
+    so operators can diagnose missing skills while the server still starts cleanly.
     """
     resolved = Path(skills_root).resolve() if skills_root is not None else resolve_default_skills_root()
     if resolved is None or not resolved.is_dir():
+        print(
+            f"[omp-fluent] WARNING: skills directory not found ({resolved}); "
+            "starting MCPServer without the Skills extension.",
+            file=sys.stderr,
+        )
         return []
 
     from mcp.extensions.skills.server import Skills  # type: ignore[import-not-found]
