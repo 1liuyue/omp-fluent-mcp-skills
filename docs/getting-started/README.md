@@ -49,15 +49,27 @@
 | `approval_token_expired` | 带外审批令牌超过有效期（默认 1 小时） | 重新生成一次审批令牌再在终端执行 |
 | `empty_figure_file` / `all_white_image` | 导出的图片是空的或全白占位图 | 检查后处理视口/数据路径，重新渲染并复核 |
 
-### 常用 CLI 命令速查卡（5 分钟对照表）
+### 不懂命令也能用：95% 的事直接复制这句话给 AI
 
-绝大多数时候你只需要在聊天框里指挥 AI；只有遇到**人工带外审批**、**异常解锁**或**离线自检**时，才需要在自己电脑的终端执行下面这几条命令：
+**平时完全不用自己敲命令！** 只要不是“最终人工拍板/解锁”，都直接把下面对应的一句话发给 AI 助手就行：
 
-| 场景 | 终端命令模板 |
+| 遇到的情况或想做的事 | 直接复制发给 AI |
 | --- | --- |
-| 初始化一个新工程目录 | `omp-fluent init-project <projects根目录> <工程slug> --title "<工程标题>"` |
-| 冻结规格并新建一次运行 | `omp-fluent init-run --project-dir <工程目录> --run-id <运行编号> --decision "<本次运行目的>"` |
-| 批准 AI 的写操作授权申请 | `omp-fluent grant approve <运行目录> --nonce <challenge_nonce> --grantor <你的名字>` |
-| 异常中断后解除 `unknown-interrupted` 锁 | `omp-fluent recover-tx <运行目录> --tx <tx_id> --resolution rollback-verified --operator <你的名字>` |
-| 放行阶段门禁（如 `pre_solve`） | `omp-fluent gate approve <运行目录> --gate <门禁名> --verdict PASS --reviewer <你的名字> --reason "<放行理由>"` |
-| 零许可跑全套静态护栏 + 单元测试 | `python scripts/verify_release_gates.py --suite A` |
+| 想新建工程或新建一次运行 | `请帮我新建一个仿真项目/运行，项目名称叫【...】，不用我敲命令，建好后告诉我结果。` |
+| 报错红字看不懂（如 `spec_snapshot_tampered`） | `我看到下面这段报错，我不是计算机专业，请用大白话告诉我发生了什么、该怎么办，能自动修的直接帮我修好：【粘贴报错】` |
+| 提示 `stale_preview`（预览过期） | `刚才提示预览过期了，请重新帮我做一次干跑预览再提交，并告诉我预览里改了什么。` |
+| 提示 `empty_figure_file` / `all_white_image`（图是空的/全白） | `刚才生成的图片是空的或全白的，请帮我检查数据路径和绘图视角后重新渲染，再自检一遍告诉我结果。` |
+| 想不花 Fluent 许可证自检项目有没有坏 | `请帮我运行一次零许可全量自检（Suite A），然后用大白话告诉我是不是全部通过了。` |
+
+### 唯一需要你本人“在黑框框里粘贴回车”的 3 件事
+
+为了防止 AI 越权误删或误改重要结果，系统只保留了 **3 个必须由你本人确认** 的最后防线（**切到求解模式 `switch_to_solver` 已无需人工授权**）。
+**你也不用自己记或拼命令**——只需让 AI 把“已经填好真实路径和编号”的完整命令发给你，然后：
+1. 在 Windows 上按键盘 **`Win + X`** → 点击 **“终端”**（或 **PowerShell**）打开黑框框；
+2. 原样**粘贴** AI 给你的那一行命令，按**回车**即可。
+
+| 这 3 个动作是什么 | AI 应该给你生成什么样的命令（供核对） |
+| --- | --- |
+| **批准写操作授权**（`permission_denied`） | `omp-fluent grant approve <真实运行目录> --nonce <真实授权码> --grantor <你的名字>` |
+| **断电/卡死后解锁**（`unknown-interrupted`） | `omp-fluent recover-tx <真实运行目录> --tx <真实事务ID> --resolution rollback-verified --operator <你的名字>` |
+| **最终人工拍板放行门禁**（如 `pre_solve`） | `omp-fluent gate approve <真实运行目录> --gate <门禁名> --verdict PASS --reviewer <你的名字> --reason "<理由>"` |

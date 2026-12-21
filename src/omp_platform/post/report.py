@@ -5,6 +5,7 @@ import re
 from pathlib import Path
 from typing import Any
 
+from ..security import atomic_write_text
 from ..store import RunStore
 from ..verdicts import MECHANICAL_MAX_VERDICT, Verdict
 from ..viz.audit import audit_report_figure_hashes
@@ -59,7 +60,7 @@ def _render_sections(store: RunStore, *, exclude_self_report: bool = False) -> t
         overall = Verdict.BLOCKED
     elif any(g["verdict"] == Verdict.FAIL.value for g in gates):
         overall = Verdict.FAIL
-    elif all(g["verdict"] in {Verdict.EVIDENCE_COMPLETE.value, Verdict.PASS.value} for g in gates):
+    elif gates and all(g["verdict"] in {Verdict.EVIDENCE_COMPLETE.value, Verdict.PASS.value} for g in gates):
         overall = MECHANICAL_MAX_VERDICT
     else:
         overall = Verdict.UNKNOWN
@@ -135,8 +136,7 @@ def build_offline_report(run_dir: str | Path) -> dict[str, Any]:
     ]
 
     report_path = store.run_dir / "result" / "report.md"
-    report_path.parent.mkdir(parents=True, exist_ok=True)
-    report_path.write_text("\n".join(lines), encoding="utf-8", newline="\n")
+    atomic_write_text(report_path, "\n".join(lines))
     art = store.register_artifact(path=report_path, role="report", producer="omp_platform.post.report")
     return {
         "status": "ok",
@@ -169,7 +169,7 @@ def check_report_sync(
     found = {m.group("name"): m.group("body") for m in _SECTION_RE.finditer(text)}
 
     sync_errors: list[dict[str, str]] = []
-    for name in ("gates", "transactions", "artifacts"):
+    for name in ("gates", "transactions", "artifacts", "recovery"):
         if name not in found:
             sync_errors.append({"section": name, "reason": "missing_auto_sync_marker"})
         elif name != "artifacts" and found[name] != expected[name]:
@@ -181,9 +181,6 @@ def check_report_sync(
                 got_norm = "- None registered yet."
             if got_norm != expected[name]:
                 sync_errors.append({"section": name, "reason": "content_drift_from_state_db"})
-
-    if "recovery" in found and found["recovery"] != expected["recovery"]:
-        sync_errors.append({"section": "recovery", "reason": "content_drift_from_state_db"})
 
     verdict_marker = f"**Mechanical Overall Verdict**: `{overall.value}`"
     if verdict_marker not in text:

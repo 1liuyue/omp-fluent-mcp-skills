@@ -4,6 +4,7 @@ from __future__ import annotations
 import hashlib
 import hmac
 import json
+import math
 import os
 import sys
 import time
@@ -65,8 +66,27 @@ def verify_oob_approval(
     secret = os.environ.get("OMP_FLUENT_APPROVAL_SECRET", "").strip()
     if secret:
         if issued_at is not None:
+            if (
+                isinstance(max_age_seconds, bool)
+                or not isinstance(max_age_seconds, (int, float))
+                or not math.isfinite(float(max_age_seconds))
+                or float(max_age_seconds) <= 0.0
+            ):
+                raise OobAuthError(
+                    "invalid_approval_window",
+                    f"Approval max_age_seconds must be a positive finite number, got {max_age_seconds!r}.",
+                )
+            if (
+                isinstance(issued_at, bool)
+                or not isinstance(issued_at, (int, float))
+                or not math.isfinite(float(issued_at))
+            ):
+                raise OobAuthError(
+                    "invalid_approval_timestamp",
+                    f"Approval token issued_at for {action} ({target_id}) must be a finite numeric timestamp.",
+                )
             age_s = time.time() - float(issued_at)
-            if age_s > max_age_seconds or age_s < -60:
+            if not math.isfinite(age_s) or age_s > float(max_age_seconds) or age_s < -60.0:
                 raise OobAuthError(
                     "approval_token_expired",
                     (

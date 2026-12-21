@@ -54,7 +54,7 @@ AI 明确告诉你“安装完成，没有冲突报错”，就可以进入下�
 ## 步骤 1.2：让 AI 自动寻找本机软件并保存本机设置
 
 ### 1. 目的
-让 AI 自动去扫描你电脑上有没有装 Ansys Fluent、ParaView（专业三维画图软件）或 FreeCAD（免费三维建模软件），把它们的位置记在本机配置文件里，以后每次仿真就不用再手动找了。
+让 AI 自动去扫描你电脑上有没有装 Ansys Fluent、ParaView（专业三维画图软件）或 FreeCAD（免费三维建模软件），把它们的位置记在本机配置文件里，以后每次仿真就不用再手动找了。**你不用自己找安装文件夹，也不用自己敲命令——直接复制下面的方框发给 AI 即可。**
 
 ### 2. 给 AI 的 Prompt
 ```text
@@ -67,7 +67,7 @@ AI 明确告诉你“安装完成，没有冲突报错”，就可以进入下�
 
 请你完成以下操作：
 1. **不要只检查 PATH 或 config.toml！** 请主动扫描常见安装根目录（例如 `C:\Program Files`、`C:\Program Files (x86)`、`D:\Program Files`、`D:\Tools`、`D:\software`、`E:\` 及 `AppData\Local`/`Roaming`）查找 `fluent.exe`、`pvpython.exe`、`freecadcmd.exe` 和 `gmsh.exe`（注意：Gmsh 常随 FreeCAD 一同附带在 `<FreeCAD>\bin\` 下）。
-2. 先用“预览模式（`omp-fluent config --dry-run`）”把准备保存的配置展示给我看，确认不会泄露我的许可证信息或密码。
+2. 先用“预览模式（`omp-fluent config --dry-run`）”用大白话把准备保存的配置展示给我看，确认不会泄露我的许可证信息或密码。
 3. 确认安全后，把本机配置写入我电脑专属的 `config.toml`（位于 `%APPDATA%\omp-fluent\config.toml`，不要写进 Git 仓库里）：
    - `omp-fluent config --ansys-root "<ANSYS v242 目录>" --license-file "<端口@主机>" --pvpython "<ParaView>\bin\pvpython.exe" --freecad-exe "<FreeCAD>\bin\freecadcmd.exe"`
 4. 运行一次环境体检（`omp-fluent doctor --json`）与渲染后端探测，用大白话做成表格发给我：哪些软件“已就绪”，哪些软件“未安装（可选）”。
@@ -126,7 +126,8 @@ AI 发来一份清晰的软件就绪表格，且核心离线工具显示正常�
 - AI 会汇报：**6 个离线演示全部通过**、**全部基础检查与测试通过**。
 
 ### 4. 常见排障
-- 如果提示某项离线测试失败，直接把 AI 的报错贴回给它并说：“请帮我排查刚才这项失败的原因，不要改动我的全局环境”。
+- 如果提示某项离线测试失败，直接复制这句话连同报错发给 AI：
+  > `我不是计算机专业，看不懂刚才这段体检报错。请用大白话告诉我哪一项没通过、是什么原因，并帮我直接修好（不要改动我的全局环境）。`
 
 ### 5. 进入下一步前提
 离线演示和全项目自检全部通过 → 恭喜！点击进入 **[第二步：安装并连接 AI 助手（OMP）](02-omp-agent.md)**。

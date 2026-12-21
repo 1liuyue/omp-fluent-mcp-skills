@@ -117,17 +117,19 @@ def resolve_confined_path(
 def atomic_write_text(path: str | Path, content: str, *, encoding: str = "utf-8") -> Path:
     """Atomically write UTF-8 text via a unique temp file + fsync + os.replace."""
     target = Path(path)
+    if _is_reparse_or_symlink(target):
+        raise PathSecurityError(f"Refusing to overwrite symlink/junction target: {target}")
     target.parent.mkdir(parents=True, exist_ok=True)
     fd, tmp_name = tempfile.mkstemp(prefix=f".{target.name}.", suffix=".tmp", dir=target.parent)
+    tmp_path = Path(tmp_name)
     try:
         with os.fdopen(fd, "w", encoding=encoding, newline="\n") as handle:
             handle.write(content)
             handle.flush()
             os.fsync(handle.fileno())
-        os.replace(tmp_name, target)
+        os.replace(tmp_path, target)
     except BaseException:
-        if os.path.exists(tmp_name):
-            os.unlink(tmp_name)
+        tmp_path.unlink(missing_ok=True)
         raise
     return target
 
