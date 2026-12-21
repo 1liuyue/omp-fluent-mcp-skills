@@ -1,4 +1,4 @@
-"""Zero-license Fluent transcript (.trn) parser for residuals, mass flux balance, and divergence flags."""
+"""Zero-license Fluent transcript (.trn) parser for residuals, mass flux balance, pathology, and divergence flags."""
 from __future__ import annotations
 
 import re
@@ -7,14 +7,24 @@ from typing import Any
 
 _HEADER_RE = re.compile(r"^\s*iter\s+(.+?)\s+time/iter\s*$")
 _NUM_RE = re.compile(r"^[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?$")
+_MASS_HEADER_RE = re.compile(r"Mass Flow Rate(?:\s*\[([^\]]+)\])?", re.IGNORECASE)
 _MASS_ROW_RE = re.compile(r"^\s*([A-Za-z0-9_.:/-]+)\s+([+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?)\s*$")
+_COUPLED_FLOW_COLS = frozenset({"continuity", "x-velocity", "y-velocity", "z-velocity", "velocity"})
+
+_PATHOLOGY_PATTERNS: tuple[tuple[str, str], ...] = (
+    ("reversed_flow", "reversed flow"),
+    ("turbulent_viscosity_limited", "turbulent viscosity limited"),
+    ("temperature_limited", "temperature limited"),
+    ("pressure_limited", "pressure limited"),
+)
 
 
 def parse_fluent_trn(trn_path: str | Path) -> dict[str, Any]:
-    """Parse a Fluent `.trn` transcript into structured residual, mass flux, and divergence evidence.
+    """Parse a Fluent `.trn` transcript into structured residual, mass flux, pathology, and divergence evidence.
 
-    Distinguishes coupled multi-equation residual rows (e.g. continuity + velocities + turbulence)
-    from frozen-flow single-equation rows (e.g. species-only polish).
+    Distinguishes coupled multi-equation residual rows (including 3-column 2D laminar
+    ``continuity x-velocity y-velocity`` as well as 3D/turbulent/thermal sets)
+    from frozen-flow single/dual-equation rows (e.g. species-only polish).
     """
     path = Path(trn_path).resolve()
     if not path.is_file():
@@ -24,15 +34,27 @@ def parse_fluent_trn(trn_path: str | Path) -> dict[str, Any]:
     last_coupled_residuals: dict[str, Any] | None = None
     last_species_residual: dict[str, Any] | None = None
     mass_flux_block: dict[str, float] = {}
+    mass_flux_unit: str | None = None
     in_mass_block = False
     current_mass_block: dict[str, float] = {}
     divergence_flags: list[str] = []
+    pathology_counts: dict[str, int] = {}
+    pathology_samples: dict[str, str] = {}
     residual_row_count = 0
 
     for line in path.read_text(encoding="utf-8", errors="replace").splitlines():
         low = line.lower()
-        if "floating point exception" in low or "divergence detected" in low:
+        if (
+            "floating point exception" in low
+            or "divergence detected" in low
+            or "amg solver: divergence" in low
+        ):
             divergence_flags.append(line.strip()[:120])
+
+        for p_key, p_needle in _PATHOLOGY_PATTERNS:
+            if p_needle in low:
+                pathology_counts[p_key] = pathology_counts.get(p_key, 0) + 1
+                pathology_samples.setdefault(p_key, line.strip()[:120])
 
         mh = _HEADER_RE.match(line)
         if mh:
@@ -54,17 +76,21 @@ def parse_fluent_trn(trn_path: str | Path) -> dict[str, Any]:
                 if ok:
                     residual_row_count += 1
                     record = {"iter": iter_no, "columns": list(current_cols), "values": vals}
-                    if len(current_cols) >= 4:
+                    col_set = {c.lower() for c in current_cols}
+                    is_coupled = len(current_cols) >= 4 or (
+                        len(current_cols) >= 3 and bool(col_set & _COUPLED_FLOW_COLS)
+                    )
+                    if is_coupled:
                         last_coupled_residuals = record
-                    elif len(current_cols) == 1:
-                        last_species_residual = record
-                    elif len(current_cols) == 2:
+                    else:
                         last_species_residual = record
 
-        # Parse Mass Flow Rate table blocks
-        if "Mass Flow Rate" in line and "[kg/s]" in line:
+        # Parse Mass Flow Rate table blocks (supports [kg/s], [g/s], [lbm/s], etc.)
+        m_hdr = _MASS_HEADER_RE.search(line)
+        if m_hdr and ("[" in line or line.strip().lower().startswith("mass flow rate")):
             in_mass_block = True
             current_mass_block = {}
+            mass_flux_unit = m_hdr.group(1).strip() if m_hdr.group(1) else "kg/s"
             continue
         if in_mass_block:
             if line.strip().startswith("----"):
@@ -124,14 +150,21 @@ def parse_fluent_trn(trn_path: str | Path) -> dict[str, Any]:
             "note": "No high continuity residual flag detected.",
         }
 
+    pathology_warnings = {
+        k: {"count": pathology_counts[k], "sample": pathology_samples[k]}
+        for k in sorted(pathology_counts.keys())
+    }
+
     return {
         "path": str(path),
         "residual_row_count": residual_row_count,
         "last_coupled_residuals": last_coupled_residuals,
         "last_species_residual": last_species_residual,
         "mass_flux_kg_s": mass_flux_block if mass_flux_block else None,
+        "mass_flux_unit": mass_flux_unit if mass_flux_block else None,
         "net_mass_flux_kg_s": net_mass,
         "high_continuity_residual": high_continuity,
         "continuity_diagnostic": cont_diag,
         "divergence_flags": divergence_flags,
+        "pathology_warnings": pathology_warnings,
     }

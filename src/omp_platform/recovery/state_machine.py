@@ -58,6 +58,62 @@ class RecoveryStateMachine:
         self.halt_reason: str | None = None
         self.history: list[RecoveryDecision] = []
 
+    def to_dict(self) -> dict[str, Any]:
+        """Serialize full state-machine state for durable SQLite persistence."""
+        return {
+            "config": {
+                "max_attempts": self.config.max_attempts,
+                "max_consecutive_worsening": self.config.max_consecutive_worsening,
+                "worsening_factor": self.config.worsening_factor,
+            },
+            "attempts": self.attempts,
+            "consecutive_worsening": self.consecutive_worsening,
+            "best_residual": self.best_residual,
+            "halted": self.halted,
+            "halt_reason": self.halt_reason,
+            "history": [
+                {
+                    "action": d.action,
+                    "verdict": d.verdict,
+                    "reason": d.reason,
+                    "attempt_number": d.attempt_number,
+                    "details": dict(d.details),
+                }
+                for d in self.history
+            ],
+        }
+
+    @classmethod
+    def from_dict(cls, data: dict[str, Any] | None) -> "RecoveryStateMachine":
+        """Rehydrate a RecoveryStateMachine from a persisted dictionary."""
+        if not data:
+            return cls()
+        cfg_raw = data.get("config") or {}
+        cfg = RecoveryConfig(
+            max_attempts=int(cfg_raw.get("max_attempts", 3)),
+            max_consecutive_worsening=int(cfg_raw.get("max_consecutive_worsening", 1)),
+            worsening_factor=float(cfg_raw.get("worsening_factor", 1.05)),
+        )
+        sm = cls(config=cfg)
+        sm.attempts = int(data.get("attempts", 0))
+        sm.consecutive_worsening = int(data.get("consecutive_worsening", 0))
+        best = data.get("best_residual")
+        sm.best_residual = float(best) if best is not None else None
+        sm.halted = bool(data.get("halted", False))
+        sm.halt_reason = str(data["halt_reason"]) if data.get("halt_reason") is not None else None
+        sm.history = [
+            RecoveryDecision(
+                action=str(item["action"]),
+                verdict=str(item["verdict"]),
+                reason=str(item["reason"]),
+                attempt_number=int(item.get("attempt_number", 0)),
+                details=dict(item.get("details") or {}),
+            )
+            for item in (data.get("history") or [])
+            if isinstance(item, dict) and "action" in item
+        ]
+        return sm
+
     def evaluate(
         self,
         *,

@@ -19,8 +19,9 @@ def check_image_content(
     *,
     roi_box: tuple[int, int, int, int] | None = None,
     uniform_field_expected: bool = False,
+    min_non_background_ratio: float = 0.005,
 ) -> dict[str, Any]:
-    """Detect all-white, all-black, uniform, or blank-ROI images deterministically.
+    """Detect all-white, all-black, uniform, or nearly-blank-ROI images deterministically.
 
     `roi_box` is `(y0, x0, y1, x1)` in pixel coordinates restricting the check to the plot interior.
     """
@@ -61,8 +62,16 @@ def check_image_content(
     is_all_white = bool(is_uniform and float(region.min()) >= 254.0)
     is_all_black = bool(is_uniform and float(region.max()) <= 1.0)
 
+    # Guard against single-pixel bypass: measure fraction of pixels distinct from dominant median background
+    bg_color = np.median(region.reshape(-1, 3), axis=0)
+    max_channel_diff = np.max(np.abs(region - bg_color), axis=2)
+    non_bg_ratio = float(np.mean(max_channel_diff > 3.0))
+
     if is_uniform and not uniform_field_expected:
         reason = "all_white_image" if is_all_white else ("all_black_image" if is_all_black else "uniform_monochrome_image")
+        verdict = Verdict.FAIL
+    elif not uniform_field_expected and non_bg_ratio < float(min_non_background_ratio):
+        reason = "nearly_blank_image"
         verdict = Verdict.FAIL
     else:
         reason = "content_verified"
@@ -75,6 +84,7 @@ def check_image_content(
         "uniform_image": is_uniform,
         "all_white": is_all_white,
         "all_black": is_all_black,
+        "non_background_ratio": round(non_bg_ratio, 6),
         "channel_std": [round(float(v), 4) for v in channel_std.tolist()],
         "dynamic_range": [round(float(v), 4) for v in dynamic_range.tolist()],
     }
@@ -216,7 +226,17 @@ def audit_figure_manifest(manifest_path: str | Path) -> dict[str, Any]:
         ):
             rel = entry.get(key_path)
             exp_sha = entry.get(key_sha)
-            if not rel or not exp_sha:
+            if not rel and not exp_sha:
+                continue
+            if rel and not exp_sha:
+                mismatches.append(
+                    {"figure_id": fid, "field": key_sha, "reason": "missing_sha256_for_declared_path"}
+                )
+                continue
+            if exp_sha and not rel:
+                mismatches.append(
+                    {"figure_id": fid, "field": key_path, "reason": "missing_path_for_declared_sha256"}
+                )
                 continue
             try:
                 target = resolve_confined_path(base / str(rel), [base], must_exist=False)

@@ -1,0 +1,635 @@
+"""Typed CaseSpecIR single-source-of-truth compiler for CFD transactions.
+
+Unifies:
+1. Frozen physical specification normalization (``CaseSpecIR``),
+2. Physical conservation & Fluent 24.2 API pitfall pre-checks,
+3. Deterministic ordered backend operation compilation (``PatchOp``), and
+4. Canonical ``expected_readback`` derivation.
+
+Zero third-party runtime dependencies (stdlib dataclasses only) so Suite A
+offline release gates run in bare Python 3.12+ environments.
+"""
+from __future__ import annotations
+
+import math
+from dataclasses import dataclass, field
+from typing import Any
+
+from omp_platform.verdicts import MECHANICAL_MAX_VERDICT, Verdict
+
+LIVE_PYFLUENT_PATCH_KEYS: frozenset[str] = frozenset(
+    {
+        "iterations",
+        "turbulence_model",
+        "energy_enabled",
+        "boundary",
+        "thermal_boundary",
+        "velocity_m_s",
+        "mass_flow_kg_s",
+        "heat_flux_w_m2",
+    }
+)
+
+CANONICAL_TURBULENCE_MODELS: frozenset[str] = frozenset(
+    {
+        "laminar",
+        "sst-k-omega",
+        "k-omega-sst",
+        "k-epsilon-realizable",
+    }
+)
+
+
+def is_finite_number(value: Any) -> bool:
+    """Return True iff value is a finite int/float (excluding bool)."""
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return False
+    return math.isfinite(float(value))
+
+
+def scan_non_finite(obj: Any, prefix: str = "") -> list[str]:
+    """Recursively locate any NaN/Inf float paths in a nested payload."""
+    bad: list[str] = []
+    if isinstance(obj, dict):
+        for key, value in obj.items():
+            path = f"{prefix}.{key}" if prefix else str(key)
+            bad.extend(scan_non_finite(value, path))
+    elif isinstance(obj, (list, tuple)):
+        for idx, value in enumerate(obj):
+            bad.extend(scan_non_finite(value, f"{prefix}[{idx}]"))
+    elif isinstance(obj, float) and not math.isfinite(obj):
+        bad.append(prefix or "<root>")
+    return bad
+
+
+def _opt_float(val: Any) -> float | None:
+    if val is None:
+        return None
+    if not is_finite_number(val):
+        return None
+    return float(val)
+
+
+def _opt_str(val: Any) -> str | None:
+    if val is None:
+        return None
+    text = str(val).strip()
+    return text or None
+
+
+@dataclass(frozen=True)
+class FluidSpec:
+    density_kg_m3: float | None = None
+    viscosity_pa_s: float | None = None
+    specific_heat_j_kg_k: float | None = None
+    thermal_conductivity_w_m_k: float | None = None
+
+
+@dataclass(frozen=True)
+class RegimeSpec:
+    energy: bool = False
+    compressible: bool = False
+    turbulent: bool = True
+    allow_incompressible_mass_check: bool = False
+
+
+@dataclass(frozen=True)
+class TolerancesSpec:
+    mass_flow_rel_tol: float = 0.02
+    heat_load_rel_tol: float = 0.02
+    mass_balance_rel_tol: float | None = None
+    energy_balance_rel_tol: float | None = None
+    yplus_max: float | None = None
+    yplus_min: float | None = None
+
+
+@dataclass(frozen=True)
+class OperatingPointSpec:
+    target_mass_flow_kg_s: float | None = None
+    target_heat_load_w: float | None = None
+    inlet_boundary: str | None = None
+    heated_boundary: str | None = None
+
+
+@dataclass(frozen=True)
+class CaseSpecIR:
+    """Normalized, immutable representation of a frozen physical specification."""
+
+    fluid: FluidSpec = field(default_factory=FluidSpec)
+    regime: RegimeSpec = field(default_factory=RegimeSpec)
+    tolerances: TolerancesSpec = field(default_factory=TolerancesSpec)
+    operating_point: OperatingPointSpec = field(default_factory=OperatingPointSpec)
+    raw_target_mass_flow: Any = None
+    raw_target_heat_load: Any = None
+    raw_density: Any = None
+    extras: dict[str, Any] = field(default_factory=dict)
+
+    @classmethod
+    def from_raw(cls, spec: dict[str, Any] | "CaseSpecIR") -> "CaseSpecIR":
+        if isinstance(spec, cls):
+            return spec
+        if not isinstance(spec, dict):
+            raise ValueError("spec must be a dict or CaseSpecIR")
+
+        fluid_raw = spec.get("fluid") if isinstance(spec.get("fluid"), dict) else {}
+        regime_raw = spec.get("regime") if isinstance(spec.get("regime"), dict) else {}
+        tol_raw = spec.get("tolerances") if isinstance(spec.get("tolerances"), dict) else {}
+        op_raw = spec.get("operating_point") if isinstance(spec.get("operating_point"), dict) else {}
+
+        raw_mdot = spec.get("target_mass_flow_kg_s")
+        if raw_mdot is None:
+            raw_mdot = op_raw.get("target_mass_flow_kg_s")
+
+        raw_q = spec.get("target_heat_load_w")
+        if raw_q is None:
+            raw_q = op_raw.get("target_heat_load_w")
+
+        inlet_b = _opt_str(spec.get("inlet_boundary") or op_raw.get("inlet_boundary"))
+        heated_b = _opt_str(spec.get("heated_boundary") or op_raw.get("heated_boundary"))
+
+        known_keys = {
+            "fluid",
+            "regime",
+            "tolerances",
+            "operating_point",
+            "target_mass_flow_kg_s",
+            "target_heat_load_w",
+            "inlet_boundary",
+            "heated_boundary",
+        }
+        extras = {k: v for k, v in spec.items() if k not in known_keys}
+
+        return cls(
+            fluid=FluidSpec(
+                density_kg_m3=_opt_float(fluid_raw.get("density_kg_m3")),
+                viscosity_pa_s=_opt_float(fluid_raw.get("viscosity_pa_s")),
+                specific_heat_j_kg_k=_opt_float(fluid_raw.get("specific_heat_j_kg_k")),
+                thermal_conductivity_w_m_k=_opt_float(fluid_raw.get("thermal_conductivity_w_m_k")),
+            ),
+            regime=RegimeSpec(
+                energy=bool(regime_raw.get("energy", False)),
+                compressible=bool(regime_raw.get("compressible", False)),
+                turbulent=bool(regime_raw.get("turbulent", True)),
+                allow_incompressible_mass_check=bool(regime_raw.get("allow_incompressible_mass_check", False)),
+            ),
+            tolerances=TolerancesSpec(
+                mass_flow_rel_tol=float(tol_raw.get("mass_flow_rel_tol", 0.02)),
+                heat_load_rel_tol=float(tol_raw.get("heat_load_rel_tol", 0.02)),
+                mass_balance_rel_tol=_opt_float(tol_raw.get("mass_balance_rel_tol")),
+                energy_balance_rel_tol=_opt_float(tol_raw.get("energy_balance_rel_tol")),
+                yplus_max=_opt_float(tol_raw.get("yplus_max")),
+                yplus_min=_opt_float(tol_raw.get("yplus_min")),
+            ),
+            operating_point=OperatingPointSpec(
+                target_mass_flow_kg_s=_opt_float(raw_mdot),
+                target_heat_load_w=_opt_float(raw_q),
+                inlet_boundary=inlet_b,
+                heated_boundary=heated_b,
+            ),
+            raw_target_mass_flow=raw_mdot,
+            raw_target_heat_load=raw_q,
+            raw_density=fluid_raw.get("density_kg_m3"),
+            extras=extras,
+        )
+
+
+@dataclass(frozen=True)
+class PatchOp:
+    """Single ordered solver mutation compiled from a transaction patch."""
+
+    op_type: str
+    order: int
+    params: dict[str, Any]
+    boundary: str | None = None
+
+    def to_dict(self) -> dict[str, Any]:
+        out: dict[str, Any] = {
+            "op_type": self.op_type,
+            "order": self.order,
+            "params": dict(self.params),
+        }
+        if self.boundary is not None:
+            out["boundary"] = self.boundary
+        return out
+
+
+@dataclass(frozen=True)
+class CompiledTransactionPlan:
+    """Unified compiler artifact for precheck, ordered ops, and expected readback."""
+
+    spec_ir: CaseSpecIR
+    normalized_patch: dict[str, Any]
+    ops: list[PatchOp]
+    expected_readback: dict[str, Any]
+    precheck: dict[str, Any]
+    unsupported_for_live_pyfluent: list[str]
+
+    def to_summary_dict(self) -> dict[str, Any]:
+        return {
+            "compiled_ops": [op.to_dict() for op in self.ops],
+            "expected_readback": dict(self.expected_readback),
+            "precheck": self.precheck,
+            "unsupported_for_live_pyfluent": list(self.unsupported_for_live_pyfluent),
+        }
+
+
+def compile_patch_ops(patch: dict[str, Any], *, strict_live_keys: bool = False) -> list[PatchOp]:
+    """Validate and compile a patch dict into deterministically ordered PatchOps.
+
+    Execution order invariant:
+    10: setup_energy
+    15: setup_turbulence
+    20: boundary conditions (velocity_inlet / mass_flow_inlet / wall heat_flux)
+    30: run_iterations
+    """
+    if not isinstance(patch, dict):
+        raise ValueError("patch must be a dictionary")
+
+    unsupported = sorted(set(patch.keys()) - LIVE_PYFLUENT_PATCH_KEYS)
+    if strict_live_keys and unsupported:
+        raise ValueError(f"unsupported_patch_keys: {unsupported}")
+
+    ops: list[PatchOp] = []
+    boundary = _opt_str(patch.get("boundary"))
+    thermal_boundary = _opt_str(patch.get("thermal_boundary")) or boundary
+
+    if "energy_enabled" in patch:
+        if not isinstance(patch["energy_enabled"], bool):
+            raise ValueError("energy_enabled must be a boolean")
+        ops.append(PatchOp(op_type="setup_energy", order=10, params={"enabled": patch["energy_enabled"]}))
+
+    if "turbulence_model" in patch:
+        tm = str(patch["turbulence_model"]).strip().lower()
+        if tm not in CANONICAL_TURBULENCE_MODELS:
+            raise ValueError(f"Unsupported turbulence_model: {tm!r}")
+        ops.append(PatchOp(op_type="setup_turbulence", order=15, params={"model": tm}))
+
+    if "velocity_m_s" in patch:
+        if not boundary:
+            raise ValueError("velocity_m_s requires a non-empty 'boundary' name")
+        if not is_finite_number(patch["velocity_m_s"]):
+            raise ValueError("velocity_m_s must be a finite number")
+        ops.append(
+            PatchOp(
+                op_type="set_velocity_inlet",
+                order=20,
+                boundary=boundary,
+                params={"velocity_m_s": float(patch["velocity_m_s"])},
+            )
+        )
+
+    if "mass_flow_kg_s" in patch:
+        if not boundary:
+            raise ValueError("mass_flow_kg_s requires a non-empty 'boundary' name")
+        if not is_finite_number(patch["mass_flow_kg_s"]):
+            raise ValueError("mass_flow_kg_s must be a finite number")
+        ops.append(
+            PatchOp(
+                op_type="set_mass_flow_inlet",
+                order=20,
+                boundary=boundary,
+                params={"mass_flow_kg_s": float(patch["mass_flow_kg_s"])},
+            )
+        )
+
+    if "heat_flux_w_m2" in patch:
+        if not thermal_boundary:
+            raise ValueError("heat_flux_w_m2 requires a non-empty 'thermal_boundary' or 'boundary' name")
+        if not is_finite_number(patch["heat_flux_w_m2"]):
+            raise ValueError("heat_flux_w_m2 must be a finite number")
+        ops.append(
+            PatchOp(
+                op_type="set_wall_heat_flux",
+                order=20,
+                boundary=thermal_boundary,
+                params={"heat_flux_w_m2": float(patch["heat_flux_w_m2"])},
+            )
+        )
+
+    if "iterations" in patch:
+        if isinstance(patch["iterations"], bool):
+            raise ValueError("iterations must be an integer >= 0")
+        iters = int(patch["iterations"])
+        if iters < 0:
+            raise ValueError("iterations must be >= 0")
+        if iters > 0:
+            ops.append(PatchOp(op_type="run_iterations", order=30, params={"iterations": iters}))
+
+    ops.sort(key=lambda op: (op.order, op.op_type, op.boundary or ""))
+    return ops
+
+
+def evaluate_precheck(
+    spec_ir: CaseSpecIR,
+    patch: dict[str, Any],
+    *,
+    boundary_areas: dict[str, float] | None = None,
+    strict_missing_areas: bool = False,
+) -> dict[str, Any]:
+    """Run physical conservation and Fluent 24.2 pitfall checks against CaseSpecIR."""
+    areas = boundary_areas or {}
+    checks: list[dict[str, Any]] = []
+    repairs: list[dict[str, Any]] = []
+
+    # 1. Non-finite numeric guard across entire patch
+    non_finite_fields = scan_non_finite(patch)
+    if non_finite_fields:
+        checks.append(
+            {
+                "check": "finite_patch_values",
+                "verdict": Verdict.BLOCKED.value,
+                "reason": "non_finite_values_in_patch",
+                "fields": non_finite_fields,
+            }
+        )
+        return {
+            "overall_verdict": Verdict.BLOCKED.value,
+            "checks": checks,
+            "repairs": repairs,
+        }
+
+    # 2. Mass-flow dimensional consistency check
+    target_mdot = spec_ir.raw_target_mass_flow
+    inlet_name = patch.get("boundary") or spec_ir.operating_point.inlet_boundary
+    velocity = patch.get("velocity_m_s")
+    rho = patch.get("density_kg_m3", spec_ir.raw_density)
+
+    if target_mdot is not None and velocity is not None:
+        if spec_ir.regime.compressible and not spec_ir.regime.allow_incompressible_mass_check:
+            checks.append(
+                {
+                    "check": "inlet_mass_flow_consistency",
+                    "verdict": Verdict.NOT_APPLICABLE.value,
+                    "reason": "compressible_regime_requires_state_dependent_density",
+                }
+            )
+        elif not is_finite_number(target_mdot) or float(target_mdot) <= 0:
+            checks.append(
+                {
+                    "check": "inlet_mass_flow_consistency",
+                    "verdict": Verdict.UNKNOWN.value,
+                    "reason": "invalid_target_mass_flow",
+                }
+            )
+        elif inlet_name not in areas or not is_finite_number(areas.get(inlet_name)) or float(areas[inlet_name]) <= 0:
+            verdict_val = Verdict.BLOCKED.value if strict_missing_areas else Verdict.UNKNOWN.value
+            entry: dict[str, Any] = {
+                "check": "inlet_mass_flow_consistency",
+                "verdict": verdict_val,
+                "reason": "missing_or_invalid_boundary_area",
+                "boundary": inlet_name,
+            }
+            if strict_missing_areas:
+                repair = {
+                    "field": "boundary_areas",
+                    "boundary": inlet_name,
+                    "reason": (
+                        "Frozen spec requires inlet mass-flow verification; provide positive boundary_areas "
+                        "or cache them via mesh_audit before applying velocity_m_s."
+                    ),
+                }
+                repairs.append(repair)
+                entry["repair"] = repair
+            checks.append(entry)
+        elif not is_finite_number(rho) or float(rho) <= 0:
+            checks.append(
+                {
+                    "check": "inlet_mass_flow_consistency",
+                    "verdict": Verdict.UNKNOWN.value,
+                    "reason": "missing_or_invalid_density",
+                }
+            )
+        else:
+            area_val = float(areas[inlet_name])
+            rho_val = float(rho)
+            vel_val = float(velocity)
+            target_val = float(target_mdot)
+            implied_mdot = rho_val * area_val * vel_val
+            rel_err = abs(implied_mdot - target_val) / abs(target_val)
+            rel_tol = spec_ir.tolerances.mass_flow_rel_tol
+            if rel_err > rel_tol:
+                suggested_v = target_val / (rho_val * area_val)
+                repair = {
+                    "field": "velocity_m_s",
+                    "boundary": inlet_name,
+                    "current_value": vel_val,
+                    "suggested_value": round(suggested_v, 8),
+                    "unit": "m/s",
+                    "reason": (
+                        f"implied mass flow {implied_mdot:.6g} kg/s differs from target "
+                        f"{target_val:.6g} kg/s by {rel_err:.2%}"
+                    ),
+                }
+                repairs.append(repair)
+                checks.append(
+                    {
+                        "check": "inlet_mass_flow_consistency",
+                        "verdict": Verdict.BLOCKED.value,
+                        "implied_mass_flow_kg_s": implied_mdot,
+                        "target_mass_flow_kg_s": target_val,
+                        "relative_error": rel_err,
+                        "relative_tolerance": rel_tol,
+                        "repair": repair,
+                    }
+                )
+            else:
+                checks.append(
+                    {
+                        "check": "inlet_mass_flow_consistency",
+                        "verdict": MECHANICAL_MAX_VERDICT.value,
+                        "implied_mass_flow_kg_s": implied_mdot,
+                        "target_mass_flow_kg_s": target_val,
+                        "relative_error": rel_err,
+                        "relative_tolerance": rel_tol,
+                    }
+                )
+
+    # 3. Thermal heat-load consistency check
+    target_q = spec_ir.raw_target_heat_load
+    heat_flux = patch.get("heat_flux_w_m2")
+    thermal_boundary = (
+        patch.get("thermal_boundary")
+        or patch.get("boundary")
+        or spec_ir.operating_point.heated_boundary
+    )
+
+    if target_q is not None or heat_flux is not None:
+        if not spec_ir.regime.energy:
+            checks.append(
+                {
+                    "check": "heat_load_consistency",
+                    "verdict": Verdict.NOT_APPLICABLE.value,
+                    "reason": "isothermal_regime",
+                }
+            )
+        elif target_q is not None and heat_flux is not None:
+            if (
+                thermal_boundary not in areas
+                or not is_finite_number(areas.get(thermal_boundary))
+                or float(areas[thermal_boundary]) <= 0
+            ):
+                verdict_val = Verdict.BLOCKED.value if strict_missing_areas else Verdict.UNKNOWN.value
+                entry = {
+                    "check": "heat_load_consistency",
+                    "verdict": verdict_val,
+                    "reason": "missing_or_invalid_thermal_boundary_area",
+                    "boundary": thermal_boundary,
+                }
+                if strict_missing_areas:
+                    repair = {
+                        "field": "boundary_areas",
+                        "boundary": thermal_boundary,
+                        "reason": (
+                            "Frozen spec requires thermal heat-load verification; provide positive boundary_areas "
+                            "or cache them via mesh_audit before applying heat_flux_w_m2."
+                        ),
+                    }
+                    repairs.append(repair)
+                    entry["repair"] = repair
+                checks.append(entry)
+            elif not is_finite_number(target_q) or float(target_q) == 0:
+                checks.append(
+                    {
+                        "check": "heat_load_consistency",
+                        "verdict": Verdict.UNKNOWN.value,
+                        "reason": "invalid_target_heat_load",
+                    }
+                )
+            else:
+                area_val = float(areas[thermal_boundary])
+                flux_val = float(heat_flux)
+                target_val = float(target_q)
+                implied_q = area_val * flux_val
+                rel_err = abs(implied_q - target_val) / abs(target_val)
+                rel_tol = spec_ir.tolerances.heat_load_rel_tol
+                if rel_err > rel_tol:
+                    suggested_flux = target_val / area_val
+                    repair = {
+                        "field": "heat_flux_w_m2",
+                        "boundary": thermal_boundary,
+                        "current_value": flux_val,
+                        "suggested_value": round(suggested_flux, 8),
+                        "unit": "W/m^2",
+                        "reason": (
+                            f"implied heat load {implied_q:.6g} W differs from target "
+                            f"{target_val:.6g} W by {rel_err:.2%}"
+                        ),
+                    }
+                    repairs.append(repair)
+                    checks.append(
+                        {
+                            "check": "heat_load_consistency",
+                            "verdict": Verdict.BLOCKED.value,
+                            "implied_heat_load_w": implied_q,
+                            "target_heat_load_w": target_val,
+                            "relative_error": rel_err,
+                            "relative_tolerance": rel_tol,
+                            "repair": repair,
+                        }
+                    )
+                else:
+                    checks.append(
+                        {
+                            "check": "heat_load_consistency",
+                            "verdict": MECHANICAL_MAX_VERDICT.value,
+                            "implied_heat_load_w": implied_q,
+                            "target_heat_load_w": target_val,
+                            "relative_error": rel_err,
+                            "relative_tolerance": rel_tol,
+                        }
+                    )
+
+    # 4. High-frequency Fluent 24.2 API pitfall guards (deterministic, zero memory lookup needed)
+    rake_pts = patch.get("rake_points", patch.get("number_of_points"))
+    if rake_pts is not None:
+        if not is_finite_number(rake_pts) or int(rake_pts) < 2 or int(rake_pts) > 1000:
+            suggested = 1000 if (is_finite_number(rake_pts) and int(rake_pts) > 1000) else 2
+            rep = {
+                "pitfall_id": "PF-RAKE-POINTS-LIMIT-1000",
+                "field": "number_of_points",
+                "current_value": rake_pts,
+                "suggested_value": suggested,
+                "reason": "Fluent rake number_of_points must be within [2, 1000].",
+            }
+            repairs.append(rep)
+            checks.append({"check": "rake_points_limit", "verdict": Verdict.BLOCKED.value, "repair": rep})
+
+    if str(patch.get("boundary_type", "")).strip().lower() == "pressure-outlet" and "species_mass_fraction" in patch:
+        rep = {
+            "pitfall_id": "PF-OUTLET-BACKFLOW-SPECIES",
+            "field": "species_mass_fraction",
+            "suggested_field": "backflow_species_mass_fraction",
+            "reason": "Pressure-outlet uses backflow_species_mass_fraction instead of species_mass_fraction.",
+        }
+        repairs.append(rep)
+        checks.append({"check": "outlet_backflow_species_key", "verdict": Verdict.BLOCKED.value, "repair": rep})
+
+    if "tliquidus" in patch:
+        rep = {
+            "pitfall_id": "PF-SOLIDIFICATION-TYPO-DELH",
+            "field": "tliquidus",
+            "suggested_field": "tliqidus",
+            "reason": "Fluent solidification liquidus key is spelled 'tliqidus' (missing second 'u').",
+        }
+        repairs.append(rep)
+        checks.append({"check": "solidification_key_spelling", "verdict": Verdict.BLOCKED.value, "repair": rep})
+
+    if patch.get("species_transport") is True and str(patch.get("mixture_density_option", "")).strip().lower() == "constant":
+        rep = {
+            "pitfall_id": "PF-SPECIES-MIXTURE-DENSITY",
+            "field": "mixture_density_option",
+            "current_value": "constant",
+            "suggested_value": "volume-weighted-mixing-law",
+            "reason": "With species-transport enabled in Fluent 24.2 SP0, mixture-template density cannot stay 'constant'.",
+        }
+        repairs.append(rep)
+        checks.append({"check": "species_mixture_density_option", "verdict": Verdict.BLOCKED.value, "repair": rep})
+
+    verdicts = [item["verdict"] for item in checks]
+    if Verdict.BLOCKED.value in verdicts or Verdict.FAIL.value in verdicts:
+        overall = Verdict.BLOCKED
+    elif Verdict.UNKNOWN.value in verdicts:
+        overall = Verdict.UNKNOWN
+    elif MECHANICAL_MAX_VERDICT.value in verdicts:
+        overall = MECHANICAL_MAX_VERDICT
+    else:
+        overall = Verdict.NOT_APPLICABLE
+
+    return {
+        "overall_verdict": overall.value,
+        "checks": checks,
+        "repairs": repairs,
+    }
+
+
+def compile_transaction_plan(
+    spec: dict[str, Any] | CaseSpecIR,
+    patch: dict[str, Any],
+    *,
+    boundary_areas: dict[str, float] | None = None,
+    strict_missing_areas: bool = False,
+) -> CompiledTransactionPlan:
+    """Single compilation entry point producing precheck, ordered ops, and expected readback."""
+    spec_ir = CaseSpecIR.from_raw(spec)
+    precheck = evaluate_precheck(
+        spec_ir,
+        patch,
+        boundary_areas=boundary_areas,
+        strict_missing_areas=strict_missing_areas,
+    )
+    unsupported = sorted(set(patch.keys()) - LIVE_PYFLUENT_PATCH_KEYS)
+    ops: list[PatchOp] = []
+    if precheck["overall_verdict"] != Verdict.BLOCKED.value:
+        try:
+            ops = compile_patch_ops(patch, strict_live_keys=False)
+        except ValueError:
+            ops = []
+
+    return CompiledTransactionPlan(
+        spec_ir=spec_ir,
+        normalized_patch=dict(patch),
+        ops=ops,
+        expected_readback=dict(patch),
+        precheck=precheck,
+        unsupported_for_live_pyfluent=unsupported,
+    )

@@ -22,6 +22,7 @@ from omp_platform.project import (
     promote_geometry,
     register_input_file,
 )
+from omp_platform.security import OobAuthError, verify_oob_approval
 from omp_platform.store import RunStore, RunStoreError
 from omp_platform.verdicts import MECHANICAL_MAX_VERDICT, Verdict
 from pyfluent_mcp_compat.backends import FakeFluentBackend
@@ -284,6 +285,8 @@ def build_parser() -> argparse.ArgumentParser:
     p_ga.add_argument("run_dir", type=Path)
     p_ga.add_argument("--nonce", required=True)
     p_ga.add_argument("--grantor", required=True)
+    p_ga.add_argument("--approval-token", default=None, help="Host HMAC-SHA256 approval token when OMP_FLUENT_APPROVAL_SECRET is set.")
+    p_ga.add_argument("--require-tty", action="store_true", help="Require interactive human TTY confirmation.")
 
     p_gate = sub.add_parser("gate", help="Out-of-band human gate sign-off (including Physical PASS).")
     gate_sub = p_gate.add_subparsers(dest="gate_cmd", required=True)
@@ -302,12 +305,16 @@ def build_parser() -> argparse.ArgumentParser:
     )
     p_gate_app.add_argument("--reviewer", required=True)
     p_gate_app.add_argument("--reason", required=True)
+    p_gate_app.add_argument("--approval-token", default=None, help="Host HMAC-SHA256 approval token when OMP_FLUENT_APPROVAL_SECRET is set.")
+    p_gate_app.add_argument("--require-tty", action="store_true", help="Require interactive human TTY confirmation.")
 
     p_rec = sub.add_parser("recover-tx", help="Explicitly reconcile an unknown-interrupted transaction.")
     p_rec.add_argument("run_dir", type=Path)
     p_rec.add_argument("--tx", required=True)
     p_rec.add_argument("--resolution", choices=("rollback-verified", "mark-aborted", "reconciled"), required=True)
     p_rec.add_argument("--operator", required=True)
+    p_rec.add_argument("--approval-token", default=None, help="Host HMAC-SHA256 approval token when OMP_FLUENT_APPROVAL_SECRET is set.")
+    p_rec.add_argument("--require-tty", action="store_true", help="Require interactive human TTY confirmation.")
 
     p_rep = sub.add_parser("build-report", help="Generate offline Markdown evidence report.")
     p_rep.add_argument("run_dir", type=Path)
@@ -502,10 +509,25 @@ def main(argv: Sequence[str] | None = None) -> int:
                 print(json.dumps(res, ensure_ascii=False, indent=2))
                 return 0
         if args.command == "grant" and args.grant_cmd == "approve":
+            auth = verify_oob_approval(
+                action="grant_approve",
+                target_id=args.nonce,
+                actor=args.grantor,
+                approval_token=args.approval_token,
+                require_tty=args.require_tty,
+            )
             res = RunStore(args.run_dir).approve_grant_oob(nonce=args.nonce, grantor=args.grantor)
+            res["approval_method"] = auth["approval_method"]
             print(json.dumps(res, ensure_ascii=False, indent=2))
             return 0
         if args.command == "gate" and args.gate_cmd == "approve":
+            auth = verify_oob_approval(
+                action="gate_approve",
+                target_id=f"{args.gate_id}:{args.verdict}",
+                actor=args.reviewer,
+                approval_token=args.approval_token,
+                require_tty=args.require_tty,
+            )
             verdict_enum = Verdict(args.verdict)
             res = RunStore(args.run_dir).set_gate(
                 gate_id=args.gate_id,
@@ -513,14 +535,22 @@ def main(argv: Sequence[str] | None = None) -> int:
                 reason=args.reason.strip(),
                 allow_physical_pass=True,
                 approver=args.reviewer.strip(),
-                approval_method="oob-cli",
+                approval_method=auth["approval_method"],
             )
             print(json.dumps(res, ensure_ascii=False, indent=2))
             return 0
         if args.command == "recover-tx":
+            auth = verify_oob_approval(
+                action="recover_tx",
+                target_id=f"{args.tx}:{args.resolution}",
+                actor=args.operator,
+                approval_token=args.approval_token,
+                require_tty=args.require_tty,
+            )
             res = RunStore(args.run_dir).recover_transaction(
                 tx_id=args.tx, resolution=args.resolution, operator=args.operator
             )
+            res["approval_method"] = auth["approval_method"]
             print(json.dumps(res, ensure_ascii=False, indent=2))
             return 0
         if args.command == "build-report":
@@ -539,6 +569,9 @@ def main(argv: Sequence[str] | None = None) -> int:
             res = run_walk_m0(args.run_dir)
             print(json.dumps(res, ensure_ascii=False, indent=2))
             return 0
+    except OobAuthError as exc:
+        print(json.dumps({"status": "error", "error_code": exc.code, "message": str(exc)}, ensure_ascii=False), file=sys.stderr)
+        return 2
     except (ProjectError, CleanupError, MemoryError) as exc:
         print(json.dumps({"status": "error", "error_code": exc.code, "message": str(exc)}, ensure_ascii=False), file=sys.stderr)
         return 1

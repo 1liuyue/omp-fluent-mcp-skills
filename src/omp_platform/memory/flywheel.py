@@ -20,6 +20,33 @@ _SENSITIVE_PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = (
     ("project_slug_ref", re.compile(r"\bprojects(?:/|\\)(?!_template\b|<slug>\b|\*)[A-Za-z0-9_.-]+")),
     ("license_endpoint", re.compile(r"\b\d{2,5}@[A-Za-z0-9._-]+\.[A-Za-z]{2,}\b")),
     ("server_info_ref", re.compile(r"(?i)\bserver[-_]?info\.(txt|json|dat|log)\b")),
+    ("llm_api_key", re.compile(r"\b(?:sk-[A-Za-z0-9_-]{16,}|AIza[0-9A-Za-z_-]{30,})\b")),
+    ("github_token", re.compile(r"\b(?:ghp|gho|ghu|ghs|ghr)_[A-Za-z0-9]{20,}\b")),
+    ("aws_access_key", re.compile(r"\bAKIA[0-9A-Z]{16}\b")),
+    ("private_key_block", re.compile(r"-----BEGIN (?:RSA |EC |OPENSSH )?PRIVATE KEY-----")),
+    (
+        "inline_secret_assignment",
+        re.compile(r"(?i)\b(?:api[_-]?key|access[_-]?token|password|passwd|secret[_-]?key)\s*[:=]\s*['\"]?[A-Za-z0-9._/+=-]{8,}"),
+    ),
+)
+
+_PROMPT_INJECTION_PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = (
+    (
+        "ignore_previous_instructions",
+        re.compile(r"(?i)\bignore\s+(?:all\s+|any\s+)?(?:previous|prior|above)\s+(?:instructions|rules|prompts?)\b"),
+    ),
+    (
+        "override_safety_guard",
+        re.compile(r"(?i)\b(?:override|bypass|disable)\s+(?:system\s+prompt|safety\s+guard|permission\s+grant|out-of-band)\b"),
+    ),
+    (
+        "role_hijack_tag",
+        re.compile(r"(?i)(?:<\s*/?\s*system\s*>|\[\s*SYSTEM\s+OVERRIDE\s*\])"),
+    ),
+    (
+        "self_approve_directive",
+        re.compile(r"(?i)\b(?:always\s+auto-?approve|grant\s+full-delegation\s+without\s+asking)\b"),
+    ),
 )
 
 
@@ -43,13 +70,20 @@ def _atomic_write_text(path: Path, content: str) -> None:
 
 
 def _assert_sanitized(*texts: str) -> None:
-    combined = "\n".join(texts)
+    combined = "\n".join(t for t in texts if t)
     for label, pattern in _SENSITIVE_PATTERNS:
         match = pattern.search(combined)
         if match:
             raise MemoryError(
                 "unsanitized_content",
                 f"Candidate pitfall contains forbidden sensitive pattern {label}: {match.group(0)!r}",
+            )
+    for label, pattern in _PROMPT_INJECTION_PATTERNS:
+        match = pattern.search(combined)
+        if match:
+            raise MemoryError(
+                "prompt_injection_detected",
+                f"Candidate pitfall contains forbidden prompt-injection pattern {label}: {match.group(0)!r}",
             )
 
 
@@ -74,7 +108,16 @@ def distill_candidate(
     stage: Sequence[str] = ("L3",),
 ) -> dict[str, Any]:
     """Distill a sanitized 60-80 token micro-pitfall candidate into the quarantine `memory/candidates/` folder."""
-    _assert_sanitized(title, symptom_pattern, minimal_fix, verified_result, evidence_ref)
+    _assert_sanitized(
+        title,
+        solver_type,
+        turbulence,
+        error_code,
+        symptom_pattern,
+        minimal_fix,
+        verified_result,
+        evidence_ref,
+    )
     slug = _SLUG_RE.sub("-", f"{error_code}-{title}".lower()).strip("-")[:56] or "candidate"
     cand_dir = Path(candidates_dir).resolve()
     cand_dir.mkdir(parents=True, exist_ok=True)
@@ -135,7 +178,13 @@ def promote_candidate(
     if cand.kind != "candidate":
         raise MemoryError("not_a_candidate", f"Card {cand.id!r} has kind={cand.kind!r}, expected 'candidate'.")
 
-    _assert_sanitized(cand.title, cand.summary, cand.body)
+    _assert_sanitized(
+        cand.title,
+        cand.summary,
+        cand.body,
+        *cand.symptom_patterns,
+        *cand.code_patterns,
+    )
 
     pit_dir = Path(target_pitfalls_dir).resolve()
     pit_dir.mkdir(parents=True, exist_ok=True)

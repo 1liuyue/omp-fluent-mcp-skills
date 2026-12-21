@@ -363,6 +363,118 @@ class TestVizAndPostUpgrades(unittest.TestCase):
             },
         )
 
+    def test_arch_phase3_render_worker_audit_and_trn_upgrades(self) -> None:
+        import json
+        import numpy as np
+        from PIL import Image
+
+        from omp_platform.post.trn_parser import parse_fluent_trn
+        from omp_platform.store import RunStore
+        from omp_platform.verdicts import MECHANICAL_MAX_VERDICT, Verdict
+        from omp_platform.viz import (
+            audit_figure_manifest,
+            check_image_content,
+            execute_render_worker,
+            render_figure_contract,
+        )
+
+        # 1. Single-pixel stray dot in an all-white image is rejected as nearly_blank_image
+        nearly_blank = np.full((100, 100, 3), 255, dtype=np.uint8)
+        nearly_blank[0, 0] = [0, 0, 0]
+        qc_nb = check_image_content(nearly_blank)
+        self.assertEqual(qc_nb["verdict"], Verdict.FAIL.value)
+        self.assertEqual(qc_nb["reason"], "nearly_blank_image")
+        self.assertLess(qc_nb["non_background_ratio"], 0.005)
+
+        # 2. audit_figure_manifest enforces strict XOR on (path, sha256)
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            run_dir = root / "arch-p3-run"
+            store = RunStore(run_dir)
+            store.init_run(decision="arch-phase3")
+
+            fig_dir = run_dir / "result" / "figures"
+            fig_dir.mkdir(parents=True, exist_ok=True)
+            mpath = fig_dir / "figure_manifest.json"
+            mpath.write_text(
+                json.dumps(
+                    {
+                        "schema_version": 1,
+                        "figures": [
+                            {
+                                "figure_id": "fig-null-sha",
+                                "image_rel_path": "single/fig-null-sha.png",
+                                "image_sha256": None,
+                            }
+                        ],
+                    }
+                ),
+                encoding="utf-8",
+            )
+            bad_m = audit_figure_manifest(mpath)
+            self.assertEqual(bad_m["verdict"], Verdict.FAIL.value)
+            self.assertEqual(bad_m["mismatches"][0]["reason"], "missing_sha256_for_declared_path")
+            mpath.unlink()  # Reset manifest before testing clean render_worker closed loop
+
+            # 3. Closed-loop render_worker: rejects blank image, accepts rich image, updates manifest & state.db
+            render_figure_contract(run_dir, figure_id="fig-contour-1", template="contour_2d", backend="auto")
+
+            def _render_bad(_recipe: dict, out_png: Path) -> Path:
+                Image.fromarray(nearly_blank).save(out_png)
+                return out_png
+
+            bad_rw = execute_render_worker(run_dir, figure_id="fig-contour-1", render_callable=_render_bad)
+            self.assertEqual(bad_rw["status"], "qc_failed")
+            self.assertEqual(bad_rw["verdict"], Verdict.FAIL.value)
+
+            def _render_good(_recipe: dict, out_png: Path) -> Path:
+                grad = np.zeros((80, 120, 3), dtype=np.uint8)
+                grad[:, :, 0] = np.linspace(0, 255, 120, dtype=np.uint8)[None, :]
+                grad[:, :, 2] = np.linspace(255, 0, 80, dtype=np.uint8)[:, None]
+                Image.fromarray(grad).save(out_png)
+                return out_png
+
+            ok_rw = execute_render_worker(run_dir, figure_id="fig-contour-1", render_callable=_render_good)
+            self.assertEqual(ok_rw["status"], "rendered")
+            self.assertEqual(ok_rw["verdict"], MECHANICAL_MAX_VERDICT.value)
+            self.assertTrue(ok_rw["image_rendered"])
+            self.assertEqual(ok_rw["manifest_audit"]["verdict"], MECHANICAL_MAX_VERDICT.value)
+            art_roles = {a["role"] for a in store.list_artifacts()}
+            self.assertIn("figure_image", art_roles)
+            self.assertIn("figure_manifest", art_roles)
+
+            # 4. trn_parser: 3-column 2D laminar residuals, pathology warnings, and non-kg/s mass unit
+            trn = root / "laminar_2d.trn"
+            trn.write_text(
+                "\n".join(
+                    [
+                        "  iter  continuity  x-velocity  y-velocity     time/iter",
+                        "     1  1.0000e+00  2.5000e-01  1.2000e-01  0:00:01  10",
+                        " reversed flow in 4 faces on pressure-outlet 7.",
+                        " turbulent viscosity limited to viscosity ratio of 1.000000e+05 in 12 cells",
+                        " temperature limited to 3.000000e+02 in 3 cells on zone 5",
+                        "     2  4.2000e-04  1.1000e-04  8.5000e-05  0:00:01   9",
+                        "",
+                        "               Mass Flow Rate [g/s]",
+                        "----------------------------------------------------",
+                        "                  inlet                   12.5000",
+                        "                 outlet                  -12.4990",
+                        "                    Net                    0.0010",
+                    ]
+                )
+                + "\n",
+                encoding="utf-8",
+            )
+            parsed = parse_fluent_trn(trn)
+            self.assertIsNotNone(parsed["last_coupled_residuals"])
+            self.assertEqual(parsed["last_coupled_residuals"]["iter"], 2)
+            self.assertEqual(parsed["last_coupled_residuals"]["columns"], ["continuity", "x-velocity", "y-velocity"])
+            self.assertEqual(parsed["mass_flux_unit"], "g/s")
+            self.assertAlmostEqual(parsed["net_mass_flux_kg_s"], 0.001)
+            self.assertIn("reversed_flow", parsed["pathology_warnings"])
+            self.assertIn("turbulent_viscosity_limited", parsed["pathology_warnings"])
+            self.assertIn("temperature_limited", parsed["pathology_warnings"])
+
 
 if __name__ == "__main__":
     unittest.main()

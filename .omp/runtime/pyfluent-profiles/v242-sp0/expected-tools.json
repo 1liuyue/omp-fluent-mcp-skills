@@ -419,6 +419,9 @@
       "parameters": {
         "type": "object",
         "properties": {
+          "run_dir": {
+            "type": "string"
+          },
           "h5_path": {
             "type": "string"
           },
@@ -439,6 +442,9 @@
           },
           "max_aspect_ratio": {
             "type": "number"
+          },
+          "boundary_areas": {
+            "type": "object"
           }
         },
         "required": [],
@@ -586,6 +592,9 @@
       "parameters": {
         "type": "object",
         "properties": {
+          "run_dir": {
+            "type": "string"
+          },
           "symptom": {
             "type": "string"
           },
@@ -594,6 +603,9 @@
           },
           "proposed_changes": {
             "type": "object"
+          },
+          "proposed_action": {
+            "type": "string"
           },
           "has_valid_checkpoint": {
             "type": "boolean"

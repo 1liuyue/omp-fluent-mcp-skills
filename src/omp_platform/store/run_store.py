@@ -24,7 +24,7 @@ from typing import Any, Iterator
 
 from ..verdicts import Verdict
 
-SCHEMA_USER_VERSION = 1
+SCHEMA_USER_VERSION = 2
 PROJECTION_SCHEMA_VERSION = 1
 _SYNC_FOLDER_MARKERS = ("onedrive", "dropbox", "google drive", "icloud", "nutstore")
 
@@ -112,6 +112,48 @@ CREATE TABLE IF NOT EXISTS session_layers (
     updated_utc TEXT NOT NULL,
     PRIMARY KEY (session_id, run_id)
 );
+
+CREATE TABLE IF NOT EXISTS recovery_state (
+    id INTEGER PRIMARY KEY CHECK (id = 1),
+    attempts INTEGER NOT NULL DEFAULT 0,
+    consecutive_worsening INTEGER NOT NULL DEFAULT 0,
+    best_residual REAL,
+    halted INTEGER NOT NULL DEFAULT 0,
+    halt_reason TEXT,
+    max_attempts INTEGER NOT NULL DEFAULT 3,
+    max_consecutive_worsening INTEGER NOT NULL DEFAULT 1,
+    worsening_factor REAL NOT NULL DEFAULT 1.05,
+    history_json TEXT NOT NULL DEFAULT '[]',
+    updated_utc TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS run_kv (
+    key TEXT PRIMARY KEY,
+    value_json TEXT NOT NULL,
+    updated_utc TEXT NOT NULL
+);
+"""
+
+_MIGRATION_V2_DDL = """
+CREATE TABLE IF NOT EXISTS recovery_state (
+    id INTEGER PRIMARY KEY CHECK (id = 1),
+    attempts INTEGER NOT NULL DEFAULT 0,
+    consecutive_worsening INTEGER NOT NULL DEFAULT 0,
+    best_residual REAL,
+    halted INTEGER NOT NULL DEFAULT 0,
+    halt_reason TEXT,
+    max_attempts INTEGER NOT NULL DEFAULT 3,
+    max_consecutive_worsening INTEGER NOT NULL DEFAULT 1,
+    worsening_factor REAL NOT NULL DEFAULT 1.05,
+    history_json TEXT NOT NULL DEFAULT '[]',
+    updated_utc TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS run_kv (
+    key TEXT PRIMARY KEY,
+    value_json TEXT NOT NULL,
+    updated_utc TEXT NOT NULL
+);
 """
 
 
@@ -168,6 +210,22 @@ class RunStore:
         self.evidence_dir = self.run_dir / ".evidence"
         self.db_path = self.evidence_dir / "state.db"
 
+    @staticmethod
+    def _ensure_schema_upgraded(conn: sqlite3.Connection) -> None:
+        row = conn.execute("PRAGMA user_version").fetchone()
+        ver = int(row[0]) if row is not None else 0
+        if ver < 2:
+            conn.executescript(_MIGRATION_V2_DDL)
+            conn.execute(f"PRAGMA user_version = {SCHEMA_USER_VERSION}")
+
+    @staticmethod
+    def _table_exists(conn: sqlite3.Connection, table_name: str) -> bool:
+        row = conn.execute(
+            "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?",
+            (table_name,),
+        ).fetchone()
+        return row is not None
+
     @contextmanager
     def _connect(self, *, write: bool = False) -> Iterator[sqlite3.Connection]:
         if not self.db_path.is_file():
@@ -179,6 +237,7 @@ class RunStore:
             conn.execute("PRAGMA synchronous = FULL")
             conn.execute("PRAGMA foreign_keys = ON")
             if write:
+                self._ensure_schema_upgraded(conn)
                 conn.execute("BEGIN IMMEDIATE")
             yield conn
             if write:
@@ -722,6 +781,165 @@ class RunStore:
             rows = conn.execute("SELECT * FROM transactions ORDER BY rowid ASC").fetchall()
             return [dict(r) for r in rows]
 
+    def get_recovery_state(self) -> dict[str, Any] | None:
+        """Return persisted RecoveryStateMachine snapshot or None if untouched."""
+        with self._connect(write=False) as conn:
+            if not self._table_exists(conn, "recovery_state"):
+                return None
+            row = conn.execute("SELECT * FROM recovery_state WHERE id = 1").fetchone()
+            if row is None:
+                return None
+            return {
+                "config": {
+                    "max_attempts": int(row["max_attempts"]),
+                    "max_consecutive_worsening": int(row["max_consecutive_worsening"]),
+                    "worsening_factor": float(row["worsening_factor"]),
+                },
+                "attempts": int(row["attempts"]),
+                "consecutive_worsening": int(row["consecutive_worsening"]),
+                "best_residual": float(row["best_residual"]) if row["best_residual"] is not None else None,
+                "halted": bool(row["halted"]),
+                "halt_reason": row["halt_reason"],
+                "history": json.loads(row["history_json"]),
+                "updated_utc": row["updated_utc"],
+            }
+
+    def save_recovery_state(self, state: dict[str, Any]) -> dict[str, Any]:
+        """Persist RecoveryStateMachine state atomically into state.db."""
+        now = utc_now()
+        cfg = state.get("config") or {}
+        attempts = int(state.get("attempts", 0))
+        consecutive = int(state.get("consecutive_worsening", 0))
+        best = float(state["best_residual"]) if state.get("best_residual") is not None else None
+        halted = 1 if state.get("halted") else 0
+        halt_reason = str(state["halt_reason"]) if state.get("halt_reason") is not None else None
+        max_attempts = int(cfg.get("max_attempts", 3))
+        max_worsening = int(cfg.get("max_consecutive_worsening", 1))
+        worsening_factor = float(cfg.get("worsening_factor", 1.05))
+        history_json = json.dumps(state.get("history") or [], ensure_ascii=False)
+        with self._connect(write=True) as conn:
+            conn.execute(
+                """
+                INSERT INTO recovery_state (
+                    id, attempts, consecutive_worsening, best_residual, halted, halt_reason,
+                    max_attempts, max_consecutive_worsening, worsening_factor, history_json, updated_utc
+                ) VALUES (1, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                ON CONFLICT(id) DO UPDATE SET
+                    attempts = excluded.attempts,
+                    consecutive_worsening = excluded.consecutive_worsening,
+                    best_residual = excluded.best_residual,
+                    halted = excluded.halted,
+                    halt_reason = excluded.halt_reason,
+                    max_attempts = excluded.max_attempts,
+                    max_consecutive_worsening = excluded.max_consecutive_worsening,
+                    worsening_factor = excluded.worsening_factor,
+                    history_json = excluded.history_json,
+                    updated_utc = excluded.updated_utc
+                """,
+                (
+                    attempts,
+                    consecutive,
+                    best,
+                    halted,
+                    halt_reason,
+                    max_attempts,
+                    max_worsening,
+                    worsening_factor,
+                    history_json,
+                    now,
+                ),
+            )
+            conn.execute(
+                """
+                INSERT INTO events (utc, phase, action, target, mutating, status, detail_json)
+                VALUES (?, 'solve', 'recovery_diagnose', 'recovery_state', 0, ?, ?)
+                """,
+                (
+                    now,
+                    "halted" if halted else "ok",
+                    json.dumps(
+                        {
+                            "attempts": attempts,
+                            "halted": bool(halted),
+                            "halt_reason": halt_reason,
+                            "best_residual": best,
+                        },
+                        ensure_ascii=False,
+                    ),
+                ),
+            )
+            conn.execute("UPDATE run_meta SET updated_utc = ?, projection_dirty = 1 WHERE id = 1", (now,))
+        self.export_projections()
+        return self.get_recovery_state() or {}
+
+    def reset_recovery_state(self, *, operator: str, reason: str = "manual_reset") -> dict[str, Any]:
+        """Reset persisted recovery state with audit trail."""
+        if not operator or not operator.strip():
+            raise RunStoreError("operator must be a non-empty identifier")
+        now = utc_now()
+        with self._connect(write=True) as conn:
+            conn.execute("DELETE FROM recovery_state WHERE id = 1")
+            conn.execute(
+                """
+                INSERT INTO events (utc, phase, action, target, mutating, status, detail_json)
+                VALUES (?, 'solve', 'reset_recovery_state', 'recovery_state', 1, 'ok', ?)
+                """,
+                (now, json.dumps({"operator": operator.strip(), "reason": reason}, ensure_ascii=False)),
+            )
+            conn.execute("UPDATE run_meta SET updated_utc = ?, projection_dirty = 1 WHERE id = 1", (now,))
+        self.export_projections()
+        return {"status": "reset", "operator": operator.strip(), "reason": reason, "updated_utc": now}
+
+    def set_kv(self, key: str, value: Any) -> dict[str, Any]:
+        """Persist a JSON-serializable runtime metadata entry in state.db."""
+        clean_key = key.strip()
+        if not clean_key:
+            raise RunStoreError("kv key must be non-empty")
+        now = utc_now()
+        payload = json.dumps(value, ensure_ascii=False)
+        with self._connect(write=True) as conn:
+            conn.execute(
+                """
+                INSERT INTO run_kv (key, value_json, updated_utc)
+                VALUES (?, ?, ?)
+                ON CONFLICT(key) DO UPDATE SET
+                    value_json = excluded.value_json,
+                    updated_utc = excluded.updated_utc
+                """,
+                (clean_key, payload, now),
+            )
+            conn.execute("UPDATE run_meta SET updated_utc = ?, projection_dirty = 1 WHERE id = 1", (now,))
+        self.export_projections()
+        return {"key": clean_key, "value": value, "updated_utc": now}
+
+    def get_kv(self, key: str, default: Any = None) -> Any:
+        """Read a persisted runtime metadata entry from state.db."""
+        with self._connect(write=False) as conn:
+            if not self._table_exists(conn, "run_kv"):
+                return default
+            row = conn.execute("SELECT value_json FROM run_kv WHERE key = ?", (key.strip(),)).fetchone()
+            if row is None:
+                return default
+            return json.loads(row["value_json"])
+
+    def set_boundary_areas(self, boundary_areas: dict[str, float]) -> dict[str, float]:
+        """Cache validated positive boundary areas (m^2) in state.db."""
+        clean: dict[str, float] = {}
+        for k, v in boundary_areas.items():
+            val = float(v)
+            if val <= 0.0:
+                raise RunStoreError(f"Boundary area for {k!r} must be positive, got {v!r}")
+            clean[str(k)] = val
+        self.set_kv("boundary_areas", clean)
+        return clean
+
+    def get_boundary_areas(self) -> dict[str, float] | None:
+        """Return cached boundary areas (m^2) or None."""
+        raw = self.get_kv("boundary_areas")
+        if not isinstance(raw, dict) or not raw:
+            return None
+        return {str(k): float(v) for k, v in raw.items()}
+
     def checkpoint_wal(self) -> tuple[int, int, int]:
         """Flush and truncate WAL before archiving or snapshotting."""
         with self._connect(write=False) as conn:
@@ -737,8 +955,31 @@ class RunStore:
             txs = [dict(r) for r in conn.execute("SELECT * FROM transactions ORDER BY rowid ASC").fetchall()]
             artifacts = [dict(r) for r in conn.execute("SELECT * FROM artifacts ORDER BY artifact_id ASC").fetchall()]
             events = [dict(r) for r in conn.execute("SELECT * FROM events ORDER BY seq ASC").fetchall()]
+            rec_row = (
+                conn.execute("SELECT * FROM recovery_state WHERE id = 1").fetchone()
+                if self._table_exists(conn, "recovery_state")
+                else None
+            )
+            kv_rows = (
+                conn.execute("SELECT key, value_json FROM run_kv ORDER BY key ASC").fetchall()
+                if self._table_exists(conn, "run_kv")
+                else []
+            )
 
         active_grant = next((g for g in grants if g["status"] == "active"), None)
+        kv_map = {str(r["key"]): json.loads(r["value_json"]) for r in kv_rows}
+        recovery_summary = (
+            {
+                "attempts": int(rec_row["attempts"]),
+                "max_attempts": int(rec_row["max_attempts"]),
+                "halted": bool(rec_row["halted"]),
+                "halt_reason": rec_row["halt_reason"],
+                "best_residual": float(rec_row["best_residual"]) if rec_row["best_residual"] is not None else None,
+                "updated_utc": rec_row["updated_utc"],
+            }
+            if rec_row is not None
+            else None
+        )
         run_doc = {
             "schema_version": PROJECTION_SCHEMA_VERSION,
             "projection_note": "Read-only projection exported from .evidence/state.db",
@@ -776,6 +1017,11 @@ class RunStore:
             "unresolved_transactions": [
                 t["tx_id"] for t in txs if t["status"] in {"pending", "unknown-interrupted"}
             ],
+            "recovery": recovery_summary,
+            "cached_boundary_areas": sorted(kv_map["boundary_areas"].keys())
+            if isinstance(kv_map.get("boundary_areas"), dict)
+            else [],
+            "solver_mode": kv_map.get("solver_mode"),
         }
         manifest_doc = {
             "schema_version": PROJECTION_SCHEMA_VERSION,

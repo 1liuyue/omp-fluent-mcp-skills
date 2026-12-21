@@ -12,6 +12,7 @@ from .mpl_helpers import (
     collect_text_bboxes,
     nice_colorbar_bounds,
 )
+from .render_worker import execute_render_worker
 from .renderer import (
     build_paraview_batch_script,
     detect_render_backends,
@@ -37,6 +38,7 @@ __all__ = [
     "check_text_bbox_collisions",
     "collect_text_bboxes",
     "detect_render_backends",
+    "execute_render_worker",
     "nice_colorbar_bounds",
     "render_figure_contract",
 ]

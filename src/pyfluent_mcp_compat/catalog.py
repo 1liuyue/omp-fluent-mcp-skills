@@ -241,6 +241,7 @@ TOOL_CATALOG: tuple[ToolSpec, ...] = (
         "Read-only HDF5 mesh audit (bbox_raw + coord_unit) and physics-parameterized MeshProfile quality check.",
         parameters=_flat_schema(
             {
+                "run_dir": {"type": "string"},
                 "h5_path": {"type": "string"},
                 "declared_unit": {"type": "string"},
                 "profile": {"type": "string"},
@@ -248,6 +249,7 @@ TOOL_CATALOG: tuple[ToolSpec, ...] = (
                 "min_orthogonal_quality": {"type": "number"},
                 "max_skewness": {"type": "number"},
                 "max_aspect_ratio": {"type": "number"},
+                "boundary_areas": {"type": "object"},
             }
         ),
     ),
@@ -319,12 +321,14 @@ TOOL_CATALOG: tuple[ToolSpec, ...] = (
         "R",
         True,
         False,
-        "Read-only divergence explanation and bounded single-variable recovery recommendation.",
+        "Bounded single-variable recovery diagnosis persisted in state.db when run_dir is provided.",
         parameters=_flat_schema(
             {
+                "run_dir": {"type": "string"},
                 "symptom": {"type": "string"},
                 "current_residual": {"type": "number"},
                 "proposed_changes": {"type": "object"},
+                "proposed_action": {"type": "string"},
                 "has_valid_checkpoint": {"type": "boolean"},
             },
             ("symptom",),

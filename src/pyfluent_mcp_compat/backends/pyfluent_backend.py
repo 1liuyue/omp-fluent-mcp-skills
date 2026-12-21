@@ -9,6 +9,9 @@ from pathlib import Path
 from typing import Any, Callable
 
 
+from omp_platform.tx.case_spec_ir import LIVE_PYFLUENT_PATCH_KEYS, compile_patch_ops
+
+
 class BackendUnavailableError(RuntimeError):
     """Raised when live PyFluent backend is requested without ansys-fluent-core installed."""
 
@@ -17,18 +20,7 @@ class BackendUnavailableError(RuntimeError):
         self.code = code
 
 
-_SUPPORTED_PATCH_KEYS = frozenset(
-    {
-        "iterations",
-        "turbulence_model",
-        "energy_enabled",
-        "boundary",
-        "thermal_boundary",
-        "velocity_m_s",
-        "mass_flow_kg_s",
-        "heat_flux_w_m2",
-    }
-)
+_SUPPORTED_PATCH_KEYS = LIVE_PYFLUENT_PATCH_KEYS
 
 
 def _has_pyfluent() -> bool:
@@ -364,89 +356,38 @@ class PyFluentBackend:
         return ref
 
     def apply_patch(self, patch: dict[str, Any]) -> dict[str, Any]:
-        import math
-
         session = self._require_session()
-        unsupported = sorted(set(patch.keys()) - _SUPPORTED_PATCH_KEYS)
-        if unsupported:
-            raise ValueError(f"unsupported_patch_keys: {unsupported}")
+        # Validate and compile ALL fields into strictly ordered ops before mutating Fluent.
+        ops = compile_patch_ops(patch, strict_live_keys=True)
 
-        # Validate ALL fields before issuing any mutating call to Fluent.
-        validated_iters: int | None = None
-        if "iterations" in patch:
-            if isinstance(patch["iterations"], bool):
-                raise ValueError("iterations must be an integer >= 0")
-            validated_iters = int(patch["iterations"])
-            if validated_iters < 0:
-                raise ValueError("iterations must be >= 0")
+        for op in ops:
+            if op.op_type == "setup_energy":
+                session.settings.setup.models.energy.enabled.set_state(bool(op.params["enabled"]))
+            elif op.op_type == "setup_turbulence":
+                tm = str(op.params["model"])
+                visc = session.settings.setup.models.viscous
+                if tm == "laminar":
+                    visc.model.set_state("laminar")
+                elif tm == "k-epsilon-realizable":
+                    visc.model.set_state("k-epsilon")
+                    visc.k_epsilon_model.set_state("realizable")
+                else:
+                    visc.model.set_state("k-omega")
+                    visc.k_omega_model.set_state("sst")
+            elif op.op_type == "set_velocity_inlet" and op.boundary is not None:
+                bc = session.settings.setup.boundary_conditions.velocity_inlet[op.boundary]
+                self._get_bc_param(bc, ("momentum", "velocity", "value")).set_state(float(op.params["velocity_m_s"]))
+            elif op.op_type == "set_mass_flow_inlet" and op.boundary is not None:
+                bc = session.settings.setup.boundary_conditions.mass_flow_inlet[op.boundary]
+                self._get_bc_param(bc, ("momentum", "mass_flow_rate", "value")).set_state(
+                    float(op.params["mass_flow_kg_s"])
+                )
+            elif op.op_type == "set_wall_heat_flux" and op.boundary is not None:
+                bc = session.settings.setup.boundary_conditions.wall[op.boundary]
+                self._get_bc_param(bc, ("thermal", "heat_flux", "value")).set_state(float(op.params["heat_flux_w_m2"]))
+            elif op.op_type == "run_iterations":
+                session.settings.solution.run_calculation.iterate(iter_count=int(op.params["iterations"]))
 
-        validated_tm: str | None = None
-        if "turbulence_model" in patch:
-            validated_tm = str(patch["turbulence_model"]).strip().lower()
-            if validated_tm not in {"laminar", "sst-k-omega", "k-omega-sst", "k-epsilon-realizable"}:
-                raise ValueError(f"Unsupported turbulence_model: {validated_tm!r}")
-
-        validated_energy: bool | None = None
-        if "energy_enabled" in patch:
-            if not isinstance(patch["energy_enabled"], bool):
-                raise ValueError("energy_enabled must be a boolean")
-            validated_energy = patch["energy_enabled"]
-
-        boundary = str(patch["boundary"]).strip() if patch.get("boundary") is not None else None
-        thermal_boundary = (
-            str(patch["thermal_boundary"]).strip()
-            if patch.get("thermal_boundary") is not None
-            else boundary
-        )
-
-        validated_vel: float | None = None
-        if "velocity_m_s" in patch:
-            if not boundary:
-                raise ValueError("velocity_m_s requires a non-empty 'boundary' name")
-            if isinstance(patch["velocity_m_s"], bool) or not math.isfinite(float(patch["velocity_m_s"])):
-                raise ValueError("velocity_m_s must be a finite number")
-            validated_vel = float(patch["velocity_m_s"])
-
-        validated_mdot: float | None = None
-        if "mass_flow_kg_s" in patch:
-            if not boundary:
-                raise ValueError("mass_flow_kg_s requires a non-empty 'boundary' name")
-            if isinstance(patch["mass_flow_kg_s"], bool) or not math.isfinite(float(patch["mass_flow_kg_s"])):
-                raise ValueError("mass_flow_kg_s must be a finite number")
-            validated_mdot = float(patch["mass_flow_kg_s"])
-
-        validated_qflux: float | None = None
-        if "heat_flux_w_m2" in patch:
-            if not thermal_boundary:
-                raise ValueError("heat_flux_w_m2 requires a non-empty 'thermal_boundary' or 'boundary' name")
-            if isinstance(patch["heat_flux_w_m2"], bool) or not math.isfinite(float(patch["heat_flux_w_m2"])):
-                raise ValueError("heat_flux_w_m2 must be a finite number")
-            validated_qflux = float(patch["heat_flux_w_m2"])
-
-        # Apply setup/model/BC mutations BEFORE running solver iterations.
-        if validated_energy is not None:
-            session.settings.setup.models.energy.enabled.set_state(validated_energy)
-        if validated_tm is not None:
-            visc = session.settings.setup.models.viscous
-            if validated_tm == "laminar":
-                visc.model.set_state("laminar")
-            elif validated_tm == "k-epsilon-realizable":
-                visc.model.set_state("k-epsilon")
-                visc.k_epsilon_model.set_state("realizable")
-            else:
-                visc.model.set_state("k-omega")
-                visc.k_omega_model.set_state("sst")
-        if validated_vel is not None and boundary is not None:
-            bc = session.settings.setup.boundary_conditions.velocity_inlet[boundary]
-            self._get_bc_param(bc, ("momentum", "velocity", "value")).set_state(validated_vel)
-        if validated_mdot is not None and boundary is not None:
-            bc = session.settings.setup.boundary_conditions.mass_flow_inlet[boundary]
-            self._get_bc_param(bc, ("momentum", "mass_flow_rate", "value")).set_state(validated_mdot)
-        if validated_qflux is not None and thermal_boundary is not None:
-            bc = session.settings.setup.boundary_conditions.wall[thermal_boundary]
-            self._get_bc_param(bc, ("thermal", "heat_flux", "value")).set_state(validated_qflux)
-        if validated_iters is not None and validated_iters > 0:
-            session.settings.solution.run_calculation.iterate(iter_count=validated_iters)
         self._shadow_state.update(copy.deepcopy(patch))
         return copy.deepcopy(self._shadow_state)
 

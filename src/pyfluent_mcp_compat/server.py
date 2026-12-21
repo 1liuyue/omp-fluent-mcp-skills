@@ -26,7 +26,7 @@ from omp_platform.store import RunStore, RunStoreError, sha256_file
 from omp_platform.tx import (
     SagaError,
     SagaExecutor,
-    precheck_transaction,
+    compile_transaction_plan,
     reconcile_post_solve,
 )
 from omp_platform.verdicts import MECHANICAL_MAX_VERDICT, Verdict
@@ -301,6 +301,11 @@ class OmpMcpServer:
                     metrics,
                     profile=str(args.get("profile", "internal-steady-rans")),
                 )
+            if store is not None:
+                if isinstance(args.get("boundary_areas"), dict) and args["boundary_areas"]:
+                    result["cached_boundary_areas"] = store.set_boundary_areas(args["boundary_areas"])
+                if "quality_audit" in result:
+                    store.set_kv("mesh_quality", result["quality_audit"])
             return result
 
         if name == "switch_to_solver":
@@ -318,6 +323,7 @@ class OmpMcpServer:
             backend_res: dict[str, Any] = {"mode": "solver", "switched": False}
             if hasattr(self.backend, "switch_to_solver") and callable(self.backend.switch_to_solver):
                 backend_res = self.backend.switch_to_solver()
+            store.set_kv("solver_mode", str(backend_res.get("mode", "solver")))
             store.append_event(
                 phase="baseline",
                 action="switch_to_solver",
@@ -345,16 +351,24 @@ class OmpMcpServer:
                     "suggested_layer": "solve",
                 }
             patch = dict(args.get("patch") or {})
+            explicit_areas = args.get("boundary_areas")
+            if isinstance(explicit_areas, dict) and explicit_areas:
+                effective_areas: dict[str, float] | None = store.set_boundary_areas(explicit_areas)
+            else:
+                effective_areas = store.get_boundary_areas()
             spec_snap_path = store.run_dir / "input" / "spec-snapshot.json"
+            compiled_plan = None
             if spec_snap_path.is_file():
                 snap_data = json.loads(spec_snap_path.read_text(encoding="utf-8"))
                 spec_obj = snap_data.get("spec") if isinstance(snap_data, dict) else None
                 if isinstance(spec_obj, dict):
-                    pre = precheck_transaction(
+                    compiled_plan = compile_transaction_plan(
                         spec_obj,
                         patch,
-                        boundary_areas=args.get("boundary_areas"),
+                        boundary_areas=effective_areas,
+                        strict_missing_areas=True,
                     )
+                    pre = compiled_plan.precheck
                     if pre["overall_verdict"] == Verdict.BLOCKED.value:
                         return {
                             "status": "error",
@@ -362,9 +376,22 @@ class OmpMcpServer:
                             "message": "Patch violates frozen physical specification snapshot.",
                             "spec_precheck": pre,
                         }
+            else:
+                compiled_plan = compile_transaction_plan(
+                    {},
+                    patch,
+                    boundary_areas=effective_areas,
+                    strict_missing_areas=False,
+                )
             expected = args.get("expected_readback")
+            if expected is None and compiled_plan is not None:
+                expected = compiled_plan.expected_readback
             if args.get("dry_run", False):
-                return executor.dry_run(layer=layer, patch=patch, expected_readback=expected)
+                preview = executor.dry_run(layer=layer, patch=patch, expected_readback=expected)
+                if compiled_plan is not None:
+                    preview["compiled_ops"] = [op.to_dict() for op in compiled_plan.ops]
+                    preview["spec_precheck"] = compiled_plan.precheck
+                return preview
             sim_crash = bool(args.get("simulate_crash_after_apply", False))
             if sim_crash and self.backend_mode not in {"fake", "injected"}:
                 return {
@@ -439,18 +466,35 @@ class OmpMcpServer:
             return {"status": "error", "error_code": "invalid_action", "message": f"Unsupported action: {action}"}
 
         if name == "recovery_diagnose":
-            sm = RecoveryStateMachine()
+            target_store = store
+            if target_store is None and self._bound_run_dir is not None:
+                bound_candidate = RunStore(self._bound_run_dir)
+                if bound_candidate.db_path.is_file():
+                    target_store = bound_candidate
+            if target_store is not None:
+                sm = RecoveryStateMachine.from_dict(target_store.get_recovery_state())
+            else:
+                sm = RecoveryStateMachine()
             dec = sm.evaluate(
                 symptom=str(args["symptom"]),
                 current_residual=args.get("current_residual"),
                 proposed_changes=args.get("proposed_changes"),
+                proposed_action=args.get("proposed_action"),
                 has_valid_checkpoint=bool(args.get("has_valid_checkpoint", True)),
             )
+            persisted = False
+            if target_store is not None:
+                target_store.save_recovery_state(sm.to_dict())
+                persisted = True
             return {
                 "status": "ok",
                 "action": dec.action,
                 "verdict": dec.verdict,
                 "reason": dec.reason,
+                "attempt_number": dec.attempt_number,
+                "remaining_attempts": max(0, sm.config.max_attempts - sm.attempts),
+                "halted": sm.halted,
+                "persisted": persisted,
                 "details": dec.details,
             }
 
