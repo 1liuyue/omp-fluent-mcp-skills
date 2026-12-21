@@ -20,6 +20,7 @@ from omp_platform.project import (
     init_project,
     init_project_run,
     promote_geometry,
+    register_input_file,
 )
 from omp_platform.store import RunStore
 from omp_platform.verdicts import MECHANICAL_MAX_VERDICT, Verdict
@@ -147,6 +148,21 @@ def build_parser() -> argparse.ArgumentParser:
     p_proj.add_argument("slug")
     p_proj.add_argument("--title", default=None)
     p_proj.add_argument("--physics-regime", default="incompressible-internal-rans")
+    p_proj.add_argument(
+        "--prompt-file",
+        type=Path,
+        default=None,
+        help="Optional original task prompt file to archive into inputs/prompts/ on initialization.",
+    )
+
+    p_reg = sub.add_parser(
+        "register-input",
+        help="Copy an external source file into immutable inputs/<category>/ and record its SHA-256.",
+    )
+    p_reg.add_argument("project_dir", type=Path)
+    p_reg.add_argument("--file", required=True, type=Path, dest="src_file")
+    p_reg.add_argument("--category", choices=["geometry", "drawings", "prompts", "reference"], default="prompts")
+    p_reg.add_argument("--name", default=None, dest="target_name")
 
     p_init = sub.add_parser("init-run", help="Initialize a SQLite-backed run directory (standalone or under a project).")
     p_init.add_argument("run_dir", type=Path, nargs="?", default=None)
@@ -324,6 +340,21 @@ def main(argv: Sequence[str] | None = None) -> int:
                 args.slug,
                 title=args.title,
                 physics_regime=args.physics_regime,
+            )
+            if args.prompt_file is not None:
+                res["registered_prompt"] = register_input_file(
+                    res["project_dir"],
+                    args.prompt_file,
+                    category="prompts",
+                )
+            print(json.dumps(res, ensure_ascii=False, indent=2))
+            return 0
+        if args.command == "register-input":
+            res = register_input_file(
+                args.project_dir,
+                args.src_file,
+                category=args.category,
+                target_name=args.target_name,
             )
             print(json.dumps(res, ensure_ascii=False, indent=2))
             return 0

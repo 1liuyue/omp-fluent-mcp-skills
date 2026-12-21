@@ -28,7 +28,7 @@ description: 通用 Ansys Fluent 24.2 SP0 仿真全流程编排：按 L0-L5 分�
 ## Execution workflow
 
 1. **L0 环境与记忆预检**：调用 `env_probe()` 确认能力，调用 `memory_query(mode="l1", stage="L1")` 按需查阅本阶段工程记忆。
-2. **L1 立项与量级核算**：调用 `physics_check(...)` 计算 $Re$、$Ma$、首层高度 $h_0$；调用 `create_run(...)` 初始化 `runs/<run_id>` 并冻结 `spec-snapshot.json`；需要写操作时先 `grant_manage(action="propose", ...)` 生成 `challenge_nonce`，请人工在带外 CLI 执行 `omp-fluent grant approve`。
+2. **L1 立项与量级核算**：调用 `physics_check(...)` 计算 $Re$、$Ma$、首层高度 $h_0$；立项时必须将用户原始任务 Prompt 与澄清结论经 `omp-fluent register-input <project_dir> --category prompts --file ...`（或 `init-project --prompt-file`）归档至 `inputs/prompts/<YYYYMMDD-HHmm>-prompt.md` 并写入 `inputs/input_manifest.json`（源几何同理经 `register-input` 登记）；调用 `create_run(...)` 初始化 `runs/<run_id>` 并冻结 `spec-snapshot.json`；需要写操作时先 `grant_manage(action="propose", ...)` 生成 `challenge_nonce`，请人工在带外 CLI 执行 `omp-fluent grant approve`。
 3. **L2 几何与三选一网格**：调用 `geometry_audit(step_path=...)` 核查非 ASCII、单位与 `BREP_WITH_VOIDS`，必要时 `set_workflow_phase(layer="mesh")` 后 `geometry_prepare(...)`；生成网格前先调用 `validate_mesh_unit_config(...)` 防止 `mm`/`m` 混用与双倍缩放，按 [references/meshing.md](references/meshing.md) 在 3 种正交方法间选型并通过 `mesh_audit(...)` 质量门禁。
 4. **L3 受控设置与求解**：切换 `set_workflow_phase(layer="solve")`；所有 Fluent 状态修改必须走 `cfd_transaction(dry_run=True)` 预览后再提交；定期调用 `solve_monitor()`，离线复核 `.trn` 时使用 `parse_fluent_trn(...)` 区分耦合多列残差与冻结流场组分残差，异常时走 `recovery_diagnose(...)` 有界单变量恢复。
 5. **L4 守恒与验证**：调用 `flux_audit(...)` 与 `validation_audit(...)` 核验质量/能量守恒、$y^+$ 分布与 GCI（$1 \le p \le 2$）；离线读取 CFF 多片面场与壁面 `y+` 必须使用 `read_cff_face_field_merged(...)` 与 `extract_wall_yplus_stats(...)`，严禁仅读单片或把缺失/`NaN` 记为 `0`。
@@ -48,7 +48,7 @@ description: 通用 Ansys Fluent 24.2 SP0 仿真全流程编排：按 L0-L5 分�
 
 ## Completion criteria
 
-- `inputs/` 哈希未改动，`solve/final/` 产物已在 `state.db` 登记且通过实时校验。
+- `inputs/` 哈希未改动（含 `inputs/prompts/` 原始任务 Prompt 与源几何均已登记于 `inputs/input_manifest.json`），`solve/final/` 产物已在 `state.db` 登记且通过实时校验。
 - 仅在全部适用证据齐全时将门禁推进至 `EVIDENCE-COMPLETE`；任何缺失证据诚实记为 `UNKNOWN`，不适用项记为 `N/A`。
 
 ## Example tool calls

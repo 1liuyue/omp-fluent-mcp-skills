@@ -214,9 +214,56 @@ class TestP2ProjectLifecycle(unittest.TestCase):
         self.assertEqual(cln_ctx.exception.code, "final_artifact_hash_mismatch")
 
     def test_cli_p2_subcommands(self) -> None:
-        rc1 = cli_main(["init-project", str(self.projects_root), "cli-proj", "--title", "CLI Proj"])
+        prompt_src = self.projects_root.parent / "20261221-1500-prompt.md"
+        prompt_src.write_text("# Original Prompt\nSimulate steady internal flow.\n", encoding="utf-8")
+        rc1 = cli_main(
+            [
+                "init-project",
+                str(self.projects_root),
+                "cli-proj",
+                "--title",
+                "CLI Proj",
+                "--prompt-file",
+                str(prompt_src),
+            ]
+        )
         self.assertEqual(rc1, 0)
         proj = self.projects_root / "cli-proj"
+        self.assertTrue((proj / "inputs" / "prompts" / "20261221-1500-prompt.md").is_file())
+        manifest = json.loads((proj / "inputs" / "input_manifest.json").read_text(encoding="utf-8"))
+        self.assertEqual(len(manifest["entries"]), 1)
+        self.assertEqual(manifest["entries"][0]["category"], "prompts")
+
+        extra_prompt = self.projects_root.parent / "clarification.md"
+        extra_prompt.write_text("Clarification note.\n", encoding="utf-8")
+        rc_reg = cli_main(
+            [
+                "register-input",
+                str(proj),
+                "--file",
+                str(extra_prompt),
+                "--category",
+                "prompts",
+                "--name",
+                "20261221-1505-prompt.md",
+            ]
+        )
+        self.assertEqual(rc_reg, 0)
+        self.assertTrue((proj / "inputs" / "prompts" / "20261221-1505-prompt.md").is_file())
+        # Refuses overwrite on duplicate target name
+        rc_dup = cli_main(
+            [
+                "register-input",
+                str(proj),
+                "--file",
+                str(extra_prompt),
+                "--category",
+                "prompts",
+                "--name",
+                "20261221-1505-prompt.md",
+            ]
+        )
+        self.assertNotEqual(rc_dup, 0)
         rc2 = cli_main(
             [
                 "init-run",
