@@ -164,7 +164,7 @@ def check_report_sync(
     fig_audit: dict[str, Any] | None = None
     if mpath is not None:
         fig_audit = audit_report_figure_hashes(rpath, mpath)
-        if fig_audit.get("status") != "ok":
+        if fig_audit.get("mismatch_count", 0) > 0 or fig_audit.get("verdict") == Verdict.FAIL.value:
             sync_errors.append({"section": "figure_hashes", "reason": "stale_or_mismatched_figure_sha256"})
 
     return {

@@ -263,3 +263,34 @@ def test_report_build_markers_and_check_sync(tmp_path: Path) -> None:
     missing = check_report_sync(run_dir)
     assert missing["status"] == "stale"
     assert any(e["reason"] == "missing_auto_sync_marker" for e in missing["sync_errors"])
+
+    # With figure_manifest.json: matching hashes must pass, mismatched must fail.
+    from omp_platform.store import sha256_file
+    import json
+
+    fig_dir = run_dir / "result" / "figures"
+    fig_dir.mkdir(parents=True, exist_ok=True)
+    png = fig_dir / "fig1.png"
+    png.write_bytes(b"fake-png-bytes")
+    h = sha256_file(png)[:12]
+    manifest = fig_dir / "figure_manifest.json"
+    manifest.write_text(
+        json.dumps({"figures": [{"figure_id": "fig1", "image_sha256": sha256_file(png)}]}),
+        encoding="utf-8",
+    )
+    build_offline_report(run_dir)
+    report_path.write_text(
+        report_path.read_text(encoding="utf-8") + f"\n| `fig1` | `{h}` |\n",
+        encoding="utf-8",
+    )
+    with_fig_ok = check_report_sync(run_dir, manifest_path=manifest)
+    assert with_fig_ok["status"] == "ok"
+    assert with_fig_ok["figure_hash_audit"]["verdict"] == "EVIDENCE-COMPLETE"
+
+    report_path.write_text(
+        report_path.read_text(encoding="utf-8").replace(h, "000000000000"),
+        encoding="utf-8",
+    )
+    with_fig_bad = check_report_sync(run_dir, manifest_path=manifest)
+    assert with_fig_bad["status"] == "stale"
+    assert any(e["section"] == "figure_hashes" for e in with_fig_bad["sync_errors"])
