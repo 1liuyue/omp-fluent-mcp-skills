@@ -30,7 +30,7 @@
 flowchart LR
     A["平面图纸 / 自然语言<br/>FreeCAD 仅建流体域"] -->|"AI+人工双签核<br/>promote-geometry"| B["不可变 inputs/<br/>+ 冻结 project.json"]
     B --> C["L0–L5 分层 MCP<br/>29 个扁平纯注解工具"]
-    M["渐进记忆库 memory/<br/>54 规范卡 · 34 踩坑卡"] <-->|"L0/L1/L2 按需召回<br/>+ 踩坑免疫飞轮"| C
+    M["渐进记忆库 memory/<br/>57 规范卡 · 35 踩坑卡"] <-->|"L0/L1/L2 按需召回<br/>+ 踩坑免疫飞轮"| C
     C --> D["3 种正交网格方法<br/>Watertight · Gmsh · 导入"]
     D --> E["Saga 补偿事务<br/>SQLite 台账 + 带外授权"]
     E --> F["多证据验证<br/>守恒 · y+ · GCI"]
@@ -60,7 +60,7 @@ flowchart LR
 | **MCP 工具面** | 动辄 70+ 工具或裸开高危 `run_code` | **L0–L5 共 29 个扁平、100% 纯注解工具**，按 `(session_id, run_id)` 隔离写门禁 |
 | **状态与崩溃安全** | 散落 JSON 文件，中途崩溃易状态分裂 | **SQLite `state.db` 唯一真源** + Saga 补偿事务（异常即 `unknown-interrupted` 写冻结） |
 | **权限与不可变底线** | AI 可能自授权、改写源几何或误删结果 | `inputs/` 全程只读；**激活授权与签发 `Physical PASS` 强制走带外 CLI**；清理检查点实时重算终产哈希 |
-| **工程经验沉淀** | 换个对话又踩一遍 Fluent 24.2 的老坑 | **54 张规范 MD+YAML 卡片（含 34 条 v242 SP0 踩坑）** + 用户/项目叠加层 + 踩坑免疫飞轮 |
+| **工程经验沉淀** | 换个对话又踩一遍 Fluent 24.2 的老坑 | **57 张规范 MD+YAML 卡片（含 35 条 v242 SP0 踩坑）** + 用户/项目叠加层 + 踩坑免疫飞轮 |
 | **网格划分路线** | 绑定单一划分方式，无许可就卡死 | **3 种正交方法**：`fluent-watertight-polyhexcore`、`gmsh-hxt-bl-poly`（离线开源）、`external-mesh-import` |
 | **科研出图与质检** | 纯白图、色标截断、文字重叠难发现 | **PyVista + ParaView `pvpython --batch` 双后端**，7 类单图 + 9 套通用组图 + ROI/碰撞/共享色标确定性审计 |
 | **多模型质量把关** | 同一个模型既当运动员又当裁判员 | **按风险分级的三角色轻量审查**（规划 / 执行 / 异质全新上下文终审，支持自由换模型） |

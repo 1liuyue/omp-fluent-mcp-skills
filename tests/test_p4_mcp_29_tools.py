@@ -327,6 +327,68 @@ class TestP4Mcp29ToolsAndProfile(unittest.TestCase):
             self.assertTrue(bad_st["exists"])
             self.assertFalse(bad_st["valid"])
 
+    def test_phase1_security_hardening_regressions(self) -> None:
+        import os
+        from unittest import mock
+
+        from omp_fluent_mcp.config import merge_update_config
+        from pyfluent_mcp_compat.backends.pyfluent_backend import UnavailableFluentBackend
+        from pyfluent_mcp_compat.server import resolve_default_allowed_roots
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            ws = root / "ws"
+            ws.mkdir()
+            run_dir = ws / "sec-run"
+
+            # 1. resolve_default_allowed_roots: env -> config.toml -> cwd
+            cfg_path = root / "config.toml"
+            merge_update_config(config_path=cfg_path, updates={"workspace_root": str(ws)})
+            with mock.patch.dict(os.environ, {"OMP_FLUENT_ALLOWED_ROOTS": ""}, clear=False):
+                self.assertEqual(resolve_default_allowed_roots(config_path=cfg_path), [ws.resolve()])
+
+            extra_root = root / "extra"
+            extra_root.mkdir()
+            env_val = f"{ws}{os.pathsep}{extra_root}"
+            with mock.patch.dict(os.environ, {"OMP_FLUENT_ALLOWED_ROOTS": env_val}, clear=False):
+                self.assertEqual(
+                    resolve_default_allowed_roots(config_path=cfg_path),
+                    [ws.resolve(), extra_root.resolve()],
+                )
+
+            # 2. approve_gate rejects FAIL-ACCEPTED self-approval as well as Physical PASS
+            srv = OmpMcpServer(allowed_roots=[ws], backend_mode="fake")
+            srv.call_tool("create_run", {"run_dir": str(run_dir), "decision": "sec-test"})
+            srv.call_tool("set_workflow_phase", {"run_dir": str(run_dir), "layer": "deliver"})
+            no_fa = srv.call_tool(
+                "approve_gate",
+                {
+                    "run_dir": str(run_dir),
+                    "gate_id": "delivery",
+                    "verdict": Verdict.FAIL_ACCEPTED.value,
+                    "reason": "self-accept",
+                },
+            )
+            self.assertEqual(no_fa["error_code"], "self_approval_forbidden")
+
+            # 3. cfd_transaction forbids simulate_crash_after_apply on non-fake/production backend mode
+            prod_srv = OmpMcpServer(allowed_roots=[ws], backend=UnavailableFluentBackend())
+            prod_srv.backend_mode = "pyfluent"
+            prod_srv.call_tool("set_workflow_phase", {"run_dir": str(run_dir), "layer": "solve"})
+            prev = prod_srv.call_tool("cfd_transaction", {"run_dir": str(run_dir), "dry_run": True, "patch": {"iterations": 1}})
+            blocked_fi = prod_srv.call_tool(
+                "cfd_transaction",
+                {
+                    "run_dir": str(run_dir),
+                    "dry_run": False,
+                    "idempotency_key": "fi-test-1",
+                    "patch": {"iterations": 1},
+                    "preview_sha256": prev["preview_sha256"],
+                    "simulate_crash_after_apply": True,
+                },
+            )
+            self.assertEqual(blocked_fi["error_code"], "fault_injection_forbidden")
+
 
 if __name__ == "__main__":
     unittest.main()

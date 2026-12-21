@@ -94,6 +94,24 @@ class FakeFluentBackend:
         )
         return cas, dat
 
+    def switch_to_solver(self) -> dict[str, Any]:
+        if not self.connected:
+            raise RuntimeError("not connected")
+        self.state["mode"] = "solver"
+        return {"mode": "solver", "switched": True}
+
+    def initialize(self, method: str = "hybrid") -> dict[str, Any]:
+        if not self.connected:
+            raise RuntimeError("not connected")
+        self.state["initialized"] = str(method).strip().lower()
+        return {"initialized": True, "method": self.state["initialized"]}
+
+    def interrupt(self) -> dict[str, Any]:
+        if not self.connected:
+            raise RuntimeError("not connected")
+        self.state["interrupted"] = True
+        return {"interrupted": True}
+
     def reload_case_data(self, cas_path: Path, dat_path: Path) -> dict[str, Any]:
         if not self.connected:
             raise RuntimeError("not connected")

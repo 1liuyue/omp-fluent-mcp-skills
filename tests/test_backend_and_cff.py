@@ -277,16 +277,16 @@ class TestBackendArchitecture(unittest.TestCase):
             final_cas.write_bytes(b"final-cas")
             store.register_artifact(path=final_cas, role="final_case", producer="test")
 
-            # Two paired checkpoints (older c1, newer c2)
+            # Two paired checkpoints (older c1, newer c2) with .ckpt.json sidecar metadata
             ckpt_dir = run_dir / "solve" / "checkpoints"
             ckpt_dir.mkdir(parents=True, exist_ok=True)
-            c1_cas, c1_dat = ckpt_dir / "c1.cas.h5", ckpt_dir / "c1.dat.h5"
-            c2_cas, c2_dat = ckpt_dir / "c2.cas.h5", ckpt_dir / "c2.dat.h5"
-            c1_cas.write_bytes(b"1"); c1_dat.write_bytes(b"1")
-            c2_cas.write_bytes(b"2"); c2_dat.write_bytes(b"2")
-            os.utime(c1_cas, (1000, 1000)); os.utime(c1_dat, (1010, 1010))
+            c1_cas, c1_dat, c1_meta = ckpt_dir / "c1.cas.h5", ckpt_dir / "c1.dat.h5", ckpt_dir / "c1.ckpt.json"
+            c2_cas, c2_dat, c2_meta = ckpt_dir / "c2.cas.h5", ckpt_dir / "c2.dat.h5", ckpt_dir / "c2.ckpt.json"
+            c1_cas.write_bytes(b"1"); c1_dat.write_bytes(b"1"); c1_meta.write_text("{}", encoding="utf-8")
+            c2_cas.write_bytes(b"2"); c2_dat.write_bytes(b"2"); c2_meta.write_text("{}", encoding="utf-8")
+            os.utime(c1_cas, (1000, 1000)); os.utime(c1_dat, (1010, 1010)); os.utime(c1_meta, (1010, 1010))
             # Deliberately make c2.cas slightly older than c2.dat to catch file-level splitting bugs
-            os.utime(c2_cas, (1005, 1005)); os.utime(c2_dat, (1020, 1020))
+            os.utime(c2_cas, (1005, 1005)); os.utime(c2_dat, (1020, 1020)); os.utime(c2_meta, (1020, 1020))
 
             # Pending transaction must block cleanup
             store.begin_transaction(idempotency_key="pending-1", layer="solve", preview_sha256="abc", request={})
@@ -294,13 +294,13 @@ class TestBackendArchitecture(unittest.TestCase):
                 cleanup_run(run_dir, dry_run=False, keep_latest_checkpoints=1)
             self.assertEqual(ctx.exception.code, "run_interrupted")
 
-            # Mark resolved, then keep_latest_checkpoints=1 must keep BOTH c2.cas.h5 and c2.dat.h5
+            # Mark resolved, then keep_latest_checkpoints=1 must keep c2.cas.h5, c2.dat.h5, and c2.ckpt.json together
             txs = store.list_transactions()
             store.finalize_transaction(tx_id=str(txs[0]["tx_id"]), status="committed")
             res = cleanup_run(run_dir, dry_run=False, keep_latest_checkpoints=1)
-            self.assertTrue(c2_cas.exists() and c2_dat.exists())
-            self.assertFalse(c1_cas.exists() or c1_dat.exists())
-            self.assertEqual(len(res["kept_checkpoints"]), 2)
+            self.assertTrue(c2_cas.exists() and c2_dat.exists() and c2_meta.exists())
+            self.assertFalse(c1_cas.exists() or c1_dat.exists() or c1_meta.exists())
+            self.assertEqual(len(res["kept_checkpoints"]), 3)
 
             # PyFluentBackend checkpoint writes into <work_dir>/solve/checkpoints/
             bk = PyFluentBackend(dimension=2, work_dir=run_dir, launcher=lambda **_: _MockFluentSession())
@@ -314,6 +314,163 @@ class TestBackendArchitecture(unittest.TestCase):
             self.assertTrue(_values_match(0.075, 0.07500000000000001))
             self.assertFalse(_values_match(0.075, float("nan")))
             self.assertFalse(_values_match(True, 1.0))
+
+    @unittest.skipUnless(importlib.util.find_spec("h5py") is not None, "h5py not installed")
+    def test_phase2_apply_order_and_hdf5_finiteness_audit(self) -> None:
+        import h5py  # type: ignore[import-not-found]
+
+        order: list[str] = []
+        mock_sess = _MockFluentSession()
+        orig_set = mock_sess.settings.setup.models.viscous.model.set_state
+        orig_iter = mock_sess.settings.solution.run_calculation.iterate
+
+        def tracked_set(val: Any) -> None:
+            order.append(f"model:{val}")
+            orig_set(val)
+
+        def tracked_iter(*, iter_count: int) -> None:
+            order.append(f"iterate:{iter_count}")
+            orig_iter(iter_count=iter_count)
+
+        mock_sess.settings.setup.models.viscous.model.set_state = tracked_set  # type: ignore[method-assign]
+        mock_sess.settings.solution.run_calculation.iterate = tracked_iter  # type: ignore[method-assign]
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            bk = PyFluentBackend(dimension=3, work_dir=root, launcher=lambda **_: mock_sess)
+            bk.connect()
+
+            # 1. Turbulence model must be applied BEFORE solver iteration
+            bk.apply_patch({"iterations": 5, "turbulence_model": "sst-k-omega"})
+            self.assertEqual(order, ["model:k-omega", "iterate:5"])
+
+            # 2. HDF5 .dat.h5 with finite data passes with hdf5_verified
+            cas = root / "ok.cas.h5"
+            dat_ok = root / "ok.dat.h5"
+            cas.write_bytes(b"cas-bytes")
+            with h5py.File(dat_ok, "w") as hf:
+                hf.create_dataset("results/1/cells/SV_U/1", data=np.array([1.0, 2.5, 3.0]))
+            res_ok = bk.reload_case_data(cas, dat_ok)
+            self.assertTrue(res_ok["reloaded"] and res_ok["finite_ok"])
+            self.assertEqual(res_ok["finite_check"], "hdf5_verified")
+
+            # 3. HDF5 .dat.h5 containing NaN MUST fail finite_ok honestly
+            dat_nan = root / "nan.dat.h5"
+            with h5py.File(dat_nan, "w") as hf:
+                hf.create_dataset("results/1/cells/SV_U/1", data=np.array([1.0, float("nan"), 3.0]))
+            res_nan = bk.reload_case_data(cas, dat_nan)
+            self.assertTrue(res_nan["reloaded"])
+            self.assertFalse(res_nan["finite_ok"])
+            self.assertEqual(res_nan["finite_check"], "hdf5_non_finite_detected")
+            self.assertIn("results/1/cells/SV_U/1", res_nan["non_finite_datasets"])
+
+            # 4. Empty case/data file is rejected
+            empty_dat = root / "empty.dat.h5"
+            empty_dat.write_bytes(b"")
+            res_empty = bk.reload_case_data(cas, empty_dat)
+            self.assertFalse(res_empty["reloaded"] or res_empty["finite_ok"])
+            bk.disconnect()
+
+    def test_phase3_disk_checkpoint_extended_patches_and_solver_controls(self) -> None:
+        from types import SimpleNamespace
+
+        class _Val:
+            def __init__(self, v: Any) -> None:
+                self.value = v
+
+            def get_state(self) -> Any:
+                return self.value
+
+            def set_state(self, v: Any) -> None:
+                self.value = v
+
+        mock_sess = _MockFluentSession()
+        # Extend mock session with energy, k-epsilon, BCs, initialization, interrupt, switch_to_solver
+        mock_sess.settings.setup.models.energy = SimpleNamespace(enabled=_Val(False))
+        mock_sess.settings.setup.models.viscous.k_epsilon_model = _Val("standard")
+        mock_sess.settings.setup.boundary_conditions = SimpleNamespace(
+            velocity_inlet={"inlet": SimpleNamespace(momentum=SimpleNamespace(velocity=SimpleNamespace(value=_Val(1.0))))},
+            mass_flow_inlet={"m_in": SimpleNamespace(momentum=SimpleNamespace(mass_flow_rate=SimpleNamespace(value=_Val(0.5))))},
+            wall={"heated_wall": SimpleNamespace(thermal=SimpleNamespace(heat_flux=SimpleNamespace(value=_Val(0.0))))},
+        )
+        init_calls: list[str] = []
+        interrupt_calls: list[bool] = []
+        mock_sess.settings.solution.initialization = SimpleNamespace(
+            hybrid_initialize=lambda: init_calls.append("hybrid"),
+            standard_initialize=lambda: init_calls.append("standard"),
+        )
+        mock_sess.settings.solution.run_calculation.interrupt = lambda: interrupt_calls.append(True)
+        switched_flag: list[bool] = []
+        mock_sess.switch_to_solver = lambda: (switched_flag.append(True) or mock_sess)
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            # 1. Disk-persisted checkpoint survives backend restart (new PyFluentBackend instance)
+            bk1 = PyFluentBackend(dimension=3, work_dir=root, launcher=lambda **_: mock_sess)
+            bk1.connect()
+            ref = bk1.checkpoint("restart-safe")
+            self.assertTrue((root / "solve" / "checkpoints" / "restart-safe.ckpt.json").is_file())
+            bk1.disconnect()
+
+            bk2 = PyFluentBackend(dimension=3, work_dir=root, launcher=lambda **_: mock_sess)
+            bk2.connect()
+            rb = bk2.rollback(ref)
+            self.assertTrue(rb["verified"])
+
+            # 2. Extended physical patches + live readback
+            bk2.apply_patch(
+                {
+                    "energy_enabled": True,
+                    "turbulence_model": "k-epsilon-realizable",
+                    "boundary": "inlet",
+                    "velocity_m_s": 4.25,
+                    "thermal_boundary": "heated_wall",
+                    "heat_flux_w_m2": 1200.0,
+                }
+            )
+            obs = bk2.readback(["energy_enabled", "turbulence_model", "velocity_m_s", "heat_flux_w_m2"])
+            self.assertEqual(obs["energy_enabled"], True)
+            self.assertEqual(obs["turbulence_model"], "k-epsilon-realizable")
+            self.assertAlmostEqual(obs["velocity_m_s"], 4.25)
+            self.assertAlmostEqual(obs["heat_flux_w_m2"], 1200.0)
+
+            # Missing boundary for velocity_m_s fails closed before mutating Fluent
+            with self.assertRaises(ValueError):
+                bk2.apply_patch({"velocity_m_s": 5.0})
+
+            # 3. switch_to_solver, initialize, interrupt on PyFluentBackend
+            sw = bk2.switch_to_solver()
+            self.assertTrue(sw["switched"] and len(switched_flag) == 1)
+            self.assertTrue(bk2.initialize("hybrid")["initialized"])
+            self.assertTrue(bk2.interrupt()["interrupted"])
+            self.assertEqual(init_calls, ["hybrid"])
+            self.assertEqual(interrupt_calls, [True])
+            bk2.disconnect()
+
+            # 4. End-to-end MCP server wiring: switch_to_solver, solve_control actions, figure_render artifacts
+            run_dir = root / "mcp-p3"
+            srv = OmpMcpServer(allowed_roots=[root], backend_mode="fake")
+            srv.call_tool("create_run", {"run_dir": str(run_dir), "decision": "p3 wiring"})
+            store = RunStore(run_dir)
+            prop = store.propose_grant(scope="write-approved", allow_actions=["mesh", "solve", "deliver"])
+            store.approve_grant_oob(nonce=str(prop["challenge_nonce"]), grantor="human")
+            srv.call_tool("connect", {"run_dir": str(run_dir)})
+            srv.call_tool("set_workflow_phase", {"run_dir": str(run_dir), "layer": "mesh"})
+            sw_mcp = srv.call_tool("switch_to_solver", {"run_dir": str(run_dir)})
+            self.assertEqual(sw_mcp["status"], "ok")
+            self.assertTrue(sw_mcp["switched"])
+
+            srv.call_tool("set_workflow_phase", {"run_dir": str(run_dir), "layer": "solve"})
+            self.assertEqual(srv.call_tool("solve_control", {"run_dir": str(run_dir), "action": "initialize"})["status"], "ok")
+            self.assertEqual(srv.call_tool("solve_control", {"run_dir": str(run_dir), "action": "checkpoint"})["status"], "ok")
+            self.assertEqual(srv.call_tool("solve_control", {"run_dir": str(run_dir), "action": "interrupt"})["status"], "ok")
+
+            srv.call_tool("set_workflow_phase", {"run_dir": str(run_dir), "layer": "deliver"})
+            fr = srv.call_tool("figure_render", {"run_dir": str(run_dir), "figure_id": "fig_p3"})
+            self.assertFalse(fr["image_rendered"])
+            roles = {a["role"] for a in store.list_artifacts()}
+            self.assertIn("figure_recipe", roles)
+            self.assertIn("figure_manifest", roles)
 
 
 class TestCffHdf5Reader(unittest.TestCase):

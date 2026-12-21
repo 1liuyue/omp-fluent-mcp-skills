@@ -282,7 +282,9 @@ class OmpMcpServer:
             out_name = Path(str(args.get("output_name") or f"{safe_src.stem}_ascii{safe_src.suffix}")).name
             if not out_name or out_name in {".", ".."}:
                 return {"status": "error", "error_code": "invalid_output_name", "message": "Invalid output_name."}
-            dst = store.run_dir / "setup" / "geometry" / out_name
+            geom_dir = store.run_dir / "setup" / "geometry"
+            geom_dir.mkdir(parents=True, exist_ok=True)
+            dst = resolve_confined_path(geom_dir / out_name, [geom_dir], must_exist=False)
             cleaned = clean_step_non_ascii(safe_src, dst)
             art = store.register_artifact(path=dst, role="prepared_geometry", producer="geometry_prepare")
             return {"status": "ok", **cleaned, "artifact": art}
@@ -313,15 +315,18 @@ class OmpMcpServer:
                 }
             if not self.backend.connected:
                 return {"status": "error", "error_code": "not_connected", "message": "Backend is not connected."}
+            backend_res: dict[str, Any] = {"mode": "solver", "switched": False}
+            if hasattr(self.backend, "switch_to_solver") and callable(self.backend.switch_to_solver):
+                backend_res = self.backend.switch_to_solver()
             store.append_event(
                 phase="baseline",
                 action="switch_to_solver",
                 target="backend",
                 mutating=True,
                 status="ok",
-                detail={"session_id": self.session_id},
+                detail={"session_id": self.session_id, **backend_res},
             )
-            return {"status": "ok", "mode": "solver", "session_id": self.session_id}
+            return {"status": "ok", **backend_res, "session_id": self.session_id}
 
         # --- L3: solve ---
         if name == "cfd_transaction":
@@ -360,13 +365,20 @@ class OmpMcpServer:
             expected = args.get("expected_readback")
             if args.get("dry_run", False):
                 return executor.dry_run(layer=layer, patch=patch, expected_readback=expected)
+            sim_crash = bool(args.get("simulate_crash_after_apply", False))
+            if sim_crash and self.backend_mode not in {"fake", "injected"}:
+                return {
+                    "status": "error",
+                    "error_code": "fault_injection_forbidden",
+                    "message": "simulate_crash_after_apply is only allowed on fake/test backends.",
+                }
             return executor.execute(
                 idempotency_key=str(args["idempotency_key"]),
                 layer=layer,
                 patch=patch,
                 preview_sha256=str(args["preview_sha256"]),
                 expected_readback=expected,
-                simulate_crash_after_apply=bool(args.get("simulate_crash_after_apply", False)),
+                simulate_crash_after_apply=sim_crash,
             )
 
         if name == "solve_monitor":
@@ -406,6 +418,24 @@ class OmpMcpServer:
                 )
                 art_rcpt = store.register_artifact(path=receipt, role="reload_receipt", producer="solve_control")
                 return {"status": "ok", "reloaded": reloaded, "artifacts": [art_cas, art_dat, art_rcpt]}
+            if action in {"initialize", "hybrid_initialize", "standard_initialize"}:
+                method = "standard" if action == "standard_initialize" else "hybrid"
+                if not (hasattr(self.backend, "initialize") and callable(self.backend.initialize)):
+                    return {"status": "error", "error_code": "action_unsupported", "message": "Backend does not support initialize."}
+                res = self.backend.initialize(method=method)
+                store.append_event(phase="execute", action=f"solve_control:{action}", target="backend", mutating=True, status="ok", detail=res)
+                return {"status": "ok", **res}
+            if action == "checkpoint":
+                label = f"manual-{secrets.token_hex(4)}"
+                ckpt_ref = self.backend.checkpoint(label)
+                store.append_event(phase="execute", action="solve_control:checkpoint", target=ckpt_ref, mutating=True, status="ok", detail={"checkpoint_ref": ckpt_ref})
+                return {"status": "ok", "checkpoint_ref": ckpt_ref}
+            if action == "interrupt":
+                if not (hasattr(self.backend, "interrupt") and callable(self.backend.interrupt)):
+                    return {"status": "error", "error_code": "action_unsupported", "message": "Backend does not support interrupt."}
+                res = self.backend.interrupt()
+                store.append_event(phase="execute", action="solve_control:interrupt", target="backend", mutating=True, status="ok", detail=res)
+                return {"status": "ok", **res}
             return {"status": "error", "error_code": "invalid_action", "message": f"Unsupported action: {action}"}
 
         if name == "recovery_diagnose":
@@ -498,13 +528,21 @@ class OmpMcpServer:
             backend = str(args.get("backend", "auto")).strip().lower()
             template = str(args.get("template") or "contour_2d")
             preset = str(args.get("preset") or "thesis-cn")
-            return render_figure_contract(
+            res = render_figure_contract(
                 store.run_dir,
                 figure_id=str(args["figure_id"]),
                 template=template,
                 backend=backend,
                 preset=preset,
             )
+            registered: list[dict[str, Any]] = []
+            for key, role in (("recipe_path", "figure_recipe"), ("manifest_path", "figure_manifest"), ("image_path", "figure_image")):
+                p_str = res.get(key)
+                if p_str and Path(p_str).is_file():
+                    registered.append(store.register_artifact(path=Path(p_str), role=role, producer="figure_render"))
+            if registered:
+                res["artifacts"] = registered
+            return res
 
         if name == "figure_audit":
             if args.get("manifest_path"):
@@ -530,11 +568,14 @@ class OmpMcpServer:
             if store is None:
                 return {"status": "error", "error_code": "run_not_found", "message": "Run not initialized"}
             requested = str(args["verdict"]).strip()
-            if requested == Verdict.PASS.value:
+            if requested in {Verdict.PASS.value, Verdict.FAIL_ACCEPTED.value}:
                 return {
                     "status": "error",
                     "error_code": "self_approval_forbidden",
-                    "message": "MCP cannot issue Physical PASS; mechanical max is EVIDENCE-COMPLETE. Use out-of-band CLI sign-off.",
+                    "message": (
+                        f"MCP cannot issue human sign-off verdict {requested!r}; "
+                        "mechanical max is EVIDENCE-COMPLETE. Use out-of-band CLI sign-off."
+                    ),
                 }
             verdict_enum = Verdict(requested)
             res = store.set_gate(
@@ -607,16 +648,42 @@ def _build_flat_signature(parameters: dict[str, Any]) -> inspect.Signature:
     return inspect.Signature(parameters=params, return_annotation=dict[str, Any])
 
 
+def resolve_default_allowed_roots(*, config_path: Path | None = None) -> list[Path]:
+    """Resolve default allowed roots for production MCP path confinement.
+
+    Priority: OMP_FLUENT_ALLOWED_ROOTS env var (os.pathsep-separated) -> config.toml workspace_root -> cwd.
+    """
+    raw_env = os.environ.get("OMP_FLUENT_ALLOWED_ROOTS", "").strip()
+    if raw_env:
+        roots = [Path(p.strip()).resolve() for p in raw_env.split(os.pathsep) if p.strip()]
+        if roots:
+            return roots
+    try:
+        from omp_fluent_mcp.config import load_config
+
+        ws = load_config(config_path).workspace_root
+        if ws:
+            return [Path(ws).expanduser().resolve()]
+    except Exception:  # noqa: BLE001
+        pass
+    return [Path.cwd().resolve()]
+
+
 def build_mcp_app(
     server: OmpMcpServer | None = None,
     *,
     skills_root: str | Path | None = None,
+    allowed_roots: Sequence[str | Path] | None = None,
 ) -> Any:
     """Bind all 29 pure-annotation tools and server-delivered Skills onto official ``mcp`` v2 MCPServer."""
     from mcp.server.mcpserver import MCPServer  # type: ignore[import-not-found]
     from mcp.types import ToolAnnotations  # type: ignore[import-not-found]
 
-    srv = server or OmpMcpServer()
+    if server is not None:
+        srv = server
+    else:
+        roots = list(allowed_roots) if allowed_roots is not None else resolve_default_allowed_roots()
+        srv = OmpMcpServer(allowed_roots=roots)
     extensions = build_skills_extensions(skills_root)
     app = MCPServer("omp-fluent", extensions=extensions)
 

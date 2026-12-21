@@ -343,11 +343,82 @@ class M0VerticalSliceTests(unittest.TestCase):
             self.assertEqual(blk["spec_precheck"]["repairs"][0]["suggested_value"], 5.0)
 
             cfg_path = root / "config.toml"
-            rc = cli_main(["config", "--config-path", str(cfg_path), "--pvpython", "/opt/pvpython"])
+            fake_pv = root / "pvpython.exe"
+            fake_pv.write_text("", encoding="utf-8")
+            rc = cli_main(["config", "--config-path", str(cfg_path), "--pvpython", str(fake_pv)])
             self.assertEqual(rc, 0)
             doc = run_doctor(config_path=cfg_path)
             pv_check = [c for c in doc["checks"] if c["name"] == "paraview_pvpython"][0]
             self.assertEqual(pv_check["status"], "available")
+
+            # Stale / missing configured path must honestly report unavailable
+            rc_bad = cli_main(["config", "--config-path", str(cfg_path), "--pvpython", str(root / "nonexistent_pvpython")])
+            self.assertEqual(rc_bad, 0)
+            doc_bad = run_doctor(config_path=cfg_path)
+            pv_bad = [c for c in doc_bad["checks"] if c["name"] == "paraview_pvpython"][0]
+            self.assertEqual(pv_bad["status"], "unavailable")
+            self.assertIn("not found", pv_bad["detail"])
+
+    def test_phase2_consistency_audit_and_cli_regressions(self) -> None:
+        import contextlib
+        import io
+
+        from omp_fluent_mcp.cli import main as cli_main
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            run_dir = root / "p2-run"
+            store = RunStore(run_dir)
+            store.init_run(decision="phase2 consistency test")
+
+            # 1. recover_transaction clears BLOCKED on solve_integrity gate
+            tx_row, _ = store.begin_transaction(
+                idempotency_key="p2-tx-1",
+                layer="solve",
+                preview_sha256="a" * 64,
+                request={"patch": {"iterations": 1}},
+            )
+            store.finalize_transaction(tx_id=tx_row["tx_id"], status="unknown-interrupted")
+            gates_blocked = {g["gate_id"]: g for g in store.list_gates()}
+            self.assertEqual(gates_blocked["solve_integrity"]["verdict"], Verdict.BLOCKED.value)
+
+            store.recover_transaction(tx_id=tx_row["tx_id"], resolution="reconciled", operator="lead-eng")
+            gates_rec = {g["gate_id"]: g for g in store.list_gates()}
+            self.assertEqual(gates_rec["solve_integrity"]["verdict"], Verdict.EVIDENCE_COMPLETE.value)
+            self.assertEqual(gates_rec["solve_integrity"]["approver"], "lead-eng")
+            self.assertEqual(gates_rec["solve_integrity"]["approval_method"], "oob-recover-tx")
+
+            # 2. CLI gate approve persists approver & approval_method columns cleanly
+            rc = cli_main(
+                [
+                    "gate",
+                    "approve",
+                    str(run_dir),
+                    "--gate",
+                    "delivery",
+                    "--verdict",
+                    Verdict.PASS.value,
+                    "--reviewer",
+                    "chief-cfd",
+                    "--reason",
+                    "all physical checks passed",
+                ]
+            )
+            self.assertEqual(rc, 0)
+            gates_after = {g["gate_id"]: g for g in store.list_gates()}
+            self.assertEqual(gates_after["delivery"]["verdict"], Verdict.PASS.value)
+            self.assertEqual(gates_after["delivery"]["approver"], "chief-cfd")
+            self.assertEqual(gates_after["delivery"]["approval_method"], "oob-cli")
+            self.assertEqual(gates_after["delivery"]["reason"], "all physical checks passed")
+
+            # 3. CLI grant approve with invalid nonce emits structured JSON error (no traceback)
+            err_buf = io.StringIO()
+            with contextlib.redirect_stderr(err_buf):
+                rc_err = cli_main(["grant", "approve", str(run_dir), "--nonce", "bad-nonce", "--grantor", "human"])
+            self.assertEqual(rc_err, 1)
+            err_obj = json.loads(err_buf.getvalue())
+            self.assertEqual(err_obj["status"], "error")
+            self.assertEqual(err_obj["error_code"], "RunStoreError")
 
 
 if __name__ == "__main__":

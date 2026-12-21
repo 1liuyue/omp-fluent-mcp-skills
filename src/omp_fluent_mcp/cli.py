@@ -22,7 +22,7 @@ from omp_platform.project import (
     promote_geometry,
     register_input_file,
 )
-from omp_platform.store import RunStore
+from omp_platform.store import RunStore, RunStoreError
 from omp_platform.verdicts import MECHANICAL_MAX_VERDICT, Verdict
 from pyfluent_mcp_compat.backends import FakeFluentBackend
 from pyfluent_mcp_compat.profile import generate_profile, profile_status, verify_profile
@@ -39,11 +39,25 @@ def _probe_module(mod_name: str) -> str:
         return "unavailable"
 
 
+def _path_exists_dir(raw: str | None) -> bool:
+    return bool(raw and Path(raw).expanduser().is_dir())
+
+
+def _path_exists_exe(raw: str | None) -> bool:
+    if not raw:
+        return False
+    p = Path(raw).expanduser()
+    return p.is_file() or bool(shutil.which(raw))
+
+
 def run_doctor(*, config_path: Path | None = None) -> dict[str, object]:
     cfg = load_config(config_path)
     ansys_root = cfg.ansys_root or os.environ.get("AWP_ROOT242")
     pvpython_bin = cfg.pvpython or shutil.which("pvpython")
     freecad_bin = cfg.freecad_exe or shutil.which("freecadcmd")
+    ansys_ok = _path_exists_dir(ansys_root)
+    pv_ok = _path_exists_exe(pvpython_bin)
+    fc_ok = _path_exists_exe(freecad_bin)
     checks = [
         {"name": "python", "status": "OK", "detail": sys.version.split()[0]},
         {"name": "sqlite3", "status": "OK", "detail": _probe_module("sqlite3")},
@@ -53,18 +67,30 @@ def run_doctor(*, config_path: Path | None = None) -> dict[str, object]:
         {"name": "pyvista", "status": _probe_module("pyvista"), "detail": "optional [figures]"},
         {
             "name": "ansys_v242_root",
-            "status": "available" if ansys_root else "unavailable",
-            "detail": "config.toml or AWP_ROOT242 env var",
+            "status": "available" if ansys_ok else "unavailable",
+            "detail": (
+                "config.toml or AWP_ROOT242 env var"
+                if ansys_ok or not ansys_root
+                else f"configured path not found: {ansys_root}"
+            ),
         },
         {
             "name": "paraview_pvpython",
-            "status": "available" if pvpython_bin else "unavailable",
-            "detail": "optional ParaView pvpython (config.toml or PATH)",
+            "status": "available" if pv_ok else "unavailable",
+            "detail": (
+                "optional ParaView pvpython (config.toml or PATH)"
+                if pv_ok or not pvpython_bin
+                else f"configured executable not found: {pvpython_bin}"
+            ),
         },
         {
             "name": "freecad_cmd",
-            "status": "available" if freecad_bin else "unavailable",
-            "detail": "optional FreeCAD headless CLI (config.toml or PATH)",
+            "status": "available" if fc_ok else "unavailable",
+            "detail": (
+                "optional FreeCAD headless CLI (config.toml or PATH)"
+                if fc_ok or not freecad_bin
+                else f"configured executable not found: {freecad_bin}"
+            ),
         },
     ]
     # Core offline capability works without Fluent; missing optional adapters report DEGRADED, never FAIL
@@ -137,6 +163,9 @@ def build_parser() -> argparse.ArgumentParser:
     p_cfg.add_argument("--license-file", default=None)
     p_cfg.add_argument("--profile-dir", default=None)
     p_cfg.add_argument("--workspace-root", default=None)
+    p_cfg.add_argument("--dpf-python", default=None)
+    p_cfg.add_argument("--workbench-python", default=None)
+    p_cfg.add_argument("--gmsh-python", default=None)
     p_cfg.add_argument("--pvpython", default=None)
     p_cfg.add_argument("--freecad-exe", default=None)
     p_cfg.add_argument("--clear", action="append", default=[], dest="clear_fields")
@@ -321,6 +350,9 @@ def main(argv: Sequence[str] | None = None) -> int:
             "license_file": args.license_file,
             "profile_dir": args.profile_dir,
             "workspace_root": args.workspace_root,
+            "dpf_python": args.dpf_python,
+            "workbench_python": args.workbench_python,
+            "gmsh_python": args.gmsh_python,
             "pvpython": args.pvpython,
             "freecad_exe": args.freecad_exe,
         }
@@ -469,45 +501,50 @@ def main(argv: Sequence[str] | None = None) -> int:
                 res = profile_status(args.lock_path)
                 print(json.dumps(res, ensure_ascii=False, indent=2))
                 return 0
+        if args.command == "grant" and args.grant_cmd == "approve":
+            res = RunStore(args.run_dir).approve_grant_oob(nonce=args.nonce, grantor=args.grantor)
+            print(json.dumps(res, ensure_ascii=False, indent=2))
+            return 0
+        if args.command == "gate" and args.gate_cmd == "approve":
+            verdict_enum = Verdict(args.verdict)
+            res = RunStore(args.run_dir).set_gate(
+                gate_id=args.gate_id,
+                verdict=verdict_enum,
+                reason=args.reason.strip(),
+                allow_physical_pass=True,
+                approver=args.reviewer.strip(),
+                approval_method="oob-cli",
+            )
+            print(json.dumps(res, ensure_ascii=False, indent=2))
+            return 0
+        if args.command == "recover-tx":
+            res = RunStore(args.run_dir).recover_transaction(
+                tx_id=args.tx, resolution=args.resolution, operator=args.operator
+            )
+            print(json.dumps(res, ensure_ascii=False, indent=2))
+            return 0
+        if args.command == "build-report":
+            if args.check:
+                res = check_report_sync(
+                    args.run_dir,
+                    report_md_path=args.report,
+                    manifest_path=args.manifest,
+                )
+                print(json.dumps(res, ensure_ascii=False, indent=2))
+                return 0 if res.get("status") == "ok" else 1
+            res = build_offline_report(args.run_dir)
+            print(json.dumps(res, ensure_ascii=False, indent=2))
+            return 0
+        if args.command == "walk-m0":
+            res = run_walk_m0(args.run_dir)
+            print(json.dumps(res, ensure_ascii=False, indent=2))
+            return 0
     except (ProjectError, CleanupError, MemoryError) as exc:
         print(json.dumps({"status": "error", "error_code": exc.code, "message": str(exc)}, ensure_ascii=False), file=sys.stderr)
         return 1
-    if args.command == "grant" and args.grant_cmd == "approve":
-        res = RunStore(args.run_dir).approve_grant_oob(nonce=args.nonce, grantor=args.grantor)
-        print(json.dumps(res, ensure_ascii=False, indent=2))
-        return 0
-    if args.command == "gate" and args.gate_cmd == "approve":
-        verdict_enum = Verdict(args.verdict)
-        res = RunStore(args.run_dir).set_gate(
-            gate_id=args.gate_id,
-            verdict=verdict_enum,
-            reason=f"[oob-reviewer:{args.reviewer.strip()}] {args.reason.strip()}",
-            allow_physical_pass=True,
-        )
-        print(json.dumps(res, ensure_ascii=False, indent=2))
-        return 0
-    if args.command == "recover-tx":
-        res = RunStore(args.run_dir).recover_transaction(
-            tx_id=args.tx, resolution=args.resolution, operator=args.operator
-        )
-        print(json.dumps(res, ensure_ascii=False, indent=2))
-        return 0
-    if args.command == "build-report":
-        if args.check:
-            res = check_report_sync(
-                args.run_dir,
-                report_md_path=args.report,
-                manifest_path=args.manifest,
-            )
-            print(json.dumps(res, ensure_ascii=False, indent=2))
-            return 0 if res.get("status") == "ok" else 1
-        res = build_offline_report(args.run_dir)
-        print(json.dumps(res, ensure_ascii=False, indent=2))
-        return 0
-    if args.command == "walk-m0":
-        res = run_walk_m0(args.run_dir)
-        print(json.dumps(res, ensure_ascii=False, indent=2))
-        return 0
+    except (RunStoreError, ValueError, FileNotFoundError) as exc:
+        print(json.dumps({"status": "error", "error_code": type(exc).__name__, "message": str(exc)}, ensure_ascii=False), file=sys.stderr)
+        return 1
     return 2
 
 

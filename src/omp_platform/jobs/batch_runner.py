@@ -42,10 +42,30 @@ class AsyncJobRecord:
     stderr_tail: str
 
 
+_PROCESS_TERMINATE = 0x0001
+_PROCESS_SET_QUOTA = 0x0100
+_JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE = 0x2000
+
+
+def _configure_kernel32_job_api(kernel32: Any) -> None:
+    """Configure 64-bit-safe argtypes/restype for Win32 Job Object APIs."""
+    kernel32.CreateJobObjectW.argtypes = [ctypes.c_void_p, ctypes.c_wchar_p]
+    kernel32.CreateJobObjectW.restype = ctypes.c_void_p
+    kernel32.SetInformationJobObject.argtypes = [ctypes.c_void_p, ctypes.c_int, ctypes.c_void_p, ctypes.c_uint32]
+    kernel32.SetInformationJobObject.restype = ctypes.c_int
+    kernel32.OpenProcess.argtypes = [ctypes.c_uint32, ctypes.c_int, ctypes.c_uint32]
+    kernel32.OpenProcess.restype = ctypes.c_void_p
+    kernel32.AssignProcessToJobObject.argtypes = [ctypes.c_void_p, ctypes.c_void_p]
+    kernel32.AssignProcessToJobObject.restype = ctypes.c_int
+    kernel32.CloseHandle.argtypes = [ctypes.c_void_p]
+    kernel32.CloseHandle.restype = ctypes.c_int
+
+
 def _attach_windows_job_object(pid: int) -> int | None:
     if sys.platform != "win32":
         return None
     kernel32 = ctypes.windll.kernel32  # type: ignore[attr-defined]
+    _configure_kernel32_job_api(kernel32)
     job = kernel32.CreateJobObjectW(None, None)
     if not job:
         return None
@@ -77,18 +97,30 @@ def _attach_windows_job_object(pid: int) -> int | None:
         ]
 
     info = _EXT_LIMIT()
-    info.BasicLimitInformation.LimitFlags = 0x2000  # JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE
-    kernel32.SetInformationJobObject(job, 9, ctypes.byref(info), ctypes.sizeof(info))
-    proc_handle = kernel32.OpenProcess(0x1F0FFF, False, pid)
-    if proc_handle:
-        kernel32.AssignProcessToJobObject(job, proc_handle)
+    info.BasicLimitInformation.LimitFlags = _JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE
+    if not kernel32.SetInformationJobObject(job, 9, ctypes.byref(info), ctypes.sizeof(info)):
+        kernel32.CloseHandle(job)
+        return None
+    proc_handle = kernel32.OpenProcess(_PROCESS_SET_QUOTA | _PROCESS_TERMINATE, False, pid)
+    if not proc_handle:
+        kernel32.CloseHandle(job)
+        return None
+    try:
+        assigned = kernel32.AssignProcessToJobObject(job, proc_handle)
+    finally:
         kernel32.CloseHandle(proc_handle)
+    if not assigned:
+        kernel32.CloseHandle(job)
+        return None
     return int(job)
 
 
 def _close_windows_job_object(job_handle: int | None) -> None:
     if sys.platform == "win32" and job_handle:
-        ctypes.windll.kernel32.CloseHandle(job_handle)  # type: ignore[attr-defined]
+        kernel32 = ctypes.windll.kernel32  # type: ignore[attr-defined]
+        kernel32.CloseHandle.argtypes = [ctypes.c_void_p]
+        kernel32.CloseHandle.restype = ctypes.c_int
+        kernel32.CloseHandle(ctypes.c_void_p(job_handle))
 
 
 class BatchSubprocessRunner:

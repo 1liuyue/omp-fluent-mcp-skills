@@ -593,6 +593,20 @@ class RunStore:
                 """,
                 (now, tx_id, new_status, json.dumps({"resolution": resolution, "operator": operator.strip()})),
             )
+            remaining = conn.execute(
+                "SELECT COUNT(*) AS cnt FROM transactions WHERE status IN ('pending', 'unknown-interrupted')"
+            ).fetchone()
+            if remaining is not None and int(remaining["cnt"]) == 0:
+                if resolution == "reconciled":
+                    gate_verdict = Verdict.EVIDENCE_COMPLETE.value
+                    gate_reason = f"transaction {tx_id} reconciled by {operator.strip()}"
+                else:
+                    gate_verdict = Verdict.UNKNOWN.value
+                    gate_reason = f"transaction {tx_id} recovered ({resolution}) by {operator.strip()}; re-verification required"
+                conn.execute(
+                    "UPDATE gates SET verdict = ?, reason = ?, approver = ?, approval_method = ?, updated_utc = ? WHERE gate_id = 'solve_integrity'",
+                    (gate_verdict, gate_reason, operator.strip(), "oob-recover-tx", now),
+                )
             conn.execute("UPDATE run_meta SET updated_utc = ?, projection_dirty = 1 WHERE id = 1", (now,))
             updated = conn.execute("SELECT * FROM transactions WHERE tx_id = ?", (tx_id,)).fetchone()
             assert updated is not None
@@ -650,33 +664,58 @@ class RunStore:
         verdict: Verdict,
         reason: str,
         allow_physical_pass: bool = False,
+        approver: str | None = None,
+        approval_method: str | None = None,
     ) -> dict[str, Any]:
         """Update a gate verdict in state.db (Physical PASS requires explicit out-of-band allow_physical_pass=True)."""
         if verdict == Verdict.PASS and not allow_physical_pass:
             raise RunStoreError("Physical PASS requires explicit out-of-band CLI confirmation.")
         now = utc_now()
+        clean_approver = approver.strip() if approver and approver.strip() else None
+        clean_method = approval_method.strip() if approval_method and approval_method.strip() else None
         with self._connect(write=True) as conn:
             conn.execute(
                 """
-                INSERT INTO gates (gate_id, verdict, reason, updated_utc)
-                VALUES (?, ?, ?, ?)
+                INSERT INTO gates (gate_id, verdict, reason, approver, approval_method, updated_utc)
+                VALUES (?, ?, ?, ?, ?, ?)
                 ON CONFLICT(gate_id) DO UPDATE SET
                     verdict = excluded.verdict,
                     reason = excluded.reason,
+                    approver = excluded.approver,
+                    approval_method = excluded.approval_method,
                     updated_utc = excluded.updated_utc
                 """,
-                (gate_id, verdict.value, reason, now),
+                (gate_id, verdict.value, reason, clean_approver, clean_method, now),
             )
             conn.execute(
                 """
                 INSERT INTO events (utc, phase, action, target, mutating, status, detail_json)
                 VALUES (?, 'decide', 'set_gate', ?, 1, 'ok', ?)
                 """,
-                (now, gate_id, json.dumps({"verdict": verdict.value, "reason": reason}, ensure_ascii=False)),
+                (
+                    now,
+                    gate_id,
+                    json.dumps(
+                        {
+                            "verdict": verdict.value,
+                            "reason": reason,
+                            "approver": clean_approver,
+                            "approval_method": clean_method,
+                        },
+                        ensure_ascii=False,
+                    ),
+                ),
             )
             conn.execute("UPDATE run_meta SET updated_utc = ?, projection_dirty = 1 WHERE id = 1", (now,))
         self.export_projections()
-        return {"gate_id": gate_id, "verdict": verdict.value, "reason": reason, "updated_utc": now}
+        return {
+            "gate_id": gate_id,
+            "verdict": verdict.value,
+            "reason": reason,
+            "approver": clean_approver,
+            "approval_method": clean_method,
+            "updated_utc": now,
+        }
 
     def list_transactions(self) -> list[dict[str, Any]]:
         with self._connect(write=False) as conn:

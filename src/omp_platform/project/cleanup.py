@@ -112,12 +112,12 @@ def cleanup_run(
 
     def _ckpt_group_key(path: Path) -> str:
         rel_posix = path.relative_to(ckpt_dir).as_posix()
-        for suffix in (".cas.h5", ".dat.h5", ".cas", ".dat"):
+        for suffix in (".cas.h5", ".dat.h5", ".ckpt.json", ".cas", ".dat"):
             if rel_posix.endswith(suffix):
                 return rel_posix[: -len(suffix)]
         return rel_posix
 
-    # Group paired checkpoint artifacts (e.g. foo.cas.h5 + foo.dat.h5) so keep_latest never splits a pair.
+    # Group paired checkpoint artifacts (e.g. foo.cas.h5 + foo.dat.h5 + foo.ckpt.json) so keep_latest never splits a set.
     groups: dict[str, list[Path]] = {}
     for p in candidates:
         groups.setdefault(_ckpt_group_key(p), []).append(p)
