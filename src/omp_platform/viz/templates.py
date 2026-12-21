@@ -111,6 +111,12 @@ FIGURE_PRESETS: dict[str, dict[str, Any]] = {
         "colormap": "viridis",
         "tick_direction": "in",
         "export": ["pdf", "png"],
+        "colorbar_policy": {
+            "uniform_linear_ticks": True,
+            "uniform_decimals": True,
+            "honest_log_labels": True,
+            "zero_clipping": True,
+        },
     },
     "sci-double-col": {
         "width_mm": 180,
@@ -121,6 +127,12 @@ FIGURE_PRESETS: dict[str, dict[str, Any]] = {
         "colormap": "viridis",
         "tick_direction": "in",
         "export": ["pdf", "svg", "png"],
+        "colorbar_policy": {
+            "uniform_linear_ticks": True,
+            "uniform_decimals": True,
+            "honest_log_labels": True,
+            "zero_clipping": True,
+        },
     },
     "sci-single-col": {
         "width_mm": 85,
@@ -131,6 +143,12 @@ FIGURE_PRESETS: dict[str, dict[str, Any]] = {
         "colormap": "cividis",
         "tick_direction": "in",
         "export": ["pdf", "png"],
+        "colorbar_policy": {
+            "uniform_linear_ticks": True,
+            "uniform_decimals": True,
+            "honest_log_labels": True,
+            "zero_clipping": True,
+        },
     },
     "slide-16x9": {
         "width_mm": 254,
@@ -141,5 +159,11 @@ FIGURE_PRESETS: dict[str, dict[str, Any]] = {
         "colormap": "viridis",
         "tick_direction": "out",
         "export": ["png"],
+        "colorbar_policy": {
+            "uniform_linear_ticks": True,
+            "uniform_decimals": True,
+            "honest_log_labels": True,
+            "zero_clipping": True,
+        },
     },
 }

@@ -11,7 +11,7 @@ from pathlib import Path
 from typing import Sequence
 
 from omp_platform.memory import MemoryError, MemoryStore, promote_candidate, resolve_default_memory_root
-from omp_platform.post import build_offline_report
+from omp_platform.post import build_offline_report, check_report_sync
 from omp_platform.project import (
     ArtifactView,
     CleanupError,
@@ -266,6 +266,13 @@ def build_parser() -> argparse.ArgumentParser:
 
     p_rep = sub.add_parser("build-report", help="Generate offline Markdown evidence report.")
     p_rep.add_argument("run_dir", type=Path)
+    p_rep.add_argument(
+        "--check",
+        action="store_true",
+        help="Read-only check verifying auto-sync markers and figure SHA-256 prefixes.",
+    )
+    p_rep.add_argument("--report", type=Path, default=None, help="Optional Markdown report path for --check.")
+    p_rep.add_argument("--manifest", type=Path, default=None, help="Optional figure_manifest.json path for --check.")
 
     p_m0 = sub.add_parser("walk-m0", help="Run the M0 vertical slice end-to-end on the fake backend.")
     p_m0.add_argument("run_dir", type=Path)
@@ -455,6 +462,14 @@ def main(argv: Sequence[str] | None = None) -> int:
         print(json.dumps(res, ensure_ascii=False, indent=2))
         return 0
     if args.command == "build-report":
+        if args.check:
+            res = check_report_sync(
+                args.run_dir,
+                report_md_path=args.report,
+                manifest_path=args.manifest,
+            )
+            print(json.dumps(res, ensure_ascii=False, indent=2))
+            return 0 if res.get("status") == "ok" else 1
         res = build_offline_report(args.run_dir)
         print(json.dumps(res, ensure_ascii=False, indent=2))
         return 0

@@ -12,6 +12,7 @@ from omp_platform.verdicts import MECHANICAL_MAX_VERDICT, Verdict
 
 _ENTITY_TOKENS = (
     "MANIFOLD_SOLID_BREP",
+    "BREP_WITH_VOIDS",
     "CLOSED_SHELL",
     "OPEN_SHELL",
     "ADVANCED_FACE",
@@ -77,6 +78,8 @@ def audit_step_file(step_path: str | Path, *, max_non_ascii_samples: int = 10) -
     pitfalls: list[str] = []
     if non_ascii_total > 0:
         pitfalls.append("PF-MESH-NONASCII-STEP")
+    if entity_counts.get("BREP_WITH_VOIDS", 0) > 0:
+        pitfalls.append("PF-MESH-BREP-VOIDS")
 
     if not has_iso_header:
         verdict = Verdict.FAIL

@@ -168,3 +168,140 @@ def load_cff_fields(
 
     centroids = reconstruct_cff_cell_centroids(cas_path, n_cells=n_cells)
     return {"centroids": centroids, "fields": fields, "n_cells": int(centroids.shape[0])}
+
+
+def read_cff_face_field_merged(dat_path: str | Path, field_name: str = "SV_FLUX") -> dict[str, Any]:
+    """Read and merge a possibly multi-shard face dataset from Fluent CFF `.dat.h5` (zero license).
+
+    Handles the CFF layout where face fields (e.g. `SV_FLUX`, `SV_WALL_YPLUS`) are split into
+    multiple datasets `'1'`, `'2'`, ... with optional `minId`/`maxId` attributes.
+    Never converts missing entries or non-finite values to zero.
+    """
+    h5py = _require_h5py()
+    dpath = Path(dat_path).resolve()
+    if not dpath.is_file():
+        raise FileNotFoundError(f"CFF data file not found: {dpath}")
+
+    base = f"results/1/phase-1/faces/{field_name}"
+    with h5py.File(dpath, "r") as hf:
+        if base not in hf:
+            raise KeyError(f"Dataset group {base!r} not found in {dpath.name}")
+        grp = hf[base]
+        shard_keys = sorted(
+            (k for k in grp.keys() if k.isdigit()),
+            key=lambda s: int(s),
+        )
+        if not shard_keys:
+            raise KeyError(f"No numeric shards found under {base!r} in {dpath.name}")
+
+        shards: list[tuple[int | None, np.ndarray]] = []
+        max_end = 0
+        has_ids = True
+        for sk in shard_keys:
+            ds = grp[sk]
+            arr = np.asarray(ds[:], dtype=np.float64)
+            min_attr = ds.attrs.get("minId")
+            start = int(np.asarray(min_attr).reshape(-1)[0]) - 1 if min_attr is not None else None
+            if start is None:
+                has_ids = False
+            else:
+                max_end = max(max_end, start + int(arr.shape[0]))
+            shards.append((start, arr))
+
+    if has_ids and max_end > 0:
+        first = shards[0][1]
+        tail_shape = first.shape[1:]
+        merged = np.full((max_end, *tail_shape), np.nan, dtype=np.float64)
+        for start, arr in shards:
+            assert start is not None
+            merged[start : start + int(arr.shape[0])] = arr
+    else:
+        merged = np.concatenate([arr for _, arr in shards], axis=0)
+
+    nan_count = int(np.isnan(merged).sum())
+    inf_count = int(np.isinf(merged).sum())
+    finite = merged[np.isfinite(merged)]
+    return {
+        "field_name": field_name,
+        "shard_keys": shard_keys,
+        "has_explicit_ids": has_ids,
+        "shape": list(merged.shape),
+        "total_count": int(merged.size),
+        "finite_count": int(finite.size),
+        "nan_count": nan_count,
+        "inf_count": inf_count,
+        "min": float(finite.min()) if finite.size else None,
+        "max": float(finite.max()) if finite.size else None,
+        "values": merged,
+    }
+
+
+def extract_wall_yplus_stats(
+    cas_path: str | Path,
+    dat_path: str | Path,
+    *,
+    wall_zone_type: int = 3,
+) -> dict[str, Any]:
+    """Extract per-wall and global `SV_WALL_YPLUS` statistics with 5 mutually exclusive bands."""
+    h5py = _require_h5py()
+    cpath = Path(cas_path).resolve()
+    if not cpath.is_file():
+        raise FileNotFoundError(f"CFF case file not found: {cpath}")
+
+    yp = read_cff_face_field_merged(dat_path, "SV_WALL_YPLUS")
+    arr = yp["values"]
+
+    with h5py.File(cpath, "r") as chf:
+        fzt = chf["meshes/1/faces/zoneTopology"]
+        names_raw = fzt["name"][0]
+        names = (names_raw.decode("utf-8", "replace") if isinstance(names_raw, bytes) else str(names_raw)).split(";")
+        f_min = np.asarray(fzt["minId"][:], dtype=np.int64)
+        f_max = np.asarray(fzt["maxId"][:], dtype=np.int64)
+        f_zt = np.asarray(fzt["zoneType"][:], dtype=np.int64)
+
+    def _summarize(vals: np.ndarray) -> dict[str, Any]:
+        nan_c = int(np.isnan(vals).sum())
+        inf_c = int(np.isinf(vals).sum())
+        fin = vals[np.isfinite(vals)]
+        if fin.size == 0:
+            return {"count": int(vals.size), "finite_count": 0, "nan_count": nan_c, "inf_count": inf_c, "bands": None}
+        n = float(fin.size)
+        bands = {
+            "<1": round(100.0 * float((fin < 1.0).sum()) / n, 2),
+            "1-5": round(100.0 * float(((fin >= 1.0) & (fin < 5.0)).sum()) / n, 2),
+            "5-30": round(100.0 * float(((fin >= 5.0) & (fin < 30.0)).sum()) / n, 2),
+            "30-300": round(100.0 * float(((fin >= 30.0) & (fin < 300.0)).sum()) / n, 2),
+            ">=300": round(100.0 * float((fin >= 300.0).sum()) / n, 2),
+        }
+        return {
+            "count": int(vals.size),
+            "finite_count": int(fin.size),
+            "nan_count": nan_c,
+            "inf_count": inf_c,
+            "min": round(float(fin.min()), 4),
+            "p5": round(float(np.percentile(fin, 5)), 4),
+            "median": round(float(np.median(fin)), 4),
+            "p95": round(float(np.percentile(fin, 95)), 4),
+            "max": round(float(fin.max()), 4),
+            "bands_pct": bands,
+        }
+
+    wall_chunks: list[np.ndarray] = []
+    per_zone: dict[str, Any] = {}
+    for name, lo, hi, zt in zip(names, f_min, f_max, f_zt):
+        if int(zt) != wall_zone_type:
+            continue
+        s0, s1 = int(lo) - 1, int(hi)
+        if s0 >= arr.shape[0]:
+            continue
+        sl = arr[s0 : min(s1, arr.shape[0])]
+        wall_chunks.append(sl)
+        per_zone[name] = _summarize(sl)
+
+    overall = _summarize(np.concatenate(wall_chunks, axis=0)) if wall_chunks else _summarize(arr)
+    return {
+        "field": "SV_WALL_YPLUS",
+        "shard_keys": yp["shard_keys"],
+        "overall": overall,
+        "zones": per_zone,
+    }

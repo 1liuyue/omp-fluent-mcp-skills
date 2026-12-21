@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import json
 import math
+import re
 from pathlib import Path
 from typing import Any, Sequence
 
@@ -208,7 +209,11 @@ def audit_figure_manifest(manifest_path: str | Path) -> dict[str, Any]:
     base = mpath.parent
     for entry in figures:
         fid = str(entry.get("figure_id", "unknown"))
-        for key_path, key_sha in (("image_rel_path", "image_sha256"), ("recipe_rel_path", "recipe_sha256")):
+        for key_path, key_sha in (
+            ("image_rel_path", "image_sha256"),
+            ("pdf_rel_path", "pdf_sha256"),
+            ("recipe_rel_path", "recipe_sha256"),
+        ):
             rel = entry.get(key_path)
             exp_sha = entry.get(key_sha)
             if not rel or not exp_sha:
@@ -236,6 +241,150 @@ def audit_figure_manifest(manifest_path: str | Path) -> dict[str, Any]:
     return {
         "verdict": verdict.value,
         "checked_figures": len(figures),
+        "mismatch_count": len(mismatches),
+        "mismatches": mismatches,
+    }
+
+
+_POW10_LABEL_RE = re.compile(r"^\$?\s*10\s*\^\s*\{?\s*([+-]?\d+(?:\.\d+)?)\s*\}?\s*\$?$")
+_HEX_HASH_RE = re.compile(r"`([0-9a-fA-F]{12,64})`")
+
+
+def _parse_tick_label(label: str) -> float | None:
+    s = label.strip().replace("\u2212", "-")
+    m = _POW10_LABEL_RE.match(s)
+    if m:
+        return 10.0 ** float(m.group(1))
+    s_clean = s.replace("$", "").replace(",", "").strip()
+    try:
+        val = float(s_clean)
+        return val if math.isfinite(val) else None
+    except ValueError:
+        return None
+
+
+def _decimal_places(label: str) -> int | None:
+    s = label.strip().replace("\u2212", "-").replace("$", "").replace(",", "")
+    if "e" in s.lower() or "^" in s:
+        return None
+    if not re.fullmatch(r"[+-]?\d+(?:\.\d+)?", s):
+        return None
+    return len(s.split(".")[1]) if "." in s else 0
+
+
+def check_colorbar_ticks(
+    ticks: Sequence[float],
+    tick_labels: Sequence[str] | None = None,
+    *,
+    scale: str = "linear",
+    true_range: tuple[float, float] | None = None,
+    tol: float = 1e-6,
+    label_rel_tol: float = 0.05,
+) -> dict[str, Any]:
+    """Verify colorbar tick uniformity, decimal-place consistency, label honesty, and zero clipping."""
+    vals = [float(t) for t in ticks]
+    if len(vals) < 2:
+        return {"verdict": Verdict.FAIL.value, "reason": "insufficient_ticks"}
+    if not all(math.isfinite(v) for v in vals):
+        return {"verdict": Verdict.FAIL.value, "reason": "non_finite_ticks"}
+    if any(vals[i] >= vals[i + 1] for i in range(len(vals) - 1)):
+        return {"verdict": Verdict.FAIL.value, "reason": "ticks_not_strictly_increasing"}
+
+    issues: list[str] = []
+    if true_range is not None:
+        lo, hi = float(true_range[0]), float(true_range[1])
+        if vals[0] > lo + tol or vals[-1] < hi - tol:
+            issues.append("colorbar_clips_true_range")
+
+    if scale == "linear":
+        diffs = [vals[i + 1] - vals[i] for i in range(len(vals) - 1)]
+        mean_diff = sum(diffs) / len(diffs)
+        if mean_diff <= 0.0 or any(abs(d - mean_diff) / mean_diff > tol for d in diffs):
+            issues.append("non_uniform_tick_spacing")
+        if tick_labels is not None:
+            if len(tick_labels) != len(vals):
+                issues.append("tick_label_count_mismatch")
+            else:
+                decs = [_decimal_places(str(lbl)) for lbl in tick_labels]
+                numeric_decs = [d for d in decs if d is not None]
+                if numeric_decs and len(set(numeric_decs)) > 1:
+                    issues.append("inconsistent_decimal_places")
+    elif scale in ("log", "symlog"):
+        if tick_labels is not None:
+            if len(tick_labels) != len(vals):
+                issues.append("tick_label_count_mismatch")
+            else:
+                for tv, lbl in zip(vals, tick_labels):
+                    parsed = _parse_tick_label(str(lbl))
+                    if parsed is None:
+                        issues.append(f"unparseable_log_label:{lbl}")
+                        continue
+                    denom = max(abs(tv), 1.0)
+                    if abs(parsed - tv) / denom > label_rel_tol:
+                        issues.append(f"misleading_log_label:{lbl}!={tv:g}")
+    else:
+        return {"verdict": Verdict.FAIL.value, "reason": f"unsupported_scale:{scale}"}
+
+    verdict = Verdict.FAIL if issues else MECHANICAL_MAX_VERDICT
+    return {
+        "verdict": verdict.value,
+        "scale": scale,
+        "tick_count": len(vals),
+        "issues": issues,
+    }
+
+
+def audit_report_figure_hashes(
+    report_md_path: str | Path,
+    manifest_path: str | Path,
+    *,
+    min_prefix_len: int = 12,
+) -> dict[str, Any]:
+    """Cross-check backticked SHA-256 prefixes in a Markdown report against `figure_manifest.json`."""
+    rpath = Path(report_md_path).resolve()
+    mpath = Path(manifest_path).resolve()
+    if not rpath.is_file():
+        return {"verdict": Verdict.UNKNOWN.value, "reason": "report_not_found"}
+    if not mpath.is_file():
+        return {"verdict": Verdict.UNKNOWN.value, "reason": "manifest_not_found"}
+
+    data = json.loads(mpath.read_text(encoding="utf-8"))
+    figures = data.get("figures", []) if isinstance(data, dict) else []
+    by_id: dict[str, set[str]] = {}
+    for entry in figures:
+        fid = str(entry.get("figure_id", "")).strip()
+        if not fid:
+            continue
+        shas = {
+            str(entry[k]).lower()
+            for k in ("image_sha256", "pdf_sha256", "recipe_sha256")
+            if entry.get(k)
+        }
+        by_id[fid] = shas
+
+    mismatches: list[dict[str, Any]] = []
+    checked_rows = 0
+    for line_no, line in enumerate(rpath.read_text(encoding="utf-8").splitlines(), start=1):
+        if "|" not in line:
+            continue
+        matched_id = next((fid for fid in by_id if f"`{fid}`" in line), None)
+        if matched_id is None:
+            continue
+        hashes = [h.lower() for h in _HEX_HASH_RE.findall(line) if len(h) >= min_prefix_len]
+        if not hashes:
+            continue
+        checked_rows += 1
+        valid_full = by_id[matched_id]
+        for h in hashes:
+            if not any(full.startswith(h) for full in valid_full):
+                mismatches.append(
+                    {"line": line_no, "figure_id": matched_id, "reported_hash": h}
+                )
+
+    verdict = Verdict.FAIL if mismatches else (MECHANICAL_MAX_VERDICT if checked_rows else Verdict.NOT_APPLICABLE)
+    return {
+        "verdict": verdict.value,
+        "checked_rows": checked_rows,
         "mismatch_count": len(mismatches),
         "mismatches": mismatches,
     }

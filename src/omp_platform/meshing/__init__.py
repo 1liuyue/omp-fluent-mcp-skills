@@ -9,6 +9,7 @@ from .methods import (
     MESHING_METHODS,
     MeshingMethodSpec,
     select_meshing_method,
+    validate_mesh_unit_config,
 )
 
 __all__ = [
@@ -19,4 +20,5 @@ __all__ = [
     "audit_mesh_h5",
     "evaluate_mesh_quality",
     "select_meshing_method",
+    "validate_mesh_unit_config",
 ]

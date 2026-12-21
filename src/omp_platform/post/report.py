@@ -1,20 +1,38 @@
 """Offline Markdown evidence report builder backed by SQLite RunStore."""
 from __future__ import annotations
 
+import re
 from pathlib import Path
 from typing import Any
 
 from ..store import RunStore
 from ..verdicts import MECHANICAL_MAX_VERDICT, Verdict
+from ..viz.audit import audit_report_figure_hashes
+
+_SECTION_RE = re.compile(
+    r"<!-- omp:auto:(?P<name>[a-z0-9_-]+):start -->\n(?P<body>.*?)\n<!-- omp:auto:(?P=name):end -->",
+    re.DOTALL,
+)
 
 
-def build_offline_report(run_dir: str | Path) -> dict[str, Any]:
-    """Generate ``result/report.md`` from ``.evidence/state.db`` and register it."""
-    store = RunStore(run_dir)
+def _format_artifacts_table(artifacts: list[dict[str, Any]]) -> str:
+    if not artifacts:
+        return "- None registered yet."
+    lines = ["| Path | Role | Size (B) | SHA-256 (prefix) |", "|---|---|---|---|"]
+    for a in artifacts:
+        lines.append(
+            f"| `{a['rel_path']}` | `{a['role']}` | {a['size_bytes']} | `{a['sha256'][:12]}` |"
+        )
+    return "\n".join(lines)
+
+
+def _render_sections(store: RunStore, *, exclude_self_report: bool = False) -> tuple[Verdict, dict[str, Any], dict[str, str]]:
     meta = store.get_run_meta()
     gates = store.list_gates()
     txs = store.list_transactions()
     artifacts = store.list_artifacts()
+    if exclude_self_report:
+        artifacts = [a for a in artifacts if a["rel_path"] != "result/report.md"]
     unresolved = store.has_unresolved_transactions()
 
     if unresolved:
@@ -26,42 +44,59 @@ def build_offline_report(run_dir: str | Path) -> dict[str, Any]:
     else:
         overall = Verdict.UNKNOWN
 
+    gate_lines = ["| Gate | Verdict | Reason |", "|---|---|---|"]
+    for g in gates:
+        gate_lines.append(f"| `{g['gate_id']}` | `{g['verdict']}` | {g['reason']} |")
+
+    if not txs:
+        tx_lines = ["- None recorded."]
+    else:
+        tx_lines = ["| TX ID | Layer | Status | Resolution |", "|---|---|---|---|"]
+        for t in txs:
+            tx_lines.append(
+                f"| `{t['tx_id']}` | `{t['layer']}` | `{t['status']}` | `{t['resolution'] or '-'}` |"
+            )
+
+    sections = {
+        "gates": "\n".join(gate_lines),
+        "transactions": "\n".join(tx_lines),
+        "artifacts": _format_artifacts_table(artifacts),
+    }
+    context = {"meta": meta, "unresolved_count": len(unresolved)}
+    return overall, context, sections
+
+
+def _wrap_section(name: str, body: str) -> str:
+    return f"<!-- omp:auto:{name}:start -->\n{body}\n<!-- omp:auto:{name}:end -->"
+
+
+def build_offline_report(run_dir: str | Path) -> dict[str, Any]:
+    """Generate ``result/report.md`` from ``.evidence/state.db`` and register it."""
+    store = RunStore(run_dir)
+    overall, ctx, sections = _render_sections(store)
+    meta = ctx["meta"]
+
     lines = [
         f"# Offline Simulation Evidence Report — `{meta['run_id']}`",
         "",
         f"- **Decision**: {meta['decision']}",
         f"- **Mechanical Overall Verdict**: `{overall.value}` (mechanical checks cap at `{MECHANICAL_MAX_VERDICT.value}`; `Physical PASS` requires out-of-band human sign-off)",
         f"- **Storage Journal Mode**: `{meta['journal_mode']}`",
-        f"- **Unresolved Transactions**: `{len(unresolved)}`",
+        f"- **Unresolved Transactions**: `{ctx['unresolved_count']}`",
         "",
         "## 1. Gates",
         "",
-        "| Gate | Verdict | Reason |",
-        "|---|---|---|",
+        _wrap_section("gates", sections["gates"]),
+        "",
+        "## 2. Saga Transactions",
+        "",
+        _wrap_section("transactions", sections["transactions"]),
+        "",
+        "## 3. Registered Artifacts",
+        "",
+        _wrap_section("artifacts", sections["artifacts"]),
+        "",
     ]
-    for g in gates:
-        lines.append(f"| `{g['gate_id']}` | `{g['verdict']}` | {g['reason']} |")
-
-    lines.extend(["", "## 2. Saga Transactions", ""])
-    if not txs:
-        lines.append("- None recorded.")
-    else:
-        lines.extend(["| TX ID | Layer | Status | Resolution |", "|---|---|---|---|"])
-        for t in txs:
-            lines.append(
-                f"| `{t['tx_id']}` | `{t['layer']}` | `{t['status']}` | `{t['resolution'] or '-'}` |"
-            )
-
-    lines.extend(["", "## 3. Registered Artifacts", ""])
-    if not artifacts:
-        lines.append("- None registered yet.")
-    else:
-        lines.extend(["| Path | Role | Size (B) | SHA-256 (prefix) |", "|---|---|---|---|"])
-        for a in artifacts:
-            lines.append(
-                f"| `{a['rel_path']}` | `{a['role']}` | {a['size_bytes']} | `{a['sha256'][:12]}` |"
-            )
-    lines.append("")
 
     report_path = store.run_dir / "result" / "report.md"
     report_path.parent.mkdir(parents=True, exist_ok=True)
@@ -72,4 +107,71 @@ def build_offline_report(run_dir: str | Path) -> dict[str, Any]:
         "overall_verdict": overall.value,
         "report_path": str(report_path),
         "artifact": art,
+    }
+
+
+def check_report_sync(
+    run_dir: str | Path,
+    *,
+    report_md_path: str | Path | None = None,
+    manifest_path: str | Path | None = None,
+) -> dict[str, Any]:
+    """Read-only check verifying report auto-sync markers and figure SHA-256 prefixes."""
+    store = RunStore(run_dir)
+    rpath = Path(report_md_path) if report_md_path is not None else store.run_dir / "result" / "report.md"
+    if not rpath.is_file():
+        return {
+            "status": "stale",
+            "report_path": str(rpath),
+            "sync_errors": [{"section": "report", "reason": "missing_report_file"}],
+            "figure_hash_audit": None,
+        }
+
+    text = rpath.read_text(encoding="utf-8")
+    overall, _, expected = _render_sections(store, exclude_self_report=True)
+    found = {m.group("name"): m.group("body") for m in _SECTION_RE.finditer(text)}
+
+    sync_errors: list[dict[str, str]] = []
+    for name in ("gates", "transactions", "artifacts"):
+        if name not in found:
+            sync_errors.append({"section": name, "reason": "missing_auto_sync_marker"})
+        elif name != "artifacts" and found[name] != expected[name]:
+            sync_errors.append({"section": name, "reason": "content_drift_from_state_db"})
+        elif name == "artifacts":
+            got_lines = [ln for ln in found[name].splitlines() if "`result/report.md`" not in ln]
+            got_norm = "\n".join(got_lines)
+            if len(got_lines) == 2 and got_lines[0].startswith("| Path |"):
+                got_norm = "- None registered yet."
+            if got_norm != expected[name]:
+                sync_errors.append({"section": name, "reason": "content_drift_from_state_db"})
+
+    verdict_marker = f"**Mechanical Overall Verdict**: `{overall.value}`"
+    if verdict_marker not in text:
+        sync_errors.append({"section": "overall_verdict", "reason": "verdict_mismatch_or_missing"})
+
+    mpath: Path | None = None
+    if manifest_path is not None:
+        mpath = Path(manifest_path)
+    else:
+        for candidate in (
+            store.run_dir / "result" / "figures" / "figure_manifest.json",
+            store.run_dir / "report" / "figures" / "figure_manifest.json",
+        ):
+            if candidate.is_file():
+                mpath = candidate
+                break
+
+    fig_audit: dict[str, Any] | None = None
+    if mpath is not None:
+        fig_audit = audit_report_figure_hashes(rpath, mpath)
+        if fig_audit.get("status") != "ok":
+            sync_errors.append({"section": "figure_hashes", "reason": "stale_or_mismatched_figure_sha256"})
+
+    return {
+        "status": "ok" if not sync_errors else "stale",
+        "overall_verdict": overall.value,
+        "report_path": str(rpath),
+        "manifest_path": str(mpath) if mpath is not None else None,
+        "sync_errors": sync_errors,
+        "figure_hash_audit": fig_audit,
     }

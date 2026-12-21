@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import json
+import math
 import os
 import tempfile
 from dataclasses import asdict, dataclass
@@ -152,4 +153,118 @@ def select_meshing_method(
         "verdict": MECHANICAL_MAX_VERDICT.value,
         "selected_path": str(selected_path),
         "selection": selected_payload,
+    }
+
+
+def _is_positive_finite(value: Any) -> bool:
+    return (
+        not isinstance(value, bool)
+        and isinstance(value, (int, float))
+        and math.isfinite(float(value))
+        and float(value) > 0.0
+    )
+
+
+def validate_mesh_unit_config(
+    *,
+    declared_unit: str,
+    min_size: float | None = None,
+    max_size: float | None = None,
+    first_layer_height: float | None = None,
+    bbox_span: float | None = None,
+    scale_on_read_mesh: bool = False,
+) -> dict[str, Any]:
+    """Validate meshing unit/size parameters to catch mm-vs-m and double-scaling traps.
+
+    Strictly universal: operates only on declared lengths and unit strings without
+    hardcoding any geometry dimensions or case names.
+    """
+    unit = str(declared_unit).strip().lower()
+    errors: list[dict[str, str]] = []
+    warnings: list[dict[str, str]] = []
+
+    if unit not in {"m", "mm"}:
+        errors.append(
+            {
+                "code": "invalid_coord_unit",
+                "message": f"declared_unit must be 'm' or 'mm', got {declared_unit!r}",
+            }
+        )
+
+    for field_name, val in (
+        ("min_size", min_size),
+        ("max_size", max_size),
+        ("first_layer_height", first_layer_height),
+        ("bbox_span", bbox_span),
+    ):
+        if val is not None and not _is_positive_finite(val):
+            errors.append(
+                {
+                    "code": f"invalid_{field_name}",
+                    "message": f"{field_name} must be a positive finite number, got {val!r}",
+                }
+            )
+
+    if (
+        min_size is not None
+        and max_size is not None
+        and _is_positive_finite(min_size)
+        and _is_positive_finite(max_size)
+        and float(min_size) > float(max_size)
+    ):
+        errors.append(
+            {
+                "code": "min_size_exceeds_max_size",
+                "message": f"min_size ({min_size}) must not exceed max_size ({max_size})",
+            }
+        )
+
+    if unit == "mm":
+        if min_size is not None and _is_positive_finite(min_size) and float(min_size) < 0.05:
+            warnings.append(
+                {
+                    "code": "suspected_meter_value_in_mm_mode",
+                    "message": (
+                        f"min_size={min_size} in 'mm' mode is < 0.05 mm (50 um); "
+                        "verify you did not pass a value in meters."
+                    ),
+                }
+            )
+        if scale_on_read_mesh:
+            warnings.append(
+                {
+                    "code": "double_scale_risk_on_solver_read_mesh",
+                    "message": (
+                        "declared_unit='mm' with scale_on_read_mesh=True risks double scaling "
+                        "if Fluent Solver auto-converts mm->m during read_mesh."
+                    ),
+                }
+            )
+
+    if bbox_span is not None and _is_positive_finite(bbox_span):
+        span = float(bbox_span)
+        if max_size is not None and _is_positive_finite(max_size) and float(max_size) > span:
+            warnings.append(
+                {
+                    "code": "max_size_exceeds_bbox_span",
+                    "message": f"max_size ({max_size}) exceeds bbox_span ({span}).",
+                }
+            )
+        if min_size is not None and _is_positive_finite(min_size) and float(min_size) / span < 1e-6:
+            warnings.append(
+                {
+                    "code": "min_size_extremely_small_vs_bbox",
+                    "message": (
+                        f"min_size / bbox_span = {float(min_size) / span:.2e} (< 1e-6); "
+                        "verify mesh size unit consistency."
+                    ),
+                }
+            )
+
+    status = "blocked" if errors else ("warning" if warnings else "ok")
+    return {
+        "status": status,
+        "declared_unit": unit,
+        "errors": errors,
+        "warnings": warnings,
     }
