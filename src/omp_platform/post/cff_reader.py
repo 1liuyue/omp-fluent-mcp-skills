@@ -80,7 +80,10 @@ def reconstruct_cff_cell_centroids(cas_path: str | Path, *, n_cells: int | None 
 
     with h5py.File(path, "r") as chf:
         nodes_grp = chf["meshes/1/nodes/coords"]
-        node_key = sorted(nodes_grp.keys())[0]
+        node_keys = sorted(nodes_grp.keys())
+        if not node_keys:
+            raise ValueError(f"No node coordinate datasets found under meshes/1/nodes/coords in {path.name}")
+        node_key = node_keys[0]
         coords = np.asarray(nodes_grp[node_key][:], dtype=np.float64)
         dim = int(coords.shape[1])
 
@@ -133,12 +136,19 @@ def reconstruct_cff_cell_centroids(cas_path: str | Path, *, n_cells: int | None 
     # CFF invariant (PF-CFF-FACES-C0-C1-LENGTH): respect c1 minId when present.
     if c1.size > 0:
         c1_end = c1_start + int(c1.shape[0])
+        if c1_start < 0 or c1_end > n_faces:
+            raise ValueError(
+                f"CFF c1 face index slice [{c1_start}:{c1_end}] out of bounds for n_faces={n_faces} in {path.name}"
+            )
         f_mid_c1 = f_mid[c1_start:c1_end]
         m1 = c1 > 0
         np.add.at(c_sum, c1[m1] - 1, f_mid_c1[m1])
         np.add.at(c_cnt, c1[m1] - 1, 1.0)
 
-    return c_sum / np.maximum(c_cnt[:, None], 1.0)
+    # Honest NaN for unreferenced/orphan cells (never fabricate origin [0, 0, 0]).
+    has_faces = c_cnt[:, None] > 0.0
+    safe_cnt = np.where(has_faces, c_cnt[:, None], 1.0)
+    return np.where(has_faces, c_sum / safe_cnt, np.nan)
 
 
 def load_cff_fields(

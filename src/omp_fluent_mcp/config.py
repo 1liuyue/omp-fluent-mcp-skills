@@ -4,11 +4,12 @@ from __future__ import annotations
 import json
 import os
 import sys
-import tempfile
 import tomllib
 from dataclasses import asdict, dataclass
 from pathlib import Path
 from typing import Any, Sequence
+
+from omp_platform.security import atomic_write_text
 
 _CLEARABLE_FIELDS = frozenset(
     {
@@ -53,13 +54,33 @@ def default_config_path() -> Path:
     return Path.home() / ".config" / "omp-fluent" / "config.toml"
 
 
+def _validate_config_field(key: str, val: Any, *, source: str) -> None:
+    if key == "schema_version":
+        if isinstance(val, bool) or not isinstance(val, int) or val < 1:
+            raise ValueError(
+                f"Invalid config field 'schema_version' in {source}: expected positive int, got {val!r}"
+            )
+    elif val is not None and not isinstance(val, str):
+        raise ValueError(
+            f"Invalid config field {key!r} in {source}: expected str, got {type(val).__name__}"
+        )
+
+
 def load_config(path: Path | None = None) -> OmpFluentConfig:
     cfg_path = path or default_config_path()
     if not cfg_path.is_file():
         return OmpFluentConfig()
-    raw = tomllib.loads(cfg_path.read_text(encoding="utf-8"))
+    try:
+        raw = tomllib.loads(cfg_path.read_text(encoding="utf-8"))
+    except tomllib.TOMLDecodeError as exc:
+        raise ValueError(f"Invalid TOML in config file {cfg_path}: {exc}") from exc
     valid_keys = set(asdict(OmpFluentConfig()).keys())
-    filtered = {k: v for k, v in raw.items() if k in valid_keys}
+    filtered: dict[str, Any] = {}
+    for k, v in raw.items():
+        if k not in valid_keys:
+            continue
+        _validate_config_field(k, v, source=str(cfg_path))
+        filtered[k] = v
     return OmpFluentConfig(**filtered)
 
 
@@ -103,6 +124,7 @@ def merge_update_config(
             continue
         if key not in merged_dict:
             raise ValueError(f"Unknown config field: {key!r}")
+        _validate_config_field(key, val, source="updates")
         merged_dict[key] = val
 
     after = OmpFluentConfig(**merged_dict)
@@ -113,18 +135,7 @@ def merge_update_config(
     }
 
     if not dry_run:
-        cfg_path.parent.mkdir(parents=True, exist_ok=True)
-        fd, tmp_name = tempfile.mkstemp(prefix=".config.", suffix=".tmp", dir=cfg_path.parent)
-        try:
-            with os.fdopen(fd, "w", encoding="utf-8", newline="\n") as handle:
-                handle.write(_render_toml(after))
-                handle.flush()
-                os.fsync(handle.fileno())
-            os.replace(tmp_name, cfg_path)
-        except BaseException:
-            if os.path.exists(tmp_name):
-                os.unlink(tmp_name)
-            raise
+        atomic_write_text(cfg_path, _render_toml(after))
 
     return {
         "schema_version": 1,

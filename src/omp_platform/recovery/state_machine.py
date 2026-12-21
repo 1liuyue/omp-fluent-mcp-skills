@@ -26,6 +26,28 @@ FORBIDDEN_RECOVERY_ACTIONS: frozenset[str] = frozenset(
 )
 
 
+def _parse_int_field(val: Any, field_name: str, *, minimum: int) -> int:
+    if isinstance(val, bool) or not isinstance(val, int):
+        raise ValueError(f"{field_name} must be an integer >= {minimum}, got {val!r}")
+    if val < minimum:
+        raise ValueError(f"{field_name} must be >= {minimum}, got {val!r}")
+    return val
+
+
+def _parse_finite_float_field(val: Any, field_name: str, *, minimum: float, exclusive: bool = False) -> float:
+    if isinstance(val, bool) or not isinstance(val, (int, float)):
+        raise ValueError(f"{field_name} must be a finite number, got {val!r}")
+    fval = float(val)
+    if not math.isfinite(fval):
+        raise ValueError(f"{field_name} must be finite, got {val!r}")
+    if exclusive:
+        if fval <= minimum:
+            raise ValueError(f"{field_name} must be > {minimum}, got {val!r}")
+    elif fval < minimum:
+        raise ValueError(f"{field_name} must be >= {minimum}, got {val!r}")
+    return fval
+
+
 @dataclass(frozen=True)
 class RecoveryConfig:
     """Budget and safety limits for bounded automatic solver recovery."""
@@ -33,6 +55,11 @@ class RecoveryConfig:
     max_attempts: int = 3
     max_consecutive_worsening: int = 1
     worsening_factor: float = 1.05
+
+    def __post_init__(self) -> None:
+        _parse_int_field(self.max_attempts, "max_attempts", minimum=1)
+        _parse_int_field(self.max_consecutive_worsening, "max_consecutive_worsening", minimum=1)
+        _parse_finite_float_field(self.worsening_factor, "worsening_factor", minimum=1.0, exclusive=True)
 
 
 @dataclass(frozen=True)
@@ -85,28 +112,45 @@ class RecoveryStateMachine:
 
     @classmethod
     def from_dict(cls, data: dict[str, Any] | None) -> "RecoveryStateMachine":
-        """Rehydrate a RecoveryStateMachine from a persisted dictionary."""
-        if not data:
+        """Rehydrate a RecoveryStateMachine from a persisted dictionary with fail-closed validation."""
+        if data is None or data == {}:
             return cls()
-        cfg_raw = data.get("config") or {}
+        if not isinstance(data, dict):
+            raise ValueError(f"Recovery state payload must be a dict, got {type(data).__name__}")
+        cfg_raw = data.get("config")
+        if cfg_raw is None:
+            cfg_raw = {}
+        elif not isinstance(cfg_raw, dict):
+            raise ValueError(f"Recovery state config must be a dict, got {type(cfg_raw).__name__}")
         cfg = RecoveryConfig(
-            max_attempts=int(cfg_raw.get("max_attempts", 3)),
-            max_consecutive_worsening=int(cfg_raw.get("max_consecutive_worsening", 1)),
-            worsening_factor=float(cfg_raw.get("worsening_factor", 1.05)),
+            max_attempts=_parse_int_field(cfg_raw.get("max_attempts", 3), "max_attempts", minimum=1),
+            max_consecutive_worsening=_parse_int_field(
+                cfg_raw.get("max_consecutive_worsening", 1), "max_consecutive_worsening", minimum=1
+            ),
+            worsening_factor=_parse_finite_float_field(
+                cfg_raw.get("worsening_factor", 1.05), "worsening_factor", minimum=1.0, exclusive=True
+            ),
         )
         sm = cls(config=cfg)
-        sm.attempts = int(data.get("attempts", 0))
-        sm.consecutive_worsening = int(data.get("consecutive_worsening", 0))
+        sm.attempts = _parse_int_field(data.get("attempts", 0), "attempts", minimum=0)
+        sm.consecutive_worsening = _parse_int_field(
+            data.get("consecutive_worsening", 0), "consecutive_worsening", minimum=0
+        )
         best = data.get("best_residual")
-        sm.best_residual = float(best) if best is not None else None
-        sm.halted = bool(data.get("halted", False))
+        sm.best_residual = (
+            _parse_finite_float_field(best, "best_residual", minimum=0.0) if best is not None else None
+        )
+        halted_raw = data.get("halted", False)
+        if not isinstance(halted_raw, bool):
+            raise ValueError(f"halted must be a bool, got {halted_raw!r}")
+        sm.halted = halted_raw
         sm.halt_reason = str(data["halt_reason"]) if data.get("halt_reason") is not None else None
         sm.history = [
             RecoveryDecision(
                 action=str(item["action"]),
-                verdict=str(item["verdict"]),
-                reason=str(item["reason"]),
-                attempt_number=int(item.get("attempt_number", 0)),
+                verdict=str(item.get("verdict", "")),
+                reason=str(item.get("reason", "")),
+                attempt_number=_parse_int_field(item.get("attempt_number", 0), "attempt_number", minimum=0),
                 details=dict(item.get("details") or {}),
             )
             for item in (data.get("history") or [])

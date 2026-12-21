@@ -48,3 +48,16 @@
 | `stale_preview` | 预览摘要过期了，或和当前运行/规格对不上 | 让 AI 重新跑一次 `dry_run=True` 预览再提交 |
 | `approval_token_expired` | 带外审批令牌超过有效期（默认 1 小时） | 重新生成一次审批令牌再在终端执行 |
 | `empty_figure_file` / `all_white_image` | 导出的图片是空的或全白占位图 | 检查后处理视口/数据路径，重新渲染并复核 |
+
+### 常用 CLI 命令速查卡（5 分钟对照表）
+
+绝大多数时候你只需要在聊天框里指挥 AI；只有遇到**人工带外审批**、**异常解锁**或**离线自检**时，才需要在自己电脑的终端执行下面这几条命令：
+
+| 场景 | 终端命令模板 |
+| --- | --- |
+| 初始化一个新工程目录 | `omp-fluent init-project <projects根目录> <工程slug> --title "<工程标题>"` |
+| 冻结规格并新建一次运行 | `omp-fluent init-run --project-dir <工程目录> --run-id <运行编号> --decision "<本次运行目的>"` |
+| 批准 AI 的写操作授权申请 | `omp-fluent grant approve <运行目录> --nonce <challenge_nonce> --grantor <你的名字>` |
+| 异常中断后解除 `unknown-interrupted` 锁 | `omp-fluent recover-tx <运行目录> --tx <tx_id> --resolution rollback-verified --operator <你的名字>` |
+| 放行阶段门禁（如 `pre_solve`） | `omp-fluent gate approve <运行目录> --gate <门禁名> --verdict PASS --reviewer <你的名字> --reason "<放行理由>"` |
+| 零许可跑全套静态护栏 + 单元测试 | `python scripts/verify_release_gates.py --suite A` |
