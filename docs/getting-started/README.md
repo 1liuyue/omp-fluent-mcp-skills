@@ -36,7 +36,7 @@
 这些拦截不是程序坏了，而是为了防止 AI 误改边界条件或误删结果故意装上的“刹车片”：
 
 - **`layer_blocked`（越层拦截）**：好比还没检查完图纸就想直接开算，先让 AI 补完前一步体检或切换阶段即可。
-- **`permission_denied`（需要你授权）**：AI 要动求解器、切到求解模式或清理旧检查点时，会先给你一张申请单（`challenge_nonce`，1 小时内有效）；你在自己电脑的终端敲一次 `omp-fluent grant approve` 同意后才能继续。
+- **`permission_denied`（需要你授权）**：AI 要修改求解器状态或真实清理旧检查点时，会先给你一张申请单（`challenge_nonce`，1 小时内有效）；你在自己电脑的终端敲一次 `omp-fluent grant approve` 同意后才能继续（仅切到求解模式 `switch_to_solver` 无需人工授权，AI 可按需切换）。
 - **`unknown-interrupted`（断电/卡死保护）**：算到一半异常中断时，系统会自动锁住所有写操作防止账本写花；此时先让 AI 只读检查磁盘文件（必要时可紧急停算），再由你在终端执行一次 `omp-fluent recover-tx` 解锁。
 - **高安全双保险**：在正式交付前，你可以在终端设置 `OMP_FLUENT_REQUIRE_TTY=1`（强制人工在终端手动输入确认口令）或 `OMP_FLUENT_APPROVAL_SECRET`（使用带有效期和运行编号绑定的签名令牌）。
 

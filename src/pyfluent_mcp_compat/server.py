@@ -92,20 +92,27 @@ class OmpMcpServer:
     def _require_authorized_write(
         store: RunStore,
         *,
-        required_action: str,
+        required_action: str | None = None,
         tool_name: str,
+        require_grant: bool = True,
         block_when_interrupted: bool = True,
     ) -> dict[str, Any] | None:
         """Centralized authorization and unknown-interrupted write-freeze gate for mutating tools."""
-        grant = store.get_active_grant()
-        if grant is None or grant["scope"] == "read-only" or required_action not in grant["allow_actions"]:
-            return {
-                "status": "error",
-                "error_code": "permission_denied",
-                "message": (
-                    f"Active out-of-band Permission Grant allowing '{required_action}' is required for {tool_name}."
-                ),
-            }
+        if require_grant:
+            grant = store.get_active_grant()
+            if (
+                grant is None
+                or grant["scope"] == "read-only"
+                or (required_action is not None and required_action not in grant["allow_actions"])
+            ):
+                action_hint = f" allowing '{required_action}'" if required_action else ""
+                return {
+                    "status": "error",
+                    "error_code": "permission_denied",
+                    "message": (
+                        f"Active out-of-band Permission Grant{action_hint} is required for {tool_name}."
+                    ),
+                }
         if block_when_interrupted:
             unresolved = store.has_unresolved_transactions()
             if unresolved:
@@ -348,8 +355,8 @@ class OmpMcpServer:
                 return {"status": "error", "error_code": "run_not_found", "message": "Run not initialized"}
             denied = self._require_authorized_write(
                 store,
-                required_action="mesh",
                 tool_name="switch_to_solver",
+                require_grant=False,
                 block_when_interrupted=True,
             )
             if denied is not None:

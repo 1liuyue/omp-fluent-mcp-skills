@@ -1104,7 +1104,12 @@ class TestP4Mcp29ToolsAndProfile(unittest.TestCase):
             else:
                 self.assertEqual(res_rich["verdict"], Verdict.UNKNOWN.value)
 
-            # 3. (#11) Narrow grant (read + solve only) denies switch_to_solver (mesh) and cleanup_run (deliver)
+            # 3. switch_to_solver works on demand without human Grant; narrow grant (read + solve) still denies cleanup_run (deliver)
+            srv.call_tool("connect", {"run_dir": str(run_dir)})
+            srv.call_tool("set_workflow_phase", {"run_dir": str(run_dir), "layer": "mesh"})
+            sw_ok = srv.call_tool("switch_to_solver", {"run_dir": str(run_dir)})
+            self.assertEqual(sw_ok["status"], "ok")
+
             srv.call_tool("set_workflow_phase", {"run_dir": str(run_dir), "layer": "frame"})
             narrow = srv.call_tool(
                 "grant_manage",
@@ -1116,11 +1121,6 @@ class TestP4Mcp29ToolsAndProfile(unittest.TestCase):
                 },
             )
             store.approve_grant_oob(nonce=narrow["challenge_nonce"], grantor="qa-human")
-            srv.call_tool("connect", {"run_dir": str(run_dir)})
-
-            srv.call_tool("set_workflow_phase", {"run_dir": str(run_dir), "layer": "mesh"})
-            sw_denied = srv.call_tool("switch_to_solver", {"run_dir": str(run_dir)})
-            self.assertEqual(sw_denied["error_code"], "permission_denied")
 
             srv.call_tool("set_workflow_phase", {"run_dir": str(run_dir), "layer": "deliver"})
             cln_denied = srv.call_tool("cleanup_run", {"run_dir": str(run_dir), "dry_run": False})
