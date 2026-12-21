@@ -363,10 +363,39 @@ class TestVizAndPostUpgrades(unittest.TestCase):
             },
         )
 
+    @staticmethod
+    def _write_rgb_png(path: Path, rgb: np.ndarray) -> Path:
+        import struct
+        import zlib
+
+        height, width, channels = rgb.shape
+        assert channels == 3
+        raw = b"".join(b"\x00" + rgb[y].astype("uint8").tobytes() for y in range(height))
+
+        def _chunk(tag: bytes, data: bytes) -> bytes:
+            crc = zlib.crc32(tag + data) & 0xFFFFFFFF
+            return struct.pack(">I", len(data)) + tag + data + struct.pack(">I", crc)
+
+        ihdr = struct.pack(">IIBBBBB", width, height, 8, 2, 0, 0, 0)
+        png_bytes = (
+            b"\x89PNG\r\n\x1a\n"
+            + _chunk(b"IHDR", ihdr)
+            + _chunk(b"IDAT", zlib.compress(raw))
+            + _chunk(b"IEND", b"")
+        )
+        path.write_bytes(png_bytes)
+        return path
+
     def test_arch_phase3_render_worker_audit_and_trn_upgrades(self) -> None:
         import json
         import numpy as np
-        from PIL import Image
+
+        try:
+            from PIL import Image as _PilImage  # type: ignore[import-not-found]
+
+            has_pil = _PilImage is not None
+        except Exception:
+            has_pil = False
 
         from omp_platform.post.trn_parser import parse_fluent_trn
         from omp_platform.store import RunStore
@@ -416,27 +445,29 @@ class TestVizAndPostUpgrades(unittest.TestCase):
             self.assertEqual(bad_m["mismatches"][0]["reason"], "missing_sha256_for_declared_path")
             mpath.unlink()  # Reset manifest before testing clean render_worker closed loop
 
-            # 3. Closed-loop render_worker: rejects blank image, accepts rich image, updates manifest & state.db
+            # 3. Closed-loop render_worker: rejects blank image (when Pillow is available), accepts rich image
             render_figure_contract(run_dir, figure_id="fig-contour-1", template="contour_2d", backend="auto")
 
             def _render_bad(_recipe: dict, out_png: Path) -> Path:
-                Image.fromarray(nearly_blank).save(out_png)
-                return out_png
+                return self._write_rgb_png(out_png, nearly_blank)
 
             bad_rw = execute_render_worker(run_dir, figure_id="fig-contour-1", render_callable=_render_bad)
-            self.assertEqual(bad_rw["status"], "qc_failed")
-            self.assertEqual(bad_rw["verdict"], Verdict.FAIL.value)
+            if has_pil:
+                self.assertEqual(bad_rw["status"], "qc_failed")
+                self.assertEqual(bad_rw["verdict"], Verdict.FAIL.value)
+            else:
+                self.assertEqual(bad_rw["status"], "rendered")
+                self.assertEqual(bad_rw["qc"]["reason"], "pillow_not_installed_for_pixel_qc")
 
             def _render_good(_recipe: dict, out_png: Path) -> Path:
                 grad = np.zeros((80, 120, 3), dtype=np.uint8)
                 grad[:, :, 0] = np.linspace(0, 255, 120, dtype=np.uint8)[None, :]
                 grad[:, :, 2] = np.linspace(255, 0, 80, dtype=np.uint8)[:, None]
-                Image.fromarray(grad).save(out_png)
-                return out_png
+                return self._write_rgb_png(out_png, grad)
 
             ok_rw = execute_render_worker(run_dir, figure_id="fig-contour-1", render_callable=_render_good)
             self.assertEqual(ok_rw["status"], "rendered")
-            self.assertEqual(ok_rw["verdict"], MECHANICAL_MAX_VERDICT.value)
+            self.assertEqual(ok_rw["verdict"], MECHANICAL_MAX_VERDICT.value if has_pil else Verdict.UNKNOWN.value)
             self.assertTrue(ok_rw["image_rendered"])
             self.assertEqual(ok_rw["manifest_audit"]["verdict"], MECHANICAL_MAX_VERDICT.value)
             art_roles = {a["role"] for a in store.list_artifacts()}
@@ -479,7 +510,13 @@ class TestVizAndPostUpgrades(unittest.TestCase):
         from concurrent.futures import ThreadPoolExecutor
 
         import numpy as np
-        from PIL import Image
+
+        try:
+            from PIL import Image as _PilImage  # type: ignore[import-not-found]
+
+            has_pil = _PilImage is not None
+        except Exception:
+            has_pil = False
 
         from omp_platform.store import RunStore
         from omp_platform.verdicts import MECHANICAL_MAX_VERDICT
@@ -491,8 +528,7 @@ class TestVizAndPostUpgrades(unittest.TestCase):
                 arr[:, :, 0] = np.linspace(0, 255, 64, dtype=np.uint8)[None, :]
                 arr[:, :, 1] = (idx * 37) % 256
                 arr[:, :, 2] = np.linspace(255, 0, 64, dtype=np.uint8)[:, None]
-                Image.fromarray(arr).save(out_png)
-                return out_png
+                return self._write_rgb_png(out_png, arr)
 
             return _fn
 
@@ -516,9 +552,10 @@ class TestVizAndPostUpgrades(unittest.TestCase):
                         enumerate(fig_ids),
                     )
                 )
+            expected_verdict = MECHANICAL_MAX_VERDICT.value if has_pil else Verdict.UNKNOWN.value
             for res in results:
                 self.assertEqual(res["status"], "rendered")
-                self.assertEqual(res["verdict"], MECHANICAL_MAX_VERDICT.value)
+                self.assertEqual(res["verdict"], expected_verdict)
 
             mpath_db = run_with_db / "result" / "figures" / "figure_manifest.json"
             manifest_db = json.loads(mpath_db.read_text(encoding="utf-8"))

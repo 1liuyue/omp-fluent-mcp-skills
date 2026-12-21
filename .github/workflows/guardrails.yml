@@ -14,7 +14,7 @@ jobs:
         with:
           python-version: "3.12"
       - name: Install lightweight offline dependencies
-        run: python -m pip install --upgrade pip && python -m pip install pyyaml numpy
+        run: python -m pip install --upgrade pip && python -m pip install pyyaml numpy pillow
       - name: Check whitespace and conflict markers
         run: git diff --check
       - name: Run Suite A release verification gate
@@ -28,6 +28,6 @@ jobs:
         with:
           python-version: "3.12"
       - name: Install lightweight offline dependencies (Windows)
-        run: python -m pip install --upgrade pip; python -m pip install pyyaml numpy
+        run: python -m pip install --upgrade pip; python -m pip install pyyaml numpy pillow
       - name: Run Suite A release verification gate (Windows)
         run: python scripts/verify_release_gates.py --suite A
