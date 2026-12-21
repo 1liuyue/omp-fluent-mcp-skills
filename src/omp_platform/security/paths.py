@@ -5,6 +5,7 @@ import os
 import shutil
 import stat
 import tempfile
+import time
 from pathlib import Path
 from typing import Sequence
 
@@ -114,6 +115,20 @@ def resolve_confined_path(
     return resolved
 
 
+def _replace_with_retry(src: Path, dst: Path, *, max_attempts: int = 8) -> None:
+    """Call os.replace with short backoff for transient Windows NTFS WinError 5/32 locks."""
+    delay = 0.01
+    for attempt in range(max_attempts):
+        try:
+            os.replace(src, dst)
+            return
+        except PermissionError:
+            if attempt + 1 >= max_attempts:
+                raise
+            time.sleep(delay)
+            delay = min(delay * 1.6, 0.1)
+
+
 def atomic_write_text(path: str | Path, content: str, *, encoding: str = "utf-8") -> Path:
     """Atomically write UTF-8 text via a unique temp file + fsync + os.replace."""
     target = Path(path)
@@ -127,7 +142,7 @@ def atomic_write_text(path: str | Path, content: str, *, encoding: str = "utf-8"
             handle.write(content)
             handle.flush()
             os.fsync(handle.fileno())
-        os.replace(tmp_path, target)
+        _replace_with_retry(tmp_path, target)
     except BaseException:
         tmp_path.unlink(missing_ok=True)
         raise
@@ -144,7 +159,7 @@ def atomic_copy_file(src: str | Path, dst: str | Path) -> Path:
     tmp_path = Path(tmp_name)
     try:
         shutil.copy2(src_path, tmp_path)
-        os.replace(tmp_path, dst_path)
+        _replace_with_retry(tmp_path, dst_path)
     except BaseException:
         tmp_path.unlink(missing_ok=True)
         raise

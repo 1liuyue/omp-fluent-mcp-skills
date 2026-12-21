@@ -113,6 +113,24 @@ class TestRound7Hardening(unittest.TestCase):
             self.assertEqual(written.read_text(encoding="utf-8"), "ok\n")
             self.assertEqual(list(Path(tmp).glob("*.tmp")), [])
 
+    def test_atomic_write_text_retries_transient_windows_permission_error(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            target = Path(tmp) / "manifest.json"
+            real_replace = os.replace
+            calls = {"n": 0}
+
+            def flaky_replace(src: Path, dst: Path) -> None:
+                calls["n"] += 1
+                if calls["n"] < 3:
+                    raise PermissionError(5, "Access is denied", str(src))
+                real_replace(src, dst)
+
+            with mock.patch("omp_platform.security.paths.os.replace", side_effect=flaky_replace):
+                atomic_write_text(target, '{"ok": true}\n')
+            self.assertEqual(calls["n"], 3)
+            self.assertEqual(target.read_text(encoding="utf-8"), '{"ok": true}\n')
+            self.assertEqual(list(Path(tmp).glob("*.tmp")), [])
+
 
 if __name__ == "__main__":
     unittest.main()
