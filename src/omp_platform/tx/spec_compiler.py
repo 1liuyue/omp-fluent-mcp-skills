@@ -44,6 +44,17 @@ def freeze_spec_snapshot(project_json_path: str | Path, run_dir: str | Path) -> 
     target = Path(run_dir).resolve() / "input" / "spec-snapshot.json"
     target.parent.mkdir(parents=True, exist_ok=True)
     target.write_text(json.dumps(snapshot, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+    snap_file_hash = sha256_file(target)
+    snapshot["snapshot_file_sha256"] = snap_file_hash
+
+    db_path = Path(run_dir).resolve() / ".evidence" / "state.db"
+    if db_path.is_file():
+        from omp_platform.store.run_store import RunStore
+
+        RunStore(run_dir).anchor_spec_snapshot(
+            spec_sha256=spec_hash,
+            snapshot_file_sha256=snap_file_hash,
+        )
     return snapshot
 
 

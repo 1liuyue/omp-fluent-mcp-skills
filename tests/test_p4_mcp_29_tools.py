@@ -667,7 +667,9 @@ class TestP4Mcp29ToolsAndProfile(unittest.TestCase):
                 self.assertEqual(rc_bad, 2)
                 self.assertIn("invalid_approval_token", err_buf.getvalue())
 
-                tok = compute_approval_hmac(secret, action="grant_approve", target_id=nonce, actor="alice")
+                tok = compute_approval_hmac(
+                    secret, action="grant_approve", target_id=nonce, actor="alice", run_id="arch-p4-run"
+                )
                 out_buf = io.StringIO()
                 with contextlib.redirect_stdout(out_buf):
                     rc_ok = cli_main(
@@ -686,7 +688,9 @@ class TestP4Mcp29ToolsAndProfile(unittest.TestCase):
                 self.assertEqual(rc_ok, 0)
                 self.assertEqual(json.loads(out_buf.getvalue())["approval_method"], "oob-hmac-token")
 
-                gate_tok = compute_approval_hmac(secret, action="gate_approve", target_id="delivery:PASS", actor="bob")
+                gate_tok = compute_approval_hmac(
+                    secret, action="gate_approve", target_id="delivery:PASS", actor="bob", run_id="arch-p4-run"
+                )
                 gate_out = io.StringIO()
                 with contextlib.redirect_stdout(gate_out):
                     rc_gate = cli_main(
@@ -763,6 +767,228 @@ class TestP4Mcp29ToolsAndProfile(unittest.TestCase):
                     evidence_ref="tx-2",
                 )
             self.assertEqual(ctx_inj.exception.code, "prompt_injection_detected")
+
+    def test_red_team_r1_mass_flow_spec_integrity_and_env_probe(self) -> None:
+        from omp_platform.tx.case_spec_ir import compile_transaction_plan
+        from omp_platform.tx.spec_compiler import freeze_spec_snapshot
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            run_dir = root / "run_r1"
+            spec_file = root / "project.json"
+            spec_obj = {
+                "fluid": {"density_kg_m3": 1.225, "viscosity_pa_s": 1.8e-5},
+                "regime": {"energy": False, "turbulent": True},
+                "operating_point": {
+                    "inlet_boundary": "inlet",
+                    "target_mass_flow_kg_s": 2.45,
+                },
+                "tolerances": {"mass_flow_rel_tol": 0.02},
+            }
+            spec_file.write_text(json.dumps(spec_obj), encoding="utf-8")
+
+            # 1. Direct mass_flow_kg_s bypasses velocity_m_s but must still be checked against target_mass_flow_kg_s
+            bad_mdot = compile_transaction_plan(
+                spec_obj,
+                {"boundary": "inlet", "mass_flow_kg_s": 10.0},
+                strict_missing_areas=True,
+            )
+            self.assertEqual(bad_mdot.precheck["overall_verdict"], "BLOCKED")
+            self.assertEqual(bad_mdot.precheck["repairs"][0]["field"], "mass_flow_kg_s")
+            self.assertAlmostEqual(bad_mdot.precheck["repairs"][0]["suggested_value"], 2.45, places=6)
+
+            good_mdot = compile_transaction_plan(
+                spec_obj,
+                {"boundary": "inlet", "mass_flow_kg_s": 2.46},
+                strict_missing_areas=True,
+            )
+            self.assertNotEqual(good_mdot.precheck["overall_verdict"], "BLOCKED")
+
+            conflict_bc = compile_transaction_plan(
+                spec_obj,
+                {"boundary": "inlet", "velocity_m_s": 2.0, "mass_flow_kg_s": 2.45},
+                boundary_areas={"inlet": 1.0},
+                strict_missing_areas=True,
+            )
+            self.assertEqual(conflict_bc.precheck["overall_verdict"], "BLOCKED")
+            check_names = [c["check"] for c in conflict_bc.precheck["checks"]]
+            self.assertIn("inlet_bc_exclusivity", check_names)
+
+            # 2. spec-snapshot.json is hash-anchored to state.db and verified fail-closed
+            server = OmpMcpServer(
+                session_id="s-r1",
+                backend_mode="fake",
+                allowed_roots=[root],
+            )
+            server.call_tool("create_run", {"run_dir": str(run_dir), "decision": "r1 test"})
+            snap = freeze_spec_snapshot(spec_file, run_dir)
+            store = RunStore(run_dir)
+            self.assertEqual(store.get_run_meta()["spec_sha256"], snap["spec_sha256"])
+            self.assertEqual(store.get_kv("spec_snapshot_sha256"), snap["snapshot_file_sha256"])
+
+            server.call_tool("set_workflow_phase", {"run_dir": str(run_dir), "layer": "solve"})
+            ok_dry = server.call_tool(
+                "cfd_transaction",
+                {
+                    "run_dir": str(run_dir),
+                    "dry_run": True,
+                    "patch": {"boundary": "inlet", "mass_flow_kg_s": 2.45},
+                },
+            )
+            self.assertEqual(ok_dry["status"], "preview")
+
+            # Tampering with spec-snapshot.json must fail closed
+            snap_path = run_dir / "input" / "spec-snapshot.json"
+            tampered = json.loads(snap_path.read_text(encoding="utf-8"))
+            tampered["spec"]["operating_point"]["target_mass_flow_kg_s"] = 999.0
+            snap_path.write_text(json.dumps(tampered, indent=2), encoding="utf-8")
+            tampered_res = server.call_tool(
+                "cfd_transaction",
+                {
+                    "run_dir": str(run_dir),
+                    "dry_run": True,
+                    "patch": {"boundary": "inlet", "mass_flow_kg_s": 999.0},
+                },
+            )
+            self.assertEqual(tampered_res["status"], "error")
+            self.assertEqual(tampered_res["error_code"], "spec_snapshot_tampered")
+
+            # Deleting anchored spec-snapshot.json must fail closed (no silent downgrade)
+            snap_path.unlink()
+            missing_res = server.call_tool(
+                "cfd_transaction",
+                {
+                    "run_dir": str(run_dir),
+                    "dry_run": True,
+                    "patch": {"boundary": "inlet", "mass_flow_kg_s": 999.0},
+                },
+            )
+            self.assertEqual(missing_res["status"], "error")
+            self.assertEqual(missing_res["error_code"], "spec_snapshot_missing")
+
+            # 3. env_probe confines profile_lock_path to allowed_roots
+            outside_path = Path(tmp).parent / "outside-profile-lock.json"
+            probe_blocked = server.call_tool("env_probe", {"profile_lock_path": str(outside_path)})
+            self.assertEqual(probe_blocked["status"], "error")
+            self.assertEqual(probe_blocked["error_code"], "path_security_error")
+
+            inside_path = root / "missing-profile-lock.json"
+            probe_inside = server.call_tool("env_probe", {"profile_lock_path": str(inside_path)})
+            self.assertEqual(probe_inside["status"], "ok")
+
+    def test_red_team_r2_oob_replay_grant_ttl_and_halted_report(self) -> None:
+        import contextlib
+        import io
+        import os
+        import sqlite3
+        from unittest import mock
+
+        from omp_platform.post import build_offline_report, check_report_sync
+        from omp_platform.recovery import RecoveryStateMachine
+        from omp_platform.security import compute_approval_hmac
+        from omp_platform.store import RunStoreError
+        from omp_platform.verdicts import Verdict
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            run_a = root / "run-a"
+            run_b = root / "run-b"
+            store_a = RunStore(run_a)
+            store_b = RunStore(run_b)
+            store_a.init_run(decision="r2 run a", run_id="run-a")
+            store_b.init_run(decision="r2 run b", run_id="run-b")
+
+            secret = "r2-cross-run-secret"
+            with mock.patch.dict(os.environ, {"OMP_FLUENT_APPROVAL_SECRET": secret}, clear=False):
+                # 1. Cross-run replay of gate approve token from run-a onto run-b must fail
+                tok_a = compute_approval_hmac(
+                    secret, action="gate_approve", target_id="delivery:PASS", actor="bob", run_id="run-a"
+                )
+                err_buf = io.StringIO()
+                with contextlib.redirect_stderr(err_buf):
+                    rc_replay = cli_main(
+                        [
+                            "gate",
+                            "approve",
+                            str(run_b),
+                            "--gate",
+                            "delivery",
+                            "--verdict",
+                            "PASS",
+                            "--reviewer",
+                            "bob",
+                            "--reason",
+                            "replay attempt",
+                            "--approval-token",
+                            tok_a,
+                        ]
+                    )
+                self.assertEqual(rc_replay, 2)
+                self.assertIn("invalid_approval_token", err_buf.getvalue())
+
+                # 2. Grant approve persists approval_method in state.db
+                prop_a = store_a.propose_grant(scope="write-approved")
+                nonce_a = prop_a["challenge_nonce"]
+                gtok_a = compute_approval_hmac(
+                    secret, action="grant_approve", target_id=nonce_a, actor="alice", run_id="run-a"
+                )
+                out_buf = io.StringIO()
+                with contextlib.redirect_stdout(out_buf):
+                    rc_grant = cli_main(
+                        [
+                            "grant",
+                            "approve",
+                            str(run_a),
+                            "--nonce",
+                            nonce_a,
+                            "--grantor",
+                            "alice",
+                            "--approval-token",
+                            gtok_a,
+                        ]
+                    )
+                self.assertEqual(rc_grant, 0)
+                active_g = store_a.get_active_grant()
+                self.assertIsNotNone(active_g)
+                self.assertEqual(active_g["approval_method"], "oob-hmac-token")
+
+            # 3. Expired challenge_nonce is rejected by approve_grant_oob
+            prop_b = store_b.propose_grant(scope="write-approved")
+            nonce_b = prop_b["challenge_nonce"]
+            conn = sqlite3.connect(str(store_b.db_path))
+            try:
+                conn.execute(
+                    "UPDATE grants SET created_utc = '2020-01-01T00:00:00Z' WHERE challenge_nonce = ?",
+                    (nonce_b,),
+                )
+                conn.commit()
+            finally:
+                conn.close()
+            with self.assertRaises(RunStoreError) as ctx_exp:
+                store_b.approve_grant_oob(nonce=nonce_b, grantor="alice", nonce_ttl_seconds=3600)
+            self.assertIn("expired", str(ctx_exp.exception).lower())
+
+            # 4. build_offline_report downgrades overall_verdict to BLOCKED when recovery_state.halted is True
+            for gid in ("environment", "inputs", "solve_integrity", "delivery"):
+                store_a.set_gate(gate_id=gid, verdict=Verdict.EVIDENCE_COMPLETE, reason="all checks ok")
+            rsm = RecoveryStateMachine()
+            rsm.evaluate(symptom="nan_or_inf", current_residual=float("nan"))
+            store_a.save_recovery_state(rsm.to_dict())
+
+            rep = build_offline_report(run_a)
+            self.assertEqual(rep["overall_verdict"], Verdict.BLOCKED.value)
+            self.assertTrue(rep["recovery_halted"])
+            rep_text = Path(rep["report_path"]).read_text(encoding="utf-8")
+            self.assertIn("hard_boundary:nan_or_inf", rep_text)
+            self.assertIn("<!-- omp:auto:recovery:start -->", rep_text)
+
+            sync_ok = check_report_sync(run_a)
+            self.assertEqual(sync_ok["status"], "ok")
+
+            # Clearing halted state without rebuilding report must mark report stale
+            store_a.reset_recovery_state(operator="alice")
+            sync_stale = check_report_sync(run_a)
+            self.assertEqual(sync_stale["status"], "stale")
 
 
 if __name__ == "__main__":

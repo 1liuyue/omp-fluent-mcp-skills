@@ -124,7 +124,9 @@ class OmpMcpServer:
     def _dispatch(self, name: str, args: dict[str, Any], store: RunStore | None) -> dict[str, Any]:
         # --- L0: env ---
         if name == "env_probe":
-            prof = profile_status(args["profile_lock_path"]) if args.get("profile_lock_path") else None
+            lock_arg = args.get("profile_lock_path")
+            safe_lock = self._confine(lock_arg, must_exist=False) if lock_arg else None
+            prof = profile_status(safe_lock) if safe_lock is not None else None
             return {
                 "status": "ok",
                 "session_id": self.session_id,
@@ -356,26 +358,30 @@ class OmpMcpServer:
                 effective_areas: dict[str, float] | None = store.set_boundary_areas(explicit_areas)
             else:
                 effective_areas = store.get_boundary_areas()
-            spec_snap_path = store.run_dir / "input" / "spec-snapshot.json"
-            compiled_plan = None
-            if spec_snap_path.is_file():
-                snap_data = json.loads(spec_snap_path.read_text(encoding="utf-8"))
-                spec_obj = snap_data.get("spec") if isinstance(snap_data, dict) else None
-                if isinstance(spec_obj, dict):
-                    compiled_plan = compile_transaction_plan(
-                        spec_obj,
-                        patch,
-                        boundary_areas=effective_areas,
-                        strict_missing_areas=True,
-                    )
-                    pre = compiled_plan.precheck
-                    if pre["overall_verdict"] == Verdict.BLOCKED.value:
-                        return {
-                            "status": "error",
-                            "error_code": "spec_precheck_blocked",
-                            "message": "Patch violates frozen physical specification snapshot.",
-                            "spec_precheck": pre,
-                        }
+            integrity = store.verify_spec_snapshot_integrity()
+            if not integrity["ok"]:
+                return {
+                    "status": "error",
+                    "error_code": str(integrity.get("error_code", "spec_snapshot_invalid")),
+                    "message": str(integrity.get("reason", "Frozen spec snapshot integrity check failed.")),
+                    "spec_integrity": {k: v for k, v in integrity.items() if k != "spec"},
+                }
+            spec_obj = integrity.get("spec")
+            if isinstance(spec_obj, dict):
+                compiled_plan = compile_transaction_plan(
+                    spec_obj,
+                    patch,
+                    boundary_areas=effective_areas,
+                    strict_missing_areas=True,
+                )
+                pre = compiled_plan.precheck
+                if pre["overall_verdict"] == Verdict.BLOCKED.value:
+                    return {
+                        "status": "error",
+                        "error_code": "spec_precheck_blocked",
+                        "message": "Patch violates frozen physical specification snapshot.",
+                        "spec_precheck": pre,
+                    }
             else:
                 compiled_plan = compile_transaction_plan(
                     {},

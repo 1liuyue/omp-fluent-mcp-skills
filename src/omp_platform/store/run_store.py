@@ -24,7 +24,7 @@ from typing import Any, Iterator
 
 from ..verdicts import Verdict
 
-SCHEMA_USER_VERSION = 2
+SCHEMA_USER_VERSION = 3
 PROJECTION_SCHEMA_VERSION = 1
 _SYNC_FOLDER_MARKERS = ("onedrive", "dropbox", "google drive", "icloud", "nutstore")
 
@@ -64,6 +64,7 @@ CREATE TABLE IF NOT EXISTS grants (
     challenge_nonce TEXT NOT NULL,
     proposed_by TEXT NOT NULL,
     grantor TEXT,
+    approval_method TEXT,
     created_utc TEXT NOT NULL,
     activated_utc TEXT,
     revoked_utc TEXT
@@ -216,6 +217,11 @@ class RunStore:
         ver = int(row[0]) if row is not None else 0
         if ver < 2:
             conn.executescript(_MIGRATION_V2_DDL)
+        if ver < 3:
+            cols = {str(r[1]) for r in conn.execute("PRAGMA table_info(grants)").fetchall()}
+            if "approval_method" not in cols:
+                conn.execute("ALTER TABLE grants ADD COLUMN approval_method TEXT")
+        if ver < SCHEMA_USER_VERSION:
             conn.execute(f"PRAGMA user_version = {SCHEMA_USER_VERSION}")
 
     @staticmethod
@@ -315,6 +321,19 @@ class RunStore:
                 conn.execute(
                     "INSERT INTO gates (gate_id, verdict, reason, updated_utc) VALUES (?, ?, ?, ?)",
                     (gid, Verdict.UNKNOWN.value, "initialized; evidence not yet collected", now),
+                )
+            spec_snap = self.run_dir / "input" / "spec-snapshot.json"
+            if spec_snap.is_file():
+                snap_file_hash = sha256_file(spec_snap)
+                conn.execute(
+                    """
+                    INSERT INTO run_kv (key, value_json, updated_utc)
+                    VALUES ('spec_snapshot_sha256', ?, ?)
+                    ON CONFLICT(key) DO UPDATE SET
+                        value_json = excluded.value_json,
+                        updated_utc = excluded.updated_utc
+                    """,
+                    (json.dumps(snap_file_hash), now),
                 )
             conn.execute(
                 """
@@ -449,11 +468,20 @@ class RunStore:
             "approval_command": f"omp-fluent grant approve \"{self.run_dir}\" --nonce {nonce} --grantor <your-name>",
         }
 
-    def approve_grant_oob(self, *, nonce: str, grantor: str) -> dict[str, Any]:
-        """Out-of-band human approval of a pending Permission Grant."""
+    def approve_grant_oob(
+        self,
+        *,
+        nonce: str,
+        grantor: str,
+        approval_method: str = "oob-cli",
+        nonce_ttl_seconds: int | None = 3600,
+    ) -> dict[str, Any]:
+        """Out-of-band human approval of a pending Permission Grant with nonce TTL enforcement."""
         if not grantor or not grantor.strip():
             raise RunStoreError("grantor must be a non-empty human identifier")
-        now = utc_now()
+        method = approval_method.strip() or "oob-cli"
+        now_dt = datetime.now(timezone.utc)
+        now = now_dt.strftime("%Y-%m-%dT%H:%M:%SZ")
         with self._connect(write=True) as conn:
             row = conn.execute(
                 "SELECT * FROM grants WHERE challenge_nonce = ? AND status = 'pending-human'",
@@ -461,21 +489,37 @@ class RunStore:
             ).fetchone()
             if row is None:
                 raise RunStoreError(f"No pending grant matching nonce {nonce!r}")
+            if nonce_ttl_seconds is not None and nonce_ttl_seconds > 0:
+                created_raw = str(row["created_utc"])
+                try:
+                    created_dt = datetime.strptime(created_raw, "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=timezone.utc)
+                except ValueError:
+                    created_dt = datetime.fromisoformat(created_raw.replace("Z", "+00:00"))
+                age_s = (now_dt - created_dt).total_seconds()
+                if age_s > float(nonce_ttl_seconds):
+                    raise RunStoreError(
+                        f"Grant challenge nonce {nonce!r} expired (age {age_s:.0f}s > TTL {nonce_ttl_seconds}s); "
+                        "propose a fresh grant."
+                    )
             grant_id = str(row["grant_id"])
             conn.execute(
                 "UPDATE grants SET status = 'revoked', revoked_utc = ? WHERE status = 'active'",
                 (now,),
             )
             conn.execute(
-                "UPDATE grants SET status = 'active', grantor = ?, activated_utc = ? WHERE grant_id = ?",
-                (grantor.strip(), now, grant_id),
+                "UPDATE grants SET status = 'active', grantor = ?, approval_method = ?, activated_utc = ? WHERE grant_id = ?",
+                (grantor.strip(), method, now, grant_id),
             )
             conn.execute(
                 """
                 INSERT INTO events (utc, phase, action, target, mutating, status, detail_json)
                 VALUES (?, 'frame', 'approve_grant_oob', ?, 1, 'active', ?)
                 """,
-                (now, grant_id, json.dumps({"grantor": grantor.strip(), "scope": row["scope"]})),
+                (
+                    now,
+                    grant_id,
+                    json.dumps({"grantor": grantor.strip(), "scope": row["scope"], "approval_method": method}),
+                ),
             )
             conn.execute("UPDATE run_meta SET updated_utc = ?, projection_dirty = 1 WHERE id = 1", (now,))
         self.export_projections()
@@ -484,6 +528,7 @@ class RunStore:
             "scope": str(row["scope"]),
             "status": "active",
             "grantor": grantor.strip(),
+            "approval_method": method,
             "activated_utc": now,
         }
 
@@ -624,11 +669,19 @@ class RunStore:
         self.export_projections()
         return dict(row)
 
-    def recover_transaction(self, *, tx_id: str, resolution: str, operator: str) -> dict[str, Any]:
+    def recover_transaction(
+        self,
+        *,
+        tx_id: str,
+        resolution: str,
+        operator: str,
+        approval_method: str = "oob-recover-tx",
+    ) -> dict[str, Any]:
         if resolution not in {"rollback-verified", "mark-aborted", "reconciled"}:
             raise RunStoreError(f"Invalid recovery resolution: {resolution!r}")
         if not operator or not operator.strip():
             raise RunStoreError("operator must be a non-empty human identifier")
+        method = approval_method.strip() or "oob-recover-tx"
         now = utc_now()
         new_status = "committed" if resolution == "reconciled" else "rolled_back"
         with self._connect(write=True) as conn:
@@ -650,7 +703,12 @@ class RunStore:
                 INSERT INTO events (utc, phase, action, target, mutating, status, detail_json)
                 VALUES (?, 'solve', 'recover_tx', ?, 1, ?, ?)
                 """,
-                (now, tx_id, new_status, json.dumps({"resolution": resolution, "operator": operator.strip()})),
+                (
+                    now,
+                    tx_id,
+                    new_status,
+                    json.dumps({"resolution": resolution, "operator": operator.strip(), "approval_method": method}),
+                ),
             )
             remaining = conn.execute(
                 "SELECT COUNT(*) AS cnt FROM transactions WHERE status IN ('pending', 'unknown-interrupted')"
@@ -664,7 +722,7 @@ class RunStore:
                     gate_reason = f"transaction {tx_id} recovered ({resolution}) by {operator.strip()}; re-verification required"
                 conn.execute(
                     "UPDATE gates SET verdict = ?, reason = ?, approver = ?, approval_method = ?, updated_utc = ? WHERE gate_id = 'solve_integrity'",
-                    (gate_verdict, gate_reason, operator.strip(), "oob-recover-tx", now),
+                    (gate_verdict, gate_reason, operator.strip(), method, now),
                 )
             conn.execute("UPDATE run_meta SET updated_utc = ?, projection_dirty = 1 WHERE id = 1", (now,))
             updated = conn.execute("SELECT * FROM transactions WHERE tx_id = ?", (tx_id,)).fetchone()
@@ -940,6 +998,118 @@ class RunStore:
             return None
         return {str(k): float(v) for k, v in raw.items()}
 
+    def anchor_spec_snapshot(self, *, spec_sha256: str, snapshot_file_sha256: str) -> dict[str, Any]:
+        """Anchor frozen spec and snapshot file hashes into state.db."""
+        now = utc_now()
+        with self._connect(write=True) as conn:
+            conn.execute(
+                "UPDATE run_meta SET spec_sha256 = ?, updated_utc = ?, projection_dirty = 1 WHERE id = 1",
+                (spec_sha256, now),
+            )
+            conn.execute(
+                """
+                INSERT INTO run_kv (key, value_json, updated_utc)
+                VALUES ('spec_snapshot_sha256', ?, ?)
+                ON CONFLICT(key) DO UPDATE SET
+                    value_json = excluded.value_json,
+                    updated_utc = excluded.updated_utc
+                """,
+                (json.dumps(snapshot_file_sha256), now),
+            )
+            conn.execute(
+                """
+                INSERT INTO events (utc, phase, action, target, mutating, status, detail_json)
+                VALUES (?, 'frame', 'anchor_spec_snapshot', 'input/spec-snapshot.json', 1, 'ok', ?)
+                """,
+                (
+                    now,
+                    json.dumps(
+                        {
+                            "spec_sha256": spec_sha256,
+                            "snapshot_file_sha256": snapshot_file_sha256,
+                        }
+                    ),
+                ),
+            )
+        self.export_projections()
+        return {
+            "spec_sha256": spec_sha256,
+            "snapshot_file_sha256": snapshot_file_sha256,
+            "updated_utc": now,
+        }
+
+    def verify_spec_snapshot_integrity(self) -> dict[str, Any]:
+        """Fail-closed verification of input/spec-snapshot.json against state.db anchors."""
+        meta = self.get_run_meta(flush_projections=False)
+        expected_spec_sha = meta.get("spec_sha256")
+        expected_snap_sha = self.get_kv("spec_snapshot_sha256")
+        anchored = bool(expected_spec_sha or expected_snap_sha)
+        snap_path = self.run_dir / "input" / "spec-snapshot.json"
+
+        if not snap_path.is_file():
+            if anchored:
+                return {
+                    "ok": False,
+                    "anchored": True,
+                    "error_code": "spec_snapshot_missing",
+                    "reason": "Anchored spec-snapshot.json is missing from run_dir/input/.",
+                    "expected_spec_sha256": expected_spec_sha,
+                    "expected_snapshot_sha256": expected_snap_sha,
+                    "spec": None,
+                }
+            return {"ok": True, "anchored": False, "spec": None}
+
+        actual_snap_sha = sha256_file(snap_path)
+        if expected_snap_sha and actual_snap_sha != expected_snap_sha:
+            return {
+                "ok": False,
+                "anchored": True,
+                "error_code": "spec_snapshot_tampered",
+                "reason": "spec-snapshot.json file hash does not match state.db anchor.",
+                "expected_snapshot_sha256": expected_snap_sha,
+                "actual_snapshot_sha256": actual_snap_sha,
+                "spec": None,
+            }
+
+        try:
+            snap_data = json.loads(snap_path.read_text(encoding="utf-8"))
+        except (OSError, json.JSONDecodeError) as exc:
+            return {
+                "ok": False,
+                "anchored": anchored,
+                "error_code": "spec_snapshot_invalid",
+                "reason": f"Failed to parse spec-snapshot.json: {exc}",
+                "spec": None,
+            }
+
+        if not isinstance(snap_data, dict) or not isinstance(snap_data.get("spec"), dict):
+            return {
+                "ok": False,
+                "anchored": anchored,
+                "error_code": "spec_snapshot_invalid",
+                "reason": "spec-snapshot.json must be a JSON object containing a 'spec' dict.",
+                "spec": None,
+            }
+
+        if expected_spec_sha and snap_data.get("spec_sha256") != expected_spec_sha:
+            return {
+                "ok": False,
+                "anchored": True,
+                "error_code": "spec_snapshot_tampered",
+                "reason": "spec-snapshot.json internal spec_sha256 does not match state.db run_meta.spec_sha256.",
+                "expected_spec_sha256": expected_spec_sha,
+                "actual_spec_sha256": snap_data.get("spec_sha256"),
+                "spec": None,
+            }
+
+        return {
+            "ok": True,
+            "anchored": anchored,
+            "spec_sha256": snap_data.get("spec_sha256"),
+            "snapshot_file_sha256": actual_snap_sha,
+            "spec": snap_data["spec"],
+        }
+
     def checkpoint_wal(self) -> tuple[int, int, int]:
         """Flush and truncate WAL before archiving or snapshotting."""
         with self._connect(write=False) as conn:
@@ -998,6 +1168,7 @@ class RunStore:
                 else None
             ),
             "spec_sha256": meta["spec_sha256"],
+            "spec_snapshot_sha256": kv_map.get("spec_snapshot_sha256"),
             "storage": {
                 "journal_mode": meta["journal_mode"],
                 "warning": meta["journal_warning"],
@@ -1007,6 +1178,7 @@ class RunStore:
                     "grant_id": active_grant["grant_id"],
                     "scope": active_grant["scope"],
                     "grantor": active_grant["grantor"],
+                    "approval_method": active_grant.get("approval_method"),
                     "activated_utc": active_grant["activated_utc"],
                 }
                 if active_grant

@@ -31,19 +31,44 @@ _FORBIDDEN_MODULES = frozenset(
     {
         "os",
         "sys",
+        "builtins",
+        "io",
         "subprocess",
         "shutil",
+        "signal",
+        "multiprocessing",
+        "threading",
+        "concurrent",
+        "asyncio",
+        "winreg",
+        "pty",
+        "fcntl",
+        "resource",
         "socket",
+        "socketserver",
+        "ssl",
         "urllib",
         "http",
         "ftplib",
+        "xmlrpc",
+        "webbrowser",
         "requests",
         "httpx",
         "ctypes",
         "importlib",
+        "runpy",
+        "code",
+        "codeop",
+        "inspect",
+        "gc",
         "pathlib",
+        "tempfile",
+        "glob",
         "pickle",
         "marshal",
+        "shelve",
+        "dbm",
+        "sqlite3",
     }
 )
 
@@ -65,6 +90,46 @@ _FORBIDDEN_CALLS = frozenset(
         "type",
         "dir",
         "memoryview",
+    }
+)
+
+_FORBIDDEN_NAME_REFS = frozenset(
+    {
+        "eval",
+        "exec",
+        "compile",
+        "__import__",
+        "open",
+        "breakpoint",
+        "getattr",
+        "setattr",
+        "delattr",
+        "globals",
+        "locals",
+        "vars",
+    }
+)
+
+_FORBIDDEN_ATTRS = frozenset(
+    {
+        "f_globals",
+        "f_builtins",
+        "f_locals",
+        "f_back",
+        "f_code",
+        "gi_frame",
+        "gi_code",
+        "cr_frame",
+        "cr_code",
+        "ag_frame",
+        "ag_code",
+        "tb_frame",
+        "tb_next",
+        "func_globals",
+        "func_code",
+        "im_func",
+        "im_self",
+        "co_code",
     }
 )
 
@@ -113,7 +178,13 @@ def validate_ast_snippet(source: str) -> None:
         elif isinstance(node, ast.Call):
             if isinstance(node.func, ast.Name) and node.func.id in _FORBIDDEN_CALLS:
                 raise AstSecurityError(f"Forbidden builtin call: {node.func.id}()")
-        elif isinstance(node, ast.Attribute) and node.attr.startswith("__") and node.attr.endswith("__"):
-            raise AstSecurityError(f"Forbidden dunder attribute access: {node.attr}")
-        elif isinstance(node, ast.Name) and node.id.startswith("__") and node.id.endswith("__"):
-            raise AstSecurityError(f"Forbidden dunder identifier access: {node.id}")
+        elif isinstance(node, ast.Attribute):
+            if node.attr.startswith("__") and node.attr.endswith("__"):
+                raise AstSecurityError(f"Forbidden dunder attribute access: {node.attr}")
+            if node.attr in _FORBIDDEN_ATTRS:
+                raise AstSecurityError(f"Forbidden frame/introspection attribute access: {node.attr}")
+        elif isinstance(node, ast.Name):
+            if node.id.startswith("__") and node.id.endswith("__"):
+                raise AstSecurityError(f"Forbidden dunder identifier access: {node.id}")
+            if node.id in _FORBIDDEN_NAME_REFS:
+                raise AstSecurityError(f"Forbidden builtin reference: {node.id}")

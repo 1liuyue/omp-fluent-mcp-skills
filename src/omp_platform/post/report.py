@@ -26,6 +26,24 @@ def _format_artifacts_table(artifacts: list[dict[str, Any]]) -> str:
     return "\n".join(lines)
 
 
+def _format_recovery_section(recovery: dict[str, Any] | None) -> str:
+    if not recovery:
+        return "- No recovery interventions recorded."
+    halted = bool(recovery.get("halted", False))
+    reason = recovery.get("halt_reason") or "-"
+    attempts = int(recovery.get("attempts", 0))
+    max_attempts = int(recovery.get("max_attempts", 3))
+    worsening = int(recovery.get("consecutive_worsening", 0))
+    best_res = recovery.get("best_residual")
+    best_str = f"{float(best_res):.6g}" if best_res is not None else "-"
+    lines = [
+        "| Halted | Halt Reason | Attempts | Consecutive Worsening | Best Residual |",
+        "|---|---|---|---|---|",
+        f"| `{halted}` | `{reason}` | `{attempts}/{max_attempts}` | `{worsening}` | `{best_str}` |",
+    ]
+    return "\n".join(lines)
+
+
 def _render_sections(store: RunStore, *, exclude_self_report: bool = False) -> tuple[Verdict, dict[str, Any], dict[str, str]]:
     meta = store.get_run_meta()
     gates = store.list_gates()
@@ -34,8 +52,10 @@ def _render_sections(store: RunStore, *, exclude_self_report: bool = False) -> t
     if exclude_self_report:
         artifacts = [a for a in artifacts if a["rel_path"] != "result/report.md"]
     unresolved = store.has_unresolved_transactions()
+    recovery = store.get_recovery_state()
+    recovery_halted = bool(recovery and recovery.get("halted", False))
 
-    if unresolved:
+    if unresolved or recovery_halted:
         overall = Verdict.BLOCKED
     elif any(g["verdict"] == Verdict.FAIL.value for g in gates):
         overall = Verdict.FAIL
@@ -61,8 +81,14 @@ def _render_sections(store: RunStore, *, exclude_self_report: bool = False) -> t
         "gates": "\n".join(gate_lines),
         "transactions": "\n".join(tx_lines),
         "artifacts": _format_artifacts_table(artifacts),
+        "recovery": _format_recovery_section(recovery),
     }
-    context = {"meta": meta, "unresolved_count": len(unresolved)}
+    context = {
+        "meta": meta,
+        "unresolved_count": len(unresolved),
+        "recovery_halted": recovery_halted,
+        "recovery_halt_reason": recovery.get("halt_reason") if recovery else None,
+    }
     return overall, context, sections
 
 
@@ -76,6 +102,11 @@ def build_offline_report(run_dir: str | Path) -> dict[str, Any]:
     overall, ctx, sections = _render_sections(store)
     meta = ctx["meta"]
 
+    halt_note = (
+        f"`True` (`{ctx['recovery_halt_reason']}`)"
+        if ctx["recovery_halted"]
+        else "`False`"
+    )
     lines = [
         f"# Offline Simulation Evidence Report — `{meta['run_id']}`",
         "",
@@ -83,6 +114,7 @@ def build_offline_report(run_dir: str | Path) -> dict[str, Any]:
         f"- **Mechanical Overall Verdict**: `{overall.value}` (mechanical checks cap at `{MECHANICAL_MAX_VERDICT.value}`; `Physical PASS` requires out-of-band human sign-off)",
         f"- **Storage Journal Mode**: `{meta['journal_mode']}`",
         f"- **Unresolved Transactions**: `{ctx['unresolved_count']}`",
+        f"- **Recovery Halted**: {halt_note}",
         "",
         "## 1. Gates",
         "",
@@ -96,6 +128,10 @@ def build_offline_report(run_dir: str | Path) -> dict[str, Any]:
         "",
         _wrap_section("artifacts", sections["artifacts"]),
         "",
+        "## 4. Recovery State",
+        "",
+        _wrap_section("recovery", sections["recovery"]),
+        "",
     ]
 
     report_path = store.run_dir / "result" / "report.md"
@@ -105,6 +141,7 @@ def build_offline_report(run_dir: str | Path) -> dict[str, Any]:
     return {
         "status": "ok",
         "overall_verdict": overall.value,
+        "recovery_halted": ctx["recovery_halted"],
         "report_path": str(report_path),
         "artifact": art,
     }
@@ -144,6 +181,9 @@ def check_report_sync(
                 got_norm = "- None registered yet."
             if got_norm != expected[name]:
                 sync_errors.append({"section": name, "reason": "content_drift_from_state_db"})
+
+    if "recovery" in found and found["recovery"] != expected["recovery"]:
+        sync_errors.append({"section": "recovery", "reason": "content_drift_from_state_db"})
 
     verdict_marker = f"**Mechanical Overall Verdict**: `{overall.value}`"
     if verdict_marker not in text:

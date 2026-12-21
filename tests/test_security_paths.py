@@ -126,12 +126,20 @@ class TestSecurityPaths(unittest.TestCase):
         validate_ast_snippet("x = [i * 2 for i in range(5)]\nresult = sum(x)")
         for bad in (
             "import os",
+            "import builtins",
+            "import io",
+            "import winreg",
+            "import multiprocessing",
+            "import signal",
             "from subprocess import run",
             "eval('1+1')",
+            "fn = eval\nfn('1+1')",
             "open('secret.txt')",
             "().__class__.__mro__",
             "getattr((), '_' + '_class_' + '_')",
             "x = __builtins__",
+            "def f(g):\n    return g.gi_frame.f_builtins",
+            "def f(c):\n    return c.cr_frame.f_globals",
         ):
             with self.assertRaises(AstSecurityError, msg=bad):
                 validate_ast_snippet(bad)

@@ -6,9 +6,12 @@ import json
 import os
 import shutil
 import tempfile
+import threading
+import time
+from contextlib import contextmanager
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any, Callable
+from typing import Any, Callable, Iterator
 
 import numpy as np
 
@@ -21,8 +24,52 @@ from .audit import audit_figure_manifest, check_image_content
 from .renderer import build_paraview_batch_script
 
 
+_INPROC_MANIFEST_LOCK = threading.RLock()
+
+
 def _utc_now() -> str:
     return datetime.now(timezone.utc).isoformat(timespec="seconds")
+
+
+@contextmanager
+def _manifest_write_lock(run_root: Path, manifest_path: Path, *, timeout_s: float = 10.0) -> Iterator[None]:
+    """Serialize read-modify-write updates to figure_manifest.json across threads and processes."""
+    with _INPROC_MANIFEST_LOCK:
+        store = RunStore(run_root)
+        if store.db_path.is_file():
+            with store._connect(write=True):
+                yield
+            return
+
+        manifest_path.parent.mkdir(parents=True, exist_ok=True)
+        lock_path = manifest_path.parent / ".figure_manifest.lock"
+        deadline = time.monotonic() + timeout_s
+        fd: int | None = None
+        while True:
+            try:
+                fd = os.open(str(lock_path), os.O_CREAT | os.O_EXCL | os.O_WRONLY)
+                os.write(fd, f"{os.getpid()}\n".encode("ascii"))
+                os.close(fd)
+                fd = None
+                break
+            except FileExistsError:
+                try:
+                    age_s = time.time() - lock_path.stat().st_mtime
+                    if age_s > 60.0:
+                        lock_path.unlink(missing_ok=True)
+                        continue
+                except OSError:
+                    pass
+                if time.monotonic() >= deadline:
+                    raise TimeoutError(f"Timed out waiting for figure manifest lock: {lock_path}")
+                time.sleep(0.02)
+        try:
+            yield
+        finally:
+            try:
+                lock_path.unlink(missing_ok=True)
+            except OSError:
+                pass
 
 
 def _atomic_write_text(path: Path, content: str) -> None:
@@ -192,28 +239,30 @@ def execute_render_worker(
 
     image_sha = sha256_file(target_png)
     rel_img = target_png.relative_to(fig_dir).as_posix()
+    recipe_sha = sha256_file(recipe_path)
 
-    if manifest_path.is_file():
-        manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
-    else:
-        manifest = {"schema_version": 1, "figures": []}
+    with _manifest_write_lock(run_root, manifest_path):
+        if manifest_path.is_file():
+            manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+        else:
+            manifest = {"schema_version": 1, "figures": []}
 
-    existing = next((f for f in manifest.get("figures", []) if f.get("figure_id") == figure_id), None)
-    updated_entry = dict(existing) if isinstance(existing, dict) else {"figure_id": figure_id}
-    updated_entry.update(
-        {
-            "figure_id": figure_id,
-            "recipe_rel_path": recipe_path.name,
-            "recipe_sha256": sha256_file(recipe_path),
-            "image_rel_path": rel_img,
-            "image_sha256": image_sha,
-            "qc_verdict": qc_res["verdict"],
-            "rendered_utc": _utc_now(),
-        }
-    )
-    manifest["figures"] = [f for f in manifest.get("figures", []) if f.get("figure_id") != figure_id]
-    manifest["figures"].append(updated_entry)
-    _atomic_write_text(manifest_path, json.dumps(manifest, indent=2, ensure_ascii=False) + "\n")
+        existing = next((f for f in manifest.get("figures", []) if f.get("figure_id") == figure_id), None)
+        updated_entry = dict(existing) if isinstance(existing, dict) else {"figure_id": figure_id}
+        updated_entry.update(
+            {
+                "figure_id": figure_id,
+                "recipe_rel_path": recipe_path.name,
+                "recipe_sha256": recipe_sha,
+                "image_rel_path": rel_img,
+                "image_sha256": image_sha,
+                "qc_verdict": qc_res["verdict"],
+                "rendered_utc": _utc_now(),
+            }
+        )
+        manifest["figures"] = [f for f in manifest.get("figures", []) if f.get("figure_id") != figure_id]
+        manifest["figures"].append(updated_entry)
+        _atomic_write_text(manifest_path, json.dumps(manifest, indent=2, ensure_ascii=False) + "\n")
 
     manifest_audit = audit_figure_manifest(manifest_path)
     if manifest_audit["verdict"] == Verdict.FAIL.value:

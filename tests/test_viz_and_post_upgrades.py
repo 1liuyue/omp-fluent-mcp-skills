@@ -475,6 +475,82 @@ class TestVizAndPostUpgrades(unittest.TestCase):
             self.assertIn("turbulent_viscosity_limited", parsed["pathology_warnings"])
             self.assertIn("temperature_limited", parsed["pathology_warnings"])
 
+    def test_red_team_r3_concurrent_render_worker_manifest_locking(self) -> None:
+        from concurrent.futures import ThreadPoolExecutor
+
+        import numpy as np
+        from PIL import Image
+
+        from omp_platform.store import RunStore
+        from omp_platform.verdicts import MECHANICAL_MAX_VERDICT
+        from omp_platform.viz import audit_figure_manifest, execute_render_worker, render_figure_contract
+
+        def _render_pattern(idx: int):
+            def _fn(_recipe: dict, out_png: Path) -> Path:
+                arr = np.zeros((64, 64, 3), dtype=np.uint8)
+                arr[:, :, 0] = np.linspace(0, 255, 64, dtype=np.uint8)[None, :]
+                arr[:, :, 1] = (idx * 37) % 256
+                arr[:, :, 2] = np.linspace(255, 0, 64, dtype=np.uint8)[:, None]
+                Image.fromarray(arr).save(out_png)
+                return out_png
+
+            return _fn
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            # Case A: with initialized state.db (SQLite BEGIN IMMEDIATE lock)
+            run_with_db = root / "concurrent-with-db"
+            RunStore(run_with_db).init_run(decision="r3-concurrent-db")
+            fig_ids = [f"fig-db-{i}" for i in range(6)]
+            for fid in fig_ids:
+                render_figure_contract(run_with_db, figure_id=fid, template="contour_2d", backend="auto")
+
+            with ThreadPoolExecutor(max_workers=6) as pool:
+                results = list(
+                    pool.map(
+                        lambda pair: execute_render_worker(
+                            run_with_db,
+                            figure_id=pair[1],
+                            render_callable=_render_pattern(pair[0]),
+                        ),
+                        enumerate(fig_ids),
+                    )
+                )
+            for res in results:
+                self.assertEqual(res["status"], "rendered")
+                self.assertEqual(res["verdict"], MECHANICAL_MAX_VERDICT.value)
+
+            mpath_db = run_with_db / "result" / "figures" / "figure_manifest.json"
+            manifest_db = json.loads(mpath_db.read_text(encoding="utf-8"))
+            self.assertEqual({f["figure_id"] for f in manifest_db["figures"]}, set(fig_ids))
+            self.assertEqual(audit_figure_manifest(mpath_db)["verdict"], MECHANICAL_MAX_VERDICT.value)
+
+            # Case B: standalone directory without state.db (exclusive lockfile fallback)
+            run_no_db = root / "concurrent-no-db"
+            fig_ids_b = [f"fig-nodb-{i}" for i in range(4)]
+            for fid in fig_ids_b:
+                render_figure_contract(run_no_db, figure_id=fid, template="contour_2d", backend="auto")
+
+            with ThreadPoolExecutor(max_workers=4) as pool:
+                results_b = list(
+                    pool.map(
+                        lambda pair: execute_render_worker(
+                            run_no_db,
+                            figure_id=pair[1],
+                            render_callable=_render_pattern(pair[0]),
+                        ),
+                        enumerate(fig_ids_b),
+                    )
+                )
+            for res in results_b:
+                self.assertEqual(res["status"], "rendered")
+
+            mpath_nodb = run_no_db / "result" / "figures" / "figure_manifest.json"
+            manifest_nodb = json.loads(mpath_nodb.read_text(encoding="utf-8"))
+            self.assertEqual({f["figure_id"] for f in manifest_nodb["figures"]}, set(fig_ids_b))
+            self.assertEqual(audit_figure_manifest(mpath_nodb)["verdict"], MECHANICAL_MAX_VERDICT.value)
+            self.assertFalse((run_no_db / "result" / "figures" / ".figure_manifest.lock").exists())
+
 
 if __name__ == "__main__":
     unittest.main()

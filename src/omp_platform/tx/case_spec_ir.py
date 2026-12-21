@@ -264,6 +264,9 @@ def compile_patch_ops(patch: dict[str, Any], *, strict_live_keys: bool = False) 
             raise ValueError(f"Unsupported turbulence_model: {tm!r}")
         ops.append(PatchOp(op_type="setup_turbulence", order=15, params={"model": tm}))
 
+    if "velocity_m_s" in patch and "mass_flow_kg_s" in patch:
+        raise ValueError("Cannot specify both 'velocity_m_s' and 'mass_flow_kg_s' in the same patch")
+
     if "velocity_m_s" in patch:
         if not boundary:
             raise ValueError("velocity_m_s requires a non-empty 'boundary' name")
@@ -348,11 +351,82 @@ def evaluate_precheck(
             "repairs": repairs,
         }
 
-    # 2. Mass-flow dimensional consistency check
+    # 2. Mass-flow dimensional consistency check (velocity_m_s and/or direct mass_flow_kg_s)
     target_mdot = spec_ir.raw_target_mass_flow
     inlet_name = patch.get("boundary") or spec_ir.operating_point.inlet_boundary
     velocity = patch.get("velocity_m_s")
+    direct_mdot = patch.get("mass_flow_kg_s")
     rho = patch.get("density_kg_m3", spec_ir.raw_density)
+
+    if velocity is not None and direct_mdot is not None:
+        repair = {
+            "field": "mass_flow_kg_s",
+            "boundary": inlet_name,
+            "reason": (
+                "Cannot specify both 'velocity_m_s' and 'mass_flow_kg_s' in the same patch; "
+                "choose one inlet boundary parameterization."
+            ),
+        }
+        repairs.append(repair)
+        checks.append(
+            {
+                "check": "inlet_bc_exclusivity",
+                "verdict": Verdict.BLOCKED.value,
+                "reason": "conflicting_velocity_and_mass_flow_in_patch",
+                "boundary": inlet_name,
+                "repair": repair,
+            }
+        )
+
+    if target_mdot is not None and direct_mdot is not None:
+        if not is_finite_number(target_mdot) or float(target_mdot) <= 0:
+            checks.append(
+                {
+                    "check": "inlet_mass_flow_direct_consistency",
+                    "verdict": Verdict.UNKNOWN.value,
+                    "reason": "invalid_target_mass_flow",
+                }
+            )
+        else:
+            mdot_val = float(direct_mdot)
+            target_val = float(target_mdot)
+            rel_err = abs(mdot_val - target_val) / abs(target_val)
+            rel_tol = spec_ir.tolerances.mass_flow_rel_tol
+            if rel_err > rel_tol:
+                repair = {
+                    "field": "mass_flow_kg_s",
+                    "boundary": inlet_name,
+                    "current_value": mdot_val,
+                    "suggested_value": round(target_val, 8),
+                    "unit": "kg/s",
+                    "reason": (
+                        f"direct mass flow {mdot_val:.6g} kg/s differs from target "
+                        f"{target_val:.6g} kg/s by {rel_err:.2%}"
+                    ),
+                }
+                repairs.append(repair)
+                checks.append(
+                    {
+                        "check": "inlet_mass_flow_direct_consistency",
+                        "verdict": Verdict.BLOCKED.value,
+                        "direct_mass_flow_kg_s": mdot_val,
+                        "target_mass_flow_kg_s": target_val,
+                        "relative_error": rel_err,
+                        "relative_tolerance": rel_tol,
+                        "repair": repair,
+                    }
+                )
+            else:
+                checks.append(
+                    {
+                        "check": "inlet_mass_flow_direct_consistency",
+                        "verdict": MECHANICAL_MAX_VERDICT.value,
+                        "direct_mass_flow_kg_s": mdot_val,
+                        "target_mass_flow_kg_s": target_val,
+                        "relative_error": rel_err,
+                        "relative_tolerance": rel_tol,
+                    }
+                )
 
     if target_mdot is not None and velocity is not None:
         if spec_ir.regime.compressible and not spec_ir.regime.allow_incompressible_mass_check:

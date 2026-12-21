@@ -509,27 +509,36 @@ def main(argv: Sequence[str] | None = None) -> int:
                 print(json.dumps(res, ensure_ascii=False, indent=2))
                 return 0
         if args.command == "grant" and args.grant_cmd == "approve":
+            store = RunStore(args.run_dir)
+            run_id = str(store.get_run_meta(flush_projections=False)["run_id"])
             auth = verify_oob_approval(
                 action="grant_approve",
                 target_id=args.nonce,
                 actor=args.grantor,
+                run_id=run_id,
                 approval_token=args.approval_token,
                 require_tty=args.require_tty,
             )
-            res = RunStore(args.run_dir).approve_grant_oob(nonce=args.nonce, grantor=args.grantor)
-            res["approval_method"] = auth["approval_method"]
+            res = store.approve_grant_oob(
+                nonce=args.nonce,
+                grantor=args.grantor,
+                approval_method=auth["approval_method"],
+            )
             print(json.dumps(res, ensure_ascii=False, indent=2))
             return 0
         if args.command == "gate" and args.gate_cmd == "approve":
+            store = RunStore(args.run_dir)
+            run_id = str(store.get_run_meta(flush_projections=False)["run_id"])
             auth = verify_oob_approval(
                 action="gate_approve",
                 target_id=f"{args.gate_id}:{args.verdict}",
                 actor=args.reviewer,
+                run_id=run_id,
                 approval_token=args.approval_token,
                 require_tty=args.require_tty,
             )
             verdict_enum = Verdict(args.verdict)
-            res = RunStore(args.run_dir).set_gate(
+            res = store.set_gate(
                 gate_id=args.gate_id,
                 verdict=verdict_enum,
                 reason=args.reason.strip(),
@@ -540,15 +549,21 @@ def main(argv: Sequence[str] | None = None) -> int:
             print(json.dumps(res, ensure_ascii=False, indent=2))
             return 0
         if args.command == "recover-tx":
+            store = RunStore(args.run_dir)
+            run_id = str(store.get_run_meta(flush_projections=False)["run_id"])
             auth = verify_oob_approval(
                 action="recover_tx",
                 target_id=f"{args.tx}:{args.resolution}",
                 actor=args.operator,
+                run_id=run_id,
                 approval_token=args.approval_token,
                 require_tty=args.require_tty,
             )
-            res = RunStore(args.run_dir).recover_transaction(
-                tx_id=args.tx, resolution=args.resolution, operator=args.operator
+            res = store.recover_transaction(
+                tx_id=args.tx,
+                resolution=args.resolution,
+                operator=args.operator,
+                approval_method=auth["approval_method"],
             )
             res["approval_method"] = auth["approval_method"]
             print(json.dumps(res, ensure_ascii=False, indent=2))
