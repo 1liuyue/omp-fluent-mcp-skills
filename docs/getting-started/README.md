@@ -39,3 +39,12 @@
 - **`permission_denied`（需要你授权）**：AI 要动求解器、切到求解模式或清理旧检查点时，会先给你一张申请单（`challenge_nonce`，1 小时内有效）；你在自己电脑的终端敲一次 `omp-fluent grant approve` 同意后才能继续。
 - **`unknown-interrupted`（断电/卡死保护）**：算到一半异常中断时，系统会自动锁住所有写操作防止账本写花；此时先让 AI 只读检查磁盘文件（必要时可紧急停算），再由你在终端执行一次 `omp-fluent recover-tx` 解锁。
 - **高安全双保险**：在正式交付前，你可以在终端设置 `OMP_FLUENT_REQUIRE_TTY=1`（强制人工在终端手动输入确认口令）或 `OMP_FLUENT_APPROVAL_SECRET`（使用带有效期和运行编号绑定的签名令牌）。
+
+### 常见红灯/报错一句话对照表
+
+| 看到的提示词 | 大白话意思 | 下一步怎么做 |
+| --- | --- | --- |
+| `spec_snapshot_tampered` / `spec_snapshot_missing` | 冻结的物理规格文件被改过或删掉了 | 立刻停下，核对 `input/spec-snapshot.json` 是否被误动，不要硬算 |
+| `stale_preview` | 预览摘要过期了，或和当前运行/规格对不上 | 让 AI 重新跑一次 `dry_run=True` 预览再提交 |
+| `approval_token_expired` | 带外审批令牌超过有效期（默认 1 小时） | 重新生成一次审批令牌再在终端执行 |
+| `empty_figure_file` / `all_white_image` | 导出的图片是空的或全白占位图 | 检查后处理视口/数据路径，重新渲染并复核 |

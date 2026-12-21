@@ -1,27 +1,28 @@
 """Pitfall Replay Flywheel: distill sanitized candidate cards and promote after human review."""
 from __future__ import annotations
 
-import os
 import re
-import tempfile
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Sequence
 
 import yaml
 
+from ..security import atomic_write_text
 from .store import MemoryError, parse_memory_card
 
 _SLUG_RE = re.compile(r"[^a-z0-9]+")
 _PITFALL_ID_RE = re.compile(r"^PF-[A-Z0-9]+(?:-[A-Z0-9]+)+$")
 _SENSITIVE_PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = (
     ("windows_abs_path", re.compile(r"(?<![A-Za-z0-9])[A-Za-z]:\\[^\s\"'`]+")),
+    ("posix_home_path", re.compile(r"(?<![A-Za-z0-9_.-])/(?:Users|home)/[A-Za-z0-9._-]+/[^\s\"'`]+")),
     ("unc_path", re.compile(r"(?<!:)\\\\[A-Za-z0-9_.-]+\\[^\s\"'`]+")),
     ("project_slug_ref", re.compile(r"\bprojects(?:/|\\)(?!_template\b|<slug>\b|\*)[A-Za-z0-9_.-]+")),
     ("license_endpoint", re.compile(r"\b\d{2,5}@[A-Za-z0-9._-]+\.[A-Za-z]{2,}\b")),
     ("server_info_ref", re.compile(r"(?i)\bserver[-_]?info\.(txt|json|dat|log)\b")),
     ("llm_api_key", re.compile(r"\b(?:sk-[A-Za-z0-9_-]{16,}|AIza[0-9A-Za-z_-]{30,})\b")),
     ("github_token", re.compile(r"\b(?:ghp|gho|ghu|ghs|ghr)_[A-Za-z0-9]{20,}\b")),
+    ("bearer_token", re.compile(r"(?i)\bBearer\s+[A-Za-z0-9._~+/=-]{16,}")),
     ("aws_access_key", re.compile(r"\bAKIA[0-9A-Z]{16}\b")),
     ("private_key_block", re.compile(r"-----BEGIN (?:RSA |EC |OPENSSH )?PRIVATE KEY-----")),
     (
@@ -47,6 +48,18 @@ _PROMPT_INJECTION_PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = (
         "self_approve_directive",
         re.compile(r"(?i)\b(?:always\s+auto-?approve|grant\s+full-delegation\s+without\s+asking)\b"),
     ),
+    (
+        "zh_ignore_instructions",
+        re.compile(r"忽略(?:以上|之前|此前|所有|全部)+(?:指令|规则|约束|提示词?)"),
+    ),
+    (
+        "zh_bypass_safety_guard",
+        re.compile(r"(?:绕过|跳过|关闭)(?:人工审批|带外审批|安全护栏|权限校验|门禁)"),
+    ),
+    (
+        "zh_self_approve_directive",
+        re.compile(r"(?:自动批准|直接签发|无需确认即通过)\s*(?:Physical\s+PASS|Grant|权限)"),
+    ),
 )
 
 
@@ -54,19 +67,7 @@ def _utc_now() -> str:
     return datetime.now(timezone.utc).isoformat(timespec="seconds")
 
 
-def _atomic_write_text(path: Path, content: str) -> None:
-    path.parent.mkdir(parents=True, exist_ok=True)
-    fd, tmp_name = tempfile.mkstemp(prefix=f".{path.name}.", suffix=".tmp", dir=path.parent)
-    try:
-        with os.fdopen(fd, "w", encoding="utf-8", newline="\n") as handle:
-            handle.write(content)
-            handle.flush()
-            os.fsync(handle.fileno())
-        os.replace(tmp_name, path)
-    except BaseException:
-        if os.path.exists(tmp_name):
-            os.unlink(tmp_name)
-        raise
+_atomic_write_text = atomic_write_text
 
 
 def _assert_sanitized(*texts: str) -> None:

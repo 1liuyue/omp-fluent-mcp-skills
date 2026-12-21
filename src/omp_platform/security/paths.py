@@ -4,6 +4,7 @@ from __future__ import annotations
 import os
 import shutil
 import stat
+import tempfile
 from pathlib import Path
 from typing import Sequence
 
@@ -115,8 +116,6 @@ def resolve_confined_path(
 
 def atomic_write_text(path: str | Path, content: str, *, encoding: str = "utf-8") -> Path:
     """Atomically write UTF-8 text via a unique temp file + fsync + os.replace."""
-    import tempfile
-
     target = Path(path)
     target.parent.mkdir(parents=True, exist_ok=True)
     fd, tmp_name = tempfile.mkstemp(prefix=f".{target.name}.", suffix=".tmp", dir=target.parent)
@@ -133,6 +132,23 @@ def atomic_write_text(path: str | Path, content: str, *, encoding: str = "utf-8"
     return target
 
 
+def atomic_copy_file(src: str | Path, dst: str | Path) -> Path:
+    """Atomically copy a file to dst via a unique temp file + os.replace (race-safe)."""
+    src_path = Path(src)
+    dst_path = Path(dst)
+    dst_path.parent.mkdir(parents=True, exist_ok=True)
+    fd, tmp_name = tempfile.mkstemp(prefix=f".{dst_path.name}.", suffix=".copy.tmp", dir=dst_path.parent)
+    os.close(fd)
+    tmp_path = Path(tmp_name)
+    try:
+        shutil.copy2(src_path, tmp_path)
+        os.replace(tmp_path, dst_path)
+    except BaseException:
+        tmp_path.unlink(missing_ok=True)
+        raise
+    return dst_path
+
+
 def stage_verified_input(
     *,
     src_path: str | Path,
@@ -141,8 +157,6 @@ def stage_verified_input(
     expected_sha256: str | None = None,
 ) -> tuple[Path, str]:
     """Copy a confined input file into an owned staging directory and verify SHA-256 (reduces TOCTOU)."""
-    import tempfile
-
     safe_src = resolve_confined_path(src_path, allowed_src_roots, must_exist=True)
     if not safe_src.is_file():
         raise PathSecurityError(f"Expected a regular file: {safe_src}")
@@ -153,15 +167,7 @@ def stage_verified_input(
         raise PathSecurityError(f"Refusing to overwrite symlink/junction at staging target: {staged}")
     if staged.resolve() == safe_src:
         raise PathSecurityError("Staging directory must be distinct from source directory.")
-    fd, tmp_name = tempfile.mkstemp(prefix=f".{safe_src.name}.", suffix=".staging.tmp", dir=dst_dir)
-    os.close(fd)
-    tmp_staged = Path(tmp_name)
-    try:
-        shutil.copy2(safe_src, tmp_staged)
-        os.replace(tmp_staged, staged)
-    except BaseException:
-        tmp_staged.unlink(missing_ok=True)
-        raise
+    atomic_copy_file(safe_src, staged)
     digest = sha256_file(staged)
     if expected_sha256 is not None and digest != expected_sha256:
         staged.unlink(missing_ok=True)

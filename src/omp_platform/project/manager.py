@@ -2,15 +2,12 @@
 from __future__ import annotations
 
 import json
-import os
 import re
-import shutil
-import tempfile
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
-from omp_platform.security import PathSecurityError, resolve_confined_path
+from omp_platform.security import PathSecurityError, atomic_copy_file, atomic_write_text, resolve_confined_path
 from omp_platform.store import RunStore, sha256_file
 from omp_platform.tx import freeze_spec_snapshot
 from omp_platform.verdicts import MECHANICAL_MAX_VERDICT, Verdict
@@ -32,19 +29,7 @@ def _utc_now() -> str:
     return datetime.now(timezone.utc).isoformat(timespec="seconds")
 
 
-def _atomic_write_text(path: Path, content: str) -> None:
-    path.parent.mkdir(parents=True, exist_ok=True)
-    fd, tmp_name = tempfile.mkstemp(prefix=f".{path.name}.", suffix=".tmp", dir=path.parent)
-    try:
-        with os.fdopen(fd, "w", encoding="utf-8", newline="\n") as handle:
-            handle.write(content)
-            handle.flush()
-            os.fsync(handle.fileno())
-        os.replace(tmp_name, path)
-    except BaseException:
-        if os.path.exists(tmp_name):
-            os.unlink(tmp_name)
-        raise
+_atomic_write_text = atomic_write_text
 
 
 def validate_project_slug(slug: str) -> str:
@@ -189,13 +174,7 @@ def register_input_file(
             f"Refusing to overwrite immutable input {dst.relative_to(proj).as_posix()}; use a new versioned filename.",
         )
 
-    tmp_dst = dst_dir / f".{name}.import.tmp"
-    try:
-        shutil.copy2(src, tmp_dst)
-        os.replace(tmp_dst, dst)
-    except BaseException:
-        tmp_dst.unlink(missing_ok=True)
-        raise
+    atomic_copy_file(src, dst)
 
     digest = sha256_file(dst)
     rel_path = dst.relative_to(proj).as_posix()
@@ -327,13 +306,7 @@ def promote_geometry(
             f"Refusing to overwrite existing immutable geometry {dst.relative_to(proj).as_posix()}; bump version name.",
         )
 
-    tmp_dst = inputs_geom_root / f".{final_name}.promote.tmp"
-    try:
-        shutil.copy2(safe_draft, tmp_dst)
-        os.replace(tmp_dst, dst)
-    except BaseException:
-        tmp_dst.unlink(missing_ok=True)
-        raise
+    atomic_copy_file(safe_draft, dst)
 
     check_hash = sha256_file(safe_check)
     rel_path = dst.relative_to(proj).as_posix()
@@ -425,19 +398,17 @@ def init_project_run(
         parent_run_id = str(parent_meta["run_id"])
         parent_ckpt_used, parent_ckpt_sha256 = _resolve_parent_checkpoint(parent_dir, parent_checkpoint_rel)
 
-    spec_sha256: str | None = None
-    project_json = proj / "project.json"
-    if project_json.is_file():
-        snap = freeze_spec_snapshot(project_json, run_dir)
-        spec_sha256 = str(snap["spec_sha256"])
-
-    meta = RunStore(run_dir).init_run(
+    store = RunStore(run_dir)
+    meta = store.init_run(
         decision=decision,
         run_id=rid,
         parent_run_id=parent_run_id,
         parent_checkpoint_sha256=parent_ckpt_sha256,
-        spec_sha256=spec_sha256,
     )
+    project_json = proj / "project.json"
+    if project_json.is_file():
+        freeze_spec_snapshot(project_json, run_dir)
+        meta = store.get_run_meta()
     index_path = rebuild_runs_index(proj)
 
     return {

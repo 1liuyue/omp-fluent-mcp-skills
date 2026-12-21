@@ -10,7 +10,9 @@ from __future__ import annotations
 
 import ctypes
 import json
+import os
 import secrets
+import signal
 import subprocess
 import sys
 import time
@@ -180,6 +182,7 @@ class BatchSubprocessRunner:
             stderr=subprocess.PIPE,
             text=True,
             shell=False,
+            start_new_session=(sys.platform != "win32"),
         )
         job_handle = _attach_windows_job_object(proc.pid)
         try:
@@ -234,6 +237,11 @@ class BatchSubprocessRunner:
                 stderr_tail=(stderr or "")[-2000:],
             )
         except subprocess.TimeoutExpired:
+            if sys.platform != "win32":
+                try:
+                    os.killpg(proc.pid, signal.SIGKILL)
+                except (ProcessLookupError, PermissionError, OSError):
+                    pass
             proc.kill()
             _stdout, stderr = proc.communicate()
             elapsed = round(time.perf_counter() - started, 3)

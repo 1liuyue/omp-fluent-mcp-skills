@@ -81,15 +81,22 @@ def audit_step_file(step_path: str | Path, *, max_non_ascii_samples: int = 10) -
     if entity_counts.get("BREP_WITH_VOIDS", 0) > 0:
         pitfalls.append("PF-MESH-BREP-VOIDS")
 
-    if not has_iso_header:
+    if file_size == 0:
         verdict = Verdict.FAIL
+        reason = "empty_step_file"
+    elif not has_iso_header:
+        verdict = Verdict.FAIL
+        reason = "missing_iso_10303_21_header"
     elif non_ascii_total > 0:
         verdict = Verdict.FAIL
+        reason = "non_ascii_characters_detected"
     else:
         verdict = MECHANICAL_MAX_VERDICT
+        reason = "ok"
 
     return {
         "verdict": verdict.value,
+        "reason": reason,
         "path_name": path.name,
         "size_bytes": file_size,
         "sha256": digest,
