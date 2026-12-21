@@ -30,7 +30,7 @@ from omp_platform.tx import (
     reconcile_post_solve,
 )
 from omp_platform.verdicts import MECHANICAL_MAX_VERDICT, Verdict
-from omp_platform.viz import audit_figure_manifest, render_figure_contract
+from omp_platform.viz import audit_figure_manifest, check_image_content, render_figure_contract
 
 from .backends import (
     BackendUnavailableError,
@@ -87,6 +87,39 @@ class OmpMcpServer:
         if self.allowed_roots is not None:
             return resolve_confined_path(str(raw_path), self.allowed_roots, must_exist=must_exist)
         return Path(raw_path).resolve()
+
+    @staticmethod
+    def _require_authorized_write(
+        store: RunStore,
+        *,
+        required_action: str,
+        tool_name: str,
+        block_when_interrupted: bool = True,
+    ) -> dict[str, Any] | None:
+        """Centralized authorization and unknown-interrupted write-freeze gate for mutating tools."""
+        grant = store.get_active_grant()
+        if grant is None or grant["scope"] == "read-only" or required_action not in grant["allow_actions"]:
+            return {
+                "status": "error",
+                "error_code": "permission_denied",
+                "message": (
+                    f"Active out-of-band Permission Grant allowing '{required_action}' is required for {tool_name}."
+                ),
+            }
+        if block_when_interrupted:
+            unresolved = store.has_unresolved_transactions()
+            if unresolved:
+                ids = [f"{t['tx_id']}({t['status']})" for t in unresolved]
+                return {
+                    "status": "error",
+                    "error_code": "writes_frozen_interrupted",
+                    "message": (
+                        f"{tool_name} is blocked while unresolved transaction(s) exist: {', '.join(ids)}. "
+                        "Run out-of-band `omp-fluent recover-tx` first."
+                    ),
+                    "unresolved_transactions": unresolved,
+                }
+        return None
 
     def call_tool(self, name: str, arguments: dict[str, Any] | None = None) -> dict[str, Any]:
         args = dict(arguments or {})
@@ -313,13 +346,14 @@ class OmpMcpServer:
         if name == "switch_to_solver":
             if store is None:
                 return {"status": "error", "error_code": "run_not_found", "message": "Run not initialized"}
-            grant = store.get_active_grant()
-            if grant is None or grant["scope"] == "read-only":
-                return {
-                    "status": "error",
-                    "error_code": "permission_denied",
-                    "message": "Active out-of-band Permission Grant is required for switch_to_solver.",
-                }
+            denied = self._require_authorized_write(
+                store,
+                required_action="mesh",
+                tool_name="switch_to_solver",
+                block_when_interrupted=True,
+            )
+            if denied is not None:
+                return denied
             if not self.backend.connected:
                 return {"status": "error", "error_code": "not_connected", "message": "Backend is not connected."}
             backend_res: dict[str, Any] = {"mode": "solver", "switched": False}
@@ -424,14 +458,15 @@ class OmpMcpServer:
         if name == "solve_control":
             if store is None:
                 return {"status": "error", "error_code": "run_not_found", "message": "Run not initialized"}
-            grant = store.get_active_grant()
-            if grant is None or grant["scope"] == "read-only" or "solve" not in grant["allow_actions"]:
-                return {
-                    "status": "error",
-                    "error_code": "permission_denied",
-                    "message": "Active out-of-band Permission Grant allowing 'solve' is required for solve_control.",
-                }
             action = str(args.get("action", "")).strip().lower()
+            denied = self._require_authorized_write(
+                store,
+                required_action="solve",
+                tool_name="solve_control",
+                block_when_interrupted=(action != "interrupt"),
+            )
+            if denied is not None:
+                return denied
             if action == "save_reload":
                 cas, dat = self.backend.save_case_data(store.run_dir / "solve" / "final")
                 reloaded = self.backend.reload_case_data(cas, dat)
@@ -534,10 +569,17 @@ class OmpMcpServer:
         if name == "flux_audit":
             if store is None:
                 return {"status": "error", "error_code": "run_not_found", "message": "Run not initialized"}
-            snap_path = store.run_dir / "input" / "spec-snapshot.json"
-            if not snap_path.is_file():
+            integrity = store.verify_spec_snapshot_integrity()
+            if not integrity["ok"]:
+                return {
+                    "status": "error",
+                    "error_code": str(integrity.get("error_code", "spec_snapshot_invalid")),
+                    "message": str(integrity.get("reason", "Frozen spec snapshot integrity check failed.")),
+                    "spec_integrity": {k: v for k, v in integrity.items() if k != "spec"},
+                }
+            spec_obj = integrity.get("spec")
+            if not isinstance(spec_obj, dict):
                 return {"status": "ok", "overall_verdict": Verdict.UNKNOWN.value, "reason": "missing_spec_snapshot"}
-            spec_obj = json.loads(snap_path.read_text(encoding="utf-8")).get("spec", {})
             return {"status": "ok", **reconcile_post_solve(spec_obj, dict(args.get("observed_metrics") or {}))}
 
         if name == "validation_audit":
@@ -601,12 +643,50 @@ class OmpMcpServer:
             fig_path = self._confine(args["figure_path"], must_exist=True) if args.get("figure_path") else None
             if fig_path is None or not fig_path.is_file():
                 return {"status": "ok", "verdict": Verdict.UNKNOWN.value, "reason": "figure_missing"}
+            size_bytes = fig_path.stat().st_size
+            file_sha = sha256_file(fig_path)
+            if size_bytes == 0:
+                return {
+                    "status": "ok",
+                    "verdict": Verdict.FAIL.value,
+                    "reason": "empty_figure_file",
+                    "path_name": fig_path.name,
+                    "size_bytes": 0,
+                    "sha256": file_sha,
+                }
+            try:
+                import numpy as np
+                from PIL import Image  # type: ignore[import-not-found]
+            except Exception:
+                return {
+                    "status": "ok",
+                    "verdict": Verdict.UNKNOWN.value,
+                    "reason": "pillow_not_installed_for_pixel_qc",
+                    "path_name": fig_path.name,
+                    "size_bytes": size_bytes,
+                    "sha256": file_sha,
+                }
+            try:
+                with Image.open(fig_path) as img:
+                    rgb = np.asarray(img.convert("RGB"))
+            except Exception as exc:
+                return {
+                    "status": "ok",
+                    "verdict": Verdict.FAIL.value,
+                    "reason": f"unreadable_or_corrupt_image:{type(exc).__name__}",
+                    "path_name": fig_path.name,
+                    "size_bytes": size_bytes,
+                    "sha256": file_sha,
+                }
+            qc = check_image_content(rgb)
             return {
                 "status": "ok",
-                "verdict": MECHANICAL_MAX_VERDICT.value,
+                "verdict": qc["verdict"],
+                "reason": qc.get("reason"),
                 "path_name": fig_path.name,
-                "size_bytes": fig_path.stat().st_size,
-                "sha256": sha256_file(fig_path),
+                "size_bytes": size_bytes,
+                "sha256": file_sha,
+                "qc": qc,
             }
 
         if name == "report_build":
@@ -640,13 +720,14 @@ class OmpMcpServer:
                 return {"status": "error", "error_code": "run_not_found", "message": "Run not initialized"}
             dry_run = bool(args.get("dry_run", True))
             if not dry_run:
-                grant = store.get_active_grant()
-                if grant is None or grant["scope"] == "read-only":
-                    return {
-                        "status": "error",
-                        "error_code": "permission_denied",
-                        "message": "Active out-of-band Permission Grant is required for non-dry-run cleanup_run.",
-                    }
+                denied = self._require_authorized_write(
+                    store,
+                    required_action="deliver",
+                    tool_name="cleanup_run",
+                    block_when_interrupted=True,
+                )
+                if denied is not None:
+                    return denied
             return cleanup_run(
                 store.run_dir,
                 dry_run=dry_run,

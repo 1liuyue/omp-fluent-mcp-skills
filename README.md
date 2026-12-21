@@ -12,7 +12,7 @@
 [![MCP 29 Tools](https://img.shields.io/badge/MCP%20Surface-29%20Pure%20Tools-0EA5E9)](docs/architecture/tool-surface-contract.md)
 [![License: MIT](https://img.shields.io/badge/License-MIT-22C55E)](LICENSE)
 
-[**简体中文**](README.zh-CN.md) · [**3-Step AI Setup**](docs/getting-started/README.md) · [**26 Copy-Paste Prompts**](docs/prompts/README.md) · [**Offline Demos**](demo/README.md) · [**FreeCAD Workflow**](docs/ai/freecad-geometry.md)
+[**简体中文**](README.zh-CN.md) · [**3-Step AI Setup**](docs/getting-started/README.md) · [**29 Copy-Paste Prompts**](docs/prompts/README.md) · [**Offline Demos**](demo/README.md) · [**FreeCAD Workflow**](docs/ai/freecad-geometry.md)
 
 <br/>
 
@@ -96,7 +96,7 @@ py -3.12 -m venv .venv
 | Guide | What You'll Find |
 | --- | --- |
 | **[Getting Started (3 Steps)](docs/getting-started/README.md)** | Project config → OMP / WorkBuddy / Doubao MCP setup → 3-role model setup |
-| **[26 Copy-Paste Prompts](docs/prompts/README.md)** | Ready-to-use templates with fill-in blanks (FreeCAD setup & modeling, solving, GCI, plotting, adding knowledge to `memory/`) |
+| **[29 Copy-Paste Prompts](docs/prompts/README.md)** | Ready-to-use templates with fill-in blanks (FreeCAD setup & modeling, solving, GCI, plotting, adding knowledge to `memory/`) |
 | **[Isolated Demo Library](demo/README.md)** | 6 zero-license Tier A demos + 3 core Tier B Fluent validation benchmarks |
 | **[FreeCAD Fluid-Domain Ecosystem](docs/ai/freecad-geometry.md)** | 2D drawings → fluid-domain CAD → `dimension-check.json` → AI+human double sign-off |
 | **[Multi-Model Review](docs/ai/multi-model-review.md)** | Risk-tiered scheduling and honest OMP vs `omp_platform` control boundaries |

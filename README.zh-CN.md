@@ -12,7 +12,7 @@
 [![MCP 29 工具](https://img.shields.io/badge/MCP%20工具面-29%20个纯注解工具-0EA5E9)](docs/architecture/tool-surface-contract.md)
 [![License: MIT](https://img.shields.io/badge/License-MIT-22C55E)](LICENSE)
 
-[**English**](README.md) · [**零基础三步安装指南**](docs/getting-started/README.md) · [**26 条实战 Prompt**](docs/prompts/README.md) · [**离线演示库**](demo/README.md) · [**FreeCAD 建模生态**](docs/ai/freecad-geometry.md)
+[**English**](README.md) · [**零基础三步安装指南**](docs/getting-started/README.md) · [**29 条实战 Prompt**](docs/prompts/README.md) · [**离线演示库**](demo/README.md) · [**FreeCAD 建模生态**](docs/ai/freecad-geometry.md)
 
 <br/>
 
@@ -96,7 +96,7 @@ py -3.12 -m venv .venv
 | 文档入口 | 内容简介 |
 | --- | --- |
 | **[零基础三步安装与配置指南](docs/getting-started/README.md)** | 第一步装项目 → 第二步连 OMP / WorkBuddy / 豆包 → 第三步配三角色大模型 |
-| **[26 条一键可复制实战 Prompt](docs/prompts/README.md)** | 含清晰 `【请填写】` 留空项，覆盖 FreeCAD 装机建模、网格、求解、GCI、科研出图与**向记忆库添加知识** |
+| **[29 条一键可复制实战 Prompt](docs/prompts/README.md)** | 含清晰 `【请填写】` 留空项，覆盖 FreeCAD 装机建模、网格、求解、GCI、科研出图与**向记忆库添加知识** |
 | **[独立演示算例库（`demo/`）](demo/README.md)** | 6 个零许可 Tier A 离线演示 + 3 个 Tier B 核心 Fluent 实算验收案（与 `projects/` 隔离） |
 | **[FreeCAD 流体域建模生态](docs/ai/freecad-geometry.md)** | 平面图纸 → 仅建流体域 → 自动标注核对 → AI+人工双签核哈希晋级 |
 | **[轻量三角色多模型审查](docs/ai/multi-model-review.md)** | 按风险四档轻量路由与 OMP 调度层 / 平台机械门禁控制边界 |

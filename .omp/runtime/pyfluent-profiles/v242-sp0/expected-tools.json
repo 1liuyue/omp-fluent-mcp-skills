@@ -295,6 +295,12 @@
           "scope": {
             "type": "string"
           },
+          "allow_actions": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
           "reason": {
             "type": "string"
           }
@@ -320,6 +326,9 @@
       "parameters": {
         "type": "object",
         "properties": {
+          "run_dir": {
+            "type": "string"
+          },
           "mode": {
             "type": "string"
           },

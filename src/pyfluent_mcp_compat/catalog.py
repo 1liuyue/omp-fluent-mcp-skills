@@ -179,6 +179,7 @@ TOOL_CATALOG: tuple[ToolSpec, ...] = (
                 "run_dir": {"type": "string"},
                 "action": {"type": "string", "enum": ["propose", "revoke"]},
                 "scope": {"type": "string"},
+                "allow_actions": {"type": "array", "items": {"type": "string"}},
                 "reason": {"type": "string"},
             },
             ("run_dir", "action"),
@@ -192,8 +193,8 @@ TOOL_CATALOG: tuple[ToolSpec, ...] = (
         "C",
         False,
         False,
-        "Connect to an owned solver backend session.",
-        parameters=_flat_schema({"mode": {"type": "string"}, "cores": {"type": "integer"}}),
+        "Connect to an owned solver backend session and optionally bind it to a run_dir.",
+        parameters=_flat_schema({"run_dir": {"type": "string"}, "mode": {"type": "string"}, "cores": {"type": "integer"}}),
         side_effects=("solver_session_open",),
     ),
     ToolSpec(
@@ -340,7 +341,7 @@ TOOL_CATALOG: tuple[ToolSpec, ...] = (
         "W",
         False,
         False,
-        "Explicitly reconcile an unknown-interrupted Saga transaction with an operator resolution.",
+        "Out-of-band CLI guard: clearing unknown-interrupted Saga writes requires running 'omp-fluent recover-tx' outside MCP.",
         ("solve", "all"),
         parameters=_flat_schema(
             {

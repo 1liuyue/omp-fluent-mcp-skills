@@ -990,6 +990,181 @@ class TestP4Mcp29ToolsAndProfile(unittest.TestCase):
             sync_stale = check_report_sync(run_a)
             self.assertEqual(sync_stale["status"], "stale")
 
+    def test_red_team_r3_phase_a_security_and_schema(self) -> None:
+        import struct
+        import zlib
+
+        from omp_platform.tx.spec_compiler import freeze_spec_snapshot
+
+        def _write_rgb_png(path: Path, width: int, height: int, rgb_fn) -> None:
+            raw = bytearray()
+            for y in range(height):
+                raw.append(0)
+                for x in range(width):
+                    r, g, b = rgb_fn(x, y)
+                    raw.extend((r & 0xFF, g & 0xFF, b & 0xFF))
+
+            def _chunk(tag: bytes, data: bytes) -> bytes:
+                return struct.pack(">I", len(data)) + tag + data + struct.pack(">I", zlib.crc32(tag + data) & 0xFFFFFFFF)
+
+            ihdr = struct.pack(">IIBBBBB", width, height, 8, 2, 0, 0, 0)
+            png = b"\x89PNG\r\n\x1a\n" + _chunk(b"IHDR", ihdr) + _chunk(b"IDAT", zlib.compress(bytes(raw))) + _chunk(b"IEND", b"")
+            path.write_bytes(png)
+
+        try:
+            import numpy as _np  # noqa: F401
+            from PIL import Image as _Image  # noqa: F401
+
+            has_pil = True
+        except Exception:
+            has_pil = False
+
+        # 0. Schema alignment: connect(run_dir), grant_manage(allow_actions), recover_tx(oob CLI warning)
+        by_name = {t.name: t for t in TOOL_CATALOG}
+        self.assertIn("run_dir", by_name["connect"].parameters["properties"])
+        self.assertIn("allow_actions", by_name["grant_manage"].parameters["properties"])
+        self.assertIn("omp-fluent recover-tx", by_name["recover_tx"].description)
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            run_dir = root / "r3-run"
+            srv = OmpMcpServer(allowed_roots=[root], backend_mode="fake")
+            srv.call_tool("create_run", {"run_dir": str(run_dir), "decision": "r3 phase a"})
+            store = RunStore(run_dir)
+
+            # 1. (#8) flux_audit verifies spec-snapshot.json fail-closed
+            spec_file = root / "spec.json"
+            spec_file.write_text(
+                json.dumps(
+                    {
+                        "fluid": {"density_kg_m3": 1.225},
+                        "operating_point": {"target_mass_flow_kg_s": 1.0, "inlet_boundary": "inlet"},
+                    }
+                ),
+                encoding="utf-8",
+            )
+            freeze_spec_snapshot(spec_file, run_dir)
+            srv.call_tool("set_workflow_phase", {"run_dir": str(run_dir), "layer": "post"})
+            ok_flux = srv.call_tool(
+                "flux_audit",
+                {"run_dir": str(run_dir), "observed_metrics": {"mass_flow_kg_s": 1.0}},
+            )
+            self.assertEqual(ok_flux["status"], "ok")
+
+            snap_path = run_dir / "input" / "spec-snapshot.json"
+            tampered = json.loads(snap_path.read_text(encoding="utf-8"))
+            tampered["spec"]["operating_point"]["target_mass_flow_kg_s"] = 50.0
+            snap_path.write_text(json.dumps(tampered, indent=2), encoding="utf-8")
+            tampered_flux = srv.call_tool(
+                "flux_audit",
+                {"run_dir": str(run_dir), "observed_metrics": {"mass_flow_kg_s": 50.0}},
+            )
+            self.assertEqual(tampered_flux["status"], "error")
+            self.assertEqual(tampered_flux["error_code"], "spec_snapshot_tampered")
+
+            snap_path.unlink()
+            missing_flux = srv.call_tool(
+                "flux_audit",
+                {"run_dir": str(run_dir), "observed_metrics": {"mass_flow_kg_s": 1.0}},
+            )
+            self.assertEqual(missing_flux["status"], "error")
+            self.assertEqual(missing_flux["error_code"], "spec_snapshot_missing")
+
+            # 2. (#9) figure_audit(figure_path=...) rejects 0-byte, corrupt, and blank images
+            empty_fig = root / "empty.png"
+            empty_fig.write_bytes(b"")
+            res_empty = srv.call_tool("figure_audit", {"figure_path": str(empty_fig)})
+            self.assertEqual(res_empty["verdict"], Verdict.FAIL.value)
+            self.assertEqual(res_empty["reason"], "empty_figure_file")
+
+            corrupt_fig = root / "corrupt.png"
+            corrupt_fig.write_text("not a real png image", encoding="utf-8")
+            res_corrupt = srv.call_tool("figure_audit", {"figure_path": str(corrupt_fig)})
+            if has_pil:
+                self.assertEqual(res_corrupt["verdict"], Verdict.FAIL.value)
+                self.assertTrue(str(res_corrupt["reason"]).startswith("unreadable_or_corrupt_image:"))
+            else:
+                self.assertEqual(res_corrupt["verdict"], Verdict.UNKNOWN.value)
+                self.assertEqual(res_corrupt["reason"], "pillow_not_installed_for_pixel_qc")
+
+            blank_fig = root / "blank.png"
+            _write_rgb_png(blank_fig, 16, 16, lambda _x, _y: (255, 255, 255))
+            res_blank = srv.call_tool("figure_audit", {"figure_path": str(blank_fig)})
+            if has_pil:
+                self.assertEqual(res_blank["verdict"], Verdict.FAIL.value)
+                self.assertEqual(res_blank["reason"], "all_white_image")
+            else:
+                self.assertEqual(res_blank["verdict"], Verdict.UNKNOWN.value)
+
+            rich_fig = root / "rich.png"
+            _write_rgb_png(rich_fig, 32, 32, lambda x, y: (x * 7, y * 7, (x + y) * 3))
+            res_rich = srv.call_tool("figure_audit", {"figure_path": str(rich_fig)})
+            if has_pil:
+                self.assertEqual(res_rich["verdict"], Verdict.EVIDENCE_COMPLETE.value)
+            else:
+                self.assertEqual(res_rich["verdict"], Verdict.UNKNOWN.value)
+
+            # 3. (#11) Narrow grant (read + solve only) denies switch_to_solver (mesh) and cleanup_run (deliver)
+            srv.call_tool("set_workflow_phase", {"run_dir": str(run_dir), "layer": "frame"})
+            narrow = srv.call_tool(
+                "grant_manage",
+                {
+                    "run_dir": str(run_dir),
+                    "action": "propose",
+                    "scope": "write-approved",
+                    "allow_actions": ["read", "solve"],
+                },
+            )
+            store.approve_grant_oob(nonce=narrow["challenge_nonce"], grantor="qa-human")
+            srv.call_tool("connect", {"run_dir": str(run_dir)})
+
+            srv.call_tool("set_workflow_phase", {"run_dir": str(run_dir), "layer": "mesh"})
+            sw_denied = srv.call_tool("switch_to_solver", {"run_dir": str(run_dir)})
+            self.assertEqual(sw_denied["error_code"], "permission_denied")
+
+            srv.call_tool("set_workflow_phase", {"run_dir": str(run_dir), "layer": "deliver"})
+            cln_denied = srv.call_tool("cleanup_run", {"run_dir": str(run_dir), "dry_run": False})
+            self.assertEqual(cln_denied["error_code"], "permission_denied")
+
+            # 4. (#10) unknown-interrupted freezes solve_control(save_reload) & switch_to_solver, but allows interrupt
+            srv.call_tool("set_workflow_phase", {"run_dir": str(run_dir), "layer": "frame"})
+            full_grant = srv.call_tool(
+                "grant_manage",
+                {
+                    "run_dir": str(run_dir),
+                    "action": "propose",
+                    "scope": "write-approved",
+                    "allow_actions": ["read", "mesh", "solve", "deliver"],
+                },
+            )
+            store.approve_grant_oob(nonce=full_grant["challenge_nonce"], grantor="qa-human")
+            # Re-freeze spec so cfd_transaction can execute cleanly
+            freeze_spec_snapshot(spec_file, run_dir)
+            srv.call_tool("set_workflow_phase", {"run_dir": str(run_dir), "layer": "solve"})
+            prev = srv.call_tool("cfd_transaction", {"run_dir": str(run_dir), "dry_run": True, "patch": {"iterations": 5}})
+            crashed = srv.call_tool(
+                "cfd_transaction",
+                {
+                    "run_dir": str(run_dir),
+                    "dry_run": False,
+                    "idempotency_key": "r3-crash-tx",
+                    "patch": {"iterations": 5},
+                    "preview_sha256": prev["preview_sha256"],
+                    "simulate_crash_after_apply": True,
+                },
+            )
+            self.assertEqual(crashed["status"], "unknown-interrupted")
+
+            sc_frozen = srv.call_tool("solve_control", {"run_dir": str(run_dir), "action": "save_reload"})
+            self.assertEqual(sc_frozen["error_code"], "writes_frozen_interrupted")
+
+            sc_interrupt = srv.call_tool("solve_control", {"run_dir": str(run_dir), "action": "interrupt"})
+            self.assertEqual(sc_interrupt["status"], "ok")
+
+            srv.call_tool("set_workflow_phase", {"run_dir": str(run_dir), "layer": "mesh"})
+            sw_frozen = srv.call_tool("switch_to_solver", {"run_dir": str(run_dir)})
+            self.assertEqual(sw_frozen["error_code"], "writes_frozen_interrupted")
+
 
 if __name__ == "__main__":
     unittest.main()
