@@ -186,12 +186,87 @@ class TestP4Mcp29ToolsAndProfile(unittest.TestCase):
             )
             self.assertEqual(rec_denied["error_code"], "permission_denied")
 
-            # Flat signature helper exposes exact parameter names for FastMCP
+            # Flat signature helper exposes exact parameter names for MCPServer
             from pyfluent_mcp_compat.server import _build_flat_signature
 
             sig = _build_flat_signature(TOOL_CATALOG[0].parameters)
             self.assertIn("config_path", sig.parameters)
             self.assertNotIn("kwargs", sig.parameters)
+
+    def test_mcp_v2_server_tools_legacy_client_and_skills_delivery(self) -> None:
+        import warnings
+        import anyio
+        from mcp.client import Client
+        from mcp.extensions.skills.client import SkillsClient, SkillsClientExtension
+        from pyfluent_mcp_compat.server import build_mcp_app
+        from pyfluent_mcp_compat.skills_ext import resolve_default_skills_root
+
+        # 1. Bundled skills take precedence over repo skills when present
+        with tempfile.TemporaryDirectory() as tmp:
+            troot = Path(tmp)
+            bundled = troot / "_bundled_skills"
+            repo_sk = troot / "skills"
+            bundled.mkdir()
+            repo_sk.mkdir()
+            self.assertEqual(resolve_default_skills_root(bundled_root=bundled, repo_root=repo_sk), bundled)
+            self.assertEqual(resolve_default_skills_root(bundled_root=troot / "missing", repo_root=repo_sk), repo_sk)
+
+        # 2. Building MCPServer with 29 tools emits zero deprecation warnings
+        srv = OmpMcpServer(backend_mode="fake")
+        with warnings.catch_warnings(record=True) as caught:
+            warnings.simplefilter("always")
+            app = build_mcp_app(srv, skills_root=ROOT / "skills")
+        dep_warnings = [w for w in caught if issubclass(w.category, DeprecationWarning)]
+        self.assertEqual(dep_warnings, [], f"Unexpected deprecation warnings: {[str(w.message) for w in dep_warnings]}")
+
+        async def _verify_protocol() -> None:
+            # 3. Legacy client (no SkillsClientExtension) lists & calls 29 tools normally
+            async with Client(app) as legacy_client:
+                listed = await legacy_client.list_tools()
+                self.assertEqual(len(listed.tools), 29)
+                by_name = {t.name: t for t in listed.tools}
+                self.assertEqual(set(by_name.keys()), {s.name for s in TOOL_CATALOG})
+                for spec in TOOL_CATALOG:
+                    ann = by_name[spec.name].annotations
+                    self.assertIsNotNone(ann)
+                    self.assertEqual(ann.read_only_hint, spec.read_only_hint)
+                    self.assertEqual(ann.destructive_hint, spec.destructive_hint)
+
+                call_res = await legacy_client.call_tool("env_probe", {})
+                self.assertFalse(call_res.is_error)
+                payload = json.loads(call_res.content[0].text)
+                self.assertEqual(payload["tool_count"], 29)
+
+            # 4. Skills-enabled client lists 4 skills with SHA-256 digests and reads SKILL.md & references
+            async with Client(app, extensions=[SkillsClientExtension()]) as skills_client:
+                sc = SkillsClient(skills_client)
+                sk_res = await sc.list_skills()
+                names = {s.name for s in sk_res.skills}
+                self.assertEqual(
+                    names,
+                    {
+                        "ansys-license-recovery",
+                        "fluent-data-offline",
+                        "fluent-sim-flow",
+                        "journal-figure",
+                    },
+                )
+                for s in sk_res.skills:
+                    self.assertTrue(bool(s.description))
+                    self.assertGreaterEqual(len(s.resources), 1)
+                    for r in s.resources:
+                        self.assertTrue(str(r.digest).startswith("sha256:"))
+
+                fsf = next(s for s in sk_res.skills if s.name == "fluent-sim-flow")
+                self.assertEqual(len(fsf.resources), 15)  # SKILL.md + 14 references
+
+                skill_md = await skills_client.read_resource("skill://fluent-sim-flow/SKILL.md")
+                self.assertIn("fluent-sim-flow", skill_md.contents[0].text)
+
+                ref_md = await skills_client.read_resource("skill://fluent-sim-flow/references/meshing.md")
+                self.assertIn("fluent-watertight-polyhexcore", ref_md.contents[0].text)
+
+        anyio.run(_verify_protocol)
 
     def test_v242_sp0_profile_generate_verify_status_and_drift(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:

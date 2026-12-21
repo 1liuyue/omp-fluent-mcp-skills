@@ -41,6 +41,7 @@ from .backends import (
 from .catalog import TOOL_CATALOG
 from .layers import check_layer_access, validate_layer_name
 from .profile import profile_status
+from .skills_ext import build_skills_extensions
 
 class OmpMcpServer:
     """Session-isolated, stable-surface 29-tool MCP dispatcher."""
@@ -592,7 +593,7 @@ class OmpMcpServer:
 
 
 def _build_flat_signature(parameters: dict[str, Any]) -> inspect.Signature:
-    """Build an explicit flat inspect.Signature so FastMCP exposes exact parameters instead of **kwargs."""
+    """Build an explicit flat inspect.Signature so MCPServer exposes exact parameters instead of **kwargs."""
     props = parameters.get("properties") if isinstance(parameters.get("properties"), dict) else {}
     required = set(parameters.get("required") or [])
     params: list[inspect.Parameter] = []
@@ -606,13 +607,18 @@ def _build_flat_signature(parameters: dict[str, Any]) -> inspect.Signature:
     return inspect.Signature(parameters=params, return_annotation=dict[str, Any])
 
 
-def build_fastmcp_app(server: OmpMcpServer | None = None) -> Any:
-    """Bind all 29 pure-annotation tools onto the official `mcp` SDK FastMCP instance."""
-    from mcp.server.fastmcp import FastMCP  # type: ignore[import-not-found]
+def build_mcp_app(
+    server: OmpMcpServer | None = None,
+    *,
+    skills_root: str | Path | None = None,
+) -> Any:
+    """Bind all 29 pure-annotation tools and server-delivered Skills onto official ``mcp`` v2 MCPServer."""
+    from mcp.server.mcpserver import MCPServer  # type: ignore[import-not-found]
     from mcp.types import ToolAnnotations  # type: ignore[import-not-found]
 
     srv = server or OmpMcpServer()
-    app = FastMCP("omp-fluent")
+    extensions = build_skills_extensions(skills_root)
+    app = MCPServer("omp-fluent", extensions=extensions)
 
     for spec in TOOL_CATALOG:
         def _make_handler(tool_name: str, schema: dict[str, Any]):
@@ -636,13 +642,17 @@ def build_fastmcp_app(server: OmpMcpServer | None = None) -> Any:
     return app
 
 
+# Backwards-compatible alias for callers importing the v1 factory name.
+build_fastmcp_app = build_mcp_app
+
+
 def launcher() -> int:
-    """Entrypoint for `omp-pyfluent-mcp` (official `mcp` SDK stdio transport)."""
+    """Entrypoint for `omp-pyfluent-mcp` (official `mcp` v2 SDK stdio transport)."""
     try:
-        app = build_fastmcp_app()
+        app = build_mcp_app()
     except ImportError:
         print(
-            "Official `mcp` SDK is not installed in this interpreter. Install via `pip install -e .` inside `.venv`.",
+            "Official `mcp` v2 SDK is not installed in this interpreter. Install via `pip install -e .` inside `.venv`.",
             file=sys.stderr,
         )
         return 2
