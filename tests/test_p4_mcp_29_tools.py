@@ -1165,6 +1165,148 @@ class TestP4Mcp29ToolsAndProfile(unittest.TestCase):
             sw_frozen = srv.call_tool("switch_to_solver", {"run_dir": str(run_dir)})
             self.assertEqual(sw_frozen["error_code"], "writes_frozen_interrupted")
 
+    def test_red_team_r4_phase_c_hardening(self) -> None:
+        import os
+        import time
+        from unittest import mock
+
+        from omp_platform.project.cleanup import cleanup_run
+        from omp_platform.security import (
+            OobAuthError,
+            atomic_write_text,
+            compute_approval_hmac,
+            stage_verified_input,
+            verify_oob_approval,
+        )
+        from omp_platform.tx.saga import SagaError, SagaExecutor
+        from pyfluent_mcp_compat.backends.fake_fluent import FakeFluentBackend
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+
+            # 1. (#12 / Route 3) Saga preview_sha256 is bound to run_id and spec_sha256
+            run_a = root / "r4-run-a"
+            run_b = root / "r4-run-b"
+            store_a = RunStore(run_a)
+            store_b = RunStore(run_b)
+            store_a.init_run(decision="r4-a", run_id="run-a")
+            store_b.init_run(decision="r4-b", run_id="run-b")
+            for st in (store_a, store_b):
+                prop = st.propose_grant(scope="write-approved", allow_actions=["read", "solve"])
+                st.approve_grant_oob(nonce=prop["challenge_nonce"], grantor="qa")
+
+            exec_a = SagaExecutor(store_a, FakeFluentBackend())
+            exec_b = SagaExecutor(store_b, FakeFluentBackend())
+            prev_a = exec_a.dry_run(layer="solve", patch={"iterations": 10})
+            self.assertEqual(prev_a["run_id"], "run-a")
+            with self.assertRaises(SagaError) as ctx_replay:
+                exec_b.execute(
+                    idempotency_key="r4-cross-run",
+                    layer="solve",
+                    patch={"iterations": 10},
+                    preview_sha256=prev_a["preview_sha256"],
+                )
+            self.assertEqual(ctx_replay.exception.code, "stale_preview")
+
+            # 2. (#13 / Route 1) HMAC nonce/issued_at TTL enforcement & non-TTY compatibility warning
+            secret = "r4-oob-secret"
+            now_ts = int(time.time())
+            with mock.patch.dict(os.environ, {"OMP_FLUENT_APPROVAL_SECRET": secret}, clear=False):
+                tok = compute_approval_hmac(
+                    secret,
+                    action="gate_approve",
+                    target_id="delivery:PASS",
+                    actor="bob",
+                    run_id="run-a",
+                    nonce="n-123",
+                    issued_at=now_ts,
+                )
+                ok = verify_oob_approval(
+                    action="gate_approve",
+                    target_id="delivery:PASS",
+                    actor="bob",
+                    run_id="run-a",
+                    approval_token=tok,
+                    nonce="n-123",
+                    issued_at=now_ts,
+                )
+                self.assertEqual(ok["approval_method"], "oob-hmac-token")
+
+                with self.assertRaises(OobAuthError) as ctx_exp:
+                    verify_oob_approval(
+                        action="gate_approve",
+                        target_id="delivery:PASS",
+                        actor="bob",
+                        run_id="run-a",
+                        approval_token=tok,
+                        nonce="n-123",
+                        issued_at=now_ts - 7200,
+                        max_age_seconds=3600,
+                    )
+                self.assertEqual(ctx_exp.exception.code, "approval_token_expired")
+
+            with mock.patch.dict(os.environ, {"OMP_FLUENT_APPROVAL_SECRET": "", "OMP_FLUENT_REQUIRE_TTY": ""}, clear=False):
+                compat = verify_oob_approval(
+                    action="grant_approve",
+                    target_id="n-1",
+                    actor="alice",
+                    stdin_isatty=False,
+                )
+                self.assertEqual(compat["approval_method"], "oob-cli")
+                self.assertIn("hardening_note", compat)
+
+            # 3. (#14) cleanup_run logs partial audit event when unlink fails midway & groups .trn/.bak
+            ckpt_dir = run_a / "solve" / "checkpoints"
+            ckpt_dir.mkdir(parents=True, exist_ok=True)
+            f1 = ckpt_dir / "step1.cas.h5"
+            f2 = ckpt_dir / "step1.trn"
+            f3 = ckpt_dir / "step2.cas.h5"
+            for f in (f1, f2, f3):
+                f.write_bytes(b"ckpt")
+            final_f = run_a / "solve" / "final" / "done.cas.h5"
+            final_f.parent.mkdir(parents=True, exist_ok=True)
+            final_f.write_bytes(b"final")
+            store_a.register_artifact(path=final_f, role="final_case", producer="test")
+
+            real_unlink = Path.unlink
+            calls = {"n": 0}
+
+            def _flaky_unlink(self_path: Path, *args, **kwargs):
+                calls["n"] += 1
+                if calls["n"] == 2:
+                    raise PermissionError("simulated lock")
+                return real_unlink(self_path, *args, **kwargs)
+
+            with mock.patch.object(Path, "unlink", _flaky_unlink):
+                with self.assertRaises(PermissionError):
+                    cleanup_run(run_a, dry_run=False, keep_latest_checkpoints=0)
+
+            events_path = run_a / ".evidence" / "events.jsonl"
+            all_events = [json.loads(line) for line in events_path.read_text(encoding="utf-8").splitlines() if line.strip()]
+            events = [e for e in all_events if e.get("action") == "cleanup_checkpoints"]
+            self.assertEqual(len(events), 1)
+            self.assertEqual(events[0]["status"], "partial")
+            self.assertEqual(events[0]["detail"]["deleted_count"], 1)
+            self.assertIn("PermissionError", events[0]["detail"]["failed"])
+
+            # 4. (#15 / Route 2) atomic_write_text & stage_verified_input leave no fixed temp file
+            atomic_path = root / "atomic.txt"
+            atomic_write_text(atomic_path, "hello-atomic\n")
+            self.assertEqual(atomic_path.read_text(encoding="utf-8"), "hello-atomic\n")
+
+            src = root / "src" / "sample.dat"
+            src.parent.mkdir(parents=True, exist_ok=True)
+            src.write_bytes(b"payload-123")
+            stage_dir = root / "staged"
+            staged, digest = stage_verified_input(
+                src_path=src,
+                allowed_src_roots=[root],
+                staging_dir=stage_dir,
+            )
+            self.assertEqual(staged.read_bytes(), b"payload-123")
+            self.assertTrue(len(digest) == 64)
+            self.assertFalse((stage_dir / ".sample.dat.staging.tmp").exists())
+
 
 if __name__ == "__main__":
     unittest.main()

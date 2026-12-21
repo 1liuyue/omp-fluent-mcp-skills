@@ -112,7 +112,7 @@ def cleanup_run(
 
     def _ckpt_group_key(path: Path) -> str:
         rel_posix = path.relative_to(ckpt_dir).as_posix()
-        for suffix in (".cas.h5", ".dat.h5", ".ckpt.json", ".cas", ".dat"):
+        for suffix in (".cas.h5", ".dat.h5", ".msh.h5", ".ckpt.json", ".cas", ".dat", ".trn", ".bak"):
             if rel_posix.endswith(suffix):
                 return rel_posix[: -len(suffix)]
         return rel_posix
@@ -140,25 +140,37 @@ def cleanup_run(
     planned_rel = [p.relative_to(store.run_dir).as_posix() for p in to_delete]
 
     if not dry_run and to_delete:
-        for path in to_delete:
-            rel = path.relative_to(store.run_dir).as_posix()
-            # Double-check confinement right before unlink
-            safe = resolve_confined_path(path, [ckpt_dir], must_exist=True)
-            safe.unlink()
-            deleted_rel.append(rel)
-        store.append_event(
-            phase="deliver",
-            action="cleanup_checkpoints",
-            target="solve/checkpoints",
-            mutating=True,
-            status="ok",
-            detail={
-                "deleted_count": len(deleted_rel),
-                "reclaimed_bytes": reclaim_bytes,
-                "kept_count": len(kept_rel),
-                "verified_final_count": len(verified_final),
-            },
-        )
+        reclaimed_actual = 0
+        failed_rel: str | None = None
+        current_rel = ""
+        try:
+            for path in to_delete:
+                current_rel = path.relative_to(store.run_dir).as_posix()
+                # Double-check confinement right before unlink
+                safe = resolve_confined_path(path, [ckpt_dir], must_exist=True)
+                size_i = safe.stat().st_size
+                safe.unlink()
+                deleted_rel.append(current_rel)
+                reclaimed_actual += size_i
+        except BaseException as exc:
+            failed_rel = f"{current_rel}: {type(exc).__name__}: {exc}"
+            raise
+        finally:
+            if deleted_rel or failed_rel is not None:
+                store.append_event(
+                    phase="deliver",
+                    action="cleanup_checkpoints",
+                    target="solve/checkpoints",
+                    mutating=True,
+                    status="partial" if failed_rel is not None else "ok",
+                    detail={
+                        "deleted_count": len(deleted_rel),
+                        "reclaimed_bytes": reclaimed_actual,
+                        "kept_count": len(kept_rel),
+                        "verified_final_count": len(verified_final),
+                        **({"failed": failed_rel} if failed_rel is not None else {}),
+                    },
+                )
 
     return {
         "status": "preview" if dry_run else "cleaned",

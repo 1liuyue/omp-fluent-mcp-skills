@@ -113,6 +113,26 @@ def resolve_confined_path(
     return resolved
 
 
+def atomic_write_text(path: str | Path, content: str, *, encoding: str = "utf-8") -> Path:
+    """Atomically write UTF-8 text via a unique temp file + fsync + os.replace."""
+    import tempfile
+
+    target = Path(path)
+    target.parent.mkdir(parents=True, exist_ok=True)
+    fd, tmp_name = tempfile.mkstemp(prefix=f".{target.name}.", suffix=".tmp", dir=target.parent)
+    try:
+        with os.fdopen(fd, "w", encoding=encoding, newline="\n") as handle:
+            handle.write(content)
+            handle.flush()
+            os.fsync(handle.fileno())
+        os.replace(tmp_name, target)
+    except BaseException:
+        if os.path.exists(tmp_name):
+            os.unlink(tmp_name)
+        raise
+    return target
+
+
 def stage_verified_input(
     *,
     src_path: str | Path,
@@ -121,6 +141,8 @@ def stage_verified_input(
     expected_sha256: str | None = None,
 ) -> tuple[Path, str]:
     """Copy a confined input file into an owned staging directory and verify SHA-256 (reduces TOCTOU)."""
+    import tempfile
+
     safe_src = resolve_confined_path(src_path, allowed_src_roots, must_exist=True)
     if not safe_src.is_file():
         raise PathSecurityError(f"Expected a regular file: {safe_src}")
@@ -131,7 +153,9 @@ def stage_verified_input(
         raise PathSecurityError(f"Refusing to overwrite symlink/junction at staging target: {staged}")
     if staged.resolve() == safe_src:
         raise PathSecurityError("Staging directory must be distinct from source directory.")
-    tmp_staged = dst_dir / f".{safe_src.name}.staging.tmp"
+    fd, tmp_name = tempfile.mkstemp(prefix=f".{safe_src.name}.", suffix=".staging.tmp", dir=dst_dir)
+    os.close(fd)
+    tmp_staged = Path(tmp_name)
     try:
         shutil.copy2(safe_src, tmp_staged)
         os.replace(tmp_staged, staged)

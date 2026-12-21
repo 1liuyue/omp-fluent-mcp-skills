@@ -6,7 +6,8 @@ import hmac
 import json
 import os
 import sys
-from typing import Callable
+import time
+from typing import Any, Callable
 
 
 class OobAuthError(RuntimeError):
@@ -24,13 +25,14 @@ def compute_approval_hmac(
     target_id: str,
     actor: str,
     run_id: str = "",
+    nonce: str = "",
+    issued_at: int | None = None,
 ) -> str:
-    """Compute a deterministic HMAC-SHA256 approval token bound to action, run_id, target_id, and actor."""
-    canonical = json.dumps(
-        [action.strip(), run_id.strip(), target_id.strip(), actor.strip()],
-        separators=(",", ":"),
-        ensure_ascii=False,
-    )
+    """Compute a deterministic HMAC-SHA256 approval token bound to action, run_id, target_id, actor, and optional nonce/timestamp."""
+    fields: list[Any] = [action.strip(), run_id.strip(), target_id.strip(), actor.strip()]
+    if nonce.strip() or issued_at is not None:
+        fields.extend([nonce.strip(), int(issued_at) if issued_at is not None else ""])
+    canonical = json.dumps(fields, separators=(",", ":"), ensure_ascii=False)
     return hmac.new(secret.encode("utf-8"), canonical.encode("utf-8"), hashlib.sha256).hexdigest()
 
 
@@ -41,6 +43,9 @@ def verify_oob_approval(
     actor: str,
     run_id: str = "",
     approval_token: str | None = None,
+    nonce: str = "",
+    issued_at: int | None = None,
+    max_age_seconds: int = 3600,
     require_tty: bool = False,
     interactive_prompt: Callable[[str], str] | None = None,
     stdin_isatty: bool | None = None,
@@ -49,14 +54,26 @@ def verify_oob_approval(
 
     Modes (highest precedence first):
     1. Host secret mode (``OMP_FLUENT_APPROVAL_SECRET`` is set):
-       Requires a valid constant-time HMAC-SHA256 ``approval_token`` bound to ``run_id``.
+       Requires a valid constant-time HMAC-SHA256 ``approval_token`` bound to ``run_id``
+       (and optional ``nonce`` / ``issued_at`` TTL window).
     2. Interactive TTY mode (``require_tty=True`` or ``OMP_FLUENT_REQUIRE_TTY`` in 1/true/yes):
        Requires an interactive terminal and exact human confirmation phrase ``APPROVE <target_id>``.
     3. Default compatibility mode (no host secret & TTY not enforced):
-       Permits standard out-of-band CLI execution (``approval_method="oob-cli"``).
+       Permits standard out-of-band CLI execution (``approval_method="oob-cli"``), attaching a
+       ``hardening_note`` field on non-interactive stdin.
     """
     secret = os.environ.get("OMP_FLUENT_APPROVAL_SECRET", "").strip()
     if secret:
+        if issued_at is not None:
+            age_s = time.time() - float(issued_at)
+            if age_s > max_age_seconds or age_s < -60:
+                raise OobAuthError(
+                    "approval_token_expired",
+                    (
+                        f"Approval token timestamp for {action} ({target_id}) is outside the "
+                        f"{max_age_seconds}s validity window. Issue a fresh token and retry."
+                    ),
+                )
         provided = (approval_token or "").strip().lower()
         expected = compute_approval_hmac(
             secret,
@@ -64,6 +81,8 @@ def verify_oob_approval(
             target_id=target_id,
             actor=actor,
             run_id=run_id,
+            nonce=nonce,
+            issued_at=issued_at,
         ).lower()
         if not provided or not hmac.compare_digest(provided, expected):
             scope_hint = f" on run '{run_id.strip()}'" if run_id.strip() else ""
@@ -71,7 +90,8 @@ def verify_oob_approval(
                 "invalid_approval_token",
                 (
                     f"Host approval secret is active; valid --approval-token is required for "
-                    f"{action} ({target_id}){scope_hint}."
+                    f"{action} ({target_id}){scope_hint}. "
+                    "Run this command from your host terminal with a matching HMAC token."
                 ),
             )
         return {"approval_method": "oob-hmac-token", "verified_by": "hmac-sha256"}
@@ -84,7 +104,7 @@ def verify_oob_approval(
                 "interactive_tty_required",
                 (
                     f"Out-of-band {action} requires an interactive human TTY; "
-                    "non-interactive shell execution is blocked."
+                    "non-interactive shell execution is blocked. Open a local terminal and re-run."
                 ),
             )
         expected_phrase = f"APPROVE {target_id.strip()}"
@@ -101,4 +121,11 @@ def verify_oob_approval(
             )
         return {"approval_method": "oob-tty", "verified_by": "interactive-tty"}
 
-    return {"approval_method": "oob-cli", "verified_by": "cli-default"}
+    is_tty = stdin_isatty if stdin_isatty is not None else bool(getattr(sys.stdin, "isatty", lambda: False)())
+    result = {"approval_method": "oob-cli", "verified_by": "cli-default"}
+    if not is_tty:
+        result["hardening_note"] = (
+            "Executed in compatibility oob-cli mode on non-interactive stdin; "
+            "set OMP_FLUENT_REQUIRE_TTY=1 or OMP_FLUENT_APPROVAL_SECRET for strict human approval."
+        )
+    return result

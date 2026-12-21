@@ -5,7 +5,6 @@ import argparse
 import json
 import os
 import shutil
-import tempfile
 import threading
 import time
 from contextlib import contextmanager
@@ -16,7 +15,7 @@ from typing import Any, Callable, Iterator
 import numpy as np
 
 from omp_platform.jobs import BatchSubprocessRunner, JobExecutionError
-from omp_platform.security import PathSecurityError, resolve_confined_path
+from omp_platform.security import PathSecurityError, atomic_write_text, resolve_confined_path
 from omp_platform.store import RunStore, sha256_file
 from omp_platform.verdicts import MECHANICAL_MAX_VERDICT, Verdict
 
@@ -72,19 +71,7 @@ def _manifest_write_lock(run_root: Path, manifest_path: Path, *, timeout_s: floa
                 pass
 
 
-def _atomic_write_text(path: Path, content: str) -> None:
-    path.parent.mkdir(parents=True, exist_ok=True)
-    fd, tmp_name = tempfile.mkstemp(prefix=f".{path.name}.", suffix=".tmp", dir=path.parent)
-    try:
-        with os.fdopen(fd, "w", encoding="utf-8", newline="\n") as handle:
-            handle.write(content)
-            handle.flush()
-            os.fsync(handle.fileno())
-        os.replace(tmp_name, path)
-    except BaseException:
-        if os.path.exists(tmp_name):
-            os.unlink(tmp_name)
-        raise
+_atomic_write_text = atomic_write_text
 
 
 def _load_rgb_array(image_path: Path) -> np.ndarray | None:
@@ -263,8 +250,8 @@ def execute_render_worker(
         manifest["figures"] = [f for f in manifest.get("figures", []) if f.get("figure_id") != figure_id]
         manifest["figures"].append(updated_entry)
         _atomic_write_text(manifest_path, json.dumps(manifest, indent=2, ensure_ascii=False) + "\n")
+        manifest_audit = audit_figure_manifest(manifest_path)
 
-    manifest_audit = audit_figure_manifest(manifest_path)
     if manifest_audit["verdict"] == Verdict.FAIL.value:
         return {
             "status": "audit_failed",

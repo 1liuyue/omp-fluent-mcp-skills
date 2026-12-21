@@ -47,9 +47,25 @@ def _values_match(expected: Any, observed: Any) -> bool:
     return observed == expected
 
 
-def compute_preview_sha256(layer: str, patch: dict[str, Any], expected_readback: dict[str, Any]) -> str:
+def compute_preview_sha256(
+    layer: str,
+    patch: dict[str, Any],
+    expected_readback: dict[str, Any],
+    *,
+    run_id: str = "",
+    spec_sha256: str = "",
+) -> str:
+    payload: dict[str, Any] = {
+        "layer": layer,
+        "patch": patch,
+        "expected_readback": expected_readback,
+    }
+    if run_id:
+        payload["run_id"] = run_id
+    if spec_sha256:
+        payload["spec_sha256"] = spec_sha256
     canonical = json.dumps(
-        {"layer": layer, "patch": patch, "expected_readback": expected_readback},
+        payload,
         ensure_ascii=False,
         sort_keys=True,
         separators=(",", ":"),
@@ -64,6 +80,13 @@ class SagaExecutor:
         self.store = store
         self.backend = backend
 
+    def _preview_binding(self) -> tuple[str, str]:
+        try:
+            meta = self.store.get_run_meta(flush_projections=False)
+            return str(meta.get("run_id") or ""), str(meta.get("spec_sha256") or "")
+        except Exception:  # noqa: BLE001
+            return "", ""
+
     def dry_run(
         self,
         *,
@@ -72,10 +95,13 @@ class SagaExecutor:
         expected_readback: dict[str, Any] | None = None,
     ) -> dict[str, Any]:
         expected = expected_readback if expected_readback is not None else dict(patch)
-        digest = compute_preview_sha256(layer, patch, expected)
+        run_id, spec_sha = self._preview_binding()
+        digest = compute_preview_sha256(layer, patch, expected, run_id=run_id, spec_sha256=spec_sha)
         return {
             "status": "preview",
             "layer": layer,
+            "run_id": run_id,
+            "spec_sha256": spec_sha,
             "patch": patch,
             "expected_readback": expected,
             "preview_sha256": digest,
@@ -92,9 +118,13 @@ class SagaExecutor:
         simulate_crash_after_apply: bool = False,
     ) -> dict[str, Any]:
         expected = expected_readback if expected_readback is not None else dict(patch)
-        actual_digest = compute_preview_sha256(layer, patch, expected)
+        run_id, spec_sha = self._preview_binding()
+        actual_digest = compute_preview_sha256(layer, patch, expected, run_id=run_id, spec_sha256=spec_sha)
         if preview_sha256 != actual_digest:
-            raise SagaError("stale_preview", "preview_sha256 does not match the supplied patch/readback")
+            raise SagaError(
+                "stale_preview",
+                "preview_sha256 does not match the current run_id/spec_sha256/patch/readback; rerun dry_run=True.",
+            )
 
         grant = self.store.get_active_grant()
         if grant is None or grant["scope"] == "read-only":

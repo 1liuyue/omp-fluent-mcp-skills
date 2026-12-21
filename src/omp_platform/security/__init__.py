@@ -1,12 +1,13 @@
 """Path confinement, subprocess environment sanitization, AST validation, and OOB approval auth."""
 from .oob_auth import OobAuthError, compute_approval_hmac, verify_oob_approval
-from .paths import PathSecurityError, resolve_confined_path, stage_verified_input
+from .paths import PathSecurityError, atomic_write_text, resolve_confined_path, stage_verified_input
 from .subprocess_runner import AstSecurityError, build_minimal_env, validate_ast_snippet
 
 __all__ = [
     "AstSecurityError",
     "OobAuthError",
     "PathSecurityError",
+    "atomic_write_text",
     "build_minimal_env",
     "compute_approval_hmac",
     "resolve_confined_path",
