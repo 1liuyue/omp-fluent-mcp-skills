@@ -1,124 +1,99 @@
-# 公开示例：先看输出，再决定是否实算
+# Demo 演示中心：先看真实效果，再一键体验
 
-[首页](../README.zh-CN.md) · [安装](../docs/getting-started/README.md#install) · [任务 Prompt](../docs/prompts/README.md) · [研究预览](#preview) · [实机 B01/B02](#live)
+[中文首页](../README.zh-CN.md) · [安装指南](../docs/getting-started/README.md) · [使用指南](../docs/usage/README.md) · [通用 Prompt 库](../docs/prompts/README.md) · [记忆库](../memory/README.md) · [Skills 技能](../docs/skills/README.md)
 
-**只想看效果或让助手代办**，可以直接看[温度和截面样图](tier-b/03-figures-suite/README.md)、[四工况对照](#study)，或复制[离线体验](../README.zh-CN.md#offline)和[首次实算](../docs/prompts/README.md#walkthrough)提示词。后面的命令供助手和手动操作时参考。
+这里集中展示 OMP Fluent 的**真实离线与实机演示结果**，以及**所有与 Demo 相关的专属提示词**（与[通用 Prompt 库](../docs/prompts/README.md)严格分离）。
 
-以下从仓库根目录运行。每个新 PowerShell 终端先执行：
+> **想直接让 AI 带你跑通这些演示？** 请进入 [**Demo 专属提示词库 →**](prompts/README.md)（全程自然语言驱动，无需手敲代码）。
+
+---
+
+## 四大演示模块一览
+
+| 演示模块 | 需要 Fluent 许可？ | 你能看到什么 | 对应入口 |
+| --- | --- | --- | --- |
+| **1. Tier A · 离线 6 案** | 不需要（零许可） | STEP 清洗、负体积拦截、内存安全读场、y⁺/GCI、记忆召回、图件质检 | [复制离线体验 Prompt →](prompts/README.md#tier-a) |
+| **2. 零求解设计矩阵预览** | 不需要（零许可） | 基于真实 Sobol 采样与输入约束提前排除超限工况、估算核秒预算 | [复制矩阵预览 Prompt →](prompts/README.md#preview) |
+| **3. Tier B · 实机基准（B01/B02 + 受热通道）** | 需要 Fluent 24.2 SP0 | 平行板层流解析解验收（B01）、三维混合组分验收（B02）、公开受热通道端到端演练 | [复制实机演练 Prompt →](prompts/README.md#walkthrough) |
+| **4. 论文级科研出图样稿（B03 + 四工况研究）** | 仅看图/离线重绘无需许可 | 双栏三维速度截面定位、单栏受热通道温度场、四工况出口组分共享色标对比 | [查看样图集 →](tier-b/03-figures-suite/README.md) |
+
+---
+
+<a id="mixing"></a>
+## 首页 GIF 动图解析：同一稳态场，沿下游动态扫描截面
+
+<img src="../docs/assets/omp-fluent-demo.zh-CN.gif" width="100%" alt="双入口 T 形流道稳态解：多面体网格切换到 H₂O 质量分数云图，白线沿下游移动展示横截面混合过程" />
+
+![T 形流道中心面和下游截面的水质量分数，统一使用 0 到 1 的色标](../docs/assets/mixing-section.png)
+
+- **数据来源**：来自真实 Fluent 24.2 SP0 独立公开回归终解（`trial-run-7b0d78fb6bb8`），三维单流体等温非反应混合，主入口 `0.4 m/s`、支入口 `1.2 m/s`，`SST k-ω`，$Sc_t = 0.7$；Gmsh 生成后在 Fluent 转为 **21,447 单元**多面体网格，第 58 步停止并完成终解重载。
+- **读图说明**：白线从 $x = 260\ \mathrm{mm}$ 移至 $580\ \mathrm{mm}$，展示的是**同一份稳态终解沿空间位置的变化**，而非瞬态时间演化。云图采用共享节点插值 + 高斯平滑（$\sigma = 1.4\ \mathrm{mm}$）与固定 `0–1` 色标；平滑仅用于展示，所有极值、守恒与均匀度均基于原始面值计算。
+- 想把同类思路用到自己的工业管道混合项目？请参考[通用 Prompt 库 · 双入口非反应混合](../docs/prompts/README.md#mixing)。
+
+---
+
+<a id="study"></a>
+## 四工况研究图样张：网格敏感性与变负荷对照
+
+![同一空间朝向、0 至 1 共享色标下的粗、中、细网格和变负荷工况出口 H₂O 质量分数](../docs/assets/outlet-comparison.png)
+
+[查看平滑矢量 PDF](../docs/assets/outlet-comparison.pdf) · [对照原始面值 PDF](../docs/assets/outlet-comparison-cell.pdf) · 180 mm 双栏，8 pt 嵌入字体，600 dpi PNG。
+
+- **如何读这组图**：来自公开研究计划 [m4_study.json](m4_study.json)——前三幅（`coarse`、`medium`、`fine`）只改变网格分辨率，第四幅（`load`）在中网格上改变入口速度。**看网格影响比较前三幅，看负荷影响比较 (b) 与 (d)**。
+- **诚实保真**：平滑图便于观察整体分布，但查极值必须看原始数据（例如图 (b) 原始最小值为 `0`，平滑显示最低约 `0.176`）；且本例相邻网格加密比约 `1.20` 与 `1.25`（低于 1.30），平台如实报告敏感性而非宣称“网格无关”。
+
+---
+
+## Tier A 离线 6 案速览（零许可）
+
+运行 `demo/run_tier_a.py` 可在不安装 Fluent 的电脑上验证全部核心门禁（汇总写入本地隔离目录 `demo/.runs/tier-a/tier_a_summary.json`）：
+
+| 案例 | 验证能力与预期现象 |
+| --- | --- |
+| **A01 · STEP 审计** | 检出单位与非 ASCII 命名风险，输出不覆盖源文件的清洗副本 |
+| **A02 · 网格门禁** | 主动拦截负体积网格反例；未知单位保留原始包围盒 `bbox_raw` |
+| **A03 · 场统计** | 内存安全采样、保留三维向量分量、单列 `NaN / Inf` 数量 |
+| **A04 · y⁺ 与 GCI** | 壁面 5 区间占比统计，加密比不足时诚实输出 `sensitivity_only` |
+| **A05 · 记忆召回** | 按仿真阶段召回规范卡，新蒸馏经验先进入隔离区 `candidates/` |
+| **A06 · 图件质检** | 自动排查空白面板、标注碰撞与共享色标一致性 |
+
+---
+
+<a id="preview"></a>
+<a id="live"></a>
+## Tier B 实机基准与论文样图子目录
+
+- [**B01 · 2D 平行板层流解析解验收**](tier-b/01-laminar-channel-exact/README.md)：对照充分发展层流解析解校验最大速度、压梯与质量守恒。
+- [**B02 · 3D 混合弯管双组分稳态湍流**](tier-b/02-mixing-elbow-species/README.md)：验证组分输运、压力出口回流组分与离线多组分场读取。
+- [**B03 · 科研出图样稿集（温度场 + 三维速度截面）**](tier-b/03-figures-suite/README.md)：查看单栏 85 mm 与双栏 180 mm 矢量 PDF / 600 dpi PNG 实测成品。
+- [**全部 Demo 专属提示词库**](prompts/README.md)：直接复制 Prompt 让 AI 代跑上述所有 Demo。
+
+---
+
+<details>
+<summary>手动排障参考：仅当开发者需要手动执行 Demo 脚本时核对</summary>
+
+在仓库根目录的 PowerShell 中先设置解释器变量（本地输出均隔离在 `demo/.runs/`，不提交到 Git）：
 
 ```powershell
 $py = '.\.venv\Scripts\python.exe'
 $cli = '.\.venv\Scripts\omp-fluent.exe'
-```
 
-`demo/.runs/` 是本地演示输出，不在 Git 仓库内。下面的图片供阅读，**不是可用来替代原始 Case/Data 的验证输入**。不要将私有项目放进演示目录。
-
-## Tier A · 无需 Fluent
-
-```powershell
+# 1. Tier A 离线 6 案
 & $py demo/run_tier_a.py
-Get-Content -Raw -Encoding UTF8 demo/.runs/tier-a/tier_a_summary.json
-```
 
-`status: ok`、`case_count: 6` 表示演示执行完成。检查明细中的正例和反例；并非六次真实求解。
-
-| 案例 | 看什么 |
-| --- | --- |
-| A01 · STEP | 单位、非 ASCII 风险与不覆盖源文件的清洗副本 |
-| A02 · 网格 | 负体积被阻断；未知单位保留 `bbox_raw` |
-| A03 · 场统计 | 先采样、保留向量分量、单列 NaN / Inf |
-| A04 · y⁺ 与 GCI | 壁面分段与不满足要求时的 `sensitivity_only` |
-| A05 · 记忆 | 按阶段召回，候选经验先进入隔离区 |
-| A06 · 图件 | 空白、标注碰撞、共享色标的质量检查 |
-
-<a id="preview"></a>
-## 不启动求解器，先预览一次真实设计矩阵
-
-下面的 `demo.m2_runs` **会写演示输入、两个隔离 Run 和待审批提案**，不会激活授权或启动 Fluent。只看设计矩阵，无需批准提案。复制输出中 `01-laminar-channel-exact` 那行的 **Run 路径**，不要带末尾的挑战码。
-
-```powershell
+# 2. 零求解预览真实 Sobol 设计矩阵（demo/m5_sampling.json）
 & $py -m demo.m2_runs
 $exampleRun = Read-Host '二维示例的 Run 路径，不含挑战码'
 $project = Split-Path -Parent (Split-Path -Parent $exampleRun)
 & $cli study preview $project --plan demo/m5_sampling.json
-```
 
-查看 `sampling_audit`、`points` 和 `reserved_core_seconds`。这个[固定网格示例](m5_sampling.json)用 4 个 Sobol 样本，入口速度上限约束为 0.085 m/s。超限样本在求解前排除，不补抽；输出压差上限 2.4 Pa 则必须等实算后才能检查。预览不会给出最优速度。
-
-```text
-请在仓库根目录用 .venv 执行 demo.m2_runs，只生成演示文件和待批提案，不批准、不提交。
-从输出提取二维项目根，用 demo/m5_sampling.json 执行 study preview。
-给出样本序号、速度、筛除理由、点数和预留核秒。解释哪些判据仍需实算。到此停止。
-```
-
-<a id="live"></a>
-## Tier B · 在 Fluent 工作站上做资格验证
-
-先完成[依赖、Profile 与许可核对](../docs/getting-started/README.md#live)。脚本名中的 Tier B 指基准集，不等于命令一定会启动 Fluent。
-
-| 操作 | 真实行为 |
-| --- | --- |
-| `& $py demo/run_tier_b.py --dry-run` | 读取场景和依赖，检查 `missing_required`，不启动 |
-| `& $py demo/run_tier_b.py` | 仅报告依赖是否就绪；`plan_ready` 不是实算 |
-| `& $py demo/run_tier_b.py --verify-existing` | 从固定的 `demo/.runs/tier-b/` 复核历史摘要与文件；全新仓库没有这些产物，不会自动查找新 Run |
-| `& $py demo/run_tier_b.py --prepare` | 在新的 `demo/.runs/m1-…/` 准备 B01、B02，分别提案，等待人工审批 |
-| `& $py demo/run_tier_b.py --live $run` | **启动 Fluent**，只执行指定的已批准 Run，保存并重载核验 |
-
-### 第一次建议只批准 B01
-
-```powershell
+# 3. Tier B 实机干跑与提案（真正启动 Fluent 需先由操作者本人带外批准对应 Run）
 & $py demo/run_tier_b.py --dry-run
 & $py demo/run_tier_b.py --prepare
-```
-
-1. 找到 `runs` 中 `01-laminar-channel-exact` 对应的 `run_dir` 和 `command`。核对本次任务、快照及 `solve`、`qualify` 权限。不要把另一项的挑战码贴过来。
-2. **操作者本人**在独立 PowerShell 中切回仓库根目录。命令开头的 `omp-fluent` 若不在 PATH，换成 `.\.venv\Scripts\omp-fluent.exe`；把 `<your-name>` 换成本人标识，保留 `--require-tty`，按提示确认。不要把审批命令交给 AI 代执行。
-3. 回到原终端，输入刚才批准的绝对路径：
-
-```powershell
+# 人工在独立终端完成 omp-fluent grant approve 后：
 $run = Read-Host '已批准的 B01 run_dir'
 & $py demo/run_tier_b.py --live $run
-& $cli inspect-artifacts $run --verify-hashes
-Get-Content -Raw -Encoding UTF8 (Join-Path $run 'solve/qualification.json')
 ```
 
-4. 查看 `metrics`、`limits`、`verdict`，再看 `solve/final/reload-receipt.json`。B02 需要独立审批，不能复用 B01 的授权。要同时验收两项，可**改用** `& $py scripts/verify_release_gates.py --suite B --mode live --run-dir $b01 --run-dir $b02`，其中两个变量是新批准、尚未求解的路径；不要在已运行的目录上重复提交。
-
-| 案例 | 审查重点 |
-| --- | --- |
-| [B01 平行板](tier-b/01-laminar-channel-exact/README.md) | 对照充分发展层流解析解检查最大速度、压梯和质量守恒。端面总压差不能直接当作充分发展段压梯。 |
-| [B02 混合流道](tier-b/02-mixing-elbow-species/README.md) | 依据实际材料顺序读取组分，核对入口注入、出口携带和有符号质量通量。 |
-| [B03 图件](tier-b/03-figures-suite/README.md) | 依赖已有解，检查截面、色标、图件与摘要；不是 `--prepare` 创建的第三个求解 Run。 |
-
-```text
-先检查 B01 的准备条件，只运行 --dry-run。条件满足并经我确认后运行 --prepare，
-告诉我两个 Run 的路径、各自判据和权限，停在人工审批前。不要把历史复核当实算。
-我独立批准 B01 后，核对实际生效的授权，只执行这一项。报告 metrics、limits、verdict、
-终解重载和关闭状态。B02 留在待审批状态，不签发 Physical PASS。
-```
-
-<a id="mixing"></a>
-## 首页动图：同一稳态场，沿下游取截面
-
-![T 形流道中心面和下游截面的水质量分数，统一使用 0 到 1 的色标](../docs/assets/mixing-section.png)
-
-**Steady T-junction · H₂O mass fraction, 0–1.** The cursor marks a spatial section of one saved solution, not elapsed time. The static image shows the center plane. In the animation the square shows a transverse section. Interpolation is for display only.
-
-首页使用独立公开回归 `trial-run-7b0d78fb6bb8`，并非 B02 默认网格。三维单流体、等温非反应混合，主入口 0.4 m/s、支入口 1.2 m/s，SST k-ω，湍流 Schmidt 数 0.7。Gmsh 生成后在 Fluent 转多面体，最终 21,447 个单元。第 58 步停止，终解重载。每帧来自同一组已核对摘要的 `final.cas.h5` 和 `final.dat.h5`。
-
-左侧中心面和右侧横截面都将相邻单元的 H₂O 质量分数平均到共享节点，再在切面内线性插值并对流体区标量做高斯平滑（σ = 1.4 mm），使用固定的 0–1 色标。白线从 x = 260 mm 移至 580 mm。平滑仅用于显示，不改变网格分辨率；极值、守恒和均匀度仍以原始数据为准，不能从 GIF 取色反算。[按同一取样思路编写任务书](../docs/prompts/README.md#mixing)。
-
-<a id="study"></a>
-## 读一张研究图：哪些点可以比较？
-
-![同一空间朝向、0 至 1 共享色标下的粗、中、细网格和变负荷工况出口 H₂O 质量分数](../docs/assets/outlet-comparison.png)
-
-[平滑显示 PDF](../docs/assets/outlet-comparison.pdf) · [原始面值 PDF](../docs/assets/outlet-comparison-cell.pdf) · 180 mm，8 pt，PNG 为 600 dpi。u、v 分别沿求解坐标的 y、z 正方向，原点在出口中心，单位为 mm。
-
-四幅图都先按顶角加权将出口面值插到共享节点，再在各面内线性插值，最后对标量做高斯平滑（σ ≈ 1.56 mm）。**看整体分布用平滑图，找极值要查原始数据。** 例如（b）的原始最小值为 0，平滑显示的最低值约为 0.176。均匀度、极值和网格敏感性分析均使用原始结果。
-
-**Outlet H₂O mass fraction · common scale.** The first three panels change mesh resolution. The fourth changes inlet speeds on the medium grid. It is not a fourth refinement level.
-
-图来自另一项公开研究 `mix`，不是上面 GIF 的四个时刻。[研究计划](m4_study.json)中 `coarse`、`medium`、`fine` 只改变网格，`load` 在中网格热启动并提高入口速度。**问网格影响就比较前三幅，问负荷影响就比较 (b) 与 (d)**。这次网格的实际相邻加密比约为 1.20 和 1.25，均低于计划的 1.30，只能报告敏感性，不能据此宣称网格无关。
-
-制作同类图需带监控的 v2 基准和匹配的端口、物种及网格配方。研究的控制 Run 另行取得 `deliver` 后，执行 `study report <控制Run> --plot`。详见[研究路线](../docs/getting-started/README.md#study)与[研究 Prompt](../docs/prompts/README.md#study)。
+</details>

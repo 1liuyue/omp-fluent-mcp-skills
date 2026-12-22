@@ -2,108 +2,112 @@
 
 # OMP Fluent
 
-**把图纸、工况和想弄清的问题交给 AI。它负责准备模型、运行 Fluent、核对结果和出图。**
+**面向 Ansys Fluent 2024 R2（v242）的 AI 原生 CFD 工程仿真平台**
 
-[![Guardrails](https://github.com/1liuyue/omp-fluent-mcp-skills/actions/workflows/guardrails.yml/badge.svg)](https://github.com/1liuyue/omp-fluent-mcp-skills/actions/workflows/guardrails.yml) [![Python](https://img.shields.io/badge/Python-3.12–3.14-3776AB)](pyproject.toml) [![Fluent](https://img.shields.io/badge/Fluent-24.2%20SP0-DF9822)](docs/getting-started/README.md#live) [![MIT](https://img.shields.io/badge/License-MIT-19866F)](LICENSE)
+*用自然语言把图纸、工况和工程问题交给 AI——由它完成建模核查、网格验收、受控求解、独立复算与论文级出图，人类只在关键决策点把关。*
 
-[English](README.md) · [第一次使用](#offline) · [完整仿真](#live) · [按需求选提示词](docs/prompts/README.md) · [论文出图](#figures) · [公开算例](demo/README.md)
+[![Guardrails](https://github.com/1liuyue/omp-fluent-mcp-skills/actions/workflows/guardrails.yml/badge.svg)](https://github.com/1liuyue/omp-fluent-mcp-skills/actions/workflows/guardrails.yml) [![Python](https://img.shields.io/badge/Python-3.12–3.14-3776AB)](pyproject.toml) [![Fluent](https://img.shields.io/badge/Fluent-24.2%20SP0-DF9822)](docs/getting-started/03-live-fluent-setup.md) [![MIT](https://img.shields.io/badge/License-MIT-19866F)](LICENSE)
 
-<img src="docs/assets/omp-fluent-demo.zh-CN.gif" width="100%" alt="双入口 T 形流道：从多面体网格切换到 H₂O 质量分数，再沿下游移动切面，观察组分如何混合。" />
+[**English**](README.md) · [**安装指南**](docs/getting-started/README.md) · [**使用指南**](docs/usage/README.md) · [**通用 Prompt 库**](docs/prompts/README.md) · [**记忆库**](memory/README.md) · [**Demo 演示**](demo/README.md) · [**Skills 技能**](docs/skills/README.md)
 
-<sub>同一份 21,447 单元稳态解。白线沿下游移动，云图插值仅用于显示，不代表瞬态演化。[静态图与数据说明](demo/README.md#mixing)</sub>
+<br/>
+
+<img src="docs/assets/omp-fluent-demo.zh-CN.gif" width="100%" alt="OMP Fluent 实算演示：三维双入口 T 形流道从多面体网格切换到 H₂O 质量分数云图，并沿下游移动切面观察组分混合过程。" />
+
+<sub><em>基于真实 Fluent 24.2 SP0 稳态终解（21,447 单元多面体网格）生成。白线沿下游空间移动，云图平滑仅用于可视化，所有守恒与均匀度统计均基于原始面值。<a href="demo/README.md#mixing">查看静态高清图与数据来源</a></em></sub>
 
 </div>
 
-## 你想用仿真回答什么问题？
+## 项目简介
 
-| 我手上有 | 可以直接问 AI | 应当拿到的结果 |
+**OMP Fluent** 是一套让大语言模型（AI 助手）以**安全、可审计、可复现**的方式驱动 **Ansys Fluent 2024 R2（24.2.0 SP0）** 完成工程 CFD 仿真的开源平台。
+
+传统的 CFD 自动化脚本往往“写死某个算例、出错就盲目重跑、缺证据也敢下结论”。OMP Fluent 面向**真实工程与科研用户**设计——你不需要记住复杂的 PyFluent API、TUI 命令或后处理脚本，只需像给资深 CFD 工程师布置任务一样，把图纸、STEP 模型、工况表和要回答的问题用自然语言发给 AI 助手，即可完成从前置量级核算到投稿级插图交付的全过程。
+
+### 核心功能
+
+| 能力阶段 | 面向用户的实际作用 |
+| --- | --- |
+| **前置核算与立项** | 自动读取图纸/工况表，核算流速、雷诺数 $Re$、马赫数 $Ma$ 与近壁首层高度 $h_0$，归档原始资料并冻结不可篡改的仿真规格（`CaseSpecIR v2`）。 |
+| **流体域建模与三选一网格** | 支持 FreeCAD 流体域提取与双签核；在 Fluent Watertight、Gmsh 转多面体、外部米制网格三种正交路线间自动选型，并执行负体积与正交质量硬门禁。 |
+| **受控求解与后台托管** | 先干跑预览（`dry_run`）编译后的全部操作，再经**操作者带外独立批准**提交后台 Worker 串行求解；实时监控残差、通量守恒与工程量窗口，异常时有界单变量恢复。 |
+| **多工况与网格验证** | 一键预览并编排三网格无关性研究（GCI）与多负荷 Sobol 参数筛选，自动保留失败点与未收敛点，明确区分网格误差与迭代波动。 |
+| **零许可离线复核** | 无需启动 Fluent 或消耗许可，直接对第三方交付的 `.cas.h5`/`.dat.h5` 执行文件配对、分片合并读场、守恒复算与测点误差对账。 |
+| **期刊级出图与报告同步** | 按单栏/双栏印刷尺寸生成平滑云图与原始面值对照图，输出可选中文字的矢量 PDF、600 dpi PNG、完整图注与带 SHA-256 校验的自动同步报告。 |
+
+### 技术路线
+
+OMP Fluent 采用**“六层纯注解 MCP 工具面 + 冻结规格与 Saga 事务台账 + 渐进式工程记忆 + 技能编排”**的四位一体架构：
+
+```mermaid
+flowchart LR
+    U["用户（自然语言）<br/>提供图纸 / 工况 / 问题"] --> S["Skills 技能编排<br/>4 大用户技能 + 14 专项模块"]
+    S <--> M["渐进式记忆库 memory/<br/>57 张工程卡（L0/L1/L2 按需召回）"]
+    S --> T["L0–L5 分层 MCP（29 工具）<br/>100% 纯注解 · 越层/越权阻断"]
+    T --> G["带外人工批准 Permission Grant<br/>SQLite 台账 + Saga 事务防断电"]
+    G --> W["隔离后台 Worker / 离线引擎<br/>Fluent 24.2 SP0 · FreeCAD · PyVista"]
+    W --> D["证据验收与交付<br/>多证据门禁 · 论文级 PDF/PNG · 同步报告"]
+```
+
+1. **L0–L5 分层纯注解 MCP 工具面（29 工具）**：严格拆分只读工具与写/删工具；只读随时可用，写入按 `env → frame → mesh → solve → post → deliver` 六层阶段门禁控制，防止 AI 跳过前检直接改求解器。
+2. **冻结规格（`CaseSpecIR v2`）与 SQLite Saga 事务**：每次计算（`Run`）在启动前冻结输入哈希与物理规格快照；所有状态变更先预览再幂等提交，断电或崩溃落入 `unknown-interrupted` 时自动写冻结，保护最后一个可信检查点。
+3. **带外独立批准（Out-of-Band Grant）**：AI 可以拟方案、做预览、准备批准步骤，但真正消耗许可或修改状态的写入操作，必须由操作者本人在独立终端核对范围与预算后激活，聊天中的“同意”不会触发授权。
+4. **渐进式工程记忆与踩坑免疫飞轮**：内置 57 张经实机验证的 CFD 规范卡与 Fluent 24.2 SP0 踩坑免疫卡，按阶段以 L0→L1→L2 低开销召回；新发现的报错可自动蒸馏至隔离区 `candidates/`，经人工复核后晋级为永久免疫记忆。
+5. **诚实证据与多模型独立审查**：支持规划、执行、终审三角色异构模型分工；机械核查最高仅推进至 `EVIDENCE-COMPLETE`，缺失字段一律诚实记为 `UNKNOWN`（绝不填 0），最终工程结论 `Physical PASS` 始终由人类签发。
+
+### 核心特色
+
+- **全程自然语言操作，告别手敲代码**：从环境安装、工具接入到跑完完整仿真与出图，全部提供可直接复制给 AI 助手的中文 Prompt，非编程背景的流体工程师也能顺畅上手。
+- **开箱即用的零许可能力**：没有安装 Fluent 也能立刻运行 6 个离线验证案例、复核第三方 `.cas.h5`/`.dat.h5` 结果、预览多工况设计矩阵与审阅科研图件。
+- **物理与统计双红线**：连续云图平滑仅用于展示，所有极值、均匀度与通量守恒严格基于原始数据计算；绝不为了“好看”或“通过”而私自放宽收敛判据。
+- **面向真实 Fluent 24.2 SP0 的深度排雷**：内置 35 条实机踩坑免疫卡，自动规避 Windows GBK 日志乱码、HDF5 多分片漏读、2D 组分数组错位、非 ASCII 几何名乱码等高频陷阱。
+
+---
+
+## 六大核心文档导航
+
+点击下方任意板块进入对应的分步指南与子目录：
+
+| 板块 | 核心内容与亮点 | 快捷直达 |
 | --- | --- | --- |
-| 图纸或装配体 | [挡板和小孔都保留了吗？](docs/prompts/README.md#geometry) | 流体实际通过的空间、尺寸对照图、进出口清单 |
-| STEP 模型 | [改造后风机余压够吗？](docs/prompts/README.md#solve) | 网格质量、两端压差、剩余裕量和判断依据 |
-| 两路进气的流量和成分 | [下游多远可以放取样探头？](docs/prompts/README.md#mixing) | 同色标截面图、均匀度、中心点与平均浓度的偏差 |
-| 网格和加热条件 | [温升和输入热量对得上吗？](docs/prompts/README.md#thermal) | 手算参考值、仿真温升、热量收支和误差 |
-| 现场测量记录 | [测点能代表整个烟道吗？](docs/prompts/README.md#survey) | 测点偏差分析方案、缺测项和补测建议 |
-| 别人交付的结果文件 | [哪些结论能独立复算？](docs/prompts/README.md#offline) | 文件配对、可用的物理量、复算表和证据缺口 |
-| 中断的计算 | [能从上次保存处继续吗？](docs/prompts/README.md#resume) | 作业状态、可恢复位置和追加计算预算 |
-| 多组设计方案 | [差异来自网格还是工况？](#study) | 对照试验、可比范围和优先复算的方案 |
+| **1. 安装指南** | **无需手动敲命令**——分三步把 Prompt 发给 AI，自动完成独立环境安装、MCP 工具接入与本机 Fluent 体检。 | [进入安装指南 →](docs/getting-started/README.md) |
+| **2. 使用指南** | 面向工程用户的自然语言闭环手册：立项冻结、关键节点独立批准、后台求解监控、异常续算与论文出图。 | [进入使用指南 →](docs/usage/README.md) |
+| **3. 通用 Prompt 库** | 按仿真全流程分类的实战 Prompt，**置顶展示「烟囱流场与示踪剂稀释法完整流场仿真 Prompt」**（不含 Demo 提示词）。 | [进入通用 Prompt 库 →](docs/prompts/README.md) |
+| **4. 记忆库** | 收录全部 **57 张**公共工程记忆卡（22 规范卡 + 35 踩坑卡），每张均附直达链接与中文简介，支持 L0/L1/L2 按需召回。 | [进入记忆库 →](memory/README.md) |
+| **5. Demo 演示** | 展示离线 6 案、公开实机基准、多工况对比图与论文样稿；**全部 Demo 专属提示词集中存放于此**。 | [进入 Demo 演示 →](demo/README.md) |
+| **6. Skills 技能** | 详细介绍 `fluent-sim-flow`、`fluent-data-offline`、`journal-figure`、`ansys-license-recovery` 四大技能及使用指南。 | [进入 Skills 技能 →](docs/skills/README.md) |
+
+---
 
 <a id="offline"></a>
-## 第一次使用，复制这段话给 AI
+## 30 秒零许可上手
 
-使用能读写本机文件、执行本地任务并连接本地工具的 AI 助手。在助手里打开一个**只放本项目资料的文件夹**，把下面这段话发给它。已有仓库就打开仓库目录。安装依赖时可能需要联网。
+使用支持本地文件读写与 MCP 工具的 AI 助手，打开一个**专用于本项目的空文件夹**（或已有仓库目录），直接复制发送下面这段话：
 
 ```text
 请帮我安装并接入 https://github.com/1liuyue/omp-fluent-mcp-skills 。
-先检查当前目录和已有环境。复用兼容安装，不覆盖我的工作，只在独立环境里安装。
+先检查当前目录和已有环境。复用兼容安装，不覆盖我的工作，只在独立虚拟环境里安装。
 按项目的安装指南运行六个离线示例，告诉我哪些检查通过、哪项错误被正确拦截。
 在我同意后，只为这个助手添加本项目的工具连接，只开放我选定的项目目录。
 实际调用工具验证连接。如果需要我刷新客户端或批准访问，只告诉我这一步怎么做。
 最后用日常语言列出现在能做的事和实算还缺什么。不要启动 Fluent 或修改许可。
 ```
 
-六个示例用来验证读文件、检查网格、统计数据和审图等功能，无需 Fluent 许可。**已有计算结果可以直接[离线复核](docs/prompts/README.md#offline)**。新计算需要自备 Fluent 和可用许可。当前实机自动求解面向 Windows 上的 **Fluent 2024 R2（24.2.0 SP0）**，以已验证的稳态、压力基、单流体设置为限。
+> 想要更细致的安装步骤与排障说明，请查看[**安装指南**](docs/getting-started/README.md)；想直接体验公开算例，请前往[**Demo 演示与专属提示词**](demo/prompts/README.md)。
 
-<a id="live"></a>
-## 从一份模型到一份报告
-
-例如，你想知道新弯管会不会让风机余压不足。把文件放到项目文件夹，替换下面的【内容】。不确定的写「未知」，也可以直接附上图纸或工况表，让 AI 找出缺项。
-
-```text
-请用 OMP Fluent 完成一次弯管压降仿真，判断风机余压是否足够。
-模型是【流体域 STEP 文件】，端口和单位见【图纸】，介质、流量和温度见【工况表】。
-以入口和出口的面积平均静压之差为准，允许压差【90 Pa】，最多用【2 小时、12 GB 内存】。
-
-先读资料，核对单位、端口、流量和物性，估算速度和压差量级，检查本机是否支持。
-用一张表列出你读到的数值、出处和假设。只问会改变结论的问题，给出推荐方案和理由。
-说明如何划网格、怎样判断算稳了、需保存哪些数据和图。等我确认方案。
-
-确认后请你归档原件和任务，建立独立计算记录，准备网格、求解和交付所需的授权。
-每次只申请当前需要的权限，告诉我影响、预算和批准方式。核实授权生效后继续。
-网格合格再求解，监控残差、进出流量差和连续几个批次的压差变化。
-遇到异常保留现场，别放宽判据、覆盖原件或重复启动。
-
-完成后重新读取保存的结果，按约定的两个端面复算压差。
-先告诉我压差、剩余裕量和不确定性是否会改变判断，再给出端面数据表、可用的流场图、
-停止原因、核验记录和报告链接。缺证据就说明还不能判断什么，不代我签字。
-```
-
-**你只需在关键节点做决定。** 90 Pa 和资源上限仅为示例。[详细版任务书](docs/prompts/README.md#solve)还给出了可替换的物性、网格和收敛要求。没有自己的模型也可让 AI [跑公开受热通道，从手算温升到论文图](docs/prompts/README.md#walkthrough)。
-
-| AI 做到哪里 | 你需要做什么 |
-| --- | --- |
-| 核对输入、提出方案 | 确认单位、端口、工况、验收标准和预算。由图纸新建的几何需完成双签核。 |
-| 准备执行 | 核对本次计算编号（Run）、申请的动作和资源。让 AI 准备好[独立终端的批准步骤](docs/getting-started/README.md#approval)，由你本人执行。聊天中的「同意」不能激活授权。 |
-| 交付结果 | 看证据是否支持结论。计算结束、证据齐全和工程验收是三个不同的判断，最终物理签核由人完成。 |
-
-授权后可以直接回复「请检查刚才那次授权是否生效，从上次停下的位置继续」。不要把密钥、审批令牌或连接口令发进聊天。
+---
 
 <a id="figures"></a>
-## 已经算完了，想要论文图
+## 论文级科研出图预览
 
 ![同色标比较粗、中、细网格和变负荷工况出口的水质量分数](docs/assets/outlet-comparison.png)
 
-前三幅只变网格，第四幅改变入口速度。比较负荷影响请看第二和第四幅。四幅图用相同尺度平滑显示，均匀度和极值都从原始面值计算。[对照原始面值图](docs/assets/outlet-comparison-cell.pdf) · [这组图能支持哪些结论？](demo/README.md#study)
+<sub><em>四工况出口 H₂O 质量分数同色标对比（双栏 180 mm，8 pt 嵌入字体，600 dpi）。平滑仅用于视觉呈现，均匀度与极值均取自原始面值。<a href="docs/assets/outlet-comparison.pdf">查看矢量 PDF</a> · <a href="docs/assets/outlet-comparison-cell.pdf">对照原始面值图</a> · <a href="docs/skills/journal-figure.md">了解 journal-figure 技能</a></em></sub>
 
-```text
-用 journal-figure 处理【已有计算目录】，不重算。我要用图说明【研究问题】。
-投稿要求见【期刊作者指南或附件，未知就用通用双栏预设】。先检查已有数据和计划内能生成的图。
-温度、速度和浓度云图请平滑显示，同组统一平滑尺度、视角、比例、单位和色标。
-用原始数据报告极值和均值。若平滑会掩盖局部峰值，请给我原始值对照，并在图注中说明。
-按最终栏宽检查字体、刻度、图例和分图编号。给我可选中文字的 PDF、高清 PNG、图注和来源，
-说明哪些要求还没验证。
-```
+---
 
-准备投稿时，最好在计算前把期刊指南发给 AI，便于提前选好测面、保存数据和设置字体。可直接查看三份带可选文字的 PDF 样稿。
+## 延伸技术参考
 
-[单栏温度图](docs/assets/heated-channel.pdf) · [双栏截面定位和速度曲线](docs/assets/velocity-sections.pdf) · [四工况出口对比](docs/assets/outlet-comparison.pdf) · [完整出图提示词和支持范围](docs/prompts/README.md#figures) · [绘图规范](skills/journal-figure/references/publication.md)
-
-<a id="study"></a>
-## 再问一个问题
-
-- [网格再细一些，结论会变吗？](docs/prompts/README.md#study) 让 AI 比较三套网格和迭代波动。加密比不足时只能说明敏感性。
-- [预算有限，哪些工况最值得算？](docs/prompts/README.md#screening) 先预览筛选条件、计算点和总预算，再逐点授权。保留失败点和未完成点。
-- 「请检查这次计算的最新实际步数、上次保存位置和剩余预算。」可以随时问进度，后台程序有响应并不代表迭代在推进。
-
-## 深入了解
-
-[安装与排障手册](docs/getting-started/README.md) · [建模](docs/ai/freecad-geometry.md) · [独立审查](docs/ai/multi-model-review.md) · [工程记忆](memory/README.md) · [工具接口](docs/architecture/tool-surface-contract.md) · [研究与存储](docs/architecture/storage-and-saga.md) · [安全边界](docs/architecture/threat-model.md) · [贡献](CONTRIBUTING.md) · [安全反馈](SECURITY.md) · [更新记录](CHANGELOG.md) · [引用](CITATION.cff)
+- **架构与安全**：[MCP 29 工具契约](docs/architecture/tool-surface-contract.md) · [存储与 Saga 事务设计](docs/architecture/storage-and-saga.md) · [威胁模型与安全边界](docs/architecture/threat-model.md) · [静态守门员说明](docs/architecture/guardrails.md)
+- **建模与审查生态**：[FreeCAD 流体域建模与双签核](docs/ai/freecad-geometry.md) · [多模型异构独立审查](docs/ai/multi-model-review.md) · [烟囱流场与示踪剂通用实验方案](docs/references/stack-flow-measurement-experiment-plan.md)
+- **社区与版本**：[术语表](GLOSSARY.md) · [更新日志](CHANGELOG.md) · [贡献指南](CONTRIBUTING.md) · [安全反馈](SECURITY.md) · [学术引用](CITATION.cff)

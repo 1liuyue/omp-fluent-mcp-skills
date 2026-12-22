@@ -1,6 +1,6 @@
 # 一次计算可以怎样出图？
 
-[直接复制出图提示词](prompt.md) · [首次实算](../../../docs/prompts/README.md#walkthrough) · [四工况对照](../../README.md#study)
+[直接复制出图提示词](prompt.md) · [首次实算 Demo](../../prompts/README.md#walkthrough) · [四工况对照](../../README.md#study)
 
 ## 看沿程变化
 
