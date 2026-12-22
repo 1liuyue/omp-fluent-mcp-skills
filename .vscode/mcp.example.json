@@ -10,6 +10,13 @@
       "env": {
         "OMP_FLUENT_CONFIG": "<ABS_PATH_TO_USER_CONFIG_TOML>"
       }
+    },
+    "freecad": {
+      "type": "stdio",
+      "command": "uvx",
+      "args": [
+        "freecad-mcp"
+      ]
     }
   }
 }
