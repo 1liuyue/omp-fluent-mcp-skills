@@ -53,12 +53,13 @@
 请在 OMP Fluent 仓库现有的独立 .venv 中，为我补装 Gmsh 网格生成所需的可选依赖（meshing），并检查本机是否可用 FreeCADCmd 处理 STEP 几何。
 ```
 
-- **后续安全升级仓库版本**：
+- **从 GitHub 拉取最新版本并安全升级本机环境**：
 
 ```text
-请帮我检查 OMP Fluent 仓库是否有未保存的本地改动，并确认后台没有正在运行的 Fluent Worker。
-一切干净后，拉取最新代码并按原有依赖选项重新安装到当前 .venv，最后运行离线静态检查确认一切正常。
-不要改动我已有的历史计算目录（Run）。
+请帮我把本机的 OMP Fluent 仓库从 GitHub（https://github.com/1liuyue/omp-fluent-mcp-skills）更新到最新版本。
+先检查后台没有正在运行的 Fluent Worker，且本地没有未保存的改动；绝不覆盖我的个人配置（.mcp.json、.omp/config.yml）和历史计算目录（Run）。
+先汇报 GitHub 上有哪些新更新，确认干净后以无损快进方式拉取最新代码，并在当前独立 .venv 中按原有依赖选项重装。
+最后执行依赖检查（pip check）与离线校验（Suite A），告诉我本次更新摘要及是否需要刷新 AI 客户端。全程不要启动 Fluent 或修改许可。
 ```
 
 ---
