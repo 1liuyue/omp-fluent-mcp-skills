@@ -4,13 +4,13 @@
 
 **Plan a CFD study with an AI assistant. Run it in Ansys Fluent. Check the saved solution independently.**
 
-[![Guardrails](https://github.com/1liuyue/omp-fluent-mcp-skills/actions/workflows/guardrails.yml/badge.svg)](https://github.com/1liuyue/omp-fluent-mcp-skills/actions/workflows/guardrails.yml) [![Python](https://img.shields.io/badge/Python-3.12–3.14-3776AB)](pyproject.toml) [![Fluent](https://img.shields.io/badge/Fluent-24.2%20SP0-DF9822)](docs/getting-started/01-project-config.md) [![MIT](https://img.shields.io/badge/License-MIT-19866F)](LICENSE)
+[![Guardrails](https://github.com/1liuyue/omp-fluent-mcp-skills/actions/workflows/guardrails.yml/badge.svg)](https://github.com/1liuyue/omp-fluent-mcp-skills/actions/workflows/guardrails.yml) [![Python](https://img.shields.io/badge/Python-3.12–3.14-3776AB)](pyproject.toml) [![Fluent](https://img.shields.io/badge/Fluent-24.2%20SP0-DF9822)](docs/getting-started/README.md#live) [![MIT](https://img.shields.io/badge/License-MIT-19866F)](LICENSE)
 
 [**简体中文**](README.zh-CN.md) · [Quick start](#quick-start) · [Connect an assistant](#connect-an-assistant) · [Prompt library 中文](docs/prompts/README.md) · [Examples](demo/README.md)
 
 <img src="docs/assets/omp-fluent-demo.gif" width="100%" alt="A steady Fluent solution in a T-junction: the mesh gives way to water mass fraction, then a moving plane reveals how the cross section changes downstream." />
 
-<sub>One steady solution, 21,447 cells. The white line moves through space, not time. [Static view and data notes](demo/README.md#mixing)</sub>
+<sub>One steady solution, 21,447 cells. The white line moves through space, not time. Interpolation is for display only. [Static view and data notes](demo/README.md#mixing)</sub>
 
 </div>
 
@@ -20,7 +20,8 @@
 | --- | --- | --- |
 | Just a laptop | [Run six offline examples](#quick-start) | No |
 | A saved Case/Data pair or a Run folder | [Check fields, hashes and missing evidence](docs/prompts/README.md#offline) | No |
-| A drawing, STEP file or mesh | [Identify the fluid domain, units and ports](docs/prompts/README.md#geometry) | Inspection: no. Fluent meshing, conversion or solving: yes |
+| A drawing or assembly | [Identify the fluid domain, units and ports](docs/prompts/README.md#geometry) | No |
+| A STEP file or mesh | [Pressure loss](docs/prompts/README.md#solve) · [Mixing](docs/prompts/README.md#mixing) · [Heating](docs/prompts/README.md#thermal) | Planning: no. Fluent meshing, conversion or solving: yes |
 | A Fluent workstation | [Qualify a fresh public case](#first-live-run) | Yes |
 | A monitored baseline | [Compare grids, operating points or models](#compare-designs) | Preview and replay: no. New solves: yes |
 
@@ -74,7 +75,7 @@ Use a client that supports local **stdio MCP**. Merge just this entry, replacing
 }
 ```
 
-VS Code uses `servers` and `type: "stdio"` instead. See the [client guide](docs/getting-started/02-omp-agent.md). Refresh tools, then paste:
+VS Code uses `servers` and `type: "stdio"` instead. See the [client guide](docs/getting-started/README.md#connect). Refresh tools, then paste:
 
 ```text
 Use omp-fluent in read-only mode. Do not start Fluent or change files.
@@ -93,17 +94,28 @@ The live target is **Fluent 2024 R2, 24.2.0 SP0**. Install the Python adapters b
 .\.venv\Scripts\python.exe demo/run_tier_b.py --dry-run
 ```
 
-1. Check `AWP_ROOT242`, the actual Build ID, [host profile and license checkout](docs/getting-started/01-project-config.md#live). A dependency probe is not a license test.
+1. Check `AWP_ROOT242`, the actual Build ID, [host profile and license checkout](docs/getting-started/README.md#live). A dependency probe is not a license test.
 2. Follow the [public B01/B02 walkthrough](demo/README.md#live). `--prepare` creates two isolated Runs and proposes grants; it does not solve. Review the scope and approve each Run in your own terminal. `--live` uses a fresh approved Run.
 3. Check `solve/qualification.json` and `solve/final/reload-receipt.json`. A completed job is not proof of convergence. Check residuals, conservation, monitored targets and the reloaded settings. `EVIDENCE-COMPLETE` is not `Physical PASS`.
 
-For your own project, start with a plan:
+For your own project, start with an engineering question. The [scenario library (中文)](docs/prompts/README.md) covers geometry, pressure loss, species mixing, heat balance, instrument placement, independent review, restart, grid verification and screening. Here is a planning request for the mixing case:
 
 ```text
-Inspect [absolute STEP or mesh path] without starting Fluent. My target is [quantity,
-units, weighting and tolerance]. List unknowns, boundary roles and unit conversions.
-Check what this host has actually verified. Propose a steady v2 project, a mesh route,
-resource limits and stop criteria. Stop before creating a Run or requesting permissions.
+I need to choose a sampling station in a T-junction. Inspect [mesh path] and [inlet table].
+The main flow is along +x. Compare sections at [x coordinates and units], normal to +x.
+Verify coordinate units, port areas, fluid properties, species order and mass fractions.
+Calculate the expected fully mixed concentration from the two inlet mass flows, not the
+arithmetic mean of the inlet concentrations. Flag missing densities or incompatible units.
+
+At each station I need the forward mass-flux-weighted mean and standard deviation of
+[species] mass fraction, reverse flow, and the bias of a centerline sample. Find the first
+station where the coefficient of variation is below [limit] and stays below it downstream.
+If the mean approaches zero, report that the relative metric is undefined.
+
+Propose a steady v2 setup, mesh and wall treatment, equation and conservation limits,
+checkpoint window and resource budget [cores, RAM, time, disk]. Separate what this host
+can monitor online from what needs saved data. List assumptions and questions first.
+Stop before creating a Run, requesting a grant or starting Fluent.
 ```
 
 <a id="compare-designs"></a>

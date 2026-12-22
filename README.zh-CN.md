@@ -4,13 +4,13 @@
 
 **让 AI 规划 CFD 试验，用 Fluent 求解，再用保存的场数据核对结果。**
 
-[![Guardrails](https://github.com/1liuyue/omp-fluent-mcp-skills/actions/workflows/guardrails.yml/badge.svg)](https://github.com/1liuyue/omp-fluent-mcp-skills/actions/workflows/guardrails.yml) [![Python](https://img.shields.io/badge/Python-3.12–3.14-3776AB)](pyproject.toml) [![Fluent](https://img.shields.io/badge/Fluent-24.2%20SP0-DF9822)](docs/getting-started/01-project-config.md) [![MIT](https://img.shields.io/badge/License-MIT-19866F)](LICENSE)
+[![Guardrails](https://github.com/1liuyue/omp-fluent-mcp-skills/actions/workflows/guardrails.yml/badge.svg)](https://github.com/1liuyue/omp-fluent-mcp-skills/actions/workflows/guardrails.yml) [![Python](https://img.shields.io/badge/Python-3.12–3.14-3776AB)](pyproject.toml) [![Fluent](https://img.shields.io/badge/Fluent-24.2%20SP0-DF9822)](docs/getting-started/README.md#live) [![MIT](https://img.shields.io/badge/License-MIT-19866F)](LICENSE)
 
-[English](README.md) · [**安装与使用**](docs/getting-started/README.md) · [**可复制 Prompt**](docs/prompts/README.md) · [公开算例](demo/README.md) · [研究命令](docs/architecture/storage-and-saga.md)
+[English](README.md) · [**安装与使用**](docs/getting-started/README.md) · [**九份仿真任务书**](docs/prompts/README.md) · [公开算例](demo/README.md) · [研究命令](docs/architecture/storage-and-saga.md)
 
 <img src="docs/assets/omp-fluent-demo.zh-CN.gif" width="100%" alt="双入口 T 形流道：从多面体网格切换到 H₂O 质量分数，再沿下游移动切面，观察组分如何混合。" />
 
-<sub>同一份 21,447 单元稳态解。白线表示取样位置变化，不是流动随时间演化。[静态图与数据说明](demo/README.md#mixing)</sub>
+<sub>同一份 21,447 单元稳态解。白线沿下游移动，云图插值仅用于显示，不代表瞬态演化。[静态图与数据说明](demo/README.md#mixing)</sub>
 
 </div>
 
@@ -20,7 +20,8 @@
 | --- | --- | --- |
 | 一台普通电脑 | [跑 6 个离线演示](#offline) | 不需要，也不需要模型账号 |
 | 已有 Case/Data 或 Run 目录 | [检查文件配对、场覆盖和守恒证据](docs/prompts/README.md#offline) | 不需要 |
-| 图纸、STEP 或网格 | [确认流体域、单位和进出口](docs/prompts/README.md#geometry) | 检查不需要；Fluent 划分、转多面体和求解需要 |
+| 图纸或装配体 | [提取并核对流体域](docs/prompts/README.md#geometry) | 不需要 |
+| STEP 或网格 | [压降](docs/prompts/README.md#solve) · [混合](docs/prompts/README.md#mixing) · [温升](docs/prompts/README.md#thermal) | 规划不需要，Fluent 划分、转换和求解需要 |
 | 装有 Fluent 的工作站 | [先跑公开基准，再做自己的算例](#live) | 需要 |
 | 已完成的监控算例 | [做三网格、变工况或模型对照](#study) | 预览、复核不需要；新求解需要 |
 
@@ -29,7 +30,7 @@
 <a id="offline"></a>
 ## 先跑通离线示例
 
-不熟悉命令行？直接复制[安装 Prompt](docs/getting-started/01-project-config.md#install)。手动安装推荐 Python 3.12，与 CI 一致。已下载仓库就从根目录开始，跳过前两行；已有兼容的 `.venv` 不要覆盖。
+不熟悉命令行？直接复制[安装 Prompt](docs/getting-started/README.md#install)。手动安装推荐 Python 3.12，与 CI 一致。已下载仓库就从根目录开始，跳过前两行；已有兼容的 `.venv` 不要覆盖。
 
 **Windows · PowerShell**
 
@@ -58,17 +59,11 @@ python3.12 -m venv .venv
 
 看到 **`status: ok`、`case_count: 6`**，打开 `demo/.runs/tier-a/tier_a_summary.json`。其中有故意输入负体积等反例，正确拦截就是预期结果。未装 Fluent 时 `doctor` 显示 `DEGRADED` 不妨碍离线体验。这里没有启动求解器。
 
-## 让 AI 第一次调用工具
+## 让 AI 接手自己的算例
 
-按[客户端接入指南](docs/getting-started/02-omp-agent.md)添加 `omp-fluent`，刷新工具列表。只需支持本地 stdio MCP 的客户端，不要求先配三个模型。复制这段验证连接：
+按[接入与验收](docs/getting-started/README.md#connect)配置本地 stdio MCP，让助手实际读取 v2 规格和工程记忆。接着选一份[完整仿真任务书](docs/prompts/README.md)，把文件路径、工况、测量位置和判据一起交给它。第一次回复应区分已知输入、需确认的假设和缺项，先不启动 Fluent。
 
-```text
-只读测试 omp-fluent，不启动 Fluent，不修改文件。
-调用 env_probe()、api_discover(path="simulation_spec")，再用
-memory_query(mode="l1", stage="L2", query="y+") 查近壁要求。
-列出实际返回的证据、缺少的可选组件，以及我现在能离线完成哪些任务。
-如果工具没连上，请明确说明，不要根据文档猜测结果。
-```
+例如：[风机余压够不够](docs/prompts/README.md#solve) · [在哪里取样能代表平均浓度](docs/prompts/README.md#mixing) · [烟道测点偏差](docs/prompts/README.md#survey) · [已有解如何续算](docs/prompts/README.md#resume)
 
 <a id="live"></a>
 ## 第一次实算：先验证工作站
@@ -80,18 +75,11 @@ memory_query(mode="l1", stage="L2", query="y+") 查近壁要求。
 .\.venv\Scripts\python.exe demo/run_tier_b.py --dry-run
 ```
 
-1. [确认安装目录、真实 Build ID、Profile 与许可](docs/getting-started/01-project-config.md#live)。三维 STEP 还需 FreeCADCmd，Gmsh 路线另装 `meshing`。
+1. [确认安装目录、真实 Build ID、Profile 与许可](docs/getting-started/README.md#live)。三维 STEP 还需 FreeCADCmd，Gmsh 路线另装 `meshing`。
 2. [按 B01/B02 示例](demo/README.md#live)准备独立 Run。先审查并在终端逐项批准，再启动。不要把 `--dry-run` 或旧结果复核当作新实算。
 3. 核对 `solve/qualification.json` 和 `solve/final/reload-receipt.json`。检查最终设置、停止原因、残差、守恒与工程量窗口。`completed` 只代表事务完成，`EVIDENCE-COMPLETE` 也不等于 `Physical PASS`。
 
-换成自己的项目时，先给 AI 明确的停止点：
-
-```text
-只做方案：输入【STEP 或网格绝对路径】，目标【物理量、单位、加权方式和容差】。
-请检查单位、边界角色和主机实测能力，列出缺失的物性、工况与假设。
-给出稳态 v2 规格草案、网格路线、资源上限和收敛条件。
-先等我确认；不新建 Run、不申请授权、不启动 Fluent。
-```
+[自己的项目：登记源文件 → 冻结规格 → 审批 → 提交 Worker](docs/getting-started/README.md#run) · [验收与故障处置](docs/getting-started/README.md#results)
 
 <a id="study"></a>
 ## 从一个算例到一组可比较的试验
@@ -106,7 +94,7 @@ memory_query(mode="l1", stage="L2", query="y+") 查近壁要求。
 | 客户端退出后还在算吗？ | [独立 Worker](docs/getting-started/README.md#worker) → `solve_monitor` | 看最新实测步号；心跳不代表迭代推进 |
 | 长任务达标了吗？ | `study endurance` | 有效计算时长、资源和物理收敛分别判定 |
 
-[看真实四工况对比图](demo/README.md#study) · [复制研究 Prompt](docs/prompts/README.md#study) · [从新建项目到恢复中断](docs/getting-started/README.md#run)
+[看真实四工况对比图](demo/README.md#study) · [三网格验证](docs/prompts/README.md#study) · [多负荷筛选](docs/prompts/README.md#screening)
 
 ## 参考资料
 

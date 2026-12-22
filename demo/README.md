@@ -1,6 +1,6 @@
 # 公开示例：先看输出，再决定是否实算
 
-[首页](../README.zh-CN.md) · [安装](../docs/getting-started/01-project-config.md) · [任务 Prompt](../docs/prompts/README.md) · [研究预览](#preview) · [实机 B01/B02](#live)
+[首页](../README.zh-CN.md) · [安装](../docs/getting-started/README.md#install) · [任务 Prompt](../docs/prompts/README.md) · [研究预览](#preview) · [实机 B01/B02](#live)
 
 以下从仓库根目录运行。每个新 PowerShell 终端先执行：
 
@@ -52,7 +52,7 @@ $project = Split-Path -Parent (Split-Path -Parent $exampleRun)
 <a id="live"></a>
 ## Tier B · 在 Fluent 工作站上做资格验证
 
-先完成[依赖、Profile 与许可核对](../docs/getting-started/01-project-config.md#live)。脚本名中的 Tier B 指基准集，不等于命令一定会启动 Fluent。
+先完成[依赖、Profile 与许可核对](../docs/getting-started/README.md#live)。脚本名中的 Tier B 指基准集，不等于命令一定会启动 Fluent。
 
 | 操作 | 真实行为 |
 | --- | --- |
@@ -100,9 +100,11 @@ Get-Content -Raw -Encoding UTF8 (Join-Path $run 'solve/qualification.json')
 
 ![T 形流道中心面和下游截面的水质量分数，统一使用 0 到 1 的色标](../docs/assets/mixing-section.png)
 
-**Steady T-junction · H₂O mass fraction, 0–1.** The cursor marks a spatial section of one saved solution, not elapsed time. The upper view cuts the center plane; the square shows the local transverse section.
+**Steady T-junction · H₂O mass fraction, 0–1.** The cursor marks a spatial section of one saved solution, not elapsed time. The static image shows the center plane. In the animation the square shows a transverse section. Interpolation is for display only.
 
-首页使用独立公开回归 `trial-run-7b0d78fb6bb8`，并非 B02 默认网格。三维单流体、等温非反应混合，主入口 0.4 m/s、支入口 1.2 m/s，SST k-ω，湍流 Schmidt 数 0.7。Gmsh 生成后在 Fluent 转多面体，最终 21,447 个单元。第 58 步停止，终解重载。图像按原始单元值着色，截面沿 x 方向移动；每帧来自同一组已核对摘要的 `final.cas.h5` 和 `final.dat.h5`。颜色表示质量分数而非温度，局部场图不代替通量积分。
+首页使用独立公开回归 `trial-run-7b0d78fb6bb8`，并非 B02 默认网格。三维单流体、等温非反应混合，主入口 0.4 m/s、支入口 1.2 m/s，SST k-ω，湍流 Schmidt 数 0.7。Gmsh 生成后在 Fluent 转多面体，最终 21,447 个单元。第 58 步停止，终解重载。每帧来自同一组已核对摘要的 `final.cas.h5` 和 `final.dat.h5`。
+
+左侧中心面和右侧横截面都将相邻单元的 H₂O 质量分数平均到共享节点，再在切面内线性插值并对流体区标量做高斯平滑（σ = 1.4 mm），使用固定的 0–1 色标。白线从 x = 260 mm 移至 580 mm。平滑仅用于显示，不改变网格分辨率；极值、守恒和均匀度仍以原始数据为准，不能从 GIF 取色反算。[按同一取样思路编写任务书](../docs/prompts/README.md#mixing)。
 
 <a id="study"></a>
 ## 读一张研究图：哪些点可以比较？
