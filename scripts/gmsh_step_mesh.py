@@ -27,7 +27,7 @@ def build_plan(args: argparse.Namespace) -> dict[str, Any]:
             "total_thickness": args.total_thickness,
             "open_faces": args.open_faces,
         },
-        "next_step": "Run scripts/fluent_poly_ingest.py to convert tet/prism domain to polyhedra in Fluent.",
+        "next_step": "Use omp-fluent mesh-build <run_dir> with a frozen gmsh-hxt-bl-poly recipe.",
     }
 
 
@@ -57,56 +57,7 @@ def main(argv: list[str] | None = None) -> int:
         print(json.dumps({"status": "dry_run", "plan": plan}, indent=2, ensure_ascii=False))
         return 0
 
-    step_file = Path(args.step).resolve()
-    if not step_file.is_file():
-        print(json.dumps({"status": "error", "error_code": "step_not_found", "path": str(step_file)}), file=sys.stderr)
-        return 2
-
-    try:
-        import gmsh  # type: ignore[import-not-found]
-    except ImportError:
-        print(
-            json.dumps(
-                {
-                    "status": "unavailable",
-                    "error_code": "gmsh_not_installed",
-                    "message": "Install gmsh in an isolated OMP_GMSH_PYTHON environment to run gmsh-hxt-bl-poly.",
-                    "plan": plan,
-                },
-                indent=2,
-            ),
-            file=sys.stderr,
-        )
-        return 3
-
-    out_path = Path(args.out).resolve()
-    out_path.parent.mkdir(parents=True, exist_ok=True)
-    gmsh.initialize()
-    try:
-        gmsh.model.add("omp_fluid_domain")
-        gmsh.model.occ.importShapes(str(step_file))
-        gmsh.model.occ.synchronize()
-        gmsh.option.setNumber("Mesh.Algorithm3D", 10)  # HXT
-        gmsh.option.setNumber("Mesh.CharacteristicLengthMin", args.lc_min)
-        gmsh.option.setNumber("Mesh.CharacteristicLengthMax", args.lc_max)
-        if not args.no_bl:
-            all_surfaces = [tag for _dim, tag in gmsh.model.getEntities(dim=2)]
-            open_set = set(args.open_faces or [])
-            wall_surfaces = [t for t in all_surfaces if t not in open_set]
-            f_bl = gmsh.model.mesh.field.add("BoundaryLayer")
-            gmsh.model.mesh.field.setNumber(f_bl, "Size", args.h0)
-            gmsh.model.mesh.field.setNumber(f_bl, "Ratio", args.growth)
-            gmsh.model.mesh.field.setNumber(f_bl, "Thickness", args.total_thickness)
-            if wall_surfaces:
-                gmsh.model.mesh.field.setNumbers(f_bl, "SurfacesList", wall_surfaces)
-            gmsh.model.mesh.field.setAsBoundaryLayer(f_bl)
-        gmsh.model.mesh.generate(3)
-        gmsh.write(str(out_path))
-    finally:
-        gmsh.finalize()
-
-    print(json.dumps({"status": "ok", "out_mesh": str(out_path), "plan": plan}, indent=2, ensure_ascii=False))
-    return 0
+    parser.error('Use omp-fluent mesh-build <run_dir> for 3D prism extrusion, HXT and verified Fluent conversion')
 
 
 if __name__ == "__main__":

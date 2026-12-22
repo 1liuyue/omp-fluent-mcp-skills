@@ -22,6 +22,7 @@ from omp_platform.project import (
     promote_geometry,
     register_input_file,
 )
+from omp_platform.project.manager import init_run_at_path
 from omp_platform.security import OobAuthError, verify_oob_approval
 from omp_platform.store import RunStore, RunStoreError
 from omp_platform.verdicts import MECHANICAL_MAX_VERDICT, Verdict
@@ -121,7 +122,7 @@ def run_walk_m0(run_dir: Path) -> dict[str, object]:
     conn = srv.call_tool("connect", {})
     before = srv.backend.read_state()
     srv.call_tool("set_workflow_phase", {"run_dir": str(run_dir), "layer": "solve"})
-    patch = {"inlet_velocity_m_s": 2.5, "iterations": 10}
+    patch = {"boundary": "inlet", "velocity_m_s": 2.5, "iterations": 10}
     preview = srv.call_tool("cfd_transaction", {"run_dir": str(run_dir), "dry_run": True, "patch": patch})
     tx_res = srv.call_tool(
         "cfd_transaction",
@@ -153,6 +154,44 @@ def run_walk_m0(run_dir: Path) -> dict[str, object]:
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="omp-fluent", description="OMP Fluent unified CLI (v4.2).")
     sub = parser.add_subparsers(dest="command", required=True)
+    study = sub.add_parser('study', help='Freeze, dispatch or rebuild an isolated design matrix')
+    study.add_argument('action', choices=['preview', 'create', 'propose', 'run', 'report', 'feedback', 'models', 'diagnose',
+                                          'plan-experiments', 'compare-sections', 'endurance'])
+    study.add_argument('path', type=Path, help='Project on preview/create; otherwise the study control run')
+    study.add_argument('--plan', type=Path)
+    study.add_argument('--point', help='Only propose or dispatch this design point')
+    study.add_argument('--resume', action='store_true', help='Explicitly continue a reconciled checkpoint')
+    study.add_argument('--plot', action='store_true', help='Render verified comparative plots with report')
+    study.add_argument('--compare-control', type=Path, help='Paired section control or matched model study')
+
+    features = sub.add_parser('geometry-features', help='Inspect one STEP fluid solid with headless FreeCAD.')
+    features.add_argument('step', type=Path)
+    features.add_argument('--selectors', type=Path, help='JSON object of named port constraints in solver SI coordinates')
+    features.add_argument('--config-path', type=Path)
+    feedback = sub.add_parser('mesh-feedback', help='Read-only low-Re first-layer advice from verified wall fields.')
+    feedback.add_argument('run_dir', type=Path)
+    feedback.add_argument('--target-p95', type=float, required=True)
+    feedback.add_argument('--heights', type=Path, help='JSON object mapping wall roles to first heights in metres')
+    feedback.add_argument('--remaining-attempts', type=int, required=True)
+    feedback.add_argument('--max-cells', type=int, required=True)
+
+    mesh = sub.add_parser('mesh-build', help='Preview or submit the frozen mesh transaction')
+    mesh.add_argument('run_dir',type=Path)
+    mesh.add_argument('--preview-sha256')
+    mesh.add_argument('--key')
+    derive = sub.add_parser('mesh-derive', help='Create an unapproved child from a verified wall trial')
+    derive.add_argument('run_dir',type=Path)
+    derive.add_argument('child_id')
+    derive.add_argument('--field')
+    derive.add_argument('--method',choices=['gmsh-hxt-bl-poly','fluent-watertight-polyhexcore'])
+    derive.add_argument('--axis',nargs=3,type=float)
+    compare = sub.add_parser('mesh-compare',help='Compare verified trials with identical physics')
+    compare.add_argument('runs',nargs=2,type=Path)
+    estimate = sub.add_parser('mesh-estimate',help='Observed same-host resource envelope')
+    estimate.add_argument('runs',nargs='+',type=Path)
+    estimate.add_argument('--cells',type=int,required=True)
+    layers = sub.add_parser('mesh-layers',help='Design bounded prism stack from SI flow scales')
+    layers.add_argument('config',type=Path)
 
     p_doc = sub.add_parser("doctor", help="Check runtime environment and optional external adapters.")
     p_doc.add_argument("--json", action="store_true", dest="as_json")
@@ -347,6 +386,61 @@ def main(argv: Sequence[str] | None = None) -> int:
         except Exception:  # noqa: BLE001
             pass
     args = build_parser().parse_args(argv)
+    if args.command == 'study':
+        from .study import command
+        try:
+            result = command(args)
+        except (ValueError, KeyError, TypeError, OSError, RunStoreError, ProjectError, ImportError) as exc:
+            result = dict(status='blocked', reason=str(exc))
+        _emit_json(result)
+        return 0 if result['status'] == 'ok' else 2
+    if args.command in ('mesh-build','mesh-derive','mesh-compare','mesh-estimate','mesh-layers'):
+        from omp_platform.meshing.refinement import compare_trials, resource_envelope
+        from omp_platform.meshing.feedback import design_boundary_layer
+        try:
+            if args.command=='mesh-layers':
+                result=design_boundary_layer(**json.loads(args.config.read_bytes()))
+            elif args.command=='mesh-estimate':
+                result=resource_envelope(args.runs,args.cells)
+            elif args.command=='mesh-compare':
+                result=compare_trials(*(RunStore(p) for p in args.runs))
+            else:
+                run=args.run_dir.resolve(strict=True)
+                if run.parent.name!='runs':
+                    raise ValueError('project run required')
+                if args.command=='mesh-derive':
+                    result=init_project_run(run.parent.parent,decision='Verified mesh feedback',run_id=args.child_id,
+                        from_parent=run.name,parent_checkpoint_rel='solve/final/final.dat.h5',remesh=True,
+                        refinement_field=args.field,mesh_method=args.method,flow_axis=args.axis)
+                else:
+                    server=OmpMcpServer(backend_mode='pyfluent',allowed_roots=[run.parent.parent])
+                    if bool(args.key)!=bool(args.preview_sha256):
+                        raise ValueError('commit requires both --key and --preview-sha256')
+                    phase=server.call_tool('set_workflow_phase',dict(run_dir=str(run),layer='mesh'))
+                    if phase['status']!='ok':
+                        raise ValueError(phase)
+                    result=server.call_tool('cfd_transaction',dict(run_dir=str(run),patch={'build_mesh':True},
+                        dry_run=not args.key,idempotency_key=args.key,preview_sha256=args.preview_sha256))
+        except (ValueError,KeyError,OSError,TypeError,RunStoreError,ProjectError) as exc:
+            result=dict(status='blocked',reason=str(exc))
+        _emit_json(result)
+        return 0 if result['status'] in ('ok','preview','committed','advisory','compared') else 2
+    if args.command in ('geometry-features', 'mesh-feedback'):
+        from omp_platform.geometry.features import inspect_fluid
+        from omp_platform.meshing.feedback import wall_feedback
+        try:
+            if args.command == 'geometry-features':
+                executable = load_config(args.config_path).freecad_exe or shutil.which('freecadcmd')
+                selectors = json.loads(args.selectors.read_bytes()) if args.selectors else {}
+                result = inspect_fluid(args.step, executable, selectors)
+            else:
+                heights = json.loads(args.heights.read_bytes()) if args.heights else {}
+                result = wall_feedback(RunStore(args.run_dir), target=args.target_p95, heights=heights,
+                                       remaining_attempts=args.remaining_attempts, max_cells=args.max_cells)
+        except (ValueError, KeyError, OSError, TypeError, RunStoreError) as exc:
+            result = {'status':'blocked', 'reason':str(exc)}
+        _emit_json(result)
+        return 0 if result['status'] in {'matched','advisory','not_applicable'} else 2
     if args.command == "doctor":
         rep = run_doctor(config_path=args.config_path)
         print(json.dumps(rep, ensure_ascii=False, indent=2))
@@ -411,7 +505,8 @@ def main(argv: Sequence[str] | None = None) -> int:
             if args.run_dir is None:
                 print(json.dumps({"status": "error", "error_code": "missing_run_dir"}), file=sys.stderr)
                 return 2
-            meta = RunStore(args.run_dir).init_run(decision=args.decision, run_id=args.run_id)
+            meta = init_run_at_path(args.run_dir, decision=args.decision, run_id=args.run_id,
+                                    from_parent=args.from_parent, parent_checkpoint_rel=args.parent_checkpoint)["run_meta"]
             print(json.dumps(meta, ensure_ascii=False, indent=2))
             return 0
         if args.command == "promote-geometry":

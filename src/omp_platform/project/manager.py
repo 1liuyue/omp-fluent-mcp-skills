@@ -201,6 +201,8 @@ def verify_inputs_integrity(project_dir: str | Path) -> dict[str, Any]:
     missing: list[str] = []
 
     for entry in entries:
+        if not isinstance(entry, dict) or not entry.get("rel_path") or not entry.get("sha256"):
+            raise ProjectError("corrupt_input_manifest", "Each input needs a relative path and SHA-256")
         rel = str(entry["rel_path"])
         expected = str(entry["sha256"])
         try:
@@ -344,22 +346,63 @@ def _resolve_parent_checkpoint(parent_dir: Path, parent_checkpoint_rel: str | No
             raise ProjectError("invalid_parent_checkpoint", f"Parent checkpoint is not a file: {ckpt}")
         return ckpt.relative_to(parent_dir).as_posix(), sha256_file(ckpt)
 
-    # Auto-discover latest final artifact or checkpoint in parent run
+    # Never accidentally select a newer JSON receipt as the restart data.
     for subdir in (parent_dir / "solve" / "final", parent_dir / "solve" / "checkpoints"):
-        if subdir.is_dir():
-            candidates = sorted(
-                (p for p in subdir.iterdir() if p.is_file()),
-                key=lambda p: (p.stat().st_mtime, p.name),
-                reverse=True,
-            )
-            if candidates:
-                chosen = candidates[0]
-                return chosen.relative_to(parent_dir).as_posix(), sha256_file(chosen)
+        candidates = [p for p in subdir.glob("*.dat.h5") if p.is_file()]
+        if candidates:
+            chosen = max(candidates, key=lambda p: (p.stat().st_mtime, p.name))
+            return _resolve_parent_checkpoint(parent_dir, chosen.relative_to(parent_dir).as_posix())
 
     raise ProjectError(
         "parent_checkpoint_missing",
         f"No checkpoint or final artifact found in parent run {parent_dir.name}; pass parent_checkpoint_rel explicitly.",
     )
+
+
+def init_run_at_path(
+    run_dir: str | Path, *, decision: str, run_id: str | None = None,
+    from_parent: str | None = None, parent_checkpoint_rel: str | None = None,
+    parent_checkpoint_sha256: str | None = None,
+) -> dict[str, Any]:
+    """Route both positional CLI and MCP paths through the project lifecycle."""
+    target = Path(run_dir).resolve()
+    if target.parent.name == "runs":
+        if run_id is not None and run_id != target.name:
+            raise ProjectError("run_id_mismatch", "Project run_id must match its directory name")
+        return init_project_run(target.parent.parent, decision=decision, run_id=target.name,
+                                from_parent=from_parent, parent_checkpoint_rel=parent_checkpoint_rel,
+                                parent_checkpoint_sha256=parent_checkpoint_sha256)
+    if from_parent or parent_checkpoint_rel or parent_checkpoint_sha256:
+        raise ProjectError("project_required", "Branching requires a project runs/<run_id> directory")
+    meta = RunStore(target).init_run(decision=decision, run_id=run_id)
+    return {"status": "ok", "run_dir": str(target), "run_meta": meta, "project_bound": False}
+
+
+def _manifest_digest(project: Path) -> str:
+    path = resolve_confined_path(project / "inputs" / "input_manifest.json", [project])
+    if not path.is_file():
+        raise ProjectError("input_manifest_missing", "Project input manifest is missing")
+    digest = sha256_file(path)
+    if verify_inputs_integrity(project)["verdict"] == Verdict.FAIL.value or sha256_file(path) != digest:
+        raise ProjectError("input_drift", "Registered input or manifest changed; verify project inputs")
+    return digest
+
+
+def verify_live_project(store: RunStore, integrity: dict[str, Any]) -> None:
+    """Live writes require a project-bound, intact snapshot, even after a restart."""
+    root = store.run_dir.parent.parent
+    if not integrity["ok"]:
+        raise ProjectError(integrity["error_code"], integrity["reason"])
+    if (store.run_dir.parent.name != "runs" or not integrity["anchored"]
+            or not integrity.get("input_manifest_sha256") or not integrity.get("spec")
+            or not store.get_kv("spec_snapshot_sha256")
+            or not store.get_run_meta(flush_projections=False)["spec_sha256"]):
+        raise ProjectError("project_spec_required", "Create a project run with frozen inputs before live writes")
+    source = resolve_confined_path(root / "project.json", [root])
+    if not source.is_file() or sha256_file(source) != integrity["spec_sha256"]:
+        raise ProjectError("spec_drift", "Project specification changed; create a new run")
+    if _manifest_digest(root) != integrity["input_manifest_sha256"]:
+        raise ProjectError("input_drift", "Input manifest changed; create a new run")
 
 
 def init_project_run(
@@ -369,25 +412,38 @@ def init_project_run(
     run_id: str | None = None,
     from_parent: str | None = None,
     parent_checkpoint_rel: str | None = None,
+    parent_checkpoint_sha256: str | None = None,
+    remesh: bool = False,
+    refinement_field: str | None = None,
+    mesh_method: str | None = None,
+    flow_axis: list[float] | None = None,
+    study_point: dict | None = None,
 ) -> dict[str, Any]:
     """Initialize a staged run inside `project_dir/runs/<run_id>` with frozen spec snapshot and optional Run DAG lineage."""
     proj = Path(project_dir).resolve()
-    runs_root = proj / "runs"
-    runs_root.mkdir(parents=True, exist_ok=True)
+    runs_root = resolve_confined_path(proj / "runs", [proj])
 
     rid = run_id if run_id is not None else f"run-{datetime.now(timezone.utc).strftime('%Y%m%dT%H%M%SZ')}"
     if not _RUN_ID_RE.match(rid) or ".." in rid:
         raise ProjectError("invalid_run_id", f"Invalid run_id: {rid!r}")
 
-    run_dir = runs_root / rid
-    if (run_dir / ".evidence" / "state.db").is_file():
-        raise ProjectError("run_exists", f"Run already initialized: {run_dir}")
+    run_dir = resolve_confined_path(runs_root / rid, [proj])
+    if run_dir.exists() and (not run_dir.is_dir() or any(run_dir.iterdir())):
+        raise ProjectError("run_exists", f"Project run directory must be empty: {run_dir}")
+    project_json = resolve_confined_path(proj / "project.json", [proj])
+    if not project_json.is_file():
+        raise ProjectError("project_spec_missing", "Project requires project.json")
+    manifest_digest = _manifest_digest(proj)
+    if not from_parent and (parent_checkpoint_rel or parent_checkpoint_sha256):
+        raise ProjectError("parent_required", "A checkpoint requires a parent run")
 
     parent_run_id: str | None = None
     parent_ckpt_sha256: str | None = None
     parent_ckpt_used: str | None = None
     if from_parent:
-        parent_dir = (runs_root / from_parent).resolve()
+        if not _RUN_ID_RE.fullmatch(from_parent) or ".." in from_parent:
+            raise ProjectError("invalid_parent_run", "Invalid parent run ID")
+        parent_dir = runs_root / from_parent
         try:
             parent_dir = resolve_confined_path(parent_dir, [runs_root], must_exist=True)
         except PathSecurityError as exc:
@@ -397,18 +453,34 @@ def init_project_run(
         parent_meta = RunStore(parent_dir).get_run_meta()
         parent_run_id = str(parent_meta["run_id"])
         parent_ckpt_used, parent_ckpt_sha256 = _resolve_parent_checkpoint(parent_dir, parent_checkpoint_rel)
+        if parent_checkpoint_sha256 is not None and parent_checkpoint_sha256 != parent_ckpt_sha256:
+            raise ProjectError("parent_checkpoint_mismatch", "Parent checkpoint does not match requested SHA-256")
 
+    derivation = None
+    if remesh:
+        from ..meshing.refinement import feedback_plan
+        if not from_parent or parent_ckpt_used != 'solve/final/final.dat.h5':
+            raise ProjectError('verified_parent_required','Remesh requires registered final data')
+        parent = RunStore(parent_dir)
+        verify_live_project(parent,parent.verify_spec_snapshot_integrity())
+        derivation = feedback_plan(parent,refinement_field,method=mesh_method,axis=flow_axis)
+        if derivation['data_sha256'] != parent_ckpt_sha256:
+            raise ProjectError('parent_checkpoint_mismatch','Verified parent data changed')
+    # A snapshot alone is not runnable: both anchors are committed together by init_run.
+    if study_point and (derivation or study_point.get('parent_id') != parent_run_id or
+                        study_point.get('data_sha256') != parent_ckpt_sha256):
+        raise ProjectError('study_parent_mismatch', 'Design point and parent evidence disagree')
+    snap = freeze_spec_snapshot(project_json,run_dir,input_manifest_sha256=manifest_digest,
+                                mesh_derivation=derivation, study_point=study_point)
     store = RunStore(run_dir)
     meta = store.init_run(
         decision=decision,
         run_id=rid,
         parent_run_id=parent_run_id,
         parent_checkpoint_sha256=parent_ckpt_sha256,
+        spec_sha256=snap["spec_sha256"],
+        snapshot_file_sha256=snap["snapshot_file_sha256"],
     )
-    project_json = proj / "project.json"
-    if project_json.is_file():
-        freeze_spec_snapshot(project_json, run_dir)
-        meta = store.get_run_meta()
     index_path = rebuild_runs_index(proj)
 
     return {
@@ -416,6 +488,8 @@ def init_project_run(
         "run_dir": str(run_dir),
         "run_meta": meta,
         "parent_checkpoint_rel": parent_ckpt_used,
+        "project_bound": True,
+        "physical_sha256": snap["physical_sha256"],
         "runs_index": str(index_path),
     }
 

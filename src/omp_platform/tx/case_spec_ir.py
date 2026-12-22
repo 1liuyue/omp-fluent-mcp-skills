@@ -44,7 +44,10 @@ def is_finite_number(value: Any) -> bool:
     """Return True iff value is a finite int/float (excluding bool)."""
     if isinstance(value, bool) or not isinstance(value, (int, float)):
         return False
-    return math.isfinite(float(value))
+    try:
+        return math.isfinite(float(value))
+    except OverflowError:
+        return False
 
 
 def scan_non_finite(obj: Any, prefix: str = "") -> list[str]:
@@ -131,10 +134,22 @@ class CaseSpecIR:
         if not isinstance(spec, dict):
             raise ValueError("spec must be a dict or CaseSpecIR")
 
-        fluid_raw = spec.get("fluid") if isinstance(spec.get("fluid"), dict) else {}
-        regime_raw = spec.get("regime") if isinstance(spec.get("regime"), dict) else {}
-        tol_raw = spec.get("tolerances") if isinstance(spec.get("tolerances"), dict) else {}
-        op_raw = spec.get("operating_point") if isinstance(spec.get("operating_point"), dict) else {}
+        for section in ("fluid", "regime", "tolerances", "operating_point"):
+            if section in spec and not isinstance(spec[section], dict):
+                raise ValueError(f"{section} must be an object")
+        for key, value in spec.get("regime", {}).items():
+            if key in RegimeSpec.__dataclass_fields__ and not isinstance(value, bool):
+                raise ValueError(f"regime.{key} must be boolean")
+        for key, value in spec.get("tolerances", {}).items():
+            if key in TolerancesSpec.__dataclass_fields__:
+                if value is None and key not in {"mass_flow_rel_tol", "heat_load_rel_tol"}:
+                    continue
+                if not is_finite_number(value) or value < 0:
+                    raise ValueError(f"tolerances.{key} must be finite and non-negative")
+        fluid_raw = spec.get("fluid", {})
+        regime_raw = spec.get("regime", {})
+        tol_raw = spec.get("tolerances", {})
+        op_raw = spec.get("operating_point", {})
 
         raw_mdot = spec.get("target_mass_flow_kg_s")
         if raw_mdot is None:
@@ -158,6 +173,9 @@ class CaseSpecIR:
             "heated_boundary",
         }
         extras = {k: v for k, v in spec.items() if k not in known_keys}
+        if spec.get('schema_version') == 2:
+            extras['material_spec'] = fluid_raw
+            extras['balance_limits'] = tol_raw
 
         return cls(
             fluid=FluidSpec(
@@ -222,18 +240,19 @@ class CompiledTransactionPlan:
     ops: list[PatchOp]
     expected_readback: dict[str, Any]
     precheck: dict[str, Any]
-    unsupported_for_live_pyfluent: list[str]
+    boundary_areas: dict[str, float]
+    context: dict[str, Any] = field(default_factory=dict)
 
     def to_summary_dict(self) -> dict[str, Any]:
         return {
             "compiled_ops": [op.to_dict() for op in self.ops],
             "expected_readback": dict(self.expected_readback),
             "precheck": self.precheck,
-            "unsupported_for_live_pyfluent": list(self.unsupported_for_live_pyfluent),
+            "boundary_areas": dict(self.boundary_areas),
         }
 
 
-def compile_patch_ops(patch: dict[str, Any], *, strict_live_keys: bool = False) -> list[PatchOp]:
+def compile_patch_ops(patch: dict[str, Any]) -> list[PatchOp]:
     """Validate and compile a patch dict into deterministically ordered PatchOps.
 
     Execution order invariant:
@@ -246,8 +265,17 @@ def compile_patch_ops(patch: dict[str, Any], *, strict_live_keys: bool = False) 
         raise ValueError("patch must be a dictionary")
 
     unsupported = sorted(set(patch.keys()) - LIVE_PYFLUENT_PATCH_KEYS)
-    if strict_live_keys and unsupported:
+    if unsupported:
         raise ValueError(f"unsupported_patch_keys: {unsupported}")
+    for key in ("boundary", "thermal_boundary"):
+        if key in patch and (not isinstance(patch[key], str) or not patch[key].strip()):
+            raise ValueError(f"{key} must be a non-empty string")
+    if "thermal_boundary" in patch and "heat_flux_w_m2" not in patch:
+        raise ValueError("thermal_boundary requires heat_flux_w_m2")
+    if "boundary" in patch and not ({"mass_flow_kg_s", "velocity_m_s"} & patch.keys()) and (
+        "heat_flux_w_m2" not in patch or "thermal_boundary" in patch
+    ):
+        raise ValueError("boundary requires an inlet condition or wall heat flux")
 
     ops: list[PatchOp] = []
     boundary = _opt_str(patch.get("boundary"))
@@ -262,7 +290,8 @@ def compile_patch_ops(patch: dict[str, Any], *, strict_live_keys: bool = False) 
         tm = str(patch["turbulence_model"]).strip().lower()
         if tm not in CANONICAL_TURBULENCE_MODELS:
             raise ValueError(f"Unsupported turbulence_model: {tm!r}")
-        ops.append(PatchOp(op_type="setup_turbulence", order=15, params={"model": tm}))
+        model = "sst-k-omega" if tm == "k-omega-sst" else tm
+        ops.append(PatchOp(op_type="setup_turbulence", order=15, params={"model": model}))
 
     if "velocity_m_s" in patch and "mass_flow_kg_s" in patch:
         raise ValueError("Cannot specify both 'velocity_m_s' and 'mass_flow_kg_s' in the same patch")
@@ -310,14 +339,13 @@ def compile_patch_ops(patch: dict[str, Any], *, strict_live_keys: bool = False) 
         )
 
     if "iterations" in patch:
-        if isinstance(patch["iterations"], bool):
-            raise ValueError("iterations must be an integer >= 0")
-        iters = int(patch["iterations"])
-        if iters < 0:
-            raise ValueError("iterations must be >= 0")
-        if iters > 0:
-            ops.append(PatchOp(op_type="run_iterations", order=30, params={"iterations": iters}))
+        iters = patch["iterations"]
+        if type(iters) is not int or iters <= 0:
+            raise ValueError("iterations must be a positive integer")
+        ops.append(PatchOp(op_type="run_iterations", order=30, params={"iterations": iters}))
 
+    if not ops:
+        raise ValueError("patch must contain a solver operation")
     ops.sort(key=lambda op: (op.order, op.op_type, op.boundary or ""))
     return ops
 
@@ -377,6 +405,7 @@ def evaluate_precheck(
                 "repair": repair,
             }
         )
+        return {"overall_verdict": Verdict.BLOCKED.value, "checks": checks, "repairs": repairs}
 
     if target_mdot is not None and direct_mdot is not None:
         if not is_finite_number(target_mdot) or float(target_mdot) <= 0:
@@ -459,7 +488,7 @@ def evaluate_precheck(
                     "boundary": inlet_name,
                     "reason": (
                         "Frozen spec requires inlet mass-flow verification; provide positive boundary_areas "
-                        "or cache them via mesh_audit before applying velocity_m_s."
+                        "or register them in a mesh transaction before applying velocity_m_s."
                     ),
                 }
                 repairs.append(repair)
@@ -555,7 +584,7 @@ def evaluate_precheck(
                         "boundary": thermal_boundary,
                         "reason": (
                             "Frozen spec requires thermal heat-load verification; provide positive boundary_areas "
-                            "or cache them via mesh_audit before applying heat_flux_w_m2."
+                            "or register them in a mesh transaction before applying heat_flux_w_m2."
                         ),
                     }
                     repairs.append(repair)
@@ -682,28 +711,135 @@ def compile_transaction_plan(
     *,
     boundary_areas: dict[str, float] | None = None,
     strict_missing_areas: bool = False,
+    registered_source: str | None = None,
 ) -> CompiledTransactionPlan:
-    """Single compilation entry point producing precheck, ordered ops, and expected readback."""
+    """Compile once per request. A blocked physical precheck never carries executable ops."""
     spec_ir = CaseSpecIR.from_raw(spec)
-    precheck = evaluate_precheck(
-        spec_ir,
-        patch,
-        boundary_areas=boundary_areas,
-        strict_missing_areas=strict_missing_areas,
-    )
-    unsupported = sorted(set(patch.keys()) - LIVE_PYFLUENT_PATCH_KEYS)
-    ops: list[PatchOp] = []
-    if precheck["overall_verdict"] != Verdict.BLOCKED.value:
-        try:
-            ops = compile_patch_ops(patch, strict_live_keys=False)
-        except ValueError:
-            ops = []
-
-    return CompiledTransactionPlan(
-        spec_ir=spec_ir,
-        normalized_patch=dict(patch),
-        ops=ops,
-        expected_readback=dict(patch),
-        precheck=precheck,
-        unsupported_for_live_pyfluent=unsupported,
-    )
+    if not isinstance(patch, dict):
+        raise ValueError("patch must be an object")
+    if boundary_areas is not None and not isinstance(boundary_areas, dict):
+        raise ValueError("boundary_areas must be an object")
+    areas = {}
+    for name, value in (boundary_areas or {}).items():
+        if not isinstance(name, str) or not name.strip() or not is_finite_number(value) or value <= 0:
+            raise ValueError(f"boundary_areas.{name} requires a positive finite area in m²")
+        areas[name] = float(value)
+    if patch.keys() == {'build_mesh'}:
+        if patch['build_mesh'] is not True or not registered_source or not spec_ir.extras.get('mesh') or areas:
+            raise ValueError('build_mesh requires the frozen recipe and registered input only')
+        cfg = spec_ir.extras
+        params = dict(recipe=cfg['mesh'], source_path=registered_source, sha256=cfg['source']['sha256'],
+                      zones={r:b['zone'] for r,b in cfg['bindings'].items()},
+                      kinds={r:b['kind'] for r,b in cfg['boundaries'].items()},region=next(iter(cfg['regions'])))
+        return CompiledTransactionPlan(spec_ir, patch, [PatchOp('build_mesh',0,params)],
+                                       {'input_sha256':params['sha256']}, evaluate_precheck(spec_ir,{}), {})
+    if spec_ir.extras.get('mesh') and patch.keys() not in ({'solve_spec'},{'load_source'}):
+        raise ValueError('generated mesh areas and physics require a fresh run')
+    if patch.keys() == {"register_boundary_areas"}:
+        if patch["register_boundary_areas"] is not True or not areas:
+            raise ValueError("register_boundary_areas requires true and non-empty boundary_areas in m²")
+        bindings = spec_ir.extras.get("bindings")
+        if bindings and areas.keys() - {b["zone"] for b in bindings.values()}:
+            raise ValueError("boundary_areas includes a zone outside the frozen bindings")
+        op = PatchOp("register_boundary_areas", 0, {"boundary_areas": areas})
+        return CompiledTransactionPlan(spec_ir, patch, [op], {"boundary_areas": areas},
+                                       evaluate_precheck(spec_ir, {}), areas)
+    if patch.keys() == {"recovery"}:
+        request = patch["recovery"]
+        allowed = {"symptom", "current_residual", "proposed_changes", "proposed_action"}
+        if (not isinstance(request, dict) or request.keys() - allowed
+                or not isinstance(request.get("symptom"), str) or not request["symptom"].strip()
+                or not is_finite_number(request.get("current_residual"))
+                or not isinstance(request.get("proposed_action", ""), str)):
+            raise ValueError("recovery requires symptom, finite current_residual and proposed_changes")
+        changes = request.get("proposed_changes")
+        if not isinstance(changes, dict) or len(changes) != 1:
+            raise ValueError("recovery requires exactly one adjustment")
+        key, value = next(iter(changes.items()))
+        if key not in {"urf_momentum", "urf_pressure"} or not is_finite_number(value) or not 0 < value <= 1:
+            raise ValueError("recovery permits one momentum or pressure relaxation factor in (0, 1]")
+        op = PatchOp("set_relaxation", 15, {"name": key, "value": float(value)})
+        return CompiledTransactionPlan(spec_ir, patch, [op], dict(changes), evaluate_precheck(spec_ir, {}), areas)
+    if patch.keys() in ({"load_source"}, {"solve_spec"}):
+        source = spec_ir.extras.get("source")
+        if next(iter(patch.values())) is not True or not registered_source or not isinstance(source, dict):
+            raise ValueError("load_source requires true and a verified registered project source")
+        if source["coord_unit"] != "m":
+            raise ValueError("source.coord_unit: solver import currently requires SI mesh coordinates; no implicit scaling")
+        kind = source["kind"]
+        if kind not in {"mesh", "case", "case_data"}:
+            raise ValueError("source.kind: expected mesh, case or case_data")
+        op = PatchOp(f"load_{kind}", 0, {"source_path": registered_source, "sha256": source["sha256"],
+                                         "dimension": source["dimension"]})
+        zones = {v["zone"]: spec_ir.extras["boundaries"][role]["kind"] for role, v in spec_ir.extras["bindings"].items()}
+        expected = {"source_sha256": source["sha256"], "cell_zones": sorted(spec_ir.extras["regions"]),
+                    "boundary_zones": zones}
+        if kind == "case_data":
+            op.params["data_sha256"] = source["data_sha256"]
+            expected.update(data_sha256=source["data_sha256"], solution_available=True)
+        ops = [op]
+        if "solve_spec" in patch:
+            cfg = spec_ir.extras.get("solution")
+            if not cfg:
+                raise ValueError("solve_spec requires a frozen solution schedule")
+            if not any(k.endswith('-inlet') for k in zones.values()) or 'pressure-outlet' not in zones.values():
+                raise ValueError('Steady internal flow requires inlets and a pressure outlet')
+            physics = spec_ir.extras['physics']
+            material = spec_ir.extras['material_spec']
+            settings = {'physics': physics, 'material': material, 'regions': sorted(spec_ir.extras['regions']),
+                        'conditions': {spec_ir.extras['bindings'][role]['zone']: bc
+                                       for role, bc in sorted(spec_ir.extras['boundaries'].items())}}
+            if 'prior_conditions' in source:
+                settings['prior_conditions'] = source['prior_conditions']
+            ops.append(PatchOp('verify_setup' if kind == 'case_data' else 'configure_flow', 10, settings))
+            if 'species' in material:
+                ops.append(PatchOp('verify_species', 15, {'species': material['species']}))
+            ops.append(PatchOp('setup_numerics', 20, {k: v for k, v in cfg.items() if k not in ('stages', 'initialization', 'initial_relaxation')}))
+            if kind != 'case_data':
+                ops.append(PatchOp('initialize', 25, {'method': cfg['initialization']}))
+            if cfg.get('initial_relaxation'):
+                key, value = next(iter(cfg['initial_relaxation'].items()))
+                ops.append(PatchOp('set_relaxation', 27, {'name': key, 'value': value}))
+            if any(s.get('monitor') for s in cfg['stages']):
+                settings['tolerances'] = spec_ir.extras['balance_limits']
+                settings['residual_criteria'] = cfg['residual_criteria']
+                settings['roles'] = {role: binding['zone'] for role, binding in spec_ir.extras['bindings'].items()}
+                settings['extra_reports'] = sorted({(settings['roles'][obs['role']], obs['field'])
+                    for stage in cfg['stages'] for obs in stage.get('monitor', {}).get('observables', {}).values()
+                    if obs['field'] in ('pressure_pa', 'speed_m_s')})
+            for i, stage in enumerate(cfg['stages']):
+                ops.append(PatchOp('solve_stage', 30+i, stage))
+            ops.append(PatchOp('save_verify', 30+len(cfg['stages']), {}))
+            expected.update(setup_verified=True, solution_available=True, stages_verified=len(cfg['stages']),
+                            final_verified=True)
+        return CompiledTransactionPlan(spec_ir, patch, ops, expected, evaluate_precheck(spec_ir, {}), areas)
+    if {"velocity_m_s", "mass_flow_kg_s"} <= patch.keys():
+        conflict = evaluate_precheck(spec_ir, patch, boundary_areas=areas, strict_missing_areas=strict_missing_areas)
+        return CompiledTransactionPlan(spec_ir, dict(patch), [], {}, conflict, areas)
+    ops = compile_patch_ops(patch)
+    normalized = dict(patch)
+    for key in ("boundary", "thermal_boundary"):
+        if key in normalized:
+            normalized[key] = normalized[key].strip()
+    for op in ops:
+        if op.op_type == "setup_turbulence":
+            normalized["turbulence_model"] = op.params["model"]
+        elif op.boundary is not None:
+            normalized.update(op.params)
+    if spec_ir.extras.get("schema_version") == 2:
+        physics = spec_ir.extras["physics"]
+        required = {"turbulence_model": physics["turbulence"], "energy_enabled": physics["energy"]}
+        for key, value in required.items():
+            if key in normalized and normalized[key] != value:
+                raise ValueError(f"{key} conflicts with frozen physics")
+        roles = {b["zone"]: role for role, b in spec_ir.extras["bindings"].items()}
+        for op in ops:
+            if op.boundary is None:
+                continue
+            role = roles.get(op.boundary)
+            if role is None or any(spec_ir.extras["boundaries"][role].get(k) != v for k, v in op.params.items()):
+                raise ValueError(f"boundary {op.boundary} conflicts with frozen role or condition")
+    precheck = evaluate_precheck(spec_ir, normalized, boundary_areas=areas, strict_missing_areas=strict_missing_areas)
+    if precheck["overall_verdict"] == Verdict.BLOCKED.value:
+        ops = []
+    return CompiledTransactionPlan(spec_ir, normalized, ops, dict(normalized), precheck, areas)

@@ -16,13 +16,20 @@ import json
 import math
 from typing import Any, Protocol
 
+from ..jobs.supervision import SolveGuard
+from .segments import SegmentJournal
+from ..recovery import RecoveryStateMachine
 from ..store import RunStore
 from ..verdicts import MECHANICAL_MAX_VERDICT, Verdict
+from .case_spec_ir import CompiledTransactionPlan, LIVE_PYFLUENT_PATCH_KEYS, is_finite_number
 
 
 class SolverBackendProtocol(Protocol):
+    backend_name: str
     def checkpoint(self, label: str) -> str: ...
-    def apply_patch(self, patch: dict[str, Any]) -> dict[str, Any]: ...
+    def source_checkpoint(self, label: str) -> str: ...
+    def apply_plan(self, plan: CompiledTransactionPlan) -> None: ...
+    def solve_plan(self, plan: CompiledTransactionPlan, authorize_step: Any) -> None: ...
     def readback(self, keys: list[str]) -> dict[str, Any]: ...
     def rollback(self, checkpoint_ref: str) -> dict[str, Any]: ...
 
@@ -47,26 +54,11 @@ def _values_match(expected: Any, observed: Any) -> bool:
     return observed == expected
 
 
-def compute_preview_sha256(
-    layer: str,
-    patch: dict[str, Any],
-    expected_readback: dict[str, Any],
-    *,
-    run_id: str = "",
-    spec_sha256: str = "",
-) -> str:
-    payload: dict[str, Any] = {
-        "layer": layer,
-        "patch": patch,
-        "expected_readback": expected_readback,
-    }
-    if run_id:
-        payload["run_id"] = run_id
-    if spec_sha256:
-        payload["spec_sha256"] = spec_sha256
+def compute_preview_sha256(payload: dict[str, Any]) -> str:
     canonical = json.dumps(
         payload,
         ensure_ascii=False,
+        allow_nan=False,
         sort_keys=True,
         separators=(",", ":"),
     )
@@ -80,47 +72,101 @@ class SagaExecutor:
         self.store = store
         self.backend = backend
 
-    def _preview_binding(self) -> tuple[str, str]:
-        try:
-            meta = self.store.get_run_meta(flush_projections=False)
-            return str(meta.get("run_id") or ""), str(meta.get("spec_sha256") or "")
-        except Exception:  # noqa: BLE001
-            return "", ""
-
     def dry_run(
         self,
         *,
         layer: str,
-        patch: dict[str, Any],
+        plan: CompiledTransactionPlan,
         expected_readback: dict[str, Any] | None = None,
     ) -> dict[str, Any]:
-        expected = expected_readback if expected_readback is not None else dict(patch)
-        run_id, spec_sha = self._preview_binding()
-        digest = compute_preview_sha256(layer, patch, expected, run_id=run_id, spec_sha256=spec_sha)
-        return {
-            "status": "preview",
+        mesh = bool(plan.ops and plan.ops[0].op_type in {'register_boundary_areas','build_mesh'})
+        if layer != ("mesh" if mesh else "solve"):
+            raise SagaError("layer_blocked", "Operation does not belong to the active layer")
+        if mesh and expected_readback:
+            raise SagaError("invalid_readback", "Area registration uses SQLite readback only")
+        if not plan.ops or plan.precheck["overall_verdict"] in {Verdict.UNKNOWN.value, Verdict.BLOCKED.value}:
+            raise SagaError("spec_precheck_blocked", "No executable plan or missing physical evidence")
+        expected = dict(plan.expected_readback)
+        if expected_readback is not None:
+            if not isinstance(expected_readback, dict):
+                raise SagaError("invalid_readback", "expected_readback must be an object")
+            for key, value in expected_readback.items():
+                if key not in LIVE_PYFLUENT_PATCH_KEYS or not (
+                    is_finite_number(value) or isinstance(value, bool) or (isinstance(value, str) and value.strip())
+                ):
+                    raise SagaError("invalid_readback", f"Unsupported readback assertion: {key}")
+                if key in expected and not _values_match(expected[key], value):
+                    raise SagaError("invalid_readback", f"Cannot override required readback: {key}")
+                expected.setdefault(key, value)
+        meta = self.store.get_run_meta(flush_projections=False)
+        binding = {
             "layer": layer,
-            "run_id": run_id,
-            "spec_sha256": spec_sha,
-            "patch": patch,
+            "run_id": meta["run_id"],
+            "spec_sha256": meta.get("spec_sha256") or "",
+            "snapshot_sha256": self.store.get_kv("spec_snapshot_sha256"),
+            "backend": self.backend.backend_name,
+            "context": plan.context,
+            "patch": plan.normalized_patch,
             "expected_readback": expected,
-            "preview_sha256": digest,
+            "compiled_ops": [op.to_dict() for op in plan.ops],
+            "boundary_areas": plan.boundary_areas,
         }
+        return {"status": "preview", **binding, "spec_precheck": plan.precheck,
+                "preview_sha256": compute_preview_sha256(binding)}
+
+    def _segmented(self, plan, preview, worker, grant, key):
+        guard = SolveGuard(self.store, worker, grant, plan.spec_ir.extras['resource_limits'], '')
+        journal = guard.journal = SegmentJournal(guard, self.backend, preview, key)
+        try:
+            journal.begin('restore' if journal.resume else 'setup')
+            self.backend.solve_plan(plan, guard)
+            guard()
+            expected = preview['expected_readback']
+            observed = self.backend.readback(list(expected))
+            if not all(_values_match(v, observed.get(k)) for k, v in expected.items()):
+                raise ValueError('final_readback_mismatch')
+            for filename, role in (('final.cas.h5', 'final_case'), ('final.dat.h5', 'final_data'),
+                                   ('reload-receipt.json', 'reload_receipt')):
+                self.store.register_artifact(path=self.store.run_dir / 'solve/final' / filename,
+                                             role=role, producer='cfd_transaction')
+            guard()
+            self.store.finalize_transaction(tx_id=journal.tx_id, status='committed',
+                                            checkpoint_ref=journal.before, readback={**observed, **guard.resources()})
+        except Exception as exc:
+            if str(exc) in {'nan_or_inf','license_lost','negative_cell_volume','mesh_topology_corrupt','physics_assumption_change'}:
+                machine = RecoveryStateMachine.from_dict(self.store.get_recovery_state())
+                machine.evaluate(symptom=str(exc), current_residual=None)
+                self.store.save_recovery_state(machine.to_dict())
+            status = 'blocked'
+            if journal.tx_id:
+                status = 'unknown-interrupted'
+                error = {'stage': 'segment', 'detail': str(exc)}
+                if journal.before and not isinstance(exc, SystemError):
+                    try:
+                        if self.backend.rollback(journal.before).get('verified') is True:
+                            status = 'rolled_back'
+                    except Exception as rollback_error:
+                        error['rollback'] = str(rollback_error)
+                self.store.finalize_transaction(tx_id=journal.tx_id, status=status,
+                                                checkpoint_ref=journal.before, error=error)
+            return {'status':status, 'tx_id':journal.tx_id, 'error':str(exc), 'verdict':Verdict.BLOCKED.value}
+        return {'status':'committed', 'duplicate':False, 'tx_id':journal.tx_id, 'readback':observed,
+                'verdict':MECHANICAL_MAX_VERDICT.value}
 
     def execute(
         self,
         *,
         idempotency_key: str,
         layer: str,
-        patch: dict[str, Any],
+        plan: CompiledTransactionPlan,
         preview_sha256: str,
         expected_readback: dict[str, Any] | None = None,
         simulate_crash_after_apply: bool = False,
+        worker: str | None = None,
     ) -> dict[str, Any]:
-        expected = expected_readback if expected_readback is not None else dict(patch)
-        run_id, spec_sha = self._preview_binding()
-        actual_digest = compute_preview_sha256(layer, patch, expected, run_id=run_id, spec_sha256=spec_sha)
-        if preview_sha256 != actual_digest:
+        preview = self.dry_run(layer=layer, plan=plan, expected_readback=expected_readback)
+        expected = preview["expected_readback"]
+        if preview_sha256 != preview["preview_sha256"]:
             raise SagaError(
                 "stale_preview",
                 "preview_sha256 does not match the current run_id/spec_sha256/patch/readback; rerun dry_run=True.",
@@ -132,17 +178,27 @@ class SagaExecutor:
                 "permission_denied",
                 "Active out-of-band write-approved or full-delegation Permission Grant is required.",
             )
+        if 'qualification_grant' in plan.context and (plan.context['qualification_grant'] != grant['grant_id']
+                                                       or 'qualify' not in grant['allow_actions']):
+            raise SagaError('permission_denied', 'Fresh host qualification grant required')
         if layer not in grant["allow_actions"]:
             raise SagaError(
                 "permission_denied",
                 f"Active grant does not allow layer {layer!r} (allowed: {grant['allow_actions']})",
             )
 
+        if 'build_mesh' in plan.normalized_patch and 'qualify' not in grant['allow_actions']:
+            raise SagaError('permission_denied','Meshing requires explicit mesh and qualify grants')
+        if worker and 'solve_spec' in plan.normalized_patch and all(
+                op.params.get('monitor') for op in plan.ops if op.op_type == 'solve_stage'):
+            return self._segmented(plan, preview, worker, grant, idempotency_key)
+
         tx_row, existed = self.store.begin_transaction(
             idempotency_key=idempotency_key,
             layer=layer,
             preview_sha256=preview_sha256,
-            request={"patch": patch, "expected_readback": expected},
+            request={key: preview[key] for key in ("patch", "compiled_ops", "boundary_areas", "expected_readback", "context")},
+            worker=worker,
         )
         if existed:
             if tx_row["preview_sha256"] != preview_sha256:
@@ -165,9 +221,29 @@ class SagaExecutor:
             )
 
         tx_id = str(tx_row["tx_id"])
+        if 'build_mesh' in plan.normalized_patch:
+            from ..meshing.execution import execute_mesh
+            return execute_mesh(self.store,self.backend,plan,grant,tx_id)
+        if layer == "mesh":
+            self.store.finalize_transaction(tx_id=tx_id, status="committed", boundary_areas=plan.boundary_areas,
+                                            readback=expected)
+            return {"status": "committed", "duplicate": False, "tx_id": tx_id, "readback": expected,
+                    "verdict": MECHANICAL_MAX_VERDICT.value}
         checkpoint_ref: str | None = None
         try:
-            checkpoint_ref = self.backend.checkpoint(tx_id)
+            if plan.ops[0].op_type in {"load_mesh", "load_case", "load_case_data"}:
+                checkpoint_ref = self.backend.source_checkpoint(tx_id)
+            else:
+                checkpoint_ref = self.backend.checkpoint(tx_id)
+            if not checkpoint_ref:
+                raise ValueError("No restorable checkpoint")
+            if "recovery" in plan.normalized_patch:
+                machine = RecoveryStateMachine.from_dict(self.store.get_recovery_state())
+                decision = machine.evaluate(**plan.normalized_patch["recovery"], has_valid_checkpoint=True)
+                if machine.halted or decision.action == "apply_single_variable_recovery":
+                    self.store.save_recovery_state(machine.to_dict())
+                if decision.action != "apply_single_variable_recovery":
+                    raise ValueError(decision.reason)
         except Exception as exc:  # noqa: BLE001
             self.store.finalize_transaction(
                 tx_id=tx_id,
@@ -182,7 +258,12 @@ class SagaExecutor:
             }
 
         try:
-            self.backend.apply_patch(patch)
+            if "solve_spec" in plan.normalized_patch:
+                guard = SolveGuard(self.store, worker, grant, plan.spec_ir.extras.get('resource_limits', {}), tx_id)
+                self.backend.solve_plan(plan, guard)
+                guard()
+            else:
+                self.backend.apply_plan(plan)
             if simulate_crash_after_apply:
                 raise SystemError("simulated crash after external apply before state.db commit")
             observed = self.backend.readback(list(expected.keys()))
@@ -209,6 +290,10 @@ class SagaExecutor:
                 "recovery_hint": f"omp-fluent recover-tx \"{self.store.run_dir}\" --tx {tx_id} --resolution <rollback-verified|mark-aborted|reconciled> --operator <name>",
             }
         except Exception as apply_exc:  # noqa: BLE001
+            if str(apply_exc) in {'nan_or_inf', 'license_lost', 'negative_cell_volume', 'mesh_topology_corrupt', 'physics_assumption_change'}:
+                machine = RecoveryStateMachine.from_dict(self.store.get_recovery_state())
+                machine.evaluate(symptom=str(apply_exc), current_residual=None)
+                self.store.save_recovery_state(machine.to_dict())
             # Attempt verified rollback
             try:
                 rb_state = self.backend.rollback(checkpoint_ref)
@@ -245,6 +330,11 @@ class SagaExecutor:
                     "recovery_hint": f"omp-fluent recover-tx \"{self.store.run_dir}\" --tx {tx_id} --resolution <rollback-verified|mark-aborted|reconciled> --operator <name>",
                 }
 
+        if "solve_spec" in plan.normalized_patch:
+            for filename, role in (("final.cas.h5", "final_case"), ("final.dat.h5", "final_data"),
+                                   ("reload-receipt.json", "reload_receipt")):
+                self.store.register_artifact(path=self.store.run_dir / "solve" / "final" / filename,
+                                             role=role, producer="cfd_transaction")
         self.store.finalize_transaction(
             tx_id=tx_id,
             status="committed",

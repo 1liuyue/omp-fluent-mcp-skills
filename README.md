@@ -61,7 +61,7 @@ Use fluent-sim-flow on my promoted STEP geometry to run a steady internal CFD si
 | **State & Crash Safety** | Scattered JSON files; silent corruption on crash | **SQLite `state.db` single source of truth** + Saga compensating transactions (`unknown-interrupted` write freeze) |
 | **Authorization Boundary** | AI can self-approve or overwrite inputs | Read-only `inputs/`, **out-of-band CLI** required for `Permission Grant` activation & `Physical PASS` |
 | **Engineering Memory** | Re-hitting Fluent 24.2 TUI/Scheme quirks every chat | **57 canonical MD+YAML cards (35 v242-sp0 pitfalls)** + `user/*` / `project/*` overlays + Pitfall Replay Flywheel |
-| **Meshing Flexibility** | Locked to one workflow | **3 orthogonal methods**: `fluent-watertight-polyhexcore`, `gmsh-hxt-bl-poly` (offline), `external-mesh-import` |
+| **Meshing Flexibility** | Locked to one workflow | [Controlled 3D meshing](docs/architecture/storage-and-saga.md): `fluent-watertight-polyhexcore`, `gmsh-hxt-bl-poly` (offline generation, Fluent conversion), `external-mesh-import` |
 | **Publication Figures** | Blank plots, clipped colorbars, overlapping labels | **PyVista + ParaView `pvpython --batch`**, 7 single + 9 composite templates, deterministic ROI / collision / colorbar QC |
 | **Multi-Model Review** | Single model grades its own homework | **Risk-tiered 3-role routing** (`cfd-planner` / `cfd-runner` / `cfd-reviewer` in fresh heterogeneous context) |
 | **Distribution** | Confusing mode forks | **Single unified wheel (`omp-fluent-mcp`)** with optional extras; missing external tools honestly report `unavailable` |

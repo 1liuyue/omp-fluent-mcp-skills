@@ -1,0 +1,334 @@
+"""Version-local Settings adapter for frozen steady-flow operations."""
+from __future__ import annotations
+
+from contextlib import contextmanager
+import math
+import re
+from pathlib import Path
+
+from omp_platform.post import parse_fluent_trn
+
+
+def _same(key, expected, actual):
+    if type(expected) in (int, float):
+        matches = type(actual) in (float, int) and math.isclose(expected, actual, rel_tol=1e-7, abs_tol=1e-12)
+    else:
+        matches = type(expected) is type(actual) and expected == actual
+    if not matches:
+        raise ValueError(f'{key}: expected {expected!r}, observed {actual!r}')
+
+
+def _setting(node, expected, write, key):
+    if write and node.get_state() != expected:
+        node.set_state(expected)
+    actual = node.get_state()
+    _same(key, expected, actual)
+    return actual
+
+
+def _constant(node, value, write, key):
+    _setting(node.option, 'constant', write, key + '.option')
+    return _setting(node.value, value, write, key)
+
+
+def configure_flow(session, settings, *, write):
+    """Use exactly the same queries for post-setup, hot restart and final reload."""
+    setup = session.settings.setup
+    physics, mat = settings['physics'], settings['material']
+    model = physics['turbulence']
+    visc = setup.models.viscous
+    _setting(setup.general.solver.type, physics['solver'], write, 'solver')
+    _setting(setup.general.solver.time, physics['time_mode'], write, 'time')
+    _setting(setup.general.operating_conditions.operating_pressure, physics['operating_pressure_pa'], write, 'operating pressure')
+    _setting(visc.model, {'sst-k-omega': 'k-omega', 'k-epsilon-realizable': 'k-epsilon'}.get(model, model), write, 'turbulence')
+    if model == 'sst-k-omega':
+        _setting(visc.k_omega_model, 'sst', write, 'k_omega_model')
+    elif model == 'k-epsilon-realizable':
+        _setting(visc.k_epsilon_model, 'realizable', write, 'k_epsilon_model')
+        if physics.get('enhanced_wall'):
+            wall = visc.near_wall_treatment.wall_treatment
+            choices = [v for v in wall.allowed_values() if 'enhanced' in v.lower()]
+            if len(choices) != 1:
+                raise ValueError(f'ambiguous enhanced wall treatment: {wall.allowed_values()}')
+            _setting(wall, choices[0], write, 'enhanced_wall')
+    species = mat.get('species', [])
+    _setting(setup.models.species.model.option, 'species-transport' if species else 'off', write, 'species')
+    name = mat['name']
+    if species:
+        fluid = setup.materials.mixture[name]
+        _setting(fluid.density.option, mat['density_law'], write, 'density_law')
+        _setting(fluid.mass_diffusivity.option, 'constant-dilute-appx', write, 'diffusivity.option')
+        _setting(fluid.mass_diffusivity.value, mat['diffusivity_m2_s'], write, 'diffusivity')
+        if 'turbulent_schmidt' in physics:
+            # SP0's Settings turbulent_schmidt selector is a UDF name, not the coefficient.
+            _same('Schmidt UDF', 'none', session.rp_vars('udf/viscous/schmidt-fcn').strip('"'))
+            value = physics['turbulent_schmidt']
+            if write:
+                session.rp_vars('species/sct', value)
+            _same('species/sct', value, session.rp_vars('species/sct'))
+    else:
+        fluids = setup.materials.fluid
+        if write and name not in fluids.get_object_names():
+            fluids.create(name)
+        fluid = fluids[name]
+        _constant(fluid.density, mat['density_kg_m3'], write, 'density')
+    _constant(fluid.viscosity, mat['viscosity_pa_s'], write, 'viscosity')
+    _setting(setup.models.energy.enabled, physics['energy'], write, 'energy')
+    if physics['energy']:
+        _constant(fluid.specific_heat, mat['specific_heat_j_kg_k'], write, 'specific_heat')
+        _constant(fluid.thermal_conductivity, mat['thermal_conductivity_w_m_k'], write, 'conductivity')
+    for zone in settings['regions']:
+        region = setup.cell_zone_conditions.fluid[zone]
+        _setting(region.general.material, name, write, f'{zone}.material')
+    for zone, condition in settings['conditions'].items():
+        kind = condition['kind']
+        bc = getattr(setup.boundary_conditions, kind.replace('-', '_'))[zone]
+        if kind == 'symmetry':
+            continue
+        if kind == 'wall':
+            _setting(bc.momentum.shear_condition, 'No Slip', write, zone + '.shear')
+            if 'heat_flux_w_m2' in condition:
+                choices = [x for x in bc.thermal.thermal_condition.allowed_values() if x.lower().replace('-', ' ') == 'heat flux']
+                if len(choices) != 1:
+                    raise ValueError(f'{zone}: ambiguous wall heat flux mode')
+                _setting(bc.thermal.thermal_condition, choices[0], write, zone + '.thermal_condition')
+                _setting(bc.thermal.heat_flux.value, condition['heat_flux_w_m2'], write, zone + '.heat_flux')
+            continue
+        outlet = kind == 'pressure-outlet'
+        if physics['energy']:
+            temperature = {'velocity-inlet': 'temperature', 'mass-flow-inlet': 'total_temperature',
+                           'pressure-outlet': 'backflow_total_temperature'}[kind]
+            _setting(getattr(bc.thermal, temperature).value, condition['temperature_k'], write, zone + '.temperature')
+        field, attr = {'velocity-inlet': ('velocity_m_s', 'velocity'),
+                       'mass-flow-inlet': ('mass_flow_kg_s', 'mass_flow_rate'),
+                       'pressure-outlet': ('gauge_pressure_pa', 'gauge_pressure')}[kind]
+        _setting(getattr(bc.momentum, attr).value, condition[field], write, zone + '.' + field)
+        if 'turbulence_intensity' in condition:
+            turb = bc.turbulence
+            selector = turb.turbulence_specification
+            options = [v for v in selector.allowed_values() if 'intensity' in v.lower() and 'viscosity' in v.lower()]
+            if len(options) != 1:
+                raise ValueError(f'{zone}: turbulence intensity/viscosity method ambiguous')
+            _setting(selector, options[0], write, zone + '.turbulence')
+            prefix = 'backflow_' if outlet else ''
+            for param, key in [('turbulent_intensity', 'turbulence_intensity'), ('turbulent_viscosity_ratio', 'viscosity_ratio')]:
+                _setting(getattr(turb, prefix + param), condition[key], write, zone + '.' + key)
+        if species:
+            fractions = bc.species.backflow_species_mass_fraction if outlet else bc.species.species_mass_fraction
+            _same(zone + '.transported_species', species[:-1], list(fractions.get_object_names()))
+            for sp in species[:-1]:
+                _setting(fractions[sp].value, condition['mass_fractions'][sp], write, zone + '.' + sp)
+
+
+def numerics(session, params):
+    sol = session.settings.solution
+    if 'coupling' in params:
+        _setting(sol.methods.p_v_coupling.flow_scheme, params['coupling'], True, 'coupling')
+    for name, criterion in params['residual_criteria'].items():
+        _setting(sol.monitor.residual.equations[name].absolute_criteria, criterion, True, name)
+    return read_controls(session)
+
+
+def read_controls(session):
+    sol = session.settings.solution
+    relaxation = {}
+    for name in ('p_v_controls', 'relaxation_factor', 'under_relaxation', 'pseudo_time_explicit_relaxation_factor'):
+        node = getattr(sol.controls, name)
+        if node.is_active():
+            relaxation[name] = node.get_state()
+    if not relaxation:
+        raise ValueError('No applicable relaxation controls available')
+    criteria = sol.monitor.residual.equations.get_state()
+    return {'coupling': sol.methods.p_v_coupling.flow_scheme.get_state(),
+            'equations': sol.controls.equations.get_state(),
+            'discretization': sol.methods.discretization_scheme.get_state(), 'relaxation': relaxation,
+            'residual_criteria': criteria}
+
+
+def verify_settings(session, settings, methods, phase, *, params=None, final=False):
+    """Pin applicable implicit defaults after setup; only declared stage/URF deltas are allowed."""
+    from copy import deepcopy
+    configure_flow(session, settings, write=False)
+    observed = read_controls(session)
+    species = settings['material'].get('species')
+    visc = session.settings.setup.models.viscous
+    model = settings['physics']['turbulence']
+    wall = visc.near_wall_treatment.wall_treatment.get_state() if model=='k-epsilon-realizable' else None
+    observed['wall_treatment'] = wall
+    if species:
+        mixture = session.settings.setup.materials.mixture[settings['material']['name']]
+        _same('species order', species, list(mixture.species.volumetric.get_state()))
+        if model!='laminar':
+            _same('Schmidt UDF', 'none', session.rp_vars('udf/viscous/schmidt-fcn').strip('"'))
+            observed['schmidt'] = session.rp_vars('species/sct')
+            if not 0 < observed['schmidt'] < math.inf:
+                raise ValueError('invalid_schmidt')
+    if params and params.get('monitor'):
+        equations = observed['equations']
+        if not equations or not all(equations.values()):
+            raise ValueError('disabled_monitored_equations')
+        for name in params['monitor']['residual_limits']:
+            if observed['residual_criteria'].get(name, {}).get('monitor') is not True:
+                raise ValueError('unmonitored_equation:'+name)
+    audits = methods.setdefault('settings_audit', [])
+    expected = deepcopy(audits[-1]['controls']) if audits else {k:methods[k] for k in observed if k in methods}
+    check_controls(expected, observed, methods, phase, params, final)
+    audits.append(dict(phase=phase, controls=observed, physics=settings['physics'], material=settings['material'],
+                       boundary_roles=sorted(settings['conditions'])))
+
+
+def check_controls(expected, observed, methods, phase, params, final):
+    if params:
+        for key in ('equations','discretization'):
+            if params[key]:
+                expected[key].update(params[key])
+    changes = {}
+    if 'adjustment' in methods:
+        adj = methods['adjustment']
+        changes[adj['name']] = adj['observed']
+    for item in methods.get('recoveries', ()):
+        changes.update(item['change'])
+    for name, value in changes.items():
+        field = {'urf_pressure':'pressure','urf_momentum':'mom'}[name]
+        expected['relaxation']['under_relaxation'][field] = value
+    for key, value in expected.items():
+        if observed[key] != value:
+            raise ValueError(f'settings_drift:{phase}:{key}: {value!r} -> {observed[key]!r}')
+    if final and 'first-order-upwind' in observed['discretization'].values():
+        raise ValueError('first_order_final_not_allowed')
+
+
+def apply_stage(session, params):
+    sol = session.settings.solution
+    for key, group in [('equations', sol.controls.equations), ('discretization', sol.methods.discretization_scheme)]:
+        values = params[key]
+        if values:
+            if any(group.get_state().get(name) != value for name, value in values.items()):
+                group.set_state(values)
+            observed = group.get_state()
+            for name, value in values.items():
+                _same(name, value, observed[name])
+
+
+def run_stage(session, params, output: Path, *, collect=True):
+    sol = session.settings.solution
+    # Only the new iteration window, without connection details or launch banner.
+    if output.exists():
+        raise ValueError('Refusing to overwrite existing transcript')
+    session.transcript.start(file_name=str(output), write_to_stdout=False)
+    try:
+        sol.run_calculation.iterate(iter_count=params['iterations'])
+        if not session.application_runtime.is_solution_data_available():
+            raise ValueError('Solver produced no solution data')
+    finally:
+        session.transcript.stop()
+    if collect:
+        return stage_result(output, params['iterations'])
+
+
+def stage_result(output: Path, limit: int):
+    record = parse_fluent_trn(output)
+    last = record['last_coupled_residuals'] or record['last_species_residual']
+    if record['divergence_flags']:
+        raise ValueError('nan_or_inf' if any('non_finite' in str(x) for x in record['divergence_flags']) else 'divergence')
+    if not last:
+        raise ValueError('Missing residual history')
+    # Fluent may print a pre-existing row at restart. Only a decrease in the remaining
+    # iteration counter demonstrates actual work in this stage.
+    row = re.compile(r'^\s*(\d+)\s+.+\s+\d+:\d+:\d+\s+(\d+)\s*$')
+    stop = re.compile(r'^\s*!\s*(\d+)\s+solution is converged')
+    previous = None
+    remaining = limit
+    converged_at = None
+    with output.open(encoding='utf-8', errors='replace') as stream:
+        for line in stream:
+            low = line.lower()
+            if 'negative cell volume' in low or 'negative volume detected' in low:
+                raise ValueError('negative_cell_volume')
+            if 'license lost' in low or 'license connection lost' in low:
+                raise ValueError('license_lost')
+            if match := stop.match(line):
+                converged_at = int(match[1])
+            if match := row.match(line):
+                index, left = map(int, match.groups())
+                if (left < 0 or remaining - left not in (0, 1)
+                        or (previous is not None and index - previous != remaining - left)):
+                    raise ValueError('Inconsistent Fluent iteration progress')
+                previous, remaining = index, left
+    completed = limit - remaining
+    converged = previous is not None and previous == converged_at
+    if previous != last['iter'] or completed <= 0 or (remaining and not converged):
+        raise ValueError('Incomplete iteration history without verified convergence')
+    return {'completed': completed, 'initial_iteration': previous - completed, 'last': last,
+            'stop': 'converged' if converged else 'iteration_limit', 'pathology': record['pathology_warnings']}
+
+
+def surface_fluxes(session, settings):
+    with surface_reports(session, settings) as sample:
+        return sample()
+
+
+@contextmanager
+def surface_reports(session, settings):
+    """Reuse native definitions inside one Saga segment. Remove before any case export."""
+    reports = session.settings.solution.report_definitions
+    mapping = {}
+    created = []
+    energy = settings['physics']['energy']
+    try:
+        for zone, bc in settings['conditions'].items():
+            if bc['kind'] == 'symmetry':
+                continue
+            if energy:
+                key = f'omp_heat_{len(mapping)}'
+                if key in reports.flux.get_object_names():
+                    raise ValueError(f'Existing report conflict: {key}')
+                report = reports.flux.create(key)
+                created.append((reports.flux, key))
+                _setting(report.report_type, 'flux-heattransfer', True, zone + '.report_type')
+                report.boundaries.set_state([zone])
+                mapping[key] = (zone, 'heat_rate_w', None)
+            if bc['kind'] == 'wall':
+                continue
+            fields = [('mass_flow_kg_s', None)]
+            for target, label in settings.get('extra_reports', ()):
+                if zone == target:
+                    fields.append((label, {'pressure_pa': 'pressure', 'speed_m_s': 'velocity-magnitude'}[label]))
+            if energy:
+                fields.append(('temperature_k', 'temperature'))
+            fields.extend(('fractions', name) for name in settings['material'].get('species', []))
+            for label, field in fields:
+                key = f'omp_surface_{len(mapping)}'
+                if key in reports.surface.get_object_names():
+                    raise ValueError(f'Existing report conflict: {key}')
+                report = reports.surface.create(key)
+                created.append((reports.surface, key))
+                report.report_type.set_state('surface-massavg' if field else 'surface-massflowrate')
+                if field:
+                    report.field.set_state(field)
+                report.surface_names.set_state([zone])
+                mapping[key] = (zone, label, field)
+        names = list(mapping)
+
+        def sample():
+            values = {}
+            for row in reports.compute(report_defs=names):
+                values.update(row)
+            result = {}
+            for key, (zone, label, field) in mapping.items():
+                if key not in values or not len(values[key]) or values[key][0] is None:
+                    raise LookupError('missing_surface_sample')
+                value = float(values[key][0])
+                if not math.isfinite(value):
+                    raise ValueError('nan_or_inf')
+                entry = result.setdefault(zone, {'fractions': {}})
+                if label == 'fractions':
+                    entry[label][field] = value
+                else:
+                    entry[label] = value
+            return result
+
+        yield sample
+    finally:
+        for group, key in reversed(created):
+            del group[key]

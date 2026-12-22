@@ -372,6 +372,9 @@ class TestP4Mcp29ToolsAndProfile(unittest.TestCase):
             self.assertEqual(no_fa["error_code"], "self_approval_forbidden")
 
             # 3. cfd_transaction forbids simulate_crash_after_apply on non-fake/production backend mode
+            from omp_platform.project import init_project, init_project_run
+            project = init_project(ws, "production-run")
+            run_dir = Path(init_project_run(project["project_dir"], decision="fault rejection")["run_dir"])
             prod_srv = OmpMcpServer(allowed_roots=[ws], backend=UnavailableFluentBackend())
             prod_srv.backend_mode = "pyfluent"
             prod_srv.call_tool("set_workflow_phase", {"run_dir": str(run_dir), "layer": "solve"})
@@ -383,10 +386,12 @@ class TestP4Mcp29ToolsAndProfile(unittest.TestCase):
                     "dry_run": False,
                     "idempotency_key": "fi-test-1",
                     "patch": {"iterations": 1},
-                    "preview_sha256": prev["preview_sha256"],
+                    "preview_sha256": "unverified",
                     "simulate_crash_after_apply": True,
                 },
             )
+            self.assertEqual(prev["error_code"], "operation_not_verified")
+            self.assertNotIn("preview_sha256", prev)
             self.assertEqual(blocked_fi["error_code"], "fault_injection_forbidden")
 
     def test_arch_phase1_state_db_consolidation(self) -> None:
@@ -423,7 +428,7 @@ class TestP4Mcp29ToolsAndProfile(unittest.TestCase):
             grant = srv1.call_tool("grant_manage", {"run_dir": str(run_dir), "action": "propose", "scope": "write-approved"})
             store.approve_grant_oob(nonce=grant["challenge_nonce"], grantor="qa-human")
 
-            # 2. Persist boundary_areas in mesh_audit; new server instance uses cache in cfd_transaction
+            # 2. mesh_audit is read-only: it never persists boundary areas or quality state.
             srv1.call_tool("set_workflow_phase", {"run_dir": str(run_dir), "layer": "mesh"})
             ma = srv1.call_tool(
                 "mesh_audit",
@@ -436,7 +441,20 @@ class TestP4Mcp29ToolsAndProfile(unittest.TestCase):
                     "boundary_areas": {"inlet": 0.1},
                 },
             )
-            self.assertEqual(ma["cached_boundary_areas"], {"inlet": 0.1})
+            self.assertFalse(ma["persisted"])
+            self.assertIsNone(store.get_boundary_areas())
+            self.assertIsNone(store.get_kv("mesh_quality"))
+
+            def submit(server, key, patch, **extra):
+                opts = {"run_dir": str(run_dir), "patch": patch, **extra}
+                preview = server.call_tool("cfd_transaction", {**opts, "dry_run": True})
+                self.assertEqual(preview["status"], "preview", preview)
+                return server.call_tool("cfd_transaction", {**opts, "idempotency_key": key,
+                                                            "preview_sha256": preview["preview_sha256"]})
+
+            area_tx = submit(srv1, "areas", {"register_boundary_areas": True}, boundary_areas={"inlet": 0.1})
+            self.assertEqual(area_tx["status"], "committed", area_tx)
+            self.assertEqual(store.get_boundary_areas(), {"inlet": 0.1})
 
             srv2 = OmpMcpServer(allowed_roots=[root], backend_mode="fake")
             srv2.call_tool("connect", {"run_dir": str(run_dir)})
@@ -456,68 +474,46 @@ class TestP4Mcp29ToolsAndProfile(unittest.TestCase):
             for i in range(1, 4):
                 srv_iter = OmpMcpServer(allowed_roots=[root], backend_mode="fake")
                 srv_iter.call_tool("set_workflow_phase", {"run_dir": str(run_dir), "layer": "solve"})
-                res = srv_iter.call_tool(
-                    "recovery_diagnose",
-                    {
-                        "run_dir": str(run_dir),
-                        "symptom": "slow_convergence",
-                        "current_residual": 1e-2 / i,
-                        "proposed_changes": {"urf_momentum": 0.7 - 0.1 * i},
-                    },
-                )
-                self.assertTrue(res["persisted"])
-                self.assertEqual(res["action"], "apply_single_variable_recovery")
-                self.assertEqual(res["attempt_number"], i)
-                self.assertFalse(res["halted"])
+                common = {
+                    "run_dir": str(run_dir), "symptom": "slow_convergence",
+                    "current_residual": 1e-2 / i,
+                    "proposed_changes": {"urf_momentum": 0.7 - 0.1 * i},
+                }
+                # Read-only diagnosis must not consume the recovery budget.
+                before = store.get_recovery_state()
+                before_attempts = int(before.get("attempts", 0)) if before else 0
+                preview = srv_iter.call_tool("recovery_diagnose", common)
+                after = store.get_recovery_state()
+                after_attempts = int(after.get("attempts", 0)) if after else 0
+                self.assertFalse(preview["persisted"])
+                self.assertEqual(after_attempts, before_attempts)
+                self.assertEqual(before, after)
+                self.assertEqual(srv_iter.call_tool("recovery_diagnose", {**common, "commit": True})["error_code"],
+                                 "read_only_tool")
+                srv_iter.call_tool("connect", {"run_dir": str(run_dir)})
+                common.pop("run_dir")
+                res = submit(srv_iter, f"adjust-{i}", {"recovery": common})
+                self.assertEqual(res["status"], "committed", res)
+                self.assertEqual(res["readback"], common["proposed_changes"])
+                self.assertEqual(store.get_recovery_state()["attempts"], i)
+                self.assertFalse(store.get_recovery_state()["halted"])
 
-            srv_exhaust = OmpMcpServer(allowed_roots=[root], backend_mode="fake")
-            srv_exhaust.call_tool("set_workflow_phase", {"run_dir": str(run_dir), "layer": "solve"})
-            halted = srv_exhaust.call_tool(
-                "recovery_diagnose",
-                {
-                    "run_dir": str(run_dir),
-                    "symptom": "slow_convergence",
-                    "current_residual": 1e-3,
-                    "proposed_changes": {"urf_pressure": 0.2},
-                },
-            )
-            self.assertEqual(halted["action"], "halt_budget_exhausted")
-            self.assertEqual(halted["verdict"], Verdict.FAIL.value)
-            self.assertTrue(halted["halted"])
-
+            change = {"symptom": "slow_convergence", "current_residual": 1e-3,
+                      "proposed_changes": {"urf_pressure": 0.2}}
+            halted = submit(srv2, "budget", {"recovery": change})
+            self.assertEqual(halted["status"], "rolled_back")
+            self.assertIn("attempt_budget_exhausted", halted["error"])
             run_proj = json.loads((run_dir / "run.json").read_text(encoding="utf-8"))
             self.assertEqual(run_proj["recovery"]["attempts"], 3)
             self.assertTrue(run_proj["recovery"]["halted"])
             self.assertEqual(run_proj["cached_boundary_areas"], ["inlet"])
 
-            # 4. Reset recovery state & verify cross-instance residual_worsening halt
             store.reset_recovery_state(operator="qa-human", reason="new_mesh_iteration")
-            srv_w1 = OmpMcpServer(allowed_roots=[root], backend_mode="fake")
-            srv_w1.call_tool("set_workflow_phase", {"run_dir": str(run_dir), "layer": "solve"})
-            r1 = srv_w1.call_tool(
-                "recovery_diagnose",
-                {
-                    "run_dir": str(run_dir),
-                    "symptom": "oscillation",
-                    "current_residual": 1e-3,
-                    "proposed_changes": {"urf_momentum": 0.5},
-                },
-            )
-            self.assertEqual(r1["action"], "apply_single_variable_recovery")
-
-            srv_w2 = OmpMcpServer(allowed_roots=[root], backend_mode="fake")
-            srv_w2.call_tool("set_workflow_phase", {"run_dir": str(run_dir), "layer": "solve"})
-            r2 = srv_w2.call_tool(
-                "recovery_diagnose",
-                {
-                    "run_dir": str(run_dir),
-                    "symptom": "oscillation",
-                    "current_residual": 5e-3,
-                    "proposed_changes": {"urf_pressure": 0.2},
-                },
-            )
-            self.assertEqual(r2["action"], "halt_residual_worsening")
-            self.assertTrue(r2["halted"])
+            self.assertEqual(submit(srv2, "reset", {"recovery": change})["status"], "committed")
+            worsening = {**change, "current_residual": 5e-3}
+            r2 = submit(srv_iter, "worse", {"recovery": worsening})
+            self.assertEqual(r2["status"], "rolled_back")
+            self.assertEqual(store.get_recovery_state()["halt_reason"], "residual_worsening")
 
             # 5. Legacy v1 state.db auto-migrates idempotently to v2
             conn = sqlite3.connect(str(store.db_path))
@@ -570,7 +566,6 @@ class TestP4Mcp29ToolsAndProfile(unittest.TestCase):
                 "turbulence_model": "sst-k-omega",
                 "energy_enabled": True,
             },
-            strict_live_keys=True,
         )
         self.assertEqual(
             [op.op_type for op in ops],
@@ -1053,6 +1048,7 @@ class TestP4Mcp29ToolsAndProfile(unittest.TestCase):
 
             snap_path = run_dir / "input" / "spec-snapshot.json"
             tampered = json.loads(snap_path.read_text(encoding="utf-8"))
+            original_snapshot = snap_path.read_bytes()
             tampered["spec"]["operating_point"]["target_mass_flow_kg_s"] = 50.0
             snap_path.write_text(json.dumps(tampered, indent=2), encoding="utf-8")
             tampered_flux = srv.call_tool(
@@ -1104,11 +1100,11 @@ class TestP4Mcp29ToolsAndProfile(unittest.TestCase):
             else:
                 self.assertEqual(res_rich["verdict"], Verdict.UNKNOWN.value)
 
-            # 3. switch_to_solver works on demand without human Grant; narrow grant (read + solve) still denies cleanup_run (deliver)
+            # 3. Solver transition requires a mesh grant; cleanup requires deliver.
             srv.call_tool("connect", {"run_dir": str(run_dir)})
             srv.call_tool("set_workflow_phase", {"run_dir": str(run_dir), "layer": "mesh"})
             sw_ok = srv.call_tool("switch_to_solver", {"run_dir": str(run_dir)})
-            self.assertEqual(sw_ok["status"], "ok")
+            self.assertEqual(sw_ok["error_code"], "permission_denied")
 
             srv.call_tool("set_workflow_phase", {"run_dir": str(run_dir), "layer": "frame"})
             narrow = srv.call_tool(
@@ -1138,8 +1134,8 @@ class TestP4Mcp29ToolsAndProfile(unittest.TestCase):
                 },
             )
             store.approve_grant_oob(nonce=full_grant["challenge_nonce"], grantor="qa-human")
-            # Re-freeze spec so cfd_transaction can execute cleanly
-            freeze_spec_snapshot(spec_file, run_dir)
+            # Restore the original bytes, never re-anchor an altered specification.
+            snap_path.write_bytes(original_snapshot)
             srv.call_tool("set_workflow_phase", {"run_dir": str(run_dir), "layer": "solve"})
             prev = srv.call_tool("cfd_transaction", {"run_dir": str(run_dir), "dry_run": True, "patch": {"iterations": 5}})
             crashed = srv.call_tool(
@@ -1197,13 +1193,15 @@ class TestP4Mcp29ToolsAndProfile(unittest.TestCase):
 
             exec_a = SagaExecutor(store_a, FakeFluentBackend())
             exec_b = SagaExecutor(store_b, FakeFluentBackend())
-            prev_a = exec_a.dry_run(layer="solve", patch={"iterations": 10})
+            from omp_platform.tx import compile_transaction_plan
+            plan = compile_transaction_plan({}, {"iterations": 10})
+            prev_a = exec_a.dry_run(layer="solve", plan=plan)
             self.assertEqual(prev_a["run_id"], "run-a")
             with self.assertRaises(SagaError) as ctx_replay:
                 exec_b.execute(
                     idempotency_key="r4-cross-run",
                     layer="solve",
-                    patch={"iterations": 10},
+                    plan=plan,
                     preview_sha256=prev_a["preview_sha256"],
                 )
             self.assertEqual(ctx_replay.exception.code, "stale_preview")

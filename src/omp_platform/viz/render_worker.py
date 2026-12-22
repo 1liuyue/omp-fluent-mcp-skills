@@ -225,6 +225,8 @@ def execute_render_worker(
             }
 
     image_sha = sha256_file(target_png)
+    pdf = target_png.with_suffix('.pdf')
+    has_pdf = 'solution_sha256' in recipe and pdf.is_file()
     rel_img = target_png.relative_to(fig_dir).as_posix()
     recipe_sha = sha256_file(recipe_path)
 
@@ -247,6 +249,9 @@ def execute_render_worker(
                 "rendered_utc": _utc_now(),
             }
         )
+        if has_pdf:
+            updated_entry.update(pdf_rel_path=pdf.relative_to(fig_dir).as_posix(), pdf_sha256=sha256_file(pdf),
+                                 solution_sha256=recipe['solution_sha256'], case_sha256=recipe['case_sha256'])
         manifest["figures"] = [f for f in manifest.get("figures", []) if f.get("figure_id") != figure_id]
         manifest["figures"].append(updated_entry)
         _atomic_write_text(manifest_path, json.dumps(manifest, indent=2, ensure_ascii=False) + "\n")
@@ -265,6 +270,8 @@ def execute_render_worker(
     store = RunStore(run_root)
     if store.db_path.is_file():
         registered.append(store.register_artifact(path=target_png, role="figure_image", producer="render_worker"))
+        if has_pdf:
+            registered.append(store.register_artifact(path=pdf, role='figure_pdf', producer='render_worker'))
         registered.append(store.register_artifact(path=manifest_path, role="figure_manifest", producer="render_worker"))
 
     final_verdict = (

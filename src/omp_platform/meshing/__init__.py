@@ -5,6 +5,7 @@ from .h5_audit import (
     audit_mesh_h5,
     evaluate_mesh_quality,
 )
+from .quality import measured_mesh_quality
 from .methods import (
     MESHING_METHODS,
     MeshingMethodSpec,
@@ -19,6 +20,7 @@ __all__ = [
     "MeshingMethodSpec",
     "audit_mesh_h5",
     "evaluate_mesh_quality",
+    "measured_mesh_quality",
     "select_meshing_method",
     "validate_mesh_unit_config",
 ]

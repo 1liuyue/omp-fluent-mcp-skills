@@ -1,14 +1,16 @@
 """Host-frozen physical specification compiler and post-solve reconciler."""
 from __future__ import annotations
 
+import hashlib
 import json
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
-from omp_platform.store.run_store import sha256_file
+from omp_platform.store.run_store import RunStore, sha256_file
 from omp_platform.verdicts import MECHANICAL_MAX_VERDICT, Verdict
 
+from .simulation_spec import normalize_project
 from .case_spec_ir import (
     CaseSpecIR,
     evaluate_precheck,
@@ -22,39 +24,78 @@ def _utc_now() -> str:
     return datetime.now(timezone.utc).isoformat(timespec="seconds")
 
 
-def freeze_spec_snapshot(project_json_path: str | Path, run_dir: str | Path) -> dict[str, Any]:
+def freeze_spec_snapshot(
+    project_json_path: str | Path, run_dir: str | Path, *, input_manifest_sha256: str | None = None,
+    mesh_derivation: dict | None = None,
+    study_point: dict | None = None,
+) -> dict[str, Any]:
     """Read project.json and freeze an immutable snapshot under run_dir/input/spec-snapshot.json."""
     src = Path(project_json_path).resolve()
     if not src.is_file():
         raise FileNotFoundError(f"Spec file not found: {src}")
-    raw_spec = json.loads(src.read_text(encoding="utf-8"))
-    if not isinstance(raw_spec, dict):
-        raise ValueError("project.json must contain a JSON object")
-    # Validate structural normalization early via CaseSpecIR
-    CaseSpecIR.from_raw(raw_spec)
+    source = src.read_bytes()
+    raw_spec = json.loads(source.decode("utf-8"))
+    if not isinstance(raw_spec, dict) or not raw_spec:
+        raise ValueError("project.json must contain a non-empty JSON object")
+    if mesh_derivation:
+        raw_spec = dict(raw_spec,mesh=mesh_derivation['mesh'])
+    if study_point:
+        from ..study import apply_point
+        if mesh_derivation or hashlib.sha256(source).hexdigest() != study_point['baseline']:
+            raise ValueError('study_baseline_changed')
+        raw_spec = apply_point(raw_spec, study_point)
+    effective, physical = normalize_project(raw_spec)
+    if study_point:
+        effective['study_point'] = study_point
+    CaseSpecIR.from_raw(effective)
+    if effective.get("schema_version") == 2:
+        if not input_manifest_sha256:
+            raise ValueError("schema_version 2 requires a registered project input")
+        manifest = (src.parent / "inputs" / "input_manifest.json").read_bytes()
+        if hashlib.sha256(manifest).hexdigest() != input_manifest_sha256:
+            raise ValueError("input manifest changed before freeze")
+        ref = effective["source"]
+        records = json.loads(manifest)["entries"]
+        for prefix in (("", "data_") if ref["kind"] == "case_data" else ("",)):
+            entries = [e for e in records if e["rel_path"] == ref[prefix + "rel_path"]]
+            if len(entries) != 1 or entries[0]["sha256"] != ref[prefix + "sha256"] or not entries[0]["size_bytes"]:
+                raise ValueError("source must match exactly one nonempty registered input and its SHA-256")
+    if input_manifest_sha256 is not None:
+        if not any(effective.get(key) for key in ("regime", "fluid", "operating_point")):
+            raise ValueError("Project requires a physical specification")
+        for field in ("density_kg_m3", "viscosity_pa_s", "specific_heat_j_kg_k", "thermal_conductivity_w_m_k"):
+            value = effective.get("fluid", {}).get(field)
+            if value is not None and (not is_finite_number(value) or value <= 0):
+                raise ValueError(f"fluid.{field} must be positive and finite")
 
-    spec_hash = sha256_file(src)
+    spec_hash = hashlib.sha256(source).hexdigest()
+    canonical = json.dumps(physical, sort_keys=True, separators=(",", ":"), allow_nan=False)
     snapshot = {
         "schema_version": SPEC_SNAPSHOT_SCHEMA_VERSION,
         "source_name": src.name,
+        "physical_sha256": hashlib.sha256(canonical.encode()).hexdigest(),
+        "input_manifest_sha256": input_manifest_sha256,
         "spec_sha256": spec_hash,
         "frozen_at_utc": _utc_now(),
-        "spec": raw_spec,
+        "spec": effective,
     }
-    target = Path(run_dir).resolve() / "input" / "spec-snapshot.json"
+    if raw_spec.get("schema_version") == 2:
+        snapshot["source_spec"] = raw_spec
+    if mesh_derivation:
+        snapshot['mesh_derivation'] = mesh_derivation
+    store = RunStore(run_dir)
+    if store.db_path.is_file() and (store.get_run_meta(flush_projections=False)["spec_sha256"]
+                                    or store.get_kv("spec_snapshot_sha256")):
+        raise ValueError("Specification already frozen; create a new run")
+    target = store.run_dir / "input" / "spec-snapshot.json"
     target.parent.mkdir(parents=True, exist_ok=True)
-    target.write_text(json.dumps(snapshot, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
-    snap_file_hash = sha256_file(target)
+    content = (json.dumps(snapshot, indent=2, ensure_ascii=False, allow_nan=False) + "\n").encode()
+    with target.open("xb") as stream:
+        stream.write(content)
+    snap_file_hash = hashlib.sha256(content).hexdigest()
     snapshot["snapshot_file_sha256"] = snap_file_hash
-
-    db_path = Path(run_dir).resolve() / ".evidence" / "state.db"
-    if db_path.is_file():
-        from omp_platform.store.run_store import RunStore
-
-        RunStore(run_dir).anchor_spec_snapshot(
-            spec_sha256=spec_hash,
-            snapshot_file_sha256=snap_file_hash,
-        )
+    if store.db_path.is_file():
+        store.anchor_spec_snapshot(spec_sha256=spec_hash, snapshot_file_sha256=snap_file_hash)
     return snapshot
 
 

@@ -7,5 +7,6 @@
   "fluid": { "density_kg_m3": 1.0, "viscosity_pa_s": 0.001 },
   "boundary_conditions": { "inlet_mean_velocity_m_s": 0.05, "outlet_gauge_pressure_pa": 0.0 },
   "model": { "viscous": "laminar", "energy": false },
+  "validation": { "profile_x_m": 0.70, "pressure_window_m": [0.25, 0.85] },
   "mesh_profile": "laminar-channel"
 }

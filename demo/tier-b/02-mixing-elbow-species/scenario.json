@@ -8,5 +8,6 @@
     "cold_inlet": { "velocity_m_s": 0.4, "species_0_mass_fraction": 0.0 },
     "hot_inlet": { "velocity_m_s": 1.2, "species_0_mass_fraction": 1.0 }
   },
+  "validation": {"material": "mixture-template", "tracked_species": "h2o"},
   "mesh_profile": "internal-steady-rans"
 }

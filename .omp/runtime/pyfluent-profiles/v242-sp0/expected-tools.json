@@ -153,6 +153,19 @@
           },
           "path": {
             "type": "string"
+          },
+          "mode": {
+            "type": "string"
+          },
+          "capabilities": {
+            "type": "boolean"
+          },
+          "dimension": {
+            "type": "integer",
+            "enum": [
+              2,
+              3
+            ]
           }
         },
         "required": [],
@@ -330,10 +343,21 @@
             "type": "string"
           },
           "mode": {
-            "type": "string"
+            "type": "string",
+            "enum": [
+              "solver"
+            ]
+          },
+          "dimension": {
+            "type": "integer",
+            "enum": [
+              2,
+              3
+            ]
           },
           "cores": {
-            "type": "integer"
+            "type": "integer",
+            "minimum": 1
           }
         },
         "required": [],

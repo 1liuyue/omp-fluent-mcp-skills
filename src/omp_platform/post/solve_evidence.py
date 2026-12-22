@@ -1,0 +1,247 @@
+"""Read-only terminal solve observations. No Fluent session, caller metrics or mutable projections."""
+from __future__ import annotations
+
+import json
+import math
+
+from omp_platform.security import resolve_confined_path
+from omp_platform.store import RunStore, sha256_file
+from omp_platform.tx import reconcile_post_solve
+from omp_platform.tx.case_spec_ir import is_finite_number
+from omp_platform.verdicts import Verdict
+
+
+def verified_solution(store: RunStore, *, verify_fields: bool) -> tuple[dict, dict]:
+    if store.has_unresolved_transactions():
+        raise ValueError('unresolved_transaction')
+    txs = [tx for tx in store.list_transactions() if tx['status'] == 'committed' and tx['layer'] == 'solve']
+    if not txs:
+        raise ValueError('no_committed_solve')
+    tx = txs[-1]
+    readback = json.loads(tx['readback_json'] or '{}')
+    if readback.get('final_verified') is not True:
+        raise ValueError('latest_solve_has_no_verified_final')
+    records = {a['role']: a for a in store.list_artifacts() if not a['pruned']}
+    required = ['reload_receipt']
+    if verify_fields:
+        required.extend(['final_case', 'final_data'])
+    for role in required:
+        row = records[role]
+        path = resolve_confined_path(store.run_dir / row['rel_path'], [store.run_dir], must_exist=True)
+        if row['producer'] != 'cfd_transaction' or sha256_file(path) != row['sha256']:
+            raise ValueError(f'changed_or_unbound:{role}')
+    receipt = json.loads((store.run_dir / records['reload_receipt']['rel_path']).read_bytes())
+    if not all(receipt.get(k) is True for k in ('finite_ok', 'reloaded', 'final_verified')):
+        raise ValueError('incomplete_reload')
+    for name, role in [('cas_sha256', 'final_case'), ('dat_sha256', 'final_data')]:
+        if receipt[name] != records[role]['sha256']:
+            raise ValueError('artifact_pair_mismatch')
+    integrity = store.verify_spec_snapshot_integrity()
+    if not integrity['ok'] or not integrity.get('anchored') or not integrity.get('spec'):
+        raise ValueError('invalid_specification')
+    source = integrity['spec']['source']
+    if integrity['spec'].get('study_point', {}).get('parent_id'):
+        from ..study import warm_source
+        _, source = warm_source(store, integrity['spec'])
+        if source['kind']=='case_data' and readback.get('data_sha256') != source['data_sha256']:
+            raise ValueError('restart_data_mismatch')
+    elif 'mesh' in integrity['spec']:
+        from ..meshing.binding import selected_mesh
+        _,source = selected_mesh(store,integrity['spec'])
+    if readback.get('source_sha256') != source['sha256']:
+        raise ValueError('source_mismatch')
+    if len(receipt['stages']) != readback['stages_verified'] or not receipt['stages']:
+        raise ValueError('missing_stages')
+    parts = [row for row in txs if row['idempotency_key'].startswith(tx['idempotency_key'] + ':part:')]
+    if parts:
+        committed = []
+        previous = None
+        for part in parts:
+            state = json.loads(part['readback_json'])
+            if (part['preview_sha256'] != tx['preview_sha256'] or
+                    (previous and part['checkpoint_ref'] != previous and
+                     json.loads(part['request_json'])['operation'] != 'restore')):
+                raise ValueError('segment_chain_mismatch')
+            for row in state['batches']:
+                if row['tx_id'] != part['tx_id']:
+                    raise ValueError('segment_owner_mismatch')
+                committed.append(row)
+            previous = state['resume_ref']
+        if (tx['checkpoint_ref'] != previous or not committed or
+                committed != [row for stage in receipt['stages'] for row in stage['batches']]):
+            raise ValueError('segment_receipt_mismatch')
+    return receipt, {'tx_id': tx['tx_id'], 'recorded_utc': tx['updated_utc'],
+                     'receipt_sha256': records['reload_receipt']['sha256'], 'fields_rehashed': verify_fields}
+
+
+def terminal_observation(store: RunStore) -> dict:
+    try:
+        receipt, source = verified_solution(store, verify_fields=False)
+        return {'source': source, 'stages': receipt['stages'], 'fluxes': receipt['fluxes'], 'live': False}
+    except (OSError, ValueError, KeyError, TypeError) as exc:
+        return {'live': False, 'verdict': Verdict.UNKNOWN.value, 'reason': str(exc)}
+
+
+def conservation_metrics(spec: dict, fluxes: dict) -> dict:
+    """Steady no-source internal flow; inlet positive. Never divide by a zero injection rate."""
+    zones = {binding['zone']: spec['boundaries'][role]['kind'] for role, binding in spec['bindings'].items()
+             if spec['boundaries'][role]['kind'] not in {'wall', 'symmetry'}}
+    walls = {binding['zone'] for role, binding in spec['bindings'].items()
+             if spec['boundaries'][role]['kind'] == 'wall' and spec.get('physics', {}).get('energy')}
+    if not zones or set(fluxes) != set(zones) | walls:
+        raise ValueError('incomplete_surface_coverage')
+    names = spec['fluid'].get('species', [])
+    flows, species = [], {name: [] for name in names}
+    for zone, kind in zones.items():
+        mass = fluxes[zone]['mass_flow_kg_s']
+        if not is_finite_number(mass) or (mass <= 0 if kind.endswith('inlet') else mass >= 0):
+            raise ValueError(f'invalid_or_reversed_flux:{zone}')
+        flows.append(mass)
+        if names:
+            y = fluxes[zone]['fractions']
+            if (set(y) != set(names) or any(not is_finite_number(v) or not 0 <= v <= 1 for v in y.values())
+                    or abs(math.fsum(y.values()) - 1) > 1e-6):
+                raise ValueError(f'invalid_mass_fractions:{zone}')
+            for name in names:
+                species[name].append(mass * y[name])
+    incoming = math.fsum(x for x in flows if x > 0)
+    if not incoming:
+        raise ValueError('zero_inlet_mass')
+    result = {'mass_balance_rel_err': abs(math.fsum(flows)) / incoming}
+    for name, values in species.items():
+        injected = math.fsum(x for x in values if x > 0)
+        result['species:' + name] = abs(math.fsum(values)) / injected if injected else None
+        if not injected:
+            result['absolute:' + name] = abs(math.fsum(values))
+    if spec.get('physics', {}).get('energy'):
+        heat = {z: v['heat_rate_w'] for z, v in fluxes.items()}
+        if not all(is_finite_number(q) for q in heat.values()):
+            raise ValueError('invalid_heat_flux')
+        scale = math.fsum(abs(heat[z]) for z in walls)
+        result['energy_balance_rel_err'] = abs(math.fsum(heat.values())) / scale if scale else None
+    return result
+
+
+def audit_run_flux(store: RunStore, spec: dict) -> dict:
+    try:
+        receipt, source = verified_solution(store, verify_fields=True)
+        metrics = conservation_metrics(spec, receipt['fluxes'])
+        report = reconcile_post_solve(spec, metrics)
+        for name in spec['fluid'].get('species', []):
+            absolute = metrics['species:' + name] is None and 'species_absolute_tol_kg_s' in spec['tolerances']
+            tol = spec['tolerances'].get('species_absolute_tol_kg_s' if absolute else 'species_balance_rel_tol')
+            value = metrics[('absolute:' if absolute else 'species:') + name]
+            result = Verdict.UNKNOWN if value is None or tol is None else (
+                Verdict.EVIDENCE_COMPLETE if value <= tol else Verdict.FAIL)
+            report['matrix'].append({'metric': 'species:' + name, 'observed': value, 'tolerance': tol,
+                                     'verdict': result.value, 'basis': 'absolute_kg_s' if absolute else 'inlet_species_mass_flow'})
+        verdicts = {r['verdict'] for r in report['matrix']}
+        for outcome in (Verdict.FAIL, Verdict.UNKNOWN):
+            if outcome.value in verdicts:
+                report['overall_verdict'] = outcome.value
+                break
+        return {**report, 'source': source, 'basis': 'steady_signed_advective_flux', 'metrics': metrics,
+                'energy_basis': 'signed_total_heat_rate_over_absolute_wall_load' if spec.get('physics', {}).get('energy') else 'N/A'}
+    except (KeyError, TypeError, OSError, ValueError, OverflowError) as exc:
+        return {'overall_verdict': Verdict.UNKNOWN.value, 'reason': str(exc), 'matrix': []}
+
+
+def evidence_check(store, spec):
+    from ..viz.audit import audit_figure_manifest
+    from .sections import port_flux_check
+    if store.has_unresolved_transactions() or (store.get_recovery_state() or {}).get('halted'):
+        return {'verdict':Verdict.BLOCKED.value, 'reason':'unresolved_or_halted'}
+    report = audit_run_flux(store, spec)
+    result = {'verdict':report['overall_verdict'], 'balance':report, 'figures':[]}
+    if not report.get('source'):
+        return result
+    try:
+        receipt, source = verified_solution(store, verify_fields=False)
+        if source['tx_id'] != report['source']['tx_id']:
+            raise ValueError('changed_solution')
+        final = store.run_dir / 'solve/final'
+        ports = port_flux_check(final / 'final.cas.h5', final / 'final.dat.h5', receipt['fluxes'])
+        result['ports'] = ports
+        if spec['physics']['energy']:
+            result['thermal'] = receipt['fluxes']
+            streams = [row for row in receipt['fluxes'].values() if 'mass_flow_kg_s' in row]
+            def mean_temperature(sign):
+                rows = [row for row in streams if row['mass_flow_kg_s']*sign > 0]
+                return math.fsum(row['temperature_k']*row['mass_flow_kg_s'] for row in rows)/math.fsum(row['mass_flow_kg_s'] for row in rows)
+            result['temperature_rise_k'] = mean_temperature(-1)-mean_temperature(1)
+        if not ports or not all(p['matches'] for p in ports.values()):
+            raise ValueError('surface_integral_mismatch')
+        result['stages'] = []
+        for stage, cfg in zip(receipt['stages'], spec['solution']['stages'], strict=True):
+            result['stages'].append({'completed':stage['completed'], 'stop':stage['stop'], 'last':stage['last']})
+            batches = stage.get('batches', [])
+            if stage['stop'] != 'converged' or not cfg.get('monitor') or not batches:
+                raise ValueError('no_monitored_convergence')
+            from ..jobs.convergence import Convergence
+            settings = {'conditions': {spec['bindings'][k]['zone']:bc for k,bc in spec['boundaries'].items()},
+                        'physics':spec['physics'], 'material':spec['fluid'], 'tolerances':spec['tolerances'],
+                        'roles':{role:b['zone'] for role,b in spec['bindings'].items()},
+                        'residual_criteria':spec['solution']['residual_criteria']}
+            tracker = Convergence(cfg['monitor'], settings)
+            step = stage['initial_iteration']
+            point = spec.get('study_point', {})
+            gated = 'iteration_window' in point and stage is receipt['stages'][-1]
+            history = []
+            for row in batches:
+                transcript = resolve_confined_path(store.run_dir / row['transcript'], [store.run_dir], must_exist=True)
+                if sha256_file(transcript) != row['sha256'] or step != row['initial_iteration']:
+                    raise ValueError('batch_evidence_mismatch')
+                step += row['completed']
+                if row.get('window_reset'):
+                    tracker = Convergence(cfg['monitor'], settings)
+                replay = tracker.sample(row['last']['values'], row['fluxes'], row['age_s'])
+                if replay['observables'] != row.get('observables', {}):
+                    raise ValueError('observable_replay_mismatch')
+                decision = replay['decision']
+                history.append(row)
+                if gated and 'native_window' in row:
+                    from .study_metrics import native_window
+                    online = native_window(history, spec)
+                    if online != row['native_window']:
+                        raise ValueError('native_window_replay_mismatch')
+                    if decision=='converged' and online['unstable']:
+                        decision = 'continue'
+                if gated and ('objective_values' in row or decision=='converged'):
+                    from .study_metrics import objective_window
+                    window = objective_window(history, point)
+                    if 'objective_values' not in row or row.get('objective_window') != window:
+                        raise ValueError('objective_replay_mismatch')
+                    if decision=='converged' and not window['ready']:
+                        decision = 'continue'
+                if decision != row['decision'] or step != row['last']['iter']:
+                    raise ValueError('batch_replay_mismatch')
+                if decision == 'recover':
+                    tracker = Convergence(cfg['monitor'], settings)
+            if decision != 'converged' or step != stage['last']['iter'] or step-stage['initial_iteration'] > cfg['iterations']:
+                raise ValueError('invalid_stage_end')
+        if gated:
+            from .study_metrics import measure_window
+            from ..study import Study, validate_binding
+            _, definition = validate_binding(store, point)
+            measured = measure_window(store, spec, Study.model_validate(definition['plan']), receipt, None)
+            if not all(obj['iteration_ok'] for obj in measured['objectives'].values()):
+                raise ValueError('objective_stability_not_verified')
+        if spec.get('figures'):
+            path = store.run_dir / 'result/figures/figure_manifest.json'
+            artifacts = {a['rel_path']:a['sha256'] for a in store.list_artifacts() if not a['pruned']}
+            if (artifacts.get('result/figures/figure_manifest.json') != sha256_file(path)
+                    or audit_figure_manifest(path)['verdict'] != 'EVIDENCE-COMPLETE'):
+                raise ValueError('manifest_integrity')
+            for fig in json.loads(path.read_bytes())['figures']:
+                if (fig.get('qc_verdict') != 'EVIDENCE-COMPLETE' or not fig.get('image_sha256') or not fig.get('pdf_sha256')
+                        or fig.get('solution_sha256') != receipt['dat_sha256'] or fig.get('case_sha256') != receipt['cas_sha256']):
+                    raise ValueError('missing_or_stale_image')
+                for key in ('image','pdf','recipe'):
+                    if artifacts.get('result/figures/' + fig[key+'_rel_path']) != fig[key+'_sha256']:
+                        raise ValueError('unregistered_figure_artifact')
+                result['figures'].append(fig)
+            if set(spec['figures']) - {f['template'] for f in result['figures']}:
+                raise ValueError('missing_figure')
+    except (ValueError, KeyError, TypeError, OSError, IndexError) as exc:
+        result.update(reason=str(exc), verdict=Verdict.FAIL.value if result['verdict']==Verdict.FAIL.value else Verdict.UNKNOWN.value)
+    return result

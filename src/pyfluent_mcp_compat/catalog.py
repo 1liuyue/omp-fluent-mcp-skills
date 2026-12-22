@@ -113,8 +113,9 @@ TOOL_CATALOG: tuple[ToolSpec, ...] = (
         "R",
         True,
         False,
-        "Discover supported PyFluent v242-sp0 API paths, settings outline, and allowed values.",
-        parameters=_flat_schema({"query": {"type": "string"}, "path": {"type": "string"}}),
+        "Search MCP catalog or inspect host SP0 receipts (capabilities=true); path=simulation_spec returns v2 schema.",
+        parameters=_flat_schema({"query": {"type": "string"}, "path": {"type": "string"}, "mode": {"type": "string"},
+                                 "capabilities": {"type": "boolean"}, "dimension": {"type": "integer", "enum": [2, 3]}}),
     ),
     ToolSpec(
         "physics_check",
@@ -193,8 +194,9 @@ TOOL_CATALOG: tuple[ToolSpec, ...] = (
         "C",
         False,
         False,
-        "Connect to an owned solver backend session and optionally bind it to a run_dir.",
-        parameters=_flat_schema({"run_dir": {"type": "string"}, "mode": {"type": "string"}, "cores": {"type": "integer"}}),
+        "Launch an owned solver in the project run directory using its frozen dimension and core budget.",
+        parameters=_flat_schema({"run_dir": {"type": "string"}, "mode": {"type": "string", "enum": ["solver"]},
+                                 "dimension": {"type": "integer", "enum": [2, 3]}, "cores": {"type": "integer", "minimum": 1}}),
         side_effects=("solver_session_open",),
     ),
     ToolSpec(
@@ -273,7 +275,7 @@ TOOL_CATALOG: tuple[ToolSpec, ...] = (
         "W",
         False,
         False,
-        "Run dry_run preview or Saga compensating write against the connected solver with frozen spec precheck.",
+        "Preview or commit one Saga: mesh register_boundary_areas, solve load_source, recovery, or solver settings.",
         ("mesh", "solve", "all"),
         parameters=_flat_schema(
             {
@@ -322,7 +324,7 @@ TOOL_CATALOG: tuple[ToolSpec, ...] = (
         "R",
         True,
         False,
-        "Bounded single-variable recovery diagnosis persisted in state.db when run_dir is provided.",
+        "Simulate recovery only. Apply a single adjustment through cfd_transaction patch.recovery.",
         parameters=_flat_schema(
             {
                 "run_dir": {"type": "string"},

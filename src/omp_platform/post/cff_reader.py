@@ -11,6 +11,8 @@ from typing import Any, Sequence
 
 import numpy as np
 
+from .cff_pair import read_cell_field
+
 
 def _require_h5py() -> Any:
     try:
@@ -31,22 +33,9 @@ def read_cff_sv_y(dat_path: str | Path, *, species_index: int = 0) -> dict[str, 
         raise FileNotFoundError(f"CFF data file not found: {path}")
 
     with h5py.File(path, "r") as hf:
-        ds_path = "results/1/phase-1/cells/SV_Y/1"
-        if ds_path not in hf:
-            raise KeyError(f"Dataset {ds_path!r} not found in {path.name}")
-        raw = np.asarray(hf[ds_path][:], dtype=np.float64)
-
-    shape = list(raw.shape)
-    if raw.ndim == 2:
-        if not (0 <= species_index < raw.shape[1]):
-            raise IndexError(f"species_index={species_index} out of range for SV_Y shape {shape}")
-        col = raw[:, species_index]
-    elif raw.ndim == 1:
-        if species_index != 0:
-            raise IndexError(f"species_index={species_index} invalid for 1D SV_Y shape {shape}")
-        col = raw
-    else:
-        raise ValueError(f"Unexpected SV_Y array rank: {shape}")
+        group = hf['results/1/phase-1/cells/SV_Y']
+        col = read_cell_field(group, column=species_index)
+        shape = [len(col), *next(iter(group.values())).shape[1:]]
 
     nan_count = int(np.isnan(col).sum())
     inf_count = int(np.isinf(col).sum())
@@ -168,10 +157,9 @@ def load_cff_fields(
     with h5py.File(dpath, "r") as hf:
         grp = hf["results/1/phase-1/cells"]
         for fname in field_names:
-            key = f"{fname}/1"
-            if key not in grp:
-                raise KeyError(f"Field {fname!r} not found under results/1/phase-1/cells/ in {dpath.name}")
-            arr = np.asarray(grp[key][:], dtype=np.float64)
+            arr = read_cell_field(grp[fname])
+            if n_cells is not None and len(arr) != n_cells:
+                raise ValueError(f'Inconsistent cell counts for {fname}')
             fields[fname] = arr
             if n_cells is None:
                 n_cells = int(arr.shape[0])
@@ -216,14 +204,22 @@ def read_cff_face_field_merged(dat_path: str | Path, field_name: str = "SV_FLUX"
                 has_ids = False
             else:
                 max_end = max(max_end, start + int(arr.shape[0]))
+            if start is not None and (start < 0 or ('maxId' in ds.attrs and
+                    int(np.asarray(ds.attrs['maxId']).item()) != start + len(arr))):
+                raise ValueError('Invalid face shard bounds')
             shards.append((start, arr))
 
+    if not has_ids and len(shards) > 1:
+        raise ValueError('Cannot order multiple face shards without IDs')
     if has_ids and max_end > 0:
         first = shards[0][1]
         tail_shape = first.shape[1:]
         merged = np.full((max_end, *tail_shape), np.nan, dtype=np.float64)
-        for start, arr in shards:
-            assert start is not None
+        cursor = 0
+        for start, arr in sorted(shards, key=lambda item: item[0]):
+            if start < cursor:
+                raise ValueError('Overlapping face shards')
+            cursor = start + len(arr)
             merged[start : start + int(arr.shape[0])] = arr
     else:
         merged = np.concatenate([arr for _, arr in shards], axis=0)

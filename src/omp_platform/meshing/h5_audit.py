@@ -18,7 +18,6 @@ class MeshProfile:
     min_orthogonal_quality: float | None = 0.1
     max_skewness: float | None = 0.90
     max_aspect_ratio: float | None = None
-    allow_non_positive_volume: bool = False
 
 
 MESH_PROFILES: dict[str, MeshProfile] = {
@@ -64,7 +63,9 @@ def evaluate_mesh_quality(
 
     # 1. Negative / zero cell volume hard boundary
     min_vol = metrics.get("min_cell_volume")
-    if min_vol is not None:
+    if min_vol is None:
+        checks.append(dict(metric='min_cell_volume',verdict=Verdict.UNKNOWN.value,reason='missing_volume'))
+    else:
         if not _is_finite(min_vol):
             checks.append(
                 {
@@ -74,7 +75,7 @@ def evaluate_mesh_quality(
                     "reason": "non_finite_cell_volume",
                 }
             )
-        elif not prof.allow_non_positive_volume and float(min_vol) <= 0.0:
+        elif float(min_vol) <= 0.0:
             checks.append(
                 {
                     "metric": "min_cell_volume",

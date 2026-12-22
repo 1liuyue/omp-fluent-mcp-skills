@@ -28,7 +28,7 @@ class M0VerticalSliceTests(unittest.TestCase):
             self.assertIn(res["doctor_overall"], {"OK", "DEGRADED"})
             self.assertEqual(res["transaction"]["status"], "committed")
             self.assertEqual(res["transaction"]["verdict"], Verdict.EVIDENCE_COMPLETE.value)
-            self.assertEqual(res["transaction"]["readback"]["inlet_velocity_m_s"], 2.5)
+            self.assertEqual(res["transaction"]["readback"]["velocity_m_s"], 2.5)
             self.assertTrue(res["save_reload"]["reloaded"]["finite_ok"])
             self.assertEqual(res["report"]["status"], "ok")
 
@@ -76,7 +76,7 @@ class M0VerticalSliceTests(unittest.TestCase):
             srv.call_tool("grant_manage", {"run_dir": str(run_dir), "action": "propose", "scope": "write-approved"})
             srv.call_tool("connect", {})
             srv.call_tool("set_workflow_phase", {"run_dir": str(run_dir), "layer": "solve"})
-            patch = {"inlet_velocity_m_s": 3.0}
+            patch = {"boundary": "feed", "velocity_m_s": 3.0}
             prev = srv.call_tool("cfd_transaction", {"run_dir": str(run_dir), "dry_run": True, "patch": patch})
             denied = srv.call_tool(
                 "cfd_transaction",
@@ -105,7 +105,7 @@ class M0VerticalSliceTests(unittest.TestCase):
             srv.call_tool("set_workflow_phase", {"run_dir": str(run_dir), "layer": "solve"})
 
             # 1) Readback mismatch triggers verified rollback -> solver state restored
-            patch1 = {"inlet_velocity_m_s": 9.9}
+            patch1 = {"boundary": "feed", "velocity_m_s": 9.9}
             p1 = srv.call_tool("cfd_transaction", {"run_dir": str(run_dir), "dry_run": True, "patch": patch1})
             r1 = srv.call_tool(
                 "cfd_transaction",
@@ -118,11 +118,11 @@ class M0VerticalSliceTests(unittest.TestCase):
                 },
             )
             self.assertEqual(r1["status"], "rolled_back")
-            self.assertEqual(backend.read_state()["inlet_velocity_m_s"], 1.0)
+            self.assertEqual(backend.read_state()["velocity_m_s"], 1.0)
 
             # 2) Post-apply crash enters unknown-interrupted and freezes subsequent writes
             backend.fail_readback = False
-            patch2 = {"inlet_velocity_m_s": 4.2}
+            patch2 = {"boundary": "feed", "velocity_m_s": 4.2}
             p2 = srv.call_tool("cfd_transaction", {"run_dir": str(run_dir), "dry_run": True, "patch": patch2})
             r2 = srv.call_tool(
                 "cfd_transaction",

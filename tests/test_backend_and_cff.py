@@ -13,7 +13,7 @@ import numpy as np
 from omp_platform.post import load_cff_fields, read_cff_sv_y, reconstruct_cff_cell_centroids
 from omp_platform.project import CleanupError, cleanup_run
 from omp_platform.store import RunStore
-from omp_platform.tx import SagaExecutor
+from omp_platform.tx import SagaExecutor, compile_transaction_plan
 from pyfluent_mcp_compat.backends import (
     BackendUnavailableError,
     FakeFluentBackend,
@@ -88,6 +88,8 @@ class _MockFluentSession:
     def __init__(self) -> None:
         self.settings = _MockSettingsApi()
         self.exited = False
+        from types import SimpleNamespace
+        self.application_runtime = SimpleNamespace(is_solution_data_available=lambda: True)
 
     def exit(self) -> None:
         self.exited = True
@@ -152,11 +154,10 @@ class TestBackendArchitecture(unittest.TestCase):
             ckpt = bk.checkpoint("before-solve")
             # Unsupported patch keys must fail closed (never silently accepted)
             with self.assertRaises(ValueError) as bad_ctx:
-                bk.apply_patch({"inlet_velocity_m_s": 2.5})
+                compile_transaction_plan({}, {"inlet_velocity_m_s": 2.5})
             self.assertIn("unsupported_patch_keys", str(bad_ctx.exception))
 
-            applied = bk.apply_patch({"iterations": 5, "turbulence_model": "sst-k-omega"})
-            self.assertEqual(applied["iterations"], 5)
+            bk.apply_plan(compile_transaction_plan({}, {"iterations": 5, "turbulence_model": "sst-k-omega"}))
             self.assertEqual(mock_sess.settings.iter_calls, [5])
             self.assertEqual(mock_sess.settings.setup.models.viscous.model.value, "k-omega")
             self.assertEqual(mock_sess.settings.setup.models.viscous.k_omega_model.value, "sst")
@@ -184,13 +185,13 @@ class TestBackendArchitecture(unittest.TestCase):
             # Parameter validation must happen BEFORE mutating Fluent (no partial side effects)
             prev_iters = list(mock_sess.settings.iter_calls)
             with self.assertRaises(ValueError):
-                bk.apply_patch({"iterations": 9, "turbulence_model": "nonexistent-model"})
+                compile_transaction_plan({}, {"iterations": 9, "turbulence_model": "nonexistent-model"})
             self.assertEqual(mock_sess.settings.iter_calls, prev_iters)
 
             cas, dat = bk.save_case_data(work_dir / "solve" / "final")
             self.assertTrue(cas.is_file() and dat.is_file())
             rl = bk.reload_case_data(cas, dat)
-            self.assertTrue(rl["reloaded"] and rl["finite_ok"])
+            self.assertFalse(rl['reloaded'] or rl['finite_ok'])  # nonempty files are not proof of a CFF pair
 
             disc = bk.disconnect()
             self.assertFalse(disc["connected"])
@@ -217,12 +218,12 @@ class TestBackendArchitecture(unittest.TestCase):
             bk = PyFluentBackend(dimension=2, work_dir=run_dir, launcher=lambda **_: mock_sess)
             bk.connect()
             saga = SagaExecutor(store, bk)
-            patch = {"turbulence_model": "sst-k-omega"}
-            preview = saga.dry_run(layer="solve", patch=patch)
+            plan = compile_transaction_plan({}, {"turbulence_model": "sst-k-omega"})
+            preview = saga.dry_run(layer="solve", plan=plan)
             res = saga.execute(
                 idempotency_key="tx-mismatch-001",
                 layer="solve",
-                patch=patch,
+                plan=plan,
                 preview_sha256=preview["preview_sha256"],
             )
             self.assertEqual(res["status"], "rolled_back")
@@ -341,28 +342,37 @@ class TestBackendArchitecture(unittest.TestCase):
             bk.connect()
 
             # 1. Turbulence model must be applied BEFORE solver iteration
-            bk.apply_patch({"iterations": 5, "turbulence_model": "sst-k-omega"})
+            bk.apply_plan(compile_transaction_plan({}, {"iterations": 5, "turbulence_model": "sst-k-omega"}))
             self.assertEqual(order, ["model:k-omega", "iterate:5"])
 
             # 2. HDF5 .dat.h5 with finite data passes with hdf5_verified
             cas = root / "ok.cas.h5"
             dat_ok = root / "ok.dat.h5"
-            cas.write_bytes(b"cas-bytes")
-            with h5py.File(dat_ok, "w") as hf:
-                hf.create_dataset("results/1/cells/SV_U/1", data=np.array([1.0, 2.5, 3.0]))
+            with h5py.File(cas, 'w') as hf:
+                mesh = hf.create_group('meshes/1')
+                mesh.attrs.update(cellCount=3, dimension=3)
+                mesh['nodes/coords/1'] = np.zeros((4, 3))
+                mesh['cells/zoneTopology/minId'] = [1]
+                mesh['cells/zoneTopology/maxId'] = [3]
+                for key in ('Version', 'Solver', 'Origin'):
+                    hf['settings/' + key] = [b'fixture']
+            with h5py.File(dat_ok, 'w') as hf:
+                for key in ('Version', 'Solver', 'Origin'):
+                    hf['settings/' + key] = [b'fixture']
+                hf['settings/Case File'] = [b'ok.cas.h5']
+                for field in ('SV_P', 'SV_U', 'SV_V', 'SV_W'):
+                    hf[f'results/1/phase-1/cells/{field}/1'] = [1., 2.5, 3.]
             res_ok = bk.reload_case_data(cas, dat_ok)
             self.assertTrue(res_ok["reloaded"] and res_ok["finite_ok"])
             self.assertEqual(res_ok["finite_check"], "hdf5_verified")
 
             # 3. HDF5 .dat.h5 containing NaN MUST fail finite_ok honestly
-            dat_nan = root / "nan.dat.h5"
-            with h5py.File(dat_nan, "w") as hf:
-                hf.create_dataset("results/1/cells/SV_U/1", data=np.array([1.0, float("nan"), 3.0]))
-            res_nan = bk.reload_case_data(cas, dat_nan)
-            self.assertTrue(res_nan["reloaded"])
-            self.assertFalse(res_nan["finite_ok"])
-            self.assertEqual(res_nan["finite_check"], "hdf5_non_finite_detected")
-            self.assertIn("results/1/cells/SV_U/1", res_nan["non_finite_datasets"])
+            with h5py.File(dat_ok, 'r+') as hf:
+                hf['results/1/phase-1/cells/SV_U/1'][1] = float('nan')
+            res_nan = bk.reload_case_data(cas, dat_ok)
+            self.assertFalse(res_nan['reloaded'] or res_nan['finite_ok'])
+            self.assertIn('SV_U', res_nan['error'])
+            self.assertEqual(bk._session.settings.file.read, [str(cas)])
 
             # 4. Empty case/data file is rejected
             empty_dat = root / "empty.dat.h5"
@@ -416,9 +426,15 @@ class TestBackendArchitecture(unittest.TestCase):
             bk2.connect()
             rb = bk2.rollback(ref)
             self.assertTrue(rb["verified"])
+            data = root / 'solve' / 'checkpoints' / 'restart-safe.dat.h5'
+            data.write_bytes(b'nonempty but corrupted checkpoint')
+            broken = bk2.rollback(ref)
+            self.assertFalse(broken['verified'])
+            self.assertIn('hash mismatch', broken['error'])
 
             # 2. Extended physical patches + live readback
-            bk2.apply_patch(
+            bk2.apply_plan(compile_transaction_plan(
+                {},
                 {
                     "energy_enabled": True,
                     "turbulence_model": "k-epsilon-realizable",
@@ -427,7 +443,7 @@ class TestBackendArchitecture(unittest.TestCase):
                     "thermal_boundary": "heated_wall",
                     "heat_flux_w_m2": 1200.0,
                 }
-            )
+            ))
             obs = bk2.readback(["energy_enabled", "turbulence_model", "velocity_m_s", "heat_flux_w_m2"])
             self.assertEqual(obs["energy_enabled"], True)
             self.assertEqual(obs["turbulence_model"], "k-epsilon-realizable")
@@ -436,7 +452,7 @@ class TestBackendArchitecture(unittest.TestCase):
 
             # Missing boundary for velocity_m_s fails closed before mutating Fluent
             with self.assertRaises(ValueError):
-                bk2.apply_patch({"velocity_m_s": 5.0})
+                compile_transaction_plan({}, {"velocity_m_s": 5.0})
 
             # 3. switch_to_solver, initialize, interrupt on PyFluentBackend
             sw = bk2.switch_to_solver()

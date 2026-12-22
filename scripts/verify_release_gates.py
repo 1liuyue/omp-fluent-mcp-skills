@@ -116,6 +116,8 @@ def run_suite_b() -> dict[str, Any]:
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="Run P8 dual-suite release verification gates.")
     parser.add_argument("--suite", choices=("A", "B", "both"), default="A")
+    parser.add_argument('--mode', choices=('probe', 'verify-existing', 'live'), default='probe')
+    parser.add_argument('--run-dir', type=Path, action='append', default=[])
     args = parser.parse_args(argv)
 
     out: dict[str, Any] = {}
@@ -125,7 +127,28 @@ def main(argv: list[str] | None = None) -> int:
         if out["suite_a"]["status"] != "PASS":
             exit_code = 1
     if args.suite in {"B", "both"}:
-        out["suite_b"] = run_suite_b()
+        if args.mode == 'probe':
+            out['suite_b'] = {**run_suite_b(), 'mode': 'probe', 'live_solve': False}
+        else:
+            driver = str(ROOT / 'demo' / 'run_tier_b.py')
+            if args.mode == 'live' and len(set(args.run_dir)) != 2:
+                parser.error('Live qualification requires two distinct --run-dir values')
+            jobs = [['--live', str(run)] for run in args.run_dir] if args.mode == 'live' else [['--verify-existing']]
+            reports = []
+            for flags in jobs:
+                completed = subprocess.run([sys.executable, driver, *flags], cwd=ROOT, env=_env_with_src(),
+                                           capture_output=True, text=True)
+                if completed.returncode:
+                    exit_code = 1
+                    failure = {'status': 'blocked', 'returncode': completed.returncode}
+                    if completed.stdout.strip().startswith('{'):
+                        failure['result'] = json.loads(completed.stdout)
+                    reports.append(failure)
+                else:
+                    reports.append(json.loads(completed.stdout))
+            if args.mode == 'live' and len({r.get('case') for r in reports if r.get('live_solve')}) != 2:
+                exit_code = 1
+            out['suite_b'] = {'mode': args.mode, 'results': reports}
 
     print(json.dumps(out, ensure_ascii=False, indent=2))
     return exit_code

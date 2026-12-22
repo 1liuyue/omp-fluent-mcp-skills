@@ -135,6 +135,26 @@ class BatchSubprocessRunner:
             else None
         )
 
+    @staticmethod
+    def run_worker(run_dir: Path, timeout_s: float) -> int:
+        """Bound an owned module invocation without buffering Fluent output or exposing connection details."""
+        cmd = [sys.executable, '-m', 'omp_fluent_mcp.worker', str(run_dir)]
+        proc = subprocess.Popen(cmd, stdin=subprocess.DEVNULL, start_new_session=sys.platform != 'win32')
+        handle = _attach_windows_job_object(proc.pid)
+        try:
+            return proc.wait(timeout=timeout_s)
+        finally:
+            if proc.poll() is None:
+                if sys.platform != 'win32':
+                    try:
+                        os.killpg(proc.pid, signal.SIGKILL)
+                    except ProcessLookupError:
+                        pass
+                else:
+                    proc.kill()
+                proc.wait()
+            _close_windows_job_object(handle)
+
     def run_batch(
         self,
         *,

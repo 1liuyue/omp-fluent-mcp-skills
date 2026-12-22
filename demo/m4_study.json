@@ -1,0 +1,24 @@
+{
+  "schema_version": 1,
+  "name": "mix",
+  "max_core_seconds": 6300,
+  "min_ratio": 1.3,
+  "iteration_window": 3,
+  "max_iteration_fraction": 0.1,
+  "variables": {
+    "main": {"role":"cold_inlet", "field":"velocity_m_s", "minimum":0.4, "maximum":0.5},
+    "branch": {"role":"hot_inlet", "field":"velocity_m_s", "minimum":1.2, "maximum":1.5}
+  },
+  "objectives": {
+    "pressure": {"metric":"pressure_drop", "role":"cold_inlet", "reference":"outlet", "weighting":"mass", "iteration_abs_tol":0.005, "gci_limit_pct":2.0},
+    "branch_pressure": {"metric":"pressure_drop", "role":"hot_inlet", "reference":"outlet", "weighting":"area", "iteration_abs_tol":0.005, "gci_limit_pct":2.0},
+    "mixing": {"metric":"uniformity", "role":"outlet", "species":"h2o", "weighting":"mass", "iteration_abs_tol":0.001, "gci_limit_pct":1.0},
+    "outflow": {"metric":"mass_flow", "role":"outlet", "weighting":"mass", "iteration_abs_tol":0.00001, "gci_limit_pct":1.0}
+  },
+  "points": [
+    {"name":"medium", "scale":1.0, "values":{"main":0.4,"branch":1.2}},
+    {"name":"coarse", "scale":1.4, "values":{"main":0.4,"branch":1.2}},
+    {"name":"fine", "scale":0.7142857142857143, "values":{"main":0.4,"branch":1.2}},
+    {"name":"load", "scale":1.0, "values":{"main":0.5,"branch":1.5}, "warm_from":"medium"}
+  ]
+}

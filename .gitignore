@@ -22,6 +22,7 @@ build/
 
 # Local SP0 runtime profile artifacts (regenerated per host via `omp-fluent profile generate`)
 .omp/runtime/pyfluent-profiles/v242-sp0/profile-lock.json
+.omp/runtime/pyfluent-profiles/v242-sp0/operation-evidence.json
 .omp/runtime/pyfluent-profiles/v242-sp0/profile-manifest.json
 .omp/runtime/pyfluent-profiles/v242-sp0/api_tree/
 .omp/runtime/pyfluent-profiles/v242-sp0/v242/

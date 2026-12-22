@@ -237,6 +237,8 @@ def compute_gci(
                 "reason": f"non_finite_input:{name}",
             }
 
+    if fs <= 0:
+        return dict(mode='sensitivity_only', verdict=Verdict.UNKNOWN.value, reason='invalid_safety_factor')
     if r21 <= 1.0 or r32 <= 1.0:
         return {
             "mode": "sensitivity_only",
@@ -285,32 +287,31 @@ def compute_gci(
             "e32": e32,
         }
 
-    # Solve apparent order p via Celik (2008) fixed-point iteration
-    s = 1.0 if (e32 / e21) > 0 else -1.0
-    p = abs(math.log(abs(e32 / e21))) / math.log(r21)
-    if abs(r21 - r32) > 1e-9:
-        converged = False
-        for _ in range(100):
-            r21_p = r21 ** p
-            r32_p = r32 ** p
-            denom = r32_p - s
-            if denom <= 0.0 or (r21_p - s) <= 0.0:
-                break
-            q_p = math.log((r21_p - s) / denom)
-            p_next = (1.0 / math.log(r21)) * abs(math.log(abs(e32 / e21)) + q_p)
-            if abs(p_next - p) < 1e-9:
-                p = p_next
-                converged = True
-                break
-            p = p_next
-        if not converged:
-            return {
-                "mode": "sensitivity_only",
-                "verdict": Verdict.UNKNOWN.value,
-                "reason": "apparent_order_iteration_failed",
-                "convergence_ratio": conv_ratio,
-            }
-
+    # h1=fine. For unequal ratios the log difference ratio is monotone in p.
+    # Taking abs() of a fixed-point iterate can manufacture a positive order.
+    a, b = math.log(r21), math.log(r32)
+    target = math.log(abs(e32)) - math.log(abs(e21))
+    if not math.isfinite(target) or target <= math.log(b/a):
+        return dict(mode='sensitivity_only', verdict=Verdict.UNKNOWN.value, reason='no_positive_apparent_order')
+    if r21 == r32:
+        p = target / a
+    else:
+        def residual(order):
+            return (order*b + math.log(-math.expm1(-order*b))
+                    - math.log(-math.expm1(-order*a)) - target)
+        low, high = 0., 2.
+        while residual(high)<0:
+            high *= 2
+        for _ in range(60):
+            mid = (low+high)/2
+            if residual(mid)<0:
+                low = mid
+            else:
+                high = mid
+        p = high
+    for edge in (1., 2.):
+        if math.isclose(p,edge,rel_tol=1e-12):
+            p = edge
     if not (1.0 <= p <= 2.0):
         return {
             "mode": "sensitivity_only",

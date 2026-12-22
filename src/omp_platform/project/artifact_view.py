@@ -83,7 +83,7 @@ class ArtifactView:
             db = current_dir / ".evidence" / "state.db"
             if not db.is_file():
                 break
-            meta = RunStore(current_dir).get_run_meta()
+            meta = RunStore(current_dir).get_run_meta(flush_projections=False)
             rid = str(meta["run_id"])
             if rid in visited:
                 break

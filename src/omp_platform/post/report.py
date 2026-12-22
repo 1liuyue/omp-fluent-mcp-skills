@@ -84,6 +84,38 @@ def _render_sections(store: RunStore, *, exclude_self_report: bool = False) -> t
         "artifacts": _format_artifacts_table(artifacts),
         "recovery": _format_recovery_section(recovery),
     }
+    integrity = store.verify_spec_snapshot_integrity()
+    spec = integrity.get('spec') or {}
+    if store.get_kv('spec_snapshot_sha256') and not integrity['ok']:
+        overall = Verdict.BLOCKED
+    elif spec.get('schema_version') == 2 and spec.get('solution'):
+        from .solve_evidence import evidence_check
+        evidence = evidence_check(store, spec)
+        if overall != Verdict.BLOCKED and evidence['verdict'] in ('BLOCKED', 'FAIL'):
+            overall = Verdict(evidence['verdict'])
+        elif overall == MECHANICAL_MAX_VERDICT:
+            overall = Verdict(evidence['verdict'])
+        rows = [f"- Verification: `{evidence.get('reason', evidence['verdict'])}`"]
+        if evidence.get('balance', {}).get('source'):
+            rows.append(f"- Reload receipt SHA-256: `{evidence['balance']['source']['receipt_sha256']}`")
+        for stage in evidence.get('stages', []):
+            rows.append(f"- {stage['completed']} iterations: {stage['stop']}; residuals: `{stage['last']['values']}`")
+        for metric in evidence.get('balance', {}).get('matrix', []):
+            basis = metric.get('basis', 'relative')
+            rows.append(f"- {metric['metric']} [{basis}]: {metric['observed']} (limit {metric['tolerance']}) — {metric['verdict']}")
+        for zone, sample in evidence.get('ports', {}).items():
+            rows.append(f"- {zone}: incoming {sample['incoming_kg_s']:.9g}, outgoing {sample['outgoing_kg_s']:.9g} kg/s")
+        for zone, sample in evidence.get('thermal', {}).items():
+            rows.append(f"- {zone}: heat into domain {sample['heat_rate_w']:.9g} W; mass-weighted temperature {sample.get('temperature_k', 'N/A')} K")
+        if 'temperature_rise_k' in evidence:
+            rows.append(f"- Bulk temperature rise: {evidence['temperature_rise_k']:.8g} K")
+        if evidence.get('figures'):
+            rows.extend(['','| Figure | Image SHA-256 |', '|---|---|'])
+            for fig in evidence['figures']:
+                rows.append(f"| `{fig['figure_id']}` | `{fig['image_sha256'][:12]}` |")
+            for fig in evidence['figures']:
+                rows.append(f"\n![{fig['figure_id']}](figures/{fig['image_rel_path']})")
+        sections['measurements'] = '\n'.join(rows)
     context = {
         "meta": meta,
         "unresolved_count": len(unresolved),
@@ -135,6 +167,8 @@ def build_offline_report(run_dir: str | Path) -> dict[str, Any]:
         "",
     ]
 
+    if 'measurements' in sections:
+        lines.extend(['## 5. Verified measurements', '', _wrap_section('measurements', sections['measurements']), ''])
     report_path = store.run_dir / "result" / "report.md"
     atomic_write_text(report_path, "\n".join(lines))
     art = store.register_artifact(path=report_path, role="report", producer="omp_platform.post.report")
@@ -169,7 +203,7 @@ def check_report_sync(
     found = {m.group("name"): m.group("body") for m in _SECTION_RE.finditer(text)}
 
     sync_errors: list[dict[str, str]] = []
-    for name in ("gates", "transactions", "artifacts", "recovery"):
+    for name in expected:
         if name not in found:
             sync_errors.append({"section": name, "reason": "missing_auto_sync_marker"})
         elif name != "artifacts" and found[name] != expected[name]:

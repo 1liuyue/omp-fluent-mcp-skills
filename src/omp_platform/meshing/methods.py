@@ -110,7 +110,7 @@ def select_meshing_method(
         raise ValueError(f"Mesh path is not a regular file: {safe_mesh}")
 
     quality = evaluate_mesh_quality(quality_metrics, profile=profile)
-    if quality["overall_verdict"] in {Verdict.BLOCKED.value, Verdict.FAIL.value}:
+    if quality['overall_verdict'] != MECHANICAL_MAX_VERDICT.value:
         return {
             "status": "rejected",
             "verdict": quality["overall_verdict"],
@@ -118,10 +118,14 @@ def select_meshing_method(
             "quality": quality,
         }
 
+    if not safe_mesh.is_relative_to(method_dir) or coord_unit not in {'m','mm'}:
+        raise ValueError('Mesh route or units not confirmed')
+    if method_id=='external-mesh-import' and (not producer_tool or not mesh_topology):
+        raise ValueError('External mesh provenance required')
     h5_info: dict[str, Any] | None = None
     if safe_mesh.suffix.lower() == ".h5":
         h5_info = audit_mesh_h5(safe_mesh, declared_unit=coord_unit if coord_unit in {"m", "mm"} else None)
-        if h5_info.get("verdict") == Verdict.FAIL.value:
+        if h5_info.get('verdict') != MECHANICAL_MAX_VERDICT.value:
             return {
                 "status": "rejected",
                 "verdict": Verdict.FAIL.value,

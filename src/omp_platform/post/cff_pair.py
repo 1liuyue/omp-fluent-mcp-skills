@@ -1,0 +1,120 @@
+"""Read-only, bounded-memory validation of single-phase Fluent CFF restart files."""
+from __future__ import annotations
+
+import re
+from pathlib import Path
+
+import h5py
+import numpy as np
+
+
+def _scalar(values) -> int:
+    value = np.asarray(values).item()
+    if type(value) is not int:
+        raise ValueError('CFF index must be integral')
+    return value
+
+
+def cell_shards(group: h5py.Group, count: int | None = None):
+    parts = []
+    for ds in group.values():
+        if not isinstance(ds, h5py.Dataset) or ds.ndim not in (1, 2) or not ds.shape[0]:
+            raise ValueError(f'Invalid cell shard in {group.name}')
+        if len(group) == 1 and not {'minId', 'maxId'}.intersection(ds.attrs):
+            first, last = 1, ds.shape[0]
+        else:
+            first, last = (_scalar(ds.attrs[k]) for k in ('minId', 'maxId'))
+        if last - first + 1 != ds.shape[0]:
+            raise ValueError(f'Cell ID span mismatch: {ds.name}')
+        parts.append((first, last, ds))
+    parts.sort(key=lambda part: part[0])
+    cursor = 1
+    for first, last, ds in parts:
+        if first != cursor or ds.shape[1:] != parts[0][2].shape[1:]:
+            raise ValueError(f'Gap, overlap or shape mismatch: {ds.name}')
+        cursor = last + 1
+    if not parts or (count is not None and cursor != count + 1):
+        raise ValueError(f'Incomplete field: {group.name}')
+    return parts
+
+
+def read_cell_field(group: h5py.Group, column: int | None = None) -> np.ndarray:
+    parts = cell_shards(group)
+    tail = parts[0][2].shape[1:]
+    if column is not None and not 0 <= column < (tail[0] if tail else 1):
+        raise IndexError(f'Invalid species column {column}')
+    result = np.empty((parts[-1][1], *(tail if column is None else ())), dtype=np.float64)
+    for first, last, ds in parts:
+        if column is not None and tail:
+            result[first-1:last] = ds[:, column]
+        else:
+            ds.read_direct(result, dest_sel=np.s_[first-1:last])
+    return result
+
+
+def species_order(case: h5py.File, mixture: str) -> list[str]:
+    settings = case['settings/Rampant Variables'].asstr()[0]
+    pattern = r'\(' + re.escape(mixture) + r'\s+mixture\s+\(chemical-formula[^)]*\)\s+\(species\s+\(names\s+([^)]+)\)'
+    found = re.findall(pattern, settings)
+    if len(found) != 1:
+        raise ValueError('Cannot resolve mixture species ordering')
+    return found[0].split()
+
+
+def validate_pair(case: Path, data: Path, spec: dict | None = None) -> dict:
+    if not case.name.endswith('.cas.h5') or data != case.with_name(case.name[:-7] + '.dat.h5'):
+        raise ValueError('Case and Data must share directory and stem')
+    spec = spec or {}
+    source, physics, material = (spec.get(key, {}) for key in ('source', 'physics', 'fluid'))
+    with h5py.File(case, 'r') as cas, h5py.File(data, 'r') as dat:
+        if dat['settings/Case File'].asstr()[0] != case.name:
+            raise ValueError('Data references a different Case')
+        for key in ('Version', 'Solver', 'Origin'):
+            if cas['settings/' + key][0] != dat['settings/' + key][0]:
+                raise ValueError(f'Case/Data {key} mismatch')
+        mesh = cas['meshes/1']
+        count = _scalar(mesh.attrs['cellCount'])
+        dimension = _scalar(mesh.attrs['dimension'])
+        nodes = _scalar(mesh.attrs['nodeCount']) if 'nodeCount' in mesh.attrs else None
+        if (dimension not in (2, 3) or count <= 0 or dimension != source.get('dimension', dimension)
+                or (source.get('cell_count') is not None and source['cell_count'] != count)
+                or any(ds.shape[1:] != (dimension,) for _, _, ds in cell_shards(mesh['nodes/coords'], nodes))):
+            raise ValueError('Mesh dimension or cell count mismatch')
+        starts, ends = (mesh['cells/zoneTopology/' + k][:] for k in ('minId', 'maxId'))
+        cursor = 1
+        for start, end in sorted(zip(starts, ends, strict=True)):
+            if start != cursor or end < start:
+                raise ValueError('Cell zone coverage mismatch')
+            cursor = int(end) + 1
+        if cursor != count + 1:
+            raise ValueError('Missing cell zone')
+        cells = dat['results/1/phase-1/cells']
+        fields = ['SV_P', 'SV_U', 'SV_V']
+        if dimension == 3:
+            fields.append('SV_W')
+        if physics.get('energy'):
+            fields.append('SV_T')
+        if physics.get('turbulence') == 'sst-k-omega':
+            fields.extend(['SV_K', 'SV_O'])
+        if physics.get('turbulence') == 'k-epsilon-realizable':
+            fields.extend(['SV_K', 'SV_D'])
+        species = material.get('species', [])
+        if species:
+            if species_order(cas, material['name']) != species:
+                raise ValueError('Mixture species order mismatch')
+            fields.append('SV_Y')
+        elif spec and 'SV_Y' in cells:
+            raise ValueError('Unexpected species field')
+        for name in fields:
+            for _, _, ds in cell_shards(cells[name], count):
+                if ds.dtype.kind != 'f' or ds.shape[1:] != ((len(species),) if name == 'SV_Y' else ()):
+                    raise ValueError(f'Invalid component layout: {ds.name}')
+                for start in range(0, len(ds), 32768):
+                    values = ds[start:start+32768]
+                    if not np.isfinite(values).all():
+                        raise ValueError(f'Non-finite values: {ds.name}')
+                    if name == 'SV_Y' and (values.min() < -1e-8 or values.max() > 1+1e-8
+                                            or np.any(abs(values.sum(axis=1) - 1) > 1e-6)):
+                        raise ValueError('Invalid species mass fractions')
+        return {'dimension': dimension, 'cell_count': count, 'fields': fields, 'species': species,
+                'balance_species': species[-1] if species else None}

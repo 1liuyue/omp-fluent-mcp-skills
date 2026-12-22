@@ -28,8 +28,16 @@ py -3.12 demo/run_tier_a.py
   ```powershell
   # 零许可环境与参数预检
   python demo/run_tier_b.py --dry-run
-  # 完整隔离执行（使用已安装 pyfluent 的解释器，所有输出仅写入 demo/.runs/tier-b/）
-  <pyfluent-python> demo/run_tier_b.py
+  # 依赖就绪检查，不启动 Fluent，不把旧回执计作实算
+  python demo/run_tier_b.py
+  # 离线复核 B01/B02：校验 Case/Data 摘要，读取场并用历史通量回执重新计算守恒
+  python demo/run_tier_b.py --verify-existing
+  # 新建公开输入并提议两个隔离 Run 的 solve+qualify 授权，人工独立执行输出的 CLI 指令
+  python demo/run_tier_b.py --prepare
+  # 首次实测：按上一步输出的路径逐个执行（或用 --prepare-variant 生成改名/改密度变体）
+  python demo/run_tier_b.py --live <run_dir>
+  # 双案例实测门禁，未批准、无回执或物理指标越限都返回非零
+  python scripts/verify_release_gates.py --suite B --mode live --run-dir <run_1> --run-dir <run_2>
   ```
 
 | 编号 | 目录 | 物理验证目标 |

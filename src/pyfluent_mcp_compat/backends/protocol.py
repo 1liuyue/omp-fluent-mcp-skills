@@ -4,6 +4,8 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Any, Protocol, runtime_checkable
 
+from omp_platform.tx.case_spec_ir import CompiledTransactionPlan
+
 
 @runtime_checkable
 class FluentBackendProtocol(Protocol):
@@ -19,7 +21,8 @@ class FluentBackendProtocol(Protocol):
     def backend_status(self) -> str:
         """Honest readiness state: 'available' | 'simulated' | 'unavailable'."""
 
-    def connect(self) -> dict[str, Any]:
+    def connect(self, *, dimension: int | None = None, processor_count: int | None = None,
+                work_dir: Path | None = None) -> dict[str, Any]:
         """Connect or launch an owned solver session."""
 
     def disconnect(self) -> dict[str, Any]:
@@ -31,8 +34,14 @@ class FluentBackendProtocol(Protocol):
     def checkpoint(self, label: str) -> str:
         """Persist a restorable checkpoint and return its opaque reference."""
 
-    def apply_patch(self, patch: dict[str, Any]) -> dict[str, Any]:
-        """Apply a validated setup/solve patch to the active session."""
+    def source_checkpoint(self, label: str) -> str:
+        """Take a checkpoint suitable for a first load or a populated solver."""
+
+    def solve_plan(self, plan: CompiledTransactionPlan, authorize_step: Any) -> None:
+        """Execute an approved steady-flow schedule and verify the reloaded solution."""
+
+    def apply_plan(self, plan: CompiledTransactionPlan) -> None:
+        """Execute the exact operations bound to the preview."""
 
     def readback(self, keys: list[str]) -> dict[str, Any]:
         """Read back specific keys for post-apply Saga verification."""

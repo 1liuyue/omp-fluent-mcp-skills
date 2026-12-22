@@ -11,7 +11,8 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
-from omp_platform.store import sha256_file
+from omp_platform.store import RunStore, sha256_file
+from omp_platform.tx.case_spec_ir import CANONICAL_TURBULENCE_MODELS
 from omp_platform.verdicts import MECHANICAL_MAX_VERDICT, Verdict
 
 
@@ -128,7 +129,7 @@ def verify_profile(
             "lock_path": str(path),
         }
 
-    if not isinstance(data, dict) or "compatibility" not in data or "digests" not in data:
+    if not isinstance(data, dict) or not all(isinstance(data.get(k), dict) for k in ("compatibility", "digests")):
         return {
             "verdict": Verdict.FAIL.value,
             "reason": "missing_required_sections",
@@ -143,6 +144,15 @@ def verify_profile(
         }
 
     drift_reasons: list[str] = []
+    source, client = data.get("source"), data.get("client")
+    if (not isinstance(source, dict) or not isinstance(client, dict)
+            or source.get("product_version") != "24.2.0" or source.get("service_pack") != 0
+            or data.get("profile_id") != "fluent-242-sp0-host"):
+        drift_reasons.append("unsupported_host_profile")
+    elif client.get("ansys-fluent-core") != _detect_pyfluent_version():
+        drift_reasons.append("pyfluent_version_drift")
+    if expected_tools_path is not None and not Path(expected_tools_path).is_file():
+        drift_reasons.append("expected_tools_missing")
     if expected_tools_path and Path(expected_tools_path).is_file():
         live_sha = sha256_file(expected_tools_path)
         locked_sha = str(data.get("digests", {}).get("expected_tools_sha256", ""))
@@ -183,3 +193,128 @@ def profile_status(lock_path: str | Path) -> dict[str, Any]:
         "compatibility": data.get("compatibility") if isinstance(data, dict) else None,
         "digests": data.get("digests") if isinstance(data, dict) else None,
     }
+
+
+DEFAULT_PROFILE = Path(".omp/runtime/pyfluent-profiles/v242-sp0/profile-lock.json")
+
+# Operation name -> live setting, observation, supported values. Declarations are NOT probes.
+_OPERATIONS = {
+    "setup_energy": ("setup.models.energy.enabled", "get_state", [False, True]),
+    "setup_turbulence": ("setup.models.viscous.model", "model and submodel", sorted(CANONICAL_TURBULENCE_MODELS)),
+    "set_velocity_inlet": ("setup.boundary_conditions.velocity_inlet", "momentum.velocity.value", "m/s"),
+    "set_mass_flow_inlet": ("setup.boundary_conditions.mass_flow_inlet", "momentum.mass_flow_rate.value", "kg/s"),
+    "set_wall_heat_flux": ("setup.boundary_conditions.wall", "thermal.heat_flux.value", "W/m²"),
+    "run_iterations": ("solution.run_calculation.iterate", "iteration counter", "positive integer"),
+    "set_relaxation": ("solution.controls.under_relaxation", "get_state", ["momentum", "pressure"]),
+    "load_mesh": ("file.read_mesh", "cell zones and boundary names", [".msh", ".msh.h5"]),
+    "load_case_data": ("file.read_case_data", "paired hashes and active fields", ".cas.h5 + .dat.h5"),
+    "configure_flow": ("setup", "models, materials, regions and named boundaries", "frozen settings"),
+    "verify_setup": ("setup", "resume compatibility", "frozen settings"),
+    "verify_species": ("setup.materials.mixture", "ordered mixture species", "nonreacting"),
+    "setup_numerics": ("solution.methods", "criteria and coupling", "steady"),
+    "initialize": ("solution.initialization", "solution available", ["hybrid", "standard"]),
+    "solve_stage": ("solution.run_calculation.iterate", "residual history", "bounded steps"),
+    "save_verify": ("file.write_case_data", "reload, fields and surface reports", "CFF"),
+    "load_case": ("file.read_case", "cell zones and boundary names", ".cas.h5"),
+}
+
+
+def record_qualification(store: RunStore, lock: Path = DEFAULT_PROFILE) -> None:
+    """Publish only operations exercised by a committed production transaction with intact outputs."""
+    artifacts = {r['role']: r for r in store.list_artifacts() if not r['pruned']}
+    for role in ('final_case', 'final_data', 'reload_receipt', 'qualification'):
+        artifact = artifacts[role]
+        if sha256_file(store.run_dir / artifact['rel_path']) != artifact['sha256']:
+            raise ValueError(f'Qualification evidence changed: {role}')
+    report = json.loads((store.run_dir / artifacts['qualification']['rel_path']).read_bytes())
+    if (report.get('live_solve') is not True or report.get('verdict') != MECHANICAL_MAX_VERDICT.value
+            or report['run_id'] != store.get_run_meta(flush_projections=False)['run_id']
+            or report['profile_sha256'] != sha256_file(lock) or not store.verify_spec_snapshot_integrity()['ok']):
+        raise ValueError('No qualifying live evidence for this host')
+    tx = next((t for t in store.list_transactions() if t['tx_id'] == report['tx_id'] and t['status'] == 'committed'), None)
+    if not tx or not json.loads(tx['readback_json']).get('final_verified'):
+        raise ValueError('Missing verified transaction')
+    request = json.loads(tx['request_json'])
+    host = request['context']['capabilities']
+    if host['profile_sha256'] != report['profile_sha256'] or host['pyfluent_version'] != _detect_pyfluent_version():
+        raise ValueError('Host changed after execution')
+    path = lock.with_name('operation-evidence.json')
+    binding = {k: host[k] for k in ('profile_sha256', 'pyfluent_version', 'build_id')}
+    rows = {}
+    if path.is_file():
+        previous = json.loads(path.read_bytes())
+        if all(previous.get(k) == v for k, v in binding.items()):
+            rows = {(r['operation'], r['dimension'], r['mode']): r for r in previous['operations']}
+    for op in request['compiled_ops']:
+        if report.get('operation_only') and op['op_type'] != report['operation_only']:
+            continue
+        key = (op['op_type'], host['dimension'], host['mode'])
+        if key[0] == 'set_relaxation':
+            receipt = json.loads((store.run_dir / artifacts['reload_receipt']['rel_path']).read_bytes())
+            actual = receipt['methods']['adjustment']
+            if (actual['name'] != op['params']['name'] or actual['observed'] != op['params']['value']
+                    or actual['observed'] == actual['before']):
+                raise ValueError('No verified relaxation adjustment')
+        rows[key] = {'operation': key[0], 'dimension': key[1], 'mode': key[2], 'run_id': report['run_id'],
+                     'tx_id': tx['tx_id'], 'tested_utc': report['tested_utc'], 'live_solve': True,
+                     'readback_verified': True, 'qualification_sha256': artifacts['qualification']['sha256']}
+        if key[0] == 'set_relaxation':
+            rows[key]['parameters'] = {actual['name']:actual['observed']}
+            rows[key]['coupling'] = receipt['methods']['coupling']
+    _atomic_write_json(path, {**binding, 'operations': list(rows.values())})
+
+
+def capability_matrix(lock: Path, *, dimension: int, mode: str, backend_status: str) -> dict[str, Any]:
+    """Read host-owned SP0 probe receipts; never accept verification supplied by a tool caller."""
+    if type(dimension) is not int or dimension not in (2, 3):
+        raise ValueError("dimension must be 2 or 3")
+    check = verify_profile(lock, expected_tools_path=lock.with_name("expected-tools.json"))
+    client = _detect_pyfluent_version()
+    build, digest, probes = None, None, {}
+    reason = check["reason"]
+    if check["verdict"] == MECHANICAL_MAX_VERDICT.value:
+        raw = lock.read_bytes()
+        digest = hashlib.sha256(raw).hexdigest()
+        source = json.loads(raw)["source"]
+        build = source.get("build_id")
+        host = os.environ.get("AWP_ROOT242")
+        if (not host or not Path(host).is_dir() or not source.get("ansys_root_present")
+                or source.get("ansys_root_sha256") != _hash_string(str(Path(host).resolve()).lower())):
+            reason = "host_unavailable_or_changed"
+        elif not build or build == "unknown" or client == "unavailable":
+            reason = "build_or_client_unknown"
+        else:
+            receipt = lock.with_name("operation-evidence.json")
+            reason = "sp0_revalidation_required"
+            if receipt.is_file():
+                try:
+                    evidence = json.loads(receipt.read_bytes())
+                except (ValueError, OSError):
+                    evidence = None
+                if (isinstance(evidence, dict) and evidence.get("profile_sha256") == digest
+                        and evidence.get("build_id") == build and evidence.get("pyfluent_version") == client
+                        and isinstance(evidence.get("operations"), list)):
+                    for row in evidence["operations"]:
+                        if (isinstance(row, dict) and row.get("dimension") == dimension and row.get("mode") == mode
+                                and isinstance(row.get("operation"), str)):
+                            probes[row["operation"]] = row
+    rows = []
+    for operation, (path, readback, values) in _OPERATIONS.items():
+        row = probes.get(operation, {})
+        verified = (backend_status == "available" and mode == "solver" and row.get("live_solve") is True
+                    and row.get("readback_verified") is True and row.get("operation") == operation
+                    and isinstance(row.get("tested_utc"), str) and bool(row["tested_utc"])
+                    and isinstance(row.get("run_id"), str) and bool(row["run_id"]))
+        state = "verified_live" if verified else "declared_offline"
+        if mode != "solver" or backend_status == "unavailable" or row.get("readback_verified") is False:
+            state = "unavailable"
+        if operation == 'set_relaxation' and verified:
+            values = {'parameters':row.get('parameters', {}), 'coupling':row.get('coupling')}
+        rows.append({"operation": operation, "path": path, "values": values, "readback": readback,
+                     "state": state, "available": verified, "evidence": row.get("run_id") if verified else None,
+                     "last_tested_utc": row.get("tested_utc") if verified else None,
+                     "last_tested_version": client if verified else None})
+    return {"profile_sha256": digest, "profile_status": reason if not probes else "matched_receipts",
+            "build_id": build, "product_version": "24.2.0", "pyfluent_version": client,
+            "dimension": dimension, "mode": mode, "operations": rows,
+            "license_status": Verdict.UNKNOWN.value, "license_requires": "PROBE_PASS"}

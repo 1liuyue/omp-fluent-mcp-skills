@@ -1,0 +1,172 @@
+import json
+from pathlib import Path
+import tempfile
+import unittest
+
+import h5py
+
+from demo.tier_b_inputs import prepare_project
+from omp_platform.post.cff_pair import validate_pair
+from omp_platform.post.solve_evidence import conservation_metrics
+from pyfluent_mcp_compat.backends.steady import stage_result
+from omp_platform.project import init_project_run, register_input_file
+from omp_platform.store import RunStore, RunStoreError
+from pyfluent_mcp_compat.server import OmpMcpServer
+
+
+class TestSteadyInputs(unittest.TestCase):
+    def test_job_claim_survives_client_exit_and_blocks_replays(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            store = RunStore(tmp)
+            store.init_run(decision='queue')
+            challenge = store.propose_grant(scope='write-approved', allow_actions=['solve'])
+            grant = store.approve_grant_oob(nonce=challenge['challenge_nonce'], grantor='test')
+            opts = {'grant_id': grant['grant_id'], 'preview_sha256': 'approved-plan'}
+            store.transition_solve_job('one', 'submit', **opts)
+            reopened = RunStore(tmp)
+            self.assertEqual(reopened.transition_solve_job('one', 'submit', **opts)['state'], 'queued')
+            reopened.transition_solve_job('one', 'claim', worker='owner')
+            with self.assertRaises(RunStoreError):
+                store.transition_solve_job('one', 'claim', worker='other')
+            with self.assertRaises(RunStoreError):
+                store.transition_solve_job('one', 'completed', worker='owner')
+            with self.assertRaises(RunStoreError):
+                store.begin_transaction(idempotency_key='one', layer='solve', preview_sha256='approved-plan', request={})
+            store.revoke_active_grant(reason='changed plan')
+            with self.assertRaises(RunStoreError):
+                reopened.begin_transaction(idempotency_key='one', layer='solve', preview_sha256='approved-plan',
+                                           request={}, worker='owner')
+            self.assertEqual(store.list_transactions(), [])
+            self.assertEqual(reopened.transition_solve_job('one', 'blocked', worker='owner')['state'], 'blocked')
+
+    def test_restart_baseline_is_not_an_iteration(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / 'stage.trn'
+            header = 'iter continuity x-velocity y-velocity time/iter\n'
+            baseline = '82 0.0005 0.0001 0.0001 0:00:00 5\n! 82 solution is converged\n'
+            path.write_text(header + baseline)
+            with self.assertRaises(ValueError):
+                stage_result(path, 5)
+            path.write_text(header + baseline + '83 0.0004 0.0001 0.0001 0:00:00 4\n! 83 solution is converged\n')
+            result = stage_result(path, 5)
+            self.assertEqual((result['initial_iteration'], result['completed']), (82, 1))
+
+    def test_inactive_species_is_not_zero_error(self):
+        spec = {'bindings': {'entry': {'zone': 'a'}, 'exit': {'zone': 'b'}},
+                'boundaries': {'entry': {'kind': 'mass-flow-inlet'}, 'exit': {'kind': 'pressure-outlet'}},
+                'fluid': {'species': ['gas', 'inactive']}}
+        samples = {name: {'fractions': {'gas': 1., 'inactive': 0.}, 'mass_flow_kg_s': flow}
+                   for name, flow in [('a', 2.), ('b', -1.8)]}
+        result = conservation_metrics(spec, samples)
+        self.assertAlmostEqual(result['species:gas'], .1)
+        self.assertIsNone(result['species:inactive'])
+        del samples['b']
+        with self.assertRaisesRegex(ValueError, 'coverage'):
+            conservation_metrics(spec, samples)
+
+    def test_renamed_zones_and_independent_fresh_plans(self):
+        for definition in sorted((Path(__file__).parents[1] / 'demo/tier-b').glob('0[12]-*')):
+            with self.subTest(case=definition.name), tempfile.TemporaryDirectory() as tmp:
+                root = Path(tmp)
+                cases = []
+                for variant in (False, True):
+                    proj = prepare_project(root / str(variant), definition, variant=variant)
+                    run = init_project_run(proj, decision='offline variant')
+                    srv = OmpMcpServer(backend_mode='fake', allowed_roots=[root])
+                    args = {'run_dir': run['run_dir']}
+                    srv.call_tool('set_workflow_phase', {**args, 'layer': 'solve'})
+                    tx = {**args, 'patch': {'solve_spec': True}}
+                    preview = srv.call_tool('cfd_transaction', {**tx, 'dry_run': True})
+                    self.assertEqual(preview['status'], 'preview', preview)
+                    self.assertEqual(srv.call_tool('cfd_transaction', tx)['error_code'], 'live_solver_required')
+                    self.assertFalse(RunStore(run['run_dir']).list_transactions())
+                    cases.append(preview)
+                self.assertNotEqual(cases[0]['preview_sha256'], cases[1]['preview_sha256'])
+                self.assertNotEqual(cases[0]['expected_readback']['boundary_zones'], cases[1]['expected_readback']['boundary_zones'])
+                for variant, case in enumerate(cases):
+                    setup = next(op['params'] for op in case['compiled_ops'] if op['op_type'] == 'configure_flow')
+                    by_kind = list(case['expected_readback']['boundary_zones'].values())
+                    self.assertEqual(by_kind.count('velocity-inlet'), 1 if definition.name.startswith('01-') else 2 + variant)
+                    self.assertEqual(set(setup['conditions']), set(case['expected_readback']['boundary_zones']))
+                    if 'species' in setup['material']:
+                        outgoing = next(bc for bc in setup['conditions'].values() if bc['kind'] == 'pressure-outlet')
+                        self.assertEqual(outgoing['mass_fractions']['n2'], 1.)
+
+    def test_resume_never_reinitializes_or_ignores_bad_pair(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            definition = next((Path(__file__).parents[1] / 'demo/tier-b').glob('01-*'))
+            project = prepare_project(root, definition)
+            source = project / 'project.json'
+            spec = json.loads(source.read_text())
+            for wrong in (True, False):
+                stem = 'bad' if wrong else 'good'
+                case, data = root / f'{stem}.cas.h5', root / f'{stem}.dat.h5'
+                with h5py.File(case, 'w') as f, h5py.File(data, 'w') as g:
+                    for key in ('Version', 'Solver', 'Origin'):
+                        f['settings/' + key] = g['settings/' + key] = [b'fixture']
+                    g['settings/Case File'] = [b'wrong.cas.h5' if wrong else case.name.encode()]
+                    mesh = f.create_group('meshes/1')
+                    mesh.attrs.update(dimension=2, cellCount=3)
+                    mesh['nodes/coords/1'] = [[0., 0.], [1., 1.]]
+                    mesh['cells/zoneTopology/minId'] = [1]
+                    mesh['cells/zoneTopology/maxId'] = [3]
+                    for key in ('SV_U', 'SV_V', 'SV_P'):
+                        g['results/1/phase-1/cells/' + key + '/1'] = [1., 2., 3.]
+                c, d = (register_input_file(project, file, category='reference') for file in (case, data))
+                spec['source'].update(kind='case_data', rel_path=c['rel_path'], sha256=c['sha256'],
+                                      data_rel_path=d['rel_path'], data_sha256=d['sha256'], cell_count=3)
+                spec['solution']['initialization'] = 'resume'
+                spec['solution']['stages'] = [{'iterations': 20}, {'iterations': 45}]
+                source.write_text(json.dumps(spec))
+                run = init_project_run(project, run_id=stem, decision='resume')
+                srv = OmpMcpServer(backend_mode='fake', allowed_roots=[root])
+                args = {'run_dir': run['run_dir']}
+                srv.call_tool('set_workflow_phase', {**args, 'layer': 'solve'})
+                pre = srv.call_tool('cfd_transaction', {**args, 'patch': {'solve_spec': True}, 'dry_run': True})
+                if wrong:
+                    self.assertEqual(pre['error_code'], 'restart_mismatch')
+                    self.assertNotIn('preview_sha256', pre)
+                else:
+                    ops = pre['compiled_ops']
+                    self.assertEqual(ops[0]['op_type'], 'load_case_data')
+                    self.assertIn('verify_setup', [op['op_type'] for op in ops])
+                    self.assertNotIn('initialize', [op['op_type'] for op in ops])
+                    self.assertEqual([op['params']['iterations'] for op in ops if op['op_type'] == 'solve_stage'], [20, 45])
+
+    def test_paired_restart_and_shards(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            cas, dat = root / 'restart.cas.h5', root / 'restart.dat.h5'
+            with h5py.File(cas, 'w') as f, h5py.File(dat, 'w') as g:
+                for key in ('Solver', 'Version', 'Origin'):
+                    f['settings/' + key] = g['settings/' + key] = [b'fixture']
+                f['settings/Rampant Variables'] = [b'(blend mixture (chemical-formula . #f) (species (names vapor carrier)))']
+                g['settings/Case File'] = [b'restart.cas.h5']
+                m = f.create_group('meshes/1')
+                m.attrs.update(dimension=2, cellCount=4)
+                m['nodes/coords/1'] = [[0., 0.], [1., 1.]]
+                m['cells/zoneTopology/minId'] = [1]
+                m['cells/zoneTopology/maxId'] = [4]
+                cells = g.create_group('results/1/phase-1/cells')
+                for field in ('SV_U', 'SV_V', 'SV_P'):
+                    cells[field+'/1'] = [1., 2., 3., 4.]
+                for i in (1, 2):
+                    ds = cells.create_dataset(f'SV_Y/{3-i}', data=[[.4, .6], [.5, .5]])
+                    ds.attrs.update(minId=i*2-1, maxId=i*2)
+            spec = {'fluid': {'name': 'blend', 'species': ['vapor', 'carrier']}}
+            self.assertEqual(validate_pair(cas, dat, spec)['cell_count'], 4)
+            with self.assertRaisesRegex(ValueError, 'species order'):
+                validate_pair(cas, dat, {'fluid': {'name': 'blend', 'species': ['carrier', 'vapor']}})
+            with h5py.File(dat, 'r+') as g:
+                g['results/1/phase-1/cells/SV_Y/1'].attrs.update(minId=2, maxId=3)
+            with self.assertRaisesRegex(ValueError, 'overlap'):
+                validate_pair(cas, dat, spec)
+            with h5py.File(dat, 'r+') as g:
+                del g['results/1/phase-1/cells/SV_P']
+            with self.assertRaises(KeyError):
+                validate_pair(cas, dat, spec)
+            with h5py.File(dat, 'r+') as g:
+                g['settings/Case File'][0] = b'other.cas.h5'
+            with self.assertRaisesRegex(ValueError, 'different Case'):
+                validate_pair(cas, dat, spec)

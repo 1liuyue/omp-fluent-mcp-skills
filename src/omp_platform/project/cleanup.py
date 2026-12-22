@@ -1,6 +1,7 @@
 """Safe checkpoint cleanup: verifies live SHA-256 of solve/final/ and never deletes state.db* or final results."""
 from __future__ import annotations
 
+import json
 from pathlib import Path
 from typing import Any
 
@@ -117,6 +118,23 @@ def cleanup_run(
                 return rel_posix[: -len(suffix)]
         return rel_posix
 
+    # Study checkpoints are measurements, not scratch files. Keep the complete terminal window.
+    integrity = store.verify_spec_snapshot_integrity()
+    if not integrity['ok']:
+        raise CleanupError('invalid_snapshot', 'Cannot establish checkpoint dependencies')
+    point = (integrity.get('spec') or {}).get('study_point')
+    protected = set()
+    if point:
+        from ..study import load
+        control = RunStore(resolve_confined_path(store.run_dir.parent/point['control'], [store.run_dir.parent]))
+        window = load(control)['plan']['iteration_window']
+        for tx in reversed(store.list_transactions()):
+            if tx['status']=='committed' and ':part:' in tx['idempotency_key']:
+                record = json.loads(tx['readback_json'])
+                if record.get('batches'):
+                    protected.add(record['resume_ref'].removeprefix('pyfluent-ckpt-'))
+                    if len(protected) >= window:
+                        break
     # Group paired checkpoint artifacts (e.g. foo.cas.h5 + foo.dat.h5 + foo.ckpt.json) so keep_latest never splits a set.
     groups: dict[str, list[Path]] = {}
     for p in candidates:
@@ -129,7 +147,7 @@ def cleanup_run(
     kept: list[Path] = []
     to_delete: list[Path] = []
     for idx, (_gkey, gfiles) in enumerate(ordered_groups):
-        if idx < keep_latest_checkpoints:
+        if idx < keep_latest_checkpoints or _gkey in protected:
             kept.extend(gfiles)
         else:
             to_delete.extend(gfiles)

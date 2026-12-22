@@ -24,6 +24,12 @@ def _check_no_sys_path_mutation(violations: list[dict[str, str]]) -> None:
         source = py_file.read_text(encoding="utf-8")
         tree = ast.parse(source, filename=str(py_file))
         for node in ast.walk(tree):
+            if isinstance(node, (ast.Import, ast.ImportFrom)):
+                names = [alias.name for alias in node.names] if isinstance(node, ast.Import) else [node.module or ""]
+                for name in names:
+                    if name.split(".")[0] in {"projects", "demo", "tests", "benchmarks"}:
+                        violations.append({"rule": "G3_reverse_import", "file": py_file.relative_to(ROOT).as_posix(),
+                                           "detail": f"line {node.lineno}: forbidden dependency {name}"})
             if isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute):
                 if node.func.attr in {"insert", "append", "extend"}:
                     val = node.func.value

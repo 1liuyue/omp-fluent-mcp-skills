@@ -1,0 +1,130 @@
+"""Run an approved job or watch explicitly selected local project roots, serially."""
+from __future__ import annotations
+
+import argparse
+import json
+from pathlib import Path
+import secrets
+import subprocess
+import sys
+import time
+
+import psutil
+
+from omp_platform.jobs import BatchSubprocessRunner
+from omp_platform.jobs.supervision import check_budget, renewing, workstation_slot
+from omp_platform.store import RunStore, RunStoreError
+from omp_platform.verdicts import MECHANICAL_MAX_VERDICT
+from pyfluent_mcp_compat.server import OmpMcpServer
+
+
+def process_job(run_dir: Path) -> dict:
+    with workstation_slot():
+        store = RunStore(run_dir)
+        job = store.get_kv('solve_job')
+        if not job or job['state'] != 'queued':
+            raise RunStoreError('No queued solve; never replay a started job')
+        worker = 'worker-' + secrets.token_hex(12)
+        server = OmpMcpServer(session_id=worker, backend_mode='pyfluent', allowed_roots=[store.run_dir.parent.parent])
+        server.worker_id = worker
+        job_id = job['job_id']
+        store.transition_solve_job(job_id, 'claim', worker=worker)
+        outcome, detail = 'blocked', 'worker_interrupted'
+
+        def call(name, **kwargs):
+            result = server.call_tool(name, {'run_dir': str(store.run_dir), **kwargs})
+            if result['status'] not in ('ok', 'preview', 'committed', 'rendered'):
+                raise RunStoreError(result.get('error') or result.get('message') or result.get('error_code', result['status']))
+            return result
+
+        with renewing(store, worker):
+            try:
+                call('set_workflow_phase', layer='solve')
+                request = {'solve_spec': True}
+                preview = call('cfd_transaction', dry_run=True, patch=request)
+                if preview['preview_sha256'] != job['preview_sha256']:
+                    raise RunStoreError('stale_job_preview')
+                spec = store.verify_spec_snapshot_integrity()['spec']
+                check_budget(run_dir, spec['resource_limits'], 0, admission=True)
+                call('connect', cores=1, mode='solver')
+                result = call('cfd_transaction', patch=request, idempotency_key=job_id, preview_sha256=job['preview_sha256'])
+                outcome, detail = 'completed', result['tx_id']
+            except RunStoreError as exc:
+                detail = str(exc)
+            finally:
+                if server.backend.connected and server.call_tool('disconnect').get('exited') is not True:
+                    outcome, detail = 'unknown-interrupted', 'session_exit_not_verified'
+                if store.has_unresolved_transactions():
+                    outcome = 'unknown-interrupted'
+                terminal = store.transition_solve_job(job_id, outcome, worker=worker, detail=detail)
+        grant = store.get_active_grant()
+        if (outcome == 'completed' and grant and grant['grant_id']==job['grant_id'] and 'deliver' in grant['allow_actions']
+                and (spec.get('figures') or any(stage.get('monitor') for stage in spec['solution']['stages']))):
+            call('set_workflow_phase', layer='deliver')
+            for template in spec.get('figures', []):
+                result = call('figure_render', figure_id=template, template=template)
+                if not result.get('image_rendered'):
+                    raise RunStoreError('image_not_rendered')
+            for gate in ('environment','inputs','delivery'):
+                result = server.call_tool('approve_gate', {'run_dir':str(run_dir), 'gate_id':gate,
+                    'verdict':MECHANICAL_MAX_VERDICT.value,'reason':'Frozen inputs, host and solve evidence rechecked'})
+                if result['status'] != 'ok':
+                    terminal['delivery_error'] = result['error_code']
+                    break
+            terminal['report'] = call('report_build')['report_path']
+        return terminal
+
+
+def dispatch(root: Path) -> int:
+    """One bounded pass. Never import or run code from an inspected project."""
+    failed = 0
+    root = root.resolve(strict=True)
+    for db in sorted(root.rglob('.evidence/state.db')):
+        run = db.parents[1]
+        if run.parent.name != 'runs' or not db.resolve().is_relative_to(root):
+            continue
+        store = RunStore(run)
+        job = store.get_kv('solve_job')
+        if not job:
+            continue
+        if job['state'] == 'queued':
+            limits = (store.verify_spec_snapshot_integrity().get('spec') or {}).get('resource_limits', {})
+            try:
+                failed += int(BatchSubprocessRunner.run_worker(run, limits.get('max_wall_seconds', 86400) + 120) != 0)
+            except subprocess.TimeoutExpired:
+                failed += 1
+            job = store.get_kv('solve_job')
+        if job.get('worker') and job['state'] in ('running', 'paused', 'interrupting'):
+            if job['lease_until'] <= time.time() or not psutil.pid_exists(job['pid']):
+                try:
+                    print(store.transition_solve_job(job['job_id'], 'reconcile'), flush=True)
+                except RunStoreError as exc:
+                    print(str(exc), file=sys.stderr)
+                failed += 1
+    return failed
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('run_dir', type=Path, help='Run, or trusted root for --watch/--drain')
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument('--watch', action='store_true', help='Continuously discover queued runs')
+    mode.add_argument('--drain', action='store_true', help='Process one queue snapshot and exit')
+    args = parser.parse_args()
+    try:
+        if args.watch or args.drain:
+            while True:
+                failed = dispatch(args.run_dir)
+                if args.drain:
+                    return int(bool(failed))
+                time.sleep(3)
+        result = process_job(args.run_dir)
+    except (RunStoreError, ValueError, OSError) as exc:
+        print(json.dumps({'state': 'blocked', 'reason': str(exc)}))
+        return 2
+    print(json.dumps(result))
+    return int(result['state'] != 'completed' or 'delivery_error' in result)
+
+
+if __name__ == '__main__':
+    raise SystemExit(main())
