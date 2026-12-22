@@ -227,6 +227,8 @@ def execute_render_worker(
     image_sha = sha256_file(target_png)
     pdf = target_png.with_suffix('.pdf')
     has_pdf = 'solution_sha256' in recipe and pdf.is_file()
+    svg = target_png.with_suffix('.svg')
+    has_svg = 'svg' in recipe.get('print_qc', {}).get('formats', []) and svg.is_file()
     rel_img = target_png.relative_to(fig_dir).as_posix()
     recipe_sha = sha256_file(recipe_path)
 
@@ -238,6 +240,10 @@ def execute_render_worker(
 
         existing = next((f for f in manifest.get("figures", []) if f.get("figure_id") == figure_id), None)
         updated_entry = dict(existing) if isinstance(existing, dict) else {"figure_id": figure_id}
+        if 'print_qc' in recipe:
+            updated_entry = {k: recipe[k] for k in ('template', 'source_field', 'unit', 'data_sha256',
+                                                    'shared_colorbar_range', 'preset', 'field_display') if k in recipe}
+            updated_entry['renderer'] = recipe['resolved_backend']
         updated_entry.update(
             {
                 "figure_id": figure_id,
@@ -252,6 +258,8 @@ def execute_render_worker(
         if has_pdf:
             updated_entry.update(pdf_rel_path=pdf.relative_to(fig_dir).as_posix(), pdf_sha256=sha256_file(pdf),
                                  solution_sha256=recipe['solution_sha256'], case_sha256=recipe['case_sha256'])
+        if has_svg:
+            updated_entry.update(svg_rel_path=svg.relative_to(fig_dir).as_posix(), svg_sha256=sha256_file(svg))
         manifest["figures"] = [f for f in manifest.get("figures", []) if f.get("figure_id") != figure_id]
         manifest["figures"].append(updated_entry)
         _atomic_write_text(manifest_path, json.dumps(manifest, indent=2, ensure_ascii=False) + "\n")
@@ -272,6 +280,8 @@ def execute_render_worker(
         registered.append(store.register_artifact(path=target_png, role="figure_image", producer="render_worker"))
         if has_pdf:
             registered.append(store.register_artifact(path=pdf, role='figure_pdf', producer='render_worker'))
+        if has_svg:
+            registered.append(store.register_artifact(path=svg, role='figure_svg', producer='render_worker'))
         registered.append(store.register_artifact(path=manifest_path, role="figure_manifest", producer="render_worker"))
 
     final_verdict = (
@@ -286,6 +296,11 @@ def execute_render_worker(
         "figure_id": figure_id,
         "image_path": str(target_png),
         "image_sha256": image_sha,
+        "pdf_path": str(pdf) if has_pdf else None,
+        "svg_path": str(svg) if has_svg else None,
+        "recipe_path": str(recipe_path),
+        "print_qc": recipe.get("print_qc"),
+        "field_display": recipe.get("field_display"),
         "manifest_path": str(manifest_path),
         "qc": qc_res,
         "manifest_audit": manifest_audit,

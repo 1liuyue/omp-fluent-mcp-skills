@@ -109,7 +109,7 @@ def command(args):
                 raise ValueError('cross-control comparisons are read-only')
             from omp_platform.revisions import compare_controls
             return compare_controls(control,RunStore(args.compare_control.resolve(strict=True)))
-        return report(control, definition, plot=args.plot)
+        return report(control, definition, plot=args.plot, field_display=args.field_display)
     rows = {}
     if args.action=='run' and definition['plan'].get('adaptive_mesh'):
         from omp_platform.adaptive import selection

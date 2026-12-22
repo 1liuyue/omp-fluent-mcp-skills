@@ -25,6 +25,8 @@ description: 零许可离线 Fluent 几何/网格/场数据巡检、内存安全
 3. **内存安全场采样与 CFF/日志硬防错**：调用 `field_extract(values=..., sample_limit=5)` 获取不截断矢量分量的采样与分块 `finite_stats`（诚实报告 `nan_count`/`inf_count`）；离线读 HDF5 多片面场/壁面 `y+`/2D `SV_Y`、单元质心与 Windows GBK `.trn` 日志必须使用 `omp_platform.post` 专用函数（`read_cff_face_field_merged`、`extract_wall_yplus_stats`、`read_cff_sv_y`、`reconstruct_cff_cell_centroids`、`parse_fluent_trn`），禁止裸用 `vtkFLUENTCFFReader` 读 2D `SV_Y` 或仅读单片面场。其中 `parse_fluent_trn` 采用逐行流式读取并将 `NaN`/`Inf` 残差行直接标为 `diverged`，`reconstruct_cff_cell_centroids` 对零面孤立单元诚实返回 `NaN`（下游统计/绘图须用 `np.isfinite` / `np.nanmean` 过滤，绝不填 `0`）。
 4. **物理对账与验证**：调用 `flux_audit(...)` 与 `validation_audit(mode="yplus"|"gci"|"field_coverage", ...)` 输出机械裁决。
 
+5. **需要出图时**，向 `journal-figure` 提供来源摘要、字段和单位依据、测面方向、网格连通关系、加权规则、原始范围与缺项。指出孔洞、薄壁、介质界面及不应平滑的突变。统计与守恒始终使用原始数据，展示插值独立记录。区分可读的外来文件和有冻结图件计划的受控 Run。只读复核止于数据与审图结论，不调用写工具。
+
 ## Failure handling
 
 - 若缺少可选依赖（如 `h5py`），诚实报告 `unavailable` 与 `UNKNOWN`，绝不伪造 `0` 或通过结论。

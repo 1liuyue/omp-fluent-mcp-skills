@@ -817,7 +817,10 @@ class OmpMcpServer:
                     template = args.get('template', 'contour_2d')
                     if template not in frozen['figures'] or args.get('backend') == 'paraview':
                         return {'status':'unavailable', 'reason':'unplanned_template_or_backend'}
-                    return render_solution(store, str(args['figure_id']), template, args.get('preset', 'thesis-cn'))
+                    style = frozen.get('figure_style', {'preset': 'thesis-cn'})
+                    if 'preset' in args:
+                        style = {'preset': args['preset'], 'field_display': style.get('field_display')}
+                    return render_solution(store, str(args['figure_id']), template, **style)
                 if name == 'approve_gate' and args.get('verdict') == Verdict.EVIDENCE_COMPLETE.value:
                     from omp_platform.post.solve_evidence import evidence_check
                     verify_live_project(store, integrity)

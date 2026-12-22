@@ -1,8 +1,10 @@
 # OMP Fluent 安装与使用指南
 
-[中文首页](../../README.zh-CN.md) · [English quick start](../../README.md#quick-start) · [九份仿真任务书](../prompts/README.md) · [公开算例](../../demo/README.md)
+[中文首页](../../README.zh-CN.md) · [English quick start](../../README.md#quick-start) · [按场景选提示词](../prompts/README.md) · [公开算例](../../demo/README.md)
 
-这份指南从一台只有 Python 的电脑开始，到能提交、监控并复核自己的 Fluent 算例。**已有 Case/Data、只想读结果**，完成前两部分就可以直接用[离线复核任务书](../prompts/README.md#offline)。纯命令行用户可以跳过 AI 接入。
+**想让 AI 代办？** 把[安装和接入提示词](../../README.zh-CN.md#offline)发给能操作本机的助手，再选[从模型到报告](../../README.zh-CN.md#live)或[公开受热通道](../prompts/README.md#walkthrough)。下面是给助手和手动排障者的操作细节。你本人需要执行的[独立授权](#approval)单独列出。
+
+**已有 Case/Data、只想读结果**，完成前两部分就可以直接用[离线复核任务书](../prompts/README.md#offline)。纯命令行用户可以跳过 AI 接入。
 
 | 顺序 | 这一部分要做的事 | 完成标志 |
 | --- | --- | --- |
@@ -16,7 +18,7 @@
 
 ### 建立项目环境
 
-推荐 Windows PowerShell、[Git](https://git-scm.com/downloads) 和 64 位 [Python](https://www.python.org/downloads/) 3.12（支持 3.12–3.14）。首次下载需要网络，离线是指后续不连接 Fluent。Linux / macOS 用户见[离线命令](../../README.md#quick-start)。以下两种安装方式选一种。
+推荐 Windows PowerShell、[Git](https://git-scm.com/downloads) 和 64 位 [Python](https://www.python.org/downloads/) 3.12（支持 3.12–3.14）。首次下载需要网络，离线是指后续不连接 Fluent。Linux / macOS 离线安装见下方折叠说明。以下两种安装方式选一种。
 
 **让能使用本机终端的 AI 安装**：
 
@@ -41,6 +43,20 @@ $cli = '.\.venv\Scripts\omp-fluent.exe'
 & $cli doctor --json
 & $py demo/run_tier_a.py
 ```
+
+<details>
+<summary>Linux / macOS 手动离线安装</summary>
+
+```bash
+git clone https://github.com/1liuyue/omp-fluent-mcp-skills.git
+cd omp-fluent-mcp-skills
+python3.12 -m venv .venv
+.venv/bin/python -m pip install .
+.venv/bin/omp-fluent doctor --json
+.venv/bin/python demo/run_tier_a.py
+```
+
+</details>
 
 **验收**：`pip check` 无依赖冲突，`demo/.runs/tier-a/tier_a_summary.json` 中 `status: ok`、`case_count: 6`。负体积等反例应该被拒绝。`doctor` 显示 `DEGRADED` 不妨碍离线工作；`OK` 也不代表许可通过。找不到 `py` 时先用 `python --version` 确认版本；缺包时用 `& $py -m pip --version` 检查是否装到了另一个解释器。
 
@@ -165,6 +181,8 @@ $project = (Resolve-Path 'D:\CFD\projects\duct-01').Path
 
 `inputs/` 登记后只读。用 `inputs/input_manifest.json` 的 `rel_path`、SHA-256 填写 `project.json`。`init-project` 不是完整物理规格。请 AI 按 `api_discover(path="simulation_spec")` 给出差异预览，核对物性、区域映射、边界、参考尺度、初始化、末阶段二阶格式、启用方程限值、守恒和工程量窗口、预算。区分在线可监控量和必须从保存场复算的量。参考[公开输入](../../demo/tier_b_inputs.py)和[带监控的设置](../../demo/m2_runs.py)。
 
+准备论文图时，把期刊指南在确认方案前交给助手。请它在 v2 项目中列出能直接生成的 `figures` 和可选的 `figure_style`，核对保存的变量、测面、栏宽、字号和字体。连续云图默认平滑显示。若要逐格核对超限位置，提前告诉助手保留原始单元值。后续自动出图沿用冻结版式，详见[排版参数](../../skills/journal-figure/references/publication.md#presets)和[平滑规则](../../skills/journal-figure/references/publication.md#smoothing)。
+
 确认项目规格后，使用 MCP `create_run` 或以下 CLI **任选其一**。Run 是冻结的一次执行；保存好 `input/spec-snapshot.json` 和 `.evidence/state.db`。变更工况另建 Run，不手改快照、台账或历史终解。
 
 ```powershell
@@ -175,6 +193,13 @@ $run = Join-Path $project 'runs\baseline-01'
 ### 预览、带外批准与网格验收
 
 有网格配方先执行 `& $cli mesh-build $run` 预览。让 AI 在 `frame` 层用 `grant_manage(action="propose", scope="write-approved", allow_actions=...)` 申请本阶段需要的动作。受控建网格需 `mesh`、`qualify`；求解需 `solve`，未实测操作另走资格流程，冻结图件还需 `deliver`。不要默认加 `recover`。
+
+<a id="approval"></a>
+### 操作者本人批准一次计算
+
+可以对助手说「请列出计算编号、要改什么、资源上限和停下来的条件。把这次批准所需的步骤准备好，告诉我在哪个窗口确认。等我操作后先核对授权，再继续。」
+
+请用自己打开的终端，核对路径和申请范围，再按提示确认。确认前可以拒绝或要求缩小范围。超时请让助手重新提案。审批只针对当前 Run。下方示例供助手解释和操作者核对。
 
 **以下命令仅由操作者在独立终端执行**。核实 Run、动作、预览和资源，输入该 Run 的 `challenge_nonce`（有效期 3600 秒）。聊天回复不激活 Grant，密钥、审批令牌和 `server-info` 不发给 AI。
 

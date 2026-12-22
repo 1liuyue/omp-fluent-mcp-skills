@@ -412,7 +412,7 @@ TOOL_CATALOG: tuple[ToolSpec, ...] = (
         "W",
         False,
         False,
-        "Render single or composite scientific figures via PyVista or ParaView batch backend.",
+        "Render planned v2 fields with PyVista and Matplotlib, or prepare a recipe. Check image_rendered.",
         ("deliver", "all"),
         parameters=_flat_schema(
             {
@@ -433,7 +433,7 @@ TOOL_CATALOG: tuple[ToolSpec, ...] = (
         "R",
         True,
         False,
-        "Read-only figure quality audit (ROI non-blank, text collision, shared colorbar, manifest hash).",
+        "Verify manifest file hashes or check one raster image for pixel content. Layout checks run during export.",
         parameters=_flat_schema({"figure_path": {"type": "string"}, "manifest_path": {"type": "string"}}),
     ),
     ToolSpec(

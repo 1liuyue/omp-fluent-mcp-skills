@@ -3,7 +3,7 @@
   "case_id": "03-figures-suite",
   "tier": "B",
   "requires_fluent": false,
-  "requires_render_backend": "pyvista_or_paraview",
+  "requires_render_backend": "pyvista",
   "preset": "thesis-cn",
   "templates": [
     "contour_2d",

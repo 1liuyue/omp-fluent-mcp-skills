@@ -222,6 +222,7 @@ def audit_figure_manifest(manifest_path: str | Path) -> dict[str, Any]:
         for key_path, key_sha in (
             ("image_rel_path", "image_sha256"),
             ("pdf_rel_path", "pdf_sha256"),
+            ("svg_rel_path", "svg_sha256"),
             ("recipe_rel_path", "recipe_sha256"),
         ):
             rel = entry.get(key_path)
@@ -329,6 +330,10 @@ def check_colorbar_ticks(
                 numeric_decs = [d for d in decs if d is not None]
                 if numeric_decs and len(set(numeric_decs)) > 1:
                     issues.append("inconsistent_decimal_places")
+                for tv, lbl in zip(vals, tick_labels):
+                    parsed = _parse_tick_label(str(lbl))
+                    if parsed is None or not math.isclose(parsed, tv, rel_tol=0, abs_tol=mean_diff * 1e-8):
+                        issues.append(f"misleading_linear_label:{lbl}!={tv:g}")
     elif scale in ("log", "symlog"):
         if tick_labels is not None:
             if len(tick_labels) != len(vals):
@@ -377,7 +382,7 @@ def audit_report_figure_hashes(
             continue
         shas = {
             str(entry[k]).lower()
-            for k in ("image_sha256", "pdf_sha256", "recipe_sha256")
+            for k in ("image_sha256", "pdf_sha256", "svg_sha256", "recipe_sha256")
             if entry.get(k)
         }
         by_id[fid] = shas

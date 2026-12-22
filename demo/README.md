@@ -2,6 +2,8 @@
 
 [首页](../README.zh-CN.md) · [安装](../docs/getting-started/README.md#install) · [任务 Prompt](../docs/prompts/README.md) · [研究预览](#preview) · [实机 B01/B02](#live)
 
+**只想看效果或让助手代办**，可以直接看[温度和截面样图](tier-b/03-figures-suite/README.md)、[四工况对照](#study)，或复制[离线体验](../README.zh-CN.md#offline)和[首次实算](../docs/prompts/README.md#walkthrough)提示词。后面的命令供助手和手动操作时参考。
+
 以下从仓库根目录运行。每个新 PowerShell 终端先执行：
 
 ```powershell
@@ -110,6 +112,10 @@ Get-Content -Raw -Encoding UTF8 (Join-Path $run 'solve/qualification.json')
 ## 读一张研究图：哪些点可以比较？
 
 ![同一空间朝向、0 至 1 共享色标下的粗、中、细网格和变负荷工况出口 H₂O 质量分数](../docs/assets/outlet-comparison.png)
+
+[平滑显示 PDF](../docs/assets/outlet-comparison.pdf) · [原始面值 PDF](../docs/assets/outlet-comparison-cell.pdf) · 180 mm，8 pt，PNG 为 600 dpi。u、v 分别沿求解坐标的 y、z 正方向，原点在出口中心，单位为 mm。
+
+四幅图都先按顶角加权将出口面值插到共享节点，再在各面内线性插值，最后对标量做高斯平滑（σ ≈ 1.56 mm）。**看整体分布用平滑图，找极值要查原始数据。** 例如（b）的原始最小值为 0，平滑显示的最低值约为 0.176。均匀度、极值和网格敏感性分析均使用原始结果。
 
 **Outlet H₂O mass fraction · common scale.** The first three panels change mesh resolution. The fourth changes inlet speeds on the medium grid. It is not a fourth refinement level.
 

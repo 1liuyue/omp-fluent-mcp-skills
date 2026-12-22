@@ -28,19 +28,19 @@ class CompositeTemplate:
 COMPOSITE_TEMPLATES: dict[str, CompositeTemplate] = {
     "geometry_locator_sections": CompositeTemplate(
         template_id="geometry_locator_sections",
-        title="3D Geometry Locator + Multi-Section Contours + Uniformity Curve",
+        title="3D Geometry Locator + Multi-Section Contours + Area Mean",
         panels=6,
         shared_colorbar=True,
-        layout_spec="left-30pct-3d-locator + right-2x2-sections + bottom-uniformity-xy",
-        description="Universal multi-section flow-development layout with translucent 3D locator and unified colorbar.",
+        layout_spec="3d-locator + 2x2-sections + shared-colorbar + area-mean-xy",
+        description="Flow development at four stations with one speed scale and area means.",
     ),
     "multi_branch_shared_colorbar": CompositeTemplate(
         template_id="multi_branch_shared_colorbar",
-        title="Multi-Branch Comparison with Shared Colorbar",
+        title="Section Comparison with Shared Colorbar",
         panels=3,
         shared_colorbar=True,
-        layout_spec="1xN-horizontal + unified-right-colorbar",
-        description="Compare Run DAG branches (models/loads/grids) on an identical color scale.",
+        layout_spec="three-sections + horizontal-shared-colorbar",
+        description="Compare three interior stations of a single verified solution on an identical color scale.",
     ),
     "branch_difference_map": CompositeTemplate(
         template_id="branch_difference_map",
@@ -158,7 +158,7 @@ FIGURE_PRESETS: dict[str, dict[str, Any]] = {
         "font_size_pt": 12,
         "colormap": "viridis",
         "tick_direction": "out",
-        "export": ["png"],
+        "export": ["pdf", "png"],
         "colorbar_policy": {
             "uniform_linear_ticks": True,
             "uniform_decimals": True,
@@ -167,3 +167,15 @@ FIGURE_PRESETS: dict[str, dict[str, Any]] = {
         },
     },
 }
+
+
+def publication_spec(preset: str, *, width_mm=None, font_size_pt=None, font_en=None,
+                     field_display=None) -> dict[str, Any]:
+    """Resolve print overrides without changing any shared preset."""
+    if preset not in FIGURE_PRESETS:
+        raise ValueError(f"Unsupported preset: {preset!r}")
+    from ..tx.simulation_spec import FigureStyle
+
+    style = FigureStyle(preset=preset, width_mm=width_mm, font_size_pt=font_size_pt, font_en=font_en,
+                        field_display=field_display)
+    return {**FIGURE_PRESETS[preset], **style.model_dump(exclude={'preset'}, exclude_none=True)}

@@ -162,6 +162,8 @@ def build_parser() -> argparse.ArgumentParser:
     study.add_argument('--point', help='Only propose or dispatch this design point')
     study.add_argument('--resume', action='store_true', help='Explicitly continue a reconciled checkpoint')
     study.add_argument('--plot', action='store_true', help='Render verified comparative plots with report')
+    study.add_argument('--field-display', choices=('smooth', 'cell'), default='smooth',
+                       help='Display interpolated or original face values in study outlet maps')
     study.add_argument('--compare-control', type=Path, help='Paired section control or matched model study')
 
     features = sub.add_parser('geometry-features', help='Inspect one STEP fluid solid with headless FreeCAD.')

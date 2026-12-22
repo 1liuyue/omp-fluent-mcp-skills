@@ -1,43 +1,56 @@
 """Study plots use the same faces and scalar definitions as the numerical report."""
-import json
 import math
 
 import numpy as np
-from matplotlib.backends.backend_agg import FigureCanvasAgg
-from matplotlib.collections import PolyCollection
 from matplotlib.figure import Figure
+from matplotlib.lines import Line2D
 
-from ..security.paths import atomic_write_text, resolve_confined_path
 from ..study import digest
-from .audit import check_text_bbox_collisions, check_colorbar_ticks
-from .mpl_helpers import collect_text_bboxes, nice_colorbar_bounds
-from .render_worker import execute_render_worker
+from .audit import check_colorbar_ticks
+from .field_display import plane_fields
+from .mpl_helpers import nice_colorbar_bounds, print_style
+from .publication import publish
 
 
-def _save(store, figure, key, rows, **details):
-    FigureCanvasAgg(figure)
-    boxes, size = collect_text_bboxes(figure)
-    qc = check_text_bbox_collisions(boxes, canvas_size=size)
-    if qc['verdict']!='EVIDENCE-COMPLETE':
-        raise ValueError(str(qc))
-    sources = {name:{k:r[k] for k in ('case_sha256','data_sha256','run_id')} for name,r in rows.items()}
-    recipe = dict(sources=sources, text_qc=qc, solution_sha256=digest([r['data_sha256'] for r in sources.values()]),
+def _species_label(name):
+    # Preserve arbitrary material identifiers, including case-sensitive custom mixtures.
+    formulas = {s.lower(): s for s in ('H2O', 'O2', 'N2', 'CO2', 'H2', 'CH4', 'NH3')}
+    return formulas[name.lower()].translate(str.maketrans('234', '₂₃₄')) if name.lower() in formulas else name
+
+
+def _objective_label(obj, name):
+    role = obj['role'].replace('_', ' ')
+    if obj['metric'] == 'pressure_drop':
+        reference = obj['reference'].replace('_', ' ')
+        return f"Δp, {role} to {reference} ({obj['weighting']}-weighted)"
+    if obj['metric'] == 'uniformity':
+        return f"{_species_label(obj['species'])} uniformity at {role}"
+    if obj['metric'] == 'mass_flow':
+        return f"Mass flow at {role}, positive inward"
+    return name.replace('_', ' ')
+
+
+def _save(store, figure, key, rows, style, *, field_axes=(), **details):
+    sources = {name: {k: r[k] for k in ('case_sha256', 'data_sha256', 'run_id')} for name, r in rows.items()}
+    recipe = dict(figure_id=key, preset='sci-double-col', preset_spec=style, resolved_backend='matplotlib',
+                  sources=sources, solution_sha256=digest([r['data_sha256'] for r in sources.values()]),
                   case_sha256=digest([r['case_sha256'] for r in sources.values()]), **details)
-    path = resolve_confined_path(store.run_dir/f'result/figures/{key}.recipe.json',[store.run_dir])
-    atomic_write_text(path,json.dumps(recipe,indent=2,allow_nan=False))
-    store.register_artifact(path=path, role='figure_recipe', producer='study')
-
-    def draw(_, target):
-        figure.savefig(target, dpi=160)
-        figure.savefig(target.with_suffix('.pdf'))
-
-    result = execute_render_worker(store.run_dir,figure_id=key,render_callable=draw)
-    if result['verdict']!='EVIDENCE-COMPLETE':
-        raise ValueError(result.get('reason','study_plot_unverified'))
-    return dict(image=result['image_path'],sha256=result['image_sha256'])
+    result = publish(store, figure, recipe, producer='study', field_axes=field_axes)
+    if result['verdict'] != 'EVIDENCE-COMPLETE':
+        raise ValueError(result.get('reason', 'study_plot_unverified'))
+    return dict(image=result['image_path'], sha256=result['image_sha256'], pdf=result['pdf_path'],
+                svg=result['svg_path'], recipe=result['recipe_path'], print_qc=result['print_qc'],
+                field_display=result.get('field_display'))
 
 
-def render(store, summary, panels):
+def render(store, summary, panels, *, field_display='smooth'):
+    with print_style('sci-double-col') as style:
+        style['field_display'] = field_display
+        return _render(store, summary, panels, style)
+
+
+def _render(store, summary, panels, style):
+    width = style['width_mm'] / 25.4
     rows = {k:r for k,r in summary['points'].items() if r['state']=='qualified'}
     if not rows:
         return []
@@ -51,6 +64,8 @@ def render(store, summary, panels):
             if obj['metric']!='uniformity' or not panels:
                 continue
             slices = [panels[k][name] for k in page]
+            if any(not v.size or not np.isfinite(v).all() or len(v) != len(p) for p, v in slices):
+                raise ValueError('Incomplete study panel')
             points = np.concatenate([p for polygons,_ in slices for p in polygons])
             if points.shape[1]!=3:
                 continue
@@ -74,43 +89,63 @@ def render(store, summary, panels):
             color_qc = check_colorbar_ticks(ticks,labels,true_range=true_range)
             if color_qc['verdict']!='EVIDENCE-COMPLETE':
                 raise ValueError(str(color_qc))
-            fig = Figure(figsize=(3.1*len(page)+1.2,3.7),layout='constrained')
-            axs = fig.subplots(1,len(page),squeeze=False,sharex=True,sharey=True)[0]
-            for j,(ax,(polygons,values)) in enumerate(zip(axs,slices,strict=True)):
-                artist = PolyCollection([(p-center)@axes for p in polygons],array=values,cmap='viridis',edgecolors='none',antialiased=False)
-                artist.set_clim(lo,hi)
-                ax.add_collection(artist)
-                ax.locator_params(axis='both',nbins=3)
-                ax.tick_params(labelsize=9)
-                ax.set(xlim=(lower[0],upper[0]),ylim=(lower[1],upper[1]),aspect='equal',xlabel='u (m)',
-                       title=f'({chr(97+j)}) {page[j]}')
-            axs[0].set_ylabel('v (m)')
-            bar = fig.colorbar(artist,ax=axs.tolist(),orientation='horizontal',shrink=.8,aspect=35)
-            bar.set_ticks(ticks,labels=labels)
-            bar.set_label(f"{obj['role']}  |  {obj['species']} mass fraction (1)")
-            figures.append(_save(store,fig,f'faces-{index}-{start}',sources,center_m=center.tolist(),
-                                 basis=axes.tolist(),objective=obj,color_qc=color_qc,shared_colorbar_range=[lo,hi]))
+            cols = len(page) if len(page) <= 4 else 3
+            nrows = math.ceil(len(page) / cols)
+            height = min(92, 164 / cols + 12) * nrows + 18
+            fig = Figure(figsize=(width, height / 25.4), layout='constrained')
+            grid = fig.add_gridspec(nrows+1, cols, height_ratios=[1] * nrows + [3.4*nrows / (height - 28)])
+            axs = []
+            factor, unit = (1000, 'mm') if max(upper - lower) < 1 else (1, 'm')
+            fields, display = plane_fields([([((p-center)@axes)*factor for p in polys], values)
+                                            for polys, values in slices], style, unit)
+            for j, field in enumerate(fields):
+                ax = fig.add_subplot(grid[j//cols, j%cols])
+                axs.append(ax)
+                artist = field.draw(ax, style['colormap'], lo, hi)
+                ax.locator_params(axis='both', nbins=3)
+                ax.set(xlim=(lower[0]*factor, upper[0]*factor), ylim=(lower[1]*factor, upper[1]*factor),
+                       aspect='equal', xlabel=f'u ({unit})', title=f'({chr(97+j)})  {page[j]}')
+                if j % cols == 0:
+                    ax.set_ylabel(f'v ({unit})')
+                else:
+                    ax.tick_params(labelleft=False)
+            bar = fig.colorbar(artist, cax=fig.add_subplot(grid[-1, :]), orientation='horizontal')
+            bar.set_ticks(ticks, labels=labels)
+            bar.set_label(f"{_species_label(obj['species'])} mass fraction at {obj['role']} (1)")
+            suffix = '-cell' if style['field_display'] == 'cell' else ''
+            figures.append(_save(store, fig, f'faces-{index}-{start}{suffix}', sources, style, field_axes=axs,
+                                 center_m=center.tolist(), basis=axes.tolist(), objective=obj, color_qc=color_qc,
+                                 panel_ranges=[[float(x.min()), float(x.max())] for _, x in slices],
+                                 shared_colorbar_range=[lo, hi], colorbar_ticks=labels, field_display=display))
         keys = list(definitions)
-        for offset in range(0,len(keys),4):
+        for offset in range(0, len(keys), 4):
             group = keys[offset:offset+4]
-            ncols = min(len(group),2)
-            nrows = math.ceil(len(group)/ncols)
-            fig = Figure(figsize=(max(5.,1.2*len(page))*ncols,3*nrows),layout='constrained')
-            if any(sources[k]['warm_from'] for k in page):
-                fig.suptitle('Cold start (teal)   /   Warm start (orange)     |     Lines: iteration range',fontsize=10)
-            for idx,name in enumerate(group):
-                ax = fig.add_subplot(nrows,ncols,idx+1)
-                data = [rows[k]['objectives'][name] for k in page]
-                for x,k in enumerate(page):
-                    sample = data[x]
-                    ax.scatter(x,sample['value'],color='#007f80' if not rows[k]['warm_from'] else '#c25719',s=48)
+            ncols = min(len(group), 2)
+            nrows = math.ceil(len(group) / ncols)
+            fig = Figure(figsize=(width, (56*nrows + 10)/25.4), layout='constrained')
+            grid = fig.add_gridspec(nrows+1, ncols, height_ratios=[1]*nrows + [.12])
+            legend = fig.add_subplot(grid[-1, :])
+            legend.set_axis_off()
+            markers = {False: ('o', '#006d77', 'Cold start'), True: ('D', '#bd511c', 'Warm start')}
+            present = {bool(r['warm_from']) for r in sources.values()}
+            handles = [Line2D([], [], marker=m, color=c, ls='none', label=label)
+                       for warm, (m, c, label) in markers.items() if warm in present]
+            handles.append(Line2D([], [], color='#273948', label='Observed iteration range'))
+            legend.legend(handles=handles, loc='center', ncol=len(handles))
+            for idx, name in enumerate(group):
+                ax = fig.add_subplot(grid[idx//ncols, idx%ncols])
+                for x, k in enumerate(page):
+                    sample = rows[k]['objectives'][name]
+                    marker, color, _ = markers[bool(rows[k]['warm_from'])]
                     history = [h['values'][name] for h in rows[k]['history']]
-                    ax.vlines(x,min(history),max(history),color='#274154',lw=1.5)
-                ax.set_xticks(range(len(page)),labels=page,rotation=18)
-                ax.set_xlim(-.5,len(page)-.5)
-                ax.set_title(f'({chr(97+idx)}) {name}  ({data[0]["unit"]})')
-                ax.ticklabel_format(axis='y',useOffset=False)
-                ax.grid(axis='y',alpha=.25)
-            figures.append(_save(store,fig,f'objectives-{offset}-{start}',sources,objectives=definitions,
-                                 intervals='observed iteration range', measurements={k:rows[k]['history'] for k in page}))
+                    ax.plot(x, sample['value'], marker=marker, color=color, ms=5)
+                    ax.vlines(x, min(history), max(history), color='#273948', lw=1.1, zorder=3)
+                ax.set_xticks(range(len(page)), labels=page, rotation=35 if len(page) > 4 else 0)
+                ax.set_xlim(-.5, len(page)-.5)
+                ax.set_title(f'({chr(97+idx)})  {_objective_label(definitions[name], name)} ({sample["unit"]})')
+                ax.locator_params(axis='y', nbins=4)
+                ax.set_axisbelow(True)
+                ax.grid(axis='y')
+            figures.append(_save(store, fig, f'objectives-{offset}-{start}', sources, style, objectives=definitions,
+                                 intervals='observed iteration range', measurements={k: rows[k]['history'] for k in page}))
     return figures

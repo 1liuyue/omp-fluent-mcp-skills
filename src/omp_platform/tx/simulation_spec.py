@@ -200,6 +200,15 @@ class MeshRecipe(_Strict):
     target_p95: float = Field(gt=0, default=1.)
 
 
+class FigureStyle(_Strict):
+    """Optional publication settings for the worker, independent of the physics."""
+    preset: Literal['sci-single-col', 'sci-double-col', 'thesis-cn', 'slide-16x9']
+    width_mm: float | None = Field(default=None, ge=75, le=210)
+    font_size_pt: float | None = Field(default=None, ge=6, le=12)
+    font_en: Literal['Arial', 'Helvetica', 'Times New Roman', 'DejaVu Sans'] | None = None
+    field_display: Literal['smooth', 'cell'] | None = None
+
+
 class SimulationSpec(_Strict):
     schema_version: Literal[2]
     project_slug: str | None = None
@@ -210,6 +219,7 @@ class SimulationSpec(_Strict):
     materials: dict[str, Material | Mixture] = Field(min_length=1, max_length=1)
     solution: Solution | None = None
     figures: list[Literal['contour_2d', 'geometry_locator_sections', 'multi_branch_shared_colorbar', 'boundary_layer_yplus_panel']] | None = None
+    figure_style: FigureStyle | None = None
     regions: dict[str, str] = Field(min_length=1)
     boundaries: dict[str, Boundary] = Field(min_length=1)
     characteristic_length: Quantity
@@ -219,6 +229,8 @@ class SimulationSpec(_Strict):
     origin: str = Field(min_length=1)
 
     def normalize(self) -> dict:
+        if self.figure_style and not self.figures:
+            raise ValueError('figure_style requires at least one planned figure')
         if not self.confirmed:
             raise ValueError('physical specification requires confirmation')
         if any(not key.strip() for group in (self.regions, self.materials, self.boundaries) for key in group):
@@ -354,6 +366,7 @@ class SimulationSpec(_Strict):
                 'tolerances': self.acceptance.model_dump(exclude_none=True),
                 'resource_limits': self.resources.model_dump(exclude_none=True),
                 **({'mesh': self.mesh.model_dump(exclude_none=True)} if self.mesh else {}),
+                **({'figure_style': self.figure_style.model_dump(exclude_none=True)} if self.figure_style else {}),
                 **({'figures': self.figures} if self.figures else {})}
 
 
@@ -364,5 +377,6 @@ def normalize_project(raw: dict) -> tuple[dict, dict]:
     spec = SimulationSpec.model_validate(raw).normalize() if version == 2 else raw
     physical = {k: v for k, v in spec.items() if k not in {'title', 'project_slug', 'resource_limits', 'bindings','mesh'}}
     if version == 2:
+        physical.pop('figure_style', None)
         physical['source'] = {k: v for k, v in spec['source'].items() if k in ('dimension', 'planar_depth_m')}
     return spec, physical

@@ -137,6 +137,20 @@ class TestControlledLoad(unittest.TestCase):
 
 
 class TestSimulationSpecV2(unittest.TestCase):
+    def test_figure_style_is_frozen_but_does_not_change_physics(self):
+        raw = _v2_spec(figures=['geometry_locator_sections'])
+        style = dict(preset='sci-double-col', width_mm=183, font_size_pt=7, font_en='Arial', field_display='cell')
+        effective, physics = normalize_project(dict(raw, figure_style=style))
+        self.assertEqual(effective['figure_style'], style)
+        self.assertEqual(physics, normalize_project(raw)[1])
+        with self.assertRaises(ValueError):
+            normalize_project(_v2_spec(figure_style=style))
+        for invalid in (dict(width_mm=True), dict(width_mm=0), dict(font_size_pt=float('nan')),
+                        dict(font_size_pt=4), dict(font_en='unknown'), dict(preset='unknown'),
+                        dict(field_display='image_blur')):
+            with self.subTest(invalid=invalid), self.assertRaises(ValueError):
+                normalize_project(dict(raw, figure_style={**style, **invalid}))
+
     def test_mm_and_m_produce_the_same_effective_spec(self):
         si = normalize_project(_v2_spec(characteristic_length={"value": 0.25, "unit": "m",
                                                                "origin": "drawing", "confirmed": True}))[0]

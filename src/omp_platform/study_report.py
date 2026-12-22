@@ -236,7 +236,7 @@ def calibration(rows):
     return output
 
 
-def report(control, definition, *, plot=False):
+def report(control, definition, *, plot=False, field_display='smooth'):
     design = Study.model_validate(definition['plan'])
     rows, panels = {}, {}
     adaptive = None
@@ -307,7 +307,7 @@ def report(control, definition, *, plot=False):
         if not grant or grant['scope']=='read-only' or 'deliver' not in grant['allow_actions'] or control.has_unresolved_transactions():
             raise ValueError('control deliver grant required')
         from .viz.study import render
-        summary['figures'] = render(control, summary, panels)
+        summary['figures'] = render(control, summary, panels, field_display=field_display)
         target = resolve_confined_path(control.run_dir/'result/metrics/study.json',[control.run_dir])
         atomic_write_text(target,json.dumps(summary,ensure_ascii=False,allow_nan=False,indent=2)+'\n')
         control.register_artifact(path=target,role='study_report',producer='study')

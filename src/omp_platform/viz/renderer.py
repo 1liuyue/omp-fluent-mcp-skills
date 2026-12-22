@@ -16,7 +16,7 @@ from omp_platform.security import atomic_write_text
 from omp_platform.store import sha256_file
 from omp_platform.verdicts import MECHANICAL_MAX_VERDICT, Verdict
 
-from .templates import COMPOSITE_TEMPLATES, FIGURE_PRESETS, SINGLE_FIGURE_TYPES
+from .templates import COMPOSITE_TEMPLATES, SINGLE_FIGURE_TYPES, publication_spec
 
 _FIGURE_ID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$")
 
@@ -88,8 +88,7 @@ def build_paraview_batch_script(
 _atomic_write_text = atomic_write_text
 
 
-def render_figure_contract(
-    run_dir: str | Path,
+def prepare_figure_recipe(
     *,
     figure_id: str,
     template: str = "contour_2d",
@@ -99,19 +98,20 @@ def render_figure_contract(
     unit: str = "m/s",
     panel_data: Sequence[Any] | None = None,
     pvpython: str | Path | None = None,
-) -> dict[str, Any]:
-    """Validate figure contract, write recipe + ParaView/PyVista render specification, and update figure_manifest.json.
-
-    Never fabricates a rendered image if the requested backend is unavailable.
-    """
+    width_mm: float | None = None,
+    font_size_pt: float | None = None,
+    font_en: str | None = None,
+    field_display: str | None = None,
+) -> tuple[dict[str, Any], dict[str, str]]:
+    """Build a recipe in memory so a failed print check cannot replace an existing figure."""
     if not _FIGURE_ID_RE.match(figure_id) or ".." in figure_id:
         raise ValueError(f"Invalid figure_id: {figure_id!r}")
     if backend not in {"auto", "pyvista", "paraview"}:
         raise ValueError(f"Unsupported backend: {backend!r}")
     if template not in SINGLE_FIGURE_TYPES and template not in COMPOSITE_TEMPLATES:
         raise ValueError(f"Unsupported template: {template!r}")
-    if preset not in FIGURE_PRESETS:
-        raise ValueError(f"Unsupported preset: {preset!r}")
+    spec = publication_spec(preset, width_mm=width_mm, font_size_pt=font_size_pt, font_en=font_en,
+                            field_display=field_display)
 
     avail = detect_render_backends(pvpython=pvpython)
     chosen = backend
@@ -130,9 +130,9 @@ def render_figure_contract(
     hasher = hashlib.sha256()
     for arr_like in panel_data or []:
         arr = np.asarray(arr_like, dtype=np.float64).reshape(-1)
-        finite = arr[np.isfinite(arr)]
-        if finite.size:
-            panel_ranges.append([float(finite.min()), float(finite.max())])
+        if not arr.size or not np.isfinite(arr).all():
+            raise ValueError("Incomplete field coverage")
+        panel_ranges.append([float(arr.min()), float(arr.max())])
         hasher.update(np.ascontiguousarray(arr).tobytes())
 
     shared_range = (
@@ -142,15 +142,12 @@ def render_figure_contract(
     )
     data_sha256 = hasher.hexdigest() if panel_data else None
 
-    fig_dir = Path(run_dir).resolve() / "result" / "figures"
-    fig_dir.mkdir(parents=True, exist_ok=True)
-    recipe_path = fig_dir / f"{figure_id}.recipe.json"
     recipe_obj = {
         "schema_version": 1,
         "figure_id": figure_id,
         "template": template,
         "preset": preset,
-        "preset_spec": FIGURE_PRESETS[preset],
+        "preset_spec": spec,
         "requested_backend": backend,
         "resolved_backend": chosen,
         "source_field": source_field,
@@ -160,6 +157,17 @@ def render_figure_contract(
         "data_sha256": data_sha256,
         "generated_utc": _utc_now(),
     }
+    return recipe_obj, avail
+
+
+def render_figure_contract(run_dir: str | Path, **options: Any) -> dict[str, Any]:
+    """Record a recipe-only request. No image has been rendered at this point."""
+    recipe_obj, avail = prepare_figure_recipe(**options)
+    figure_id = recipe_obj["figure_id"]
+    chosen = recipe_obj["resolved_backend"]
+    fig_dir = Path(run_dir).resolve() / "result" / "figures"
+    fig_dir.mkdir(parents=True, exist_ok=True)
+    recipe_path = fig_dir / f"{figure_id}.recipe.json"
     _atomic_write_text(recipe_path, json.dumps(recipe_obj, indent=2, ensure_ascii=False) + "\n")
     recipe_sha256 = sha256_file(recipe_path)
 
@@ -172,16 +180,16 @@ def render_figure_contract(
 
     entry = {
         "figure_id": figure_id,
-        "template": template,
-        "source_field": source_field,
-        "unit": unit,
+        "template": recipe_obj["template"],
+        "source_field": recipe_obj["source_field"],
+        "unit": recipe_obj["unit"],
         "renderer": chosen,
-        "data_sha256": data_sha256,
+        "data_sha256": recipe_obj["data_sha256"],
         "recipe_rel_path": recipe_path.name,
         "recipe_sha256": recipe_sha256,
         "image_rel_path": None,
         "image_sha256": None,
-        "shared_colorbar_range": shared_range,
+        "shared_colorbar_range": recipe_obj["shared_colorbar_range"],
     }
     manifest["figures"] = [f for f in manifest.get("figures", []) if f.get("figure_id") != figure_id]
     manifest["figures"].append(entry)
