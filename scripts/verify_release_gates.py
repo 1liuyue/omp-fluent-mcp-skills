@@ -14,6 +14,14 @@ from typing import Any
 ROOT = Path(__file__).resolve().parents[1]
 SRC_DIR = ROOT / "src"
 
+# CI on Windows uses cp1252 by default; reports intentionally contain Chinese
+# documentation excerpts. Reconfigure at the process boundary rather than
+# stripping evidence from the report.
+if hasattr(sys.stdout, "reconfigure"):
+    sys.stdout.reconfigure(encoding="utf-8", errors="replace")
+if hasattr(sys.stderr, "reconfigure"):
+    sys.stderr.reconfigure(encoding="utf-8", errors="replace")
+
 
 def _env_with_src() -> dict[str, str]:
     env = dict(os.environ)
