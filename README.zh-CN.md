@@ -2,114 +2,112 @@
 
 # OMP Fluent
 
-**面向 Ansys Fluent 2024 R2 (v242) 的 AI 原生 CFD 工程仿真平台**
+**让 AI 规划 CFD 试验，用 Fluent 求解，再用保存的场数据核对结果。**
 
-*用自然语言打通：平面图纸 → FreeCAD 流体域建模 → 三选一网格 → 冻结规格受控求解 → 多证据验证 → PyVista / ParaView 科研出图与报告交付*
+[![Guardrails](https://github.com/1liuyue/omp-fluent-mcp-skills/actions/workflows/guardrails.yml/badge.svg)](https://github.com/1liuyue/omp-fluent-mcp-skills/actions/workflows/guardrails.yml) [![Python](https://img.shields.io/badge/Python-3.12–3.14-3776AB)](pyproject.toml) [![Fluent](https://img.shields.io/badge/Fluent-24.2%20SP0-DF9822)](docs/getting-started/01-project-config.md) [![MIT](https://img.shields.io/badge/License-MIT-19866F)](LICENSE)
 
-[![CI Guardrails](https://github.com/1liuyue/omp-fluent-mcp-skills/actions/workflows/guardrails.yml/badge.svg)](https://github.com/1liuyue/omp-fluent-mcp-skills/actions/workflows/guardrails.yml)
-[![Python 3.12+](https://img.shields.io/badge/Python-3.12%2B-3776AB?logo=python&logoColor=white)](pyproject.toml)
-[![Ansys Fluent 24.2](https://img.shields.io/badge/Ansys%20Fluent-24.2%20SP0-FFB71B)](docs/architecture/tool-surface-contract.md)
-[![MCP 29 工具](https://img.shields.io/badge/MCP%20工具面-29%20个纯注解工具-0EA5E9)](docs/architecture/tool-surface-contract.md)
-[![License: MIT](https://img.shields.io/badge/License-MIT-22C55E)](LICENSE)
+[English](README.md) · [**安装与使用**](docs/getting-started/README.md) · [**可复制 Prompt**](docs/prompts/README.md) · [公开算例](demo/README.md) · [研究命令](docs/architecture/storage-and-saga.md)
 
-[**English**](README.md) · [**零基础三步安装指南**](docs/getting-started/README.md) · [**29 条实战 Prompt**](docs/prompts/README.md) · [**离线演示库**](demo/README.md) · [**FreeCAD 建模生态**](docs/ai/freecad-geometry.md)
+<img src="docs/assets/omp-fluent-demo.zh-CN.gif" width="100%" alt="双入口 T 形流道：从多面体网格切换到 H₂O 质量分数，再沿下游移动切面，观察组分如何混合。" />
 
-<br/>
-
-<img src="docs/assets/omp-fluent-demo.zh-CN.gif" alt="OMP Fluent v4.2 全流程演示 — Tier A 零许可门禁、Fluent 24.2 SP0 实算验收（B01/B02）与科研出图质检（B03）" width="920"/>
-
-<sub><em>基于真实 Tier A（6/6）与 Tier B（Ansys Fluent 24.2 SP0）实算数据生成的端到端演示动画 — 运行于隔离目录 <code>demo/.runs/</code>。</em></sub>
+<sub>同一份 21,447 单元稳态解。白线表示取样位置变化，不是流动随时间演化。[静态图与数据说明](demo/README.md#mixing)</sub>
 
 </div>
 
----
+## 从你手头的资料开始
 
-## 一图看懂全链路架构
-
-```mermaid
-flowchart LR
-    A["平面图纸 / 自然语言<br/>FreeCAD 仅建流体域"] -->|"AI+人工双签核<br/>promote-geometry"| B["不可变 inputs/<br/>+ 冻结 project.json"]
-    B --> C["L0–L5 分层 MCP<br/>29 个扁平纯注解工具"]
-    M["渐进记忆库 memory/<br/>57 规范卡 · 35 踩坑卡"] <-->|"L0/L1/L2 按需召回<br/>+ 踩坑免疫飞轮"| C
-    C --> D["3 种正交网格方法<br/>Watertight · Gmsh · 导入"]
-    D --> E["Saga 补偿事务<br/>SQLite 台账 + 带外授权"]
-    E --> F["多证据验证<br/>守恒 · y+ · GCI"]
-    F --> G["PyVista / ParaView<br/>7 单图 · 9 组图 + 自动质检"]
-```
-
----
-
-## 你可以直接这样对 AI 说
-
-兼容 **OMP、WorkBuddy、豆包、Antigravity、Claude Code、VS Code** 等支持 MCP 的 AI 客户端：
-
-```text
-请使用 fluent-sim-flow 对我晋级后的 STEP 几何完成稳态 CFD 仿真：
-1. 先做量级核算（雷诺数、马赫数、首层网格高度 h0）并按需查阅记忆库。
-2. 向我申请带外授权，按工况选择最合适的网格方法并通过质量门禁。
-3. 所有 Fluent 设置变更先做 Saga 干跑预览再提交，求解后核验质量守恒与壁面 y+。
-4. 生成统一色标组合图与 figure_manifest.json，并完成空白/碰撞/色标自动质检。
-```
-
----
-
-## 为什么选择 OMP Fluent？
-
-| 对比维度 | 传统一次性脚本 / 裸大模型 | OMP Fluent (v4.2) |
+| 我现在有…… | 第一步 | 需要 Fluent 许可吗？ |
 | --- | --- | --- |
-| **MCP 工具面** | 动辄 70+ 工具或裸开高危 `run_code` | **L0–L5 共 29 个扁平、100% 纯注解工具**，按 `(session_id, run_id)` 隔离写门禁 |
-| **状态与崩溃安全** | 散落 JSON 文件，中途崩溃易状态分裂 | **SQLite `state.db` 唯一真源** + Saga 补偿事务（异常即 `unknown-interrupted` 写冻结） |
-| **权限与不可变底线** | AI 可能自授权、改写源几何或误删结果 | `inputs/` 全程只读；**激活授权与签发 `Physical PASS` 强制走带外 CLI**；清理检查点实时重算终产哈希 |
-| **工程经验沉淀** | 换个对话又踩一遍 Fluent 24.2 的老坑 | **57 张规范 MD+YAML 卡片（含 35 条 v242 SP0 踩坑）** + 用户/项目叠加层 + 踩坑免疫飞轮 |
-| **网格划分路线** | 绑定单一划分方式，无许可就卡死 | **3 种正交方法**：`fluent-watertight-polyhexcore`、`gmsh-hxt-bl-poly`（离线开源）、`external-mesh-import` |
-| **科研出图与质检** | 纯白图、色标截断、文字重叠难发现 | **PyVista + ParaView `pvpython --batch` 双后端**，7 类单图 + 9 套通用组图 + ROI/碰撞/共享色标确定性审计 |
-| **多模型质量把关** | 同一个模型既当运动员又当裁判员 | **按风险分级的三角色轻量审查**（规划 / 执行 / 异质全新上下文终审，支持自由换模型） |
-| **分发与适配** | 多模式分叉难安装、无 Fluent 就报错 | **单一统一核心包（`omp-fluent-mcp`）**；缺失外部软件诚实报 `unavailable`；许可只看 `PROBE_PASS`（无 `HashMismatch` 阻断） |
+| 一台普通电脑 | [跑 6 个离线演示](#offline) | 不需要，也不需要模型账号 |
+| 已有 Case/Data 或 Run 目录 | [检查文件配对、场覆盖和守恒证据](docs/prompts/README.md#offline) | 不需要 |
+| 图纸、STEP 或网格 | [确认流体域、单位和进出口](docs/prompts/README.md#geometry) | 检查不需要；Fluent 划分、转多面体和求解需要 |
+| 装有 Fluent 的工作站 | [先跑公开基准，再做自己的算例](#live) | 需要 |
+| 已完成的监控算例 | [做三网格、变工况或模型对照](#study) | 预览、复核不需要；新求解需要 |
 
----
+可以单独用命令行，也可以把 29 个 MCP 工具接给 AI。**AI 提出计划和写入申请，你在独立终端批准指定 Run。** 程序可以核验证据，不能代替工程师签发物理结论。
 
-## 三分钟零许可快速体验
+<a id="offline"></a>
+## 先跑通离线示例
 
-无需安装 Ansys Fluent 或许可证，即可完整验证底座并一键跑通 **6 个 Tier A 离线演示**：
+不熟悉命令行？直接复制[安装 Prompt](docs/getting-started/01-project-config.md#install)。手动安装推荐 Python 3.12，与 CI 一致。已下载仓库就从根目录开始，跳过前两行；已有兼容的 `.venv` 不要覆盖。
+
+**Windows · PowerShell**
 
 ```powershell
-# 若在受限终端/沙盒中 `py -3.12` 无法识别，请直接改用 `python`
+git clone https://github.com/1liuyue/omp-fluent-mcp-skills.git
+cd omp-fluent-mcp-skills
 py -3.12 -m venv .venv
-.\.venv\Scripts\python.exe -m pip install -e ".[all,dev]"
+.\.venv\Scripts\python.exe -m pip install .
 .\.venv\Scripts\omp-fluent.exe doctor --json
-.\.venv\Scripts\python.exe demo\run_tier_a.py
-.\.venv\Scripts\python.exe scripts\verify_release_gates.py --suite A
+.\.venv\Scripts\python.exe demo/run_tier_a.py
 ```
 
-> **电脑已装好 ParaView / FreeCAD / Gmsh，但 `doctor` 报 `unavailable`？** `doctor` 仅检测 `%APPDATA%\omp-fluent\config.toml` 与系统 `PATH`。未加入 `PATH` 的软件（注意 FreeCAD 安装目录 `bin\` 下通常已附带 `gmsh.exe`）请用以下命令登记：
-> ```powershell
-> .\.venv\Scripts\omp-fluent.exe config --ansys-root "<ANSYS v242>" --pvpython "<ParaView>\bin\pvpython.exe" --freecad-exe "<FreeCAD>\bin\freecadcmd.exe"
-> ```
-> 完整的自动扫描规则、**软件与官方包安全更新说明**见 **[第一步：安装、配置与更新指南](docs/getting-started/01-project-config.md)**。
-
-> **非计算机专业 / 不懂命令行？** 直接打开 **[零基础保姆级三步安装指南](docs/getting-started/README.md)**——无需手敲命令，把里面的提示词复制发给 AI，授权后 AI 就能帮你自动装 Git/Python、配项目、连 OMP / WorkBuddy / 豆包、并实测三角色模型！
-
----
-
-## 核心文档导航
-
-| 文档入口 | 内容简介 |
-| --- | --- |
-| **[零基础三步安装与配置指南](docs/getting-started/README.md)** | 第一步装项目 → 第二步连 OMP / WorkBuddy / 豆包 → 第三步配三角色大模型 |
-| **[29 条一键可复制实战 Prompt](docs/prompts/README.md)** | 含清晰 `【请填写】` 留空项，覆盖 FreeCAD 装机建模、网格、求解、GCI、科研出图与**向记忆库添加知识** |
-| **[独立演示算例库（`demo/`）](demo/README.md)** | 6 个零许可 Tier A 离线演示 + 3 个 Tier B 核心 Fluent 实算验收案（与 `projects/` 隔离） |
-| **[FreeCAD 流体域建模生态](docs/ai/freecad-geometry.md)** | 平面图纸 → 仅建流体域 → 自动标注核对 → AI+人工双签核哈希晋级 |
-| **[轻量三角色多模型审查](docs/ai/multi-model-review.md)** | 按风险四档轻量路由与 OMP 调度层 / 平台机械门禁控制边界 |
-
 <details>
-<summary><b>架构契约、安全模型与开发协作（点击展开）</b></summary>
+<summary>Linux / macOS 离线命令</summary>
 
-- [L0–L5 29 工具分层契约](docs/architecture/tool-surface-contract.md) · [工具依赖图](docs/architecture/tool-dependency-graph.json)
-- [SQLite 台账与 Saga 补偿事务](docs/architecture/storage-and-saga.md)
-- [安全威胁模型与边界](docs/architecture/threat-model.md)
-- [渐进式工程记忆库（`memory/`）](memory/README.md)
-- [Prompt 回归评测基准（`benchmarks/prompts/`）](benchmarks/prompts/README.md)
-- [P8 双轨发布门禁验收报告](docs/rebuild/p8-acceptance-report.md)
-- [贡献指南](CONTRIBUTING.md) · [安全策略](SECURITY.md) · [更新日志](CHANGELOG.md) · [学术引用](CITATION.cff)
+```bash
+git clone https://github.com/1liuyue/omp-fluent-mcp-skills.git
+cd omp-fluent-mcp-skills
+python3.12 -m venv .venv
+.venv/bin/python -m pip install .
+.venv/bin/omp-fluent doctor --json
+.venv/bin/python demo/run_tier_a.py
+```
 
 </details>
+
+看到 **`status: ok`、`case_count: 6`**，打开 `demo/.runs/tier-a/tier_a_summary.json`。其中有故意输入负体积等反例，正确拦截就是预期结果。未装 Fluent 时 `doctor` 显示 `DEGRADED` 不妨碍离线体验。这里没有启动求解器。
+
+## 让 AI 第一次调用工具
+
+按[客户端接入指南](docs/getting-started/02-omp-agent.md)添加 `omp-fluent`，刷新工具列表。只需支持本地 stdio MCP 的客户端，不要求先配三个模型。复制这段验证连接：
+
+```text
+只读测试 omp-fluent，不启动 Fluent，不修改文件。
+调用 env_probe()、api_discover(path="simulation_spec")，再用
+memory_query(mode="l1", stage="L2", query="y+") 查近壁要求。
+列出实际返回的证据、缺少的可选组件，以及我现在能离线完成哪些任务。
+如果工具没连上，请明确说明，不要根据文档猜测结果。
+```
+
+<a id="live"></a>
+## 第一次实算：先验证工作站
+
+当前实机目标是 **Ansys Fluent 2024 R2（24.2.0 SP0）**。以下只安装 Python 连接和绘图包、检查依赖，不安装 Fluent 本体，也不签出许可。
+
+```powershell
+.\.venv\Scripts\python.exe -m pip install ".[fluent,figures]"
+.\.venv\Scripts\python.exe demo/run_tier_b.py --dry-run
+```
+
+1. [确认安装目录、真实 Build ID、Profile 与许可](docs/getting-started/01-project-config.md#live)。三维 STEP 还需 FreeCADCmd，Gmsh 路线另装 `meshing`。
+2. [按 B01/B02 示例](demo/README.md#live)准备独立 Run。先审查并在终端逐项批准，再启动。不要把 `--dry-run` 或旧结果复核当作新实算。
+3. 核对 `solve/qualification.json` 和 `solve/final/reload-receipt.json`。检查最终设置、停止原因、残差、守恒与工程量窗口。`completed` 只代表事务完成，`EVIDENCE-COMPLETE` 也不等于 `Physical PASS`。
+
+换成自己的项目时，先给 AI 明确的停止点：
+
+```text
+只做方案：输入【STEP 或网格绝对路径】，目标【物理量、单位、加权方式和容差】。
+请检查单位、边界角色和主机实测能力，列出缺失的物性、工况与假设。
+给出稳态 v2 规格草案、网格路线、资源上限和收敛条件。
+先等我确认；不新建 Run、不申请授权、不启动 Fluent。
+```
+
+<a id="study"></a>
+## 从一个算例到一组可比较的试验
+
+**项目**保存登记过的输入和设置，**Run** 冻结一次执行，**研究**用控制 Run 管理多个独立授权的设计点。修改工况要派生新 Run，不覆盖历史终解。
+
+| 想回答的问题 | 从哪里开始 | 结果怎么看 |
+| --- | --- | --- |
+| 网格够细吗？ | [三网格与热启动计划](demo/m4_study.json) → `study preview` | 用实测加密比和迭代波动；不满足 GCI 条件时只报敏感性 |
+| 哪些设计点值得复算？ | [Sobol 筛选计划](demo/m5_sampling.json) → `study report` | 保留被拒和未完成的点；观测非支配集不是全局最优 |
+| 出口离混合区太近吗？ | `study diagnose` → `plan-experiments` → `compare-sections` | 延长域后比较相同空间位置，而非两个不同的出口 |
+| 客户端退出后还在算吗？ | [独立 Worker](docs/getting-started/README.md#worker) → `solve_monitor` | 看最新实测步号；心跳不代表迭代推进 |
+| 长任务达标了吗？ | `study endurance` | 有效计算时长、资源和物理收敛分别判定 |
+
+[看真实四工况对比图](demo/README.md#study) · [复制研究 Prompt](docs/prompts/README.md#study) · [从新建项目到恢复中断](docs/getting-started/README.md#run)
+
+## 参考资料
+
+[FreeCAD 建模](docs/ai/freecad-geometry.md) · [独立审查](docs/ai/multi-model-review.md) · [工程记忆](memory/README.md) · [MCP 契约](docs/architecture/tool-surface-contract.md) · [存储与事务](docs/architecture/storage-and-saga.md) · [安全边界](docs/architecture/threat-model.md) · [贡献](CONTRIBUTING.md) · [安全反馈](SECURITY.md) · [更新记录](CHANGELOG.md) · [引用](CITATION.cff)

@@ -2,114 +2,124 @@
 
 # OMP Fluent
 
-**An AI-Native CFD Workflow Platform for Ansys Fluent 2024 R2 (v242)**
+**Plan a CFD study with an AI assistant. Run it in Ansys Fluent. Check the saved solution independently.**
 
-*From natural-language intent & 2D drawings to watertight fluid domains, multi-method meshing, Saga-protected solving, verified conservation, and publication-ready figures.*
+[![Guardrails](https://github.com/1liuyue/omp-fluent-mcp-skills/actions/workflows/guardrails.yml/badge.svg)](https://github.com/1liuyue/omp-fluent-mcp-skills/actions/workflows/guardrails.yml) [![Python](https://img.shields.io/badge/Python-3.12–3.14-3776AB)](pyproject.toml) [![Fluent](https://img.shields.io/badge/Fluent-24.2%20SP0-DF9822)](docs/getting-started/01-project-config.md) [![MIT](https://img.shields.io/badge/License-MIT-19866F)](LICENSE)
 
-[![CI Guardrails](https://github.com/1liuyue/omp-fluent-mcp-skills/actions/workflows/guardrails.yml/badge.svg)](https://github.com/1liuyue/omp-fluent-mcp-skills/actions/workflows/guardrails.yml)
-[![Python 3.12+](https://img.shields.io/badge/Python-3.12%2B-3776AB?logo=python&logoColor=white)](pyproject.toml)
-[![Ansys Fluent 24.2](https://img.shields.io/badge/Ansys%20Fluent-24.2%20SP0-FFB71B)](docs/architecture/tool-surface-contract.md)
-[![MCP 29 Tools](https://img.shields.io/badge/MCP%20Surface-29%20Pure%20Tools-0EA5E9)](docs/architecture/tool-surface-contract.md)
-[![License: MIT](https://img.shields.io/badge/License-MIT-22C55E)](LICENSE)
+[**简体中文**](README.zh-CN.md) · [Quick start](#quick-start) · [Connect an assistant](#connect-an-assistant) · [Prompt library 中文](docs/prompts/README.md) · [Examples](demo/README.md)
 
-[**简体中文**](README.zh-CN.md) · [**3-Step AI Setup**](docs/getting-started/README.md) · [**29 Copy-Paste Prompts**](docs/prompts/README.md) · [**Offline Demos**](demo/README.md) · [**FreeCAD Workflow**](docs/ai/freecad-geometry.md)
+<img src="docs/assets/omp-fluent-demo.gif" width="100%" alt="A steady Fluent solution in a T-junction: the mesh gives way to water mass fraction, then a moving plane reveals how the cross section changes downstream." />
 
-<br/>
-
-<img src="docs/assets/omp-fluent-demo.gif" alt="OMP Fluent v4.2 End-to-End Demo — Tier A Offline Gates, Fluent 24.2 SP0 Benchmarks (B01/B02), and Audited Scientific Figures (B03)" width="920"/>
-
-<sub><em>End-to-end showcase built directly from real Tier A (6/6) &amp; Tier B (Ansys Fluent 24.2 SP0) run outputs — isolated in <code>demo/.runs/</code>.</em></sub>
+<sub>One steady solution, 21,447 cells. The white line moves through space, not time. [Static view and data notes](demo/README.md#mixing)</sub>
 
 </div>
 
----
+## What do you have?
 
-## End-to-End Architecture at a Glance
-
-```mermaid
-flowchart LR
-    A["2D Drawings / Prompt<br/>(FreeCAD Fluid Domain)"] -->|"Double Sign-off<br/>promote-geometry"| B["Immutable inputs/<br/>+ Frozen project.json"]
-    B --> C["L0–L5 Layered MCP<br/>29 Annotation-Pure Tools"]
-    M["Progressive memory/<br/>57 Cards · 35 Pitfalls"] <-->|"L0/L1/L2 Recall<br/>+ Flywheel"| C
-    C --> D["3 Orthogonal Meshing<br/>Watertight · Gmsh · Import"]
-    D --> E["Saga Transactions<br/>SQLite state.db + OOB Grant"]
-    E --> F["Multi-Evidence Audit<br/>Conservation · y+ · GCI"]
-    F --> G["PyVista / ParaView<br/>7 Single · 9 Composite + QC"]
-```
-
----
-
-## Just Tell Your AI
-
-Compatible with **OMP, WorkBuddy, Doubao (豆包), Antigravity, Claude Code, and VS Code** MCP clients:
-
-```text
-Use fluent-sim-flow on my promoted STEP geometry to run a steady internal CFD simulation:
-1. Estimate operating scales (Re, Ma, first-layer height h0) and recall relevant memory cards.
-2. Propose a Permission Grant for my out-of-band approval, then pick the best meshing method.
-3. Preview every Fluent change via Saga dry_run before applying; verify mass conservation and wall y+.
-4. Render a shared-colorbar composite figure with figure_manifest.json and run deterministic QC.
-```
-
----
-
-## Why OMP Fluent?
-
-| Dimension | Fragile Ad-Hoc Scripts | OMP Fluent (v4.2) |
+| Starting point | First task | Needs a Fluent license? |
 | --- | --- | --- |
-| **MCP Tool Surface** | Bloated 70+ tools or unsafe `run_code` | **29 flat, 100% annotation-pure tools** across L0–L5 with per-`(session_id, run_id)` layer gates |
-| **State & Crash Safety** | Scattered JSON files; silent corruption on crash | **SQLite `state.db` single source of truth** + Saga compensating transactions (`unknown-interrupted` write freeze) |
-| **Authorization Boundary** | AI can self-approve or overwrite inputs | Read-only `inputs/`, **out-of-band CLI** required for `Permission Grant` activation & `Physical PASS` |
-| **Engineering Memory** | Re-hitting Fluent 24.2 TUI/Scheme quirks every chat | **57 canonical MD+YAML cards (35 v242-sp0 pitfalls)** + `user/*` / `project/*` overlays + Pitfall Replay Flywheel |
-| **Meshing Flexibility** | Locked to one workflow | [Controlled 3D meshing](docs/architecture/storage-and-saga.md): `fluent-watertight-polyhexcore`, `gmsh-hxt-bl-poly` (offline generation, Fluent conversion), `external-mesh-import` |
-| **Publication Figures** | Blank plots, clipped colorbars, overlapping labels | **PyVista + ParaView `pvpython --batch`**, 7 single + 9 composite templates, deterministic ROI / collision / colorbar QC |
-| **Multi-Model Review** | Single model grades its own homework | **Risk-tiered 3-role routing** (`cfd-planner` / `cfd-runner` / `cfd-reviewer` in fresh heterogeneous context) |
-| **Distribution** | Confusing mode forks | **Single unified wheel (`omp-fluent-mcp`)** with optional extras; missing external tools honestly report `unavailable` |
+| Just a laptop | [Run six offline examples](#quick-start) | No |
+| A saved Case/Data pair or a Run folder | [Check fields, hashes and missing evidence](docs/prompts/README.md#offline) | No |
+| A drawing, STEP file or mesh | [Identify the fluid domain, units and ports](docs/prompts/README.md#geometry) | Inspection: no. Fluent meshing, conversion or solving: yes |
+| A Fluent workstation | [Qualify a fresh public case](#first-live-run) | Yes |
+| A monitored baseline | [Compare grids, operating points or models](#compare-designs) | Preview and replay: no. New solves: yes |
 
----
+The CLI works without an AI account. The optional MCP server exposes 29 tools to an assistant. **You approve writes for a specific Run outside the chat.** The assistant can propose changes and assemble evidence, not sign off the physics.
 
-## 3-Minute Zero-License Quickstart
+## Quick start
 
-Try the entire offline workflow and run all **6 Tier A zero-license demos** without installing Ansys Fluent:
+Use a Git checkout and Python 3.12 (the CI version). No Ansys installation, GPU, model key or MCP client is required. If you already have the checkout, start in its root and skip the first two lines. Reuse an existing compatible virtual environment rather than replacing it.
+
+**Windows · PowerShell**
 
 ```powershell
-# Use `python` instead of `py -3.12` if the Windows py launcher is unavailable in a restricted shell
+git clone https://github.com/1liuyue/omp-fluent-mcp-skills.git
+cd omp-fluent-mcp-skills
 py -3.12 -m venv .venv
-.\.venv\Scripts\python.exe -m pip install -e ".[all,dev]"
+.\.venv\Scripts\python.exe -m pip install .
 .\.venv\Scripts\omp-fluent.exe doctor --json
-.\.venv\Scripts\python.exe demo\run_tier_a.py
-.\.venv\Scripts\python.exe scripts\verify_release_gates.py --suite A
+.\.venv\Scripts\python.exe demo/run_tier_a.py
 ```
 
-> **Optional local software already installed outside `PATH`?** `doctor` checks `%APPDATA%\omp-fluent\config.toml` and `PATH` only. Register custom install locations (e.g., ParaView `pvpython.exe`, FreeCAD `freecadcmd.exe` which often bundles `gmsh.exe`) via:
-> ```powershell
-> .\.venv\Scripts\omp-fluent.exe config --ansys-root "<ANSYS v242>" --pvpython "<ParaView>\bin\pvpython.exe" --freecad-exe "<FreeCAD>\bin\freecadcmd.exe"
-> ```
-> See **[Software Detection & Update Instructions](docs/getting-started/01-project-config.md)** for full AI-guided scanning and safe upgrade procedures.
-
-> **Not a programmer?** Follow our zero-code **[3-Step AI-Driven Setup Guide](docs/getting-started/README.md)** — just copy-paste the prompts to let your AI install Git/Python, configure the project, connect your client, and live-test your models.
-
----
-
-## Explore Further
-
-| Guide | What You'll Find |
-| --- | --- |
-| **[Getting Started (3 Steps)](docs/getting-started/README.md)** | Project config → OMP / WorkBuddy / Doubao MCP setup → 3-role model setup |
-| **[29 Copy-Paste Prompts](docs/prompts/README.md)** | Ready-to-use templates with fill-in blanks (FreeCAD setup & modeling, solving, GCI, plotting, adding knowledge to `memory/`) |
-| **[Isolated Demo Library](demo/README.md)** | 6 zero-license Tier A demos + 3 core Tier B Fluent validation benchmarks |
-| **[FreeCAD Fluid-Domain Ecosystem](docs/ai/freecad-geometry.md)** | 2D drawings → fluid-domain CAD → `dimension-check.json` → AI+human double sign-off |
-| **[Multi-Model Review](docs/ai/multi-model-review.md)** | Risk-tiered scheduling and honest OMP vs `omp_platform` control boundaries |
-
 <details>
-<summary><b>Architecture, Contracts & Governance (Click to Expand)</b></summary>
+<summary>Linux / macOS · offline commands</summary>
 
-- [Layered 29-Tool MCP Contract](docs/architecture/tool-surface-contract.md) & [Dependency Graph](docs/architecture/tool-dependency-graph.json)
-- [SQLite RunStore & Saga Compensating Transactions](docs/architecture/storage-and-saga.md)
-- [Threat Model & Security Boundaries](docs/architecture/threat-model.md)
-- [Progressive Engineering Memory (`memory/`)](memory/README.md)
-- [Prompt Regression Benchmarks (`benchmarks/prompts/`)](benchmarks/prompts/README.md)
-- [P8 Dual-Suite Acceptance Report](docs/rebuild/p8-acceptance-report.md)
-- [Contributing](CONTRIBUTING.md) · [Security Policy](SECURITY.md) · [Changelog](CHANGELOG.md) · [Citation](CITATION.cff)
+```bash
+git clone https://github.com/1liuyue/omp-fluent-mcp-skills.git
+cd omp-fluent-mcp-skills
+python3.12 -m venv .venv
+.venv/bin/python -m pip install .
+.venv/bin/omp-fluent doctor --json
+.venv/bin/python demo/run_tier_a.py
+```
 
 </details>
+
+Look for **`status: ok` and `case_count: 6`**. Open `demo/.runs/tier-a/tier_a_summary.json`. Some examples deliberately reject bad inputs, such as negative cell volumes. `doctor` can report `DEGRADED` without Fluent; the demo does not solve a flow. To reproduce the [CI gate](.github/workflows/guardrails.yml), run `.\.venv\Scripts\python.exe scripts/verify_release_gates.py --suite A`.
+
+<a id="connect-an-assistant"></a>
+## Connect an assistant
+
+Use a client that supports local **stdio MCP**. Merge just this entry, replacing both example paths. Start the server from the repository root so it finds the same host profile as the CLI. Limit data access to a trusted, existing workspace.
+
+```json
+{
+  "mcpServers": {
+    "omp-fluent": {
+      "command": "D:/CFD/omp-fluent-mcp-skills/.venv/Scripts/python.exe",
+      "args": ["-m", "pyfluent_mcp_compat.server"],
+      "env": {"OMP_FLUENT_ALLOWED_ROOTS": "D:/CFD/projects"}
+    }
+  }
+}
+```
+
+VS Code uses `servers` and `type: "stdio"` instead. See the [client guide](docs/getting-started/02-omp-agent.md). Refresh tools, then paste:
+
+```text
+Use omp-fluent in read-only mode. Do not start Fluent or change files.
+Call env_probe(), then api_discover(path="simulation_spec").
+Look up wall y+ with memory_query(mode="l1", stage="L2", query="y+").
+Show the returned evidence, missing optional components and what can run offline.
+```
+
+<a id="first-live-run"></a>
+## First live Run
+
+The live target is **Fluent 2024 R2, 24.2.0 SP0**. Install the Python adapters below; pip does not install Ansys. For STEP inspection configure FreeCADCmd; add `meshing` for Gmsh. Its mesh generation is offline, but conversion to Fluent polyhedra is not.
+
+```powershell
+.\.venv\Scripts\python.exe -m pip install ".[fluent,figures]"
+.\.venv\Scripts\python.exe demo/run_tier_b.py --dry-run
+```
+
+1. Check `AWP_ROOT242`, the actual Build ID, [host profile and license checkout](docs/getting-started/01-project-config.md#live). A dependency probe is not a license test.
+2. Follow the [public B01/B02 walkthrough](demo/README.md#live). `--prepare` creates two isolated Runs and proposes grants; it does not solve. Review the scope and approve each Run in your own terminal. `--live` uses a fresh approved Run.
+3. Check `solve/qualification.json` and `solve/final/reload-receipt.json`. A completed job is not proof of convergence. Check residuals, conservation, monitored targets and the reloaded settings. `EVIDENCE-COMPLETE` is not `Physical PASS`.
+
+For your own project, start with a plan:
+
+```text
+Inspect [absolute STEP or mesh path] without starting Fluent. My target is [quantity,
+units, weighting and tolerance]. List unknowns, boundary roles and unit conversions.
+Check what this host has actually verified. Propose a steady v2 project, a mesh route,
+resource limits and stop criteria. Stop before creating a Run or requesting permissions.
+```
+
+<a id="compare-designs"></a>
+## Compare designs
+
+A **project** holds registered inputs and settings. A **Run** freezes one execution. A **study** groups separately approved Runs and records the comparison rules. Start with a monitored steady v2 project. Adapt role names, units, limits and budgets before previewing a plan.
+
+| Question | Read-only entry point | What to check |
+| --- | --- | --- |
+| Which points will run? | `study preview` · [grid family](demo/m4_study.json) / [Sobol screening](demo/m5_sampling.json) | Constraints and reserved core-seconds |
+| Is a result stable? | `study report` | Independent checkpoint windows, mass and applicable energy/species balances |
+| Is the outlet too close? | `study diagnose` → `study plan-experiments` → `study compare-sections` | Compare at the same physical stations, not two different outlets |
+| Did the worker sustain the load? | `study endurance` | Active time and memory, separate from physical qualification |
+
+See [execution and recovery](docs/getting-started/README.md#run), [study commands](docs/architecture/storage-and-saga.md) and the [four-point comparison](demo/README.md#study). A sensitivity result is not grid independence. A non-dominated sample is not an optimum.
+
+## Reference
+
+[Installation guide 中文](docs/getting-started/README.md) · [FreeCAD](docs/ai/freecad-geometry.md) · [Review roles](docs/ai/multi-model-review.md) · [Engineering memory](memory/README.md) · [MCP contract](docs/architecture/tool-surface-contract.md) · [Threat model](docs/architecture/threat-model.md) · [Contributing](CONTRIBUTING.md) · [Security](SECURITY.md) · [Changelog](CHANGELOG.md) · [Citation](CITATION.cff)

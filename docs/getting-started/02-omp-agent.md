@@ -1,90 +1,81 @@
-# 第二步：安装并连接 AI 助手（OMP）
+# 2 · 把 OMP Fluent 接给 AI
 
-> 上一步：[第一步：把项目下载并装到电脑里](01-project-config.md) · 下一步：[第三步：接入大模型与三角色审查](03-model-connect.md)
+[安装与检查](01-project-config.md) · [使用自己的项目](README.md#run) · [可选：独立审查](03-model-connect.md)
 
-第一步我们已经把“CFD 工具箱”装到了电脑里；这一步要做的，就是**把工具箱递到你的 AI 助手手里**，让 AI 以后能直接帮你查记忆、审几何、控求解、画图件。
+**目标**：让客户端真正列出工具、读取一条工程记忆，而不是让模型复述 README。只使用命令行可以跳过本页。OMP Agent 是客户端之一，不由本项目安装。其他客户端请先确认当前版本支持启动本地 **stdio MCP** 进程，仅支持远程 URL 的客户端不能直接使用下列配置。
 
----
+## 让 AI 帮忙接入
 
-## 步骤 2.1：检查并准备你的 AI 助手软件
-
-### 1. 目的
-确认你准备用哪款 AI 助手（推荐使用 OMP，**同样可以使用 WorkBuddy、豆包、Antigravity、Claude Code、VS Code 等支持 MCP 的助手接入本工具**），并找到它的设置文件位置。
-
-### 2. 给 AI 的 Prompt
 ```text
-请帮我检查我电脑上正在使用的 AI 助手（例如 OMP / WorkBuddy / 豆包 / Antigravity / Claude Code / VS Code）：
-
-我目前打算使用的 AI 助手是：【请填写，例如 OMP / WorkBuddy / 豆包，或者填写你正在用的软件名】
-
-请你完成以下操作（本步只查看，不要改动任何文件）：
-1. 找到我这款 AI 助手存放“外部工具连接配置（MCP）”和“操作手册（Skills）”的位置。
-2. 检查我原来的配置文件里是不是已经连接了其他工具（比如 FreeCAD 建模工具或其他插件）。
-3. 核对 OMP Fluent 项目里自带的 4 本用户操作手册（仿真全流程、离线数据分析、科研绘图、许可恢复）是否齐全。
-4. 用大白话告诉我：配置文件在哪里、原来有哪些工具需要保留。
+客户端是【名称及版本】，仓库在【绝对路径】，只允许访问【可信项目目录】。
+先查这个客户端是否支持本地 stdio MCP、配置文件格式和服务工作目录；不支持就停。
+检查 .venv 中的 Python 与 omp-fluent。只展示拟新增的 omp-fluent 条目和配置位置，
+遮盖已有令牌，保留其他服务。经我确认再备份并合并，不修改仓库里的 example 文件。
+重载后实际列出本服务工具，调用 env_probe 和 api_discover；不启动 Fluent。
 ```
 
-### 3. 预期现象与回执
-- AI 会告诉你配置文件的具体位置，并确认已经看到本项目自带的 4 本操作手册。
+## 手动配置：只合并一个服务
 
-### 4. 常见排障
-- **我还没装 OMP**：直接回复 AI：“我电脑上还没装 OMP，请告诉我准备怎么安装，我同意后请你直接帮我自动装好”。装完即可继续下一步。
+在仓库根目录运行 `(Resolve-Path .\.venv\Scripts\python.exe).Path`，把结果放进 `command`。下面假设仓库在 `D:/CFD/omp-fluent-mcp-skills`，可信项目在 `D:/CFD/projects`。**替换两处路径**；Windows JSON 用 `/` 或双反斜杠。Linux / macOS 使用 `.venv/bin/python` 的绝对路径。
 
-### 5. 进入下一步前提
-AI 已经确认了你所用助手的配置文件位置。
+### OMP 或使用 `mcpServers` 的客户端
 
----
+按客户端实际配置位置合并，例如本地项目 `.mcp.json`。只复制 `omp-fluent`，不要求启用 FreeCAD 服务。
 
-## 步骤 2.2：把 OMP Fluent 工具箱安全接入 AI 助手（不覆盖原有工具）
-
-### 1. 目的
-把 OMP Fluent 的工具服务添加到你的 AI 助手里，同时**原封不动地保留你原来配置好的其他工具**。
-
-### 2. 给 AI 的 Prompt
-```text
-请帮我把第一步装好的 OMP Fluent 工具箱，安全地接入我的 AI 助手里：
-
-要求如下：
-1. 必须使用第一步在项目里建好的“独立运行环境”来启动工具箱，不要用系统全局 Python。
-2. 关联第一步保存好的本机配置文件。
-3. 绝对不要清空或覆盖我配置文件里原来就有的其他工具服务！
-4. 在真正修改配置文件之前，请先把“准备新增的内容”展示给我看，等我回复“确认”后再写入。
-5. 同时帮我确认 4 本用户操作手册（仿真全流程、离线分析、科研绘图、许可恢复）已经挂载好，且不要把开发者内部自检手册混进来。
-6. 写完之后，告诉我是否需要重启一下 AI 助手才能生效。
+```json
+{
+  "mcpServers": {
+    "omp-fluent": {
+      "command": "D:/CFD/omp-fluent-mcp-skills/.venv/Scripts/python.exe",
+      "args": ["-m", "pyfluent_mcp_compat.server"],
+      "env": {"OMP_FLUENT_ALLOWED_ROOTS": "D:/CFD/projects"}
+    }
+  }
+}
 ```
 
-### 3. 预期现象与回执
-- AI 会先给你看清晰的修改预览；你回复“确认”后，AI 完成写入并提醒你重启或刷新 AI 助手。
-- **关于操作手册（Skills）下发**：从 `mcp >= 2.4` 起，`omp-pyfluent-mcp` 服务器已内置全部 4 本用户操作手册，并通过 MCP Skills 扩展（`skills/list` + `resources/read`）自动下发——支持该扩展的 AI 助手连上 `omp-fluent` 后无需手动挂载即可直接发现并读取全部手册与参考文档；对于暂不支持 MCP Skills 扩展的客户端，仍可继续使用上方原有的本地手动挂载路径。
+### VS Code 工作区 `.vscode/mcp.json`
 
-### 4. 常见排障
-- **重启后 AI 看不到新工具**：最常见的原因是配置里路径写成了系统 Python 而不是第一步建的独立环境；直接对 AI 说：“重启后我看不到 omp-fluent 工具，请帮我检查配置里的启动路径是不是指向了项目自己的独立环境”。
-
-### 5. 进入下一步前提
-重启 AI 助手后，进入下一步发一句测试话验证连接。
-
----
-
-## 步骤 2.3：发一句测试话，验证 AI 已经连上工具箱
-
-### 1. 目的
-用一句简单的只读测试，确认 AI 真的能调通 29 个工具、能查阅工程记忆库、还能命中 Fluent 24.2 踩坑经验。
-
-### 2. 给 AI 的 Prompt
-```text
-请用你刚刚连上的 omp-fluent 工具箱做 3 个只读测试（不要启动 Fluent，不要修改任何文件）：
-1. 探测一下当前工具箱是否在线，确认能看到完整的 29 个工具。
-2. 帮我从记忆库里查一下“壁面 y+ 核验标准”的简要说明。
-3. 假设我现在遇到了一个 Fluent 报错“unbound variable pm/boundaries”，请你从踩坑记忆库里帮我查出避坑办法。
-
-最后请用大白话告诉我：3 项测试是不是都成功了？
+```json
+{
+  "servers": {
+    "omp-fluent": {
+      "type": "stdio",
+      "command": "D:/CFD/omp-fluent-mcp-skills/.venv/Scripts/python.exe",
+      "args": ["-m", "pyfluent_mcp_compat.server"],
+      "env": {"OMP_FLUENT_ALLOWED_ROOTS": "D:/CFD/projects"}
+    }
+  }
+}
 ```
 
-### 3. 预期现象与回执
-- AI 不需要你额外审批就能直接完成这 3 个只读查询，并准确汇报：工具箱在线（29 个工具）、查出了 $y^+$ 分段标准、查出了通量报错的避坑办法。
+| 设置 | 如何选择 |
+| --- | --- |
+| `command` | 虚拟环境 Python 配合上面的 `args`。也可直接用该环境的 `omp-pyfluent-mcp` 可执行文件，此时删除 `args`。`omp-fluent` 是管理 CLI，不是 stdio 入口。 |
+| 工作目录 | 在仓库根目录打开客户端或设置服务工作目录。实机时需与 Profile、Worker 一致。指定 Python 绝对路径不会自动切换目录。 |
+| `OMP_FLUENT_ALLOWED_ROOTS` | 只选可信的项目父目录。多目录 Windows 用 `;`，POSIX 用 `:`。不设置时依次取配置的 `workspace_root`、服务当前目录。该限制不约束 AI 的其他 shell 工具。 |
+| `OMP_FLUENT_CONFIG` | 只在改用非默认用户配置时加入 `env`，填写实际 TOML 路径。不要把模板占位符当真值。 |
+| `AWP_ROOT242` | 实机服务和 Worker 须继承同一 v242 根目录。修改环境变量后重启客户端。 |
 
-### 4. 常见排障
-- **AI 回复“找不到 omp-fluent 工具”**：检查刚才是否重启了 AI 助手，或者把报错截图发给 AI 让它检查第一步的独立环境里是否安装完整。
+示例文件：[通用 JSON](../../.mcp.example.json) · [VS Code JSON](../../.vscode/mcp.example.json)。本机配置和访问凭据不提交。FreeCADCmd 用于后台几何检查；让 AI 操作 FreeCAD 建模是[另一条连接](../ai/freecad-geometry.md)。
 
-### 5. 进入下一步前提
-3 项只读测试全部通过 → 恭喜！点击进入最后一步 **[第三步：接入大模型与三角色审查](03-model-connect.md)**。
+## 验收：在新会话粘贴
+
+```text
+只用 omp-fluent 做只读连通测试，不调用 connect，不创建 Run：
+1. 列出该服务的 tools/list，调用 api_discover()，核对 count 与清单。
+2. 调用 env_probe()，区分本机可用和缺失的可选组件。
+3. 调用 memory_query(mode="l1", stage="L2", query="y+")，给出实际命中的卡片 ID。
+4. 调用 api_discover(path="simulation_spec")，列出 source、boundaries、solution 的用途。
+任何调用失败请报告工具名、脱敏错误和下一步；不要凭记忆补答。
+```
+
+**预期**：服务目录为 29 个工具，能读取 v2 Schema。工具数量不等于已验证的 Fluent 操作数量。支持 MCP Skills 扩展的客户端可发现 `fluent-sim-flow`、`fluent-data-offline`、`journal-figure`、`ansys-license-recovery`；否则按需从 [skills/](../../skills/) 打开对应 `SKILL.md`。不要把内部维护技能当作仿真步骤。
+
+**排障**：
+
+- 服务退出：用同一解释器执行 `-m pip check`；检查 JSON 路径和 `args` 分隔。手动运行 stdio 入口会等协议输入，不会弹出 GUI。
+- 有工具但路径被拒：核对实际 Run 的父目录是否被允许，不要放开整个磁盘。演示路径 `demo/.runs/` 与私有 `projects/` 分开授权访问。
+- CLI 能找到 Profile、MCP 找不到：比较工作目录及 `AWP_ROOT242`，不要复制别人的锁文件。
+
+连通后可直接[选择任务 Prompt](../prompts/README.md)，无需先购买其他模型。
