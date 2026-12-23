@@ -2,20 +2,16 @@
 id: omp-public/selectors/turbulence-model-selector
 aliases: [湍流模型, 湍流选型, 湍流模式, turbulence model]
 kind: selector
-title: 湍流模型选型决策树
+title: 湍流模型和近壁策略怎么选
 stage: [L1, L3]
 tags: [turbulence, sst-k-omega, realizable-k-epsilon, laminar, selector]
-summary: 根据雷诺数、分离/逆压梯度、传热精度与壁面 y+ 预算选择合适的湍流或层流模型。
+summary: 结合流态、分离、曲率、传热目标和可用网格选择模型。区分稳态均值、非稳态统计和平台当前能执行的路线。
 applies_to: [all]
 ---
 
-# 湍流模型选型指南
+# 湍流模型和近壁策略怎么选
 
-1. **先做量级核算**：调用 `operating_scales` 计算 $Re$ 与 $Ma$。
-   - 内部管道 $Re < 2300$（或平行板层流基准）→ 选 **Laminar**。
-   - $Ma \ge 0.3$ → 必须评估可压缩性（理想气体 + 能量方程），严禁在恒密度等温假设下硬算。
-2. **常规工程稳态湍流**：
-   - 含流动分离、弯管二次流、逆压梯度或近壁传热 → 优先 **SST $k$-$\omega$**（推荐 $y^+ \le 1$ 充分发挥低雷诺数优势）。
-   - 简单内部射流/管流且网格预算受限 → 可选 **Realizable $k$-$\varepsilon$ + Scalable/Enhanced Wall Treatment**（确保壁面避开 $5 < y^+ < 30$ 缓冲层）。
-3. **非稳态涡脱落/频谱**：
-   - 先稳态初始化获取初场，再切瞬态 **URANS / SBES / LES**，并检查 CFL 与时间步独立性。
+1. 根据[特征尺度与无量纲数](../concepts/dimensionless-simplification-criteria.md)判断流态。确认层流条件可选层流模型。过渡流需要单独核查入口扰动、粗糙度和转捩，不能只看圆管经验分界。
+2. 关注分离、逆压梯度、摩阻或传热时可先评估 SST k–ω，检查近壁分辨率。一般工程剪切流可对比 Realizable k–ε，按网格选择壁面处理。强旋流或显著各向异性时，考虑对比雷诺应力模型。
+3. 明确[入口湍流强度](../concepts/turbulence-intensity.md)、长度尺度及[壁面 y⁺ 目标](../concepts/yplus-wall-treatment.md)。在可比网格上检查目标量对模型选择的敏感性。
+4. 关注涡脱落、频谱或时变载荷时评估瞬态方法，验证网格、时间步和采样窗口。先检查平台支持范围，超出已验证路线时只给建模建议。

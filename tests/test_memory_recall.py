@@ -12,6 +12,9 @@ from demo.run_memory_recall import prepare, run_demo
 from omp_fluent_mcp import worker
 from omp_fluent_mcp.cli import main
 from omp_platform.memory import MemoryStore, resolve_default_memory_root
+from omp_platform.memory.context import MemoryContext
+from omp_platform.memory.orchestrator import recommend
+from omp_platform.meshing import MESH_PROFILES, evaluate_mesh_quality
 from omp_platform.project import init_project
 from omp_platform.store import RunStore
 from pyfluent_mcp_compat.server import OmpMcpServer
@@ -77,6 +80,40 @@ Body of {cid}
 
 
 class TestMemoryRecall(unittest.TestCase):
+    def test_solver_recommends_mesh_handoff_for_new_mesh_sources(self):
+        cards = MemoryStore(resolve_default_memory_root())
+        for kind in ('step', 'mesh', 'case', 'case_data'):
+            with self.subTest(source=kind):
+                context = MemoryContext(cards, {'source': {'kind': kind}}, '离线检索演练', None)
+                ids = {item['id'] for item in recommend(context, 'L3')['items']}
+                self.assertEqual('omp-public/contracts/mesh-to-solve' in ids, kind in ('step', 'mesh'))
+
+    def test_mesh_handoff_thresholds_match_the_gate(self):
+        cards = MemoryStore(resolve_default_memory_root())
+        body = cards.read_l2('omp-public/contracts/mesh-to-solve')['body']
+        for name, profile in MESH_PROFILES.items():
+            with self.subTest(profile=name):
+                oq, skew, aspect = profile.min_orthogonal_quality, profile.max_skewness, profile.max_aspect_ratio
+                limit = 'N/A' if aspect is None else f'≤ {aspect:g}'
+                self.assertIn(f'| `{name}` | ≥ {oq:.2f} | ≤ {skew:.2f} | {limit} |', body)
+                metrics = dict(min_cell_volume=1., min_orthogonal_quality=oq, max_skewness=skew)
+                if aspect is not None:
+                    metrics['max_aspect_ratio'] = aspect
+
+                def verdict(**changes):
+                    return evaluate_mesh_quality({**metrics, **changes}, profile=name)['overall_verdict']
+
+                self.assertEqual(verdict(), 'EVIDENCE-COMPLETE')
+                self.assertEqual(verdict(min_orthogonal_quality=oq - .0001), 'FAIL')
+                self.assertEqual(verdict(max_skewness=skew + .0001), 'FAIL')
+                if aspect is not None:
+                    self.assertEqual(verdict(max_aspect_ratio=aspect + .01), 'FAIL')
+                for key in metrics:
+                    incomplete = {k: v for k, v in metrics.items() if k != key}
+                    self.assertEqual(evaluate_mesh_quality(incomplete, profile=name)['overall_verdict'], 'UNKNOWN')
+                for value in (0., -1., float('nan'), float('inf')):
+                    self.assertEqual(verdict(min_cell_volume=value), 'BLOCKED')
+
     def test_chinese_and_english_top_three(self):
         cards = MemoryStore(resolve_default_memory_root())
         for stage, text, expected in QUERIES:
@@ -99,7 +136,9 @@ class TestMemoryRecall(unittest.TestCase):
             self.assertIn('duct-flow-distortion-metrics', stages['L1'])
             self.assertIn('yplus-wall-treatment', stages['L2'])
             self.assertIn('mesh-quality-standards', stages['L2'])
+            self.assertEqual({stage for stage, hits in stages.items() if 'mesh-to-solve' in hits}, {'L2', 'L3'})
             self.assertIn('discretization-warmup-and-stat-conventions', stages['L3'])
+            self.assertIn('convergence-and-conservation', stages['L3'])
             self.assertIn('convergence-and-conservation', stages['L4'])
             self.assertIn('postprocessing-averaging', stages['L5'])
             self.assertEqual('PF-OUTLET-BACKFLOW-SPECIES' in stages['L3'], slug == 'tracer')
@@ -145,6 +184,23 @@ class TestScopedMemory(unittest.TestCase):
         created = self.srv.call_tool('create_run', dict(run_dir=str(run), decision='offline'))
         self.assertEqual(created['status'], 'ok', created)
         return str(run)
+
+    def test_mesh_handoff_questions_return_readable_first_hit(self):
+        run = self.create(prepare(self.projects, 'alpha', tracer=False))
+        for stage in ('L2', 'L3'):
+            for question in ('网格质量达到什么标准才能转入求解？', '网格划好了，现在能开算吗？',
+                             '网格什么情况下才允许求解', '网格满足哪些条件才可以开始计算？',
+                             '这套网格能不能开始算了', 'Is my mesh ready to solve?'):
+                with self.subTest(stage=stage, query=question):
+                    result = self.srv.call_tool('memory_query', dict(
+                        mode='l1', stage=stage, query=question, run_dir=run, top_k=1))
+                    self.assertEqual(result['status'], 'ok', result)
+                    self.assertEqual([r['id'] for r in result['items']], ['omp-public/contracts/mesh-to-solve'])
+                    card = self.read(result['items'][0]['id'], run_dir=run)['card']
+                    self.assertIn('min_cell_volume', card['body'])
+                    self.assertIn('EVIDENCE-COMPLETE', card['body'])
+        self.assertIsNone(RunStore(run).get_active_grant())
+        self.assertEqual(RunStore(run).list_transactions(), [])
 
     def test_alternating_projects_and_cli_share_explicit_chain_without_session_leak(self):
         a = Path(init_project(self.projects, 'alpha')['project_dir'])

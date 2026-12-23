@@ -2,10 +2,11 @@
 
 [中文首页](../README.zh-CN.md) · [安装指南](../docs/getting-started/README.md) · [使用指南](../docs/usage/README.md) · [通用 Prompt 库](../docs/prompts/README.md) · [Demo 演示](../demo/README.md) · [Skills 技能](../docs/skills/README.md)
 
-本目录是 OMP Fluent 的规范工程知识真源（命名空间 `omp-public/*`），共收录 **57 张经验证的工程记忆卡**（**22 张规范指南卡 + 35 张 Fluent 24.2 SP0 踩坑免疫卡**）。运行时由 `MemoryStore` 按仿真阶段（`L0–L5`）动态按需召回，不提交静态 `index.json`，既省 Token 又避免索引漂移。
+本目录收录 **61 张公共工程记忆卡**（**26 张规范指南卡 + 35 张 Fluent 24.2 SP0 踩坑免疫卡**），统一使用 `omp-public/*` 命名空间。运行时由 `MemoryStore` 按仿真阶段（`L0–L5`）动态按需召回，不提交静态 `index.json`，既省 Token 又避免索引漂移。
 
 - **查看全部 35 张踩坑免疫卡明细**：[Fluent 24.2 SP0 / PyFluent 踩坑免疫卡全索引 →](../docs/memory/pitfalls-catalog.md)
 - **学习如何用自然语言查询与扩充记忆**：[记忆库使用与经验沉淀指南 →](../docs/memory/how-to-use-memory.md)
+- [概念与公式核验记录](../docs/memory/concept-checks.md)列出拆分后的卡片、核对依据与适用范围。
 - **卡片元数据契约**：[card-frontmatter.schema.json](schema/card-frontmatter.schema.json) · **待审隔离区**：[candidates/README.md](candidates/README.md)
 
 ---
@@ -29,39 +30,43 @@
 
 ---
 
-## 一、核心概念与核验标准（`concepts/`，13 张）
+## 一、核心概念与核验标准（`concepts/`，16 张）
 
 | 记忆卡片 | 内容简介 |
 | --- | --- |
-| [Fluent 连续性残差定义、缩放机制与未达标诊断](concepts/continuity-residual-scaling.md) | 解析压力基求解器连续性残差全局缩放逻辑，说明热启动/良好初场下缩放残差偏高的成因，要求结合边界通量与残差云图综合判定。 |
-| [多证据收敛与守恒判据](concepts/convergence-and-conservation.md) | 严禁仅凭单一残差判定收敛；必须联合所有启用方程残差、质量/能量守恒、关键工程监控量平稳性与非有限数检查。 |
-| [物理模型简化判据与核心无量纲数计算公式](concepts/dimensionless-simplification-criteria.md) | 汇总前置量级核算核心无量纲数（$Re, Ma, Gr, Ri, Pr$）及可压缩性、浮升力/自然对流、层流/湍流等简化判据。 |
-| [管道/烟道流场畸变诊断指标与标准阈值](concepts/duct-flow-distortion-metrics.md) | 定义偏流角/旋流角（US EPA $\le 15^\circ$）、速度/浓度相对标准偏差（RSD），区分入口经验湍流度与流场内部局部湍流强度。 |
-| [圆形截面等面积布点法原理、半径公式与标准测点数要求](concepts/equal-area-traverse-method.md) | 给出等面积同心圆环精确半径公式 $r_i = R\sqrt{(2i-1)/(2n)}$ 及 ISO 10780、EN 15259、US EPA Method 1/1A 测点与直管段要求。 |
-| [皮托管与超声波流量计布置误差计算方法](concepts/flowmeter-layout-error-evaluation.md) | 基于 CFD 真值流量给出点阵皮托管与声路超声波在不同布置下的模拟流量与相对误差 $E_d$ 计算及近壁采样规范。 |
-| [网格质量达标标准与诚实单位规则](concepts/mesh-quality-standards.md) | 按物理工况 `MeshProfile` 参数化质量门禁；负体积硬阻断，未确认单位的包围盒一律记为 `bbox_raw` + `coord_unit=unknown`。 |
-| [无现场实测条件下 CFD 仿真可信度校核 14 项权威标准](concepts/no-field-data-credibility-standard.md) | 按 ASME V&V 20/40、NASA-STD-7009B 等 14 项国际标准构建无实测可信度证据链，Validation 硬封顶 $\le \text{Level 2}$ 并附局限声明。 |
-| [后处理截面平均方式与插值忠实性](concepts/postprocessing-averaging.md) | 定量计算优先采用面积加权或质量流量加权平均而非裸点算术平均；可视化平滑绝不篡改原始数据极值。 |
-| [示踪气体稀释法流量标定原理与 CFD 组分模拟规范](concepts/tracer-gas-dilution-method.md) | 基于 ASTM E2029 / ISO 4053 的质量守恒反推公式、理想示踪剂选型准则、Fluent 组分输运与湍流施密特数设置及 RSD 判据。 |
-| [多声道超声波流量计积分权重系数推导](concepts/ultrasonic-quadrature-weights.md) | 给出圆形截面多声道超声波流量积分中 Gauss-Jacobi 与 OWICS 数值求积权重系数与声道位置推导及参数表。 |
-| [CFD 速度剖面验证与对比指标规范](concepts/velocity-profile-validation-metrics.md) | 以 RMSE、MAE、最大误差及显式分母 NRMSE 为主验收指标；Pearson $r$、$R^2$ 与 CCC 仅作辅助，过零剖面禁用 MAPE。 |
-| [壁面 y+ 概念、边界层分区与不同湍流模型精度要求](concepts/yplus-wall-treatment.md) | 定义无量纲壁面距离与首层高度 $h_0 = 2 y_P$，明确 SWF/Scalable/EWT/Low-Re/LES 的 $y^+$ 区间并避开 $5 < y^+ < 30$ 缓冲层。 |
+| [Fluent 连续性残差的定义、缩放与诊断](concepts/continuity-residual-scaling.md) | 压力基求解器对各单元质量失衡取绝对值后求和。全局缩放参考前五次迭代的最大绝对值。区分全局缩放、局部缩放和额外归一化，再核对边界通量与监控量。 |
+| [如何联合判断收敛、质量守恒与能量平衡](concepts/convergence-and-conservation.md) | 将所有启用方程的残差、质量与组分收支、能量平衡和目标量稳定性一起审查。统一通量正负号与归一化基准，区分稳态和瞬态。 |
+| [无量纲数与物理模型简化条件](concepts/dimensionless-simplification-criteria.md) | 根据特征长度、速度、密度和物性估计 Re、Ma、Ri、Gr、Pr 与 Ra。区分低马赫数与恒密度条件，说明项目采用的浮力筛查阈值。 |
+| [烟道截面的偏流角、回流和旋流检查](concepts/duct-flow-distortion-metrics.md) | 区分三维流向角与皮托管零位旋转角。保留轴向速度符号，单列回流和停滞点。按适用测量方法核验截面，速度和浓度 RSD 另查截面均匀性。 |
+| [圆形截面等面积布点与探杆插入深度](concepts/equal-area-traverse-method.md) | 测点取等面积环的面积二等分半径。区分距圆心半径、距最近壁面的距离与从同一侧插入的深度。实际点数、测量位置和近壁调整按指定方法核查。 |
+| [皮托管与超声波流量计的布置偏差](concepts/flowmeter-layout-error-evaluation.md) | 同截面 CFD 积分作为数值参考。按点位、声路投影和仪表权重计算模拟流量，区分采样偏差、探头响应、时间差算法与现场测量误差。 |
+| [三网格收敛指数 GCI 与网格敏感性](concepts/grid-convergence-index.md) | 用相同物理条件下的三套系统加密网格估计表观阶和细网格 GCI。区分百分数与比例，检查渐近范围。振荡、发散或参考值过小时仅报告敏感性。 |
+| [网格质量指标、极值和坐标单位](concepts/mesh-quality-standards.md) | 最小体积、最小正交质量、最大偏斜度与最大纵横比用各自的定义和极值。区分原生测量与几何诊断。体积非正时停止，单位未确认时保留 bbox_raw。 |
+| [没有现场实测时，仿真结论能支持哪些决策？](concepts/no-field-data-credibility-standard.md) | 按用途检查输入、数值误差、对照证据与结论稳定性。明确缺失的现场数据和适用范围，不能单靠网格收敛、理论关联式或模型间一致性宣称现场验证通过。 |
+| [截面平均、回流处理与原始数据保护](concepts/postprocessing-averaging.md) | 区分面积加权、绝对质量流量加权、单向流出平均与带符号净输运。质量分数与摩尔分数使用相应通量。可视化平滑不能改写原始极值和积分。 |
+| [截面均匀性与相对标准偏差 RSD](concepts/section-uniformity-rsd.md) | 测点样本、离散总体与面积加权截面使用不同分母。声明采样方式、权重、速度分量和浓度基准。均值接近零时停用 RSD。 |
+| [示踪气体稀释法的流量反算与混合检查](concepts/tracer-gas-dilution-method.md) | 守恒式区分注入前与注入后流量。质量分数配质量流率，摩尔分数配摩尔流率或同基准气体体积流率。核查背景、干湿基、实际取样偏差、湍流施密特数及浓度 RSD。 |
+| [入口湍流强度估算与流场脉动统计](concepts/turbulence-intensity.md) | 区分充分发展管流的入口经验式、RANS 湍动能对应的速度脉动和单分量时间统计。声明强度按比例或百分数输入，以及参考速度的取法。 |
+| [圆管多声道积分的 Gauss-Jacobi 与 OWICS 权重](concepts/ultrasonic-quadrature-weights.md) | 区分 Jacobi 原始权重、弦长系数与速度权重。给出对称平行弦的节点、换算公式和四声道数值对照，核查均匀流响应与实际仪表修正。 |
+| [速度剖面的误差、相关性与确认不确定度](concepts/velocity-profile-validation-metrics.md) | 用同位置的模拟值与实测值求 RMSE、MAE、偏差和最大绝对误差。明确 NRMSE 分母，区分 Pearson 相关系数的平方与预测 R²，传播不确定度时考虑相关性。 |
+| [壁面 y⁺、首层网格高度与壁面处理](concepts/yplus-wall-treatment.md) | y+ 由首层单元中心到壁面的法向距离和摩擦速度决定。首层全厚约为中心距两倍只适用于近似对称的正交层。按壁面处理选目标，再用实际解检查分布。 |
 
 ---
 
-## 二、选型决策树、启发式规则、配方、预设与契约（9 张）
+## 二、选型决策树、启发式规则、配方、预设与契约（10 张）
 
 | 分类 | 记忆卡片 | 内容简介 |
 | --- | --- | --- |
-| **选型 (`selectors/`)** | [EN ISO 16911-2 流场预调查分级决策树](selectors/flow-preinvestigation-iso16911.md) | 给出重复性 $R_f$、偏斜度 $S$、波峰因子 $CF$ 公式、95% $t$ 分布表及 Scheme 1–4 测点/声道安装方案决策树。 |
-| **选型 (`selectors/`)** | [3 种正交网格方法选型决策树](selectors/meshing-method-selector.md) | 在 `fluent-watertight-polyhexcore`、`gmsh-hxt-bl-poly` 与 `external-mesh-import` 间按几何与许可条件择优选型。 |
-| **选型 (`selectors/`)** | [湍流模型选型决策树](selectors/turbulence-model-selector.md) | 根据雷诺数、分离/逆压梯度、传热精度与壁面 $y^+$ 预算选择合适的湍流或层流模型。 |
-| **启发式 (`heuristics/`)** | [离散格式、预热顺序与统计约定](heuristics/discretization-warmup-and-stat-conventions.md) | 默认 Hybrid 初始化 + 直接二阶迎风；仅在易发散初段条件触发“一阶短步预热 → 二阶精算”，严禁把一阶结果当终解。 |
-| **启发式 (`heuristics/`)** | [发散诊断与单变量恢复矩阵](heuristics/divergence-recovery-matrix.md) | 发散恢复严格遵循“每次只改一个主变量 + 检查点前置 + 硬边界立即停机 + 禁降验收标准”。 |
-| **配方 (`recipes/`)** | [Fluent 2024 R2 多负荷参数化设置配方](recipes/fluent-multi-load-parametric.md) | 基于 Fluent 2024 R2 规范的多负荷参数化配方：明确 3 种初始化模式、预建后处理面/报告、开启 Write Data 与并发限制。 |
-| **配方 (`recipes/`)** | [零许可离线巡检配方](recipes/offline-case-data-inspection.md) | 优先走零许可离线路由（STEP 审计 → HDF5 网格检查 → 场归约与统计），仅在必须实时求解或补算时启动 Fluent。 |
-| **预设 (`presets/`)** | [4 套标准网格质量门禁预设](presets/mesh-profiles.md) | 与 `omp_platform.meshing.MESH_PROFILES` 严格对应的 4 套按物理工况参数化的网格质量门禁预设。 |
-| **契约 (`contracts/`)** | [裁决上限与带外授权边界契约](contracts/verdict-and-grant-boundary.md) | AI 与机械检查最高仅推进至 `EVIDENCE-COMPLETE`；激活 `Permission Grant` 与签发 `Physical PASS` 必须经带外人工确认。 |
+| **选型 (`selectors/`)** | [管道流场预调查与测流布置筛选](selectors/flow-preinvestigation-iso16911.md) | 按匹配测点比较不同负荷的归一化速度剖面、半径两侧均值比和波峰因数。说明双侧 t 分位数及百分数换算，区分项目预筛与 ISO 16911-2 正式判定。 |
+| **选型 (`selectors/`)** | [三种受控网格路线如何选](selectors/meshing-method-selector.md) | 从输入类型、几何、单元预算和可用软件选择网格生成或导入路线。Gmsh 的离线生成与 Fluent 转换分别核查，外部网格按支持格式导入。 |
+| **选型 (`selectors/`)** | [湍流模型和近壁策略怎么选](selectors/turbulence-model-selector.md) | 结合流态、分离、曲率、传热目标和可用网格选择模型。区分稳态均值、非稳态统计和平台当前能执行的路线。 |
+| **启发式 (`heuristics/`)** | [初始化、离散格式与预热后的验收](heuristics/discretization-warmup-and-stat-conventions.md) | 按冻结计划选择初始化和离散格式。一阶预热用于改善初场，切回目标格式后重新检查残差、守恒与目标量稳定性。截面统计口径需保持一致。 |
+| **启发式 (`heuristics/`)** | [求解发散诊断与有界单变量恢复矩阵](heuristics/divergence-recovery-matrix.md) | 发散恢复严格遵循“每次只改一个主变量 + 检查点前置 + 硬边界立即停机 + 禁降验收标准”。 |
+| **配方 (`recipes/`)** | [Ansys Fluent 2024 R2 多负荷与参数化设计点（Parametric Study）配方](recipes/fluent-multi-load-parametric.md) | 基于 Fluent 2024 R2 第 46 章规范的多负荷参数化设置配方：明确 3 种初始化模式、预建后处理面/报告、开启 Write Data 与 CFD-Pro 并发限制。 |
+| **配方 (`recipes/`)** | [零许可离线 Case/Data 快速巡检配方](recipes/offline-case-data-inspection.md) | 优先采用零许可离线路由（STEP 审计 -> HDF5 网格检查 -> 场归约与统计），仅在必须实时求解或补算时启动 Fluent。 |
+| **预设 (`presets/`)** | [物理工况网格质量预设（MeshProfile）](presets/mesh-profiles.md) | 与 omp_platform.meshing.MESH_PROFILES 严格对应的 4 套标准网格质量门禁预设。 |
+| **契约 (`contracts/`)** | [网格质量达到什么标准才能转入求解？](contracts/mesh-to-solve.md) | 转入求解前核对工况、单位、边界和实测极值。最小体积须为有限正数。常规内流稳态 RANS 要求最小正交质量 ≥ 0.10、最大偏斜度 ≤ 0.90。按对应预设复核多面体和纵横比。缺证、超限或网格与回执不符时停在网格阶段。达标后先预览，执行求解仍需授权。 |
+| **契约 (`contracts/`)** | [裁决上限与带外授权安全边界契约](contracts/verdict-and-grant-boundary.md) | AI 与机械检查最高仅可推进至 EVIDENCE-COMPLETE；激活 Permission Grant 与签发 Physical PASS 必须经带外 CLI 人工确认。 |
 
 ---
 
@@ -70,7 +75,7 @@
 全部 35 张经实机验证的避坑卡片已按阶段归类整理，点击下方链接可逐条查阅直达链接与中文避坑说明：
 
 - **几何与网格前处理（8 张）** → [查看完整清单](../docs/memory/pitfalls-catalog.md#mesh)（涵盖非 ASCII STEP 乱码、`BREP_WITH_VOIDS` 耦合壁、Watertight 参数缓存、`AddChildToTask` 静默失败、ASCII `.msh` 面朝向与十六进制/十进制区段 ID 等）
-- **物理模型、边界条件与多组分（13 张）** → [查看完整清单](../docs/memory/pitfalls-catalog.md#physics)（涵盖压力出口回流组分键名、组分混合密度设置、列表赋值报错、多相/辐射/凝固拼写坑、轴对称与多层壳体初始化顺序等）
+- **物理模型、边界条件与多组分（16 张）** → [查看完整清单](../docs/memory/pitfalls-catalog.md#physics)（涵盖压力出口回流组分键名、组分混合密度设置、列表赋值报错、多相/辐射/凝固拼写坑、轴对称与多层壳体初始化顺序等）
 - **PyFluent API、求解与参数化（8 张）** → [查看完整清单](../docs/memory/pitfalls-catalog.md#api)（涵盖 PyFluent 0.43 字段读取接口变更、离散格式属性赋值、面平均返回 `None`、切求解器句柄失效、参数化工作目录漂移与 SI 单位约定等）
 - **后处理、HDF5 场读取、可视化与日志（6 张）** → [查看完整清单](../docs/memory/pitfalls-catalog.md#post)（涵盖 Windows GBK 日志乱码、`vtkFLUENTCFFReader` 读 2D `SV_Y` 错位、HDF5 多分片面场长度、Rake 1000 点上限与矢量图反转/分片缝伪影等）
 

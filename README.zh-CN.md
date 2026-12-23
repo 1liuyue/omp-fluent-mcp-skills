@@ -42,7 +42,7 @@ OMP Fluent 采用**“六层纯注解 MCP 工具面 + 冻结规格与 Saga 事�
 ```mermaid
 flowchart LR
     U["用户（自然语言）<br/>提供图纸 / 工况 / 问题"] --> S["Skills 技能编排<br/>4 大用户技能 + 14 专项模块"]
-    S <--> M["渐进式记忆库 memory/<br/>57 张工程卡 · 按阶段推荐"]
+    S <--> M["渐进式记忆库 memory/<br/>61 张工程卡 · 按阶段推荐"]
     S --> T["L0–L5 分层 MCP（29 工具）<br/>100% 纯注解 · 越层/越权阻断"]
     T --> G["带外人工批准 Permission Grant<br/>SQLite 台账 + Saga 事务防断电"]
     G --> W["隔离后台 Worker / 离线引擎<br/>Fluent 24.2 SP0 · FreeCAD · PyVista"]
@@ -73,7 +73,7 @@ flowchart LR
 | **1. 安装指南** | **无需手动敲命令**——分三步把 Prompt 发给 AI，自动完成独立环境安装、MCP 工具接入与本机 Fluent 体检。 | [进入安装指南 →](docs/getting-started/README.md) |
 | **2. 使用指南** | 面向工程用户的自然语言闭环手册：立项冻结、关键节点独立批准、后台求解监控、异常续算与论文出图。 | [进入使用指南 →](docs/usage/README.md) |
 | **3. 通用 Prompt 库** | 按仿真全流程分类的实战 Prompt，**置顶展示「烟囱流场与示踪剂稀释法完整流场仿真 Prompt」**（不含 Demo 提示词）。 | [进入通用 Prompt 库 →](docs/prompts/README.md) |
-| **4. 记忆库** | 收录全部 **57 张**公共工程记忆卡（22 规范卡 + 35 踩坑卡），每张均附直达链接与中文简介，支持自然语言查询和按阶段推荐。 | [进入记忆库 →](memory/README.md) |
+| **4. 记忆库** | 收录 **61 张**公共工程记忆卡（26 张规范卡 + 35 张踩坑卡），可直接问[网格达到什么标准才能转入求解](memory/contracts/mesh-to-solve.md)，也可按阶段获取建议。 | [进入记忆库 →](memory/README.md) |
 | **5. Demo 演示** | 展示离线 6 案、公开实机基准、多工况对比图与论文样稿；**全部 Demo 专属提示词集中存放于此**。 | [进入 Demo 演示 →](demo/README.md) |
 | **6. Skills 技能** | 详细介绍 `fluent-sim-flow`、`fluent-data-offline`、`journal-figure`、`ansys-license-recovery` 四大技能及使用指南。 | [进入 Skills 技能 →](docs/skills/README.md) |
 

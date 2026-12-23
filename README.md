@@ -33,7 +33,7 @@
 
 1. **L0–L5 Layered MCP Surface (29 Annotation-Pure Tools)**: Separates read-only inspection from state-mutating actions across `env → frame → mesh → solve → post → deliver`.
 2. **SQLite RunStore & Saga Transactions**: Persists every run snapshot, checkpoint, and transaction state; freezes writes automatically on `unknown-interrupted`.
-3. **Engineering memory across six stages**. Environment checks, run creation and stage changes return relevant summaries from 57 public cards and scoped user or project rules. Local hybrid retrieval combines lexical matching with sparse vectors. Diagnostics surface relevant pitfalls. Reports distinguish recommendations from declared decisions and quarantine evidence-backed recovery lessons for human review. [Compare flow-only and tracer runs](demo/memory-recall.md).
+3. **Engineering memory across six stages**. Environment checks, run creation and stage changes return relevant summaries from 61 public cards and scoped user or project rules. Local hybrid retrieval combines lexical matching with sparse vectors. Diagnostics surface relevant pitfalls. Reports distinguish recommendations from declared decisions and quarantine evidence-backed recovery lessons for human review. [Compare flow-only and tracer runs](demo/memory-recall.md).
 4. **Honest Evidence & Human Sign-Off**: Automated checks stop at `EVIDENCE-COMPLETE` and report missing metrics as `UNKNOWN`; final `Physical PASS` always stays with the human engineer.
 
 ## Six Documentation Pillars
@@ -43,7 +43,7 @@
 | **1. Installation Guide** | Prompt-driven 3-step setup: isolated environment + 6 offline checks, MCP client connection, and live Fluent 24.2 SP0 workstation verification. | [Open Installation Guide →](docs/getting-started/README.md) |
 | **2. Usage Guide** | End-to-end natural-language workflow: scoping & freezing specs, out-of-band approval & background solving, verification, recovery, and figure delivery. | [Open Usage Guide →](docs/usage/README.md) |
 | **3. General Prompt Library** | Full-workflow engineering prompts organized by stage, **headlined by the complete Industrial Chimney Flow & Tracer-Gas Dilution Simulation Prompt** (demo prompts kept separate). | [Open Prompt Library →](docs/prompts/README.md) |
-| **4. Memory Library** | All **57 canonical memory cards** (22 guides/rules + 35 Fluent 24.2 SP0 pitfall cards) with direct links and concise summaries. | [Open Memory Library →](memory/README.md) |
+| **4. Memory Library** | All **61 canonical memory cards** (26 guides/rules + 35 Fluent 24.2 SP0 pitfall cards), including [mesh quality checks before solving](memory/contracts/mesh-to-solve.md). | [Open Memory Library →](memory/README.md) |
 | **5. Demo Showcase** | Offline Tier A suite, zero-solve study preview, live Tier B benchmarks, publication figure samples, and **all demo-specific prompts**. | [Open Demo Showcase →](demo/README.md) |
 | **6. Skills** | Detailed guides and prompt triggers for `fluent-sim-flow`, `fluent-data-offline`, `journal-figure`, and `ansys-license-recovery`. | [Open Skills Hub →](docs/skills/README.md) |
 

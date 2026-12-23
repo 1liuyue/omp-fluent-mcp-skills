@@ -1,49 +1,51 @@
 ---
 id: omp-public/concepts/dimensionless-simplification-criteria
 kind: concept
-title: 物理模型简化判据与核心无量纲数计算公式
+title: 无量纲数与物理模型简化条件
 stage: [L1, L3]
 tags: [dimensionless, reynolds, mach, grashof, richardson, prandtl, incompressible, buoyancy, physics-oracle]
-summary: 汇总 CFD 前置量级核算的核心无量纲数公式（Re, Ma, Gr, Ri, Pr）及可压缩性、浮升力/自然对流、层流/湍流等物理模型简化判据。
+summary: 根据特征长度、速度、密度和物性估计 Re、Ma、Ri、Gr、Pr 与 Ra。区分低马赫数与恒密度条件，说明项目采用的浮力筛查阈值。
 applies_to: [all]
+aliases: [雷诺数, 马赫数, 浮升力, 普朗特数, 理查森数, 自然对流, 可压缩性]
 ---
 
-# 物理模型简化判据与核心无量纲数公式
+# 无量纲数与物理模型简化条件
 
-在进入网格划分与物理模型设置（L1/L3）之前，必须先基于特征尺度、物性与边界条件完成量级核算，任何简化假设均须有定量无量纲数支撑。
+先说明特征速度 $U$、长度 $L$、密度 $\rho$ 和物性评价温度。流速用 m/s，长度用 m，绝对温度用 K。动力黏度为 $\mu$，运动黏度为 $\nu=\mu/\rho$。不同工况沿用可比的尺度。
 
-## 1. 核心无量纲数计算公式
+## 惯性、黏性和压缩性
 
-| 无量纲数 | 符号 | 计算公式 | 物理意义 |
-| --- | --- | --- | --- |
-| **雷诺数** | $Re$ | $$Re = \frac{\rho \, U \, L}{\mu} = \frac{U \, L}{\nu}$$ | 惯性力与粘性力之比；内流特征尺度取水力直径 $D_h = \frac{4A}{P}$ |
-| **马赫数** | $Ma$ | $$Ma = \frac{U}{c}, \qquad c = \sqrt{\gamma R_g T}$$ | 宏观流速与当地声速之比（空气常温 $c \approx 340\ \mathrm{m/s}$，$\gamma \approx 1.4$） |
-| **格拉晓夫数** | $Gr$ | $$Gr = \frac{g \, \beta \, \Delta T \, L^3}{\nu^2}$$ | 浮升力与粘性力之比（理想气体热膨胀系数 $\beta \approx 1/T_{\text{ref}}$，单位 $\mathrm{K}^{-1}$） |
-| **理查森数** | $Ri$ | $$Ri = \frac{Gr}{Re^2} = \frac{g \, \beta \, \Delta T \, L}{U^2}$$ | 浮升力（自然对流）与惯性力（强制对流）之比 |
-| **普朗特数** | $Pr$ | $$Pr = \frac{\mu \, c_p}{k} = \frac{\nu}{\alpha}$$ | 动量扩散率与热扩散率之比，决定速度与热边界层厚度相对关系 |
+$$
+\mathrm{Re}=\frac{UL}{\nu},\qquad
+D_h=\frac{4A}{P_w},\qquad
+\mathrm{Ma}=\frac{U}{a}
+$$
 
-> 符号说明：$\rho$ 密度（$\mathrm{kg/m^3}$），$U$ 特征速度（$\mathrm{m/s}$），$L$ 特征长度（$\mathrm{m}$），$\mu$ 动力粘度（$\mathrm{Pa\cdot s}$），$\nu = \mu/\rho$ 运动粘度（$\mathrm{m^2/s}$），$g = 9.81\ \mathrm{m/s^2}$，$c_p$ 定压比热容（$\mathrm{J/(kg\cdot K)}$），$k$ 导热系数（$\mathrm{W/(m\cdot K)}$），$\Delta T$ 特征温差（$\mathrm{K}$）。
+管流通常取体积流量除以流通面积 A 为特征速度，取水力直径为特征长度，$P_w$ 是湿周。约 2300 和 4000 只用于普通直圆管转捩的初筛。扰动、入口发展、曲率与其他几何需单独评估。
 
-## 2. 可压缩性简化判据（$Ma$）
+$a$ 是当地声速。量热完全理想气体可用 $a=\sqrt{\gamma R_s T}$，其中 $\gamma$ 为比热比，$R_s$ 为比气体常数。对低马赫数等熵减速到滞止状态，密度相对增量近似为
 
-对理想气体定熵流动，密度相对变化量级满足：
-$$\frac{\Delta \rho}{\rho} \approx \frac{1}{2} Ma^2$$
+$$
+\frac{\rho_0-\rho}{\rho}\approx\frac{\mathrm{Ma}^2}{2}
+$$
 
-| $Ma$ 区间 | 密度相对变化量级 | 建模推荐 |
-| --- | --- | --- |
-| $Ma < 0.1$ | $< 0.5\%$（典型 $< 0.2\%$） | **可按不可压缩处理**（若温差引起物性变化，仍可采用不可压缩理想气体或分段常数密度） |
-| $0.1 \le Ma < 0.3$ | $0.5\% \sim 4.5\%$ | 工程常近似不可压缩，但若追求高精度压降/声学预测应核验密度变化 |
-| $Ma \ge 0.3$ | $\ge 4.5\%$ | **必须考虑可压缩性**（开启能量方程 + 理想气体状态方程，高马赫数评估密度基求解器）；缩尺模型若盲目做 $Re$ 匹配导致 $Ma \ge 0.3$，禁止在恒密度等温假设下直接求解 |
+`operating_scales` 在 Ma ≥ 0.3 提醒评估可压缩性。即使马赫数很低，温度、组分和静压变化也可能改变密度。不要将上式当作全域密度变化上界。参考 [NASA 等熵关系](https://www.grc.nasa.gov/WWW/k-12/VirtualAero/BottleRocket/airplane/ieisen.html)。
 
-## 3. 浮升力与热效应判据（$Gr$ / $Ri$）
+## 浮力与热扩散
 
-| $Ri = Gr/Re^2$ 区间 | 主导对流机制 | 建模推荐 |
-| --- | --- | --- |
-| $Ri \ll 0.1$（如 $< 0.01$） | **纯强制对流主导** | 浮升力相对惯性力可忽略；若流道内几乎无温差或传热非关注目标，可按等温不可压缩简化 |
-| $0.1 \le Ri \le 10$ | **混合对流** | 必须开启重力加速度与变密度模型（Boussinesq 仅适用于小温差 $\beta \Delta T \ll 1$，大温差用理想气体） |
-| $Ri > 10$ | **自然对流主导** | 必须开启能量方程、重力与完整浮力项，关注瑞利数 $Ra = Gr \cdot Pr$ 判断自然对流层/湍流状态 |
+令 $g$ 为重力加速度大小，$\beta$ 为体膨胀系数，$\alpha$ 为热扩散率，$c_p$ 为定压比热容，$\lambda$ 为导热系数。
 
-## 4. 流动形态与热边界层附加判据（$Re$ / $Pr$）
+$$
+\mathrm{Pr}=\frac{\mu c_p}{\lambda}=\frac{\nu}{\alpha},
+\qquad \mathrm{Gr}=\frac{g\beta\lvert\Delta T\rvert L^3}{\nu^2},
+\qquad \mathrm{Ra}=\mathrm{Gr}\,\mathrm{Pr}
+$$
 
-- **内部管流层/湍流判据**：$Re_{D_h} < 2300$ 为层流；$2300 \le Re_{D_h} \le 4000$ 为过渡区；$Re_{D_h} > 4000$ 为湍流（具体受入口扰动与粗糙度影响）。
-- **热边界层判据（$Pr$）**：对 $Pr \ge 1$ 流体（空气约 $0.7$、水约 $7$、油 $>100$），传热求解时热边界层与速度边界层同等薄甚至更薄，近壁须优先满足 $y^+ \le 1$。
+$$
+\mathrm{Ri}_\rho=\frac{gL\lvert\Delta\rho\rvert}{\rho U^2},
+\qquad \mathrm{Ri}_T=\frac{\mathrm{Gr}}{\mathrm{Re}^2}
+$$
+
+这里比较量级。小密度差且主要由温差引起时，$\lvert\Delta\rho\rvert/\rho\approx\beta\lvert\Delta T\rvert$，两种 Ri 才近似相等。实际方向需另查重力与密度梯度。无强制流动时不要除以零，用 Gr、Ra 和边界条件分析自然对流。
+
+项目按密度差估算的 Ri 小于 0.05 时标记强制对流，0.05 至 10（含端点）标记混合对流，大于 10 标记浮力主导。未提供密度差时没有该判定。小 Ri 仍可能需要求解传热。高 Pr 流体还需核查热边界层分辨率，参见[近壁网格](yplus-wall-treatment.md)。

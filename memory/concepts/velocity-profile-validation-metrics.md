@@ -1,47 +1,49 @@
 ---
 id: omp-public/concepts/velocity-profile-validation-metrics
 kind: concept
-title: CFD 速度剖面验证与对比指标规范（ASME V&V 20 / AIAA G-077）
+title: 速度剖面的误差、相关性与确认不确定度
 stage: [L4, L5]
 tags: [validation, vv20, rmse, nrmse, mae, ccc, pearson, velocity-profile, uncertainty]
-summary: 速度剖面定量验证以 RMSE、MAE、最大误差及显式声明分母的 NRMSE 为主指标，配合偏差与不确定度区间；Pearson r、R^2 与 Lin's CCC 不得作为主验收判据，过零剖面禁用 MAPE。
+summary: 用同位置的模拟值与实测值求 RMSE、MAE、偏差和最大绝对误差。明确 NRMSE 分母，区分 Pearson 相关系数的平方与预测 R²，传播不确定度时考虑相关性。
 applies_to: [all]
+aliases: [速度剖面, 均方根误差, 决定系数, 剖面验证, 模拟与实测]
 ---
 
-# CFD 速度剖面验证与对比指标规范
+# 速度剖面的误差、相关性与确认不确定度
 
-> 依据：ASME V&V 20-2009 (R2021)、AIAA G-077-1998、Oberkampf & Trucano (2002, *Prog. Aerosp. Sci.* 38:209–272)。
+对齐坐标、速度分量、正方向、单位和平均窗口。记录插值、仪器空间分辨率、缺测和近壁点处理。设配对数为 N，模拟值为 $S_i$，实测值为 $D_i$，误差为 $e_i=S_i-D_i$。以下各点等权。若需表示面积或长度，另报权重。
 
-## 1. 主指标体系（推荐报告模板）
+$$
+\mathrm{RMSE}=\sqrt{\frac{\sum_i e_i^2}{N}},\qquad
+\mathrm{NRMSE}=\frac{\mathrm{RMSE}}{U_{\mathrm{ref}}}
+$$
 
-对每条对比剖面与每个速度分量分别报告以下组合（避免单一标量掩盖误差结构）：
+$$
+\mathrm{MAE}=\frac{\sum_i\lvert e_i\rvert}{N},\qquad
+\mathrm{Bias}=\frac{\sum_i e_i}{N},\qquad
+E_{\max}=\max_i\lvert e_i\rvert
+$$
 
-1. **均方根误差（RMSE）**（物理单位，如 $\mathrm{m/s}$，作为首选主指标）：
-   $$\mathrm{RMSE} = \sqrt{\frac{1}{N}\sum_{i=1}^{N}(S_i - D_i)^2}$$
-   平方项可防止正负误差相互抵消，并突出局部形状偏差。
-2. **归一化均方根误差（NRMSE）**（**必须显式声明分母 $U_{\text{ref}}$**）：
-   $$\mathrm{NRMSE} = \frac{\mathrm{RMSE}}{U_{\text{ref}}}$$
-   $U_{\text{ref}}$ 应为全局固定的非零参考速度（如入口平均速度或截面主流平均速度），严禁省略分母定义（不同文献分别用均值、极差或入口速度，未声明则不可跨算例比较）。
-3. **平均绝对误差（MAE）、平均带符号偏差（Bias）与最大绝对误差（Max Error）**：
-   $$\mathrm{MAE} = \frac{1}{N}\sum_{i=1}^{N}|S_i - D_i|, \qquad \mathrm{Bias} = \frac{1}{N}\sum_{i=1}^{N}(S_i - D_i), \qquad E_{\max} = \max_i |S_i - D_i|$$
-   其中 Bias 暴露系统性偏高/偏低，$E_{\max}$ 及其空间坐标暴露最差测点。
-4. **无量纲归一化趋势对比（辅助核验）**：
-   当数值与实验存在量级缩放（如缩尺模型或入口流量存在系统标定偏移）时，可补充归一化剖面 $u/u_{\max}$ 或 $u/U_{\text{bulk}}$ 的 RMSE，检验空间分布形态一致性，但不得替代物理量级误差。
+报告各有量纲误差的单位、最大误差坐标和正参考速度的定义。NRMSE 写成百分数时乘 100。过零或近零剖面不用逐点百分比误差。归一化剖面只能说明形状相似程度。
 
-## 2. 不确定度语境（ASME V&V 20 核心要求）
+## 为什么相关性高仍可能偏差大
 
-- **对比误差与验证不确定度**：
-  $$E = S - D, \qquad u_{\text{val}}^2 = u_{\text{num}}^2 + u_{\text{input}}^2 + u_D^2$$
-  模型误差估计区间为 $E - U_{\text{val},95} < \delta_{\text{model}} < E + U_{\text{val},95}$。
-- **关键警示**：
-  - 不存在放之四海而皆准的阈值（如“NRMSE < 5% 即验证通过”）；验收限必须与实验重复性/测量不确定度及工程用途绑定。
-  - 若仅有单次实测剖面（$N_{\text{rep}} = 1$）且缺少重复性误差与网格收敛不确定度，该对比仅可称为**筛选/排序（screening/ranking）**，不得宣称完成 V&V 20 正式验证。
-  - 测点与计算节点不重合时，必须如实记录插值方法（线性/样条）及是否剔除近壁点。
+当 $S=2D+5$ 且 D 有变化时，Pearson 相关系数为 1，但绝对值存在偏差。直接使用模拟值预测实测值时，决定系数为
 
-## 3. 常见统计指标误用禁区
+$$
+R^2_{\mathrm{pred}}=1-\frac{\sum_i e_i^2}{\sum_i(D_i-\bar D)^2}
+$$
 
-| 指标 | 工程结论 | 禁用/慎用原因 |
-| --- | --- | --- |
-| **Pearson $r$ / 决定系数 $R^2$** | **仅作描述性参考，禁作验收判据** | 对平移偏差与比例缩放不敏感（$S = 2D + 5$ 仍可得 $r = 1$），极易对存在显著系统偏差的模型给出高分。 |
-| **Lin's CCC（$\rho_c$）** | **仅作可选次级形态指标，禁作主判据** | 高度依赖样本跨度（少数点跨度大时，单点误差近 9% 仍可得 $\rho_c > 0.99$），无物理量纲且不包含测量/数值不确定度，不被 ASME V&V 20 或 AIAA G-077 列为标准验证指标。 |
-| **MAPE / 逐点局部相对误差** | **过零或近零剖面严禁使用** | 在回流区、剪切层或近壁处 $D_i \to 0$ 时分母趋零导致发散或极端偏态，且对正负误差施加不对称惩罚。 |
+它可以为负，实测值恒定时分母为零。不要用 Pearson 相关系数的平方替代它。Lin 一致性相关系数也需与有单位的误差和数据范围一起解释。
+
+## 分开报告比较误差与不确定度
+
+对单个确认量，若数值、输入和实验三项误差贡献已折算成相同单位的标准不确定度且互不相关，可用
+
+$$
+u_{\mathrm{val}}^2=u_{\mathrm{num}}^2+u_{\mathrm{input}}^2+u_D^2
+$$
+
+若共享输入或测量来源，传播时要考虑协方差。扩展不确定度另报覆盖因子和依据。缺乏误差预算时仅说明已完成的比较，不默认某个 NRMSE 限值或 95% 覆盖率。
+
+参见 [ASME V&V 20 的范围](https://www.asme.org/codes-standards/find-codes-standards/standard-for-verification-and-validation-in-computational-fluid-dynamics-and-heat-transfer)和 [NIST TN 1297](https://emtoolbox.nist.gov/publications/nisttechnicalnote1297s.pdf)。

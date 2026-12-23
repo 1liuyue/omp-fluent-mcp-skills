@@ -17,4 +17,6 @@ applies_to: [all]
 | `cht-solid-fluid` | `>= 0.10` | `<= 0.90` | `N/A` | 流固共轭传热 |
 | `laminar-channel` | `>= 0.20` | `<= 0.80` | `<= 100` | 层流基准与解析解验证 |
 
-所有预设均强制 `allow_non_positive_volume = False`（负/零体积一律 `BLOCKED`）。
+所有预设都要求 `min_cell_volume` 为有限正数。零、负数和非有限值均为 `BLOCKED`，缺失时该项为 `UNKNOWN`。
+
+具体判定见[网格转入求解的条件](../contracts/mesh-to-solve.md)。含多面体时，按 `max(1 - min_orthogonal_quality, max_skewness)` 与表中偏斜度上限比较。

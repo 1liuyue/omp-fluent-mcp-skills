@@ -35,7 +35,7 @@ def stage_tags(context: MemoryContext, stage: str) -> tuple[list[str], set[str]]
     tags = {
         "L0": ["contract", "offline"],
         "L1": ["dimensionless", "selector"],
-        "L2": ["mesh", "mesh-method"],
+        "L2": ["mesh-handoff", "mesh", "mesh-method"],
         "L3": ["discretization", "convergence"],
         "L4": ["mass-balance", "postprocessing"],
         "L5": ["credibility", "contract"],
@@ -44,6 +44,10 @@ def stage_tags(context: MemoryContext, stage: str) -> tuple[list[str], set[str]]
         tags.append(physics["turbulence"])
     if stage in ("L2", "L4") and turbulent:
         tags.insert(0, "yplus")
+    source = spec.get("source") or {}
+    if stage == "L3" and isinstance(source, dict) and source.get("kind") in ("mesh", "step"):
+        # Keep the conservation checklist ahead of residual details in the five suggestions.
+        tags = ["mesh-handoff", "discretization", "mass-balance", "convergence"]
     if stage == "L3" and mixture and outlet:
         tags.insert(0, "outlet-backflow")
     if stage in ("L1", "L3", "L4") and mixture and (

@@ -8,6 +8,8 @@
 
 ## 4.1 三网格无关性验证（区分离散误差与迭代波动）
 
+可先查[三网格 GCI 的计算条件和示例](../../memory/concepts/grid-convergence-index.md)。网格质量达标后，仍需用多套可比的解检查目标量对加密的敏感性。
+
 完整自包含版本也可直接从[通用 Prompt 库首页 #study](README.md#study) 复制。
 
 ```text

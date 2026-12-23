@@ -12,4 +12,9 @@ v2 受控网格：先用 `api_discover(path="simulation_spec")` 核对 `source` 
 - **单位与空腔预检**：
   - 导入 STEP 前核查 `geometry_audit` 是否报告 `BREP_WITH_VOIDS`（触发 `PF-MESH-BREP-VOIDS` 提示，需确认流体域/内腔拓扑）。
   - 生成网格前调用 `omp_platform.meshing.validate_mesh_unit_config(...)`，防止 `mm` 模式下误传米制小尺寸（`< 0.05`）或在 Solver `read_mesh` 自动换算时重复缩放。
-- 调用 `memory_query(mode="l2", card_id="omp-public/presets/mesh-profiles")` 查阅 4 套工况阈值。
+
+## 从网格转入求解
+
+1. 结合当前运行读取 `memory_query(mode="l2", run_dir=run_dir, card_id="omp-public/contracts/mesh-to-solve")`。按冻结工况列出各项最差实测值、限值、来源和结论。含多面体时按 `max(1 - min_orthogonal_quality, max_skewness)` 检查偏斜度。
+2. 确认尺度、拓扑、区域绑定和原生质量报告。规格含 `mesh` 时，核对唯一已提交的网格回执、文件哈希、登记面积与 `EVIDENCE-COMPLETE`。手填 `mesh_audit` 指标或离线 CFF 诊断不足以证明实测达标。
+3. 缺证或超限时说明需要补测或修复的项目，暂缓求解。通过后先预览求解计划，执行时独立核对 `solve` 授权。阶段切换和卡片推荐均不构成放行证据。
