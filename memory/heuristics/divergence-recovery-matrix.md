@@ -1,5 +1,6 @@
 ---
 id: omp-public/heuristics/divergence-recovery-matrix
+aliases: [发散, 残差爆炸, 数值震荡, 不收敛]
 kind: heuristic
 title: 求解发散诊断与有界单变量恢复矩阵
 stage: [L3]

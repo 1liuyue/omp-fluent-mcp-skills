@@ -1,5 +1,6 @@
 ---
 id: omp-public/pitfalls/PF-OUTLET-BACKFLOW-SPECIES
+aliases: [回流组分, 回流组份, 倒流组分, 回流质量分数, 回流物种, backflow species]
 kind: pitfall
 title: PF-OUTLET-BACKFLOW-SPECIES
 stage:
@@ -7,6 +8,7 @@ stage:
 tags:
 - pitfall
 - solver-species
+- outlet-backflow
 summary: Pressure-outlet species settings use backflow_species_mass_fraction rather
   than species_mass_fraction.
 applies_to:

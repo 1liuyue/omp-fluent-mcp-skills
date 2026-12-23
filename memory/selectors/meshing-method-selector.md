@@ -1,9 +1,10 @@
 ---
 id: omp-public/selectors/meshing-method-selector
+aliases: [网格划分, 划分网格, 网格方法, 多面体网格, 网格选型]
 kind: selector
 title: 三种正交网格划分方法选型指南
 stage: [L2]
-tags: [meshing, watertight, poly-hexcore, gmsh, external-mesh, selector]
+tags: [meshing, mesh-method, watertight, poly-hexcore, gmsh, external-mesh, selector]
 summary: 在 fluent-watertight-polyhexcore、gmsh-hxt-bl-poly 与 external-mesh-import 三种正交方法间按几何与许可条件择优选择。
 applies_to: [all]
 ---

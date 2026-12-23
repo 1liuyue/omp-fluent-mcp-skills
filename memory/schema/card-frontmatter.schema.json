@@ -30,7 +30,10 @@
       "minItems": 1
     },
     "overrides": { "type": "string" },
-    "severity": { "type": "string", "enum": ["blocker", "major", "minor"] },
+    "aliases": { "type": "array", "items": { "type": "string", "minLength": 1 }, "uniqueItems": true },
+    "medium": { "enum": ["gas", "liquid"] },
+    "flow_domain": { "enum": ["internal", "external"] },
+    "severity": { "type": "string", "enum": ["blocker", "major", "minor", "warning"] },
     "symptom_patterns": { "type": "array", "items": { "type": "string" } },
     "code_patterns": { "type": "array", "items": { "type": "string" } },
     "auto_action": { "type": "string" },

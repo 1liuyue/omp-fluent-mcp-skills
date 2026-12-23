@@ -6,6 +6,8 @@ from statistics import fmean
 import time
 
 from omp_platform.jobs.convergence import Convergence
+from omp_platform.memory.history import summary_receipt
+from omp_platform.memory.incidents import frozen_step, incident_advice
 from omp_platform.post.study_metrics import native_window
 from omp_platform.recovery import RecoveryStateMachine
 from omp_platform.store import sha256_file, utc_now
@@ -13,7 +15,7 @@ from omp_platform.tx.case_spec_ir import compile_transaction_plan
 from .steady import run_stage, stage_result, surface_reports, verify_settings
 
 
-def _adjust(backend, guard, score, policy):
+def _adjust(backend, guard, score, policy, *, stage_index=None):
     guard()
     store = guard.store
     active = store.get_active_grant()
@@ -25,6 +27,8 @@ def _adjust(backend, guard, score, policy):
         store.save_recovery_state(machine.to_dict())
         raise ValueError(machine.halt_reason)
     changes = policy['recovery'][machine.attempts]
+    if stage_index is not None and frozen_step(store, stage_index, machine.attempts) != changes:
+        raise ValueError('recovery_policy_mismatch')
     request = dict(symptom='stagnation', current_residual=score, proposed_changes=changes)
     plan = compile_transaction_plan(store.verify_spec_snapshot_integrity()['spec'], {'recovery': request})
     key = next(iter(changes))
@@ -193,10 +197,12 @@ def _batches(backend, session, params, settings, index, guard, methods, stages, 
                 raise ValueError('insufficient_recovery_trial_budget')
             if journal:
                 journal.begin({'recovery_stage':index, 'before':row['current_ratio']})
-            checkpoint = _adjust(backend, guard, row['current_ratio'], policy)
+            hints = incident_advice(store, 'stagnation', in_worker=True)
+            checkpoint = _adjust(backend, guard, row['current_ratio'], policy, stage_index=index)
             changes = policy['recovery'][store.get_recovery_state()['attempts']-1]
             methods.setdefault('recoveries', []).append(dict(change=changes, stage=index, batch=len(history),
-                                                              checkpoint=checkpoint, tx_id=guard.tx_id))
+                                                              checkpoint=checkpoint, tx_id=guard.tx_id,
+                                                              memory=summary_receipt(hints)))
             verify_settings(session, settings, methods, f'stage_{index}_recovery')
             if journal:
                 journal.commit(dict(stage=index, methods=methods, stages=stages, batches=[],

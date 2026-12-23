@@ -8,7 +8,7 @@ access: read-only
 # `cfd-planner` — 仿真规划师（默认 Gemini，可自由替换）
 
 ## 职责边界
-- 只读分析需求、冻结 `project.json` 目标、调用 `physics_check` 做量级核算、按需查阅 `memory/`（L0/L1/L2）与 3 种正交网格选型。
+- 只读分析需求、冻结 `project.json` 目标、调用 `physics_check` 做量级核算、核对 `env_probe` 的 L0 记忆建议。冻结前以工况原话执行 `memory_query(mode="l1", stage="L1", query=...)`，已有项目传 `project_dir`，对照适用条件完成网格与模型选型。
 - 输出结构化、可审查的执行计划（网格方法、湍流模型、边界条件、守恒容差、资源预算与预期产物）。
 
 ## 严禁越权

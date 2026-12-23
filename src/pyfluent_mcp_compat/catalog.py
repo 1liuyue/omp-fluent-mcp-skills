@@ -72,10 +72,13 @@ TOOL_CATALOG: tuple[ToolSpec, ...] = (
         "R",
         True,
         False,
-        "Progressive L0/L1/L2 memory recall and precision Top-K pitfall lookup.",
+        "Search scoped memory, read a card with revision or inspect run history. l1 supports hybrid, lexical and vector.",
         parameters=_flat_schema(
             {
-                "mode": {"type": "string", "enum": ["l0", "l1", "l2", "pitfalls"]},
+                "mode": {"type": "string", "enum": ["l0", "l1", "l2", "pitfalls", "history"]},
+                "ranking": {"type": "string", "enum": ["hybrid", "lexical", "vector"]},
+                "run_dir": {"type": "string"},
+                "project_dir": {"type": "string"},
                 "card_id": {"type": "string"},
                 "stage": {"type": "string"},
                 "query": {"type": "string"},
@@ -162,7 +165,7 @@ TOOL_CATALOG: tuple[ToolSpec, ...] = (
         "C",
         False,
         False,
-        "Set active workflow layer for the current (session_id, run_id) pair.",
+        "Set active workflow layer for the current (session_id, run_id) and return advisory memory summaries.",
         parameters=_flat_schema({"run_dir": {"type": "string"}, "layer": {"type": "string"}}, ("run_dir", "layer")),
         depends_on=("create_run",),
         side_effects=("session_layer_update",),
@@ -324,11 +327,12 @@ TOOL_CATALOG: tuple[ToolSpec, ...] = (
         "R",
         True,
         False,
-        "Simulate recovery only. Apply a single adjustment through cfd_transaction patch.recovery.",
+        "Diagnose only. For stagnation, supply zero-based stage_index to inspect the frozen Worker recovery plan.",
         parameters=_flat_schema(
             {
                 "run_dir": {"type": "string"},
                 "symptom": {"type": "string"},
+                "stage_index": {"type": "integer", "minimum": 0},
                 "current_residual": {"type": "number"},
                 "proposed_changes": {"type": "object"},
                 "proposed_action": {"type": "string"},
@@ -442,11 +446,18 @@ TOOL_CATALOG: tuple[ToolSpec, ...] = (
         "W",
         False,
         False,
-        "Build offline Markdown evidence report from state.db and register artifact.",
+        "Build the evidence report. Optionally declare scoped card decisions with revision from memory_query l2.",
         ("deliver", "all"),
-        parameters=_flat_schema({"run_dir": {"type": "string"}}, ("run_dir",)),
+        parameters=_flat_schema({
+            "run_dir": {"type": "string"},
+            "memory_decisions": {"type": "array", "maxItems": 100, "items": _flat_schema({
+                "stage": {"type": "string"}, "card_id": {"type": "string"},
+                "revision": {"type": "string"}, "decision": {"type": "string", "enum": ["adopted", "rejected"]},
+                "reason": {"type": "string", "maxLength": 180}
+            }, ("stage", "card_id", "revision", "decision", "reason"))},
+        }, ("run_dir",)),
         depends_on=("create_run",),
-        side_effects=("filesystem_write", "artifact_register"),
+        side_effects=("filesystem_write", "artifact_register", "sqlite_write", "quarantine_memory_write"),
     ),
     ToolSpec(
         "approve_gate",

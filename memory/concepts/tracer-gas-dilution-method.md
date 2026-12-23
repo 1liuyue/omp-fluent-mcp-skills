@@ -1,5 +1,8 @@
 ---
 id: omp-public/concepts/tracer-gas-dilution-method
+aliases: [气体示踪, 示踪剂, 示踪气, 示踪物, 示踪气体, 施密特数, 稀释比, 浓度均匀性, 相对标准差, tracer gas, gas tracer, schmidt number]
+medium: gas
+flow_domain: internal
 kind: concept
 title: 示踪气体稀释法流量标定原理与 CFD 组分模拟规范
 stage: [L1, L3, L4]

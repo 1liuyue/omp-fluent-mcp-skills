@@ -37,9 +37,15 @@ def process_job(run_dir: Path) -> dict:
                 raise RunStoreError(result.get('error') or result.get('message') or result.get('error_code', result['status']))
             return result
 
+        recommendations = {}
+
+        def enter(layer):
+            result = call('set_workflow_phase', layer=layer)
+            recommendations[layer] = result['memory']
+
         with renewing(store, worker):
             try:
-                call('set_workflow_phase', layer='solve')
+                enter('solve')
                 request = {'solve_spec': True}
                 preview = call('cfd_transaction', dry_run=True, patch=request)
                 if preview['preview_sha256'] != job['preview_sha256']:
@@ -57,10 +63,12 @@ def process_job(run_dir: Path) -> dict:
                 if store.has_unresolved_transactions():
                     outcome = 'unknown-interrupted'
                 terminal = store.transition_solve_job(job_id, outcome, worker=worker, detail=detail)
+        if outcome == 'completed':
+            enter('post')
         grant = store.get_active_grant()
         if (outcome == 'completed' and grant and grant['grant_id']==job['grant_id'] and 'deliver' in grant['allow_actions']
                 and (spec.get('figures') or any(stage.get('monitor') for stage in spec['solution']['stages']))):
-            call('set_workflow_phase', layer='deliver')
+            enter('deliver')
             for template in spec.get('figures', []):
                 result = call('figure_render', figure_id=template, template=template)
                 if not result.get('image_rendered'):
@@ -71,8 +79,11 @@ def process_job(run_dir: Path) -> dict:
                 if result['status'] != 'ok':
                     terminal['delivery_error'] = result['error_code']
                     break
-            terminal['report'] = call('report_build')['report_path']
-        return terminal
+            report = call('report_build')
+            terminal['report'] = report['report_path']
+            if 'memory_learning' in report:
+                terminal['memory_learning'] = report['memory_learning']
+        return {**terminal, 'memory': recommendations}
 
 
 def dispatch(root: Path) -> int:

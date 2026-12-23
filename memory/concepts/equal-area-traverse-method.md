@@ -1,5 +1,7 @@
 ---
 id: omp-public/concepts/equal-area-traverse-method
+aliases: [等面积, 测点布置, 等截面布点, 测点数量]
+flow_domain: internal
 kind: concept
 title: 圆形截面等面积布点法原理、半径公式与标准测点数要求
 stage: [L4, L5]

@@ -1,5 +1,6 @@
 ---
 id: omp-public/concepts/mesh-quality-standards
+aliases: [网格质量, 正交质量, 负体积, 负容积, 最小正交, negative volume]
 kind: concept
 title: 网格质量达标标准与诚实单位规则
 stage: [L2]

@@ -48,8 +48,23 @@
               "l0",
               "l1",
               "l2",
-              "pitfalls"
+              "pitfalls",
+              "history"
             ]
+          },
+          "ranking": {
+            "type": "string",
+            "enum": [
+              "hybrid",
+              "lexical",
+              "vector"
+            ]
+          },
+          "run_dir": {
+            "type": "string"
+          },
+          "project_dir": {
+            "type": "string"
           },
           "card_id": {
             "type": "string"
@@ -631,6 +646,10 @@
           "symptom": {
             "type": "string"
           },
+          "stage_index": {
+            "type": "integer",
+            "minimum": 0
+          },
           "current_residual": {
             "type": "number"
           },
@@ -894,6 +913,43 @@
         "properties": {
           "run_dir": {
             "type": "string"
+          },
+          "memory_decisions": {
+            "type": "array",
+            "maxItems": 100,
+            "items": {
+              "type": "object",
+              "properties": {
+                "stage": {
+                  "type": "string"
+                },
+                "card_id": {
+                  "type": "string"
+                },
+                "revision": {
+                  "type": "string"
+                },
+                "decision": {
+                  "type": "string",
+                  "enum": [
+                    "adopted",
+                    "rejected"
+                  ]
+                },
+                "reason": {
+                  "type": "string",
+                  "maxLength": 180
+                }
+              },
+              "required": [
+                "stage",
+                "card_id",
+                "revision",
+                "decision",
+                "reason"
+              ],
+              "additionalProperties": false
+            }
           }
         },
         "required": [

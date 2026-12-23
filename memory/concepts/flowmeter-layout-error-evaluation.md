@@ -1,5 +1,7 @@
 ---
 id: omp-public/concepts/flowmeter-layout-error-evaluation
+aliases: [皮托管, 流量计, 声路布置, 虚拟测量]
+flow_domain: internal
 kind: concept
 title: 皮托管与超声波流量计不同布置方案的测量误差计算方法
 stage: [L4, L5]

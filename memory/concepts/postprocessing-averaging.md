@@ -1,5 +1,6 @@
 ---
 id: omp-public/concepts/postprocessing-averaging
+aliases: [截面平均, 面积平均, 流量加权, 浓度加权, 色块, 平滑, 色标, 颜色范围, 颜色刻度, colorbar, color scale, area average, mass flow weighted, smooth, smoothing]
 kind: concept
 title: 后处理截面平均方式与插值忠实性
 stage: [L4, L5]

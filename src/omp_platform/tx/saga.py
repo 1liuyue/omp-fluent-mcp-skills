@@ -26,6 +26,7 @@ from .case_spec_ir import CompiledTransactionPlan, LIVE_PYFLUENT_PATCH_KEYS, is_
 
 class SolverBackendProtocol(Protocol):
     backend_name: str
+    backend_status: str
     def checkpoint(self, label: str) -> str: ...
     def source_checkpoint(self, label: str) -> str: ...
     def apply_plan(self, plan: CompiledTransactionPlan) -> None: ...
@@ -186,6 +187,9 @@ class SagaExecutor:
                 "permission_denied",
                 f"Active grant does not allow layer {layer!r} (allowed: {grant['allow_actions']})",
             )
+        if ("recovery" in plan.normalized_patch and self.backend.backend_status != "simulated"
+                and "recover" not in grant["allow_actions"]):
+            raise SagaError("permission_denied", "A live recovery requires solve and recover permissions")
 
         if 'build_mesh' in plan.normalized_patch and 'qualify' not in grant['allow_actions']:
             raise SagaError('permission_denied','Meshing requires explicit mesh and qualify grants')
@@ -197,7 +201,8 @@ class SagaExecutor:
             idempotency_key=idempotency_key,
             layer=layer,
             preview_sha256=preview_sha256,
-            request={key: preview[key] for key in ("patch", "compiled_ops", "boundary_areas", "expected_readback", "context")},
+            request={key: preview[key] for key in ("patch", "compiled_ops", "boundary_areas", "expected_readback",
+                                                    "context", "backend", "snapshot_sha256")},
             worker=worker,
         )
         if existed:

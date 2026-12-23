@@ -29,12 +29,14 @@ description: 通用 Ansys Fluent 24.2 SP0 仿真全流程编排：按 L0-L5 分�
 
 先用用户的话复述要做的决定。由助手读文件、核对单位、拟方案、准备命令、执行获准任务并交回文件链接。区分有据可查的输入、建议假设和真正需要补充的资料，只合并询问影响结论的问题。每次提案交代 Run、动作、预算、停止条件和独立批准步骤。人工批准后核实权限再接着做。不得代批、代签或索取密钥。
 
-1. **L0 环境与记忆预检**：调用 `env_probe()` 确认能力；要区分工具声明与已实测设置时调用 `api_discover(capabilities=true)`，只认 `verified_live` 并核对证据 Run ID。调用 `memory_query(mode="l1", stage="L1")` 按需查阅本阶段工程记忆。
+**每次进入阶段都核对返回的 `memory`。** 环境体检、创建 Run 和正常切换阶段时先看摘要、来源与命中原因，按[记忆使用规则](references/memory-flywheel.md)选读最相关的 1–2 张。冻结后统一用本次 `run_dir`，禁止沿用上一工况的建议。只读工作按阶段查询，不为获取记忆而切层。默认用本机混合检索，正文的 `revision` 与取舍理由一并保留。建议不能代替证据、授权或改变冻结规格。
+
+1. **L0 环境与记忆预检**。调用 `env_probe()` 确认能力并核对 L0 建议。用 `api_discover(capabilities=true)` 区分声明与实测，只认 `verified_live` 并核对证据 Run ID。冻结前用任务原话和介质、内外流条件调用 `memory_query(mode="l1", stage="L1", query=...)`。已有项目时传 `project_dir`。立项标题和决策应写明当前工况及要回答的问题。
 2. **L1 立项与量级核算**：调用 `physics_check(...)` 计算 $Re$、$Ma$、首层高度 $h_0$；立项时必须将用户原始任务 Prompt 与澄清结论经 `omp-fluent register-input <project_dir> --category prompts --file ...`（或 `init-project --prompt-file`）归档至 `inputs/prompts/<YYYYMMDD-HHmm>-prompt.md` 并写入 `inputs/input_manifest.json`（源几何同理经 `register-input` 登记）；冻结前先按 `journal-figure` 核实报告所需的物理量、测面、保存窗口和可用模板，写入支持的 `figures`。对需要的原始数据与额外后处理单独列计划。调用 `create_run(...)` 初始化 `runs/<run_id>` 并冻结 `spec-snapshot.json`（哈希同步锚定至 `state.db`）；需要写操作时先 `grant_manage(action="propose", scope="write-approved", allow_actions=[...])` 生成 3600s 有效期的 `challenge_nonce`，请人工在带外 CLI 执行 `omp-fluent grant approve`（高安全环境可启用 `--approval-token` 或 `--require-tty`）。
 3. **L2 几何与网格**：`geometry_audit` 核查 STEP，按 [references/meshing.md](references/meshing.md) 选型和校验尺度，`mesh_audit` 只读检查质量。要登记面积，切换到 `mesh` 层，使用 `cfd_transaction(patch={"register_boundary_areas": True}, boundary_areas=areas_m2, ...)` 预览，取得 `mesh` 授权后提交。求解端不得覆盖已登记面积。
-4. **L3 设置与求解**：在 `solve` 层先预览。受控 v2 后台求解用 `cfd_transaction(dry_run=True, patch={"solve_spec": True}, ...)`，核对 `compiled_ops` 和授权后只提交一次 `solve_control(action="submit", run_dir=...)`。确认已排队，由助手启动同环境的 Worker。不要再手动连接或提交求解事务。直接事务路径只在明确使用该路径时按相同参数、预览摘要和幂等键提交。用 `solve_monitor()` 监控，离线用 `parse_fluent_trn(...)` 复核；异常时 `recovery_diagnose` 只读推演，按 [恢复规则](references/recovery.md) 处理。
+4. **L3 设置与求解**：在 `solve` 层先预览。受控 v2 后台求解用 `cfd_transaction(dry_run=True, patch={"solve_spec": True}, ...)`，核对 `compiled_ops` 和授权后只提交一次 `solve_control(action="submit", run_dir=...)`。确认已排队，由助手启动同环境的 Worker。不要再手动连接或提交求解事务。直接事务路径只在明确使用该路径时按相同参数、预览摘要和幂等键提交。用 `solve_monitor()` 监控，离线用 `parse_fluent_trn(...)` 复核；异常时检查 `memory.next_step` 并用 `recovery_diagnose` 只读推演。自动调参只由 Worker 按冻结的单变量计划和 `solve`、`recover` 权限执行，按 [恢复规则](references/recovery.md) 处理。
 5. **L4 守恒与验证**：调用 `flux_audit(...)`（同样执行 `spec-snapshot.json` fail-closed 完整性校验）与 `validation_audit(...)` 核验质量/能量守恒、$y^+$ 分布与 GCI（$1 \le p \le 2$）；离线读取 CFF 多片面场与壁面 `y+` 必须使用 `read_cff_face_field_merged(...)` 与 `extract_wall_yplus_stats(...)`，严禁仅读单片或把缺失/`NaN` 记为 `0`。
-6. **L5 图件与交付**：核对 `deliver` 授权并切到交付层，先看 Worker 已生成的文件。按 `journal-figure` 核对实际图片、稿件尺寸、嵌入字体、色标、图注和清单。仅有配方时不得报告成图。生成报告 `report_build(...)` 后运行 `omp-fluent build-report <run_dir> --check` 校验自动同步标记（含 Recovery State 与图件 SHA-256 前缀），按证据机械推进 `approve_gate(..., verdict="EVIDENCE-COMPLETE")`，按需 `cleanup_run(dry_run=True)` 预览清理中间检查点（真实清理需 Grant 包含 `"deliver"`），最后交人工带外签发 `Physical PASS`。
+6. **L5 图件与交付**：核对 `deliver` 授权并切到交付层，先看 Worker 已生成的文件。按 `journal-figure` 核对实际图片、稿件尺寸、嵌入字体、色标、图注和清单。仅有配方时不得报告成图。有实际取舍时在 `report_build` 中传入 `memory_decisions`，核验 `memory_learning` 候选状态。生成报告后运行 `omp-fluent build-report <run_dir> --check` 校验自动同步标记（含 Recovery State 与图件 SHA-256 前缀），按证据机械推进 `approve_gate(..., verdict="EVIDENCE-COMPLETE")`，按需 `cleanup_run(dry_run=True)` 预览清理中间检查点（真实清理需 Grant 包含 `"deliver"`），最后交人工带外签发 `Physical PASS`。
 
 ## Specialist references (on-demand)
 
@@ -57,6 +59,6 @@ description: 通用 Ansys Fluent 24.2 SP0 仿真全流程编排：按 L0-L5 分�
 
 ```mcp-tool-example
 env_probe()
-memory_query(mode="l1", stage="L2", query="y+")
+memory_query(mode="l1", stage="L2", query="近壁网格的第一层高度怎么确定")
 physics_check(velocity_m_s=5.0, length_m=0.2, density_kg_m3=1.2, viscosity_pa_s=1.8e-5)
 ```

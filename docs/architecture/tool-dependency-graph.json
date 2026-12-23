@@ -238,7 +238,9 @@
       ],
       "side_effects": [
         "filesystem_write",
-        "artifact_register"
+        "artifact_register",
+        "sqlite_write",
+        "quarantine_memory_write"
       ]
     },
     {

@@ -5,12 +5,18 @@ import inspect
 import json
 import os
 import secrets
+import sqlite3
 import sys
 from pathlib import Path
 from typing import Any, Sequence
 
 from omp_platform.geometry import audit_step_file, clean_step_non_ascii
-from omp_platform.memory import MemoryError, MemoryStore, distill_candidate, resolve_default_memory_root
+from omp_platform.memory import MemoryError, distill_candidate, resolve_default_memory_root
+from omp_platform.memory.context import open_memory
+from omp_platform.memory.history import summary_receipt, validate_decisions
+from omp_platform.memory.incidents import frozen_step, incident_advice
+from omp_platform.memory.learning import learn_on_delivery
+from omp_platform.memory.orchestrator import STAGES, recommend
 from omp_platform.meshing import audit_mesh_h5, evaluate_mesh_quality
 from omp_platform.physics import (
     audit_yplus,
@@ -169,17 +175,55 @@ class OmpMcpServer:
                 if self.backend.connected and self._bound_run_dir != store.run_dir:
                     return {"status": "error", "error_code": "session_bound_to_other_run",
                             "message": "Connect with the target run_dir before live operations."}
-            return self._dispatch(name, args, store)
+            response = self._dispatch(name, args, store)
         except BackendUnavailableError as exc:
-            return {"status": "unavailable", "error_code": exc.code, "message": str(exc)}
+            response = {"status": "unavailable", "error_code": exc.code, "message": str(exc)}
         except SagaError as exc:
-            return {"status": "error", "error_code": exc.code, "message": str(exc)}
+            response = {"status": "error", "error_code": exc.code, "message": str(exc)}
         except (CleanupError, MemoryError, ProjectError) as exc:
             return {"status": "error", "error_code": exc.code, "message": str(exc)}
         except PathSecurityError as exc:
             return {"status": "error", "error_code": "path_security_error", "message": str(exc)}
         except (RunStoreError, FileNotFoundError, KeyError, ValueError, RuntimeError) as exc:
-            return {"status": "error", "error_code": "tool_error", "message": str(exc)}
+            response = {"status": "error", "error_code": "tool_error", "message": str(exc)}
+        if name in {"cfd_transaction", "solve_control", "solve_monitor", "connect", "figure_render", "field_extract"}:
+            failed = response.get("status") in {"rolled_back", "blocked", "unknown-interrupted", "error", "unavailable"}
+            if failed:
+                stage = {"figure_render": "L5", "field_extract": "L4"}.get(name, "L3")
+                if name == "cfd_transaction" and isinstance(args.get("patch"), dict) and (
+                        args["patch"].keys() & {"build_mesh", "register_boundary_areas"}):
+                    stage = "L2"
+                response["memory"] = incident_advice(
+                    store, str(response.get("error") or response.get("message") or response.get("reason") or ""),
+                    stage=stage, error_code=str(response.get("error_code") or ""),
+                    root=self.memory_root, allowed_roots=self.allowed_roots)
+            if (store and name == "cfd_transaction" and response.get("tx_id") and not response.get("duplicate")
+                    and response.get("status") in {"rolled_back", "committed"}):
+                recovery = args.get("patch", {}).get("recovery")
+                if failed or recovery:
+                    if recovery and not failed:
+                        response["memory"] = incident_advice(store, recovery["symptom"], root=self.memory_root,
+                                                             allowed_roots=self.allowed_roots)
+                    receipt = summary_receipt(response["memory"])
+                    receipt["tx_id"] = response["tx_id"]
+                    try:
+                        store.append_event(phase="solve" if receipt["stage"] == "L3" else "mesh",
+                                           action="memory_incident" if failed else "memory_recovery",
+                                           target=response["tx_id"], mutating=False,
+                                           status=response["status"], detail=receipt)
+                    except (OSError, sqlite3.Error, RunStoreError):
+                        response["memory"]["receipt_status"] = "unavailable"
+        return response
+
+    def _recommend(self, layer: str, store: RunStore | None = None) -> dict[str, Any]:
+        stage = STAGES[layer]
+        try:
+            context = open_memory(self.memory_root, run=store, allowed_roots=self.allowed_roots)
+            return recommend(context, stage)
+        except (OSError, ValueError, RuntimeError, TypeError, AttributeError, sqlite3.Error) as exc:
+            # Advisory failure must neither change a committed operation's result nor leak private YAML.
+            return dict(status="unavailable", stage=stage, items=[], advisory_only=True,
+                        error_code=getattr(exc, "code", "memory_context_unavailable"))
 
     def _dispatch(self, name: str, args: dict[str, Any], store: RunStore | None) -> dict[str, Any]:
         # --- L0: env ---
@@ -197,20 +241,41 @@ class OmpMcpServer:
                 "backend_mode": self.backend_mode,
                 "tool_count": len(TOOL_CATALOG),
                 "profile": prof,
+                "memory": self._recommend("env"),
             }
 
         if name == "memory_query":
-            mem = MemoryStore(self.memory_root)
+            if "run_dir" in args and store is None:
+                return {"status": "error", "error_code": "run_not_found"}
+            project = self._confine(args["project_dir"], must_exist=True) if "project_dir" in args else None
+            try:
+                context = open_memory(self.memory_root, run=store, project_dir=project,
+                                      allowed_roots=self.allowed_roots)
+            except (OSError, ValueError, RuntimeError) as exc:
+                return {"status": "error", "error_code": getattr(exc, "code", "memory_context_unavailable")}
+            mem = context.cards
             mode = str(args.get("mode", "l0")).strip().lower()
+            if mode == "history":
+                if store is None:
+                    return {"status": "error", "error_code": "run_required"}
+                return dict(status="ok", mode=mode, items=store.memory_history())
             if mode == "l0":
                 return {"status": "ok", "mode": "l0", "items": mem.build_l0_index()}
             if mode == "l1":
+                stage = str(args.get("stage") or "").strip().upper() or None
+                if store and not stage and not args.get("query"):
+                    stage = STAGES.get(store.get_session_layer(self.session_id))
+                ranking = args.get("ranking", "hybrid")
+                if ranking == "hybrid" and stage in STAGES.values() and not args.get("query") and (store or project):
+                    return dict(recommend(context, stage, top_k=int(args.get("top_k", 5))), mode="l1")
                 return {
                     "status": "ok",
                     "mode": "l1",
                     "items": mem.recall_l1(
-                        stage=args.get("stage"),
+                        ranking=ranking,
+                        stage=stage,
                         query=args.get("query"),
+                        context=context.task,
                         top_k=int(args.get("top_k", 5)),
                     ),
                 }
@@ -221,6 +286,7 @@ class OmpMcpServer:
                     "status": "ok",
                     "mode": "pitfalls",
                     "items": mem.recall_pitfalls(
+                        context=context.task,
                         error_text=args.get("error_text"),
                         code_snippet=args.get("code_snippet"),
                         solver_type=args.get("solver_type"),
@@ -236,10 +302,15 @@ class OmpMcpServer:
             target = self._confine(args["run_dir"])
             if target.parent.name == "runs":
                 self._confine(target.parent.parent, must_exist=True)
-            return init_run_at_path(
+            result = init_run_at_path(
                 target, decision=str(args.get("decision", "unspecified")), run_id=args.get("run_id"),
                 from_parent=args.get("parent_run_id"), parent_checkpoint_sha256=args.get("parent_checkpoint_sha256"),
             )
+            created = RunStore(target)
+            result["memory"] = self._recommend("frame", created)
+            created.append_event(phase="frame", action="memory_recommend", target="create_run", mutating=False,
+                                 status=result["memory"]["status"], detail=summary_receipt(result["memory"]))
+            return result
 
         if name == "run_status":
             if store is None:
@@ -302,7 +373,12 @@ class OmpMcpServer:
             if store is None:
                 return {"status": "error", "error_code": "run_not_found", "message": "Run not initialized"}
             layer = validate_layer_name(str(args["layer"]))
-            return {"status": "ok", **store.set_session_layer(self.session_id, layer)}
+            if layer not in STAGES:
+                return {"status": "ok", **store.set_session_layer(self.session_id, layer)}
+            memory = self._recommend(layer, store)
+            receipt = summary_receipt(memory)
+            phase = store.set_session_layer(self.session_id, layer, memory=receipt)
+            return {"status": "ok", **phase, "memory": memory}
 
         if name == "grant_manage":
             if store is None:
@@ -706,20 +782,54 @@ class OmpMcpServer:
                 sm = RecoveryStateMachine.from_dict(target_store.get_recovery_state())
             else:
                 sm = RecoveryStateMachine()
+            symptom = str(args["symptom"])
+            advice = incident_advice(target_store, symptom, root=self.memory_root, allowed_roots=self.allowed_roots)
+            remaining = max(0, sm.config.max_attempts - sm.attempts)
+            configured = None
+            if (target_store and symptom == "stagnation" and "stage_index" in args
+                    and args.get("has_valid_checkpoint") is True
+                    and args.get("current_residual") is not None and "proposed_changes" not in args
+                    and advice["next_step"] == "check_frozen_policy"):
+                configured = frozen_step(target_store, args["stage_index"], sm.attempts)
             dec = sm.evaluate(
-                symptom=str(args["symptom"]),
+                symptom=symptom,
                 current_residual=args.get("current_residual"),
-                proposed_changes=args.get("proposed_changes"),
+                proposed_changes=args.get("proposed_changes", configured),
                 proposed_action=args.get("proposed_action"),
                 has_valid_checkpoint=bool(args.get("has_valid_checkpoint", True)),
             )
+            if sm.halted and advice["next_step"] != "reconcile_out_of_band":
+                advice["next_step"] = "halt"
+            if configured and dec.action == "apply_single_variable_recovery":
+                advice["frozen_worker_step"] = configured
+            review = (dec.action == "reject_multi_variable_change" and "proposed_changes" not in args
+                      and not configured)
+            blocked = None
+            if advice["next_step"] == "reconcile_out_of_band":
+                blocked = "unresolved_transaction"
+            elif dec.action == "apply_single_variable_recovery":
+                if args.get("current_residual") is None:
+                    blocked = "missing_current_residual"
+                else:
+                    try:
+                        compile_transaction_plan({}, {"recovery": dict(
+                            symptom=symptom, current_residual=args["current_residual"],
+                            proposed_changes=args.get("proposed_changes", configured))})
+                    except ValueError:
+                        blocked = "invalid_recovery_adjustment"
+            if blocked:
+                advice.pop("frozen_worker_step", None)
+                return dict(status="ok", action="review_only", verdict=Verdict.BLOCKED.value, reason=blocked, memory=advice,
+                            persisted=False, halted=sm.halted, attempt_number=dec.attempt_number, details={},
+                            remaining_attempts=remaining)
             return {
                 "status": "ok",
-                "action": dec.action,
+                "action": "review_only" if review else dec.action,
+                "memory": advice,
                 "verdict": dec.verdict,
-                "reason": dec.reason,
+                "reason": "no_confirmed_recovery_step" if review else dec.reason,
                 "attempt_number": dec.attempt_number,
-                "remaining_attempts": max(0, sm.config.max_attempts - sm.attempts),
+                "remaining_attempts": remaining,
                 "halted": sm.halted,
                 "persisted": False,
                 "details": dec.details,
@@ -803,7 +913,7 @@ class OmpMcpServer:
             return {"status": "error", "error_code": "invalid_mode", "message": f"Unsupported mode: {mode}"}
 
         # --- L5: deliver ---
-        if store and name in {'figure_render', 'report_build', 'approve_gate'} and store.get_kv('spec_snapshot_sha256'):
+        if store and name in {'figure_render', 'report_build', 'approve_gate', 'distill_pitfall'} and store.get_kv('spec_snapshot_sha256'):
             denied = self._require_authorized_write(store, required_action='deliver', tool_name=name)
             if denied:
                 return denied
@@ -920,7 +1030,26 @@ class OmpMcpServer:
         if name == "report_build":
             if store is None:
                 return {"status": "error", "error_code": "run_not_found", "message": "Run not initialized"}
-            return build_offline_report(store.run_dir)
+            decisions = args.get("memory_decisions", [])
+            learning = dict(status="ineligible", items=[])
+            if decisions or store.get_kv("spec_snapshot_sha256"):
+                denied = self._require_authorized_write(store, required_action="deliver", tool_name=name)
+                if denied:
+                    return denied
+                try:
+                    scope = open_memory(self.memory_root, run=store, allowed_roots=self.allowed_roots)
+                except (OSError, ValueError, RuntimeError) as exc:
+                    if decisions:
+                        return dict(status="error", error_code=getattr(exc, "code", "memory_context_unavailable"))
+                    learning = dict(status="unavailable", items=[])
+                else:
+                    if decisions:
+                        store.record_memory_decisions(validate_decisions(scope.cards, decisions))
+                    try:
+                        learning = learn_on_delivery(store, scope)
+                    except (OSError, ValueError, RuntimeError, KeyError, IndexError, TypeError, sqlite3.Error) as exc:
+                        learning = dict(status="unavailable", items=[], error_code=getattr(exc, "code", "invalid_evidence"))
+            return dict(build_offline_report(store.run_dir), memory_learning=learning)
 
         if name == "approve_gate":
             if store is None:
@@ -965,10 +1094,22 @@ class OmpMcpServer:
         if name == "distill_pitfall":
             if store is None:
                 return {"status": "error", "error_code": "run_not_found", "message": "Run not initialized"}
-            default_cand = (self.memory_root / "candidates").resolve()
+            if store.has_unresolved_transactions():
+                return {"status": "error", "error_code": "writes_frozen_interrupted"}
+            project_bound = store.run_dir.parent.name == "runs" and store.get_kv("spec_snapshot_sha256")
+            if project_bound:
+                scope = open_memory(self.memory_root, run=store, allowed_roots=self.allowed_roots)
+                if not scope.project:
+                    raise MemoryError("invalid_memory_scope", "Expected a project-bound run")
+                project = store.run_dir.parent.parent
+                default_cand = resolve_confined_path(project / "memory/candidates", [project])
+            else:
+                default_cand = resolve_confined_path(self.memory_root / "candidates", [self.memory_root])
             if args.get("candidates_dir"):
                 cand_dir = self._confine(args["candidates_dir"], must_exist=False)
-                if cand_dir.name.lower() != "candidates" and "candidates" not in [p.lower() for p in cand_dir.parts]:
+                parts = {p.lower() for p in cand_dir.parts}
+                if ("inputs" in parts or cand_dir.name.lower() != "candidates"
+                        or (project_bound and cand_dir != default_cand)):
                     return {
                         "status": "error",
                         "error_code": "path_security_error",

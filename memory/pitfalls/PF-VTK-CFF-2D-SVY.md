@@ -1,5 +1,6 @@
 ---
 id: omp-public/pitfalls/PF-VTK-CFF-2D-SVY
+aliases: [二维组分读取错位, 组分场错位, 二维场错位]
 kind: pitfall
 title: PF-VTK-CFF-2D-SVY
 stage:

@@ -7,6 +7,7 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 from omp_platform.security import (
     AstSecurityError,
@@ -54,6 +55,13 @@ class TestSecurityPaths(unittest.TestCase):
         escape = self.root / ".." / "outside" / "secret.txt"
         with self.assertRaises(PathSecurityError):
             resolve_confined_path(escape, [self.root])
+
+    def test_rejects_reparse_point_even_within_allowed_root(self) -> None:
+        # Exercise the component check even on hosts that cannot create links.
+        link = self.root / "memory"
+        with patch("omp_platform.security.paths._is_reparse_or_symlink", side_effect=lambda p: p == link):
+            with self.assertRaises(PathSecurityError):
+                resolve_confined_path(link / "card.md", [self.root])
 
     def test_rejects_windows_junction_or_symlink(self) -> None:
         link_path = self.root / "linked_outside"

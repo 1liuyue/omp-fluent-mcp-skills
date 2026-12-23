@@ -2,12 +2,18 @@
 from __future__ import annotations
 
 import importlib.resources
+import hashlib
+import json
 import re
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Sequence
 
 import yaml
+
+from ..security import resolve_confined_path
+from .retrieval import Query
+from .vectors import vector_hits
 
 
 def resolve_default_memory_root() -> Path:
@@ -52,6 +58,9 @@ class MemoryCard:
     body: str
     source_path: str
     layer: str  # "canonical" | "user" | "project"
+    aliases: tuple[str, ...] = ()
+    medium: str | None = None
+    flow_domain: str | None = None
     overrides: str | None = None
     severity: str | None = None
     symptom_patterns: tuple[str, ...] = ()
@@ -72,10 +81,13 @@ class MemoryCard:
             "summary": self.summary,
             "layer": self.layer,
             "overrides": self.overrides,
+            "aliases": list(self.aliases),
+            "medium": self.medium,
+            "flow_domain": self.flow_domain,
         }
 
     def to_l2(self) -> dict[str, Any]:
-        return {
+        full = {
             **self.to_l0(),
             "applies_to": list(self.applies_to),
             "severity": self.severity,
@@ -87,6 +99,8 @@ class MemoryCard:
             "error_code": self.error_code,
             "body": self.body,
         }
+        payload = json.dumps(full, ensure_ascii=False, sort_keys=True).encode()
+        return dict(full, revision=hashlib.sha256(payload).hexdigest())
 
 
 def _as_str_tuple(val: Any, field_name: str) -> tuple[str, ...]:
@@ -122,6 +136,15 @@ def parse_memory_card(path: str | Path, *, layer: str = "canonical") -> MemoryCa
 
     card_id = str(raw_meta["id"]).strip()
     kind = str(raw_meta["kind"]).strip().lower()
+    if "aliases" in raw_meta:
+        aliases = raw_meta["aliases"]
+        if (not isinstance(aliases, list)
+                or any(not isinstance(a, str) or not a.strip() for a in aliases)
+                or len(set(aliases)) != len(aliases)):
+            raise MemoryError("invalid_aliases", f"Expected unique, nonempty aliases on {card_id!r}")
+    for key, choices in (("medium", ("gas", "liquid")), ("flow_domain", ("internal", "external"))):
+        if key in raw_meta and raw_meta[key] not in choices:
+            raise MemoryError("invalid_context", f"Invalid {key} on {card_id!r}")
     if kind not in _ALLOWED_KINDS:
         raise MemoryError("invalid_kind", f"Card {card_id!r} has unsupported kind {kind!r}.")
 
@@ -131,6 +154,7 @@ def parse_memory_card(path: str | Path, *, layer: str = "canonical") -> MemoryCa
         raise MemoryError("invalid_stage", f"Card {card_id!r} has unsupported stage values: {bad_stages!r}.")
 
     known = {
+        "aliases", "medium", "flow_domain",
         "id",
         "kind",
         "title",
@@ -160,6 +184,9 @@ def parse_memory_card(path: str | Path, *, layer: str = "canonical") -> MemoryCa
         body=parts[2].strip(),
         source_path=str(p),
         layer=layer,
+        aliases=_as_str_tuple(raw_meta.get("aliases"), "aliases"),
+        medium=raw_meta.get("medium"),
+        flow_domain=raw_meta.get("flow_domain"),
         overrides=str(raw_meta["overrides"]).strip() if raw_meta.get("overrides") else None,
         severity=str(raw_meta["severity"]).strip() if raw_meta.get("severity") else None,
         symptom_patterns=_as_str_tuple(raw_meta.get("symptom_patterns"), "symptom_patterns"),
@@ -180,7 +207,7 @@ def _iter_card_files(root: Path, *, include_candidates: bool = False) -> list[Pa
         if md.name.lower() == "readme.md":
             continue
         rel_parts = md.relative_to(root).parts
-        if not include_candidates and "candidates" in rel_parts:
+        if not include_candidates and "candidates" in {p.lower() for p in rel_parts}:
             continue
         files.append(md)
     return files
@@ -213,6 +240,8 @@ class MemoryStore:
         # 1. Canonical layer (omp-public/*)
         for md in _iter_card_files(self.canonical_root, include_candidates=False):
             card = parse_memory_card(md, layer="canonical")
+            if card.kind == "candidate":
+                continue
             if not card.id.startswith("omp-public/"):
                 raise MemoryError(
                     "invalid_namespace",
@@ -257,8 +286,12 @@ class MemoryStore:
         effective: dict[str, MemoryCard],
     ) -> None:
         seen_in_layer: set[str] = set()
+        upstream = dict(effective)
+        overridden: set[str] = set()
         for md in _iter_card_files(root, include_candidates=False):
-            card = parse_memory_card(md, layer=layer)
+            card = parse_memory_card(resolve_confined_path(md, [root], must_exist=True), layer=layer)
+            if card.kind == "candidate":
+                continue
             if not card.id.startswith(expected_prefix):
                 raise MemoryError(
                     "invalid_namespace",
@@ -269,18 +302,19 @@ class MemoryStore:
             seen_in_layer.add(card.id)
             cards[card.id] = card
             if card.overrides:
-                if card.overrides not in effective and card.overrides not in cards:
+                if card.overrides not in upstream:
                     raise MemoryError(
                         "dangling_override",
                         f"Card {card.id!r} declares overrides={card.overrides!r}, which does not exist upstream.",
                     )
-                # Update direct target and any upstream canonical alias currently pointing to card.overrides
+                target = upstream[card.overrides].id
+                if target in overridden:
+                    raise MemoryError("duplicate_override", f"Conflicting {layer} overrides of {target!r}.")
+                overridden.add(target)
                 for key, current in list(effective.items()):
-                    if key == card.overrides or current.id == card.overrides:
+                    if current.id == target:
                         effective[key] = card
-                effective[card.overrides] = card
-            else:
-                effective[card.id] = card
+            effective[card.id] = card
 
     def build_l0_index(self) -> list[dict[str, Any]]:
         """Return compact L0 catalog of all effective cards (overlays applied)."""
@@ -295,48 +329,78 @@ class MemoryStore:
         kind: str | None = None,
         query: str | None = None,
         top_k: int = 5,
+        context: str = "",
+        preferred_tags: Sequence[str] = (),
+        excluded_tags: Sequence[str] = (),
+        decision: str = "",
+        ranking: str = "hybrid",
     ) -> list[dict[str, Any]]:
         """On-demand L1 recall returning Top-K compact summaries matching stage, tags, kind, and query."""
         stage_norm = stage.strip().lower() if stage else None
         tag_set = {t.strip().lower() for t in tags if t.strip()}
         kind_norm = kind.strip().lower() if kind else None
-        q_tokens = [tok for tok in re.split(r"[\s,;/]+", (query or "").strip().lower()) if tok]
+        search = Query.parse(query or "")
+        scope = Query.parse(context)
+        focus = Query.parse(decision)
+        if ranking not in {"hybrid", "lexical", "vector"}:
+            raise MemoryError("invalid_ranking", "Expected hybrid, lexical or vector")
+        if ranking == "vector" and not search.text:
+            raise MemoryError("missing_query", "Vector search requires a query")
 
         unique_effective = list({card.id: card for card in self._effective_by_target.values()}.values())
-        scored: list[tuple[int, str, MemoryCard]] = []
+        eligible = []
         for card in unique_effective:
+            if any(tag in card.tags for tag in excluded_tags):
+                continue
+            if not search.compatible(card) or not scope.compatible(card):
+                continue
             if kind_norm and card.kind != kind_norm:
                 continue
             card_stages = {s.lower() for s in card.stage}
             if stage_norm and stage_norm not in card_stages and "all" not in card_stages:
                 continue
+            if tag_set and not tag_set.intersection(t.lower() for t in card.tags):
+                continue
+            eligible.append(card)
 
-            score = 1
+        vectors = vector_hits(search.text, eligible) if search.text and ranking != "lexical" else {}
+        scored = []
+        for card in eligible:
+            card_stages = {s.lower() for s in card.stage}
+            score, reasons = search.score(card) if ranking != "vector" else (0, [])
+            if card.id in vectors:
+                similarity = vectors[card.id]
+                score += (100 if ranking == "vector" else 10) * similarity
+                reasons.append(f"vector:{similarity:.3f}")
+            if ranking == "vector":
+                if card.id in vectors:
+                    scored.append((-score, 0, card.id, dict(card.to_l0(), match_reasons=reasons)))
+                continue
+            # The current run's specific question can be narrower than the project title.
+            if focus.text and focus.matching_aliases(card):
+                score += 5
+                reasons.append("decision")
+            for rank, tag in enumerate(preferred_tags):
+                if tag in card.tags:
+                    score += max(4, 14 - 2 * rank)
+                    reasons.append("context:" + tag)
+                    break
+            if preferred_tags and card.layer != "canonical" and stage_norm in card_stages:
+                score += 10
+                reasons.append("private_stage")
+            if (search.text or preferred_tags) and not score:
+                continue
             if stage_norm and stage_norm in card_stages:
-                score += 4
+                score += 1
             card_tags = {t.lower() for t in card.tags}
             overlap = len(tag_set & card_tags)
-            if tag_set and overlap == 0:
-                continue
             score += overlap * 3
 
-            haystack = f"{card.id} {card.title} {card.summary} {' '.join(card.tags)}".lower()
-            if q_tokens:
-                hits = sum(1 for tok in q_tokens if tok in haystack)
-                if hits == 0:
-                    continue
-                score += hits * 2
+            priority = {"project": 0, "user": 1, "canonical": 2}[card.layer]
+            scored.append((-score, priority, card.id, dict(card.to_l0(), match_reasons=reasons)))
 
-            # Prefer project > user > canonical when scores tie
-            if card.layer == "project":
-                score += 2
-            elif card.layer == "user":
-                score += 1
-
-            scored.append((score, card.id, card))
-
-        scored.sort(key=lambda item: (-item[0], item[1]))
-        return [card.to_l0() for _, _, card in scored[: max(int(top_k), 0)]]
+        scored.sort(key=lambda item: item[:3])
+        return [item[-1] for item in scored[:max(int(top_k), 0)]]
 
     def read_l2(self, card_id: str) -> dict[str, Any]:
         """Read full L2 card body (resolving explicit overrides if an overlay supersedes `card_id`)."""
@@ -355,10 +419,14 @@ class MemoryStore:
         turbulence: str | None = None,
         error_code: str | None = None,
         top_k: int = 2,
+        context: str = "",
     ) -> list[dict[str, Any]]:
         """Precision Top-K pitfall recall with honest keyword fallback for natural-language queries."""
         unique_effective = list({card.id: card for card in self._effective_by_target.values()}.values())
-        pitfall_cards = [card for card in unique_effective if card.kind == "pitfall"]
+        scope = Query.parse(context)
+        symptom = Query.parse(error_text or "")
+        pitfall_cards = [card for card in unique_effective if card.kind == "pitfall"
+                         and scope.compatible(card) and symptom.compatible(card)]
         scored: list[tuple[int, str, list[str], MemoryCard]] = []
 
         for card in pitfall_cards:
@@ -396,7 +464,7 @@ class MemoryStore:
             if score > 0:
                 scored.append((score, card.id, reasons, card))
 
-        # Two-stage recall: only fall back to lexical keyword scoring when exact regex/tuple recall yields nothing.
+        # Fall back to lexical matches only when no precise match exists.
         if not scored and (error_text or code_snippet):
             stop_words = {
                 "the", "and", "for", "with", "that", "this", "from", "are", "was", "were",
@@ -423,6 +491,11 @@ class MemoryStore:
                     kw_score = len(matched_tokens) * 2
                     kw_reasons = [f"keyword_fallback:{t}" for t in matched_tokens[:5]]
                     scored.append((kw_score, card.id, kw_reasons, card))
+                elif error_text:
+                    # Aliases supplement, rather than suppress, technical hits on other cards.
+                    aliases = symptom.matching_aliases(card)
+                    if aliases:
+                        scored.append((6, card.id, ["alias:" + max(aliases, key=len)], card))
 
         scored.sort(key=lambda item: (-item[0], item[1]))
         out: list[dict[str, Any]] = []
@@ -430,6 +503,7 @@ class MemoryStore:
             out.append(
                 {
                     "id": card.id,
+                    "layer": card.layer,
                     "title": card.title,
                     "severity": card.severity,
                     "summary": card.summary,

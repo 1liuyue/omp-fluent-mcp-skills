@@ -1,5 +1,7 @@
 ---
 id: omp-public/concepts/duct-flow-distortion-metrics
+aliases: [烟囱, 烟道, 烟气管道, 烟气通道, 偏流角, 旋流角, 相对标准差, chimney, flue, stack flow]
+flow_domain: internal
 kind: concept
 title: 管道/烟道流场畸变诊断指标与标准阈值（偏流角、RSD 与湍流度）
 stage: [L1, L4, L5]

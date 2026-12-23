@@ -1,5 +1,6 @@
 ---
 id: omp-public/selectors/turbulence-model-selector
+aliases: [湍流模型, 湍流选型, 湍流模式, turbulence model]
 kind: selector
 title: 湍流模型选型决策树
 stage: [L1, L3]

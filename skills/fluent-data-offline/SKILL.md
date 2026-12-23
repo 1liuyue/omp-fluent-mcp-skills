@@ -20,6 +20,8 @@ description: 零许可离线 Fluent 几何/网格/场数据巡检、内存安全
 
 ## Execution workflow
 
+对每个已有 Run 单独调用 `memory_query(mode="l1", stage="L4", run_dir=...)`，按需读取守恒或加权规则正文。只有散装文件时省略 Run 参数，用物理量和工况描述检索。保持只读，不为查卡新建 Run 或切层。卡片只能解释方法，不能代替磁盘证据。核对历史取舍可用 `memory_query(mode="history", run_dir=...)`，不得因审计而写报告、采纳记录或候选。
+
 1. **只读巡检运行台账**：调用 `case_inspect(run_dir=..., verify_hashes=True)` 获取阶段文件统计、Run DAG 血缘与终产实时 SHA-256。
 2. **几何与网格离线审计**：调用 `geometry_audit(step_path=...)` 检出非 ASCII 隐患；调用 `mesh_audit(h5_path=...)` 读取 `bbox_raw` 与 `coord_unit`（未确认单位一律保持 `unknown`）。
 3. **内存安全场采样与 CFF/日志硬防错**：调用 `field_extract(values=..., sample_limit=5)` 获取不截断矢量分量的采样与分块 `finite_stats`（诚实报告 `nan_count`/`inf_count`）；离线读 HDF5 多片面场/壁面 `y+`/2D `SV_Y`、单元质心与 Windows GBK `.trn` 日志必须使用 `omp_platform.post` 专用函数（`read_cff_face_field_merged`、`extract_wall_yplus_stats`、`read_cff_sv_y`、`reconstruct_cff_cell_centroids`、`parse_fluent_trn`），禁止裸用 `vtkFLUENTCFFReader` 读 2D `SV_Y` 或仅读单片面场。其中 `parse_fluent_trn` 采用逐行流式读取并将 `NaN`/`Inf` 残差行直接标为 `diverged`，`reconstruct_cff_cell_centroids` 对零面孤立单元诚实返回 `NaN`（下游统计/绘图须用 `np.isfinite` / `np.nanmean` 过滤，绝不填 `0`）。

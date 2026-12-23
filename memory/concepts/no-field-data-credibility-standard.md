@@ -1,5 +1,6 @@
 ---
 id: omp-public/concepts/no-field-data-credibility-standard
+aliases: [网格无关性, 网格独立性, 网格敏感性, 不确定度, 可信度]
 kind: concept
 title: 无现场实测条件下 CFD 仿真可信度校核 14 项权威标准
 stage: [L1, L4, L5]

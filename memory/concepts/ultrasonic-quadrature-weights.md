@@ -1,5 +1,7 @@
 ---
 id: omp-public/concepts/ultrasonic-quadrature-weights
+aliases: [超声波权重, 多声道, 声道权重, 声道积分, 声道布置, ultrasonic quadrature]
+flow_domain: internal
 kind: concept
 title: 多声道超声波流量计积分权重系数推导（Gauss-Jacobi 与 OWICS）
 stage: [L4, L5]

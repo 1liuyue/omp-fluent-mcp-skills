@@ -8,7 +8,7 @@ from typing import Any, Sequence
 
 import yaml
 
-from ..security import atomic_write_text
+from ..security import atomic_write_text, resolve_confined_path
 from .store import MemoryError, parse_memory_card
 
 _SLUG_RE = re.compile(r"[^a-z0-9]+")
@@ -77,14 +77,14 @@ def _assert_sanitized(*texts: str) -> None:
         if match:
             raise MemoryError(
                 "unsanitized_content",
-                f"Candidate pitfall contains forbidden sensitive pattern {label}: {match.group(0)!r}",
+                f"Sensitive content rejected ({label})",
             )
     for label, pattern in _PROMPT_INJECTION_PATTERNS:
         match = pattern.search(combined)
         if match:
             raise MemoryError(
                 "prompt_injection_detected",
-                f"Candidate pitfall contains forbidden prompt-injection pattern {label}: {match.group(0)!r}",
+                f"Instruction-like content rejected ({label})",
             )
 
 
@@ -107,6 +107,8 @@ def distill_candidate(
     applies_to: Sequence[str] = ("v242-sp0",),
     severity: str = "major",
     stage: Sequence[str] = ("L3",),
+    receipt_digest: str | None = None,
+    simulated: bool = False,
 ) -> dict[str, Any]:
     """Distill a sanitized 60-80 token micro-pitfall candidate into the quarantine `memory/candidates/` folder."""
     _assert_sanitized(
@@ -123,6 +125,16 @@ def distill_candidate(
     cand_dir = Path(candidates_dir).resolve()
     cand_dir.mkdir(parents=True, exist_ok=True)
     out_path = cand_dir / f"{slug}.md"
+    if receipt_digest is not None:
+        if not re.fullmatch("[0-9a-f]{64}", receipt_digest):
+            raise MemoryError("invalid_digest", "Expected an evidence digest")
+        out_path = resolve_confined_path(cand_dir / f"recovery-{receipt_digest}.md", [cand_dir])
+        if out_path.exists():
+            existing = parse_memory_card(out_path, layer="candidate")
+            if (existing.kind != "candidate" or existing.extra.get("receipt_digest") != receipt_digest
+                    or existing.id != f"candidate/pitfalls/{out_path.stem}"):
+                raise MemoryError("candidate_conflict", "Candidate path is occupied by a different record")
+            return dict(status="existing", candidate_path=str(out_path), card_id=existing.id)
     suffix = 2
     while out_path.exists():
         out_path = cand_dir / f"{slug}-{suffix}.md"
@@ -147,6 +159,8 @@ def distill_candidate(
         "distilled_utc": _utc_now(),
         "quarantined": True,
     }
+    if receipt_digest:
+        frontmatter.update(receipt_digest=receipt_digest, simulated=simulated)
     body = (
         f"## Minimal Fix\n\n{minimal_fix.strip()}\n\n"
         f"## Verified Result\n\n{verified_result.strip()}\n\n"
@@ -178,6 +192,8 @@ def promote_candidate(
     cand = parse_memory_card(candidate_path, layer="candidate")
     if cand.kind != "candidate":
         raise MemoryError("not_a_candidate", f"Card {cand.id!r} has kind={cand.kind!r}, expected 'candidate'.")
+    if cand.extra.get("simulated"):
+        raise MemoryError("simulated_evidence", "An offline fixture cannot establish a reusable fix")
 
     _assert_sanitized(
         cand.title,

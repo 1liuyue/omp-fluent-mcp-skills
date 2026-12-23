@@ -1,5 +1,6 @@
 ---
 id: omp-public/pitfalls/PF-SPECIES-MIXTURE-DENSITY
+aliases: [混合物密度, 混合密度模型]
 kind: pitfall
 title: PF-SPECIES-MIXTURE-DENSITY
 stage:

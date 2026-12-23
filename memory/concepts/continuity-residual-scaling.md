@@ -1,5 +1,6 @@
 ---
 id: omp-public/concepts/continuity-residual-scaling
+aliases: [连续性残差, 连续性方程残差, continuity residual]
 kind: concept
 title: Fluent 连续性残差定义、缩放机制与未达标诊断
 stage: [L3, L4]

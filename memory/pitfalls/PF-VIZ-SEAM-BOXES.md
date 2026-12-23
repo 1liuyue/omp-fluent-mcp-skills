@@ -1,5 +1,6 @@
 ---
 id: omp-public/pitfalls/PF-VIZ-SEAM-BOXES
+aliases: [分区接缝, 切面黑框, 黑色方框, 分片黑缝]
 kind: pitfall
 title: PF-VIZ-SEAM-BOXES
 stage:

@@ -1,5 +1,6 @@
 ---
 id: omp-public/concepts/convergence-and-conservation
+aliases: [收敛判据, 质量守恒, 热量守恒, 能量守恒, 通量平衡, 假收敛, mass balance]
 kind: concept
 title: 多证据收敛与守恒判据
 stage: [L3, L4]

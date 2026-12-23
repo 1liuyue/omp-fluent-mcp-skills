@@ -1,5 +1,6 @@
 ---
 id: omp-public/concepts/yplus-wall-treatment
+aliases: [首层高度, 第一层高度, 第一层厚度, 第一层网格, 近壁网格, 边界层厚度, y+, y plus, y-plus, wall treatment]
 kind: concept
 title: 壁面 y+ 概念、边界层分区与不同湍流模型精度要求
 stage: [L1, L2, L3, L4]

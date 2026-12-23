@@ -33,7 +33,7 @@
 
 1. **L0–L5 Layered MCP Surface (29 Annotation-Pure Tools)**: Separates read-only inspection from state-mutating actions across `env → frame → mesh → solve → post → deliver`.
 2. **SQLite RunStore & Saga Transactions**: Persists every run snapshot, checkpoint, and transaction state; freezes writes automatically on `unknown-interrupted`.
-3. **Progressive Engineering Memory (57 Cards) & Pitfall Flywheel**: Loads 22 canonical CFD guides and 35 verified Fluent 24.2 SP0 pitfall-immunity cards on demand (L0/L1/L2), quarantining newly distilled lessons in `candidates/` until human review.
+3. **Engineering memory across six stages**. Environment checks, run creation and stage changes return relevant summaries from 57 public cards and scoped user or project rules. Local hybrid retrieval combines lexical matching with sparse vectors. Diagnostics surface relevant pitfalls. Reports distinguish recommendations from declared decisions and quarantine evidence-backed recovery lessons for human review. [Compare flow-only and tracer runs](demo/memory-recall.md).
 4. **Honest Evidence & Human Sign-Off**: Automated checks stop at `EVIDENCE-COMPLETE` and report missing metrics as `UNKNOWN`; final `Physical PASS` always stays with the human engineer.
 
 ## Six Documentation Pillars

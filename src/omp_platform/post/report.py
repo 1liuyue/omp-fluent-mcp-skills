@@ -5,6 +5,7 @@ import re
 from pathlib import Path
 from typing import Any
 
+from ..memory.history import render_history
 from ..security import atomic_write_text
 from ..store import RunStore
 from ..verdicts import MECHANICAL_MAX_VERDICT, Verdict
@@ -83,6 +84,7 @@ def _render_sections(store: RunStore, *, exclude_self_report: bool = False) -> t
         "transactions": "\n".join(tx_lines),
         "artifacts": _format_artifacts_table(artifacts),
         "recovery": _format_recovery_section(recovery),
+        "memory": render_history(store.memory_history()),
     }
     integrity = store.verify_spec_snapshot_integrity()
     spec = integrity.get('spec') or {}
@@ -169,6 +171,7 @@ def build_offline_report(run_dir: str | Path) -> dict[str, Any]:
 
     if 'measurements' in sections:
         lines.extend(['## 5. Verified measurements', '', _wrap_section('measurements', sections['measurements']), ''])
+    lines.extend(['## 工程记忆使用记录', '', _wrap_section('memory', sections['memory']), ''])
     report_path = store.run_dir / "result" / "report.md"
     atomic_write_text(report_path, "\n".join(lines))
     art = store.register_artifact(path=report_path, role="report", producer="omp_platform.post.report")

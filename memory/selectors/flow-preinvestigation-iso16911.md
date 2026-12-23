@@ -1,5 +1,7 @@
 ---
 id: omp-public/selectors/flow-preinvestigation-iso16911
+aliases: [预调查, 测流方案, iso 16911, 测点选型]
+flow_domain: internal
 kind: selector
 title: EN ISO 16911-2 管道流场预调查指标与测流方案决策树
 stage: [L4, L5]

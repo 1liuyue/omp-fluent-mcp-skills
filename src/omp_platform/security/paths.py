@@ -87,18 +87,17 @@ def resolve_confined_path(
     for r_cand in (matched_root, *raw_roots):
         try:
             rel_parts = candidate.relative_to(r_cand).parts
-            cur = r_cand
-            walk_started = True
-            for part in rel_parts:
-                if part == "..":
-                    cur = cur / part
-                    continue
-                cur = cur / part
-                if _is_reparse_or_symlink(cur):
-                    raise PathSecurityError(f"Symlink or Windows junction/reparse point is forbidden: {cur}")
-            break
         except ValueError:
             continue
+        # Only relative_to can signal a nonmatching root. PathSecurityError is
+        # itself a ValueError and must propagate even for links inside the root.
+        cur = r_cand
+        walk_started = True
+        for part in rel_parts:
+            cur = cur / part
+            if part != ".." and _is_reparse_or_symlink(cur):
+                raise PathSecurityError(f"Symlink or Windows junction/reparse point is forbidden: {cur}")
+        break
 
     if not walk_started:
         # Candidate traversed outside root via '..' or an external symlink before re-entering root

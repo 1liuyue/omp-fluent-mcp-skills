@@ -387,7 +387,47 @@ class RunStore:
         self.export_projections()
         return seq
 
-    def set_session_layer(self, session_id: str, layer: str) -> dict[str, Any]:
+    def memory_history(self) -> list[dict[str, Any]]:
+        """Return durable receipts, never read projections or mutate a session on lookup."""
+        with self._connect() as conn:
+            rows = conn.execute("""
+                SELECT seq,utc,action,status,detail_json FROM events
+                WHERE action IN ('set_workflow_phase','memory_recommend','memory_decision',
+                                 'memory_candidate','memory_incident','memory_recovery') ORDER BY seq
+            """).fetchall()
+        result = []
+        for row in rows:
+            detail = json.loads(row["detail_json"])
+            action = row["action"]
+            if action == "set_workflow_phase":
+                if not detail.get("memory"):
+                    continue
+                action, detail = "memory_recommend", detail["memory"]
+            status = detail["status"] if action == "memory_recommend" else row["status"]
+            result.append(dict(seq=row["seq"], utc=row["utc"], action=action, status=status, detail=detail))
+        return result
+
+    def record_memory_decisions(self, decisions: list[dict[str, str]]) -> None:
+        """Append changed declarations only, atomically, so a repeated report is idempotent."""
+        with self._connect(write=True) as conn:
+            if conn.execute("SELECT 1 FROM transactions WHERE status IN ('pending','unknown-interrupted')").fetchone():
+                raise RunStoreError("Unresolved transaction blocks memory declarations")
+            for item in decisions:
+                target = item["stage"] + "/" + item["card_id"]
+                previous = conn.execute(
+                    "SELECT detail_json FROM events WHERE action='memory_decision' AND target=? ORDER BY seq DESC LIMIT 1",
+                    (target,)).fetchone()
+                if previous and json.loads(previous[0]) == item:
+                    continue
+                now = utc_now()
+                conn.execute("""
+                    INSERT INTO events (utc,phase,action,target,mutating,status,detail_json)
+                    VALUES (?, 'deliver', 'memory_decision', ?, 1, ?, ?)
+                """, (now, target, item["decision"], json.dumps(item, ensure_ascii=False)))
+                conn.execute("UPDATE run_meta SET updated_utc=?,projection_dirty=1 WHERE id=1", (now,))
+        self.export_projections()
+
+    def set_session_layer(self, session_id: str, layer: str, *, memory: dict | None = None) -> dict[str, Any]:
         now = utc_now()
         with self._connect(write=True) as conn:
             meta = conn.execute("SELECT run_id FROM run_meta WHERE id = 1").fetchone()
@@ -407,7 +447,8 @@ class RunStore:
                 INSERT INTO events (utc, phase, action, target, mutating, status, detail_json)
                 VALUES (?, ?, 'set_workflow_phase', 'session_layers', 0, 'ok', ?)
                 """,
-                (now, layer, json.dumps({"session_id": session_id, "active_layer": layer})),
+                (now, layer, json.dumps({"session_id": session_id, "active_layer": layer,
+                                         **({"memory": memory} if memory else {})})),
             )
             conn.execute("UPDATE run_meta SET updated_utc = ?, projection_dirty = 1 WHERE id = 1", (now,))
         self.export_projections()
@@ -825,6 +866,14 @@ class RunStore:
                 conn.execute("UPDATE gates SET verdict=?,reason=?,updated_utc=? WHERE gate_id='mesh_quality'",
                              (Verdict.EVIDENCE_COMPLETE.value, f'measured mesh {tx_id}', now))
             if status == 'committed' and readback and 'segment' in readback:
+                # Each segment carries the method history. Record only the adjustment it owns.
+                for step in readback.get("methods", {}).get("recoveries", []):
+                    if step.get("tx_id") == tx_id and step.get("memory"):
+                        detail = {**step["memory"], "tx_id": tx_id}
+                        conn.execute("""
+                            INSERT INTO events (utc,phase,action,target,mutating,status,detail_json)
+                            VALUES (?, 'solve','memory_recovery',?,0,'committed',?)
+                        """, (now, tx_id, json.dumps(detail)))
                 row = conn.execute("SELECT value_json FROM run_kv WHERE key='solve_job'").fetchone()
                 if row:
                     job = json.loads(row[0])
@@ -1291,11 +1340,14 @@ class RunStore:
                 "spec": None,
             }
 
+        source_spec = snap_data.get("source_spec") or snap_data["spec"]
         return {
             "ok": True,
             "anchored": anchored,
             "spec_sha256": snap_data.get("spec_sha256"),
             "snapshot_file_sha256": actual_snap_sha,
+            "task_title": source_spec.get("title") if isinstance(source_spec, dict) else None,
+            "memory_project_slug": source_spec.get("project_slug") if isinstance(source_spec, dict) else None,
             "physical_sha256": snap_data.get("physical_sha256"),
             "input_manifest_sha256": snap_data.get("input_manifest_sha256"),
             "spec": snap_data["spec"],

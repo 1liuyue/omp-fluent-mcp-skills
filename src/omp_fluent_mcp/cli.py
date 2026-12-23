@@ -11,6 +11,8 @@ from pathlib import Path
 from typing import Sequence
 
 from omp_platform.memory import MemoryError, MemoryStore, promote_candidate, resolve_default_memory_root
+from omp_platform.memory.context import open_memory
+from omp_platform.memory.orchestrator import STAGES, recommend
 from omp_platform.post import build_offline_report, check_report_sync
 from omp_platform.project import (
     ArtifactView,
@@ -275,6 +277,7 @@ def build_parser() -> argparse.ArgumentParser:
     p_m_rec.add_argument("--tag", action="append", default=[], dest="tags")
     p_m_rec.add_argument("--kind", default=None)
     p_m_rec.add_argument("--query", default=None)
+    p_m_rec.add_argument("--ranking", choices=("hybrid", "lexical", "vector"), default="hybrid")
     p_m_rec.add_argument("--top-k", type=int, default=5)
 
     p_m_rd = mem_sub.add_parser("read", help="Read full L2 memory card body.")
@@ -289,6 +292,11 @@ def build_parser() -> argparse.ArgumentParser:
     p_m_pf.add_argument("--turbulence", default=None)
     p_m_pf.add_argument("--error-code", default=None)
     p_m_pf.add_argument("--top-k", type=int, default=2)
+
+    for command in (p_m_idx, p_m_rec, p_m_rd, p_m_pf):
+        scope = command.add_mutually_exclusive_group()
+        scope.add_argument("--project-dir", type=Path)
+        scope.add_argument("--run-dir", type=Path)
 
     p_m_pr = mem_sub.add_parser("promote-pitfall", help="Promote a reviewed quarantine candidate into canonical pitfalls/.")
     p_m_pr.add_argument("candidate_path", type=Path)
@@ -541,7 +549,9 @@ def main(argv: Sequence[str] | None = None) -> int:
             return 0
         if args.command == "memory":
             mem_root = args.memory_root if getattr(args, "memory_root", None) else resolve_default_memory_root()
-            if args.mem_cmd == "index":
+            if args.mem_cmd == "index" and (args.project_overlay or args.project_slug):
+                if args.run_dir or args.project_dir:
+                    raise MemoryError("ambiguous_memory_scope", "Pick one project scope")
                 store = MemoryStore(
                     mem_root,
                     user_overlay=args.user_overlay,
@@ -550,9 +560,22 @@ def main(argv: Sequence[str] | None = None) -> int:
                 )
                 _emit_json(store.build_l0_index())
                 return 0
+            if args.mem_cmd != "promote-pitfall":
+                context = open_memory(mem_root, project_dir=args.project_dir,
+                                      run=RunStore(args.run_dir) if args.run_dir else None,
+                                      user_overlay=getattr(args, "user_overlay", None))
+                store = context.cards
+            if args.mem_cmd == "index":
+                _emit_json(store.build_l0_index())
+                return 0
             if args.mem_cmd == "recall":
-                store = MemoryStore(mem_root)
+                if ((args.project_dir or args.run_dir) and args.stage in STAGES.values()
+                        and args.ranking == "hybrid" and not (args.query or args.tags or args.kind)):
+                    _emit_json(recommend(context, args.stage, top_k=args.top_k)["items"])
+                    return 0
                 res = store.recall_l1(
+                    ranking=args.ranking,
+                    context=context.task,
                     stage=args.stage,
                     tags=args.tags,
                     kind=args.kind,
@@ -562,12 +585,11 @@ def main(argv: Sequence[str] | None = None) -> int:
                 _emit_json(res)
                 return 0
             if args.mem_cmd == "read":
-                store = MemoryStore(mem_root)
                 _emit_json(store.read_l2(args.card_id))
                 return 0
             if args.mem_cmd == "pitfalls":
-                store = MemoryStore(mem_root)
                 res = store.recall_pitfalls(
+                    context=context.task,
                     error_text=args.error_text,
                     code_snippet=args.code_snippet,
                     solver_type=args.solver_type,
