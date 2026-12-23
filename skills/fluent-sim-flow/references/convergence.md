@@ -15,6 +15,13 @@
 - 按 [官方收敛判断建议](https://ansyshelp.ansys.com/public/Views/Secured/corp/v242/en/flu_ug/flu_ug_sec_solve_conv_stab.html) 联合检查残差趋势、守恒、流量及工程量。比较前后窗均值漂移与当前窗极差，二者都要小于等于绝对容差加相对容差乘以前窗均值绝对值。
 - 查看 `solve_monitor` 的 `solve_job.latest` 或已提交的末批。用 `reasons`、`residual_failures`、`balance_failures`、`stability` 和 `consecutive` 报告当前限制因素、实测值与阈值。达到完整判据后停止。不要固定补算，不得为达标屏蔽方程。研究目标的附加窗口仍须通过。
 
+## 诊断实测曲线
+
+1. 检查来源、作业状态和实际步号。`diagnosis.state` 反映采样决策，`signals` 可同时出现多项。`trend_ready=false` 时残差趋势数据不足。`unknown` 时补查记录。不要用心跳代替新样本。
+2. 按每个 `evidence` 项说明方程或端口、步号范围、均值与极值。`residual:` 数值是残差除以该方程阈值。`stagnation` 核对持续超限与平台，`oscillation` 核对反向次数和幅度，`divergence` 检查连续增长及原始错误。不得据此推断物理周期。原始曲线保留尖峰，显示平滑不能进入诊断。
+3. `false_convergence` 指只看残差会提前停算的风险。列出同一失败项连续次数和实际误差。守恒项可先触发，工程量漂移与极差须等稳定窗口完整。后续若恢复，注明风险解除。只有残差时拒绝判断此项。
+4. 查看 `diagnosis.memory.recommended_ids` 和 `status`，按原 Run 打开相关卡片。按[恢复规则](recovery.md)处理，诊断不改变验收门槛。研究目标不通过或步数耗尽时以最后的实际停止原因为准。
+
 ## 停止后
 
 重载并核对通量与目标量。到达预算上限记 `iteration_limit`，缺少证据记 `UNKNOWN`，遇非有限值按异常处理。调用 `flux_audit(run_dir=..., observed_metrics={})` 对照冻结规格，报告数值收敛、守恒与独立物理验证。机械裁决最多 `EVIDENCE-COMPLETE`，人工独立签发 `Physical PASS`。

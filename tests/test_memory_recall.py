@@ -140,6 +140,11 @@ class TestMemoryRecall(unittest.TestCase):
             self.assertIn('discretization-warmup-and-stat-conventions', stages['L3'])
             self.assertIn('convergence-and-conservation', stages['L3'])
             self.assertIn('convergence-and-conservation', stages['L4'])
+            self.assertIn('convergence-monitor-selection', stages['L1'])
+            for stage in ('L1', 'L3', 'L4'):
+                self.assertIn('residual-convergence-criteria', stages[stage])
+            for stage in ('L3', 'L4'):
+                self.assertIn('convergence-stability-window', stages[stage])
             self.assertIn('postprocessing-averaging', stages['L5'])
             self.assertEqual('PF-OUTLET-BACKFLOW-SPECIES' in stages['L3'], slug == 'tracer')
             for stage in ('L1', 'L3', 'L4'):

@@ -195,7 +195,10 @@ def evidence_check(store, spec):
                 replay = tracker.sample(row['last']['values'], row['fluxes'], row['age_s'], iteration=step)
                 if replay['observables'] != row.get('observables', {}):
                     raise ValueError('observable_replay_mismatch')
-                if cfg['monitor'].get('policy_version') == 2:
+                version = cfg['monitor'].get('policy_version')
+                if version == 3 and replay['diagnosis'] != row.get('diagnosis'):
+                    raise ValueError('diagnosis_replay_mismatch')
+                if version in (2, 3):
                     if any(replay.get(k) != row.get(k) for k in (
                             'stability', 'span_iterations', 'consecutive', 'residual_ratio', 'balanced', 'metrics')):
                         raise ValueError('convergence_replay_mismatch')

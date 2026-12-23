@@ -10,7 +10,7 @@ from .store import MemoryError, MemoryStore
 
 def summary_receipt(memory: dict) -> dict:
     return dict(stage=memory["stage"], status=memory["status"],
-                recommended_ids=[item["id"] for item in memory["items"]])
+                recommended_ids=[item["id"] for item in memory["items"] + memory.get("convergence", [])])
 
 
 def validate_decisions(cards: MemoryStore, entries: list[dict]) -> list[dict]:
@@ -61,6 +61,8 @@ def render_history(events: list[dict]) -> str:
             ref = "已返回摘要" if event["status"] == "ok" and d.get("recommended_ids") else "无可用摘要"
         if action in ("memory_incident", "memory_recovery"):
             ref = f"{event['status']} · {d['tx_id']}"
+            if d.get("signals"):
+                ref += f" · 第 {d['iteration']} 步 · {', '.join(d['signals'])}"
         if action == "memory_candidate":
             ref = f"{ref} {d['related_tx']} / {d['tx_id']}"
         if action == "memory_decision":

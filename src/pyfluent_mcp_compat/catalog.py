@@ -303,7 +303,7 @@ TOOL_CATALOG: tuple[ToolSpec, ...] = (
         "R",
         True,
         False,
-        "Read live solver state, residual monitors, and startup diagnostic classification.",
+        "Read worker and committed evidence. Check diagnosis.source, state, signals, evidence and memory IDs.",
         parameters=_flat_schema({"run_dir": {"type": "string"}}),
     ),
     ToolSpec(
@@ -327,7 +327,8 @@ TOOL_CATALOG: tuple[ToolSpec, ...] = (
         "R",
         True,
         False,
-        "Diagnose only. For stagnation, supply zero-based stage_index to inspect the frozen Worker recovery plan.",
+        "Review oscillation, false_convergence or divergence. Only stagnation can suggest a frozen Worker step "
+        "with stage_index (zero-based), a valid checkpoint and current_residual. Read-only.",
         parameters=_flat_schema(
             {
                 "run_dir": {"type": "string"},

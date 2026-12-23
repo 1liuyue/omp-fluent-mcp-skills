@@ -10,6 +10,7 @@ import sys
 from pathlib import Path
 from typing import Any, Sequence
 
+from omp_platform.convergence.diagnostics import monitor_diagnosis
 from omp_platform.geometry import audit_step_file, clean_step_non_ascii
 from omp_platform.memory import MemoryError, distill_candidate, resolve_default_memory_root
 from omp_platform.memory.context import open_memory
@@ -683,9 +684,16 @@ class OmpMcpServer:
                     if actual['last'] != stage['last'] or actual['stop'] != stage['stop']:
                         return {'status': 'error', 'error_code': 'stage_evidence_mismatch'}
                     stage.update(actual, count_source='transcript', transcript_sha256=sha256_file(path))
+            job = store.get_kv('solve_job') if store else None
+            stages = (observation or {}).get('stages') or []
+            batches = stages[-1].get('batches', []) if stages else []
+            if job and job.get('state') != 'completed':
+                diagnosis = dict(monitor_diagnosis(job.get('latest'), job_state=job['state']), source='worker_sample')
+            else:
+                diagnosis = dict(monitor_diagnosis(batches[-1] if batches else None), source='last_committed')
             return {
                 'last_committed': observation,
-                'solve_job': store.get_kv('solve_job') if store else None,
+                'solve_job': job, 'diagnosis': diagnosis,
                 "status": "ok",
                 "connected": self.backend.connected,
                 "state": self.backend.read_state() if self.backend.connected else None,
@@ -807,6 +815,8 @@ class OmpMcpServer:
             blocked = None
             if advice["next_step"] == "reconcile_out_of_band":
                 blocked = "unresolved_transaction"
+            elif symptom in ("oscillation", "false_convergence", "divergence") and not sm.halted:
+                blocked = "diagnostic_review_required"
             elif dec.action == "apply_single_variable_recovery":
                 if args.get("current_residual") is None:
                     blocked = "missing_current_residual"

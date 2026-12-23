@@ -402,6 +402,16 @@ class MemoryStore:
         scored.sort(key=lambda item: item[:3])
         return [item[-1] for item in scored[:max(int(top_k), 0)]]
 
+    def topic_summaries(self, topics, *, stage: str, context: str) -> list[dict]:
+        """Resolve known workflow topics through the same effective layers and scope as L1."""
+        scope = Query.parse(context)
+        hits = {}
+        for topic in topics:
+            card = self._effective_by_target.get("omp-public/" + topic)
+            if card and scope.compatible(card) and ("all" in card.stage or stage in card.stage):
+                hits[card.id] = dict(card.to_l0(), match_reasons=["workflow:" + topic])
+        return list(hits.values())
+
     def read_l2(self, card_id: str) -> dict[str, Any]:
         """Read full L2 card body (resolving explicit overrides if an overlay supersedes `card_id`)."""
         if card_id in self._effective_by_target:

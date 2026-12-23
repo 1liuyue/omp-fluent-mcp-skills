@@ -1,6 +1,6 @@
 ---
 id: omp-public/concepts/convergence-and-conservation
-aliases: [收敛判据, 质量守恒, 热量守恒, 能量守恒, 通量平衡, 假收敛, mass balance]
+aliases: [收敛判据, 质量守恒, 热量守恒, 能量守恒, 通量平衡, mass balance]
 kind: concept
 title: 如何联合判断收敛、质量守恒与能量平衡
 stage: [L3, L4]
@@ -34,10 +34,8 @@ $$
 
 ## 迭代与时间统计
 
-Fluent 2024 R2 稳态压力基求解在全局缩放、未额外归一化时，流动、湍流及独立组分默认 $10^{-3}$，能量默认 $10^{-6}$。局部缩放稳态各方程默认 $10^{-5}$。未缩放或额外归一化时逐方程确认，避免沿用其他工况的数值。参见[官方残差设置](https://ansyshelp.ansys.com/public/Views/Secured/corp/v242/en/flu_ug/flu_ug_sec_solve_monitor.html)。
-
-项目新增稳态监控默认跨至少 50 个实际迭代步，连续 3 批通过联合检查。入口至出口压差、出口温度或独立组分质量分数按任务选择。比较两窗均值漂移和后窗极差，切换数值设置后重新观察。以实际冻结规格为准，禁止为达标私自修改阈值。
+按[逐方程残差判据](residual-convergence-criteria.md)核对缩放与阈值，参照[监控量选取](../heuristics/convergence-monitor-selection.md)和[稳定窗口](../heuristics/convergence-stability-window.md)审查工程量。联合检查连续通过后再停止。若残差率先达标，检查[假收敛风险](../heuristics/false-convergence-diagnosis.md)。
 
 1. 检查[连续性残差](continuity-residual-scaling.md)及其他启用方程，核对残差定义、趋势和最终离散格式。
 2. 检查压降、流量、热流或浓度等目标量在事先约定窗口内的漂移和波动。检查绝对压力、质量分数和回流等物理合理性。
-3. 瞬态还需检查每步内迭代、时间步敏感性、初场影响和统计收敛。周期性问题按完整周期比较。
+3. [瞬态](transient-convergence.md)还需检查每步内迭代、时间步敏感性、初场影响和统计收敛。周期性问题按完整周期比较。

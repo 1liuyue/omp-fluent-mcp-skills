@@ -65,4 +65,18 @@ def recommend(context: MemoryContext, stage: str, *, top_k: int = 5) -> dict:
     tags, excluded = stage_tags(context, stage)
     items = context.cards.recall_l1(stage=stage, query=context.task, decision=context.decision, preferred_tags=tags,
                                     excluded_tags=excluded, top_k=top_k)
-    return dict(status="ok", stage=stage, project=context.project, items=items, advisory_only=True)
+    result = dict(status="ok", stage=stage, project=context.project, items=items, advisory_only=True)
+    if stage in ("L1", "L3", "L4") and (context.spec.get("physics") or context.spec.get("solution")):
+        transient = (context.spec.get("physics") or {}).get("time_mode") == "transient"
+        criteria = "concepts/transient-convergence" if transient else "concepts/residual-convergence-criteria"
+        topics = [criteria]
+        if stage == "L1":
+            topics.append("heuristics/convergence-monitor-selection")
+        elif not transient:
+            topics.append("heuristics/convergence-stability-window")
+        if stage == "L4":
+            topics.append("concepts/convergence-and-conservation")
+        hits = context.cards.topic_summaries(topics, stage=stage, context=context.task)
+        seen = {item["id"] for item in items}
+        result["convergence"] = [hit for hit in hits if hit["id"] not in seen][:max(0, top_k)]
+    return result

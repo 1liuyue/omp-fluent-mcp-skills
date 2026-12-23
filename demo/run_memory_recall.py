@@ -102,9 +102,10 @@ async def replay(root: Path) -> dict:
                 memory = response["memory"]
                 if memory["status"] != "ok" or memory["stage"] != f"L{number}" or not memory["items"]:
                     raise ValueError((slug, layer, memory))
-                if any("body" in item for item in memory["items"]):
+                summaries = memory["items"] + memory.get("convergence", [])
+                if any("body" in item for item in summaries):
                     raise ValueError("Summary leaked card body")
-                ids = [item["id"] for item in memory["items"]]
+                ids = [item["id"] for item in summaries]
                 # The explicit read below only checks that the first recommendation can be opened.
                 card = await call("memory_query", run_dir=str(run), mode="l2", card_id=ids[0])
                 if not card["card"]["body"] or card["card"]["id"] != ids[0]:

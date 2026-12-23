@@ -3,6 +3,8 @@ from collections import deque
 import math
 from statistics import fmean
 
+from .diagnostics import TrendWindow
+
 
 def _finite(x):
     return type(x) in (int, float) and math.isfinite(x)
@@ -15,6 +17,7 @@ class StabilityWindow:
         self.policy = policy
         self.tolerances = tolerances
         self.history = deque()
+        self.trends = TrendWindow(policy)
         self.streak = 0
 
     def observe(self, iteration, residuals, balances, values):
@@ -55,6 +58,7 @@ class StabilityWindow:
                       consecutive=0)
         if len(history) < minimum or actual < span:
             reasons.append('collecting_window')
+            result['diagnosis'] = self.trends.observe(iteration, ratios, values, result)
             return result
 
         middle = len(history) // 2
@@ -76,10 +80,14 @@ class StabilityWindow:
         scores = [r for _, r, _ in history]
         result.update(stable=stable, stability=checks, consecutive=self.streak,
                       previous_ratio=fmean(scores[:middle]), current_ratio=fmean(scores[middle:]))
+        diagnosis = result['diagnosis'] = self.trends.observe(iteration, ratios, values, result)
+        # Replay the historical recovery rule for older snapshots only.
+        plateau = (diagnosis['signals'] == ['stagnation'] and all(
+            'residual:' + k in diagnosis['evidence']['stagnation'] for k, v in ratios.items() if v == score))
         if self.streak >= cfg['consecutive']:
             result['decision'] = 'converged'
             reasons.append('all_checks_passed')
-        elif (cfg.get('recovery') and min(scores) > 1 and
+        elif (cfg.get('recovery') and (cfg.get('policy_version') != 3 or plateau) and min(scores) > 1 and
               result['current_ratio'] >= (1 - cfg.get('stagnation_drop', 0.)) * result['previous_ratio']):
             result['decision'] = 'recover'
             reasons.append('stagnation')

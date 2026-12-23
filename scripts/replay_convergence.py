@@ -1,14 +1,57 @@
 """Read-only comparison of the current steady defaults against archived single-stage Run batches."""
 import argparse
 import json
+import math
 from pathlib import Path
 
+from omp_platform.convergence.diagnostics import TrendWindow
 from omp_platform.jobs.convergence import Convergence
+from omp_platform.memory.incidents import recall_diagnosis
 from omp_platform.post import parse_fluent_trn
 from omp_platform.post.solve_evidence import verified_solution
 from omp_platform.security import resolve_confined_path
 from omp_platform.store import RunStore, sha256_file
 from omp_platform.tx.simulation_spec import normalize_project
+
+
+def scan_transcript(path, limits):
+    """Screen individual uninterrupted steady segments. No conservation or stop inference."""
+    if not isinstance(limits, dict) or not limits or any(
+            type(v) not in (int, float) or not math.isfinite(v) or v <= 0 for v in limits.values()):
+        raise ValueError('explicit_positive_residual_limits_required')
+    previous = tracker = episode = None
+    segments = ready = 0
+    incidents = []
+
+    def sample(record):
+        nonlocal previous, tracker, episode, segments, ready
+        step, values = record['iter'], record['values']
+        if (not values or not values.keys() <= limits.keys() or len(values) != len(record['columns'])
+                or min(values.values()) < 0):
+            raise ValueError('invalid_residual_columns_or_values')
+        if not previous or step != previous['iter'] + 1 or previous['columns'] != record['columns']:
+            tracker = TrendWindow(dict(window=2, min_span_iterations=50))
+            segments += 1
+            episode = None
+        ratios = {k: v / limits[k] for k, v in values.items()}
+        if not all(math.isfinite(x) for x in ratios.values()):
+            raise ValueError('nonfinite_ratio')
+        diagnosis = tracker.observe(step, ratios, {})
+        ready += int(diagnosis['trend_ready'])
+        episode = recall_diagnosis(None, diagnosis, episode)
+        if episode and episode['onset']:
+            incidents.append(dict(segment=segments, diagnosis=diagnosis, memory=episode))
+        previous = record
+
+    digest = sha256_file(path)
+    parsed = parse_fluent_trn(path, on_residual=sample)
+    if digest != sha256_file(path):
+        raise ValueError('changed_transcript')
+    invalid = bool(parsed['divergence_flags'])
+    return dict(sha256=digest, residual_only=True, assumed_limits=limits, segments=segments,
+                rows=parsed['residual_row_count'], ready_windows=ready, false_convergence='unknown',
+                status='divergence_flag' if invalid else 'screened' if ready else 'insufficient_history',
+                incidents=[] if invalid else incidents)
 
 
 def compare(run_dir):
@@ -38,6 +81,8 @@ def compare(run_dir):
     reset = False
     restarts = []
     later_failures = 0
+    episode = None
+    incidents = []
     for row in stage['batches']:
         transcript = resolve_confined_path(store.run_dir / row['transcript'], [store.run_dir], must_exist=True)
         if sha256_file(transcript) != row['sha256'] or row['initial_iteration'] != step or row['completed'] <= 0:
@@ -50,11 +95,16 @@ def compare(run_dir):
         if reset or row.get('window_reset'):
             # Preserve the historical settings trajectory. Never pool different control regimes.
             tracker = Convergence.from_spec(spec, 0)
+            episode = None
             candidate = None
             later_failures = 0
             restarts.append(step)
         reset = row['decision'] == 'recover'
         result = tracker.sample(row['last']['values'], row['fluxes'], row['age_s'], iteration=step)
+        episode = recall_diagnosis(store, result['diagnosis'], episode)
+        if episode and episode['onset']:
+            incidents.append(dict(diagnosis=result['diagnosis'], memory=episode,
+                                  historical_decision=row['decision'], metrics=result['metrics']))
         if result['residual_ratio'] <= 1 and first is None:
             first = dict(completed=step-start, metrics=result['metrics'], targets=result['observables'])
         if candidate and result['decision'] != 'converged':
@@ -69,10 +119,16 @@ def compare(run_dir):
     return dict(run_id=store.run_dir.name, snapshot_sha256=digest, evidence=evidence,
                 comparison_only=True, scaling_readback=receipt['methods'].get('residual_basis'),
                 tested_policy=tracker.policy, original_completed=stage['completed'], original_stop=stage['stop'],
-                window_restarts=restarts, first_residual_pass=first, candidate=candidate, last_sample=result)
+                window_restarts=restarts, first_residual_pass=first, candidate=candidate, last_sample=result,
+                incidents=incidents)
 
 
 if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('runs', nargs='+', type=Path)
-    print(json.dumps([compare(p) for p in parser.parse_args().runs], indent=2, allow_nan=False))
+    parser.add_argument('paths', nargs='+', type=Path)
+    parser.add_argument('--transcript-limits', type=json.loads,
+                        help='Screen steady .trn files only, with an explicit JSON map of equation limits')
+    args = parser.parse_args()
+    results = [compare(p) if args.transcript_limits is None else scan_transcript(p, args.transcript_limits)
+               for p in args.paths]
+    print(json.dumps(results, indent=2, allow_nan=False))

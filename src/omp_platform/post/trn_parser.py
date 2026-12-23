@@ -4,7 +4,7 @@ from __future__ import annotations
 import math
 import re
 from pathlib import Path
-from typing import Any
+from typing import Any, Callable
 
 _HEADER_RE = re.compile(r"^\s*iter\s+(.+?)\s+time/iter\s*$")
 _NUM_RE = re.compile(r"^[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?$")
@@ -25,7 +25,7 @@ _PATHOLOGY_PATTERNS: tuple[tuple[str, str], ...] = (
 )
 
 
-def parse_fluent_trn(trn_path: str | Path) -> dict[str, Any]:
+def parse_fluent_trn(trn_path: str | Path, *, on_residual: Callable[[dict], None] | None = None) -> dict[str, Any]:
     """Parse a Fluent `.trn` transcript into structured residual, mass flux, pathology, and divergence evidence.
 
     Distinguishes coupled multi-equation residual rows (including 3-column 2D laminar
@@ -98,6 +98,8 @@ def parse_fluent_trn(trn_path: str | Path) -> dict[str, Any]:
                         else:
                             residual_row_count += 1
                             record = {"iter": iter_no, "columns": list(current_cols), "values": vals}
+                            if on_residual:
+                                on_residual(record)
                             col_set = {c.lower() for c in current_cols}
                             is_coupled = len(current_cols) >= 4 or (
                                 len(current_cols) >= 3 and bool(col_set & _COUPLED_FLOW_COLS)

@@ -17,7 +17,7 @@ class Convergence:
     def __init__(self, policy, settings):
         criteria = settings.get('residual_criteria', {})
         if 'policy_version' in policy:
-            if policy['policy_version'] != 2 or criteria != policy['residual_limits']:
+            if policy['policy_version'] not in (2, 3) or criteria != policy['residual_limits']:
                 raise ValueError('inconsistent_frozen_residual_policy')
             self.policy = policy
         else:

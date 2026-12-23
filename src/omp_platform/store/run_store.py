@@ -393,12 +393,19 @@ class RunStore:
             rows = conn.execute("""
                 SELECT seq,utc,action,status,detail_json FROM events
                 WHERE action IN ('set_workflow_phase','memory_recommend','memory_decision',
-                                 'memory_candidate','memory_incident','memory_recovery') ORDER BY seq
+                                 'memory_candidate','memory_incident','memory_recovery')
+                   OR (action='sample' AND json_extract(detail_json,'$.diagnostic_memory.onset')=1)
+                ORDER BY seq
             """).fetchall()
         result = []
         for row in rows:
             detail = json.loads(row["detail_json"])
             action = row["action"]
+            if action == "sample":
+                detail = dict(detail["diagnostic_memory"], tx_id=detail["tx_id"])
+                result.append(dict(seq=row["seq"], utc=row["utc"], action="memory_incident",
+                                   status=detail["status"], detail=detail))
+                continue
             if action == "set_workflow_phase":
                 if not detail.get("memory"):
                     continue

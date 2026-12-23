@@ -17,6 +17,8 @@
 4. 无命中时如实说明，必要时改用具体物理量补查。`unavailable` 时报告错误码，校对目录和覆盖链，不得静默改查公共层。遇快照缺失或篡改时停止相关操作并按主技能排查。缺测记 `UNKNOWN`，不得用记忆值代填。
 5. 对报错先脱敏，再调 `memory_query(mode="pitfalls", run_dir=..., error_text=...)` 核对最相关的 1–2 条。仍按恢复与授权规则执行。已复核的通用经验经 `distill_pitfall` 写入 `memory/candidates/` 隔离区，由人工复核后再晋级。
 
+L1、L3 和 L4 同时查看 `memory.convergence` 的附加摘要。求解时从 `solve_monitor.diagnosis.memory` 读取自动召回编号，按 `iteration` 对齐首次告警，再核对当前批次数值。连续同类信号只留一条异常推荐。离线重放得到的建议与原始 `history` 分开列出。
+
 ## 查找、记录与复核
 
 - 默认 `ranking="hybrid"`，由本机关键词和稀疏向量共同排序。专业术语精查可选 `lexical`，换用口语查漏可选 `vector`。仍需指定原工况和仿真阶段。相似度是检索分值，不能当作物理可信度。

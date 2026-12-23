@@ -37,6 +37,8 @@ $$
 
 ## 残差长期偏高时
 
+先按[残差判据](residual-convergence-criteria.md)确认阈值，再对照[停滞](../heuristics/residual-stagnation-diagnosis.md)和[振荡](../heuristics/residual-oscillation-diagnosis.md)的分窗证据。仅凭连续性曲线无法判定假收敛。
+
 先核对监控设置和原始记录，再查看[全域守恒与工程监控量](convergence-and-conservation.md)。若可读取单元质量失衡场，定位高值区与差网格、回流边界或剪切层的关系。排查入口湍流、松弛、耦合和高阶离散振荡。持续周期性波动时评估稳态假设。调整前按[恢复规则](../heuristics/divergence-recovery-matrix.md)核对计划与授权。
 
 依据 [Fluent 2024 R2 用户指南第 36.15 节，式 36–30 至 36–32](https://ansyshelp.ansys.com/public/Views/Secured/corp/v242/en/flu_ug/flu_ug_sec_solve_monitor.html)。

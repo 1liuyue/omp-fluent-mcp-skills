@@ -30,7 +30,7 @@
 | --- | --- |
 | **前置核算与立项** | 自动读取图纸/工况表，核算流速、雷诺数 $Re$、马赫数 $Ma$ 与近壁首层高度 $h_0$，归档原始资料并冻结不可篡改的仿真规格（`CaseSpecIR v2`）。 |
 | **流体域建模与三选一网格** | 支持 FreeCAD 流体域提取与双签核；在 Fluent Watertight、Gmsh 转多面体、外部米制网格三种正交路线间自动选型，并执行负体积与正交质量硬门禁。 |
-| **受控求解与后台托管** | 预览方案、独立批准后，由后台 Worker 执行。AI 按方程选择残差标准，同时检查守恒、压降、温度或浓度的变化，说明[何时停止及为什么继续](docs/usage/convergence.md)。 |
+| **受控求解与后台托管** | 预览方案、独立批准后，由后台 Worker 执行。AI 按方程选择残差标准，同时检查守恒、压降、温度或浓度的变化，说明[何时停止及为什么继续](docs/usage/convergence.md)。出现停滞、振荡或假收敛风险时，自动查找排查建议并给出[触发步号与实测依据](demo/convergence-diagnostics.md)。 |
 | **多工况与网格验证** | 一键预览并编排三网格无关性研究（GCI）与多负荷 Sobol 参数筛选，自动保留失败点与未收敛点，明确区分网格误差与迭代波动。 |
 | **零许可离线复核** | 无需启动 Fluent 或消耗许可，直接对第三方交付的 `.cas.h5`/`.dat.h5` 执行文件配对、分片合并读场、守恒复算与测点误差对账。 |
 | **期刊级出图与报告同步** | 按单栏/双栏印刷尺寸生成平滑云图与原始面值对照图，输出可选中文字的矢量 PDF、600 dpi PNG、完整图注与带 SHA-256 校验的自动同步报告。 |
@@ -42,7 +42,7 @@ OMP Fluent 采用**“六层纯注解 MCP 工具面 + 冻结规格与 Saga 事�
 ```mermaid
 flowchart LR
     U["用户（自然语言）<br/>提供图纸 / 工况 / 问题"] --> S["Skills 技能编排<br/>4 大用户技能 + 14 专项模块"]
-    S <--> M["渐进式记忆库 memory/<br/>61 张工程卡 · 按阶段推荐"]
+    S <--> M["渐进式记忆库 memory/<br/>68 张工程卡 · 按阶段推荐"]
     S --> T["L0–L5 分层 MCP（29 工具）<br/>100% 纯注解 · 越层/越权阻断"]
     T --> G["带外人工批准 Permission Grant<br/>SQLite 台账 + Saga 事务防断电"]
     G --> W["隔离后台 Worker / 离线引擎<br/>Fluent 24.2 SP0 · FreeCAD · PyVista"]
@@ -73,7 +73,7 @@ flowchart LR
 | **1. 安装指南** | **无需手动敲命令**——分三步把 Prompt 发给 AI，自动完成独立环境安装、MCP 工具接入与本机 Fluent 体检。 | [进入安装指南 →](docs/getting-started/README.md) |
 | **2. 使用指南** | 面向工程用户的自然语言闭环手册：立项冻结、关键节点独立批准、后台求解监控、异常续算与论文出图。 | [进入使用指南 →](docs/usage/README.md) |
 | **3. 通用 Prompt 库** | 按仿真全流程分类的实战 Prompt，**置顶展示「烟囱流场与示踪剂稀释法完整流场仿真 Prompt」**（不含 Demo 提示词）。 | [进入通用 Prompt 库 →](docs/prompts/README.md) |
-| **4. 记忆库** | 收录 **61 张**公共工程记忆卡（26 张规范卡 + 35 张踩坑卡），可直接问[网格达到什么标准才能转入求解](memory/contracts/mesh-to-solve.md)，也可按阶段获取建议。 | [进入记忆库 →](memory/README.md) |
+| **4. 记忆库** | 收录 **68 张**公共工程记忆卡（33 张规范卡 + 35 张踩坑卡），可直接问[网格达到什么标准才能转入求解](memory/contracts/mesh-to-solve.md)，也可按阶段获取建议。 | [进入记忆库 →](memory/README.md) |
 | **5. Demo 演示** | 展示离线 6 案、公开实机基准、多工况对比图与论文样稿；**全部 Demo 专属提示词集中存放于此**。 | [进入 Demo 演示 →](demo/README.md) |
 | **6. Skills 技能** | 详细介绍 `fluent-sim-flow`、`fluent-data-offline`、`journal-figure`、`ansys-license-recovery` 四大技能及使用指南。 | [进入 Skills 技能 →](docs/skills/README.md) |
 

@@ -8,10 +8,19 @@ from ..recovery import HARD_BOUNDARY_REASONS
 from ..store import RunStore
 from .context import open_memory
 from .store import resolve_default_memory_root
+from .history import summary_receipt
+
+SIGNAL_TOPICS = {
+    "stagnation": "heuristics/residual-stagnation-diagnosis",
+    "oscillation": "heuristics/residual-oscillation-diagnosis",
+    "false_convergence": "heuristics/false-convergence-diagnosis",
+    "divergence": "heuristics/divergence-recovery-matrix",
+}
 
 
 def incident_advice(store: RunStore | None, symptom: str, *, stage: str = "L3", error_code: str = "",
-                    root: Path | None = None, allowed_roots=None, in_worker: bool = False) -> dict:
+                    root: Path | None = None, allowed_roots=None, in_worker: bool = False,
+                    signals: tuple[str, ...] = ()) -> dict:
     """Look up a diagnostic without recording the error, matching regex or card body."""
     base = dict(stage=stage, advisory_only=True)
     try:
@@ -19,14 +28,15 @@ def incident_advice(store: RunStore | None, symptom: str, *, stage: str = "L3", 
         stop = (symptom in HARD_BOUNDARY_REASONS or error_code in HARD_BOUNDARY_REASONS
                 or bool(store and (store.get_recovery_state() or {}).get("halted")))
         hits = scope.cards.recall_pitfalls(error_text=symptom[:4096], error_code=error_code, context=scope.task)
-        items = []
+        topics = [SIGNAL_TOPICS[k] for k in (signals or (symptom,)) if k in SIGNAL_TOPICS]
+        items = scope.cards.topic_summaries(topics, stage=stage, context=scope.task)
         for hit in hits:
             card = scope.cards.read_l2(hit["id"])
             if stage in card["stage"] or "all" in card["stage"]:
                 items.append({k: hit[k] for k in ("id", "title", "summary", "layer", "severity")})
         if stage == "L3":
             rules = scope.cards.recall_l1(stage=stage, tags=["recovery"], context=scope.task, top_k=1)
-            items.extend(rules)
+            items.extend(rule for rule in rules if not any(i["id"] == rule["id"] for i in items))
         if symptom in {"negative_cell_volume", "mesh_topology_corrupt"}:
             items.extend(scope.cards.recall_l1(stage="L2", tags=["orthogonal-quality"], top_k=1))
         if store and not in_worker and store.has_unresolved_transactions():
@@ -34,11 +44,23 @@ def incident_advice(store: RunStore | None, symptom: str, *, stage: str = "L3", 
         elif stop:
             route = "halt"
         else:
-            route = "check_frozen_policy" if stage == "L3" and symptom == "stagnation" else "review"
+            route = "check_frozen_policy" if stage == "L3" and symptom == "stagnation" and len(signals) <= 1 else "review"
         return dict(**base, status="ok", items=items, next_step=route)
     except (OSError, ValueError, RuntimeError, TypeError, KeyError, sqlite3.Error) as exc:
         return dict(**base, status="unavailable", items=[], next_step="review",
                     error_code=getattr(exc, "code", "memory_context_unavailable"))
+
+
+def recall_diagnosis(store, diagnosis, previous=None, *, in_worker=False):
+    """One lookup per continuous episode. Historical replay has no solver action."""
+    signals = tuple(diagnosis["signals"])
+    if not signals:
+        return None
+    if previous and signals == tuple(previous["signals"]):
+        return dict(previous, onset=False)
+    advice = incident_advice(store, signals[0], signals=signals, in_worker=in_worker)
+    return dict(summary_receipt(advice), signals=list(signals), onset=True,
+                iteration=diagnosis["iteration"], advisory_only=True)
 
 
 def frozen_step(store: RunStore, index: int, attempt: int) -> dict | None:

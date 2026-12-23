@@ -103,7 +103,7 @@ class Monitor(_Strict):
     max_sample_age_s: int = Field(default=60, gt=0)
     resample_attempts: int = Field(default=2, ge=0, le=5)
     segment_batches: int = Field(default=10, gt=0)
-    stagnation_drop: float = Field(default=0., ge=0., le=.1)
+    stagnation_drop: float = Field(default=.02, ge=0., le=.1)
     observables: dict[str, Observable] = Field(default_factory=dict)
     recovery: list[dict[Literal['urf_momentum', 'urf_pressure'], float]] = Field(default_factory=list, max_length=3)
 
@@ -296,7 +296,7 @@ class SimulationSpec(_Strict):
                     if stage.monitor.recovery and self.solution.coupling not in ('SIMPLE', 'SIMPLEC'):
                         raise ValueError('relaxation recovery requires a segregated flow scheme')
                     monitor = frozen['monitor']
-                    monitor.update(policy_version=2, residual_limits=criteria.copy(), residual_sources=sources.copy())
+                    monitor.update(policy_version=3, residual_limits=criteria.copy(), residual_sources=sources.copy())
                     targets = stage.monitor.observables or {
                         name: Observable.model_validate(obs) for name, obs in
                         suggested_observables(self.boundaries, self.physics.energy, species).items()}

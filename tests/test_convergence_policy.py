@@ -9,6 +9,7 @@ from unittest.mock import Mock, patch
 
 from demo.tier_b_inputs import prepare_project
 from omp_platform.jobs.convergence import Convergence
+from omp_platform.memory.incidents import recall_diagnosis
 from omp_platform.tx import compile_transaction_plan
 from omp_platform.tx.simulation_spec import normalize_project
 from pyfluent_mcp_compat.backends import monitored
@@ -198,7 +199,20 @@ class MeasuredWindow(unittest.TestCase):
                                          iteration=row['last']['iter'])
             self.assertEqual(replay['decision'], row['decision'])
             self.assertEqual(replay['reasons'], row['reasons'])
+            self.assertEqual(replay['diagnosis'], row['diagnosis'])
         self.assertEqual(row['reasons'], ['all_checks_passed'])
+
+    def test_worker_recalls_without_a_recovery_plan_or_repeated_advice(self):
+        self.residuals['continuity'] = .02
+        with (patch.object(monitored, 'recall_diagnosis',
+                           side_effect=lambda _, d, prev, **kw: recall_diagnosis(None, d, prev, **kw)),
+              patch.object(monitored, '_adjust') as adjust):
+            stage = self.run_batches(75)
+        adjust.assert_not_called()
+        receipts = [r['diagnostic_memory'] for r in stage['batches'] if 'diagnostic_memory' in r]
+        self.assertEqual([r['iteration'] for r in receipts if r['onset']], [55])
+        self.assertIn('residual-stagnation-diagnosis', receipts[-1]['recommended_ids'][0])
+        self.assertEqual(stage['stop'], 'iteration_limit')
 
     def test_native_convergence_cannot_override_actual_span_or_budget(self):
         stage = self.run_batches(40)

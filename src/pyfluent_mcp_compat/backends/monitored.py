@@ -7,7 +7,7 @@ import time
 
 from omp_platform.jobs.convergence import Convergence
 from omp_platform.memory.history import summary_receipt
-from omp_platform.memory.incidents import frozen_step, incident_advice
+from omp_platform.memory.incidents import frozen_step, incident_advice, recall_diagnosis
 from omp_platform.post.study_metrics import native_window
 from omp_platform.recovery import RecoveryStateMachine
 from omp_platform.store import sha256_file, utc_now
@@ -116,6 +116,7 @@ def _batches(backend, session, params, settings, index, guard, methods, stages, 
         checkpoint = backend.checkpoint(f'{guard.tx_id}-stage-{index}')
     left = history[-1]['remaining'] if history else params['iterations']
     trial = None
+    episode = None
     segment_start = len(history)
 
     def verify_end():
@@ -155,6 +156,9 @@ def _batches(backend, session, params, settings, index, guard, methods, stages, 
                    utc=utc_now(), checkpoint=checkpoint, tx_id=guard.tx_id,
                    transcript=transcript.relative_to(store.run_dir).as_posix(), sha256=sha256_file(transcript))
         reset = False
+        episode = recall_diagnosis(store, row['diagnosis'], episode, in_worker=True)
+        if episode:
+            row['diagnostic_memory'] = episode
         if trial:
             trial['ratios'].append(row['residual_ratio'])
             if len(trial['ratios']) == policy['window'] or not left:
@@ -200,18 +204,19 @@ def _batches(backend, session, params, settings, index, guard, methods, stages, 
                 raise ValueError('insufficient_recovery_trial_budget')
             if journal:
                 journal.begin({'recovery_stage':index, 'before':row['current_ratio']})
-            hints = incident_advice(store, 'stagnation', in_worker=True)
+            hints = episode or summary_receipt(incident_advice(store, 'stagnation', in_worker=True))
             checkpoint = _adjust(backend, guard, row['current_ratio'], policy, stage_index=index)
             changes = policy['recovery'][store.get_recovery_state()['attempts']-1]
             methods.setdefault('recoveries', []).append(dict(change=changes, stage=index, batch=len(history),
                                                               checkpoint=checkpoint, tx_id=guard.tx_id,
-                                                              memory=summary_receipt(hints)))
+                                                              memory=hints))
             verify_settings(session, settings, methods, f'stage_{index}_recovery')
             if journal:
                 journal.commit(dict(stage=index, methods=methods, stages=stages, batches=[],
                                     last_iteration=row['last']['iter']), restartable=False)
             trial = dict(before=row['current_ratio'], ref=checkpoint, ratios=[])
             controller = Convergence(policy, settings)
+            episode = None
     return {'completed':params['iterations']-left, 'initial_iteration':history[0]['initial_iteration'],
             'last':history[-1]['last'], 'batches':history,
             'stop':'converged' if history[-1]['decision']=='converged' else 'iteration_limit',
