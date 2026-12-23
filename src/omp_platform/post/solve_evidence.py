@@ -172,17 +172,13 @@ def evidence_check(store, spec):
         if not ports or not all(p['matches'] for p in ports.values()):
             raise ValueError('surface_integral_mismatch')
         result['stages'] = []
-        for stage, cfg in zip(receipt['stages'], spec['solution']['stages'], strict=True):
+        for index, (stage, cfg) in enumerate(zip(receipt['stages'], spec['solution']['stages'], strict=True)):
             result['stages'].append({'completed':stage['completed'], 'stop':stage['stop'], 'last':stage['last']})
             batches = stage.get('batches', [])
             if stage['stop'] != 'converged' or not cfg.get('monitor') or not batches:
                 raise ValueError('no_monitored_convergence')
             from ..jobs.convergence import Convergence
-            settings = {'conditions': {spec['bindings'][k]['zone']:bc for k,bc in spec['boundaries'].items()},
-                        'physics':spec['physics'], 'material':spec['fluid'], 'tolerances':spec['tolerances'],
-                        'roles':{role:b['zone'] for role,b in spec['bindings'].items()},
-                        'residual_criteria':spec['solution']['residual_criteria']}
-            tracker = Convergence(cfg['monitor'], settings)
+            tracker = Convergence.from_spec(spec, index)
             step = stage['initial_iteration']
             point = spec.get('study_point', {})
             gated = 'iteration_window' in point and stage is receipt['stages'][-1]
@@ -193,10 +189,16 @@ def evidence_check(store, spec):
                     raise ValueError('batch_evidence_mismatch')
                 step += row['completed']
                 if row.get('window_reset'):
-                    tracker = Convergence(cfg['monitor'], settings)
-                replay = tracker.sample(row['last']['values'], row['fluxes'], row['age_s'])
+                    tracker = Convergence.from_spec(spec, index)
+                if type(row['completed']) is not int or row['completed'] <= 0:
+                    raise ValueError('invalid_batch_progress')
+                replay = tracker.sample(row['last']['values'], row['fluxes'], row['age_s'], iteration=step)
                 if replay['observables'] != row.get('observables', {}):
                     raise ValueError('observable_replay_mismatch')
+                if cfg['monitor'].get('policy_version') == 2:
+                    if any(replay.get(k) != row.get(k) for k in (
+                            'stability', 'span_iterations', 'consecutive', 'residual_ratio', 'balanced', 'metrics')):
+                        raise ValueError('convergence_replay_mismatch')
                 decision = replay['decision']
                 history.append(row)
                 if gated and 'native_window' in row:
@@ -216,7 +218,7 @@ def evidence_check(store, spec):
                 if decision != row['decision'] or step != row['last']['iter']:
                     raise ValueError('batch_replay_mismatch')
                 if decision == 'recover':
-                    tracker = Convergence(cfg['monitor'], settings)
+                    tracker = Convergence.from_spec(spec, index)
             if decision != 'converged' or step != stage['last']['iter'] or step-stage['initial_iteration'] > cfg['iterations']:
                 raise ValueError('invalid_stage_end')
         if gated:

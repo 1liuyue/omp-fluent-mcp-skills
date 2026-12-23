@@ -1,5 +1,7 @@
 # Demo 演示中心：先看真实效果，再一键体验
 
+[查看稳态收敛回放](convergence-replay.md)，了解为什么残差已达标的仿真还需要观察温度或浓度。
+
 [中文首页](../README.zh-CN.md) · [安装指南](../docs/getting-started/README.md) · [使用指南](../docs/usage/README.md) · [通用 Prompt 库](../docs/prompts/README.md) · [记忆库](../memory/README.md) · [Skills 技能](../docs/skills/README.md)
 
 这里集中展示 OMP Fluent 的**真实离线与实机演示结果**，以及**所有与 Demo 相关的专属提示词**（与[通用 Prompt 库](../docs/prompts/README.md)严格分离）。

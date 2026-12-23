@@ -46,7 +46,8 @@ def revise(spec, revision):
     for stage in solution['stages']:
         if 'baseline_discretization' in revision:
             stage['discretization'] = dict(revision['baseline_discretization'])
-        for fields in (stage['monitor']['residual_limits'], stage.get('discretization',{}),
+        for fields in ((stage.get('monitor') or {}).get('residual_limits',{}),
+                       (stage.get('monitor') or {}).get('residual_sources',{}), stage.get('discretization',{}),
                        stage.get('equations',{}), solution.get('residual_criteria',{})):
             if old in fields:
                 fields[new] = fields.pop(old)

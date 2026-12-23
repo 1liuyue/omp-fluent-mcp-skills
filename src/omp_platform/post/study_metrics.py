@@ -82,6 +82,7 @@ def gate_checkpoint(root, label, spec, history):
     window = row['objective_window'] = objective_window(history,point)
     if row['decision']=='converged' and not window['ready']:
         row['decision'] = 'continue'
+        row['reasons'] = ['study_objective_window'] + ([] if row.get('remaining') else ['iteration_limit'])
 
 
 def native_values(spec, fluxes):

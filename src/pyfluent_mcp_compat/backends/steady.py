@@ -122,14 +122,39 @@ def configure_flow(session, settings, *, write):
 
 def numerics(session, params):
     sol = session.settings.solution
+    basis = None
+    if 'residual_scaling' in params:
+        basis = dict(scaling=params['residual_scaling'], normalize=params['normalize_residuals'])
+        # Never reinterpret an imported case's normalization history by changing its scaling.
+        verify_residual_basis(sol.monitor.residual.options.get_state(), basis)
     if 'coupling' in params:
         _setting(sol.methods.p_v_coupling.flow_scheme, params['coupling'], True, 'coupling')
     for name, criterion in params['residual_criteria'].items():
         _setting(sol.monitor.residual.equations[name].absolute_criteria, criterion, True, name)
-    return read_controls(session)
+    return read_controls(session, basis)
 
 
-def read_controls(session):
+def verify_residual_basis(options, expected):
+    values = options.get('residual_values', {})
+    scale = values.get('scale_residuals')
+    local = values.get('compute_local_scale')
+    if scale is False:
+        scaling = 'unscaled'
+    elif scale is True and local is False:
+        scaling = 'global'
+    elif scale is True and local is True:
+        scaling = values.get('reporting_option')
+    else:
+        raise ValueError('missing_residual_scaling')
+    _same('residual scaling', expected['scaling'], scaling)
+    _same('residual normalization', expected['normalize'], options.get('normalize'))
+    _same('residual criterion', 'absolute', options.get('criterion_type'))
+    _same('residual transcript', True, options.get('print'))
+    return dict(scaling=scaling, normalize=options['normalize'], criterion=options['criterion_type'],
+                compute_local_scale=local, print=options['print'])
+
+
+def read_controls(session, basis=None):
     sol = session.settings.solution
     relaxation = {}
     for name in ('p_v_controls', 'relaxation_factor', 'under_relaxation', 'pseudo_time_explicit_relaxation_factor'):
@@ -139,7 +164,9 @@ def read_controls(session):
     if not relaxation:
         raise ValueError('No applicable relaxation controls available')
     criteria = sol.monitor.residual.equations.get_state()
-    return {'coupling': sol.methods.p_v_coupling.flow_scheme.get_state(),
+    return {**({'residual_basis': verify_residual_basis(sol.monitor.residual.options.get_state(), basis)}
+               if basis else {}),
+            'coupling': sol.methods.p_v_coupling.flow_scheme.get_state(),
             'equations': sol.controls.equations.get_state(),
             'discretization': sol.methods.discretization_scheme.get_state(), 'relaxation': relaxation,
             'residual_criteria': criteria}
@@ -149,7 +176,9 @@ def verify_settings(session, settings, methods, phase, *, params=None, final=Fal
     """Pin applicable implicit defaults after setup; only declared stage/URF deltas are allowed."""
     from copy import deepcopy
     configure_flow(session, settings, write=False)
-    observed = read_controls(session)
+    observed = read_controls(session, settings.get('residual_basis'))
+    if 'residual_basis' in settings:
+        verify_residual_criteria(observed['residual_criteria'], settings['residual_criteria'])
     species = settings['material'].get('species')
     visc = session.settings.setup.models.viscous
     model = settings['physics']['turbulence']
@@ -175,6 +204,16 @@ def verify_settings(session, settings, methods, phase, *, params=None, final=Fal
     check_controls(expected, observed, methods, phase, params, final)
     audits.append(dict(phase=phase, controls=observed, physics=settings['physics'], material=settings['material'],
                        boundary_roles=sorted(settings['conditions'])))
+
+
+def verify_residual_criteria(observed, expected):
+    for name, limit in expected.items():
+        row = observed.get(name, {})
+        for key in ('monitor', 'check_convergence'):
+            _same(name + '.' + key, True, row.get(key))
+        value = row.get('absolute_criteria')
+        if type(value) not in (float, int) or not math.isclose(limit, value, rel_tol=1e-12):
+            raise ValueError(f'{name}.absolute_criteria: expected {limit}, observed {value}')
 
 
 def check_controls(expected, observed, methods, phase, params, final):

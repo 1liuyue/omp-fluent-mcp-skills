@@ -31,6 +31,8 @@
 
 ### Architecture Highlights
 
+New monitored steady runs use equation-specific Fluent defaults, signed flux balances and rolling windows for pressure drop, outlet temperature or species fractions. [How stopping decisions work](docs/usage/convergence.md) · [Offline replay](demo/convergence-replay.md)
+
 1. **L0–L5 Layered MCP Surface (29 Annotation-Pure Tools)**: Separates read-only inspection from state-mutating actions across `env → frame → mesh → solve → post → deliver`.
 2. **SQLite RunStore & Saga Transactions**: Persists every run snapshot, checkpoint, and transaction state; freezes writes automatically on `unknown-interrupted`.
 3. **Engineering memory across six stages**. Environment checks, run creation and stage changes return relevant summaries from 61 public cards and scoped user or project rules. Local hybrid retrieval combines lexical matching with sparse vectors. Diagnostics surface relevant pitfalls. Reports distinguish recommendations from declared decisions and quarantine evidence-backed recovery lessons for human review. [Compare flow-only and tracer runs](demo/memory-recall.md).

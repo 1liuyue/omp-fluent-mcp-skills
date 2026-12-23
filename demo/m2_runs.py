@@ -21,7 +21,6 @@ def prepare(root):
         path = project / 'project.json'
         spec = json.loads(path.read_bytes())
         thermal = spec['source']['dimension'] == 2
-        limits = dict.fromkeys(['continuity', 'x-velocity', 'y-velocity'], 1e-6 if thermal else .001)
         if thermal:
             spec['physics']['energy'] = True
             spec['materials']['working'].update(specific_heat_j_kg_k=1000., thermal_conductivity_w_m_k=.02)
@@ -29,14 +28,10 @@ def prepare(root):
                 bc.update(heat_flux_w_m2=1.) if bc['kind'] == 'wall' else bc.update(temperature_k=300.)
             spec['acceptance']['energy_balance_rel_tol'] = .01
             spec['figures'] = ['contour_2d']
-            spec['solution']['residual_criteria']['energy'] = 1e-10
-            limits = spec['solution']['residual_criteria']
         else:
-            limits.update({'z-velocity': .001, 'k': .001, 'omega': .001, 'h2o': .001, 'o2': .001})
             spec['acceptance']['species_absolute_tol_kg_s'] = 1e-12
             spec['figures'] = ['geometry_locator_sections', 'multi_branch_shared_colorbar', 'boundary_layer_yplus_panel']
-        spec['solution']['stages'][0]['monitor'] = dict(batch_iterations=10, window=2, consecutive=2,
-            absolute_tol_kg_s=1e-10, relative_tol=.001, residual_limits=limits, max_sample_age_s=60)
+        spec['solution']['stages'][0]['monitor'] = dict(batch_iterations=10, window=3)
         spec['resources'].update(max_wall_seconds=900, min_free_disk_gb=1.)
         spec['origin'] = 'M2 regression: supersedes baseline thermal conditions; SP0 defaults except declared settings'
         path.write_text(json.dumps(spec, indent=2), encoding='utf-8')

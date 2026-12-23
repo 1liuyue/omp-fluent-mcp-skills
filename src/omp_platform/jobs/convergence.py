@@ -1,34 +1,50 @@
-"""Decisions over successive measured batches of one fixed equation set."""
-from collections import deque
-import math
-from statistics import fmean
-
+"""Map signed port samples into the shared convergence window."""
+from omp_platform.convergence.window import StabilityWindow
 from omp_platform.post.solve_evidence import conservation_metrics
+from omp_platform.tx.case_spec_ir import is_finite_number
 
 
 class Convergence:
+    @classmethod
+    def from_spec(cls, spec, index):
+        solution = spec['solution']
+        roles = {role: b['zone'] for role, b in spec['bindings'].items()}
+        return cls(solution['stages'][index]['monitor'], {
+            'conditions': {roles[k]: bc for k, bc in spec['boundaries'].items()},
+            'physics': spec['physics'], 'material': spec['fluid'], 'tolerances': spec['tolerances'],
+            'roles': roles, 'residual_criteria': solution['residual_criteria']})
+
     def __init__(self, policy, settings):
         criteria = settings.get('residual_criteria', {})
-        self.policy = {**policy, 'residual_limits': {k: min(v, criteria.get(k, v))
-                                                     for k,v in policy['residual_limits'].items()}}
+        if 'policy_version' in policy:
+            if policy['policy_version'] != 2 or criteria != policy['residual_limits']:
+                raise ValueError('inconsistent_frozen_residual_policy')
+            self.policy = policy
+        else:
+            # Existing unversioned receipts must replay under the original stricter-of-two rule.
+            limits = {k: min(v, criteria.get(k, v)) for k, v in policy['residual_limits'].items()}
+            self.policy = dict(policy, residual_limits=limits)
+            self.policy.pop('min_span_iterations', None)
         self.spec = {'boundaries': settings['conditions'], 'bindings': {z: {'zone': z} for z in settings['conditions']},
                      'physics': settings['physics'], 'fluid': settings['material']}
         self.tolerances = settings['tolerances']
-        self.observables = {name: (settings['roles'][obs['role']], obs)
-                            for name, obs in policy.get('observables', {}).items()}
-        self.history = deque(maxlen=2 * policy['window'])
-        self.streak = 0
+        self.roles = settings.get('roles', {})
+        self.observables = policy.get('observables', {})
+        monitored = {'mass_flow:' + z: (policy['absolute_tol_kg_s'], policy['relative_tol'])
+                     for z, bc in settings['conditions'].items() if bc['kind'] not in ('symmetry', 'wall')}
+        monitored.update({'target:' + name: (obs['absolute_tol'], obs['relative_tol'])
+                          for name, obs in self.observables.items()})
+        self.window = StabilityWindow(self.policy, monitored)
 
-    def sample(self, residuals, fluxes, age_s):
-        cfg = self.policy
-        limits = cfg['residual_limits']
-        if set(residuals) != set(limits) or not 0 <= age_s <= cfg['max_sample_age_s']:
+    def sample(self, residuals, fluxes, age_s, *, iteration=None):
+        if not is_finite_number(age_s) or not 0 <= age_s <= self.policy['max_sample_age_s']:
             raise ValueError('missing_or_stale_residuals')
-        if any(not math.isfinite(x) or x < 0 for x in residuals.values()):
-            raise ValueError('nan_or_inf')
-        score = max(residuals[k] / limit for k, limit in limits.items())
+        if iteration is None:
+            if 'policy_version' in self.policy:
+                raise ValueError('missing_iteration')
+            iteration = self.window.history[-1][0] + 1 if self.window.history else 1
         metrics = conservation_metrics(self.spec, fluxes)
-        valid = True
+        balances = {}
         for name, value in metrics.items():
             if name.startswith('species:'):
                 if value is None and 'species_absolute_tol_kg_s' in self.tolerances:
@@ -40,39 +56,20 @@ class Convergence:
                 key = name.removesuffix('err') + 'tol'
             if value is None or key not in self.tolerances:
                 raise ValueError(f'missing_balance_evidence:{name}')
-            valid &= value <= self.tolerances[key]
-        rates = {z: v['mass_flow_kg_s'] for z, v in fluxes.items() if 'mass_flow_kg_s' in v}
+            balances[name] = (value, self.tolerances[key])
+        rates = {'mass_flow:' + z: v['mass_flow_kg_s'] for z, v in fluxes.items() if 'mass_flow_kg_s' in v}
         values = {}
-        for name, (zone, obs) in self.observables.items():
-            sample = fluxes[zone]
+        for name, obs in self.observables.items():
+            sample = fluxes[self.roles[obs['role']]]
             value = sample['fractions'][obs['species']] if obs['field'] == 'mass_fraction' else sample[obs['field']]
-            if not math.isfinite(value):
+            if not is_finite_number(value):
                 raise ValueError('nan_or_inf')
+            if 'reference_role' in obs:
+                ref = fluxes[self.roles[obs['reference_role']]]['pressure_pa']
+                if not is_finite_number(ref):
+                    raise ValueError('nan_or_inf')
+                value -= ref
             values[name] = value
-        if not math.isfinite(score):
-            raise ValueError('nan_or_inf')
-        self.history.append((score, rates, values))
-        result = {'decision': 'continue', 'metrics': metrics, 'residual_ratio': score, 'balanced': valid,
-                  'observables': values}
-        n = cfg['window']
-        if len(self.history) < 2*n:
-            return result
-        def settled(window, absolute, relative):
-            previous, current = fmean(window[:n]), fmean(window[n:])
-            tol = absolute + relative * abs(previous)
-            return abs(previous-current) <= tol and max(window[n:])-min(window[n:]) <= tol
-
-        stable = all(settled([r[z] for _, r, _ in self.history], cfg['absolute_tol_kg_s'], cfg['relative_tol'])
-                     for z in rates)
-        for name, (_, obs) in self.observables.items():
-            stable &= settled([v[name] for _, _, v in self.history], obs['absolute_tol'], obs['relative_tol'])
-        self.streak = self.streak+1 if score <= 1 and valid and stable else 0
-        result.update(stable=stable, consecutive=self.streak)
-        scores = [s for s, _, _ in self.history]
-        result.update(previous_ratio=fmean(scores[:n]), current_ratio=fmean(scores[n:]))
-        if self.streak >= cfg['consecutive']:
-            result['decision'] = 'converged'
-        elif (cfg['recovery'] and min(scores) > 1 and
-              result['current_ratio'] >= (1 - cfg.get('stagnation_drop', 0.)) * result['previous_ratio']):
-            result['decision'] = 'recover'
-        return result
+        rates.update({'target:' + name: value for name, value in values.items()})
+        result = self.window.observe(iteration, residuals, balances, rates)
+        return dict(result, metrics=metrics, observables=values)

@@ -18,7 +18,7 @@ def prepare(root, mode):
     solution = spec['solution']
     solution['coupling'] = 'SIMPLE'
     monitor = dict(batch_iterations=2 if large else 10, window=3, consecutive=2,
-                   absolute_tol_kg_s=1e-10, relative_tol=.001, residual_limits=solution['residual_criteria'],
+                   absolute_tol_kg_s=1e-10, relative_tol=.001,
                    max_sample_age_s=60, segment_batches=4 if mode == 'restart' else 12, resample_attempts=2,
                    observables={'entry_pressure': dict(role='inlet', field='pressure_pa', absolute_tol=1e-7, relative_tol=.001)})
     actions = ['solve', 'qualify']

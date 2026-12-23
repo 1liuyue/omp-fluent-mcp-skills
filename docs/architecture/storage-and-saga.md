@@ -41,11 +41,19 @@ Fluent gRPC 位于 SQLite 事务边界之外，**不存在跨进程 ACID**。写
 
 `solve_control` 的 `pause`、`resume`、`interrupt` 在安全边界生效，不强制打断单批 RPC。`solve_monitor` 的 `solve_job.latest` 是最近实测批次，`heartbeat_utc` 仅表明续租；`completed` 只代表求解事务提交。监控型 Worker 在设置、有限迭代段、恢复和终解保存之间分别提交事务。`segment_batches` 指定每段批数（默认 10）；检查点需保留 Case、Data 和元数据。段间失联经对账进入 `resumable` 后，确认原进程树已退出，再显式 `resume` 和启动 Worker。`retry` 要求相同授权和预览、已验证回滚到空会话或上一可续接检查点；仅在原 Worker 已退出且没有任何求解事务或采样时，允许对准入失败重新排队。`unknown-interrupted` 仍需带外对账。
 
-启用监控时所有阶段都需指定 `monitor`。`resample_attempts`（0–5，默认 2）只允许重读本步，不重发迭代；用尽时暂停，显式继续后最后补读一次。`stagnation_drop` 是相邻残差窗口最低相对降幅（0–0.1），只在已授权恢复序列存在时启用。`observables` 为名称到 `{role,field,absolute_tol,relative_tol}` 的映射，按边界角色监控质量加权 `pressure_pa`、`speed_m_s`、`temperature_k`、`mass_fraction`（另需 `species`）或总热流 `heat_rate_w`。未通过窗口稳定性检查不能判收敛。
+新 v2 规格的各个 `solution.stages[]` 省略 `monitor` 或传 `{}` 时启用联合监控。显式全部设为 `null` 仅保留原生停止，不能用于联合验收。`resample_attempts`（0–5，默认 2）只重读当前步，用尽时暂停，显式继续后最后补读一次。`stagnation_drop` 为相邻残差窗口最低相对降幅（0–0.1），仅用于已授权的恢复序列。
+
+非空 `observables` 取代自动工程量清单。其值为 `{role,field,absolute_tol,relative_tol}`，可选质量加权 `pressure_pa`、`speed_m_s`、`temperature_k`、`mass_fraction`（另需 `species`）或总热流 `heat_rate_w`。`pressure_pa` 可指定第二端口 `reference_role`，计算前者减后者。所有端口的质量流率始终单独检查。
 
 **只读网格规划**：`omp-fluent geometry-features <step> --selectors <json>` 经配置的 `freecadcmd` 提取单个流体实体。选择文件按角色指定 `id`、`area_m2`、`normal` 或 `centroid_m`；缺单位、歧义或重复绑定不自动选择。`mesh_audit(run_dir=..., profile="low_re_feedback")` 按壁面面元数统计低雷诺数近壁建议，默认目标 p95 为 1。`omp-fluent mesh-feedback <run_dir> --target-p95 <value> --remaining-attempts <count> --max-cells <count> [--heights <json>]` 可按角色传入首层高度（米）。估算假定摩擦速度不变，每次最多减半；这不是生成或批准网格，调整后须派生新 Run、重新核验和授权。
 
-每个 `solution.stages[]` 可声明 `monitor`：`batch_iterations`、`window`、`consecutive`、`relative_tol`、`absolute_tol_kg_s`、`max_sample_age_s` 和覆盖激活方程的 `residual_limits`；同名残差取与 `solution.residual_criteria` 中更严格的值。窗口检查各端口质量流率均值漂移和波动，联合残差和适用守恒判定。无监控的历史解不补造连续达标记录。热流工况须显式给端口 `temperature_k`、壁面 `heat_flux_w_m2`。零注入组分只有预先指定 `species_absolute_tol_kg_s` 才可按绝对量判定。`resources` 支持 `max_wall_seconds` 和 `min_free_disk_gb`。恢复只在已实测的松弛操作、`recover` 授权和冻结单变量序列同时具备时开放。
+### 稳态收敛配置与回放
+
+- `solution.residual_scaling` 默认为 `global`，可选 `local` 或 `unscaled`。`normalize_residuals` 默认为 `false`。未缩放和额外归一化必须逐方程显式指定阈值。求解器必须实际采用与配置一致的报告方式、绝对判据及有效的方程监控，设置差异在迭代前报错。
+- `solution.residual_criteria` 可覆盖单个方程。兼容输入 `stage.monitor.residual_limits` 需要覆盖所有方程，各阶段和求解器的显式值必须一致。冻结时记录 `policy_version=2`、`residual_sources` 和相同的阈值副本。无版本的历史监控按旧取严规则复核，不重写快照。
+- `batch_iterations=10`、`window=2`、`min_span_iterations=50`、`consecutive=3`。按实际迭代号保留至少两窗样本，并向前扩展到最短跨度。按采样数平分，奇数时后窗多一个。端口流率默认 `absolute_tol_kg_s=1e-10`、`relative_tol=0.001`。`max_sample_age_s=60`。设置改变、阶段切换、恢复或断点重启时从新样本开始。研究目标可另行阻止停算。
+- `solve_job.latest` 及已提交的 `batches[]` 保留 `reasons`、`span_iterations`、`consecutive`、`residual_failures`、`balance_failures`，窗口就绪后有 `stability`。最终重载核对目标量与守恒。验收按原规格回放决策，新记录额外比对稳定性数值。详见[用户指南](../usage/convergence.md)。
+- 热流工况显式给端口 `temperature_k`、壁面 `heat_flux_w_m2`。零注入组分只有预先指定 `species_absolute_tol_kg_s` 才可按绝对量判定。`resources` 支持 `max_wall_seconds` 和 `min_free_disk_gb`。恢复只在已实测的松弛操作、`recover` 授权和冻结单变量序列同时具备时开放。
 
 `solve_monitor(run_dir=...)` 的 `last_committed` 为已提交的终态证据，不代表在线数据。`flux_audit(run_dir=..., observed_metrics={})` 根据登记文件重新验哈希。稳态无源组分采用有符号对流通量，不代表含扩散源项的总平衡；热流按所有端口和壁面的有符号总热流之和除以壁面热流绝对值之和，零分母为 `UNKNOWN`。非空调用者指标仅供探索。`solution.initial_relaxation` 可为 SIMPLE/SIMPLEC 指定一个初始松弛参数；未验证组合只能按独立资格流程试算。初始设置不等于发散后恢复。
 

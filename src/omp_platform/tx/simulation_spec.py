@@ -8,6 +8,8 @@ from typing import Literal, Self
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
+from ..convergence.criteria import equations, residual_plan, suggested_observables
+
 
 class _Strict(BaseModel):
     model_config = ConfigDict(extra='forbid', strict=True, allow_inf_nan=False, str_strip_whitespace=True)
@@ -83,6 +85,7 @@ class Mixture(_Strict):
 
 class Observable(_Strict):
     role: str = Field(min_length=1)
+    reference_role: str | None = None
     field: Literal['temperature_k', 'heat_rate_w', 'mass_fraction', 'pressure_pa', 'speed_m_s']
     species: str | None = None
     absolute_tol: float = Field(gt=0)
@@ -90,13 +93,14 @@ class Observable(_Strict):
 
 
 class Monitor(_Strict):
-    batch_iterations: int = Field(gt=0)
-    window: int = Field(ge=2)
-    consecutive: int = Field(ge=1)
-    absolute_tol_kg_s: float = Field(gt=0)
-    relative_tol: float = Field(gt=0)
-    residual_limits: dict[str, float] = Field(min_length=1)
-    max_sample_age_s: int = Field(gt=0)
+    batch_iterations: int = Field(default=10, gt=0)
+    window: int = Field(default=2, ge=2)
+    min_span_iterations: int = Field(default=50, ge=1)
+    consecutive: int = Field(default=3, ge=1)
+    absolute_tol_kg_s: float = Field(default=1e-10, gt=0)
+    relative_tol: float = Field(default=.001, gt=0)
+    residual_limits: dict[str, float] = Field(default_factory=dict)
+    max_sample_age_s: int = Field(default=60, gt=0)
     resample_attempts: int = Field(default=2, ge=0, le=5)
     segment_batches: int = Field(default=10, gt=0)
     stagnation_drop: float = Field(default=0., ge=0., le=.1)
@@ -116,7 +120,7 @@ class Monitor(_Strict):
 
 class Stage(_Strict):
     iterations: int = Field(gt=0)
-    monitor: Monitor | None = None
+    monitor: Monitor | None = Field(default_factory=Monitor)
     discretization: dict[str, Literal['first-order-upwind', 'second-order-upwind', 'second-order']] = Field(default_factory=dict)
     equations: dict[str, bool] = Field(default_factory=dict)
 
@@ -125,6 +129,8 @@ class Solution(_Strict):
     initialization: Literal['standard', 'hybrid', 'resume']
     stages: list[Stage] = Field(min_length=1)
     residual_criteria: dict[str, float] = Field(default_factory=dict)
+    residual_scaling: Literal['global', 'local', 'unscaled'] = 'global'
+    normalize_residuals: bool = False
     coupling: Literal['SIMPLE', 'SIMPLEC', 'Coupled'] | None = None
     initial_relaxation: dict[Literal['urf_pressure', 'urf_momentum'], float] | None = None
 
@@ -271,28 +277,39 @@ class SimulationSpec(_Strict):
         if mixture and (self.physics.energy or self.acceptance.species_balance_rel_tol is None
                         or len(set(fluid.species)) != len(fluid.species) or not all(fluid.species)):
             raise ValueError('isothermal mixture requires distinct species and a species balance tolerance')
+        solution = None
         if self.solution:
             if any(s.monitor for s in self.solution.stages) and not all(s.monitor for s in self.solution.stages):
                 raise ValueError('all stages of a monitored solution require a monitor')
-            for stage in self.solution.stages:
+            species = fluid.species if mixture else []
+            names = equations(self.source.dimension, self.physics.turbulence, self.physics.energy, species)
+            solution = self.solution.model_dump(exclude_none=True)
+            criteria, sources = residual_plan(
+                names, self.solution.residual_criteria,
+                [s.monitor.residual_limits for s in self.solution.stages if s.monitor],
+                scaling=self.solution.residual_scaling, normalize=self.solution.normalize_residuals)
+            solution['residual_criteria'] = criteria
+            for stage, frozen in zip(self.solution.stages, solution['stages'], strict=True):
                 if stage.monitor:
-                    expected = {'continuity', 'x-velocity', 'y-velocity'}
-                    if self.source.dimension == 3:
-                        expected.add('z-velocity')
-                    if self.physics.energy:
-                        expected.add('energy')
-                    if mixture:
-                        expected.update(fluid.species[:-1])
-                    if self.physics.turbulence != 'laminar':
-                        expected.update(('k', 'omega' if self.physics.turbulence == 'sst-k-omega' else 'epsilon'))
-                    if set(stage.monitor.residual_limits) != expected or not all(stage.equations.values()):
+                    if not all(stage.equations.values()):
                         raise ValueError('monitor requires every coupled residual; no frozen equations')
                     if stage.monitor.recovery and self.solution.coupling not in ('SIMPLE', 'SIMPLEC'):
                         raise ValueError('relaxation recovery requires a segregated flow scheme')
-                    for name, obs in stage.monitor.observables.items():
+                    monitor = frozen['monitor']
+                    monitor.update(policy_version=2, residual_limits=criteria.copy(), residual_sources=sources.copy())
+                    targets = stage.monitor.observables or {
+                        name: Observable.model_validate(obs) for name, obs in
+                        suggested_observables(self.boundaries, self.physics.energy, species).items()}
+                    monitor['observables'] = {name: obs.model_dump(exclude_none=True) for name, obs in targets.items()}
+                    for name, obs in targets.items():
                         bc = self.boundaries.get(obs.role)
                         if not name or not bc or bc.kind == 'symmetry' or (bc.kind == 'wall' and obs.field != 'heat_rate_w'):
                             raise ValueError('observable requires a named, applicable boundary role')
+                        if obs.reference_role is not None:
+                            ref = self.boundaries.get(obs.reference_role)
+                            if (obs.field != 'pressure_pa' or not ref or ref.kind in ('wall', 'symmetry')
+                                    or obs.reference_role == obs.role):
+                                raise ValueError('pressure difference requires two distinct flow ports')
                         if obs.field in ('temperature_k', 'heat_rate_w') and not self.physics.energy:
                             raise ValueError('thermal observable requires energy')
                         if obs.field == 'mass_fraction':
@@ -302,8 +319,6 @@ class SimulationSpec(_Strict):
                             raise ValueError('species requires mass_fraction')
             if (self.solution.initialization == 'resume') != (self.source.kind == 'case_data'):
                 raise ValueError('resume requires a paired source and forbids reinitialization')
-            if any(not k or v <= 0 for k, v in self.solution.residual_criteria.items()):
-                raise ValueError('named residual criteria must be positive')
             if self.physics.operating_pressure_pa is None:
                 raise ValueError('solution requires an operating pressure')
             if self.source.dimension == 2 and self.source.planar_depth.si('source.planar_depth', 'm', 'mm', '0.001') != 1:
@@ -359,7 +374,7 @@ class SimulationSpec(_Strict):
             source['planar_depth_m'] = depth
         return {'schema_version': 2, 'source': source, 'bindings': bindings, 'boundaries': conditions,
                 'regions': self.regions, 'physics': self.physics.model_dump(exclude_none=True),
-                'solution': self.solution.model_dump(exclude_none=True) if self.solution else None,
+                'solution': solution,
                 'regime': {'energy': self.physics.energy, 'turbulent': self.physics.turbulence != 'laminar',
                            'compressible': False}, 'fluid': fluid.model_dump(exclude_none=True),
                 'operating_point': {'characteristic_length_m': length},

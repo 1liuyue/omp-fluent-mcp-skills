@@ -145,7 +145,7 @@ def _batches(backend, session, params, settings, index, guard, methods, stages, 
                 raise ValueError('missing_or_stale_residuals')
             fluxes = sample()
             age = time.monotonic()-sampled
-            result = controller.sample(measured['last']['values'], fluxes, age)
+            result = controller.sample(measured['last']['values'], fluxes, age, iteration=measured['last']['iter'])
             return dict(measured, **result, age_s=age, fluxes=fluxes)
 
         row, retries = _sample(guard, policy, collect)
@@ -178,6 +178,9 @@ def _batches(backend, session, params, settings, index, guard, methods, stages, 
             row['native_window'] = native_window(history, spec)
             if row['decision']=='converged' and row['native_window']['unstable']:
                 row['decision'] = 'continue'
+                row['reasons'] = ['unstable_study_monitors']
+        if not left and row['decision'] != 'converged':
+            row['reasons'].append('iteration_limit')
         recover = row['decision'] == 'recover' and left > 0
         reason = checkpoint_reason(row, len(history)-segment_start, policy, point)
         if not trial and reason:

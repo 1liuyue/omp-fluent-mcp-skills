@@ -169,8 +169,7 @@ def prepare_project(root: Path, definition: Path, *, variant: bool = False, reso
                         'turbulence': scenario['model']['viscous'], 'operating_pressure_pa': 101325.},
             'materials': {'working': material}, 'regions': {'fluid': 'working'}, 'boundaries': conditions,
             'solution': {'initialization': 'standard' if channel else 'hybrid',
-                         'stages': [{'iterations': 400 if channel else 250}],
-                         'residual_criteria': {eq: 1.e-10 for eq in ('continuity', 'x-velocity', 'y-velocity')} if channel else {}},
+                         'stages': [{'iterations': 400 if channel else 250}]},
             'acceptance': limits, 'resources': {'max_cores': 1, 'max_ram_gb': 4.},
             'origin': 'Public software regression, Fluent 24.2.0 solver defaults except specified settings', 'confirmed': True}
     (project / 'project.json').write_text(json.dumps(spec, indent=2) + '\n', encoding='utf-8')

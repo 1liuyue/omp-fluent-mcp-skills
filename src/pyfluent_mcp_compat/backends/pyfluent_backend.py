@@ -571,10 +571,17 @@ class PyFluentBackend:
                 if stages[-1].get('batches'):
                     from omp_platform.jobs.convergence import Convergence
                     policy = plan.ops[-2].params['monitor']
-                    final_check = Convergence(policy, settings).sample(stages[-1]['last']['values'], fluxes, 0.)
+                    terminal = stages[-1]['last']
+                    final_check = Convergence(policy, settings).sample(
+                        terminal['values'], fluxes, 0., iteration=terminal['iter'])
                     stages[-1]['reload_metrics'] = final_check['metrics']
                     if not final_check['balanced'] and stages[-1]['stop'] == 'converged':
                         raise ValueError('Post-reload conservation mismatch')
+                    for name, value in final_check['observables'].items():
+                        before = stages[-1]['batches'][-1]['observables'][name]
+                        obs = policy['observables'][name]
+                        if abs(value - before) > obs['absolute_tol'] + obs['relative_tol'] * abs(before):
+                            raise ValueError('Post-reload observable mismatch: ' + name)
                 self._receipt = {'schema_version': 2, 'reloaded': True, 'finite_ok': True,
                                  'setup_verified': True, 'stages_verified': len(stages), 'final_verified': True,
                                  'pair': pair, 'stages': stages, 'fluxes': fluxes, 'methods': methods,

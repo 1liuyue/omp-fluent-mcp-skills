@@ -1,7 +1,20 @@
-# 多证据收敛与守恒判断（`references/convergence.md`）
+# 稳态收敛与守恒判断
 
-1. **空间离散与稳健预热（Ansys Fluent User's Guide）**：常规算例默认 `Hybrid Initialization` + 直接二阶迎风（必要时开 `HOTR`）；仅在强旋流、大分离或复杂非结构网格初段发散/滞留时，条件触发“一阶迎风短步预热（50–200 步）→ 切回二阶迎风精算”。**硬红线：绝不把一阶迎风结果作为终解**。
-2. **禁止单残差判定**：必须联合检查全启用方程残差、质量守恒（常规内流 $\le 0.1\%$）、能量守恒（开启能量时 $\le 1\%$）、关键工程监控量平稳性与非有限数检测；热启动全局缩放残差偏高时须结合边界净通量与残差场综合判断。
-3. **诚实缺省语义**：任意必需方程残差缺失或含 `NaN`/`Inf` 绝不判收敛，分别返回 `UNKNOWN` 或 `FAIL`。
-4. **规格对账**：调用 `flux_audit(run_dir=..., observed_metrics=...)` 对照 `spec-snapshot.json` 输出机器可审计的达标矩阵（机械上限 `EVIDENCE-COMPLETE`）。
-5. **按需查记忆**：详查可调用 `memory_query(mode="l2", card_id="omp-public/concepts/convergence-and-conservation")`。
+## 冻结前
+
+1. 确认用户关心的输出、单位、精度、采样位置和计算预算。查 `omp-public/concepts/convergence-and-conservation` 和 `omp-public/concepts/continuity-residual-scaling`。本流程限已支持的稳态压力基单流体工况。
+2. 核对 [Fluent 2024 R2 残差设置](https://ansyshelp.ansys.com/public/Views/Secured/corp/v242/en/flu_ug/flu_ug_sec_solve_monitor.html)。默认全局缩放、无额外归一化、绝对判据。连续性、各动量、湍流和独立组分方程从 $10^{-3}$ 起，能量从 $10^{-6}$ 起。局部缩放稳态各方程从 $10^{-5}$ 起。未缩放或额外归一化须逐方程确认阈值。用户有特殊要求时保留并记录理由，禁止沿用其他算例的极低阈值。
+3. 常规内流可建议质量失衡不超过 0.1%，传热能量失衡不超过 1%。将确认值写入 `acceptance`。检查每个组分的有符号对流收支，零注入项显式确认绝对容差和单位 kg/s。扩散、体源和封闭域需要另行核算。不可用零分母或缺失数据宣告通过。
+4. 新 v2 规格省略 `monitor` 或填 `{}` 即启用联合判断。所有端口监控质量流率。等温单组分关注质量加权静压差，传热关注各出口质量加权温度，混合关注各出口独立组分质量分数。非空 `observables` 会替换默认工程量清单，列全任务所需指标。用户要求面积加权压降、场极值、截面均匀度或泵工作点时，另列可用报告、检查点和离线验证，不能拿其他量代替。
+5. 先向用户展示实际判据、依据、可测性和预算。默认每批请求 10 步，至少观察实际跨度 50 步、每窗至少 2 个样本、连续 3 批通过。预算必须覆盖采样窗口。按算例调整前说明理由。`monitor: null` 仅用于明确要求原生停止的独立任务，不能作为联合收敛证据。
+
+## 求解中
+
+- 对照预览和冻结规格核实 `residual_sources`、`residual_limits` 和 `solution.residual_criteria`。核对实际回读的缩放、归一化、绝对判据、方程监控及数值。冲突时停止并说明差异，禁止自行放宽已冻结条件。
+- 常规采用 Hybrid 初始化和二阶迎风。强旋流或复杂网格初段确需一阶预热时预先确认切换方案，最终必须二阶。切换阶段、恢复调整和断点重启后重新收集窗口证据。
+- 按 [官方收敛判断建议](https://ansyshelp.ansys.com/public/Views/Secured/corp/v242/en/flu_ug/flu_ug_sec_solve_conv_stab.html) 联合检查残差趋势、守恒、流量及工程量。比较前后窗均值漂移与当前窗极差，二者都要小于等于绝对容差加相对容差乘以前窗均值绝对值。
+- 查看 `solve_monitor` 的 `solve_job.latest` 或已提交的末批。用 `reasons`、`residual_failures`、`balance_failures`、`stability` 和 `consecutive` 报告当前限制因素、实测值与阈值。达到完整判据后停止。不要固定补算，不得为达标屏蔽方程。研究目标的附加窗口仍须通过。
+
+## 停止后
+
+重载并核对通量与目标量。到达预算上限记 `iteration_limit`，缺少证据记 `UNKNOWN`，遇非有限值按异常处理。调用 `flux_audit(run_dir=..., observed_metrics={})` 对照冻结规格，报告数值收敛、守恒与独立物理验证。机械裁决最多 `EVIDENCE-COMPLETE`，人工独立签发 `Physical PASS`。

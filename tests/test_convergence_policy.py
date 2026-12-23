@@ -1,0 +1,248 @@
+"""Offline configuration, readback and measured-iteration convergence regression tests."""
+from copy import deepcopy
+from contextlib import nullcontext
+import json
+from pathlib import Path
+import tempfile
+import unittest
+from unittest.mock import Mock, patch
+
+from demo.tier_b_inputs import prepare_project
+from omp_platform.jobs.convergence import Convergence
+from omp_platform.tx import compile_transaction_plan
+from omp_platform.tx.simulation_spec import normalize_project
+from pyfluent_mcp_compat.backends import monitored
+from pyfluent_mcp_compat.backends.steady import verify_residual_basis, verify_residual_criteria
+
+
+def project(number):
+    with tempfile.TemporaryDirectory() as tmp:
+        definition = next((Path(__file__).parents[1] / 'demo/tier-b').glob(number + '-*'))
+        path = prepare_project(Path(tmp), definition)
+        return json.loads((path / 'project.json').read_bytes())
+
+
+def thermal():
+    raw = project('01')
+    raw['physics']['energy'] = True
+    raw['materials']['working'].update(specific_heat_j_kg_k=1000., thermal_conductivity_w_m_k=.02)
+    raw['acceptance']['energy_balance_rel_tol'] = .01
+    for bc in raw['boundaries'].values():
+        if bc['kind'] == 'wall':
+            bc['heat_flux_w_m2'] = 1.
+        else:
+            bc['temperature_k'] = 300.
+    return raw
+
+
+class Criteria(unittest.TestCase):
+    def test_automatic_pressure_and_compiled_reports(self):
+        raw = project('01')
+        raw['boundaries']['inlet']['zone'] = 'feed'
+        spec, _ = normalize_project(raw)
+        cfg = spec['solution']
+        self.assertEqual(cfg['residual_criteria'], dict.fromkeys(['continuity', 'x-velocity', 'y-velocity'], .001))
+        plan = compile_transaction_plan(spec, {'solve_spec': True}, registered_source='mesh')
+        setup = plan.ops[1].params
+        self.assertEqual(setup['extra_reports'], [('feed', 'pressure_pa'), ('outlet', 'pressure_pa')])
+        numeric = next(op.params for op in plan.ops if op.op_type == 'setup_numerics')
+        monitor = plan.ops[-2].params['monitor']
+        self.assertEqual(numeric['residual_criteria'], monitor['residual_limits'])
+        self.assertEqual(monitor['residual_sources']['continuity'], 'fluent-242-global')
+        tracker = Convergence.from_spec(spec, 0)
+        for i in range(1, 10):
+            flux = {'feed': dict(mass_flow_kg_s=1., pressure_pa=10.+i),
+                    'outlet': dict(mass_flow_kg_s=-1., pressure_pa=i)}
+            result = tracker.sample(dict.fromkeys(cfg['residual_criteria'], .0001), flux, 0., iteration=i*10)
+        self.assertEqual(result['decision'], 'converged')
+        self.assertEqual(list(result['observables'].values()), [10.])
+
+    def test_default_temperature_and_species(self):
+        raw = thermal()
+        cfg = normalize_project(raw)[0]['solution']
+        self.assertEqual(cfg['residual_criteria']['energy'], 1e-6)
+        self.assertEqual(cfg['stages'][0]['monitor']['observables']['temperature:outlet']['relative_tol'], 0.)
+        mixture = project('02')
+        for model, key in [('sst-k-omega', 'omega'), ('k-epsilon-realizable', 'epsilon')]:
+            mixture['physics']['turbulence'] = model
+            cfg = normalize_project(mixture)[0]['solution']
+            self.assertEqual(set(cfg['residual_criteria']), set(
+                ['continuity', 'x-velocity', 'y-velocity', 'z-velocity', 'k', key, 'h2o', 'o2']))
+            self.assertEqual(set(cfg['residual_criteria'].values()), {.001})
+            self.assertEqual({v['species'] for v in cfg['stages'][0]['monitor']['observables'].values()},
+                             {'o2', 'h2o'})
+
+    def test_explicit_override_and_conflicts(self):
+        raw = thermal()
+        sol = raw['solution']
+        sol['residual_criteria'] = {'energy': 1e-10}
+        new, _ = normalize_project(raw)
+        monitor = new['solution']['stages'][0]['monitor']
+        self.assertEqual(monitor['residual_limits']['energy'], 1e-10)
+        self.assertEqual(monitor['residual_sources']['energy'], 'explicit')
+        self.assertEqual(monitor['residual_limits']['continuity'], .001)
+        self.assertNotIn('monitor', sol['stages'][0])
+        limits = dict(monitor['residual_limits'], energy=1e-6)
+        sol['stages'][0]['monitor'] = dict(residual_limits=limits)
+        with self.assertRaisesRegex(ValueError, 'residual conflict for energy'):
+            normalize_project(raw)
+        sol['residual_criteria'] = {}
+        sol['stages'].append(dict(iterations=200, monitor=dict(residual_limits=monitor['residual_limits'])))
+        with self.assertRaisesRegex(ValueError, 'stage 1: residual conflict'):
+            normalize_project(raw)
+        sol['stages'].pop()
+        self.assertEqual(normalize_project(raw)[0]['solution']['residual_criteria'], limits)
+        limits.pop('energy')
+        with self.assertRaisesRegex(ValueError, 'every coupled residual'):
+            normalize_project(raw)
+
+    def test_basis_explicit_limits_and_unsupported_physics(self):
+        raw = thermal()
+        sol = raw['solution']
+        sol['residual_scaling'] = 'local'
+        spec, _ = normalize_project(raw)
+        limits = spec['solution']['residual_criteria']
+        self.assertEqual(set(limits.values()), {1e-5})
+        for mode, norm in [('unscaled', False), ('global', True)]:
+            sol.update(residual_scaling=mode, normalize_residuals=norm, residual_criteria={})
+            with self.assertRaisesRegex(ValueError, 'explicit criteria'):
+                normalize_project(raw)
+            sol['residual_criteria'] = limits
+            self.assertEqual(normalize_project(raw)[0]['solution']['residual_criteria'], limits)
+        raw['physics']['time_mode'] = 'transient'
+        with self.assertRaises(ValueError):
+            normalize_project(raw)
+
+    def test_readback_requires_active_equations_exact_basis_and_limit(self):
+        opts = dict(criterion_type='absolute', normalize=False, print=True,
+                    residual_values=dict(scale_residuals=True, compute_local_scale=True, reporting_option='global'))
+        basis = dict(scaling='global', normalize=False)
+        self.assertEqual(verify_residual_basis(opts, basis)['scaling'], 'global')
+        for changes in [dict(criterion_type='relative'), dict(normalize=True), dict(print=False),
+                        dict(residual_values={}), dict(residual_values=dict(opts['residual_values'], reporting_option='local'))]:
+            with self.assertRaises(ValueError):
+                verify_residual_basis(dict(opts, **changes), basis)
+        row = dict(monitor=True, check_convergence=True, absolute_criteria=1e-10)
+        verify_residual_criteria({'energy': row}, {'energy': 1e-10})
+        for key, val in [('monitor',False), ('check_convergence',False), ('absolute_criteria',1.0001e-10)]:
+            with self.assertRaises(ValueError):
+                verify_residual_criteria({'energy': dict(row, **{key:val})}, {'energy': 1e-10})
+
+    def test_native_only_explicit_opt_out(self):
+        raw = project('01')
+        raw['solution']['stages'][0]['monitor'] = None
+        self.assertNotIn('monitor', normalize_project(raw)[0]['solution']['stages'][0])
+        raw['solution']['stages'].append(dict(iterations=30))
+        with self.assertRaisesRegex(ValueError, 'all stages'):
+            normalize_project(raw)
+
+
+class MeasuredWindow(unittest.TestCase):
+    def setUp(self):
+        self.spec = normalize_project(thermal())[0]
+        self.tracker = Convergence.from_spec(self.spec, 0)
+        self.residuals = dict.fromkeys(self.tracker.policy['residual_limits'], 1e-8)
+        self.fluxes = dict(inlet=dict(mass_flow_kg_s=.001, heat_rate_w=1., temperature_k=300.),
+                           outlet=dict(mass_flow_kg_s=-.001, heat_rate_w=-3., temperature_k=302.),
+                           top_wall=dict(heat_rate_w=1.), bottom_wall=dict(heat_rate_w=1.))
+
+    def observe(self, step, **outlet):
+        fluxes = deepcopy(self.fluxes)
+        fluxes['outlet'].update(outlet)
+        return self.tracker.sample(self.residuals, fluxes, 0., iteration=step)
+
+    def test_true_span_and_streak_reset(self):
+        for i in range(1,51):
+            self.assertIn('collecting_window', self.observe(i)['reasons'])
+        self.assertEqual(self.observe(51)['consecutive'], 1)
+        self.assertEqual(self.observe(52)['consecutive'], 2)
+        self.assertIn('conservation', self.observe(53, heat_rate_w=-2.)['reasons'])
+        self.assertEqual([self.observe(i)['decision'] for i in (54,55,56)], ['continue','continue','converged'])
+        with self.assertRaisesRegex(ValueError,'non_increasing_iteration'):
+            self.observe(56)
+        self.tracker = Convergence.from_spec(self.spec, 0)
+        self.assertIn('collecting_window', self.observe(57)['reasons'])
+
+    def run_batches(self, budget):
+        plan = compile_transaction_plan(self.spec, {'solve_spec': True}, registered_source='mesh')
+        settings = plan.ops[1].params
+        params = dict(plan.ops[-2].params, iterations=budget)
+        guard = Mock(journal=None, tx_id='trial')
+        guard.store.verify_spec_snapshot_integrity.return_value = {'spec': self.spec}
+        step = 0
+
+        def iterate(session, params, path, collect):
+            path.write_text('offline batch')
+
+        def read(path, count):
+            nonlocal step
+            # The native solver reports convergence before the requested batch ends.
+            step += 5
+            return dict(initial_iteration=step-5, completed=5, stop='converged', pathology={},
+                        last=dict(iter=step, values=self.residuals))
+
+        with (tempfile.TemporaryDirectory() as tmp,
+              patch.object(monitored, 'run_stage', side_effect=iterate),
+              patch.object(monitored, 'stage_result', side_effect=read),
+              patch.object(monitored, 'surface_reports', return_value=nullcontext(lambda: self.fluxes)),
+              patch.object(monitored, 'verify_settings')):
+            guard.store.run_dir = Path(tmp)
+            (Path(tmp) / 'solve').mkdir()
+            return monitored.monitored_stage(Mock(), Mock(), params, settings, 0, guard, {}, [])
+
+    def test_worker_ends_at_first_joint_pass_and_publishes_replayable_evidence(self):
+        stage = self.run_batches(300)
+        self.assertEqual((stage['stop'], stage['completed']), ('converged', 65))
+        for row in stage['batches']:
+            replay = self.tracker.sample(row['last']['values'], row['fluxes'], row['age_s'],
+                                         iteration=row['last']['iter'])
+            self.assertEqual(replay['decision'], row['decision'])
+            self.assertEqual(replay['reasons'], row['reasons'])
+        self.assertEqual(row['reasons'], ['all_checks_passed'])
+
+    def test_native_convergence_cannot_override_actual_span_or_budget(self):
+        stage = self.run_batches(40)
+        self.assertEqual((stage['stop'], stage['completed']), ('iteration_limit', 40))
+        self.assertEqual(stage['batches'][-1]['reasons'], ['collecting_window', 'iteration_limit'])
+
+    def test_real_short_batches_and_no_fixed_extension(self):
+        for step in (100,110,120,130,140,141,142):
+            self.assertEqual(self.observe(step)['decision'], 'continue')
+        for step in (150,151):
+            self.assertEqual(self.observe(step)['decision'], 'continue')
+        result = self.observe(152)
+        self.assertEqual(result['decision'], 'converged')
+        self.assertEqual(result['span_iterations'], 52)
+
+    def test_drift_despite_small_increment_and_low_residuals(self):
+        for i in range(1, 20):
+            result = self.observe(i*10, temperature_k=301.+i*.004)
+        self.assertIn('unstable_observables', result['reasons'])
+        target = result['stability']['target:temperature:outlet']
+        self.assertGreater(target['drift'], .01)
+        self.assertLess(target['range'], .01)
+
+    def test_pressure_residual_and_mass_failures_are_identified(self):
+        self.residuals['continuity'] = .002
+        result = self.observe(10, mass_flow_kg_s=-.0007)
+        self.assertIn('continuity', result['residual_failures'])
+        self.assertIn('mass_balance_rel_err', result['balance_failures'])
+        self.assertIn('conservation', result['reasons'])
+        self.assertIn('residuals', result['reasons'])
+
+    def test_never_fabricate_missing_or_stale_evidence(self):
+        for v in (None, float('nan'), float('inf')):
+            with self.assertRaises(ValueError):
+                self.observe(10, temperature_k=v)
+        with self.assertRaises(ValueError):
+            self.tracker.sample(self.residuals, self.fluxes, 61., iteration=10)
+        with self.assertRaisesRegex(ValueError, 'missing_iteration'):
+            self.tracker.sample(self.residuals, self.fluxes, 0.)
+        self.residuals.pop('energy')
+        with self.assertRaisesRegex(ValueError,'missing_or_stale'):
+            self.observe(10)
+
+    def test_no_new_policy_can_fall_back_to_implicit_stricter_limit(self):
+        self.spec['solution']['residual_criteria']['energy'] = 1e-10
+        with self.assertRaisesRegex(ValueError,'inconsistent_frozen'):
+            Convergence.from_spec(self.spec, 0)

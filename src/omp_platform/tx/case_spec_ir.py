@@ -791,6 +791,9 @@ def compile_transaction_plan(
                                        for role, bc in sorted(spec_ir.extras['boundaries'].items())}}
             if 'prior_conditions' in source:
                 settings['prior_conditions'] = source['prior_conditions']
+            if 'residual_scaling' in cfg:
+                settings['residual_basis'] = dict(scaling=cfg['residual_scaling'], normalize=cfg['normalize_residuals'])
+                settings['residual_criteria'] = cfg['residual_criteria']
             ops.append(PatchOp('verify_setup' if kind == 'case_data' else 'configure_flow', 10, settings))
             if 'species' in material:
                 ops.append(PatchOp('verify_species', 15, {'species': material['species']}))
@@ -804,8 +807,9 @@ def compile_transaction_plan(
                 settings['tolerances'] = spec_ir.extras['balance_limits']
                 settings['residual_criteria'] = cfg['residual_criteria']
                 settings['roles'] = {role: binding['zone'] for role, binding in spec_ir.extras['bindings'].items()}
-                settings['extra_reports'] = sorted({(settings['roles'][obs['role']], obs['field'])
+                settings['extra_reports'] = sorted({(settings['roles'][obs[key]], obs['field'])
                     for stage in cfg['stages'] for obs in stage.get('monitor', {}).get('observables', {}).values()
+                    for key in ('role', 'reference_role') if key in obs
                     if obs['field'] in ('pressure_pa', 'speed_m_s')})
             for i, stage in enumerate(cfg['stages']):
                 ops.append(PatchOp('solve_stage', 30+i, stage))

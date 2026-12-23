@@ -34,6 +34,14 @@ def prepare(variant=False):
     proposals = []
     for i, definition in enumerate(sorted((ROOT / 'tier-b').glob('0[12]-*')), 1):
         project = prepare_project(root, definition, variant=variant)
+        # Isolated native-stop qualification. Do not inherit this tight regression into engineering runs.
+        path = project / 'project.json'
+        raw = json.loads(path.read_bytes())
+        raw['solution']['stages'][0]['monitor'] = None
+        if raw['source']['dimension'] == 2:
+            raw['solution']['residual_criteria'] = dict.fromkeys(('continuity', 'x-velocity', 'y-velocity'), 1e-10)
+            raw['origin'] = 'Native analytic profile regression only: tight flow residuals for reference comparison'
+        path.write_text(json.dumps(raw, indent=2), encoding='utf-8')
         run = project / 'runs' / f'{root.name}-b0{i}'
         args = {'run_dir': str(run)}
         _call(server, 'create_run', **args, decision='Qualification of frozen public regression')

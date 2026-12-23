@@ -45,9 +45,7 @@ def prepare():
                         'hot_inlet':[dict(centroid_m=[.2,-.2,0.],normal=[0.,-1.,0.])],
                         'outlet':[dict(centroid_m=[.6,0.,0.],normal=[1.,0.,0.])]})
                     spec['acceptance']['species_absolute_tol_kg_s']=1.e-12
-                    limits=dict.fromkeys(['continuity','x-velocity','y-velocity','z-velocity','k','omega','h2o','o2'],.001)
-                    spec['solution']['stages'][0]['monitor']=dict(batch_iterations=10,window=2,consecutive=2,
-                        absolute_tol_kg_s=1.e-10,relative_tol=.001,residual_limits=limits,max_sample_age_s=60)
+                    spec['solution']['stages'][0]['monitor'] = dict(batch_iterations=10)
                 else:
                     a = math.radians(30)
                     direction=[math.cos(a),math.sin(a),0.]
