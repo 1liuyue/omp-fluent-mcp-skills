@@ -32,7 +32,25 @@ def setup_issues(spec):
         names.add(mat['name'])
         for key, value in mat.items():
             if isinstance(value, dict):
-                reject(f'materials.{role}.{key}', 'unsupported_property_law', 'Only constant SI properties can be applied')
+                rows = value.get('data')
+                valid_pwl = (
+                    value.get('model') == 'piecewise-linear'
+                    and isinstance(rows, list)
+                    and len(rows) >= 2
+                    and all(
+                        isinstance(row, (list, tuple))
+                        and len(row) == 2
+                        and all(isinstance(v, (int, float)) and not isinstance(v, bool) and math.isfinite(v) and v > 0 for v in row)
+                        for row in rows
+                    )
+                    and all(rows[i][0] < rows[i + 1][0] for i in range(len(rows) - 1))
+                )
+                if not valid_pwl:
+                    reject(
+                        f'materials.{role}.{key}',
+                        'unsupported_property_law',
+                        'Only constant SI properties or valid piecewise-linear temperature tables can be applied',
+                    )
     for role, face in spec['interfaces'].items():
         binding = spec['interface_bindings'][role]
         if face['kind'] == 'thermal-contact':

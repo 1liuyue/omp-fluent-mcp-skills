@@ -18,6 +18,7 @@ from .case_spec_ir import (
     regional_execution_issue,
     evaluate_precheck,
     is_finite_number,
+    scan_non_finite,
 )
 
 SPEC_SNAPSHOT_SCHEMA_VERSION = "1.0.0"
@@ -49,10 +50,21 @@ def prepare_spec_snapshot(
     raw_spec = json.loads(source.decode("utf-8"), object_pairs_hook=_unique_fields)
     if not isinstance(raw_spec, dict) or not raw_spec:
         raise ValueError("project.json must contain a non-empty JSON object")
-    if raw_spec.get('schema_version') == 3 and (study_point or mesh_derivation or 'mesh' in raw_spec or
-            ('solution' in raw_spec and raw_spec.get('execution') != 'regional_solve')):
+    if mesh_derivation and scan_non_finite(mesh_derivation):
+        raise ValueError('mesh_derivation contains non-finite values')
+    is_v3_provenance_derivation = (
+        raw_spec.get('schema_version') == 3
+        and isinstance(mesh_derivation, dict)
+        and 'mesh' not in mesh_derivation
+    )
+    if raw_spec.get('schema_version') == 3 and (
+        study_point
+        or (mesh_derivation and not is_v3_provenance_derivation)
+        or 'mesh' in raw_spec
+        or ('solution' in raw_spec and raw_spec.get('execution') != 'regional_solve')
+    ):
         raise UnsupportedRoute([regional_execution_issue()])
-    if mesh_derivation:
+    if mesh_derivation and 'mesh' in mesh_derivation:
         raw_spec = dict(raw_spec,mesh=mesh_derivation['mesh'])
     if study_point:
         from ..study import apply_point

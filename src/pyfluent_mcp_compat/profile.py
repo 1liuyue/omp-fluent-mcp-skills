@@ -7,6 +7,7 @@ import json
 import os
 import sys
 import tempfile
+from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
@@ -14,6 +15,60 @@ from typing import Any
 from omp_platform.store import RunStore, sha256_file
 from omp_platform.tx.case_spec_ir import CANONICAL_TURBULENCE_MODELS
 from omp_platform.verdicts import MECHANICAL_MAX_VERDICT, Verdict
+
+
+@dataclass(frozen=True)
+class FluentProfileSpec:
+    """Versioned Fluent host profile specification."""
+
+    product_version: str
+    service_pack: int
+    profile_id: str
+    env_var: str
+    official_support: str
+
+
+SUPPORTED_FLUENT_PROFILES: dict[tuple[str, int], FluentProfileSpec] = {
+    ("24.2.0", 0): FluentProfileSpec(
+        product_version="24.2.0",
+        service_pack=0,
+        profile_id="fluent-242-sp0-host",
+        env_var="AWP_ROOT242",
+        official_support="unsupported-below-sp05",
+    ),
+    ("24.2.0", 5): FluentProfileSpec(
+        product_version="24.2.0",
+        service_pack=5,
+        profile_id="fluent-242-sp05-host",
+        env_var="AWP_ROOT242",
+        official_support="supported",
+    ),
+    ("25.1.0", 0): FluentProfileSpec(
+        product_version="25.1.0",
+        service_pack=0,
+        profile_id="fluent-251-sp0-host",
+        env_var="AWP_ROOT251",
+        official_support="supported",
+    ),
+    ("25.2.0", 0): FluentProfileSpec(
+        product_version="25.2.0",
+        service_pack=0,
+        profile_id="fluent-252-sp0-host",
+        env_var="AWP_ROOT252",
+        official_support="supported",
+    ),
+}
+
+
+def resolve_fluent_profile(product_version: str = "24.2.0", service_pack: int = 0) -> FluentProfileSpec:
+    """Resolve a declared Fluent (product_version, service_pack) pair against the supported registry."""
+    if isinstance(service_pack, bool) or not isinstance(service_pack, int):
+        raise ValueError(f"unsupported_fluent_version:{product_version}:sp{service_pack}")
+    key = (str(product_version).strip(), service_pack)
+    spec = SUPPORTED_FLUENT_PROFILES.get(key)
+    if spec is None:
+        raise ValueError(f"unsupported_fluent_version:{key[0]}:sp{key[1]}")
+    return spec
 
 
 def _utc_now() -> str:
@@ -52,12 +107,15 @@ def generate_profile(
     ansys_root: str | Path | None = None,
     expected_tools_path: str | Path | None = None,
     build_id: str | None = None,
+    product_version: str = "24.2.0",
+    service_pack: int = 0,
 ) -> dict[str, Any]:
-    """Generate a host-local `profile-lock.json` for Fluent 24.2 SP0 with honest 4-axis reporting."""
+    """Generate a host-local `profile-lock.json` for a registered Fluent version with honest 4-axis reporting."""
     out_dir = Path(output_dir).resolve()
     out_dir.mkdir(parents=True, exist_ok=True)
 
-    root_str = str(ansys_root) if ansys_root else os.environ.get("AWP_ROOT242")
+    spec = resolve_fluent_profile(product_version, service_pack)
+    root_str = str(ansys_root) if ansys_root else os.environ.get(spec.env_var)
     root_exists = bool(root_str and Path(root_str).is_dir())
     root_digest = _hash_string(str(Path(root_str).resolve()).lower()) if root_exists and root_str else "unavailable"
 
@@ -70,11 +128,11 @@ def generate_profile(
 
     lock_payload: dict[str, Any] = {
         "schema_version": 1,
-        "profile_id": "fluent-242-sp0-host",
+        "profile_id": spec.profile_id,
         "generated_utc": _utc_now(),
         "source": {
-            "product_version": "24.2.0",
-            "service_pack": 0,
+            "product_version": spec.product_version,
+            "service_pack": spec.service_pack,
             "build_id": build_id or "unknown",
             "ansys_root_present": root_exists,
             "ansys_root_sha256": root_digest,
@@ -84,7 +142,7 @@ def generate_profile(
             "ansys-fluent-core": pyfluent_ver,
         },
         "compatibility": {
-            "official_support": "unsupported-below-sp05",
+            "official_support": spec.official_support,
             "runtime_compatibility": runtime_compat,
             "api_parity": "verified-offline-surface" if expected_tools_sha != "unavailable" else "unknown",
             "mcp_parity": "29-flat-pure-tools",
@@ -156,9 +214,13 @@ def _verify_lock(
 
     drift_reasons: list[str] = []
     source, client = data.get("source"), data.get("client")
-    if (not isinstance(source, dict) or not isinstance(client, dict)
-            or source.get("product_version") != "24.2.0" or source.get("service_pack") != 0
-            or data.get("profile_id") != "fluent-242-sp0-host"):
+    profile_spec: FluentProfileSpec | None = None
+    if isinstance(source, dict) and isinstance(client, dict):
+        pv = source.get("product_version")
+        sp = source.get("service_pack")
+        if isinstance(pv, str) and isinstance(sp, int) and not isinstance(sp, bool):
+            profile_spec = SUPPORTED_FLUENT_PROFILES.get((pv, sp))
+    if profile_spec is None or data.get("profile_id") != profile_spec.profile_id:
         drift_reasons.append("unsupported_host_profile")
     elif client.get("ansys-fluent-core") != client_version:
         drift_reasons.append("pyfluent_version_drift")
@@ -171,10 +233,22 @@ def _verify_lock(
             drift_reasons.append(f"expected_tools_sha256_drift:locked={locked_sha}:live={live_sha}")
 
     if drift_reasons:
+        categories: list[str] = []
+        if any(r.startswith("expected_tools") for r in drift_reasons):
+            categories.append("tool_surface_contract")
+        if any(r in {"unsupported_host_profile", "pyfluent_version_drift"} for r in drift_reasons):
+            categories.append("solver_environment")
+        remediation = (
+            "Run `omp-fluent profile generate` to refresh tool-surface lock, then re-verify SP0 receipts."
+            if categories == ["tool_surface_contract"]
+            else "Environment or PyFluent version changed; regenerate profile lock and re-run SP0 live qualification."
+        )
         return {
             "verdict": Verdict.FAIL.value,
             "reason": "profile_hash_drift",
             "drift_details": drift_reasons,
+            "drift_categories": categories,
+            "remediation": remediation,
             "lock_path": str(path),
         }
 
@@ -284,7 +358,9 @@ def _receipts(lock, check, client):
     if check['verdict'] != MECHANICAL_MAX_VERDICT.value:
         return check['reason'], {}
     source = check['source']
-    host = os.environ.get('AWP_ROOT242')
+    profile_spec = SUPPORTED_FLUENT_PROFILES.get((source.get('product_version'), source.get('service_pack')))
+    env_var = profile_spec.env_var if profile_spec is not None else 'AWP_ROOT242'
+    host = os.environ.get(env_var)
     if (not host or not Path(host).is_dir() or not source.get('ansys_root_present')
             or source.get('ansys_root_sha256') != _hash_string(str(Path(host).resolve()).lower())):
         return 'host_unavailable_or_changed', {}
@@ -324,9 +400,19 @@ def _profile_inspection(lock, expected_tools_path):
     check = _verify_lock(lock, client_version=client, expected_tools_path=expected_tools_path)
     reason, probes = _receipts(lock, check, client)
     verified = {f'{dim}:{op}': row['run_id'] for (dim, op), row in probes.items() if _verified(row)}
-    check.update(scope='profile_lock', build_id=check.pop('source', {}).get('build_id'), pyfluent_version=client,
-                 operation_evidence=dict(reason=reason, verified=verified,
-                                         status='matched_receipts' if verified else 'sp0_revalidation_required'))
+    source_info = check.pop('source', {}) or {}
+    check.update(
+        scope='profile_lock',
+        build_id=source_info.get('build_id'),
+        product_version=source_info.get('product_version', '24.2.0'),
+        service_pack=source_info.get('service_pack', 0),
+        pyfluent_version=client,
+        operation_evidence=dict(
+            reason=reason,
+            verified=verified,
+            status='matched_receipts' if verified else 'sp0_revalidation_required',
+        ),
+    )
     return check, probes
 
 
@@ -386,6 +472,7 @@ def capability_matrix(lock: Path, *, dimension: int, mode: str, backend_status: 
                      "last_tested_utc": row.get("tested_utc") if verified else None,
                      "last_tested_version": client if verified else None})
     return {"profile_sha256": check.get('profile_sha256'), "profile_status": reason,
-            "build_id": check['build_id'], "product_version": "24.2.0", "pyfluent_version": client,
+            "build_id": check['build_id'], "product_version": check.get('product_version', '24.2.0'),
+            "service_pack": check.get('service_pack', 0), "pyfluent_version": client,
             "dimension": dimension, "mode": mode, "operations": rows,
             "license_status": Verdict.UNKNOWN.value, "license_requires": "PROBE_PASS"}

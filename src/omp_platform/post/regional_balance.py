@@ -102,6 +102,110 @@ def interface_side_temperatures(mesh, spans, data, contract, *, depth_m=1.0):
     return readings
 
 
+def _eval_property(prop, temp_k: float) -> float:
+    """Evaluate a constant or piecewise-linear SI material property at temp_k (no extrapolation)."""
+    if isinstance(prop, (int, float)) and not isinstance(prop, bool):
+        val = float(prop)
+        if not math.isfinite(val) or val <= 0:
+            raise ValueError('invalid_material_property')
+        return val
+    if isinstance(prop, dict) and prop.get('model') == 'piecewise-linear':
+        rows = prop.get('data')
+        if not isinstance(rows, list) or len(rows) < 2:
+            raise ValueError('invalid_piecewise_linear_property')
+        parsed: list[tuple[float, float]] = []
+        for row in rows:
+            if not isinstance(row, (list, tuple)) or len(row) != 2:
+                raise ValueError('invalid_piecewise_linear_property')
+            tk, vk = row
+            if (isinstance(tk, bool) or isinstance(vk, bool)
+                    or not isinstance(tk, (int, float)) or not isinstance(vk, (int, float))
+                    or not math.isfinite(float(tk)) or not math.isfinite(float(vk))
+                    or float(tk) <= 0 or float(vk) <= 0):
+                raise ValueError('invalid_piecewise_linear_property')
+            if parsed and float(tk) <= parsed[-1][0]:
+                raise ValueError('non_increasing_temperature_knots')
+            parsed.append((float(tk), float(vk)))
+        t = float(temp_k)
+        if not math.isfinite(t) or t < parsed[0][0] - 1e-9 or t > parsed[-1][0] + 1e-9:
+            raise ValueError(f'temperature_out_of_property_range:{t}')
+        for (t0, v0), (t1, v1) in zip(parsed, parsed[1:]):
+            if t0 - 1e-9 <= t <= t1 + 1e-9:
+                frac = min(1.0, max(0.0, (t - t0) / (t1 - t0)))
+                return v0 + frac * (v1 - v0)
+    raise ValueError('unsupported_property_law')
+
+
+def audit_interior_continuity_flux(
+    *,
+    mass_flux_a_to_b_kg_s,
+    temp_a_k,
+    temp_b_k,
+    area_m2,
+    center_distance_m,
+    specific_heat_j_kg_k,
+    thermal_conductivity_w_m_k,
+    reference_temp_k: float = 298.15,
+    integral_scale: float = 1.0,
+) -> dict[str, float | int | None]:
+    """Compute independent advective and diffusive heat + mass transport across a conformal fluid-continuity interface.
+
+    Sign convention:
+    - ``mass_flux_a_to_b_kg_s`` > 0 means mass leaves region A into region B.
+    - ``into_a_w`` / ``into_b_w`` follow the regional balance convention (heat entering region is positive).
+    - Upwind face temperature is used for advection; two-point gradient is used for Fourier diffusion.
+    """
+    import numpy as np
+
+    mdot = np.asarray(mass_flux_a_to_b_kg_s, dtype=np.float64).reshape(-1)
+    ta = np.asarray(temp_a_k, dtype=np.float64).reshape(-1)
+    tb = np.asarray(temp_b_k, dtype=np.float64).reshape(-1)
+    area = np.asarray(area_m2, dtype=np.float64).reshape(-1)
+    dist = np.asarray(center_distance_m, dtype=np.float64).reshape(-1)
+    n = mdot.size
+    if n == 0 or any(arr.size != n for arr in (ta, tb, area, dist)):
+        raise ValueError('interior_flux_shape_mismatch')
+    if not all(np.isfinite(arr).all() for arr in (mdot, ta, tb, area, dist)):
+        raise ValueError('interior_flux_non_finite')
+    if (ta <= 0).any() or (tb <= 0).any() or (area <= 0).any() or (dist <= 0).any():
+        raise ValueError('interior_flux_non_positive_geometry_or_temp')
+    scale = number(integral_scale, 'integral_scale')
+    t_ref = number(reference_temp_k, 'reference_temp_k')
+    if scale <= 0 or t_ref <= 0:
+        raise ValueError('invalid_interior_flux_reference')
+
+    adv_terms: list[float] = []
+    diff_terms: list[float] = []
+    for i in range(n):
+        m_i = float(mdot[i])
+        ta_i, tb_i = float(ta[i]), float(tb[i])
+        t_upwind = ta_i if m_i >= 0.0 else tb_i
+        t_face = 0.5 * (ta_i + tb_i)
+        cp_i = _eval_property(specific_heat_j_kg_k, t_upwind)
+        k_i = _eval_property(thermal_conductivity_w_m_k, t_face)
+        # Positive q_adv / q_diff represent energy flowing from region A into region B
+        adv_terms.append(m_i * cp_i * (t_upwind - t_ref))
+        diff_terms.append(-k_i * (tb_i - ta_i) / float(dist[i]) * float(area[i]))
+
+    mass_a_to_b = float(math.fsum(float(x) for x in mdot)) * scale
+    q_adv_a_to_b = float(math.fsum(adv_terms)) * scale
+    q_diff_a_to_b = float(math.fsum(diff_terms)) * scale
+    q_total_a_to_b = q_adv_a_to_b + q_diff_a_to_b
+    peclet = abs(q_adv_a_to_b) / abs(q_diff_a_to_b) if abs(q_diff_a_to_b) > 0.0 else None
+    return {
+        'mass_flow_a_to_b_kg_s': mass_a_to_b,
+        'mass_into_a_kg_s': -mass_a_to_b,
+        'mass_into_b_kg_s': mass_a_to_b,
+        'advective_heat_a_to_b_w': q_adv_a_to_b,
+        'diffusive_heat_a_to_b_w': q_diff_a_to_b,
+        'total_heat_a_to_b_w': q_total_a_to_b,
+        'into_a_w': -q_total_a_to_b,
+        'into_b_w': q_total_a_to_b,
+        'peclet_ratio': peclet,
+        'face_count': n,
+    }
+
+
 def thermal_balance(contract, sample, *, contact_temperatures=None):
     """Online budgets, plus the independent contact law when final CFF fields are available."""
     limits = contract['tolerances']
@@ -162,7 +266,8 @@ def thermal_balance(contract, sample, *, contact_temperatures=None):
             ports[zone] = rate
     if contact_temperatures is not None:
         from ..tx.regional_spec import CONTACT_LIMITS
-        if contact_temperatures.keys() != contract['interfaces'].keys():
+        contact_roles = {r for r, c in contract['interfaces'].items() if c.get('kind', 'thermal-contact') == 'thermal-contact'}
+        if contact_temperatures.keys() != contact_roles:
             raise ValueError('incomplete_contact_temperatures')
         # Old snapshots predate this criterion. Report the policy without changing their hashes.
         frozen = CONTACT_LIMITS.keys() <= limits.keys()
@@ -174,7 +279,18 @@ def thermal_balance(contract, sample, *, contact_temperatures=None):
         heat[contact['region_b']].append(qb)
         interface_rates[role] = dict(into_a_w=qa, into_b_w=qb, imbalance_w=qa + qb)
         energy('interface:' + role, qa + qb)
-        if contact_temperatures is not None:
+        if contact.get('kind') == 'fluid-continuity':
+            if 'mass_a_kg_s' not in pair or 'mass_b_kg_s' not in pair:
+                raise ValueError('missing_interior_mass_flux:' + role)
+            ma, mb = number(pair['mass_a_kg_s'], role), number(pair['mass_b_kg_s'], role)
+            mass[contact['region_a']].append(ma)
+            mass[contact['region_b']].append(mb)
+            interface_rates[role].update(mass_into_a_kg_s=ma, mass_into_b_kg_s=mb, mass_imbalance_kg_s=ma + mb)
+            if 'mass_balance_rel_tol' in limits:
+                denom = max(abs(ma), abs(mb))
+                if denom > 0:
+                    check('interface:' + role + ':mass', abs(ma + mb) / denom, limits['mass_balance_rel_tol'], 'interface_mass')
+        if contact_temperatures is not None and contact.get('kind') == 'thermal-contact':
             observed = contact_temperatures[role]
             area = number(observed['area_a_m2'], role)
             resistance = number(contact['contact_resistance_m2_k_w'], role)

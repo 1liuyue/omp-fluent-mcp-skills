@@ -495,6 +495,7 @@ def init_project_run(
     mesh_method: str | None = None,
     flow_axis: list[float] | None = None,
     study_point: dict | None = None,
+    mesh_derivation: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     """Initialize a staged run inside `project_dir/runs/<run_id>` with frozen spec snapshot and optional Run DAG lineage."""
     proj = Path(project_dir).resolve()
@@ -531,8 +532,10 @@ def init_project_run(
         if parent_checkpoint_sha256 is not None and parent_checkpoint_sha256 != parent_ckpt_sha256:
             raise ProjectError("parent_checkpoint_mismatch", "Parent checkpoint does not match requested SHA-256")
 
-    derivation = None
+    derivation = mesh_derivation
     if remesh:
+        if mesh_derivation is not None:
+            raise ProjectError('conflicting_mesh_derivation', 'Cannot combine remesh with explicit mesh_derivation')
         from ..meshing.refinement import feedback_plan
         if not from_parent or parent_ckpt_used != 'solve/final/final.dat.h5':
             raise ProjectError('verified_parent_required','Remesh requires registered final data')

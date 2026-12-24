@@ -1048,14 +1048,25 @@ class OmpMcpServer:
             frozen = integrity['spec']
             if frozen.get('schema_version') == 2 or frozen.get('execution') == 'regional_solve':
                 if name == 'figure_render' and frozen.get('figures'):
+                    from omp_platform.viz.renderer import render_exploratory_figure_contract
                     from omp_platform.viz.solve_figures import render_solution
+                    fig_id = str(args['figure_id'])
                     template = args.get('template', 'contour_2d')
-                    if template not in frozen['figures'] or args.get('backend') == 'paraview':
+                    backend = str(args.get('backend', 'auto')).strip().lower()
+                    if fig_id.startswith('explore-'):
+                        return render_exploratory_figure_contract(
+                            store.run_dir,
+                            figure_id=fig_id,
+                            template=template,
+                            backend=backend,
+                            preset=str(args.get('preset') or 'thesis-cn'),
+                        )
+                    if template not in frozen['figures'] or backend == 'paraview':
                         return {'status':'unavailable', 'reason':'unplanned_template_or_backend'}
                     style = frozen.get('figure_style', {'preset': 'thesis-cn'})
                     if 'preset' in args:
                         style = {'preset': args['preset'], 'field_display': style.get('field_display')}
-                    return render_solution(store, str(args['figure_id']), template, **style)
+                    return render_solution(store, fig_id, template, **style)
                 if name == 'approve_gate' and args.get('verdict') == Verdict.EVIDENCE_COMPLETE.value:
                     from omp_platform.post.solve_evidence import evidence_check
                     verify_live_project(store, integrity)
@@ -1080,12 +1091,23 @@ class OmpMcpServer:
         if name == "figure_render":
             if store is None:
                 return {"status": "error", "error_code": "run_not_found", "message": "Run not initialized"}
+            fig_id = str(args["figure_id"])
             backend = str(args.get("backend", "auto")).strip().lower()
             template = str(args.get("template") or "contour_2d")
             preset = str(args.get("preset") or "thesis-cn")
+            if fig_id.startswith("explore-"):
+                from omp_platform.viz.renderer import render_exploratory_figure_contract
+
+                return render_exploratory_figure_contract(
+                    store.run_dir,
+                    figure_id=fig_id,
+                    template=template,
+                    backend=backend,
+                    preset=preset,
+                )
             res = render_figure_contract(
                 store.run_dir,
-                figure_id=str(args["figure_id"]),
+                figure_id=fig_id,
                 template=template,
                 backend=backend,
                 preset=preset,

@@ -1,13 +1,17 @@
 """Lazy-loaded, session-isolated live PyFluent backend for Ansys Fluent 24.2 SP0."""
 from __future__ import annotations
 
+import contextlib
 import copy
 import hashlib
 import json
 import importlib.util
 import tempfile
+import threading
 from pathlib import Path
 from typing import Any, Callable
+
+_LAUNCH_CWD_LOCK = threading.Lock()
 
 
 from omp_platform.tx.case_spec_ir import LIVE_PYFLUENT_PATCH_KEYS, CompiledTransactionPlan
@@ -221,17 +225,18 @@ class PyFluentBackend:
             launch_fn = pyfluent.launch_fluent
 
         cwd = self._ensure_work_dir()
-        self._session = launch_fn(
-            dimension=self.dimension,
-            precision=self.precision,
-            processor_count=self.processor_count,
-            mode="solver",
-            ui_mode="no_gui_or_graphics",
-            start_transcript=False,
-            cwd=str(cwd),
-            start_timeout=self.start_timeout,
-            product_version=self.product_version,
-        )
+        with _LAUNCH_CWD_LOCK, contextlib.chdir(cwd):
+            self._session = launch_fn(
+                dimension=self.dimension,
+                precision=self.precision,
+                processor_count=self.processor_count,
+                mode="solver",
+                ui_mode="no_gui_or_graphics",
+                start_transcript=False,
+                cwd=str(cwd),
+                start_timeout=self.start_timeout,
+                product_version=self.product_version,
+            )
         self.connected = True
         return _sanitize_server_info(
             {

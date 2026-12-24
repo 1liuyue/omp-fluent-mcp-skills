@@ -160,6 +160,30 @@ def prepare_figure_recipe(
     return recipe_obj, avail
 
 
+def render_exploratory_figure_contract(run_dir: str | Path, **options: Any) -> dict[str, Any]:
+    """Record an exploratory recipe under `work/exploratory_figures/` without polluting formal delivery manifests."""
+    recipe_obj, avail = prepare_figure_recipe(**options)
+    recipe_obj["exploratory"] = True
+    recipe_obj["delivery_eligible"] = False
+    figure_id = recipe_obj["figure_id"]
+    chosen = recipe_obj["resolved_backend"]
+    fig_dir = Path(run_dir).resolve() / "work" / "exploratory_figures"
+    fig_dir.mkdir(parents=True, exist_ok=True)
+    recipe_path = fig_dir / f"{figure_id}.recipe.json"
+    _atomic_write_text(recipe_path, json.dumps(recipe_obj, indent=2, ensure_ascii=False) + "\n")
+    return {
+        "status": "exploratory_recipe_ready" if chosen != "unavailable" else "unavailable",
+        "exploratory": True,
+        "delivery_eligible": False,
+        "figure_id": figure_id,
+        "resolved_backend": chosen,
+        "available_backends": avail,
+        "recipe_path": str(recipe_path),
+        "recipe_sha256": sha256_file(recipe_path),
+        "verdict": Verdict.UNKNOWN.value,
+    }
+
+
 def render_figure_contract(run_dir: str | Path, **options: Any) -> dict[str, Any]:
     """Record a recipe-only request. No image has been rendered at this point."""
     recipe_obj, avail = prepare_figure_recipe(**options)

@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import hashlib
+import math
 
 import h5py
 
@@ -96,6 +97,34 @@ def _settings(session, settings, dimension, guard, *, write):
         observed[key + '.option'] = _choice(node.option, 'constant', write, key)
         observe(node.value, value, key)
 
+    def apply_property(node, value, key):
+        if not isinstance(value, dict):
+            constant(node, value, key)
+            return
+        if value.get('model') != 'piecewise-linear':
+            raise ValueError(f'unsupported_property_law:{key}')
+        points = [[float(t), float(v)] for t, v in value['data']]
+        observed[key + '.option'] = _choice(node.option, 'piecewise-linear', write, key)
+        data_node = getattr(node, 'data', None)
+        if data_node is None:
+            data_node = getattr(node, 'value', None)
+        if data_node is None:
+            raise ValueError(f'unsupported_piecewise_linear_node:{key}')
+        if write:
+            data_node.set_state(points)
+        actual = data_node.get_state()
+        if (not isinstance(actual, (list, tuple)) or len(actual) != len(points) or any(
+                not isinstance(row, (list, tuple)) or len(row) != 2
+                or not _same_float(row[0], exp[0]) or not _same_float(row[1], exp[1])
+                for row, exp in zip(actual, points))):
+            raise ValueError(f'{key}: piecewise-linear readback mismatch: expected {points!r}, got {actual!r}')
+        observed[key] = [[float(r[0]), float(r[1])] for r in actual]
+
+    def _same_float(a, b):
+        return (isinstance(a, (int, float)) and not isinstance(a, bool)
+                and math.isfinite(float(a)) and math.isfinite(float(b))
+                and abs(float(a) - float(b)) <= max(1e-12, 1e-9 * max(abs(float(a)), abs(float(b)))))
+
     physics = settings['physics']
     if guard:
         guard()
@@ -125,7 +154,7 @@ def _settings(session, settings, dimension, guard, *, write):
         material = group[mat['name']]
         for prop, attr in _PROPERTIES.items():
             if prop in mat:
-                constant(getattr(material, attr), mat[prop], f'materials.{role}.{prop}')
+                apply_property(getattr(material, attr), mat[prop], f'materials.{role}.{prop}')
     for name, config in settings['cells'].items():
         if guard:
             guard()

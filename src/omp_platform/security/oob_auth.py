@@ -48,6 +48,7 @@ def verify_oob_approval(
     issued_at: int | None = None,
     max_age_seconds: int = 3600,
     require_tty: bool = False,
+    require_hmac_ttl: bool = False,
     interactive_prompt: Callable[[str], str] | None = None,
     stdin_isatty: bool | None = None,
 ) -> dict[str, str]:
@@ -63,10 +64,12 @@ def verify_oob_approval(
        Permits standard out-of-band CLI execution (``approval_method="oob-cli"``), attaching a
        ``hardening_note`` field on non-interactive stdin.
     """
+    strict_oob = os.environ.get("OMP_FLUENT_STRICT_OOB", "").strip().lower() in {"1", "true", "yes"}
     secret = os.environ.get("OMP_FLUENT_APPROVAL_SECRET", "").strip()
     if secret:
-        require_ttl = os.environ.get("OMP_FLUENT_REQUIRE_HMAC_TTL", "").strip().lower() in {"1", "true", "yes"}
-        if require_ttl and issued_at is None:
+        env_ttl = os.environ.get("OMP_FLUENT_REQUIRE_HMAC_TTL", "").strip().lower() in {"1", "true", "yes"}
+        enforce_ttl = require_hmac_ttl or env_ttl or strict_oob
+        if enforce_ttl and issued_at is None:
             raise OobAuthError(
                 "approval_timestamp_required",
                 (
@@ -126,7 +129,7 @@ def verify_oob_approval(
         return {"approval_method": "oob-hmac-token", "verified_by": "hmac-sha256"}
 
     env_tty = os.environ.get("OMP_FLUENT_REQUIRE_TTY", "").strip().lower() in {"1", "true", "yes"}
-    if require_tty or env_tty:
+    if require_tty or env_tty or strict_oob:
         is_tty = stdin_isatty if stdin_isatty is not None else bool(getattr(sys.stdin, "isatty", lambda: False)())
         if not is_tty:
             raise OobAuthError(

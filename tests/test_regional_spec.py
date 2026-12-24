@@ -102,14 +102,107 @@ class RegionalSetup(unittest.TestCase):
         raw = executable(exchanger())
         raw['interfaces']['hot']['contact_resistance_m2_k_w'] = .002
         raw['interfaces']['cold']['connection'] = 'nonconformal'
-        raw['materials']['hot']['viscosity_pa_s'] = dict(model='piecewise-linear', data=[[250, .001], [400, .002]])
         raw['sources']['push'] = dict(kind='momentum', region='cold', force_density_n_m3=[1, 2, 3])
         spec, _ = normalize_project(raw)
+        spec['materials']['hot']['viscosity_pa_s'] = dict(model='polynomial', coefficients=[1e-3, 1e-6])
         patch = {'regional_setup': True}
         report = precheck_transaction(spec, patch)
         self.assertEqual(report['overall_verdict'], 'BLOCKED')
         self.assertEqual({i['code'] for i in report['repairs']},
                          {'unsupported_property_law', 'unsupported_source'})
+
+    def test_piecewise_linear_material_compiles_and_applies_with_readback(self):
+        from pyfluent_mcp_compat.backends.regional import _settings
+
+        raw = executable(exchanger())
+        raw['materials']['hot']['viscosity_pa_s'] = dict(model='piecewise-linear', data=[[250, .001], [400, .002]])
+        spec, _ = normalize_project(raw)
+        patch = {'regional_setup': True}
+        report = precheck_transaction(spec, patch)
+        self.assertEqual(report['overall_verdict'], 'EVIDENCE-COMPLETE', report)
+        plan = compile_transaction_plan(spec, patch, registered_source='grid.msh')
+        self.assertEqual(
+            plan.ops[1].params['materials']['hot']['viscosity_pa_s'],
+            {'model': 'piecewise-linear', 'data': [[250.0, 0.001], [400.0, 0.002]]},
+        )
+
+        # Verify backend piecewise-linear write + readback against a minimal fake node tree
+        class _Node:
+            def __init__(self, val=None, allowed=None):
+                self._v = val
+                self._allowed = allowed
+
+            def get_state(self):
+                return self._v
+
+            def set_state(self, v):
+                self._v = v
+
+            def allowed_values(self):
+                return list(self._allowed) if self._allowed is not None else []
+
+        class _Prop:
+            def __init__(self):
+                self.option = _Node('constant', ['constant', 'piecewise-linear'])
+                self.value = _Node(1.0)
+                self.data = _Node([])
+
+        class _Mat:
+            def __init__(self):
+                self.density = _Prop()
+                self.viscosity = _Prop()
+                self.thermal_conductivity = _Prop()
+                self.specific_heat = _Prop()
+
+        class _Group(dict):
+            def get_object_names(self):
+                return list(self.keys())
+
+            def create(self, name):
+                self[name] = _Mat()
+
+        class _Cell:
+            def __init__(self):
+                self.general = type('G', (), {'material': _Node('solid-a')})()
+                self.sources = type('S', (), {'enable': _Node(False), 'terms': _Group()})()
+
+        class _Setup:
+            def __init__(self):
+                self.general = type('G', (), {'solver': type('S', (), {'time': _Node('steady')})()})()
+                self.models = type('M', (), {'energy': type('E', (), {'enabled': _Node(True)})()})()
+                self.materials = type('Mat', (), {'solid': _Group(), 'fluid': _Group()})()
+                self.cell_zone_conditions = type('CZ', (), {'fluid': _Group(), 'solid': _Group({'solid-zone': _Cell()})})()
+                self.boundary_conditions = type('BC', (), {'wall': _Group()})()
+
+        class _Session:
+            def __init__(self):
+                self.settings = type('Set', (), {
+                    'setup': _Setup(),
+                    'solution': type('Sol', (), {'controls': type('C', (), {'equations': _Node({'temperature': True})})()})(),
+                })()
+
+        sess = _Session()
+        settings = {
+            'physics': {'solver': 'conduction', 'energy': True},
+            'materials': {
+                'core': {
+                    'kind': 'solid',
+                    'name': 'solid-a',
+                    'thermal_conductivity_w_m_k': {'model': 'piecewise-linear', 'data': [[250.0, 10.0], [400.0, 20.0]]},
+                }
+            },
+            'cells': {'solid-zone': {'kind': 'solid', 'material': 'solid-a', 'power_density_w_m3': None}},
+            'faces': {},
+            'interfaces': {},
+        }
+        obs_w = _settings(sess, settings, 3, None, write=True)
+        self.assertEqual(obs_w['materials.core.thermal_conductivity_w_m_k.option'], 'piecewise-linear')
+        self.assertEqual(obs_w['materials.core.thermal_conductivity_w_m_k'], [[250.0, 10.0], [400.0, 20.0]])
+        obs_r = _settings(sess, settings, 3, None, write=False)
+        self.assertEqual(obs_r['materials.core.thermal_conductivity_w_m_k'], [[250.0, 10.0], [400.0, 20.0]])
+        sess.settings.setup.materials.solid['solid-a'].thermal_conductivity.data.set_state([[250.0, 10.0], [400.0, 99.0]])
+        with self.assertRaisesRegex(ValueError, 'piecewise-linear readback mismatch'):
+            _settings(sess, settings, 3, None, write=False)
 
     def test_nonconformal_contact_and_resistance_precheck_boundaries(self):
         raw = executable(exchanger())

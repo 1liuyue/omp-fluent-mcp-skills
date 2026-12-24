@@ -224,6 +224,8 @@ def build_parser() -> argparse.ArgumentParser:
     p_cfg.add_argument("--gmsh-python", default=None)
     p_cfg.add_argument("--pvpython", default=None)
     p_cfg.add_argument("--freecad-exe", default=None)
+    p_cfg.add_argument("--require-tty", action=argparse.BooleanOptionalAction, default=None)
+    p_cfg.add_argument("--require-hmac-ttl", action=argparse.BooleanOptionalAction, default=None)
     p_cfg.add_argument("--clear", action="append", default=[], dest="clear_fields")
     p_cfg.add_argument("--reset", action="store_true")
     p_cfg.add_argument("--dry-run", action="store_true")
@@ -351,6 +353,8 @@ def build_parser() -> argparse.ArgumentParser:
         default=Path(".omp/runtime/pyfluent-profiles/v242-sp0/expected-tools.json"),
     )
     p_pg.add_argument("--build-id", default=None)
+    p_pg.add_argument("--product-version", default="24.2.0")
+    p_pg.add_argument("--service-pack", type=int, default=0)
 
     p_pv = prof_sub.add_parser("verify", help="Verify profile-lock.json integrity and detect hash drift.")
     p_pv.add_argument("--lock-path", type=Path, default=Path(".omp/runtime/pyfluent-profiles/v242-sp0/profile-lock.json"))
@@ -558,6 +562,8 @@ def main(argv: Sequence[str] | None = None) -> int:
             "gmsh_python": args.gmsh_python,
             "pvpython": args.pvpython,
             "freecad_exe": args.freecad_exe,
+            "require_tty": args.require_tty,
+            "require_hmac_ttl": args.require_hmac_ttl,
         }
         res = merge_update_config(
             config_path=args.config_path,
@@ -706,6 +712,8 @@ def main(argv: Sequence[str] | None = None) -> int:
                     ansys_root=args.ansys_root,
                     expected_tools_path=args.expected_tools,
                     build_id=args.build_id,
+                    product_version=args.product_version,
+                    service_pack=args.service_pack,
                 )
                 print(json.dumps(res, ensure_ascii=False, indent=2))
                 return 0
@@ -728,6 +736,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         if args.command == "grant" and args.grant_cmd == "approve":
             store = RunStore(args.run_dir)
             run_id = str(store.get_run_meta(flush_projections=False)["run_id"])
+            cfg = load_config()
             auth = verify_oob_approval(
                 action="grant_approve",
                 target_id=args.nonce,
@@ -736,7 +745,8 @@ def main(argv: Sequence[str] | None = None) -> int:
                 nonce=args.token_nonce,
                 issued_at=args.issued_at,
                 approval_token=args.approval_token,
-                require_tty=args.require_tty,
+                require_tty=bool(args.require_tty or cfg.require_tty),
+                require_hmac_ttl=bool(cfg.require_hmac_ttl),
             )
             res = store.approve_grant_oob(
                 nonce=args.nonce,
@@ -745,11 +755,13 @@ def main(argv: Sequence[str] | None = None) -> int:
             )
             if "hardening_note" in auth:
                 res["hardening_note"] = auth["hardening_note"]
+                print(f"[security] {auth['hardening_note']}", file=sys.stderr)
             print(json.dumps(res, ensure_ascii=False, indent=2))
             return 0
         if args.command == "gate" and args.gate_cmd == "approve":
             store = RunStore(args.run_dir)
             run_id = str(store.get_run_meta(flush_projections=False)["run_id"])
+            cfg = load_config()
             auth = verify_oob_approval(
                 action="gate_approve",
                 target_id=f"{args.gate_id}:{args.verdict}",
@@ -758,7 +770,8 @@ def main(argv: Sequence[str] | None = None) -> int:
                 nonce=args.token_nonce,
                 issued_at=args.issued_at,
                 approval_token=args.approval_token,
-                require_tty=args.require_tty,
+                require_tty=bool(args.require_tty or cfg.require_tty),
+                require_hmac_ttl=bool(cfg.require_hmac_ttl),
             )
             verdict_enum = Verdict(args.verdict)
             res = store.set_gate(
@@ -771,11 +784,13 @@ def main(argv: Sequence[str] | None = None) -> int:
             )
             if "hardening_note" in auth:
                 res["hardening_note"] = auth["hardening_note"]
+                print(f"[security] {auth['hardening_note']}", file=sys.stderr)
             print(json.dumps(res, ensure_ascii=False, indent=2))
             return 0
         if args.command == "recover-tx":
             store = RunStore(args.run_dir)
             run_id = str(store.get_run_meta(flush_projections=False)["run_id"])
+            cfg = load_config()
             auth = verify_oob_approval(
                 action="recover_tx",
                 target_id=f"{args.tx}:{args.resolution}",
@@ -784,7 +799,8 @@ def main(argv: Sequence[str] | None = None) -> int:
                 nonce=args.token_nonce,
                 issued_at=args.issued_at,
                 approval_token=args.approval_token,
-                require_tty=args.require_tty,
+                require_tty=bool(args.require_tty or cfg.require_tty),
+                require_hmac_ttl=bool(cfg.require_hmac_ttl),
             )
             res = store.recover_transaction(
                 tx_id=args.tx,
@@ -795,6 +811,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             res["approval_method"] = auth["approval_method"]
             if "hardening_note" in auth:
                 res["hardening_note"] = auth["hardening_note"]
+                print(f"[security] {auth['hardening_note']}", file=sys.stderr)
             print(json.dumps(res, ensure_ascii=False, indent=2))
             return 0
         if args.command == "build-report":

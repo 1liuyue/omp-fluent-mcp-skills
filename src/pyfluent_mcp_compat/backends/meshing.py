@@ -1,9 +1,11 @@
 """Isolated SP0 mesh adapter. All paths and boundary assignments come from a compiled L2 plan."""
-from contextlib import contextmanager
+from contextlib import chdir, contextmanager
 import json
 from pathlib import Path
 import re
-from threading import Event
+from threading import Event, Lock
+
+_MESH_LAUNCH_CWD_LOCK = Lock()
 
 import numpy as np
 
@@ -190,9 +192,10 @@ def generate(plan, root, guard, topology):
         result['generator']=job.result
     guard()
     try:
-        session = pyfluent.launch_fluent(mode='meshing' if cad else 'solver',dimension=3,
-            precision='double',processor_count=1,product_version=host['product_version'],
-            cwd=str(root),start_transcript=False,ui_mode='no_gui',start_timeout=120)
+        with _MESH_LAUNCH_CWD_LOCK, chdir(root):
+            session = pyfluent.launch_fluent(mode='meshing' if cad else 'solver',dimension=3,
+                precision='double',processor_count=1,product_version=host['product_version'],
+                cwd=str(root),start_transcript=False,ui_mode='no_gui',start_timeout=120)
     except Exception as exc:
         raise SystemError('mesh_launch_unconfirmed:'+type(exc).__name__) from exc
     try:

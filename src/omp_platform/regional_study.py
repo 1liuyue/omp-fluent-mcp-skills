@@ -10,7 +10,7 @@ import copy
 import json
 import math
 from pathlib import Path
-from typing import Literal
+from typing import Any, Literal
 
 from pydantic import Field, model_validator
 
@@ -43,12 +43,15 @@ class RegionalPoint(_Strict):
     name: str = Field(pattern='^[a-z][a-z0-9_-]{0,31}$')
     values: dict[str, float]
     metric_targets: dict[str, tuple[float, float]] = Field(default_factory=dict)
+    mesh_derivation: dict[str, Any] | None = None
 
     @model_validator(mode='after')
     def positive_metric_tolerance(self):
         if any(not isinstance(a, (int, float)) or not isinstance(r, (int, float)) or min(a, r) < 0 or not (a or r)
                or not math.isfinite(a) or not math.isfinite(r) for a, r in self.metric_targets.values()):
             raise ValueError('Invalid target tolerance')
+        if self.mesh_derivation is not None and 'mesh' in self.mesh_derivation:
+            raise ValueError('regional mesh_derivation carries provenance only and cannot embed inline mesh recipes')
         return self
 
 
@@ -110,28 +113,63 @@ def study_from_plan(project_dir, plan_path, *, register_deliver=False):
             cfile.write_bytes(content)
             register_input_file(folder, cfile, category='udf', target_name='omp_sources.c')
         atomic_write_text(folder / 'project.json', json.dumps(out, indent=2, ensure_ascii=False, allow_nan=False))
-        run = init_project_run(folder, decision='Regional study ' + point.name, run_id='point-' + point.name)
+        run = init_project_run(folder, decision='Regional study ' + point.name, run_id='point-' + point.name,
+                               mesh_derivation=point.mesh_derivation)
         run_dir = Path(run['run_dir'])
         store = RunStore(run_dir)
-        store.set_kv('regional_study', dict(control=project.name, name=point.name, values=point.values,
-                                           metric_targets={k: list(v) for k, v in point.metric_targets.items()}))
+        study_meta = dict(
+            control=project.name,
+            name=point.name,
+            values=point.values,
+            metric_targets={k: list(v) for k, v in point.metric_targets.items()},
+        )
+        if plan.gci_metric is not None:
+            study_meta['gci_metric'] = plan.gci_metric
+            study_meta['gci_limit_pct'] = plan.gci_limit_pct
+        if point.mesh_derivation is not None:
+            study_meta['mesh_derivation'] = point.mesh_derivation
+        store.set_kv('regional_study', study_meta)
         runs.append(dict(name=point.name, values=point.values, run_dir=str(run_dir), project_dir=str(folder),
                          run_id=run['run_meta']['run_id'], spec_sha256=store.verify_spec_snapshot_integrity()['spec_sha256']))
     return dict(name=plan.name, runs=runs, requires_actions=sorted({'solve', 'qualify'} | ({'udf'} if 'udf' in base_raw else set())),
                 unstarted=True)
 
 
-def evaluate_study(runs):
+def _effective_mesh_size(study: dict[str, Any], spec: dict[str, Any]) -> float | None:
+    deriv = study.get('mesh_derivation') or {}
+    h = deriv.get('characteristic_h_m')
+    if isinstance(h, (int, float)) and not isinstance(h, bool) and math.isfinite(float(h)) and float(h) > 0:
+        return float(h)
+    cells = deriv.get('cell_count') or spec.get('source', {}).get('cell_count')
+    dim = spec.get('source', {}).get('dimension')
+    if (isinstance(cells, int) and not isinstance(cells, bool) and cells > 0
+            and isinstance(dim, int) and dim in (2, 3)):
+        return float(cells) ** (-1.0 / float(dim))
+    return None
+
+
+def evaluate_study(runs, *, gci_metric: str | None = None, gci_limit_pct: float | None = None):
     """Compare verified Run receipts against their frozen study metadata (never caller metrics)."""
-    from .post.regional_reference import benchmark_inputs
+    from .physics.scales import compute_gci
     from .post.solve_evidence import evidence_check
     rows = []
+    mesh_samples: list[tuple[float, float, str, dict[str, Any]]] = []
+    detected_gci_metric = gci_metric
+    detected_gci_limit = gci_limit_pct
     for item in runs:
         run = Path(item['run_dir'] if isinstance(item, dict) else item)
-        store, spec, _ = benchmark_inputs(run)
+        store = RunStore(run)
+        integrity = store.verify_spec_snapshot_integrity()
+        if not integrity.get('ok'):
+            raise ValueError(f"Frozen spec snapshot integrity check failed for {run}: {integrity.get('reason')}")
+        spec = json.loads((store.run_dir / 'input' / 'spec-snapshot.json').read_bytes())['spec']
         study = store.get_kv('regional_study')
         if not study:
             raise ValueError('Run is not a registered regional_study point')
+        if detected_gci_metric is None and study.get('gci_metric'):
+            detected_gci_metric = str(study['gci_metric'])
+        if detected_gci_limit is None and study.get('gci_limit_pct') is not None:
+            detected_gci_limit = float(study['gci_limit_pct'])
         evidence = evidence_check(store, spec)
         values = evidence.get('regional', {}).get('observables', {})
         checks = {}
@@ -145,8 +183,25 @@ def evaluate_study(runs):
         if not checks:
             checks = {name: dict(observed=value, tolerance=None, ok=evidence['verdict'] == 'EVIDENCE-COMPLETE')
                       for name, value in values.items()}
-        rows.append(dict(name=study['name'], values=study['values'], run_dir=str(run), verdict=evidence['verdict'],
-                         metrics=values, checks=checks, state='qualified' if evidence['verdict'] == 'EVIDENCE-COMPLETE' else 'unqualified'))
+        h_eff = _effective_mesh_size(study, spec)
+        row = dict(
+            name=study['name'],
+            values=study['values'],
+            run_dir=str(run),
+            verdict=evidence['verdict'],
+            metrics=values,
+            checks=checks,
+            state='qualified' if evidence['verdict'] == 'EVIDENCE-COMPLETE' else 'unqualified',
+        )
+        if h_eff is not None:
+            row['characteristic_h_m'] = h_eff
+        if study.get('mesh_derivation') is not None:
+            row['mesh_derivation'] = study['mesh_derivation']
+        rows.append(row)
+        if detected_gci_metric and row['state'] == 'qualified' and h_eff is not None and detected_gci_metric in values:
+            raw_metric = values[detected_gci_metric]
+            if isinstance(raw_metric, (int, float)) and not isinstance(raw_metric, bool) and math.isfinite(float(raw_metric)):
+                mesh_samples.append((h_eff, float(raw_metric), study['name'], dict(study['values'])))
     objectives = {name for r in rows for name, c in r['checks'].items() if c.get('ok')}
     frontier = []
     for candidate in rows:
@@ -163,4 +218,41 @@ def evaluate_study(runs):
                 break
         if not dominated:
             frontier.append(candidate['name'])
-    return dict(runs=rows, pareto_minimizing_abs=frontier, all_qualified=all(r['state'] == 'qualified' for r in rows))
+    out: dict[str, Any] = dict(
+        runs=rows,
+        pareto_minimizing_abs=frontier,
+        all_qualified=all(r['state'] == 'qualified' for r in rows),
+    )
+    if detected_gci_metric:
+        limit = float(detected_gci_limit if detected_gci_limit is not None else 5.0)
+        if len(mesh_samples) == 3:
+            ordered = sorted(mesh_samples, key=lambda pair: pair[0], reverse=True)
+            (h3, phi_c, n_c, v_c), (h2, phi_m, n_m, v_m), (h1, phi_f, n_f, v_f) = ordered
+            same_physics = (
+                json.dumps(v_c, sort_keys=True) == json.dumps(v_m, sort_keys=True) == json.dumps(v_f, sort_keys=True)
+            )
+            if not same_physics:
+                out['gci'] = dict(
+                    status='unavailable',
+                    reason='inconsistent_physical_parameters_for_gci',
+                    metric=detected_gci_metric,
+                    meshes=[n_c, n_m, n_f],
+                )
+            elif h3 > h2 > h1 > 0:
+                grid = compute_gci(phi_c, phi_m, phi_f, h2 / h1, h3 / h2)
+                grid['metric'] = detected_gci_metric
+                grid['meshes'] = [n_c, n_m, n_f]
+                grid['limit_pct'] = limit
+                if grid.get('gci_fine_pct') is not None:
+                    grid['meets_limit'] = grid['gci_fine_pct'] <= limit
+                out['gci'] = grid
+            else:
+                out['gci'] = dict(status='unavailable', reason='non_monotonic_mesh_sizes', metric=detected_gci_metric)
+        else:
+            out['gci'] = dict(
+                status='unavailable',
+                reason='requires_three_qualified_meshes',
+                metric=detected_gci_metric,
+                qualified_count=len(mesh_samples),
+            )
+    return out

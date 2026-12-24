@@ -125,6 +125,66 @@ class StudyAndReports(unittest.TestCase):
         self.assertTrue(all(Path(r['project_dir']) != self.project for r in result['runs']))
         # Point IDs are inside each independent project, never overwriting siblings.
 
+    def test_v3_mesh_derivation_provenance_and_gci_summary(self):
+        from unittest import mock
+        from omp_platform.regional_study import evaluate_study
+
+        plan = dict(
+            name='mesh-study',
+            gci_metric='hot_temp',
+            gci_limit_pct=5.0,
+            parameters={'q': dict(group='sources', role='heater', field='power_density_w_m3', minimum=20000, maximum=30000)},
+            points=[
+                dict(name='coarse', values={'q': 25000}, mesh_derivation=dict(kind='regional-mesh', cell_count=1000)),
+                dict(name='medium', values={'q': 25000}, mesh_derivation=dict(kind='regional-mesh', cell_count=4000)),
+                dict(name='fine', values={'q': 25000}, mesh_derivation=dict(kind='regional-mesh', cell_count=16000)),
+            ],
+        )
+        plan_path = self.root / 'mesh_plan.json'
+        plan_path.write_text(json.dumps(plan), encoding='utf-8')
+        result = study_from_plan(self.project, plan_path)
+        self.assertEqual(len(result['runs']), 3)
+        # Snapshot anchors mesh_derivation provenance cleanly
+        snap = json.loads((Path(result['runs'][0]['run_dir']) / 'input' / 'spec-snapshot.json').read_text(encoding='utf-8'))
+        self.assertEqual(snap['mesh_derivation']['cell_count'], 1000)
+
+        # Inline 'mesh' key inside regional mesh_derivation must remain rejected
+        bad_plan = dict(plan, points=[dict(name='bad', values={'q': 25000}, mesh_derivation=dict(mesh={'method': 'x'})), plan['points'][1]])
+        with self.assertRaises(ValueError):
+            RegionalStudyPlan.model_validate(bad_plan)
+
+        # Evaluate 3 qualified meshes -> computes GCI via compute_gci
+        fake_obs = {'coarse': 310.0, 'medium': 302.5, 'fine': 300.625}
+        def _fake_evidence(store, spec):
+            name = store.get_kv('regional_study')['name']
+            return {'verdict': 'EVIDENCE-COMPLETE', 'regional': {'observables': {'hot_temp': fake_obs[name]}}}
+
+        with mock.patch('omp_platform.post.solve_evidence.evidence_check', side_effect=_fake_evidence):
+            summary = evaluate_study(result['runs'])
+        self.assertTrue(summary['all_qualified'])
+        self.assertIn('gci', summary)
+        self.assertEqual(summary['gci']['meshes'], ['coarse', 'medium', 'fine'])
+        self.assertTrue(summary['gci']['meets_limit'])
+        self.assertLess(summary['gci']['gci_fine_pct'], 1.0)
+
+        # GCI must refuse when the 3 meshes have differing physical parameters
+        mixed_plan = dict(
+            plan,
+            name='mixed-mesh-study',
+            points=[
+                dict(name='coarse', values={'q': 20000}, mesh_derivation=dict(kind='regional-mesh', cell_count=1000)),
+                dict(name='medium', values={'q': 25000}, mesh_derivation=dict(kind='regional-mesh', cell_count=4000)),
+                dict(name='fine', values={'q': 30000}, mesh_derivation=dict(kind='regional-mesh', cell_count=16000)),
+            ],
+        )
+        mixed_path = self.root / 'mixed_plan.json'
+        mixed_path.write_text(json.dumps(mixed_plan), encoding='utf-8')
+        mixed_res = study_from_plan(self.project, mixed_path)
+        with mock.patch('omp_platform.post.solve_evidence.evidence_check', side_effect=_fake_evidence):
+            mixed_summary = evaluate_study(mixed_res['runs'])
+        self.assertEqual(mixed_summary['gci']['status'], 'unavailable')
+        self.assertEqual(mixed_summary['gci']['reason'], 'inconsistent_physical_parameters_for_gci')
+
     def test_research_report_blocks_ungranted_writes_and_catches_stale_caption(self):
         run = self.project / 'runs' / 'not-run'
         from omp_platform.project import init_project_run
