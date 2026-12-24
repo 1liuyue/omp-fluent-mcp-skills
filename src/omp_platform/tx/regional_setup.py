@@ -45,11 +45,22 @@ def setup_issues(spec):
                     )
                     and all(rows[i][0] < rows[i + 1][0] for i in range(len(rows) - 1))
                 )
-                if not valid_pwl:
+                valid_boussinesq = (
+                    key == 'density_kg_m3'
+                    and value.get('model') == 'boussinesq'
+                    and all(
+                        isinstance(value.get(f), (int, float))
+                        and not isinstance(value.get(f), bool)
+                        and math.isfinite(float(value.get(f)))
+                        and float(value.get(f)) > 0
+                        for f in ('reference_density_kg_m3', 'thermal_expansion_1_k', 'operating_temperature_k')
+                    )
+                )
+                if not (valid_pwl or valid_boussinesq):
                     reject(
                         f'materials.{role}.{key}',
                         'unsupported_property_law',
-                        'Only constant SI properties or valid piecewise-linear temperature tables can be applied',
+                        'Only constant SI properties, piecewise-linear tables, or Boussinesq density can be applied',
                     )
     for role, face in spec['interfaces'].items():
         binding = spec['interface_bindings'][role]
@@ -140,7 +151,7 @@ def compile_setup(ir, patch, registered_source, areas):
         except OverflowError as exc:
             raise ValueError(f'nonfinite regional power density: {role}') from exc
         cells[zone] = dict(kind=region['kind'], material=spec['materials'][region['material']]['name'],
-                           power_density_w_m3=power)
+                           power_density_w_m3=power, porous=region.get('porous'))
     for role, bc in sorted(spec['boundaries'].items()):
         binding = spec['bindings'][role]
         faces[binding['zone']] = dict(bc, owner=spec['region_bindings'][bc['region']], zone_id=binding['zone_id'])

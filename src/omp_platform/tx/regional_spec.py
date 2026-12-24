@@ -30,7 +30,16 @@ class TemperatureTable(_Strict):
         return self
 
 
+class BoussinesqDensity(_Strict):
+    """Incompressible Boussinesq buoyancy model (requires energy + gravity_m_s2)."""
+    model: Literal['boussinesq']
+    reference_density_kg_m3: Positive
+    thermal_expansion_1_k: Positive
+    operating_temperature_k: Positive
+
+
 Property = Positive | TemperatureTable
+DensityProperty = Positive | TemperatureTable | BoussinesqDensity
 
 
 class ThermalMaterial(_Strict):
@@ -40,7 +49,7 @@ class ThermalMaterial(_Strict):
 
 class Fluid(ThermalMaterial):
     kind: Literal['fluid']
-    density_kg_m3: Positive
+    density_kg_m3: DensityProperty
     viscosity_pa_s: Property
     thermal_conductivity_w_m_k: Property | None = None
 
@@ -51,10 +60,17 @@ class Solid(ThermalMaterial):
     density_kg_m3: Positive | None = None
 
 
+class PorousMedium(_Strict):
+    """Native Fluent Darcy-Forchheimer porous resistance (no UDF compilation required)."""
+    viscous_resistance_1_m2: list[Annotated[float, Field(ge=0)]] = Field(min_length=2, max_length=3)
+    inertial_resistance_1_m: list[Annotated[float, Field(ge=0)]] = Field(min_length=2, max_length=3)
+
+
 class Region(_Strict):
     kind: Literal['fluid', 'solid']
     material: Role
     zone: Role
+    porous: PorousMedium | None = None
 
 
 class Interface(_Strict):
@@ -170,14 +186,30 @@ class RegionalSpec(_Strict):
             material = self.materials.get(region.material)
             if not material or material.kind != region.kind:
                 raise ValueError(f'regions.{role}.material: expected a declared {region.kind} material')
+            if region.porous is not None:
+                if region.kind != 'fluid':
+                    raise ValueError(f'regions.{role}.porous: porous medium requires a fluid region')
+                if (len(region.porous.viscous_resistance_1_m2) != self.source.dimension
+                        or len(region.porous.inertial_resistance_1_m) != self.source.dimension):
+                    raise ValueError(f'regions.{role}.porous: resistance vector length must match source.dimension')
+                if not any(v > 0 for v in region.porous.viscous_resistance_1_m2) and not any(v > 0 for v in region.porous.inertial_resistance_1_m):
+                    raise ValueError(f'regions.{role}.porous: require at least one positive viscous or inertial resistance')
         if {r.material for r in self.regions.values()} != self.materials.keys():
             raise ValueError('materials: every material must be assigned to a region')
+        boussinesq_op_temps: set[float] = set()
         for role, material in self.materials.items():
             if isinstance(material, Solid):
                 if not physics.energy:
                     raise ValueError(f'materials.{role}: solid conduction requires energy')
-            elif physics.energy and (material.specific_heat_j_kg_k is None or material.thermal_conductivity_w_m_k is None):
-                raise ValueError(f'materials.{role}: thermal fluid requires heat capacity and conductivity')
+            else:
+                if physics.energy and (material.specific_heat_j_kg_k is None or material.thermal_conductivity_w_m_k is None):
+                    raise ValueError(f'materials.{role}: thermal fluid requires heat capacity and conductivity')
+                if isinstance(material.density_kg_m3, BoussinesqDensity):
+                    if not physics.energy or physics.gravity_m_s2 is None:
+                        raise ValueError(f'materials.{role}.density_kg_m3: boussinesq requires energy and physics.gravity_m_s2')
+                    boussinesq_op_temps.add(float(material.density_kg_m3.operating_temperature_k))
+        if len(boussinesq_op_temps) > 1:
+            raise ValueError('materials: all Boussinesq fluids must share one global operating_temperature_k')
         flow = any(r.kind == 'fluid' for r in self.regions.values())
         closed = flow and all(bc.kind in ('wall', 'symmetry') for bc in self.boundaries.values())
         closed_wall_driven = any(bc.wall_velocity_m_s for bc in self.boundaries.values())

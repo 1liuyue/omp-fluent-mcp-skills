@@ -97,9 +97,22 @@ def _settings(session, settings, dimension, guard, *, write):
         observed[key + '.option'] = _choice(node.option, 'constant', write, key)
         observe(node.value, value, key)
 
-    def apply_property(node, value, key):
+    def apply_property(node, value, key, *, material_obj=None):
         if not isinstance(value, dict):
             constant(node, value, key)
+            return
+        if value.get('model') == 'boussinesq':
+            observed[key + '.option'] = _choice(node.option, 'boussinesq', write, key)
+            observe(node.value, float(value['reference_density_kg_m3']), key + '.reference_density_kg_m3')
+            if material_obj is not None:
+                te = getattr(material_obj, 'thermal_expansion_coefficient', None)
+                if te is None:
+                    raise ValueError(f'missing_thermal_expansion_node:{key}')
+                constant(te, float(value['thermal_expansion_1_k']), key + '.thermal_expansion_1_k')
+            op_temp = getattr(setup.general.operating_conditions, 'operating_temperature', None)
+            if op_temp is None:
+                raise ValueError(f'missing_operating_temperature_node:{key}')
+            observe(op_temp, float(value['operating_temperature_k']), key + '.operating_temperature_k')
             return
         if value.get('model') != 'piecewise-linear':
             raise ValueError(f'unsupported_property_law:{key}')
@@ -165,12 +178,29 @@ def _settings(session, settings, dimension, guard, *, write):
         material = group[mat['name']]
         for prop, attr in _PROPERTIES.items():
             if prop in mat:
-                apply_property(getattr(material, attr), mat[prop], f'materials.{role}.{prop}')
+                apply_property(getattr(material, attr), mat[prop], f'materials.{role}.{prop}', material_obj=material)
     for name, config in settings['cells'].items():
         if guard:
             guard()
         cell = getattr(setup.cell_zone_conditions, config['kind'])[name]
         observe(cell.general.material, config['material'], name + '.material')
+        if config.get('porous') is not None:
+            porous_cfg = config['porous']
+            p_node = getattr(cell, 'porous_zone', None) or getattr(cell, 'porous', None)
+            if p_node is None:
+                raise ValueError(f'{name}: missing native porous_zone settings node')
+            observe(p_node.enable, True, name + '.porous.enable')
+            for p_field, p_attr in (('viscous_resistance_1_m2', 'viscous_resistance'),
+                                    ('inertial_resistance_1_m', 'inertial_resistance')):
+                vec = [float(x) for x in porous_cfg[p_field]]
+                sub_node = getattr(p_node, p_attr)
+                if write:
+                    sub_node.set_state(vec)
+                actual_p = sub_node.get_state()
+                if (not isinstance(actual_p, (list, tuple)) or len(actual_p) != len(vec)
+                        or any(not _same_float(a, b) for a, b in zip(actual_p, vec))):
+                    raise ValueError(f'{name}.porous.{p_field} readback mismatch: expected {vec!r}, got {actual_p!r}')
+                observed[f'{name}.porous.{p_field}'] = [float(x) for x in actual_p]
         power = config['power_density_w_m3']
         if 'udf' in settings:
             from .regional_udf import bind_sources
