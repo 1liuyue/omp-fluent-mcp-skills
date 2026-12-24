@@ -7,7 +7,7 @@ description: 通用 Ansys Fluent 24.2 SP0 仿真全流程编排：按 L0-L5 分�
 
 ## When to use
 
-- 从自然语言、STEP 或已有 Case/Data 规划仿真、续算、网格敏感性与参数研究。自动实算限当前实测的稳态压力基单流体工况。
+- 从自然语言、STEP 或已有 Case/Data 规划仿真、续算、网格敏感性与参数研究。自动实算覆盖稳态压力基单流体工况（`CaseSpecIR v2`），以及带 `qualify` 与 `udf` 带外授权（`oob-tty`/`oob-hmac-token`）的多区域共轭传热/导热与确定性编译 UDF 工况（`schema_version == 3`）。
 - 需要严格执行 `inputs/` 不可变、冻结 `project.json`、带外 `Permission Grant` 与证据留痕的正式仿真任务。
 
 ## When not to use

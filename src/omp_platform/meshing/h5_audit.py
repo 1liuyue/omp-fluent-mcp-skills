@@ -124,22 +124,28 @@ def _compute_bbox_from_coords(coords_list: list[Any], coord_unit: str) -> dict[s
     mins = np.array([math.inf, math.inf, math.inf], dtype=np.float64)
     maxs = np.array([-math.inf, -math.inf, -math.inf], dtype=np.float64)
     node_count = 0
+    non_finite_coord_count = 0
 
     for arr in coords_list:
         a = np.asarray(arr, dtype=np.float64)
         if a.ndim != 2 or a.shape[1] not in (2, 3) or a.shape[0] == 0:
             continue
         node_count += int(a.shape[0])
+        bad_count = int((~np.isfinite(a)).sum())
+        if bad_count > 0:
+            non_finite_coord_count += bad_count
+            continue
         dims = a.shape[1]
-        mins[:dims] = np.minimum(mins[:dims], np.nanmin(a, axis=0))
-        maxs[:dims] = np.maximum(maxs[:dims], np.nanmax(a, axis=0))
+        mins[:dims] = np.minimum(mins[:dims], np.min(a, axis=0))
+        maxs[:dims] = np.maximum(maxs[:dims], np.max(a, axis=0))
         if dims == 2:
             mins[2] = min(mins[2], 0.0)
             maxs[2] = max(maxs[2], 0.0)
 
-    if node_count == 0 or not all(math.isfinite(x) for x in (*mins.tolist(), *maxs.tolist())):
+    if node_count == 0 or non_finite_coord_count > 0 or not all(math.isfinite(x) for x in (*mins.tolist(), *maxs.tolist())):
         return {
-            "node_count": 0,
+            "node_count": node_count if non_finite_coord_count > 0 else 0,
+            "non_finite_coord_count": non_finite_coord_count,
             "coord_unit": coord_unit,
             "bbox_raw": None,
             "bbox_m": None,
@@ -164,6 +170,7 @@ def _compute_bbox_from_coords(coords_list: list[Any], coord_unit: str) -> dict[s
 
     return {
         "node_count": node_count,
+        "non_finite_coord_count": 0,
         "coord_unit": coord_unit,
         "bbox_raw": bbox_raw,
         "bbox_m": bbox_m,
@@ -226,24 +233,28 @@ def audit_mesh_h5(
         hf.visititems(_visit)
 
     bbox_info = _compute_bbox_from_coords(coords_list, coord_unit)
+    non_finite_coord_count = int(bbox_info.get("non_finite_coord_count", 0))
     garbled_zones = sorted({z for z in zone_names if "____" in z})
     pitfalls: list[str] = []
     if garbled_zones:
         pitfalls.append("PF-MESH-GARBLED-ZONE")
+    if non_finite_coord_count > 0:
+        pitfalls.append("PF-MESH-NONFINITE-COORDS")
 
-    if garbled_zones:
+    if garbled_zones or non_finite_coord_count > 0:
         verdict = Verdict.FAIL
     elif bbox_info["bbox_raw"] is None:
         verdict = Verdict.UNKNOWN
     else:
         verdict = MECHANICAL_MAX_VERDICT
 
-    return {
+    result: dict[str, Any] = {
         "status": "ok",
         "verdict": verdict.value,
         "path_name": path.name,
         "sha256": digest,
         "node_count": bbox_info["node_count"],
+        "non_finite_coord_count": non_finite_coord_count,
         "coord_unit": bbox_info["coord_unit"],
         "bbox_raw": bbox_info["bbox_raw"],
         "bbox_m": bbox_info["bbox_m"],
@@ -251,3 +262,6 @@ def audit_mesh_h5(
         "garbled_zones": garbled_zones,
         "pitfalls": pitfalls,
     }
+    if non_finite_coord_count > 0:
+        result["reason"] = "non_finite_coordinates_detected"
+    return result

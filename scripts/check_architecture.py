@@ -142,11 +142,52 @@ def _check_verdict_literals(violations: list[dict[str, str]]) -> None:
                         )
 
 
+def _expr_references_os_environ(node: ast.AST) -> bool:
+    for child in ast.walk(node):
+        if (
+            isinstance(child, ast.Attribute)
+            and child.attr == "environ"
+            and isinstance(child.value, ast.Name)
+            and child.value.id == "os"
+        ):
+            return True
+    return False
+
+
+def _check_no_raw_subprocess_env(violations: list[dict[str, str]]) -> None:
+    subprocess_funcs = {"run", "Popen", "call", "check_call", "check_output"}
+    for py_file in sorted(SRC_DIR.rglob("*.py")):
+        source = py_file.read_text(encoding="utf-8")
+        tree = ast.parse(source, filename=str(py_file))
+        for node in ast.walk(tree):
+            if not isinstance(node, ast.Call):
+                continue
+            if (
+                isinstance(node.func, ast.Attribute)
+                and node.func.attr in subprocess_funcs
+                and isinstance(node.func.value, ast.Name)
+                and node.func.value.id == "subprocess"
+            ):
+                for kw in node.keywords:
+                    if kw.arg == "env" and _expr_references_os_environ(kw.value):
+                        violations.append(
+                            {
+                                "rule": "G4_subprocess_raw_env",
+                                "file": py_file.relative_to(ROOT).as_posix(),
+                                "detail": (
+                                    f"line {node.lineno}: subprocess.{node.func.attr}() passes raw os.environ; "
+                                    "use omp_platform.security.build_minimal_env() instead"
+                                ),
+                            }
+                        )
+
+
 def main() -> int:
     violations: list[dict[str, str]] = []
     _check_verdict_literals(violations)
     _check_no_sys_path_mutation(violations)
     _check_universality(violations)
+    _check_no_raw_subprocess_env(violations)
     report = {
         "schema_version": 1,
         "tool": "check_architecture.py",

@@ -540,6 +540,11 @@ class RunStore:
                 except ValueError:
                     created_dt = datetime.fromisoformat(created_raw.replace("Z", "+00:00"))
                 age_s = (now_dt - created_dt).total_seconds()
+                if age_s < -60.0:
+                    raise RunStoreError(
+                        f"Grant challenge nonce {nonce!r} has a future creation timestamp (age {age_s:.0f}s); "
+                        "refusing approval."
+                    )
                 if age_s > float(nonce_ttl_seconds):
                     raise RunStoreError(
                         f"Grant challenge nonce {nonce!r} expired (age {age_s:.0f}s > TTL {nonce_ttl_seconds}s); "

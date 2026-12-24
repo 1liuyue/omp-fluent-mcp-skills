@@ -24,7 +24,7 @@
 
 ### Core Capabilities
 
-- **Physics Sizing & Frozen Specs**: Estimates flow speed, $Re$, $Ma$, and first-layer height $h_0$, archives original inputs with SHA-256 hashes, and freezes `CaseSpecIR v2` before execution.
+- **Physics Sizing & Frozen Specs**: Estimates flow speed, $Re$, $Ma$, and first-layer height $h_0$, archives original inputs with SHA-256 hashes, and freezes `CaseSpecIR v2` (single-fluid steady) or `schema_version == 3` (multi-region CHT/conduction and deterministic compiled UDF with `qualify` + `udf` out-of-band `oob-tty`/`oob-hmac-token` approval) before execution.
 - **Fluid-Domain Prep & 3 Orthogonal Meshing Routes**: Supports FreeCAD fluid-domain extraction with dual sign-off and selects among Fluent Watertight, Gmsh-to-Polyhedral, and external SI mesh import under hard quality gates.
 - **Controlled Solving & Isolated Worker**: Previews compiled operations (`dry_run`), requires out-of-band human `Permission Grant` approval, runs jobs via an isolated background Worker, and enforces bounded single-variable recovery on divergence.
 - **Zero-License Offline Auditing & Publication Figures**: Inspects third-party `.cas.h5`/`.dat.h5` pairs without a Fluent license, runs multi-grid GCI and Sobol screening studies, and exports journal-ready PDF/PNG figures with raw-value fidelity.

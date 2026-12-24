@@ -200,7 +200,7 @@ def thermal_balance(contract, sample, *, contact_temperatures=None):
         number(value, key)
     observed = sample['metrics']
     for name, integral in region_integrals(contract, sample['regions'], sources).items():
-        if observed[name] != integral:
+        if not math.isclose(observed[name], integral, rel_tol=1e-9, abs_tol=1e-12):
             raise ValueError('region_integral_mismatch:' + name)
     if 'engineering' in contract:
         from ..tx.engineering import evaluate

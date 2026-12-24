@@ -65,6 +65,15 @@ def verify_oob_approval(
     """
     secret = os.environ.get("OMP_FLUENT_APPROVAL_SECRET", "").strip()
     if secret:
+        require_ttl = os.environ.get("OMP_FLUENT_REQUIRE_HMAC_TTL", "").strip().lower() in {"1", "true", "yes"}
+        if require_ttl and issued_at is None:
+            raise OobAuthError(
+                "approval_timestamp_required",
+                (
+                    f"OMP_FLUENT_REQUIRE_HMAC_TTL is active; --issued-at timestamp is required for "
+                    f"{action} ({target_id})."
+                ),
+            )
         if issued_at is not None:
             if (
                 isinstance(max_age_seconds, bool)

@@ -378,6 +378,8 @@ def build_parser() -> argparse.ArgumentParser:
     p_ga.add_argument("--nonce", required=True)
     p_ga.add_argument("--grantor", required=True)
     p_ga.add_argument("--approval-token", default=None, help="Host HMAC-SHA256 approval token when OMP_FLUENT_APPROVAL_SECRET is set.")
+    p_ga.add_argument("--token-nonce", default="", help="Optional HMAC replay-protection nonce bound into --approval-token.")
+    p_ga.add_argument("--issued-at", type=int, default=None, help="Optional UNIX epoch timestamp bound into --approval-token for TTL validation.")
     p_ga.add_argument("--require-tty", action="store_true", help="Require interactive human TTY confirmation.")
 
     p_gate = sub.add_parser("gate", help="Out-of-band human gate sign-off (including Physical PASS).")
@@ -398,6 +400,8 @@ def build_parser() -> argparse.ArgumentParser:
     p_gate_app.add_argument("--reviewer", required=True)
     p_gate_app.add_argument("--reason", required=True)
     p_gate_app.add_argument("--approval-token", default=None, help="Host HMAC-SHA256 approval token when OMP_FLUENT_APPROVAL_SECRET is set.")
+    p_gate_app.add_argument("--token-nonce", default="", help="Optional HMAC replay-protection nonce bound into --approval-token.")
+    p_gate_app.add_argument("--issued-at", type=int, default=None, help="Optional UNIX epoch timestamp bound into --approval-token for TTL validation.")
     p_gate_app.add_argument("--require-tty", action="store_true", help="Require interactive human TTY confirmation.")
 
     p_rec = sub.add_parser("recover-tx", help="Explicitly reconcile an unknown-interrupted transaction.")
@@ -406,6 +410,8 @@ def build_parser() -> argparse.ArgumentParser:
     p_rec.add_argument("--resolution", choices=("rollback-verified", "mark-aborted", "reconciled"), required=True)
     p_rec.add_argument("--operator", required=True)
     p_rec.add_argument("--approval-token", default=None, help="Host HMAC-SHA256 approval token when OMP_FLUENT_APPROVAL_SECRET is set.")
+    p_rec.add_argument("--token-nonce", default="", help="Optional HMAC replay-protection nonce bound into --approval-token.")
+    p_rec.add_argument("--issued-at", type=int, default=None, help="Optional UNIX epoch timestamp bound into --approval-token for TTL validation.")
     p_rec.add_argument("--require-tty", action="store_true", help="Require interactive human TTY confirmation.")
 
     p_rep = sub.add_parser("build-report", help="Generate offline Markdown evidence report.")
@@ -727,6 +733,8 @@ def main(argv: Sequence[str] | None = None) -> int:
                 target_id=args.nonce,
                 actor=args.grantor,
                 run_id=run_id,
+                nonce=args.token_nonce,
+                issued_at=args.issued_at,
                 approval_token=args.approval_token,
                 require_tty=args.require_tty,
             )
@@ -735,6 +743,8 @@ def main(argv: Sequence[str] | None = None) -> int:
                 grantor=args.grantor,
                 approval_method=auth["approval_method"],
             )
+            if "hardening_note" in auth:
+                res["hardening_note"] = auth["hardening_note"]
             print(json.dumps(res, ensure_ascii=False, indent=2))
             return 0
         if args.command == "gate" and args.gate_cmd == "approve":
@@ -745,6 +755,8 @@ def main(argv: Sequence[str] | None = None) -> int:
                 target_id=f"{args.gate_id}:{args.verdict}",
                 actor=args.reviewer,
                 run_id=run_id,
+                nonce=args.token_nonce,
+                issued_at=args.issued_at,
                 approval_token=args.approval_token,
                 require_tty=args.require_tty,
             )
@@ -757,6 +769,8 @@ def main(argv: Sequence[str] | None = None) -> int:
                 approver=args.reviewer.strip(),
                 approval_method=auth["approval_method"],
             )
+            if "hardening_note" in auth:
+                res["hardening_note"] = auth["hardening_note"]
             print(json.dumps(res, ensure_ascii=False, indent=2))
             return 0
         if args.command == "recover-tx":
@@ -767,6 +781,8 @@ def main(argv: Sequence[str] | None = None) -> int:
                 target_id=f"{args.tx}:{args.resolution}",
                 actor=args.operator,
                 run_id=run_id,
+                nonce=args.token_nonce,
+                issued_at=args.issued_at,
                 approval_token=args.approval_token,
                 require_tty=args.require_tty,
             )
@@ -777,6 +793,8 @@ def main(argv: Sequence[str] | None = None) -> int:
                 approval_method=auth["approval_method"],
             )
             res["approval_method"] = auth["approval_method"]
+            if "hardening_note" in auth:
+                res["hardening_note"] = auth["hardening_note"]
             print(json.dumps(res, ensure_ascii=False, indent=2))
             return 0
         if args.command == "build-report":

@@ -218,6 +218,21 @@
           },
           "target_yplus": {
             "type": "number"
+          },
+          "speed_of_sound_m_s": {
+            "type": "number"
+          },
+          "delta_density_kg_m3": {
+            "type": "number"
+          },
+          "gravity_m_s2": {
+            "type": "number"
+          },
+          "specific_heat_j_kg_k": {
+            "type": "number"
+          },
+          "thermal_conductivity_w_m_k": {
+            "type": "number"
           }
         },
         "required": [

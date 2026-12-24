@@ -77,6 +77,15 @@ def operating_scales(
         k_val = _require_positive_finite("thermal_conductivity_w_m_k", thermal_conductivity_w_m_k)
         prandtl = mu * cp_val / k_val
 
+    # Flow regime classification (pipe/duct nominal thresholds)
+    if reynolds < 2300.0:
+        flow_regime = "laminar"
+    elif reynolds < 4000.0:
+        flow_regime = "transitional"
+    else:
+        flow_regime = "turbulent"
+    turbulent_correlation_warning = reynolds < 2300.0
+
     # Schlichting turbulent flat-plate estimate for initial boundary-layer sizing
     cf = 0.058 * (reynolds ** -0.2)
     tau_w = 0.5 * cf * rho * u * u
@@ -93,6 +102,8 @@ def operating_scales(
 
     out: dict[str, Any] = {
         "reynolds": reynolds,
+        "flow_regime": flow_regime,
+        "turbulent_correlation_warning": turbulent_correlation_warning,
         "mach": mach,
         "compressible_warning": mach >= 0.3,
         "dynamic_pressure_pa": dynamic_pressure,

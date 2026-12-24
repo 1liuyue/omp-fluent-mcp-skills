@@ -52,7 +52,8 @@ def process_job(run_dir: Path) -> dict:
                     raise RunStoreError('stale_job_preview')
                 spec = store.verify_spec_snapshot_integrity()['spec']
                 check_budget(run_dir, spec['resource_limits'], 0, admission=True)
-                call('connect', cores=1, mode='solver')
+                cores = max(1, int(spec.get('resource_limits', {}).get('max_cores', 1)))
+                call('connect', cores=cores, mode='solver')
                 result = call('cfd_transaction', patch=request, idempotency_key=job_id, preview_sha256=job['preview_sha256'])
                 outcome, detail = 'completed', result['tx_id']
             except RunStoreError as exc:

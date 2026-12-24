@@ -1,11 +1,11 @@
 """Read-only geometry features for a confirmed fluid solid; no CAD document mutation."""
 import json
 import math
-import os
 from pathlib import Path
 import subprocess
 
 from .step_audit import audit_step_file
+from ..security import build_minimal_env
 from ..store import sha256_file
 from ..verdicts import MECHANICAL_MAX_VERDICT
 
@@ -100,7 +100,7 @@ def inspect_fluid(step, executable, selectors):
     if not executable or not Path(executable).is_file():
         return dict(status='unavailable', reason='freecadcmd_not_found', audit=audit)
     try:
-        proc = subprocess.run([str(executable), '-c', _EXTRACT], env={**os.environ, 'OMP_STEP_INPUT':str(step)},
+        proc = subprocess.run([str(executable), '-c', _EXTRACT], env=build_minimal_env(extra={'OMP_STEP_INPUT': str(step)}),
                               capture_output=True, timeout=90, stdin=subprocess.DEVNULL)
     except subprocess.TimeoutExpired:
         return dict(status='blocked', reason='cad_timeout', audit=audit)

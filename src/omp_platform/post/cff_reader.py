@@ -304,10 +304,20 @@ def extract_wall_yplus_stats(
         wall_chunks.append(sl)
         per_zone[name] = _summarize(sl)
 
-    overall = _summarize(np.concatenate(wall_chunks, axis=0)) if wall_chunks else _summarize(arr)
+    if wall_chunks:
+        overall = _summarize(np.concatenate(wall_chunks, axis=0))
+        return {
+            "field": "SV_WALL_YPLUS",
+            "shard_keys": yp["shard_keys"],
+            "wall_zone_count": len(per_zone),
+            "overall": overall,
+            "zones": per_zone,
+        }
     return {
         "field": "SV_WALL_YPLUS",
         "shard_keys": yp["shard_keys"],
-        "overall": overall,
+        "wall_zone_count": 0,
+        "overall": None,
         "zones": per_zone,
+        "reason": "no_matching_wall_zones",
     }

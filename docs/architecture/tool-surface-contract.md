@@ -2,7 +2,7 @@
 
 - **对外统一命名**：PyPI 包 `omp-fluent-mcp` · MCP 配置键与 CLI `omp-fluent` · MCP stdio 入口 `omp-pyfluent-mcp`。
 - **三方清单单源一致**（+ 第 4 方黑盒核对）：
-  1. `src/pyfluent_mcp_compat/catalog.py`（唯一手工维护的 Pydantic 元数据真源）
+  1. `src/pyfluent_mcp_compat/catalog.py`（唯一手工维护的 dataclass 元数据真源）
   2. `.omp/runtime/pyfluent-profiles/v242-sp0/expected-tools.json`（由 `scripts/check_tool_surface.py --sync` 自动生成）
   3. `docs/architecture/tool-dependency-graph.json`（由 `scripts/check_tool_surface.py --sync` 自动生成）
   4. 运行时黑盒校验：实时 MCP `tools/list === expected-tools.json`

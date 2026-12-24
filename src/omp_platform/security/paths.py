@@ -152,6 +152,8 @@ def atomic_copy_file(src: str | Path, dst: str | Path) -> Path:
     """Atomically copy a file to dst via a unique temp file + os.replace (race-safe)."""
     src_path = Path(src)
     dst_path = Path(dst)
+    if _is_reparse_or_symlink(dst_path):
+        raise PathSecurityError(f"Refusing to overwrite symlink or junction: {dst_path}")
     dst_path.parent.mkdir(parents=True, exist_ok=True)
     fd, tmp_name = tempfile.mkstemp(prefix=f".{dst_path.name}.", suffix=".copy.tmp", dir=dst_path.parent)
     os.close(fd)

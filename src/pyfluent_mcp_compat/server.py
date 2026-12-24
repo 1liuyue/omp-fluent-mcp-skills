@@ -377,13 +377,24 @@ class OmpMcpServer:
             return {"status": "ok", "source": "tool_catalog", "count": len(matches), "matches": matches}
 
         if name == "physics_check":
+            optional_kwargs: dict[str, Any] = {}
+            for opt_key in (
+                "area_m2",
+                "target_yplus",
+                "speed_of_sound_m_s",
+                "delta_density_kg_m3",
+                "gravity_m_s2",
+                "specific_heat_j_kg_k",
+                "thermal_conductivity_w_m_k",
+            ):
+                if args.get(opt_key) is not None:
+                    optional_kwargs[opt_key] = float(args[opt_key])
             res = operating_scales(
                 velocity_m_s=float(args["velocity_m_s"]),
                 length_m=float(args["length_m"]),
                 density_kg_m3=float(args["density_kg_m3"]),
                 viscosity_pa_s=float(args["viscosity_pa_s"]),
-                area_m2=float(args["area_m2"]) if args.get("area_m2") is not None else None,
-                target_yplus=float(args.get("target_yplus", 1.0)),
+                **optional_kwargs,
             )
             return {"status": "ok", "scales": res}
 
@@ -484,6 +495,15 @@ class OmpMcpServer:
         if name == "geometry_prepare":
             if store is None:
                 return {"status": "error", "error_code": "run_not_found", "message": "Run not initialized"}
+            denied = self._require_authorized_write(
+                store,
+                required_action="mesh",
+                tool_name="geometry_prepare",
+                require_grant=bool(store.get_kv("spec_snapshot_sha256")),
+                block_when_interrupted=True,
+            )
+            if denied is not None:
+                return denied
             safe_src = self._confine(args["step_path"], must_exist=True)
             out_name = Path(str(args.get("output_name") or f"{safe_src.stem}_ascii{safe_src.suffix}")).name
             if not out_name or out_name in {".", ".."}:
@@ -1011,10 +1031,17 @@ class OmpMcpServer:
             return {"status": "error", "error_code": "invalid_mode", "message": f"Unsupported mode: {mode}"}
 
         # --- L5: deliver ---
-        if store and name in {'figure_render', 'report_build', 'approve_gate', 'distill_pitfall'} and store.get_kv('spec_snapshot_sha256'):
-            denied = self._require_authorized_write(store, required_action='deliver', tool_name=name)
+        if store and name in {'figure_render', 'report_build', 'approve_gate', 'distill_pitfall'}:
+            denied = self._require_authorized_write(
+                store,
+                required_action='deliver',
+                tool_name=name,
+                require_grant=bool(store.get_kv('spec_snapshot_sha256')),
+                block_when_interrupted=True,
+            )
             if denied:
                 return denied
+        if store and name in {'figure_render', 'report_build', 'approve_gate', 'distill_pitfall'} and store.get_kv('spec_snapshot_sha256'):
             integrity = store.verify_spec_snapshot_integrity()
             if not integrity['ok']:
                 return {'status':'error', 'error_code':'invalid_specification'}
