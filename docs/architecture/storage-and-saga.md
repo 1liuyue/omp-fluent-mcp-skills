@@ -45,7 +45,7 @@ Fluent gRPC 位于 SQLite 事务边界之外，**不存在跨进程 ACID**。写
 
 非空 `observables` 取代自动工程量清单。其值为 `{role,field,absolute_tol,relative_tol}`，可选质量加权 `pressure_pa`、`speed_m_s`、`temperature_k`、`mass_fraction`（另需 `species`）或总热流 `heat_rate_w`。`pressure_pa` 可指定第二端口 `reference_role`，计算前者减后者。所有端口的质量流率始终单独检查。
 
-**只读网格规划**：`omp-fluent geometry-features <step> --selectors <json>` 经配置的 `freecadcmd` 提取单个流体实体。选择文件按角色指定 `id`、`area_m2`、`normal` 或 `centroid_m`；缺单位、歧义或重复绑定不自动选择。`mesh_audit(run_dir=..., profile="low_re_feedback")` 按壁面面元数统计低雷诺数近壁建议，默认目标 p95 为 1。`omp-fluent mesh-feedback <run_dir> --target-p95 <value> --remaining-attempts <count> --max-cells <count> [--heights <json>]` 可按角色传入首层高度（米）。估算假定摩擦速度不变，每次最多减半；这不是生成或批准网格，调整后须派生新 Run、重新核验和授权。
+**只读网格规划**：`omp-fluent geometry-features <step> --selectors <json>` 经配置的 `freecadcmd` 提取单个流体实体。选择文件按角色指定 `id`、`area_m2`、`normal` 或 `centroid_m`；缺单位、歧义或重复绑定不自动选择。`mesh_audit(run_dir=..., profile="low_re_feedback")` 与 `omp-fluent mesh-feedback <run_dir>` 按壁面面元数统计 y⁺，优先使用冻结的目标 P95、首层高度与预算。`--target-p95` 和 `--heights <JSON 文件路径>` 仅用于试算，文件按角色给出首层高度（米）；`--remaining-attempts` 和 `--max-cells` 只能收紧预算。共享首层按要求最细的壁面取值，假定摩擦速度不变，每次最多减半。`hold` 不需新 Run；`refine` 且预算允许才可派生，缺证或超限看 `reason`。建议不等于授权。
 
 ### 稳态收敛配置与回放
 
@@ -70,7 +70,9 @@ Fluent gRPC 位于 SQLite 事务边界之外，**不存在跨进程 ACID**。写
 - STEP：`source.kind=step`，`coord_unit` 与文件声明一致。配置 FreeCADCmd。`selectors` 是角色到面选择器数组的映射，按 CAD 全局 SI 坐标选面，曲面需明确 `surface` 或 `id`。`remaining_wall` 必须显式指定，所有未选面归该壁。多面角色合为一个区，只施加一次流量。歧义、重复或端口面积/质心/法向不符时阻断。`tolerance` 为相对几何误差；`min_size_m`、`max_size_m`、`first_height_m` 均用米，另设 `layers`、`growth`。`mesh-layers <json>` 根据流动量级估算首层并检查两侧层厚是否挤占 `gap_m`；平行面间隙只是候选，不是曲面最小距离证明。
 - `fluent-watertight-polyhexcore` 采用 SP0 表面分区，按包围盒和面积匹配，保留分开的端口。`gmsh-hxt-bl-poly` 需安装 `meshing` 依赖，支持简单平面端盖、法向棱柱和 HXT；离线生成后需 Fluent 转多面体，前后核验各区面积与体积。`external-mesh-import` 采用米制 Fluent 网格，要求声明 `producer_tool`、`topology`（`hex`、`tet`、`prism`、`poly`、`mixed`），不需要生成参数。
 - `omp-fluent mesh-build <run_dir>` 预览，获批后附加 `--preview-sha256 <摘要> --key <幂等键>`。`setup/mesh/<method>/<tx_id>/selected.json` 仅为回执；只有台账提交且实时哈希匹配的 `volume.cas.h5` 是求解输入。常规单元读原生等角偏斜；多面体另取 `1−最小正交质量` 与普通单元等角偏斜的较大值。CFF 面中心偏移比可能大于 1，不是偏斜角；缺原生指标的离线分析不自动晋级。
-- `omp-fluent mesh-derive <run_dir> <child_id>` 读取已核验收敛的父解，按 `target_p95`、`remaining_attempts` 和单元上限调整首层。`--method gmsh-hxt-bl-poly --field <speed|temperature|物种名|reverse>` 由实际场选择局部球形尺寸控制，回流另传 `--axis x y z` 单位向量。子 Run 不继承授权，重新预览、网格验收和提交求解。`mesh-compare <run_A> <run_B>` 对照守恒、壁面统计及边界邻接单元按面计数均压差；不可代替压降积分或 GCI。`mesh-estimate <run_dir> ... --cells N` 给同配置历史采样内存、终产磁盘和时间的线性外推，不保证峰值。
+- STEP 预览中的 `mesh_sizing` 给出等体积立方体数量和预算对应的边长；Gmsh 另估算等边三角形铺壁的棱柱数。两者不能直接相加，也不是最终多面体数。相同快照与 Profile 已有最终网格超限记录时，重新预览或提交会在生成前阻断；应改尺寸或预算并新建 Run。旧回执未记录单元数时显示 `null`。
+- `mesh-estimate <run_dir> ... --cells N --stage mesh` 从已核验的网格提交估算网格阶段的采样内存、工作目录磁盘量和耗时，无须求解。默认 `--stage solve` 只使用终解数据。以首个 Run 的配置为准，`excluded_samples` 为配置不匹配的样本数。
+- `omp-fluent mesh-derive <run_dir> <child_id>` 复核独立 STEP 父解的联合收敛、端口通量和守恒，按冻结预算与实测壁面 P95 调整首层。`--method gmsh-hxt-bl-poly --field <speed|temperature|物种名|reverse>` 由实际场选择局部球形尺寸控制，回流另传 `--axis x y z` 单位向量。子 Run 不继承授权，重新预览、网格验收和提交求解。`mesh-compare <run_A> <run_B>` 要求相同源几何、端口选择、物理与求解策略；`second_minus_first` 为 B 减 A，含单元数、冻结监控量、分壁面 P95 和按边界面计数的邻接单元均压差；不能替代压降积分或 GCI。`mesh-estimate <run_dir> ... --cells N` 给同配置历史采样内存、终产磁盘和时间的线性外推，不保证峰值。
 
 ## 4. `BatchSubprocessRunner`
 

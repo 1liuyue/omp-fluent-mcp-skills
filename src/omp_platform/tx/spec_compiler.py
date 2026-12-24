@@ -13,6 +13,9 @@ from omp_platform.verdicts import MECHANICAL_MAX_VERDICT, Verdict
 from .simulation_spec import normalize_project
 from .case_spec_ir import (
     CaseSpecIR,
+    UnsupportedRoute,
+    check_execution_route,
+    regional_execution_issue,
     evaluate_precheck,
     is_finite_number,
 )
@@ -24,19 +27,31 @@ def _utc_now() -> str:
     return datetime.now(timezone.utc).isoformat(timespec="seconds")
 
 
-def freeze_spec_snapshot(
-    project_json_path: str | Path, run_dir: str | Path, *, input_manifest_sha256: str | None = None,
+def _unique_fields(pairs):
+    fields = {}
+    for key, value in pairs:
+        if key in fields:
+            raise ValueError(f'duplicate project field: {key}')
+        fields[key] = value
+    return fields
+
+
+def prepare_spec_snapshot(
+    project_json_path: str | Path, *, input_manifest_sha256: str | None = None,
     mesh_derivation: dict | None = None,
     study_point: dict | None = None,
 ) -> dict[str, Any]:
-    """Read project.json and freeze an immutable snapshot under run_dir/input/spec-snapshot.json."""
+    """Validate and bind the project without writing a run or issuing a receipt."""
     src = Path(project_json_path).resolve()
     if not src.is_file():
         raise FileNotFoundError(f"Spec file not found: {src}")
     source = src.read_bytes()
-    raw_spec = json.loads(source.decode("utf-8"))
+    raw_spec = json.loads(source.decode("utf-8"), object_pairs_hook=_unique_fields)
     if not isinstance(raw_spec, dict) or not raw_spec:
         raise ValueError("project.json must contain a non-empty JSON object")
+    if raw_spec.get('schema_version') == 3 and (study_point or mesh_derivation or 'mesh' in raw_spec or
+            ('solution' in raw_spec and raw_spec.get('execution') != 'regional_solve')):
+        raise UnsupportedRoute([regional_execution_issue()])
     if mesh_derivation:
         raw_spec = dict(raw_spec,mesh=mesh_derivation['mesh'])
     if study_point:
@@ -44,22 +59,39 @@ def freeze_spec_snapshot(
         if mesh_derivation or hashlib.sha256(source).hexdigest() != study_point['baseline']:
             raise ValueError('study_baseline_changed')
         raw_spec = apply_point(raw_spec, study_point)
+    if 'udf' in raw_spec and raw_spec.get('schema_version') != 3:
+        raise ValueError('udf requires schema_version 3')
     effective, physical = normalize_project(raw_spec)
     if study_point:
         effective['study_point'] = study_point
-    CaseSpecIR.from_raw(effective)
+    spec_ir = CaseSpecIR.from_raw(effective)
+    if effective.get('schema_version') == 3 and effective.get('execution'):
+        from .regional_setup import setup_issues
+        issues = setup_issues(effective)
+        if issues:
+            raise UnsupportedRoute(issues)
     if effective.get("schema_version") == 2:
+        check_execution_route(spec_ir, solve=effective.get('solution') is not None, generated_mesh='mesh' in effective)
+    if effective.get('schema_version') in (2, 3):
         if not input_manifest_sha256:
-            raise ValueError("schema_version 2 requires a registered project input")
+            raise ValueError(f"schema_version {effective['schema_version']} requires a registered project input")
         manifest = (src.parent / "inputs" / "input_manifest.json").read_bytes()
         if hashlib.sha256(manifest).hexdigest() != input_manifest_sha256:
             raise ValueError("input manifest changed before freeze")
         ref = effective["source"]
         records = json.loads(manifest)["entries"]
+        if 'udf' in effective:
+            from .udf import verify_source
+            cfg = effective['udf']
+            registered = [r for r in records if r['rel_path'] == cfg['rel_path']]
+            if len(registered) != 1 or registered[0]['category'] != 'udf' or registered[0]['sha256'] != cfg['sha256']:
+                raise SourceBindingError('udf: require one registered template source matching its SHA-256')
+            verify_source(src.parent, effective, check_tools=True)
         for prefix in (("", "data_") if ref["kind"] == "case_data" else ("",)):
             entries = [e for e in records if e["rel_path"] == ref[prefix + "rel_path"]]
-            if len(entries) != 1 or entries[0]["sha256"] != ref[prefix + "sha256"] or not entries[0]["size_bytes"]:
-                raise ValueError("source must match exactly one nonempty registered input and its SHA-256")
+            if (len(entries) != 1 or entries[0]['sha256'] != ref[prefix + 'sha256']
+                    or type(entries[0].get('size_bytes')) is not int or entries[0]['size_bytes'] <= 0):
+                raise SourceBindingError(f"source.{prefix}rel_path must match exactly one nonempty registered input and its SHA-256")
     if input_manifest_sha256 is not None:
         if not any(effective.get(key) for key in ("regime", "fluid", "operating_point")):
             raise ValueError("Project requires a physical specification")
@@ -76,13 +108,28 @@ def freeze_spec_snapshot(
         "physical_sha256": hashlib.sha256(canonical.encode()).hexdigest(),
         "input_manifest_sha256": input_manifest_sha256,
         "spec_sha256": spec_hash,
-        "frozen_at_utc": _utc_now(),
         "spec": effective,
     }
-    if raw_spec.get("schema_version") == 2:
-        snapshot["source_spec"] = raw_spec
+    if raw_spec.get('schema_version') in (2, 3):
+        snapshot['source_spec'] = raw_spec
     if mesh_derivation:
         snapshot['mesh_derivation'] = mesh_derivation
+    return snapshot
+
+
+class SourceBindingError(ValueError):
+    """A declared source cannot be bound to a unique registered input."""
+
+
+def freeze_spec_snapshot(
+    project_json_path: str | Path, run_dir: str | Path, *, input_manifest_sha256: str | None = None,
+    mesh_derivation: dict | None = None,
+    study_point: dict | None = None,
+) -> dict[str, Any]:
+    """Freeze only after all read-only checks have succeeded."""
+    snapshot = prepare_spec_snapshot(project_json_path, input_manifest_sha256=input_manifest_sha256,
+                                     mesh_derivation=mesh_derivation, study_point=study_point)
+    snapshot['frozen_at_utc'] = _utc_now()
     store = RunStore(run_dir)
     if store.db_path.is_file() and (store.get_run_meta(flush_projections=False)["spec_sha256"]
                                     or store.get_kv("spec_snapshot_sha256")):
@@ -95,7 +142,7 @@ def freeze_spec_snapshot(
     snap_file_hash = hashlib.sha256(content).hexdigest()
     snapshot["snapshot_file_sha256"] = snap_file_hash
     if store.db_path.is_file():
-        store.anchor_spec_snapshot(spec_sha256=spec_hash, snapshot_file_sha256=snap_file_hash)
+        store.anchor_spec_snapshot(spec_sha256=snapshot['spec_sha256'], snapshot_file_sha256=snap_file_hash)
     return snapshot
 
 
@@ -148,70 +195,33 @@ def reconcile_post_solve(
 ) -> dict[str, Any]:
     """Reconcile post-solve conservation and wall metrics against frozen spec tolerances."""
     spec_ir = CaseSpecIR.from_raw(spec)
+    if spec_ir.extras.get('schema_version') == 3:
+        return dict(overall_verdict=Verdict.UNKNOWN.value, reason='regional_spec_only', matrix=[])
     is_thermal = spec_ir.regime.energy
     is_turbulent = spec_ir.regime.turbulent
 
     matrix: list[dict[str, Any]] = []
 
-    # 1. Mass conservation
-    mass_tol = spec_ir.tolerances.mass_balance_rel_tol
-    if mass_tol is not None:
-        obs_mass = observed_metrics.get("mass_balance_rel_err")
-        if not is_finite_number(obs_mass):
-            matrix.append(
-                {
-                    "metric": "mass_balance_rel_err",
-                    "observed": obs_mass,
-                    "tolerance": mass_tol,
-                    "verdict": Verdict.UNKNOWN.value,
-                }
-            )
+    # All configured limits apply independently. A missing relative basis is not a zero error.
+    limits = spec_ir.tolerances
+    for metric, tolerance, applicable in (
+        ('mass_balance_rel_err', limits.mass_balance_rel_tol, True),
+        ('energy_balance_rel_err', limits.energy_balance_rel_tol, is_thermal),
+        ('energy_balance_abs_err_w', limits.energy_balance_abs_tol_w, is_thermal),
+    ):
+        if tolerance is None:
+            continue
+        value = observed_metrics.get(metric) if applicable else None
+        if not applicable:
+            verdict = Verdict.NOT_APPLICABLE
+        elif not is_finite_number(value):
+            value = None
+            verdict = Verdict.UNKNOWN
         else:
-            ok = abs(float(obs_mass)) <= mass_tol
-            matrix.append(
-                {
-                    "metric": "mass_balance_rel_err",
-                    "observed": float(obs_mass),
-                    "tolerance": mass_tol,
-                    "verdict": MECHANICAL_MAX_VERDICT.value if ok else Verdict.FAIL.value,
-                }
-            )
+            verdict = MECHANICAL_MAX_VERDICT if abs(value) <= tolerance else Verdict.FAIL
+        matrix.append(dict(metric=metric, observed=value, tolerance=tolerance, verdict=verdict.value))
 
-    # 2. Energy conservation
-    energy_tol = spec_ir.tolerances.energy_balance_rel_tol
-    if energy_tol is not None:
-        if not is_thermal:
-            matrix.append(
-                {
-                    "metric": "energy_balance_rel_err",
-                    "observed": None,
-                    "tolerance": energy_tol,
-                    "verdict": Verdict.NOT_APPLICABLE.value,
-                }
-            )
-        else:
-            obs_energy = observed_metrics.get("energy_balance_rel_err")
-            if not is_finite_number(obs_energy):
-                matrix.append(
-                    {
-                        "metric": "energy_balance_rel_err",
-                        "observed": obs_energy,
-                        "tolerance": energy_tol,
-                        "verdict": Verdict.UNKNOWN.value,
-                    }
-                )
-            else:
-                ok = abs(float(obs_energy)) <= energy_tol
-                matrix.append(
-                    {
-                        "metric": "energy_balance_rel_err",
-                        "observed": float(obs_energy),
-                        "tolerance": energy_tol,
-                        "verdict": MECHANICAL_MAX_VERDICT.value if ok else Verdict.FAIL.value,
-                    }
-                )
-
-    # 3. Wall y+ check
+    # Wall y+ check
     yplus_max_tol = spec_ir.tolerances.yplus_max
     yplus_min_tol = spec_ir.tolerances.yplus_min
     if yplus_max_tol is not None or yplus_min_tol is not None:

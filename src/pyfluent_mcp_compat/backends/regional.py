@@ -1,0 +1,295 @@
+"""SP0 setup-only qualification: bind the mesh, apply physics, reload and re-read."""
+from __future__ import annotations
+
+import hashlib
+
+import h5py
+
+from omp_platform.post.cff_pair import _scalar
+from omp_platform.post.connectivity import zone_ranges, zone_table
+from omp_platform.post.contact import Contact, resolve_contacts
+from omp_platform.security import resolve_confined_path
+from omp_platform.store import sha256_file
+from .steady import _choice, _flow_boundaries, _flow_models, _same, _setting
+
+
+_FACE_TYPES = {'wall': 3, 'symmetry': 7, 'velocity-inlet': 10, 'pressure-outlet': 5, 'mass-flow-inlet': 20}
+_PROPERTIES = {'density_kg_m3': 'density', 'viscosity_pa_s': 'viscosity',
+               'thermal_conductivity_w_m_k': 'thermal_conductivity', 'specific_heat_j_kg_k': 'specific_heat'}
+
+
+def _topology(path, source, settings, *, initial=False):
+    """Build all bindings and area integrals in one open of this immutable snapshot."""
+    with h5py.File(path, 'r') as case:
+        mesh = case['meshes/1']
+        count = _scalar(mesh.attrs['cellCount'])
+        if (_scalar(mesh.attrs['dimension']) != source['dimension'] or count <= 0
+                or source.get('cell_count') not in (None, count)):
+            raise ValueError('regional_mesh_size_mismatch')
+        cells = zone_table(mesh, 'cells', ('id', 'zoneType', 'minId', 'maxId'))
+        faces = zone_table(mesh, 'faces', ('id', 'zoneType', 'c0', 'c1', 'shadowZoneId'))
+        spans = zone_ranges(mesh)
+        walls = _bind_mesh(mesh, cells, faces, spans, count, settings, source.get('planar_depth_m', 1.), initial)
+    return dict(cells=cells, faces=faces, cell_count=count), walls, spans
+
+
+def _bind_mesh(mesh, cells, faces, spans, count, settings, depth, initial):
+    cursor = 1
+    for name, cell in sorted(cells.items(), key=lambda item: item[1]['minId']):
+        if cell['minId'] != cursor or cell['maxId'] < cursor:
+            raise ValueError('regional_cell_span_mismatch')
+        cursor = cell['maxId'] + 1
+    if cursor != count + 1:
+        raise ValueError('incomplete_regional_cells')
+    if cells.keys() != settings['cells'].keys():
+        raise ValueError(f'regional_cell_coverage:{sorted(cells)}')
+    contacts = []
+    used = set()
+    for name, bc in settings['faces'].items():
+        face = faces[name]
+        if (face['zoneType'] != _FACE_TYPES[bc['kind']] or face['c0'] != cells[bc['owner']]['id']
+                or face['c1'] or face['shadowZoneId'] or bc['zone_id'] not in (None, face['id'])):
+            raise ValueError('regional_boundary_mismatch:' + name)
+        used.add(name)
+    for name, binding in settings['interfaces'].items():
+        face = faces[name]
+        a, b = (cells[binding[key]]['id'] for key in ('owner', 'neighbour'))
+        other = binding['shadow']
+        if binding['kind'] == 'fluid-continuity':
+            if face['zoneType'] != 2 or face['shadowZoneId'] or {face['c0'], face['c1']} != {a, b}:
+                raise ValueError('regional_continuity_mismatch:' + name)
+            used.add(name)
+            continue
+        if initial and binding['connection'] == 'nonconformal':
+            for side, owner_id in ((face, a), (faces[other], b)):
+                if (side['zoneType'] != 3 or side['c0'] != owner_id or side['c1'] or side['shadowZoneId']):
+                    raise ValueError('nonconformal_source_zone_mismatch:' + name)
+        else:
+            contacts.append(Contact(binding['role'], name, other, a, b, binding['connection']))
+        used.update((name, other))
+    walls, _ = resolve_contacts(mesh, faces, spans, contacts, depth, expected=settings.get('interface_walls'))
+    for row in walls.values():
+        used.update((row['a'], row['b']))
+    ids = {c['id'] for c in cells.values()}
+    for name in faces.keys() - used:
+        face = faces[name]
+        if (face['zoneType'] != 2 or face['c0'] != face['c1'] or face['c0'] not in ids or face['shadowZoneId']):
+            raise ValueError('undeclared_regional_face:' + name)
+    return walls
+
+
+def _verify_cells(setup, settings):
+    for kind in ('fluid', 'solid'):
+        expected = sorted(name for name, cell in settings['cells'].items() if cell['kind'] == kind)
+        _same(kind + ' regions', expected, sorted(getattr(setup.cell_zone_conditions, kind).get_object_names()))
+
+
+def _settings(session, settings, dimension, guard, *, write):
+    setup = session.settings.setup
+    _verify_cells(setup, settings)
+    observed = {}
+
+    def observe(node, expected, key):
+        observed[key] = _setting(node, expected, write, key)
+
+    def constant(node, value, key):
+        observed[key + '.option'] = _choice(node.option, 'constant', write, key)
+        observe(node.value, value, key)
+
+    physics = settings['physics']
+    if guard:
+        guard()
+    if physics['solver'] == 'pressure-based':
+        _flow_models(setup, physics, [], observe)
+    else:
+        observe(setup.general.solver.time, 'steady', 'time')
+    observe(setup.models.energy.enabled, physics['energy'], 'energy')
+    if physics['solver'] == 'conduction':
+        eq = session.settings.solution.controls.equations
+        desired = {k: (k == 'temperature') for k in eq.get_state()}
+        if 'temperature' not in desired:
+            raise ValueError('missing_temperature_equation')
+        if write and eq.get_state() != desired:
+            eq.set_state(desired)
+        _same('conduction.equations', desired, eq.get_state())
+        observed['conduction.equations'] = dict(eq.get_state())
+    if dimension == 2:
+        observed['space'] = _choice(setup.general.solver.two_dim_space, 'planar', False, 'space')
+        observe(setup.reference_values.depth, 1., 'depth')
+    for role, mat in sorted(settings['materials'].items()):
+        if guard:
+            guard()
+        group = getattr(setup.materials, mat['kind'])
+        if write and mat['name'] not in group.get_object_names():
+            group.create(mat['name'])
+        material = group[mat['name']]
+        for prop, attr in _PROPERTIES.items():
+            if prop in mat:
+                constant(getattr(material, attr), mat[prop], f'materials.{role}.{prop}')
+    for name, config in settings['cells'].items():
+        if guard:
+            guard()
+        cell = getattr(setup.cell_zone_conditions, config['kind'])[name]
+        observe(cell.general.material, config['material'], name + '.material')
+        power = config['power_density_w_m3']
+        if 'udf' in settings:
+            from .regional_udf import bind_sources
+            bind_sources(cell, name, power, settings['udf'], observed, write)
+            continue
+        observe(cell.sources.enable, power is not None, name + '.sources')
+        if power is not None:
+            terms = cell.sources.terms
+            if 'energy' not in terms.get_object_names():
+                raise ValueError(f'{name}: missing energy source term: {terms.get_object_names()}')
+            energy = terms['energy']
+            if write:
+                energy.resize(size=1)
+            _same(name + '.energy_sources', 1, energy.get_size())
+            term = energy[0]
+            observe(term.option, 'value', name + '.source_option')
+            observe(term.value, power, name + '.power_density_w_m3')
+    ports = {}
+    for name, bc in settings['faces'].items():
+        if guard:
+            guard()
+        if bc['kind'] != 'wall':
+            ports[name] = bc
+            continue
+        wall = setup.boundary_conditions.wall[name]
+        if settings['cells'][bc['owner']]['kind'] == 'fluid':
+            mom = wall.momentum
+            velocity = bc.get('wall_velocity_m_s', [0.0] * dimension)
+            moving = any(velocity)
+            _choice(mom.shear_condition, 'No Slip', write, name + '.shear')
+            observed[name + '.shear'] = 'No Slip'
+            observed[name + '.wall_motion'] = _choice(
+                mom.wall_motion, 'Moving Wall' if moving else 'Stationary Wall', write, name + '.wall_motion')
+            if moving:
+                observed[name + '.components'] = _setting(mom.components, True, write, name + '.components')
+                rows = mom.velocity_components
+                if write and rows.get_size() != len(velocity):
+                    rows.resize(size=len(velocity))
+                _same(name + '.velocity_count', len(velocity), rows.get_size())
+                for axis, component in enumerate(velocity):
+                    observed[f'{name}.velocity_{axis}'] = _setting(rows[axis].value, component, write, f'{name}.velocity_{axis}')
+        if not physics['energy']:
+            continue
+        thermal = wall.thermal
+        if 'temperature_k' in bc:
+            mode, fields = 'temperature', {'temperature': 'temperature_k'}
+        elif 'heat_flux_w_m2' in bc:
+            mode, fields = 'heat flux', {'heat_flux': 'heat_flux_w_m2'}
+        else:
+            mode = 'convection'
+            fields = {'heat_transfer_coeff': 'heat_transfer_coefficient_w_m2_k', 'free_stream_temp': 'ambient_temperature_k'}
+        observed[name + '.thermal'] = _choice(thermal.thermal_condition, mode, write, name)
+        for attr, field in fields.items():
+            observe(getattr(thermal, attr).value, bc[field], name + '.' + field)
+    _flow_boundaries(setup, physics, ports, [], write, observe, observed)
+    for name, contact in settings['interfaces'].items():
+        if contact['kind'] != 'thermal-contact':
+            continue
+        if guard:
+            guard()
+        role = contact['role']
+        prefix = 'interface.' + role
+        iw = (settings.get('interface_walls') or {}).get(role)
+        side_a = iw['a'] if iw else name
+        side_b = iw['b'] if iw else contact['shadow']
+        r_th = float(contact.get('resistance_m2_k_w') or 0.)
+        mat_name = 'omp_rc_' + hashlib.sha256(role.encode()).hexdigest()[:12]
+        if r_th > 0:
+            mats = setup.materials.solid
+            if write and mat_name not in mats.get_object_names():
+                mats.create(mat_name)
+            constant(mats[mat_name].thermal_conductivity, 1.0, prefix + '.rc_material_k')
+        # Set the contact law on side A only; Fluent couples the shadow side automatically.
+        # Verify both sides afterwards without writing shadow wall_thickness independently.
+        for side, wname in (('a', side_a), ('b', side_b)):
+            key = prefix + '.' + side
+            thermal = setup.boundary_conditions.wall[wname].thermal
+            observed[key + '.thermal'] = _choice(thermal.thermal_condition, 'coupled', write, key)
+            if side == 'a' and write:
+                if r_th > 0:
+                    thermal.material.set_state(mat_name)
+                    thermal.wall_thickness.value.set_state(r_th)
+            if r_th > 0:
+                observed[key + '.material'] = _setting(thermal.material, mat_name, False, key + '.material')
+                observed[key + '.wall_thickness'] = _setting(thermal.wall_thickness.value, r_th, False, key + '.wall_thickness')
+            else:
+                observe(thermal.wall_thickness.value, 0., key + '.wall_thickness')
+            observe(thermal.heat_generation_rate.value, 0., key + '.heat_generation_rate')
+    return observed
+
+
+def setup_case(session, plan, run, guard, native_check):
+    source = plan.spec_ir.extras['source']
+    base_settings = plan.ops[1].params
+    root = resolve_confined_path(run/'setup'/'physics'/guard.tx_id, [run])
+    guard()
+    root.mkdir(exist_ok=False, parents=True)
+    before, paired, configured = root/'loaded.cas.h5', root/'paired.cas.h5', root/'configured.cas.h5'
+    _verify_cells(session.settings.setup, base_settings)
+    evidence = {}
+    if profile := plan.ops[0].params.get('mesh_profile'):
+        from .meshing import quality_reports
+        from omp_platform.meshing import evaluate_mesh_quality
+        from omp_platform.verdicts import MECHANICAL_MAX_VERDICT
+        metrics = quality_reports(session, root)
+        metrics['min_cell_volume'] = native_check['minimum_volume']
+        gate = evaluate_mesh_quality(metrics, profile=profile)
+        if gate['overall_verdict'] != MECHANICAL_MAX_VERDICT.value:
+            raise ValueError(f'regional_mesh_quality_failed:{metrics}')
+        evidence['regional_mesh_quality'] = dict(metrics=metrics, gate=gate,
+            native_report_sha256=sha256_file(root/'native-quality.trn'), native_ranges_sha256=sha256_file(root/'ranges.json'))
+        guard()
+    session.settings.file.write_case(file_name=str(before))
+    nonconformal = [(n, c) for n, c in sorted(base_settings['interfaces'].items())
+                    if c['kind'] == 'thermal-contact' and c['connection'] == 'nonconformal']
+    topology, interface_walls, _ = _topology(before, source, base_settings, initial=bool(nonconformal))
+    if nonconformal:
+        mesh_interfaces = session.settings.setup.mesh_interfaces
+        for _, c in nonconformal:
+            if (base_settings['cells'][c['owner']]['kind'] == 'solid'
+                    and base_settings['cells'][c['neighbour']]['kind'] == 'solid'):
+                mesh_interfaces.enforce_coupled_wall_between_solids.set_state(True)
+                if mesh_interfaces.enforce_coupled_wall_between_solids.get_state() is not True:
+                    raise ValueError('enforce_coupled_wall_between_solids_failed')
+        for name, c in nonconformal:
+            guard()
+            prefix = 'ompnc' + hashlib.sha256(c['role'].encode()).hexdigest()[:10]
+            mesh_interfaces.create_manually(name=prefix, zone_list_1=[name], zone_list_2=[c['shadow']])
+        mi = mesh_interfaces.interface
+        for mi_name in mi.get_object_names():
+            obj = mi[mi_name]
+            if 'coupled' in obj.child_names and obj.coupled.is_active() and obj.coupled.get_state() is False:
+                obj.coupled.set_state(True)
+        guard()
+        session.settings.file.write_case(file_name=str(paired))
+        topology, interface_walls, _ = _topology(paired, source, base_settings)
+    settings = dict(base_settings, interface_walls=interface_walls)
+    if 'regional' in settings:
+        settings['regional'] = dict(settings['regional'], interface_walls=interface_walls)
+    if 'udf' in settings:
+        from .regional_udf import compile_and_load
+        evidence['udf_build'] = compile_and_load(session, run, plan.spec_ir.extras, guard)
+    initial = _settings(session, settings, source['dimension'], guard, write=True)
+    guard()
+    session.settings.file.write_case(file_name=str(configured))
+    digest = sha256_file(configured)
+    reloaded_topology, _, _ = _topology(configured, source, settings)
+    if reloaded_topology != topology:
+        raise ValueError('regional_topology_changed')
+    guard()
+    if 'udf' in settings:
+        from omp_platform.tx.udf import verify_library
+        verify_library(run, plan.spec_ir.extras, evidence['udf_build'])
+    session.settings.file.read_case(file_name=str(configured))
+    final = _settings(session, settings, source['dimension'], guard, write=False)
+    if initial != final:
+        diff = {k: (initial.get(k), final.get(k)) for k in initial.keys() | final.keys()
+                if initial.get(k) != final.get(k)}
+        raise ValueError(f'regional_settings_changed_on_reload:{diff}')
+    return dict(regional_topology_verified=True, regional_settings_verified=True, regional_case_reloaded=True,
+                configured_case_sha256=digest, regional_topology=topology, regional_settings=final,
+                interface_walls=interface_walls, **evidence)

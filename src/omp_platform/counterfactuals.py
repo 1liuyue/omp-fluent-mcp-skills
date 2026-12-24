@@ -1,12 +1,12 @@
 """Read-only experiment selection and paired, common-station comparisons."""
 from itertools import pairwise
-import json
 import math
 from typing import Literal
 
 import numpy as np
 from pydantic import Field
 
+from .meshing.binding import committed_mesh_receipt
 from .meshing.refinement import hot_regions
 from .post.credibility import Survey, diagnose
 from .store import RunStore
@@ -112,13 +112,6 @@ def plan(control, definition, options, other=None):
                 physical_qualified=False, execution='advisory_only; freeze new projects and obtain separate grants')
 
 
-def _mesh(store):
-    tx, = [t for t in store.list_transactions() if t['layer']=='mesh' and t['status']=='committed'
-           and 'mesh_rel_path' in t['readback_json']]
-    mesh = json.loads(tx['readback_json'])
-    return mesh
-
-
 def check_factor(cfg, specs, rows, meshes):
     outlet = cfg.survey.outlet
     normal = np.asarray(cfg.survey.normal, dtype=float)
@@ -184,7 +177,10 @@ def compare(control, definition, options, other):
             raise ValueError('independent mesh trials required')
         specs.append(spec)
         rows.append(row)
-        meshes.append(_mesh(store))
+        mesh = committed_mesh_receipt(store)
+        if mesh is None:
+            raise ValueError('committed_mesh_missing')
+        meshes.append(mesh)
     check_factor(cfg, specs, rows, meshes)
     observations = []
     for ctl,d,name,dx in zip((control,other),definitions,(survey.point,cfg.other_point),(0.,cfg.extension_m)):

@@ -3,7 +3,30 @@ from collections import Counter
 
 import numpy as np
 
-from .cff_pair import _scalar, read_cell_field
+from .cff_pair import _scalar, cell_shards, read_cell_field
+
+
+def zone_table(mesh, group, keys):
+    topo = mesh[group + '/zoneTopology']
+    names = topo['name'].asstr()[0].split(';')
+    rows = {}
+    ids = set()
+    for name, *values in zip(names, *(topo[k][:] for k in keys), strict=True):
+        row = dict(zip(keys, map(_scalar, values), strict=True))
+        if not name or name in rows or row['id'] <= 0 or row['id'] in ids:
+            raise ValueError(f'ambiguous_zone:{group}:{name}')
+        ids.add(row['id'])
+        rows[name] = row
+    return rows
+
+
+def check_contact_pair(faces, name, other, a, b, *, nonconformal):
+    """Check mutual wall shadows and the ordered adjacent region IDs, not face indices."""
+    wa, wb = faces[name], faces[other]
+    for side, peer, owner, neighbour in ((wa, wb, a, b), (wb, wa, b, a)):
+        if (side['zoneType'] != 3 or side['c0'] != owner or side['shadowZoneId'] != peer['id']
+                or side['c1'] not in ((neighbour,) if nonconformal else (0, neighbour))):
+            raise ValueError(f'regional_contact_mismatch:{name}:{other}')
 
 
 def zone_ranges(mesh):
@@ -35,6 +58,164 @@ def _spans(group, total):
             raise ValueError('Overlapping connectivity')
         yield lo, hi, shard
         cursor = hi
+
+
+_FACE_BLOCK = 16384
+_NODE_BLOCK = 8192
+_VERTEX_BLOCK = 131072
+
+
+def nci_zones(mesh, spans):
+    """Match each SP0 NCI vector dataset to exactly one global face zone."""
+    interface = mesh['faces'].get('interface')
+    if interface is None or 'nciTopology' not in interface:
+        return {}
+    by_span = {(s.start + 1, s.stop): name for name, (s, _) in spans.items()}
+    table = interface['nciTopology']
+    if table.ndim != 2 or table.shape[1] < 3 or table.dtype.kind not in 'iu':
+        raise ValueError('Invalid NCI topology layout')
+    zones = {}
+    ids = set()
+    for zid, first, last in table[:, :3].tolist():
+        name = by_span.get((first, last))
+        if not name or name in zones or zid <= 0 or zid in ids or str(zid) not in interface:
+            raise ValueError('Invalid NCI topology range')
+        ids.add(zid)
+        zones[name] = interface[str(zid)]
+    return zones
+
+
+def _gather_points(parts, ends, ids, dim):
+    """Read bounded coordinate tiles, including loops crossing coordinate shards."""
+    lo, hi = int(ids.min()), int(ids.max())
+    if lo < 1 or hi > ends[-1]:
+        raise ValueError('Face node index out of range')
+    part = int(np.searchsorted(ends, lo))
+    if hi <= ends[part] and hi - lo < _NODE_BLOCK:
+        first, _, ds = parts[part]
+        return ds[lo-first:hi-first+1].astype(np.float64, copy=False)[ids-lo]
+    unique, inverse = np.unique(ids, return_inverse=True)
+    coords = np.empty((len(unique), dim), dtype=np.float64)
+    pos = 0
+    while pos < len(unique):
+        start = int(unique[pos])
+        first, last, ds = parts[int(np.searchsorted(ends, start))]
+        stop = int(np.searchsorted(unique, min(last, start + _NODE_BLOCK - 1), side='right'))
+        end = int(unique[stop-1])
+        coords[pos:stop] = ds[start-first:end-first+1][unique[pos:stop]-start]
+        pos = stop
+    return coords[inverse]
+
+
+def _loop_areas(points, sizes, dim, depth):
+    if dim == 2:
+        return np.linalg.norm(points[1::2] - points[::2], axis=1) * depth
+    # Translation before the vector-area sum avoids cancellation on offset CAD meshes.
+    starts = np.empty(len(sizes), dtype=np.int64)
+    starts[0] = 0
+    np.cumsum(sizes[:-1], out=starts[1:])
+    points -= np.repeat(points[starts], sizes, axis=0)
+    # Each face starts at its own origin, so cross-face and closing edges contribute zero.
+    edges = np.cross(points[:-1], points[1:])
+    return .5 * np.linalg.norm(np.add.reduceat(edges, starts, axis=0), axis=1)
+
+
+def _ordinary_blocks(mesh, zones, dim, depth):
+    parts = cell_shards(mesh['nodes/coords'], _scalar(mesh.attrs['nodeCount']) if 'nodeCount' in mesh.attrs else None)
+    if parts[0][2].shape[1:] != (dim,):
+        raise ValueError('Invalid coordinate dimension')
+    ends = np.array([last for _, last, _ in parts], dtype=np.int64)
+    cursor = index = 0
+    total = _scalar(mesh.attrs['faceCount'])
+    for lo, hi, group in _spans(mesh['faces/nodes'], total):
+        counts, flat = group['nnodes'], group['nodes']
+        if (lo != cursor or counts.shape != (hi-lo,) or counts.dtype.kind not in 'iu'
+                or flat.ndim != 1 or flat.dtype.kind not in 'iu'):
+            raise ValueError('Invalid face node shard span')
+        cursor = hi
+        if index == len(zones) or zones[index][0] >= hi:
+            continue
+        offset = 0
+        for start in range(lo, hi, _FACE_BLOCK):
+            stop = min(start + _FACE_BLOCK, hi)
+            sizes = counts[start-lo:stop-lo].astype(np.int64, copy=False)
+            if sizes.min() < 0 or sizes.max() > len(flat):
+                raise ValueError('Invalid face node count')
+            offsets = np.empty(len(sizes) + 1, dtype=np.int64)
+            offsets[0] = offset
+            np.cumsum(sizes, out=offsets[1:])
+            offsets[1:] += offset
+            offset = int(offsets[-1])
+            if offset > len(flat):
+                raise ValueError('Invalid face node shard span')
+            while index < len(zones) and zones[index][0] < stop:
+                first, last, name = zones[index]
+                left, right = max(start, first) - start, min(stop, last) - start
+                selected = sizes[left:right]
+                if selected.min() < dim or (dim == 2 and selected.max() != 2):
+                    raise ValueError('Invalid face node loop')
+                while left < right:
+                    end = right
+                    if offsets[right] - offsets[left] > _VERTEX_BLOCK:
+                        end = int(np.searchsorted(offsets, offsets[left] + _VERTEX_BLOCK, side='right')) - 1
+                        if end == left:
+                            raise ValueError('Face exceeds vertex batch capacity')
+                    ids = flat[offsets[left]:offsets[end]].astype(np.int64, copy=False)
+                    points = _gather_points(parts, ends, ids, dim)
+                    yield name, start + left, _loop_areas(points, sizes[left:end], dim, depth)
+                    left = end
+                if last > stop:
+                    break
+                index += 1
+        if offset != len(flat):
+            raise ValueError('Invalid face node shard span')
+    if cursor != total or index != len(zones):
+        raise ValueError('Missing face node shard')
+
+
+def face_area_blocks(mesh, spans, nci, names, depth_m):
+    """Yield (zone, zero-based global start, SI areas) without full-mesh arrays."""
+    dim = _scalar(mesh.attrs['dimension'])
+    if dim not in (2, 3) or not np.isfinite(depth_m) or depth_m <= 0:
+        raise ValueError('Invalid face area dimension or depth')
+    ordinary = []
+    for name in names:
+        if name not in spans:
+            raise ValueError('Missing face zone:' + name)
+        span = spans[name][0]
+        if name not in nci:
+            ordinary.append((span.start, span.stop, name))
+            continue
+        vectors = nci[name]['area']
+        count = span.stop - span.start
+        if vectors.ndim != 2 or vectors.shape[0] != count or vectors.shape[1] < dim:
+            raise ValueError('Invalid NCI area vector layout')
+        for offset in range(0, count, _FACE_BLOCK):
+            block = vectors[offset:offset+_FACE_BLOCK, :dim].astype(np.float64, copy=False)
+            values = np.linalg.norm(block, axis=1)
+            if dim == 2:
+                values *= depth_m
+            if not np.isfinite(values).all() or values.min() <= 0:
+                raise ValueError('Invalid NCI face area')
+            yield name, span.start + offset, values
+    if ordinary:
+        for name, start, values in _ordinary_blocks(mesh, sorted(ordinary), dim, depth_m):
+            if not np.isfinite(values).all() or values.min() <= 0:
+                raise ValueError('Invalid polygon face area')
+            yield name, start, values
+
+
+def zone_face_areas(mesh, names, depth_m=1.0):
+    """Materialize only requested face zones, in global ID order within each zone."""
+    spans = zone_ranges(mesh)
+    result = {}
+    for name, start, block in face_area_blocks(mesh, spans, nci_zones(mesh, spans), set(names), depth_m):
+        span = spans[name][0]
+        if name not in result:
+            result[name] = np.empty(span.stop - span.start, dtype=np.float64)
+        offset = start - span.start
+        result[name][offset:offset + len(block)] = block
+    return result
 
 
 def _adjacency(group, total, count, expected):

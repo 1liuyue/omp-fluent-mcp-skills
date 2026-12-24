@@ -2,11 +2,49 @@
 import json
 import math
 from .methods import MESHING_METHODS
-from .quality import native_gate
-from ..verdicts import MECHANICAL_MAX_VERDICT
+from .quality import native_gate, native_mesh_check
+from ..verdicts import MECHANICAL_MAX_VERDICT, Verdict
 from ..geometry.features import inspect_fluid
 from ..security import resolve_confined_path
 from ..store import sha256_file
+
+
+def prior_budget_failure(store, snapshot_sha256, profile_sha256):
+    """Only a final-volume overrun in this immutable Run blocks an identical retry."""
+    for tx in reversed(store.list_transactions()):
+        if tx['layer'] != 'mesh' or tx['status'] != 'rolled_back' or not tx['error_json']:
+            continue
+        error = json.loads(tx['error_json'])
+        if error.get('stage') != 'mesh' or error.get('detail') != 'cell_budget_exceeded':
+            continue
+        request = json.loads(tx['request_json'])
+        if (request.get('snapshot_sha256') != snapshot_sha256
+                or request.get('context', {}).get('host', {}).get('profile_sha256') != profile_sha256
+                or request.get('patch') != {'build_mesh': True}):
+            continue
+        params = request['compiled_ops'][0]['params']
+        recipe = params['recipe']
+        result = dict(check='mesh_cell_budget', verdict=Verdict.BLOCKED.value, reason='cell_budget_exceeded',
+                      tx_id=tx['tx_id'], max_cells=recipe['max_cells'], method=recipe['method'],
+                      final_cell_count=error.get('final_cell_count'))
+        if 'cad' in params:
+            result.update(volume_m3=params['cad']['volume_m3'], max_size_m=recipe['max_size_m'])
+        return result
+    return None
+
+
+def sizing_advice(cad, recipe, kinds):
+    """Equivalent uniform cubes and triangular wall prisms, not converted solver cells."""
+    h = recipe['max_size_m']
+    volume = cad['volume_m3']
+    result = dict(status='advisory', volume_m3=volume, max_size_m=h, max_cells=recipe['max_cells'],
+                  uniform_cube_count=math.ceil(volume / h**3),
+                  equivalent_cube_size_at_budget_m=math.cbrt(volume / recipe['max_cells']),
+                  final_cell_count=None)
+    if recipe['method'] == 'gmsh-hxt-bl-poly':
+        wall = math.fsum(f['area_m2'] for role, faces in cad['roles'].items() if kinds[role] == 'wall' for f in faces)
+        result['wall_prism_estimate'] = math.ceil(4 * wall / (math.sqrt(3) * h**2)) * recipe['layers']
+    return result
 
 
 def cad_binding(path, spec, executable):
@@ -55,26 +93,89 @@ def check_binding(quality, params):
             zone['cad_faces'] = [f['id'] for f in faces]
 
 
-def selected_mesh(store, spec):
-    committed = [json.loads(row['readback_json']) for row in store.list_transactions()
-                 if row['layer']=='mesh' and row['status']=='committed' and 'mesh_rel_path' in row['readback_json']]
-    if len(committed)!=1:
-        raise ValueError('one_committed_mesh_required')
-    receipt = committed[0]
+def committed_mesh_receipt(store):
+    """Return the unique mesh transaction record, not a solver authorization."""
+    receipt = None
+    for row in store.list_transactions():
+        if row['layer'] != 'mesh' or row['status'] != 'committed' or row['readback_json'] is None:
+            continue
+        record = json.loads(row['readback_json'])
+        if not isinstance(record, dict):
+            raise ValueError('invalid_mesh_readback')
+        if 'mesh_rel_path' not in record:
+            continue
+        if receipt is not None:
+            raise ValueError('one_committed_mesh_required')
+        if record.get('tx_id') != row['tx_id']:
+            raise ValueError('mesh_transaction_mismatch')
+        receipt = record
+    return receipt
+
+
+def _verified_mesh(store, spec):
+    receipt = committed_mesh_receipt(store)
+    if receipt is None:
+        raise FileNotFoundError('committed_mesh_missing')
+    if receipt['method'] != spec['mesh']['method']:
+        raise ValueError('mesh_transaction_mismatch')
     root = store.run_dir/MESHING_METHODS[spec['mesh']['method']].output_subdir
-    path = resolve_confined_path(store.run_dir/receipt['mesh_rel_path'],[store.run_dir],must_exist=True)
-    if not path.is_relative_to(root) or path.parent.name!=receipt['tx_id'] or path.name!='volume.cas.h5':
+    path = resolve_confined_path(store.run_dir/receipt['mesh_rel_path'], [store.run_dir])
+    if path != root / receipt['tx_id'] / 'volume.cas.h5':
         raise ValueError('mesh_path_mismatch')
     if (receipt['input_sha256']!=spec['source']['sha256'] or sha256_file(path)!=receipt['mesh_sha256']
             or store.get_boundary_areas()!=receipt['boundary_areas']):
         raise ValueError('mesh_binding_changed')
-    quality=receipt['quality']
-    if 'native_report_sha256' not in quality:
-        raise ValueError('native_quality_revalidation_required')
-    if sha256_file(path.parent/'native-quality.trn')!=quality['native_report_sha256']:
-        raise ValueError('native_quality_changed')
+    quality = receipt['quality']
+    if not isinstance(quality, dict) or not isinstance(quality.get('metrics'), dict):
+        raise ValueError('invalid_mesh_quality_receipt')
+    for filename, key in (('native-quality.trn', 'native_report_sha256'), ('ranges.json', 'native_ranges_sha256'),
+                          ('native-check.trn', 'native_check_sha256')):
+        if not quality.get(key):
+            raise FileNotFoundError('native_quality_revalidation_required:' + key)
+        report = resolve_confined_path(path.parent / filename, [store.run_dir])
+        if sha256_file(report) != quality[key]:
+            raise ValueError('native_quality_changed:' + filename)
+        if key == 'native_check_sha256' and native_mesh_check(report) != receipt.get('native_check'):
+            raise ValueError('native_mesh_check_mismatch')
+    expected = {v['zone']: spec['boundaries'][r]['kind'] for r, v in spec['bindings'].items()}
+    if receipt.get('topology') != dict(cell_zones=sorted(spec['regions']), boundary_zones=expected):
+        raise ValueError('mesh_topology_mismatch')
+    if spec.get('mesh', {}).get('max_cells') is not None and receipt['cell_count'] > spec['mesh']['max_cells']:
+        raise ValueError('cell_budget_exceeded')
     poly=7 in quality.get('cell_types',[]) or receipt['method'] in ('gmsh-hxt-bl-poly','fluent-watertight-polyhexcore')
     gate=native_gate(quality['metrics'],spec['mesh']['profile'],polyhedra=poly)
-    if gate['overall_verdict']!=MECHANICAL_MAX_VERDICT.value:
+    return path, receipt, gate
+
+
+def verified_mesh_receipt(store, spec):
+    try:
+        path, receipt, gate = _verified_mesh(store, spec)
+    except OSError as exc:
+        raise ValueError(f'mesh_evidence_unavailable:{exc}') from exc
+    if gate['overall_verdict'] != MECHANICAL_MAX_VERDICT.value:
         raise ValueError('native_mesh_quality_failed')
-    return path,dict(kind='case',sha256=receipt['mesh_sha256'],dimension=3,coord_unit='m',cell_count=receipt['cell_count'])
+    return path, receipt
+
+
+def selected_mesh(store, spec):
+    path, receipt = verified_mesh_receipt(store, spec)
+    return path, dict(kind='case', sha256=receipt['mesh_sha256'], dimension=3, coord_unit='m',
+                      cell_count=receipt['cell_count'])
+
+
+def audit_mesh_receipt(store, spec):
+    """Replay the solver's mesh checks, never a caller-supplied profile or metric."""
+    if spec.get('schema_version') != 2 or not spec.get('mesh'):
+        return dict(verdict=Verdict.UNKNOWN.value, reason='no_controlled_mesh_recipe')
+    try:
+        _, receipt, gate = _verified_mesh(store, spec)
+    except FileNotFoundError as exc:
+        return dict(verdict=Verdict.UNKNOWN.value, reason=str(exc))
+    except (OSError, ValueError, KeyError, TypeError) as exc:
+        return dict(verdict=Verdict.BLOCKED.value, reason=str(exc))
+    quality = receipt['quality']
+    return dict(verdict=gate['overall_verdict'], evidence_source='committed_mesh',
+                tx_id=receipt['tx_id'], mesh_sha256=receipt['mesh_sha256'],
+                native_report_sha256=quality['native_report_sha256'],
+                native_check_sha256=quality['native_check_sha256'], native_check=receipt['native_check'],
+                topology=receipt['topology'], native_ranges_sha256=quality['native_ranges_sha256'], quality_gate=gate)

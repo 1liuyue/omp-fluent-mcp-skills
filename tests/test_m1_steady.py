@@ -8,13 +8,66 @@ import h5py
 from demo.tier_b_inputs import prepare_project
 from omp_platform.post.cff_pair import validate_pair
 from omp_platform.post.solve_evidence import conservation_metrics
-from pyfluent_mcp_compat.backends.steady import stage_result
-from omp_platform.project import init_project_run, register_input_file
+from pyfluent_mcp_compat.backends.steady import configure_flow, stage_result, surface_fluxes
+from omp_platform.project import check_project, init_project_run, register_input_file
 from omp_platform.store import RunStore, RunStoreError
 from pyfluent_mcp_compat.server import OmpMcpServer
 
 
 class TestSteadyInputs(unittest.TestCase):
+    def test_actual_readback_and_planar_flux_units(self):
+        from types import SimpleNamespace as Node
+        class Value:
+            def __init__(self, value):
+                self.value = value
+            def get_state(self):
+                return self.value
+            def allowed_values(self):
+                return [self.value]
+            def set_state(self, value):
+                self.value = value
+        class Objects(dict):
+            def get_object_names(self):
+                return list(self)
+            def create(self, name):
+                self[name] = Node(report_type=Value(None), field=Value(None), surface_names=Value(None), boundaries=Value(None))
+                return self[name]
+        def const(v):
+            return Node(option=Value('constant'), value=Value(v))
+        fluid = Node(density=const(1.00000001), viscosity=const(.001))
+        momentum = Node(reference_frame=Value('Absolute'), mass_flow_specification=Value('Mass Flow Rate'),
+                        direction_specification=Value('Normal to Boundary'), mass_flow_rate=const(1.))
+        setup = Node(general=Node(solver=Node(type=Value('pressure-based'), time=Value('steady'), two_dim_space=Value('planar')),
+                                 operating_conditions=Node(operating_pressure=Value(1e5))),
+                     models=Node(viscous=Node(model=Value('laminar')), species=Node(model=Node(option=Value('off'))),
+                                 energy=Node(enabled=Value(False))),
+                     reference_values=Node(depth=Value(1.)), materials=Node(fluid=Objects(gas=fluid)),
+                     cell_zone_conditions=Node(fluid=Objects(core=Node(general=Node(material=Value('gas')))), solid=Objects()),
+                     boundary_conditions=Node(mass_flow_inlet=Objects(feed=Node(momentum=momentum))))
+        session = Node(settings=Node(setup=setup))
+        settings = dict(physics=dict(solver='pressure-based', time_mode='steady', turbulence='laminar',
+                                     energy=False, operating_pressure_pa=1e5), material=dict(name='gas', density_kg_m3=1., viscosity_pa_s=.001),
+                        planar=dict(reference_depth_m=1., integral_scale=.25), regions=['core'],
+                        conditions=dict(feed=dict(kind='mass-flow-inlet', mass_flow_kg_s=1.)))
+        snap = configure_flow(session, settings, write=False)
+        self.assertEqual(snap['density_kg_m3'], 1.00000001)
+        self.assertEqual(snap['feed.selectors']['direction_specification'], 'Normal to Boundary')
+        setup.reference_values.depth.set_state(2.)
+        with self.assertRaisesRegex(ValueError, 'reference_depth_m'):
+            configure_flow(session, settings, write=False)
+        setup.reference_values.depth.set_state(1.)
+        setup.cell_zone_conditions.solid['plate'] = object()
+        with self.assertRaisesRegex(ValueError, 'solid regions'):
+            configure_flow(session, settings, write=False)
+        settings['physics']['energy'] = True
+        reports = Node(surface=Objects(), flux=Objects())
+        def compute(report_defs):
+            return [{k: [8. if k in reports.flux else 300. if reports.surface[k].field.value else 4.]} for k in report_defs]
+        reports.compute = compute
+        session.settings.solution = Node(report_definitions=reports)
+        sample = surface_fluxes(session, settings)['feed']
+        self.assertEqual((sample['heat_rate_w'], sample['mass_flow_kg_s'], sample['temperature_k']), (2., 1., 300.))
+
     def test_job_claim_survives_client_exit_and_blocks_replays(self):
         with tempfile.TemporaryDirectory() as tmp:
             store = RunStore(tmp)
@@ -71,7 +124,10 @@ class TestSteadyInputs(unittest.TestCase):
                 cases = []
                 for variant in (False, True):
                     proj = prepare_project(root / str(variant), definition, variant=variant)
+                    checked = check_project(proj)
+                    self.assertEqual(checked['route'], 'solve')
                     run = init_project_run(proj, decision='offline variant')
+                    self.assertEqual(checked['physical_sha256'], run['physical_sha256'])
                     srv = OmpMcpServer(backend_mode='fake', allowed_roots=[root])
                     args = {'run_dir': run['run_dir']}
                     srv.call_tool('set_workflow_phase', {**args, 'layer': 'solve'})

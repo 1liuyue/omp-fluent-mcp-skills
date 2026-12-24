@@ -1,6 +1,7 @@
 """Read-only, bounded-memory validation of single-phase Fluent CFF restart files."""
 from __future__ import annotations
 
+import math
 import re
 from pathlib import Path
 
@@ -61,6 +62,55 @@ def species_order(case: h5py.File, mixture: str) -> list[str]:
     return found[0].split()
 
 
+def _regional_fields(mesh, cells, spec, count, dimension):
+    """Flow arrays may omit solids. Temperature must span every bound cell."""
+    topo = mesh['cells/zoneTopology']
+    names = topo['name'].asstr()[0].split(';')
+    spans = {name: (int(lo), int(hi)) for name, lo, hi in zip(names, topo['minId'][:], topo['maxId'][:], strict=True)}
+    bindings = spec['region_bindings']
+    if len(spans) != len(names) or set(bindings.values()) != spans.keys():
+        raise ValueError('regional_field_zone_mismatch')
+    fluid = sorted(spans[zone] for role, zone in bindings.items() if spec['regions'][role]['kind'] == 'fluid')
+    summaries = {}
+    for role, zone in bindings.items():
+        lo, hi = spans[zone]
+        summaries[role] = dict(zone=zone, count=hi-lo+1, min_k=math.inf, max_k=-math.inf)
+    for lo, hi, ds in cell_shards(cells['SV_T'], count):
+        if ds.ndim != 1 or ds.dtype.kind != 'f':
+            raise ValueError('invalid_temperature_layout')
+        for role, summary in summaries.items():
+            first, last = spans[summary['zone']]
+            end = min(hi, last) + 1
+            for start in range(max(lo, first), end, 32768):
+                values = ds[start-lo:min(start+32768, end)-lo]
+                if not np.isfinite(values).all() or values.min() <= 0:
+                    raise ValueError('invalid_regional_temperature:' + role)
+                summary['min_k'] = min(summary['min_k'], float(values.min()))
+                summary['max_k'] = max(summary['max_k'], float(values.max()))
+    fields = ['SV_T']
+    if fluid:
+        fields.extend(['SV_P', 'SV_U', 'SV_V'])
+        if dimension == 3:
+            fields.append('SV_W')
+        model = spec['physics']['turbulence']
+        if model != 'laminar':
+            fields.extend(['SV_K', 'SV_O' if model == 'sst-k-omega' else 'SV_D'])
+    for name in fields[1:]:
+        parts = sorted((_scalar(ds.attrs['minId']), _scalar(ds.attrs['maxId']), ds) for ds in cells[name].values())
+        previous = 0
+        for lo, hi, ds in parts:
+            if lo <= previous or hi > count or hi < lo or ds.shape != (hi-lo+1,) or ds.dtype.kind != 'f':
+                raise ValueError('invalid_regional_shard:' + name)
+            previous = hi
+            for start in range(0, len(ds), 32768):
+                if not np.isfinite(ds[start:start+32768]).all():
+                    raise ValueError('nonfinite_regional_field:' + name)
+        for first, last in fluid:
+            covered = sum(max(0, min(hi, last) - max(lo, first) + 1) for lo, hi, _ in parts)
+            if covered != last-first+1:
+                raise ValueError('missing_fluid_cells:' + name)
+    return dict(dimension=dimension, cell_count=count, fields=fields, regions=summaries)
+
 def validate_pair(case: Path, data: Path, spec: dict | None = None) -> dict:
     if not case.name.endswith('.cas.h5') or data != case.with_name(case.name[:-7] + '.dat.h5'):
         raise ValueError('Case and Data must share directory and stem')
@@ -89,6 +139,8 @@ def validate_pair(case: Path, data: Path, spec: dict | None = None) -> dict:
         if cursor != count + 1:
             raise ValueError('Missing cell zone')
         cells = dat['results/1/phase-1/cells']
+        if spec.get('execution') == 'regional_solve':
+            return _regional_fields(mesh, cells, spec, count, dimension)
         fields = ['SV_P', 'SV_U', 'SV_V']
         if dimension == 3:
             fields.append('SV_W')

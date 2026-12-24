@@ -3,6 +3,7 @@ from collections import defaultdict
 import json
 from statistics import median
 
+from .meshing.binding import committed_mesh_receipt
 from .meshing.feedback import wall_feedback, predict_mesh_resources
 from .physics import compute_gci
 from .post.solve_evidence import verified_solution, evidence_check
@@ -145,8 +146,9 @@ def _evaluate(store, point, design, panels):
     if 'mesh' in spec:
         result['local_refinement'] = bool(spec['mesh'].get('refinements'))
         owner = RunStore(store.run_dir.parent/point['parent_id']) if 'parent_id' in point else store
-        mesh = next(json.loads(r['readback_json']) for r in owner.list_transactions()
-                    if r['layer']=='mesh' and r['status']=='committed' and 'mesh_rel_path' in r['readback_json'])
+        mesh = committed_mesh_receipt(owner)
+        if mesh is None:
+            raise ValueError('committed_mesh_missing')
         if mesh['cell_count']!=count:
             raise ValueError('solution_mesh_size_changed')
         quality = mesh['quality']

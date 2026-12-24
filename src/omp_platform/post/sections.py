@@ -1,10 +1,12 @@
 """Cell-constant CFF sampling. No approximate centroids or invented missing values."""
+import math
+
 import h5py
 import numpy as np
 
 from .cff_pair import read_cell_field
 from .cff_reader import read_cff_face_field_merged
-from .connectivity import connectivity, volume_grid, zone_ranges
+from .connectivity import connectivity, face_topology, volume_grid, zone_ranges
 
 
 def geometry(case):
@@ -47,7 +49,9 @@ def section(grid, origin, normal, field='speed'):
         raise ValueError('Plane misses fluid')
     areas = cut.compute_cell_sizes()['Area']
     values = cut.cell_data[field]
-    flow = (cut.cell_data['velocity'] @ direction) * cut.cell_data['density'] * areas
+    velocity = np.asarray(cut.cell_data['velocity'], dtype=float)
+    direction_used = direction[:velocity.shape[1]] if velocity.ndim == 2 and velocity.shape[1] == 2 else direction
+    flow = (velocity @ direction_used) * cut.cell_data['density'] * areas
     if not np.isfinite([areas, values, flow]).all() or areas.sum() <= 0:
         raise ValueError('Invalid cut data')
     net = flow.sum()
@@ -57,7 +61,112 @@ def section(grid, origin, normal, field='speed'):
                      origin_m=list(map(float, origin)), normal=direction.tolist(), interpolation='cell_constant')
 
 
-def port_flux_check(case, data, ports):
+def check_closed_sections(case, data, spec, *, integral_scale=1.0):
+    """Check closed fluid-loop section mass conservation from CFF fields and geometry.
+
+    2D uses exact interior-face SV_FLUX across a grid-aligned section plane; an
+    arbitrary cut uses cell-constant velocity polygon clipping. 3D uses the
+    existing surface slice. No inlet denominator is ever used.
+    """
+    cuts = spec.get('closed_sections')
+    if not isinstance(cuts, list) or not cuts:
+        raise ValueError('closed_sections_missing')
+    tol = spec['tolerances']['closed_section_abs_tol_kg_s']
+    dim = spec['source']['dimension']
+    results = []
+    if dim == 2:
+        with h5py.File(case, 'r') as handle:
+            points, faces, zones, owners, others = face_topology(handle['meshes/1'])
+        flux = read_cff_face_field_merged(data, 'SV_FLUX')
+        values = flux['values']
+        grid = cell_grid(case, data)
+        centers = np.asarray(grid.cell_centers().points, dtype=float)
+        if len(values) != len(owners) or not np.isfinite(values).all():
+            raise ValueError('incomplete_closed_flux_field')
+        for item in cuts:
+            axis = item['axis']
+            origin = list(item['origin_m'])
+            if len(origin) != 2:
+                raise ValueError('closed_section_origin_dimension_mismatch:' + item['name'])
+            # In 2D origin_m[axis] is the plane coordinate; the other component is ignored.
+            cut = float(origin[axis])
+            signed = []
+            aligned = False
+            for index, ring in enumerate(faces):
+                c0, c1 = int(owners[index]), int(others[index])
+                if c1 < 0:
+                    continue
+                face_center = points[ring].mean(axis=0)
+                if abs(face_center[axis] - cut) < 1e-9 and (centers[c0, axis] - cut) * (centers[c1, axis] - cut) < 0:
+                    aligned = True
+                    sign = 1.0 if centers[c0, axis] < cut else -1.0
+                    signed.append(float(values[index]) * sign)
+            if not aligned:
+                # Arbitrary cut through cell interiors: integrate cell-constant rho*u_n over polygon chords.
+                velocity = np.asarray(grid.cell_data['velocity'], float)
+                density = np.asarray(grid.cell_data['density'], float)
+                for cell in range(grid.n_cells):
+                    poly = np.asarray(grid.get_cell(cell).points, float)[:, :2]
+                    pmin, pmax = poly[:, axis].min(), poly[:, axis].max()
+                    if not (pmin < cut < pmax):
+                        continue
+                    chord = []
+                    for a, b in zip(poly, np.roll(poly, -1, axis=0)):
+                        da, db = a[axis] - cut, b[axis] - cut
+                        if (da < 0 < db) or (db < 0 < da):
+                            chord.append(a + (b - a) * (da / (da - db)))
+                    if len(chord) >= 2:
+                        length = float(np.linalg.norm(chord[0] - chord[1]))
+                        signed.append(float(density[cell] * velocity[cell, axis] * length))
+            signed = np.asarray(signed, float) * integral_scale
+            forward = float(signed[signed > 0].sum())
+            reverse = float(-signed[signed < 0].sum())
+            scale = max(forward, reverse)
+            if scale <= 0 or not math.isfinite(scale):
+                raise ValueError('closed_section_no_flow:' + item['name'])
+            net = forward - reverse
+            error = abs(net) / scale
+            results.append(dict(name=item['name'], forward_kg_s=forward, reverse_kg_s=reverse, net_kg_s=net,
+                                throughflow_kg_s=scale, forward_reverse_ratio=forward / scale,
+                                reverse_forward_ratio=reverse / scale, error=error, tolerance=tol, ok=error <= tol))
+        with h5py.File(case, 'r') as handle:
+            zones = zone_ranges(handle['meshes/1'])
+        outer = math.fsum(float(values[i]) for _, (span, interior) in zones.items()
+                          if not interior for i in range(span.start, span.stop)) * integral_scale
+    else:
+        grid = cell_grid(case, data)
+        for item in cuts:
+            normal = np.zeros(3)
+            normal[item['axis']] = 1.0
+            origin = list(item['origin_m'])
+            if len(origin) != 3:
+                raise ValueError('closed_section_origin_dimension_mismatch:' + item['name'])
+            _, reading = section(grid, origin, normal)
+            forward, reverse = reading['forward_kg_s'], reading['reverse_kg_s']
+            scale = max(forward, reverse) * integral_scale
+            if scale <= 0 or not math.isfinite(scale):
+                raise ValueError('closed_section_no_flow:' + item['name'])
+            net = forward - reverse
+            error = abs(net) * integral_scale / scale
+            results.append(dict(name=item['name'], area_m2=reading['area_m2'] * integral_scale,
+                                forward_kg_s=forward * integral_scale, reverse_kg_s=reverse * integral_scale,
+                                net_kg_s=net * integral_scale, throughflow_kg_s=scale,
+                                forward_reverse_ratio=forward / scale, reverse_forward_ratio=reverse / scale,
+                                error=error, tolerance=tol, ok=error <= tol))
+        with h5py.File(case, 'r') as handle:
+            zones = zone_ranges(handle['meshes/1'])
+        flux = read_cff_face_field_merged(data, 'SV_FLUX')['values']
+        outer = math.fsum(float(flux[i]) for _, (span, interior) in zones.items()
+                          if not interior for i in range(span.start, span.stop)) * integral_scale
+    outer_ok = abs(outer) <= tol * integral_scale
+    ok = all(row['ok'] for row in results) and outer_ok
+    if not ok:
+        raise ValueError('closed_section_imbalance')
+    return dict(sections=results, outer_boundary_net_kg_s=outer, tolerance=tol, ok=True,
+                basis='signed_face_SV_FLUX_or_cell_chord_and_outer_zero')
+
+
+def port_flux_check(case, data, ports, *, integral_scale=1.):
     with h5py.File(case, 'r') as handle:
         zones = zone_ranges(handle['meshes/1'])
     flux = read_cff_face_field_merged(data)['values']
@@ -68,7 +177,7 @@ def port_flux_check(case, data, ports):
         span, interior = zones[zone]
         if interior:
             raise ValueError('Expected an external boundary')
-        faces = -flux[span]  # CFF outward positive; report definitions inward positive.
+        faces = -flux[span] * integral_scale  # CFF outward positive; report definitions inward positive.
         if len(faces) != span.stop-span.start or not np.isfinite(faces).all():
             raise ValueError(f'Missing face coverage: {zone}')
         result[zone] = dict(incoming_kg_s=float(faces[faces>0].sum()), outgoing_kg_s=float(-faces[faces<0].sum()),

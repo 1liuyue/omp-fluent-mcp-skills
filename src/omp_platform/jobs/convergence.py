@@ -8,11 +8,22 @@ class Convergence:
     @classmethod
     def from_spec(cls, spec, index):
         solution = spec['solution']
+        if spec.get('execution') == 'regional_solve':
+            from ..tx.regional_setup import regional_contract
+            from ..post.regional_balance import RegionalConvergence
+            return RegionalConvergence(solution['stages'][index]['monitor'], regional_contract(spec))
         roles = {role: b['zone'] for role, b in spec['bindings'].items()}
         return cls(solution['stages'][index]['monitor'], {
             'conditions': {roles[k]: bc for k, bc in spec['boundaries'].items()},
             'physics': spec['physics'], 'material': spec['fluid'], 'tolerances': spec['tolerances'],
             'roles': roles, 'residual_criteria': solution['residual_criteria']})
+
+    @classmethod
+    def for_settings(cls, policy, settings):
+        if 'regional' in settings:
+            from ..post.regional_balance import RegionalConvergence
+            return RegionalConvergence(policy, settings['regional'])
+        return cls(policy, settings)
 
     def __init__(self, policy, settings):
         criteria = settings.get('residual_criteria', {})
@@ -26,7 +37,7 @@ class Convergence:
             self.policy = dict(policy, residual_limits=limits)
             self.policy.pop('min_span_iterations', None)
         self.spec = {'boundaries': settings['conditions'], 'bindings': {z: {'zone': z} for z in settings['conditions']},
-                     'physics': settings['physics'], 'fluid': settings['material']}
+                     'physics': settings['physics'], 'fluid': settings['material'], 'tolerances': settings['tolerances']}
         self.tolerances = settings['tolerances']
         self.roles = settings.get('roles', {})
         self.observables = policy.get('observables', {})
@@ -53,7 +64,7 @@ class Convergence:
             elif name.startswith('absolute:'):
                 key = 'species_absolute_tol_kg_s'
             else:
-                key = name.removesuffix('err') + 'tol'
+                key = name.replace('_err', '_tol')
             if value is None or key not in self.tolerances:
                 raise ValueError(f'missing_balance_evidence:{name}')
             balances[name] = (value, self.tolerances[key])

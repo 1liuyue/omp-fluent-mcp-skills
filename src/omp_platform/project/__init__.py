@@ -3,6 +3,7 @@ from .artifact_view import ArtifactView
 from .cleanup import CleanupError, cleanup_run
 from .manager import (
     ProjectError,
+    check_project,
     init_project,
     init_project_run,
     promote_geometry,
@@ -16,6 +17,7 @@ __all__ = [
     "ArtifactView",
     "CleanupError",
     "ProjectError",
+    "check_project",
     "cleanup_run",
     "init_project",
     "init_project_run",

@@ -1,179 +1,313 @@
-"""Gmsh OCC shell → inward prism stack → capped HXT core → Fluent mixed ASCII mesh."""
-from collections import Counter, defaultdict
-from pathlib import Path
+"""STEP walls → conformal inward prism stack and capped HXT core → Fluent ASCII."""
+from collections import defaultdict
 import math
+from pathlib import Path
+
 import numpy as np
+from scipy.sparse import coo_matrix
+from scipy.sparse.csgraph import connected_components
 
 
-# Local Gmsh node numbering. Fluent expects winding *into* the first cell.
-_FACES = {4: ((0,1,2),(0,3,1),(1,3,2),(2,3,0)),
-          6: ((0,1,2),(3,5,4),(0,3,4,1),(1,4,5,2),(2,5,3,0))}
-_CODES = {'wall':3,'velocity-inlet':10,'pressure-outlet':5,'mass-flow-inlet':20,'symmetry':7,'interior':2}
+# Positive Gmsh cells, wound into the first Fluent owner (c0).
+_FACES = {
+    4: ((0, 1, 2), (0, 3, 1), (1, 3, 2), (2, 3, 0)),
+    6: ((0, 1, 2), (3, 5, 4), (0, 3, 4, 1), (1, 4, 5, 2), (2, 5, 3, 0)),
+    7: ((0, 1, 2, 3), (0, 4, 1), (1, 4, 2), (2, 4, 3), (3, 4, 0)),
+}
+_EDGES = {2: ((0, 1), (1, 2), (2, 0)), 3: ((0, 1), (1, 2), (2, 3), (3, 0))}
+_FLUENT_CELL_CODES = {2: 1, 3: 3, 4: 2, 6: 6, 7: 5}
+_CODES = {'wall': 3, 'velocity-inlet': 10, 'pressure-outlet': 5, 'mass-flow-inlet': 20, 'symmetry': 7, 'interior': 2}
 
 
-def _write_volume(model, params, path, ports):
-    tags,coords,_ = model.mesh.getNodes()
-    points = dict(zip(map(int,tags),coords.reshape(-1,3),strict=True))
-    nodes,faces,types = {},{},[]
-    for kind,ids,conn in zip(*model.mesh.getElements(3),strict=True):
-        if kind not in _FACES:
+def _edges(model, tag):
+    return {int(t) for _, t in model.getBoundary([(2, tag)], oriented=False)}
+
+
+def _bind_shell(model, params):
+    # Record the actual rim before removing each lid. Coplanar ports can have
+    # identical areas and normals, and every port also has a strip of prisms.
+    available = {t: (model.occ.getCenterOfMass(2, t), model.occ.getMass(2, t))
+                 for _, t in model.getEntities(2)}
+    ports, walls = {}, defaultdict(list)
+    remaining = params['recipe']['remaining_wall']
+    for role, faces in params['cad']['roles'].items():
+        if role == remaining:
+            continue
+        for face in faces:
+            matches = [t for t, (center, area) in available.items()
+                       if math.dist(center, face['centroid_m']) < 1e-7
+                       and math.isclose(area, face['area_m2'], rel_tol=1e-6)]
+            if len(matches) != 1:
+                raise ValueError('non_unique_OCC_cap')
+            tag = matches[0]
+            del available[tag]
+            if params['kinds'][role] == 'wall':
+                walls[role].append(tag)
+                continue
+            if not face['planar'] or face['loops'] != 1:
+                raise ValueError('Gmsh caps require simple planar openings')
+            ports[tag] = (role, face, _edges(model, tag))
+    walls[remaining].extend(available)
+    return ports, walls
+
+
+def _sizing(gmsh, cfg, ports):
+    m = gmsh.model
+    fields = []
+    # Inscribed n-gon area ratio (n/2pi)*sin(2pi/n). Spend at most a quarter
+    # of the tolerance budget on rim discretization; use 8-fold symmetry.
+    n_min = math.pi / math.sqrt(0.75 * cfg['tolerance'])
+    segments = 8 * math.ceil(n_min / 8)
+    circles = {edge for _, _, rim in ports.values() for edge in rim
+               if m.getType(1, edge) == 'Circle' and not m.getBoundary([(1, edge)])}
+    gmsh.option.setNumber('Mesh.MeshSizeExtendFromBoundary', 0)
+    for _, tag in m.getEntities(2):
+        if m.getType(2, tag) == 'Plane':
+            m.mesh.setAlgorithm(2, tag, 8)  # frontal triangles on the coarse planar walls
+        if m.getType(2, tag) != 'Cylinder':
+            continue
+        port_edges = circles & set(_edges(m, tag))
+        if not port_edges:
+            continue
+        circumference = m.occ.getMass(1, min(port_edges))
+        if circumference >= segments * cfg['max_size_m']:
+            continue
+        for edge in port_edges:
+            m.mesh.setTransfiniteCurve(edge, segments + 1)
+        # Target cylinder edge length ~ port radius. Restrict to the side
+        # wall and its axial seam; port circles keep their exact transfinite
+        # rim so area accuracy and wall triangulation don't fight.
+        radius = circumference / (2 * math.pi)
+        size = min(cfg['max_size_m'], max(cfg['min_size_m'], radius))
+        value = m.mesh.field.add('MathEval')
+        m.mesh.field.setString(value, 'F', str(size))
+        local = m.mesh.field.add('Restrict')
+        m.mesh.field.setNumber(local, 'InField', value)
+        m.mesh.field.setNumbers(local, 'SurfacesList', [tag])
+        seam = [t for _, t in m.getBoundary([(2, tag)], combined=False, oriented=False)
+                if m.getType(1, t) == 'Line']
+        m.mesh.field.setNumbers(local, 'CurvesList', seam)
+        fields.append(local)
+    if fields:
+        tag = m.mesh.field.add('Min')
+        m.mesh.field.setNumbers(tag, 'FieldsList', fields)
+        m.mesh.field.setAsBackgroundMesh(tag)
+    for box in cfg['refinements']:
+        tag = m.mesh.field.add('Ball')
+        fields.append(tag)
+        for key, value in zip(('XCenter', 'YCenter', 'ZCenter', 'Radius', 'VIn', 'VOut'),
+                              (*box['center_m'], box['radius_m'], box['size_m'], cfg['max_size_m']), strict=True):
+            m.mesh.field.setNumber(tag, key, value)
+    if fields:
+        tag = m.mesh.field.add('Min')
+        m.mesh.field.setNumbers(tag, 'FieldsList', fields)
+        m.mesh.field.setAsBackgroundMesh(tag)
+
+
+def _boundary_groups(model, walls, ports, caps):
+    exterior = {t for _, t in model.getBoundary(model.getEntities(3), oriented=False)}
+    strips = {t: _edges(model, t) for t in exterior.difference(caps).difference(
+        t for tags in walls.values() for t in tags)}
+    cap_edges = {t: _edges(model, t) for t in caps}
+    groups = defaultdict(list, walls)
+    for role, face, rim in ports.values():
+        band = [t for t, edges in strips.items() if edges & rim]
+        inner = set().union(*(strips.pop(t) for t in band)) - rim
+        matches = [t for t, edges in cap_edges.items() if edges and edges <= inner]
+        if len(matches) != 1:
+            raise ValueError(f'unmatched_opening_loop:{role}')
+        cap = matches[0]
+        del cap_edges[cap]
+        groups[role].extend([*band, cap])
+        # The discrete wall normals can move the inner ring axially. Constrain
+        # only its topologically identified port, in both exported formats.
+        normal = np.asarray(face['outward_normal'])
+        for tag in [*band, cap]:
+            ids, coords, _ = model.mesh.getNodes(2, tag, includeBoundary=True, returnParametricCoord=False)
+            xyz = coords.reshape(-1, 3)
+            shift = (xyz - face['centroid_m']) @ normal
+            for i in np.flatnonzero(abs(shift) > 1e-12):
+                model.mesh.setNode(ids[i], xyz[i] - shift[i] * normal, [])
+    if strips or cap_edges:
+        raise ValueError('incomplete_exterior_surface_coverage')
+    return groups
+
+
+def volume_block(model, points, physical, elements, interior, *, node_offset=0, cell_offset=0):
+    """Number each block independently, even where OCC shares surface triangles."""
+    nodes, types, faces = {}, [], {}
+    dimension = len(next(iter(points.values())))
+    facets = _EDGES if dimension == 2 else _FACES
+    for kind, ids, conn in zip(*elements, strict=True):
+        kind = int(kind)
+        if kind not in facets:
             raise ValueError(f'unsupported_element_type:{kind}')
-        if len(types)+len(ids)>params['recipe']['max_cells']:
-            raise ValueError('cell_budget_exceeded')
-        for row in conn.reshape(len(ids),-1):
-            types.append({4:2,6:6}[kind])
-            idx = [nodes.setdefault(int(tag),len(nodes)+1) for tag in row]
-            for local in _FACES[kind]:
+        det = model.mesh.getElementQualities(ids, 'minDetJac')
+        if not np.isfinite(det).all() or np.any(det <= 0):
+            raise ValueError(f'invalid_cell_jacobian:{kind}')
+        for row in conn.reshape(len(ids), -1):
+            idx = [nodes.setdefault(int(t), node_offset + len(nodes) + 1) for t in row]
+            types.append(_FLUENT_CELL_CODES[kind])
+            for local in facets[kind]:
                 ring = tuple(idx[j] for j in local)
                 key = tuple(sorted(ring))
                 if key in faces:
-                    if faces[key][2]:
+                    if faces[key][2] or (dimension == 2 and faces[key][0] != ring[::-1]):
                         raise ValueError('non_manifold_mesh')
                     faces[key][2] = len(types)
                 else:
-                    faces[key] = [ring,len(types),0]
-    counts = Counter(types)
-    if not counts[6] or not counts[2]:
-        raise ValueError('missing_prisms_or_HXT_core')
+                    faces[key] = [ring, len(types), 0]
+
     xyz = np.asarray([points[tag] for tag in nodes])
     groups = defaultdict(list)
-    surfaces = defaultdict(set)
-    for _,tag in model.getEntities(2):
-        for _,ids,conn in zip(*model.mesh.getElements(2,tag),strict=True):
-            for row in conn.reshape(len(ids),-1):
-                if all(int(n) in nodes for n in row):
-                    key = tuple(sorted(nodes[int(n)] for n in row))
-                    if key in faces and not faces[key][2]:
-                        surfaces[key].add(tag)
-    physical = defaultdict(set)
-    # Discrete wall normals can shift the entire cap axially. Match whole surfaces, not
-    # individual wall facets near the rim; constrain the cap back to its CAD plane.
-    patches = defaultdict(set)
-    for key,entities in surfaces.items():
-        for entity in entities:
-            patches[entity].update(key)
-    for entity,index in patches.items():
-        ids = np.array(sorted(index))-1
-        for role,f in ports:
-            normal = np.asarray(f['outward_normal'])
-            deviation = (xyz[ids]-f['centroid_m'])@normal
-            if np.max(abs(deviation)) < params['recipe']['tolerance']*math.sqrt(f['area_m2']):
-                physical[role].add(entity)
-                xyz[ids] -= deviation[:,None]*normal
-    for key,(ring,c0,c1) in faces.items():
-        if c1:
-            groups['interior'].append((ring,c0,c1))
-            continue
-        hits = {r for r,_ in ports if physical[r] & surfaces[key]}
-        if len(hits)>1 or not surfaces[key]:
-            raise ValueError('unresolved_external_facet')
-        role = next(iter(hits),params['recipe']['remaining_wall'])
-        physical[role].update(surfaces[key])
-        groups[params['zones'][role]].append((ring,c0,0))
-    if (not all(physical.values()) or physical.keys()!=params['zones'].keys()
-            or sum(map(len,physical.values()))!=len(set.union(*physical.values()))):
-        raise ValueError('ambiguous_physical_groups')
-    for role,entities in physical.items():
-        model.addPhysicalGroup(2,sorted(entities),name=params['zones'][role])
-    model.addPhysicalGroup(3,[t for _,t in model.getEntities(3)],name=params['region'])
-    conditions = {params['zones'][k]:v for k,v in params['kinds'].items()}
-    with path.open('x',encoding='ascii') as stream:
+    for name, surfaces in physical.items():
+        for tag in surfaces:
+            for _, ids, conn in zip(*model.mesh.getElements(dimension - 1, tag), strict=True):
+                for row in conn.reshape(len(ids), -1):
+                    key = tuple(sorted(nodes[int(t)] for t in row))
+                    entry = faces.pop(key, None)
+                    if not entry or entry[2]:
+                        raise ValueError('unresolved_external_facet')
+                    groups[name].append(entry)
+        if not groups[name]:
+            raise ValueError(f'empty_boundary_zone:{name}')
+    if any(not c1 for _, _, c1 in faces.values()):
+        raise ValueError('incomplete_exterior_surface_coverage')
+    if faces:
+        groups[interior] = faces.values()
+    adj = np.fromiter(((c0 - 1, c1 - 1) for _, c0, c1 in faces.values()),
+                      dtype=np.dtype((np.int32, 2)), count=len(faces))
+    graph = coo_matrix((np.ones(len(adj), bool), (adj[:, 0], adj[:, 1])), shape=(len(types), len(types)))
+    components = connected_components(graph, directed=False, return_labels=False)
+    if components != 1:
+        raise ValueError(f'disconnected_fluid_regions:{components}')
+    if cell_offset:
+        for rows in groups.values():
+            for entry in rows:
+                entry[1] += cell_offset
+                if entry[2]:
+                    entry[2] += cell_offset
+    return xyz, types, groups
+
+
+def write_fluent(path, blocks, groups, conditions):
+    if groups.keys() != conditions.keys():
+        raise ValueError('incomplete_face_zone_assignment')
+    dim = blocks[0][2].shape[1]
+    if dim not in (2, 3) or any(xyz.shape[1] != dim for _, _, xyz, _ in blocks):
+        raise ValueError('inconsistent_mesh_dimensions')
+    node_count = sum(len(xyz) for _, _, xyz, _ in blocks)
+    cell_count = sum(len(types) for _, _, _, types in blocks)
+    with path.open('x', encoding='ascii') as stream:
         def emit(text):
-            stream.write(text+'\n')
-        emit(f'(2 3)\n(10 (0 1 {len(nodes):x} 0 3))\n(12 (0 1 {len(types):x} 0 0))\n(13 (0 1 {len(faces):x} 0 0))')
-        emit(f'(10 (1 1 {len(nodes):x} 1 3) (')
-        np.savetxt(stream,xyz,fmt='%.15g')
-        emit(f'))\n(12 (10 1 {len(types):x} 1 0) (')
-        emit(' '.join(map(str,types)))
+            stream.write(text + '\n')
+        face_count = sum(map(len, groups.values()))
+        emit(f'(2 {dim})\n(10 (0 1 {node_count:x} 0 {dim}))\n(12 (0 1 {cell_count:x} 0 0))\n(13 (0 1 {face_count:x} 0 0))')
+        emit(f'(10 (1 1 {node_count:x} 1 {dim}) (')
+        for _, _, xyz, _ in blocks:
+            np.savetxt(stream, xyz, fmt='%.15g')
         emit('))')
         first = 1
-        labels = [f"(45 (16 fluid {params['region']})())"]
-        for zone_id,(name,kind) in enumerate({'interior':'interior',**conditions}.items(),17):
-            last = first+len(groups[name])-1
-            emit(f'(13 ({zone_id:x} {first:x} {last:x} {_CODES[kind]:x} 0) (')
-            for ring,c0,c1 in groups[name]:
-                emit(' '.join(f'{v:x}' for v in (len(ring),*ring,c0,c1)))
+        labels = []
+        for zone_id, (name, kind, _, types) in enumerate(blocks, 16):
+            last = first + len(types) - 1
+            code = {'fluid': 1, 'solid': 17}[kind]
+            emit(f'(12 ({zone_id:x} {first:x} {last:x} {code:x} 0) (')
+            emit(' '.join(map(str, types)))
             emit('))')
             labels.append(f'(45 ({zone_id} {kind} {name})())')
-            first=last+1
+            first = last + 1
+        first = 1
+        for zone_id, (name, kind) in enumerate(conditions.items(), 16 + len(blocks)):
+            last = first + len(groups[name]) - 1
+            emit(f'(13 ({zone_id:x} {first:x} {last:x} {_CODES[kind]:x} 0) (')
+            for ring, c0, c1 in groups[name]:
+                emit(' '.join(f'{v:x}' for v in (len(ring), *ring, c0, c1)))
+            emit('))')
+            labels.append(f'(45 ({zone_id} {kind} {name})())')
+            first = last + 1
         emit('\n'.join(labels))
-    controls=[]
+
+
+def _write_volume(model, params, path, physical, elements):
+    tags, coords, _ = model.mesh.getNodes()
+    points = dict(zip(map(int, tags), coords.reshape(-1, 3), strict=True))
+    surfaces = {name: physical[role] for role, name in params['zones'].items()}
+    xyz, types, groups = volume_block(model, points, surfaces, elements, 'interior')
+    for name, tags in surfaces.items():
+        model.addPhysicalGroup(2, sorted(tags), name=name)
+    model.addPhysicalGroup(3, [t for _, t in model.getEntities(3)], name=params['region'])
+    conditions = {params['zones'][k]: v for k, v in params['kinds'].items()}
+    write_fluent(path, [(params['region'], 'fluid', xyz, types)], groups, {'interior': 'interior', **conditions})
+    controls = []
     for box in params['recipe']['refinements']:
-        inside=np.linalg.norm(xyz-box['center_m'],axis=1)<=box['radius_m']
+        inside = np.linalg.norm(xyz - box['center_m'], axis=1) <= box['radius_m']
         if not inside.any():
             raise ValueError('uncovered_refinement')
-        controls.append(dict(**box,nodes=int(inside.sum())))
-    return dict(tets=counts[2],prisms=counts[6],physical_groups={k:sorted(v) for k,v in physical.items()},
-                refinements=controls)
+        controls.append(dict(**box, nodes=int(inside.sum())))
+    return dict(components=1, physical_groups={k: sorted(v) for k, v in physical.items()}, refinements=controls)
 
 
 def generate_volume(params, path: Path):
     import gmsh
     if gmsh.isInitialized():
         raise ValueError('gmsh_session_already_owned')
-    gmsh.initialize(readConfigFiles=False,interruptible=False)
+    gmsh.initialize(readConfigFiles=False, interruptible=False)
     try:
         cfg = params['recipe']
         m = gmsh.model
         m.add('fluid-domain')
-        for key,value in {'General.Terminal':0,'General.NumThreads':1,'Geometry.ExtrudeReturnLateralEntities':0,
-                          'Mesh.MeshSizeMin':cfg['min_size_m'],'Mesh.MeshSizeMax':cfg['max_size_m'],
-                          'Mesh.Algorithm3D':10}.items():
-            gmsh.option.setNumber(key,value)
-        gmsh.option.setString('Geometry.OCCTargetUnit','M')
+        for key, value in {'General.Terminal': 0, 'General.NumThreads': 1, 'Geometry.ExtrudeReturnLateralEntities': 0,
+                           'Mesh.MeshSizeMin': cfg['min_size_m'], 'Mesh.MeshSizeMax': cfg['max_size_m'],
+                           'Mesh.Algorithm3D': 10}.items():
+            gmsh.option.setNumber(key, value)
+        gmsh.option.setString('Geometry.OCCTargetUnit', 'M')
         solids = m.occ.importShapes(params['source_path'])
         m.occ.synchronize()
-        if len(solids)!=1 or solids[0][0]!=3:
+        if len(solids) != 1 or solids[0][0] != 3:
             raise ValueError('expected_one_OCC_volume')
-        ports = [(role,f) for role,faces in params['cad']['roles'].items() if params['kinds'][role]!='wall' for f in faces]
-        opened = set()
-        for _,f in ports:
-            if not f['planar'] or f['loops']!=1:
-                raise ValueError('Gmsh caps require simple planar openings')
-            matches = [s for s in m.getEntities(2) if math.dist(m.occ.getCenterOfMass(*s),f['centroid_m']) < 1e-7
-                       and math.isclose(m.occ.getMass(*s),f['area_m2'],rel_tol=1e-6)]
-            if len(matches)!=1 or matches[0] in opened:
-                raise ValueError('non_unique_OCC_cap')
-            opened.add(matches[0])
+        ports, walls = _bind_shell(m, params)
         m.occ.remove(solids)
-        m.occ.remove(list(opened))
+        m.occ.remove([(2, t) for t in ports])
         m.occ.synchronize()
-        fields = []
-        for box in cfg['refinements']:
-            tag=m.mesh.field.add('Ball')
-            fields.append(tag)
-            for k,v in zip(('XCenter','YCenter','ZCenter','Radius','VIn','VOut'),
-                           (*box['center_m'],box['radius_m'],box['size_m'],cfg['max_size_m']),strict=True):
-                m.mesh.field.setNumber(tag,k,v)
-        if fields:
-            tag=m.mesh.field.add('Min')
-            m.mesh.field.setNumbers(tag,'FieldsList',fields)
-            m.mesh.field.setAsBackgroundMesh(tag)
-        heights = -np.cumsum(cfg['first_height_m']*cfg['growth']**np.arange(cfg['layers']))
-        entities=m.geo.extrudeBoundaryLayer(m.getEntities(2),[1]*len(heights),heights,True)
-        top=[e for e in entities if e[0]==2]
+        _sizing(gmsh, cfg, ports)
+        # Unlike occ.offset, geo.extrudeBoundaryLayer takes cumulative distances
+        # in model units. Its top faces are the shared boundary of the HXT core.
+        offsets = np.cumsum(cfg['first_height_m'] * cfg['growth'] ** np.arange(cfg['layers']))
+        entities = m.geo.extrudeBoundaryLayer(m.getEntities(2), [1] * len(offsets), -offsets, True)
+        top = [e for e in entities if e[0] == 2]
         m.geo.synchronize()
-        edges=[t for _,t in m.getBoundary(top)]
-        loops=m.geo.addCurveLoops(edges)
-        if len(loops)!=len(ports):
+        loops = m.geo.addCurveLoops([t for _, t in m.getBoundary(top)])
+        if len(loops) != len(ports):
             raise ValueError('unmatched_opening_loops')
-        shell=[t for _,t in top]+[m.geo.addPlaneSurface([loop]) for loop in loops]
-        m.geo.addVolume([m.geo.addSurfaceLoop(shell)])
+        caps = [m.geo.addPlaneSurface([loop]) for loop in loops]
+        m.geo.addVolume([m.geo.addSurfaceLoop([t for _, t in top] + caps)])
         m.geo.synchronize()
         m.mesh.generate(3)
-        result=_write_volume(m,params,path,ports)
+        elements = m.mesh.getElements(3)
+        counts = {int(k): len(ids) for k, ids in zip(*elements[:2], strict=True)}
+        total = sum(counts.values())
+        # max_cells is the solver budget, enforced on the converted volume
+        # mesh. Cap intermediate tet+prism count only to bound generation RAM.
+        if total > 8 * cfg['max_cells']:
+            raise ValueError(f"intermediate_mesh_limit:{total}>{8 * cfg['max_cells']}")
+        if not counts.get(6) or not counts.get(4):
+            raise ValueError('missing_prisms_or_HXT_core')
+        physical = _boundary_groups(m, walls, ports, caps)
+        result = _write_volume(m, params, path, physical, elements)
         gmsh.write(str(path.with_suffix('.msh2')))
-        return dict(result,version=gmsh.__version__,layer_offsets_m=(-heights).tolist())
+        return dict(result, version=gmsh.__version__, layer_offsets_m=offsets.tolist(),
+                    tets=counts[4], prisms=counts[6], pyramids=counts.get(7, 0))
     finally:
         gmsh.finalize()
 
 
-if __name__=='__main__':
+if __name__ == '__main__':
     import argparse
     import json
-    parser=argparse.ArgumentParser()
-    parser.add_argument('--job',type=Path,required=True)
-    parser.add_argument('--out',type=Path,required=True)
-    args=parser.parse_args()
-    data=generate_volume(json.loads(args.job.read_bytes()),args.out.parent/'hybrid.msh')
-    args.out.write_text(json.dumps(data,allow_nan=False),encoding='utf-8')
+    parser = argparse.ArgumentParser()
+    parser.add_argument('--job', type=Path, required=True)
+    parser.add_argument('--out', type=Path, required=True)
+    args = parser.parse_args()
+    data = generate_volume(json.loads(args.job.read_bytes()), args.out.parent / 'hybrid.msh')
+    args.out.write_text(json.dumps(data, allow_nan=False), encoding='utf-8')

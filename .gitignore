@@ -24,6 +24,7 @@ build/
 .omp/runtime/pyfluent-profiles/v242-sp0/profile-lock.json
 .omp/runtime/pyfluent-profiles/v242-sp0/operation-evidence.json
 .omp/runtime/pyfluent-profiles/v242-sp0/profile-manifest.json
+.omp/runtime/pyfluent-profiles/v242-sp0/regional-evidence.json
 .omp/runtime/pyfluent-profiles/v242-sp0/api_tree/
 .omp/runtime/pyfluent-profiles/v242-sp0/v242/
 .omp/runtime/pyfluent-profiles/v242-sp0/receipts/
@@ -42,6 +43,9 @@ memory/candidates/*.md
 
 # Solver transcripts, checkpoints, SQLite WAL files, OS junk
 *.trn
+/fluent-*-error.log
+/cleanup-fluent-*.bat
+/Microsoft/Windows/PowerShell/ModuleAnalysisCache
 *.db
 *.db-wal
 *.db-shm

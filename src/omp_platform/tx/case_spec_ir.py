@@ -102,6 +102,7 @@ class TolerancesSpec:
     heat_load_rel_tol: float = 0.02
     mass_balance_rel_tol: float | None = None
     energy_balance_rel_tol: float | None = None
+    energy_balance_abs_tol_w: float | None = None
     yplus_max: float | None = None
     yplus_min: float | None = None
 
@@ -175,6 +176,7 @@ class CaseSpecIR:
         extras = {k: v for k, v in spec.items() if k not in known_keys}
         if spec.get('schema_version') == 2:
             extras['material_spec'] = fluid_raw
+        if spec.get('schema_version') in (2, 3):
             extras['balance_limits'] = tol_raw
 
         return cls(
@@ -195,6 +197,7 @@ class CaseSpecIR:
                 heat_load_rel_tol=float(tol_raw.get("heat_load_rel_tol", 0.02)),
                 mass_balance_rel_tol=_opt_float(tol_raw.get("mass_balance_rel_tol")),
                 energy_balance_rel_tol=_opt_float(tol_raw.get("energy_balance_rel_tol")),
+                energy_balance_abs_tol_w=_opt_float(tol_raw.get('energy_balance_abs_tol_w')),
                 yplus_max=_opt_float(tol_raw.get("yplus_max")),
                 yplus_min=_opt_float(tol_raw.get("yplus_min")),
             ),
@@ -358,6 +361,9 @@ def evaluate_precheck(
     strict_missing_areas: bool = False,
 ) -> dict[str, Any]:
     """Run physical conservation and Fluent 24.2 pitfall checks against CaseSpecIR."""
+    if spec_ir.extras.get('schema_version') == 3:
+        from .regional_setup import regional_precheck
+        return regional_precheck(spec_ir.extras, patch, boundary_areas)
     areas = boundary_areas or {}
     checks: list[dict[str, Any]] = []
     repairs: list[dict[str, Any]] = []
@@ -705,6 +711,42 @@ def evaluate_precheck(
     }
 
 
+class UnsupportedRoute(ValueError):
+    def __init__(self, issues: list[dict[str, str]]) -> None:
+        self.issues = issues
+        super().__init__('; '.join(f"{i['field']}: {i['message']}" for i in issues))
+
+
+def regional_execution_issue() -> dict[str, str]:
+    return dict(field='schema_version', code='regional_spec_only',
+                message='Regional intent alone does not authorize setup, meshing or solving')
+
+
+def check_execution_route(spec: CaseSpecIR, *, solve: bool, generated_mesh: bool = False) -> None:
+    """Check declared intent before freeze and the actual solver source at preview."""
+    if spec.extras.get('schema_version') == 3:
+        raise UnsupportedRoute([regional_execution_issue()])
+    issues = []
+    # A mesh recipe consumes CAD or an external mesh, not the eventual solver input.
+    if not generated_mesh:
+        source = spec.extras['source']
+        if source['coord_unit'] != 'm':
+            issues.append(dict(field='source.coord_unit', code='solver_requires_si',
+                               message='solver import currently requires SI mesh coordinates; no implicit scaling'))
+        if source['kind'] not in {'mesh', 'case', 'case_data'}:
+            issues.append(dict(field='source.kind', code='unsupported_solver_source',
+                               message='expected mesh, case or case_data'))
+    if solve:
+        if not spec.extras.get('solution'):
+            raise ValueError('solve_spec requires a frozen solution schedule')
+        kinds = {bc['kind'] for bc in spec.extras['boundaries'].values()}
+        if not any(k.endswith('-inlet') for k in kinds) or 'pressure-outlet' not in kinds:
+            issues.append(dict(field='boundaries', code='unsupported_flow_topology',
+                               message='Steady internal flow requires inlets and a pressure outlet'))
+    if issues:
+        raise UnsupportedRoute(issues)
+
+
 def compile_transaction_plan(
     spec: dict[str, Any] | CaseSpecIR,
     patch: dict[str, Any],
@@ -717,6 +759,9 @@ def compile_transaction_plan(
     spec_ir = CaseSpecIR.from_raw(spec)
     if not isinstance(patch, dict):
         raise ValueError("patch must be an object")
+    if spec_ir.extras.get('schema_version') == 3:
+        from .regional_setup import compile_setup
+        return compile_setup(spec_ir, patch, registered_source, boundary_areas)
     if boundary_areas is not None and not isinstance(boundary_areas, dict):
         raise ValueError("boundary_areas must be an object")
     areas = {}
@@ -764,11 +809,8 @@ def compile_transaction_plan(
         source = spec_ir.extras.get("source")
         if next(iter(patch.values())) is not True or not registered_source or not isinstance(source, dict):
             raise ValueError("load_source requires true and a verified registered project source")
-        if source["coord_unit"] != "m":
-            raise ValueError("source.coord_unit: solver import currently requires SI mesh coordinates; no implicit scaling")
+        check_execution_route(spec_ir, solve='solve_spec' in patch)
         kind = source["kind"]
-        if kind not in {"mesh", "case", "case_data"}:
-            raise ValueError("source.kind: expected mesh, case or case_data")
         op = PatchOp(f"load_{kind}", 0, {"source_path": registered_source, "sha256": source["sha256"],
                                          "dimension": source["dimension"]})
         zones = {v["zone"]: spec_ir.extras["boundaries"][role]["kind"] for role, v in spec_ir.extras["bindings"].items()}
@@ -779,16 +821,16 @@ def compile_transaction_plan(
             expected.update(data_sha256=source["data_sha256"], solution_available=True)
         ops = [op]
         if "solve_spec" in patch:
-            cfg = spec_ir.extras.get("solution")
-            if not cfg:
-                raise ValueError("solve_spec requires a frozen solution schedule")
-            if not any(k.endswith('-inlet') for k in zones.values()) or 'pressure-outlet' not in zones.values():
-                raise ValueError('Steady internal flow requires inlets and a pressure outlet')
+            cfg = spec_ir.extras["solution"]
             physics = spec_ir.extras['physics']
             material = spec_ir.extras['material_spec']
             settings = {'physics': physics, 'material': material, 'regions': sorted(spec_ir.extras['regions']),
                         'conditions': {spec_ir.extras['bindings'][role]['zone']: bc
                                        for role, bc in sorted(spec_ir.extras['boundaries'].items())}}
+            if source['dimension'] == 2:
+                settings['planar'] = dict(physical_depth_m=source['planar_depth_m'],
+                                          reference_depth_m=source.get('reference_depth_m', 1.),
+                                          integral_scale=source.get('integral_scale', 1.))
             if 'prior_conditions' in source:
                 settings['prior_conditions'] = source['prior_conditions']
             if 'residual_scaling' in cfg:

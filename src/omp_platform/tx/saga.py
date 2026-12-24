@@ -19,7 +19,7 @@ from typing import Any, Protocol
 from ..jobs.supervision import SolveGuard
 from .segments import SegmentJournal
 from ..recovery import RecoveryStateMachine
-from ..store import RunStore
+from ..store import RunStore, sha256_file
 from ..verdicts import MECHANICAL_MAX_VERDICT, Verdict
 from .case_spec_ir import CompiledTransactionPlan, LIVE_PYFLUENT_PATCH_KEYS, is_finite_number
 
@@ -191,6 +191,14 @@ class SagaExecutor:
                 and "recover" not in grant["allow_actions"]):
             raise SagaError("permission_denied", "A live recovery requires solve and recover permissions")
 
+        regional = plan.spec_ir.extras.get('schema_version') == 3
+        if 'udf' in plan.spec_ir.extras and (not regional or not worker or 'udf' not in grant['allow_actions']
+                or grant.get('approval_method') not in {'oob-tty', 'oob-hmac-token'}):
+            raise SagaError('permission_denied', 'Compiled sources require explicit independent UDF approval')
+        if regional and (not plan.context.get('regional_setup') or 'qualify' not in grant['allow_actions']
+                         or self.backend.backend_status != 'available'
+                         or bool(worker) != (plan.spec_ir.extras.get('execution') == 'regional_solve')):
+            raise SagaError('permission_denied', 'Regional setup is direct; regional solving requires an authorized worker')
         if 'build_mesh' in plan.normalized_patch and 'qualify' not in grant['allow_actions']:
             raise SagaError('permission_denied','Meshing requires explicit mesh and qualify grants')
         if worker and 'solve_spec' in plan.normalized_patch and all(
@@ -263,7 +271,7 @@ class SagaExecutor:
             }
 
         try:
-            if "solve_spec" in plan.normalized_patch:
+            if regional or "solve_spec" in plan.normalized_patch:
                 guard = SolveGuard(self.store, worker, grant, plan.spec_ir.extras.get('resource_limits', {}), tx_id)
                 self.backend.solve_plan(plan, guard)
                 guard()
@@ -279,6 +287,12 @@ class SagaExecutor:
             }
             if mismatches:
                 raise ValueError(f"readback mismatch: {mismatches}")
+            if regional:
+                guard()
+                path = self.store.run_dir / 'setup' / 'physics' / tx_id / 'configured.cas.h5'
+                if sha256_file(path) != observed.get('configured_case_sha256'):
+                    raise ValueError('regional_case_changed')
+                self.store.register_artifact(path=path, role='configured_case', producer='cfd_transaction')
         except SystemError as crash_exc:
             # Unverified external state after apply -> MUST become unknown-interrupted
             self.store.finalize_transaction(

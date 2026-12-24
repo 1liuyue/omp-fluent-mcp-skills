@@ -12,7 +12,7 @@ from typing import Any, Callable
 
 from omp_platform.tx.case_spec_ir import LIVE_PYFLUENT_PATCH_KEYS, CompiledTransactionPlan
 from omp_platform.post.cff_pair import validate_pair
-from .steady import apply_stage, configure_flow, numerics, run_stage, surface_fluxes, verify_settings
+from .steady import apply_stage, configure_flow, inlet_mode, numerics, run_stage, surface_fluxes, verify_settings
 from .monitored import monitored_stage
 
 _RELAXATION_KEYS = {'urf_pressure': 'pressure', 'urf_momentum': 'mom'}
@@ -226,7 +226,7 @@ class PyFluentBackend:
             precision=self.precision,
             processor_count=self.processor_count,
             mode="solver",
-            ui_mode="no_gui",
+            ui_mode="no_gui_or_graphics",
             start_transcript=False,
             cwd=str(cwd),
             start_timeout=self.start_timeout,
@@ -318,6 +318,7 @@ class PyFluentBackend:
             elif k == "velocity_m_s" and boundary:
                 try:
                     bc = session.settings.setup.boundary_conditions.velocity_inlet[boundary]
+                    inlet_mode(bc.momentum, 'velocity-inlet', boundary, write=False)
                     val = self._get_bc_param(bc, ("momentum", "velocity", "value")).get_state()
                     result[k] = float(val)
                 except Exception:  # noqa: BLE001
@@ -325,6 +326,7 @@ class PyFluentBackend:
             elif k == "mass_flow_kg_s" and boundary:
                 try:
                     bc = session.settings.setup.boundary_conditions.mass_flow_inlet[boundary]
+                    inlet_mode(bc.momentum, 'mass-flow-inlet', boundary, write=False)
                     val = self._get_bc_param(bc, ("momentum", "mass_flow_rate", "value")).get_state()
                     result[k] = float(val)
                 except Exception:  # noqa: BLE001
@@ -344,10 +346,16 @@ class PyFluentBackend:
                 result[k] = session.application_runtime.is_solution_data_available()
             elif k == 'data_sha256':
                 result[k] = _sha256_file(Path(self._shadow_state['data_path']))
+            elif k == 'regional_topology_verified':
+                result.update(self._receipt['regional'])
+            elif k in {'regional_settings_verified', 'regional_case_reloaded'}:
+                result[k] = self._receipt['regional'][k]
             elif k in {'setup_verified', 'stages_verified', 'final_verified'}:
                 result[k] = self._receipt.get(k)
             elif k == "source_sha256":
                 result[k] = _sha256_file(Path(self._shadow_state["source_path"]))
+                if 'native_check' in self._receipt:
+                    result['native_check'] = self._receipt['native_check']
             elif k in {"cell_zones", "boundary_zones"}:
                 if k not in result:
                     result.update(self._read_zone_topology(session))
@@ -451,10 +459,19 @@ class PyFluentBackend:
                 raise ValueError('Missing restart solution')
             state['data_path'] = str(data)
         self._shadow_state = state
-        session.settings.mesh.check()
-        for key, actual in self._read_zone_topology(session).items():
-            if actual != plan.expected_readback[key]:
-                raise ValueError(f'Loaded {key} does not match frozen bindings: {actual}')
+        from .meshing import capture_mesh_check
+        # Fluent's transcript callback can outlive transcript.stop() briefly. Keep the
+        # file in the owned session directory; deleting a TemporaryDirectory here can
+        # race that callback on Windows and roll back an otherwise valid mesh load.
+        with tempfile.NamedTemporaryFile(dir=self._ensure_work_dir(), prefix='native-check-',
+                                         suffix='.trn', delete=False) as stream:
+            check_path = Path(stream.name)
+        self._receipt['native_check'] = capture_mesh_check(session, check_path)
+        self._receipt['native_check']['transcript'] = check_path.read_bytes().decode('ascii', errors='replace')
+        if plan.spec_ir.extras.get('schema_version') != 3:
+            for key, actual in self._read_zone_topology(session).items():
+                if actual != plan.expected_readback[key]:
+                    raise ValueError(f'Loaded {key} does not match frozen bindings: {actual}')
 
     def solve_plan(self, plan: CompiledTransactionPlan, authorize_step: Callable[[], None]) -> None:
         session = self._require_session()
@@ -465,6 +482,13 @@ class PyFluentBackend:
             raise ValueError('Fluent build or health differs from the bound host')
         if self._explicit_work_dir is None:
             raise ValueError('A bound run directory is required')
+        if plan.spec_ir.extras.get('execution') == 'regional_setup':
+            from .regional import setup_case
+            self._receipt = {}
+            authorize_step()
+            self._load(plan)
+            self._receipt['regional'] = setup_case(session, plan, self._explicit_work_dir, authorize_step, self._receipt['native_check'])
+            return
         final = self._explicit_work_dir / 'solve' / 'final'
         if final.exists() and any(final.iterdir()):
             raise ValueError('Final directory is not empty; create a new run')
@@ -474,11 +498,17 @@ class PyFluentBackend:
         resume = journal.resume if journal else None
         if resume:
             authorize_step()
+            if 'udf' in plan.spec_ir.extras:
+                from omp_platform.tx.udf import verify_library
+                verify_library(self._explicit_work_dir, plan.spec_ir.extras, resume['methods']['udf_build'])
             if not self.rollback(resume['resume_ref']).get('verified'):
                 raise ValueError('resume_checkpoint_failed')
             settings = plan.ops[1].params
-            configure_flow(session, settings, write=False)
             methods, stages = resume['methods'], resume['stages']
+            if 'interface_walls' in methods:
+                settings = dict(settings, interface_walls=methods['interface_walls'])
+                if 'regional' in settings:
+                    settings = dict(settings, regional=dict(settings['regional'], interface_walls=methods['interface_walls']))
             if not methods.get('settings_audit'):
                 raise ValueError('missing_resume_settings_baseline')
             verify_settings(session, settings, methods, 'restore')
@@ -491,19 +521,28 @@ class PyFluentBackend:
                 continue
             if op.op_type.startswith('load_'):
                 self._load(plan)
+            elif op.op_type == 'regional_setup':
+                from .regional import setup_case
+                settings = op.params
+                regional = setup_case(session, plan, self._explicit_work_dir, authorize_step, self._receipt['native_check'])
+                settings = dict(settings, interface_walls=regional['interface_walls'])
+                if 'regional' in settings:
+                    settings = dict(settings, regional=dict(settings['regional'], interface_walls=regional['interface_walls']))
             elif op.op_type in {'configure_flow', 'verify_setup'}:
                 settings = op.params
                 if 'prior_conditions' in settings:
                     configure_flow(session, dict(settings, conditions=settings['prior_conditions']), write=False)
                     authorize_step()
                 configure_flow(session, settings, write=op.op_type == 'configure_flow' or 'prior_conditions' in settings)
-                configure_flow(session, settings, write=False)
             elif op.op_type == 'verify_species':
                 mix = session.settings.setup.materials.mixture[settings['material']['name']]
                 if list(mix.species.volumetric.get_state()) != op.params['species']:
                     raise ValueError('Unexpected live mixture species order')
             elif op.op_type == 'setup_numerics':
                 methods = numerics(session, op.params)
+                methods['native_check'] = self._receipt['native_check']
+                if 'regional' in settings:
+                    methods.update(regional)
                 verify_settings(session, settings, methods, 'post_model_setup')
             elif op.op_type == 'initialize':
                 self.initialize(op.params['method'])
@@ -538,12 +577,26 @@ class PyFluentBackend:
                 if journal:
                     journal.begin('save_verify', final=True)
                 case, data = self.save_case_data(final)
-                pair = validate_pair(case, data, {**plan.spec_ir.extras, 'fluid': settings['material']})
+                if 'regional' in settings:
+                    from .regional import _topology
+                    topology, _, face_spans = _topology(case, plan.spec_ir.extras['source'], settings)
+                    if topology != methods['regional_topology']:
+                        raise ValueError('regional_final_topology_changed')
+                    pair = validate_pair(case, data, plan.spec_ir.extras)
+                else:
+                    pair = validate_pair(case, data, {**plan.spec_ir.extras, 'fluid': settings['material']})
                 authorize_step()
+                if 'udf' in settings:
+                    from .regional_udf import fresh_session
+                    session = fresh_session(self, plan, methods, authorize_step)
                 session.settings.file.read_case_data(file_name=str(case))
                 if not session.application_runtime.is_solution_data_available():
                     raise ValueError('Reload failed')
                 verify_settings(session, settings, methods, 'final_reload', final=True)
+                if 'udf' in settings:
+                    from omp_platform.tx.udf import verify_reload
+                    methods['udf_fresh_session'] = True
+                    verify_reload(self._explicit_work_dir, plan.spec_ir.extras, methods)
                 authorize_step()
                 actual = methods['settings_audit'][-1]['controls']['discretization']
                 if any(actual.get(k)!=v for k,v in plan.ops[-2].params['discretization'].items()):
@@ -568,11 +621,14 @@ class PyFluentBackend:
                         raise ValueError('recovered_control_changed_on_reload')
                 methods['relaxation_before_solve'] = methods.pop('relaxation')
                 fluxes = surface_fluxes(session, settings)
+                if 'regional' in settings:
+                    from omp_platform.post.regional_balance import check_face_heat
+                    methods['cff_heat_w'] = check_face_heat(face_spans, data, settings['regional'], fluxes)
                 if stages[-1].get('batches'):
                     from omp_platform.jobs.convergence import Convergence
                     policy = plan.ops[-2].params['monitor']
                     terminal = stages[-1]['last']
-                    final_check = Convergence(policy, settings).sample(
+                    final_check = Convergence.for_settings(policy, settings).sample(
                         terminal['values'], fluxes, 0., iteration=terminal['iter'])
                     stages[-1]['reload_metrics'] = final_check['metrics']
                     if not final_check['balanced'] and stages[-1]['stop'] == 'converged':
@@ -582,7 +638,7 @@ class PyFluentBackend:
                         obs = policy['observables'][name]
                         if abs(value - before) > obs['absolute_tol'] + obs['relative_tol'] * abs(before):
                             raise ValueError('Post-reload observable mismatch: ' + name)
-                self._receipt = {'schema_version': 2, 'reloaded': True, 'finite_ok': True,
+                self._receipt = {'schema_version': 3 if 'regional' in settings else 2, 'reloaded': True, 'finite_ok': True,
                                  'setup_verified': True, 'stages_verified': len(stages), 'final_verified': True,
                                  'pair': pair, 'stages': stages, 'fluxes': fluxes, 'methods': methods,
                                  'cas_sha256': _sha256_file(case), 'dat_sha256': _sha256_file(data)}
@@ -622,9 +678,11 @@ class PyFluentBackend:
                     visc.k_omega_model.set_state("sst")
             elif op.op_type == "set_velocity_inlet" and op.boundary is not None:
                 bc = session.settings.setup.boundary_conditions.velocity_inlet[op.boundary]
+                inlet_mode(bc.momentum, 'velocity-inlet', op.boundary, write=False)
                 self._get_bc_param(bc, ("momentum", "velocity", "value")).set_state(float(op.params["velocity_m_s"]))
             elif op.op_type == "set_mass_flow_inlet" and op.boundary is not None:
                 bc = session.settings.setup.boundary_conditions.mass_flow_inlet[op.boundary]
+                inlet_mode(bc.momentum, 'mass-flow-inlet', op.boundary, write=False)
                 self._get_bc_param(bc, ("momentum", "mass_flow_rate", "value")).set_state(
                     float(op.params["mass_flow_kg_s"])
                 )

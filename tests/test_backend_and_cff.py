@@ -394,12 +394,16 @@ class TestBackendArchitecture(unittest.TestCase):
             def set_state(self, v: Any) -> None:
                 self.value = v
 
+            def allowed_values(self):
+                return [self.value]
+
         mock_sess = _MockFluentSession()
         # Extend mock session with energy, k-epsilon, BCs, initialization, interrupt, switch_to_solver
         mock_sess.settings.setup.models.energy = SimpleNamespace(enabled=_Val(False))
         mock_sess.settings.setup.models.viscous.k_epsilon_model = _Val("standard")
         mock_sess.settings.setup.boundary_conditions = SimpleNamespace(
-            velocity_inlet={"inlet": SimpleNamespace(momentum=SimpleNamespace(velocity=SimpleNamespace(value=_Val(1.0))))},
+            velocity_inlet={'inlet': SimpleNamespace(momentum=SimpleNamespace(velocity=SimpleNamespace(value=_Val(1.0)),
+                            velocity_specification_method=_Val('Magnitude, Normal to Boundary'), reference_frame=_Val('Absolute')))},
             mass_flow_inlet={"m_in": SimpleNamespace(momentum=SimpleNamespace(mass_flow_rate=SimpleNamespace(value=_Val(0.5))))},
             wall={"heated_wall": SimpleNamespace(thermal=SimpleNamespace(heat_flux=SimpleNamespace(value=_Val(0.0))))},
         )
@@ -449,6 +453,13 @@ class TestBackendArchitecture(unittest.TestCase):
             self.assertEqual(obs["turbulence_model"], "k-epsilon-realizable")
             self.assertAlmostEqual(obs["velocity_m_s"], 4.25)
             self.assertAlmostEqual(obs["heat_flux_w_m2"], 1200.0)
+
+            momentum = mock_sess.settings.setup.boundary_conditions.velocity_inlet['inlet'].momentum
+            momentum.velocity_specification_method.set_state('Components')
+            with self.assertRaisesRegex(ValueError, 'selector'):
+                bk2.apply_plan(compile_transaction_plan({}, {'boundary': 'inlet', 'velocity_m_s': 5.}))
+            self.assertEqual(momentum.velocity.value.get_state(), 4.25)
+            self.assertIsNone(bk2.readback(['velocity_m_s'])['velocity_m_s'])
 
             # Missing boundary for velocity_m_s fails closed before mutating Fluent
             with self.assertRaises(ValueError):

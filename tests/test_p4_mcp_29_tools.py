@@ -442,6 +442,9 @@ class TestP4Mcp29ToolsAndProfile(unittest.TestCase):
                 },
             )
             self.assertFalse(ma["persisted"])
+            self.assertEqual(ma['quality_audit']['threshold_verdict'], 'EVIDENCE-COMPLETE')
+            self.assertEqual(ma['quality_audit']['overall_verdict'], 'UNKNOWN')
+            self.assertEqual(ma['handoff']['verdict'], 'UNKNOWN')
             self.assertIsNone(store.get_boundary_areas())
             self.assertIsNone(store.get_kv("mesh_quality"))
 

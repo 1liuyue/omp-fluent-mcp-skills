@@ -1,0 +1,157 @@
+"""Compile regional setup and monitored thermal qualification without flattening region roles."""
+from __future__ import annotations
+
+import math
+
+from .case_spec_ir import CompiledTransactionPlan, PatchOp, UnsupportedRoute, regional_execution_issue
+from ..verdicts import MECHANICAL_MAX_VERDICT, Verdict
+
+
+def setup_issues(spec):
+    if spec.get('execution') not in ('regional_setup', 'regional_solve'):
+        return [regional_execution_issue()]
+    issues = []
+
+    def reject(field, code, message):
+        issues.append(dict(field=field, code=code, message=message))
+
+    source = spec['source']
+    if source['kind'] != 'mesh' or source['coord_unit'] != 'm':
+        reject('source', 'regional_mesh_required', 'Supply a registered SI Fluent mesh, not a Case or STEP')
+    if 'udf' in spec:
+        from .udf import validated_hooks
+        validated_hooks(spec)
+    if source['dimension'] == 2 and source['reference_depth_m'] != 1:
+        reject('source.reference_depth', 'regional_unit_depth', 'Use 1 m Fluent reference depth and declare the physical planar depth')
+    if not all(spec['resource_limits'].get(k) for k in ('max_wall_seconds', 'min_free_disk_gb')):
+        reject('resources', 'missing_resource_limits', 'Specify a wall-time budget and free disk floor')
+    names = set()
+    for role, mat in spec['materials'].items():
+        if mat['name'] in names:
+            reject('materials.' + role, 'duplicate_material_name', 'Use distinct solver names or share a material role')
+        names.add(mat['name'])
+        for key, value in mat.items():
+            if isinstance(value, dict):
+                reject(f'materials.{role}.{key}', 'unsupported_property_law', 'Only constant SI properties can be applied')
+    for role, face in spec['interfaces'].items():
+        binding = spec['interface_bindings'][role]
+        if face['kind'] == 'thermal-contact':
+            if binding['connection'] not in ('conformal', 'nonconformal'):
+                reject('interfaces.' + role, 'unsupported_connection', 'Only conformal or nonconformal connection is supported')
+            if not binding.get('shadow_zone') or binding['shadow_zone'] == binding['zone']:
+                reject('interfaces.' + role, 'shadow_binding_required', 'Bind both distinct sides of the contact explicitly')
+        elif binding['connection'] != 'conformal':
+            reject('interfaces.' + role, 'nonconformal_continuity_unverified', 'Nonconformal pairing is qualified only for thermal-contact')
+    for role, src in spec['sources'].items():
+        if src['kind'] != 'energy':
+            reject('sources.' + role, 'unsupported_source', 'Only constant volumetric energy sources can be applied')
+    if spec['execution'] == 'regional_solve':
+        if not spec.get('solution'):
+            reject('solution', 'missing_schedule', 'A frozen monitored solution is required')
+        for role, face in spec['interfaces'].items():
+            if face['kind'] != 'thermal-contact':
+                reject('interfaces.' + role, 'unmeasured_interior_flux', 'Interior transport needs independent advective and diffusive fluxes')
+        fluid_roles = [role for role, region in spec['regions'].items() if region['kind'] == 'fluid']
+        closed = bool(fluid_roles) and all(bc['kind'] in ('wall', 'symmetry') for bc in spec['boundaries'].values())
+        for role in fluid_roles:
+            ports = {bc['kind'] for bc in spec['boundaries'].values() if bc['region'] == role}
+            if (not closed and (not any(k.endswith('-inlet') for k in ports) or 'pressure-outlet' not in ports)):
+                reject('regions.' + role, 'unbalanced_flow_path',
+                       'Each fluid region with external ports needs an inlet and pressure outlet; closed loops have none')
+        limits = spec.get('tolerances') or spec.get('balance_limits') or {}
+        if closed and 'closed_section_abs_tol_kg_s' not in limits:
+            reject('acceptance.closed_section_abs_tol_kg_s', 'missing_closed_loop_limit',
+                   'Closed fluid loops require absolute cross-section tolerance')
+        for name, obs in spec.get('metrics', {}).items():
+            target_binding = spec['interface_bindings'].get(obs['role'], {}) if obs['scope'] == 'interface' else {}
+            if (obs['scope'] == 'interface' and obs['field'] == 'temperature_k'
+                    and target_binding.get('connection') == 'nonconformal'):
+                reject('metrics.' + name, 'nonconformal_interface_temp_monitor_unsupported',
+                       'Fluent native surface reports do not support sliding interface zones; monitor region/boundary temperatures and interface heat_rate_w, and read side temperatures from the CFF audit')
+            if closed and obs['scope'] == 'boundary' and obs['field'] in ('mass_flow_kg_s', 'pressure_pa'):
+                reject('metrics.' + name, 'unclosed_boundary_metric', 'Closed loops have no open flow ports')
+            if spec['physics']['solver'] == 'conduction' and obs['field'] in ('pressure_pa', 'speed_m_s', 'mass_flow_kg_s'):
+                reject('metrics.' + name, 'unsupported_conduction_metric', 'Solid conduction metrics cannot observe flow fields')
+        limits = spec.get('tolerances', spec.get('balance_limits', {}))
+        if 'energy_balance_rel_tol' in limits and 'energy_reference_w' not in limits:
+            reject('acceptance.energy_reference_w', 'missing_energy_reference', 'Relative thermal balances require a positive frozen watt reference')
+    return issues
+
+
+def regional_precheck(spec, patch, areas):
+    issues = setup_issues(spec)
+    key = 'solve_spec' if spec.get('execution') == 'regional_solve' else 'regional_setup'
+    if not isinstance(patch, dict) or patch.keys() != {key} or patch[key] is not True or areas:
+        issues.append(dict(field='patch', code='regional_patch_forbidden', message=f'Only {key}: true without area overrides is supported'))
+    return dict(overall_verdict=Verdict.BLOCKED.value if issues else MECHANICAL_MAX_VERDICT.value,
+                checks=[dict(check='execution_route', verdict=Verdict.BLOCKED.value, reason=i['code']) for i in issues],
+                repairs=issues)
+
+
+def regional_contract(spec):
+    """Same SI measurement contract for online sampling and offline replay."""
+    contract = {key: spec[key] for key in ('regions', 'region_bindings', 'boundaries', 'bindings', 'interfaces',
+                                          'interface_bindings', 'metrics', 'sources')}
+    contract['tolerances'] = spec['tolerances'] if 'tolerances' in spec else spec['balance_limits']
+    contract['dimension'] = spec['source']['dimension']
+    if 'engineering' in spec:
+        contract['engineering'] = spec['engineering']
+    if spec['source'].get('integral_scale', 1.) != 1.:
+        contract['integral_scale'] = spec['source']['integral_scale']
+    contract['heat_basis'] = 'sp0_without_sources' if spec['sources'] else 'sp0_source_free'
+    return contract
+
+
+def compile_setup(ir, patch, registered_source, areas):
+    spec = ir.extras
+    pre = regional_precheck(spec, patch, areas)
+    if pre['repairs']:
+        raise UnsupportedRoute(pre['repairs'])
+    if not registered_source:
+        raise ValueError('regional setup requires a registered mesh')
+    source = spec['source']
+    load = dict(source_path=registered_source, sha256=source['sha256'], dimension=source['dimension'])
+    if spec.get('mesh_profile'):
+        load['mesh_profile'] = spec['mesh_profile']
+    cells, faces, interfaces = {}, {}, {}
+    for role, region in sorted(spec['regions'].items()):
+        zone = spec['region_bindings'][role]
+        values = [src['power_density_w_m3'] for src in spec['sources'].values() if src['region'] == role]
+        try:
+            power = math.fsum(values) if values else None
+        except OverflowError as exc:
+            raise ValueError(f'nonfinite regional power density: {role}') from exc
+        cells[zone] = dict(kind=region['kind'], material=spec['materials'][region['material']]['name'],
+                           power_density_w_m3=power)
+    for role, bc in sorted(spec['boundaries'].items()):
+        binding = spec['bindings'][role]
+        faces[binding['zone']] = dict(bc, owner=spec['region_bindings'][bc['region']], zone_id=binding['zone_id'])
+        if bc['kind'] == 'mass-flow-inlet' and source.get('integral_scale', 1.) != 1.:
+            rate = bc['mass_flow_kg_s'] / source['integral_scale']
+            if not 0 < rate < math.inf:
+                raise ValueError('invalid_unit_depth_inlet_rate')
+            faces[binding['zone']]['mass_flow_kg_s'] = rate
+    for role, contact in sorted(spec['interfaces'].items()):
+        binding = spec['interface_bindings'][role]
+        interfaces[binding['zone']] = dict(kind=contact['kind'], shadow=binding.get('shadow_zone'),
+            connection=binding['connection'], role=role,
+            resistance_m2_k_w=contact.get('contact_resistance_m2_k_w') if contact['kind'] == 'thermal-contact' else None,
+            owner=spec['region_bindings'][contact['region_a']], neighbour=spec['region_bindings'][contact['region_b']])
+    settings = dict(physics=spec['physics'], materials=spec['materials'], cells=cells, faces=faces, interfaces=interfaces)
+    if 'udf' in spec:
+        from .udf import library_name, validated_hooks
+        settings['udf'] = dict(spec['udf'], library=library_name(spec), hooks=validated_hooks(spec))
+    expected = dict(source_sha256=source['sha256'], regional_topology_verified=True,
+                    regional_settings_verified=True, regional_case_reloaded=True)
+    ops = [PatchOp('load_mesh', 0, load), PatchOp('regional_setup', 10, settings)]
+    if spec['execution'] == 'regional_solve':
+        schedule = spec['solution']
+        settings.update(regional=regional_contract(spec), residual_criteria=schedule['residual_criteria'],
+                        residual_basis=dict(scaling=schedule['residual_scaling'], normalize=schedule['normalize_residuals']))
+        ops.append(PatchOp('setup_numerics', 20, {k: v for k, v in schedule.items() if k not in ('stages', 'initialization')}))
+        ops.append(PatchOp('initialize', 25, {'method': schedule['initialization']}))
+        ops.extend(PatchOp('solve_stage', 30 + i, stage) for i, stage in enumerate(schedule['stages']))
+        ops.append(PatchOp('save_verify', 30 + len(schedule['stages']), {}))
+        expected = dict(source_sha256=source['sha256'], setup_verified=True, solution_available=True,
+                        stages_verified=len(schedule['stages']), final_verified=True)
+    return CompiledTransactionPlan(ir, dict(patch), ops, expected, pre, {})

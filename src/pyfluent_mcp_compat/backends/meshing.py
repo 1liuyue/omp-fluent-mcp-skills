@@ -1,9 +1,13 @@
 """Isolated SP0 mesh adapter. All paths and boundary assignments come from a compiled L2 plan."""
+from contextlib import contextmanager
 import json
-import numpy as np
 from pathlib import Path
+import re
+from threading import Event
 
-from omp_platform.meshing.quality import measured_mesh_quality
+import numpy as np
+
+from omp_platform.meshing.quality import measured_mesh_quality, native_mesh_check
 from omp_platform.meshing.binding import check_binding
 
 
@@ -100,16 +104,44 @@ def normalize_zones(session, groups, params, topology):
             modify.zone_name(zone_name=names[0],new_name=params['zones'][role])
 
 
-def quality_reports(session, root):
-    import re
-    path = root/'native-quality.trn'
-    session.transcript.start(file_name=str(path),write_to_stdout=False)
+@contextmanager
+def _mesh_report(session, path, marker):
+    # The settings RPC can return before the streaming thread flushes its final line.
+    # PyFluent stop() unregisters the file writer before joining that thread.
+    stream = session.transcript
+    complete = Event()
+
+    def observe(chunk):
+        if marker.search(chunk):
+            complete.set()
+
+    stream.start(file_name=str(path), write_to_stdout=False)
     try:
-        session.tui.mesh.check_verbosity(2)
-        session.settings.mesh.quality()
-        session.tui.mesh.check_verbosity(0)
+        callback = stream.register_callback(observe)
+        try:
+            yield
+            if not complete.wait(timeout=5):
+                raise ValueError('incomplete_native_mesh_report:' + path.name)
+        finally:
+            stream.unregister_callback(callback)
     finally:
-        session.transcript.stop()
+        stream.stop()
+
+
+def capture_mesh_check(session, path):
+    with _mesh_report(session, path, re.compile(r'Done\.\s*$', re.I)):
+        session.settings.mesh.check()
+    return native_mesh_check(path)
+
+
+def quality_reports(session, root):
+    path = root/'native-quality.trn'
+    with _mesh_report(session, path, re.compile(r'Minimum Expansion Ratio\s*=')):
+        session.tui.mesh.check_verbosity(2)
+        try:
+            session.settings.mesh.quality()
+        finally:
+            session.tui.mesh.check_verbosity(0)
     text=path.read_bytes().decode('ascii',errors='replace')
     metrics = {}
     for label,key in [('Minimum Orthogonal Quality','min_orthogonal_quality'),('Maximum Aspect Ratio','max_aspect_ratio')]:
@@ -181,12 +213,14 @@ def generate(plan, root, guard, topology):
         if method=='gmsh-hxt-bl-poly':
             before = root/'before.cas.h5'
             session.settings.file.write_case(file_name=str(before))
-            quality = measured_mesh_quality(before,profile=recipe['profile'],max_cells=recipe['max_cells'])
+            quality = measured_mesh_quality(before,profile=recipe['profile'])
             check_binding(quality,params)
             result['before_conversion'] = quality
             guard()
+            session.tui.mesh.polyhedra.options.preserve_boundary_layer(2)
+            guard()
             session.tui.mesh.polyhedra.convert_domain()
-        session.settings.mesh.check()
+        result['native_check'] = capture_mesh_check(session, root / 'native-check.trn')
         result['native_quality'] = quality_reports(session,root)
         result['topology'] = topology(session)
         expected = {name:params['kinds'][r] for r,name in params['zones'].items()}

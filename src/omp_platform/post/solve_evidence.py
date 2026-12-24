@@ -40,6 +40,9 @@ def verified_solution(store: RunStore, *, verify_fields: bool) -> tuple[dict, di
     if not integrity['ok'] or not integrity.get('anchored') or not integrity.get('spec'):
         raise ValueError('invalid_specification')
     source = integrity['spec']['source']
+    if 'udf' in integrity['spec']:
+        from ..tx.udf import verify_reload
+        verify_reload(store.run_dir, integrity['spec'], receipt['methods'])
     if integrity['spec'].get('study_point', {}).get('parent_id'):
         from ..study import warm_source
         _, source = warm_source(store, integrity['spec'])
@@ -72,6 +75,20 @@ def verified_solution(store: RunStore, *, verify_fields: bool) -> tuple[dict, di
             raise ValueError('segment_receipt_mismatch')
     return receipt, {'tx_id': tx['tx_id'], 'recorded_utc': tx['updated_utc'],
                      'receipt_sha256': records['reload_receipt']['sha256'], 'fields_rehashed': verify_fields}
+
+
+def setup_snapshot(store: RunStore) -> dict:
+    """Expose only the reloaded, artifact-bound observations, never requested values."""
+    try:
+        # ArtifactView has just checked the field files. Recheck only the receipt here.
+        receipt, source = verified_solution(store, verify_fields=False)
+        last = receipt['methods']['settings_audit'][-1]
+        if last['phase'] != 'final_reload' or not last.get('observed_setup'):
+            raise ValueError('missing_reloaded_settings')
+        return dict(status='ok', source=source, phase=last['phase'], observed=last['observed_setup'],
+                    controls=last['controls'])
+    except (OSError, ValueError, KeyError, TypeError, IndexError) as exc:
+        return dict(verdict=Verdict.UNKNOWN.value, reason=str(exc))
 
 
 def terminal_observation(store: RunStore) -> dict:
@@ -117,14 +134,55 @@ def conservation_metrics(spec: dict, fluxes: dict) -> dict:
         heat = {z: v['heat_rate_w'] for z, v in fluxes.items()}
         if not all(is_finite_number(q) for q in heat.values()):
             raise ValueError('invalid_heat_flux')
-        scale = math.fsum(abs(heat[z]) for z in walls)
-        result['energy_balance_rel_err'] = abs(math.fsum(heat.values())) / scale if scale else None
+        limits = spec.get('tolerances', {})
+        imbalance = abs(math.fsum(heat.values()))
+        if 'energy_balance_abs_tol_w' in limits:
+            result['energy_balance_abs_err_w'] = imbalance
+        if 'energy_balance_rel_tol' in limits or 'energy_balance_abs_tol_w' not in limits:
+            reference = limits.get('energy_reference_w')
+            if reference is None:
+                reference = math.fsum(abs(heat[z]) for z in walls)
+            if not is_finite_number(reference) or reference < 0:
+                raise ValueError('invalid_energy_reference')
+            result['energy_balance_rel_err'] = imbalance / reference if reference else None
     return result
 
 
 def audit_run_flux(store: RunStore, spec: dict) -> dict:
     try:
         receipt, source = verified_solution(store, verify_fields=True)
+        if spec.get('execution') == 'regional_solve':
+            from ..tx.regional_setup import regional_contract
+            from .cff_pair import validate_pair
+            import h5py
+            from .connectivity import zone_ranges
+            from .regional_balance import thermal_balance, check_face_heat, interface_side_temperatures
+            final = store.run_dir / 'solve/final'
+            pair = validate_pair(final/'final.cas.h5', final/'final.dat.h5', spec)
+            if receipt['schema_version'] != 3 or receipt['pair'] != pair:
+                raise ValueError('regional_pair_mismatch')
+            contract = regional_contract(spec)
+            runtime_walls = receipt.get('methods', {}).get('interface_walls')
+            if runtime_walls is not None:
+                contract['interface_walls'] = runtime_walls
+            with h5py.File(final/'final.cas.h5', 'r') as handle:
+                mesh = handle['meshes/1']
+                spans = zone_ranges(mesh)
+                temperatures = interface_side_temperatures(mesh, spans, final/'final.dat.h5', contract,
+                                                           depth_m=spec['source'].get('planar_depth_m', 1.0))
+            report = thermal_balance(contract, receipt['fluxes'], contact_temperatures=temperatures)
+            report['interface_temperature_k'] = temperatures
+            report['cff_heat_w'] = check_face_heat(spans, final/'final.dat.h5', contract, receipt['fluxes'])
+            if 'closed_section_abs_tol_kg_s' in spec['tolerances']:
+                from .sections import check_closed_sections
+                report['closed_sections'] = check_closed_sections(
+                    final/'final.cas.h5', final/'final.dat.h5', spec,
+                    integral_scale=spec['source'].get('integral_scale', 1.))
+            for role, field in pair['regions'].items():
+                for key in ('min_k', 'max_k'):
+                    if not math.isclose(field[key], report['regions'][role][key], rel_tol=1e-6, abs_tol=1e-6):
+                        raise ValueError('regional_temperature_mismatch:' + role)
+            return dict(report, source=source)
         metrics = conservation_metrics(spec, receipt['fluxes'])
         report = reconcile_post_solve(spec, metrics)
         for name in spec['fluid'].get('species', []):
@@ -140,8 +198,14 @@ def audit_run_flux(store: RunStore, spec: dict) -> dict:
             if outcome.value in verdicts:
                 report['overall_verdict'] = outcome.value
                 break
+        basis = 'N/A'
+        if 'energy_balance_rel_err' in metrics:
+            basis = ('signed_total_heat_rate_over_frozen_reference' if 'energy_reference_w' in spec['tolerances']
+                     else 'signed_total_heat_rate_over_absolute_wall_load')
+        elif 'energy_balance_abs_err_w' in metrics:
+            basis = 'absolute_net_heat_rate_w'
         return {**report, 'source': source, 'basis': 'steady_signed_advective_flux', 'metrics': metrics,
-                'energy_basis': 'signed_total_heat_rate_over_absolute_wall_load' if spec.get('physics', {}).get('energy') else 'N/A'}
+                'energy_basis': basis, 'energy_reference_w': spec['tolerances'].get('energy_reference_w')}
     except (KeyError, TypeError, OSError, ValueError, OverflowError) as exc:
         return {'overall_verdict': Verdict.UNKNOWN.value, 'reason': str(exc), 'matrix': []}
 
@@ -160,16 +224,25 @@ def evidence_check(store, spec):
         if source['tx_id'] != report['source']['tx_id']:
             raise ValueError('changed_solution')
         final = store.run_dir / 'solve/final'
-        ports = port_flux_check(final / 'final.cas.h5', final / 'final.dat.h5', receipt['fluxes'])
+        regional = spec.get('execution') == 'regional_solve'
+        external = receipt['fluxes']['boundaries'] if regional else receipt['fluxes']
+        flow = not regional or spec['physics']['solver'] != 'conduction'
+        ports = port_flux_check(final / 'final.cas.h5', final / 'final.dat.h5', external,
+                                integral_scale=spec['source'].get('integral_scale', 1.) if regional else 1.) if flow else {}
         result['ports'] = ports
-        if spec['physics']['energy']:
+        if regional:
+            result['thermal'] = external
+            result['regional'] = {k: report[k] for k in ('regions', 'source_power_w', 'regional_net_w',
+                                                        'interfaces', 'global_net_w', 'observables')}
+        elif spec['physics']['energy']:
             result['thermal'] = receipt['fluxes']
             streams = [row for row in receipt['fluxes'].values() if 'mass_flow_kg_s' in row]
             def mean_temperature(sign):
                 rows = [row for row in streams if row['mass_flow_kg_s']*sign > 0]
                 return math.fsum(row['temperature_k']*row['mass_flow_kg_s'] for row in rows)/math.fsum(row['mass_flow_kg_s'] for row in rows)
             result['temperature_rise_k'] = mean_temperature(-1)-mean_temperature(1)
-        if not ports or not all(p['matches'] for p in ports.values()):
+        closed_loop = bool(spec.get('closed_sections')) and not ports
+        if flow and not closed_loop and (not ports or not all(p['matches'] for p in ports.values())):
             raise ValueError('surface_integral_mismatch')
         result['stages'] = []
         for index, (stage, cfg) in enumerate(zip(receipt['stages'], spec['solution']['stages'], strict=True)):

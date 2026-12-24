@@ -89,7 +89,8 @@ def compare(run_dir):
             raise ValueError('inconsistent_batch_history')
         parsed = parse_fluent_trn(transcript)
         step += row['completed']
-        if (parsed['divergence_flags'] or parsed['last_coupled_residuals'] != row['last']
+        last = parsed['last_coupled_residuals'] or parsed['last_species_residual']
+        if (parsed['divergence_flags'] or last != row['last']
                 or step != row['last']['iter']):
             raise ValueError('transcript_mismatch')
         if reset or row.get('window_reset'):

@@ -74,7 +74,7 @@ def process_job(run_dir: Path) -> dict:
                 if not result.get('image_rendered'):
                     raise RunStoreError('image_not_rendered')
             for gate in ('environment','inputs','delivery'):
-                result = server.call_tool('approve_gate', {'run_dir':str(run_dir), 'gate_id':gate,
+                result = server.call_tool('approve_gate', {'run_dir':str(store.run_dir), 'gate_id':gate,
                     'verdict':MECHANICAL_MAX_VERDICT.value,'reason':'Frozen inputs, host and solve evidence rechecked'})
                 if result['status'] != 'ok':
                     terminal['delivery_error'] = result['error_code']

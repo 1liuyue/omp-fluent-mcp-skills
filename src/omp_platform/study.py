@@ -284,5 +284,6 @@ def warm_source(store, spec):
     if sha256_file(case)!=pair['cas_sha256'] or sha256_file(data)!=pair['dat_sha256'] or validate_pair(case,data,spec)!=pair['pair']:
         raise ValueError('warm pair layout or digest mismatch')
     return case, dict(kind='case_data', dimension=pair['pair']['dimension'], coord_unit='m',
+                      **{k: spec['source'][k] for k in ('planar_depth_m', 'reference_depth_m', 'integral_scale') if k in spec['source']},
                       sha256=pair['cas_sha256'], data_sha256=pair['dat_sha256'], cell_count=pair['pair']['cell_count'],
                       prior_conditions={original['bindings'][r]['zone']:v for r,v in original['boundaries'].items()})

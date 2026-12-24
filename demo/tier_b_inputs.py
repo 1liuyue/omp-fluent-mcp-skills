@@ -9,9 +9,9 @@ from pathlib import Path
 from omp_platform.project import init_project, register_input_file
 
 
-def _write_grid(path: Path, axes, active, classify, zones):
+def _block(axes, active, classify, interior, node_offset, cell_offset):
     dim = len(axes)
-    cells = {pos: i for i, pos in enumerate(active, 1)}
+    cells = {pos: i for i, pos in enumerate(active, cell_offset + 1)}
     nodes, faces = {}, defaultdict(list)
     # Fluent face winding: normal directed into c0 in 3D, c0 to the left in 2D.
     for pos, c0 in cells.items():
@@ -21,7 +21,7 @@ def _write_grid(path: Path, axes, active, classify, zones):
             c1 = cells.get(tuple(adjacent), 0)
             if c1 and c1 < c0:
                 continue
-            name = 'interior' if c1 else classify(pos, axis, sign)
+            name = interior if c1 else classify(pos, axis, sign)
             corners = [(0,), (1,)] if dim == 2 else [(0, 0), (1, 0), (1, 1), (0, 1)]
             if (dim == 3 and sign > 0) or (dim == 2 and (axis == 0) == (sign < 0)):
                 corners.reverse()
@@ -31,18 +31,46 @@ def _write_grid(path: Path, axes, active, classify, zones):
                 node[axis] += int(sign > 0)
                 for i, bit in enumerate(offset, 1):
                     node[(axis + i) % dim] += bit
-                ids.append(nodes.setdefault(tuple(node), len(nodes) + 1))
+                ids.append(nodes.setdefault(tuple(node), node_offset + len(nodes) + 1))
             faces[name].append((*ids, c0, c1))
+    return nodes, faces, len(cells)
+
+
+def write_blocks(path: Path, blocks, zones):
+    """Independent Cartesian blocks. Coincident wall coordinates do not imply shared nodes."""
+    dim = len(blocks[0][2])
+    points, faces, regions, kinds = [], {}, [], {}
+    count = 0
+    for name, kind, axes, active, classify in blocks:
+        if len(axes) != dim or kind not in ('fluid', 'solid'):
+            raise ValueError('Invalid Cartesian block')
+        interior = 'interior' if len(blocks) == 1 else 'inside-' + name
+        nodes, rows, size = _block(axes, active, classify, interior, len(points), count)
+        if not size or rows.keys() & faces.keys() or interior in zones:
+            raise ValueError('Empty block or shared face label')
+        points.extend(tuple(axis[i] for axis, i in zip(axes, node, strict=True)) for node in nodes)
+        regions.append((name, kind, count + 1, count + size))
+        count += size
+        if interior in rows:
+            kinds[interior] = 'interior'
+        faces.update(rows)
+    kinds.update(zones)
+    if kinds.keys() != faces.keys() or len(kinds) + len(regions) != len(set(kinds).union(r[0] for r in regions)):
+        raise ValueError('Missing, duplicate or undeclared mesh zone')
     codes = {'interior': 2, 'velocity-inlet': 10, 'pressure-outlet': 5, 'wall': 3}
     with path.open('w', encoding='ascii', newline='\n') as out:
-        print(f'(2 {dim})\n(10 (0 1 {len(nodes):x} 0 {dim}))\n(12 (0 1 {len(cells):x} 0 0))', file=out)
-        print(f'(13 (0 1 {sum(map(len, faces.values())):x} 0 0))\n(10 (1 1 {len(nodes):x} 1 {dim}) (', file=out)
-        for node in nodes:
-            print(*(f'{axis[index]:.12g}' for axis, index in zip(axes, node, strict=True)), file=out)
-        print(f'))\n(12 (10 1 {len(cells):x} 1 {dim + 1}))', file=out)
+        print(f'(2 {dim})\n(10 (0 1 {len(points):x} 0 {dim}))\n(12 (0 1 {count:x} 0 0))', file=out)
+        print(f'(13 (0 1 {sum(map(len, faces.values())):x} 0 0))\n(10 (1 1 {len(points):x} 1 {dim}) (', file=out)
+        for point in points:
+            print(*(f'{v:.12g}' for v in point), file=out)
+        print('))', file=out)
+        labels = []
+        for zid, (name, kind, first, last) in enumerate(regions, 16):
+            code = 1 if kind == 'fluid' else 17
+            print(f'(12 ({zid:x} {first:x} {last:x} {code:x} {dim + 1}))', file=out)
+            labels.append(f'(45 ({zid} {kind} {name})())')
         start = 1
-        labels = ['(45 (16 fluid fluid)())']
-        for zid, (name, kind) in enumerate({'interior': 'interior', **zones}.items(), 17):
+        for zid, (name, kind) in enumerate(kinds.items(), 16 + len(regions)):
             end = start + len(faces[name]) - 1
             if end < start:
                 raise ValueError(f'Empty mesh zone {name}')
@@ -53,7 +81,7 @@ def _write_grid(path: Path, axes, active, classify, zones):
             labels.append(f'(45 ({zid} {kind} {name})())')
             start = end + 1
         print(*labels, sep='\n', file=out)
-    return len(cells)
+    return count
 
 
 def _quantity(value, unit):
@@ -158,7 +186,8 @@ def prepare_project(root: Path, definition: Path, *, variant: bool = False, reso
     zones = {bc['zone']: bc['kind'] for bc in conditions.values()}
     def zone(*args):
         return conditions[classify(*args)]['zone']
-    count = _planar_grid(path, axes, zone, zones) if channel and resolution else _write_grid(path, axes, active, zone, zones)
+    count = (_planar_grid(path, axes, zone, zones) if channel and resolution else
+             write_blocks(path, [('fluid', 'fluid', axes, active, zone)], zones))
     entry = register_input_file(project, path)
     source = {'kind': 'mesh', 'dimension': len(axes), 'coord_unit': 'm', 'rel_path': entry['rel_path'],
               'sha256': entry['sha256'], 'cell_count': count}

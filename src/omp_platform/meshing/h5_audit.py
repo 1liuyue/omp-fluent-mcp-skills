@@ -49,7 +49,10 @@ MESH_PROFILES: dict[str, MeshProfile] = {
 
 
 def _is_finite(val: Any) -> bool:
-    return not isinstance(val, bool) and isinstance(val, (int, float)) and math.isfinite(float(val))
+    try:
+        return not isinstance(val, bool) and isinstance(val, (int, float)) and math.isfinite(val)
+    except OverflowError:
+        return False
 
 
 def evaluate_mesh_quality(
@@ -61,127 +64,37 @@ def evaluate_mesh_quality(
     prof = MESH_PROFILES[profile] if isinstance(profile, str) else profile
     checks: list[dict[str, Any]] = []
 
-    # 1. Negative / zero cell volume hard boundary
-    min_vol = metrics.get("min_cell_volume")
-    if min_vol is None:
-        checks.append(dict(metric='min_cell_volume',verdict=Verdict.UNKNOWN.value,reason='missing_volume'))
+    # A missing reading is not zero. Never emit NaN or Inf in an audit receipt.
+    volume = metrics.get('min_cell_volume')
+    if volume is None:
+        checks.append(dict(metric='min_cell_volume', verdict=Verdict.UNKNOWN.value, reason='missing_volume'))
+    elif not _is_finite(volume):
+        checks.append(dict(metric='min_cell_volume', observed=None, verdict=Verdict.BLOCKED.value,
+                           reason='non_finite_cell_volume'))
+    elif volume <= 0:
+        checks.append(dict(metric='min_cell_volume', observed=volume, verdict=Verdict.BLOCKED.value,
+                           reason='negative_or_zero_cell_volume'))
     else:
-        if not _is_finite(min_vol):
-            checks.append(
-                {
-                    "metric": "min_cell_volume",
-                    "observed": min_vol,
-                    "verdict": Verdict.BLOCKED.value,
-                    "reason": "non_finite_cell_volume",
-                }
-            )
-        elif float(min_vol) <= 0.0:
-            checks.append(
-                {
-                    "metric": "min_cell_volume",
-                    "observed": float(min_vol),
-                    "verdict": Verdict.BLOCKED.value,
-                    "reason": "negative_or_zero_cell_volume",
-                }
-            )
-        else:
-            checks.append(
-                {
-                    "metric": "min_cell_volume",
-                    "observed": float(min_vol),
-                    "verdict": MECHANICAL_MAX_VERDICT.value,
-                }
-            )
+        checks.append(dict(metric='min_cell_volume', observed=volume, verdict=MECHANICAL_MAX_VERDICT.value))
 
-    # 2. Minimum orthogonal quality
-    if prof.min_orthogonal_quality is None:
-        checks.append(
-            {
-                "metric": "min_orthogonal_quality",
-                "verdict": Verdict.NOT_APPLICABLE.value,
-            }
-        )
-    else:
-        obs_oq = metrics.get("min_orthogonal_quality")
-        if not _is_finite(obs_oq):
-            checks.append(
-                {
-                    "metric": "min_orthogonal_quality",
-                    "observed": obs_oq,
-                    "threshold": prof.min_orthogonal_quality,
-                    "verdict": Verdict.UNKNOWN.value,
-                }
-            )
-        else:
-            ok = float(obs_oq) >= prof.min_orthogonal_quality
-            checks.append(
-                {
-                    "metric": "min_orthogonal_quality",
-                    "observed": float(obs_oq),
-                    "threshold": prof.min_orthogonal_quality,
-                    "verdict": MECHANICAL_MAX_VERDICT.value if ok else Verdict.FAIL.value,
-                }
-            )
-
-    # 3. Maximum skewness
-    if prof.max_skewness is None:
-        checks.append(
-            {
-                "metric": "max_skewness",
-                "verdict": Verdict.NOT_APPLICABLE.value,
-            }
-        )
-    else:
-        obs_skew = metrics.get("max_skewness")
-        if not _is_finite(obs_skew):
-            checks.append(
-                {
-                    "metric": "max_skewness",
-                    "observed": obs_skew,
-                    "threshold": prof.max_skewness,
-                    "verdict": Verdict.UNKNOWN.value,
-                }
-            )
-        else:
-            ok = float(obs_skew) <= prof.max_skewness
-            checks.append(
-                {
-                    "metric": "max_skewness",
-                    "observed": float(obs_skew),
-                    "threshold": prof.max_skewness,
-                    "verdict": MECHANICAL_MAX_VERDICT.value if ok else Verdict.FAIL.value,
-                }
-            )
-
-    # 4. Maximum aspect ratio (optional per profile)
-    if prof.max_aspect_ratio is None:
-        checks.append(
-            {
-                "metric": "max_aspect_ratio",
-                "verdict": Verdict.NOT_APPLICABLE.value,
-            }
-        )
-    else:
-        obs_ar = metrics.get("max_aspect_ratio")
-        if not _is_finite(obs_ar):
-            checks.append(
-                {
-                    "metric": "max_aspect_ratio",
-                    "observed": obs_ar,
-                    "threshold": prof.max_aspect_ratio,
-                    "verdict": Verdict.UNKNOWN.value,
-                }
-            )
-        else:
-            ok = float(obs_ar) <= prof.max_aspect_ratio
-            checks.append(
-                {
-                    "metric": "max_aspect_ratio",
-                    "observed": float(obs_ar),
-                    "threshold": prof.max_aspect_ratio,
-                    "verdict": MECHANICAL_MAX_VERDICT.value if ok else Verdict.FAIL.value,
-                }
-            )
+    for metric in ('min_orthogonal_quality', 'max_skewness', 'max_aspect_ratio'):
+        limit = getattr(prof, metric)
+        value = metrics.get(metric)
+        if limit is None:
+            checks.append(dict(metric=metric, verdict=Verdict.NOT_APPLICABLE.value))
+            continue
+        if not _is_finite(value):
+            checks.append(dict(metric=metric, observed=None, threshold=limit, verdict=Verdict.UNKNOWN.value,
+                               reason='missing_metric' if value is None else 'invalid_metric'))
+            continue
+        valid = value >= 1 if metric == 'max_aspect_ratio' else 0 <= value <= 1
+        if not valid:
+            checks.append(dict(metric=metric, observed=value, threshold=limit, verdict=Verdict.UNKNOWN.value,
+                               reason='out_of_range'))
+            continue
+        ok = value >= limit if metric == 'min_orthogonal_quality' else value <= limit
+        checks.append(dict(metric=metric, observed=value, threshold=limit,
+                           verdict=MECHANICAL_MAX_VERDICT.value if ok else Verdict.FAIL.value))
 
     verdicts = [c["verdict"] for c in checks]
     if Verdict.BLOCKED.value in verdicts:
@@ -198,6 +111,9 @@ def evaluate_mesh_quality(
     return {
         "profile": prof.name,
         "overall_verdict": overall.value,
+        "missing_metrics": [c['metric'] for c in checks if c.get('reason') in ('missing_volume', 'missing_metric')],
+        "invalid_metrics": [c['metric'] for c in checks if c.get('reason') in
+                            ('invalid_metric', 'out_of_range', 'non_finite_cell_volume')],
         "checks": checks,
     }
 

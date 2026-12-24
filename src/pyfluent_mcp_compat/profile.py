@@ -95,6 +95,15 @@ def generate_profile(
     }
 
     lock_path = out_dir / "profile-lock.json"
+    # The raw file digest binds every live receipt. A timestamp alone must not rotate it.
+    if lock_path.is_file():
+        try:
+            previous = json.loads(lock_path.read_bytes())
+        except ValueError:
+            previous = None
+        if (isinstance(previous, dict) and isinstance(previous.get('generated_utc'), str)
+                and previous == dict(lock_payload, generated_utc=previous['generated_utc'])):
+            return {'status': 'unchanged', 'lock_path': str(lock_path), 'profile': previous}
     _atomic_write_json(lock_path, lock_payload)
     return {
         "status": "generated",
@@ -103,9 +112,10 @@ def generate_profile(
     }
 
 
-def verify_profile(
+def _verify_lock(
     lock_path: str | Path,
     *,
+    client_version: str,
     expected_tools_path: str | Path | None = None,
 ) -> dict[str, Any]:
     """Verify `profile-lock.json` integrity and detect expected-tools hash drift.
@@ -121,8 +131,9 @@ def verify_profile(
         }
 
     try:
-        data = json.loads(path.read_text(encoding="utf-8"))
-    except json.JSONDecodeError as exc:
+        raw = path.read_bytes()
+        data = json.loads(raw.decode('utf-8'))
+    except ValueError as exc:
         return {
             "verdict": Verdict.FAIL.value,
             "reason": f"invalid_json:{exc}",
@@ -149,7 +160,7 @@ def verify_profile(
             or source.get("product_version") != "24.2.0" or source.get("service_pack") != 0
             or data.get("profile_id") != "fluent-242-sp0-host"):
         drift_reasons.append("unsupported_host_profile")
-    elif client.get("ansys-fluent-core") != _detect_pyfluent_version():
+    elif client.get("ansys-fluent-core") != client_version:
         drift_reasons.append("pyfluent_version_drift")
     if expected_tools_path is not None and not Path(expected_tools_path).is_file():
         drift_reasons.append("expected_tools_missing")
@@ -171,6 +182,8 @@ def verify_profile(
         "verdict": MECHANICAL_MAX_VERDICT.value,
         "reason": "profile_lock_consistent",
         "lock_path": str(path),
+        "profile_sha256": hashlib.sha256(raw).hexdigest(),
+        "source": source,
         "compatibility": data["compatibility"],
     }
 
@@ -216,6 +229,7 @@ _OPERATIONS = {
     "solve_stage": ("solution.run_calculation.iterate", "residual history", "bounded steps"),
     "save_verify": ("file.write_case_data", "reload, fields and surface reports", "CFF"),
     "load_case": ("file.read_case", "cell zones and boundary names", ".cas.h5"),
+    'regional_setup': ('setup.cell_zone_conditions', 'regional topology, settings and reloaded Case', 'setup only'),
 }
 
 
@@ -238,6 +252,8 @@ def record_qualification(store: RunStore, lock: Path = DEFAULT_PROFILE) -> None:
     host = request['context']['capabilities']
     if host['profile_sha256'] != report['profile_sha256'] or host['pyfluent_version'] != _detect_pyfluent_version():
         raise ValueError('Host changed after execution')
+    if any(op['op_type'] == 'regional_setup' for op in request['compiled_ops']):
+        raise ValueError('Regional solves require scoped profile regression')
     path = lock.with_name('operation-evidence.json')
     binding = {k: host[k] for k in ('profile_sha256', 'pyfluent_version', 'build_id')}
     rows = {}
@@ -264,47 +280,102 @@ def record_qualification(store: RunStore, lock: Path = DEFAULT_PROFILE) -> None:
     _atomic_write_json(path, {**binding, 'operations': list(rows.values())})
 
 
+def _receipts(lock, check, client):
+    if check['verdict'] != MECHANICAL_MAX_VERDICT.value:
+        return check['reason'], {}
+    source = check['source']
+    host = os.environ.get('AWP_ROOT242')
+    if (not host or not Path(host).is_dir() or not source.get('ansys_root_present')
+            or source.get('ansys_root_sha256') != _hash_string(str(Path(host).resolve()).lower())):
+        return 'host_unavailable_or_changed', {}
+    build = source.get('build_id')
+    if not build or build == 'unknown' or client == 'unavailable':
+        return 'build_or_client_unknown', {}
+    try:
+        evidence = json.loads(lock.with_name('operation-evidence.json').read_bytes())
+    except FileNotFoundError:
+        return 'operation_evidence_missing', {}
+    except (ValueError, OSError):
+        return 'operation_evidence_unreadable', {}
+    if not isinstance(evidence, dict) or not isinstance(evidence.get('operations'), list):
+        return 'operation_evidence_invalid', {}
+    for key, expected in (('profile_sha256', check['profile_sha256']), ('build_id', build), ('pyfluent_version', client)):
+        if evidence.get(key) != expected:
+            return key + '_mismatch', {}
+    probes = {}
+    for row in evidence['operations']:
+        if not isinstance(row, dict):
+            return 'operation_evidence_invalid', {}
+        dim, op = row.get('dimension'), row.get('operation')
+        if (type(dim) is not int or dim not in (2, 3) or row.get('mode') != 'solver'
+                or not isinstance(op, str) or op not in _OPERATIONS or (dim, op) in probes):
+            return 'operation_evidence_invalid', {}
+        probes[dim, op] = row
+    return 'binding_matched', probes
+
+
+def _verified(row):
+    return (row.get('live_solve') is True and row.get('readback_verified') is True
+            and all(isinstance(row.get(k), str) and row[k].strip() for k in ('tested_utc', 'run_id')))
+
+
+def _profile_inspection(lock, expected_tools_path):
+    client = _detect_pyfluent_version()
+    check = _verify_lock(lock, client_version=client, expected_tools_path=expected_tools_path)
+    reason, probes = _receipts(lock, check, client)
+    verified = {f'{dim}:{op}': row['run_id'] for (dim, op), row in probes.items() if _verified(row)}
+    check.update(scope='profile_lock', build_id=check.pop('source', {}).get('build_id'), pyfluent_version=client,
+                 operation_evidence=dict(reason=reason, verified=verified,
+                                         status='matched_receipts' if verified else 'sp0_revalidation_required'))
+    return check, probes
+
+
+def verify_profile(lock_path: str | Path, *, expected_tools_path: str | Path | None = None,
+                   require_operations: tuple[str, ...] = (), require_regional: tuple[str, ...] = ()) -> dict[str, Any]:
+    """Check the lock separately from named dimension:operation solver qualifications."""
+    lock = Path(lock_path).resolve()
+    if (require_operations or require_regional) and expected_tools_path is None:
+        expected_tools_path = lock.with_name('expected-tools.json')
+    check, _ = _profile_inspection(lock, expected_tools_path)
+    if require_operations:
+        check['scope'] = 'required_solver_operations'
+        missing = sorted(set(require_operations) - check['operation_evidence']['verified'].keys())
+        check['missing_operations'] = missing
+        if check['verdict'] == MECHANICAL_MAX_VERDICT.value:
+            check['reason'] = 'sp0_revalidation_required' if missing else 'required_operations_verified'
+            if missing:
+                check['verdict'] = Verdict.BLOCKED.value
+    if require_regional:
+        from .regional_qualification import regression
+        report = regression(lock)
+        check['scope'] = 'required_qualifications'
+        verified = {row['signature']: row['run_id'] for row in report['results']
+                    if row['verdict'] == MECHANICAL_MAX_VERDICT.value}
+        check['regional_evidence'] = dict(verified=verified, reason=report.get('reason'))
+        check['missing_regional'] = sorted(set(require_regional) - verified.keys())
+        if check['verdict'] == MECHANICAL_MAX_VERDICT.value:
+            if check['missing_regional']:
+                check.update(verdict=Verdict.BLOCKED.value, reason='sp0_revalidation_required')
+            else:
+                check['reason'] = 'required_qualifications_verified'
+    return check
+
+
 def capability_matrix(lock: Path, *, dimension: int, mode: str, backend_status: str) -> dict[str, Any]:
     """Read host-owned SP0 probe receipts; never accept verification supplied by a tool caller."""
     if type(dimension) is not int or dimension not in (2, 3):
-        raise ValueError("dimension must be 2 or 3")
-    check = verify_profile(lock, expected_tools_path=lock.with_name("expected-tools.json"))
-    client = _detect_pyfluent_version()
-    build, digest, probes = None, None, {}
-    reason = check["reason"]
-    if check["verdict"] == MECHANICAL_MAX_VERDICT.value:
-        raw = lock.read_bytes()
-        digest = hashlib.sha256(raw).hexdigest()
-        source = json.loads(raw)["source"]
-        build = source.get("build_id")
-        host = os.environ.get("AWP_ROOT242")
-        if (not host or not Path(host).is_dir() or not source.get("ansys_root_present")
-                or source.get("ansys_root_sha256") != _hash_string(str(Path(host).resolve()).lower())):
-            reason = "host_unavailable_or_changed"
-        elif not build or build == "unknown" or client == "unavailable":
-            reason = "build_or_client_unknown"
-        else:
-            receipt = lock.with_name("operation-evidence.json")
-            reason = "sp0_revalidation_required"
-            if receipt.is_file():
-                try:
-                    evidence = json.loads(receipt.read_bytes())
-                except (ValueError, OSError):
-                    evidence = None
-                if (isinstance(evidence, dict) and evidence.get("profile_sha256") == digest
-                        and evidence.get("build_id") == build and evidence.get("pyfluent_version") == client
-                        and isinstance(evidence.get("operations"), list)):
-                    for row in evidence["operations"]:
-                        if (isinstance(row, dict) and row.get("dimension") == dimension and row.get("mode") == mode
-                                and isinstance(row.get("operation"), str)):
-                            probes[row["operation"]] = row
+        raise ValueError('dimension must be 2 or 3')
+    check, probes = _profile_inspection(lock, lock.with_name('expected-tools.json'))
+    client = check['pyfluent_version']
+    reason = check['operation_evidence']['reason']
+    if check['verdict'] == MECHANICAL_MAX_VERDICT.value and reason not in ('host_unavailable_or_changed', 'build_or_client_unknown'):
+        reason = 'sp0_revalidation_required'
     rows = []
     for operation, (path, readback, values) in _OPERATIONS.items():
-        row = probes.get(operation, {})
-        verified = (backend_status == "available" and mode == "solver" and row.get("live_solve") is True
-                    and row.get("readback_verified") is True and row.get("operation") == operation
-                    and isinstance(row.get("tested_utc"), str) and bool(row["tested_utc"])
-                    and isinstance(row.get("run_id"), str) and bool(row["run_id"]))
+        row = probes.get((dimension, operation), {}) if mode == 'solver' else {}
+        verified = backend_status == 'available' and _verified(row)
+        if verified:
+            reason = 'matched_receipts'
         state = "verified_live" if verified else "declared_offline"
         if mode != "solver" or backend_status == "unavailable" or row.get("readback_verified") is False:
             state = "unavailable"
@@ -314,7 +385,7 @@ def capability_matrix(lock: Path, *, dimension: int, mode: str, backend_status: 
                      "state": state, "available": verified, "evidence": row.get("run_id") if verified else None,
                      "last_tested_utc": row.get("tested_utc") if verified else None,
                      "last_tested_version": client if verified else None})
-    return {"profile_sha256": digest, "profile_status": reason if not probes else "matched_receipts",
-            "build_id": build, "product_version": "24.2.0", "pyfluent_version": client,
+    return {"profile_sha256": check.get('profile_sha256'), "profile_status": reason,
+            "build_id": check['build_id'], "product_version": "24.2.0", "pyfluent_version": client,
             "dimension": dimension, "mode": mode, "operations": rows,
             "license_status": Verdict.UNKNOWN.value, "license_requires": "PROBE_PASS"}

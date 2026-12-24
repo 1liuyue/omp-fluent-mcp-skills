@@ -1,0 +1,456 @@
+"""Version 3: steady regional physics, independent of any solver adapter."""
+from __future__ import annotations
+
+import math
+from typing import Annotated, Literal
+
+from pydantic import Field, StringConstraints, model_validator
+
+from .simulation_spec import Boundary, Quantity, Resources, Solution, Source, Stage, _Strict
+from .engineering import Engineering
+from .udf import CompiledSources
+from ..convergence.criteria import equations, residual_plan
+
+
+# Role names are stable references; mesh zone names are separate bindings.
+Role = Annotated[str, StringConstraints(strip_whitespace=False, pattern=r'^\S+$')]
+Positive = Annotated[float, Field(gt=0)]
+
+
+class TemperatureTable(_Strict):
+    """Rows are [K, SI property value]. Never extrapolate a declared range."""
+    model: Literal['piecewise-linear']
+    data: list[Annotated[list[Positive], Field(min_length=2, max_length=2)]] = Field(min_length=2)
+
+    @model_validator(mode='after')
+    def check_order(self):
+        from itertools import pairwise
+        if any(a[0] >= b[0] for a, b in pairwise(self.data)):
+            raise ValueError('temperature knots must be strictly increasing in K')
+        return self
+
+
+Property = Positive | TemperatureTable
+
+
+class ThermalMaterial(_Strict):
+    name: str = Field(min_length=1)
+    specific_heat_j_kg_k: Property | None = None
+
+
+class Fluid(ThermalMaterial):
+    kind: Literal['fluid']
+    density_kg_m3: Positive
+    viscosity_pa_s: Property
+    thermal_conductivity_w_m_k: Property | None = None
+
+
+class Solid(ThermalMaterial):
+    kind: Literal['solid']
+    thermal_conductivity_w_m_k: Property
+    density_kg_m3: Positive | None = None
+
+
+class Region(_Strict):
+    kind: Literal['fluid', 'solid']
+    material: Role
+    zone: Role
+
+
+class Interface(_Strict):
+    kind: Literal['thermal-contact', 'fluid-continuity']
+    region_a: Role
+    region_b: Role
+    zone: Role
+    shadow_zone: Role | None = None
+    connection: Literal['conformal', 'nonconformal'] = 'conformal'
+    contact_resistance_m2_k_w: float | None = Field(default=None, ge=0)
+
+
+class RegionalBoundary(Boundary):
+    region: Role
+    heat_transfer_coefficient_w_m2_k: Positive | None = None
+    ambient_temperature_k: Positive | None = None
+    wall_velocity_m_s: list[float] | None = Field(default=None, min_length=2, max_length=3)
+
+
+class HeatSource(_Strict):
+    kind: Literal['energy']
+    region: Role
+    power_density_w_m3: float
+
+
+class MomentumSource(_Strict):
+    kind: Literal['momentum']
+    region: Role
+    force_density_n_m3: list[float] = Field(min_length=2, max_length=3)
+
+
+class Metric(_Strict):
+    scope: Literal['region', 'boundary', 'interface']
+    role: Role
+    field: Literal['temperature_k', 'pressure_pa', 'speed_m_s', 'heat_rate_w', 'mass_flow_kg_s',
+                   'volume_m3', 'source_power_w', 'temperature_integral_k_m3']
+    reduction: Literal['min', 'max', 'volume_average', 'area_average', 'mass_weighted_average', 'integral']
+    reference_role: Role | None = None
+    side: Literal['a', 'b'] | None = None
+    absolute_tol: Positive
+    relative_tol: float = Field(ge=0)
+
+
+class RegionalPhysics(_Strict):
+    time_mode: Literal['steady']
+    solver: Literal['pressure-based', 'conduction']
+    energy: bool
+    turbulence: Literal['laminar', 'sst-k-omega', 'k-epsilon-realizable'] | None = None
+    operating_pressure_pa: Positive | None = None
+
+
+CONTACT_LIMITS = dict(contact_jump_abs_tol_k=1e-6, contact_jump_rel_tol=1e-6)
+
+
+class BalanceLimits(_Strict):
+    contact_jump_abs_tol_k: float | None = Field(default=None, ge=0)
+    closed_section_abs_tol_kg_s: float | None = Field(default=None, gt=0)
+    contact_jump_rel_tol: float | None = Field(default=None, ge=0)
+    mass_balance_rel_tol: float | None = Field(default=None, ge=0)
+    energy_balance_rel_tol: float | None = Field(default=None, ge=0)
+    energy_balance_abs_tol_w: float | None = Field(default=None, ge=0)
+    energy_reference_w: Positive | None = None
+
+
+class RegionalStage(Stage):
+    relaxation: dict[Literal['pressure', 'mom'], Annotated[float, Field(gt=0, le=1)]] | None = None
+
+
+class RegionalSolution(Solution):
+    stages: list[RegionalStage] = Field(min_length=1)
+
+
+class SectionCut(_Strict):
+    name: str = Field(pattern='^[a-z][a-z0-9_-]{0,31}$')
+    axis: Literal[0, 1, 2]
+    origin_m: list[float] = Field(min_length=2, max_length=3)
+
+
+class RegionalSpec(_Strict):
+    """No solution schedule or mesher is implied by validation."""
+    schema_version: Literal[3]
+    execution: Literal['regional_setup', 'regional_solve'] | None = None
+    udf: CompiledSources | None = None
+    mesh_profile: Literal['cht-solid-fluid', 'laminar-channel'] | None = None
+    solution: RegionalSolution | None = None
+    engineering: Engineering | None = None
+    closed_sections: list[SectionCut] = Field(default_factory=list, max_length=32)
+    project_slug: str | None = None
+    title: str | None = None
+    source: Source
+    physics: RegionalPhysics
+    materials: dict[Role, Annotated[Fluid | Solid, Field(discriminator='kind')]] = Field(min_length=1)
+    regions: dict[Role, Region] = Field(min_length=1)
+    interfaces: dict[Role, Interface] = Field(default_factory=dict)
+    boundaries: dict[Role, RegionalBoundary] = Field(min_length=1)
+    sources: dict[Role, Annotated[HeatSource | MomentumSource, Field(discriminator='kind')]] = Field(default_factory=dict)
+    metrics: dict[Role, Metric] = Field(default_factory=dict)
+    characteristic_length: Quantity
+    acceptance: BalanceLimits
+    resources: Resources
+    confirmed: bool
+    origin: str = Field(min_length=1)
+
+    def _region(self, role: str, path: str) -> Region:
+        if role not in self.regions:
+            raise ValueError(f'{path}: unknown region')
+        return self.regions[role]
+
+    def _check_materials(self) -> bool:
+        physics = self.physics
+        for role, region in self.regions.items():
+            material = self.materials.get(region.material)
+            if not material or material.kind != region.kind:
+                raise ValueError(f'regions.{role}.material: expected a declared {region.kind} material')
+        if {r.material for r in self.regions.values()} != self.materials.keys():
+            raise ValueError('materials: every material must be assigned to a region')
+        for role, material in self.materials.items():
+            if isinstance(material, Solid):
+                if not physics.energy:
+                    raise ValueError(f'materials.{role}: solid conduction requires energy')
+            elif physics.energy and (material.specific_heat_j_kg_k is None or material.thermal_conductivity_w_m_k is None):
+                raise ValueError(f'materials.{role}: thermal fluid requires heat capacity and conductivity')
+        flow = any(r.kind == 'fluid' for r in self.regions.values())
+        closed = flow and all(bc.kind in ('wall', 'symmetry') for bc in self.boundaries.values())
+        closed_wall_driven = any(bc.wall_velocity_m_s for bc in self.boundaries.values())
+        if closed_wall_driven and not closed:
+            raise ValueError('wall_velocity_m_s applies to closed fluid loops')
+        if closed and self.acceptance.mass_balance_rel_tol is not None:
+            raise ValueError('Closed loops use closed_section_abs_tol_kg_s, not inlet-based balance')
+        if not closed and self.acceptance.closed_section_abs_tol_kg_s is not None:
+            raise ValueError('closed_section_abs_tol_kg_s requires a closed fluid loop')
+        if flow:
+            if physics.solver != 'pressure-based' or physics.turbulence is None or physics.operating_pressure_pa is None:
+                raise ValueError('physics: fluid regions require pressure-based flow, turbulence and operating pressure')
+        elif physics.solver != 'conduction' or physics.turbulence is not None or physics.operating_pressure_pa is not None:
+            raise ValueError('physics: solids alone require conduction without flow settings')
+        if (self.acceptance.mass_balance_rel_tol is not None) != (flow and not closed):
+            raise ValueError('acceptance.mass_balance_rel_tol: required only for open fluid circuits')
+        relative = self.acceptance.energy_balance_rel_tol is not None
+        if closed and (self.acceptance.closed_section_abs_tol_kg_s is None or len(self.closed_sections) < 2
+                       or len({s.name for s in self.closed_sections}) != len(self.closed_sections)
+                       or len({s.axis for s in self.closed_sections}) < 2):
+            raise ValueError('Closed loops require closed_section_abs_tol_kg_s and at least two orthogonal cuts')
+        if not closed and self.closed_sections:
+            raise ValueError('closed_sections apply to closed fluid loops')
+        if closed and any(len(s.origin_m) != self.source.dimension for s in self.closed_sections):
+            raise ValueError('closed_sections origin_m must match source.dimension')
+        if (relative or self.acceptance.energy_balance_abs_tol_w is not None) != physics.energy:
+            raise ValueError('acceptance: an energy tolerance is required only with energy')
+        if self.acceptance.energy_reference_w is not None and not relative:
+            raise ValueError('energy_reference_w requires a relative tolerance')
+        return flow and physics.turbulence != 'laminar'
+
+    def _check_temperature_ranges(self) -> None:
+        ranges = {}
+        for role, material in self.materials.items():
+            for key, prop in material:
+                if not isinstance(prop, TemperatureTable):
+                    continue
+                if not self.physics.energy:
+                    raise ValueError(f'materials.{role}.{key}: temperature law requires energy')
+                low, high = ranges.get(role, (0., math.inf))
+                low, high = max(low, prop.data[0][0]), min(high, prop.data[-1][0])
+                if low >= high:
+                    raise ValueError(f'materials.{role}: no common temperature range')
+                ranges[role] = low, high
+        for role, bc in self.boundaries.items():
+            bounds = ranges.get(self.regions[bc.region].material)
+            if bounds and bc.temperature_k is not None and not bounds[0] <= bc.temperature_k <= bounds[1]:
+                raise ValueError(f'boundaries.{role}.temperature_k: outside material temperature range')
+
+    def _check_interfaces(self) -> None:
+        for name, face in self.interfaces.items():
+            path = f'interfaces.{name}'
+            a = self._region(face.region_a, path + '.region_a')
+            b = self._region(face.region_b, path + '.region_b')
+            if face.region_a == face.region_b:
+                raise ValueError(f'{path}: interface requires two distinct regions')
+            if face.connection == 'nonconformal' and not face.shadow_zone:
+                raise ValueError(f'{path}.shadow_zone: nonconformal connection needs both face zones')
+            if face.connection == 'conformal' and face.kind == 'fluid-continuity' and face.shadow_zone:
+                raise ValueError(f'{path}: conformal fluid continuity has one interior face zone')
+            if face.kind == 'thermal-contact':
+                if not self.physics.energy or face.contact_resistance_m2_k_w is None:
+                    raise ValueError(f'{path}: specify energy and contact resistance (zero for perfect contact)')
+            elif a.kind != 'fluid' or a.material != b.material or face.contact_resistance_m2_k_w is not None:
+                raise ValueError(f'{path}: continuity requires the same fluid on both sides and no contact resistance')
+
+    def _conditions(self, turbulent: bool) -> dict:
+        conditions = {}
+        for role, bc in self.boundaries.items():
+            path = f'boundaries.{role}'
+            region = self._region(bc.region, path + '.region')
+            port = bc.kind not in ('wall', 'symmetry')
+            if port and region.kind != 'fluid':
+                raise ValueError(f'{path}: flow port on solid region')
+            if bc.mass_fractions is not None:
+                raise ValueError(f'{path}.mass_fractions: regional materials do not model species')
+            for value in (bc.turbulence_intensity, bc.viscosity_ratio):
+                if (value is not None) != (turbulent and port):
+                    raise ValueError(f'{path}: turbulence pair required only for turbulent flow ports')
+            if (bc.heat_transfer_coefficient_w_m2_k is None) != (bc.ambient_temperature_k is None):
+                raise ValueError(f'{path}: convection requires both coefficient and ambient temperature')
+            modes = sum(v is not None for v in (bc.temperature_k, bc.heat_flux_w_m2, bc.ambient_temperature_k))
+            thermal = self.physics.energy and bc.kind != 'symmetry'
+            if modes != int(thermal) or (port and thermal and bc.temperature_k is None):
+                raise ValueError(f'{path}: use one thermal wall condition or port temperature only with energy')
+            required = {'velocity-inlet': 'velocity_m_s', 'mass-flow-inlet': 'mass_flow_kg_s',
+                        'pressure-outlet': 'gauge_pressure'}.get(bc.kind)
+            if required and getattr(bc, required) is None:
+                raise ValueError(f'{path}.{required}: required')
+            conditions[role] = bc.si(path)
+            if bc.wall_velocity_m_s is not None:
+                if (bc.kind != 'wall' or region.kind != 'fluid'
+                        or len(bc.wall_velocity_m_s) != self.source.dimension
+                        or not any(abs(v) > 0 for v in bc.wall_velocity_m_s)):
+                    raise ValueError(f'{path}.wall_velocity_m_s: requires fluid wall and one nonzero component per dimension')
+                conditions[role]['wall_velocity_m_s'] = list(bc.wall_velocity_m_s)
+            elif bc.kind == 'wall' and region.kind == 'fluid':
+                conditions[role]['wall_velocity_m_s'] = [0.0] * self.source.dimension
+            if bc.gauge_pressure is not None:
+                absolute = self.physics.operating_pressure_pa + conditions[role]['gauge_pressure_pa']
+                if not math.isfinite(absolute) or absolute <= 0:
+                    raise ValueError(f'{path}.gauge_pressure: expected positive finite absolute pressure')
+        return conditions
+
+    def _check_solid_temperature_reference(self) -> None:
+        # A steady all-Neumann solid component cannot determine absolute temperature.
+        pending = {name for name, region in self.regions.items() if region.kind == 'solid'}
+        if not pending:
+            return
+        adjacent = {name: set() for name in pending}
+        for face in self.interfaces.values():
+            a, b = face.region_a, face.region_b
+            if a in adjacent:
+                adjacent[a].add(b)
+            if b in adjacent:
+                adjacent[b].add(a)
+        references = {bc.region for bc in self.boundaries.values()
+                      if bc.temperature_k is not None or bc.heat_transfer_coefficient_w_m2_k is not None}
+        while pending:
+            component = set()
+            stack = [pending.pop()]
+            anchored = False
+            while stack:
+                role = stack.pop()
+                component.add(role)
+                if role in references:
+                    anchored = True
+                for other in adjacent[role]:
+                    if other not in adjacent:
+                        # A coupled fluid may carry heat out. Do not diagnose it as an isolated solid.
+                        anchored = True
+                    elif other in pending:
+                        pending.remove(other)
+                        stack.append(other)
+            if not anchored:
+                raise ValueError(f'regions.{min(component)}: steady solid component {sorted(component)} '
+                                 'requires a temperature or convection boundary')
+
+    def _check_sources(self) -> None:
+        for name, source in self.sources.items():
+            path = f'sources.{name}'
+            region = self._region(source.region, path + '.region')
+            if isinstance(source, HeatSource):
+                if not self.physics.energy:
+                    raise ValueError(f'{path}: heat source requires energy')
+            elif region.kind != 'fluid' or len(source.force_density_n_m3) != self.source.dimension:
+                raise ValueError(f'{path}: momentum requires a fluid and one component per spatial dimension')
+
+    def _check_metrics(self) -> None:
+        targets = {'region': self.regions, 'boundary': self.boundaries, 'interface': self.interfaces}
+        for name, metric in self.metrics.items():
+            path = f'metrics.{name}'
+            target = targets[metric.scope].get(metric.role)
+            if target is None:
+                raise ValueError(f'{path}.role: unknown {metric.scope}')
+            sided = target.kind == 'thermal-contact' and metric.field == 'temperature_k'
+            if metric.side is not None and not sided:
+                raise ValueError(f'{path}.side: only valid for thermal interface temperatures')
+            if sided and target.contact_resistance_m2_k_w and metric.side is None:
+                raise ValueError(f'{path}.side: specify the side of the temperature jump')
+            volume = metric.scope == 'region'
+            port = metric.scope == 'boundary' and target.kind not in ('wall', 'symmetry')
+            through = port or target.kind == 'fluid-continuity'
+            if metric.field in ('volume_m3', 'source_power_w', 'temperature_integral_k_m3'):
+                if (not volume or metric.reduction != 'integral' or metric.reference_role is not None
+                        or (metric.field != 'volume_m3' and not self.physics.energy)):
+                    raise ValueError(f'{path}: expected regional integral')
+                continue
+            thermal = metric.field in ('temperature_k', 'heat_rate_w')
+            if thermal and not self.physics.energy:
+                raise ValueError(f'{path}: thermal metric requires energy')
+            if not thermal and not (through or target.kind == 'fluid'):
+                raise ValueError(f'{path}: flow metric requires a fluid region or flow surface')
+            if metric.field in ('mass_flow_kg_s', 'heat_rate_w'):
+                if volume or metric.reduction != 'integral' or target.kind == 'symmetry':
+                    raise ValueError(f'{path}: rates require a non-symmetry surface integral')
+            elif metric.reduction not in ('min', 'max', 'volume_average' if volume else 'area_average'):
+                if metric.reduction != 'mass_weighted_average' or not through:
+                    raise ValueError(f'{path}.reduction: incompatible weighting for target')
+            if metric.reference_role is not None:
+                ref = self.boundaries.get(metric.reference_role)
+                if (not port or metric.field != 'pressure_pa' or metric.role == metric.reference_role
+                        or not ref or ref.kind in ('wall', 'symmetry')):
+                    raise ValueError(f'{path}.reference_role: pressure difference requires two distinct flow ports')
+
+    def _schedule(self) -> dict:
+        if self.execution != 'regional_solve':
+            if self.solution is not None or self.engineering is not None:
+                raise ValueError('solution requires regional_solve')
+            return {}
+        sol = self.solution
+        if sol is None or sol.initialization == 'resume' or sol.initial_relaxation:
+            raise ValueError('regional_solve requires a fresh standard or hybrid initialization')
+        if not self.physics.energy or not self.metrics:
+            raise ValueError('regional_solve requires energy and explicit engineering metrics')
+        conduction = self.physics.solver == 'conduction'
+        if conduction and (sol.coupling or sol.initialization != 'standard'):
+            raise ValueError('solid conduction requires standard initialization and no pressure coupling')
+        names = ['energy'] if conduction else equations(self.source.dimension, self.physics.turbulence, True)
+        schemes = {}
+        for stage in sol.stages:
+            monitor = stage.monitor
+            if not monitor or monitor.observables or monitor.recovery:
+                raise ValueError('regional stages require monitoring via metrics without recovery')
+            required = {'flow': not conduction, 'temperature': True}
+            if not stage.equations.items() <= required.items():
+                raise ValueError('regional stages cannot disable monitored equations or enable nonphysical equations')
+            if stage.relaxation is not None and (not stage.relaxation or conduction or sol.coupling != 'SIMPLE'):
+                raise ValueError('regional stage relaxation requires SIMPLE flow and nonempty settings')
+            schemes.update(stage.discretization)
+        if 'first-order-upwind' in schemes.values():
+            raise ValueError('regional final stage must restore second order')
+        limits, sources = residual_plan(names, sol.residual_criteria, [s.monitor.residual_limits for s in sol.stages],
+                                        scaling=sol.residual_scaling, normalize=sol.normalize_residuals)
+        schedule = sol.model_dump(exclude_none=True)
+        schedule['residual_criteria'] = limits
+        targets = {name: metric.model_dump(exclude_none=True) for name, metric in self.metrics.items()}
+        if self.engineering:
+            self.engineering.compile(targets)
+            targets.update({k:v.model_dump(exclude_none=True) for k,v in self.engineering.derived.items()})
+        for stage in schedule['stages']:
+            stage['monitor'].update(policy_version=3, residual_limits=limits, residual_sources=sources,
+                                    observables=targets)
+        return {'solution': schedule}
+
+    def normalize(self) -> dict:
+        if not self.confirmed:
+            raise ValueError('confirmed: physical specification requires confirmation')
+        turbulent = self._check_materials()
+        self._check_interfaces()
+        zones = set()
+        ids = set()
+        covered = {bc.region for bc in self.boundaries.values()}
+        for face in self.interfaces.values():
+            covered.update((face.region_a, face.region_b))
+        if self.regions.keys() - covered:
+            raise ValueError('regions: each region needs a boundary or an interface')
+        for group in ('regions', 'interfaces', 'boundaries'):
+            for role, item in getattr(self, group).items():
+                for zone in (item.zone, getattr(item, 'shadow_zone', None)):
+                    if zone is None:
+                        continue
+                    if zone in zones:
+                        raise ValueError(f'{group}.{role}: duplicate zone binding')
+                    zones.add(zone)
+                if isinstance(item, RegionalBoundary) and item.zone_id is not None:
+                    if item.zone_id in ids:
+                        raise ValueError(f'boundaries.{role}: duplicate zone ID')
+                    ids.add(item.zone_id)
+        conditions = self._conditions(turbulent)
+        self._check_solid_temperature_reference()
+        self._check_temperature_ranges()
+        self._check_sources()
+        self._check_metrics()
+        limits = self.acceptance.model_dump(exclude_none=True)
+        if any(face.kind == 'thermal-contact' for face in self.interfaces.values()):
+            limits = {**CONTACT_LIMITS, **limits}
+        elif self.acceptance.contact_jump_abs_tol_k is not None or self.acceptance.contact_jump_rel_tol is not None:
+            raise ValueError('contact jump tolerances require a thermal contact')
+        return dict(schema_version=3, source=self.source.si(), physics=self.physics.model_dump(exclude_none=True),
+                    **({'execution': self.execution} if self.execution else {}),
+                    **({'udf': self.udf.model_dump()} if self.udf else {}),
+                    **({'engineering': self.engineering.model_dump(exclude_none=True)} if self.engineering else {}),
+                    **({'closed_sections': [s.model_dump() for s in self.closed_sections]} if self.closed_sections else {}),
+                    **({'mesh_profile': self.mesh_profile} if self.mesh_profile else {}),
+                    **self._schedule(),
+                    regime=dict(energy=self.physics.energy, turbulent=turbulent, compressible=False),
+                    operating_point=dict(characteristic_length_m=self.characteristic_length.length_m('characteristic_length')),
+                    tolerances=limits, resource_limits=self.resources.model_dump(exclude_none=True),
+                    materials={k: v.model_dump(exclude_none=True) for k, v in self.materials.items()},
+                    regions={k: v.model_dump(exclude={'zone'}) for k, v in self.regions.items()},
+                    region_bindings={k: v.zone for k, v in self.regions.items()},
+                    interfaces={k: v.model_dump(exclude={'zone', 'shadow_zone', 'connection'}, exclude_none=True) for k, v in self.interfaces.items()},
+                    interface_bindings={k: v.model_dump(include={'zone', 'shadow_zone', 'connection'}, exclude_none=True) for k, v in self.interfaces.items()},
+                    boundaries=conditions, bindings={k: dict(zone=v.zone, zone_id=v.zone_id) for k, v in self.boundaries.items()},
+                    sources={k: v.model_dump() for k, v in self.sources.items()},
+                    metrics={k: v.model_dump(exclude_none=True) for k, v in self.metrics.items()})

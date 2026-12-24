@@ -603,6 +603,19 @@ class RunStore:
             out["allow_actions"] = json.loads(out.pop("allow_actions_json"))
             return out
 
+    def has_qualification_approval(self, job: dict, *, udf: bool = False) -> bool:
+        """Historical qualification evidence, never authorization for a new write."""
+        with self._connect(write=False) as conn:
+            row = conn.execute('''SELECT g.allow_actions_json FROM grants g
+                JOIN events e ON e.target=g.grant_id AND e.action='approve_grant_oob'
+                AND e.status='active' AND e.utc=g.activated_utc
+                WHERE g.grant_id=? AND g.approval_method IN ('oob-tty','oob-hmac-token')
+                AND g.scope IN ('write-approved','full-delegation') AND g.activated_utc<=?
+                AND (g.revoked_utc IS NULL OR g.revoked_utc>=?)''',
+                (job['grant_id'], job['created_utc'], job['updated_utc'])).fetchone()
+        required = {'solve', 'qualify', 'udf'} if udf else {'solve', 'qualify'}
+        return row is not None and required <= set(json.loads(row[0]))
+
     def has_unresolved_transactions(self) -> list[dict[str, Any]]:
         with self._connect(write=False) as conn:
             rows = conn.execute(
@@ -690,7 +703,8 @@ class RunStore:
                            elapsed_s=max(job['elapsed_s'],job.get('latest',{}).get('elapsed_s',0)))
                 job.pop('worker', None)
             elif action == 'retry':
-                tx = conn.execute('SELECT * FROM transactions WHERE idempotency_key=?', (job_id,)).fetchone()
+                tx = conn.execute('SELECT * FROM transactions WHERE idempotency_key=? OR idempotency_key=?',
+                                  (job_id, job_id + ':part:0')).fetchone()
                 if (job['state'] != 'blocked' or preview_sha256 != job['preview_sha256'] or not tx
                         or tx['status'] != 'rolled_back' or tx['resolution'] or tx['checkpoint_ref'] != 'empty-owned:' + tx['tx_id']
                         or conn.execute("SELECT 1 FROM transactions WHERE status!='rolled_back'").fetchone()
@@ -889,6 +903,9 @@ class RunStore:
                     conn.execute("UPDATE run_kv SET value_json=?,updated_utc=? WHERE key='solve_job'", (json.dumps(job), now))
                 conn.execute("UPDATE gates SET verdict=?,reason='intermediate_segment',updated_utc=? WHERE gate_id='solve_integrity'",
                              (Verdict.UNKNOWN.value, now))
+            elif status == 'committed' and readback and readback.get('regional_case_reloaded'):
+                conn.execute("UPDATE gates SET verdict=?,reason='regional_setup_only',updated_utc=? WHERE gate_id='solve_integrity'",
+                             (Verdict.UNKNOWN.value, now))
             elif status == "committed" and tx["layer"] == "solve":
                 conn.execute(
                     "UPDATE gates SET verdict = ?, reason = ?, updated_utc = ? WHERE gate_id = 'solve_integrity'",
@@ -950,7 +967,10 @@ class RunStore:
                 "SELECT COUNT(*) AS cnt FROM transactions WHERE status IN ('pending', 'unknown-interrupted')"
             ).fetchone()
             if remaining is not None and int(remaining["cnt"]) == 0:
-                if resolution == "reconciled":
+                if resolution == 'reconciled' and json.loads(row['request_json']).get('patch', {}).get('regional_setup'):
+                    gate_verdict = Verdict.UNKNOWN.value
+                    gate_reason = 'regional_setup_only'
+                elif resolution == "reconciled":
                     gate_verdict = Verdict.EVIDENCE_COMPLETE.value
                     gate_reason = f"transaction {tx_id} reconciled by {operator.strip()}"
                 else:
@@ -1023,6 +1043,17 @@ class RunStore:
         """Update a gate verdict in state.db (Physical PASS requires explicit out-of-band allow_physical_pass=True)."""
         if verdict == Verdict.PASS and not allow_physical_pass:
             raise RunStoreError("Physical PASS requires explicit out-of-band CLI confirmation.")
+        if verdict in (Verdict.PASS, Verdict.EVIDENCE_COMPLETE, Verdict.FAIL_ACCEPTED):
+            integrity = self.verify_spec_snapshot_integrity()
+            if not integrity['ok']:
+                raise RunStoreError(integrity['error_code'])
+            spec = integrity.get('spec') or {}
+            if spec.get('schema_version') == 3:
+                if spec.get('execution') != 'regional_solve':
+                    raise RunStoreError('regional_spec_only: no solver or acceptance evidence')
+                from ..post.solve_evidence import evidence_check
+                if evidence_check(self, spec)['verdict'] != Verdict.EVIDENCE_COMPLETE.value:
+                    raise RunStoreError('incomplete_regional_evidence')
         now = utc_now()
         clean_approver = approver.strip() if approver and approver.strip() else None
         clean_method = approval_method.strip() if approval_method and approval_method.strip() else None

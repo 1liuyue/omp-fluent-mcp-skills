@@ -23,6 +23,12 @@
 
 已有网格或刚完成划分时，可以先让 AI 按[网格转入求解的条件](../../memory/contracts/mesh-to-solve.md)检查本次网格。
 
+只传 `run_dir` 调用 `mesh_audit`，查看 `handoff.verdict`。受控划网分别核对 `native-check.trn` 的拓扑诊断、区域与边界绑定、边界面积，以及 `native-quality.trn` 和 `ranges.json` 的质量证据。无法识别完整检查、出现原生告警、文件漂移时暂停。旧回执缺少任一报告哈希时返回 `UNKNOWN`，需要重新采集原生证据。通过只说明网格证据齐全，不代表已授权求解。
+
+求解后用 `case_inspect(run_dir=..., verify_hashes=true)` 或 `omp-fluent inspect-artifacts <run_dir> --verify-hashes` 查看 `setup_snapshot`。它只展示受控终解重新加载后实际核对的设置和控制量，不以目标规格替代实测。旧记录无观测值、终解缺失或哈希不符时为 `UNKNOWN`。
+
+传入 `h5_path` 或手填指标时只做独立诊断，不与 Run 回执合并。`threshold_verdict` 是手填数值的阈值比较；`missing_metrics` 和 `invalid_metrics` 分别列出缺测和无效的必需指标。直接加载已有文件而没有受控划网回执时，不能据此宣称网格已经放行。
+
 ```text
 请只读检查【本次计算目录】的网格，先告诉我能否进入求解预览。
 查记忆库，说明选用了哪套工况标准。将最小体积、最小正交质量、最大偏斜度和最大纵横比

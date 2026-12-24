@@ -10,7 +10,7 @@ from unittest.mock import Mock, patch
 from demo.tier_b_inputs import prepare_project
 from omp_platform.jobs.convergence import Convergence
 from omp_platform.memory.incidents import recall_diagnosis
-from omp_platform.tx import compile_transaction_plan
+from omp_platform.tx import compile_transaction_plan, reconcile_post_solve
 from omp_platform.tx.simulation_spec import normalize_project
 from pyfluent_mcp_compat.backends import monitored
 from pyfluent_mcp_compat.backends.steady import verify_residual_basis, verify_residual_criteria
@@ -151,6 +151,48 @@ class MeasuredWindow(unittest.TestCase):
         fluxes = deepcopy(self.fluxes)
         fluxes['outlet'].update(outlet)
         return self.tracker.sample(self.residuals, fluxes, 0., iteration=step)
+
+    def test_adiabatic_mixing_joint_limits_and_watt_only(self):
+        raw = thermal()
+        for role, bc in raw['boundaries'].items():
+            if bc['kind'] == 'wall':
+                bc['heat_flux_w_m2'] = 0.
+                self.fluxes[bc['zone']]['heat_rate_w'] = 0.
+        feed = deepcopy(raw['boundaries']['inlet'])
+        feed.update(zone='warm', temperature_k=310.)
+        raw['boundaries']['second'] = feed
+        self.fluxes.update(warm=dict(mass_flow_kg_s=.001, heat_rate_w=3., temperature_k=310.),
+                           outlet=dict(mass_flow_kg_s=-.002, heat_rate_w=-3.75, temperature_k=305.))
+        with self.assertRaisesRegex(ValueError, 'adiabatic'):
+            normalize_project(raw)
+        limits = raw['acceptance']
+        limits.update(energy_reference_w=100., energy_balance_abs_tol_w=.2)
+        for absolute, relative, passed in ((.2, .01, False), (.3, .001, False), (.25, .01, True), (.25, None, True)):
+            limits.update(energy_balance_abs_tol_w=absolute, energy_balance_rel_tol=relative)
+            if relative is None:
+                del limits['energy_reference_w']
+            spec, _ = normalize_project(raw)
+            tracker = Convergence.from_spec(spec, 0)
+            row = tracker.sample(self.residuals, self.fluxes, 0., iteration=10)
+            self.assertEqual(row['balanced'], passed)
+            self.assertEqual(row['metrics']['energy_balance_abs_err_w'], .25)
+            self.assertEqual('energy_balance_rel_err' in row['metrics'], relative is not None)
+            report = reconcile_post_solve(spec, row['metrics'])
+            self.assertEqual(report['overall_verdict'], 'EVIDENCE-COMPLETE' if passed else 'FAIL')
+        self.assertEqual(reconcile_post_solve(spec, {'mass_balance_rel_err': 0})['overall_verdict'], 'UNKNOWN')
+
+    def test_reference_depth_and_inlet_modes_are_not_implicit_solver_defaults(self):
+        raw = thermal()
+        raw['source']['reference_depth'] = dict(value=2, unit='mm', origin='test', confirmed=True)
+        with self.assertRaisesRegex(ValueError, 'unit depth'):
+            normalize_project(raw)
+        raw['source'].pop('reference_depth')
+        plan = compile_transaction_plan(normalize_project(raw)[0], {'solve_spec': True}, registered_source='input')
+        self.assertEqual(plan.ops[1].params['planar']['integral_scale'], 1.)
+        self.assertEqual(plan.ops[1].params['conditions']['inlet']['inlet_method'], 'normal-velocity')
+        raw['boundaries']['inlet']['inlet_method'] = 'normal-mass-flow-rate'
+        with self.assertRaisesRegex(ValueError, 'inlet_method'):
+            normalize_project(raw)
 
     def test_true_span_and_streak_reset(self):
         for i in range(1,51):

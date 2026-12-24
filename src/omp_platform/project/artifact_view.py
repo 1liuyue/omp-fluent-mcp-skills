@@ -1,6 +1,7 @@
 """Read-only ArtifactView for single runs and Run DAG lineage inspection."""
 from __future__ import annotations
 
+import json
 from pathlib import Path
 from typing import Any
 
@@ -110,9 +111,55 @@ class ArtifactView:
 
         return chain
 
+    def inspect(self, *, role: str | None = None, verify_hashes: bool = False) -> dict:
+        from ..post.solve_evidence import setup_snapshot
+        artifacts = self.list_artifacts(verify_hashes=verify_hashes)
+        final = self._final_integrity(artifacts) if verify_hashes else self.verify_final_integrity()
+        regional = None
+        if verify_hashes and any(a['role'] == 'configured_case' for a in artifacts):
+            regional = self._regional_snapshot(artifacts)
+        if role is not None:
+            artifacts = [a for a in artifacts if a.get('role') == role]
+        result = dict(artifacts=artifacts, stages=self.get_stage_summary(), lineage=self.get_lineage(), final_integrity=final)
+        if regional is not None:
+            result['setup_snapshot'] = regional
+        elif verify_hashes:
+            result['setup_snapshot'] = (setup_snapshot(self.store) if final['verdict'] == MECHANICAL_MAX_VERDICT.value
+                                        else dict(verdict=Verdict.UNKNOWN.value, reason='unverified_final_artifacts'))
+        return result
+
+    def _regional_snapshot(self, artifacts):
+        anchor = self.store.verify_spec_snapshot_integrity()
+        spec = anchor.get('spec') or {}
+        if (not anchor['ok'] or not anchor['anchored'] or spec.get('execution') != 'regional_setup'
+                or self.store.has_unresolved_transactions()):
+            return dict(verdict=Verdict.UNKNOWN.value, reason='unverified_regional_run')
+        tx = next((t for t in reversed(self.store.list_transactions())
+                   if t['layer'] == 'solve' and t['status'] == 'committed'), None)
+        if tx is None:
+            return dict(verdict=Verdict.UNKNOWN.value, reason='no_committed_setup')
+        path = f"setup/physics/{tx['tx_id']}/configured.cas.h5"
+        case = next((a for a in artifacts if a['rel_path'] == path and a['role'] == 'configured_case'
+                     and not a['pruned'] and a['producer'] == 'cfd_transaction'), None)
+        observed = json.loads(tx['readback_json'] or '{}')
+        request = json.loads(tx['request_json'])
+        if (not case or not case['hash_verified'] or case['sha256'] != observed.get('configured_case_sha256')
+                or request.get('snapshot_sha256') != anchor['snapshot_file_sha256']
+                or request.get('patch') != {'regional_setup': True}
+                or observed.get('source_sha256') != spec['source']['sha256']
+                or not all(observed.get(k) is True for k in ('regional_topology_verified', 'regional_settings_verified',
+                                                            'regional_case_reloaded'))
+                or not observed.get('regional_topology') or not observed.get('regional_settings')):
+            return dict(verdict=Verdict.UNKNOWN.value, reason='unverified_regional_case')
+        return dict(status='ok', phase='regional_setup_only', tx_id=tx['tx_id'], case_sha256=case['sha256'],
+                    topology=observed['regional_topology'], observed=observed['regional_settings'])
+
     def verify_final_integrity(self) -> dict[str, Any]:
         """Verify live SHA-256 hashes of all registered `solve/final/` artifacts."""
-        all_arts = self.list_artifacts(verify_hashes=True)
+        return self._final_integrity(self.list_artifacts(verify_hashes=True))
+
+    @staticmethod
+    def _final_integrity(all_arts):
         final_arts = [
             a for a in all_arts if str(a.get("rel_path", "")).replace("\\", "/").startswith("solve/final/")
         ]

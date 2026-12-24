@@ -71,7 +71,7 @@ class TestControl(unittest.TestCase):
 
     def test_retry_requires_verified_empty_rollback_and_identical_preview(self):
         self.store.transition_solve_job('J','claim',worker='W')
-        tx,_ = self.store.begin_transaction(idempotency_key='J',layer='solve',preview_sha256='P',worker='W',request={})
+        tx,_ = self.store.begin_transaction(idempotency_key='J:part:0',layer='solve',preview_sha256='P',worker='W',request={'segment':0})
         self.store.finalize_transaction(tx_id=tx['tx_id'],status='rolled_back',checkpoint_ref='empty-owned:'+tx['tx_id'])
         self.store.transition_solve_job('J','blocked',worker='W')
         with self.assertRaises(RunStoreError):
@@ -140,7 +140,9 @@ os._exit(17)'''
         with patch('tempfile.gettempdir',return_value=str(self.root)), workstation_slot():
             with self.assertRaisesRegex(RunStoreError,'workstation_busy'), workstation_slot():
                 self.fail('concurrent launch')
-        for params in [{'max_wall_seconds':1},{'min_free_disk_gb':1e12},{'max_ram_gb':1e-10}]:
+        with self.assertRaisesRegex(RunStoreError, r'memory_budget_exceeded: sampled_rss_bytes=[1-9]\d*, limit_bytes=1000$'):
+            check_budget(self.root, {'max_ram_gb':1e-6}, 2)
+        for params in [{'max_wall_seconds':1},{'min_free_disk_gb':1e12}]:
             with self.assertRaises(RunStoreError):
                 check_budget(self.root,params,2)
 

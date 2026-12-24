@@ -1,0 +1,238 @@
+"""Signed balances for steady thermal regions. Native fluxes are inward positive."""
+from __future__ import annotations
+
+import math
+
+from ..convergence.window import StabilityWindow
+from ..tx.case_spec_ir import is_finite_number
+from ..verdicts import MECHANICAL_MAX_VERDICT, Verdict
+
+
+def number(value, key):
+    if not is_finite_number(value):
+        raise ValueError('invalid_regional_measurement:' + key)
+    return value
+
+
+def source_power(contract, regions):
+    terms = {r: [] for r in contract['regions']}
+    for src in contract['sources'].values():
+        role = src['region']
+        volume = number(regions[role]['volume_m3'], role)
+        if volume <= 0:
+            raise ValueError('invalid_region_volume:' + role)
+        terms[role].append(number(src['power_density_w_m3'] * volume, role))
+    return {r: math.fsum(values) for r, values in terms.items()}
+
+
+def region_integrals(contract, regions, powers=None):
+    result = {}
+    for key, obs in contract['metrics'].items():
+        if obs['scope'] != 'region' or obs['reduction'] != 'integral':
+            continue
+        role = obs['role']
+        row = regions[role]
+        if obs['field'] == 'volume_m3':
+            value = row['volume_m3']
+        elif obs['field'] == 'temperature_integral_k_m3':
+            value = row['volume_average_k'] * row['volume_m3']
+        elif obs['field'] == 'source_power_w':
+            if powers is None:
+                powers = source_power(contract, regions)
+            value = powers[role]
+        else:
+            raise ValueError('unsupported_region_integral:' + key)
+        result[key] = number(value, key)
+    return result
+
+
+def check_face_heat(spans, data, contract, sample):
+    """SV_HEAT_FLUX stores signed W per face, not W/m². No volume source is included."""
+    import numpy as np
+    from .cff_reader import read_cff_face_field_merged
+
+    field = read_cff_face_field_merged(data, 'SV_HEAT_FLUX')
+    if not field['has_explicit_ids'] or field['values'].ndim != 1:
+        raise ValueError('invalid_face_heat_layout')
+    expected = {zone: row['heat_rate_w'] for zone, row in sample['boundaries'].items()}
+    walls = contract.get('interface_walls') or {}
+    for role, binding in contract['interface_bindings'].items():
+        iw = walls.get(role, {})
+        expected[iw.get('a', binding['zone'])] = sample['interfaces'][role]['a']
+        expected[iw.get('b', binding['shadow_zone'])] = sample['interfaces'][role]['b']
+    measured = {}
+    for zone, native in expected.items():
+        span, _ = spans[zone]
+        values = field['values'][span]
+        if len(values) != span.stop-span.start or not np.isfinite(values).all():
+            raise ValueError('incomplete_face_heat:' + zone)
+        measured[zone] = float(values.sum()) * contract.get('integral_scale', 1.)
+        if not math.isclose(measured[zone], native, rel_tol=1e-6, abs_tol=1e-9):
+            raise ValueError(f'face_heat_mismatch:{zone}:{measured[zone]}:{native}')
+    return measured
+
+
+def interface_side_temperatures(mesh, spans, data, contract, *, depth_m=1.0):
+    """Re-derive contact identities from the final mesh before using receipt wall names."""
+    from .cff_reader import read_cff_face_field_merged
+    from .connectivity import zone_table
+    from .contact import Contact, resolve_contacts
+
+    bindings = contract['interface_bindings']
+    walls = contract.get('interface_walls')
+    if walls is None:
+        # Older conformal receipts use the original frozen names.
+        walls = {role: {'a': b['zone'], 'b': b['shadow_zone']} for role, b in bindings.items()
+                 if b['connection'] == 'conformal'}
+    if not isinstance(walls, dict) or walls.keys() != contract['interfaces'].keys() or walls.keys() != bindings.keys():
+        raise ValueError('incomplete_contact_walls')
+    if not walls:
+        return {}
+    cells = zone_table(mesh, 'cells', ('id',))
+    faces = zone_table(mesh, 'faces', ('id', 'zoneType', 'c0', 'c1', 'shadowZoneId'))
+    contacts = []
+    for role, contact in contract['interfaces'].items():
+        binding = bindings[role]
+        a, b = (cells[contract['region_bindings'][contact[k]]]['id'] for k in ('region_a', 'region_b'))
+        contacts.append(Contact(role, binding['zone'], binding['shadow_zone'], a, b, binding['connection']))
+    field = read_cff_face_field_merged(data, 'SV_T')
+    if not field['has_explicit_ids'] or field['values'].ndim != 1:
+        raise ValueError('invalid_interface_temperature_layout')
+    _, readings = resolve_contacts(mesh, faces, spans, contacts, depth_m, expected=walls, temperatures=field['values'])
+    return readings
+
+
+def thermal_balance(contract, sample, *, contact_temperatures=None):
+    """Online budgets, plus the independent contact law when final CFF fields are available."""
+    limits = contract['tolerances']
+    regions = contract['regions']
+    if (sample['regions'].keys() != regions.keys() or sample['interfaces'].keys() != contract['interfaces'].keys()
+            or sample['metrics'].keys() != contract['metrics'].keys()):
+        raise ValueError('regional_measurement_coverage')
+    matrix = []
+    metrics = {}
+    heat = {r: [] for r in regions}
+    mass = {r: [] for r, region in regions.items() if region['kind'] == 'fluid'}
+    external = []
+    sources = source_power(contract, sample['regions'])
+    ports = {}
+    interface_rates = {}
+
+    def check(key, observed, tolerance, basis):
+        number(observed, key)
+        metrics[key] = observed
+        verdict = MECHANICAL_MAX_VERDICT if observed <= tolerance else Verdict.FAIL
+        matrix.append(dict(metric=key, observed=observed, tolerance=tolerance, basis=basis, verdict=verdict.value))
+
+    def energy(key, signed):
+        if 'energy_balance_abs_tol_w' in limits:
+            check(key + ':abs_w', abs(signed), limits['energy_balance_abs_tol_w'], 'W')
+        if 'energy_balance_rel_tol' in limits:
+            check(key + ':relative', abs(signed)/limits['energy_reference_w'], limits['energy_balance_rel_tol'],
+                  'frozen_reference_w')
+
+    def mass_check(key, rates):
+        incoming = math.fsum(x for x in rates if x > 0)
+        if incoming <= 0:
+            return  # Closed loops have no inlet reference; face-flux closure is checked from CFF.
+        check(key, abs(math.fsum(rates))/incoming, limits['mass_balance_rel_tol'], 'incoming_mass')
+
+    for role, row in sample['regions'].items():
+        volume = number(row['volume_m3'], role)
+        low, mean, high = (number(row[key], role) for key in ('min_k', 'volume_average_k', 'max_k'))
+        if volume <= 0 or low <= 0 or low > high or mean < low - 1e-8 or mean > high + 1e-8:
+            raise ValueError('invalid_region_state:' + role)
+        heat[role].append(sources[role])
+    expected = {contract['bindings'][r]['zone'] for r, bc in contract['boundaries'].items() if bc['kind'] != 'symmetry'}
+    if sample['boundaries'].keys() != expected:
+        raise ValueError('regional_boundary_coverage')
+    for role, bc in contract['boundaries'].items():
+        if bc['kind'] == 'symmetry':
+            continue
+        zone = contract['bindings'][role]['zone']
+        row = sample['boundaries'][zone]
+        q = number(row['heat_rate_w'], zone)
+        heat[bc['region']].append(q)
+        external.append(q)
+        if bc['kind'] != 'wall':
+            rate = number(row['mass_flow_kg_s'], zone)
+            if not (rate > 0 if bc['kind'].endswith('inlet') else rate < 0):
+                raise ValueError('invalid_or_reversed_flux:' + zone)
+            mass[bc['region']].append(rate)
+            ports[zone] = rate
+    if contact_temperatures is not None:
+        from ..tx.regional_spec import CONTACT_LIMITS
+        if contact_temperatures.keys() != contract['interfaces'].keys():
+            raise ValueError('incomplete_contact_temperatures')
+        # Old snapshots predate this criterion. Report the policy without changing their hashes.
+        frozen = CONTACT_LIMITS.keys() <= limits.keys()
+        law = limits if frozen else {**CONTACT_LIMITS, **limits}
+    for role, contact in contract['interfaces'].items():
+        pair = sample['interfaces'][role]
+        qa, qb = (number(pair[side], role) for side in ('a', 'b'))
+        heat[contact['region_a']].append(qa)
+        heat[contact['region_b']].append(qb)
+        interface_rates[role] = dict(into_a_w=qa, into_b_w=qb, imbalance_w=qa + qb)
+        energy('interface:' + role, qa + qb)
+        if contact_temperatures is not None:
+            observed = contact_temperatures[role]
+            area = number(observed['area_a_m2'], role)
+            resistance = number(contact['contact_resistance_m2_k_w'], role)
+            if area <= 0 or resistance < 0:
+                raise ValueError('invalid_contact_law:' + role)
+            predicted = number(-qa * resistance / area, role)
+            error = abs(observed['jump_a_minus_b_k'] - predicted)
+            tolerance = max(law['contact_jump_abs_tol_k'], law['contact_jump_rel_tol'] * abs(predicted))
+            check('interface:' + role + ':jump_error_k', error, number(tolerance, role), 'K')
+            interface_rates[role].update(predicted_jump_k=predicted, jump_error_k=error,
+                                         jump_limit_source='frozen' if frozen else 'legacy_default')
+    for role, rates in mass.items():
+        mass_check('mass:' + role, rates)
+    if mass:
+        mass_check('mass_balance_rel_err', ports.values())
+    residuals = {r: math.fsum(rates) for r, rates in heat.items()}
+    for role, net in residuals.items():
+        energy('region:' + role, net)
+    # Internal surfaces never enter the external balance, even if the two sides disagree.
+    total = math.fsum(external + list(sources.values()))
+    energy('global', total)
+    for key, value in sample['metrics'].items():
+        number(value, key)
+    observed = sample['metrics']
+    for name, integral in region_integrals(contract, sample['regions'], sources).items():
+        if observed[name] != integral:
+            raise ValueError('region_integral_mismatch:' + name)
+    if 'engineering' in contract:
+        from ..tx.engineering import evaluate
+        derived, checks = evaluate(contract['metrics'], contract['engineering'], observed)
+        observed = {**observed, **derived}
+        for key, (error, tolerance, unit) in checks.items():
+            check('engineering:' + key, error, tolerance, unit)
+    return dict(overall_verdict=(MECHANICAL_MAX_VERDICT if all(x['observed'] <= x['tolerance'] for x in matrix)
+                                 else Verdict.FAIL).value, matrix=matrix, metrics=metrics, basis='heat_into_region_positive',
+                source_power_w=sources, regional_net_w=residuals, global_net_w=total, interfaces=interface_rates,
+                regions=sample['regions'], observables=observed, boundaries=sample['boundaries'])
+
+
+class RegionalConvergence:
+    def __init__(self, policy, contract):
+        self.policy = policy
+        self.contract = contract
+        self.ports = [contract['bindings'][role]['zone'] for role, bc in contract['boundaries'].items()
+                      if bc['kind'] not in ('wall', 'symmetry')]
+        monitored = {'mass_flow:' + z: (policy['absolute_tol_kg_s'], policy['relative_tol']) for z in self.ports}
+        monitored.update({'target:' + name: (obs['absolute_tol'], obs['relative_tol'])
+                          for name, obs in contract['metrics'].items()})
+        monitored.update({'target:' + name: (obs['absolute_tol'], obs['relative_tol'])
+                          for name, obs in contract.get('engineering', {}).get('derived', {}).items()})
+        self.window = StabilityWindow(policy, monitored)
+
+    def sample(self, residuals, fluxes, age_s, *, iteration):
+        if not is_finite_number(age_s) or not 0 <= age_s <= self.policy['max_sample_age_s']:
+            raise ValueError('missing_or_stale_residuals')
+        audit = thermal_balance(self.contract, fluxes)
+        balances = {x['metric']: (x['observed'], x['tolerance']) for x in audit['matrix']}
+        values = {'mass_flow:' + z: fluxes['boundaries'][z]['mass_flow_kg_s'] for z in self.ports}
+        values.update({'target:' + k: v for k, v in audit['observables'].items()})
+        result = self.window.observe(iteration, residuals, balances, values)
+        return dict(result, metrics=audit['metrics'], observables=audit['observables'])

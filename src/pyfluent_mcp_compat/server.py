@@ -117,6 +117,7 @@ class OmpMcpServer:
                 grant is None
                 or grant["scope"] == "read-only"
                 or (required_action is not None and required_action not in grant["allow_actions"])
+                or (required_action == 'udf' and grant.get('approval_method') not in {'oob-tty', 'oob-hmac-token'})
             ):
                 action_hint = f" allowing '{required_action}'" if required_action else ""
                 return {
@@ -166,14 +167,20 @@ class OmpMcpServer:
                     and name in {"cfd_transaction", "solve_monitor", "solve_control", "switch_to_solver"}
                     and Path(run_dir).resolve() != self._bound_run_dir):
                 return {"status": "error", "error_code": "session_bound_to_other_run"}
-            if (store is not None and self.backend.backend_status != "simulated"
+            if (store is not None and (self.backend.backend_status != 'simulated' or store.run_dir.parent.name == 'runs')
                     and (name in {"switch_to_solver", "cfd_transaction"}
                          or (name == "solve_control" and args.get("action") != "interrupt"))):
                 if store.run_dir.parent.name == "runs":
                     self._confine(store.run_dir.parent.parent, must_exist=True)
                 if name != "cfd_transaction":
-                    verify_live_project(store, store.verify_spec_snapshot_integrity())
-                if self.backend.connected and self._bound_run_dir != store.run_dir:
+                    integrity = store.verify_spec_snapshot_integrity()
+                    verify_live_project(store, integrity)
+                    frozen = integrity.get('spec') or {}
+                    if frozen.get('schema_version') == 3 and not (
+                            frozen.get('execution') == 'regional_solve' and name == 'solve_control'
+                            and args.get('action') in ('submit', 'retry', 'pause', 'resume')):
+                        return dict(status='error', error_code='unsupported_route', message='Regional controls require a frozen worker schedule')
+                if self.backend.backend_status != 'simulated' and self.backend.connected and self._bound_run_dir != store.run_dir:
                     return {"status": "error", "error_code": "session_bound_to_other_run",
                             "message": "Connect with the target run_dir before live operations."}
             response = self._dispatch(name, args, store)
@@ -181,7 +188,9 @@ class OmpMcpServer:
             response = {"status": "unavailable", "error_code": exc.code, "message": str(exc)}
         except SagaError as exc:
             response = {"status": "error", "error_code": exc.code, "message": str(exc)}
-        except (CleanupError, MemoryError, ProjectError) as exc:
+        except ProjectError as exc:
+            return exc.as_dict()
+        except (CleanupError, MemoryError) as exc:
             return {"status": "error", "error_code": exc.code, "message": str(exc)}
         except PathSecurityError as exc:
             return {"status": "error", "error_code": "path_security_error", "message": str(exc)}
@@ -332,18 +341,22 @@ class OmpMcpServer:
             if store is None:
                 return {"status": "error", "error_code": "run_not_found", "message": "Run not initialized"}
             view = ArtifactView(store.run_dir)
-            return {
-                "status": "ok",
-                "artifacts": view.list_artifacts(verify_hashes=bool(args.get("verify_hashes", False))),
-                "stages": view.get_stage_summary(),
-                "lineage": view.get_lineage(),
-                "final_integrity": view.verify_final_integrity(),
-            }
+            return dict(status='ok', **view.inspect(verify_hashes=bool(args.get('verify_hashes', False))))
 
         if name == "api_discover":
             q = str(args.get("query", "")).strip().lower()
             if args.get("path") == "simulation_spec":
                 return {"status": "ok", "source": "simulation_spec", "schema": SimulationSpec.model_json_schema()}
+            if args.get('path') == 'simulation_spec.v3':
+                from omp_platform.tx.regional_spec import RegionalSpec
+                return dict(status='ok', source='simulation_spec.v3', route='spec_only',
+                            opt_in_routes=['regional_setup', 'regional_solve'], schema=RegionalSpec.model_json_schema())
+            path = args.get('path') or ''
+            if (path == 'settings' or path.startswith('settings.')) and not args.get('capabilities'):
+                from .settings_schema import discover_settings
+                if args.get('mode', 'solver') != 'solver':
+                    return dict(status='unavailable', reason='solver_schema_only')
+                return discover_settings(path, q)
             if args.get("capabilities") or args.get("path"):
                 matrix = capability_matrix(DEFAULT_PROFILE,
                     dimension=args.get("dimension", self._session_config.get("dimension", 3)),
@@ -351,6 +364,10 @@ class OmpMcpServer:
                 term = str(args.get("path") or q).lower()
                 matrix["operations"] = [row for row in matrix["operations"]
                                         if term in row["operation"] or term in row["path"]]
+                if not term or 'regional' in term or any(row['operation']=='regional_setup' for row in matrix['operations']):
+                    from .regional_qualification import regional_matrix
+                    matrix['regional_qualifications'] = regional_matrix(DEFAULT_PROFILE, dimension=matrix['dimension'],
+                        mode=matrix['mode'], backend_status=self.backend.backend_status, allowed_roots=self.allowed_roots)
                 return {"status": "ok", "source": "host_profile_receipts", **matrix}
             matches = [
                 {"name": s.name, "layer": s.layer, "access": s.access, "description": s.description}
@@ -425,6 +442,18 @@ class OmpMcpServer:
                     self._confine(store.run_dir.parent.parent, must_exist=True)
                     verify_live_project(store, integrity)
                 spec = integrity.get("spec") or {}
+            if spec.get('schema_version') == 3:
+                if spec.get('execution') == 'regional_solve' and not self.worker_id:
+                    return dict(status='error', error_code='regional_worker_required')
+                for action in (('solve', 'qualify', 'udf') if 'udf' in spec else ('solve', 'qualify')):
+                    denied = self._require_authorized_write(store, required_action=action, tool_name=name)
+                    if denied:
+                        return denied
+                if self.backend.backend_status != 'available':
+                    return dict(status='unavailable', error_code='live_solver_required')
+                if not self.backend.connected:
+                    from omp_platform.jobs.supervision import check_budget
+                    check_budget(store.run_dir, spec['resource_limits'], 0, admission=True)
             source = spec.get("source", {})
             dim = args.get("dimension", self._session_config.get("dimension", source.get("dimension", 3)))
             cores = args.get("cores", self._session_config.get("cores", 1))
@@ -473,19 +502,36 @@ class OmpMcpServer:
                 if not store:
                     return {'status':'error','error_code':'run_not_found'}
                 return {**wall_feedback(store), 'persisted':False}
+            metric_keys = ('min_cell_volume', 'min_orthogonal_quality', 'max_skewness', 'max_aspect_ratio')
+            metrics = {k: args[k] for k in metric_keys if k in args}
+            if args.get('run_dir') and not args.get('h5_path') and not metrics:
+                from omp_platform.meshing.binding import audit_mesh_receipt
+                if not store:
+                    return {'status': 'error', 'error_code': 'run_not_found'}
+                integrity = store.verify_spec_snapshot_integrity()
+                if not integrity['ok']:
+                    return {'status': 'error', 'error_code': integrity['error_code'], 'message': integrity['reason']}
+                spec = integrity.get('spec') or {}
+                if spec.get('mesh'):
+                    self._confine(store.run_dir.parent.parent, must_exist=True)
+                    verify_live_project(store, integrity)
+                    if args.get('profile') and args['profile'] != spec['mesh']['profile']:
+                        return {'status': 'error', 'error_code': 'mesh_profile_mismatch'}
+                return dict(status='ok', persisted=False, handoff=audit_mesh_receipt(store, spec))
+            result['handoff'] = dict(verdict=Verdict.UNKNOWN.value, reason='committed_mesh_receipt_required')
             if args.get("h5_path"):
                 safe_h5 = self._confine(args["h5_path"], must_exist=True)
                 result["h5_audit"] = audit_mesh_h5(safe_h5, declared_unit=args.get("declared_unit"))
                 if args.get('profile') and args.get('declared_unit')=='m':
                     from omp_platform.meshing import measured_mesh_quality
                     result['measured'] = measured_mesh_quality(safe_h5,profile=args['profile'])
-            metric_keys = ("min_cell_volume", "min_orthogonal_quality", "max_skewness", "max_aspect_ratio")
-            metrics = {k: args[k] for k in metric_keys if k in args}
-            if metrics:
-                result["quality_audit"] = evaluate_mesh_quality(
-                    metrics,
-                    profile=str(args.get("profile", "internal-steady-rans")),
-                )
+            if metrics or not args.get('h5_path'):
+                audit = evaluate_mesh_quality(metrics, profile=str(args.get('profile', 'internal-steady-rans')))
+                audit['evidence_source'] = 'caller_supplied'
+                audit['threshold_verdict'] = audit['overall_verdict']
+                if audit['overall_verdict'] == MECHANICAL_MAX_VERDICT.value:
+                    audit['overall_verdict'] = Verdict.UNKNOWN.value
+                result['quality_audit'] = audit
             result["persisted"] = False
             return result
 
@@ -558,9 +604,23 @@ class OmpMcpServer:
                     raise ValueError('study_requires_segmented_worker')
                 if patch not in ({'build_mesh':True}, {'solve_spec':True}):
                     return {'status':'error', 'error_code':'immutable_design_point'}
+            regional = spec.get('schema_version') == 3
+            if regional:
+                key = 'solve_spec' if spec.get('execution') == 'regional_solve' else 'regional_setup'
+                if patch.keys() != {key} or patch[key] is not True or args.get('expected_readback'):
+                    return dict(status='error', error_code='unsupported_route', message=f'Use only {key}: true')
+                if args.get('boundary_areas') is not None:
+                    return dict(status='error', error_code='invalid_patch', message='Regional areas are mesh-bound')
+                if not args.get('dry_run'):
+                    for action in (('solve', 'qualify', 'udf') if 'udf' in spec else ('solve', 'qualify')):
+                        denied = self._require_authorized_write(store, required_action=action, tool_name=name)
+                        if denied:
+                            return denied
+                    if self.backend.backend_status != 'available' or not self.backend.connected:
+                        return dict(status='unavailable', error_code='connected_live_solver_required')
             source_path = None
-            if patch.keys() & {'load_source','solve_spec','build_mesh'}:
-                if (spec.get("schema_version") != 2 or store.run_dir.parent.name != "runs"
+            if regional or patch.keys() & {'load_source','solve_spec','build_mesh'}:
+                if (spec.get("schema_version") not in (2, 3) or store.run_dir.parent.name != "runs"
                         or not integrity.get("input_manifest_sha256")):
                     return {"status": "error", "error_code": "source_not_registered"}
                 source = spec["source"]
@@ -605,6 +665,13 @@ class OmpMcpServer:
                 if host['profile_status'] not in ('matched_receipts','sp0_revalidation_required'):
                     return {'status':'unavailable','error_code':host['profile_status']}
                 compiled_plan.context['host'] = {k:host[k] for k in ('build_id','product_version','profile_sha256','pyfluent_version')}
+                from omp_platform.meshing.binding import prior_budget_failure, sizing_advice
+                prior = prior_budget_failure(store, integrity['snapshot_file_sha256'], host['profile_sha256'])
+                if prior:
+                    return dict(status='error', error_code='spec_precheck_blocked',
+                                message='Final mesh exceeded max_cells. Revise sizing or budget in a new Run.',
+                                spec_precheck=dict(overall_verdict=Verdict.BLOCKED.value, checks=[prior],
+                                                   repairs=['create_new_run_with_revised_mesh_budget_or_sizing']))
                 if spec['source']['kind']=='step':
                     import shutil
                     from importlib.util import find_spec
@@ -615,7 +682,9 @@ class OmpMcpServer:
                         return {'status':'unavailable','error_code':'freecadcmd_not_found'}
                     if spec['mesh']['method']=='gmsh-hxt-bl-poly' and find_spec('gmsh') is None:
                         return {'status':'unavailable','error_code':'gmsh_not_installed'}
-                    compiled_plan.ops[0].params['cad'] = cad_binding(source_path,spec,executable)
+                    params = compiled_plan.ops[0].params
+                    params['cad'] = cad_binding(source_path, spec, executable)
+                    compiled_plan.precheck['mesh_sizing'] = sizing_advice(params['cad'], params['recipe'], params['kinds'])
             pre = compiled_plan.precheck
             if pre["overall_verdict"] in {Verdict.BLOCKED.value, Verdict.UNKNOWN.value}:
                 return {
@@ -644,7 +713,17 @@ class OmpMcpServer:
                         active = store.get_active_grant()
                         if not step.items() <= allowed.items() or not active or 'recover' not in active['allow_actions']:
                             return {'status':'error', 'error_code':'verified_recovery_grant_required'}
-                if missing:
+                if regional:
+                    if (matrix['profile_status'] not in {'matched_receipts', 'sp0_revalidation_required'}
+                            or any(row['state'] == 'unavailable' for row in matrix['operations']
+                                   if row['operation'] in missing)):
+                        return dict(status='unavailable', error_code='operation_not_verified', reason=matrix['profile_status'])
+                    actions = ['solve', 'qualify']
+                    if 'udf' in spec:
+                        actions.append('udf')
+                    compiled_plan.context.update(regional_setup=True, required_actions=actions,
+                                                 unverified_operations=missing)
+                elif missing:
                     active = store.get_active_grant()
                     qualification = (patch == {'solve_spec': True} and self.backend.backend_status == 'available'
                                      and matrix['profile_status'] in {'matched_receipts', 'sp0_revalidation_required'}
@@ -717,7 +796,16 @@ class OmpMcpServer:
             if job and action in {'pause', 'resume', 'interrupt'}:
                 return {'status': 'ok', 'job': store.transition_solve_job(job['job_id'], action)}
             if action in {'submit', 'retry'}:
-                if action == 'submit' and (store.verify_spec_snapshot_integrity().get('spec') or {}).get('figures'):
+                frozen = store.verify_spec_snapshot_integrity().get('spec') or {}
+                if 'udf' in frozen:
+                    denied = self._require_authorized_write(store, required_action='udf', tool_name=name)
+                    if denied:
+                        return denied
+                if frozen.get('execution') == 'regional_solve':
+                    denied = self._require_authorized_write(store, required_action='qualify', tool_name=name)
+                    if denied:
+                        return denied
+                if action == 'submit' and frozen.get('figures'):
                     denied = self._require_authorized_write(store, required_action='deliver', tool_name=name)
                     if denied:
                         return denied
@@ -886,7 +974,7 @@ class OmpMcpServer:
             spec_obj = integrity.get("spec")
             if not isinstance(spec_obj, dict):
                 return {"status": "ok", "overall_verdict": Verdict.UNKNOWN.value, "reason": "missing_spec_snapshot"}
-            if spec_obj.get('schema_version') == 2 and not args.get('observed_metrics'):
+            if (spec_obj.get('schema_version') == 2 or spec_obj.get('execution') == 'regional_solve') and not args.get('observed_metrics'):
                 return {'status': 'ok', **audit_run_flux(store, spec_obj)}
             return {"status": "ok", "source": "caller_supplied", "exploratory": True,
                     **reconcile_post_solve(spec_obj, dict(args.get("observed_metrics") or {}))}
@@ -931,7 +1019,7 @@ class OmpMcpServer:
             if not integrity['ok']:
                 return {'status':'error', 'error_code':'invalid_specification'}
             frozen = integrity['spec']
-            if frozen.get('schema_version') == 2:
+            if frozen.get('schema_version') == 2 or frozen.get('execution') == 'regional_solve':
                 if name == 'figure_render' and frozen.get('figures'):
                     from omp_platform.viz.solve_figures import render_solution
                     template = args.get('template', 'contour_2d')

@@ -1,17 +1,24 @@
 """Failure and transfer cases for the mesh handoff, without a license or local projects."""
+import json
 import math
 from pathlib import Path
 import tempfile
 import unittest
+from unittest.mock import Mock, patch
 
 import h5py
 import numpy as np
 
 from omp_platform.geometry.features import match_faces
 from omp_platform.meshing import evaluate_mesh_quality, measured_mesh_quality
-from omp_platform.meshing.binding import check_binding
-from omp_platform.meshing.feedback import design_boundary_layer, predict_mesh_resources
-from omp_platform.meshing.quality import native_gate
+from omp_platform.meshing.binding import check_binding, prior_budget_failure, selected_mesh, sizing_advice
+from omp_platform.meshing.refinement import _comparison_basis, resource_envelope
+from omp_platform.meshing.feedback import _wall_decision, _wall_measurements, design_boundary_layer, predict_mesh_resources
+from omp_platform.meshing.quality import native_gate, native_mesh_check
+from omp_platform.project import check_project, init_project, init_project_run, register_input_file
+from omp_platform.store import RunStore, sha256_file
+from pyfluent_mcp_compat.backends.meshing import capture_mesh_check
+from pyfluent_mcp_compat.server import OmpMcpServer
 from omp_platform.tx import compile_transaction_plan
 from omp_platform.tx.simulation_spec import normalize_project
 
@@ -26,6 +33,29 @@ class MeshContracts(unittest.TestCase):
         self.assertEqual(match_faces(faces[::-1],{'feed':dict(normal=normal,centroid_m=[1,0,0]),
                          'sleeve':dict(surface='Cylinder')})['bindings'],{'feed':'a','sleeve':'c'})
         self.assertFalse(match_faces(faces,{'feed':dict(normal=[0,1,0])})['bindings'])
+
+    def test_small_openings_require_explicit_face_disambiguation(self):
+        normal = [0., -1., 0.]
+        faces = [
+            dict(id='outer-wall', planar=True, area_m2=.047974867, outward_normal=normal,
+                 centroid_m=[.3, -.04, 0.]),
+            dict(id='small-port-a', planar=True, area_m2=1.2566e-5, outward_normal=normal,
+                 centroid_m=[.2, -.1, 0.]),
+            dict(id='small-port-b', planar=True, area_m2=1.2566e-5, outward_normal=normal,
+                 centroid_m=[.4, -.1, 0.]),
+        ]
+        ambiguous = match_faces(faces, {'side_port': {'normal': normal}})
+        self.assertEqual(ambiguous['status'], 'confirmation_required')
+        self.assertEqual(set(ambiguous['candidates']['side_port']),
+                         {'outer-wall', 'small-port-a', 'small-port-b'})
+        self.assertEqual(ambiguous['bindings'], {})
+
+        separated = match_faces(faces, {
+            'side_port_a': {'normal': normal, 'area_m2': 1.2566e-5, 'centroid_m': [.2, -.1, 0.]},
+            'side_port_b': {'normal': normal, 'area_m2': 1.2566e-5, 'centroid_m': [.4, -.1, 0.]},
+        })
+        self.assertEqual(separated['status'], 'matched')
+        self.assertEqual(separated['bindings'], {'side_port_a': 'small-port-a', 'side_port_b': 'small-port-b'})
 
     def test_disjoint_role_faces_are_summed_and_not_duplicated(self):
         faces=[dict(id=str(x),planar=True,area_m2=1.,centroid_m=[x,0,0],outward_normal=[0,1,0]) for x in (-1,1)]
@@ -63,6 +93,216 @@ class MeshContracts(unittest.TestCase):
                 normalize_project(dict(raw,mesh=dict(plan,**bad)))
         self.assertEqual(normalize_project(dict(raw,mesh=dict(plan,layers=8)))[1],physical)
 
+        # CAD units describe the mesher input, not the eventual solver mesh.
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            project = Path(init_project(root, 'duct-study')['project_dir'])
+            cad = root / 'part.stp'
+            cad.write_bytes(b'CAD registration fixture')
+            entry = register_input_file(project, cad)
+            raw['source'].update(coord_unit='mm', sha256=entry['sha256'])
+            spec_file = project / 'project.json'
+            spec_file.write_text(json.dumps(raw))
+            self.assertEqual(check_project(project)['route'], 'mesh_only')
+            raw['solution'] = dict(initialization='standard', stages=[dict(iterations=100)])
+            raw['physics']['operating_pressure_pa'] = 101325.
+            raw['boundaries']['feed']['velocity_m_s'] = 2.
+            raw['boundaries']['exit'] = dict(kind='pressure-outlet', zone='p2', gauge_pressure=dict(
+                value=0., unit='Pa', confirmed=True, origin='test'))
+            plan['selectors']['exit'] = [dict(normal=[-1, 0, 0])]
+            spec_file.write_text(json.dumps(raw))
+            self.assertEqual(check_project(project)['route'], 'mesh_then_solve')
+
+    check_text = 'minimum volume (m3): 1e-4\nminimum face area (m2): 1e-3\n Checking mesh.......\nDone.\n'
+
+    def test_mesh_check_drains_late_done_and_rejects_missing_or_invalid_tail(self):
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / 'check.trn'
+            for tail in ('Done.\n', '', 'Warning: face pairing\nDone.\n'):
+                with self.subTest(tail=tail), patch('pyfluent_mcp_compat.backends.meshing.Event') as event:
+                    session = Mock()
+                    stream = session.transcript
+                    session.settings.mesh.check.side_effect = lambda: path.write_text(self.check_text[:-6])
+
+                    def drain(timeout):
+                        self.assertGreater(timeout, 0)
+                        stream.stop.assert_not_called()
+                        with path.open('a') as out:
+                            out.write(tail)
+                        stream.register_callback.call_args.args[0](tail)
+                        return event.return_value.set.called
+
+                    event.return_value.wait.side_effect = drain
+                    if tail == 'Done.\n':
+                        self.assertEqual(capture_mesh_check(session, path)['minimum_volume'], 1e-4)
+                    else:
+                        reason = 'mesh_topology_corrupt' if tail else 'incomplete_native_mesh_report'
+                        with self.assertRaisesRegex(ValueError, reason):
+                            capture_mesh_check(session, path)
+                    stream.unregister_callback.assert_called_once_with(stream.register_callback.return_value)
+                    stream.stop.assert_called_once()
+
+    def test_native_centroid_correction_is_counted_without_masking_diagnostics(self):
+        info = 'Info: Used modified centroid in 46 cell(s) to prevent left-handed faces...\n'
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / 'check.trn'
+            path.write_text(self.check_text.replace('Done.', info + 'Done.'))
+            self.assertEqual(native_mesh_check(path)['modified_centroid_cells'], 46)
+            for suffix in ('', 'Info: other diagnostic\nDone.', 'Warning: skew\nDone.', info + 'Done.'):
+                path.write_text(self.check_text.replace('Done.', info + suffix))
+                with self.subTest(suffix=suffix), self.assertRaises(ValueError):
+                    native_mesh_check(path)
+
+    def test_topology_does_not_pass_from_quality_or_done_alone(self):
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / 'check.trn'
+            for text in ('Done.', self.check_text[:-6], self.check_text * 2, self.check_text + 'Warning: face pairing',
+                         self.check_text.replace('1e-4', '0'), self.check_text.replace('1e-3', 'NaN'),
+                         self.check_text.replace('Done', 'Error: invalid faces\nDone')):
+                path.write_text(text)
+                with self.subTest(text=text), self.assertRaises(ValueError):
+                    native_mesh_check(path)
+
+    def test_budget_advice_is_not_a_polyhedral_count(self):
+        recipe = dict(method='gmsh-hxt-bl-poly', max_size_m=.5, max_cells=4, layers=3)
+        cad = dict(volume_m3=1., roles={'skin': [{'area_m2': 1.}], 'exit': [{'area_m2': 2.}]})
+        kinds = {'skin': 'wall', 'exit': 'pressure-outlet'}
+        advice = sizing_advice(cad, recipe, kinds)
+        self.assertEqual(advice['uniform_cube_count'], 8)
+        self.assertEqual(advice['wall_prism_estimate'], 30)
+        self.assertIsNone(advice['final_cell_count'])
+        self.assertNotIn('wall_prism_estimate', sizing_advice(cad, dict(recipe, method='fluent-watertight-polyhexcore'), kinds))
+
+    def test_only_repeated_final_overrun_blocks_frozen_mesh(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            project = Path(init_project(Path(tmp), 'mesh-history')['project_dir'])
+            store = RunStore(init_project_run(project, decision='test mesh admission')['run_dir'])
+            params = dict(recipe=dict(method='gmsh-hxt-bl-poly', max_cells=500, max_size_m=.02), cad=dict(volume_m3=.01))
+            request = dict(patch={'build_mesh': True}, snapshot_sha256='same', context=dict(host=dict(profile_sha256='host')),
+                           compiled_ops=[dict(op_type='build_mesh', params=params)])
+            for detail in ('gmsh_failed:cell_budget_exceeded', 'cell_budget_exceeded'):
+                tx, _ = store.begin_transaction(layer='mesh', idempotency_key=detail, preview_sha256='test', request=request)
+                store.finalize_transaction(tx_id=tx['tx_id'], status='rolled_back',
+                                           error=dict(stage='mesh', detail=detail, final_cell_count=630))
+                prior = prior_budget_failure(store, 'same', 'host')
+                if detail.startswith('gmsh_failed'):
+                    self.assertIsNone(prior)
+                else:
+                    self.assertEqual(prior['tx_id'], tx['tx_id'])
+                    self.assertEqual((prior['final_cell_count'], prior['max_cells']), (630, 500))
+            self.assertIsNone(prior_budget_failure(store, 'different', 'host'))
+            self.assertIsNone(prior_budget_failure(store, 'same', 'new-host'))
+
+    def test_committed_mesh_and_native_ranges_are_bound_together(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            project = Path(init_project(root, 'import-study')['project_dir'])
+            source = root / 'volume.msh'
+            source.write_bytes(b'mesh input')
+            entry = register_input_file(project, source)
+            method = 'external-mesh-import'
+            raw = dict(schema_version=2, confirmed=True, origin='test',
+                       resources=dict(max_cores=1, max_ram_gb=1., max_wall_seconds=60, min_free_disk_gb=1.),
+                       physics=dict(time_mode='steady', solver='pressure-based', turbulence='laminar', energy=False),
+                       regions={'flow': 'gas'}, materials={'gas': dict(name='air', density_kg_m3=1., viscosity_pa_s=.001)},
+                       characteristic_length=dict(value=1., unit='m', confirmed=True, origin='test'),
+                       acceptance=dict(mass_balance_rel_tol=.001), boundaries={'shell': dict(kind='wall', zone='skin')},
+                       mesh=dict(method=method, profile='laminar-channel', max_cells=1000, producer_tool='test', topology='hex'),
+                       source=dict(kind='mesh', dimension=3, rel_path=entry['rel_path'], coord_unit='m', sha256=entry['sha256']))
+            raw['source']['cell_count'] = 1001
+            with self.assertRaisesRegex(ValueError, 'source.cell_count=1001 exceeds mesh.max_cells=1000'):
+                normalize_project(raw)
+            raw['source']['cell_count'] = 1
+            (project / 'project.json').write_text(json.dumps(raw))
+            run = init_project_run(project, decision='inspect registered mesh')
+            store = RunStore(run['run_dir'])
+            server = OmpMcpServer(backend_mode='fake', allowed_roots=[root])
+            args = {'run_dir': run['run_dir']}
+            for key, data in [('empty', None), ('metadata', {'description': 'mesh_rel_path'})]:
+                other, _ = store.begin_transaction(layer='mesh', idempotency_key=key, preview_sha256='test', request={})
+                store.finalize_transaction(tx_id=other['tx_id'], status='committed', readback=data)
+            self.assertEqual(server.call_tool('mesh_audit', args)['handoff']['verdict'], 'UNKNOWN')
+            tx, _ = store.begin_transaction(layer='mesh', idempotency_key='mesh-1', preview_sha256='test', request={})
+            folder = store.run_dir / 'setup' / 'mesh' / method / tx['tx_id']
+            folder.mkdir(parents=True)
+            volume, report, ranges = (folder / name for name in ('volume.cas.h5', 'native-quality.trn', 'ranges.json'))
+            volume.write_bytes(b'volume')
+            check = folder / 'native-check.trn'
+            check.write_text(self.check_text)
+            report.write_bytes(b'Minimum Orthogonal Quality = 0.5\nMaximum Aspect Ratio = 2')
+            ranges.write_text(json.dumps({'orthogonal-quality': [.5, 1], 'aspect-ratio': [1, 2], 'cell-equiangle-skew': [0, .4]}))
+            quality = dict(metrics=dict(min_cell_volume=.1, min_orthogonal_quality=.5, max_skewness=.4, max_aspect_ratio=2),
+                           cell_types=[4], native_report_sha256=sha256_file(report), native_ranges_sha256=sha256_file(ranges))
+            quality['native_check_sha256'] = sha256_file(check)
+            receipt = dict(tx_id=tx['tx_id'], method=method, mesh_rel_path=volume.relative_to(store.run_dir).as_posix(),
+                           input_sha256=entry['sha256'], mesh_sha256=sha256_file(volume), cell_count=1,
+                           quality=quality, boundary_areas={'skin': 1.}, native_check=native_mesh_check(check),
+                           topology=dict(cell_zones=['flow'], boundary_zones={'skin': 'wall'}))
+            receipt.update(elapsed_s=2., disk_bytes=200, peak_sampled_rss_bytes=500,
+                           signature=dict(profile_sha256='a', topology='hex', equations=raw['physics'],
+                                          species=[], precision='double', cores=1))
+            store.finalize_transaction(tx_id=tx['tx_id'], status='committed', readback=receipt, boundary_areas={'skin': 1.})
+            spec = store.verify_spec_snapshot_integrity()['spec']
+            self.assertEqual(selected_mesh(store, spec)[0], volume)
+            envelope = resource_envelope([store.run_dir], 3, stage='mesh')
+            self.assertEqual(envelope['observed_rate_envelope']['disk_bytes'], [600., 600.])
+            self.assertEqual(envelope['signature']['method'], 'external-mesh-import')
+            handoff = server.call_tool('mesh_audit', args)['handoff']
+            self.assertEqual(handoff['verdict'], 'EVIDENCE-COMPLETE')
+            over = dict(spec, mesh=dict(spec['mesh'], max_cells=0))
+            with self.assertRaisesRegex(ValueError, 'cell_budget_exceeded'):
+                selected_mesh(store, over)
+            self.assertEqual(handoff['quality_gate']['profile'], 'laminar-channel')
+            self.assertEqual(server.call_tool('mesh_audit', dict(args, profile='external-aero-bl'))['error_code'],
+                             'mesh_profile_mismatch')
+            legacy = RunStore(init_project_run(project, run_id='legacy', decision='old receipt')['run_dir'])
+            old, _ = legacy.begin_transaction(layer='mesh', idempotency_key='old', preview_sha256='test', request={})
+            old_volume = legacy.run_dir / 'setup' / 'mesh' / method / old['tx_id'] / volume.name
+            old_volume.parent.mkdir(parents=True)
+            old_volume.write_bytes(volume.read_bytes())
+            (old_volume.parent / report.name).write_bytes(report.read_bytes())
+            old_quality = {k: v for k, v in quality.items() if k != 'native_ranges_sha256'}
+            old_receipt = dict(receipt, tx_id=old['tx_id'], quality=old_quality,
+                               mesh_rel_path=old_volume.relative_to(legacy.run_dir).as_posix())
+            legacy.finalize_transaction(tx_id=old['tx_id'], status='committed', readback=old_receipt,
+                                        boundary_areas=receipt['boundary_areas'])
+            missing = server.call_tool('mesh_audit', {'run_dir': str(legacy.run_dir)})['handoff']
+            self.assertEqual(missing['verdict'], 'UNKNOWN')
+            self.assertIn('native_ranges_sha256', missing['reason'])
+            with self.assertRaisesRegex(ValueError, 'native_quality_revalidation_required'):
+                selected_mesh(legacy, spec)
+            check.write_text(self.check_text + 'Warning: broken mesh')
+            self.assertEqual(server.call_tool('mesh_audit', args)['handoff']['verdict'], 'BLOCKED')
+            check.unlink()
+            self.assertEqual(server.call_tool('mesh_audit', args)['handoff']['verdict'], 'UNKNOWN')
+            check.write_text(self.check_text)
+            ranges.write_text('{}')
+            with self.assertRaisesRegex(ValueError, 'native_quality_changed'):
+                resource_envelope([store.run_dir], 3, stage='mesh')
+            self.assertEqual(server.call_tool('mesh_audit', args)['handoff']['verdict'], 'BLOCKED')
+            with self.assertRaisesRegex(ValueError, 'native_quality_changed'):
+                selected_mesh(store, spec)
+            ranges.unlink()
+            self.assertEqual(server.call_tool('mesh_audit', args)['handoff']['verdict'], 'UNKNOWN')
+            with self.assertRaisesRegex(ValueError, 'mesh_evidence_unavailable'):
+                selected_mesh(store, spec)
+            extra, _ = store.begin_transaction(layer='mesh', idempotency_key='duplicate', preview_sha256='test', request={})
+            store.finalize_transaction(tx_id=extra['tx_id'], status='committed', readback=dict(receipt, tx_id=extra['tx_id']))
+            self.assertEqual(server.call_tool('mesh_audit', args)['handoff']['reason'], 'one_committed_mesh_required')
+
+    def test_impossible_quality_readings_never_qualify(self):
+        metrics = dict(min_cell_volume=1., min_orthogonal_quality=.6, max_skewness=.3, max_aspect_ratio=1.)
+        for key, value in (('min_orthogonal_quality', 1.1), ('max_skewness', -.1),
+                           ('max_aspect_ratio', .5), ('max_skewness', float('nan'))):
+            with self.subTest(metric=key, value=value):
+                gate = evaluate_mesh_quality({**metrics, key: value}, profile='laminar-channel')
+                self.assertEqual(gate['overall_verdict'], 'UNKNOWN')
+                self.assertEqual(gate['invalid_metrics'], [key])
+                json.dumps(gate, allow_nan=False)
+        metrics.pop('max_aspect_ratio')
+        self.assertEqual(evaluate_mesh_quality(metrics, profile='laminar-channel')['missing_metrics'], ['max_aspect_ratio'])
+        self.assertEqual(evaluate_mesh_quality(metrics)['missing_metrics'], [])
+
     def test_missing_and_negative_volumes_and_zero_poly_angle(self):
         metrics=dict(min_orthogonal_quality=.12,max_skewness=0.)
         self.assertEqual(evaluate_mesh_quality(metrics)['overall_verdict'],'UNKNOWN')
@@ -89,13 +329,63 @@ class MeshContracts(unittest.TestCase):
                 g['nodes']=[1,2,3,1,4,2,2,4,3,3,4,1]
             q=measured_mesh_quality(p,max_cells=1)
             self.assertAlmostEqual(q['volume_m3'],1/6)
+            self.assertEqual(q['evidence_source'], 'offline_cff')
+            self.assertEqual(q['quality_gate']['missing_metrics'], ['min_orthogonal_quality', 'max_skewness'])
             self.assertEqual(q['quality_gate']['overall_verdict'],'UNKNOWN')
-            with self.assertRaisesRegex(ValueError,'cell_budget'):
+            with self.assertRaisesRegex(ValueError,'cell_budget') as failure:
                 measured_mesh_quality(p,max_cells=0)
+            self.assertEqual((failure.exception.measured, failure.exception.limit), (1, 0))
             with h5py.File(p,'r+') as f:
                 ds=f['meshes/1/faces/nodes/1/nodes']
                 ds[:]=ds[:][::-1]
             self.assertEqual(measured_mesh_quality(p)['quality_gate']['overall_verdict'],'BLOCKED')
+
+    def test_shared_height_uses_worst_bound_wall_across_shards(self):
+        spec = dict(bindings={'blade': {'zone': 'outer'}, 'hub': {'zone': 'inner'}},
+                    boundaries={r: {'kind': 'wall'} for r in ('hub', 'blade')})
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            with h5py.File(root/'final.cas.h5', 'w') as f:
+                mesh = f.create_group('meshes/1')
+                mesh.attrs['faceCount'] = 5
+                topo = mesh.create_group('faces/zoneTopology')
+                topo['name'] = [b'outer;entry;inner']
+                topo['minId'], topo['maxId'] = [4, 3, 1], [5, 3, 2]
+                topo['zoneType'], topo['c1'] = [3, 10, 3], [0, 0, 0]
+            with h5py.File(root/'final.dat.h5', 'w') as f:
+                group = f.create_group('results/1/phase-1/faces/SV_WALL_YPLUS')
+                group.create_dataset('1', data=[3., 3.]).attrs.update(minId=4, maxId=5)
+                group.create_dataset('2', data=[.6, .8]).attrs.update(minId=1, maxId=2)
+            walls = _wall_measurements(root, spec, 2., {}, .003)
+            self.assertEqual(walls['hub']['status'], 'hold')
+            self.assertEqual(walls['blade']['audit']['summary']['p95'], 3.)
+            change = _wall_decision(walls, 40, 1, 100, .003)
+            self.assertEqual(change['decision'], 'refine')
+            self.assertAlmostEqual(change['proposed_height_m'], .002)
+            self.assertEqual(_wall_decision(walls, 40, 0, 100, .003)['reason'], 'no_remaining_remesh_budget')
+            self.assertEqual(_wall_decision(walls, 40, 1, 40, .003)['reason'], 'cell_limit_reached')
+            with h5py.File(root/'final.dat.h5', 'r+') as f:
+                f['results/1/phase-1/faces/SV_WALL_YPLUS/2'][0] = np.nan
+            invalid = _wall_measurements(root, spec, 2., {}, .003)
+            self.assertEqual(_wall_decision(invalid, 40, 1, 100, .003)['reason'], 'missing_or_invalid_wall_data')
+
+    def test_no_change_does_not_require_a_remesh_budget(self):
+        walls = {'insulated': {'status': 'hold', 'height_factor': 1.}}
+        result = _wall_decision(walls, 100, 0, 100, .002)
+        self.assertEqual(result['status'], 'advisory')
+        self.assertEqual(result['decision'], 'hold')
+        self.assertFalse(result['requires_new_run'])
+
+    def test_comparison_distinguishes_geometry_from_layer_size(self):
+        spec = dict(source=dict(dimension=3, kind='step', sha256='a'*64, coord_unit='mm'),
+                    mesh=dict(first_height_m=.001, selectors={'exit': [{'id': 'a'}]}),
+                    solution={'initialization': 'hybrid'}, physics={}, boundaries={}, fluid={}, bindings={},
+                    regions={}, operating_point={}, tolerances={})
+        basis = _comparison_basis(spec)
+        self.assertEqual(basis, _comparison_basis(dict(spec, mesh=dict(spec['mesh'], first_height_m=.0005))))
+        self.assertNotEqual(basis, _comparison_basis(dict(spec, source=dict(spec['source'], sha256='b'*64))))
+        self.assertNotEqual(basis, _comparison_basis(dict(spec, mesh=dict(spec['mesh'], selectors={'exit': [{'id': 'b'}]}))))
+        self.assertNotEqual(basis, _comparison_basis(dict(spec, solution={'initialization': 'standard'})))
 
     def test_clearance_and_unmatched_history(self):
         design=dict(length_m=1.,density_kg_m3=1.,viscosity_pa_s=1e-5,velocity_m_s=1.,target_yplus=1.,

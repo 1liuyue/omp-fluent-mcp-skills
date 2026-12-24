@@ -1,12 +1,41 @@
 """Independent 3D CFF checks, in SI. Metrics use explicit face loops, not Fluent GUI labels."""
+import re
+
 import h5py
 import numpy as np
 from scipy.sparse import coo_matrix
 from scipy.sparse.csgraph import connected_components
 
-from .h5_audit import evaluate_mesh_quality
+from .h5_audit import _is_finite, evaluate_mesh_quality
 from ..post.cff_pair import _scalar
 from ..post.connectivity import face_topology
+
+
+def native_mesh_check(path):
+    """Require one complete Fluent check, positive measures and no native diagnostics."""
+    text = path.read_bytes().decode('ascii', errors='replace')
+    if re.search(r'\b(?:errors?|warnings?|fail(?:ed|ure)?|negative|invalid|degenerate|nan|inf)\b', text, re.I):
+        raise ValueError('mesh_topology_corrupt')
+    # SP0 can report its polyhedral centroid correction between progress dots.
+    # Accept only this exact informational line, not arbitrary diagnostics.
+    checks = list(re.finditer(
+        r'^\s*Checking mesh\.*\s*'
+        r'(?:Info: Used modified centroid in (\d+) cell\(s\) to prevent left-handed faces\.*\s*)?'
+        r'Done\.\s*$', text, re.I | re.M))
+    if len(checks) != 1 or text.lower().count('checking mesh') != 1:
+        raise ValueError('incomplete_native_mesh_check')
+    measures = {}
+    if checks[0][1] is not None:
+        measures['modified_centroid_cells'] = int(checks[0][1])
+    for label, key in (('volume', 'minimum_volume'), ('face area', 'minimum_face_area')):
+        values = re.findall(rf'^\s*minimum {label}\s*\([^)]+\):\s*(\S+)', text[:checks[0].start()], re.I | re.M)
+        if len(values) != 1:
+            raise ValueError('missing_native_check:' + key)
+        value = float(values[0])
+        if not _is_finite(value) or value <= 0:
+            raise ValueError('mesh_topology_corrupt')
+        measures[key] = value
+    return measures
 
 
 def _length(v):
@@ -21,13 +50,20 @@ def _cos(a, b):
     return np.clip(_dot(a, b)/(_length(a)*_length(b)), -1., 1.)
 
 
+class CellBudgetExceeded(ValueError):
+    def __init__(self, measured, limit):
+        super().__init__('cell_budget_exceeded')
+        self.measured = int(measured)
+        self.limit = limit
+
+
 def measured_mesh_quality(case_path, *, profile='internal-steady-rans', max_cells=None):
     """Face-based orthogonality, projected face skew, aspect and signed pyramid volumes."""
     with h5py.File(case_path, 'r') as handle, np.errstate(invalid='raise', divide='raise'):
         mesh = handle['meshes/1']
         n = _scalar(mesh.attrs['cellCount'])
         if max_cells is not None and n > max_cells:
-            raise ValueError('cell_budget_exceeded')
+            raise CellBudgetExceeded(n, max_cells)
         if _scalar(mesh.attrs['dimension']) != 3:
             raise ValueError('expected a 3D volume mesh')
         points,faces,spans,owner,other = face_topology(mesh)
@@ -86,7 +122,7 @@ def measured_mesh_quality(case_path, *, profile='internal-steady-rans', max_cell
             return dict(metrics=metrics,cell_types=sorted(types),cell_count=n,components=components,
                         non_positive_cell_count=int((vol<=0).sum()),volume_m3=float(vol.sum()),zones={},
                         worst=dict(min_cell_volume=dict(cell_id=idx+1,center_m=center[idx].tolist())),
-                        quality_gate=evaluate_mesh_quality(metrics,profile=profile))
+                        evidence_source='offline_cff', quality_gate=evaluate_mesh_quality(metrics,profile=profile))
         alignment = _cos(normal,radial)
         d = center[other[inner]]-center[owner[inner]]
         dual = _cos(area_vec[inner],d)
@@ -126,7 +162,8 @@ def measured_mesh_quality(case_path, *, profile='internal-steady-rans', max_cell
                                adjacent_depth_median_m=float(np.median(distances)))
         return dict(metrics=metrics,cell_types=sorted(types),cell_count=n,volume_m3=float(vol.sum()),components=components,
                     bbox_m=[points.min(0).tolist(),points.max(0).tolist()], non_positive_cell_count=int((vol<=0).sum()),
-                    quality_gate=evaluate_mesh_quality(metrics,profile=profile),zones=zones,worst=worst,
+                    evidence_source='offline_cff', quality_gate=evaluate_mesh_quality(metrics,profile=profile),
+                    zones=zones,worst=worst,
                     definitions='CFF: signed volume, face/cell cosine, dual offset / face radius, radial aspect')
 
 
@@ -136,9 +173,11 @@ def native_gate(metrics, profile, *, polyhedra):
     if polyhedra:
         oq = values.get('min_orthogonal_quality')
         angle = values.get('max_skewness')
-        if oq is None or angle is None or not 0<=angle<=1 or not 0<=oq<=1:
+        if not _is_finite(oq) or not _is_finite(angle) or not 0<=angle<=1 or not 0<=oq<=1:
             raise ValueError('invalid_poly_quality')
         values['max_skewness'] = max(1-oq,angle)
     gate = evaluate_mesh_quality(values,profile=profile)
     gate['skewness_basis'] = 'max(orthoskew, nonpoly equiangle)' if polyhedra else 'equiangle'
+    for check in gate['checks']:
+        check['source'] = 'offline_cff' if check['metric'] == 'min_cell_volume' else 'fluent_native'
     return gate

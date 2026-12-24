@@ -73,6 +73,12 @@ $build = Read-Host '本机 24.2.0 SP0 的真实 Build ID'
 & $cli profile verify
 ```
 
+`profile verify` 默认仅裁决锁是否一致。`operation_evidence.verified` 按维度和操作列出实机 Run，空表不代表可求解。验收时用 `& $cli profile verify --require-operation 2:load_mesh --require-operation 3:verify_species` 指定实际所需操作；缺一项即返回非零。相同配置重复生成不改锁；锁、Build 或客户端改变后须重新实测，不能改写旧回执的哈希。
+
+**多区域资格与普通操作分开核验。** `& $cli profile regress <Run路径> [其他Run路径...]` 只读回放已登记独立参考值的终解，不启动 Fluent。加 `--publish` 仅在本批全部通过时合并登记；空列表不允许发布。`& $cli profile regress` 重新检查全部已登记组合，失败或没有证据均返回非零。用 `& $cli profile verify --require-regional <完整signature>` 要求指定组合，可重复，并可与 `--require-operation` 并用。
+
+`api_discover(capabilities=true, dimension=3, query="regional")` 的 `regional_qualifications.scopes` 列出当前可回放的实测范围与 Run ID。`operations` 仍描述通用操作，不因个别基准通过而扩大授权或覆盖范围。相同组合不等于任意几何都已验证。索引 `regional-evidence.json` 只保存本机路径、维度和回放摘要，不替代台账；移走原始 Run、改动终解或丢失原生质量报告会使对应资格失效。换主机或锁漂移后，先归档旧索引，再用新实测 Run 重新登记，不改写旧回执。
+
 如需写入本机用户配置（默认 `%APPDATA%\omp-fluent\config.toml`），可先用 `& $cli config --dry-run --ansys-root $env:AWP_ROOT242` 预览，按需补充 `--freecad-exe` 与 `--pvpython` 路径。
 
 </details>

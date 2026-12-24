@@ -49,7 +49,7 @@ def check_budget(root, limits, elapsed, *, admission=False):
             except psutil.NoSuchProcess:
                 continue
         if rss > cap * 1e9:
-            raise RunStoreError('memory_budget_exceeded')
+            raise RunStoreError(f'memory_budget_exceeded: sampled_rss_bytes={rss}, limit_bytes={int(cap * 1e9)}')
     return rss, free
 
 

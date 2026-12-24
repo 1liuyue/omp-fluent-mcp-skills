@@ -3,26 +3,38 @@ from __future__ import annotations
 
 import json
 import re
+from contextlib import contextmanager
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
+from pydantic import ValidationError
+
 from omp_platform.security import PathSecurityError, atomic_copy_file, atomic_write_text, resolve_confined_path
 from omp_platform.store import RunStore, sha256_file
 from omp_platform.tx import freeze_spec_snapshot
+from omp_platform.tx.case_spec_ir import UnsupportedRoute, regional_execution_issue
+from omp_platform.tx.spec_compiler import SourceBindingError, prepare_spec_snapshot
 from omp_platform.verdicts import MECHANICAL_MAX_VERDICT, Verdict
 
 _SLUG_RE = re.compile(r"^[a-z0-9][a-z0-9_-]{1,62}$")
 _RUN_ID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$")
-_INPUT_CATEGORIES = frozenset({"drawings", "geometry", "prompts", "reference"})
+_INPUT_CATEGORIES = frozenset({"drawings", "geometry", "prompts", "reference", "udf"})
 
 
 class ProjectError(RuntimeError):
     """Structured error raised when a project invariant or gate is violated."""
 
-    def __init__(self, code: str, message: str) -> None:
+    def __init__(self, code: str, message: str, *, issues: list[dict[str, str]] | None = None) -> None:
         super().__init__(message)
         self.code = code
+        self.issues = issues
+
+    def as_dict(self) -> dict[str, Any]:
+        result = {'status': 'error', 'error_code': self.code, 'message': str(self)}
+        if self.issues:
+            result['issues'] = self.issues
+        return result
 
 
 def _utc_now() -> str:
@@ -47,7 +59,10 @@ def _load_input_manifest(project_dir: Path) -> dict[str, Any]:
     manifest_path = project_dir / "inputs" / "input_manifest.json"
     if not manifest_path.is_file():
         return {"schema_version": 1, "entries": []}
-    data = json.loads(manifest_path.read_text(encoding="utf-8"))
+    try:
+        data = json.loads(manifest_path.read_text(encoding="utf-8"))
+    except ValueError as exc:
+        raise ProjectError('corrupt_input_manifest', 'Invalid input_manifest.json') from exc
     if not isinstance(data, dict) or not isinstance(data.get("entries"), list):
         raise ProjectError("corrupt_input_manifest", f"Invalid input_manifest.json in {project_dir}")
     return data
@@ -388,6 +403,63 @@ def _manifest_digest(project: Path) -> str:
     return digest
 
 
+def _project_inputs(project: Path) -> tuple[Path, str]:
+    source = resolve_confined_path(project / 'project.json', [project])
+    if not source.is_file():
+        raise ProjectError('project_spec_missing', 'Project requires project.json')
+    return source, _manifest_digest(project)
+
+
+@contextmanager
+def _project_diagnostics():
+    """Keep errors identical for offline inspection and actual project creation."""
+    try:
+        yield
+    except UnsupportedRoute as exc:
+        raise ProjectError('unsupported_route', str(exc), issues=exc.issues) from exc
+    except SourceBindingError as exc:
+        raise ProjectError('source_not_registered', str(exc)) from exc
+    except ValidationError as exc:
+        issues = [dict(field='.'.join(map(str, e['loc'])), code=e['type'], message=e['msg'])
+                  for e in exc.errors(include_input=False, include_url=False, include_context=False)]
+        raise ProjectError('invalid_specification', 'Invalid project specification', issues=issues) from exc
+    except PathSecurityError as exc:
+        raise ProjectError('path_security_error', str(exc)) from exc
+    except (ValueError, OverflowError) as exc:
+        raise ProjectError('invalid_specification', str(exc)) from exc
+    except OSError as exc:
+        raise ProjectError('project_io_error', str(exc)) from exc
+
+
+def _regional_scope(spec: dict) -> dict:
+    if spec.get('schema_version') != 3:
+        return {}
+    counts = {key: len(spec[key]) for key in ('materials', 'regions', 'interfaces', 'boundaries', 'sources', 'metrics')}
+    if spec.get('execution') in ('regional_setup', 'regional_solve'):
+        return dict(route=spec['execution'], live_execution=Verdict.UNKNOWN.value, counts=counts,
+                    required_actions=['solve', 'qualify'] + (['udf'] if 'udf' in spec else []),
+                    solve_enabled=spec['execution'] == 'regional_solve')
+    return dict(route='spec_only', live_execution=Verdict.BLOCKED.value, issues=[regional_execution_issue()], counts=counts)
+
+
+def check_project(project_dir: str | Path) -> dict[str, Any]:
+    """Inspect baseline freeze eligibility only. No Run, grant or live capability claim."""
+    with _project_diagnostics():
+        source, digest = _project_inputs(Path(project_dir).resolve())
+        snapshot = prepare_spec_snapshot(source, input_manifest_sha256=digest)
+    spec = snapshot['spec']
+    route = 'legacy'
+    if spec.get('schema_version') == 2:
+        solve = spec.get('solution') is not None
+        if 'mesh' in spec:
+            route = 'mesh_then_solve' if solve else 'mesh_only'
+        else:
+            route = 'solve' if solve else 'load_only'
+    scope = _regional_scope(spec) or dict(route=route, live_execution=Verdict.UNKNOWN.value)
+    return dict(status='ok', scope='baseline_freeze', **scope, spec_sha256=snapshot['spec_sha256'],
+                physical_sha256=snapshot['physical_sha256'], input_manifest_sha256=digest)
+
+
 def verify_live_project(store: RunStore, integrity: dict[str, Any]) -> None:
     """Live writes require a project-bound, intact snapshot, even after a restart."""
     root = store.run_dir.parent.parent
@@ -398,6 +470,11 @@ def verify_live_project(store: RunStore, integrity: dict[str, Any]) -> None:
             or not store.get_kv("spec_snapshot_sha256")
             or not store.get_run_meta(flush_projections=False)["spec_sha256"]):
         raise ProjectError("project_spec_required", "Create a project run with frozen inputs before live writes")
+    if integrity['spec'].get('schema_version') == 3:
+        from omp_platform.tx.regional_setup import setup_issues
+        issues = setup_issues(integrity['spec'])
+        if issues:
+            raise ProjectError('unsupported_route', issues[0]['message'], issues=issues)
     source = resolve_confined_path(root / "project.json", [root])
     if not source.is_file() or sha256_file(source) != integrity["spec_sha256"]:
         raise ProjectError("spec_drift", "Project specification changed; create a new run")
@@ -430,10 +507,8 @@ def init_project_run(
     run_dir = resolve_confined_path(runs_root / rid, [proj])
     if run_dir.exists() and (not run_dir.is_dir() or any(run_dir.iterdir())):
         raise ProjectError("run_exists", f"Project run directory must be empty: {run_dir}")
-    project_json = resolve_confined_path(proj / "project.json", [proj])
-    if not project_json.is_file():
-        raise ProjectError("project_spec_missing", "Project requires project.json")
-    manifest_digest = _manifest_digest(proj)
+    with _project_diagnostics():
+        project_json, manifest_digest = _project_inputs(proj)
     if not from_parent and (parent_checkpoint_rel or parent_checkpoint_sha256):
         raise ProjectError("parent_required", "A checkpoint requires a parent run")
 
@@ -470,8 +545,9 @@ def init_project_run(
     if study_point and (derivation or study_point.get('parent_id') != parent_run_id or
                         study_point.get('data_sha256') != parent_ckpt_sha256):
         raise ProjectError('study_parent_mismatch', 'Design point and parent evidence disagree')
-    snap = freeze_spec_snapshot(project_json,run_dir,input_manifest_sha256=manifest_digest,
-                                mesh_derivation=derivation, study_point=study_point)
+    with _project_diagnostics():
+        snap = freeze_spec_snapshot(project_json, run_dir, input_manifest_sha256=manifest_digest,
+                                    mesh_derivation=derivation, study_point=study_point)
     store = RunStore(run_dir)
     meta = store.init_run(
         decision=decision,
@@ -490,6 +566,7 @@ def init_project_run(
         "parent_checkpoint_rel": parent_ckpt_used,
         "project_bound": True,
         "physical_sha256": snap["physical_sha256"],
+        **_regional_scope(snap['spec']),
         "runs_index": str(index_path),
     }
 

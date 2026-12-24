@@ -90,7 +90,7 @@ def _render_sections(store: RunStore, *, exclude_self_report: bool = False) -> t
     spec = integrity.get('spec') or {}
     if store.get_kv('spec_snapshot_sha256') and not integrity['ok']:
         overall = Verdict.BLOCKED
-    elif spec.get('schema_version') == 2 and spec.get('solution'):
+    elif spec.get('schema_version') in (2, 3) and spec.get('solution'):
         from .solve_evidence import evidence_check
         evidence = evidence_check(store, spec)
         if overall != Verdict.BLOCKED and evidence['verdict'] in ('BLOCKED', 'FAIL'):
@@ -109,6 +109,23 @@ def _render_sections(store: RunStore, *, exclude_self_report: bool = False) -> t
             rows.append(f"- {zone}: incoming {sample['incoming_kg_s']:.9g}, outgoing {sample['outgoing_kg_s']:.9g} kg/s")
         for zone, sample in evidence.get('thermal', {}).items():
             rows.append(f"- {zone}: heat into domain {sample['heat_rate_w']:.9g} W; mass-weighted temperature {sample.get('temperature_k', 'N/A')} K")
+        if 'regional' in evidence:
+            regional = evidence['regional']
+            for role, region in regional['regions'].items():
+                rows.append(f"- {role}: temperature min/volume average/max [K] {region['min_k']:.9g} / "
+                            f"{region['volume_average_k']:.9g} / {region['max_k']:.9g}; volume {region['volume_m3']:.9g} m³; "
+                            f"source {regional['source_power_w'][role]:.9g} W; net {regional['regional_net_w'][role]:.9g} W")
+            for role, pair in regional['interfaces'].items():
+                rows.append(f"- {role}: heat into A/B [W] {pair['into_a_w']:.9g} / {pair['into_b_w']:.9g}; "
+                            f"sum {pair['imbalance_w']:.9g} W")
+            rows.append(f"- External heat plus volume sources: {regional['global_net_w']:.9g} W")
+            for name, value in regional['observables'].items():
+                if name in spec['metrics']:
+                    metric = spec['metrics'][name]
+                    rows.append(f"- {name} ({metric['role']}, {metric['reduction']}, {metric['field']}): {value:.9g}")
+                else:
+                    metric = spec['engineering']['derived'][name]
+                    rows.append(f"- {name} (`{metric['expression']}`): {value:.9g} {metric['unit']}")
         if 'temperature_rise_k' in evidence:
             rows.append(f"- Bulk temperature rise: {evidence['temperature_rise_k']:.8g} K")
         if evidence.get('figures'):

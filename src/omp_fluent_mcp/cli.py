@@ -18,6 +18,7 @@ from omp_platform.project import (
     ArtifactView,
     CleanupError,
     ProjectError,
+    check_project,
     cleanup_run,
     init_project,
     init_project_run,
@@ -174,11 +175,21 @@ def build_parser() -> argparse.ArgumentParser:
     features.add_argument('--config-path', type=Path)
     feedback = sub.add_parser('mesh-feedback', help='Read-only low-Re first-layer advice from verified wall fields.')
     feedback.add_argument('run_dir', type=Path)
-    feedback.add_argument('--target-p95', type=float, required=True)
-    feedback.add_argument('--heights', type=Path, help='JSON object mapping wall roles to first heights in metres')
-    feedback.add_argument('--remaining-attempts', type=int, required=True)
-    feedback.add_argument('--max-cells', type=int, required=True)
+    feedback.add_argument('--target-p95', type=float, help='Advisory override; defaults to the frozen mesh target')
+    feedback.add_argument('--heights', type=Path, metavar='JSON_FILE', help='File mapping wall roles to first heights in metres')
+    feedback.add_argument('--remaining-attempts', type=int, help='Optional tighter remesh budget')
+    feedback.add_argument('--max-cells', type=int, help='Optional tighter cell budget')
 
+    regional = sub.add_parser('mesh-regional', help='Inspect a multi-solid STEP or prepare a new v3 mesh project offline')
+    regional.add_argument('project_dir', type=Path)
+    regional.add_argument('--inspect', action='store_true', help='List OCC volumes and shared faces in SI')
+    regional.add_argument('--recipe', type=Path, help='Regional selectors and tetrahedron limits (JSON)')
+    regional.add_argument('--child', help='New sibling project slug, never an existing directory')
+    planar = sub.add_parser('mesh-planar', help='Generate and register a new SI planar v3 project offline')
+    planar.add_argument('--recipe', type=Path, required=True)
+    planar.add_argument('--project', type=Path, required=True, help='v3 intent without source or udf')
+    planar.add_argument('--prompt', type=Path, required=True)
+    planar.add_argument('--output', type=Path, required=True, help='New project directory')
     mesh = sub.add_parser('mesh-build', help='Preview or submit the frozen mesh transaction')
     mesh.add_argument('run_dir',type=Path)
     mesh.add_argument('--preview-sha256')
@@ -194,6 +205,7 @@ def build_parser() -> argparse.ArgumentParser:
     estimate = sub.add_parser('mesh-estimate',help='Observed same-host resource envelope')
     estimate.add_argument('runs',nargs='+',type=Path)
     estimate.add_argument('--cells',type=int,required=True)
+    estimate.add_argument('--stage', choices=('mesh', 'solve'), default='solve', help='Use only measurements of this stage.')
     layers = sub.add_parser('mesh-layers',help='Design bounded prism stack from SI flow scales')
     layers.add_argument('config',type=Path)
 
@@ -234,8 +246,31 @@ def build_parser() -> argparse.ArgumentParser:
     )
     p_reg.add_argument("project_dir", type=Path)
     p_reg.add_argument("--file", required=True, type=Path, dest="src_file")
-    p_reg.add_argument("--category", choices=["geometry", "drawings", "prompts", "reference"], default="prompts")
+    p_reg.add_argument("--category", choices=["geometry", "drawings", "prompts", "reference", "udf"], default="prompts")
+    udf = sub.add_parser('udf-source', help='Probe the SP0 compiler or emit a deterministic source and its declaration')
+    udf.add_argument('--project', type=Path, help='Unfrozen v3 mesh project.json without udf')
+    udf.add_argument('--recipe', type=Path, help='Source laws in SI (JSON)')
+    udf.add_argument('--out', type=Path, help='New omp_sources.c outside immutable inputs')
     p_reg.add_argument("--name", default=None, dest="target_name")
+
+    rs = sub.add_parser('regional-study', help='Prepare independent cold v3 study branches or evaluate verified results')
+    rs.add_argument('action', choices=['prepare', 'evaluate'])
+    rs.add_argument('project', type=Path, help='Baseline v3 project for prepare')
+    rs.add_argument('--plan', type=Path, help='RegionalStudyPlan JSON for prepare')
+    rs.add_argument('--runs', nargs='+', type=Path, help='Explicit completed Run directories for evaluate')
+    va = sub.add_parser('validate-study', help='Offline three-mesh GCI or theory/experiment comparison')
+    va.add_argument('document', type=Path, help='Registered comparison JSON')
+    va.add_argument('--project', type=Path, help='Project root used to confine document and runs')
+    va.add_argument('--sha256', help='Expected SHA-256 of the comparison document')
+    va.add_argument('--gci-limit-pct', type=float, default=5.0)
+    rr = sub.add_parser('research-report', help='Build or verify Chinese research reports from verified run evidence')
+    rr.add_argument('run', type=Path, nargs='?', help='Verified project Run')
+    rr.add_argument('--spec', type=Path, help='Research report body/checks JSON')
+    rr.add_argument('--out', type=Path, help='Output report directory outside immutable inputs')
+    rr.add_argument('--format', action='append', choices=['docx', 'pdf'], default=None)
+    rr.add_argument('--verify', action='store_true', help='Read-only verification of an existing --out bundle')
+    p_check = sub.add_parser('check-project', help='Check baseline spec and inputs offline without creating a run.')
+    p_check.add_argument('project_dir', type=Path)
 
     p_init = sub.add_parser("init-run", help="Initialize a SQLite-backed run directory (standalone or under a project).")
     p_init.add_argument("run_dir", type=Path, nargs="?", default=None)
@@ -319,12 +354,20 @@ def build_parser() -> argparse.ArgumentParser:
 
     p_pv = prof_sub.add_parser("verify", help="Verify profile-lock.json integrity and detect hash drift.")
     p_pv.add_argument("--lock-path", type=Path, default=Path(".omp/runtime/pyfluent-profiles/v242-sp0/profile-lock.json"))
+    p_pv.add_argument('--require-operation', action='append', default=[], metavar='DIM:OP',
+                      help='Require a matching live solver receipt, e.g. 2:load_mesh. Repeat for every required operation.')
     p_pv.add_argument(
         "--expected-tools",
         type=Path,
         default=Path(".omp/runtime/pyfluent-profiles/v242-sp0/expected-tools.json"),
     )
 
+    p_pv.add_argument('--require-regional', action='append', default=[], metavar='SIGNATURE',
+                      help='Require an exact, replayable regional qualification signature. Repeat for each scope.')
+    replay = prof_sub.add_parser('regress', help='Replay independent regional references without launching Fluent.')
+    replay.add_argument('runs', type=Path, nargs='*', help='Explicit Run paths. Omit to recheck the published index.')
+    replay.add_argument('--publish', action='store_true', help='Index only if every explicitly supplied Run passes.')
+    replay.add_argument('--lock-path', type=Path, default=Path('.omp/runtime/pyfluent-profiles/v242-sp0/profile-lock.json'))
     p_ps = prof_sub.add_parser("status", help="Show current profile-lock.json status.")
     p_ps.add_argument("--lock-path", type=Path, default=Path(".omp/runtime/pyfluent-profiles/v242-sp0/profile-lock.json"))
 
@@ -404,14 +447,57 @@ def main(argv: Sequence[str] | None = None) -> int:
             result = dict(status='blocked', reason=str(exc))
         _emit_json(result)
         return 0 if result['status'] == 'ok' else 2
-    if args.command in ('mesh-build','mesh-derive','mesh-compare','mesh-estimate','mesh-layers'):
+    if args.command in ('regional-study', 'validate-study', 'research-report'):
+        from omp_platform.post.study_validation import validate_registered
+        from omp_platform.post.research_report import build_research_report, verify_artifact_bundle
+        from omp_platform.regional_study import study_from_plan, evaluate_study
+        try:
+            if args.command == 'regional-study':
+                if args.action == 'prepare':
+                    if not args.plan:
+                        raise ValueError('--plan required')
+                    result = study_from_plan(args.project, args.plan)
+                else:
+                    if not args.runs:
+                        raise ValueError('--runs required')
+                    result = evaluate_study(args.runs)
+            elif args.command == 'validate-study':
+                if args.project:
+                    result = validate_registered(args.project, args.document, sha256=args.sha256, gci_limit_pct=args.gci_limit_pct)
+                else:
+                    from omp_platform.post.study_validation import three_mesh_gci, independent_validation
+                    spec = json.loads(args.document.read_bytes())
+                    result = (three_mesh_gci(spec['runs'], spec['metric'], gci_limit_pct=args.gci_limit_pct)
+                              if spec.get('kind') == 'gci' else independent_validation(spec['checks']))
+            elif args.verify:
+                result = verify_artifact_bundle(args.out, args.format or ())
+            else:
+                if not args.run or not args.spec or not args.out:
+                    raise ValueError('Provide RUN --spec and --out, or --verify --out')
+                result = build_research_report(args.run, args.spec, args.out, fmt=args.format)
+        except (ValueError, KeyError, TypeError, OSError, ImportError, RunStoreError) as exc:
+            result = dict(status='blocked', reason=str(exc))
+        _emit_json(result)
+        ok_status = result.get('status') == 'ok' if 'status' in result else result.get('verdict') == MECHANICAL_MAX_VERDICT.value or result.get('all_qualified') is True or result.get('published') is True or 'files' in result
+        return 0 if ok_status else 2
+    if args.command in ('mesh-build','mesh-derive','mesh-compare','mesh-estimate','mesh-layers','mesh-regional','mesh-planar','udf-source'):
         from omp_platform.meshing.refinement import compare_trials, resource_envelope
         from omp_platform.meshing.feedback import design_boundary_layer
         try:
-            if args.command=='mesh-layers':
+            if args.command=='udf-source':
+                from omp_platform.tx.udf import compiler_probe, emit_source
+                result = (emit_source(args.project, args.recipe, args.out) if any((args.project, args.recipe, args.out))
+                          else compiler_probe())
+            elif args.command=='mesh-planar':
+                from omp_platform.meshing.planar import prepare_planar
+                result = prepare_planar(args.recipe, args.project, args.prompt, args.output)
+            elif args.command=='mesh-regional':
+                from omp_platform.meshing.regional import prepare_regional_mesh
+                result = prepare_regional_mesh(args.project_dir, recipe_path=args.recipe, child=args.child, inspect=args.inspect)
+            elif args.command=='mesh-layers':
                 result=design_boundary_layer(**json.loads(args.config.read_bytes()))
             elif args.command=='mesh-estimate':
-                result=resource_envelope(args.runs,args.cells)
+                result=resource_envelope(args.runs,args.cells,stage=args.stage)
             elif args.command=='mesh-compare':
                 result=compare_trials(*(RunStore(p) for p in args.runs))
             else:
@@ -501,6 +587,9 @@ def main(argv: Sequence[str] | None = None) -> int:
             )
             print(json.dumps(res, ensure_ascii=False, indent=2))
             return 0
+        if args.command == 'check-project':
+            _emit_json(check_project(args.project_dir))
+            return 0
         if args.command == "init-run":
             if args.project_dir is not None:
                 res = init_project_run(
@@ -539,12 +628,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             return 0
         if args.command == "inspect-artifacts":
             view = ArtifactView(args.run_dir)
-            out = {
-                "artifacts": view.list_artifacts(role=args.role, verify_hashes=args.verify_hashes),
-                "stages": view.get_stage_summary(),
-                "lineage": view.get_lineage(),
-                "final_integrity": view.verify_final_integrity(),
-            }
+            out = view.inspect(role=args.role, verify_hashes=args.verify_hashes)
             print(json.dumps(out, ensure_ascii=False, indent=2))
             return 0
         if args.command == "memory":
@@ -619,8 +703,16 @@ def main(argv: Sequence[str] | None = None) -> int:
                 )
                 print(json.dumps(res, ensure_ascii=False, indent=2))
                 return 0
+            if args.prof_cmd == 'regress':
+                from pyfluent_mcp_compat.regional_qualification import regression
+                if args.publish and not args.runs:
+                    raise ValueError('--publish requires explicit Run paths')
+                res = regression(args.lock_path, args.runs, publish=args.publish)
+                _emit_json(res)
+                return 0 if res['verdict'] == MECHANICAL_MAX_VERDICT.value else 1
             if args.prof_cmd == "verify":
-                res = verify_profile(args.lock_path, expected_tools_path=args.expected_tools)
+                res = verify_profile(args.lock_path, expected_tools_path=args.expected_tools,
+                                     require_operations=tuple(args.require_operation), require_regional=tuple(args.require_regional))
                 print(json.dumps(res, ensure_ascii=False, indent=2))
                 return 0 if res.get("verdict") == MECHANICAL_MAX_VERDICT.value else 1
             if args.prof_cmd == "status":
@@ -706,7 +798,10 @@ def main(argv: Sequence[str] | None = None) -> int:
     except OobAuthError as exc:
         print(json.dumps({"status": "error", "error_code": exc.code, "message": str(exc)}, ensure_ascii=False), file=sys.stderr)
         return 2
-    except (ProjectError, CleanupError, MemoryError) as exc:
+    except ProjectError as exc:
+        _emit_json(exc.as_dict(), stream=sys.stderr)
+        return 1
+    except (CleanupError, MemoryError) as exc:
         print(json.dumps({"status": "error", "error_code": exc.code, "message": str(exc)}, ensure_ascii=False), file=sys.stderr)
         return 1
     except (RunStoreError, ValueError, FileNotFoundError) as exc:

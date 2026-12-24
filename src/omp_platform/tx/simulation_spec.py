@@ -1,4 +1,4 @@
-"""External project format for steady, single-fluid solver runs. Kernels see SI only."""
+"""Versioned project normalization, shared quantities and v2 single-fluid runs."""
 from __future__ import annotations
 
 import math
@@ -28,7 +28,16 @@ class Quantity(_Strict):
             return self.value
         if self.unit != alternate:
             raise ValueError(f'{field}.unit: expected {unit} or {alternate}')
-        return float(Decimal(str(self.value)) * Decimal(factor))
+        result = float(Decimal(str(self.value)) * Decimal(factor))
+        if not math.isfinite(result):
+            raise ValueError(f'{field}: non-finite SI value')
+        return result
+
+    def length_m(self, field: str) -> float:
+        result = self.si(field, 'm', 'mm', '0.001')
+        if result <= 0:
+            raise ValueError(f'{field} must be positive')
+        return result
 
 
 class Source(_Strict):
@@ -41,11 +50,14 @@ class Source(_Strict):
     dimension: Literal[2, 3]
     coord_unit: Literal['m', 'mm']
     planar_depth: Quantity | None = None
+    reference_depth: Quantity | None = None
 
     @model_validator(mode='after')
     def check_dimension(self) -> Self:
         if (self.dimension == 2) != (self.planar_depth is not None):
             raise ValueError('planar_depth required only for planar 2D')
+        if self.reference_depth is not None and self.dimension != 2:
+            raise ValueError('source.reference_depth applies only to planar 2D')
         suffix = {'step': ('.stp','.step'), 'mesh': ('.msh.h5','.msh')}.get(self.kind, '.cas.h5')
         if not self.rel_path.lower().endswith(suffix):
             raise ValueError('source.kind and registered file extension disagree')
@@ -55,6 +67,17 @@ class Source(_Strict):
         elif self.data_rel_path or self.data_sha256:
             raise ValueError('data reference requires case_data')
         return self
+
+    def si(self) -> dict:
+        source = self.model_dump(exclude={'planar_depth', 'reference_depth'})
+        if self.planar_depth:
+            depth = self.planar_depth.length_m('source.planar_depth')
+            reference = self.reference_depth.length_m('source.reference_depth') if self.reference_depth else 1.
+            scale = depth / reference
+            if not 0 < scale < math.inf:
+                raise ValueError('source: invalid planar integral scale')
+            source.update(planar_depth_m=depth, reference_depth_m=reference, integral_scale=scale)
+        return source
 
 
 class Physics(_Strict):
@@ -148,7 +171,9 @@ class Boundary(_Strict):
     zone: str = Field(min_length=1)
     zone_id: int | None = Field(default=None, gt=0)
     gauge_pressure: Quantity | None = None
-    velocity_m_s: float | None = None
+    velocity_m_s: float | None = Field(default=None, gt=0)
+    inlet_method: Literal['normal-velocity', 'normal-mass-flow-rate'] | None = None
+    reference_frame: Literal['absolute'] | None = None
     mass_flow_kg_s: float | None = Field(default=None, gt=0)
     heat_flux_w_m2: float | None = None
     temperature_k: float | None = Field(default=None, gt=0)
@@ -158,11 +183,25 @@ class Boundary(_Strict):
 
     @model_validator(mode='after')
     def check_condition(self) -> Self:
+        method = {'velocity-inlet': 'normal-velocity', 'mass-flow-inlet': 'normal-mass-flow-rate'}.get(self.kind)
+        if self.inlet_method is not None and self.inlet_method != method:
+            raise ValueError('inlet_method does not match boundary kind')
+        if method:
+            self.inlet_method = method
+            self.reference_frame = 'absolute'
+        elif self.reference_frame is not None:
+            raise ValueError('reference_frame is only supported for inlets')
         for key, kind in (('velocity_m_s', 'velocity-inlet'), ('mass_flow_kg_s', 'mass-flow-inlet'),
                           ('gauge_pressure', 'pressure-outlet'), ('heat_flux_w_m2', 'wall')):
             if getattr(self, key) is not None and self.kind != kind:
                 raise ValueError(f'{key} requires {kind}')
         return self
+
+    def si(self, path: str) -> dict:
+        condition = self.model_dump(exclude={'zone', 'zone_id', 'gauge_pressure'}, exclude_none=True)
+        if self.gauge_pressure is not None:
+            condition['gauge_pressure_pa'] = self.gauge_pressure.si(f'{path}.gauge_pressure', 'Pa', 'kPa', '1000')
+        return condition
 
 
 class Acceptance(_Strict):
@@ -170,6 +209,8 @@ class Acceptance(_Strict):
     species_balance_rel_tol: float | None = Field(default=None, ge=0)
     species_absolute_tol_kg_s: float | None = Field(default=None, ge=0)
     energy_balance_rel_tol: float | None = Field(default=None, ge=0)
+    energy_balance_abs_tol_w: float | None = Field(default=None, ge=0)
+    energy_reference_w: float | None = Field(default=None, gt=0)
     mass_flow_rel_tol: float | None = Field(default=None, ge=0)
     heat_load_rel_tol: float | None = Field(default=None, ge=0)
 
@@ -235,6 +276,9 @@ class SimulationSpec(_Strict):
     origin: str = Field(min_length=1)
 
     def normalize(self) -> dict:
+        source = self.source.si()
+        if not self.physics.energy and (self.acceptance.energy_balance_abs_tol_w is not None or self.acceptance.energy_reference_w is not None):
+            raise ValueError('energy balance limits require energy')
         if self.figure_style and not self.figures:
             raise ValueError('figure_style requires at least one planned figure')
         if not self.confirmed:
@@ -260,6 +304,8 @@ class SimulationSpec(_Strict):
                     or any(not plan.min_size_m <= b.size_m < plan.max_size_m for b in plan.refinements)):
                 raise ValueError('STEP requires sizing, layers and CAD tolerances, not a predetermined cell count')
             if external:
+                if self.source.cell_count is not None and self.source.cell_count > plan.max_cells:
+                    raise ValueError(f'source.cell_count={self.source.cell_count} exceeds mesh.max_cells={plan.max_cells}')
                 if not plan.producer_tool or not plan.topology or self.source.coord_unit != 'm' or plan.refinements:
                     raise ValueError('external mesh requires SI provenance and cannot be resized')
             elif (set(plan.selectors) | {plan.remaining_wall}) != set(self.boundaries) or (
@@ -321,11 +367,17 @@ class SimulationSpec(_Strict):
                 raise ValueError('resume requires a paired source and forbids reinitialization')
             if self.physics.operating_pressure_pa is None:
                 raise ValueError('solution requires an operating pressure')
-            if self.source.dimension == 2 and self.source.planar_depth.si('source.planar_depth', 'm', 'mm', '0.001') != 1:
+            if self.source.dimension == 2 and (source['planar_depth_m'] != 1 or source['reference_depth_m'] != 1):
                 raise ValueError('solver execution currently supports unit depth only')
         if self.physics.energy and (fluid.specific_heat_j_kg_k is None or fluid.thermal_conductivity_w_m_k is None
-                                    or self.acceptance.energy_balance_rel_tol is None):
+                                    or (self.acceptance.energy_balance_rel_tol is None and self.acceptance.energy_balance_abs_tol_w is None)):
             raise ValueError('energy requires heat capacity, conductivity and energy tolerance')
+        if self.acceptance.energy_reference_w is not None and self.acceptance.energy_balance_rel_tol is None:
+            raise ValueError('energy_reference_w requires a relative tolerance')
+        if (self.solution and self.physics.energy and self.acceptance.energy_balance_rel_tol is not None
+                and self.acceptance.energy_reference_w is None
+                and not any(b.heat_flux_w_m2 for b in self.boundaries.values())):
+            raise ValueError('adiabatic balance requires energy_reference_w or an absolute-only tolerance in W')
         zones, ids, conditions, bindings = set(), set(), {}, {}
         for role, bc in self.boundaries.items():
             if bc.zone in zones or (bc.zone_id is not None and bc.zone_id in ids):
@@ -358,20 +410,9 @@ class SimulationSpec(_Strict):
             ids.add(bc.zone_id)
             if bc.heat_flux_w_m2 is not None and not self.physics.energy:
                 raise ValueError(f'boundaries.{role}: heat flux requires energy')
-            conditions[role] = bc.model_dump(exclude={'zone', 'zone_id', 'gauge_pressure'}, exclude_none=True)
-            if bc.gauge_pressure is not None:
-                conditions[role]['gauge_pressure_pa'] = bc.gauge_pressure.si(
-                    f'boundaries.{role}.gauge_pressure', 'Pa', 'kPa', '1000')
+            conditions[role] = bc.si(f'boundaries.{role}')
             bindings[role] = {'zone': bc.zone, 'zone_id': bc.zone_id}
-        length = self.characteristic_length.si('characteristic_length', 'm', 'mm', '0.001')
-        if length <= 0:
-            raise ValueError('characteristic_length must be positive')
-        source = self.source.model_dump(exclude={'planar_depth'})
-        if self.source.planar_depth:
-            depth = self.source.planar_depth.si('source.planar_depth', 'm', 'mm', '0.001')
-            if depth <= 0:
-                raise ValueError('source.planar_depth must be positive')
-            source['planar_depth_m'] = depth
+        length = self.characteristic_length.length_m('characteristic_length')
         return {'schema_version': 2, 'source': source, 'bindings': bindings, 'boundaries': conditions,
                 'regions': self.regions, 'physics': self.physics.model_dump(exclude_none=True),
                 'solution': solution,
@@ -387,11 +428,24 @@ class SimulationSpec(_Strict):
 
 def normalize_project(raw: dict) -> tuple[dict, dict]:
     version = raw.get('schema_version', 1)
-    if type(version) is not int or version not in (1, 2):
-        raise ValueError('schema_version must be 1 or 2')
-    spec = SimulationSpec.model_validate(raw).normalize() if version == 2 else raw
-    physical = {k: v for k, v in spec.items() if k not in {'title', 'project_slug', 'resource_limits', 'bindings','mesh'}}
-    if version == 2:
+    if type(version) is not int or version not in (1, 2, 3):
+        raise ValueError('schema_version must be 1, 2 or 3')
+    if version == 3:
+        from .regional_spec import RegionalSpec
+        spec = RegionalSpec.model_validate(raw).normalize()
+    elif version == 2:
+        spec = SimulationSpec.model_validate(raw).normalize()
+    else:
+        if raw.keys() & {'materials', 'regions', 'interfaces', 'sources', 'metrics'}:
+            raise ValueError('schema_version: regional specifications require an explicit supported version')
+        spec = raw
+    physical = {k: v for k, v in spec.items() if k not in {'title', 'project_slug', 'resource_limits', 'bindings', 'mesh'}}
+    if version == 3:
+        physical.pop('region_bindings')
+        physical.pop('mesh_profile', None)
+        physical.pop('execution', None)
+        physical.pop('interface_bindings')
+    if version in (2, 3):
         physical.pop('figure_style', None)
         physical['source'] = {k: v for k, v in spec['source'].items() if k in ('dimension', 'planar_depth_m')}
     return spec, physical

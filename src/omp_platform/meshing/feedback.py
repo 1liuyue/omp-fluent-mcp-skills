@@ -60,7 +60,25 @@ def predict_mesh_resources(samples, signature, cells):
                 uncertainty='single_sample_no_spread_estimate' if len(rows)==1 else 'empirical_not_a_bound')
 
 
-def wall_feedback(store, *, target=1., heights=None, remaining_attempts=None, max_cells=None):
+def _wall_decision(walls, count, remaining_attempts, max_cells, first_height):
+    """One prism control spans every wall. Budget limits apply only to a change."""
+    if not walls or any(w['status'] == 'blocked' for w in walls.values()):
+        return dict(status='blocked', decision='blocked', reason='missing_or_invalid_wall_data', requires_new_run=False)
+    factor = min(w['height_factor'] for w in walls.values())
+    change = factor < 1.
+    result = dict(status='advisory', decision='refine' if change else 'hold', height_factor=factor,
+                  requires_new_run=change, remaining_attempts=remaining_attempts, max_cells=max_cells)
+    if first_height is not None:
+        result.update(first_height_m=first_height, proposed_height_m=first_height * factor)
+    if change:
+        if remaining_attempts is not None and remaining_attempts <= 0:
+            result.update(status='blocked', reason='no_remaining_remesh_budget')
+        elif max_cells is not None and count >= max_cells:
+            result.update(status='blocked', reason='cell_limit_reached')
+    return result
+
+
+def wall_feedback(store, *, target=None, heights=None, remaining_attempts=None, max_cells=None):
     if heights is not None and not isinstance(heights, dict):
         raise ValueError('expected named wall heights')
     receipt, source = verified_solution(store, verify_fields=True)
@@ -69,14 +87,41 @@ def wall_feedback(store, *, target=1., heights=None, remaining_attempts=None, ma
         return dict(status='not_applicable', reason='laminar', source=source)
     if ((store.get_recovery_state() or {}).get('halted') or any(s['stop']!='converged' for s in receipt['stages'])):
         return dict(status='blocked', reason='unqualified_trial', source=source)
+    cfg = spec.get('mesh', {})
+    if target is None:
+        target = cfg.get('target_p95', 1.)
+    if remaining_attempts is not None and remaining_attempts < 0:
+        raise ValueError('nonnegative remesh budget required')
+    if max_cells is not None and max_cells <= 0:
+        raise ValueError('positive cell budget required')
+    if 'remaining_attempts' in cfg:
+        limit = cfg['remaining_attempts']
+        remaining_attempts = limit if remaining_attempts is None else min(limit, remaining_attempts)
+    if 'max_cells' in cfg:
+        limit = cfg['max_cells']
+        max_cells = limit if max_cells is None else min(limit, max_cells)
+    first_height = cfg.get('first_height_m') if spec['source']['kind'] == 'step' else None
     root = store.run_dir/'solve/final'
+    result = _wall_measurements(root, spec, target, heights or {}, first_height)
+    count = receipt['pair']['cell_count']
+    if heights:
+        # A per-role what-if need not describe a single shared prism control.
+        supplied = {heights.get(role, first_height) for role in result}
+        first_height = supplied.pop() if len(supplied) == 1 else None
+    decision = _wall_decision(result, count, remaining_attempts, max_cells, first_height)
+    return dict(**decision, walls=result, source=source, target_p95=target,
+                cell_count=count, weighting='face_count', assumption='low_re_constant_friction_velocity',
+                case_sha256=receipt['cas_sha256'], data_sha256=receipt['dat_sha256'])
+
+
+def _wall_measurements(root, spec, target, heights, first_height):
     with h5py.File(root/'final.cas.h5','r') as case:
         mesh = case['meshes/1']
         spans = zone_ranges(mesh)
         topology = mesh['faces/zoneTopology']
         walls = {z for z,t in zip(topology['name'].asstr()[0].split(';'), topology['zoneType'][:], strict=True) if t==3}
     roles = {r:spec['bindings'][r]['zone'] for r,b in spec['boundaries'].items() if b['kind']=='wall'}
-    if not walls or set(roles.values()) != walls or set(heights or {}) - roles.keys():
+    if not walls or set(roles.values()) != walls or heights.keys() - roles.keys():
         raise ValueError('wall binding mismatch')
     field = read_cff_face_field_merged(root/'final.dat.h5','SV_WALL_YPLUS')
     values = field['values']
@@ -88,10 +133,5 @@ def wall_feedback(store, *, target=1., heights=None, remaining_attempts=None, ma
         if interior or span.stop > len(values):
             raise ValueError('missing wall coverage')
         result[role] = dict(zone=zone, **layer_advice(values[span], target=target,
-                                                    first_height_m=(heights or {}).get(role)))
-    count = receipt['pair']['cell_count']
-    blocked = ((remaining_attempts is not None and remaining_attempts <= 0) or
-               (max_cells is not None and count >= max_cells) or any(r['status']=='blocked' for r in result.values()))
-    return dict(status='blocked' if blocked else 'advisory', walls=result, source=source,
-                cell_count=count, weighting='face_count', assumption='low_re_constant_friction_velocity',
-                requires_new_run=True, case_sha256=receipt['cas_sha256'], data_sha256=receipt['dat_sha256'])
+                                                    first_height_m=heights.get(role, first_height)))
+    return result

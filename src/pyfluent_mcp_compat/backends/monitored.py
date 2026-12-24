@@ -89,7 +89,7 @@ def checkpoint_reason(row, pending, policy, point):
 
 def _batches(backend, session, params, settings, index, guard, methods, stages, reports):
     policy = params['monitor']
-    controller = Convergence(policy, settings)
+    controller = Convergence.for_settings(policy, settings)
     store, journal = guard.store, guard.journal
     guard()
     spec = store.verify_spec_snapshot_integrity()['spec']

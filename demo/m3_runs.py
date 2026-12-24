@@ -70,7 +70,7 @@ def prepare():
         args={'run_dir':str(run)}
         _call(server,'create_run',**args,decision=spec['origin'])
         _call(server,'set_workflow_phase',**args,layer='frame')
-        actions=['mesh','qualify']+(['solve'] if route=='watertight' else [])
+        actions=['mesh','qualify']
         proposal=server.call_tool('grant_manage',dict(args,action='propose',scope='write-approved',allow_actions=actions))
         print(run,proposal['challenge_nonce'],flush=True)
 

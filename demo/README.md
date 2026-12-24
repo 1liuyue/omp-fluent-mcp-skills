@@ -22,6 +22,20 @@
 
 ---
 
+## 三维多区域资格基准
+
+在仓库根目录用 `python -m demo.regional_benchmarks --prepare a b c d e --prompt <任务文件>` 创建独立项目、登记原始任务和参考值、冻结 Run 并预览。可只选部分字母。A 检查双固体串联热阻，B 检查体热源、冷却剂温升与正压降，C 比较两个等面积接触面的功率顺序，D 检查分层产热累积，E 检查并流换热器两个回路各自的质量和焓差。C 有横向导热，不按两个独立一维热阻给出伪解析解；B、E 的压降只检查方向，不作为充分发展流的精度验证。
+
+`review.txt` 位于本机隔离目录，包含有时限的提案，请勿提交。由独立操作员核对各 Run 的预算和权限，分别在本机终端执行对应命令，替换 `<your-name>` 并保留 `--require-tty`。操作员可用 `python -m demo.regional_benchmarks --submit <run_dir> [<run_dir> ...]` 一次提交明确列出的 Run，无需逐项启动 Worker。先检查整批授权、历史作业和冻结输入；重复路径、已启动或未授权时整批不启动。随后按列出顺序串行求解，每次提交重新核对授权；求解出错、通量审计或独立参考值未通过即停止，不自动重试。已有终解只用 `--assess <run_dir>` 回放。通用证据检查和基准专用参考值全部达标才返回 `EVIDENCE-COMPLETE`，不自动提升 Profile 资格或签发物理结论。
+
+B、E 新生成的参考值采用 `uniform-cartesian-inlet-conduction`。定温入口也能导热，按相邻单元温度、给定入口温度和导热系数逐面计算向内导热功率，再从流体焓增中扣除；压力出口采用零法向温度梯度。面心到单元中心距离 `V_cell / (2 A_face)` 仅适用于本基准分层均匀的正交网格。缺证不按零导热处理。旧版参考值仍按原纯对流口径裁决，修正对照仅列在 `diagnostic_only`，不改变历史结果。
+
+### 资格回放与登记
+
+用 `omp-fluent profile regress <Run路径> ...` 先回放，确认后显式加 `--publish` 登记同一批；后续 `omp-fluent profile regress` 可作为零许可回归门禁。只有保留 `solve` 与 `qualify` 独立 TTY 或 HMAC 审批记录的已完成 Worker 作业可登记。需保留冻结输入、已登记的 `inputs/reference/expected.json`、原生设置与质量报告、迭代转录以及终解。未带独立参考的历史项目不能据此补发资格。单个失败不跳过后续回放，但整批不写入。
+
+参考值按区域与接口的物理角色填写 `volumes_m3`、`source_w`、`areas_m2`；独立功率 `duty_w` 或有序比较 `ordered_duty` 覆盖热接触，双回路还可使用冷热侧焓差。`streams` 为空或列出一至两个流体区的 `mass_kg_s`、`capacity_w_k`、`inlet_k`。每回路一个入口、一个出口，按冻结的边界和指标绑定匹配质量加权出口温度和面积平均压差，接口按有向热流积分匹配，不要求固定命名。容差为 `abs_tol_w`、`rel_tol`、`outlet_tol_k`。这套参考模型只用于相应的传热基准，不作为一般工程算例的物理签核。
+
 <a id="mixing"></a>
 ## 首页 GIF 动图解析：同一稳态场，沿下游动态扫描截面
 

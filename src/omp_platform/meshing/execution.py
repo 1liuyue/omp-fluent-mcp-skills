@@ -3,9 +3,9 @@ import json
 import time
 from pathlib import Path
 
-from .binding import check_binding
+from .binding import check_binding, committed_mesh_receipt
 from .methods import MESHING_METHODS
-from .quality import measured_mesh_quality, native_gate
+from .quality import CellBudgetExceeded, measured_mesh_quality, native_gate
 from ..jobs.supervision import workstation_slot, check_budget
 from ..security import resolve_confined_path
 from ..store import sha256_file
@@ -30,8 +30,7 @@ def execute_mesh(store, backend, plan, grant, tx_id):
         peak = max(peak,rss)
     try:
         root = resolve_confined_path(store.run_dir/MESHING_METHODS[method].output_subdir/tx_id,[store.run_dir],must_exist=False)
-        if any(row['layer']=='mesh' and row['status']=='committed' and 'mesh_rel_path' in row['readback_json']
-               for row in store.list_transactions()):
+        if committed_mesh_receipt(store) is not None:
             raise ValueError('mesh_already_committed_create_new_run')
         if sha256_file(Path(params['source_path'])) != params['sha256']:
             raise ValueError('mesh_input_changed')
@@ -45,7 +44,8 @@ def execute_mesh(store, backend, plan, grant, tx_id):
         quality = measured_mesh_quality(path,profile=recipe['profile'],max_cells=recipe['max_cells'])
         # CFF dual-edge offsets are diagnostic distances, not Fluent equiangular skewness.
         quality['cff_diagnostics']=quality.pop('metrics')
-        quality['metrics']={'min_cell_volume':quality['cff_diagnostics']['min_cell_volume'],**result['native_quality']}
+        quality['evidence_source'] = 'fluent_native_and_cff'
+        quality['metrics']={**result['native_quality'], 'min_cell_volume':quality['cff_diagnostics']['min_cell_volume']}
         quality['quality_gate']=native_gate(quality['metrics'],recipe['profile'],polyhedra=7 in quality['cell_types'])
         if method=='external-mesh-import':
             expected = {'hex':[4],'structured-hex':[4],'tet':[2],'prism':[6],'poly':[7]}.get(recipe['topology'])
@@ -55,6 +55,8 @@ def execute_mesh(store, backend, plan, grant, tx_id):
                 if cfg_count!=quality['cell_count']:
                     raise ValueError('external_cell_count_mismatch')
         quality['native_report_sha256']=sha256_file(root/'native-quality.trn')
+        quality['native_ranges_sha256']=sha256_file(root/'ranges.json')
+        quality['native_check_sha256'] = sha256_file(root / 'native-check.trn')
         (root/'quality.json').write_text(json.dumps(quality,allow_nan=False,indent=2),encoding='utf-8')
         if quality['non_positive_cell_count']:
             raise ValueError('negative_cell_volume')
@@ -91,13 +93,15 @@ def execute_mesh(store, backend, plan, grant, tx_id):
             raise ValueError('input_changed_during_meshing')
         selection=root/'selected.json'
         selection.write_text(json.dumps(receipt,allow_nan=False,indent=2),encoding='utf-8')
-        for file,role in [(path,'selected_mesh'),(selection,'mesh_binding')]:
+        for file,role in [(path,'selected_mesh'), (selection,'mesh_binding'), (root/'native-check.trn','native_mesh_check')]:
             store.register_artifact(path=file,role=role,producer='cfd_transaction')
         guard()
     except Exception as exc:
         # No prior mesh or solver is ever mutated. Unselected attempt files are evidence, never solver inputs.
         status='unknown-interrupted' if isinstance(exc,SystemError) or backend.connected else 'rolled_back'
         error={'stage':'mesh','detail':str(exc)}
+        if isinstance(exc, CellBudgetExceeded):
+            error.update(final_cell_count=exc.measured, max_cells=exc.limit)
         store.finalize_transaction(tx_id=tx_id,status=status,checkpoint_ref=baseline,error=error)
         return dict(status=status,tx_id=tx_id,error=error,verdict=Verdict.BLOCKED.value)
     store.finalize_transaction(tx_id=tx_id,status='committed',checkpoint_ref=baseline,
