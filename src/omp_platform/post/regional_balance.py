@@ -49,21 +49,27 @@ def region_integrals(contract, regions, powers=None):
 def check_face_heat(spans, data, contract, sample):
     """SV_HEAT_FLUX stores signed W per face, not W/m². No volume source is included."""
     import numpy as np
-    from .cff_reader import read_cff_face_field_merged
+    from .cff_reader import read_cff_face_field_slices
 
-    field = read_cff_face_field_merged(data, 'SV_HEAT_FLUX')
-    if not field['has_explicit_ids'] or field['values'].ndim != 1:
-        raise ValueError('invalid_face_heat_layout')
     expected = {zone: row['heat_rate_w'] for zone, row in sample['boundaries'].items()}
     walls = contract.get('interface_walls') or {}
     for role, binding in contract['interface_bindings'].items():
         iw = walls.get(role, {})
         expected[iw.get('a', binding['zone'])] = sample['interfaces'][role]['a']
         expected[iw.get('b', binding['shadow_zone'])] = sample['interfaces'][role]['b']
+    target_spans = {zone: spans[zone][0] for zone in expected}
+    try:
+        sliced = read_cff_face_field_slices(data, 'SV_HEAT_FLUX', target_spans)
+    except ValueError as exc:
+        if 'explicit_ids_required' in str(exc):
+            raise ValueError('invalid_face_heat_layout') from exc
+        raise
     measured = {}
     for zone, native in expected.items():
-        span, _ = spans[zone]
-        values = field['values'][span]
+        span = target_spans[zone]
+        values = sliced[zone]
+        if values.ndim != 1:
+            raise ValueError('invalid_face_heat_layout')
         if len(values) != span.stop-span.start or not np.isfinite(values).all():
             raise ValueError('incomplete_face_heat:' + zone)
         measured[zone] = float(values.sum()) * contract.get('integral_scale', 1.)

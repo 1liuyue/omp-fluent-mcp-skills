@@ -1,6 +1,8 @@
 """Local worker ownership. The OS lock serializes solver launches, SQLite fences the Run."""
 from __future__ import annotations
 
+import math
+import os
 from contextlib import contextmanager
 from pathlib import Path
 import shutil
@@ -13,10 +15,31 @@ import psutil
 from omp_platform.store import RunStoreError
 
 
+def _resolve_max_slots(max_slots: int | None) -> int:
+    if max_slots is not None:
+        if isinstance(max_slots, bool) or not isinstance(max_slots, int) or max_slots < 1:
+            raise ValueError(f'max_slots must be a positive integer, got {max_slots!r}')
+        return max_slots
+    raw = os.environ.get('OMP_FLUENT_MAX_SLOTS', '').strip()
+    if not raw:
+        return 1
+    try:
+        val = int(raw)
+    except ValueError as exc:
+        raise ValueError(f'Invalid OMP_FLUENT_MAX_SLOTS: {raw!r}') from exc
+    if val < 1:
+        raise ValueError(f'OMP_FLUENT_MAX_SLOTS must be >= 1, got {val!r}')
+    return val
+
+
 @contextmanager
-def workstation_slot():
-    import os
-    with (Path(tempfile.gettempdir()) / 'omp-fluent-worker.lock').open('a+b') as stream:
+def workstation_slot(*, max_slots: int | None = None):
+    """Acquire one of `max_slots` OS-locked workstation execution slots (default 1, configurable via OMP_FLUENT_MAX_SLOTS)."""
+    slots = _resolve_max_slots(max_slots)
+    tmp = Path(tempfile.gettempdir())
+    for slot_id in range(slots):
+        lock_name = 'omp-fluent-worker.lock' if slot_id == 0 else f'omp-fluent-worker-slot-{slot_id}.lock'
+        stream = (tmp / lock_name).open('a+b')
         stream.seek(0)
         try:
             if os.name == 'nt':
@@ -25,9 +48,15 @@ def workstation_slot():
             else:
                 import fcntl
                 fcntl.flock(stream, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        except OSError as exc:
-            raise RunStoreError('workstation_busy') from exc
-        yield
+        except OSError:
+            stream.close()
+            continue
+        try:
+            yield slot_id
+        finally:
+            stream.close()
+        return
+    raise RunStoreError('workstation_busy')
 
 
 def check_budget(root, limits, elapsed, *, admission=False):
@@ -53,12 +82,42 @@ def check_budget(root, limits, elapsed, *, admission=False):
     return rss, free
 
 
+class ProgressLease:
+    """Thread-safe progress tracker preventing split-brain lease renewal when the main solver thread hangs."""
+
+    def __init__(self) -> None:
+        self._lock = threading.Lock()
+        self._last_progress = time.monotonic()
+        self.stalled = False
+
+    @property
+    def last_progress_monotonic(self) -> float:
+        with self._lock:
+            return self._last_progress
+
+    def mark_progress(self) -> None:
+        with self._lock:
+            self._last_progress = time.monotonic()
+
+
 @contextmanager
-def renewing(store, worker):
+def renewing(store, worker, *, interval_s: float = 5.0, stall_timeout_s: float | None = None):
+    """Renew worker lease periodically, stopping renewal if main thread stalls beyond `stall_timeout_s`."""
+    if isinstance(interval_s, bool) or not isinstance(interval_s, (int, float)) or not math.isfinite(float(interval_s)) or float(interval_s) <= 0:
+        raise ValueError(f'interval_s must be positive and finite, got {interval_s!r}')
+    if stall_timeout_s is not None and (
+        isinstance(stall_timeout_s, bool) or not isinstance(stall_timeout_s, (int, float))
+        or not math.isfinite(float(stall_timeout_s)) or float(stall_timeout_s) <= 0
+    ):
+        raise ValueError(f'stall_timeout_s must be positive and finite, got {stall_timeout_s!r}')
     stop = threading.Event()
+    lease = ProgressLease()
 
     def refresh():
-        while not stop.wait(5):
+        while not stop.wait(interval_s):
+            if stall_timeout_s is not None and (time.monotonic() - lease.last_progress_monotonic) > stall_timeout_s:
+                lease.stalled = True
+                return
             try:
                 store.heartbeat(worker)
             except RunStoreError:
@@ -67,16 +126,17 @@ def renewing(store, worker):
     thread = threading.Thread(target=refresh, daemon=True)
     thread.start()
     try:
-        yield
+        yield lease
     finally:
         stop.set()
         thread.join()
 
 
 class SolveGuard:
-    def __init__(self, store, worker, grant, limits, tx_id):
+    def __init__(self, store, worker, grant, limits, tx_id, *, progress_lease: ProgressLease | None = None):
         self.store, self.worker, self.grant = store, worker, grant
         self.limits, self.tx_id = limits, tx_id
+        self.progress_lease = progress_lease
         self.started = time.monotonic()
         self.journal = None
         self.peak_rss = self.min_free = None
@@ -114,6 +174,8 @@ class SolveGuard:
             if job.get('worker') != self.worker or job['lease_until'] <= time.time():
                 raise RunStoreError('lost_worker_lease')
             if job['state'] == 'running':
+                if self.progress_lease is not None:
+                    self.progress_lease.mark_progress()
                 return
             if job['state'] != 'paused':
                 raise RunStoreError('operator_interrupt')

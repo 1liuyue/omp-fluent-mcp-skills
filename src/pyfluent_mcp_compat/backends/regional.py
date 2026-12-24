@@ -130,6 +130,17 @@ def _settings(session, settings, dimension, guard, *, write):
         guard()
     if physics['solver'] == 'pressure-based':
         _flow_models(setup, physics, [], observe)
+        if physics.get('gravity_m_s2') is not None:
+            gravity = setup.general.operating_conditions.gravity
+            observe(gravity.enable, True, 'gravity.enable')
+            vec = [float(g) for g in physics['gravity_m_s2']]
+            if write:
+                gravity.components.set_state(vec)
+            actual_g = gravity.components.get_state()
+            if (not isinstance(actual_g, (list, tuple)) or len(actual_g) != len(vec)
+                    or any(not _same_float(a, b) for a, b in zip(actual_g, vec))):
+                raise ValueError(f'gravity.components readback mismatch: expected {vec!r}, got {actual_g!r}')
+            observed['gravity.components'] = [float(x) for x in actual_g]
     else:
         observe(setup.general.solver.time, 'steady', 'time')
     observe(setup.models.energy.enabled, physics['energy'], 'energy')

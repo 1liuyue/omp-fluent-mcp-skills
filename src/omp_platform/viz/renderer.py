@@ -85,6 +85,109 @@ def build_paraview_batch_script(
     )
 
 
+def execute_paraview_batch_render(
+    *,
+    run_dir: str | Path,
+    figure_id: str,
+    case_path: str | Path,
+    field_name: str,
+    colormap: str = "Viridis",
+    scalar_range: tuple[float, float] | None = None,
+    resolution: tuple[int, int] = (1920, 1080),
+    pvpython: str | Path | None = None,
+    timeout_s: float = 180.0,
+    exploratory: bool = False,
+) -> dict[str, Any]:
+    """Execute ParaView `pvpython --force-offscreen-rendering` via minimal-env subprocess with hash receipt."""
+    import subprocess
+    from omp_platform.security import build_minimal_env
+
+    if not _FIGURE_ID_RE.match(figure_id) or ".." in figure_id:
+        raise ValueError(f"Invalid figure_id: {figure_id!r}")
+    pv_bin = str(pvpython) if pvpython else None
+    if not pv_bin:
+        try:
+            from omp_fluent_mcp.config import load_config
+
+            pv_bin = load_config().pvpython
+        except Exception:  # noqa: BLE001
+            pv_bin = None
+    if not pv_bin:
+        pv_bin = shutil.which("pvpython")
+    if not pv_bin or not (Path(pv_bin).is_file() or shutil.which(pv_bin)):
+        return {
+            "status": "unavailable",
+            "reason": "paraview_unavailable",
+            "figure_id": figure_id,
+            "verdict": Verdict.UNKNOWN.value,
+        }
+
+    resolved_pv = str(Path(pv_bin).resolve()) if Path(pv_bin).is_file() else str(shutil.which(pv_bin))
+    case_p = Path(case_path).resolve()
+    if not case_p.is_file():
+        raise FileNotFoundError(f"Case file not found for ParaView render: {case_p}")
+
+    out_dir = Path(run_dir).resolve() / ("work/exploratory_figures" if exploratory else "result/figures")
+    out_dir.mkdir(parents=True, exist_ok=True)
+    script_path = out_dir / f"{figure_id}.pv.py"
+    output_png = out_dir / f"{figure_id}.png"
+    # Remove any stale image before rendering so a silent failure can never masquerade as success.
+    if output_png.exists():
+        output_png.unlink()
+    script_text = build_paraview_batch_script(
+        case_path=str(case_p),
+        output_png=str(output_png),
+        field_name=field_name,
+        colormap=colormap,
+        scalar_range=scalar_range,
+        resolution=resolution,
+    )
+    _atomic_write_text(script_path, script_text)
+    try:
+        proc = subprocess.run(
+            [resolved_pv, "--force-offscreen-rendering", str(script_path)],
+            shell=False,
+            stdin=subprocess.DEVNULL,
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            env=build_minimal_env(),
+            cwd=str(out_dir),
+            timeout=timeout_s,
+            check=False,
+        )
+    except subprocess.TimeoutExpired:
+        return {
+            "status": "failed",
+            "reason": "paraview_render_timeout",
+            "script_path": str(script_path),
+            "figure_id": figure_id,
+            "verdict": Verdict.FAIL.value,
+        }
+    if proc.returncode != 0 or not output_png.is_file() or output_png.stat().st_size <= 0:
+        return {
+            "status": "failed",
+            "reason": "paraview_render_failed",
+            "returncode": proc.returncode,
+            "stderr_tail": proc.stderr[-1000:],
+            "script_path": str(script_path),
+            "figure_id": figure_id,
+            "verdict": Verdict.FAIL.value,
+        }
+    return {
+        "status": "rendered",
+        "backend": "paraview",
+        "exploratory": exploratory,
+        "delivery_eligible": not exploratory,
+        "figure_id": figure_id,
+        "script_path": str(script_path),
+        "image_path": str(output_png),
+        "image_sha256": sha256_file(output_png),
+        "verdict": MECHANICAL_MAX_VERDICT.value,
+    }
+
+
 _atomic_write_text = atomic_write_text
 
 

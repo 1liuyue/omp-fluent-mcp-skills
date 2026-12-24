@@ -242,6 +242,72 @@ def read_cff_face_field_merged(dat_path: str | Path, field_name: str = "SV_FLUX"
     }
 
 
+def read_cff_face_field_slices(
+    dat_path: str | Path,
+    field_name: str,
+    spans: dict[str, slice],
+) -> dict[str, np.ndarray]:
+    """Memory-safe zone-scoped HDF5 face reader: reads only slices overlapping requested `spans`.
+
+    Avoids materializing multi-million interior face arrays when auditing boundary/interface zones.
+    Missing entries remain NaN (never silently zero-filled).
+    """
+    h5py = _require_h5py()
+    dpath = Path(dat_path).resolve()
+    if not dpath.is_file():
+        raise FileNotFoundError(f"CFF data file not found: {dpath}")
+    if not spans:
+        return {}
+
+    base = f"results/1/phase-1/faces/{field_name}"
+    with h5py.File(dpath, "r") as hf:
+        if base not in hf:
+            raise KeyError(f"Dataset group {base!r} not found in {dpath.name}")
+        grp = hf[base]
+        shard_keys = sorted((k for k in grp.keys() if k.isdigit()), key=lambda s: int(s))
+        if not shard_keys:
+            raise KeyError(f"No numeric shards found under {base!r} in {dpath.name}")
+
+        shard_meta: list[tuple[int, int, str, tuple[int, ...]]] = []
+        for sk in shard_keys:
+            ds = grp[sk]
+            min_attr = ds.attrs.get("minId")
+            if min_attr is None:
+                raise ValueError("invalid_face_field_layout:explicit_ids_required")
+            start = int(np.asarray(min_attr).reshape(-1)[0]) - 1
+            length = int(ds.shape[0])
+            if start < 0 or ("maxId" in ds.attrs and int(np.asarray(ds.attrs["maxId"]).item()) != start + length):
+                raise ValueError("Invalid face shard bounds")
+            shard_meta.append((start, start + length, sk, tuple(ds.shape[1:])))
+
+        shard_meta.sort(key=lambda item: item[0])
+        cursor = 0
+        for s_start, s_end, _, _ in shard_meta:
+            if s_start < cursor:
+                raise ValueError("Overlapping face shards")
+            cursor = s_end
+
+        tail_shape = shard_meta[0][3]
+        if any(meta[3] != tail_shape for meta in shard_meta):
+            raise ValueError("Inconsistent face shard shapes")
+        out: dict[str, np.ndarray] = {}
+        for name, sp in spans.items():
+            if sp.step not in (None, 1) or sp.start is None or sp.stop is None or sp.start < 0 or sp.stop < sp.start:
+                raise ValueError(f"Invalid face span for {name}: {sp!r}")
+            buf = np.full((sp.stop - sp.start, *tail_shape), np.nan, dtype=np.float64)
+            for s_start, s_end, sk, _ in shard_meta:
+                ov_start = max(sp.start, s_start)
+                ov_end = min(sp.stop, s_end)
+                if ov_start >= ov_end:
+                    continue
+                ds = grp[sk]
+                buf[ov_start - sp.start : ov_end - sp.start] = np.asarray(
+                    ds[ov_start - s_start : ov_end - s_start], dtype=np.float64
+                )
+            out[name] = buf
+    return out
+
+
 def extract_wall_yplus_stats(
     cas_path: str | Path,
     dat_path: str | Path,

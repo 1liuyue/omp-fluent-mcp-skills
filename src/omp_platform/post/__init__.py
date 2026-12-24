@@ -3,6 +3,7 @@ from .cff_reader import (
     extract_wall_yplus_stats,
     load_cff_fields,
     read_cff_face_field_merged,
+    read_cff_face_field_slices,
     read_cff_sv_y,
     reconstruct_cff_cell_centroids,
 )
@@ -19,6 +20,7 @@ __all__ = [
     "load_cff_fields",
     "parse_fluent_trn",
     "read_cff_face_field_merged",
+    "read_cff_face_field_slices",
     "read_cff_sv_y",
     "reconstruct_cff_cell_centroids",
     "sample_vector_rows",

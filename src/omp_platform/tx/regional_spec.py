@@ -104,6 +104,7 @@ class RegionalPhysics(_Strict):
     energy: bool
     turbulence: Literal['laminar', 'sst-k-omega', 'k-epsilon-realizable'] | None = None
     operating_pressure_pa: Positive | None = None
+    gravity_m_s2: list[float] | None = Field(default=None, min_length=2, max_length=3)
 
 
 CONTACT_LIMITS = dict(contact_jump_abs_tol_k=1e-6, contact_jump_rel_tol=1e-6)
@@ -189,8 +190,15 @@ class RegionalSpec(_Strict):
         if flow:
             if physics.solver != 'pressure-based' or physics.turbulence is None or physics.operating_pressure_pa is None:
                 raise ValueError('physics: fluid regions require pressure-based flow, turbulence and operating pressure')
+            if physics.gravity_m_s2 is not None:
+                if len(physics.gravity_m_s2) != self.source.dimension:
+                    raise ValueError('physics.gravity_m_s2: length must match source.dimension')
+                if not all(math.isfinite(g) for g in physics.gravity_m_s2) or not any(abs(g) > 0 for g in physics.gravity_m_s2):
+                    raise ValueError('physics.gravity_m_s2: require finite non-zero gravity vector')
         elif physics.solver != 'conduction' or physics.turbulence is not None or physics.operating_pressure_pa is not None:
             raise ValueError('physics: solids alone require conduction without flow settings')
+        elif physics.gravity_m_s2 is not None:
+            raise ValueError('physics.gravity_m_s2: gravity applies only to fluid regions')
         if (self.acceptance.mass_balance_rel_tol is not None) != (flow and not closed):
             raise ValueError('acceptance.mass_balance_rel_tol: required only for open fluid circuits')
         relative = self.acceptance.energy_balance_rel_tol is not None

@@ -386,6 +386,19 @@ def build_parser() -> argparse.ArgumentParser:
     p_ga.add_argument("--issued-at", type=int, default=None, help="Optional UNIX epoch timestamp bound into --approval-token for TTL validation.")
     p_ga.add_argument("--require-tty", action="store_true", help="Require interactive human TTY confirmation.")
 
+    p_gs = grant_sub.add_parser(
+        "approve-study",
+        help="Batch out-of-band approval for multiple study Runs bound by their frozen spec hashes.",
+    )
+    p_gs.add_argument("--run-dir", action="append", type=Path, required=True, dest="run_dirs")
+    p_gs.add_argument("--actions", required=True, help="Comma-separated allowed actions (e.g. solve,qualify).")
+    p_gs.add_argument("--grantor", required=True)
+    p_gs.add_argument("--scope", default="write-approved", choices=["write-approved", "full-delegation"])
+    p_gs.add_argument("--approval-token", default=None)
+    p_gs.add_argument("--token-nonce", default="")
+    p_gs.add_argument("--issued-at", type=int, default=None)
+    p_gs.add_argument("--require-tty", action="store_true")
+
     p_gate = sub.add_parser("gate", help="Out-of-band human gate sign-off (including Physical PASS).")
     gate_sub = p_gate.add_subparsers(dest="gate_cmd", required=True)
     p_gate_app = gate_sub.add_parser("approve", help="Issue an out-of-band gate verdict (including Physical PASS).")
@@ -757,6 +770,66 @@ def main(argv: Sequence[str] | None = None) -> int:
                 res["hardening_note"] = auth["hardening_note"]
                 print(f"[security] {auth['hardening_note']}", file=sys.stderr)
             print(json.dumps(res, ensure_ascii=False, indent=2))
+            return 0
+        if args.command == "grant" and args.grant_cmd == "approve-study":
+            import hashlib
+
+            actions = sorted({a.strip() for a in str(args.actions).split(",") if a.strip()})
+            if not actions:
+                raise ValueError("At least one action is required in --actions")
+            stores: list[tuple[RunStore, str, str]] = []
+            seen_dirs: set[Path] = set()
+            for rd in args.run_dirs:
+                resolved_rd = Path(rd).resolve()
+                if resolved_rd in seen_dirs:
+                    raise ValueError(f"Duplicate --run-dir in approve-study: {resolved_rd}")
+                seen_dirs.add(resolved_rd)
+                st = RunStore(resolved_rd)
+                integrity = st.verify_spec_snapshot_integrity()
+                if not integrity.get("ok"):
+                    raise ValueError(f"Frozen spec integrity failed for {rd}: {integrity.get('reason')}")
+                rid = str(st.get_run_meta(flush_projections=False)["run_id"])
+                stores.append((st, rid, str(integrity["spec_sha256"])))
+            manifest_items = [{"run_id": rid, "spec_sha256": sha, "allow_actions": actions} for _, rid, sha in stores]
+            batch_digest = hashlib.sha256(
+                json.dumps(manifest_items, sort_keys=True, separators=(",", ":"), ensure_ascii=False).encode("utf-8")
+            ).hexdigest()
+            cfg = load_config()
+            auth = verify_oob_approval(
+                action="grant_approve_study",
+                target_id=batch_digest[:16],
+                actor=args.grantor,
+                run_id=f"batch:{len(stores)}",
+                nonce=args.token_nonce,
+                issued_at=args.issued_at,
+                approval_token=args.approval_token,
+                require_tty=bool(args.require_tty or cfg.require_tty),
+                require_hmac_ttl=bool(cfg.require_hmac_ttl),
+            )
+            if "udf" in actions and auth["approval_method"] not in {"oob-tty", "oob-hmac-token"}:
+                raise OobAuthError(
+                    "udf_requires_strong_oob_auth",
+                    "Batch approving 'udf' requires oob-tty or oob-hmac-token authentication.",
+                )
+            approved: list[dict[str, Any]] = []
+            for st, rid, sha in stores:
+                prop = st.propose_grant(scope=args.scope, allow_actions=actions, proposed_by=f"oob-batch:{args.grantor}")
+                act = st.approve_grant_oob(
+                    nonce=prop["challenge_nonce"],
+                    grantor=args.grantor,
+                    approval_method=auth["approval_method"],
+                )
+                approved.append({"run_id": rid, "spec_sha256": sha, "grant_id": act["grant_id"], "allow_actions": actions})
+            out: dict[str, Any] = {
+                "status": "approved",
+                "batch_digest": batch_digest,
+                "approval_method": auth["approval_method"],
+                "approved_runs": approved,
+            }
+            if "hardening_note" in auth:
+                out["hardening_note"] = auth["hardening_note"]
+                print(f"[security] {auth['hardening_note']}", file=sys.stderr)
+            print(json.dumps(out, ensure_ascii=False, indent=2))
             return 0
         if args.command == "gate" and args.gate_cmd == "approve":
             store = RunStore(args.run_dir)
