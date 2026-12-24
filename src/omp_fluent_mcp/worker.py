@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 from pathlib import Path
 import secrets
 import subprocess
@@ -43,9 +44,15 @@ def process_job(run_dir: Path) -> dict:
             result = call('set_workflow_phase', layer=layer)
             recommendations[layer] = result['memory']
 
-        with renewing(store, worker):
+        raw_stall = os.environ.get('OMP_FLUENT_STALL_TIMEOUT_S', '').strip()
+        stall_s = float(raw_stall) if raw_stall else 600.0
+        with renewing(store, worker, stall_timeout_s=stall_s) as lease:
+            def _ping():
+                if lease is not None:
+                    lease.mark_progress()
             try:
                 enter('solve')
+                _ping()
                 request = {'solve_spec': True}
                 preview = call('cfd_transaction', dry_run=True, patch=request)
                 if preview['preview_sha256'] != job['preview_sha256']:
@@ -54,7 +61,9 @@ def process_job(run_dir: Path) -> dict:
                 check_budget(run_dir, spec['resource_limits'], 0, admission=True)
                 cores = max(1, int(spec.get('resource_limits', {}).get('max_cores', 1)))
                 call('connect', cores=cores, mode='solver')
+                _ping()
                 result = call('cfd_transaction', patch=request, idempotency_key=job_id, preview_sha256=job['preview_sha256'])
+                _ping()
                 outcome, detail = 'completed', result['tx_id']
             except RunStoreError as exc:
                 detail = str(exc)

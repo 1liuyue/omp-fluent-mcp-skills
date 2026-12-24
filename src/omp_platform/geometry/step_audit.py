@@ -19,19 +19,25 @@ _ENTITY_TOKENS = (
 )
 
 
-def _detect_unit(text_chunk: str) -> str | None:
+def _detect_units(text_chunk: str) -> list[str]:
     upper = text_chunk.upper()
+    found: list[str] = []
     if re.search(r"SI_UNIT\s*\(\s*\.MILLI\.\s*,\s*\.METRE\.\s*\)", upper):
-        return "mm"
+        found.append("mm")
     if re.search(r"SI_UNIT\s*\(\s*\.CENTI\.\s*,\s*\.METRE\.\s*\)", upper):
-        return "cm"
+        found.append("cm")
     if re.search(r"SI_UNIT\s*\(\s*\$\s*,\s*\.METRE\.\s*\)", upper):
-        return "m"
+        found.append("m")
     if "CONVERSION_BASED_UNIT" in upper and "INCH" in upper:
-        return "inch"
+        found.append("inch")
     if "CONVERSION_BASED_UNIT" in upper and "FOOT" in upper:
-        return "ft"
-    return None
+        found.append("ft")
+    return found
+
+
+def _detect_unit(text_chunk: str) -> str | None:
+    units = _detect_units(text_chunk)
+    return units[0] if units else None
 
 
 def audit_step_file(step_path: str | Path, *, max_non_ascii_samples: int = 10) -> dict[str, Any]:
@@ -43,7 +49,7 @@ def audit_step_file(step_path: str | Path, *, max_non_ascii_samples: int = 10) -
     digest = sha256_file(path)
     file_size = path.stat().st_size
     has_iso_header = False
-    detected_unit = "unknown"
+    detected_units: list[str] = []
     entity_counts = {tok: 0 for tok in _ENTITY_TOKENS}
     non_ascii_lines: list[dict[str, Any]] = []
     non_ascii_total = 0
@@ -65,21 +71,37 @@ def audit_step_file(step_path: str | Path, *, max_non_ascii_samples: int = 10) -
                     )
 
             ascii_line = raw_line.decode("latin-1")
-            if detected_unit == "unknown":
-                unit = _detect_unit(prev_tail + " " + ascii_line)
-                if unit is not None:
-                    detected_unit = unit
+            for unit in _detect_units(prev_tail + " " + ascii_line):
+                if unit not in detected_units:
+                    detected_units.append(unit)
             prev_tail = ascii_line[-120:]
             upper = ascii_line.upper()
             for tok in _ENTITY_TOKENS:
                 if tok in upper:
                     entity_counts[tok] += upper.count(tok)
 
+    if len(detected_units) > 1:
+        detected_unit = "mixed"
+    elif len(detected_units) == 1:
+        detected_unit = detected_units[0]
+    else:
+        detected_unit = "unknown"
+
+    open_shell_only = (
+        entity_counts.get("OPEN_SHELL", 0) > 0
+        and entity_counts.get("MANIFOLD_SOLID_BREP", 0) == 0
+        and entity_counts.get("CLOSED_SHELL", 0) == 0
+    )
+
     pitfalls: list[str] = []
     if non_ascii_total > 0:
         pitfalls.append("PF-MESH-NONASCII-STEP")
     if entity_counts.get("BREP_WITH_VOIDS", 0) > 0:
         pitfalls.append("PF-MESH-BREP-VOIDS")
+    if len(detected_units) > 1:
+        pitfalls.append("PF-MESH-MIXED-UNITS")
+    if open_shell_only:
+        pitfalls.append("PF-MESH-OPEN-SHELL-ONLY")
 
     if file_size == 0:
         verdict = Verdict.FAIL
@@ -90,6 +112,12 @@ def audit_step_file(step_path: str | Path, *, max_non_ascii_samples: int = 10) -
     elif non_ascii_total > 0:
         verdict = Verdict.FAIL
         reason = "non_ascii_characters_detected"
+    elif len(detected_units) > 1:
+        verdict = Verdict.FAIL
+        reason = "mixed_length_units_detected"
+    elif open_shell_only:
+        verdict = Verdict.BLOCKED
+        reason = "open_shell_only_no_solid_body"
     else:
         verdict = MECHANICAL_MAX_VERDICT
         reason = "ok"
@@ -102,6 +130,7 @@ def audit_step_file(step_path: str | Path, *, max_non_ascii_samples: int = 10) -
         "sha256": digest,
         "has_iso_10303_21_header": has_iso_header,
         "length_unit": detected_unit,
+        "detected_units": detected_units,
         "entities": entity_counts,
         "non_ascii_line_count": non_ascii_total,
         "non_ascii_samples": non_ascii_lines,

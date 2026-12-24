@@ -441,6 +441,12 @@ def build_parser() -> argparse.ArgumentParser:
     p_rep.add_argument("--report", type=Path, default=None, help="Optional Markdown report path for --check.")
     p_rep.add_argument("--manifest", type=Path, default=None, help="Optional figure_manifest.json path for --check.")
 
+    p_upg = sub.add_parser("upgrade-spec", help="Convert a schema_version=2 single-fluid spec into schema_version=3.")
+    p_upg.add_argument("input_spec", type=Path)
+    p_upg.add_argument("--out", type=Path, required=True, dest="out_spec")
+    p_upg.add_argument("--region-zone", default="fluid")
+    p_upg.add_argument("--characteristic-length-m", type=float, default=1.0)
+
     p_m0 = sub.add_parser("walk-m0", help="Run the M0 vertical slice end-to-end on the fake backend.")
     p_m0.add_argument("run_dir", type=Path)
     return parser
@@ -898,6 +904,23 @@ def main(argv: Sequence[str] | None = None) -> int:
                 return 0 if res.get("status") == "ok" else 1
             res = build_offline_report(args.run_dir)
             print(json.dumps(res, ensure_ascii=False, indent=2))
+            return 0
+        if args.command == "upgrade-spec":
+            from omp_platform.security import atomic_write_text
+            from omp_platform.tx.spec_upgrade import upgrade_v2_to_v3
+
+            src_p = args.input_spec.resolve()
+            dst_p = args.out_spec.resolve()
+            if src_p == dst_p:
+                raise ValueError("upgrade-spec refuses to overwrite input spec in-place")
+            raw_v2 = json.loads(src_p.read_text(encoding="utf-8"))
+            upgraded = upgrade_v2_to_v3(
+                raw_v2,
+                region_zone=args.region_zone,
+                characteristic_length_m=args.characteristic_length_m,
+            )
+            atomic_write_text(dst_p, json.dumps(upgraded, indent=2, ensure_ascii=False, allow_nan=False) + "\n")
+            print(json.dumps({"status": "ok", "input": str(src_p), "output": str(dst_p), "schema_version": 3}, ensure_ascii=False, indent=2))
             return 0
         if args.command == "walk-m0":
             res = run_walk_m0(args.run_dir)

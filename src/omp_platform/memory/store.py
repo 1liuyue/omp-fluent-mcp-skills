@@ -12,7 +12,7 @@ from typing import Any, Sequence
 import yaml
 
 from ..security import resolve_confined_path
-from .retrieval import Query
+from .retrieval import BM25Index, Query
 from .vectors import vector_hits
 
 
@@ -364,10 +364,16 @@ class MemoryStore:
             eligible.append(card)
 
         vectors = vector_hits(search.text, eligible) if search.text and ranking != "lexical" else {}
+        bm25_idx = BM25Index(eligible) if search.text and ranking != "vector" else None
         scored = []
         for card in eligible:
             card_stages = {s.lower() for s in card.stage}
             score, reasons = search.score(card) if ranking != "vector" else (0, [])
+            if bm25_idx is not None and score > 0:
+                bm25 = bm25_idx.score(search.text, card.id)
+                if bm25 > 0:
+                    score += min(6.0, bm25)
+                    reasons.append(f"bm25:{bm25:.2f}")
             if card.id in vectors:
                 similarity = vectors[card.id]
                 score += (100 if ranking == "vector" else 10) * similarity

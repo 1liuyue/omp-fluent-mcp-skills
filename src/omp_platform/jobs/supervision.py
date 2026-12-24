@@ -1,6 +1,7 @@
 """Local worker ownership. The OS lock serializes solver launches, SQLite fences the Run."""
 from __future__ import annotations
 
+import json
 import math
 import os
 from contextlib import contextmanager
@@ -32,8 +33,36 @@ def _resolve_max_slots(max_slots: int | None) -> int:
     return val
 
 
+def reserved_workstation_resources(*, exclude_pid: int | None = None) -> dict[str, float]:
+    """Sum RAM and cores reserved by other live workstation slots to prevent TOCTOU oversubscription."""
+    tmp = Path(tempfile.gettempdir())
+    total_ram_gb = 0.0
+    total_cores = 0.0
+    for meta_file in tmp.glob('omp-fluent-worker-slot-*.meta.json'):
+        try:
+            data = json.loads(meta_file.read_text(encoding='utf-8'))
+            pid = int(data.get('pid', -1))
+        except (OSError, ValueError, TypeError):
+            continue
+        if pid <= 0 or not psutil.pid_exists(pid):
+            try:
+                meta_file.unlink(missing_ok=True)
+            except OSError:
+                pass
+            continue
+        if exclude_pid is not None and pid == exclude_pid:
+            continue
+        ram = data.get('reserved_ram_gb')
+        cores = data.get('reserved_cores')
+        if isinstance(ram, (int, float)) and not isinstance(ram, bool) and math.isfinite(float(ram)) and float(ram) > 0:
+            total_ram_gb += float(ram)
+        if isinstance(cores, (int, float)) and not isinstance(cores, bool) and math.isfinite(float(cores)) and float(cores) > 0:
+            total_cores += float(cores)
+    return {'reserved_ram_gb': total_ram_gb, 'reserved_cores': total_cores}
+
+
 @contextmanager
-def workstation_slot(*, max_slots: int | None = None):
+def workstation_slot(*, max_slots: int | None = None, reserve_ram_gb: float | None = None, reserve_cores: int | None = None):
     """Acquire one of `max_slots` OS-locked workstation execution slots (default 1, configurable via OMP_FLUENT_MAX_SLOTS)."""
     slots = _resolve_max_slots(max_slots)
     tmp = Path(tempfile.gettempdir())
@@ -51,9 +80,25 @@ def workstation_slot(*, max_slots: int | None = None):
         except OSError:
             stream.close()
             continue
+        meta_path = tmp / f'omp-fluent-worker-slot-{slot_id}.meta.json'
+        if reserve_ram_gb is not None or reserve_cores is not None:
+            meta_payload = {
+                'slot_id': slot_id,
+                'pid': os.getpid(),
+                'reserved_ram_gb': float(reserve_ram_gb) if reserve_ram_gb is not None else 0.0,
+                'reserved_cores': int(reserve_cores) if reserve_cores is not None else 0,
+            }
+            try:
+                meta_path.write_text(json.dumps(meta_payload), encoding='utf-8')
+            except OSError:
+                pass
         try:
             yield slot_id
         finally:
+            try:
+                meta_path.unlink(missing_ok=True)
+            except OSError:
+                pass
             stream.close()
         return
     raise RunStoreError('workstation_busy')
@@ -68,8 +113,11 @@ def check_budget(root, limits, elapsed, *, admission=False):
         raise RunStoreError('insufficient_disk')
     cap = limits.get('max_ram_gb')
     if cap is not None:
-        if admission and psutil.virtual_memory().available < cap * 1e9:
-            raise RunStoreError('insufficient_available_memory')
+        if admission:
+            other_reserved = reserved_workstation_resources(exclude_pid=os.getpid())['reserved_ram_gb']
+            effective_avail = psutil.virtual_memory().available - other_reserved * 1e9
+            if effective_avail < cap * 1e9:
+                raise RunStoreError('insufficient_available_memory')
         owner = psutil.Process()
         rss = owner.memory_info().rss
         for child in owner.children(recursive=True):

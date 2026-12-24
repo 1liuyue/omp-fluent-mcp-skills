@@ -1119,6 +1119,16 @@ class RunStore:
             row = conn.execute("SELECT * FROM recovery_state WHERE id = 1").fetchone()
             if row is None:
                 return None
+            ext: dict[str, Any] = {}
+            if self._table_exists(conn, "run_kv"):
+                ext_row = conn.execute("SELECT value_json FROM run_kv WHERE key = 'recovery_state_ext'").fetchone()
+                if ext_row is not None:
+                    try:
+                        parsed_ext = json.loads(ext_row["value_json"])
+                        if isinstance(parsed_ext, dict):
+                            ext = parsed_ext
+                    except ValueError:
+                        ext = {}
             return {
                 "config": {
                     "max_attempts": int(row["max_attempts"]),
@@ -1128,6 +1138,8 @@ class RunStore:
                 "attempts": int(row["attempts"]),
                 "consecutive_worsening": int(row["consecutive_worsening"]),
                 "best_residual": float(row["best_residual"]) if row["best_residual"] is not None else None,
+                "best_residuals": dict(ext.get("best_residuals") or {}),
+                "best_checkpoint_ref": ext.get("best_checkpoint_ref"),
                 "halted": bool(row["halted"]),
                 "halt_reason": row["halt_reason"],
                 "history": json.loads(row["history_json"]),
@@ -1147,7 +1159,22 @@ class RunStore:
         max_worsening = int(cfg.get("max_consecutive_worsening", 1))
         worsening_factor = float(cfg.get("worsening_factor", 1.05))
         history_json = json.dumps(state.get("history") or [], ensure_ascii=False)
+        ext_payload = json.dumps(
+            {
+                "best_residuals": dict(state.get("best_residuals") or {}),
+                "best_checkpoint_ref": state.get("best_checkpoint_ref"),
+            },
+            ensure_ascii=False,
+        )
         with self._connect(write=True) as conn:
+            if self._table_exists(conn, "run_kv"):
+                conn.execute(
+                    """
+                    INSERT INTO run_kv (key, value_json, updated_utc) VALUES ('recovery_state_ext', ?, ?)
+                    ON CONFLICT(key) DO UPDATE SET value_json = excluded.value_json, updated_utc = excluded.updated_utc
+                    """,
+                    (ext_payload, now),
+                )
             conn.execute(
                 """
                 INSERT INTO recovery_state (

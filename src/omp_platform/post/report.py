@@ -1,13 +1,14 @@
 """Offline Markdown evidence report builder backed by SQLite RunStore."""
 from __future__ import annotations
 
+import json
 import re
 from pathlib import Path
 from typing import Any
 
 from ..memory.history import render_history
 from ..security import atomic_write_text
-from ..store import RunStore
+from ..store import RunStore, verify_event_chain
 from ..verdicts import MECHANICAL_MAX_VERDICT, Verdict
 from ..viz.audit import audit_report_figure_hashes
 
@@ -38,11 +39,16 @@ def _format_recovery_section(recovery: dict[str, Any] | None) -> str:
     worsening = int(recovery.get("consecutive_worsening", 0))
     best_res = recovery.get("best_residual")
     best_str = f"{float(best_res):.6g}" if best_res is not None else "-"
+    best_ckpt = recovery.get("best_checkpoint_ref") or "-"
+    best_vec = recovery.get("best_residuals") or {}
     lines = [
-        "| Halted | Halt Reason | Attempts | Consecutive Worsening | Best Residual |",
-        "|---|---|---|---|---|",
-        f"| `{halted}` | `{reason}` | `{attempts}/{max_attempts}` | `{worsening}` | `{best_str}` |",
+        "| Halted | Halt Reason | Attempts | Consecutive Worsening | Best Residual | Best Checkpoint |",
+        "|---|---|---|---|---|---|",
+        f"| `{halted}` | `{reason}` | `{attempts}/{max_attempts}` | `{worsening}` | `{best_str}` | `{best_ckpt}` |",
     ]
+    if isinstance(best_vec, dict) and best_vec:
+        vec_items = ", ".join(f"{k}={float(v):.6g}" for k, v in sorted(best_vec.items()))
+        lines.append(f"\n- Best Equation Residuals: `{vec_items}`")
     return "\n".join(lines)
 
 
@@ -258,6 +264,20 @@ def check_report_sync(
         if fig_audit.get("mismatch_count", 0) > 0 or fig_audit.get("verdict") == Verdict.FAIL.value:
             sync_errors.append({"section": "figure_hashes", "reason": "stale_or_mismatched_figure_sha256"})
 
+    event_chain_audit: dict[str, Any] | None = None
+    events_path = store.evidence_dir / "events.jsonl"
+    if events_path.is_file():
+        expected_head: str | None = None
+        run_json_path = store.run_dir / "run.json"
+        if run_json_path.is_file():
+            try:
+                expected_head = json.loads(run_json_path.read_text(encoding="utf-8")).get("events_head_sha256")
+            except ValueError:
+                expected_head = None
+        event_chain_audit = verify_event_chain(events_path, expected_head_sha256=expected_head)
+        if not event_chain_audit.get("ok"):
+            sync_errors.append({"section": "event_chain", "reason": str(event_chain_audit.get("reason"))})
+
     return {
         "status": "ok" if not sync_errors else "stale",
         "overall_verdict": overall.value,
@@ -265,4 +285,5 @@ def check_report_sync(
         "manifest_path": str(mpath) if mpath is not None else None,
         "sync_errors": sync_errors,
         "figure_hash_audit": fig_audit,
+        "event_chain_audit": event_chain_audit,
     }
