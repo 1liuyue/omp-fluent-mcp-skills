@@ -1,10 +1,12 @@
 """Local, explainable text matching. Only card metadata leaves L1."""
 from __future__ import annotations
 
+import math
 import re
 import unicodedata
+from collections import Counter
 from dataclasses import dataclass
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Sequence
 
 if TYPE_CHECKING:
     from .store import MemoryCard
@@ -50,7 +52,7 @@ class Query:
             medium = "gas"
         if re.search(r"外流场|外部风|风荷载|风载|绕流|\bexternal flow\b|\bwind load", text):
             domain = "external"
-        elif re.search(r"内流场|管内|内部流|烟道内|烟囱内|\binternal flow\b", text):
+        elif re.search(r"内流场|管内|内部流|流道内|通道内|\binternal flow\b", text):
             domain = "internal"
         parts = re.findall(r"[a-z0-9][a-z0-9_+.-]*|[\u3400-\u9fff]+", text)
         tokens = tuple(dict.fromkeys(p for p in parts if len(p) > 1 and p not in _STOP_WORDS and not p.isdigit()))
@@ -101,3 +103,56 @@ class Query:
                 score += 1
                 reasons.append("body_phrase")
         return score, reasons
+
+
+def _bm25_terms(text: str) -> list[str]:
+    norm = normalize(text)
+    words = [p for p in re.findall(r"[a-z0-9][a-z0-9_+.-]*", norm) if len(p) > 1 and p not in _STOP_WORDS and not p.isdigit()]
+    han_grams: list[str] = []
+    for part in re.findall(r"[\u3400-\u9fff]{2,}", norm):
+        if len(part) <= 3:
+            han_grams.append(part)
+        else:
+            han_grams.extend(part[i : i + 2] for i in range(len(part) - 1))
+    return words + han_grams
+
+
+class BM25Index:
+    """Zero-dependency Okapi BM25 ranker over MemoryCard metadata + body to suppress high-DF generic noise."""
+
+    def __init__(self, cards: Sequence[MemoryCard], *, k1: float = 1.5, b: float = 0.75) -> None:
+        self.k1 = float(k1)
+        self.b = float(b)
+        self._docs: dict[str, Counter[str]] = {}
+        self._doc_len: dict[str, int] = {}
+        df: Counter[str] = Counter()
+        for card in cards:
+            # Weight metadata terms 2x over body terms
+            meta_text = " ".join((card.id, card.title, card.summary, *card.tags, *card.aliases))
+            terms = _bm25_terms(meta_text) * 2 + _bm25_terms(card.body)
+            tf = Counter(terms)
+            self._docs[card.id] = tf
+            self._doc_len[card.id] = sum(tf.values())
+            for term in tf:
+                df[term] += 1
+        self._n_docs = len(cards)
+        self._avgdl = (sum(self._doc_len.values()) / self._n_docs) if self._n_docs else 1.0
+        self._idf = {
+            term: math.log(1.0 + (self._n_docs - freq + 0.5) / (freq + 0.5))
+            for term, freq in df.items()
+        }
+
+    def score(self, query_text: str, card_id: str) -> float:
+        tf = self._docs.get(card_id)
+        if not tf or not self._n_docs:
+            return 0.0
+        dl = self._doc_len[card_id]
+        denom_base = self.k1 * (1.0 - self.b + self.b * (dl / max(self._avgdl, 1e-9)))
+        total = 0.0
+        for term in dict.fromkeys(_bm25_terms(query_text)):
+            f = tf.get(term, 0)
+            if not f:
+                continue
+            idf = self._idf.get(term, 0.0)
+            total += idf * (f * (self.k1 + 1.0)) / (f + denom_base)
+        return total

@@ -5,6 +5,7 @@ from .run_store import (
     RunStoreError,
     sha256_file,
     utc_now,
+    verify_event_chain,
 )
 
 __all__ = [
@@ -13,4 +14,5 @@ __all__ = [
     "RunStoreError",
     "sha256_file",
     "utc_now",
+    "verify_event_chain",
 ]

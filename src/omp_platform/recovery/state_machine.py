@@ -81,6 +81,8 @@ class RecoveryStateMachine:
         self.attempts: int = 0
         self.consecutive_worsening: int = 0
         self.best_residual: float | None = None
+        self.best_residuals: dict[str, float] = {}
+        self.best_checkpoint_ref: str | None = None
         self.halted: bool = False
         self.halt_reason: str | None = None
         self.history: list[RecoveryDecision] = []
@@ -96,6 +98,8 @@ class RecoveryStateMachine:
             "attempts": self.attempts,
             "consecutive_worsening": self.consecutive_worsening,
             "best_residual": self.best_residual,
+            "best_residuals": dict(self.best_residuals),
+            "best_checkpoint_ref": self.best_checkpoint_ref,
             "halted": self.halted,
             "halt_reason": self.halt_reason,
             "history": [
@@ -140,6 +144,18 @@ class RecoveryStateMachine:
         sm.best_residual = (
             _parse_finite_float_field(best, "best_residual", minimum=0.0) if best is not None else None
         )
+        best_vec = data.get("best_residuals")
+        if best_vec is not None:
+            if not isinstance(best_vec, dict):
+                raise ValueError(f"best_residuals must be a dict, got {type(best_vec).__name__}")
+            sm.best_residuals = {
+                str(k): _parse_finite_float_field(v, f"best_residuals.{k}", minimum=0.0)
+                for k, v in best_vec.items()
+            }
+        ckpt_ref = data.get("best_checkpoint_ref")
+        if ckpt_ref is not None and not isinstance(ckpt_ref, str):
+            raise ValueError(f"best_checkpoint_ref must be a string or None, got {type(ckpt_ref).__name__}")
+        sm.best_checkpoint_ref = ckpt_ref.strip() if isinstance(ckpt_ref, str) and ckpt_ref.strip() else None
         halted_raw = data.get("halted", False)
         if not isinstance(halted_raw, bool):
             raise ValueError(f"halted must be a bool, got {halted_raw!r}")
@@ -163,6 +179,8 @@ class RecoveryStateMachine:
         *,
         symptom: str,
         current_residual: float | None,
+        equation_residuals: dict[str, float] | None = None,
+        checkpoint_ref: str | None = None,
         proposed_changes: dict[str, Any] | None = None,
         proposed_action: str | None = None,
         has_valid_checkpoint: bool = True,
@@ -221,6 +239,43 @@ class RecoveryStateMachine:
                 self.history.append(decision)
                 return decision
 
+        # 2b. Validate per-equation residual vector when supplied
+        parsed_eq: dict[str, float] | None = None
+        if equation_residuals is not None:
+            if not isinstance(equation_residuals, dict) or not equation_residuals:
+                raise ValueError("equation_residuals must be a non-empty dict when provided")
+            parsed_eq = {}
+            for eq_name, eq_val in equation_residuals.items():
+                if (
+                    isinstance(eq_val, bool)
+                    or not isinstance(eq_val, (int, float))
+                    or not math.isfinite(float(eq_val))
+                ):
+                    self.halted = True
+                    self.halt_reason = "hard_boundary:nan_or_inf"
+                    decision = RecoveryDecision(
+                        action="halt_hard_boundary",
+                        verdict=Verdict.BLOCKED.value,
+                        reason=self.halt_reason,
+                        attempt_number=self.attempts,
+                        details={"equation": str(eq_name)},
+                    )
+                    self.history.append(decision)
+                    return decision
+                if float(eq_val) < 0.0:
+                    self.halted = True
+                    self.halt_reason = "hard_boundary:negative_residual"
+                    decision = RecoveryDecision(
+                        action="halt_hard_boundary",
+                        verdict=Verdict.BLOCKED.value,
+                        reason=self.halt_reason,
+                        attempt_number=self.attempts,
+                        details={"equation": str(eq_name)},
+                    )
+                    self.history.append(decision)
+                    return decision
+                parsed_eq[str(eq_name)] = float(eq_val)
+
         # 3. Forbid weakening acceptance criteria
         if proposed_action in FORBIDDEN_RECOVERY_ACTIONS:
             self.halted = True
@@ -260,32 +315,57 @@ class RecoveryStateMachine:
             self.history.append(decision)
             return decision
 
-        # 6. Check residual worsening
+        # 6. Check residual worsening (scalar and/or per-equation vector)
+        worsened = False
+        worsen_details: dict[str, Any] = {}
         if current_residual is not None:
             res_val = float(current_residual)
-            if self.best_residual is not None:
-                if res_val > self.best_residual * self.config.worsening_factor:
-                    self.consecutive_worsening += 1
-                    if self.consecutive_worsening >= self.config.max_consecutive_worsening:
-                        self.halted = True
-                        self.halt_reason = "residual_worsening"
-                        decision = RecoveryDecision(
-                            action="halt_residual_worsening",
-                            verdict=Verdict.FAIL.value,
-                            reason=self.halt_reason,
-                            attempt_number=self.attempts,
-                            details={
-                                "best_residual": self.best_residual,
-                                "current_residual": res_val,
-                            },
-                        )
-                        self.history.append(decision)
-                        return decision
-                else:
-                    self.consecutive_worsening = 0
-                    self.best_residual = min(self.best_residual, res_val)
-            else:
-                self.best_residual = res_val
+            if self.best_residual is not None and res_val > self.best_residual * self.config.worsening_factor:
+                worsened = True
+                worsen_details["best_residual"] = self.best_residual
+                worsen_details["current_residual"] = res_val
+        if parsed_eq is not None and self.best_residuals:
+            bad_eqs = {
+                eq: {"best": self.best_residuals[eq], "current": val}
+                for eq, val in parsed_eq.items()
+                if eq in self.best_residuals and val > self.best_residuals[eq] * self.config.worsening_factor
+            }
+            if bad_eqs:
+                worsened = True
+                worsen_details["worsened_equations"] = bad_eqs
+
+        if worsened:
+            self.consecutive_worsening += 1
+            if self.consecutive_worsening >= self.config.max_consecutive_worsening:
+                self.halted = True
+                self.halt_reason = "residual_worsening"
+                if self.best_checkpoint_ref is not None:
+                    worsen_details["rollback_checkpoint_ref"] = self.best_checkpoint_ref
+                decision = RecoveryDecision(
+                    action="halt_residual_worsening",
+                    verdict=Verdict.FAIL.value,
+                    reason=self.halt_reason,
+                    attempt_number=self.attempts,
+                    details=worsen_details,
+                )
+                self.history.append(decision)
+                return decision
+        elif current_residual is not None or parsed_eq is not None:
+            self.consecutive_worsening = 0
+            improved = False
+            if current_residual is not None:
+                res_val = float(current_residual)
+                if self.best_residual is None or res_val < self.best_residual:
+                    self.best_residual = res_val
+                    improved = True
+            if parsed_eq is not None:
+                for eq, val in parsed_eq.items():
+                    if eq not in self.best_residuals or val < self.best_residuals[eq]:
+                        self.best_residuals[eq] = val
+                        improved = True
+            clean_ckpt = checkpoint_ref.strip() if isinstance(checkpoint_ref, str) and checkpoint_ref.strip() else None
+            if clean_ckpt is not None and (improved or self.best_checkpoint_ref is None):
+                self.best_checkpoint_ref = clean_ckpt
 
         # 7. Check attempt budget
         if self.attempts >= self.config.max_attempts:

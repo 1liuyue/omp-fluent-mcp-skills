@@ -203,3 +203,73 @@ def resource_envelope(runs, cells, *, stage='solve'):
     signature = samples[0]['signature']
     result = predict_mesh_resources(samples, signature, cells)
     return dict(result, stage=stage, signature=signature, excluded_samples=len(samples)-result['sample_count'])
+
+
+def compute_bl_first_height_update(
+    *,
+    current_first_height_m: float,
+    measured_yplus_p95: float,
+    target_yplus: float,
+    min_ratio: float = 0.4,
+    max_ratio: float = 2.5,
+    tolerance_band: tuple[float, float] = (0.8, 1.2),
+    max_first_height_m: float | None = None,
+) -> dict:
+    """Compute a bounded single-step boundary-layer first-cell height update from measured wall y+ p95.
+
+    Uses linear wall-unit scaling y1_new = y1 * clamp(target_yplus / measured_yplus_p95, min_ratio, max_ratio).
+    """
+    import math
+
+    for name, val in (
+        ('current_first_height_m', current_first_height_m),
+        ('measured_yplus_p95', measured_yplus_p95),
+        ('target_yplus', target_yplus),
+        ('min_ratio', min_ratio),
+        ('max_ratio', max_ratio),
+    ):
+        if isinstance(val, bool) or not isinstance(val, (int, float)) or not math.isfinite(float(val)) or float(val) <= 0:
+            raise ValueError(f'{name} must be a positive finite number')
+    if min_ratio > 1.0 or max_ratio < 1.0 or min_ratio > max_ratio:
+        raise ValueError('Require 0 < min_ratio <= 1 <= max_ratio')
+    low_band, high_band = tolerance_band
+    if not (0 < low_band <= 1.0 <= high_band):
+        raise ValueError('Invalid tolerance_band')
+
+    y1 = float(current_first_height_m)
+    yp = float(measured_yplus_p95)
+    target = float(target_yplus)
+    raw_ratio = target / yp
+    if low_band * target <= yp <= high_band * target:
+        return dict(
+            action='keep',
+            current_first_height_m=y1,
+            new_first_height_m=y1,
+            measured_yplus_p95=yp,
+            target_yplus=target,
+            raw_ratio=raw_ratio,
+            applied_ratio=1.0,
+            clamped=False,
+        )
+
+    clamped_ratio = min(float(max_ratio), max(float(min_ratio), raw_ratio))
+    new_y1 = y1 * clamped_ratio
+    clamped = clamped_ratio != raw_ratio
+    if max_first_height_m is not None:
+        if isinstance(max_first_height_m, bool) or not isinstance(max_first_height_m, (int, float)) or not math.isfinite(float(max_first_height_m)) or float(max_first_height_m) <= 0:
+            raise ValueError('max_first_height_m must be positive and finite')
+        if new_y1 > float(max_first_height_m):
+            new_y1 = float(max_first_height_m)
+            clamped_ratio = new_y1 / y1
+            clamped = True
+
+    return dict(
+        action='refine' if new_y1 < y1 else 'coarsen',
+        current_first_height_m=y1,
+        new_first_height_m=new_y1,
+        measured_yplus_p95=yp,
+        target_yplus=target,
+        raw_ratio=raw_ratio,
+        applied_ratio=clamped_ratio,
+        clamped=clamped,
+    )

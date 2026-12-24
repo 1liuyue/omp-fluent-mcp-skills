@@ -1,6 +1,23 @@
 """Version 3 advisory diagnostics for uninterrupted, measured steady samples."""
 from collections import deque
+import math
 from statistics import fmean
+
+
+def _is_log_divergence(series):
+    """Detect both strict monotonic and sawtooth exponential divergence in log10 space."""
+    if len(series) < 4 or any(not math.isfinite(v) or v <= 0 for v in series) or series[-1] <= 1:
+        return False, 0.0
+    logs = [math.log10(v) for v in series]
+    gain = logs[-1] - logs[0]
+    if gain < 1.0:
+        return False, gain
+    if all(y > x for x, y in zip(series, series[1:])):
+        return True, gain
+    mid = len(series) // 2
+    a, b = series[:mid], series[mid:]
+    log_a, log_b = logs[:mid], logs[mid:]
+    return (fmean(log_b) - fmean(log_a) >= 0.4 and max(b) >= 2.0 * max(a) and min(b) >= min(a)), gain
 
 
 def _swings(series, threshold):
@@ -64,8 +81,9 @@ class TrendWindow:
                 stats, cycles = _shape(series)
                 low, high = stats['minimum'], stats['maximum']
                 before, after = stats['previous'], stats['current']
-                if series[-1] > 1 and series[-1] >= 10 * series[0] and all(
-                        y > x for x, y in zip(series, series[1:])):
+                diverging, log_gain = _is_log_divergence(series)
+                if diverging:
+                    stats['log10_gain'] = log_gain
                     signal = 'divergence'
                 elif cycles:
                     signal = 'oscillation'
