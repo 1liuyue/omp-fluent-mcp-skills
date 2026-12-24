@@ -28,7 +28,7 @@ Issues = "https://github.com/1liuyue/omp-fluent-mcp-skills/issues"
 [project.optional-dependencies]
 meshing = ["gmsh>=4.12,<6"]
 fluent = [
-  "ansys-fluent-core>=0.43,<0.46",
+  "ansys-fluent-core>=0.43,<1.0",
 ]
 figures = [
   "matplotlib>=3.8",
@@ -48,7 +48,7 @@ dev = [
 ]
 all = [
   "gmsh>=4.12,<6",
-  "ansys-fluent-core>=0.43,<0.46",
+  "ansys-fluent-core>=0.43,<1.0",
   "matplotlib>=3.8",
   "PyMuPDF>=1.25",
   "pyvista>=0.43",

@@ -447,6 +447,9 @@ def build_parser() -> argparse.ArgumentParser:
     p_upg.add_argument("--region-zone", default="fluid")
     p_upg.add_argument("--characteristic-length-m", type=float, default=1.0)
 
+    p_aud = sub.add_parser("audit-run", help="One-shot read-only forensic integrity audit of a Run directory.")
+    p_aud.add_argument("run_dir", type=Path)
+
     p_m0 = sub.add_parser("walk-m0", help="Run the M0 vertical slice end-to-end on the fake backend.")
     p_m0.add_argument("run_dir", type=Path)
     return parser
@@ -922,6 +925,12 @@ def main(argv: Sequence[str] | None = None) -> int:
             atomic_write_text(dst_p, json.dumps(upgraded, indent=2, ensure_ascii=False, allow_nan=False) + "\n")
             print(json.dumps({"status": "ok", "input": str(src_p), "output": str(dst_p), "schema_version": 3}, ensure_ascii=False, indent=2))
             return 0
+        if args.command == "audit-run":
+            from omp_platform.store import audit_run_integrity
+
+            res = audit_run_integrity(args.run_dir)
+            print(json.dumps(res, ensure_ascii=False, indent=2))
+            return 0 if res.get("status") == "ok" else 1
         if args.command == "walk-m0":
             res = run_walk_m0(args.run_dir)
             print(json.dumps(res, ensure_ascii=False, indent=2))

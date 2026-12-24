@@ -188,3 +188,36 @@ def validate_ast_snippet(source: str) -> None:
                 raise AstSecurityError(f"Forbidden dunder identifier access: {node.id}")
             if node.id in _FORBIDDEN_NAME_REFS:
                 raise AstSecurityError(f"Forbidden builtin reference: {node.id}")
+
+
+_ALLOWED_CAD_IMPORT_ROOTS = frozenset(
+    {
+        "FreeCAD",
+        "App",
+        "Part",
+        "Draft",
+        "Sketcher",
+        "Mesh",
+        "BOPTools",
+        "Import",
+        "math",
+        "itertools",
+        "functools",
+    }
+)
+
+
+def validate_cad_script(source: str) -> None:
+    """Strict AST allowlist validator for external FreeCAD geometry scripts before execution."""
+    validate_ast_snippet(source)
+    tree = ast.parse(source)
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Import):
+            for alias in node.names:
+                root = alias.name.split(".", 1)[0]
+                if root not in _ALLOWED_CAD_IMPORT_ROOTS:
+                    raise AstSecurityError(f"CAD script import not in allowlist: {alias.name}")
+        elif isinstance(node, ast.ImportFrom):
+            root = (node.module or "").split(".", 1)[0]
+            if not root or root not in _ALLOWED_CAD_IMPORT_ROOTS:
+                raise AstSecurityError(f"CAD script import-from not in allowlist: {node.module}")

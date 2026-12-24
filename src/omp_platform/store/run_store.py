@@ -1516,28 +1516,10 @@ class RunStore:
             "updated_utc": meta["updated_utc"],
             "artifacts": artifacts,
         }
-        chained_lines: list[str] = []
-        prev_hash = "0" * 64
-        for e in events:
-            payload = {
-                "seq": e["seq"],
-                "utc": e["utc"],
-                "phase": e["phase"],
-                "action": e["action"],
-                "target": e["target"],
-                "mutating": bool(e["mutating"]),
-                "status": e["status"],
-                "detail": json.loads(e["detail_json"]),
-                "prev_event_sha256": prev_hash,
-            }
-            ev_hash = hashlib.sha256(
-                json.dumps(payload, sort_keys=True, separators=(",", ":"), ensure_ascii=False).encode("utf-8")
-            ).hexdigest()
-            payload["event_sha256"] = ev_hash
-            prev_hash = ev_hash
-            chained_lines.append(json.dumps(payload, ensure_ascii=False) + "\n")
-        events_lines = "".join(chained_lines)
-        run_doc["events_head_sha256"] = prev_hash if events else None
+        from .projections import build_chained_events_jsonl
+
+        events_lines, head_hash = build_chained_events_jsonl(events)
+        run_doc["events_head_sha256"] = head_hash
         readme_lines = [
             f"# Run: {meta['run_id']}",
             "",
@@ -1564,58 +1546,4 @@ class RunStore:
             conn.execute("UPDATE run_meta SET projection_dirty = 0 WHERE id = 1")
 
 
-def verify_event_chain(
-    events_jsonl_path: str | Path,
-    *,
-    expected_head_sha256: str | None = None,
-) -> dict[str, Any]:
-    """Verify tamper-evident SHA-256 hash chain (and optional head anchor against truncation) over `events.jsonl`."""
-    path = Path(events_jsonl_path).resolve()
-    if not path.is_file():
-        return {"ok": False, "reason": "events_file_missing", "count": 0, "head_sha256": None}
-    prev_hash = "0" * 64
-    count = 0
-    for idx, raw_line in enumerate(path.read_text(encoding="utf-8").splitlines(), start=1):
-        if not raw_line.strip():
-            continue
-        try:
-            row = json.loads(raw_line)
-        except json.JSONDecodeError:
-            return {"ok": False, "reason": "invalid_json", "broken_line": idx, "count": count, "head_sha256": None}
-        if not isinstance(row, dict) or "event_sha256" not in row or "prev_event_sha256" not in row:
-            return {"ok": False, "reason": "missing_chain_fields", "broken_line": idx, "count": count, "head_sha256": None}
-        if row["prev_event_sha256"] != prev_hash:
-            return {
-                "ok": False,
-                "reason": "prev_hash_mismatch",
-                "broken_line": idx,
-                "broken_seq": row.get("seq"),
-                "count": count,
-                "head_sha256": None,
-            }
-        claimed = str(row["event_sha256"])
-        body = {k: v for k, v in row.items() if k != "event_sha256"}
-        expected = hashlib.sha256(
-            json.dumps(body, sort_keys=True, separators=(",", ":"), ensure_ascii=False).encode("utf-8")
-        ).hexdigest()
-        if claimed != expected:
-            return {
-                "ok": False,
-                "reason": "event_hash_mismatch",
-                "broken_line": idx,
-                "broken_seq": row.get("seq"),
-                "count": count,
-                "head_sha256": None,
-            }
-        prev_hash = claimed
-        count += 1
-    head = prev_hash if count else None
-    if expected_head_sha256 is not None and head != expected_head_sha256:
-        return {
-            "ok": False,
-            "reason": "head_hash_mismatch",
-            "count": count,
-            "head_sha256": head,
-            "expected_head_sha256": expected_head_sha256,
-        }
-    return {"ok": True, "reason": "chain_verified", "count": count, "head_sha256": head}
+from .projections import audit_run_integrity, verify_event_chain  # noqa: E402, F401
