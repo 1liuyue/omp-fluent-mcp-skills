@@ -114,10 +114,24 @@ def validated_hooks(spec):
     return hooks
 
 
+def check_udf_build_path(path: str | Path, *, max_length: int = 180) -> Path:
+    """Reject Windows-hostile UDF compile directories (spaces, non-ASCII, or near-MAX_PATH lengths)."""
+    resolved = Path(path).resolve()
+    text = str(resolved)
+    if not text.isascii():
+        raise ValueError(f'udf_build_path_non_ascii:{text}')
+    if any(ch.isspace() for ch in text):
+        raise ValueError(f'udf_build_path_contains_whitespace:{text}')
+    if len(text) > max_length:
+        raise ValueError(f'udf_build_path_too_long:{len(text)}>{max_length}')
+    return resolved
+
+
 def verify_source(project, spec, *, check_tools=False):
     cfg = spec['udf']
     validated_hooks(spec)
     path = resolve_confined_path(project/cfg['rel_path'], [project], must_exist=True)
+    check_udf_build_path(path.parent)
     if sha256_file(path) != cfg['sha256']:
         raise ValueError('udf_source_changed')
     if check_tools and compiler_probe().get('dependencies') != cfg['dependencies']:

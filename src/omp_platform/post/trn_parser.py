@@ -24,6 +24,24 @@ _PATHOLOGY_PATTERNS: tuple[tuple[str, str], ...] = (
     ("pressure_limited", "pressure limited"),
 )
 
+_FATAL_PATTERNS: tuple[tuple[str, str], ...] = (
+    ("floating_point_exception", "floating point exception"),
+    ("divergence_detected", "divergence detected"),
+    ("amg_divergence", "amg solver: divergence"),
+    ("negative_cell_volume", "negative cell volume"),
+    ("cortex_fatal_signal", "cortex received a fatal signal"),
+    ("mpi_host_node_error", "error: host_to_node"),
+    ("license_lost", "flexnet licensing error"),
+    ("license_lost", "license checkout failed"),
+)
+
+
+def _decode_trn_line(raw: bytes) -> str:
+    try:
+        return raw.decode("utf-8")
+    except UnicodeDecodeError:
+        return raw.decode("gb18030", errors="replace")
+
 
 def parse_fluent_trn(trn_path: str | Path, *, on_residual: Callable[[dict], None] | None = None) -> dict[str, Any]:
     """Parse a Fluent `.trn` transcript into structured residual, mass flux, pathology, and divergence evidence.
@@ -45,20 +63,23 @@ def parse_fluent_trn(trn_path: str | Path, *, on_residual: Callable[[dict], None
     in_mass_block = False
     current_mass_block: dict[str, float] = {}
     divergence_flags: list[str] = []
+    fatal_signals: dict[str, int] = {}
     non_finite_flag_count = 0
+    non_finite_row_count = 0
     pathology_counts: dict[str, int] = {}
     pathology_samples: dict[str, str] = {}
     residual_row_count = 0
 
-    with path.open("r", encoding="utf-8", errors="replace") as fh:
-        for raw_line in fh:
-            line = raw_line.rstrip("\r\n")
+    with path.open("rb") as fh:
+        for raw_bytes in fh:
+            line = _decode_trn_line(raw_bytes).rstrip("\r\n")
             low = line.lower()
-            if (
-                "floating point exception" in low
-                or "divergence detected" in low
-                or "amg solver: divergence" in low
-            ):
+            matched_fatal = False
+            for f_key, f_needle in _FATAL_PATTERNS:
+                if f_needle in low:
+                    fatal_signals[f_key] = fatal_signals.get(f_key, 0) + 1
+                    matched_fatal = True
+            if matched_fatal:
                 divergence_flags.append(line.strip()[:120])
 
             for p_key, p_needle in _PATHOLOGY_PATTERNS:
@@ -90,6 +111,7 @@ def parse_fluent_trn(trn_path: str | Path, *, on_residual: Callable[[dict], None
                                 break
                             vals[col] = v
                         if non_finite_col is not None:
+                            non_finite_row_count += 1
                             if non_finite_flag_count < _MAX_NON_FINITE_FLAGS:
                                 divergence_flags.append(
                                     f"non_finite_residual_row:iter={iter_no}:{non_finite_col[0]}={non_finite_col[1]}"
@@ -190,5 +212,7 @@ def parse_fluent_trn(trn_path: str | Path, *, on_residual: Callable[[dict], None
         "high_continuity_residual": high_continuity,
         "continuity_diagnostic": cont_diag,
         "divergence_flags": divergence_flags,
+        "fatal_signals": fatal_signals,
+        "non_finite_row_count": non_finite_row_count,
         "pathology_warnings": pathology_warnings,
     }

@@ -7,6 +7,7 @@ import os
 import secrets
 import sqlite3
 import sys
+import threading
 from pathlib import Path
 from typing import Any, Sequence
 
@@ -79,6 +80,7 @@ class OmpMcpServer:
         self.memory_root = Path(memory_root).resolve() if memory_root else resolve_default_memory_root()
         self._bound_run_dir: Path | None = None
         self._session_config: dict[str, Any] = {}
+        self._call_lock = threading.RLock()
         self.worker_id: str | None = None
 
     def list_tools(self) -> list[dict[str, Any]]:
@@ -143,6 +145,10 @@ class OmpMcpServer:
         return None
 
     def call_tool(self, name: str, arguments: dict[str, Any] | None = None) -> dict[str, Any]:
+        with self._call_lock:
+            return self._call_tool_locked(name, arguments)
+
+    def _call_tool_locked(self, name: str, arguments: dict[str, Any] | None = None) -> dict[str, Any]:
         args = dict(arguments or {})
         run_dir = args.get("run_dir")
         if run_dir is not None and self.allowed_roots is not None:
