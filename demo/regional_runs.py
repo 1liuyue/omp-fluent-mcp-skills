@@ -33,7 +33,7 @@ def submission_context(run: Path):
     run = run.resolve(strict=True)
     if run.parent.name != 'runs' or not run.name.startswith('benchmark-'):
         raise ValueError('Require a prepared benchmark Run')
-    server = OmpMcpServer(backend_mode='pyfluent', allowed_roots=[run.parent.parent])
+    server = OmpMcpServer(backend_mode='auto', allowed_roots=[run.parent.parent])
     args = dict(run_dir=str(run))
     status = _call(server, 'run_status', **args)
     if status['solve_job'] or status['transactions'] or status['artifacts']:

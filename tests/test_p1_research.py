@@ -13,8 +13,8 @@ from omp_platform.tx.engineering import Engineering, evaluate
 from omp_platform.tx.regional_spec import BalanceLimits
 from omp_platform.tx.spec_compiler import _unique_fields
 
-from demo.planar_benchmarks import inputs, build
-from omp_platform.project import register_input_file
+from demo.planar_benchmarks import inputs
+from omp_platform.project import init_project, register_input_file
 
 
 class Expressions(unittest.TestCase):
@@ -96,8 +96,18 @@ class StudyAndReports(unittest.TestCase):
         self.root = Path(tmp.name)
         prompt = self.root / 'prompt.md'
         prompt.write_text('通用多区域研究基准', encoding='utf-8')
-        self.project, _ = build(self.root, 'tri', prompt)
-        raw, _, _ = self._load_plan_source()
+        self.project = Path(init_project(self.root, 'study-base')['project_dir'])
+        raw, _, _ = inputs('tri')
+        mesh = self.root / 'assembly.msh'
+        mesh.write_bytes(b'registration only')
+        entry = register_input_file(self.project, mesh, category='geometry')
+        register_input_file(self.project, prompt, category='prompts')
+        raw['source'] = dict(kind='mesh', dimension=2, coord_unit='m',
+                             rel_path=entry['rel_path'], sha256=entry['sha256'],
+                             planar_depth=dict(value=1., unit='m', confirmed=True, origin='test'))
+        raw['project_slug'] = self.project.name
+        (self.project / 'project.json').write_text(json.dumps(raw, indent=2), encoding='utf-8')
+        self._load_plan_source()
 
     def _load_plan_source(self):
         raw = json.loads((self.project / 'project.json').read_bytes())
