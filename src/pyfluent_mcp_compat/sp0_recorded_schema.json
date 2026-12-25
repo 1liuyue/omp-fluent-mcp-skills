@@ -1,0 +1,72 @@
+{
+  "product_version": "24.2.0",
+  "service_pack": 0,
+  "build_id": "10192",
+  "pyfluent_version": "0.45.1",
+  "recorded_note": "Verified on live Ansys Fluent 24.2 SP0 solver session; zero project-private data.",
+  "nodes": {
+    "setup.general.operating_conditions.gravity.enable": {
+      "value_type": "bool"
+    },
+    "setup.general.operating_conditions.gravity.components": {
+      "value_type": "list"
+    },
+    "setup.general.operating_conditions.operating_temperature": {
+      "value_type": "float"
+    },
+    "setup.materials.fluid.viscosity.option": {
+      "value_type": "choice",
+      "allowed_values": [
+        "constant",
+        "piecewise-linear",
+        "piecewise-polynomial",
+        "polynomial",
+        "expression",
+        "power-law",
+        "sutherland",
+        "kinetic-theory"
+      ]
+    },
+    "setup.materials.fluid.viscosity.piecewise_linear.data_points": {
+      "value_type": "list"
+    },
+    "setup.materials.fluid.density.option": {
+      "value_type": "choice",
+      "allowed_values": [
+        "constant",
+        "ideal-gas",
+        "incompressible-ideal-gas",
+        "rgp-table",
+        "real-gas-soave-redlich-kwong",
+        "real-gas-peng-robinson",
+        "real-gas-aungier-redlich-kwong",
+        "real-gas-redlich-kwong",
+        "real-gas-nist",
+        "boussinesq",
+        "piecewise-linear",
+        "piecewise-polynomial",
+        "polynomial",
+        "expression",
+        "compressible-liquid"
+      ]
+    },
+    "setup.materials.fluid.therm_exp_coeff.option": {
+      "value_type": "choice",
+      "allowed_values": [
+        "constant"
+      ]
+    },
+    "setup.materials.fluid.therm_exp_coeff.value": {
+      "value_type": "float"
+    },
+    "setup.cell_zone_conditions.fluid.porous_zone.porous": {
+      "value_type": "bool"
+    },
+    "setup.cell_zone_conditions.fluid.porous_zone.viscous_resistance": {
+      "value_type": "list"
+    },
+    "setup.cell_zone_conditions.fluid.porous_zone.inertial_resistance": {
+      "value_type": "list"
+    }
+  }
+}

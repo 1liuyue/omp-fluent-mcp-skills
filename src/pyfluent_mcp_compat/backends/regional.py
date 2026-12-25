@@ -105,9 +105,10 @@ def _settings(session, settings, dimension, guard, *, write):
             observed[key + '.option'] = _choice(node.option, 'boussinesq', write, key)
             observe(node.value, float(value['reference_density_kg_m3']), key + '.reference_density_kg_m3')
             if material_obj is not None:
-                te = getattr(material_obj, 'thermal_expansion_coefficient', None)
+                # Verified on live Fluent 24.2 SP0 (build 10192): node is `therm_exp_coeff`
+                te = getattr(material_obj, 'therm_exp_coeff', None)
                 if te is None:
-                    raise ValueError(f'missing_thermal_expansion_node:{key}')
+                    raise ValueError(f'missing_therm_exp_coeff_node:{key}')
                 constant(te, float(value['thermal_expansion_1_k']), key + '.thermal_expansion_1_k')
             op_temp = getattr(setup.general.operating_conditions, 'operating_temperature', None)
             if op_temp is None:
@@ -118,20 +119,29 @@ def _settings(session, settings, dimension, guard, *, write):
             raise ValueError(f'unsupported_property_law:{key}')
         points = [[float(t), float(v)] for t, v in value['data']]
         observed[key + '.option'] = _choice(node.option, 'piecewise-linear', write, key)
-        data_node = getattr(node, 'data', None)
-        if data_node is None:
-            data_node = getattr(node, 'value', None)
+        # Verified on live Fluent 24.2 SP0 (build 10192): `node.piecewise_linear.data_points`
+        pwl_group = getattr(node, 'piecewise_linear', None)
+        data_node = getattr(pwl_group, 'data_points', None) if pwl_group is not None else None
         if data_node is None:
             raise ValueError(f'unsupported_piecewise_linear_node:{key}')
+        sp0_payload = [{'item': t, 'value': v} for t, v in points]
         if write:
-            data_node.set_state(points)
+            data_node.set_state(sp0_payload)
         actual = data_node.get_state()
-        if (not isinstance(actual, (list, tuple)) or len(actual) != len(points) or any(
-                not isinstance(row, (list, tuple)) or len(row) != 2
-                or not _same_float(row[0], exp[0]) or not _same_float(row[1], exp[1])
-                for row, exp in zip(actual, points))):
+        parsed_actual: list[list[float]] = []
+        if not isinstance(actual, (list, tuple)) or len(actual) != len(points):
             raise ValueError(f'{key}: piecewise-linear readback mismatch: expected {points!r}, got {actual!r}')
-        observed[key] = [[float(r[0]), float(r[1])] for r in actual]
+        for row, exp in zip(actual, points):
+            if isinstance(row, dict) and 'item' in row and 'value' in row:
+                a_t, a_v = row['item'], row['value']
+            elif isinstance(row, (list, tuple)) and len(row) == 2:
+                a_t, a_v = row[0], row[1]
+            else:
+                raise ValueError(f'{key}: piecewise-linear readback mismatch: expected {points!r}, got {actual!r}')
+            if not _same_float(a_t, exp[0]) or not _same_float(a_v, exp[1]):
+                raise ValueError(f'{key}: piecewise-linear readback mismatch: expected {points!r}, got {actual!r}')
+            parsed_actual.append([float(a_t), float(a_v)])
+        observed[key] = parsed_actual
 
     def _same_float(a, b):
         return (isinstance(a, (int, float)) and not isinstance(a, bool)
@@ -186,21 +196,32 @@ def _settings(session, settings, dimension, guard, *, write):
         observe(cell.general.material, config['material'], name + '.material')
         if config.get('porous') is not None:
             porous_cfg = config['porous']
-            p_node = getattr(cell, 'porous_zone', None) or getattr(cell, 'porous', None)
-            if p_node is None:
+            # Verified on live Fluent 24.2 SP0 (build 10192): `cell.porous_zone.porous` + dict entries
+            p_node = getattr(cell, 'porous_zone', None)
+            if p_node is None or getattr(p_node, 'porous', None) is None:
                 raise ValueError(f'{name}: missing native porous_zone settings node')
-            observe(p_node.enable, True, name + '.porous.enable')
+            observe(p_node.porous, True, name + '.porous.enable')
             for p_field, p_attr in (('viscous_resistance_1_m2', 'viscous_resistance'),
                                     ('inertial_resistance_1_m', 'inertial_resistance')):
                 vec = [float(x) for x in porous_cfg[p_field]]
                 sub_node = getattr(p_node, p_attr)
+                sp0_vec = [{'option': 'value', 'value': x} for x in vec]
                 if write:
-                    sub_node.set_state(vec)
+                    sub_node.set_state(sp0_vec)
                 actual_p = sub_node.get_state()
-                if (not isinstance(actual_p, (list, tuple)) or len(actual_p) != len(vec)
-                        or any(not _same_float(a, b) for a, b in zip(actual_p, vec))):
+                if not isinstance(actual_p, (list, tuple)) or len(actual_p) < len(vec):
                     raise ValueError(f'{name}.porous.{p_field} readback mismatch: expected {vec!r}, got {actual_p!r}')
-                observed[f'{name}.porous.{p_field}'] = [float(x) for x in actual_p]
+                parsed_vec: list[float] = []
+                for idx_c, item in enumerate(actual_p):
+                    val = item['value'] if isinstance(item, dict) and 'value' in item else item
+                    if idx_c < len(vec):
+                        if not _same_float(val, vec[idx_c]):
+                            raise ValueError(f'{name}.porous.{p_field} readback mismatch: expected {vec!r}, got {actual_p!r}')
+                        parsed_vec.append(float(val))
+                    elif not _same_float(val, 0.0):
+                        # Fluent 24.2 SP0 pads 2D inertial_resistance with a 3rd zero component
+                        raise ValueError(f'{name}.porous.{p_field} unexpected trailing component: {actual_p!r}')
+                observed[f'{name}.porous.{p_field}'] = parsed_vec
         power = config['power_density_w_m3']
         if 'udf' in settings:
             from .regional_udf import bind_sources

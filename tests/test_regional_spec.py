@@ -145,7 +145,7 @@ class RegionalSetup(unittest.TestCase):
             def __init__(self):
                 self.option = _Node('constant', ['constant', 'piecewise-linear'])
                 self.value = _Node(1.0)
-                self.data = _Node([])
+                self.piecewise_linear = type('PWL', (), {'data_points': _Node([])})()
 
         class _Mat:
             def __init__(self):
@@ -200,7 +200,9 @@ class RegionalSetup(unittest.TestCase):
         self.assertEqual(obs_w['materials.core.thermal_conductivity_w_m_k'], [[250.0, 10.0], [400.0, 20.0]])
         obs_r = _settings(sess, settings, 3, None, write=False)
         self.assertEqual(obs_r['materials.core.thermal_conductivity_w_m_k'], [[250.0, 10.0], [400.0, 20.0]])
-        sess.settings.setup.materials.solid['solid-a'].thermal_conductivity.data.set_state([[250.0, 10.0], [400.0, 99.0]])
+        sess.settings.setup.materials.solid['solid-a'].thermal_conductivity.piecewise_linear.data_points.set_state(
+            [{'item': 250.0, 'value': 10.0}, {'item': 400.0, 'value': 99.0}]
+        )
         with self.assertRaisesRegex(ValueError, 'piecewise-linear readback mismatch'):
             _settings(sess, settings, 3, None, write=False)
 

@@ -153,6 +153,33 @@ class V10PhysicsAndEvalTests(unittest.TestCase):
         self.assertEqual(suite["false_positive_count"], 1)
         self.assertFalse(suite["zero_false_positive_gate"])
 
+    def test_sp0_recorded_schema_snapshot_matches_calibrated_backend(self) -> None:
+        from pyfluent_mcp_compat.settings_contract import RecordedSettingsSchema
+
+        schema_path = Path("src/pyfluent_mcp_compat/sp0_recorded_schema.json")
+        schema = RecordedSettingsSchema.from_file(schema_path)
+        self.assertEqual(schema.product_version, "24.2.0")
+        schema.validate_write("setup.general.operating_conditions.gravity.enable", True)
+        schema.validate_write("setup.general.operating_conditions.gravity.components", [0.0, -9.81])
+        schema.validate_write("setup.general.operating_conditions.operating_temperature", 300.0)
+        schema.validate_write("setup.materials.fluid.viscosity.option", "piecewise-linear")
+        schema.validate_write(
+            "setup.materials.fluid.viscosity.piecewise_linear.data_points",
+            [{"item": 250.0, "value": 1.5e-5}, {"item": 400.0, "value": 2.2e-5}],
+        )
+        schema.validate_write("setup.materials.fluid.density.option", "boussinesq")
+        schema.validate_write("setup.materials.fluid.therm_exp_coeff.option", "constant")
+        schema.validate_write("setup.materials.fluid.therm_exp_coeff.value", 0.0033)
+        schema.validate_write("setup.cell_zone_conditions.fluid.porous_zone.porous", True)
+        schema.validate_write(
+            "setup.cell_zone_conditions.fluid.porous_zone.viscous_resistance",
+            [{"option": "value", "value": 1e6}, {"option": "value", "value": 1e6}],
+        )
+        schema.validate_write(
+            "setup.cell_zone_conditions.fluid.porous_zone.inertial_resistance",
+            [{"option": "value", "value": 10.0}, {"option": "value", "value": 10.0}],
+        )
+
 
 if __name__ == "__main__":
     unittest.main()

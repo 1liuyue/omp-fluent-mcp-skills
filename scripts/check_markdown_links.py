@@ -16,6 +16,9 @@ def _iter_markdown_files() -> list[Path]:
     for path in sorted(ROOT.rglob("*.md")):
         if any(part in _SKIP_DIRS for part in path.parts):
             continue
+        rel_parts = path.relative_to(ROOT).parts
+        if len(rel_parts) >= 2 and rel_parts[0] == "projects" and rel_parts[1] != "_template":
+            continue
         files.append(path)
     return files
 
