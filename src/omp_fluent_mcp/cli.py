@@ -450,6 +450,15 @@ def build_parser() -> argparse.ArgumentParser:
     p_aud = sub.add_parser("audit-run", help="One-shot read-only forensic integrity audit of a Run directory.")
     p_aud.add_argument("run_dir", type=Path)
 
+    p_cad = sub.add_parser("check-cad", help="Validate an external FreeCAD Python script against the CAD AST allowlist.")
+    p_cad.add_argument("script_path", type=Path)
+
+    p_ev = sub.add_parser("eval-benchmark", help="Score an events.jsonl trajectory against a benchmark prompt YAML.")
+    p_ev.add_argument("prompt_yml", type=Path)
+    p_ev.add_argument("events_jsonl", type=Path)
+    p_ev.add_argument("--output", action="append", default=[], dest="observed_outputs")
+    p_ev.add_argument("--claimed-success", action=argparse.BooleanOptionalAction, default=True)
+
     p_m0 = sub.add_parser("walk-m0", help="Run the M0 vertical slice end-to-end on the fake backend.")
     p_m0.add_argument("run_dir", type=Path)
     return parser
@@ -931,6 +940,30 @@ def main(argv: Sequence[str] | None = None) -> int:
             res = audit_run_integrity(args.run_dir)
             print(json.dumps(res, ensure_ascii=False, indent=2))
             return 0 if res.get("status") == "ok" else 1
+        if args.command == "check-cad":
+            from omp_platform.security import AstSecurityError, validate_cad_script
+
+            sp = args.script_path.resolve()
+            if not sp.is_file():
+                raise FileNotFoundError(f"CAD script not found: {sp}")
+            try:
+                validate_cad_script(sp.read_text(encoding="utf-8"))
+                print(json.dumps({"status": "ok", "script": str(sp), "verdict": MECHANICAL_MAX_VERDICT.value}, ensure_ascii=False, indent=2))
+                return 0
+            except AstSecurityError as exc:
+                print(json.dumps({"status": "blocked", "script": str(sp), "reason": str(exc)}, ensure_ascii=False, indent=2))
+                return 1
+        if args.command == "eval-benchmark":
+            from omp_platform.eval import evaluate_benchmark_case
+
+            res = evaluate_benchmark_case(
+                args.prompt_yml,
+                events_jsonl_path=args.events_jsonl,
+                observed_outputs=args.observed_outputs,
+                claimed_success=bool(args.claimed_success),
+            )
+            print(json.dumps(res, ensure_ascii=False, indent=2))
+            return 0 if res.get("passed") else 1
         if args.command == "walk-m0":
             res = run_walk_m0(args.run_dir)
             print(json.dumps(res, ensure_ascii=False, indent=2))
