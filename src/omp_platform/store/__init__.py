@@ -1,5 +1,5 @@
 """SQLite-backed RunStore and read-only artifact projection exports."""
-from .projections import audit_run_integrity, verify_event_chain
+from .projections import audit_run_integrity, ingest_external_run, verify_event_chain
 from .run_store import (
     SCHEMA_USER_VERSION,
     RunStore,

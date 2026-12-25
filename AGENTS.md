@@ -7,8 +7,9 @@
 1. **不可变源输入**：`projects/<slug>/inputs/` 全程只读；FreeCAD 草稿仅写入 `projects/<slug>/work/geometry/`，双签核后经 `promote-geometry` 哈希晋级入 `inputs/geometry/`。
 2. **受控写入与防自授权**：公开 `run_code` 默认关闭；Fluent 状态变更一律经 `CaseSpecIR` 单一编译器与 `cfd_transaction`（Saga 补偿事务：`pending → checkpoint → apply → readback → verify → committed`，崩溃或回滚未证实必落 `unknown-interrupted` 并冻结所有写工具，仅允许 `solve_control(action="interrupt")` 与带外 `omp-fluent recover-tx`）。`spec-snapshot.json` 哈希锚定在 `state.db` 并在 `cfd_transaction` / `flux_audit` 双向 fail-closed 核验。MCP 内 AI 只能发起 `grant_manage(action="propose", allow_actions=...)` 或推进机械裁决 `EVIDENCE-COMPLETE`，**激活 Grant 与签发 `Physical PASS` 必须走带外 CLI（支持 `run_id` 绑定 HMAC `--approval-token` 与 `--require-tty` 交互确认）**。
 3. **诚实数据与单位**：缺失字段、失败读取与 `NaN`/`Inf` 永不记为 `0` 或成功；未确认单位的网格包围盒一律记为 `bbox_raw` + `coord_unit="unknown"`。
-4. **严格普适性与会话所有权**：`src/`、`scripts/`、`skills/`、`memory/` 与组图模板零硬编码项目名、专属几何尺寸或单算例脚本；仅关闭本服务自有会话/进程树，含口令的 `server-info` 禁入日志与仓库。
-5. **许可与 Profile 哈希分离**：许可就绪只看功能签出探针 `PROBE_PASS`，**不设 `HashMismatch` 阻断门禁**（如实留存原记录，不伪报通过）；运行时 `profile-lock.json` 哈希变化须重跑 SP0 验证。
+4. **严格普适性、跨项目隔离与会话所有权**：`src/`、`scripts/`、`skills/`、`memory/` 与组图模板零硬编码项目名、专属几何尺寸或单算例脚本；新建仿真任务除非用户显式指定历史项目路径，**严禁自动扫描或读取 `projects/` 下其他无关算例的报告/数据/脚本**（防止盲测污染）；仅关闭本服务自有会话/进程树，含口令的 `server-info` 禁入日志与仓库。
+5. **通用底座优先与非全托管接入**：即使某前沿算例物理模型超出声明式 `CaseSpecIR` 暂需自定义脚本，也**必须优先复用平台零授权只读能力**（`env_probe`、`memory_query`、`api_discover`、`mesh_audit`、`omp-fluent mesh-check`、`omp-fluent reopen-check`）并将外部产物经 `omp-fluent ingest-run` 纳入 `RunStore` 取证链，禁止从零手写一次性解析脚本或完全脱管。
+6. **许可与 Profile 哈希分离**：许可就绪只看功能签出探针 `PROBE_PASS`，**不设 `HashMismatch` 阻断门禁**（如实留存原记录，不伪报通过）；运行时 `profile-lock.json` 哈希变化须重跑 SP0 验证。
 
 ## 2. 按任务风险轻量调度
 

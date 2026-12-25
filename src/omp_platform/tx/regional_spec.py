@@ -150,6 +150,45 @@ class SectionCut(_Strict):
     origin_m: list[float] = Field(min_length=2, max_length=3)
 
 
+class NamedExpression(_Strict):
+    """Fluent native Named Expression (zero-UDF declarative field/boundary/source law)."""
+    definition: str = Field(min_length=1, max_length=512)
+    description: str = Field(default='', max_length=256)
+
+    @model_validator(mode='after')
+    def check_safe_expression(self):
+        import re
+        expr = self.definition.strip()
+        if not expr:
+            raise ValueError('named_expression definition must not be empty')
+        forbidden = (';', '\n', '\r', '`', '$', '__', 'import ', 'exec(', 'eval(', 'system(', 'rp-var', 'ti-menu')
+        low = expr.lower()
+        for bad in forbidden:
+            if bad in low:
+                raise ValueError(f'forbidden token in named_expression: {bad!r}')
+        if not re.fullmatch(r'[A-Za-z0-9_.\s+\-*/^(),\[\]<>=!&|?:]+', expr):
+            raise ValueError('unsupported character in named_expression')
+        depth_p = depth_b = 0
+        for ch in expr:
+            if ch == '(':
+                depth_p += 1
+            elif ch == ')':
+                depth_p -= 1
+                if depth_p < 0:
+                    raise ValueError('unbalanced parentheses in named_expression')
+            elif ch == '[':
+                depth_b += 1
+            elif ch == ']':
+                depth_b -= 1
+                if depth_b < 0:
+                    raise ValueError('unbalanced brackets in named_expression')
+        if depth_p != 0:
+            raise ValueError('unbalanced parentheses in named_expression')
+        if depth_b != 0:
+            raise ValueError('unbalanced brackets in named_expression')
+        return self
+
+
 class RegionalSpec(_Strict):
     """No solution schedule or mesher is implied by validation."""
     schema_version: Literal[3]
@@ -159,6 +198,7 @@ class RegionalSpec(_Strict):
     solution: RegionalSolution | None = None
     engineering: Engineering | None = None
     closed_sections: list[SectionCut] = Field(default_factory=list, max_length=32)
+    named_expressions: dict[Role, NamedExpression] = Field(default_factory=dict, max_length=64)
     project_slug: str | None = None
     title: str | None = None
     source: Source
@@ -481,6 +521,7 @@ class RegionalSpec(_Strict):
                     **({'udf': self.udf.model_dump()} if self.udf else {}),
                     **({'engineering': self.engineering.model_dump(exclude_none=True)} if self.engineering else {}),
                     **({'closed_sections': [s.model_dump() for s in self.closed_sections]} if self.closed_sections else {}),
+                    **({'named_expressions': {k: v.model_dump() for k, v in self.named_expressions.items()}} if self.named_expressions else {}),
                     **({'mesh_profile': self.mesh_profile} if self.mesh_profile else {}),
                     **self._schedule(),
                     regime=dict(energy=self.physics.energy, turbulent=turbulent, compressible=False),

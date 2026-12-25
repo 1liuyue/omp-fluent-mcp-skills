@@ -109,6 +109,8 @@ def thermal_scope(spec, topology):
     porous_count = sum(1 for r in regions.values() if r.get('porous') is not None)
     if porous_count:
         scope['native_porous_regions'] = porous_count
+    if spec.get('named_expressions'):
+        scope['named_expressions'] = sorted(spec['named_expressions'])
     return scope
 
 

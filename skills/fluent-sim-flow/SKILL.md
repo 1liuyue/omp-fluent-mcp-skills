@@ -9,6 +9,8 @@ description: 通用 Ansys Fluent 24.2 SP0 仿真全流程编排：按 L0-L5 分�
 
 - 从自然语言、STEP 或已有 Case/Data 规划仿真、续算、网格敏感性与参数研究。自动实算覆盖稳态压力基单流体工况（`CaseSpecIR v2`），以及带 `qualify` 与 `udf` 带外授权（`oob-tty`/`oob-hmac-token`）的多区域共轭传热/导热与确定性编译 UDF 工况（`schema_version == 3`）。
 - 需要严格执行 `inputs/` 不可变、冻结 `project.json`、带外 `Permission Grant` 与证据留痕的正式仿真任务。
+- **跨项目隔离与通用底座复用**：新建仿真任务除非用户显式指明参考历史项目路径，严禁扫描或读取 `projects/` 下其他已有算例；即便物理模型超出 `CaseSpecIR` 暂需自定义脚本，也必须优先复用零授权只读工具（`env_probe`、`memory_query`、`api_discover`、`mesh_audit`、`omp-fluent mesh-check`、`omp-fluent reopen-check`）并经 `omp-fluent ingest-run` 纳入 `RunStore` 取证链。
+- **跨项目隔离与通用底座复用**：新建仿真任务除非用户显式指明参考历史项目路径，严禁扫描或读取 `projects/` 下其他已有算例；即便物理模型超出 `CaseSpecIR` 暂需自定义脚本，也必须优先复用零授权只读工具（`env_probe`、`memory_query`、`api_discover`、`mesh_audit`、`omp-fluent mesh-check`、`omp-fluent reopen-check`）并经 `omp-fluent ingest-run` 纳入 `RunStore` 取证链。
 
 ## When not to use
 

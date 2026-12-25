@@ -167,6 +167,8 @@ def compile_setup(ir, patch, registered_source, areas):
             resistance_m2_k_w=contact.get('contact_resistance_m2_k_w') if contact['kind'] == 'thermal-contact' else None,
             owner=spec['region_bindings'][contact['region_a']], neighbour=spec['region_bindings'][contact['region_b']])
     settings = dict(physics=spec['physics'], materials=spec['materials'], cells=cells, faces=faces, interfaces=interfaces)
+    if spec.get('named_expressions'):
+        settings['named_expressions'] = spec['named_expressions']
     if 'udf' in spec:
         from .udf import library_name, validated_hooks
         settings['udf'] = dict(spec['udf'], library=library_name(spec), hooks=validated_hooks(spec))

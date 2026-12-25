@@ -461,6 +461,27 @@ def build_parser() -> argparse.ArgumentParser:
 
     p_m0 = sub.add_parser("walk-m0", help="Run the M0 vertical slice end-to-end on the fake backend.")
     p_m0.add_argument("run_dir", type=Path)
+
+    p_mc = sub.add_parser("mesh-check", help="Run native Fluent 24.2 SP0 mesh.check() and mesh.quality() on any .msh/.cas.h5.")
+    p_mc.add_argument("mesh_path", type=Path)
+    p_mc.add_argument("--dimension", type=int, choices=(2, 3), default=3)
+    p_mc.add_argument("--profile", default="standard-internal-rans")
+    p_mc.add_argument("--cores", type=int, default=1)
+
+    p_rc = sub.add_parser("reopen-check", help="Cold-reopen .cas.h5/.dat.h5 in a fresh isolated Fluent process and verify N steps.")
+    p_rc.add_argument("cas_path", type=Path)
+    p_rc.add_argument("dat_path", type=Path)
+    p_rc.add_argument("--iterations", type=int, default=5)
+    p_rc.add_argument("--dimension", type=int, choices=(2, 3), default=3)
+    p_rc.add_argument("--cores", type=int, default=1)
+
+    p_ing = sub.add_parser("ingest-run", help="Register external/custom-script Fluent outputs into RunStore audit chain.")
+    p_ing.add_argument("run_dir", type=Path)
+    p_ing.add_argument("--cas", type=Path, required=True, dest="cas_path")
+    p_ing.add_argument("--dat", type=Path, default=None, dest="dat_path")
+    p_ing.add_argument("--trn", type=Path, default=None, dest="trn_path")
+    p_ing.add_argument("--decision", default="Ingested external Fluent run into RunStore audit chain")
+    p_ing.add_argument("--producer", default="external-script")
     return parser
 
 
@@ -480,104 +501,15 @@ def main(argv: Sequence[str] | None = None) -> int:
         except Exception:  # noqa: BLE001
             pass
     args = build_parser().parse_args(argv)
-    if args.command == 'study':
-        from .study import command
-        try:
-            result = command(args)
-        except (ValueError, KeyError, TypeError, OSError, RunStoreError, ProjectError, ImportError) as exc:
-            result = dict(status='blocked', reason=str(exc))
-        _emit_json(result)
-        return 0 if result['status'] == 'ok' else 2
-    if args.command in ('regional-study', 'validate-study', 'research-report'):
-        from omp_platform.post.study_validation import validate_registered
-        from omp_platform.post.research_report import build_research_report, verify_artifact_bundle
-        from omp_platform.regional_study import study_from_plan, evaluate_study
-        try:
-            if args.command == 'regional-study':
-                if args.action == 'prepare':
-                    if not args.plan:
-                        raise ValueError('--plan required')
-                    result = study_from_plan(args.project, args.plan)
-                else:
-                    if not args.runs:
-                        raise ValueError('--runs required')
-                    result = evaluate_study(args.runs)
-            elif args.command == 'validate-study':
-                if args.project:
-                    result = validate_registered(args.project, args.document, sha256=args.sha256, gci_limit_pct=args.gci_limit_pct)
-                else:
-                    from omp_platform.post.study_validation import three_mesh_gci, independent_validation
-                    spec = json.loads(args.document.read_bytes())
-                    result = (three_mesh_gci(spec['runs'], spec['metric'], gci_limit_pct=args.gci_limit_pct)
-                              if spec.get('kind') == 'gci' else independent_validation(spec['checks']))
-            elif args.verify:
-                result = verify_artifact_bundle(args.out, args.format or ())
-            else:
-                if not args.run or not args.spec or not args.out:
-                    raise ValueError('Provide RUN --spec and --out, or --verify --out')
-                result = build_research_report(args.run, args.spec, args.out, fmt=args.format)
-        except (ValueError, KeyError, TypeError, OSError, ImportError, RunStoreError) as exc:
-            result = dict(status='blocked', reason=str(exc))
-        _emit_json(result)
-        ok_status = result.get('status') == 'ok' if 'status' in result else result.get('verdict') == MECHANICAL_MAX_VERDICT.value or result.get('all_qualified') is True or result.get('published') is True or 'files' in result
-        return 0 if ok_status else 2
-    if args.command in ('mesh-build','mesh-derive','mesh-compare','mesh-estimate','mesh-layers','mesh-regional','mesh-planar','udf-source'):
-        from omp_platform.meshing.refinement import compare_trials, resource_envelope
-        from omp_platform.meshing.feedback import design_boundary_layer
-        try:
-            if args.command=='udf-source':
-                from omp_platform.tx.udf import compiler_probe, emit_source
-                result = (emit_source(args.project, args.recipe, args.out) if any((args.project, args.recipe, args.out))
-                          else compiler_probe())
-            elif args.command=='mesh-planar':
-                from omp_platform.meshing.planar import prepare_planar
-                result = prepare_planar(args.recipe, args.project, args.prompt, args.output)
-            elif args.command=='mesh-regional':
-                from omp_platform.meshing.regional import prepare_regional_mesh
-                result = prepare_regional_mesh(args.project_dir, recipe_path=args.recipe, child=args.child, inspect=args.inspect)
-            elif args.command=='mesh-layers':
-                result=design_boundary_layer(**json.loads(args.config.read_bytes()))
-            elif args.command=='mesh-estimate':
-                result=resource_envelope(args.runs,args.cells,stage=args.stage)
-            elif args.command=='mesh-compare':
-                result=compare_trials(*(RunStore(p) for p in args.runs))
-            else:
-                run=args.run_dir.resolve(strict=True)
-                if run.parent.name!='runs':
-                    raise ValueError('project run required')
-                if args.command=='mesh-derive':
-                    result=init_project_run(run.parent.parent,decision='Verified mesh feedback',run_id=args.child_id,
-                        from_parent=run.name,parent_checkpoint_rel='solve/final/final.dat.h5',remesh=True,
-                        refinement_field=args.field,mesh_method=args.method,flow_axis=args.axis)
-                else:
-                    server=OmpMcpServer(backend_mode='pyfluent',allowed_roots=[run.parent.parent])
-                    if bool(args.key)!=bool(args.preview_sha256):
-                        raise ValueError('commit requires both --key and --preview-sha256')
-                    phase=server.call_tool('set_workflow_phase',dict(run_dir=str(run),layer='mesh'))
-                    if phase['status']!='ok':
-                        raise ValueError(phase)
-                    result=server.call_tool('cfd_transaction',dict(run_dir=str(run),patch={'build_mesh':True},
-                        dry_run=not args.key,idempotency_key=args.key,preview_sha256=args.preview_sha256))
-        except (ValueError,KeyError,OSError,TypeError,RunStoreError,ProjectError) as exc:
-            result=dict(status='blocked',reason=str(exc))
-        _emit_json(result)
-        return 0 if result['status'] in ('ok','preview','committed','advisory','compared') else 2
-    if args.command in ('geometry-features', 'mesh-feedback'):
-        from omp_platform.geometry.features import inspect_fluid
-        from omp_platform.meshing.feedback import wall_feedback
-        try:
-            if args.command == 'geometry-features':
-                executable = load_config(args.config_path).freecad_exe or shutil.which('freecadcmd')
-                selectors = json.loads(args.selectors.read_bytes()) if args.selectors else {}
-                result = inspect_fluid(args.step, executable, selectors)
-            else:
-                heights = json.loads(args.heights.read_bytes()) if args.heights else {}
-                result = wall_feedback(RunStore(args.run_dir), target=args.target_p95, heights=heights,
-                                       remaining_attempts=args.remaining_attempts, max_cells=args.max_cells)
-        except (ValueError, KeyError, OSError, TypeError, RunStoreError) as exc:
-            result = {'status':'blocked', 'reason':str(exc)}
-        _emit_json(result)
-        return 0 if result['status'] in {'matched','advisory','not_applicable'} else 2
+    from .cli_handlers import dispatch_extended_command
+
+    try:
+        ext_rc = dispatch_extended_command(args, _emit_json)
+        if ext_rc is not None:
+            return ext_rc
+    except (RunStoreError, ValueError, FileNotFoundError) as exc:
+        print(json.dumps({"status": "error", "error_code": type(exc).__name__, "message": str(exc)}, ensure_ascii=False), file=sys.stderr)
+        return 1
     if args.command == "doctor":
         rep = run_doctor(config_path=args.config_path)
         print(json.dumps(rep, ensure_ascii=False, indent=2))

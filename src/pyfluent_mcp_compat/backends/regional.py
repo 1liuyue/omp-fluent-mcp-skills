@@ -189,6 +189,22 @@ def _settings(session, settings, dimension, guard, *, write):
         for prop, attr in _PROPERTIES.items():
             if prop in mat:
                 apply_property(getattr(material, attr), mat[prop], f'materials.{role}.{prop}', material_obj=material)
+    if settings.get('named_expressions'):
+        ne = setup.named_expressions
+        existing_ne = set(ne.get_object_names())
+        for expr_name, expr_cfg in sorted(settings['named_expressions'].items()):
+            if guard:
+                guard()
+            defn = expr_cfg['definition'] if isinstance(expr_cfg, dict) else str(expr_cfg)
+            if write:
+                if expr_name not in existing_ne:
+                    ne.create(expr_name)
+                    existing_ne.add(expr_name)
+                ne[expr_name].definition.set_state(defn)
+            actual_def = ne[expr_name].definition.get_state()
+            if actual_def != defn:
+                raise ValueError(f'named_expression.{expr_name}: expected {defn!r}, observed {actual_def!r}')
+            observed[f'named_expression.{expr_name}'] = actual_def
     for name, config in settings['cells'].items():
         if guard:
             guard()

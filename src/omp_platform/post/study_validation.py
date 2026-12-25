@@ -10,7 +10,7 @@ import json
 import math
 from pathlib import Path
 
-from ..physics.scales import compute_gci
+from ..physics.scales import classify_gci_sequence, compute_gci, evaluate_gci_iteration_pairs
 from ..security import atomic_write_text, resolve_confined_path
 from ..store import RunStore, sha256_file
 from ..tx.engineering import Engineering, FIELDS
@@ -111,17 +111,11 @@ def three_mesh_gci(runs, metric, *, gci_limit_pct=5.0, min_ratio=1.1, max_iterat
                   mode='sensitivity_only', verdict=Verdict.UNKNOWN.value, meets_limit=None)
     if min(r21, r32) < min_ratio:
         return dict(result, reason='insufficient_refinement_ratio')
-    dc, df = values[1] - values[0], values[2] - values[1]
-    ratio = df / dc if dc else None
-    sequence = ('indeterminate' if not dc or not df else 'oscillatory_divergent' if ratio <= -1
-                else 'oscillatory' if ratio < 0 else 'divergent' if ratio >= 1 else 'monotone')
-    result['sequence'] = sequence
-    pairs = []
-    for i in range(2):
-        a, b = values[i], values[i + 1]
-        allowed = max_iteration_fraction * abs(b - a)
-        scatter = rows[i]['iteration_range'] + rows[i + 1]['iteration_range']
-        pairs.append(dict(pair=[i, i + 1], scatter=scatter, allowed_change=allowed, resolved=scatter <= allowed))
+    result['sequence'] = classify_gci_sequence(values[0], values[1], values[2])
+    pairs = evaluate_gci_iteration_pairs(
+        values, [r['iteration_range'] for r in rows], max_iteration_fraction,
+        index_key='pair', allowed_key='allowed_change',
+    )
     result['iteration_pairs'] = pairs
     if not all(p['resolved'] for p in pairs):
         return dict(result, reason='iteration_scatter_dominates_grid_change')

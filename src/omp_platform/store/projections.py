@@ -163,3 +163,79 @@ def audit_run_integrity(run_dir: str | Path) -> dict[str, Any]:
         "unresolved_transactions": unresolved,
         "report_sync": report_check,
     }
+
+
+def _fluent_suffix(path: Path, default: str) -> str:
+    low = path.name.lower()
+    for ext in (".cas.h5", ".dat.h5", ".cas.gz", ".dat.gz", ".cas", ".dat"):
+        if low.endswith(ext):
+            return ext
+    return default
+
+
+def ingest_external_run(
+    run_dir: str | Path,
+    *,
+    cas_path: str | Path,
+    dat_path: str | Path | None = None,
+    trn_path: str | Path | None = None,
+    decision: str = "Ingested external Fluent run into RunStore audit chain",
+    producer: str = "external-script",
+) -> dict[str, Any]:
+    """Register external/custom-script Fluent outputs into RunStore with SHA-256 provenance and audit."""
+    import shutil
+    from ..post.trn_parser import parse_fluent_trn
+    from .run_store import RunStore
+
+    cas = Path(cas_path).resolve()
+    if not cas.is_file():
+        raise FileNotFoundError(f"Case file not found: {cas}")
+    dat = Path(dat_path).resolve() if dat_path is not None else None
+    if dat is not None and not dat.is_file():
+        raise FileNotFoundError(f"Data file not found: {dat}")
+    trn = Path(trn_path).resolve() if trn_path is not None else None
+    if trn is not None and not trn.is_file():
+        raise FileNotFoundError(f"Transcript file not found: {trn}")
+
+    rdir = Path(run_dir).resolve()
+    store = RunStore(rdir)
+    if not store.db_path.is_file():
+        store.init_run(run_id=rdir.name, decision=decision)
+
+    final_dir = rdir / "solve" / "final"
+    final_dir.mkdir(parents=True, exist_ok=True)
+    registered: list[dict[str, Any]] = []
+
+    def _copy_and_register(src: Path, dest_name: str, role: str) -> dict[str, Any]:
+        dst = final_dir / dest_name
+        if src != dst.resolve():
+            shutil.copy2(src, dst)
+        return store.register_artifact(path=dst, role=role, producer=producer)
+
+    cas_name = f"final{_fluent_suffix(cas, '.cas.h5')}"
+    registered.append(_copy_and_register(cas, cas_name, "final_case"))
+    if dat is not None:
+        dat_name = f"final{_fluent_suffix(dat, '.dat.h5')}"
+        registered.append(_copy_and_register(dat, dat_name, "final_data"))
+    trn_summary: dict[str, Any] | None = None
+    if trn is not None:
+        registered.append(_copy_and_register(trn, "final.trn", "transcript"))
+        trn_summary = parse_fluent_trn(trn)
+
+    store.append_event(
+        phase="deliver",
+        action="ingest_external_run",
+        target=rdir.name,
+        mutating=True,
+        status="ok",
+        detail={"producer": producer, "artifacts": [r["rel_path"] for r in registered], "decision": decision},
+    )
+    audit = audit_run_integrity(rdir)
+    return {
+        "status": "ok" if audit["ok"] else "failed",
+        "ok": audit["ok"],
+        "run_dir": str(rdir),
+        "artifacts": registered,
+        "transcript_summary": trn_summary,
+        "audit": audit,
+    }

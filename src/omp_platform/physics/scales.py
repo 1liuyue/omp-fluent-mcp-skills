@@ -547,3 +547,41 @@ def evaluate_velocity_profile_validation(
         "pearson_r_auxiliary": pearson_r,
         "failures": failures,
     }
+
+
+def classify_gci_sequence(phi_coarse: float, phi_medium: float, phi_fine: float) -> str:
+    """Classify a coarse-to-fine 3-mesh sequence (monotone, oscillatory, divergent, indeterminate)."""
+    dc = phi_medium - phi_coarse
+    df = phi_fine - phi_medium
+    if not dc or not df:
+        return "indeterminate"
+    ratio = df / dc
+    if ratio <= -1.0:
+        return "oscillatory_divergent"
+    if ratio < 0.0:
+        return "oscillatory"
+    if ratio >= 1.0:
+        return "divergent"
+    return "monotone"
+
+
+def evaluate_gci_iteration_pairs(
+    values: Sequence[float],
+    iteration_ranges: Sequence[float],
+    max_iteration_fraction: float,
+    *,
+    index_key: str = "indices",
+    allowed_key: str = "allowed",
+) -> list[dict[str, Any]]:
+    """Check whether iterative scatter is negligible compared to mesh-refinement delta."""
+    pairs: list[dict[str, Any]] = []
+    for i in range(len(values) - 1):
+        allowed = max_iteration_fraction * abs(values[i + 1] - values[i])
+        scatter = iteration_ranges[i] + iteration_ranges[i + 1]
+        pairs.append({
+            index_key: [i, i + 1],
+            allowed_key: allowed,
+            "scatter": scatter,
+            "resolved": scatter <= allowed,
+        })
+    return pairs

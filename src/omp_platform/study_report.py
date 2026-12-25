@@ -5,7 +5,7 @@ from statistics import median
 
 from .meshing.binding import committed_mesh_receipt
 from .meshing.feedback import wall_feedback, predict_mesh_resources
-from .physics import compute_gci
+from .physics.scales import classify_gci_sequence, compute_gci, evaluate_gci_iteration_pairs
 from .post.solve_evidence import verified_solution, evidence_check
 from .post.study_metrics import measure_window
 from .project.manager import ProjectError
@@ -31,20 +31,15 @@ def sensitivity(rows, name, design):
     metrics = [r['objectives'][name] for r in rows]
     values = [m['value'] for m in metrics]
     result.update(r21=r21, r32=r32, h_m=h, values=values)
-    dc, df = values[1]-values[0], values[2]-values[1]
-    ratio = df/dc if dc else None
-    sequence = ('indeterminate' if not dc or not df else 'oscillatory_divergent' if ratio<=-1
-                else 'oscillatory' if ratio<0 else 'divergent' if ratio>=1 else 'monotone')
-    result.update(sequence=sequence)
+    result.update(sequence=classify_gci_sequence(values[0], values[1], values[2]))
     if min(r21,r32)<design.min_ratio:
         return dict(result, reason='insufficient_effective_refinement')
     if not all(m['iteration_ok'] for m in metrics):
         return dict(result, reason='iteration_not_established')
-    pairs = []
-    for i,(a,b) in enumerate(zip(metrics,metrics[1:])):
-        allowed = design.max_iteration_fraction*abs(a['value']-b['value'])
-        scatter = a['iteration_range']+b['iteration_range']
-        pairs.append(dict(indices=[i,i+1],allowed=allowed,scatter=scatter,resolved=scatter<=allowed))
+    pairs = evaluate_gci_iteration_pairs(
+        values, [m['iteration_range'] for m in metrics], design.max_iteration_fraction,
+        index_key='indices', allowed_key='allowed',
+    )
     result['pairs'] = pairs
     if any(not p['resolved'] for p in pairs):
         return dict(result, reason='iteration_scatter_dominates_grid_change')
