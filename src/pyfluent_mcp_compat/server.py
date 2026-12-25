@@ -82,6 +82,7 @@ class OmpMcpServer:
         self._session_config: dict[str, Any] = {}
         self._call_lock = threading.RLock()
         self.worker_id: str | None = None
+        self.progress_lease: Any = None
 
     def list_tools(self) -> list[dict[str, Any]]:
         """Return the stable 29-tool catalog with pure MCP ToolAnnotations."""
@@ -592,7 +593,7 @@ class OmpMcpServer:
         if name == "cfd_transaction":
             if store is None:
                 return {"status": "error", "error_code": "run_not_found", "message": "Run not initialized"}
-            executor = SagaExecutor(store, self.backend)
+            executor = SagaExecutor(store, self.backend, progress_lease=self.progress_lease)
             layer = store.get_session_layer(self.session_id)
             patch_scope = str(args.get("patch_scope", layer)).strip().lower()
             patch = args.get("patch")

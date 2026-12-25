@@ -25,14 +25,15 @@ def check_image_content(
 
     `roi_box` is `(y0, x0, y1, x1)` in pixel coordinates restricting the check to the plot interior.
     """
-    arr = np.asarray(rgb_array, dtype=np.float32)
-    if arr.ndim != 3 or arr.shape[2] < 3 or arr.size == 0:
+    raw_arr = np.asarray(rgb_array)
+    if raw_arr.ndim != 3 or raw_arr.shape[2] < 3 or raw_arr.size == 0:
         return {
             "verdict": Verdict.FAIL.value,
             "reason": "invalid_image_shape",
-            "shape": list(arr.shape),
+            "shape": list(raw_arr.shape),
         }
 
+    arr = raw_arr.astype(np.float32, copy=False)
     rgb = arr[:, :, :3]
     if roi_box is not None:
         y0, x0, y1, x1 = roi_box
@@ -54,6 +55,11 @@ def check_image_content(
             "roi_checked": roi_box is not None,
             "non_finite_count": non_finite_count,
         }
+
+    pixel_scale_normalized = False
+    if np.issubdtype(raw_arr.dtype, np.floating) and float(region.min()) >= 0.0 and float(region.max()) <= 1.0:
+        region = region * 255.0
+        pixel_scale_normalized = True
 
     channel_std = region.std(axis=(0, 1))
     dynamic_range = np.ptp(region, axis=(0, 1))
@@ -81,6 +87,7 @@ def check_image_content(
         "verdict": verdict.value,
         "reason": reason,
         "roi_checked": roi_box is not None,
+        "pixel_scale_normalized": pixel_scale_normalized,
         "uniform_image": is_uniform,
         "all_white": is_all_white,
         "all_black": is_all_black,

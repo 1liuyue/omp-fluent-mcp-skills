@@ -69,9 +69,10 @@ def compute_preview_sha256(payload: dict[str, Any]) -> str:
 class SagaExecutor:
     """Executes dry-run previews and compensated writes against an external solver backend."""
 
-    def __init__(self, store: RunStore, backend: SolverBackendProtocol) -> None:
+    def __init__(self, store: RunStore, backend: SolverBackendProtocol, *, progress_lease: Any = None) -> None:
         self.store = store
         self.backend = backend
+        self.progress_lease = progress_lease
 
     def dry_run(
         self,
@@ -116,7 +117,14 @@ class SagaExecutor:
                 "preview_sha256": compute_preview_sha256(binding)}
 
     def _segmented(self, plan, preview, worker, grant, key):
-        guard = SolveGuard(self.store, worker, grant, plan.spec_ir.extras['resource_limits'], '')
+        guard = SolveGuard(
+            self.store,
+            worker,
+            grant,
+            plan.spec_ir.extras['resource_limits'],
+            '',
+            progress_lease=self.progress_lease,
+        )
         journal = guard.journal = SegmentJournal(guard, self.backend, preview, key)
         try:
             journal.begin('restore' if journal.resume else 'setup')
@@ -272,7 +280,14 @@ class SagaExecutor:
 
         try:
             if regional or "solve_spec" in plan.normalized_patch:
-                guard = SolveGuard(self.store, worker, grant, plan.spec_ir.extras.get('resource_limits', {}), tx_id)
+                guard = SolveGuard(
+                    self.store,
+                    worker,
+                    grant,
+                    plan.spec_ir.extras.get('resource_limits', {}),
+                    tx_id,
+                    progress_lease=self.progress_lease,
+                )
                 self.backend.solve_plan(plan, guard)
                 guard()
             else:

@@ -47,6 +47,7 @@ def process_job(run_dir: Path) -> dict:
         raw_stall = os.environ.get('OMP_FLUENT_STALL_TIMEOUT_S', '').strip()
         stall_s = float(raw_stall) if raw_stall else 600.0
         with renewing(store, worker, stall_timeout_s=stall_s) as lease:
+            server.progress_lease = lease
             def _ping():
                 if lease is not None:
                     lease.mark_progress()

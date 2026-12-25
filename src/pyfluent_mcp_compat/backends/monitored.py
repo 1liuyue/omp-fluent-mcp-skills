@@ -15,7 +15,7 @@ from omp_platform.tx.case_spec_ir import compile_transaction_plan
 from .steady import run_stage, stage_result, surface_reports, verify_settings
 
 
-def _adjust(backend, guard, score, policy, *, stage_index=None):
+def _adjust(backend, guard, score, policy, *, stage_index=None, symptom='stagnation', equation_residuals=None):
     guard()
     store = guard.store
     active = store.get_active_grant()
@@ -29,13 +29,18 @@ def _adjust(backend, guard, score, policy, *, stage_index=None):
     changes = policy['recovery'][machine.attempts]
     if stage_index is not None and frozen_step(store, stage_index, machine.attempts) != changes:
         raise ValueError('recovery_policy_mismatch')
-    request = dict(symptom='stagnation', current_residual=score, proposed_changes=changes)
+    request = dict(symptom=symptom, current_residual=score, proposed_changes=changes)
     plan = compile_transaction_plan(store.verify_spec_snapshot_integrity()['spec'], {'recovery': request})
     key = next(iter(changes))
     if backend.readback([key])[key] == changes[key]:
         raise ValueError('Recovery must change the selected control')
     ref = guard.journal.before if guard.journal else backend.checkpoint(f'{guard.tx_id}-adjust-{machine.attempts}')
-    decision = machine.evaluate(**request, has_valid_checkpoint=bool(ref))
+    decision = machine.evaluate(
+        **request,
+        equation_residuals=equation_residuals,
+        checkpoint_ref=ref,
+        has_valid_checkpoint=bool(ref),
+    )
     store.save_recovery_state(machine.to_dict())
     if decision.action != 'apply_single_variable_recovery':
         raise ValueError(decision.reason)
@@ -205,7 +210,18 @@ def _batches(backend, session, params, settings, index, guard, methods, stages, 
             if journal:
                 journal.begin({'recovery_stage':index, 'before':row['current_ratio']})
             hints = episode or summary_receipt(incident_advice(store, 'stagnation', in_worker=True))
-            checkpoint = _adjust(backend, guard, row['current_ratio'], policy, stage_index=index)
+            diag_signals = (row.get('diagnosis') or {}).get('signals') or []
+            symptom_name = 'oscillation' if 'oscillation' in diag_signals else 'stagnation'
+            eq_res = (row.get('last') or {}).get('values') or None
+            checkpoint = _adjust(
+                backend,
+                guard,
+                row['current_ratio'],
+                policy,
+                stage_index=index,
+                symptom=symptom_name,
+                equation_residuals=eq_res,
+            )
             changes = policy['recovery'][store.get_recovery_state()['attempts']-1]
             methods.setdefault('recoveries', []).append(dict(change=changes, stage=index, batch=len(history),
                                                               checkpoint=checkpoint, tx_id=guard.tx_id,
