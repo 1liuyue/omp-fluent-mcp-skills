@@ -49,6 +49,17 @@ def inlet_mode(momentum, kind, zone, *, write):
             for key, label in selectors.items()}
 
 
+def _mixture_species_names(mixture) -> list[str]:
+    sp = mixture.species
+    if hasattr(sp, 'volumetric'):
+        vals = sp.volumetric.get_state()
+        if vals:
+            return list(vals)
+    if hasattr(sp, 'volumetric_species') and hasattr(sp.volumetric_species, 'get_object_names'):
+        return list(sp.volumetric_species.get_object_names())
+    raise ValueError('unavailable_mixture_species_list')
+
+
 def configure_flow(session, settings, *, write):
     """Use exactly the same queries for post-setup, hot restart and final reload."""
     setup = session.settings.setup
@@ -65,18 +76,32 @@ def configure_flow(session, settings, *, write):
     cells = setup.cell_zone_conditions
     _same('fluid regions', sorted(settings['regions']), sorted(cells.fluid.get_object_names()))
     _same('solid regions', [], list(cells.solid.get_object_names()))
+    if write and settings.get('scale_factor'):
+        sf = float(settings['scale_factor'])
+        dim = int(settings.get('dimension', 3))
+        if dim == 2:
+            session.settings.mesh.scale(x_scale=sf, y_scale=sf)
+        else:
+            session.settings.mesh.scale(x_scale=sf, y_scale=sf, z_scale=sf)
+        snapshot['scaled_factor'] = sf
     if 'planar' in settings:
         planar = settings['planar']
         snapshot['two_dim_space'] = _choice(setup.general.solver.two_dim_space, 'planar', False, 'two_dim_space')
         snapshot['reference_depth_m'] = _setting(setup.reference_values.depth, planar['reference_depth_m'], False, 'reference_depth_m')
+    elif physics.get('two_dim_space') == 'axisymmetric':
+        snapshot['two_dim_space'] = _choice(setup.general.solver.two_dim_space, 'axisymmetric', write, 'two_dim_space')
     species = mat.get('species', [])
-    _flow_models(setup, physics, species, observe)
+    reacting = physics.get('reactions') in ('eddy-dissipation', 'finite-rate-eddy-dissipation')
+    _flow_models(setup, physics, species, observe, mixture_material=mat.get('fluent_database_mixture'))
     name = mat['name']
     if species:
+        if write and not reacting:
+            _ensure_species_mixture(session, setup, name, species, energy_enabled=bool(physics['energy']))
         fluid = setup.materials.mixture[name]
         observe(fluid.density.option, mat['density_law'], 'density_law')
-        observe(fluid.mass_diffusivity.option, 'constant-dilute-appx', 'diffusivity.option')
-        observe(fluid.mass_diffusivity.value, mat['diffusivity_m2_s'], 'diffusivity_m2_s')
+        if mat.get('diffusivity_m2_s') is not None:
+            observe(fluid.mass_diffusivity.option, 'constant-dilute-appx', 'diffusivity.option')
+            observe(fluid.mass_diffusivity.value, mat['diffusivity_m2_s'], 'diffusivity_m2_s')
         if 'turbulent_schmidt' in physics:
             # SP0's Settings turbulent_schmidt selector is a UDF name, not the coefficient.
             _same('Schmidt UDF', 'none', session.rp_vars('udf/viscous/schmidt-fcn').strip('"'))
@@ -89,23 +114,62 @@ def configure_flow(session, settings, *, write):
         if write and name not in fluids.get_object_names():
             fluids.create(name)
         fluid = fluids[name]
-        constant(fluid.density, mat['density_kg_m3'], 'density_kg_m3')
-    constant(fluid.viscosity, mat['viscosity_pa_s'], 'viscosity_pa_s')
+        if mat.get('density_law') == 'ideal-gas':
+            observe(fluid.density.option, 'ideal-gas', 'density_law')
+            if mat.get('molecular_weight_kg_kmol') is not None:
+                constant(fluid.molecular_weight, mat['molecular_weight_kg_kmol'], 'molecular_weight_kg_kmol')
+        else:
+            constant(fluid.density, mat['density_kg_m3'], 'density_kg_m3')
+    if mat.get('viscosity_pa_s') is not None:
+        constant(fluid.viscosity, mat['viscosity_pa_s'], 'viscosity_pa_s')
     observe(setup.models.energy.enabled, physics['energy'], 'energy')
     if physics['energy']:
-        constant(fluid.specific_heat, mat['specific_heat_j_kg_k'], 'specific_heat_j_kg_k')
-        constant(fluid.thermal_conductivity, mat['thermal_conductivity_w_m_k'], 'thermal_conductivity_w_m_k')
+        if mat.get('specific_heat_j_kg_k') is not None:
+            constant(fluid.specific_heat, mat['specific_heat_j_kg_k'], 'specific_heat_j_kg_k')
+        if mat.get('thermal_conductivity_w_m_k') is not None:
+            constant(fluid.thermal_conductivity, mat['thermal_conductivity_w_m_k'], 'thermal_conductivity_w_m_k')
     for zone in settings['regions']:
         observe(cells.fluid[zone].general.material, name, f'{zone}.material')
     _flow_boundaries(setup, physics, settings['conditions'], species, write, observe, snapshot)
     return snapshot
 
 
-def _flow_models(setup, physics, species, observe):
+def _ensure_species_mixture(session, setup, name: str, species: list[str], *, energy_enabled: bool) -> None:
+    """Configure non-reacting mixture species via verified PF-SPECIES-VOLUMETRIC-CAR TUI recipe when needed."""
+    mixtures = setup.materials.mixture
+    existing = set(mixtures.get_object_names()) if hasattr(mixtures, 'get_object_names') else set()
+    if name in existing or not existing:
+        try:
+            current = list(mixtures[name].species.volumetric.get_state())
+            if current == list(species):
+                return
+        except Exception:
+            if name in existing and not hasattr(session, 'tui'):
+                raise
+    tui = getattr(session, 'tui', None)
+    if tui is None:
+        raise ValueError(f'mixture_not_configured:{name}:{species}')
+    base = name if name in existing else ('mixture-template' if 'mixture-template' in existing else next(iter(sorted(existing)), 'mixture-template'))
+    args = [base, name, 'yes', str(len(species)), *species, '0', '0', 'no', 'no', 'no', 'no', 'no', 'no']
+    if name != base:
+        # Creating a distinct mixture name adds a final "Overwrite <base>? [no]" prompt in Fluent TUI.
+        args.append('no')
+    tui.define.materials.change_create(*args)
+    # TUI mixture creation auto-enables energy in Fluent 24.2 SP0; restore declared state immediately.
+    setup.models.energy.enabled.set_state(bool(energy_enabled))
+    actual = list(mixtures[name].species.volumetric.get_state())
+    _same('species order', list(species), actual)
+
+
+def _flow_models(setup, physics, species, observe, *, mixture_material: str | None = None):
     model = physics['turbulence']
     visc = setup.models.viscous
     observe(setup.general.solver.type, physics['solver'], 'solver')
-    observe(setup.general.solver.time, physics['time_mode'], 'time')
+    time_value = physics['time_mode']
+    if time_value == 'transient':
+        formulation = physics.get('transient_formulation', 'second-order-implicit')
+        time_value = 'unsteady-1st-order' if formulation == 'first-order-implicit' else 'unsteady-2nd-order'
+    observe(setup.general.solver.time, time_value, 'time')
     observe(setup.general.operating_conditions.operating_pressure, physics['operating_pressure_pa'], 'operating_pressure_pa')
     observe(visc.model, {'sst-k-omega': 'k-omega', 'k-epsilon-realizable': 'k-epsilon'}.get(model, model), 'turbulence')
     if model == 'sst-k-omega':
@@ -119,10 +183,28 @@ def _flow_models(setup, physics, species, observe):
                 raise ValueError(f'ambiguous enhanced wall treatment: {wall.allowed_values()}')
             observe(wall, choices[0], 'enhanced_wall')
     observe(setup.models.species.model.option, 'species-transport' if species else 'off', 'species')
+    reactions = physics.get('reactions')
+    if species and reactions in ('eddy-dissipation', 'finite-rate-eddy-dissipation'):
+        observe(setup.models.species.reactions.enable_volumetric_reactions, True, 'volumetric_reactions')
+        if mixture_material:
+            observe(setup.models.species.model.material, mixture_material, 'mixture_material')
+        observe(setup.models.species.turb_chem_interaction_model, reactions, 'turb_chem_interaction')
 
 
 def _flow_boundaries(setup, physics, conditions, species, write, observe, snapshot):
     groups = {}
+    if write:
+        for zone, condition in conditions.items():
+            if condition['kind'] == 'axis' and condition.get('convert_from_kind') == 'symmetry':
+                sym_names = set(setup.boundary_conditions.symmetry.get_object_names())
+                if zone in sym_names:
+                    before_axis = set(setup.boundary_conditions.axis.get_object_names())
+                    setup.boundary_conditions.set_zone_type(zone_list=[zone], new_type='axis')
+                    after_axis = set(setup.boundary_conditions.axis.get_object_names())
+                    if zone not in after_axis:
+                        added = sorted(after_axis - before_axis)
+                        if len(added) == 1:
+                            setup.boundary_conditions.axis[added[0]].rename(zone)
     for zone, condition in conditions.items():
         kind = condition['kind']
         if kind not in groups:
@@ -133,35 +215,54 @@ def _flow_boundaries(setup, physics, conditions, species, write, observe, snapsh
             raise ValueError(f'{zone}: missing {kind} boundary')
         snapshot[zone + '.kind'] = kind
         bc = group[zone]
-        if kind == 'symmetry':
+        if kind in ('symmetry', 'axis'):
             continue
         if kind == 'wall':
             observe(bc.momentum.shear_condition, 'No Slip', zone + '.shear')
             if 'heat_flux_w_m2' in condition:
                 snapshot[zone + '.thermal_condition'] = _choice(bc.thermal.thermal_condition, 'heat flux', write, zone)
                 observe(bc.thermal.heat_flux.value, condition['heat_flux_w_m2'], zone + '.heat_flux_w_m2')
+            elif 'temperature_k' in condition:
+                snapshot[zone + '.thermal_condition'] = _choice(bc.thermal.thermal_condition, 'temperature', write, zone)
+                observe(bc.thermal.temperature.value, condition['temperature_k'], zone + '.temperature_k')
             continue
         outlet = kind == 'pressure-outlet'
-        if not outlet:
+        if kind in ('velocity-inlet', 'mass-flow-inlet'):
             snapshot[zone + '.selectors'] = inlet_mode(bc.momentum, kind, zone, write=write)
         if physics['energy']:
             temperature = {'velocity-inlet': 'temperature', 'mass-flow-inlet': 'total_temperature',
+                           'pressure-inlet': 'total_temperature',
                            'pressure-outlet': 'backflow_total_temperature'}[kind]
             observe(getattr(bc.thermal, temperature).value, condition['temperature_k'], zone + '.temperature_k')
         field, attr = {'velocity-inlet': ('velocity_m_s', 'velocity'),
                        'mass-flow-inlet': ('mass_flow_kg_s', 'mass_flow_rate'),
+                       'pressure-inlet': ('total_pressure_pa', 'gauge_total_pressure'),
                        'pressure-outlet': ('gauge_pressure_pa', 'gauge_pressure')}[kind]
         observe(getattr(bc.momentum, attr).value, condition[field], zone + '.' + field)
+        if kind == 'pressure-inlet' and 'supersonic_initial_gauge_pressure_pa' in condition:
+            observe(
+                bc.momentum.supersonic_or_initial_gauge_pressure.value,
+                condition['supersonic_initial_gauge_pressure_pa'],
+                zone + '.supersonic_initial_gauge_pressure_pa',
+            )
         if 'turbulence_intensity' in condition:
             turb = bc.turbulence
             selector = turb.turbulence_specification
-            options = [v for v in selector.allowed_values() if 'intensity' in v.lower() and 'viscosity' in v.lower()]
-            if len(options) != 1:
-                raise ValueError(f'{zone}: turbulence intensity/viscosity method ambiguous')
-            observe(selector, options[0], zone + '.turbulence')
             prefix = 'backflow_' if outlet else ''
-            for param, key in [('turbulent_intensity', 'turbulence_intensity'), ('turbulent_viscosity_ratio', 'viscosity_ratio')]:
-                observe(getattr(turb, prefix + param), condition[key], zone + '.' + key)
+            if 'hydraulic_diameter_m' in condition:
+                options = [v for v in selector.allowed_values() if 'intensity' in v.lower() and 'hydraulic' in v.lower()]
+                if len(options) != 1:
+                    raise ValueError(f'{zone}: turbulence intensity/hydraulic-diameter method ambiguous')
+                observe(selector, options[0], zone + '.turbulence')
+                observe(getattr(turb, prefix + 'turbulent_intensity'), condition['turbulence_intensity'], zone + '.turbulence_intensity')
+                observe(getattr(turb, prefix + 'hydraulic_diameter'), condition['hydraulic_diameter_m'], zone + '.hydraulic_diameter_m')
+            else:
+                options = [v for v in selector.allowed_values() if 'intensity' in v.lower() and 'viscosity' in v.lower()]
+                if len(options) != 1:
+                    raise ValueError(f'{zone}: turbulence intensity/viscosity method ambiguous')
+                observe(selector, options[0], zone + '.turbulence')
+                for param, key in [('turbulent_intensity', 'turbulence_intensity'), ('turbulent_viscosity_ratio', 'viscosity_ratio')]:
+                    observe(getattr(turb, prefix + param), condition[key], zone + '.' + key)
         if species:
             fractions = bc.species.backflow_species_mass_fraction if outlet else bc.species.species_mass_fraction
             _same(zone + '.transported_species', species[:-1], list(fractions.get_object_names()))
@@ -175,11 +276,18 @@ def numerics(session, params):
     if 'residual_scaling' in params:
         basis = dict(scaling=params['residual_scaling'], normalize=params['normalize_residuals'])
         # Never reinterpret an imported case's normalization history by changing its scaling.
-        verify_residual_basis(sol.monitor.residual.options.get_state(), basis)
+        # However, an imported case with convergence checks disabled ('none') may enable 'absolute'.
+        opts = sol.monitor.residual.options
+        if opts.criterion_type.get_state() == 'none':
+            _setting(opts.criterion_type, 'absolute', True, 'residual criterion')
+        verify_residual_basis(opts.get_state(), basis)
     if 'coupling' in params:
         _setting(sol.methods.p_v_coupling.flow_scheme, params['coupling'], True, 'coupling')
     for name, criterion in params['residual_criteria'].items():
-        _setting(sol.monitor.residual.equations[name].absolute_criteria, criterion, True, name)
+        eq = sol.monitor.residual.equations[name]
+        _setting(eq.monitor, True, True, f'{name}.monitor')
+        _setting(eq.check_convergence, True, True, f'{name}.check_convergence')
+        _setting(eq.absolute_criteria, criterion, True, name)
     return read_controls(session, basis)
 
 
@@ -241,7 +349,7 @@ def verify_settings(session, settings, methods, phase, *, params=None, final=Fal
     observed['wall_treatment'] = wall
     if species:
         mixture = session.settings.setup.materials.mixture[settings['material']['name']]
-        _same('species order', species, list(mixture.species.volumetric.get_state()))
+        _same('species order', species, _mixture_species_names(mixture))
         if model!='laminar':
             _same('Schmidt UDF', 'none', session.rp_vars('udf/viscous/schmidt-fcn').strip('"'))
             observed['schmidt'] = session.rp_vars('species/sct')
@@ -323,7 +431,14 @@ def run_stage(session, params, output: Path, *, collect=True):
         raise ValueError('Refusing to overwrite existing transcript')
     session.transcript.start(file_name=str(output), write_to_stdout=False)
     try:
-        sol.run_calculation.iterate(iter_count=params['iterations'])
+        if params.get('time_step_s') is not None and params.get('num_time_steps') is not None:
+            sol.run_calculation.transient_controls.time_step_size.set_state(float(params['time_step_s']))
+            sol.run_calculation.dual_time_iterate(
+                time_step_count=int(params['num_time_steps']),
+                max_iter_per_step=int(params.get('max_iter_per_step', 20)),
+            )
+        else:
+            sol.run_calculation.iterate(iter_count=params['iterations'])
         if not session.application_runtime.is_solution_data_available():
             raise ValueError('Solver produced no solution data')
     finally:
@@ -389,7 +504,7 @@ def surface_reports(session, settings):
     scale = settings['planar']['integral_scale'] if 'planar' in settings else 1.
     try:
         for zone, bc in settings['conditions'].items():
-            if bc['kind'] == 'symmetry':
+            if bc['kind'] in ('symmetry', 'axis'):
                 continue
             if energy:
                 key = f'omp_heat_{len(mapping)}'

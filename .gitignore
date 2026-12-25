@@ -45,6 +45,8 @@ memory/candidates/*.md
 *.trn
 /fluent-*-error.log
 /cleanup-fluent-*.bat
+/pyfluent_watchdog.err
+/FM_*
 /Microsoft/Windows/PowerShell/ModuleAnalysisCache
 *.db
 *.db-wal

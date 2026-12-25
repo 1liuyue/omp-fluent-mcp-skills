@@ -8,7 +8,7 @@ from tempfile import TemporaryDirectory
 import unittest
 from unittest.mock import patch
 
-from demo.planar_benchmarks import inputs, build
+from tests._regional_fixtures import build_planar_project as build, planar_slice_inputs as inputs
 from omp_platform.meshing.gmsh_planar import generate
 from omp_platform.meshing.planar import PlanarRecipe, _parameters
 from omp_platform.post.regional_reference import compare, validate_reference

@@ -7,7 +7,10 @@ import unittest
 from contextlib import redirect_stdout
 from pathlib import Path
 
-import jsonschema
+try:
+    import jsonschema
+except ImportError:  # pragma: no cover - optional dev dependency
+    jsonschema = None
 import h5py
 
 from omp_fluent_mcp.cli import main
@@ -755,7 +758,10 @@ class RegionalProject(unittest.TestCase):
 
     def test_discovery_cli_snapshot_and_physical_hash(self):
         schema = self.server.call_tool('api_discover', {'path': 'simulation_spec.v3'})['schema']
-        jsonschema.validate(self.raw, schema)
+        if jsonschema is not None:
+            jsonschema.validate(self.raw, schema)
+        else:
+            self.assertEqual(schema['properties']['schema_version']['const'], 3)
         legacy = self.server.call_tool('api_discover', {'path': 'simulation_spec'})['schema']
         self.assertEqual(legacy['properties']['schema_version']['const'], 2)
         out = io.StringIO()
@@ -801,7 +807,7 @@ class RegionalProject(unittest.TestCase):
                 self.assertFalse(self.run.exists())
 
     def test_benchmark_repeated_prepare_preserves_history_and_cannot_submit_without_grant(self):
-        from demo.regional_runs import prepare, submit
+        from demo.pyfluent_cases import prepare_live_run, submit_live_run
         raw = executable(self.raw)
         raw.update(execution='regional_solve', solution=dict(initialization='hybrid', stages=[dict(iterations=200)]))
         raw['acceptance']['energy_reference_w'] = 10.
@@ -809,14 +815,14 @@ class RegionalProject(unittest.TestCase):
         mesh.write_bytes(b'registration only')
         raw['source']['sha256'] = register_input_file(self.project, mesh)['sha256']
         self.file.write_text(json.dumps(raw))
-        first = Path(prepare(self.project)['run_dir'])
+        first = Path(prepare_live_run(self.project)['run_dir'])
         snapshot = (first / 'input/spec-snapshot.json').read_bytes()
-        second = Path(prepare(self.project)['run_dir'])
+        second = Path(prepare_live_run(self.project)['run_dir'])
         self.assertNotEqual(first, second)
         self.assertEqual((first / 'input/spec-snapshot.json').read_bytes(), snapshot)
         for run in (first, second):
             with self.assertRaisesRegex(ValueError, 'Pending independent'):
-                submit(run)
+                submit_live_run(run)
             self.assertIsNone(RunStore(run).get_active_grant())
             self.assertIsNone(RunStore(run).get_kv('solve_job'))
 

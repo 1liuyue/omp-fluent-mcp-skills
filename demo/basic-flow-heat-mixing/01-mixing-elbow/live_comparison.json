@@ -1,0 +1,36 @@
+{
+  "case_id": "01-mixing-elbow",
+  "solver": "Ansys Fluent 24.2 SP0 (3ddp, 2 cores)",
+  "source_file": "mixing_elbow.msh.h5",
+  "source_sha256": "0e449d741dd7cdc48aa3f75e19f1f99281972b9f8d4637da2d1a6be25f9e2cb0",
+  "cell_count": 17822,
+  "convergence": {
+    "decision": "converged",
+    "reasons": ["all_checks_passed"],
+    "iterations": 120,
+    "elapsed_s": 54.4,
+    "continuity_residual": 2.2213e-05,
+    "energy_residual": 4.8473e-09
+  },
+  "flux_audit_verdict": "EVIDENCE-COMPLETE",
+  "comparison": {
+    "symmetry_velocity_max_m_s": {
+      "omp_live": 1.382034,
+      "official_benchmark": 1.38,
+      "official_source": "mixing_elbow_016.png",
+      "rel_diff_pct": 0.147
+    },
+    "outlet_temp_mass_avg_k": {
+      "omp_live": 296.229784,
+      "analytic_adiabatic_mix_k": 296.229727,
+      "abs_diff_k": 0.000057
+    },
+    "mass_balance_rel_err": 1.1937e-07,
+    "energy_balance_abs_err_w": 0.041339,
+    "energy_balance_rel_err": 8.2677e-06
+  },
+  "figures": [
+    "assets/geometry_locator_sections.png",
+    "assets/boundary_layer_yplus_panel.png"
+  ]
+}

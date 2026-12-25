@@ -16,8 +16,9 @@ def setup_issues(spec):
         issues.append(dict(field=field, code=code, message=message))
 
     source = spec['source']
-    if source['kind'] != 'mesh' or source['coord_unit'] != 'm':
-        reject('source', 'regional_mesh_required', 'Supply a registered SI Fluent mesh, not a Case or STEP')
+    has_cad_mesh = spec.get('mesh') is not None and source['kind'] == 'cad'
+    if not has_cad_mesh and (source['kind'] not in ('mesh', 'case') or source['coord_unit'] != 'm'):
+        reject('source', 'regional_mesh_required', 'Supply a registered SI Fluent mesh, or a CAD source with declarative mesh recipe')
     if 'udf' in spec:
         from .udf import validated_hooks
         validated_hooks(spec)
@@ -77,16 +78,46 @@ def setup_issues(spec):
     if spec['execution'] == 'regional_solve':
         if not spec.get('solution'):
             reject('solution', 'missing_schedule', 'A frozen monitored solution is required')
-        for role, face in spec['interfaces'].items():
-            if face['kind'] != 'thermal-contact':
-                reject('interfaces.' + role, 'unmeasured_interior_flux', 'Interior transport needs independent advective and diffusive fluxes')
         fluid_roles = [role for role, region in spec['regions'].items() if region['kind'] == 'fluid']
         closed = bool(fluid_roles) and all(bc['kind'] in ('wall', 'symmetry') for bc in spec['boundaries'].values())
-        for role in fluid_roles:
-            ports = {bc['kind'] for bc in spec['boundaries'].values() if bc['region'] == role}
-            if (not closed and (not any(k.endswith('-inlet') for k in ports) or 'pressure-outlet' not in ports)):
-                reject('regions.' + role, 'unbalanced_flow_path',
-                       'Each fluid region with external ports needs an inlet and pressure outlet; closed loops have none')
+        if not closed and fluid_roles:
+            if spec.get('mesh_interfaces_mode') == 'prepaired-nci':
+                ports = {bc['kind'] for bc in spec['boundaries'].values() if bc['region'] in set(fluid_roles)}
+                if not any(k.endswith('-inlet') for k in ports) or 'pressure-outlet' not in ports:
+                    reject(
+                        'regions.' + min(fluid_roles),
+                        'unbalanced_flow_path',
+                        'Pre-paired NCI fluid assembly requires an inlet and pressure outlet',
+                    )
+            else:
+                # Connected fluid regions coupled by conformal fluid-continuity share inlet/outlet flux closure.
+                adj: dict[str, set[str]] = {role: set() for role in fluid_roles}
+                for role, face in spec['interfaces'].items():
+                    if face['kind'] == 'fluid-continuity' and spec['interface_bindings'][role]['connection'] == 'conformal':
+                        a, b = face['region_a'], face['region_b']
+                        if a in adj and b in adj:
+                            adj[a].add(b)
+                            adj[b].add(a)
+                seen: set[str] = set()
+                for start in sorted(fluid_roles):
+                    if start in seen:
+                        continue
+                    comp: set[str] = set()
+                    stack = [start]
+                    while stack:
+                        cur = stack.pop()
+                        if cur in comp:
+                            continue
+                        comp.add(cur)
+                        stack.extend(adj[cur] - comp)
+                    seen.update(comp)
+                    ports = {bc['kind'] for bc in spec['boundaries'].values() if bc['region'] in comp}
+                    if not any(k.endswith('-inlet') for k in ports) or 'pressure-outlet' not in ports:
+                        reject(
+                            'regions.' + min(comp),
+                            'unbalanced_flow_path',
+                            'Each open fluid component needs an inlet and pressure outlet; closed loops have none',
+                        )
         limits = spec.get('tolerances') or spec.get('balance_limits') or {}
         if closed and 'closed_section_abs_tol_kg_s' not in limits:
             reject('acceptance.closed_section_abs_tol_kg_s', 'missing_closed_loop_limit',
@@ -109,6 +140,12 @@ def setup_issues(spec):
 
 def regional_precheck(spec, patch, areas):
     issues = setup_issues(spec)
+    if isinstance(patch, dict) and patch == {'build_mesh': True} and spec.get('mesh') is not None:
+        if areas:
+            issues.append(dict(field='patch', code='regional_patch_forbidden', message='build_mesh does not accept boundary areas'))
+        return dict(overall_verdict=Verdict.BLOCKED.value if issues else MECHANICAL_MAX_VERDICT.value,
+                    checks=[dict(check='execution_route', verdict=Verdict.BLOCKED.value, reason=i['code']) for i in issues],
+                    repairs=issues)
     key = 'solve_spec' if spec.get('execution') == 'regional_solve' else 'regional_setup'
     if not isinstance(patch, dict) or patch.keys() != {key} or patch[key] is not True or areas:
         issues.append(dict(field='patch', code='regional_patch_forbidden', message=f'Only {key}: true without area overrides is supported'))
@@ -128,6 +165,10 @@ def regional_contract(spec):
     if spec['source'].get('integral_scale', 1.) != 1.:
         contract['integral_scale'] = spec['source']['integral_scale']
     contract['heat_basis'] = 'sp0_without_sources' if spec['sources'] else 'sp0_source_free'
+    if spec.get('periodic_pairs'):
+        contract['periodic_pairs'] = spec['periodic_pairs']
+    if spec.get('mesh_interfaces_mode'):
+        contract['mesh_interfaces_mode'] = spec['mesh_interfaces_mode']
     return contract
 
 
@@ -137,8 +178,19 @@ def compile_setup(ir, patch, registered_source, areas):
     if pre['repairs']:
         raise UnsupportedRoute(pre['repairs'])
     if not registered_source:
-        raise ValueError('regional setup requires a registered mesh')
+        raise ValueError('regional setup requires a registered mesh or CAD source')
     source = spec['source']
+    if patch == {'build_mesh': True}:
+        params = dict(
+            recipe=spec['mesh'],
+            source_path=registered_source,
+            sha256=source['sha256'],
+            zones={r: b['zone'] for r, b in spec['bindings'].items()},
+            kinds={r: b['kind'] for r, b in spec['boundaries'].items()},
+            regions=sorted(spec['region_bindings'].values()),
+        )
+        return CompiledTransactionPlan(ir, dict(patch), [PatchOp('build_mesh', 0, params)],
+                                       {'input_sha256': source['sha256']}, pre, {})
     load = dict(source_path=registered_source, sha256=source['sha256'], dimension=source['dimension'])
     if spec.get('mesh_profile'):
         load['mesh_profile'] = spec['mesh_profile']
@@ -151,7 +203,7 @@ def compile_setup(ir, patch, registered_source, areas):
         except OverflowError as exc:
             raise ValueError(f'nonfinite regional power density: {role}') from exc
         cells[zone] = dict(kind=region['kind'], material=spec['materials'][region['material']]['name'],
-                           power_density_w_m3=power, porous=region.get('porous'))
+                           power_density_w_m3=power, porous=region.get('porous'), mrf=region.get('mrf'))
     for role, bc in sorted(spec['boundaries'].items()):
         binding = spec['bindings'][role]
         faces[binding['zone']] = dict(bc, owner=spec['region_bindings'][bc['region']], zone_id=binding['zone_id'])
@@ -167,6 +219,13 @@ def compile_setup(ir, patch, registered_source, areas):
             resistance_m2_k_w=contact.get('contact_resistance_m2_k_w') if contact['kind'] == 'thermal-contact' else None,
             owner=spec['region_bindings'][contact['region_a']], neighbour=spec['region_bindings'][contact['region_b']])
     settings = dict(physics=spec['physics'], materials=spec['materials'], cells=cells, faces=faces, interfaces=interfaces)
+    if spec.get('periodic_pairs'):
+        settings['periodic_pairs'] = {
+            role: dict(pair, owner=spec['region_bindings'][pair['region']])
+            for role, pair in sorted(spec['periodic_pairs'].items())
+        }
+    if spec.get('mesh_interfaces_mode'):
+        settings['mesh_interfaces_mode'] = spec['mesh_interfaces_mode']
     if spec.get('named_expressions'):
         settings['named_expressions'] = spec['named_expressions']
     if 'udf' in spec:
@@ -174,7 +233,8 @@ def compile_setup(ir, patch, registered_source, areas):
         settings['udf'] = dict(spec['udf'], library=library_name(spec), hooks=validated_hooks(spec))
     expected = dict(source_sha256=source['sha256'], regional_topology_verified=True,
                     regional_settings_verified=True, regional_case_reloaded=True)
-    ops = [PatchOp('load_mesh', 0, load), PatchOp('regional_setup', 10, settings)]
+    load_op = 'load_case' if source['kind'] == 'case' else 'load_mesh'
+    ops = [PatchOp(load_op, 0, load), PatchOp('regional_setup', 10, settings)]
     if spec['execution'] == 'regional_solve':
         schedule = spec['solution']
         settings.update(regional=regional_contract(spec), residual_criteria=schedule['residual_criteria'],

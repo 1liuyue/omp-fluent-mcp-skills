@@ -2,74 +2,126 @@
 
 # OMP Fluent
 
-**AI-native CFD engineering workflow platform for Ansys Fluent 2024 R2 (v242)**
+**面向 Ansys Fluent 2024 R2（24.2 SP0）的 AI 原生 CFD 工程仿真平台**
 
-*Hand drawings, operating points, and engineering questions to an AI assistant—let it handle model audits, meshing gates, controlled solving, independent verification, and publication-ready figures while you stay in control of every decision.*
+*用自然语言把图纸、工况与工程问题交给 AI——由平台执行几何核查、网格验收、受控求解、独立复算与科研出图；人类只在授权与物理结论处把关。*
 
-[![Guardrails](https://github.com/1liuyue/omp-fluent-mcp-skills/actions/workflows/guardrails.yml/badge.svg)](https://github.com/1liuyue/omp-fluent-mcp-skills/actions/workflows/guardrails.yml) [![Python](https://img.shields.io/badge/Python-3.12–3.14-3776AB)](pyproject.toml) [![Fluent](https://img.shields.io/badge/Fluent-24.2%20SP0-DF9822)](docs/getting-started/03-live-fluent-setup.md) [![MIT](https://img.shields.io/badge/License-MIT-19866F)](LICENSE)
+[![Guardrails](https://github.com/1liuyue/omp-fluent-mcp-skills/actions/workflows/guardrails.yml/badge.svg)](https://github.com/1liuyue/omp-fluent-mcp-skills/actions/workflows/guardrails.yml)
+[![Python](https://img.shields.io/badge/Python-3.12%E2%80%933.14-3776AB)](pyproject.toml)
+[![Fluent](https://img.shields.io/badge/Ansys%20Fluent-24.2%20SP0-DF9822)](docs/getting-started/03-live-fluent-setup.md)
+[![PyFluent Demos](https://img.shields.io/badge/PyFluent%20Demos-6%2F6%20%E5%AE%9E%E6%9C%BA%E9%97%AD%E7%8E%AF-2E8B57)](demo/README.md)
+[![License](https://img.shields.io/badge/License-MIT-19866F)](LICENSE)
 
-[**简体中文首页**](README.zh-CN.md) · [**Installation Guide**](docs/getting-started/README.md) · [**Usage Guide**](docs/usage/README.md) · [**General Prompt Library**](docs/prompts/README.md) · [**Memory Library**](memory/README.md) · [**Demo Showcase**](demo/README.md) · [**Skills**](docs/skills/README.md)
-
-<br/>
-
-<img src="docs/assets/omp-fluent-demo.gif" width="100%" alt="A steady Fluent 24.2 SP0 solution in a T-junction: the polyhedral mesh gives way to water mass fraction, then a moving plane reveals how the cross section mixes downstream." />
-
-<sub><em>One steady Fluent 24.2 SP0 solution (21,447 polyhedral cells). The white line moves through space, not time; display smoothing never alters raw conservation or uniformity statistics. <a href="demo/README.md#mixing">Static view & data notes</a></em></sub>
+[**30 秒快速上手**](#quick-start) · [**安装指南**](docs/getting-started/README.md) · [**使用指南**](docs/usage/README.md) · [**通用 Prompt 库**](docs/prompts/README.md) · [**工程记忆库**](memory/README.md) · [**官方案例 Demo**](demo/README.md) · [**Skills 技能**](docs/skills/README.md)
 
 </div>
 
-## Overview & Technical Roadmap
+---
 
-**OMP Fluent** lets an AI assistant orchestrate **Ansys Fluent 2024 R2 (24.2.0 SP0)** workflows through natural-language prompts—without asking engineers to hand-code PyFluent scripts or TUI commands—while enforcing strict engineering rigor, out-of-band human approval, and reproducible evidence trails.
+## 一、定位与核心能力
 
-### Core Capabilities
+**OMP Fluent** 让 AI 助手以**安全、可审计、可复现**的方式驱动 Ansys Fluent 24.2 SP0，解决传统 CFD 自动化脚本“写死单算例、出错盲目重跑、缺少证据也敢下结论”的痛点。用户无需记忆 PyFluent API 或 TUI 命令，全程通过自然语言即可完成从前置核算到成果交付的闭环。
 
-- **Physics Sizing & Frozen Specs**: Estimates flow speed, $Re$, $Ma$, and first-layer height $h_0$, archives original inputs with SHA-256 hashes, and freezes `CaseSpecIR v2` (single-fluid steady, with `omp-fluent upgrade-spec` bridge to v3) or `schema_version == 3` (multi-region CHT/conduction, `piecewise-linear` properties, Boussinesq buoyancy + gravity, native porous media, and deterministic compiled UDF with `qualify` + `udf` out-of-band `oob-tty`/`oob-hmac-token` approval) before execution.
-- **Fluid-Domain Prep & 3 Orthogonal Meshing Routes**: Supports FreeCAD fluid-domain extraction with AST allowlist validation (`omp-fluent check-cad`) and dual sign-off, STEP mixed-unit / open-shell audits, and selects among Fluent Watertight, Gmsh-to-Polyhedral, and external SI mesh import under hard quality gates.
-- **Controlled Solving & Isolated Worker**: Previews compiled operations (`dry_run`), requires out-of-band human `Permission Grant` approval (single Run or batch `omp-fluent grant approve-study`, with `OMP_FLUENT_STRICT_OOB=1` / `config --require-tty`), runs jobs via progress-leased multi-slot Workers (`OMP_FLUENT_MAX_SLOTS`), and enforces bounded vector-residual recovery on log-space divergence.
-- **Zero-License Offline Auditing & Publication Figures**: Inspects third-party `.cas.h5`/`.dat.h5` pairs via zone-scoped lazy HDF5 slicing without a Fluent license, audits Run integrity & tamper-evident event chains (`omp-fluent audit-run`), runs multi-grid GCI, multi-round RBF+Maximin DoE, AI trajectory benchmarks (`omp-fluent eval-benchmark`), and exports journal-ready PDF/PNG figures (plus isolated `explore-*` recipes and ParaView offscreen batch rendering).
+| 仿真阶段 | 面向工程与科研用户的实际能力 |
+| --- | --- |
+| **1. 前置核算与规格冻结** | 读取图纸与工况表，核算特征流速、雷诺数 Re、马赫数 Ma 与近壁首层高度 h₀；将原始资料只读归档至 `inputs/`（带 SHA-256），冻结 `CaseSpecIR v2`（单流体稳态）或 `schema_version == 3`（多区域 CHT、多孔介质、周期边界与受控编译 UDF）。 |
+| **2. 流体域建模与三选一网格** | 支持 FreeCAD 流体域提取与双签核晋级；在 Fluent Watertight / Fault-Tolerant Meshing、Gmsh 转多面体、外部米制网格三条正交路线间自动选型，强制执行负体积与正交质量硬门禁。 |
+| **3. 受控求解与多证据收敛** | 先干跑预览编译后的操作序列，经人类带外授权后交由隔离 Worker 执行；联合监控各方程残差、有符号边界质量/能量/组分通量守恒与工程目标量稳定窗口（详见[收敛与停止判据](docs/usage/convergence.md)）。 |
+| **4. 参数化与网格无关性研究** | 一键预览并编排三网格无关性研究（GCI）、多负荷 Sobol 参数筛选与显式设计点研究，完整保留失败点与未收敛点，明确区分网格离散误差与迭代波动。 |
+| **5. 零许可离线独立复核** | 无需启动 Fluent 或消耗许可，直接对第三方 `.cas.h5` / `.dat.h5` 执行文件配对、HDF5 多分片合并读场、守恒复算、Run 台账完整性取证与测点误差对账。 |
+| **6. 科研出图与报告同步** | 按单栏（85 mm）/ 双栏（180 mm）印刷尺寸生成平滑云图与原始面值对照图，输出可选中文字的矢量 PDF、600 dpi PNG、规范图注及带哈希校验的自动同步报告。 |
 
-### Architecture Highlights
+---
 
-New monitored steady runs use equation-specific Fluent defaults, signed flux balances and rolling windows for pressure drop, outlet temperature or species fractions. [How stopping decisions work](docs/usage/convergence.md) · [Offline replay](demo/convergence-replay.md) · [How plateau, oscillation and false convergence warnings trigger memory lookup](demo/convergence-diagnostics.md)
+## 二、架构与安全底线
 
-1. **L0–L5 Layered MCP Surface (29 Annotation-Pure Tools)**: Separates read-only inspection from state-mutating actions across `env → frame → mesh → solve → post → deliver`.
-2. **SQLite RunStore & Saga Transactions**: Persists every run snapshot, checkpoint, and transaction state; freezes writes automatically on `unknown-interrupted`.
-3. **Engineering memory across six stages**. Environment checks, run creation and stage changes return relevant summaries from 68 public cards and scoped user or project rules. Local hybrid retrieval combines lexical matching with sparse vectors. Diagnostics surface relevant pitfalls. Reports distinguish recommendations from declared decisions and quarantine evidence-backed recovery lessons for human review. [Compare flow-only and tracer runs](demo/memory-recall.md).
-4. **Honest Evidence & Human Sign-Off**: Automated checks stop at `EVIDENCE-COMPLETE` and report missing metrics as `UNKNOWN`; final `Physical PASS` always stays with the human engineer.
-
-## Six Documentation Pillars
-
-| Section | What You Will Find | Link |
-| --- | --- | --- |
-| **1. Installation Guide** | Prompt-driven 3-step setup: isolated environment + 6 offline checks, MCP client connection, and live Fluent 24.2 SP0 workstation verification. | [Open Installation Guide →](docs/getting-started/README.md) |
-| **2. Usage Guide** | End-to-end natural-language workflow: scoping & freezing specs, out-of-band approval & background solving, verification, recovery, and figure delivery. | [Open Usage Guide →](docs/usage/README.md) |
-| **3. General Prompt Library** | Full-workflow engineering prompts organized by stage, **headlined by the complete Industrial Chimney Flow & Tracer-Gas Dilution Simulation Prompt** (demo prompts kept separate). | [Open Prompt Library →](docs/prompts/README.md) |
-| **4. Memory Library** | All **68 canonical memory cards** (33 guides/rules + 35 Fluent 24.2 SP0 pitfall cards), including [mesh quality checks before solving](memory/contracts/mesh-to-solve.md). | [Open Memory Library →](memory/README.md) |
-| **5. Demo Showcase** | Offline Tier A suite, zero-solve study preview, live Tier B benchmarks, publication figure samples, and **all demo-specific prompts**. | [Open Demo Showcase →](demo/README.md) |
-| **6. Skills** | Detailed guides and prompt triggers for `fluent-sim-flow`, `fluent-data-offline`, `journal-figure`, and `ansys-license-recovery`. | [Open Skills Hub →](docs/skills/README.md) |
-
-<a id="quick-start"></a>
-## Quick Start (Zero-License, Prompt-Driven)
-
-Open a dedicated project folder in an AI assistant that supports local files and stdio MCP tools, and paste:
-
-```text
-Set up https://github.com/1liuyue/omp-fluent-mcp-skills for me.
-Inspect the existing installation first. Use an isolated environment and preserve my files.
-Run the six offline examples and show me one bad input that was correctly rejected.
-With my approval, connect this assistant to the local tools for just my project folder.
-Verify the connection with a real tool call. Tell me what works and what is missing.
-Do not start Fluent or change license settings.
+```mermaid
+flowchart LR
+    U["用户自然语言需求"] --> S["Skills 技能编排"]
+    S <--> M["渐进式记忆库 · 77 张卡"]
+    S --> T["L0–L5 分层 MCP · 29 工具"]
+    T --> G["带外人工授权 · SQLite Saga"]
+    G --> W["隔离 Worker / 离线引擎"]
+    W --> D["多证据验收 · 图件与报告交付"]
 ```
 
+- **L0–L5 纯注解 MCP 工具面（29 工具）**：只读检查随时可用，状态写入严格按 `env → frame → mesh → solve → post → deliver` 六层推进，越层返回 `layer_blocked`、越权返回 `permission_denied`。
+- **冻结规格与 Saga 事务防断电**：`.evidence/state.db` 为唯一写入真源；任何状态变更遵循 `pending → checkpoint → apply → readback → verify → committed`，异常中断自动落入 `unknown-interrupted` 并冻结写入，保护最后可信检查点。
+- **防自授权与诚实裁决上限**：AI 仅可发起授权提案，真正执行写入或消耗许可必须由操作者通过带外 CLI 独立批准（支持 `--require-tty` 与 HMAC 令牌）；机械检验最高仅推进至 `EVIDENCE-COMPLETE`，缺失或非有限字段一律记为 `UNKNOWN`（绝不填 0），最终 `Physical PASS` 始终由人类签发。
+- **渐进式工程记忆与 SP0 踩坑免疫**：内置 **77 张公共记忆卡**（33 张方法规范卡 + 44 张 Fluent 24.2 SP0 实机踩坑免疫卡），支持本地混合检索及个人/项目覆盖层，自动规避 Windows GBK 日志乱码、HDF5 多分片漏读、2D 组分数组错位、周期面重命名等高频陷阱。
+
+---
+
+## 三、PyFluent 官方案例实机闭环（6 / 6）
+
+仓库完整迁移了 Ansys PyFluent 官方示例中的 **「基础流场、传热与混合」** 全部 6 个代表算例，均已使用官方原文件在本机 **Ansys Fluent 24.2 SP0** 通过 OMP Fluent 平台主导完成端到端实机闭环（[查看完整对比与复核图件 →](demo/README.md)）：
+
+| 编号与案例 | 官方原文件 | 平台规格与路由 | 实机复核结果（Fluent 24.2 SP0） |
+| --- | --- | --- | --- |
+| [**01 · 混合弯管**](demo/basic-flow-heat-mixing/01-mixing-elbow/README.md) | `mixing_elbow.msh.h5` | `v2` · 3D 湍流冷热混合 | 对称面峰值流速偏差 `+0.15%`，质量/能量守恒闭合，`EVIDENCE-COMPLETE` |
+| [**02 · 翅片管共轭传热**](demo/basic-flow-heat-mixing/02-conjugate-heat-transfer/README.md) | `cht_fin_htc_new.scdoc` | `v3` · L2 周期建网 + L3 14 区 CHT | `452,614` 网格、9 对周期面恢复，质量 `1.57×10⁻⁶`、能量 `3.14×10⁻⁵` |
+| [**03 · 静态混合器参数研究**](demo/basic-flow-heat-mixing/03-parametric-static-mixer/README.md) | `Static_Mixer_main.cas.h5` | `v2` + `Study v1` 显式设计点 / Sobol | `Base DP` 与 `DP1` 出口温差 `< 0.04 K`、速差 `< 0.36%` |
+| [**04 · 轴对称燃烧组分输运**](demo/basic-flow-heat-mixing/04-species-transport/README.md) | `gascomb.msh.gz` | `v2` · 2D 轴对称 `eddy-dissipation` | 火焰峰值温差 `+0.17%`，出口平均温差 `+0.35%`，CH₄/CO₂ 组分闭合 |
+| [**05 · 催化转化器多孔介质**](demo/basic-flow-heat-mixing/05-catalytic-converter/README.md) | `catalytic_converter.dsco` | `v3` · L2 5 区建网 + L3 多孔载体 | `348,824` 网格、16 死区自动剔除，压降 `73.56 kPa`，5 区误差 `< 3.2×10⁻⁵` |
+| [**06 · 排气歧管容错建网**](demo/basic-flow-heat-mixing/06-exhaust-system-ftm/README.md) | `exhaust_system.fmd` | `v2` · L2 FTM + L3 三入口 SST k-ω | `255,481` 网格，x = 0.38 m 截面峰值流速偏差 `+0.32% / −0.24%` |
+
 <a id="figures"></a>
-## Publication-Ready Figure Preview
+### 科研出图样张
 
-![Outlet water mass fraction on three grids and at a different load](docs/assets/outlet-comparison.png)
+![四工况出口水质量分数同色标对比（180 mm 双栏，600 dpi）](docs/assets/outlet-comparison.png)
 
-<sub><em>Four-panel outlet H₂O mass fraction comparison on a shared color scale (180 mm double-column, 8 pt embedded font, 600 dpi). <a href="docs/assets/outlet-comparison.pdf">Vector PDF</a> · <a href="docs/assets/outlet-comparison-cell.pdf">Raw cell-value comparison</a> · <a href="docs/skills/journal-figure.md">journal-figure skill guide</a></em></sub>
+<sub><em>四工况出口 H₂O 质量分数同色标对比（双栏 180 mm，8 pt 嵌入字体，600 dpi）。云图平滑仅用于视觉呈现，极值、守恒与均匀度统计严格基于原始面值。<a href="docs/assets/outlet-comparison.pdf">矢量 PDF</a> · <a href="docs/assets/outlet-comparison-cell.pdf">原始面值对照 PDF</a> · <a href="docs/skills/journal-figure.md">了解 journal-figure 技能</a></em></sub>
 
-## Technical Reference
+---
 
-[MCP Contract](docs/architecture/tool-surface-contract.md) · [Storage & Saga](docs/architecture/storage-and-saga.md) · [Threat Model](docs/architecture/threat-model.md) · [FreeCAD Modeling](docs/ai/freecad-geometry.md) · [Independent Review](docs/ai/multi-model-review.md) · [Glossary](GLOSSARY.md) · [Contributing](CONTRIBUTING.md) · [Security](SECURITY.md) · [Changelog](CHANGELOG.md) · [Citation](CITATION.cff)
+<a id="quick-start"></a>
+<a id="offline"></a>
+## 四、30 秒零许可快速上手
+
+### 方式一：直接发给 AI 助手（推荐，无需手敲命令）
+
+使用支持本地文件读写与 MCP 工具的 AI 客户端，打开专用于本项目的空目录（或已克隆仓库目录），复制发送：
+
+```text
+请帮我安装并接入 https://github.com/1liuyue/omp-fluent-mcp-skills 。
+先检查当前目录和已有环境。复用兼容安装，不覆盖我的工作，只在独立虚拟环境里安装。
+按项目的安装指南运行六个离线示例，告诉我哪些检查通过、哪项错误被正确拦截。
+在我同意后，只为这个助手添加本项目的工具连接，只开放我选定的项目目录。
+实际调用工具验证连接。如果需要我刷新客户端或批准访问，只告诉我这一步怎么做。
+最后用日常语言列出现在能做的事和实算还缺什么。不要启动 Fluent 或修改许可。
+```
+
+### 方式二：本地终端零许可自检（无需 Fluent 许可）
+
+```powershell
+# 创建独立虚拟环境并安装核心包（如需出图与开发校验，将 . 改为 ".[figures,dev]"）
+python -m venv .venv
+.\.venv\Scripts\python.exe -m pip install -e ".[figures,dev]"
+
+# 运行 6 个 PyFluent 官方案例零许可离线治理验证
+.\.venv\Scripts\python.exe demo/run_pyfluent_demos.py --offline
+
+# 运行完整 Suite A 发布门禁（6 项静态护栏 + 410 项单测 + 6 案离线治理 + M0 纵向冒烟）
+.\.venv\Scripts\python.exe scripts/verify_release_gates.py --suite A
+```
+
+---
+
+## 五、文档导航
+
+| 板块 | 核心内容 | 直达链接 |
+| --- | --- | --- |
+| **1. 安装指南** | 三步完成独立环境安装、MCP 客户端接入与本机 Fluent 24.2 SP0 体检 | [进入安装指南 →](docs/getting-started/README.md) |
+| **2. 使用指南** | 立项冻结、带外授权审批、后台求解监控、异常续算与论文出图闭环手册 | [进入使用指南 →](docs/usage/README.md) |
+| **3. 通用 Prompt 库** | 按仿真全流程归档的实战 Prompt（置顶：烟囱流场与示踪剂稀释法完整仿真） | [进入通用 Prompt 库 →](docs/prompts/README.md) |
+| **4. 工程记忆库** | 77 张公共记忆卡（33 张规范卡 + 44 张 SP0 踩坑免疫卡）与自然语言召回指南 | [进入工程记忆库 →](memory/README.md) |
+| **5. 官方案例 Demo** | 6 个 1:1 PyFluent 官方案例实机对照、600 dpi 复核图与 Demo 专属提示词 | [进入官方案例 Demo →](demo/README.md) |
+| **6. Skills 技能** | `fluent-sim-flow`、`fluent-data-offline`、`journal-figure`、`ansys-license-recovery` 详解 | [进入 Skills 技能 →](docs/skills/README.md) |
+
+---
+
+## 六、延伸技术参考
+
+- **架构与安全**：[MCP 29 工具契约](docs/architecture/tool-surface-contract.md) · [存储与 Saga 事务](docs/architecture/storage-and-saga.md) · [威胁模型与安全边界](docs/architecture/threat-model.md) · [静态守门员说明](docs/architecture/guardrails.md)
+- **建模与独立审查**：[FreeCAD 流体域建模与双签核](docs/ai/freecad-geometry.md) · [多模型异构独立审查](docs/ai/multi-model-review.md) · [烟囱流场与示踪剂通用实验方案](docs/references/stack-flow-measurement-experiment-plan.md)
+- **项目与社区**：[术语表](GLOSSARY.md) · [更新日志](CHANGELOG.md) · [贡献指南](CONTRIBUTING.md) · [安全反馈](SECURITY.md) · [学术引用](CITATION.cff)

@@ -2,8 +2,13 @@
 *.step -text
 *.STEP -text
 
-# Pin LF line endings for contracts, memory, skills, schemas, and fixtures
-# so SHA-256 digests remain identical across Windows and Linux checkouts.
+# Pin LF line endings for source, tests, docs, contracts, memory, skills, schemas, and fixtures
+# so SHA-256 digests and git diff checks remain clean across Windows and Linux checkouts.
+*.py text eol=lf
+pyproject.toml text eol=lf
+README*.md text eol=lf
+AGENTS.md text eol=lf
+docs/**/*.md text eol=lf
 memory/**/*.md text eol=lf
 memory/**/*.json text eol=lf
 skills/**/*.md text eol=lf

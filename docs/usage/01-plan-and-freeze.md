@@ -86,7 +86,7 @@ Fluent 24.2 SP0 已分别验证二维单位深度组合：双固体非共形热�
 
 `regional_solve` 配方可加 `"sources":{"energy_regions":["body"],"drag_kg_m3_s":{}}`。列出的热源区使用物理声明中体热源的有符号和，替代而非叠加原生源；线性阻力按流体区域名给出正系数 β，逐分量施加 −βu。已登记网格也可用 `omp-fluent udf-source --project project.json --recipe laws.json --out omp_sources.c`，`laws.json` 为上述 `sources` 对象；用 `register-input <项目> --category udf --file omp_sources.c` 登记，并在新项目冻结前把输出的 `udf` 对象写入 `project.json`。不带参数的 `udf-source` 只探测工具，不代表编译成功。
 
-只允许 `source-v1` 固定模板，源码、编译依赖与哈希必须一致。必须使用 `mesh_profile`，另外独立批准 `udf`（TTY 或令牌），由 Worker 在原生网格门禁后调用内置编译器。重开终解不重新挂载；缺少日志、导出名、host/node 库或挂载证据时不通过。保留 Run 的 `_fluent_cwd` 以便复核。可用 `python -m demo.planar_benchmarks --prompt task.md` 生成独立预览和授权命令，提交与验收沿用 `demo.regional_benchmarks`。
+只允许 `source-v1` 固定模板，源码、编译依赖与哈希必须一致。必须使用 `mesh_profile`，另外独立批准 `udf`（TTY 或令牌），由 Worker 在原生网格门禁后调用内置编译器。重开终解不重新挂载；缺少日志、导出名、host/node 库或挂载证据时不通过。保留 Run 的 `_fluent_cwd` 以便复核。可用 `python demo/run_pyfluent_demos.py --prepare 02-conjugate-heat-transfer` 生成多区域独立预览和授权命令。
 
 #### P1 工程指标、阶段控制、验证与研究入口
 
@@ -143,7 +143,7 @@ Fluent 24.2 SP0 已分别验证二维单位深度组合：双固体非共形热�
 - 在 `frame` 层提案 `solve` 和 `qualify`，需要自动报告时另含 `deliver`，由操作员带外批准。在 `solve` 层用 `cfd_transaction(dry_run=true, patch={"solve_spec":true})` 预览后用 `solve_control(action="submit")` 排队，由 `python -m omp_fluent_mcp.worker <run_dir>` 执行。Worker 按 `segment_batches`（默认 10 批）分段提交检查点。每个 SP0 `flux-heattransfer` 报告直接采用原生 `(without-sources)` 分量（无源时等于 `Net`），即纯面热流率而不含相邻区域的体热源贡献，再按区域计入各自体积热源功率；不再对每个报告统一减全域总源功率。
 - 有体热源时，任一热流报告缺少 `(without-sources)` 就拒绝该次采样，不用 `Net` 替代。只有无源规格允许直接使用 `Net`。
 - 离线审计重新检查终解中的两侧归属、互为 shadow 的壁面和面积。均匀面热阻、壁内无发热时，`interface:<role>:jump_error_k` 检查面积加权温差 `T_A − T_B` 与 `−into_a_w × R'' / A` 的绝对差，理想接触的预测温差为零。允许误差取 `max(acceptance.contact_jump_abs_tol_k, acceptance.contact_jump_rel_tol × |预测温差|)`，默认分别为 `1e-6 K` 和 `1e-6`，新规格冻结两项。超限为 `FAIL`，缺配对或场证据为 `UNKNOWN`。旧快照仅在回放时采用缺省值，标记 `jump_limit_source: legacy_default`，不更改原裁决记录。该检查是界面整体一致性检查，不能代替局部热流验证。
-- 对已登记网格的 `regional_solve` 基准项目，在仓库根运行 `python -m demo.regional_runs --prepare <project_dir>`。每次新建独立 Run，提案 `solve` 和 `qualify`，含受控源项时另需 `udf`。操作员核对后自行执行返回的带外命令，替换批准人并保留 `--require-tty`。随后用 `python -m demo.regional_runs --submit <run_dir>` 排队、启动 Worker 并输出离线审计。该入口不清空旧项目、不代批，也不授予交付权限。
+- 对内置 6 个官方 PyFluent 基准项目（如 `02-conjugate-heat-transfer`），可在仓库根运行 `python demo/run_pyfluent_demos.py --prepare <case|all>` 新建独立 Run 并提案 `solve` / `qualify`（自定义多区域项目可通过 `omp-fluent` CLI 与 `grant_manage(action="propose")` 完成同等流程）。操作员核对后自行执行返回的带外 `omp-fluent grant approve` 命令（替换批准人并保留 `--require-tty`），随后通过 `solve_control(action="submit")` 与 `python -m omp_fluent_mcp.worker <run_dir>` 排队执行并输出离线审计。该流程不清空旧项目、不代批，也不授予交付权限。
 - `flux_audit(run_dir=..., observed_metrics={})` 使用终解重载回执和落盘 Case/Data 独立复核。它会读取多片/分区 `SV_T`，确认每个绑定区域的温度有限、非负且极值与原生报告一致，流体区域具备完整速度压力场；并在解析后的实际传热耦合壁面（非共形配对后 `zoneType=3` 两侧耦合壁面，排除 `zoneType=24` 源接口壳面）上逐面对比 `SV_HEAT_FLUX` 瓦特积分与报告热流，同时按真实面元面积加权 `SV_T` 计算并输出 `interface_temperature_k`（`side_a_k`、`side_b_k`、`jump_a_minus_b_k` 和两侧面积），其中每侧 `SV_T` 即该侧 `c0` 单元区的壁面温度。`build-report` 汇总各区域温度最小/体积平均/最大值、热源功率、区域净值、界面两侧热流及冻结指标。机械裁决不超过 `EVIDENCE-COMPLETE`，且仍需无未决事务、完整重载和各批次回放一致；`Physical PASS` 仍只能由人工带外签发。
 - 终解位于 `solve/final/final.cas.h5` 与 `final.dat.h5`。压力、速度场分片必须按全局单元 ID 覆盖所有流体区，不要求覆盖固体；温度场必须覆盖全部单元。不能将缺失的固体速度填为零。
 
@@ -183,8 +183,8 @@ v3 的流体动力黏度、流体和固体比热及导热系数可用正数，�
 
 | 官方参考 | 当前可复用能力 | 不代表已支持 |
 |---|---|---|
-| [混合弯管](https://fluent.docs.pyansys.com/version/stable/examples/00-fluent/mixing_elbow_settings_api.html) | v2 多入口、绝热收支、出口温度 | 水力直径湍流入口和任意单位自动缩放 |
-| [共轭换热](https://fluent.docs.pyansys.com/version/stable/examples/00-fluent/conjugate_heat_transfer.html) | v3 二维层流双区共形/非共形（100% 重叠）热接触及非零面热阻实算、纯固体导热、重载和分区能量核验 | 湍流多区边界层、周期边界、部分重叠接口非重叠条带热边界、非共形流体贯通面 |
+| [混合弯管](https://fluent.docs.pyansys.com/version/stable/examples/00-fluent/mixing_elbow_settings_api.html) | v2 多入口、水力直径湍流入口（`intensity-hydraulic-diameter`）、显式单位缩放（`scale_to_m`）、绝热收支、出口温度 | 未确认单位几何的静默自动猜测 |
+| [共轭换热](https://fluent.docs.pyansys.com/version/stable/examples/00-fluent/conjugate_heat_transfer.html) | v3 二维/三维共形与非共形（100% 重叠）热接触、非零面热阻、周期性边界配对（`periodic`）、纯固体导热、重载和分区能量核验 | 部分重叠接口非重叠条带热边界、非共形流体贯通面 |
 | [CaseSnapshot](https://fluent.docs.pyansys.com/version/stable/examples/00-fluent/demo_case_snapshot.html) | 重载后查询已核验的设置与控制量 | 任意 Case 的完整迁移或回写 |
 | [MCP 使用示例](https://fluent-mcp.docs.pyansys.com/version/stable/examples/usage_examples.html) | 本机设置树、网格质量及拓扑复核 | 开放代码执行或越权写入 |
 

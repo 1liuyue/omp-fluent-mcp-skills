@@ -1,0 +1,142 @@
+{
+  "schema_version": 2,
+  "project_slug": "pyfluent-04-species-transport",
+  "title": "PyFluent 04 — Official gascomb.msh.gz 2D Axisymmetric Methane-Air Combustion",
+  "source": {
+    "kind": "mesh",
+    "rel_path": "inputs/geometry/gascomb.msh.gz",
+    "sha256": "0000000000000000000000000000000000000000000000000000000000000000",
+    "dimension": 2,
+    "coord_unit": "mm",
+    "scale_factor": 0.001
+  },
+  "physics": {
+    "time_mode": "steady",
+    "solver": "pressure-based",
+    "two_dim_space": "axisymmetric",
+    "turbulence": "k-epsilon-realizable",
+    "energy": true,
+    "reactions": "eddy-dissipation",
+    "operating_pressure_pa": 101325.0
+  },
+  "materials": {
+    "methane_air": {
+      "name": "methane-air",
+      "fluent_database_mixture": "methane-air",
+      "species": [
+        "ch4",
+        "o2",
+        "co2",
+        "h2o",
+        "n2"
+      ],
+      "density_law": "incompressible-ideal-gas"
+    }
+  },
+  "regions": {
+    "fluid-1": "methane_air"
+  },
+  "boundaries": {
+    "air_inlet": {
+      "kind": "velocity-inlet",
+      "zone": "velocity-inlet-8",
+      "velocity_m_s": 0.5,
+      "temperature_k": 300.0,
+      "turbulence_intensity": 0.1,
+      "hydraulic_diameter_m": 0.44,
+      "mass_fractions": {
+        "ch4": 0.0,
+        "o2": 0.23,
+        "co2": 0.0,
+        "h2o": 0.0,
+        "n2": 0.77
+      }
+    },
+    "fuel_inlet": {
+      "kind": "velocity-inlet",
+      "zone": "velocity-inlet-6",
+      "velocity_m_s": 80.0,
+      "temperature_k": 300.0,
+      "turbulence_intensity": 0.1,
+      "hydraulic_diameter_m": 0.01,
+      "mass_fractions": {
+        "ch4": 1.0,
+        "o2": 0.0,
+        "co2": 0.0,
+        "h2o": 0.0,
+        "n2": 0.0
+      }
+    },
+    "outlet": {
+      "kind": "pressure-outlet",
+      "zone": "pressure-outlet-9",
+      "gauge_pressure": {
+        "value": 0.0,
+        "unit": "Pa",
+        "origin": "official species_transport",
+        "confirmed": true
+      },
+      "temperature_k": 300.0,
+      "turbulence_intensity": 0.1,
+      "hydraulic_diameter_m": 0.45,
+      "mass_fractions": {
+        "ch4": 0.0,
+        "o2": 0.23,
+        "co2": 0.0,
+        "h2o": 0.0,
+        "n2": 0.77
+      }
+    },
+    "outer_wall": {
+      "kind": "wall",
+      "zone": "wall-7",
+      "temperature_k": 300.0
+    },
+    "nozzle": {
+      "kind": "wall",
+      "zone": "wall-2",
+      "heat_flux_w_m2": 0.0
+    },
+    "centerline": {
+      "kind": "axis",
+      "zone": "symmetry-5",
+      "convert_from_kind": "symmetry"
+    }
+  },
+  "characteristic_length": {
+    "value": 0.44,
+    "unit": "m",
+    "origin": "air-inlet hydraulic diameter",
+    "confirmed": true
+  },
+  "solution": {
+    "initialization": "hybrid",
+    "coupling": "Coupled",
+    "stages": [
+      {
+        "iterations": 500,
+        "monitor": {
+          "batch_iterations": 20,
+          "window": 2,
+          "min_span_iterations": 60,
+          "consecutive": 3,
+          "absolute_tol_kg_s": 1e-06,
+          "relative_tol": 0.002,
+          "max_sample_age_s": 60
+        }
+      }
+    ]
+  },
+  "acceptance": {
+    "mass_balance_rel_tol": 0.002,
+    "energy_balance_rel_tol": 0.01
+  },
+  "resources": {
+    "max_cores": 2,
+    "max_ram_gb": 3.0,
+    "max_wall_seconds": 600,
+    "min_free_disk_gb": 2.0
+  },
+  "confirmed": true,
+  "origin": "Official PyFluent species_transport gascomb.msh.gz 2D axisymmetric methane-air combustion"
+}

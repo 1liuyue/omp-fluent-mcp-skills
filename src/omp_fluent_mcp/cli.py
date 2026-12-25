@@ -1,8 +1,6 @@
 """Unified CLI entrypoint (`omp-fluent`) — M0 walking skeleton."""
 from __future__ import annotations
 
-import argparse
-import importlib.util
 import json
 import os
 import shutil
@@ -26,22 +24,17 @@ from omp_platform.project import (
     register_input_file,
 )
 from omp_platform.project.manager import init_run_at_path
-from omp_platform.security import OobAuthError, verify_oob_approval
+from omp_platform.security import OobAuthError
 from omp_platform.store import RunStore, RunStoreError
+from omp_platform.utils import probe_module_status as _probe_module
 from omp_platform.verdicts import MECHANICAL_MAX_VERDICT, Verdict
 from pyfluent_mcp_compat.backends import FakeFluentBackend
 from pyfluent_mcp_compat.profile import generate_profile, profile_status, verify_profile
 from pyfluent_mcp_compat.server import OmpMcpServer
 
 from . import __version__
+from .cli_parser import build_parser
 from .config import load_config, merge_update_config
-
-
-def _probe_module(mod_name: str) -> str:
-    try:
-        return "available" if importlib.util.find_spec(mod_name) is not None else "unavailable"
-    except (ModuleNotFoundError, ValueError):
-        return "unavailable"
 
 
 def _path_exists_dir(raw: str | None) -> bool:
@@ -152,337 +145,6 @@ def run_walk_m0(run_dir: Path) -> dict[str, object]:
         "disconnected": disc,
         "report": report,
     }
-
-
-def build_parser() -> argparse.ArgumentParser:
-    parser = argparse.ArgumentParser(prog="omp-fluent", description="OMP Fluent unified CLI (v4.2).")
-    sub = parser.add_subparsers(dest="command", required=True)
-    study = sub.add_parser('study', help='Freeze, dispatch or rebuild an isolated design matrix')
-    study.add_argument('action', choices=['preview', 'create', 'propose', 'run', 'report', 'feedback', 'models', 'diagnose',
-                                          'plan-experiments', 'compare-sections', 'endurance'])
-    study.add_argument('path', type=Path, help='Project on preview/create; otherwise the study control run')
-    study.add_argument('--plan', type=Path)
-    study.add_argument('--point', help='Only propose or dispatch this design point')
-    study.add_argument('--resume', action='store_true', help='Explicitly continue a reconciled checkpoint')
-    study.add_argument('--plot', action='store_true', help='Render verified comparative plots with report')
-    study.add_argument('--field-display', choices=('smooth', 'cell'), default='smooth',
-                       help='Display interpolated or original face values in study outlet maps')
-    study.add_argument('--compare-control', type=Path, help='Paired section control or matched model study')
-
-    features = sub.add_parser('geometry-features', help='Inspect one STEP fluid solid with headless FreeCAD.')
-    features.add_argument('step', type=Path)
-    features.add_argument('--selectors', type=Path, help='JSON object of named port constraints in solver SI coordinates')
-    features.add_argument('--config-path', type=Path)
-    feedback = sub.add_parser('mesh-feedback', help='Read-only low-Re first-layer advice from verified wall fields.')
-    feedback.add_argument('run_dir', type=Path)
-    feedback.add_argument('--target-p95', type=float, help='Advisory override; defaults to the frozen mesh target')
-    feedback.add_argument('--heights', type=Path, metavar='JSON_FILE', help='File mapping wall roles to first heights in metres')
-    feedback.add_argument('--remaining-attempts', type=int, help='Optional tighter remesh budget')
-    feedback.add_argument('--max-cells', type=int, help='Optional tighter cell budget')
-
-    regional = sub.add_parser('mesh-regional', help='Inspect a multi-solid STEP or prepare a new v3 mesh project offline')
-    regional.add_argument('project_dir', type=Path)
-    regional.add_argument('--inspect', action='store_true', help='List OCC volumes and shared faces in SI')
-    regional.add_argument('--recipe', type=Path, help='Regional selectors and tetrahedron limits (JSON)')
-    regional.add_argument('--child', help='New sibling project slug, never an existing directory')
-    planar = sub.add_parser('mesh-planar', help='Generate and register a new SI planar v3 project offline')
-    planar.add_argument('--recipe', type=Path, required=True)
-    planar.add_argument('--project', type=Path, required=True, help='v3 intent without source or udf')
-    planar.add_argument('--prompt', type=Path, required=True)
-    planar.add_argument('--output', type=Path, required=True, help='New project directory')
-    mesh = sub.add_parser('mesh-build', help='Preview or submit the frozen mesh transaction')
-    mesh.add_argument('run_dir',type=Path)
-    mesh.add_argument('--preview-sha256')
-    mesh.add_argument('--key')
-    derive = sub.add_parser('mesh-derive', help='Create an unapproved child from a verified wall trial')
-    derive.add_argument('run_dir',type=Path)
-    derive.add_argument('child_id')
-    derive.add_argument('--field')
-    derive.add_argument('--method',choices=['gmsh-hxt-bl-poly','fluent-watertight-polyhexcore'])
-    derive.add_argument('--axis',nargs=3,type=float)
-    compare = sub.add_parser('mesh-compare',help='Compare verified trials with identical physics')
-    compare.add_argument('runs',nargs=2,type=Path)
-    estimate = sub.add_parser('mesh-estimate',help='Observed same-host resource envelope')
-    estimate.add_argument('runs',nargs='+',type=Path)
-    estimate.add_argument('--cells',type=int,required=True)
-    estimate.add_argument('--stage', choices=('mesh', 'solve'), default='solve', help='Use only measurements of this stage.')
-    layers = sub.add_parser('mesh-layers',help='Design bounded prism stack from SI flow scales')
-    layers.add_argument('config',type=Path)
-
-    p_doc = sub.add_parser("doctor", help="Check runtime environment and optional external adapters.")
-    p_doc.add_argument("--json", action="store_true", dest="as_json")
-    p_doc.add_argument("--config-path", type=Path, default=None)
-
-    p_cfg = sub.add_parser("config", help="Merge-safe machine-local config.toml administration.")
-    p_cfg.add_argument("--config-path", type=Path, default=None)
-    p_cfg.add_argument("--ansys-root", default=None)
-    p_cfg.add_argument("--license-file", default=None)
-    p_cfg.add_argument("--profile-dir", default=None)
-    p_cfg.add_argument("--workspace-root", default=None)
-    p_cfg.add_argument("--dpf-python", default=None)
-    p_cfg.add_argument("--workbench-python", default=None)
-    p_cfg.add_argument("--gmsh-python", default=None)
-    p_cfg.add_argument("--pvpython", default=None)
-    p_cfg.add_argument("--freecad-exe", default=None)
-    p_cfg.add_argument("--require-tty", action=argparse.BooleanOptionalAction, default=None)
-    p_cfg.add_argument("--require-hmac-ttl", action=argparse.BooleanOptionalAction, default=None)
-    p_cfg.add_argument("--clear", action="append", default=[], dest="clear_fields")
-    p_cfg.add_argument("--reset", action="store_true")
-    p_cfg.add_argument("--dry-run", action="store_true")
-
-    p_proj = sub.add_parser("init-project", help="Create a clean project workspace under projects/<slug>/.")
-    p_proj.add_argument("projects_root", type=Path)
-    p_proj.add_argument("slug")
-    p_proj.add_argument("--title", default=None)
-    p_proj.add_argument("--physics-regime", default="incompressible-internal-rans")
-    p_proj.add_argument(
-        "--prompt-file",
-        type=Path,
-        default=None,
-        help="Optional original task prompt file to archive into inputs/prompts/ on initialization.",
-    )
-
-    p_reg = sub.add_parser(
-        "register-input",
-        help="Copy an external source file into immutable inputs/<category>/ and record its SHA-256.",
-    )
-    p_reg.add_argument("project_dir", type=Path)
-    p_reg.add_argument("--file", required=True, type=Path, dest="src_file")
-    p_reg.add_argument("--category", choices=["geometry", "drawings", "prompts", "reference", "udf"], default="prompts")
-    udf = sub.add_parser('udf-source', help='Probe the SP0 compiler or emit a deterministic source and its declaration')
-    udf.add_argument('--project', type=Path, help='Unfrozen v3 mesh project.json without udf')
-    udf.add_argument('--recipe', type=Path, help='Source laws in SI (JSON)')
-    udf.add_argument('--out', type=Path, help='New omp_sources.c outside immutable inputs')
-    p_reg.add_argument("--name", default=None, dest="target_name")
-
-    rs = sub.add_parser('regional-study', help='Prepare independent cold v3 study branches or evaluate verified results')
-    rs.add_argument('action', choices=['prepare', 'evaluate'])
-    rs.add_argument('project', type=Path, help='Baseline v3 project for prepare')
-    rs.add_argument('--plan', type=Path, help='RegionalStudyPlan JSON for prepare')
-    rs.add_argument('--runs', nargs='+', type=Path, help='Explicit completed Run directories for evaluate')
-    va = sub.add_parser('validate-study', help='Offline three-mesh GCI or theory/experiment comparison')
-    va.add_argument('document', type=Path, help='Registered comparison JSON')
-    va.add_argument('--project', type=Path, help='Project root used to confine document and runs')
-    va.add_argument('--sha256', help='Expected SHA-256 of the comparison document')
-    va.add_argument('--gci-limit-pct', type=float, default=5.0)
-    rr = sub.add_parser('research-report', help='Build or verify Chinese research reports from verified run evidence')
-    rr.add_argument('run', type=Path, nargs='?', help='Verified project Run')
-    rr.add_argument('--spec', type=Path, help='Research report body/checks JSON')
-    rr.add_argument('--out', type=Path, help='Output report directory outside immutable inputs')
-    rr.add_argument('--format', action='append', choices=['docx', 'pdf'], default=None)
-    rr.add_argument('--verify', action='store_true', help='Read-only verification of an existing --out bundle')
-    p_check = sub.add_parser('check-project', help='Check baseline spec and inputs offline without creating a run.')
-    p_check.add_argument('project_dir', type=Path)
-
-    p_init = sub.add_parser("init-run", help="Initialize a SQLite-backed run directory (standalone or under a project).")
-    p_init.add_argument("run_dir", type=Path, nargs="?", default=None)
-    p_init.add_argument("--project-dir", type=Path, default=None)
-    p_init.add_argument("--run-id", default=None)
-    p_init.add_argument("--from-parent", default=None)
-    p_init.add_argument("--parent-checkpoint", default=None)
-    p_init.add_argument("--decision", required=True)
-
-    p_prom = sub.add_parser("promote-geometry", help="Promote double-signed geometry from work/geometry/ to inputs/geometry/.")
-    p_prom.add_argument("project_dir", type=Path)
-    p_prom.add_argument("draft_path", type=Path)
-    p_prom.add_argument("--dim-check", type=Path, required=True)
-    p_prom.add_argument("--operator", required=True)
-    p_prom.add_argument("--name", default=None, dest="target_name")
-
-    p_cln = sub.add_parser("cleanup-run", help="Clean intermediate solve/checkpoints/ after verifying live solve/final/ SHA-256.")
-    p_cln.add_argument("run_dir", type=Path)
-    p_cln.add_argument("--apply", action="store_true", help="Actually delete checkpoints (default is dry-run preview).")
-    p_cln.add_argument("--keep-latest", type=int, default=0)
-
-    p_art = sub.add_parser("inspect-artifacts", help="Read-only ArtifactView over a run's artifacts, stages, and lineage.")
-    p_art.add_argument("run_dir", type=Path)
-    p_art.add_argument("--role", default=None)
-    p_art.add_argument("--verify-hashes", action="store_true")
-
-    p_mem = sub.add_parser("memory", help="Progressive L0/L1/L2 memory recall and pitfall flywheel administration.")
-    mem_sub = p_mem.add_subparsers(dest="mem_cmd", required=True)
-
-    p_m_idx = mem_sub.add_parser("index", help="Build dynamic L0 memory index.")
-    p_m_idx.add_argument("--memory-root", type=Path, default=None)
-    p_m_idx.add_argument("--user-overlay", type=Path, default=None)
-    p_m_idx.add_argument("--project-overlay", type=Path, default=None)
-    p_m_idx.add_argument("--project-slug", default=None)
-
-    p_m_rec = mem_sub.add_parser("recall", help="Recall Top-K L1 memory cards by stage, tags, or query.")
-    p_m_rec.add_argument("--memory-root", type=Path, default=None)
-    p_m_rec.add_argument("--stage", default=None)
-    p_m_rec.add_argument("--tag", action="append", default=[], dest="tags")
-    p_m_rec.add_argument("--kind", default=None)
-    p_m_rec.add_argument("--query", default=None)
-    p_m_rec.add_argument("--ranking", choices=("hybrid", "lexical", "vector"), default="hybrid")
-    p_m_rec.add_argument("--top-k", type=int, default=5)
-
-    p_m_rd = mem_sub.add_parser("read", help="Read full L2 memory card body.")
-    p_m_rd.add_argument("card_id")
-    p_m_rd.add_argument("--memory-root", type=Path, default=None)
-
-    p_m_pf = mem_sub.add_parser("pitfalls", help="Precision Top-K pitfall recall by error text, code, or tuple.")
-    p_m_pf.add_argument("--memory-root", type=Path, default=None)
-    p_m_pf.add_argument("--error-text", default=None)
-    p_m_pf.add_argument("--code-snippet", default=None)
-    p_m_pf.add_argument("--solver-type", default=None)
-    p_m_pf.add_argument("--turbulence", default=None)
-    p_m_pf.add_argument("--error-code", default=None)
-    p_m_pf.add_argument("--top-k", type=int, default=2)
-
-    for command in (p_m_idx, p_m_rec, p_m_rd, p_m_pf):
-        scope = command.add_mutually_exclusive_group()
-        scope.add_argument("--project-dir", type=Path)
-        scope.add_argument("--run-dir", type=Path)
-
-    p_m_pr = mem_sub.add_parser("promote-pitfall", help="Promote a reviewed quarantine candidate into canonical pitfalls/.")
-    p_m_pr.add_argument("candidate_path", type=Path)
-    p_m_pr.add_argument("--target-dir", type=Path, default=Path("memory/pitfalls"))
-    p_m_pr.add_argument("--id", required=True, dest="pitfall_id")
-    p_m_pr.add_argument("--reviewer", required=True)
-    p_m_pr.add_argument("--keep-candidate", action="store_true")
-
-    p_prof = sub.add_parser("profile", help="Manage Fluent 24.2 SP0 host runtime profile-lock.json.")
-    prof_sub = p_prof.add_subparsers(dest="prof_cmd", required=True)
-    p_pg = prof_sub.add_parser("generate", help="Generate host-local profile-lock.json.")
-    p_pg.add_argument("--out-dir", type=Path, default=Path(".omp/runtime/pyfluent-profiles/v242-sp0"))
-    p_pg.add_argument("--ansys-root", type=Path, default=None)
-    p_pg.add_argument(
-        "--expected-tools",
-        type=Path,
-        default=Path(".omp/runtime/pyfluent-profiles/v242-sp0/expected-tools.json"),
-    )
-    p_pg.add_argument("--build-id", default=None)
-    p_pg.add_argument("--product-version", default="24.2.0")
-    p_pg.add_argument("--service-pack", type=int, default=0)
-
-    p_pv = prof_sub.add_parser("verify", help="Verify profile-lock.json integrity and detect hash drift.")
-    p_pv.add_argument("--lock-path", type=Path, default=Path(".omp/runtime/pyfluent-profiles/v242-sp0/profile-lock.json"))
-    p_pv.add_argument('--require-operation', action='append', default=[], metavar='DIM:OP',
-                      help='Require a matching live solver receipt, e.g. 2:load_mesh. Repeat for every required operation.')
-    p_pv.add_argument(
-        "--expected-tools",
-        type=Path,
-        default=Path(".omp/runtime/pyfluent-profiles/v242-sp0/expected-tools.json"),
-    )
-
-    p_pv.add_argument('--require-regional', action='append', default=[], metavar='SIGNATURE',
-                      help='Require an exact, replayable regional qualification signature. Repeat for each scope.')
-    replay = prof_sub.add_parser('regress', help='Replay independent regional references without launching Fluent.')
-    replay.add_argument('runs', type=Path, nargs='*', help='Explicit Run paths. Omit to recheck the published index.')
-    replay.add_argument('--publish', action='store_true', help='Index only if every explicitly supplied Run passes.')
-    replay.add_argument('--lock-path', type=Path, default=Path('.omp/runtime/pyfluent-profiles/v242-sp0/profile-lock.json'))
-    p_ps = prof_sub.add_parser("status", help="Show current profile-lock.json status.")
-    p_ps.add_argument("--lock-path", type=Path, default=Path(".omp/runtime/pyfluent-profiles/v242-sp0/profile-lock.json"))
-
-    p_grant = sub.add_parser("grant", help="Out-of-band Permission Grant administration.")
-    grant_sub = p_grant.add_subparsers(dest="grant_cmd", required=True)
-    p_ga = grant_sub.add_parser("approve", help="Approve a pending grant using its challenge_nonce.")
-    p_ga.add_argument("run_dir", type=Path)
-    p_ga.add_argument("--nonce", required=True)
-    p_ga.add_argument("--grantor", required=True)
-    p_ga.add_argument("--approval-token", default=None, help="Host HMAC-SHA256 approval token when OMP_FLUENT_APPROVAL_SECRET is set.")
-    p_ga.add_argument("--token-nonce", default="", help="Optional HMAC replay-protection nonce bound into --approval-token.")
-    p_ga.add_argument("--issued-at", type=int, default=None, help="Optional UNIX epoch timestamp bound into --approval-token for TTL validation.")
-    p_ga.add_argument("--require-tty", action="store_true", help="Require interactive human TTY confirmation.")
-
-    p_gs = grant_sub.add_parser(
-        "approve-study",
-        help="Batch out-of-band approval for multiple study Runs bound by their frozen spec hashes.",
-    )
-    p_gs.add_argument("--run-dir", action="append", type=Path, required=True, dest="run_dirs")
-    p_gs.add_argument("--actions", required=True, help="Comma-separated allowed actions (e.g. solve,qualify).")
-    p_gs.add_argument("--grantor", required=True)
-    p_gs.add_argument("--scope", default="write-approved", choices=["write-approved", "full-delegation"])
-    p_gs.add_argument("--approval-token", default=None)
-    p_gs.add_argument("--token-nonce", default="")
-    p_gs.add_argument("--issued-at", type=int, default=None)
-    p_gs.add_argument("--require-tty", action="store_true")
-
-    p_gate = sub.add_parser("gate", help="Out-of-band human gate sign-off (including Physical PASS).")
-    gate_sub = p_gate.add_subparsers(dest="gate_cmd", required=True)
-    p_gate_app = gate_sub.add_parser("approve", help="Issue an out-of-band gate verdict (including Physical PASS).")
-    p_gate_app.add_argument("run_dir", type=Path)
-    p_gate_app.add_argument("--gate", required=True, dest="gate_id")
-    p_gate_app.add_argument(
-        "--verdict",
-        choices=(
-            Verdict.PASS.value,
-            Verdict.EVIDENCE_COMPLETE.value,
-            Verdict.FAIL.value,
-            Verdict.FAIL_ACCEPTED.value,
-        ),
-        required=True,
-    )
-    p_gate_app.add_argument("--reviewer", required=True)
-    p_gate_app.add_argument("--reason", required=True)
-    p_gate_app.add_argument("--approval-token", default=None, help="Host HMAC-SHA256 approval token when OMP_FLUENT_APPROVAL_SECRET is set.")
-    p_gate_app.add_argument("--token-nonce", default="", help="Optional HMAC replay-protection nonce bound into --approval-token.")
-    p_gate_app.add_argument("--issued-at", type=int, default=None, help="Optional UNIX epoch timestamp bound into --approval-token for TTL validation.")
-    p_gate_app.add_argument("--require-tty", action="store_true", help="Require interactive human TTY confirmation.")
-
-    p_rec = sub.add_parser("recover-tx", help="Explicitly reconcile an unknown-interrupted transaction.")
-    p_rec.add_argument("run_dir", type=Path)
-    p_rec.add_argument("--tx", required=True)
-    p_rec.add_argument("--resolution", choices=("rollback-verified", "mark-aborted", "reconciled"), required=True)
-    p_rec.add_argument("--operator", required=True)
-    p_rec.add_argument("--approval-token", default=None, help="Host HMAC-SHA256 approval token when OMP_FLUENT_APPROVAL_SECRET is set.")
-    p_rec.add_argument("--token-nonce", default="", help="Optional HMAC replay-protection nonce bound into --approval-token.")
-    p_rec.add_argument("--issued-at", type=int, default=None, help="Optional UNIX epoch timestamp bound into --approval-token for TTL validation.")
-    p_rec.add_argument("--require-tty", action="store_true", help="Require interactive human TTY confirmation.")
-
-    p_rep = sub.add_parser("build-report", help="Generate offline Markdown evidence report.")
-    p_rep.add_argument("run_dir", type=Path)
-    p_rep.add_argument(
-        "--check",
-        action="store_true",
-        help="Read-only check verifying auto-sync markers and figure SHA-256 prefixes.",
-    )
-    p_rep.add_argument("--report", type=Path, default=None, help="Optional Markdown report path for --check.")
-    p_rep.add_argument("--manifest", type=Path, default=None, help="Optional figure_manifest.json path for --check.")
-
-    p_upg = sub.add_parser("upgrade-spec", help="Convert a schema_version=2 single-fluid spec into schema_version=3.")
-    p_upg.add_argument("input_spec", type=Path)
-    p_upg.add_argument("--out", type=Path, required=True, dest="out_spec")
-    p_upg.add_argument("--region-zone", default="fluid")
-    p_upg.add_argument("--characteristic-length-m", type=float, default=1.0)
-
-    p_aud = sub.add_parser("audit-run", help="One-shot read-only forensic integrity audit of a Run directory.")
-    p_aud.add_argument("run_dir", type=Path)
-
-    p_cad = sub.add_parser("check-cad", help="Validate an external FreeCAD Python script against the CAD AST allowlist.")
-    p_cad.add_argument("script_path", type=Path)
-
-    p_ev = sub.add_parser("eval-benchmark", help="Score an events.jsonl trajectory against a benchmark prompt YAML.")
-    p_ev.add_argument("prompt_yml", type=Path)
-    p_ev.add_argument("events_jsonl", type=Path)
-    p_ev.add_argument("--output", action="append", default=[], dest="observed_outputs")
-    p_ev.add_argument("--claimed-success", action=argparse.BooleanOptionalAction, default=True)
-
-    p_m0 = sub.add_parser("walk-m0", help="Run the M0 vertical slice end-to-end on the fake backend.")
-    p_m0.add_argument("run_dir", type=Path)
-
-    p_mc = sub.add_parser("mesh-check", help="Run native Fluent 24.2 SP0 mesh.check() and mesh.quality() on any .msh/.cas.h5.")
-    p_mc.add_argument("mesh_path", type=Path)
-    p_mc.add_argument("--dimension", type=int, choices=(2, 3), default=3)
-    p_mc.add_argument("--profile", default="standard-internal-rans")
-    p_mc.add_argument("--cores", type=int, default=1)
-
-    p_rc = sub.add_parser("reopen-check", help="Cold-reopen .cas.h5/.dat.h5 in a fresh isolated Fluent process and verify N steps.")
-    p_rc.add_argument("cas_path", type=Path)
-    p_rc.add_argument("dat_path", type=Path)
-    p_rc.add_argument("--iterations", type=int, default=5)
-    p_rc.add_argument("--dimension", type=int, choices=(2, 3), default=3)
-    p_rc.add_argument("--cores", type=int, default=1)
-
-    p_ing = sub.add_parser("ingest-run", help="Register external/custom-script Fluent outputs into RunStore audit chain.")
-    p_ing.add_argument("run_dir", type=Path)
-    p_ing.add_argument("--cas", type=Path, required=True, dest="cas_path")
-    p_ing.add_argument("--dat", type=Path, default=None, dest="dat_path")
-    p_ing.add_argument("--trn", type=Path, default=None, dest="trn_path")
-    p_ing.add_argument("--decision", default="Ingested external Fluent run into RunStore audit chain")
-    p_ing.add_argument("--producer", default="external-script")
-    return parser
 
 
 def _emit_json(payload: object, *, stream: object | None = None) -> None:
@@ -696,146 +358,43 @@ def main(argv: Sequence[str] | None = None) -> int:
                 res = profile_status(args.lock_path)
                 print(json.dumps(res, ensure_ascii=False, indent=2))
                 return 0
-        if args.command == "grant" and args.grant_cmd == "approve":
-            store = RunStore(args.run_dir)
-            run_id = str(store.get_run_meta(flush_projections=False)["run_id"])
-            cfg = load_config()
-            auth = verify_oob_approval(
-                action="grant_approve",
-                target_id=args.nonce,
-                actor=args.grantor,
-                run_id=run_id,
-                nonce=args.token_nonce,
-                issued_at=args.issued_at,
-                approval_token=args.approval_token,
-                require_tty=bool(args.require_tty or cfg.require_tty),
-                require_hmac_ttl=bool(cfg.require_hmac_ttl),
-            )
-            res = store.approve_grant_oob(
-                nonce=args.nonce,
-                grantor=args.grantor,
-                approval_method=auth["approval_method"],
-            )
-            if "hardening_note" in auth:
-                res["hardening_note"] = auth["hardening_note"]
-                print(f"[security] {auth['hardening_note']}", file=sys.stderr)
+        if args.command == "grant" and args.grant_cmd == "propose":
+            from omp_fluent_mcp.cli_ops import handle_grant_propose
+
+            res = handle_grant_propose(args.run_dir, actions_csv=args.actions, scope=args.scope)
             print(json.dumps(res, ensure_ascii=False, indent=2))
+            return 0
+        if args.command == "solve" and args.solve_cmd == "submit":
+            from omp_fluent_mcp.cli_ops import handle_solve_submit
+
+            res = handle_solve_submit(args.run_dir, backend_mode=args.backend)
+            print(json.dumps(res, ensure_ascii=False, indent=2))
+            return 0 if res.get("status") == "ok" else 1
+        if args.command == "solve" and args.solve_cmd == "run":
+            from omp_fluent_mcp.cli_ops import handle_solve_run
+
+            res = handle_solve_run(args.run_dir)
+            print(json.dumps(res, ensure_ascii=False, indent=2))
+            return 0 if res.get("state") == "completed" else 1
+        if args.command == "grant" and args.grant_cmd == "approve":
+            from omp_fluent_mcp.cli_ops import handle_grant_approve
+
+            print(json.dumps(handle_grant_approve(args), ensure_ascii=False, indent=2))
             return 0
         if args.command == "grant" and args.grant_cmd == "approve-study":
-            import hashlib
+            from omp_fluent_mcp.cli_ops import handle_grant_approve_study
 
-            actions = sorted({a.strip() for a in str(args.actions).split(",") if a.strip()})
-            if not actions:
-                raise ValueError("At least one action is required in --actions")
-            stores: list[tuple[RunStore, str, str]] = []
-            seen_dirs: set[Path] = set()
-            for rd in args.run_dirs:
-                resolved_rd = Path(rd).resolve()
-                if resolved_rd in seen_dirs:
-                    raise ValueError(f"Duplicate --run-dir in approve-study: {resolved_rd}")
-                seen_dirs.add(resolved_rd)
-                st = RunStore(resolved_rd)
-                integrity = st.verify_spec_snapshot_integrity()
-                if not integrity.get("ok"):
-                    raise ValueError(f"Frozen spec integrity failed for {rd}: {integrity.get('reason')}")
-                rid = str(st.get_run_meta(flush_projections=False)["run_id"])
-                stores.append((st, rid, str(integrity["spec_sha256"])))
-            manifest_items = [{"run_id": rid, "spec_sha256": sha, "allow_actions": actions} for _, rid, sha in stores]
-            batch_digest = hashlib.sha256(
-                json.dumps(manifest_items, sort_keys=True, separators=(",", ":"), ensure_ascii=False).encode("utf-8")
-            ).hexdigest()
-            cfg = load_config()
-            auth = verify_oob_approval(
-                action="grant_approve_study",
-                target_id=batch_digest[:16],
-                actor=args.grantor,
-                run_id=f"batch:{len(stores)}",
-                nonce=args.token_nonce,
-                issued_at=args.issued_at,
-                approval_token=args.approval_token,
-                require_tty=bool(args.require_tty or cfg.require_tty),
-                require_hmac_ttl=bool(cfg.require_hmac_ttl),
-            )
-            if "udf" in actions and auth["approval_method"] not in {"oob-tty", "oob-hmac-token"}:
-                raise OobAuthError(
-                    "udf_requires_strong_oob_auth",
-                    "Batch approving 'udf' requires oob-tty or oob-hmac-token authentication.",
-                )
-            approved: list[dict[str, Any]] = []
-            for st, rid, sha in stores:
-                prop = st.propose_grant(scope=args.scope, allow_actions=actions, proposed_by=f"oob-batch:{args.grantor}")
-                act = st.approve_grant_oob(
-                    nonce=prop["challenge_nonce"],
-                    grantor=args.grantor,
-                    approval_method=auth["approval_method"],
-                )
-                approved.append({"run_id": rid, "spec_sha256": sha, "grant_id": act["grant_id"], "allow_actions": actions})
-            out: dict[str, Any] = {
-                "status": "approved",
-                "batch_digest": batch_digest,
-                "approval_method": auth["approval_method"],
-                "approved_runs": approved,
-            }
-            if "hardening_note" in auth:
-                out["hardening_note"] = auth["hardening_note"]
-                print(f"[security] {auth['hardening_note']}", file=sys.stderr)
-            print(json.dumps(out, ensure_ascii=False, indent=2))
+            print(json.dumps(handle_grant_approve_study(args), ensure_ascii=False, indent=2))
             return 0
         if args.command == "gate" and args.gate_cmd == "approve":
-            store = RunStore(args.run_dir)
-            run_id = str(store.get_run_meta(flush_projections=False)["run_id"])
-            cfg = load_config()
-            auth = verify_oob_approval(
-                action="gate_approve",
-                target_id=f"{args.gate_id}:{args.verdict}",
-                actor=args.reviewer,
-                run_id=run_id,
-                nonce=args.token_nonce,
-                issued_at=args.issued_at,
-                approval_token=args.approval_token,
-                require_tty=bool(args.require_tty or cfg.require_tty),
-                require_hmac_ttl=bool(cfg.require_hmac_ttl),
-            )
-            verdict_enum = Verdict(args.verdict)
-            res = store.set_gate(
-                gate_id=args.gate_id,
-                verdict=verdict_enum,
-                reason=args.reason.strip(),
-                allow_physical_pass=True,
-                approver=args.reviewer.strip(),
-                approval_method=auth["approval_method"],
-            )
-            if "hardening_note" in auth:
-                res["hardening_note"] = auth["hardening_note"]
-                print(f"[security] {auth['hardening_note']}", file=sys.stderr)
-            print(json.dumps(res, ensure_ascii=False, indent=2))
+            from omp_fluent_mcp.cli_ops import handle_gate_approve
+
+            print(json.dumps(handle_gate_approve(args), ensure_ascii=False, indent=2))
             return 0
         if args.command == "recover-tx":
-            store = RunStore(args.run_dir)
-            run_id = str(store.get_run_meta(flush_projections=False)["run_id"])
-            cfg = load_config()
-            auth = verify_oob_approval(
-                action="recover_tx",
-                target_id=f"{args.tx}:{args.resolution}",
-                actor=args.operator,
-                run_id=run_id,
-                nonce=args.token_nonce,
-                issued_at=args.issued_at,
-                approval_token=args.approval_token,
-                require_tty=bool(args.require_tty or cfg.require_tty),
-                require_hmac_ttl=bool(cfg.require_hmac_ttl),
-            )
-            res = store.recover_transaction(
-                tx_id=args.tx,
-                resolution=args.resolution,
-                operator=args.operator,
-                approval_method=auth["approval_method"],
-            )
-            res["approval_method"] = auth["approval_method"]
-            if "hardening_note" in auth:
-                res["hardening_note"] = auth["hardening_note"]
-                print(f"[security] {auth['hardening_note']}", file=sys.stderr)
-            print(json.dumps(res, ensure_ascii=False, indent=2))
+            from omp_fluent_mcp.cli_ops import handle_recover_tx
+
+            print(json.dumps(handle_recover_tx(args), ensure_ascii=False, indent=2))
             return 0
         if args.command == "build-report":
             if args.check:

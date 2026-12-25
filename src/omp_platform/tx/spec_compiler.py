@@ -3,11 +3,11 @@ from __future__ import annotations
 
 import hashlib
 import json
-from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
 from omp_platform.store.run_store import RunStore, sha256_file
+from omp_platform.utils import utc_now_iso as _utc_now
 from omp_platform.verdicts import MECHANICAL_MAX_VERDICT, Verdict
 
 from .simulation_spec import normalize_project
@@ -22,10 +22,6 @@ from .case_spec_ir import (
 )
 
 SPEC_SNAPSHOT_SCHEMA_VERSION = "1.0.0"
-
-
-def _utc_now() -> str:
-    return datetime.now(timezone.utc).isoformat(timespec="seconds")
 
 
 def _unique_fields(pairs):
@@ -60,14 +56,14 @@ def prepare_spec_snapshot(
     if raw_spec.get('schema_version') == 3 and (
         study_point
         or (mesh_derivation and not is_v3_provenance_derivation)
-        or 'mesh' in raw_spec
+        or ('mesh' in raw_spec and (raw_spec.get('source') or {}).get('kind') != 'cad')
         or ('solution' in raw_spec and raw_spec.get('execution') != 'regional_solve')
     ):
         raise UnsupportedRoute([regional_execution_issue()])
     if mesh_derivation and 'mesh' in mesh_derivation:
         raw_spec = dict(raw_spec,mesh=mesh_derivation['mesh'])
     if study_point:
-        from ..study import apply_point
+        from ..studies.study import apply_point
         if mesh_derivation or hashlib.sha256(source).hexdigest() != study_point['baseline']:
             raise ValueError('study_baseline_changed')
         raw_spec = apply_point(raw_spec, study_point)

@@ -1,13 +1,13 @@
-# Fluent 24.2 SP0 / PyFluent 踩坑免疫卡全索引（35 张）
+# Fluent 24.2 SP0 / PyFluent 踩坑免疫卡全索引（44 张）
 
-[← 返回记忆库首页](../../memory/README.md) · [记忆库使用与沉淀指南](how-to-use-memory.md) · [中文首页](../../README.zh-CN.md)
+[← 返回记忆库首页](../../memory/README.md) · [记忆库使用与沉淀指南](how-to-use-memory.md) · [首页](../../README.md)
 
-以下收录 `memory/pitfalls/` 中全部 **35 张经实机验证的踩坑免疫卡**。每张卡片均包含触发症状正则、适用阶段与已验证规避方案，阶段建议可包含适用的避坑提示。发生报错时，AI 可用脱敏后的错误信息主动检索，核对适用条件后再按恢复流程处理。[了解如何查询](how-to-use-memory.md)。
+以下收录 `memory/pitfalls/` 中全部 **44 张经实机验证的踩坑免疫卡**。每张卡片均包含触发症状正则、适用阶段与已验证规避方案，阶段建议可包含适用的避坑提示。发生报错时，AI 可用脱敏后的错误信息主动检索，核对适用条件后再按恢复流程处理。[了解如何查询](how-to-use-memory.md)。
 
 ---
 
 <a id="mesh"></a>
-## 一、几何与网格前处理（8 张）
+## 一、几何与网格前处理（12 张）
 
 | 卡片编号与链接 | 核心避坑要点 |
 | --- | --- |
@@ -19,11 +19,15 @@
 | [PF-MESH-BOI-RELATIVE-LENGTH](../../memory/pitfalls/PF-MESH-BOI-RELATIVE-LENGTH.md) | 在 Watertight 中将 BOI 的 `SizeRelativeLength` 设为 `'no'` 会触发缺失 Labels 报错。 |
 | [PF-MSH-3D-FACE-ORIENTATION](../../memory/pitfalls/PF-MSH-3D-FACE-ORIENTATION.md) | 程序生成的三维 Fluent ASCII `.msh` 若面法向朝外（`c0->c1` 反向），会导致负体积或拓扑异常。 |
 | [PF-MSH-SECTION45-DEC-HEX](../../memory/pitfalls/PF-MSH-SECTION45-DEC-HEX.md) | Fluent ASCII `.msh` 在 (12)/(13) 段用十六进制区域 ID，而在 (45) 段用十进制，混用会导致区域错配。 |
+| [PF-SP0-FTM-DEAD-ZONES-AND-UNITS](../../memory/pitfalls/PF-SP0-FTM-DEAD-ZONES-AND-UNITS.md) | FTM 切换求解器后 CFF HDF5 保留 `origin-*` 死区面（`zoneType=40`，`c0=c1=0`），且 `.fmd` 已为米制无需再乘 `0.001`。 |
+| [PF-SP0-FTM-EMPTY-FMDFILENAME](../../memory/pitfalls/PF-SP0-FTM-EMPTY-FMDFILENAME.md) | FTM 导入任务若将 `FMDFileName` 留空，封装器会拼接出含盘符冒号的非法路径并在 120 s 后超时。 |
+| [PF-SP0-QUAD-ASPECT-RATIO-SQRT2](../../memory/pitfalls/PF-SP0-QUAD-ASPECT-RATIO-SQRT2.md) | Fluent 24.2 SP0 对完全正交的二维正方形网格也会报告 `Maximum Aspect Ratio = 1.41421`（$\sqrt{2}$），不可误判为网格畸变。 |
+| [PF-SP0-WTG-MULTI-VOLUME-NAMES](../../memory/pitfalls/PF-SP0-WTG-MULTI-VOLUME-NAMES.md) | Watertight 多流道建区时流体体可能从 `fluid:0` 起跳号命名，且未标记为 `dead` 的多余固体会被连带体网格化。 |
 
 ---
 
 <a id="physics"></a>
-## 二、物理模型、边界条件与多组分（13 张）
+## 二、物理模型、边界条件与多组分（15 张）
 
 | 卡片编号与链接 | 核心避坑要点 |
 | --- | --- |
@@ -40,11 +44,13 @@
 | [PF-SOLIDIFICATION-TYPO-DELH](../../memory/pitfalls/PF-SOLIDIFICATION-TYPO-DELH.md) | Fluent 凝固/熔化液相线温度键名官方拼写为 `tliqidus`（少一个 `u`），按正常拼写会报键不存在。 |
 | [PF-FSI-POP-GAUGE](../../memory/pitfalls/PF-FSI-POP-GAUGE.md) | 单向内置 FSI 须核查 `expert.include_pop_in_fsi_force` 表压/参考压开关，防止载荷偏差。 |
 | [PF-ACOUSTIC-DFT-WINDOW](../../memory/pitfalls/PF-ACOUSTIC-DFT-WINDOW.md) | 对周期性叶轮机械 DFT 声学错误施加 Hanning 窗会使声压幅值减半。 |
+| [PF-SP0-AXIS-AUTO-RENAME](../../memory/pitfalls/PF-SP0-AXIS-AUTO-RENAME.md) | 通过 `set_zone_type` 将 `symmetry-N` 转为 `axis` 时，SP0 会自动重命名为 `axis-N`，须改回原名以保持冻结绑定一致。 |
+| [PF-SP0-PERIODIC-SHADOW-RENAME](../../memory/pitfalls/PF-SP0-PERIODIC-SHADOW-RENAME.md) | Solver `read_case()` 会将周期影子面规范化为 `<primary>-shadow`，且 CFF `faces/c1` 省略所有 `shadowZoneId != 0` 的面区。 |
 
 ---
 
 <a id="api"></a>
-## 三、PyFluent API、求解与参数化（8 张）
+## 三、PyFluent API、求解与参数化（11 张）
 
 | 卡片编号与链接 | 核心避坑要点 |
 | --- | --- |
@@ -56,6 +62,9 @@
 | [PF-SESSION-DETACHED](../../memory/pitfalls/PF-SESSION-DETACHED.md) | `switch_to_solver()` 会使原网格会话句柄失效，未接管的新求解会话可能残留孤儿进程。 |
 | [PF-PARAM-CWD-DRIFT](../../memory/pitfalls/PF-PARAM-CWD-DRIFT.md) | 参数化设计点更新会自动切换 Fluent 工作目录，导致相对路径读写发生漂移。 |
 | [PF-THERMAL-UNIT-SI](../../memory/pitfalls/PF-THERMAL-UNIT-SI.md) | `units.set_units()` 只改 GUI/TUI 显示单位，Settings API 底层仍严格要求国际单位制（SI）。 |
+| [PF-SP0-INTERIOR-MASSFLOW-SIGN](../../memory/pitfalls/PF-SP0-INTERIOR-MASSFLOW-SIGN.md) | SP0 中内部面（`zoneType=2`）的 `surface-massflowrate` 以流入 `c0`（`c1 -> c0`）为正，复算多区连通质量平衡须按此定向。 |
+| [PF-SP0-MONITORED-EARLY-STOP](../../memory/pitfalls/PF-SP0-MONITORED-EARLY-STOP.md) | 默认 `check_convergence=True` 会在默认残差达标后于 1 步即中断批次迭代，受监控求解须抑制原生早停。 |
+| [PF-SP0-SETTINGS-SET-STATE-STDOUT](../../memory/pitfalls/PF-SP0-SETTINGS-SET-STATE-STDOUT.md) | PyFluent 0.45 对旧版 TUI 与 `=` 赋值会向 `stdout` 输出弃用警告，可能污染 MCP stdio JSON-RPC 帧，须改用 `set_state`。 |
 
 ---
 

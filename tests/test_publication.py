@@ -174,3 +174,25 @@ class TestPrintOutput(unittest.TestCase):
                 self.assertEqual(panel['coordinate_unit'], 'm')
             self.assertEqual(points['measurements']['second'], rows['second']['history'])
             self.assertEqual(points['print_qc']['width_mm'], 180)
+
+    def test_negative_detail_ranges_use_unicode_minus(self):
+        import pymupdf
+        from omp_platform.viz.mpl_helpers import print_style
+        from omp_platform.viz.solve_figures import _draw_solution
+
+        points = np.array([[-2., 0.], [-1., 0.], [0., 0.], [0., .1], [-1., .1], [-2., .1]])
+        faces = points[[[0, 1, 4, 5], [1, 2, 3, 4]]]
+        values = np.array([1., 3.])
+        with TemporaryDirectory() as tmp:
+            store = RunStore(Path(tmp) / 'neg')
+            store.init_run(decision='unicode minus test')
+            recipe, _ = prepare_figure_recipe(figure_id='neg', preset='sci-single-col',
+                                              panel_data=[values], source_field='speed', unit='m/s')
+            recipe.update(case_sha256='a'*64, solution_sha256='b'*64)
+            with print_style(recipe['preset'], recipe['preset_spec']) as style:
+                recipe['preset_spec'] = style
+                result = _draw_solution(store, recipe, points, [(faces, values, '')], [], [], None)
+            with pymupdf.open(result['pdf_path']) as doc:
+                text = doc[0].get_text()
+            self.assertIn('−2 to −1.8 m', text)
+            self.assertNotIn('-2 to -1.8 m', text)

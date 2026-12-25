@@ -1,6 +1,6 @@
 # Skills 技能中心（详细介绍与使用指南）
 
-[中文首页](../../README.zh-CN.md) · [安装指南](../getting-started/README.md) · [使用指南](../usage/README.md) · [通用 Prompt 库](../prompts/README.md) · [记忆库](../../memory/README.md) · [Demo 演示](../../demo/README.md)
+[首页](../../README.md) · [安装指南](../getting-started/README.md) · [使用指南](../usage/README.md) · [通用 Prompt 库](../prompts/README.md) · [记忆库](../../memory/README.md) · [Demo 演示](../../demo/README.md)
 
 在 OMP Fluent 中，**Skill（技能）**是写给 AI 助手的“资深 CFD 工程师操作规程”。它把什么时候该调用哪个 MCP 工具、哪些物理与统计红线绝对不能踩、遇到异常怎么停机保护现场，全部封装成了标准作业流程。
 

@@ -6,8 +6,8 @@ import unittest
 import numpy as np
 
 from omp_platform.post.credibility import _band_fractions, _cut, split_flux
-from omp_platform.revisions import contrasts, revise
-from omp_platform.study_report import sensitivity, feedback
+from omp_platform.studies.revisions import contrasts, revise
+from omp_platform.studies.study_report import sensitivity, feedback
 from omp_platform.store import RunStore, RunStoreError
 
 

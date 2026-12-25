@@ -40,4 +40,4 @@
 4. 缺失字段诚实标为 UNKNOWN，先给我带文件摘要溯源的证据表与局限性说明。
 ```
 
-> 完整对比复核版 Prompt 可直接从 [**通用 Prompt 库 · 第三方 Case/Data 离线复核**](../prompts/README.md#offline) 复制。
+> 完整对比复核版 Prompt 可直接从 [**通用 Prompt 库 · 第三方 Case/Data 离线复核**](../prompts/05-offline-audit-and-figures.md#offline) 复制。

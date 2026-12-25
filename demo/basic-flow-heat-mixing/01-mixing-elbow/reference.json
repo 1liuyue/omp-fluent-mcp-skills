@@ -1,0 +1,24 @@
+{
+  "case_id": "01-mixing-elbow",
+  "official_url": "https://fluent.docs.pyansys.com/version/stable/examples/00-fluent/mixing_elbow_settings_api.html",
+  "official_source_file": {
+    "filename": "mixing_elbow.msh.h5",
+    "sha256": "0e449d741dd7cdc48aa3f75e19f1f99281972b9f8d4637da2d1a6be25f9e2cb0",
+    "cell_count": 17822,
+    "face_count": 91581,
+    "node_count": 66417,
+    "mesh_units_attr": "in",
+    "cell_zones": ["elbow-fluid"],
+    "boundary_zones": ["cold-inlet", "hot-inlet", "outlet", "symmetry-xyplane", "wall-elbow", "wall-inlet"]
+  },
+  "official_benchmark": {
+    "source_figure": "mixing_elbow_016.png",
+    "symmetry_velocity_min_m_s": 0.03,
+    "symmetry_velocity_max_m_s": 1.38,
+    "cold_inlet_velocity_m_s": 0.4,
+    "cold_inlet_temperature_k": 293.15,
+    "hot_inlet_velocity_m_s": 1.2,
+    "hot_inlet_temperature_k": 313.15,
+    "mass_balance_rel_tol": 0.001
+  }
+}

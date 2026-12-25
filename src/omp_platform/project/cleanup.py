@@ -146,7 +146,7 @@ def cleanup_run(
     point = (integrity.get('spec') or {}).get('study_point')
     protected = set()
     if point:
-        from ..study import load
+        from ..studies.study import load
         control = RunStore(resolve_confined_path(store.run_dir.parent/point['control'], [store.run_dir.parent]))
         window = load(control)['plan']['iteration_window']
         for tx in reversed(store.list_transactions()):

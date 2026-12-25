@@ -474,8 +474,14 @@ class PyFluentBackend:
         self._receipt['native_check'] = capture_mesh_check(session, check_path)
         self._receipt['native_check']['transcript'] = check_path.read_bytes().decode('ascii', errors='replace')
         if plan.spec_ir.extras.get('schema_version') != 3:
+            pre_convert = op.params.get('pre_convert_zones') or {}
             for key, actual in self._read_zone_topology(session).items():
-                if actual != plan.expected_readback[key]:
+                expected_val = (
+                    {**plan.expected_readback[key], **pre_convert}
+                    if key == 'boundary_zones' and pre_convert
+                    else plan.expected_readback[key]
+                )
+                if actual != expected_val:
                     raise ValueError(f'Loaded {key} does not match frozen bindings: {actual}')
 
     def solve_plan(self, plan: CompiledTransactionPlan, authorize_step: Callable[[], None]) -> None:
@@ -532,7 +538,11 @@ class PyFluentBackend:
                 regional = setup_case(session, plan, self._explicit_work_dir, authorize_step, self._receipt['native_check'])
                 settings = dict(settings, interface_walls=regional['interface_walls'])
                 if 'regional' in settings:
-                    settings = dict(settings, regional=dict(settings['regional'], interface_walls=regional['interface_walls']))
+                    settings = dict(settings, regional=dict(
+                        settings['regional'],
+                        interface_walls=regional['interface_walls'],
+                        continuity_signs=regional.get('continuity_signs', {}),
+                    ))
             elif op.op_type in {'configure_flow', 'verify_setup'}:
                 settings = op.params
                 if 'prior_conditions' in settings:
@@ -540,8 +550,9 @@ class PyFluentBackend:
                     authorize_step()
                 configure_flow(session, settings, write=op.op_type == 'configure_flow' or 'prior_conditions' in settings)
             elif op.op_type == 'verify_species':
+                from .steady import _mixture_species_names
                 mix = session.settings.setup.materials.mixture[settings['material']['name']]
-                if list(mix.species.volumetric.get_state()) != op.params['species']:
+                if _mixture_species_names(mix) != op.params['species']:
                     raise ValueError('Unexpected live mixture species order')
             elif op.op_type == 'setup_numerics':
                 methods = numerics(session, op.params)
@@ -626,7 +637,7 @@ class PyFluentBackend:
                         raise ValueError('recovered_control_changed_on_reload')
                 methods['relaxation_before_solve'] = methods.pop('relaxation')
                 fluxes = surface_fluxes(session, settings)
-                if 'regional' in settings:
+                if 'regional' in settings and settings['physics'].get('energy', True):
                     from omp_platform.post.regional_balance import check_face_heat
                     methods['cff_heat_w'] = check_face_heat(face_spans, data, settings['regional'], fluxes)
                 if stages[-1].get('batches'):

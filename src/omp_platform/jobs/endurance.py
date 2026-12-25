@@ -7,7 +7,7 @@ from pydantic import Field
 from ..post.solve_evidence import verified_solution
 from ..security import resolve_confined_path
 from ..store import RunStore, sha256_file
-from ..study import checked, digest, validate_binding
+from ..studies.study import checked, digest, validate_binding
 from ..tx.segments import checked_checkpoint
 from ..tx.simulation_spec import _Strict
 

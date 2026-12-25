@@ -2,17 +2,24 @@
 from __future__ import annotations
 
 import argparse
+from concurrent.futures import ThreadPoolExecutor
+from datetime import datetime, timezone
 import json
 import os
+from pathlib import Path
 import subprocess
 import sys
 import tempfile
-from datetime import datetime, timezone
-from pathlib import Path
+import time
 from typing import Any
 
 ROOT = Path(__file__).resolve().parents[1]
 SRC_DIR = ROOT / "src"
+for _p in (str(ROOT), str(SRC_DIR)):
+    if _p not in sys.path:
+        sys.path.insert(0, _p)
+
+from demo.pyfluent_cases import CASE_ORDER, CASE_REL_PATHS, CATEGORY_SLUG
 
 # CI on Windows uses cp1252 by default; reports intentionally contain Chinese
 # documentation excerpts. Reconfigure at the process boundary rather than
@@ -22,59 +29,73 @@ if hasattr(sys.stdout, "reconfigure"):
 if hasattr(sys.stderr, "reconfigure"):
     sys.stderr.reconfigure(encoding="utf-8", errors="replace")
 
+PYFLUENT_DEMO_CASES: tuple[str, ...] = CASE_REL_PATHS
 
-def _env_with_src() -> dict[str, str]:
+
+def _env_with_src(isolated_config: str | None = None) -> dict[str, str]:
     env = dict(os.environ)
     s = str(SRC_DIR)
     env["PYTHONPATH"] = s if not env.get("PYTHONPATH") else f"{s}{os.pathsep}{env['PYTHONPATH']}"
     env.setdefault("PYTHONUTF8", "1")
     env.setdefault("PYTHONIOENCODING", "utf-8")
+    if isolated_config and not env.get("OMP_FLUENT_CONFIG"):
+        env["OMP_FLUENT_CONFIG"] = isolated_config
     return env
 
 
-def _run_cmd(name: str, cmd: list[str]) -> dict[str, Any]:
-    proc = subprocess.run(cmd, cwd=ROOT, env=_env_with_src(), text=True, encoding="utf-8", errors="replace", capture_output=True)
+def _run_cmd(name: str, cmd: list[str], *, env: dict[str, str]) -> dict[str, Any]:
+    started = time.perf_counter()
+    proc = subprocess.run(cmd, cwd=ROOT, env=env, text=True, encoding="utf-8", errors="replace", capture_output=True)
     return {
         "gate": name,
         "status": "PASS" if proc.returncode == 0 else "FAIL",
         "returncode": proc.returncode,
+        "duration_s": round(time.perf_counter() - started, 3),
         "stdout_tail": proc.stdout[-600:],
         "stderr_tail": proc.stderr[-600:],
     }
 
 
-def run_suite_a() -> dict[str, Any]:
-    """Gate Suite A: Open-Source Release Gate (zero Fluent / zero license required)."""
+def run_suite_a(*, workers: int = 0) -> dict[str, Any]:
+    """Gate Suite A: PyFluent 6-Demo Open-Source Release Gate (hermetic, parallel, zero Fluent / zero license)."""
+    started = time.perf_counter()
     py = sys.executable
-    gates: list[dict[str, Any]] = [
-        _run_cmd("git_diff_check", ["git", "diff", "--check"]),
-        _run_cmd("check_all_static_and_unit", [py, "scripts/check_all.py", "--group", "all"]),
-        _run_cmd("demo_tier_a_offline_6_cases", [py, "demo/run_tier_a.py"]),
-    ]
+    check_cmd = [py, "scripts/check_all.py", "--group", "all", "--skip-demo-subtest"]
+    if workers > 0:
+        check_cmd.extend(["--workers", str(workers)])
 
-    with tempfile.TemporaryDirectory() as tmp:
-        walk_dir = Path(tmp) / "m0-walk"
-        gates.append(
-            _run_cmd(
-                "walk_m0_vertical_slice",
-                [py, "-m", "omp_fluent_mcp.cli", "walk-m0", str(walk_dir)],
-            )
-        )
+    with tempfile.TemporaryDirectory(prefix="omp-suite-a-") as tmp:
+        tmp_path = Path(tmp)
+        isolated_cfg = str(tmp_path / "isolated-config.toml")
+        walk_dir = tmp_path / "m0-walk"
+        env = _env_with_src(isolated_cfg)
+
+        gate_specs: list[tuple[str, list[str]]] = [
+            ("git_diff_check", ["git", "diff", "--check"]),
+            ("check_all_static_and_unit", check_cmd),
+            ("pyfluent_6_demos_offline_governance", [py, "demo/run_pyfluent_demos.py", "--offline"]),
+            ("pyfluent_live_smoke_preflight", [py, "scripts/verify_live_smoke.py"]),
+            ("walk_m0_vertical_slice", [py, "-m", "omp_fluent_mcp.cli", "walk-m0", str(walk_dir)]),
+        ]
+        # Execute independent Suite A gates concurrently while preserving deterministic report order.
+        with ThreadPoolExecutor(max_workers=len(gate_specs)) as pool:
+            gates = list(pool.map(lambda spec: _run_cmd(spec[0], spec[1], env=env), gate_specs))
 
     overall = "PASS" if all(g["status"] == "PASS" for g in gates) else "FAIL"
     return {
-        "schema_version": 1,
-        "suite": "A (Open-Source Zero-License Release Gate)",
+        "schema_version": 3,
+        "suite": "A (PyFluent 6-Demo Open-Source Zero-License Release Gate)",
+        "category": CATEGORY_SLUG,
         "checked_utc": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+        "duration_s": round(time.perf_counter() - started, 3),
         "status": overall,
+        "demo_cases": list(PYFLUENT_DEMO_CASES),
         "gates": gates,
     }
 
 
 def run_suite_b() -> dict[str, Any]:
     """Gate Suite B: Licensed Host Qualification Gate (Fluent 24.2 SP0)."""
-    if str(SRC_DIR) not in sys.path:
-        sys.path.insert(0, str(SRC_DIR))
     from omp_fluent_mcp.cli import run_doctor
     from pyfluent_mcp_compat.profile import profile_status
 
@@ -88,7 +109,7 @@ def run_suite_b() -> dict[str, Any]:
 
     if not (has_fluent_pkg and has_ansys_root):
         return {
-            "schema_version": 1,
+            "schema_version": 2,
             "suite": "B (Licensed Host Qualification Gate)",
             "checked_utc": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
             "status": "SKIPPED_HOST_UNAVAILABLE",
@@ -98,65 +119,58 @@ def run_suite_b() -> dict[str, Any]:
             "ansys_fluent_core": checks.get("ansys_fluent_core"),
             "host_profile_lock_exists": prof["exists"],
             "license_policy": "PROBE_PASS governs license readiness; no HashMismatch blocking gate.",
-            "tier_b_cases": [
-                "demo/tier-b/01-laminar-channel-exact",
-                "demo/tier-b/02-mixing-elbow-species",
-                "demo/tier-b/03-figures-suite",
-            ],
+            "pyfluent_demo_cases": list(PYFLUENT_DEMO_CASES),
         }
 
     return {
-        "schema_version": 1,
+        "schema_version": 2,
         "suite": "B (Licensed Host Qualification Gate)",
         "checked_utc": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
         "status": "READY_FOR_LICENSED_RUN",
         "doctor_overall": doc["overall"],
         "host_profile_lock": prof,
         "license_policy": "PROBE_PASS governs license readiness; no HashMismatch blocking gate.",
-        "tier_b_cases": [
-            "demo/tier-b/01-laminar-channel-exact",
-            "demo/tier-b/02-mixing-elbow-species",
-            "demo/tier-b/03-figures-suite",
-        ],
+        "pyfluent_demo_cases": list(PYFLUENT_DEMO_CASES),
     }
 
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="Run P8 dual-suite release verification gates.")
     parser.add_argument("--suite", choices=("A", "B", "both"), default="A")
-    parser.add_argument('--mode', choices=('probe', 'verify-existing', 'live'), default='probe')
-    parser.add_argument('--run-dir', type=Path, action='append', default=[])
+    parser.add_argument("--mode", choices=("probe", "verify-existing", "live"), default="probe")
+    parser.add_argument("--workers", type=int, default=0, help="Parallel unittest workers for Suite A (0 = auto).")
+    parser.add_argument("--run-dir", type=Path, action="append", default=[])
     args = parser.parse_args(argv)
 
     out: dict[str, Any] = {}
     exit_code = 0
     if args.suite in {"A", "both"}:
-        out["suite_a"] = run_suite_a()
+        out["suite_a"] = run_suite_a(workers=args.workers)
         if out["suite_a"]["status"] != "PASS":
             exit_code = 1
     if args.suite in {"B", "both"}:
-        if args.mode == 'probe':
-            out['suite_b'] = {**run_suite_b(), 'mode': 'probe', 'live_solve': False}
+        if args.mode == "probe":
+            out["suite_b"] = {**run_suite_b(), "mode": "probe", "live_solve": False}
         else:
-            driver = str(ROOT / 'demo' / 'run_tier_b.py')
-            if args.mode == 'live' and len(set(args.run_dir)) != 2:
-                parser.error('Live qualification requires two distinct --run-dir values')
-            jobs = [['--live', str(run)] for run in args.run_dir] if args.mode == 'live' else [['--verify-existing']]
+            driver = str(ROOT / "demo" / "run_pyfluent_demos.py")
+            jobs = [["--prepare", "all"]] if args.mode == "live" else [["--verify-existing"]]
             reports = []
             for flags in jobs:
                 completed = subprocess.run([sys.executable, driver, *flags], cwd=ROOT, env=_env_with_src(),
                                            capture_output=True, text=True)
                 if completed.returncode:
                     exit_code = 1
-                    failure = {'status': 'blocked', 'returncode': completed.returncode}
-                    if completed.stdout.strip().startswith('{'):
-                        failure['result'] = json.loads(completed.stdout)
+                    failure = {"status": "blocked", "returncode": completed.returncode}
+                    if completed.stdout.strip().startswith("{"):
+                        failure["result"] = json.loads(completed.stdout)
                     reports.append(failure)
                 else:
                     reports.append(json.loads(completed.stdout))
-            if args.mode == 'live' and len({r.get('case') for r in reports if r.get('live_solve')}) != 2:
-                exit_code = 1
-            out['suite_b'] = {'mode': args.mode, 'results': reports}
+            if args.mode == "live":
+                prepared_cases = {r.get("case_id") for rep in reports for r in (rep.get("runs") or [])}
+                if len(prepared_cases) != len(CASE_ORDER):
+                    exit_code = 1
+            out["suite_b"] = {"mode": args.mode, "results": reports}
 
     print(json.dumps(out, ensure_ascii=False, indent=2))
     return exit_code

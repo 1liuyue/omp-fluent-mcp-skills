@@ -3,12 +3,13 @@ from pathlib import Path
 import tempfile
 import unittest
 
-from demo.tier_b_inputs import prepare_project
-from omp_platform.adaptive import choose
-from omp_platform.experiments import Goal, Sampling, screen
+from demo.pyfluent_cases import case_dir
+from tests._demo_fixtures import mesh_sensitivity_plan, prepare_synthetic_project as prepare_case_project
+from omp_platform.studies.adaptive import choose
+from omp_platform.studies.experiments import Goal, Sampling, screen
 from omp_platform.post.study_metrics import objective_window
-from omp_platform.study import Variable, Study, prepare, create, load
-from omp_platform.study_report import recommend
+from omp_platform.studies.study import Variable, Study, prepare, create, load
+from omp_platform.studies.study_report import recommend
 from omp_platform.store import RunStore
 
 
@@ -56,7 +57,7 @@ class AdaptiveStudy(unittest.TestCase):
                 objective_window(history+[bad],point)
 
     def test_grid_requires_fixed_conditions(self):
-        raw=json.loads((Path(__file__).parents[1]/'demo/m4_study.json').read_bytes())
+        raw=mesh_sensitivity_plan()
         with self.assertRaisesRegex(ValueError,'fixed conditions'):
             Study.model_validate(dict(raw,adaptive_mesh=True))
 
@@ -77,16 +78,9 @@ class AdaptiveStudy(unittest.TestCase):
                 Sampling(method='sobol',**{**options,**invalid}).generate(variables,{'loss':None})
 
     def test_fixed_mesh_plan_preview_no_writes_and_no_permission_inheritance(self):
-        demo=Path(__file__).parents[1]/'demo'
-        plan=json.loads((demo/'m5_sampling.json').read_bytes())
+        plan=json.loads((case_dir('03-parametric-static-mixer')/'sampling_plan.json').read_bytes())
         with tempfile.TemporaryDirectory() as tmp:
-            project=prepare_project(Path(tmp),next((demo/'tier-b').glob('01-*')),variant=True)
-            path=project/'project.json'
-            raw=json.loads(path.read_bytes())
-            raw['resources'].update(max_wall_seconds=90,min_free_disk_gb=1.)
-            raw['solution']['stages'][0]['monitor']=dict(batch_iterations=5,window=2,consecutive=2,
-                absolute_tol_kg_s=.0001,relative_tol=.001,residual_limits=dict.fromkeys(['continuity','x-velocity','y-velocity'],.001),max_sample_age_s=20)
-            path.write_text(json.dumps(raw))
+            project=prepare_case_project(Path(tmp),'03-parametric-static-mixer',variant=True)
             preview=prepare(project,plan)
             self.assertFalse((project/'runs'/plan['name']).exists())
             with self.assertRaisesRegex(ValueError,'budget'):

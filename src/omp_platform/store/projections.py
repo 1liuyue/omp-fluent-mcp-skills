@@ -6,8 +6,129 @@ import json
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
+from ..security.paths import atomic_write_text
+from ._schema import PROJECTION_SCHEMA_VERSION
+
 if TYPE_CHECKING:
     from .run_store import RunStore
+
+
+class _ProjectionsMixin:
+    """Export SQLite state.db into read-only run.json, manifest.json, events.jsonl, and README.md."""
+
+    def export_projections(self) -> None:
+        """Deterministically project SQLite state into read-only human/tool files."""
+        with self._connect(write=False) as conn:
+            meta = dict(conn.execute("SELECT * FROM run_meta WHERE id = 1").fetchone())
+            grants = [dict(r) for r in conn.execute("SELECT * FROM grants ORDER BY rowid ASC").fetchall()]
+            gates = [dict(r) for r in conn.execute("SELECT * FROM gates ORDER BY gate_id ASC").fetchall()]
+            txs = conn.execute("SELECT tx_id,status FROM transactions ORDER BY rowid ASC").fetchall()
+            artifacts = [dict(r) for r in conn.execute("SELECT * FROM artifacts ORDER BY artifact_id ASC").fetchall()]
+            events = [dict(r) for r in conn.execute("SELECT * FROM events ORDER BY seq ASC").fetchall()]
+            rec_row = (
+                conn.execute("SELECT * FROM recovery_state WHERE id = 1").fetchone()
+                if self._table_exists(conn, "recovery_state")
+                else None
+            )
+            kv_rows = (
+                conn.execute("SELECT key, value_json FROM run_kv ORDER BY key ASC").fetchall()
+                if self._table_exists(conn, "run_kv")
+                else []
+            )
+
+        active_grant = next((g for g in grants if g["status"] == "active"), None)
+        kv_map = {str(r["key"]): json.loads(r["value_json"]) for r in kv_rows}
+        recovery_summary = (
+            {
+                "attempts": int(rec_row["attempts"]),
+                "max_attempts": int(rec_row["max_attempts"]),
+                "halted": bool(rec_row["halted"]),
+                "halt_reason": rec_row["halt_reason"],
+                "best_residual": float(rec_row["best_residual"]) if rec_row["best_residual"] is not None else None,
+                "updated_utc": rec_row["updated_utc"],
+            }
+            if rec_row is not None
+            else None
+        )
+        run_doc = {
+            "schema_version": PROJECTION_SCHEMA_VERSION,
+            "projection_note": "Read-only projection exported from .evidence/state.db",
+            "run_id": meta["run_id"],
+            "decision": meta["decision"],
+            "phase": meta["phase"],
+            "status": meta["status"],
+            "created_utc": meta["created_utc"],
+            "updated_utc": meta["updated_utc"],
+            "parent_run": (
+                {
+                    "parent_run_id": meta["parent_run_id"],
+                    "parent_checkpoint_sha256": meta["parent_checkpoint_sha256"],
+                }
+                if meta["parent_run_id"]
+                else None
+            ),
+            "spec_sha256": meta["spec_sha256"],
+            "spec_snapshot_sha256": kv_map.get("spec_snapshot_sha256"),
+            "storage": {
+                "journal_mode": meta["journal_mode"],
+                "warning": meta["journal_warning"],
+            },
+            "active_grant": (
+                {
+                    "grant_id": active_grant["grant_id"],
+                    "scope": active_grant["scope"],
+                    "grantor": active_grant["grantor"],
+                    "approval_method": active_grant.get("approval_method"),
+                    "activated_utc": active_grant["activated_utc"],
+                }
+                if active_grant
+                else None
+            ),
+            "gates": gates,
+            "transaction_count": len(txs),
+            "solve_job": kv_map.get("solve_job"),
+            "unresolved_transactions": [
+                t["tx_id"] for t in txs if t["status"] in {"pending", "unknown-interrupted"}
+            ],
+            "recovery": recovery_summary,
+            "cached_boundary_areas": sorted(kv_map["boundary_areas"].keys())
+            if isinstance(kv_map.get("boundary_areas"), dict)
+            else [],
+            "solver_mode": kv_map.get("solver_mode"),
+        }
+        manifest_doc = {
+            "schema_version": PROJECTION_SCHEMA_VERSION,
+            "projection_note": "Read-only projection exported from .evidence/state.db",
+            "run_id": meta["run_id"],
+            "updated_utc": meta["updated_utc"],
+            "artifacts": artifacts,
+        }
+        events_lines, head_hash = build_chained_events_jsonl(events)
+        run_doc["events_head_sha256"] = head_hash
+        readme_lines = [
+            f"# Run: {meta['run_id']}",
+            "",
+            f"- **Decision**: {meta['decision']}",
+            f"- **Phase**: `{meta['phase']}`",
+            f"- **Active Grant**: `{active_grant['scope']}` by `{active_grant['grantor']}`"
+            if active_grant
+            else "- **Active Grant**: `none` (writes blocked until out-of-band approval)",
+            f"- **Transactions**: {len(txs)} (unresolved: {len(run_doc['unresolved_transactions'])})",
+            f"- **Registered Artifacts**: {len(artifacts)}",
+            "",
+            "> Read-only projection generated from `.evidence/state.db`.",
+            "",
+        ]
+
+        atomic_write_text(self.run_dir / "run.json", json.dumps(run_doc, ensure_ascii=False, indent=2) + "\n")
+        atomic_write_text(
+            self.run_dir / "manifest.json", json.dumps(manifest_doc, ensure_ascii=False, indent=2) + "\n"
+        )
+        atomic_write_text(self.evidence_dir / "events.jsonl", events_lines)
+        atomic_write_text(self.run_dir / "README.md", "\n".join(readme_lines))
+
+        with self._connect(write=True) as conn:
+            conn.execute("UPDATE run_meta SET projection_dirty = 0 WHERE id = 1")
 
 
 def build_chained_events_jsonl(events: list[dict[str, Any]]) -> tuple[str, str | None]:

@@ -4,7 +4,7 @@ from __future__ import annotations
 import math
 import re
 from decimal import Decimal
-from typing import Literal, Self
+from typing import Any, Literal, Self
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
@@ -41,7 +41,7 @@ class Quantity(_Strict):
 
 
 class Source(_Strict):
-    kind: Literal['mesh', 'case', 'case_data', 'step']
+    kind: Literal['mesh', 'case', 'case_data', 'step', 'cad']
     data_rel_path: str | None = Field(default=None, pattern=r'^inputs/[^/]+/[^/]+\.dat\.h5$')
     data_sha256: str | None = Field(default=None, pattern='^[a-f0-9]{64}$')
     cell_count: int | None = Field(default=None, gt=0)
@@ -49,16 +49,21 @@ class Source(_Strict):
     sha256: str = Field(pattern='^[a-f0-9]{64}$')
     dimension: Literal[2, 3]
     coord_unit: Literal['m', 'mm']
+    scale_factor: float | None = Field(default=None, gt=0)
     planar_depth: Quantity | None = None
     reference_depth: Quantity | None = None
 
     @model_validator(mode='after')
     def check_dimension(self) -> Self:
-        if (self.dimension == 2) != (self.planar_depth is not None):
-            raise ValueError('planar_depth required only for planar 2D')
+        if self.dimension != 2 and self.planar_depth is not None:
+            raise ValueError('planar_depth applies only to 2D')
         if self.reference_depth is not None and self.dimension != 2:
             raise ValueError('source.reference_depth applies only to planar 2D')
-        suffix = {'step': ('.stp','.step'), 'mesh': ('.msh.h5','.msh')}.get(self.kind, '.cas.h5')
+        suffix = {
+            'step': ('.stp', '.step'),
+            'cad': ('.fmd', '.scdoc', '.dsco', '.pmdb', '.stp', '.step'),
+            'mesh': ('.msh.h5', '.msh', '.msh.gz'),
+        }.get(self.kind, '.cas.h5')
         if not self.rel_path.lower().endswith(suffix):
             raise ValueError('source.kind and registered file extension disagree')
         if self.kind == 'case_data':
@@ -81,29 +86,60 @@ class Source(_Strict):
 
 
 class Physics(_Strict):
-    time_mode: Literal['steady']
+    time_mode: Literal['steady', 'transient']
+    transient_formulation: Literal['first-order-implicit', 'second-order-implicit'] | None = None
     solver: Literal['pressure-based']
+    two_dim_space: Literal['planar', 'axisymmetric'] | None = None
     turbulence: Literal['laminar', 'sst-k-omega', 'k-epsilon-realizable']
     turbulent_schmidt: float | None = Field(default=None, gt=0)
     enhanced_wall: Literal[True] | None = None
     energy: bool
+    compressible: bool = False
+    reactions: Literal['off', 'eddy-dissipation', 'finite-rate-eddy-dissipation'] | None = None
     operating_pressure_pa: float | None = Field(default=None, gt=0)
+
+    @model_validator(mode='after')
+    def check_physics_modes(self) -> Self:
+        if self.transient_formulation is not None and self.time_mode != 'transient':
+            raise ValueError('transient_formulation requires time_mode="transient"')
+        if self.compressible and not self.energy:
+            raise ValueError('compressible ideal-gas flow requires energy=true')
+        if self.compressible and self.operating_pressure_pa is None:
+            raise ValueError('compressible flow requires operating_pressure_pa')
+        return self
 
 
 class Material(_Strict):
     name: str = Field(min_length=1)
-    density_kg_m3: float = Field(gt=0)
+    density_law: Literal['constant', 'ideal-gas'] = 'constant'
+    density_kg_m3: float | None = Field(default=None, gt=0)
+    molecular_weight_kg_kmol: float | None = Field(default=None, gt=0)
     viscosity_pa_s: float = Field(gt=0)
     specific_heat_j_kg_k: float | None = Field(default=None, gt=0)
     thermal_conductivity_w_m_k: float | None = Field(default=None, gt=0)
+
+    @model_validator(mode='after')
+    def check_density_law(self) -> Self:
+        if self.density_law == 'constant' and self.density_kg_m3 is None:
+            raise ValueError('constant density material requires density_kg_m3')
+        return self
 
 
 class Mixture(_Strict):
     name: str = Field(min_length=1)
     species: list[str] = Field(min_length=2)
-    density_law: Literal['volume-weighted-mixing-law']
-    viscosity_pa_s: float = Field(gt=0)
-    diffusivity_m2_s: float = Field(gt=0)
+    density_law: Literal['volume-weighted-mixing-law', 'incompressible-ideal-gas', 'ideal-gas']
+    fluent_database_mixture: str | None = Field(default=None, min_length=1)
+    viscosity_pa_s: float | None = Field(default=None, gt=0)
+    diffusivity_m2_s: float | None = Field(default=None, gt=0)
+    specific_heat_j_kg_k: float | None = Field(default=None, gt=0)
+    thermal_conductivity_w_m_k: float | None = Field(default=None, gt=0)
+
+    @model_validator(mode='after')
+    def check_mixture_properties(self) -> Self:
+        if not self.fluent_database_mixture and (self.viscosity_pa_s is None or self.diffusivity_m2_s is None):
+            raise ValueError('mixture without fluent_database_mixture requires viscosity_pa_s and diffusivity_m2_s')
+        return self
 
 
 class Observable(_Strict):
@@ -142,10 +178,25 @@ class Monitor(_Strict):
 
 
 class Stage(_Strict):
-    iterations: int = Field(gt=0)
+    iterations: int | None = Field(default=None, gt=0)
+    time_step_s: float | None = Field(default=None, gt=0)
+    num_time_steps: int | None = Field(default=None, gt=0)
+    max_iter_per_step: int | None = Field(default=None, gt=0)
     monitor: Monitor | None = Field(default_factory=Monitor)
     discretization: dict[str, Literal['first-order-upwind', 'second-order-upwind', 'second-order']] = Field(default_factory=dict)
     equations: dict[str, bool] = Field(default_factory=dict)
+
+    @model_validator(mode='after')
+    def check_stage_schedule(self) -> Self:
+        transient_fields = (self.time_step_s, self.num_time_steps, self.max_iter_per_step)
+        if any(v is not None for v in transient_fields):
+            if not all(v is not None for v in transient_fields):
+                raise ValueError('transient stage requires time_step_s, num_time_steps and max_iter_per_step')
+            if self.iterations is None:
+                self.iterations = int(self.num_time_steps) * int(self.max_iter_per_step)
+        elif self.iterations is None:
+            raise ValueError('steady stage requires iterations')
+        return self
 
 
 class Solution(_Strict):
@@ -167,10 +218,13 @@ class Solution(_Strict):
 
 
 class Boundary(_Strict):
-    kind: Literal['velocity-inlet', 'mass-flow-inlet', 'pressure-outlet', 'wall', 'symmetry']
+    kind: Literal['velocity-inlet', 'mass-flow-inlet', 'pressure-inlet', 'pressure-outlet', 'wall', 'symmetry', 'axis']
     zone: str = Field(min_length=1)
     zone_id: int | None = Field(default=None, gt=0)
+    convert_from_kind: Literal['symmetry'] | None = None
     gauge_pressure: Quantity | None = None
+    total_pressure: Quantity | None = None
+    supersonic_initial_gauge_pressure: Quantity | None = None
     velocity_m_s: float | None = Field(default=None, gt=0)
     inlet_method: Literal['normal-velocity', 'normal-mass-flow-rate'] | None = None
     reference_frame: Literal['absolute'] | None = None
@@ -179,10 +233,17 @@ class Boundary(_Strict):
     temperature_k: float | None = Field(default=None, gt=0)
     turbulence_intensity: float | None = Field(default=None, gt=0, le=1)
     viscosity_ratio: float | None = Field(default=None, gt=0)
+    hydraulic_diameter_m: float | None = Field(default=None, gt=0)
     mass_fractions: dict[str, float] | None = None
 
     @model_validator(mode='after')
     def check_condition(self) -> Self:
+        if self.convert_from_kind is not None and self.kind != 'axis':
+            raise ValueError('convert_from_kind applies only to axis boundaries')
+        if self.viscosity_ratio is not None and self.hydraulic_diameter_m is not None:
+            raise ValueError('specify either viscosity_ratio or hydraulic_diameter_m, not both')
+        if self.kind == 'wall' and self.heat_flux_w_m2 is not None and self.temperature_k is not None:
+            raise ValueError('wall thermal condition cannot set both heat_flux_w_m2 and temperature_k')
         method = {'velocity-inlet': 'normal-velocity', 'mass-flow-inlet': 'normal-mass-flow-rate'}.get(self.kind)
         if self.inlet_method is not None and self.inlet_method != method:
             raise ValueError('inlet_method does not match boundary kind')
@@ -192,15 +253,25 @@ class Boundary(_Strict):
         elif self.reference_frame is not None:
             raise ValueError('reference_frame is only supported for inlets')
         for key, kind in (('velocity_m_s', 'velocity-inlet'), ('mass_flow_kg_s', 'mass-flow-inlet'),
+                          ('total_pressure', 'pressure-inlet'), ('supersonic_initial_gauge_pressure', 'pressure-inlet'),
                           ('gauge_pressure', 'pressure-outlet'), ('heat_flux_w_m2', 'wall')):
             if getattr(self, key) is not None and self.kind != kind:
                 raise ValueError(f'{key} requires {kind}')
         return self
 
     def si(self, path: str) -> dict:
-        condition = self.model_dump(exclude={'zone', 'zone_id', 'gauge_pressure'}, exclude_none=True)
+        condition = self.model_dump(
+            exclude={'zone', 'zone_id', 'gauge_pressure', 'total_pressure', 'supersonic_initial_gauge_pressure'},
+            exclude_none=True,
+        )
         if self.gauge_pressure is not None:
             condition['gauge_pressure_pa'] = self.gauge_pressure.si(f'{path}.gauge_pressure', 'Pa', 'kPa', '1000')
+        if self.total_pressure is not None:
+            condition['total_pressure_pa'] = self.total_pressure.si(f'{path}.total_pressure', 'Pa', 'kPa', '1000')
+        if self.supersonic_initial_gauge_pressure is not None:
+            condition['supersonic_initial_gauge_pressure_pa'] = self.supersonic_initial_gauge_pressure.si(
+                f'{path}.supersonic_initial_gauge_pressure', 'Pa', 'kPa', '1000'
+            )
         return condition
 
 
@@ -228,9 +299,154 @@ class SizingBox(_Strict):
     size_m: float = Field(gt=0)
 
 
+ALLOWED_WORKFLOW_TASKS: frozenset[str] = frozenset({
+    'Import Geometry',
+    'Import CAD and Part Management',
+    'Add Local Sizing',
+    'Generate the Surface Mesh',
+    'Describe Geometry',
+    'Describe Geometry and Flow',
+    'Enclose Fluid Regions (Capping)',
+    'Create Regions',
+    'Extract Edge Features',
+    'Identify Regions',
+    'Define Leakage Threshold',
+    'Update Region Settings',
+    'Choose Mesh Control Options',
+    'Share Topology',
+    'Apply Share Topology',
+    'Update Boundaries',
+    'Update Regions',
+    'Add Boundary Layers',
+    'Add Thin Volume Meshing Controls',
+    'Generate the Volume Mesh',
+    'Improve Surface Mesh',
+    'Improve Volume Mesh',
+    'Check Mesh',
+})
+
+ALLOWED_INSERT_COMMANDS: frozenset[str] = frozenset({
+    'ImproveVolumeMesh',
+    'ImproveSurfaceMesh',
+    'ShareTopology',
+    'AddBoundaryLayers',
+    'AddLocalSizing',
+})
+
+_DRIVE_COLON_RE = re.compile(r'(?:^|[\s"\'])[A-Za-z]:[\\/]')
+_PATH_KEY_TOKENS = ('file', 'path', 'dir', 'folder', 'export', 'write', 'save')
+
+
+def _check_workflow_arg(key: str, value: Any, *, loc: str) -> None:
+    low_key = key.lower()
+    if any(tok in low_key for tok in ('export', 'write', 'save')):
+        raise ValueError(f'{loc}: forbidden write/export workflow argument {key!r}')
+    is_path_key = (
+        any(tok in low_key for tok in ('file', 'path', 'folder', 'directory'))
+        or low_key.endswith('dir')
+    )
+    if isinstance(value, str):
+        if is_path_key:
+            if value not in ('', '$SOURCE_PATH', 'yes', 'no'):
+                raise ValueError(f'{loc}: external file path forbidden in {key!r}; use "$SOURCE_PATH"')
+            return
+        if value == '$SOURCE_PATH':
+            return
+        if '..' in value or '\\\\' in value or _DRIVE_COLON_RE.search(value):
+            raise ValueError(f'{loc}: unsafe path-like value forbidden in {key!r}')
+    elif isinstance(value, list):
+        for idx, item in enumerate(value):
+            _check_workflow_arg(key, item, loc=f'{loc}[{idx}]')
+    elif isinstance(value, dict):
+        for k, v in value.items():
+            if not isinstance(k, str):
+                raise ValueError(f'{loc}: workflow argument keys must be strings')
+            _check_workflow_arg(k, v, loc=f'{loc}.{k}')
+
+
+def validate_workflow_tasks(workflow_tasks: list[dict[str, Any]], part_management: dict[str, Any] | None = None) -> None:
+    """Enforce strict task allowlist and host-path confinement on declarative Fluent Meshing workflows."""
+    if part_management is not None:
+        if not isinstance(part_management, dict):
+            raise ValueError('part_management must be an object')
+        allowed_pm = {'copy_paths', 'one_zone_per', 'ignore_solid_names', 'part_per_body'}
+        extra_pm = set(part_management) - allowed_pm
+        if extra_pm:
+            raise ValueError(f'part_management contains unsupported keys: {sorted(extra_pm)}')
+        for p in part_management.get('copy_paths') or []:
+            if not isinstance(p, str) or not p.startswith('/') or '..' in p or ':' in p or '\\' in p:
+                raise ValueError(f'invalid CAD tree copy_path: {p!r}')
+    allowed_step_keys = {
+        'task', 'args', 'args_sequence', 'use_update_dict', 'insert_next_task',
+        'update_child_tasks_before', 'update_child_tasks', 'add_child', 'child_name',
+        'child_args', 'clear_parent_args', 'execute_child', 'execute',
+    }
+    for idx, step in enumerate(workflow_tasks):
+        if not isinstance(step, dict):
+            raise ValueError(f'workflow_tasks[{idx}] must be an object')
+        extra = set(step) - allowed_step_keys
+        if extra:
+            raise ValueError(f'workflow_tasks[{idx}] unsupported keys: {sorted(extra)}')
+        task = step.get('task')
+        if not isinstance(task, str) or task not in ALLOWED_WORKFLOW_TASKS:
+            raise ValueError(f'workflow_tasks[{idx}]: task {task!r} is not in ALLOWED_WORKFLOW_TASKS')
+        ins = step.get('insert_next_task')
+        if ins is not None and (not isinstance(ins, str) or ins not in ALLOWED_INSERT_COMMANDS):
+            raise ValueError(f'workflow_tasks[{idx}]: insert_next_task {ins!r} is not in ALLOWED_INSERT_COMMANDS')
+        if 'args' in step:
+            if not isinstance(step['args'], dict):
+                raise ValueError(f'workflow_tasks[{idx}].args must be an object')
+            _check_workflow_arg('args', step['args'], loc=f'workflow_tasks[{idx}].args')
+        if 'args_sequence' in step:
+            if not isinstance(step['args_sequence'], list):
+                raise ValueError(f'workflow_tasks[{idx}].args_sequence must be a list')
+            for s_idx, item in enumerate(step['args_sequence']):
+                if not isinstance(item, dict):
+                    raise ValueError(f'workflow_tasks[{idx}].args_sequence[{s_idx}] must be an object')
+                _check_workflow_arg('args', item, loc=f'workflow_tasks[{idx}].args_sequence[{s_idx}]')
+        if 'child_args' in step:
+            if not isinstance(step['child_args'], dict):
+                raise ValueError(f'workflow_tasks[{idx}].child_args must be an object')
+            _check_workflow_arg('child_args', step['child_args'], loc=f'workflow_tasks[{idx}].child_args')
+
+
+_SAFE_ZONE_GLOB_RE = re.compile(r'^[A-Za-z0-9_.*:-]{1,80}$')
+
+
+class PeriodicRecoveryStep(_Strict):
+    """Bounded, declarative Fluent Meshing translational/rotational periodicity recovery."""
+    type: Literal['translational', 'rotational'] = 'translational'
+    method: Literal['semi-auto', 'auto'] = 'semi-auto'
+    zones: list[str] = Field(min_length=1, max_length=32)
+    offset: list[float] | None = Field(default=None, min_length=3, max_length=3)
+    after_task: str = 'Create Regions'
+
+    @model_validator(mode='after')
+    def check_periodic(self) -> Self:
+        if self.after_task not in ALLOWED_WORKFLOW_TASKS:
+            raise ValueError(f'periodic after_task {self.after_task!r} is not in ALLOWED_WORKFLOW_TASKS')
+        for z in self.zones:
+            if not _SAFE_ZONE_GLOB_RE.fullmatch(z) or '..' in z:
+                raise ValueError(f'unsafe periodic zone pattern: {z!r}')
+        if self.type == 'translational':
+            if self.offset is None or not all(isinstance(v, (int, float)) and not isinstance(v, bool) and math.isfinite(float(v)) for v in self.offset):
+                raise ValueError('translational periodic recovery requires finite 3D offset vector')
+            if not any(abs(float(v)) > 0.0 for v in self.offset):
+                raise ValueError('translational periodic offset must be non-zero')
+        return self
+
+
 class MeshRecipe(_Strict):
     method: Literal['fluent-watertight-polyhexcore','gmsh-hxt-bl-poly','external-mesh-import']
-    profile: Literal['internal-steady-rans','external-aero-bl','cht-solid-fluid','laminar-channel']
+    profile: Literal['internal-steady-rans','external-aero-bl','cht-solid-fluid','laminar-channel','ftm-dirty-geometry']
+    workflow_type: Literal['Watertight Geometry', 'Fault-tolerant Meshing'] | None = None
+    part_management: dict[str, Any] | None = None
+    workflow_tasks: list[dict[str, Any]] = Field(default_factory=list, max_length=64)
+    periodic_boundaries: list[PeriodicRecoveryStep] | None = Field(default=None, max_length=16)
+    auto_mesh_interfaces: bool | None = None
+    slit_solid_interiors: bool | None = None
+    scale_to_m: float | None = Field(default=None, gt=0)
+    drop_zone_prefixes: list[str] = Field(default_factory=list, max_length=16)
     selectors: dict[str, list[dict]] = Field(default_factory=dict)
     remaining_wall: str | None = None
     max_cells: int = Field(gt=0)
@@ -245,6 +461,12 @@ class MeshRecipe(_Strict):
     topology: str | None = Field(default=None, min_length=1)
     remaining_attempts: int = Field(default=0, ge=0)
     target_p95: float = Field(gt=0, default=1.)
+
+    @model_validator(mode='after')
+    def check_declarative_workflow(self) -> Self:
+        if self.workflow_tasks or self.part_management is not None:
+            validate_workflow_tasks(self.workflow_tasks, self.part_management)
+        return self
 
 
 class FigureStyle(_Strict):
@@ -277,6 +499,14 @@ class SimulationSpec(_Strict):
 
     def normalize(self) -> dict:
         source = self.source.si()
+        axisymmetric = self.source.dimension == 2 and self.physics.two_dim_space == 'axisymmetric'
+        if self.physics.two_dim_space is not None and self.source.dimension != 2:
+            raise ValueError('physics.two_dim_space applies only to 2D')
+        if self.source.dimension == 2:
+            if axisymmetric and self.source.planar_depth is not None:
+                raise ValueError('axisymmetric 2D does not use planar_depth')
+            if not axisymmetric and self.source.planar_depth is None:
+                raise ValueError('planar_depth required only for planar 2D')
         if not self.physics.energy and (self.acceptance.energy_balance_abs_tol_w is not None or self.acceptance.energy_reference_w is not None):
             raise ValueError('energy balance limits require energy')
         if self.figure_style and not self.figures:
@@ -296,40 +526,70 @@ class SimulationSpec(_Strict):
             if plan.refinements and plan.method!='gmsh-hxt-bl-poly':
                 raise ValueError('local ball sizing requires Gmsh')
             external = plan.method == 'external-mesh-import'
-            if (self.source.kind != ('mesh' if external else 'step') or self.source.dimension != 3
-                    or len(self.regions) != 1 or not self.resources.max_wall_seconds or not self.resources.min_free_disk_gb):
-                raise ValueError('expected one 3D fluid region, matching mesh source, time and disk budgets')
-            if not external and (None in (plan.min_size_m,plan.max_size_m,plan.layers,plan.growth,plan.first_height_m,plan.tolerance)
-                    or plan.min_size_m > plan.max_size_m or self.source.cell_count is not None
-                    or any(not plan.min_size_m <= b.size_m < plan.max_size_m for b in plan.refinements)):
-                raise ValueError('STEP requires sizing, layers and CAD tolerances, not a predetermined cell count')
-            if external:
-                if self.source.cell_count is not None and self.source.cell_count > plan.max_cells:
-                    raise ValueError(f'source.cell_count={self.source.cell_count} exceeds mesh.max_cells={plan.max_cells}')
-                if not plan.producer_tool or not plan.topology or self.source.coord_unit != 'm' or plan.refinements:
-                    raise ValueError('external mesh requires SI provenance and cannot be resized')
-            elif (set(plan.selectors) | {plan.remaining_wall}) != set(self.boundaries) or (
-                    plan.remaining_wall in plan.selectors or self.boundaries[plan.remaining_wall].kind != 'wall'
-                    or not all(plan.selectors.values())):
-                raise ValueError('each role requires explicit selectors except the confirmed remaining wall')
-        elif self.source.kind == 'step':
-            raise ValueError('STEP requires a mesh recipe')
+            declarative_cad = self.source.kind == 'cad'
+            if declarative_cad:
+                if (plan.method != 'fluent-watertight-polyhexcore' or plan.workflow_type is None
+                        or not plan.workflow_tasks or self.source.dimension != 3
+                        or not self.resources.max_wall_seconds or not self.resources.min_free_disk_gb):
+                    raise ValueError('CAD workflow requires fluent-watertight-polyhexcore, workflow_type, workflow_tasks, 3D, time and disk budgets')
+            else:
+                if (self.source.kind != ('mesh' if external else 'step') or self.source.dimension != 3
+                        or len(self.regions) != 1 or not self.resources.max_wall_seconds or not self.resources.min_free_disk_gb):
+                    raise ValueError('expected one 3D fluid region, matching mesh source, time and disk budgets')
+                if not external and (None in (plan.min_size_m,plan.max_size_m,plan.layers,plan.growth,plan.first_height_m,plan.tolerance)
+                        or plan.min_size_m > plan.max_size_m or self.source.cell_count is not None
+                        or any(not plan.min_size_m <= b.size_m < plan.max_size_m for b in plan.refinements)):
+                    raise ValueError('STEP requires sizing, layers and CAD tolerances, not a predetermined cell count')
+                if external:
+                    if self.source.cell_count is not None and self.source.cell_count > plan.max_cells:
+                        raise ValueError(f'source.cell_count={self.source.cell_count} exceeds mesh.max_cells={plan.max_cells}')
+                    if not plan.producer_tool or not plan.topology or self.source.coord_unit != 'm' or plan.refinements:
+                        raise ValueError('external mesh requires SI provenance and cannot be resized')
+                elif (set(plan.selectors) | {plan.remaining_wall}) != set(self.boundaries) or (
+                        plan.remaining_wall in plan.selectors or self.boundaries[plan.remaining_wall].kind != 'wall'
+                        or not all(plan.selectors.values())):
+                    raise ValueError('each role requires explicit selectors except the confirmed remaining wall')
+        elif self.source.kind in ('step', 'cad'):
+            raise ValueError('STEP or CAD source requires a mesh recipe')
         fluid = next(iter(self.materials.values()))
         mixture = isinstance(fluid, Mixture)
+        reacting = self.physics.reactions in ('eddy-dissipation', 'finite-rate-eddy-dissipation')
+        if reacting and (not mixture or not self.physics.energy or not fluid.fluent_database_mixture):
+            raise ValueError('volumetric reactions require a Mixture with fluent_database_mixture and energy enabled')
         if self.physics.turbulent_schmidt is not None and (not mixture or self.physics.turbulence == 'laminar'):
             raise ValueError('turbulent Schmidt requires turbulent species transport')
         if self.physics.enhanced_wall and self.physics.turbulence != 'k-epsilon-realizable':
             raise ValueError('enhanced wall treatment requires realizable k-epsilon')
-        if mixture and (self.physics.energy or self.acceptance.species_balance_rel_tol is None
-                        or len(set(fluid.species)) != len(fluid.species) or not all(fluid.species)):
+        if mixture and (len(set(fluid.species)) != len(fluid.species) or not all(fluid.species)):
+            raise ValueError('mixture requires distinct non-empty species names')
+        if mixture and not reacting and (self.physics.energy or self.acceptance.species_balance_rel_tol is None):
             raise ValueError('isothermal mixture requires distinct species and a species balance tolerance')
+        if self.physics.compressible and fluid.density_law != 'ideal-gas':
+            raise ValueError('compressible flow requires fluid density_law="ideal-gas"')
+        physics_dict = self.physics.model_dump(exclude_none=True)
+        if not self.physics.compressible:
+            physics_dict.pop('compressible', None)
+        if self.physics.time_mode == 'transient':
+            physics_dict.setdefault('transient_formulation', 'second-order-implicit')
         solution = None
         if self.solution:
+            for idx_s, stage in enumerate(self.solution.stages):
+                is_tr_stage = stage.time_step_s is not None
+                if self.physics.time_mode == 'transient' and not is_tr_stage:
+                    raise ValueError(f'solution.stages[{idx_s}]: transient physics requires time_step_s, num_time_steps and max_iter_per_step')
+                if self.physics.time_mode == 'steady' and is_tr_stage:
+                    raise ValueError(f'solution.stages[{idx_s}]: steady physics forbids transient time-step fields')
             if any(s.monitor for s in self.solution.stages) and not all(s.monitor for s in self.solution.stages):
                 raise ValueError('all stages of a monitored solution require a monitor')
             species = fluid.species if mixture else []
             names = equations(self.source.dimension, self.physics.turbulence, self.physics.energy, species)
             solution = self.solution.model_dump(exclude_none=True)
+            if self.physics.turbulence == 'k-epsilon-realizable':
+                final_disc = solution['stages'][-1].setdefault('discretization', {})
+                if final_disc.get('k') == 'first-order-upwind' or final_disc.get('epsilon') == 'first-order-upwind':
+                    raise ValueError('final stage must restore second-order discretization for k and epsilon')
+                final_disc.setdefault('k', 'second-order-upwind')
+                final_disc.setdefault('epsilon', 'second-order-upwind')
             criteria, sources = residual_plan(
                 names, self.solution.residual_criteria,
                 [s.monitor.residual_limits for s in self.solution.stages if s.monitor],
@@ -345,15 +605,15 @@ class SimulationSpec(_Strict):
                     monitor.update(policy_version=3, residual_limits=criteria.copy(), residual_sources=sources.copy())
                     targets = stage.monitor.observables or {
                         name: Observable.model_validate(obs) for name, obs in
-                        suggested_observables(self.boundaries, self.physics.energy, species).items()}
+                        suggested_observables(self.boundaries, self.physics.energy, species, reacting=reacting).items()}
                     monitor['observables'] = {name: obs.model_dump(exclude_none=True) for name, obs in targets.items()}
                     for name, obs in targets.items():
                         bc = self.boundaries.get(obs.role)
-                        if not name or not bc or bc.kind == 'symmetry' or (bc.kind == 'wall' and obs.field != 'heat_rate_w'):
+                        if not name or not bc or bc.kind in ('symmetry', 'axis') or (bc.kind == 'wall' and obs.field != 'heat_rate_w'):
                             raise ValueError('observable requires a named, applicable boundary role')
                         if obs.reference_role is not None:
                             ref = self.boundaries.get(obs.reference_role)
-                            if (obs.field != 'pressure_pa' or not ref or ref.kind in ('wall', 'symmetry')
+                            if (obs.field != 'pressure_pa' or not ref or ref.kind in ('wall', 'symmetry', 'axis')
                                     or obs.reference_role == obs.role):
                                 raise ValueError('pressure difference requires two distinct flow ports')
                         if obs.field in ('temperature_k', 'heat_rate_w') and not self.physics.energy:
@@ -367,22 +627,26 @@ class SimulationSpec(_Strict):
                 raise ValueError('resume requires a paired source and forbids reinitialization')
             if self.physics.operating_pressure_pa is None:
                 raise ValueError('solution requires an operating pressure')
-            if self.source.dimension == 2 and (source['planar_depth_m'] != 1 or source['reference_depth_m'] != 1):
+            if self.source.dimension == 2 and not axisymmetric and (source['planar_depth_m'] != 1 or source['reference_depth_m'] != 1):
                 raise ValueError('solver execution currently supports unit depth only')
-        if self.physics.energy and (fluid.specific_heat_j_kg_k is None or fluid.thermal_conductivity_w_m_k is None
-                                    or (self.acceptance.energy_balance_rel_tol is None and self.acceptance.energy_balance_abs_tol_w is None)):
+        if self.physics.energy and not reacting and (
+                fluid.specific_heat_j_kg_k is None or fluid.thermal_conductivity_w_m_k is None
+                or (self.acceptance.energy_balance_rel_tol is None and self.acceptance.energy_balance_abs_tol_w is None)):
             raise ValueError('energy requires heat capacity, conductivity and energy tolerance')
         if self.acceptance.energy_reference_w is not None and self.acceptance.energy_balance_rel_tol is None:
             raise ValueError('energy_reference_w requires a relative tolerance')
-        if (self.solution and self.physics.energy and self.acceptance.energy_balance_rel_tol is not None
+        if (self.solution and self.physics.energy and not reacting
+                and self.acceptance.energy_balance_rel_tol is not None
                 and self.acceptance.energy_reference_w is None
-                and not any(b.heat_flux_w_m2 for b in self.boundaries.values())):
+                and not any((b.heat_flux_w_m2 or (b.kind == 'wall' and b.temperature_k is not None)) for b in self.boundaries.values())):
             raise ValueError('adiabatic balance requires energy_reference_w or an absolute-only tolerance in W')
         zones, ids, conditions, bindings = set(), set(), {}, {}
         for role, bc in self.boundaries.items():
+            if bc.kind == 'axis' and not axisymmetric:
+                raise ValueError(f'boundaries.{role}: axis boundary requires 2D axisymmetric physics')
             if bc.zone in zones or (bc.zone_id is not None and bc.zone_id in ids):
                 raise ValueError(f'boundaries.{role}: duplicate zone or zone ID')
-            flow = bc.kind not in {'wall', 'symmetry'}
+            flow = bc.kind not in {'wall', 'symmetry', 'axis'}
             if (bc.mass_fractions is not None) != (mixture and flow):
                 raise ValueError(f'boundaries.{role}: specify mass fractions on mixture inlets and outlet backflow only')
             if bc.mass_fractions is not None:
@@ -391,21 +655,22 @@ class SimulationSpec(_Strict):
                         or not math.isclose(math.fsum(y.values()), 1., rel_tol=0., abs_tol=1e-9)):
                     raise ValueError(f'boundaries.{role}: named species fractions must close to unity')
             turbulent = flow and self.physics.turbulence != 'laminar'
-            if (bc.turbulence_intensity is None) != (bc.viscosity_ratio is None) or (
+            has_turb_len = bc.viscosity_ratio is not None or bc.hydraulic_diameter_m is not None
+            if (bc.turbulence_intensity is None) != (not has_turb_len) or (
                     not turbulent and bc.turbulence_intensity is not None):
                 raise ValueError(f'boundaries.{role}: invalid turbulence parameter pair')
-            if bc.temperature_k is not None and not (flow and self.physics.energy):
-                raise ValueError(f'boundaries.{role}: temperature requires a thermal flow port')
+            if bc.temperature_k is not None and not ((flow or bc.kind == 'wall') and self.physics.energy):
+                raise ValueError(f'boundaries.{role}: temperature requires a thermal flow port or wall')
             if self.solution:
                 if self.physics.energy and ((flow and bc.temperature_k is None) or
-                                            (bc.kind == 'wall' and bc.heat_flux_w_m2 is None)):
-                    raise ValueError(f'boundaries.{role}: explicit inlet/backflow temperature or wall heat flux required')
+                                            (bc.kind == 'wall' and bc.heat_flux_w_m2 is None and bc.temperature_k is None)):
+                    raise ValueError(f'boundaries.{role}: explicit inlet/backflow temperature or wall thermal condition required')
                 key = {'velocity-inlet': 'velocity_m_s', 'mass-flow-inlet': 'mass_flow_kg_s',
-                       'pressure-outlet': 'gauge_pressure'}.get(bc.kind)
+                       'pressure-inlet': 'total_pressure', 'pressure-outlet': 'gauge_pressure'}.get(bc.kind)
                 if key and getattr(bc, key) is None:
                     raise ValueError(f'boundaries.{role}.{key} required')
                 if turbulent and bc.turbulence_intensity is None:
-                    raise ValueError(f'boundaries.{role}: turbulence intensity and viscosity ratio required')
+                    raise ValueError(f'boundaries.{role}: turbulence intensity and length/viscosity scale required')
             zones.add(bc.zone)
             ids.add(bc.zone_id)
             if bc.heat_flux_w_m2 is not None and not self.physics.energy:
@@ -413,11 +678,15 @@ class SimulationSpec(_Strict):
             conditions[role] = bc.si(f'boundaries.{role}')
             bindings[role] = {'zone': bc.zone, 'zone_id': bc.zone_id}
         length = self.characteristic_length.length_m('characteristic_length')
+        fluid_dump = fluid.model_dump(exclude_none=True)
+        if not mixture and fluid_dump.get('density_law') == 'constant':
+            fluid_dump.pop('density_law', None)
         return {'schema_version': 2, 'source': source, 'bindings': bindings, 'boundaries': conditions,
-                'regions': self.regions, 'physics': self.physics.model_dump(exclude_none=True),
+                'regions': self.regions, 'physics': physics_dict,
                 'solution': solution,
                 'regime': {'energy': self.physics.energy, 'turbulent': self.physics.turbulence != 'laminar',
-                           'compressible': False}, 'fluid': fluid.model_dump(exclude_none=True),
+                           'compressible': bool(self.physics.compressible), 'reacting': reacting, 'axisymmetric': axisymmetric},
+                'fluid': fluid_dump,
                 'operating_point': {'characteristic_length_m': length},
                 'tolerances': self.acceptance.model_dump(exclude_none=True),
                 'resource_limits': self.resources.model_dump(exclude_none=True),
@@ -447,5 +716,6 @@ def normalize_project(raw: dict) -> tuple[dict, dict]:
         physical.pop('interface_bindings')
     if version in (2, 3):
         physical.pop('figure_style', None)
+        physical.pop('figures', None)
         physical['source'] = {k: v for k, v in spec['source'].items() if k in ('dimension', 'planar_depth_m')}
     return spec, physical

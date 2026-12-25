@@ -1,0 +1,59 @@
+{
+  "case_id": "02-conjugate-heat-transfer",
+  "category": "basic-flow-heat-mixing",
+  "title": "Louvered Fin-Tube Conjugate Heat Transfer (Official 1:1 L2→L3 Periodic 14-Region CHT)",
+  "fluent_version": "24.2 SP0",
+  "route": "regional_solve",
+  "flux_audit_verdict": "EVIDENCE-COMPLETE",
+  "official_cad_l2_to_l3": {
+    "source_cad": "cht_fin_htc_new.scdoc",
+    "l2_run_id": "cht-official-l2-01",
+    "l2_tx_id": "tx-be886861",
+    "l2_cell_count": 452614,
+    "l2_cell_types": [7],
+    "l2_regions": 14,
+    "l2_periodic_pairs": 9,
+    "l2_periodic_z_translation_m": -0.0023,
+    "l2_nci_interfaces": 35,
+    "l2_min_orthogonal_quality": 0.07270333751742529,
+    "l2_max_skewness_orthoskew": 0.9272966624825747,
+    "l2_max_aspect_ratio": 149.4294262696351,
+    "l2_audit_verdict": "EVIDENCE-COMPLETE",
+    "l3_run_id": "cht-official-l3-01",
+    "l3_tx_id": "tx-4f84a195",
+    "cores": 2,
+    "iterations_executed": 250,
+    "elapsed_s": 1212.03,
+    "residuals_final": {
+      "continuity": 0.00019069,
+      "x-velocity": 5.8055e-07,
+      "y-velocity": 1.08e-06,
+      "z-velocity": 3.6106e-07,
+      "energy": 5.6739e-10
+    },
+    "residual_failures": {},
+    "balance_failures": {},
+    "all_monitored_observables_stable": true,
+    "flux_audit_verdict": "EVIDENCE-COMPLETE",
+    "conservation": {
+      "mass_balance_rel_err": 1.5723961248613308e-06,
+      "global_energy_rel_err": 3.138447508139741e-05,
+      "global_energy_net_w": 0.00015692237540698706,
+      "conformal_interface_rel_imbalance_max": 4.7609648179403055e-08,
+      "conformal_interface_jump_error_k_max": 5.684341886080802e-14
+    },
+    "observables": {
+      "avg_pressure_drop_pa": 401.0891715496379,
+      "outlet_temp_k": 316.0913800121154,
+      "max_vel_louvers4_m_s": 17.03343225311381,
+      "tube1_heat_duty_w": 3.131248031168931,
+      "tube2_heat_duty_w": 2.474336389824792,
+      "total_heat_duty_w": 5.605584420993723,
+      "tube1_peak_temp_k": 320.1804485192375,
+      "tube2_peak_temp_k": 326.7711071488014
+    }
+  },
+  "figures": [
+    "assets/cht_official_louvered_fin.png"
+  ]
+}

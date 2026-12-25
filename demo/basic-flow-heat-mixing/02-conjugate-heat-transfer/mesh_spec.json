@@ -1,0 +1,466 @@
+{
+  "schema_version": 3,
+  "execution": "regional_setup",
+  "mesh_profile": "ftm-dirty-geometry",
+  "project_slug": "pyfluent-02-cht-mesh",
+  "title": "PyFluent 02 — Official cht_fin_htc_new.scdoc L2 Periodic Watertight Meshing",
+  "source": {
+    "kind": "cad",
+    "rel_path": "inputs/geometry/cht_fin_htc_new.scdoc",
+    "sha256": "0000000000000000000000000000000000000000000000000000000000000000",
+    "dimension": 3,
+    "coord_unit": "m"
+  },
+  "mesh": {
+    "method": "fluent-watertight-polyhexcore",
+    "profile": "ftm-dirty-geometry",
+    "workflow_type": "Watertight Geometry",
+    "max_cells": 2000000,
+    "auto_mesh_interfaces": true,
+    "slit_solid_interiors": true,
+    "periodic_boundaries": [
+      {
+        "type": "translational",
+        "method": "semi-auto",
+        "zones": [
+          "periodic-1-high",
+          "periodic-2-high",
+          "periodic-3-high",
+          "periodic-4-high"
+        ],
+        "offset": [
+          0.0,
+          0.0,
+          -2.3
+        ],
+        "after_task": "Create Regions"
+      },
+      {
+        "type": "translational",
+        "method": "semi-auto",
+        "zones": [
+          "periodic-5*"
+        ],
+        "offset": [
+          0.0,
+          0.0,
+          -2.3
+        ],
+        "after_task": "Create Regions"
+      },
+      {
+        "type": "translational",
+        "method": "semi-auto",
+        "zones": [
+          "periodic-6-high"
+        ],
+        "offset": [
+          0.0,
+          0.0,
+          -2.3
+        ],
+        "after_task": "Create Regions"
+      },
+      {
+        "type": "translational",
+        "method": "semi-auto",
+        "zones": [
+          "periodic-7-high"
+        ],
+        "offset": [
+          0.0,
+          0.0,
+          -2.3
+        ],
+        "after_task": "Create Regions"
+      }
+    ],
+    "workflow_tasks": [
+      {
+        "task": "Import Geometry",
+        "args": {
+          "FileName": "$SOURCE_PATH"
+        }
+      },
+      {
+        "task": "Add Local Sizing"
+      },
+      {
+        "task": "Generate the Surface Mesh",
+        "args": {
+          "CFDSurfaceMeshControls": {
+            "MinSize": 0.3,
+            "MaxSize": 1.0,
+            "ScopeProximityTo": "faces"
+          }
+        }
+      },
+      {
+        "task": "Describe Geometry",
+        "update_child_tasks_before": true,
+        "args": {
+          "CappingRequired": "No",
+          "InvokeShareTopology": "No",
+          "NonConformal": "Yes",
+          "SetupType": "The geometry consists of both fluid and solid regions and/or voids"
+        }
+      },
+      {
+        "task": "Update Boundaries",
+        "args": {
+          "BoundaryLabelList": [
+            "interface-out-solid-a",
+            "interface-out-high-a",
+            "interface-out-low-a",
+            "interface-4-solid-sweep",
+            "interface-4-high-sweep",
+            "interface-4-low-sweep",
+            "interface-3-solid-sweep",
+            "interface-3-high-sweep",
+            "interface-3-low-sweep",
+            "interface-2-solid-sweep",
+            "interface-2-high-sweep",
+            "interface-2-low-sweep",
+            "interface-1-solid-sweep",
+            "interface-1-high-sweep",
+            "interface-1-low-sweep",
+            "interface-solid-in-a",
+            "interface-in-high-a",
+            "interface-in-low-a",
+            "interface-tube-2-solid-a",
+            "interface-tube-2-high-a",
+            "interface-tube-2-low-a",
+            "interface-tube-1-solid-a",
+            "interface-tube-1-high-a",
+            "interface-tube-1-low-a",
+            "interface-4-fluid-high-tet",
+            "interface-4-fluid-low-tet",
+            "interface-3-fluid-low-tet",
+            "interface-3-fluid-high-tet",
+            "interface-2-fluid-high-tet",
+            "interface-2-fluid-low-tet",
+            "interface-1-fluid-high-tet",
+            "interface-1-fluid-low-tet",
+            "interface-1-solid-tet-4",
+            "interface-1-solid-tet-3",
+            "interface-1-solid-tet-2",
+            "interface-1-solid-tet-1"
+          ],
+          "BoundaryLabelTypeList": [
+            "interface",
+            "interface",
+            "interface",
+            "interface",
+            "interface",
+            "interface",
+            "interface",
+            "interface",
+            "interface",
+            "interface",
+            "interface",
+            "interface",
+            "interface",
+            "interface",
+            "interface",
+            "interface",
+            "interface",
+            "interface",
+            "interface",
+            "interface",
+            "interface",
+            "interface",
+            "interface",
+            "interface",
+            "interface",
+            "interface",
+            "interface",
+            "interface",
+            "interface",
+            "interface",
+            "interface",
+            "interface",
+            "interface",
+            "interface",
+            "interface",
+            "interface"
+          ],
+          "OldBoundaryLabelList": [
+            "interface-out-solid-a",
+            "interface-out-high-a",
+            "interface-out-low-a",
+            "interface-4-solid-sweep",
+            "interface-4-high-sweep",
+            "interface-4-low-sweep",
+            "interface-3-solid-sweep",
+            "interface-3-high-sweep",
+            "interface-3-low-sweep",
+            "interface-2-solid-sweep",
+            "interface-2-high-sweep",
+            "interface-2-low-sweep",
+            "interface-1-solid-sweep",
+            "interface-1-high-sweep",
+            "interface-1-low-sweep",
+            "interface-solid-in-a",
+            "interface-in-high-a",
+            "interface-in-low-a",
+            "interface-tube-2-solid-a",
+            "interface-tube-2-high-a",
+            "interface-tube-2-low-a",
+            "interface-tube-1-solid-a",
+            "interface-tube-1-high-a",
+            "interface-tube-1-low-a",
+            "interface-4-fluid-high-tet",
+            "interface-4-fluid-low-tet",
+            "interface-3-fluid-low-tet",
+            "interface-3-fluid-high-tet",
+            "interface-2-fluid-high-tet",
+            "interface-2-fluid-low-tet",
+            "interface-1-fluid-high-tet",
+            "interface-1-fluid-low-tet",
+            "interface-1-solid-tet-4",
+            "interface-1-solid-tet-3",
+            "interface-1-solid-tet-2",
+            "interface-1-solid-tet-1"
+          ],
+          "OldBoundaryLabelTypeList": [
+            "wall",
+            "wall",
+            "wall",
+            "wall",
+            "wall",
+            "wall",
+            "wall",
+            "wall",
+            "wall",
+            "wall",
+            "wall",
+            "wall",
+            "wall",
+            "wall",
+            "wall",
+            "wall",
+            "wall",
+            "wall",
+            "wall",
+            "wall",
+            "wall",
+            "wall",
+            "wall",
+            "wall",
+            "wall",
+            "wall",
+            "wall",
+            "wall",
+            "wall",
+            "wall",
+            "wall",
+            "wall",
+            "wall",
+            "wall",
+            "wall",
+            "wall"
+          ],
+          "OldLabelZoneList": [
+            "interface-out-solid-a",
+            "interface-out-high-a",
+            "interface-out-low-a",
+            "interface-4-solid-sweep",
+            "interface-4-high-sweep",
+            "interface-4-low-sweep",
+            "interface-3-solid-sweep",
+            "interface-3-high-sweep",
+            "interface-3-low-sweep",
+            "interface-2-solid-sweep",
+            "interface-2-high-sweep",
+            "interface-2-low-sweep",
+            "interface-1-solid-sweep",
+            "interface-1-high-sweep",
+            "interface-1-low-sweep",
+            "interface-solid-in-a",
+            "interface-in-high-a",
+            "interface-in-low-a",
+            "interface-tube-2-solid-a.2",
+            "interface-tube-2-solid-a.1",
+            "interface-tube-2-solid-a",
+            "interface-tube-2-high-a.2",
+            "interface-tube-2-high-a.1",
+            "interface-tube-2-high-a",
+            "interface-tube-2-low-a.2",
+            "interface-tube-2-low-a.1",
+            "interface-tube-2-low-a",
+            "interface-tube-1-solid-a.2",
+            "interface-tube-1-solid-a.1",
+            "interface-tube-1-solid-a",
+            "interface-tube-1-high-a.2",
+            "interface-tube-1-high-a.1",
+            "interface-tube-1-high-a",
+            "interface-tube-1-low-a.2",
+            "interface-tube-1-low-a.1",
+            "interface-tube-1-low-a",
+            "interface-4-fluid-high-tet",
+            "interface-4-fluid-low-tet",
+            "interface-3-fluid-low-tet",
+            "interface-3-fluid-high-tet",
+            "interface-2-fluid-high-tet",
+            "interface-2-fluid-low-tet",
+            "interface-1-fluid-high-tet",
+            "interface-1-fluid-low-tet",
+            "interface-1-solid-tet-4",
+            "interface-1-solid-tet-3",
+            "interface-1-solid-tet-2",
+            "interface-1-solid-tet-1"
+          ]
+        }
+      },
+      {
+        "task": "Create Regions"
+      },
+      {
+        "task": "Update Regions"
+      },
+      {
+        "task": "Add Boundary Layers",
+        "add_child": true,
+        "child_name": "smooth-transition_1",
+        "child_args": {
+          "BLControlName": "smooth-transition_1",
+          "BlLabelList": "wall*",
+          "CompleteBlLabelList": [
+            "wall-fluid-sweep-fin-solid-sweep-fin",
+            "wall-fluid-tet-1-solid-tet-1",
+            "wall-fluid-tet-2-solid-tet-2",
+            "wall-fluid-tet-3-solid-tet-3",
+            "wall-fluid-tet-4-solid-tet-4"
+          ],
+          "FaceScope": {
+            "GrowOn": "selected-labels"
+          },
+          "OffsetMethodType": "aspect-ratio"
+        }
+      },
+      {
+        "task": "Generate the Volume Mesh"
+      },
+      {
+        "task": "Generate the Volume Mesh",
+        "insert_next_task": "ImproveVolumeMesh",
+        "execute": false
+      },
+      {
+        "task": "Improve Volume Mesh",
+        "args": {
+          "CellQualityLimit": 0.05,
+          "VMImprovePreferences": {
+            "ShowVMImprovePreferences": false,
+            "VIQualityIterations": 5,
+            "VIQualityMinAngle": 0,
+            "VIgnoreFeature": "yes"
+          }
+        }
+      }
+    ]
+  },
+  "physics": {
+    "time_mode": "steady",
+    "solver": "pressure-based",
+    "energy": true,
+    "turbulence": "laminar",
+    "operating_pressure_pa": 101325.0
+  },
+  "materials": {
+    "air": {
+      "kind": "fluid",
+      "name": "air",
+      "density_kg_m3": 1.2,
+      "viscosity_pa_s": 1.5e-05,
+      "thermal_conductivity_w_m_k": 0.026,
+      "specific_heat_j_kg_k": 1006.0
+    },
+    "copper": {
+      "kind": "solid",
+      "name": "copper",
+      "density_kg_m3": 8978.0,
+      "thermal_conductivity_w_m_k": 340.0,
+      "specific_heat_j_kg_k": 381.0
+    }
+  },
+  "regions": {
+    "fluid_in": {
+      "kind": "fluid",
+      "material": "air",
+      "zone": "fluid-in"
+    },
+    "fluid_out": {
+      "kind": "fluid",
+      "material": "air",
+      "zone": "fluid-out"
+    },
+    "solid_tube_1": {
+      "kind": "solid",
+      "material": "copper",
+      "zone": "solid-tube-1"
+    },
+    "solid_tube_2": {
+      "kind": "solid",
+      "material": "copper",
+      "zone": "solid-tube-2"
+    }
+  },
+  "interfaces": {},
+  "boundaries": {
+    "inlet": {
+      "kind": "velocity-inlet",
+      "region": "fluid_in",
+      "zone": "inlet",
+      "velocity_m_s": 4.0,
+      "temperature_k": 293.15
+    },
+    "outlet": {
+      "kind": "pressure-outlet",
+      "region": "fluid_out",
+      "zone": "outlet",
+      "gauge_pressure": {
+        "value": 0.0,
+        "unit": "Pa",
+        "origin": "official CHT",
+        "confirmed": true
+      },
+      "temperature_k": 293.15
+    },
+    "tube_1_inner": {
+      "kind": "wall",
+      "region": "solid_tube_1",
+      "zone": "wall-inner-tube-1",
+      "heat_transfer_coefficient_w_m2_k": 1050.0,
+      "ambient_temperature_k": 353.15
+    },
+    "tube_2_inner": {
+      "kind": "wall",
+      "region": "solid_tube_2",
+      "zone": "wall-inner-tube-2",
+      "heat_transfer_coefficient_w_m2_k": 1050.0,
+      "ambient_temperature_k": 353.15
+    }
+  },
+  "sources": {},
+  "metrics": {},
+  "characteristic_length": {
+    "value": 0.0023,
+    "unit": "m",
+    "origin": "fin pitch",
+    "confirmed": true
+  },
+  "acceptance": {
+    "mass_balance_rel_tol": 0.002,
+    "energy_balance_rel_tol": 0.01,
+    "energy_reference_w": 5.0
+  },
+  "resources": {
+    "max_cores": 2,
+    "max_ram_gb": 4.0,
+    "max_wall_seconds": 1200,
+    "min_free_disk_gb": 2.0
+  },
+  "confirmed": true,
+  "origin": "Official PyFluent conjugate_heat_transfer (cht_fin_htc_new.scdoc L2 periodic Watertight)"
+}

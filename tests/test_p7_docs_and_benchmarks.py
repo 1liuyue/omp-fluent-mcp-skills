@@ -38,14 +38,22 @@ class TestP7DocsPromptsAndBenchmarks(unittest.TestCase):
         self.assertTrue(cfg["policy"]["require_heterogeneous_final_review"])
 
     def test_each_scenario_link_leads_to_a_self_contained_prompt(self) -> None:
-        prompts = (ROOT / "docs/prompts/README.md").read_text(encoding="utf-8")
-        links = re.findall(r"^\| \[.*?\]\(#([\w-]+)\)", prompts, re.M)
-        self.assertTrue(links)
-        sections = re.split(r'^<a id="([\w-]+)"></a>', prompts, flags=re.M)
-        self.assertCountEqual(links, sections[1::2])
-        for anchor, section in zip(sections[1::2], sections[2::2], strict=True):
-            with self.subTest(scenario=anchor):
-                blocks = re.findall(r"^```text\n(.*?)^```$", section, re.M | re.S)
+        prompts_dir = ROOT / "docs/prompts"
+        index = (prompts_dir / "README.md").read_text(encoding="utf-8")
+        links = re.findall(r"^\| \[.*?\]\(([\w.-]+\.md)#([\w-]+)\)", index, re.M)
+        self.assertGreaterEqual(len(links), 10)
+        page_cache: dict[str, dict[str, str]] = {}
+        for filename, anchor in links:
+            if filename not in page_cache:
+                text = (prompts_dir / filename).read_text(encoding="utf-8")
+                parts = re.split(r'^<a id="([\w-]+)"></a>', text, flags=re.M)
+                page_cache[filename] = {
+                    a: body.split("\n---\n", 1)[0]
+                    for a, body in zip(parts[1::2], parts[2::2], strict=True)
+                }
+            with self.subTest(target=f"{filename}#{anchor}"):
+                self.assertIn(anchor, page_cache[filename])
+                blocks = re.findall(r"^```text\n(.*?)^```$", page_cache[filename][anchor], re.M | re.S)
                 self.assertEqual(len(blocks), 1)
                 self.assertRegex(blocks[0], r"【[^【】\n]+】")
                 self.assertNotRegex(blocks[0], r"(?:见|沿用|同)上一(?:条|份|个)")

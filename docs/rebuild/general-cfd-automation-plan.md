@@ -1,5 +1,7 @@
 # OMP Fluent 通用自动仿真改进实施方案
 
+> **历史设计归档说明**：文内提及的旧 `demo/tier-b/` 已在后续 PyFluent 6 官方案例迁移中退役，现行演示与实机基准见 [demo/README.md](../../demo/README.md)。
+
 状态：设计提案，未实施、未实机验收。基线为 [v4.2 重构蓝图](rebuild-v3-optimal-plan.md)、[工具面契约](../architecture/tool-surface-contract.md)和[存储与事务契约](../architecture/storage-and-saga.md)。本文用 M0–M5 标识新里程碑，避免与原 P0–P8 或 `walk-m0` 混淆。新增字段、模块、命令选项和阈值均为拟议内容。
 
 ## 1. 交付目标与取舍

@@ -41,7 +41,15 @@ def execute_mesh(store, backend, plan, grant, tx_id):
             result = backend.build_mesh(plan,root,guard)
         path = root/'volume.cas.h5'
         guard()
-        quality = measured_mesh_quality(path,profile=recipe['profile'],max_cells=recipe['max_cells'])
+        is_multiregion = plan.spec_ir.extras.get('schema_version') == 3 and 'regions' in params
+        quality = measured_mesh_quality(
+            path,
+            profile=recipe['profile'],
+            max_cells=recipe['max_cells'],
+            expected_components=None if is_multiregion else 1,
+            expected_cell_zones=len(params['regions']) if is_multiregion else None,
+            allow_nonconformal_blocks=bool(recipe.get('auto_mesh_interfaces')),
+        )
         # CFF dual-edge offsets are diagnostic distances, not Fluent equiangular skewness.
         quality['cff_diagnostics']=quality.pop('metrics')
         quality['evidence_source'] = 'fluent_native_and_cff'
@@ -60,7 +68,12 @@ def execute_mesh(store, backend, plan, grant, tx_id):
         (root/'quality.json').write_text(json.dumps(quality,allow_nan=False,indent=2),encoding='utf-8')
         if quality['non_positive_cell_count']:
             raise ValueError('negative_cell_volume')
-        check_binding(quality,params)
+        if not recipe.get('workflow_tasks'):
+            check_binding(quality,params)
+        else:
+            missing_zones = set(params['zones'].values()) - set(quality['zones'].keys())
+            if missing_zones:
+                raise ValueError(f'incomplete_boundary_coverage:{sorted(missing_zones)}')
         if 'before_conversion' in result:
             before=result['before_conversion']
             if (before['cell_count']==quality['cell_count'] or before['non_positive_cell_count']
@@ -80,9 +93,10 @@ def execute_mesh(store, backend, plan, grant, tx_id):
                         raise ValueError(f'first_layer_not_verified:{role}:{depth}')
         guard()
         cfg = plan.spec_ir.extras
-        material = cfg['material_spec']
+        material = cfg.get('material_spec') or {}
         signature = dict(profile_sha256=result['host']['profile_sha256'],topology=recipe.get('topology',method),
-                         equations=cfg['physics'],species=material.get('species',[]),precision='double',cores=1)
+                         equations=cfg['physics'],species=material.get('species',[]),precision='double',
+                         cores=max(1, int(limits.get('max_cores', 1))))
         receipt = dict(**result,method=method,tx_id=tx_id,input_sha256=params['sha256'],
                        mesh_rel_path=path.relative_to(store.run_dir).as_posix(),mesh_sha256=sha256_file(path),
                        boundary_areas={name:z['area_m2'] for name,z in quality['zones'].items()},

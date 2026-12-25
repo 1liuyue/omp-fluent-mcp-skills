@@ -240,24 +240,55 @@ def face_topology(mesh):
             or not np.isfinite(points).all() or min(total, count) < 1):
         raise ValueError('Invalid mesh coordinates')
     zones = zone_ranges(mesh)
+    nci = nci_zones(mesh, zones)
+    topo = mesh['faces/zoneTopology']
     interior = np.zeros(total, dtype=bool)
-    for span, active in zones.values():
-        interior[span] = active
-    owners = _adjacency(mesh['faces/c0'], total, count, True)
+    if 'c0' in topo and 'zoneType' in topo:
+        names = topo['name'].asstr()[0].split(';')
+        c0_ids = topo['c0'][:]
+        c1_ids = topo['c1'][:]
+        ztypes = topo['zoneType'][:]
+        shadow_ids = topo['shadowZoneId'][:] if 'shadowZoneId' in topo else np.zeros(len(names), dtype=np.int64)
+        has_owner = np.zeros(total, dtype=bool)
+        for name, c0_zone, c1_zone, ztype, sh_id in zip(names, c0_ids, c1_ids, ztypes, shadow_ids, strict=True):
+            span, active_c1 = zones[name]
+            if int(c0_zone) == 0:
+                # Fluent FTM/meshing switch_to_solver retains dead CAD face zones (zoneType=40, c0=0, c1=0).
+                if int(c1_zone) != 0 or int(ztype) != 40:
+                    raise ValueError('Missing or extraneous adjacency')
+                continue
+            has_owner[span] = True
+            # In Fluent CFF HDF5, faces/c1 is populated iff c1 != 0 and shadowZoneId == 0.
+            # Coupled walls (conformal or NCI) and periodic/shadow zones (shadowZoneId != 0) omit faces/c1.
+            interior[span] = active_c1 and int(sh_id) == 0
+    else:
+        has_owner = True
+        for name, (span, active_c1) in zones.items():
+            interior[span] = False if name in nci else active_c1
+    owners = _adjacency(mesh['faces/c0'], total, count, has_owner)
     others = _adjacency(mesh.get('faces/c1', {}), total, count, interior)
-    if (owners == others).any():
+    nci_mask = np.zeros(total, dtype=bool)
+    for name in nci:
+        span = zones[name][0]
+        nci_mask[span] = True
+        owners[span] = -1
+        others[span] = -1
+    if ((owners >= 0) & (owners == others)).any():
         raise ValueError('Self-adjacent face')
     faces = []
     for lo, hi, shard in _spans(mesh['faces/nodes'], total):
         sizes, ids = shard['nnodes'][:], shard['nodes'][:]
+        active_sizes = sizes[~nci_mask[lo:hi]]
         if (lo != len(faces) or sizes.shape != (hi-lo,) or sizes.dtype.kind not in 'iu' or ids.dtype.kind not in 'iu'
-                or sizes.min() < dim or (dim == 2 and sizes.max() != 2) or ids.shape != (int(sizes.sum()),)
-                or ids.min() < 1 or ids.max() > len(points)):
+                or (active_sizes.size and active_sizes.min() < dim)
+                or (dim == 2 and active_sizes.size and active_sizes.max() != 2)
+                or ids.shape != (int(sizes.sum()),)
+                or (ids.size and (ids.min() < 1 or ids.max() > len(points)))):
             raise ValueError('Incomplete face connectivity')
         faces.extend(np.split(ids.astype(np.int64)-1, np.cumsum(sizes[:-1], dtype=np.int64)))
     if len(faces) != total:
         raise ValueError('Missing face shard')
-    if any(len(set(face)) != len(face) for face in faces):
+    if any(len(set(face)) != len(face) for i, face in enumerate(faces) if not nci_mask[i]):
         raise ValueError('Repeated face vertex')
     return points,faces,zones,owners,others
 
@@ -267,6 +298,8 @@ def connectivity(mesh):
     dim = points.shape[1]
     cells = [[] for _ in range(_scalar(mesh.attrs['cellCount']))]
     for face, owner, other in zip(faces, owners, others, strict=True):
+        if owner < 0:
+            continue
         loop = face.tolist()
         cells[owner].append(loop[::-1] if dim == 3 else loop)
         if other >= 0:

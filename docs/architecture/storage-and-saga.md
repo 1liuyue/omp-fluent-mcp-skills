@@ -53,7 +53,7 @@ Fluent gRPC 位于 SQLite 事务边界之外，**不存在跨进程 ACID**。写
 - `solution.residual_criteria` 可覆盖单个方程。兼容输入 `stage.monitor.residual_limits` 需要覆盖所有方程，各阶段和求解器的显式值必须一致。新冻结时记录 `policy_version=3`、`residual_sources` 和相同的阈值副本。版本 2 保持原恢复判定，无版本历史监控按旧取严规则复核，不重写快照。
 - `batch_iterations=10`、`window=2`、`min_span_iterations=50`、`consecutive=3`。按实际迭代号保留至少两窗样本，并向前扩展到最短跨度。按采样数平分，奇数时后窗多一个。端口流率默认 `absolute_tol_kg_s=1e-10`、`relative_tol=0.001`。`max_sample_age_s=60`。设置改变、阶段切换、恢复或断点重启时从新样本开始。研究目标可另行阻止停算。
 - `solve_job.latest` 及已提交的 `batches[]` 保留 `reasons`、`span_iterations`、`consecutive`、`residual_failures`、`balance_failures`，窗口就绪后有 `stability`。最终重载核对目标量与守恒。验收按原规格回放决策，新记录额外比对稳定性数值。详见[用户指南](../usage/convergence.md)。
-- 策略 v3 单独维护逐方程趋势窗，最少 `max(6, 2 × window)` 批且满足实际跨度。`diagnosis.evidence` 中 `residual:` 项使用残差与阈值之比，工程量使用自身单位。`flux_audit` 重算并比对诊断，记忆内容不参与数值判断。详见[诊断规则与验证](../../demo/convergence-diagnostics.md)。
+- 策略 v3 单独维护逐方程趋势窗，最少 `max(6, 2 × window)` 批且满足实际跨度。`diagnosis.evidence` 中 `residual:` 项使用残差与阈值之比，工程量使用自身单位。`flux_audit` 重算并比对诊断，记忆内容不参与数值判断。详见[PyFluent 演示中心](../../demo/README.md)。
 - `solve_monitor.diagnosis` 汇总最后的决策、信号和来源。`worker_sample` 取后台作业最近一次采样，中断或阻塞状态优先于该采样的停止决定，另查作业时效。`last_committed` 取已提交记录的末批。无诊断为 `unknown`。`diagnostic_memory.onset` 随采样入账，`memory_query(mode="history")` 仅展示新信号组合的摘要回执。阶段推荐附加 `memory.convergence`，受项目范围和覆盖规则约束。
 - 热流工况显式给端口 `temperature_k`、壁面 `heat_flux_w_m2`。零注入组分只有预先指定 `species_absolute_tol_kg_s` 才可按绝对量判定。`resources` 支持 `max_wall_seconds` 和 `min_free_disk_gb`。恢复只在已实测的松弛操作、`recover` 授权和冻结单变量序列同时具备时开放。
 
@@ -65,7 +65,7 @@ Fluent gRPC 位于 SQLite 事务边界之外，**不存在跨进程 ACID**。写
 
 ### 受控三维网格
 
-`api_discover(path="simulation_spec")` 查看完整字段。先登记输入、确认单一流体域与 SI 物理量，设定 `resources.max_wall_seconds`、`min_free_disk_gb`、内存和核数，再创建 Run。各路线均设置 `mesh.method`、`profile`、`max_cells`。新建算例见 `demo/m3_runs.py`。
+`api_discover(path="simulation_spec")` 查看完整字段。先登记输入、确认单一流体域与 SI 物理量，设定 `resources.max_wall_seconds`、`min_free_disk_gb`、内存和核数，再创建 Run。各路线均设置 `mesh.method`、`profile`、`max_cells`。新建算例见 `demo/run_pyfluent_demos.py`。
 
 - STEP：`source.kind=step`，`coord_unit` 与文件声明一致。配置 FreeCADCmd。`selectors` 是角色到面选择器数组的映射，按 CAD 全局 SI 坐标选面，曲面需明确 `surface` 或 `id`。`remaining_wall` 必须显式指定，所有未选面归该壁。多面角色合为一个区，只施加一次流量。歧义、重复或端口面积/质心/法向不符时阻断。`tolerance` 为相对几何误差；`min_size_m`、`max_size_m`、`first_height_m` 均用米，另设 `layers`、`growth`。`mesh-layers <json>` 根据流动量级估算首层并检查两侧层厚是否挤占 `gap_m`；平行面间隙只是候选，不是曲面最小距离证明。
 - `fluent-watertight-polyhexcore` 采用 SP0 表面分区，按包围盒和面积匹配，保留分开的端口。`gmsh-hxt-bl-poly` 需安装 `meshing` 依赖，支持简单平面端盖、法向棱柱和 HXT；离线生成后需 Fluent 转多面体，前后核验各区面积与体积。`external-mesh-import` 采用米制 Fluent 网格，要求声明 `producer_tool`、`topology`（`hex`、`tet`、`prism`、`poly`、`mixed`），不需要生成参数。
@@ -80,7 +80,7 @@ PyVista、ParaView `--batch`、DPF、Gmsh 等重型/外部任务统一经 `Async
 
 ## 5. 多工况与网格研究
 
-`omp-fluent study create <project> --plan <json>` 读取已有监控策略的稳态 v2 基准。计划格式见 [公开示例](../../demo/m4_study.json)。`variables` 指定边界角色、既有 SI 字段及上下界；`points` 是允许组合的完整清单，不做隐式笛卡尔积。`scale` 同比缩放 STEP 全局尺寸、首层和局部目标尺寸，保持几何、层数及局部区域不变。非 STEP 只允许 1。核秒预算按各点最大核数 × 每阶段时限 ×（求解 + 是否划网格）预留，不足时整组拒绝。已冻结的同名研究不能改计划。
+`omp-fluent study create <project> --plan <json>` 读取已有监控策略的稳态 v2 基准。计划格式见 [公开示例](../../demo/basic-flow-heat-mixing/03-parametric-static-mixer/study_plan.json)。`variables` 指定边界角色、既有 SI 字段及上下界；`points` 是允许组合的完整清单，不做隐式笛卡尔积。`scale` 同比缩放 STEP 全局尺寸、首层和局部目标尺寸，保持几何、层数及局部区域不变。非 STEP 只允许 1。核秒预算按各点最大核数 × 每阶段时限 ×（求解 + 是否划网格）预留，不足时整组拒绝。已冻结的同名研究不能改计划。
 
 - 以下 `<control>` 是创建结果中的控制 Run 路径。`study propose <control> [--point NAME]` 只发起提案；操作者按 Run 独立执行 `omp-fluent grant approve <run> --nonce <nonce> --grantor <operator> --require-tty`。控制 Run 的 `deliver` 单独申请。`warm_from` 只能指向在先、同尺度、已完成且证据完整的冷启动点；先完成父点再申请子授权。热启动读取父终产对，核对设置后只改变指定边界，不重新初始化，不自动退回冷启动。
 - `study run <control> [--point NAME]` 串行调用网格事务和隔离 Worker。重复调用跳过已完成点；`--resume` 显式续接已对账的 `resumable`，或对尚无任何求解事务的准入失败重新核验后排队。失败或待授权点保留在分母，退出码 2 表示未全部完成。变更设计或重试失败的网格要另立研究。
@@ -94,7 +94,7 @@ PyVista、ParaView `--batch`、DPF、Gmsh 等重型/外部任务统一经 `Async
 `study preview <project> --plan <json>` 只读列出冻结矩阵、摘要和预留核秒。`study create` 之后按上面的流程逐点授权。两种研究分开建：
 
 - **自适应**：设 `adaptive_mesh: true`，STEP 下给至少三个同一工况、不同 `scale` 的冷启动候选。湍流必须冻结 `first_height_limit_m`（允许的首层几何高度，不是实测 y⁺）。用 `study run <control>` 整组调度。从最粗网格开始，按实测 `h=(V/N)^(1/3)` 对尺寸倍率的响应预测下一档，优先选接近目标的更细候选。仅 `h` 之比达到 `min_ratio` 才接纳；未达到就消耗该候选，跳档但不修改计划。选够三套后才求解，缺额报 `candidate_budget_exhausted`。`mesh_selection` 保留试探顺序、预测和实测值，未选点不冒充已完成。已证实回滚的质量/首层拒绝或启动前内存准入拒绝可排除该候选；每次新启动独立检查资源，其他异常停机。近壁 y⁺ 仍须求解后核验。
-- **筛选**：固定已登记网格，用 `sampling` 替代 `points`，见 [公开样例](../../demo/m5_sampling.json)。`method` 为 `lhs` 或 `sobol`（后者 `count` 为 2 的整数次幂）；按变量名排序、固定 `seed` 仅抽一次，保留原序号、SciPy 版本和筛除理由。每条输入约束为 `Σ coefficients[k] × x[k] ≤ upper`，按 SI 填写。拒绝后不补抽，剩余样本不保证原分层性质。仅入选点预留核秒。
+- **筛选**：固定已登记网格，用 `sampling` 替代 `points`，见 [公开样例](../../demo/basic-flow-heat-mixing/03-parametric-static-mixer/sampling_plan.json)。`method` 为 `lhs` 或 `sobol`（后者 `count` 为 2 的整数次幂）；按变量名排序、固定 `seed` 仅抽一次，保留原序号、SciPy 版本和筛除理由。每条输入约束为 `Σ coefficients[k] × x[k] ≤ upper`，按 SI 填写。拒绝后不补抽，剩余样本不保证原分层性质。仅入选点预留核秒。
 - `sampling.goals` 按目标名指定 `direction: min|max` 和可选的 `lower`、`upper`。`study report` 的 `screening` 仅比较相同配置、联合通过、窗口稳定且满足输出约束的实算值；失败、未完成和越限点不消失。`observed_pareto` 是已观测非支配集，不是全局最优或可交付的推荐；优化前需网格无关性和守恒基准，最终候选须独立高精度复算。
 
 ## 双频检查、对照与持续负载

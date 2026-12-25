@@ -1,6 +1,6 @@
 # 使用指南（自然语言全流程操作手册）
 
-[中文首页](../../README.zh-CN.md) · [安装指南](../getting-started/README.md) · [通用 Prompt 库](../prompts/README.md) · [记忆库](../../memory/README.md) · [Demo 演示](../../demo/README.md) · [Skills 技能](../skills/README.md)
+[首页](../../README.md) · [安装指南](../getting-started/README.md) · [通用 Prompt 库](../prompts/README.md) · [记忆库](../../memory/README.md) · [Demo 演示](../../demo/README.md) · [Skills 技能](../skills/README.md)
 
 在 OMP Fluent 里，你不需要学习 PyFluent 编程，也不用背诵 Fluent 菜单路径。**所有常规操作都由你用自然语言向 AI 提出要求，AI 负责读文件、算量级、写配置、跑工具和整理证据；你只负责在 3 个关键节点拍板。**
 
@@ -36,4 +36,4 @@ flowchart LR
 | **写入与求解授权** | 预览将要执行的全部操作，列出本次 Run 编号、所需权限和资源上限，并为你准备好独立终端的批准命令。 | **在独立终端亲自核对并批准授权**。聊天窗口里说“同意”不会激活授权；也不要把审批令牌或密钥发进聊天。 |
 | **结果验收与签核** | 独立重载终解复算指标、检查守恒与图件质量、将机械证据推进至 `EVIDENCE-COMPLETE`。 | 判断证据是否足以支撑你的工程或论文结论，并最终签发 `Physical PASS`。 |
 
-> **刚装好，想先拿公开算例练手？** 请先去 [Demo 专属提示词库](../../demo/prompts/README.md) 跑一遍“公开受热通道端到端演练”；**准备直接算自己的工程问题？** 可以直接去 [通用 Prompt 库](../prompts/README.md) 挑选最接近你场景的完整任务书。
+> **刚装好，想先拿公开算例练手？** 请先去 [Demo 专属提示词库](../../demo/prompts/README.md) 跑一遍「基础流场、传热与混合」离线验收；**准备直接算自己的工程问题？** 可以直接去 [通用 Prompt 库](../prompts/README.md) 挑选最接近你场景的完整任务书。

@@ -59,7 +59,13 @@ def process_job(run_dir: Path) -> dict:
                 if preview['preview_sha256'] != job['preview_sha256']:
                     raise RunStoreError('stale_job_preview')
                 spec = store.verify_spec_snapshot_integrity()['spec']
-                check_budget(run_dir, spec['resource_limits'], 0, admission=True)
+                check_budget(
+                    run_dir,
+                    spec['resource_limits'],
+                    0,
+                    admission=True,
+                    cell_count=(spec.get('source') or {}).get('cell_count'),
+                )
                 cores = max(1, int(spec.get('resource_limits', {}).get('max_cores', 1)))
                 call('connect', cores=cores, mode='solver')
                 _ping()

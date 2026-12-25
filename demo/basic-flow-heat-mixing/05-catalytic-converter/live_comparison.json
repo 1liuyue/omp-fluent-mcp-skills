@@ -1,0 +1,58 @@
+{
+  "case_id": "05-catalytic-converter",
+  "category": "basic-flow-heat-mixing",
+  "title": "Catalytic Converter Porous Media Flow (Official 1:1 L2→L3 5-Zone Dual-Substrate)",
+  "fluent_version": "24.2 SP0",
+  "route": "regional_solve",
+  "flux_audit_verdict": "EVIDENCE-COMPLETE",
+  "official_cad_l2_to_l3": {
+    "source_cad": "catalytic_converter.dsco",
+    "source_cad_sha256": "412d51824e1cd1cdbc72478777be7aae822cb5c842cf372b63b775d377d531be",
+    "l2_run_id": "cat-cad-l2-02",
+    "l2_tx_id": "tx-5996f439",
+    "l2_mesh_sha256": "40da373613a814bb0cf5b5cd020f30aadf02f51562c69b1490d56d691f180528",
+    "l2_cell_count": 348824,
+    "l2_cell_types": [7],
+    "l2_min_orthogonal_quality": 0.1479239294356811,
+    "l2_max_skewness_orthoskew": 0.8520760705643189,
+    "l2_max_aspect_ratio": 78.34273426060855,
+    "l2_audit_verdict": "EVIDENCE-COMPLETE",
+    "l3_run_id": "cat-official-l3-02",
+    "l3_tx_id": "tx-24fcfa6d",
+    "cores": 2,
+    "iterations_executed": 150,
+    "elapsed_s": 960.67,
+    "flux_audit_verdict": "EVIDENCE-COMPLETE",
+    "convergence_note": "150 iterations matching official tutorial (continuity 5.54e-3, k 3.89e-3, epsilon 6.97e-3, u/v/w 2.9e-5~7.3e-5, energy 4.81e-12; zero pathologies; all 5 regions independently closed in mass and energy).",
+    "conservation": {
+      "mass_balance_rel_err": 8.453653740962054e-06,
+      "global_energy_rel_err": 8.451624147905483e-06,
+      "global_energy_net_w": -1.2292887323128525,
+      "region_mass_errors": {
+        "fluid_0": 1.1230042154882317e-06,
+        "sub_2": 5.1575098968372096e-06,
+        "fluid_3": 1.8758168636902029e-06,
+        "sub_1": 3.1447518515609015e-05,
+        "fluid_1": 2.890329519066593e-05
+      }
+    },
+    "observables": {
+      "converter_pressure_drop_pa": 73555.83489040662,
+      "inlet_mass_flow_kg_s": 0.2784641585575383,
+      "outlet_mass_flow_kg_s": -0.278466512597114,
+      "outlet_mean_temp_k": 799.9999995426349,
+      "sub2_mean_speed_m_s": 26.3259806138309,
+      "sub1_mean_speed_m_s": 25.78942449981185
+    },
+    "official_z_slices": {
+      "z=375mm": {"z_m": 0.375, "mass_weighted_vel_m_s": 62.204, "area_weighted_pressure_pa": 75049.63},
+      "z=330mm": {"z_m": 0.330, "mass_weighted_vel_m_s": 25.821, "area_weighted_pressure_pa": 57679.23},
+      "z=280mm": {"z_m": 0.280, "mass_weighted_vel_m_s": 24.416, "area_weighted_pressure_pa": 43529.12},
+      "z=230mm": {"z_m": 0.230, "mass_weighted_vel_m_s": 25.818, "area_weighted_pressure_pa": 28396.87},
+      "z=185mm": {"z_m": 0.185, "mass_weighted_vel_m_s": 26.686, "area_weighted_pressure_pa": 12332.85}
+    }
+  },
+  "figures": [
+    "assets/catalytic_converter_official_flow.png"
+  ]
+}

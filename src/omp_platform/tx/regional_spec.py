@@ -6,7 +6,7 @@ from typing import Annotated, Literal
 
 from pydantic import Field, StringConstraints, model_validator
 
-from .simulation_spec import Boundary, Quantity, Resources, Solution, Source, Stage, _Strict
+from .simulation_spec import Boundary, FigureStyle, MeshRecipe, Quantity, Resources, Solution, Source, Stage, _Strict
 from .engineering import Engineering
 from .udf import CompiledSources
 from ..convergence.criteria import equations, residual_plan
@@ -64,6 +64,24 @@ class PorousMedium(_Strict):
     """Native Fluent Darcy-Forchheimer porous resistance (no UDF compilation required)."""
     viscous_resistance_1_m2: list[Annotated[float, Field(ge=0)]] = Field(min_length=2, max_length=3)
     inertial_resistance_1_m: list[Annotated[float, Field(ge=0)]] = Field(min_length=2, max_length=3)
+    laminar_zone: bool | None = None
+
+
+class MRFZone(_Strict):
+    """Steady Multiple Reference Frame (MRF) rotating fluid zone (3D)."""
+    omega_rad_s: float
+    origin_m: list[float] = Field(min_length=3, max_length=3)
+    axis: list[float] = Field(min_length=3, max_length=3)
+
+    @model_validator(mode='after')
+    def check_mrf(self):
+        if not math.isfinite(self.omega_rad_s) or self.omega_rad_s == 0.0:
+            raise ValueError('mrf.omega_rad_s must be finite and non-zero')
+        norm = math.sqrt(sum(float(x) * float(x) for x in self.axis))
+        if not math.isfinite(norm) or norm <= 0.0:
+            raise ValueError('mrf.axis must be a non-zero 3D vector')
+        self.axis = [float(x) / norm for x in self.axis]
+        return self
 
 
 class Region(_Strict):
@@ -71,6 +89,7 @@ class Region(_Strict):
     material: Role
     zone: Role
     porous: PorousMedium | None = None
+    mrf: MRFZone | None = None
 
 
 class Interface(_Strict):
@@ -81,6 +100,20 @@ class Interface(_Strict):
     shadow_zone: Role | None = None
     connection: Literal['conformal', 'nonconformal'] = 'conformal'
     contact_resistance_m2_k_w: float | None = Field(default=None, ge=0)
+
+
+class PeriodicPair(_Strict):
+    """Declarative translational or rotational periodic boundary pair within a single region."""
+    region: Role
+    zone: Role
+    shadow_zone: Role
+    periodic_type: Literal['translational', 'rotational'] = 'translational'
+
+    @model_validator(mode='after')
+    def distinct_zones(self):
+        if self.zone == self.shadow_zone:
+            raise ValueError('periodic pair zone and shadow_zone must be distinct')
+        return self
 
 
 class RegionalBoundary(Boundary):
@@ -118,9 +151,16 @@ class RegionalPhysics(_Strict):
     time_mode: Literal['steady']
     solver: Literal['pressure-based', 'conduction']
     energy: bool
+    radiation: Literal['off', 'p1', 'do'] | None = None
     turbulence: Literal['laminar', 'sst-k-omega', 'k-epsilon-realizable'] | None = None
     operating_pressure_pa: Positive | None = None
     gravity_m_s2: list[float] | None = Field(default=None, min_length=2, max_length=3)
+
+    @model_validator(mode='after')
+    def check_radiation(self):
+        if self.radiation in ('p1', 'do') and not self.energy:
+            raise ValueError('radiation model requires energy=true')
+        return self
 
 
 CONTACT_LIMITS = dict(contact_jump_abs_tol_k=1e-6, contact_jump_rel_tol=1e-6)
@@ -194,8 +234,12 @@ class RegionalSpec(_Strict):
     schema_version: Literal[3]
     execution: Literal['regional_setup', 'regional_solve'] | None = None
     udf: CompiledSources | None = None
-    mesh_profile: Literal['cht-solid-fluid', 'laminar-channel'] | None = None
+    mesh_profile: Literal['cht-solid-fluid', 'laminar-channel', 'ftm-dirty-geometry'] | None = None
+    mesh_interfaces_mode: Literal['explicit', 'prepaired-nci'] | None = None
+    mesh: MeshRecipe | None = None
     solution: RegionalSolution | None = None
+    figures: list[Literal['convergence_dashboard']] | None = None
+    figure_style: FigureStyle | None = None
     engineering: Engineering | None = None
     closed_sections: list[SectionCut] = Field(default_factory=list, max_length=32)
     named_expressions: dict[Role, NamedExpression] = Field(default_factory=dict, max_length=64)
@@ -206,6 +250,7 @@ class RegionalSpec(_Strict):
     materials: dict[Role, Annotated[Fluid | Solid, Field(discriminator='kind')]] = Field(min_length=1)
     regions: dict[Role, Region] = Field(min_length=1)
     interfaces: dict[Role, Interface] = Field(default_factory=dict)
+    periodic_pairs: dict[Role, PeriodicPair] = Field(default_factory=dict)
     boundaries: dict[Role, RegionalBoundary] = Field(min_length=1)
     sources: dict[Role, Annotated[HeatSource | MomentumSource, Field(discriminator='kind')]] = Field(default_factory=dict)
     metrics: dict[Role, Metric] = Field(default_factory=dict)
@@ -234,6 +279,11 @@ class RegionalSpec(_Strict):
                     raise ValueError(f'regions.{role}.porous: resistance vector length must match source.dimension')
                 if not any(v > 0 for v in region.porous.viscous_resistance_1_m2) and not any(v > 0 for v in region.porous.inertial_resistance_1_m):
                     raise ValueError(f'regions.{role}.porous: require at least one positive viscous or inertial resistance')
+            if region.mrf is not None:
+                if region.kind != 'fluid':
+                    raise ValueError(f'regions.{role}.mrf: MRF requires a fluid region')
+                if self.source.dimension != 3:
+                    raise ValueError(f'regions.{role}.mrf: steady MRF requires a 3D mesh')
         if {r.material for r in self.regions.values()} != self.materials.keys():
             raise ValueError('materials: every material must be assigned to a region')
         boussinesq_op_temps: set[float] = set()
@@ -333,9 +383,9 @@ class RegionalSpec(_Strict):
                 raise ValueError(f'{path}: flow port on solid region')
             if bc.mass_fractions is not None:
                 raise ValueError(f'{path}.mass_fractions: regional materials do not model species')
-            for value in (bc.turbulence_intensity, bc.viscosity_ratio):
-                if (value is not None) != (turbulent and port):
-                    raise ValueError(f'{path}: turbulence pair required only for turbulent flow ports')
+            has_turb_len = bc.viscosity_ratio is not None or bc.hydraulic_diameter_m is not None
+            if (bc.turbulence_intensity is not None) != (turbulent and port) or has_turb_len != (turbulent and port):
+                raise ValueError(f'{path}: turbulence pair required only for turbulent flow ports')
             if (bc.heat_transfer_coefficient_w_m2_k is None) != (bc.ambient_temperature_k is None):
                 raise ValueError(f'{path}: convection requires both coefficient and ambient temperature')
             modes = sum(v is not None for v in (bc.temperature_k, bc.heat_flux_w_m2, bc.ambient_temperature_k))
@@ -343,7 +393,7 @@ class RegionalSpec(_Strict):
             if modes != int(thermal) or (port and thermal and bc.temperature_k is None):
                 raise ValueError(f'{path}: use one thermal wall condition or port temperature only with energy')
             required = {'velocity-inlet': 'velocity_m_s', 'mass-flow-inlet': 'mass_flow_kg_s',
-                        'pressure-outlet': 'gauge_pressure'}.get(bc.kind)
+                        'pressure-inlet': 'total_pressure', 'pressure-outlet': 'gauge_pressure'}.get(bc.kind)
             if required and getattr(bc, required) is None:
                 raise ValueError(f'{path}.{required}: required')
             conditions[role] = bc.si(path)
@@ -473,6 +523,11 @@ class RegionalSpec(_Strict):
                                         scaling=sol.residual_scaling, normalize=sol.normalize_residuals)
         schedule = sol.model_dump(exclude_none=True)
         schedule['residual_criteria'] = limits
+        if not conduction and self.physics.turbulence == 'k-epsilon-realizable':
+            # Fluent 24.2 SP0 defaults k/epsilon to first-order-upwind; pin second-order in frozen final stage.
+            final_disc = schedule['stages'][-1].setdefault('discretization', {})
+            final_disc.setdefault('k', 'second-order-upwind')
+            final_disc.setdefault('epsilon', 'second-order-upwind')
         targets = {name: metric.model_dump(exclude_none=True) for name, metric in self.metrics.items()}
         if self.engineering:
             self.engineering.compile(targets)
@@ -485,6 +540,19 @@ class RegionalSpec(_Strict):
     def normalize(self) -> dict:
         if not self.confirmed:
             raise ValueError('confirmed: physical specification requires confirmation')
+        if self.figure_style and not self.figures:
+            raise ValueError('figure_style requires at least one planned figure')
+        if self.figures and self.execution != 'regional_solve':
+            raise ValueError('figures require regional_solve')
+        if self.source.dimension == 2 and self.source.planar_depth is None:
+            raise ValueError('planar_depth required only for planar 2D')
+        if self.mesh is not None:
+            if (self.source.kind != 'cad' or self.mesh.method != 'fluent-watertight-polyhexcore'
+                    or self.mesh.workflow_type is None or not self.mesh.workflow_tasks
+                    or self.source.dimension != 3):
+                raise ValueError('regional mesh requires 3D cad source with fluent-watertight-polyhexcore declarative workflow')
+        elif self.source.kind == 'cad':
+            raise ValueError('CAD source requires a mesh recipe')
         turbulent = self._check_materials()
         self._check_interfaces()
         zones = set()
@@ -492,9 +560,12 @@ class RegionalSpec(_Strict):
         covered = {bc.region for bc in self.boundaries.values()}
         for face in self.interfaces.values():
             covered.update((face.region_a, face.region_b))
+        for role, pair in self.periodic_pairs.items():
+            self._region(pair.region, f'periodic_pairs.{role}.region')
+            covered.add(pair.region)
         if self.regions.keys() - covered:
             raise ValueError('regions: each region needs a boundary or an interface')
-        for group in ('regions', 'interfaces', 'boundaries'):
+        for group in ('regions', 'interfaces', 'periodic_pairs', 'boundaries'):
             for role, item in getattr(self, group).items():
                 for zone in (item.zone, getattr(item, 'shadow_zone', None)):
                     if zone is None:
@@ -522,13 +593,24 @@ class RegionalSpec(_Strict):
                     **({'engineering': self.engineering.model_dump(exclude_none=True)} if self.engineering else {}),
                     **({'closed_sections': [s.model_dump() for s in self.closed_sections]} if self.closed_sections else {}),
                     **({'named_expressions': {k: v.model_dump() for k, v in self.named_expressions.items()}} if self.named_expressions else {}),
+                    **({'periodic_pairs': {k: v.model_dump() for k, v in self.periodic_pairs.items()}} if self.periodic_pairs else {}),
                     **({'mesh_profile': self.mesh_profile} if self.mesh_profile else {}),
+                    **({'mesh_interfaces_mode': self.mesh_interfaces_mode} if self.mesh_interfaces_mode else {}),
+                    **({'mesh': self.mesh.model_dump(exclude_none=True)} if self.mesh else {}),
+                    **({'figures': self.figures} if self.figures else {}),
+                    **({'figure_style': self.figure_style.model_dump(exclude_none=True)} if self.figure_style else {}),
                     **self._schedule(),
                     regime=dict(energy=self.physics.energy, turbulent=turbulent, compressible=False),
                     operating_point=dict(characteristic_length_m=self.characteristic_length.length_m('characteristic_length')),
                     tolerances=limits, resource_limits=self.resources.model_dump(exclude_none=True),
                     materials={k: v.model_dump(exclude_none=True) for k, v in self.materials.items()},
-                    regions={k: v.model_dump(exclude={'zone'}) for k, v in self.regions.items()},
+                    regions={
+                        k: {
+                            **v.model_dump(exclude={'zone', 'porous'}),
+                            'porous': v.porous.model_dump(exclude_none=True) if v.porous is not None else None,
+                        }
+                        for k, v in self.regions.items()
+                    },
                     region_bindings={k: v.zone for k, v in self.regions.items()},
                     interfaces={k: v.model_dump(exclude={'zone', 'shadow_zone', 'connection'}, exclude_none=True) for k, v in self.interfaces.items()},
                     interface_bindings={k: v.model_dump(include={'zone', 'shadow_zone', 'connection'}, exclude_none=True) for k, v in self.interfaces.items()},

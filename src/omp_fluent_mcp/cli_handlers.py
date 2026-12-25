@@ -7,6 +7,7 @@ import sys
 from typing import Any, Callable
 
 from omp_platform.project import ProjectError, init_project_run
+from omp_platform.security import OobAuthError
 from omp_platform.store import RunStore, RunStoreError
 from omp_platform.verdicts import MECHANICAL_MAX_VERDICT
 from pyfluent_mcp_compat.server import OmpMcpServer
@@ -21,11 +22,25 @@ def dispatch_extended_command(args: Any, emit_json: Callable[..., None]) -> int 
     """
     cmd = args.command
 
+    if cmd == "continue":
+        from omp_platform.project import prepare_continuation_run
+        try:
+            result = prepare_continuation_run(
+                args.run_dir,
+                extra_iterations=args.extra_iterations,
+                out_project_dir=args.out_project,
+                decision=args.decision,
+            )
+        except (ValueError, KeyError, TypeError, OSError, RunStoreError, ProjectError) as exc:
+            result = {"status": "blocked", "reason": str(exc)}
+        emit_json(result)
+        return 0 if result.get("status") == "ok" else 2
+
     if cmd == "study":
         from .study import command
         try:
             result = command(args)
-        except (ValueError, KeyError, TypeError, OSError, RunStoreError, ProjectError, ImportError) as exc:
+        except (ValueError, KeyError, TypeError, OSError, RunStoreError, ProjectError, ImportError, OobAuthError) as exc:
             result = {"status": "blocked", "reason": str(exc)}
         emit_json(result)
         return 0 if result["status"] == "ok" else 2
@@ -33,7 +48,7 @@ def dispatch_extended_command(args: Any, emit_json: Callable[..., None]) -> int 
     if cmd in ("regional-study", "validate-study", "research-report"):
         from omp_platform.post.research_report import build_research_report, verify_artifact_bundle
         from omp_platform.post.study_validation import independent_validation, three_mesh_gci, validate_registered
-        from omp_platform.regional_study import evaluate_study, study_from_plan
+        from omp_platform.studies.regional_study import evaluate_study, study_from_plan
         try:
             if cmd == "regional-study":
                 if args.action == "prepare":

@@ -3,12 +3,12 @@ from pathlib import Path
 import tempfile
 import unittest
 
-from demo.tier_b_inputs import prepare_project
+from tests._demo_fixtures import mesh_sensitivity_plan, prepare_synthetic_project as prepare_case_project
 from omp_platform.physics import compute_gci
 from omp_platform.post.study_metrics import summarize
-from omp_platform.study import Study, create, load, materialize, checked
+from omp_platform.studies.study import Study, create, load, materialize, checked
 from omp_platform.store import RunStore
-from omp_platform.study_report import sensitivity, report, calibration
+from omp_platform.studies.study_report import sensitivity, report, calibration
 
 
 class StudyContracts(unittest.TestCase):
@@ -31,7 +31,7 @@ class StudyContracts(unittest.TestCase):
             self.assertEqual(compute_gci(*args)['mode'],'sensitivity_only')
 
     def test_iteration_uncertainty_blocks_order(self):
-        design = Study.model_validate(json.loads((Path(__file__).parents[1]/'demo/m4_study.json').read_bytes()))
+        design = Study.model_validate(mesh_sensitivity_plan())
         rows = [dict(state='qualified',h_m=h,comparison_key='same',objectives={'pressure':dict(value=4+h*h,
                 iteration_range=.001,iteration_ok=True)}) for h in (4,2,1)]
         self.assertEqual(sensitivity(rows,'pressure',design)['mode'],'gci_valid')
@@ -52,18 +52,13 @@ class StudyContracts(unittest.TestCase):
         self.assertEqual(model['per_cell'],4)
         self.assertEqual(model['loo_median_relative_error'],0.)
 
-    def test_renamed_planar_and_three_port_matrix(self):
-        for definition in sorted((Path(__file__).parents[1]/'demo/tier-b').glob('0[12]-*')):
-            with self.subTest(case=definition.name), tempfile.TemporaryDirectory() as tmp:
-                project=prepare_project(Path(tmp), definition, variant=True)
+    def test_renamed_thermal_and_species_matrix(self):
+        for case_id in ('01-mixing-elbow', '04-species-transport'):
+            with self.subTest(case=case_id), tempfile.TemporaryDirectory() as tmp:
+                project=prepare_case_project(Path(tmp), case_id, variant=True)
                 path=project/'project.json'
                 raw=json.loads(path.read_bytes())
-                raw['resources'].update(max_wall_seconds=90,min_free_disk_gb=1.)
-                eq=['continuity','x-velocity','y-velocity']
-                if raw['source']['dimension']==3:
-                    eq.extend(['z-velocity','k','omega','h2o','o2'])
-                raw['solution']['stages'][0]['monitor']=dict(batch_iterations=5,window=2,consecutive=2,
-                    absolute_tol_kg_s=.0001,relative_tol=.001,residual_limits=dict.fromkeys(eq,.001),max_sample_age_s=20)
+                raw['resources'].update(max_cores=1,max_wall_seconds=90,min_free_disk_gb=1.)
                 path.write_text(json.dumps(raw))
                 feed=next(k for k,v in raw['boundaries'].items() if v['kind']=='velocity-inlet')
                 plan=dict(name='trial', schema_version=1,max_core_seconds=180,variables={'load':dict(role=feed,

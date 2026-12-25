@@ -23,6 +23,7 @@ applies_to: [all]
 | 外流薄边界层 | `external-aero-bl` | ≥ 0.05 | ≤ 0.95 | N/A |
 | 流固共轭传热 | `cht-solid-fluid` | ≥ 0.10 | ≤ 0.90 | N/A |
 | 层流通道 | `laminar-channel` | ≥ 0.20 | ≤ 0.80 | ≤ 100 |
+| 容错脏几何（FTM） | `ftm-dirty-geometry` | ≥ 0.05 | ≤ 0.96 | N/A |
 
 - 所有工况均要求最小单元体积 `min_cell_volume` 有限且 **严格大于 0**。表内上下限包含等号，比较时使用未舍入的实测值。
 - 取原生报告的 `min_orthogonal_quality`、`max_skewness` 和 `max_aspect_ratio`。含多面体时按 `max(1 - min_orthogonal_quality, max_skewness)` 比较偏斜度，两个输入都须在 [0, 1] 内。不可用零角偏斜读数代替整项检查。

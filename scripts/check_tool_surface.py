@@ -3,30 +3,14 @@ from __future__ import annotations
 
 import argparse
 import json
-import os
-import sys
-import tempfile
 from pathlib import Path
 from typing import Any
+
+from omp_platform.security import atomic_write_json
 
 ROOT = Path(__file__).resolve().parents[1]
 EXPECTED_TOOLS_PATH = ROOT / ".omp" / "runtime" / "pyfluent-profiles" / "v242-sp0" / "expected-tools.json"
 DEP_GRAPH_PATH = ROOT / "docs" / "architecture" / "tool-dependency-graph.json"
-
-
-def _atomic_write_json(path: Path, payload: dict[str, Any]) -> None:
-    path.parent.mkdir(parents=True, exist_ok=True)
-    fd, tmp_name = tempfile.mkstemp(prefix=f".{path.name}.", suffix=".tmp", dir=path.parent)
-    try:
-        with os.fdopen(fd, "w", encoding="utf-8", newline="\n") as handle:
-            handle.write(json.dumps(payload, indent=2, ensure_ascii=False) + "\n")
-            handle.flush()
-            os.fsync(handle.fileno())
-        os.replace(tmp_name, path)
-    except BaseException:
-        if os.path.exists(tmp_name):
-            os.unlink(tmp_name)
-        raise
 
 
 def _has_oneof(obj: Any) -> bool:
@@ -77,8 +61,8 @@ def main(argv: list[str] | None = None) -> int:
 
     expected_tools, dep_graph = build_derived_artifacts()
     if args.sync:
-        _atomic_write_json(EXPECTED_TOOLS_PATH, expected_tools)
-        _atomic_write_json(DEP_GRAPH_PATH, dep_graph)
+        atomic_write_json(EXPECTED_TOOLS_PATH, expected_tools)
+        atomic_write_json(DEP_GRAPH_PATH, dep_graph)
         print(
             json.dumps(
                 {

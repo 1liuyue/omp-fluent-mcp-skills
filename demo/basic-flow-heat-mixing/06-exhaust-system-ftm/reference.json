@@ -1,0 +1,22 @@
+{
+  "case_id": "06-exhaust-system-ftm",
+  "official_url": "https://fluent.docs.pyansys.com/version/stable/examples/00-fluent/exhaust_system_settings_api.html",
+  "official_source_file": {
+    "cad_filename": "exhaust_system.fmd",
+    "cad_sha256": "62accac0a2fb2d76361a1a724918446f3ac3912e37954651552356606d2f8e5b",
+    "ftm_cell_count": 255481,
+    "ftm_face_count": 599660,
+    "ftm_min_orth_quality": 0.079,
+    "fluid_zone": "fluid-region-1",
+    "inlet_zones": ["inlet-1", "inlet-2", "inlet-3"],
+    "outlet_zones": ["outlet-1"]
+  },
+  "official_benchmark": {
+    "source_figure": "exhaust_system_017.png",
+    "iso_surface_x_m": 0.38,
+    "x_038_velocity_min_m_s": 0.00193,
+    "x_038_velocity_max_m_s": 5.38,
+    "inlet_velocity_m_s": 1.0,
+    "mass_balance_rel_tol": 0.001
+  }
+}

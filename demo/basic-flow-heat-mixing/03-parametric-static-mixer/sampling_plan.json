@@ -1,0 +1,58 @@
+{
+  "schema_version": 1,
+  "name": "static-mixer-sobol",
+  "max_core_seconds": 3600,
+  "variables": {
+    "inlet1_vel": {
+      "role": "inlet1",
+      "field": "velocity_m_s",
+      "minimum": 0.5,
+      "maximum": 1.5
+    },
+    "inlet1_temp": {
+      "role": "inlet1",
+      "field": "temperature_k",
+      "minimum": 300.0,
+      "maximum": 500.0
+    }
+  },
+  "objectives": {
+    "drop": {
+      "metric": "pressure_drop",
+      "role": "inlet1",
+      "reference": "outlet",
+      "weighting": "area",
+      "iteration_abs_tol": 0.005,
+      "gci_limit_pct": 2.0
+    },
+    "outlet_temp": {
+      "metric": "temperature",
+      "role": "outlet",
+      "weighting": "mass",
+      "iteration_abs_tol": 0.05,
+      "gci_limit_pct": 1.0
+    }
+  },
+  "sampling": {
+    "method": "sobol",
+    "count": 4,
+    "seed": 42,
+    "constraints": [
+      {
+        "coefficients": {
+          "inlet1_vel": 1.0
+        },
+        "upper": 1.25
+      }
+    ],
+    "goals": {
+      "drop": {
+        "direction": "min",
+        "upper": 50.0
+      },
+      "outlet_temp": {
+        "direction": "max"
+      }
+    }
+  }
+}

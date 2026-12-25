@@ -1,4 +1,4 @@
-"""Offline configuration, readback and measured-iteration convergence regression tests."""
+"""Offline configuration, readback and measured-iteration convergence regression tests based on PyFluent demos."""
 from copy import deepcopy
 from contextlib import nullcontext
 import json
@@ -7,7 +7,7 @@ import tempfile
 import unittest
 from unittest.mock import Mock, patch
 
-from demo.tier_b_inputs import prepare_project
+from tests._demo_fixtures import prepare_synthetic_project as prepare_case_project
 from omp_platform.jobs.convergence import Convergence
 from omp_platform.memory.incidents import recall_diagnosis
 from omp_platform.tx import compile_transaction_plan, reconcile_post_solve
@@ -16,17 +16,35 @@ from pyfluent_mcp_compat.backends import monitored
 from pyfluent_mcp_compat.backends.steady import verify_residual_basis, verify_residual_criteria
 
 
-def project(number):
+def case_spec(case_id: str) -> dict:
     with tempfile.TemporaryDirectory() as tmp:
-        definition = next((Path(__file__).parents[1] / 'demo/tier-b').glob(number + '-*'))
-        path = prepare_project(Path(tmp), definition)
+        path = prepare_case_project(Path(tmp), case_id)
         return json.loads((path / 'project.json').read_bytes())
 
 
-def thermal():
-    raw = project('01')
+def planar_isothermal() -> dict:
+    """2D planar laminar slice derived from 01-mixing-elbow for unit-depth and residual tests."""
+    raw = case_spec('01-mixing-elbow')
+    raw['source'].update(
+        dimension=2,
+        planar_depth=dict(value=1., unit='m', origin='unit depth slice', confirmed=True),
+    )
+    raw['physics'].update(turbulence='laminar', energy=False)
+    raw['acceptance'] = dict(mass_balance_rel_tol=0.001)
+    raw['boundaries'] = dict(
+        inlet=dict(kind='velocity-inlet', zone='cold-inlet', velocity_m_s=0.4),
+        outlet=dict(kind='pressure-outlet', zone='outlet',
+                    gauge_pressure=dict(value=0., unit='Pa', origin='PyFluent mixing_elbow', confirmed=True)),
+        top_wall=dict(kind='wall', zone='top_wall'),
+        bottom_wall=dict(kind='wall', zone='bottom_wall'),
+    )
+    raw['solution'] = dict(initialization='hybrid', stages=[dict(iterations=150)])
+    return raw
+
+
+def planar_thermal() -> dict:
+    raw = planar_isothermal()
     raw['physics']['energy'] = True
-    raw['materials']['working'].update(specific_heat_j_kg_k=1000., thermal_conductivity_w_m_k=.02)
     raw['acceptance']['energy_balance_rel_tol'] = .01
     for bc in raw['boundaries'].values():
         if bc['kind'] == 'wall':
@@ -38,7 +56,7 @@ def thermal():
 
 class Criteria(unittest.TestCase):
     def test_automatic_pressure_and_compiled_reports(self):
-        raw = project('01')
+        raw = planar_isothermal()
         raw['boundaries']['inlet']['zone'] = 'feed'
         spec, _ = normalize_project(raw)
         cfg = spec['solution']
@@ -59,11 +77,11 @@ class Criteria(unittest.TestCase):
         self.assertEqual(list(result['observables'].values()), [10.])
 
     def test_default_temperature_and_species(self):
-        raw = thermal()
+        raw = case_spec('01-mixing-elbow')
         cfg = normalize_project(raw)[0]['solution']
         self.assertEqual(cfg['residual_criteria']['energy'], 1e-6)
         self.assertEqual(cfg['stages'][0]['monitor']['observables']['temperature:outlet']['relative_tol'], 0.)
-        mixture = project('02')
+        mixture = case_spec('04-species-transport')
         for model, key in [('sst-k-omega', 'omega'), ('k-epsilon-realizable', 'epsilon')]:
             mixture['physics']['turbulence'] = model
             cfg = normalize_project(mixture)[0]['solution']
@@ -71,10 +89,10 @@ class Criteria(unittest.TestCase):
                 ['continuity', 'x-velocity', 'y-velocity', 'z-velocity', 'k', key, 'h2o', 'o2']))
             self.assertEqual(set(cfg['residual_criteria'].values()), {.001})
             self.assertEqual({v['species'] for v in cfg['stages'][0]['monitor']['observables'].values()},
-                             {'o2', 'h2o'})
+                             {'h2o', 'o2'})
 
     def test_explicit_override_and_conflicts(self):
-        raw = thermal()
+        raw = planar_thermal()
         sol = raw['solution']
         sol['residual_criteria'] = {'energy': 1e-10}
         new, _ = normalize_project(raw)
@@ -98,7 +116,7 @@ class Criteria(unittest.TestCase):
             normalize_project(raw)
 
     def test_basis_explicit_limits_and_unsupported_physics(self):
-        raw = thermal()
+        raw = planar_thermal()
         sol = raw['solution']
         sol['residual_scaling'] = 'local'
         spec, _ = normalize_project(raw)
@@ -125,12 +143,12 @@ class Criteria(unittest.TestCase):
                 verify_residual_basis(dict(opts, **changes), basis)
         row = dict(monitor=True, check_convergence=True, absolute_criteria=1e-10)
         verify_residual_criteria({'energy': row}, {'energy': 1e-10})
-        for key, val in [('monitor',False), ('check_convergence',False), ('absolute_criteria',1.0001e-10)]:
+        for key, val in [('monitor', False), ('check_convergence', False), ('absolute_criteria', 1.0001e-10)]:
             with self.assertRaises(ValueError):
-                verify_residual_criteria({'energy': dict(row, **{key:val})}, {'energy': 1e-10})
+                verify_residual_criteria({'energy': dict(row, **{key: val})}, {'energy': 1e-10})
 
     def test_native_only_explicit_opt_out(self):
-        raw = project('01')
+        raw = planar_isothermal()
         raw['solution']['stages'][0]['monitor'] = None
         self.assertNotIn('monitor', normalize_project(raw)[0]['solution']['stages'][0])
         raw['solution']['stages'].append(dict(iterations=30))
@@ -140,12 +158,12 @@ class Criteria(unittest.TestCase):
 
 class MeasuredWindow(unittest.TestCase):
     def setUp(self):
-        self.spec = normalize_project(thermal())[0]
+        self.spec = normalize_project(planar_thermal())[0]
         self.tracker = Convergence.from_spec(self.spec, 0)
         self.residuals = dict.fromkeys(self.tracker.policy['residual_limits'], 1e-8)
-        self.fluxes = dict(inlet=dict(mass_flow_kg_s=.001, heat_rate_w=1., temperature_k=300.),
-                           outlet=dict(mass_flow_kg_s=-.001, heat_rate_w=-3., temperature_k=302.),
-                           top_wall=dict(heat_rate_w=1.), bottom_wall=dict(heat_rate_w=1.))
+        self.fluxes = {'cold-inlet': dict(mass_flow_kg_s=.001, heat_rate_w=1., temperature_k=300.),
+                       'outlet': dict(mass_flow_kg_s=-.001, heat_rate_w=-3., temperature_k=302.),
+                       'top_wall': dict(heat_rate_w=1.), 'bottom_wall': dict(heat_rate_w=1.)}
 
     def observe(self, step, **outlet):
         fluxes = deepcopy(self.fluxes)
@@ -153,16 +171,16 @@ class MeasuredWindow(unittest.TestCase):
         return self.tracker.sample(self.residuals, fluxes, 0., iteration=step)
 
     def test_adiabatic_mixing_joint_limits_and_watt_only(self):
-        raw = thermal()
+        raw = planar_thermal()
         for role, bc in raw['boundaries'].items():
             if bc['kind'] == 'wall':
                 bc['heat_flux_w_m2'] = 0.
                 self.fluxes[bc['zone']]['heat_rate_w'] = 0.
         feed = deepcopy(raw['boundaries']['inlet'])
-        feed.update(zone='warm', temperature_k=310.)
+        feed.update(zone='hot-inlet', temperature_k=310.)
         raw['boundaries']['second'] = feed
-        self.fluxes.update(warm=dict(mass_flow_kg_s=.001, heat_rate_w=3., temperature_k=310.),
-                           outlet=dict(mass_flow_kg_s=-.002, heat_rate_w=-3.75, temperature_k=305.))
+        self.fluxes.update({'hot-inlet': dict(mass_flow_kg_s=.001, heat_rate_w=3., temperature_k=310.),
+                            'outlet': dict(mass_flow_kg_s=-.002, heat_rate_w=-3.75, temperature_k=305.)})
         with self.assertRaisesRegex(ValueError, 'adiabatic'):
             normalize_project(raw)
         limits = raw['acceptance']
@@ -182,26 +200,26 @@ class MeasuredWindow(unittest.TestCase):
         self.assertEqual(reconcile_post_solve(spec, {'mass_balance_rel_err': 0})['overall_verdict'], 'UNKNOWN')
 
     def test_reference_depth_and_inlet_modes_are_not_implicit_solver_defaults(self):
-        raw = thermal()
+        raw = planar_thermal()
         raw['source']['reference_depth'] = dict(value=2, unit='mm', origin='test', confirmed=True)
         with self.assertRaisesRegex(ValueError, 'unit depth'):
             normalize_project(raw)
         raw['source'].pop('reference_depth')
         plan = compile_transaction_plan(normalize_project(raw)[0], {'solve_spec': True}, registered_source='input')
         self.assertEqual(plan.ops[1].params['planar']['integral_scale'], 1.)
-        self.assertEqual(plan.ops[1].params['conditions']['inlet']['inlet_method'], 'normal-velocity')
+        self.assertEqual(plan.ops[1].params['conditions']['cold-inlet']['inlet_method'], 'normal-velocity')
         raw['boundaries']['inlet']['inlet_method'] = 'normal-mass-flow-rate'
         with self.assertRaisesRegex(ValueError, 'inlet_method'):
             normalize_project(raw)
 
     def test_true_span_and_streak_reset(self):
-        for i in range(1,51):
+        for i in range(1, 51):
             self.assertIn('collecting_window', self.observe(i)['reasons'])
         self.assertEqual(self.observe(51)['consecutive'], 1)
         self.assertEqual(self.observe(52)['consecutive'], 2)
         self.assertIn('conservation', self.observe(53, heat_rate_w=-2.)['reasons'])
-        self.assertEqual([self.observe(i)['decision'] for i in (54,55,56)], ['continue','continue','converged'])
-        with self.assertRaisesRegex(ValueError,'non_increasing_iteration'):
+        self.assertEqual([self.observe(i)['decision'] for i in (54, 55, 56)], ['continue', 'continue', 'converged'])
+        with self.assertRaisesRegex(ValueError, 'non_increasing_iteration'):
             self.observe(56)
         self.tracker = Convergence.from_spec(self.spec, 0)
         self.assertIn('collecting_window', self.observe(57)['reasons'])
@@ -219,7 +237,6 @@ class MeasuredWindow(unittest.TestCase):
 
         def read(path, count):
             nonlocal step
-            # The native solver reports convergence before the requested batch ends.
             step += 5
             return dict(initial_iteration=step-5, completed=5, stop='converged', pathology={},
                         last=dict(iter=step, values=self.residuals))
@@ -262,9 +279,9 @@ class MeasuredWindow(unittest.TestCase):
         self.assertEqual(stage['batches'][-1]['reasons'], ['collecting_window', 'iteration_limit'])
 
     def test_real_short_batches_and_no_fixed_extension(self):
-        for step in (100,110,120,130,140,141,142):
+        for step in (100, 110, 120, 130, 140, 141, 142):
             self.assertEqual(self.observe(step)['decision'], 'continue')
-        for step in (150,151):
+        for step in (150, 151):
             self.assertEqual(self.observe(step)['decision'], 'continue')
         result = self.observe(152)
         self.assertEqual(result['decision'], 'converged')
@@ -295,10 +312,67 @@ class MeasuredWindow(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, 'missing_iteration'):
             self.tracker.sample(self.residuals, self.fluxes, 0.)
         self.residuals.pop('energy')
-        with self.assertRaisesRegex(ValueError,'missing_or_stale'):
+        with self.assertRaisesRegex(ValueError, 'missing_or_stale'):
             self.observe(10)
 
     def test_no_new_policy_can_fall_back_to_implicit_stricter_limit(self):
         self.spec['solution']['residual_criteria']['energy'] = 1e-10
-        with self.assertRaisesRegex(ValueError,'inconsistent_frozen'):
+        with self.assertRaisesRegex(ValueError, 'inconsistent_frozen'):
             Convergence.from_spec(self.spec, 0)
+
+    def test_numerics_enables_absolute_criterion_from_none_but_rejects_relative(self):
+        from types import SimpleNamespace
+        from pyfluent_mcp_compat.backends.steady import numerics
+
+        class _Val:
+            def __init__(self, v):
+                self._v = v
+            def get_state(self):
+                return self._v
+            def set_state(self, v):
+                self._v = v
+            def is_active(self):
+                return True
+
+        class _Eq:
+            def __init__(self):
+                self.monitor = _Val(False)
+                self.check_convergence = _Val(False)
+                self.absolute_criteria = _Val(1e-3)
+
+        class _EqGroup(dict):
+            def get_state(self):
+                return {k: {'monitor': v.monitor.get_state(), 'check_convergence': v.check_convergence.get_state(),
+                            'absolute_criteria': v.absolute_criteria.get_state()} for k, v in self.items()}
+
+        class _Opts:
+            def __init__(self, criterion_type):
+                self.criterion_type = _Val(criterion_type)
+            def get_state(self):
+                return {'residual_values': {'scale_residuals': True, 'compute_local_scale': False},
+                        'normalize': False, 'criterion_type': self.criterion_type.get_state(), 'print': True}
+
+        def _make_session(criterion_type):
+            eqs = _EqGroup(continuity=_Eq())
+            opts = _Opts(criterion_type)
+            return SimpleNamespace(settings=SimpleNamespace(solution=SimpleNamespace(
+                monitor=SimpleNamespace(residual=SimpleNamespace(options=opts, equations=eqs)),
+                methods=SimpleNamespace(p_v_coupling=SimpleNamespace(flow_scheme=_Val('SIMPLE'), is_active=lambda: True),
+                                        discretization_scheme=_Val({'mom': 'second-order-upwind'})),
+                controls=SimpleNamespace(
+                    equations=_Val({'flow': True}),
+                    p_v_controls=_Val({'a': 1}),
+                    relaxation_factor=SimpleNamespace(is_active=lambda: False),
+                    under_relaxation=SimpleNamespace(is_active=lambda: False),
+                    pseudo_time_explicit_relaxation_factor=SimpleNamespace(is_active=lambda: False),
+                ),
+            )))
+
+        params = {'residual_scaling': 'global', 'normalize_residuals': False, 'residual_criteria': {'continuity': 1e-4}}
+        out = numerics(_make_session('none'), params)
+        self.assertEqual(out['residual_basis']['criterion'], 'absolute')
+        self.assertTrue(out['residual_criteria']['continuity']['monitor'])
+        self.assertTrue(out['residual_criteria']['continuity']['check_convergence'])
+        self.assertEqual(out['residual_criteria']['continuity']['absolute_criteria'], 1e-4)
+        with self.assertRaisesRegex(ValueError, 'residual criterion'):
+            numerics(_make_session('relative'), params)

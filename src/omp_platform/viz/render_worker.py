@@ -8,7 +8,6 @@ import shutil
 import threading
 import time
 from contextlib import contextmanager
-from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Callable, Iterator
 
@@ -17,6 +16,7 @@ import numpy as np
 from omp_platform.jobs import BatchSubprocessRunner, JobExecutionError
 from omp_platform.security import PathSecurityError, atomic_write_text, resolve_confined_path
 from omp_platform.store import RunStore, sha256_file
+from omp_platform.utils import utc_now_iso as _utc_now
 from omp_platform.verdicts import MECHANICAL_MAX_VERDICT, Verdict
 
 from .audit import audit_figure_manifest, check_image_content
@@ -24,10 +24,6 @@ from .renderer import build_paraview_batch_script
 
 
 _INPROC_MANIFEST_LOCK = threading.RLock()
-
-
-def _utc_now() -> str:
-    return datetime.now(timezone.utc).isoformat(timespec="seconds")
 
 
 @contextmanager

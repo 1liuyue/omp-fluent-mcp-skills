@@ -42,7 +42,7 @@ class Convergence:
         self.roles = settings.get('roles', {})
         self.observables = policy.get('observables', {})
         monitored = {'mass_flow:' + z: (policy['absolute_tol_kg_s'], policy['relative_tol'])
-                     for z, bc in settings['conditions'].items() if bc['kind'] not in ('symmetry', 'wall')}
+                     for z, bc in settings['conditions'].items() if bc['kind'] not in ('symmetry', 'axis', 'wall')}
         monitored.update({'target:' + name: (obs['absolute_tol'], obs['relative_tol'])
                           for name, obs in self.observables.items()})
         self.window = StabilityWindow(self.policy, monitored)
@@ -57,6 +57,11 @@ class Convergence:
         metrics = conservation_metrics(self.spec, fluxes)
         balances = {}
         for name, value in metrics.items():
+            if name == 'total_enthalpy_balance_rel_err':
+                if value is None:
+                    raise ValueError(f'missing_balance_evidence:{name}')
+                balances[name] = (value, self.tolerances.get('energy_balance_rel_tol', 0.01))
+                continue
             if name.startswith('species:'):
                 if value is None and 'species_absolute_tol_kg_s' in self.tolerances:
                     continue

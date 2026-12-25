@@ -72,7 +72,15 @@ def regional_reports(session, contract):
                 row['mass_flow_kg_s'] = define('surface', 'surface-massflowrate', zone)
                 row['temperature_k'] = define('surface', 'surface-massavg', zone, 'temperature')
             groups['boundaries'][zone] = row
+        continuity_ifaces: dict[str, tuple[str, str]] = {}
         for role, binding in sorted(contract['interface_bindings'].items()):
+            iface_meta = (contract.get('interfaces') or {}).get(role, {})
+            if iface_meta.get('kind') == 'fluid-continuity':
+                z = binding['zone']
+                m_key = define('surface', 'surface-massflowrate', z)
+                h_key = define('surface', 'surface-massavg', z, 'enthalpy')
+                continuity_ifaces[role] = (m_key, h_key)
+                continue
             iw = (contract.get('interface_walls') or {}).get(role)
             za = iw['a'] if iw else binding['zone']
             zb = iw['b'] if iw else binding['shadow_zone']
@@ -126,6 +134,19 @@ def regional_reports(session, contract):
             result = {'regions': regions}
             for group in ('interfaces', 'boundaries'):
                 result[group] = {role: {k: values[v] for k, v in row.items()} for role, row in groups[group].items()}
+            continuity_signs = contract.get('continuity_signs') or {}
+            for role, (m_key, h_key) in continuity_ifaces.items():
+                # Verified on live Fluent 24.2 SP0: interior surface-massflowrate is positive INTO c0 (c1 -> c0).
+                # Default +1 assumes c0 == region_a (flow into c0 => positive mass/heat into region_a).
+                into_a_sign = int(continuity_signs.get(role, 1))
+                m_dot = values[m_key]
+                q_adv = m_dot * values[h_key]
+                result['interfaces'][role] = {
+                    'a': into_a_sign * q_adv,
+                    'b': -into_a_sign * q_adv,
+                    'mass_a_kg_s': into_a_sign * m_dot,
+                    'mass_b_kg_s': -into_a_sign * m_dot,
+                }
             result['metrics'] = {k: sign * (values[key] - values[ref] if ref else values[key])
                                  for k, (key, ref, sign) in targets.items()}
             if integrals:

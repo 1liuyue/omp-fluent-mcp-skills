@@ -3,16 +3,18 @@ from __future__ import annotations
 
 import json
 import math
-import os
-import tempfile
 from dataclasses import asdict, dataclass
-from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
 from omp_platform.meshing.h5_audit import audit_mesh_h5, evaluate_mesh_quality
-from omp_platform.security import PathSecurityError, resolve_confined_path
+from omp_platform.security import (
+    PathSecurityError,
+    atomic_write_json as _atomic_write_json,
+    resolve_confined_path,
+)
 from omp_platform.store import sha256_file
+from omp_platform.utils import utc_now_iso as _utc_now
 from omp_platform.verdicts import MECHANICAL_MAX_VERDICT, Verdict
 
 
@@ -32,7 +34,7 @@ class MeshingMethodSpec:
 MESHING_METHODS: dict[str, MeshingMethodSpec] = {
     "fluent-watertight-polyhexcore": MeshingMethodSpec(
         method_id="fluent-watertight-polyhexcore",
-        title="Fluent Watertight Poly-Hexcore (Default)",
+        title="Fluent Meshing Workflow (Watertight Geometry / Fault-Tolerant Meshing)",
         license_note="Requires Ansys Fluent 24.2 SP0 Meshing license.",
         requires_fluent_meshing=True,
         requires_gmsh=False,
@@ -58,25 +60,6 @@ MESHING_METHODS: dict[str, MeshingMethodSpec] = {
         output_subdir="setup/mesh/external-mesh-import",
     ),
 }
-
-
-def _utc_now() -> str:
-    return datetime.now(timezone.utc).isoformat(timespec="seconds")
-
-
-def _atomic_write_json(path: Path, payload: dict[str, Any]) -> None:
-    path.parent.mkdir(parents=True, exist_ok=True)
-    fd, tmp_name = tempfile.mkstemp(prefix=f".{path.name}.", suffix=".tmp", dir=path.parent)
-    try:
-        with os.fdopen(fd, "w", encoding="utf-8", newline="\n") as handle:
-            handle.write(json.dumps(payload, indent=2, ensure_ascii=False) + "\n")
-            handle.flush()
-            os.fsync(handle.fileno())
-        os.replace(tmp_name, path)
-    except BaseException:
-        if os.path.exists(tmp_name):
-            os.unlink(tmp_name)
-        raise
 
 
 def select_meshing_method(

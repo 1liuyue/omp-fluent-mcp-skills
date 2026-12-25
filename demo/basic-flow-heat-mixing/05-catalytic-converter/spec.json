@@ -1,0 +1,348 @@
+{
+  "schema_version": 3,
+  "execution": "regional_solve",
+  "mesh_profile": "ftm-dirty-geometry",
+  "project_slug": "pyfluent-05-catalytic-converter",
+  "title": "PyFluent 05 — Official 5-Zone Dual-Substrate Catalytic Converter Porous Flow",
+  "source": {
+    "kind": "case",
+    "rel_path": "inputs/geometry/catalytic_converter_l2.cas.h5",
+    "sha256": "0000000000000000000000000000000000000000000000000000000000000000",
+    "dimension": 3,
+    "coord_unit": "m"
+  },
+  "physics": {
+    "time_mode": "steady",
+    "solver": "pressure-based",
+    "energy": true,
+    "turbulence": "k-epsilon-realizable",
+    "operating_pressure_pa": 101325.0
+  },
+  "materials": {
+    "nitrogen": {
+      "kind": "fluid",
+      "name": "nitrogen",
+      "density_kg_m3": 1.138,
+      "viscosity_pa_s": 1.663e-05,
+      "specific_heat_j_kg_k": 1040.67,
+      "thermal_conductivity_w_m_k": 0.0242
+    }
+  },
+  "regions": {
+    "fluid_0": {
+      "kind": "fluid",
+      "material": "nitrogen",
+      "zone": "fluid:0"
+    },
+    "sub_2": {
+      "kind": "fluid",
+      "material": "nitrogen",
+      "zone": "fluid:substrate:2",
+      "porous": {
+        "viscous_resistance_1_m2": [
+          1000000.0,
+          1000000.0,
+          1000.0
+        ],
+        "inertial_resistance_1_m": [
+          1000.0,
+          1000.0,
+          1000.0
+        ],
+        "laminar_zone": true
+      }
+    },
+    "fluid_3": {
+      "kind": "fluid",
+      "material": "nitrogen",
+      "zone": "fluid:3"
+    },
+    "sub_1": {
+      "kind": "fluid",
+      "material": "nitrogen",
+      "zone": "fluid:substrate:1",
+      "porous": {
+        "viscous_resistance_1_m2": [
+          1000000.0,
+          1000000.0,
+          1000.0
+        ],
+        "inertial_resistance_1_m": [
+          1000.0,
+          1000.0,
+          1000.0
+        ],
+        "laminar_zone": true
+      }
+    },
+    "fluid_1": {
+      "kind": "fluid",
+      "material": "nitrogen",
+      "zone": "fluid:1"
+    }
+  },
+  "interfaces": {
+    "if_f0_s2": {
+      "kind": "fluid-continuity",
+      "region_a": "fluid_0",
+      "region_b": "sub_2",
+      "zone": "honeycomb_af0-solid1:1",
+      "connection": "conformal"
+    },
+    "if_s2_f3": {
+      "kind": "fluid-continuity",
+      "region_a": "sub_2",
+      "region_b": "fluid_3",
+      "zone": "honeycomb_af0-solid1",
+      "connection": "conformal"
+    },
+    "if_f3_s1": {
+      "kind": "fluid-continuity",
+      "region_a": "fluid_3",
+      "region_b": "sub_1",
+      "zone": "honeycomb-solid1:1",
+      "connection": "conformal"
+    },
+    "if_s1_f1": {
+      "kind": "fluid-continuity",
+      "region_a": "sub_1",
+      "region_b": "fluid_1",
+      "zone": "honeycomb-solid1",
+      "connection": "conformal"
+    }
+  },
+  "boundaries": {
+    "inlet": {
+      "kind": "velocity-inlet",
+      "region": "fluid_0",
+      "zone": "inlet",
+      "velocity_m_s": 125.0,
+      "temperature_k": 800.0,
+      "turbulence_intensity": 0.05,
+      "hydraulic_diameter_m": 0.5
+    },
+    "outlet": {
+      "kind": "pressure-outlet",
+      "region": "fluid_1",
+      "zone": "outlet",
+      "gauge_pressure": {
+        "value": 0.0,
+        "unit": "Pa",
+        "origin": "PyFluent catalytic_converter_workflow",
+        "confirmed": true
+      },
+      "temperature_k": 800.0,
+      "turbulence_intensity": 0.05,
+      "hydraulic_diameter_m": 0.5
+    },
+    "w_f0_sens_el": {
+      "kind": "wall",
+      "region": "fluid_0",
+      "zone": "sensing_element-65-solid",
+      "heat_flux_w_m2": 0.0
+    },
+    "w_f0_sidering_af0": {
+      "kind": "wall",
+      "region": "fluid_0",
+      "zone": "siderings_af0-solid1",
+      "heat_flux_w_m2": 0.0
+    },
+    "w_f0_sens_in": {
+      "kind": "wall",
+      "region": "fluid_0",
+      "zone": "sensor_innertube-67-solid",
+      "heat_flux_w_m2": 0.0
+    },
+    "w_f0_pipe": {
+      "kind": "wall",
+      "region": "fluid_0",
+      "zone": "pipe_connetions_cc-solid1",
+      "heat_flux_w_m2": 0.0
+    },
+    "w_f0_sens_prot": {
+      "kind": "wall",
+      "region": "fluid_0",
+      "zone": "sensor_protectiontube-66-solid1",
+      "heat_flux_w_m2": 0.0
+    },
+    "w_f0_top": {
+      "kind": "wall",
+      "region": "fluid_0",
+      "zone": "quadribbed_body_top_af1-solid:1:6273",
+      "heat_flux_w_m2": 0.0
+    },
+    "w_f0_bot": {
+      "kind": "wall",
+      "region": "fluid_0",
+      "zone": "quadribbed_body_bottom_af0-solid:1:6275",
+      "heat_flux_w_m2": 0.0
+    },
+    "w_s2_cush": {
+      "kind": "wall",
+      "region": "sub_2",
+      "zone": "honeycomb_af0-solid1-recessed_cushioningmat_af0-solid1",
+      "heat_flux_w_m2": 0.0
+    },
+    "w_s2_sr": {
+      "kind": "wall",
+      "region": "sub_2",
+      "zone": "honeycomb_af0-solid1-siderings-solid1",
+      "heat_flux_w_m2": 0.0
+    },
+    "w_s2_sr_af0": {
+      "kind": "wall",
+      "region": "sub_2",
+      "zone": "honeycomb_af0-solid1-siderings_af0-solid1",
+      "heat_flux_w_m2": 0.0
+    },
+    "w_f3_bot": {
+      "kind": "wall",
+      "region": "fluid_3",
+      "zone": "quadribbed_body_bottom_af0-solid",
+      "heat_flux_w_m2": 0.0
+    },
+    "w_f3_sr72": {
+      "kind": "wall",
+      "region": "fluid_3",
+      "zone": "siderings-72-solid1",
+      "heat_flux_w_m2": 0.0
+    },
+    "w_f3_sr": {
+      "kind": "wall",
+      "region": "fluid_3",
+      "zone": "siderings-solid1",
+      "heat_flux_w_m2": 0.0
+    },
+    "w_f3_top": {
+      "kind": "wall",
+      "region": "fluid_3",
+      "zone": "quadribbed_body_top_af1-solid",
+      "heat_flux_w_m2": 0.0
+    },
+    "w_s1_cush": {
+      "kind": "wall",
+      "region": "sub_1",
+      "zone": "honeycomb-solid1-recessed_cushioningmat-solid1",
+      "heat_flux_w_m2": 0.0
+    },
+    "w_s1_sr72": {
+      "kind": "wall",
+      "region": "sub_1",
+      "zone": "honeycomb-solid1-siderings-72-solid1",
+      "heat_flux_w_m2": 0.0
+    },
+    "w_s1_sr73": {
+      "kind": "wall",
+      "region": "sub_1",
+      "zone": "honeycomb-solid1-siderings-73-solid1",
+      "heat_flux_w_m2": 0.0
+    },
+    "w_f1_sr73": {
+      "kind": "wall",
+      "region": "fluid_1",
+      "zone": "siderings-73-solid1",
+      "heat_flux_w_m2": 0.0
+    },
+    "w_f1_pipe71": {
+      "kind": "wall",
+      "region": "fluid_1",
+      "zone": "pipe_connetions_cc-71-solid1",
+      "heat_flux_w_m2": 0.0
+    },
+    "w_f1_bot": {
+      "kind": "wall",
+      "region": "fluid_1",
+      "zone": "quadribbed_body_bottom_af0-solid:1:6276",
+      "heat_flux_w_m2": 0.0
+    },
+    "w_f1_top": {
+      "kind": "wall",
+      "region": "fluid_1",
+      "zone": "quadribbed_body_top_af1-solid:1:6274",
+      "heat_flux_w_m2": 0.0
+    }
+  },
+  "metrics": {
+    "converter_pressure_drop": {
+      "scope": "boundary",
+      "role": "inlet",
+      "reference_role": "outlet",
+      "field": "pressure_pa",
+      "reduction": "area_average",
+      "absolute_tol": 20.0,
+      "relative_tol": 0.005
+    },
+    "outlet_mass_flow": {
+      "scope": "boundary",
+      "role": "outlet",
+      "field": "mass_flow_kg_s",
+      "reduction": "integral",
+      "absolute_tol": 0.0001,
+      "relative_tol": 0.001
+    },
+    "sub2_mean_speed": {
+      "scope": "region",
+      "role": "sub_2",
+      "field": "speed_m_s",
+      "reduction": "volume_average",
+      "absolute_tol": 0.05,
+      "relative_tol": 0.005
+    },
+    "sub1_mean_speed": {
+      "scope": "region",
+      "role": "sub_1",
+      "field": "speed_m_s",
+      "reduction": "volume_average",
+      "absolute_tol": 0.05,
+      "relative_tol": 0.005
+    },
+    "outlet_mean_temp": {
+      "scope": "boundary",
+      "role": "outlet",
+      "field": "temperature_k",
+      "reduction": "mass_weighted_average",
+      "absolute_tol": 0.5,
+      "relative_tol": 0.001
+    }
+  },
+  "solution": {
+    "initialization": "standard",
+    "stages": [
+      {
+        "iterations": 150,
+        "discretization": {
+          "k": "second-order-upwind",
+          "epsilon": "second-order-upwind"
+        },
+        "monitor": {
+          "batch_iterations": 50,
+          "window": 2,
+          "min_span_iterations": 50,
+          "consecutive": 2,
+          "absolute_tol_kg_s": 0.0001,
+          "relative_tol": 0.001,
+          "max_sample_age_s": 120
+        }
+      }
+    ]
+  },
+  "characteristic_length": {
+    "value": 0.5,
+    "unit": "m",
+    "origin": "PyFluent catalytic_converter inlet hydraulic diameter",
+    "confirmed": true
+  },
+  "acceptance": {
+    "mass_balance_rel_tol": 0.002,
+    "energy_balance_rel_tol": 0.01,
+    "energy_reference_w": 145450.0
+  },
+  "resources": {
+    "max_cores": 2,
+    "max_ram_gb": 4.0,
+    "max_wall_seconds": 1800,
+    "min_free_disk_gb": 2.0
+  },
+  "confirmed": true,
+  "origin": "Official PyFluent catalytic_converter_workflow (5-zone chained fluid-continuity + laminar porous substrates)"
+}

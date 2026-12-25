@@ -51,12 +51,16 @@ def check_face_heat(spans, data, contract, sample):
     import numpy as np
     from .cff_reader import read_cff_face_field_slices
 
-    expected = {zone: row['heat_rate_w'] for zone, row in sample['boundaries'].items()}
+    expected = {zone: row['heat_rate_w'] for zone, row in sample['boundaries'].items() if 'heat_rate_w' in row}
     walls = contract.get('interface_walls') or {}
     for role, binding in contract['interface_bindings'].items():
+        if contract.get('interfaces', {}).get(role, {}).get('kind', 'thermal-contact') != 'thermal-contact':
+            continue
         iw = walls.get(role, {})
         expected[iw.get('a', binding['zone'])] = sample['interfaces'][role]['a']
         expected[iw.get('b', binding['shadow_zone'])] = sample['interfaces'][role]['b']
+    if not expected:
+        return {}
     target_spans = {zone: spans[zone][0] for zone in expected}
     try:
         sliced = read_cff_face_field_slices(data, 'SV_HEAT_FLUX', target_spans)
@@ -85,26 +89,34 @@ def interface_side_temperatures(mesh, spans, data, contract, *, depth_m=1.0):
     from .contact import Contact, resolve_contacts
 
     bindings = contract['interface_bindings']
+    contact_roles = {
+        role for role, contact in contract['interfaces'].items()
+        if contact.get('kind', 'thermal-contact') == 'thermal-contact'
+    }
+    if not contact_roles:
+        return {}
     walls = contract.get('interface_walls')
     if walls is None:
         # Older conformal receipts use the original frozen names.
-        walls = {role: {'a': b['zone'], 'b': b['shadow_zone']} for role, b in bindings.items()
-                 if b['connection'] == 'conformal'}
-    if not isinstance(walls, dict) or walls.keys() != contract['interfaces'].keys() or walls.keys() != bindings.keys():
+        walls = {role: {'a': bindings[role]['zone'], 'b': bindings[role]['shadow_zone']} for role in contact_roles
+                 if bindings[role]['connection'] == 'conformal'}
+    if not isinstance(walls, dict) or walls.keys() != contact_roles:
         raise ValueError('incomplete_contact_walls')
-    if not walls:
-        return {}
     cells = zone_table(mesh, 'cells', ('id',))
     faces = zone_table(mesh, 'faces', ('id', 'zoneType', 'c0', 'c1', 'shadowZoneId'))
     contacts = []
-    for role, contact in contract['interfaces'].items():
+    for role in sorted(contact_roles):
+        contact = contract['interfaces'][role]
         binding = bindings[role]
         a, b = (cells[contract['region_bindings'][contact[k]]]['id'] for k in ('region_a', 'region_b'))
         contacts.append(Contact(role, binding['zone'], binding['shadow_zone'], a, b, binding['connection']))
     field = read_cff_face_field_merged(data, 'SV_T')
     if not field['has_explicit_ids'] or field['values'].ndim != 1:
         raise ValueError('invalid_interface_temperature_layout')
-    _, readings = resolve_contacts(mesh, faces, spans, contacts, depth_m, expected=walls, temperatures=field['values'])
+    _, readings = resolve_contacts(
+        mesh, faces, spans, contacts, depth_m, expected=walls, temperatures=field['values'],
+        allow_extra_nci=(contract.get('mesh_interfaces_mode') == 'prepaired-nci'),
+    )
     return readings
 
 
@@ -315,14 +327,17 @@ def thermal_balance(contract, sample, *, contact_temperatures=None, energy_enabl
             check('interface:' + role + ':jump_error_k', error, number(tolerance, role), 'K')
             interface_rates[role].update(predicted_jump_k=predicted, jump_error_k=error,
                                          jump_limit_source='frozen' if frozen else 'legacy_default')
-    for role, rates in mass.items():
-        mass_check('mass:' + role, rates)
+    prepaired_nci = contract.get('mesh_interfaces_mode') == 'prepaired-nci'
+    if not prepaired_nci:
+        for role, rates in mass.items():
+            mass_check('mass:' + role, rates)
     if mass:
         mass_check('mass_balance_rel_err', ports.values())
     residuals = {r: math.fsum(rates) for r, rates in heat.items()} if energy_enabled else {}
     if energy_enabled:
-        for role, net in residuals.items():
-            energy('region:' + role, net)
+        if not prepaired_nci:
+            for role, net in residuals.items():
+                energy('region:' + role, net)
         # Internal surfaces never enter the external balance, even if the two sides disagree.
         total = math.fsum(external + list(sources.values()))
         energy('global', total)

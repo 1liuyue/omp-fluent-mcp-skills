@@ -15,6 +15,7 @@ from omp_platform.store import RunStore, sha256_file
 from omp_platform.tx import freeze_spec_snapshot
 from omp_platform.tx.case_spec_ir import UnsupportedRoute, regional_execution_issue
 from omp_platform.tx.spec_compiler import SourceBindingError, prepare_spec_snapshot
+from omp_platform.utils import utc_now_iso as _utc_now
 from omp_platform.verdicts import MECHANICAL_MAX_VERDICT, Verdict
 
 _SLUG_RE = re.compile(r"^[a-z0-9][a-z0-9_-]{1,62}$")
@@ -35,10 +36,6 @@ class ProjectError(RuntimeError):
         if self.issues:
             result['issues'] = self.issues
         return result
-
-
-def _utc_now() -> str:
-    return datetime.now(timezone.utc).isoformat(timespec="seconds")
 
 
 _atomic_write_text = atomic_write_text
@@ -431,13 +428,55 @@ def _project_diagnostics():
         raise ProjectError('project_io_error', str(exc)) from exc
 
 
+def compute_required_actions(spec: dict[str, Any]) -> list[str]:
+    """Single source of truth for minimal required Permission Grant actions across v2 and v3 specs."""
+    if isinstance(spec.get('spec'), dict) and isinstance(spec.get('schema_version'), str):
+        spec = spec['spec']
+    version = spec.get('schema_version')
+    actions: list[str] = []
+    if version == 3:
+        if 'mesh' in spec:
+            actions.extend(['mesh', 'qualify'])
+        if spec.get('execution') in ('regional_setup', 'regional_solve') or (
+            'execution' not in spec and spec.get('solution') is not None
+        ):
+            actions.extend(['solve', 'qualify'])
+        if 'udf' in spec:
+            actions.append('udf')
+        if spec.get('figures'):
+            actions.append('deliver')
+        return list(dict.fromkeys(actions))
+    if version == 2:
+        if 'mesh' in spec:
+            actions.extend(['mesh', 'qualify'])
+        solution = spec.get('solution')
+        if solution is not None:
+            actions.append('solve')
+            has_species = bool((spec.get('fluid') or {}).get('species')) or any(
+                isinstance(m, dict) and bool(m.get('species'))
+                for m in (spec.get('materials') or {}).values()
+            )
+            if (
+                ((spec.get('source') or {}).get('dimension') == 2 and (has_species or (spec.get('physics') or {}).get('reactions')))
+                or (spec.get('physics') or {}).get('time_mode') == 'transient'
+                or (spec.get('physics') or {}).get('compressible') is True
+            ):
+                actions.append('qualify')
+            if any((s.get('monitor') or {}).get('recovery') for s in solution.get('stages', [])):
+                actions.append('recover')
+        if spec.get('figures'):
+            actions.append('deliver')
+        return list(dict.fromkeys(actions)) or ['solve']
+    return ['solve']
+
+
 def _regional_scope(spec: dict) -> dict:
     if spec.get('schema_version') != 3:
         return {}
     counts = {key: len(spec[key]) for key in ('materials', 'regions', 'interfaces', 'boundaries', 'sources', 'metrics')}
     if spec.get('execution') in ('regional_setup', 'regional_solve'):
         return dict(route=spec['execution'], live_execution=Verdict.UNKNOWN.value, counts=counts,
-                    required_actions=['solve', 'qualify'] + (['udf'] if 'udf' in spec else []),
+                    required_actions=compute_required_actions(spec),
                     solve_enabled=spec['execution'] == 'regional_solve')
     return dict(route='spec_only', live_execution=Verdict.BLOCKED.value, issues=[regional_execution_issue()], counts=counts)
 
@@ -455,7 +494,11 @@ def check_project(project_dir: str | Path) -> dict[str, Any]:
             route = 'mesh_then_solve' if solve else 'mesh_only'
         else:
             route = 'solve' if solve else 'load_only'
-    scope = _regional_scope(spec) or dict(route=route, live_execution=Verdict.UNKNOWN.value)
+    scope = _regional_scope(spec) or dict(
+        route=route,
+        live_execution=Verdict.UNKNOWN.value,
+        required_actions=compute_required_actions(spec),
+    )
     return dict(status='ok', scope='baseline_freeze', **scope, spec_sha256=snapshot['spec_sha256'],
                 physical_sha256=snapshot['physical_sha256'], input_manifest_sha256=digest)
 
@@ -569,8 +612,103 @@ def init_project_run(
         "parent_checkpoint_rel": parent_ckpt_used,
         "project_bound": True,
         "physical_sha256": snap["physical_sha256"],
+        "required_actions": compute_required_actions(snap["spec"]),
         **_regional_scope(snap['spec']),
         "runs_index": str(index_path),
+    }
+
+
+def prepare_continuation_run(
+    source_run_dir: str | Path,
+    *,
+    extra_iterations: int,
+    out_project_dir: str | Path | None = None,
+    decision: str | None = None,
+) -> dict[str, Any]:
+    """Create an immutable sibling continuation project + frozen resume Run from a finished Run's final.cas.h5/dat.h5."""
+    if isinstance(extra_iterations, bool) or not isinstance(extra_iterations, int) or extra_iterations <= 0:
+        raise ProjectError("invalid_extra_iterations", "extra_iterations must be a positive integer")
+    src_run = Path(source_run_dir).resolve(strict=True)
+    if src_run.parent.name != "runs":
+        raise ProjectError("invalid_run_dir", f"Require a project Run under runs/: {src_run}")
+    src_store = RunStore(src_run)
+    integrity = src_store.verify_spec_snapshot_integrity()
+    if not integrity["ok"]:
+        raise ProjectError(str(integrity.get("error_code", "invalid_snapshot")), str(integrity.get("reason", "invalid snapshot")))
+    snap_path = src_run / "input" / "spec-snapshot.json"
+    snap = json.loads(snap_path.read_text(encoding="utf-8"))
+    raw_spec = snap.get("source_spec")
+    if not isinstance(raw_spec, dict) or raw_spec.get("schema_version") != 2:
+        raise ProjectError("continuation_unsupported", "In-place continuation currently supports schema_version 2 solves only")
+    if not raw_spec.get("solution"):
+        raise ProjectError("continuation_unsupported", "Source run has no solution schedule to continue")
+    final_cas = src_run / "solve" / "final" / "final.cas.h5"
+    final_dat = src_run / "solve" / "final" / "final.dat.h5"
+    if not final_cas.is_file() or not final_dat.is_file():
+        raise ProjectError("missing_final_checkpoint", "Source run requires both solve/final/final.cas.h5 and final.dat.h5")
+
+    src_project = src_run.parent.parent
+    tag = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
+    if out_project_dir is not None:
+        target_parent = Path(out_project_dir).resolve().parent
+        target_slug = Path(out_project_dir).resolve().name
+    else:
+        target_parent = src_project.parent
+        target_slug = f"{src_project.name}-cont-{tag.lower()}"
+    validate_project_slug(target_slug)
+    proj_dir = Path(init_project(target_parent, target_slug)["project_dir"])
+    # Preserve original case/data basenames so CFF settings/Case File matches case.name in validate_pair().
+    cas_entry = register_input_file(proj_dir, final_cas, category="geometry", target_name=final_cas.name)
+    dat_entry = register_input_file(proj_dir, final_dat, category="geometry", target_name=final_dat.name)
+
+    from copy import deepcopy
+    cont_spec = deepcopy(raw_spec)
+    cont_spec["project_slug"] = target_slug
+    cont_spec.pop("mesh", None)
+    cont_source = {
+        **cont_spec["source"],
+        "kind": "case_data",
+        "rel_path": cas_entry["rel_path"],
+        "sha256": cas_entry["sha256"],
+        "data_rel_path": dat_entry["rel_path"],
+        "data_sha256": dat_entry["sha256"],
+        "coord_unit": "m",
+    }
+    cont_source.pop("scale_factor", None)
+    cont_spec["source"] = cont_source
+    last_stage = deepcopy(cont_spec["solution"]["stages"][-1])
+    last_stage["iterations"] = extra_iterations
+    cont_spec["solution"]["initialization"] = "resume"
+    cont_spec["solution"]["stages"] = [last_stage]
+    cont_spec["origin"] = (
+        f"Continuation (+{extra_iterations} iter) of {src_run.name} "
+        f"(cas={cas_entry['sha256'][:12]}, dat={dat_entry['sha256'][:12]})"
+    )
+    (proj_dir / "project.json").write_text(json.dumps(cont_spec, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+
+    note = decision or f"Continue {src_run.name} for +{extra_iterations} iterations"
+    created = init_project_run(proj_dir, decision=note, run_id=f"continue-{tag.lower()}")
+    cont_run_dir = Path(created["run_dir"])
+    cont_store = RunStore(cont_run_dir)
+    actions = created["required_actions"]
+    proposal = cont_store.propose_grant(scope="write-approved", allow_actions=actions, proposed_by="cli:continue")
+    from omp_platform.jobs.supervision import host_budget_advisory
+    advisory = host_budget_advisory(
+        cont_run_dir,
+        cont_spec.get("resources") or {},
+        cell_count=cont_spec["source"].get("cell_count"),
+    )
+    return {
+        "status": "ok",
+        "source_run_dir": str(src_run),
+        "continuation_project_dir": str(proj_dir),
+        "run_dir": str(cont_run_dir),
+        "extra_iterations": extra_iterations,
+        "required_actions": actions,
+        "physical_sha256": created["physical_sha256"],
+        "grant_proposal": proposal,
+        "approval_command": proposal["approval_command"] + " --require-tty",
+        "host_budget_advisory": advisory,
     }
 
 

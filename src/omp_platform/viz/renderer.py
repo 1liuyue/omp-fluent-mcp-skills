@@ -2,11 +2,9 @@
 from __future__ import annotations
 
 import hashlib
-import importlib.util
 import json
 import re
 import shutil
-from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Sequence
 
@@ -14,22 +12,12 @@ import numpy as np
 
 from omp_platform.security import atomic_write_text
 from omp_platform.store import sha256_file
+from omp_platform.utils import probe_module as _probe_module, utc_now_iso as _utc_now
 from omp_platform.verdicts import MECHANICAL_MAX_VERDICT, Verdict
 
 from .templates import COMPOSITE_TEMPLATES, SINGLE_FIGURE_TYPES, publication_spec
 
 _FIGURE_ID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$")
-
-
-def _utc_now() -> str:
-    return datetime.now(timezone.utc).isoformat(timespec="seconds")
-
-
-def _probe_module(mod_name: str) -> bool:
-    try:
-        return importlib.util.find_spec(mod_name) is not None
-    except (ModuleNotFoundError, ValueError):
-        return False
 
 
 def detect_render_backends(*, pvpython: str | Path | None = None) -> dict[str, str]:

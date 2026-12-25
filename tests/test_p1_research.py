@@ -8,12 +8,12 @@ import unittest
 from omp_platform.post.research_report import observation_dataset, render_template, verify_artifact_bundle, build_research_report
 from omp_platform.post.sections import check_closed_sections
 from omp_platform.post.study_validation import independent_validation, three_mesh_gci
-from omp_platform.regional_study import RegionalStudyPlan, study_from_plan
+from omp_platform.studies.regional_study import RegionalStudyPlan, study_from_plan
 from omp_platform.tx.engineering import Engineering, evaluate
 from omp_platform.tx.regional_spec import BalanceLimits
 from omp_platform.tx.spec_compiler import _unique_fields
 
-from demo.planar_benchmarks import inputs
+from tests._regional_fixtures import planar_slice_inputs as inputs
 from omp_platform.project import init_project, register_input_file
 
 
@@ -127,7 +127,7 @@ class StudyAndReports(unittest.TestCase):
 
     def test_v3_mesh_derivation_provenance_and_gci_summary(self):
         from unittest import mock
-        from omp_platform.regional_study import evaluate_study
+        from omp_platform.studies.regional_study import evaluate_study
 
         plan = dict(
             name='mesh-study',

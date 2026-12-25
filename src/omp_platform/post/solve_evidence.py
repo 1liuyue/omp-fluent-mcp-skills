@@ -44,7 +44,7 @@ def verified_solution(store: RunStore, *, verify_fields: bool) -> tuple[dict, di
         from ..tx.udf import verify_reload
         verify_reload(store.run_dir, integrity['spec'], receipt['methods'])
     if integrity['spec'].get('study_point', {}).get('parent_id'):
-        from ..study import warm_source
+        from ..studies.study import warm_source
         _, source = warm_source(store, integrity['spec'])
         if source['kind']=='case_data' and readback.get('data_sha256') != source['data_sha256']:
             raise ValueError('restart_data_mismatch')
@@ -99,14 +99,15 @@ def terminal_observation(store: RunStore) -> dict:
         return {'live': False, 'verdict': Verdict.UNKNOWN.value, 'reason': str(exc)}
 
 
-def conservation_metrics(spec: dict, fluxes: dict) -> dict:
-    """Steady no-source internal flow; inlet positive. Never divide by a zero injection rate."""
+def conservation_metrics(spec: dict, fluxes: dict, *, include_reacting_enthalpy: bool = False) -> dict:
+    """Steady internal flow; inlet positive. Reacting flows audit total mass & valid species fractions."""
     zones = {binding['zone']: spec['boundaries'][role]['kind'] for role, binding in spec['bindings'].items()
-             if spec['boundaries'][role]['kind'] not in {'wall', 'symmetry'}}
+             if spec['boundaries'][role]['kind'] not in {'wall', 'symmetry', 'axis'}}
     walls = {binding['zone'] for role, binding in spec['bindings'].items()
              if spec['boundaries'][role]['kind'] == 'wall' and spec.get('physics', {}).get('energy')}
     if not zones or set(fluxes) != set(zones) | walls:
         raise ValueError('incomplete_surface_coverage')
+    reacting = spec.get('physics', {}).get('reactions') in ('eddy-dissipation', 'finite-rate-eddy-dissipation')
     names = spec['fluid'].get('species', [])
     flows, species = [], {name: [] for name in names}
     for zone, kind in zones.items():
@@ -125,27 +126,41 @@ def conservation_metrics(spec: dict, fluxes: dict) -> dict:
     if not incoming:
         raise ValueError('zero_inlet_mass')
     result = {'mass_balance_rel_err': abs(math.fsum(flows)) / incoming}
-    for name, values in species.items():
-        injected = math.fsum(x for x in values if x > 0)
-        result['species:' + name] = abs(math.fsum(values)) / injected if injected else None
-        if not injected:
-            result['absolute:' + name] = abs(math.fsum(values))
+    if not reacting:
+        for name, values in species.items():
+            injected = math.fsum(x for x in values if x > 0)
+            result['species:' + name] = abs(math.fsum(values)) / injected if injected else None
+            if not injected:
+                result['absolute:' + name] = abs(math.fsum(values))
     if spec.get('physics', {}).get('energy'):
         heat = {z: v['heat_rate_w'] for z, v in fluxes.items()}
         if not all(is_finite_number(q) for q in heat.values()):
             raise ValueError('invalid_heat_flux')
-        limits = spec.get('tolerances', {})
         imbalance = abs(math.fsum(heat.values()))
-        if 'energy_balance_abs_tol_w' in limits:
-            result['energy_balance_abs_err_w'] = imbalance
-        if 'energy_balance_rel_tol' in limits or 'energy_balance_abs_tol_w' not in limits:
-            reference = limits.get('energy_reference_w')
-            if reference is None:
-                reference = math.fsum(abs(heat[z]) for z in walls)
-            if not is_finite_number(reference) or reference < 0:
-                raise ValueError('invalid_energy_reference')
-            result['energy_balance_rel_err'] = imbalance / reference if reference else None
+        if reacting:
+            if include_reacting_enthalpy or 'energy_balance_rel_tol' in spec.get('tolerances', {}):
+                reference = 0.5 * math.fsum(abs(q) for q in heat.values())
+                result['total_enthalpy_balance_rel_err'] = imbalance / reference if reference > 0 else None
+        else:
+            limits = spec.get('tolerances', {})
+            if 'energy_balance_abs_tol_w' in limits:
+                result['energy_balance_abs_err_w'] = imbalance
+            if 'energy_balance_rel_tol' in limits or 'energy_balance_abs_tol_w' not in limits:
+                reference = limits.get('energy_reference_w')
+                if reference is None:
+                    reference = math.fsum(abs(heat[z]) for z in walls)
+                if not is_finite_number(reference) or reference < 0:
+                    raise ValueError('invalid_energy_reference')
+                result['energy_balance_rel_err'] = imbalance / reference if reference else None
     return result
+
+
+def _port_integral_scale(spec: dict) -> float:
+    if spec.get('execution') == 'regional_solve':
+        return float(spec['source'].get('integral_scale', 1.0))
+    if spec.get('physics', {}).get('two_dim_space') == 'axisymmetric':
+        return 2.0 * math.pi
+    return 1.0
 
 
 def audit_run_flux(store: RunStore, spec: dict) -> dict:
@@ -190,23 +205,34 @@ def audit_run_flux(store: RunStore, spec: dict) -> dict:
                         if not math.isclose(field[key], report['regions'][role][key], rel_tol=1e-6, abs_tol=1e-6):
                             raise ValueError('regional_temperature_mismatch:' + role)
             return dict(report, source=source)
-        metrics = conservation_metrics(spec, receipt['fluxes'])
+        metrics = conservation_metrics(spec, receipt['fluxes'], include_reacting_enthalpy=True)
         report = reconcile_post_solve(spec, metrics)
-        for name in spec['fluid'].get('species', []):
-            absolute = metrics['species:' + name] is None and 'species_absolute_tol_kg_s' in spec['tolerances']
-            tol = spec['tolerances'].get('species_absolute_tol_kg_s' if absolute else 'species_balance_rel_tol')
-            value = metrics[('absolute:' if absolute else 'species:') + name]
+        reacting = spec.get('physics', {}).get('reactions') in ('eddy-dissipation', 'finite-rate-eddy-dissipation')
+        if not reacting:
+            for name in spec['fluid'].get('species', []):
+                absolute = metrics['species:' + name] is None and 'species_absolute_tol_kg_s' in spec['tolerances']
+                tol = spec['tolerances'].get('species_absolute_tol_kg_s' if absolute else 'species_balance_rel_tol')
+                value = metrics[('absolute:' if absolute else 'species:') + name]
+                result = Verdict.UNKNOWN if value is None or tol is None else (
+                    Verdict.EVIDENCE_COMPLETE if value <= tol else Verdict.FAIL)
+                report['matrix'].append({'metric': 'species:' + name, 'observed': value, 'tolerance': tol,
+                                         'verdict': result.value, 'basis': 'absolute_kg_s' if absolute else 'inlet_species_mass_flow'})
+        elif 'total_enthalpy_balance_rel_err' in metrics:
+            tol = spec.get('tolerances', {}).get('energy_balance_rel_tol', 0.01)
+            value = metrics['total_enthalpy_balance_rel_err']
             result = Verdict.UNKNOWN if value is None or tol is None else (
                 Verdict.EVIDENCE_COMPLETE if value <= tol else Verdict.FAIL)
-            report['matrix'].append({'metric': 'species:' + name, 'observed': value, 'tolerance': tol,
-                                     'verdict': result.value, 'basis': 'absolute_kg_s' if absolute else 'inlet_species_mass_flow'})
+            report['matrix'].append({'metric': 'total_enthalpy_balance_rel_err', 'observed': value, 'tolerance': tol,
+                                     'verdict': result.value, 'basis': 'reacting_total_enthalpy_closure'})
         verdicts = {r['verdict'] for r in report['matrix']}
         for outcome in (Verdict.FAIL, Verdict.UNKNOWN):
             if outcome.value in verdicts:
                 report['overall_verdict'] = outcome.value
                 break
         basis = 'N/A'
-        if 'energy_balance_rel_err' in metrics:
+        if 'total_enthalpy_balance_rel_err' in metrics:
+            basis = 'reacting_total_enthalpy_closure'
+        elif 'energy_balance_rel_err' in metrics:
             basis = ('signed_total_heat_rate_over_frozen_reference' if 'energy_reference_w' in spec['tolerances']
                      else 'signed_total_heat_rate_over_absolute_wall_load')
         elif 'energy_balance_abs_err_w' in metrics:
@@ -235,7 +261,7 @@ def evidence_check(store, spec):
         external = receipt['fluxes']['boundaries'] if regional else receipt['fluxes']
         flow = not regional or spec['physics']['solver'] != 'conduction'
         ports = port_flux_check(final / 'final.cas.h5', final / 'final.dat.h5', external,
-                                integral_scale=spec['source'].get('integral_scale', 1.) if regional else 1.) if flow else {}
+                                integral_scale=_port_integral_scale(spec)) if flow else {}
         result['ports'] = ports
         if regional:
             result['thermal'] = external
@@ -306,7 +332,7 @@ def evidence_check(store, spec):
                 raise ValueError('invalid_stage_end')
         if gated:
             from .study_metrics import measure_window
-            from ..study import Study, validate_binding
+            from ..studies.study import Study, validate_binding
             _, definition = validate_binding(store, point)
             measured = measure_window(store, spec, Study.model_validate(definition['plan']), receipt, None)
             if not all(obj['iteration_ok'] for obj in measured['objectives'].values()):

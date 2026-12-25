@@ -1,0 +1,56 @@
+{
+  "case_id": "04-species-transport",
+  "category": "basic-flow-heat-mixing",
+  "title": "Species Transport & 2D Axisymmetric Methane-Air Combustion (Official 1:1 gascomb.msh.gz)",
+  "fluent_version": "24.2 SP0",
+  "route": "solve",
+  "flux_audit_verdict": "EVIDENCE-COMPLETE",
+  "official_combustion_live": {
+    "run_id": "p3-gascomb-02",
+    "tx_id": "tx-08559e38",
+    "input_file": "gascomb.msh.gz",
+    "cores": 2,
+    "iterations_converged": 340,
+    "elapsed_s": 234.75,
+    "convergence_decision": "converged",
+    "flux_audit_verdict": "EVIDENCE-COMPLETE",
+    "residuals_final": {
+      "continuity": 0.00064554,
+      "x-velocity": 1.4145e-06,
+      "y-velocity": 3.2868e-07,
+      "energy": 3.1185e-07,
+      "k": 4.5741e-07,
+      "epsilon": 2.3007e-08,
+      "ch4": 4.6122e-08,
+      "o2": 9.3376e-07,
+      "co2": 4.7134e-07,
+      "h2o": 4.7142e-07
+    },
+    "conservation": {
+      "mass_balance_rel_err": 1.1873224225433715e-06,
+      "total_enthalpy_imbalance_w": 0.576,
+      "total_enthalpy_rel_err": 2.03e-05
+    },
+    "official_benchmark_comparison": {
+      "peak_flame_temperature_k": 2303.95,
+      "official_peak_flame_temperature_k": 2300.0,
+      "peak_temp_rel_diff_pct": 0.17,
+      "outlet_mass_weighted_temperature_k": 1846.37,
+      "official_outlet_temperature_k": 1840.0,
+      "outlet_temp_rel_diff_pct": 0.35,
+      "outlet_area_weighted_velocity_m_s": 3.3182,
+      "official_outlet_velocity_m_s": 3.37,
+      "outlet_vel_rel_diff_pct": -1.54,
+      "outlet_species_mass_fractions": {
+        "ch4": 0.000488,
+        "o2": 0.054042,
+        "co2": 0.114335,
+        "h2o": 0.093605,
+        "n2": 0.737529
+      }
+    }
+  },
+  "figures": [
+    "assets/gascomb_flame_temperature_species.png"
+  ]
+}

@@ -1,0 +1,424 @@
+{
+  "schema_version": 3,
+  "execution": "regional_solve",
+  "mesh_profile": "ftm-dirty-geometry",
+  "mesh_interfaces_mode": "prepaired-nci",
+  "project_slug": "pyfluent-02-conjugate-heat-transfer",
+  "title": "PyFluent 02 — Official 14-Region Periodic Louvered Fin-Tube CHT",
+  "source": {
+    "kind": "case",
+    "rel_path": "inputs/geometry/hx_fin_2mm_l2.cas.h5",
+    "sha256": "0000000000000000000000000000000000000000000000000000000000000000",
+    "dimension": 3,
+    "coord_unit": "m"
+  },
+  "physics": {
+    "time_mode": "steady",
+    "solver": "pressure-based",
+    "energy": true,
+    "turbulence": "laminar",
+    "operating_pressure_pa": 101325.0
+  },
+  "materials": {
+    "air": {
+      "kind": "fluid",
+      "name": "air",
+      "density_kg_m3": 1.2,
+      "viscosity_pa_s": 1.5e-05,
+      "thermal_conductivity_w_m_k": 0.026,
+      "specific_heat_j_kg_k": 1006.0
+    },
+    "aluminum": {
+      "kind": "solid",
+      "name": "aluminum",
+      "density_kg_m3": 2719.0,
+      "thermal_conductivity_w_m_k": 200.0,
+      "specific_heat_j_kg_k": 871.0
+    },
+    "copper": {
+      "kind": "solid",
+      "name": "copper",
+      "density_kg_m3": 8978.0,
+      "thermal_conductivity_w_m_k": 340.0,
+      "specific_heat_j_kg_k": 381.0
+    }
+  },
+  "regions": {
+    "fluid_in": {
+      "kind": "fluid",
+      "material": "air",
+      "zone": "fluid-in"
+    },
+    "fluid_out": {
+      "kind": "fluid",
+      "material": "air",
+      "zone": "fluid-out"
+    },
+    "fluid_sweep": {
+      "kind": "fluid",
+      "material": "air",
+      "zone": "fluid-sweep-fin"
+    },
+    "fluid_tet_1": {
+      "kind": "fluid",
+      "material": "air",
+      "zone": "fluid-tet-1"
+    },
+    "fluid_tet_2": {
+      "kind": "fluid",
+      "material": "air",
+      "zone": "fluid-tet-2"
+    },
+    "fluid_tet_3": {
+      "kind": "fluid",
+      "material": "air",
+      "zone": "fluid-tet-3"
+    },
+    "fluid_tet_4": {
+      "kind": "fluid",
+      "material": "air",
+      "zone": "fluid-tet-4"
+    },
+    "solid_sweep": {
+      "kind": "solid",
+      "material": "aluminum",
+      "zone": "solid-sweep-fin"
+    },
+    "solid_tet_1": {
+      "kind": "solid",
+      "material": "aluminum",
+      "zone": "solid-tet-1"
+    },
+    "solid_tet_2": {
+      "kind": "solid",
+      "material": "aluminum",
+      "zone": "solid-tet-2"
+    },
+    "solid_tet_3": {
+      "kind": "solid",
+      "material": "aluminum",
+      "zone": "solid-tet-3"
+    },
+    "solid_tet_4": {
+      "kind": "solid",
+      "material": "aluminum",
+      "zone": "solid-tet-4"
+    },
+    "solid_tube_1": {
+      "kind": "solid",
+      "material": "copper",
+      "zone": "solid-tube-1"
+    },
+    "solid_tube_2": {
+      "kind": "solid",
+      "material": "copper",
+      "zone": "solid-tube-2"
+    }
+  },
+  "interfaces": {
+    "fin_sweep_cht": {
+      "kind": "thermal-contact",
+      "region_a": "fluid_sweep",
+      "region_b": "solid_sweep",
+      "zone": "wall-fluid-sweep-fin-solid-sweep-fin",
+      "shadow_zone": "wall-fluid-sweep-fin-solid-sweep-fin-shadow",
+      "connection": "conformal",
+      "contact_resistance_m2_k_w": 0.0
+    },
+    "fin_tet1_cht": {
+      "kind": "thermal-contact",
+      "region_a": "solid_tet_1",
+      "region_b": "fluid_tet_1",
+      "zone": "wall-fluid-tet-1-solid-tet-1",
+      "shadow_zone": "wall-fluid-tet-1-solid-tet-1-shadow",
+      "connection": "conformal",
+      "contact_resistance_m2_k_w": 0.0
+    },
+    "fin_tet2_cht": {
+      "kind": "thermal-contact",
+      "region_a": "solid_tet_2",
+      "region_b": "fluid_tet_2",
+      "zone": "wall-fluid-tet-2-solid-tet-2",
+      "shadow_zone": "wall-fluid-tet-2-solid-tet-2-shadow",
+      "connection": "conformal",
+      "contact_resistance_m2_k_w": 0.0
+    },
+    "fin_tet3_cht": {
+      "kind": "thermal-contact",
+      "region_a": "solid_tet_3",
+      "region_b": "fluid_tet_3",
+      "zone": "wall-fluid-tet-3-solid-tet-3",
+      "shadow_zone": "wall-fluid-tet-3-solid-tet-3-shadow",
+      "connection": "conformal",
+      "contact_resistance_m2_k_w": 0.0
+    },
+    "fin_tet4_cht": {
+      "kind": "thermal-contact",
+      "region_a": "solid_tet_4",
+      "region_b": "fluid_tet_4",
+      "zone": "wall-fluid-tet-4-solid-tet-4",
+      "shadow_zone": "wall-fluid-tet-4-solid-tet-4-shadow",
+      "connection": "conformal",
+      "contact_resistance_m2_k_w": 0.0
+    }
+  },
+  "periodic_pairs": {
+    "per_in": {
+      "region": "fluid_in",
+      "zone": "periodic-6-high",
+      "shadow_zone": "shaddow-6-low"
+    },
+    "per_out": {
+      "region": "fluid_out",
+      "zone": "periodic-7-high",
+      "shadow_zone": "shaddow-7-low"
+    },
+    "per_sw0": {
+      "region": "fluid_sweep",
+      "zone": "periodic-5-high",
+      "shadow_zone": "shaddow-5-low"
+    },
+    "per_sw1": {
+      "region": "fluid_sweep",
+      "zone": "periodic-5-high-fluid-sweep-fin",
+      "shadow_zone": "shaddow-5-low-fluid-sweep-fin"
+    },
+    "per_sw2": {
+      "region": "fluid_sweep",
+      "zone": "periodic-5-high.2",
+      "shadow_zone": "shaddow-5-low.2"
+    },
+    "per_t1": {
+      "region": "fluid_tet_1",
+      "zone": "periodic-1-high",
+      "shadow_zone": "shaddow-1-low"
+    },
+    "per_t2": {
+      "region": "fluid_tet_2",
+      "zone": "periodic-2-high",
+      "shadow_zone": "shaddow-2-low"
+    },
+    "per_t3": {
+      "region": "fluid_tet_3",
+      "zone": "periodic-3-high",
+      "shadow_zone": "shaddow-3-low"
+    },
+    "per_t4": {
+      "region": "fluid_tet_4",
+      "zone": "periodic-4-high",
+      "shadow_zone": "shaddow-4-low"
+    }
+  },
+  "boundaries": {
+    "inlet": {
+      "kind": "velocity-inlet",
+      "region": "fluid_in",
+      "zone": "inlet",
+      "velocity_m_s": 4.0,
+      "temperature_k": 293.15
+    },
+    "outlet": {
+      "kind": "pressure-outlet",
+      "region": "fluid_out",
+      "zone": "outlet",
+      "gauge_pressure": {
+        "value": 0.0,
+        "unit": "Pa",
+        "origin": "PyFluent conjugate_heat_transfer",
+        "confirmed": true
+      },
+      "temperature_k": 293.15
+    },
+    "tube_1_inner": {
+      "kind": "wall",
+      "region": "solid_tube_1",
+      "zone": "wall-inner-tube-1",
+      "heat_transfer_coefficient_w_m2_k": 1050.0,
+      "ambient_temperature_k": 353.15
+    },
+    "tube_2_inner": {
+      "kind": "wall",
+      "region": "solid_tube_2",
+      "zone": "wall-inner-tube-2",
+      "heat_transfer_coefficient_w_m2_k": 1050.0,
+      "ambient_temperature_k": 353.15
+    },
+    "tube_1_outer": {
+      "kind": "wall",
+      "region": "solid_tube_1",
+      "zone": "wall-solid-tube-1",
+      "heat_flux_w_m2": 0.0
+    },
+    "tube_2_outer": {
+      "kind": "wall",
+      "region": "solid_tube_2",
+      "zone": "wall-solid-tube-2",
+      "heat_flux_w_m2": 0.0
+    },
+    "sym_in": {
+      "kind": "symmetry",
+      "region": "fluid_in",
+      "zone": "symmetry-in"
+    },
+    "sym_out": {
+      "kind": "symmetry",
+      "region": "fluid_out",
+      "zone": "symmetry-out"
+    },
+    "sym_sw_f": {
+      "kind": "symmetry",
+      "region": "fluid_sweep",
+      "zone": "symmetry-sweep-fluid-sweep-fin_1"
+    },
+    "sym_sw_s": {
+      "kind": "symmetry",
+      "region": "solid_sweep",
+      "zone": "symmetry-sweep-solid-sweep-fin_1"
+    },
+    "sym_t1": {
+      "kind": "symmetry",
+      "region": "solid_tube_1",
+      "zone": "symmetry-inner-tube-1"
+    },
+    "sym_t2": {
+      "kind": "symmetry",
+      "region": "solid_tube_2",
+      "zone": "symmetry-inner-tube-2"
+    },
+    "sym_ft1": {
+      "kind": "symmetry",
+      "region": "fluid_tet_1",
+      "zone": "symmetry-1-fluid-tet-1"
+    },
+    "sym_ft2": {
+      "kind": "symmetry",
+      "region": "fluid_tet_2",
+      "zone": "symmetry-1-fluid-tet-2"
+    },
+    "sym_ft3": {
+      "kind": "symmetry",
+      "region": "fluid_tet_3",
+      "zone": "symmetry-1-fluid-tet-3"
+    },
+    "sym_ft4": {
+      "kind": "symmetry",
+      "region": "fluid_tet_4",
+      "zone": "symmetry-1-fluid-tet-4"
+    },
+    "sym_st1": {
+      "kind": "symmetry",
+      "region": "solid_tet_1",
+      "zone": "symmetry-1-solid-tet-1"
+    },
+    "sym_st2": {
+      "kind": "symmetry",
+      "region": "solid_tet_2",
+      "zone": "symmetry-1-solid-tet-2"
+    },
+    "sym_st3": {
+      "kind": "symmetry",
+      "region": "solid_tet_3",
+      "zone": "symmetry-1-solid-tet-3"
+    },
+    "sym_st4": {
+      "kind": "symmetry",
+      "region": "solid_tet_4",
+      "zone": "symmetry-1-solid-tet-4"
+    }
+  },
+  "metrics": {
+    "avg_pressure_drop": {
+      "scope": "boundary",
+      "role": "inlet",
+      "reference_role": "outlet",
+      "field": "pressure_pa",
+      "reduction": "area_average",
+      "absolute_tol": 0.5,
+      "relative_tol": 0.005
+    },
+    "outlet_temp": {
+      "scope": "boundary",
+      "role": "outlet",
+      "field": "temperature_k",
+      "reduction": "mass_weighted_average",
+      "absolute_tol": 0.1,
+      "relative_tol": 0.001
+    },
+    "max_vel_louvers4": {
+      "scope": "region",
+      "role": "fluid_tet_4",
+      "field": "speed_m_s",
+      "reduction": "max",
+      "absolute_tol": 0.05,
+      "relative_tol": 0.005
+    },
+    "tube1_heat_duty": {
+      "scope": "boundary",
+      "role": "tube_1_inner",
+      "field": "heat_rate_w",
+      "reduction": "integral",
+      "absolute_tol": 0.01,
+      "relative_tol": 0.005
+    },
+    "tube2_heat_duty": {
+      "scope": "boundary",
+      "role": "tube_2_inner",
+      "field": "heat_rate_w",
+      "reduction": "integral",
+      "absolute_tol": 0.01,
+      "relative_tol": 0.005
+    },
+    "tube1_peak_temp": {
+      "scope": "region",
+      "role": "solid_tube_1",
+      "field": "temperature_k",
+      "reduction": "max",
+      "absolute_tol": 0.1,
+      "relative_tol": 0.001
+    },
+    "tube2_peak_temp": {
+      "scope": "region",
+      "role": "solid_tube_2",
+      "field": "temperature_k",
+      "reduction": "max",
+      "absolute_tol": 0.1,
+      "relative_tol": 0.001
+    }
+  },
+  "solution": {
+    "initialization": "hybrid",
+    "stages": [
+      {
+        "iterations": 250,
+        "monitor": {
+          "batch_iterations": 50,
+          "window": 2,
+          "min_span_iterations": 100,
+          "consecutive": 2,
+          "absolute_tol_kg_s": 1e-06,
+          "relative_tol": 0.001,
+          "max_sample_age_s": 180
+        }
+      }
+    ]
+  },
+  "characteristic_length": {
+    "value": 0.0023,
+    "unit": "m",
+    "origin": "PyFluent CHT louvered fin pitch",
+    "confirmed": true
+  },
+  "acceptance": {
+    "mass_balance_rel_tol": 0.002,
+    "energy_balance_rel_tol": 0.01,
+    "energy_reference_w": 5.0
+  },
+  "resources": {
+    "max_cores": 2,
+    "max_ram_gb": 4.0,
+    "max_wall_seconds": 1800,
+    "min_free_disk_gb": 2.0
+  },
+  "confirmed": true,
+  "origin": "Official PyFluent conjugate_heat_transfer (14-region, 9 periodic pairs, L3 CHT solve)"
+}

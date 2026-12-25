@@ -70,7 +70,7 @@ def objective_window(history, point):
 
 
 def gate_checkpoint(root, label, spec, history):
-    from ..study import Objective
+    from ..studies.study import Objective
     point = spec['study_point']
     row = history[-1]
     directory = root/'solve/checkpoints'

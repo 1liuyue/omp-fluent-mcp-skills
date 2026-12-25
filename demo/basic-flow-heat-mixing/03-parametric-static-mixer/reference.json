@@ -1,0 +1,29 @@
+{
+  "case_id": "03-parametric-static-mixer",
+  "official_url": "https://fluent.docs.pyansys.com/version/stable/examples/00-fluent/parametric_static_mixer_1.html",
+  "official_source_file": {
+    "filename": "Static_Mixer_main.cas.h5",
+    "sha256": "717e1f40e4ee25a03a739a72a109e65faf3e36543300d6c208d6dd7f854860ec",
+    "cell_count": 22771,
+    "face_count": 119140,
+    "node_count": 82247,
+    "mesh_units": "m",
+    "cell_zones": ["fluid"],
+    "boundary_zones": ["inlet1", "inlet2", "outlet", "wall"]
+  },
+  "official_benchmark": {
+    "source_figure": "DP_table_012.png",
+    "design_points": {
+      "base_dp": {
+        "inputs": {"inlet1_temp_k": 300.0, "inlet1_vel_m_s": 0.5, "inlet2_temp_k": 350.0, "inlet2_vel_m_s": 1.0},
+        "official_outlet_temp_avg_k": 333.333,
+        "official_outlet_vel_avg_m_s": 1.506855
+      },
+      "dp1_hot": {
+        "inputs": {"inlet1_temp_k": 500.0, "inlet1_vel_m_s": 1.0, "inlet2_temp_k": 350.0, "inlet2_vel_m_s": 1.0},
+        "official_outlet_temp_avg_k": 425.004,
+        "official_outlet_vel_avg_m_s": 2.029791
+      }
+    }
+  }
+}

@@ -7,14 +7,14 @@ import math
 import h5py
 
 from omp_platform.post.cff_pair import _scalar
-from omp_platform.post.connectivity import zone_ranges, zone_table
+from omp_platform.post.connectivity import nci_zones, zone_ranges, zone_table
 from omp_platform.post.contact import Contact, resolve_contacts
 from omp_platform.security import resolve_confined_path
 from omp_platform.store import sha256_file
 from .steady import _choice, _flow_boundaries, _flow_models, _same, _setting
 
 
-_FACE_TYPES = {'wall': 3, 'symmetry': 7, 'velocity-inlet': 10, 'pressure-outlet': 5, 'mass-flow-inlet': 20}
+_FACE_TYPES = {'wall': 3, 'symmetry': 7, 'velocity-inlet': 10, 'pressure-inlet': 4, 'pressure-outlet': 5, 'mass-flow-inlet': 20}
 _PROPERTIES = {'density_kg_m3': 'density', 'viscosity_pa_s': 'viscosity',
                'thermal_conductivity_w_m_k': 'thermal_conductivity', 'specific_heat_j_kg_k': 'specific_heat'}
 
@@ -68,12 +68,44 @@ def _bind_mesh(mesh, cells, faces, spans, count, settings, depth, initial):
         else:
             contacts.append(Contact(binding['role'], name, other, a, b, binding['connection']))
         used.update((name, other))
-    walls, _ = resolve_contacts(mesh, faces, spans, contacts, depth, expected=settings.get('interface_walls'))
+    prepaired_nci = settings.get('mesh_interfaces_mode') == 'prepaired-nci'
+    walls, _ = resolve_contacts(
+        mesh, faces, spans, contacts, depth, expected=settings.get('interface_walls'), allow_extra_nci=prepaired_nci
+    )
     for row in walls.values():
         used.update((row['a'], row['b']))
+    for role, pair in (settings.get('periodic_pairs') or {}).items():
+        pz, sz = pair['zone'], pair['shadow_zone']
+        if pz not in faces:
+            raise ValueError('regional_periodic_missing:' + role)
+        # Fluent 24.2 SP0 Solver canonicalizes periodic shadow zones (zoneType=8) to '<primary>-shadow'
+        # upon read_case() while preserving exact face zone ID and bidirectional shadowZoneId.
+        if sz not in faces and (pz + '-shadow') in faces and faces[pz + '-shadow']['id'] == faces[pz]['shadowZoneId']:
+            sz = pz + '-shadow'
+        if sz not in faces:
+            raise ValueError('regional_periodic_missing:' + role)
+        fa, fb = faces[pz], faces[sz]
+        owner_id = cells[pair['owner']]['id']
+        if (fa['c0'] != owner_id or fb['c0'] != owner_id
+                or fa['shadowZoneId'] != fb['id'] or fb['shadowZoneId'] != fa['id']
+                or {fa['zoneType'], fb['zoneType']} - {8, 12}):
+            raise ValueError('regional_periodic_mismatch:' + role)
+        used.update((pz, sz))
     ids = {c['id'] for c in cells.values()}
+    nci = set(nci_zones(mesh, spans)) if prepaired_nci else set()
+    face_by_id = {f['id']: f for f in faces.values()} if prepaired_nci else {}
     for name in faces.keys() - used:
         face = faces[name]
+        if prepaired_nci:
+            if face['zoneType'] == 24 and face['c0'] in ids and face['c1'] == 0 and face['shadowZoneId'] == 0:
+                continue
+            if name in nci and face['c0'] in ids:
+                sh_id = face['shadowZoneId']
+                if sh_id == 0:
+                    continue
+                peer = face_by_id.get(sh_id)
+                if peer is not None and peer['c0'] in ids and peer['shadowZoneId'] == face['id']:
+                    continue
         if (face['zoneType'] != 2 or face['c0'] != face['c1'] or face['c0'] not in ids or face['shadowZoneId']):
             raise ValueError('undeclared_regional_face:' + name)
     return walls
@@ -167,6 +199,9 @@ def _settings(session, settings, dimension, guard, *, write):
     else:
         observe(setup.general.solver.time, 'steady', 'time')
     observe(setup.models.energy.enabled, physics['energy'], 'energy')
+    if physics.get('radiation') in ('p1', 'do'):
+        rad_model = 'p1' if physics['radiation'] == 'p1' else 'discrete-ordinates'
+        observe(setup.models.radiation.model, rad_model, 'radiation')
     if physics['solver'] == 'conduction':
         eq = session.settings.solution.controls.equations
         desired = {k: (k == 'temperature') for k in eq.get_state()}
@@ -217,6 +252,8 @@ def _settings(session, settings, dimension, guard, *, write):
             if p_node is None or getattr(p_node, 'porous', None) is None:
                 raise ValueError(f'{name}: missing native porous_zone settings node')
             observe(p_node.porous, True, name + '.porous.enable')
+            if porous_cfg.get('laminar_zone') is not None:
+                observe(cell.general.laminar, bool(porous_cfg['laminar_zone']), name + '.porous.laminar')
             for p_field, p_attr in (('viscous_resistance_1_m2', 'viscous_resistance'),
                                     ('inertial_resistance_1_m', 'inertial_resistance')):
                 vec = [float(x) for x in porous_cfg[p_field]]
@@ -238,6 +275,23 @@ def _settings(session, settings, dimension, guard, *, write):
                         # Fluent 24.2 SP0 pads 2D inertial_resistance with a 3rd zero component
                         raise ValueError(f'{name}.porous.{p_field} unexpected trailing component: {actual_p!r}')
                 observed[f'{name}.porous.{p_field}'] = parsed_vec
+        if config.get('mrf') is not None:
+            mrf_cfg = config['mrf']
+            rf = getattr(cell, 'reference_frame', None)
+            if rf is None:
+                raise ValueError(f'{name}: missing native reference_frame settings node')
+            observe(rf.frame_motion, True, name + '.mrf.enable')
+            observe(rf.mrf_omega.value, float(mrf_cfg['omega_rad_s']), name + '.mrf.omega_rad_s')
+            for vec_key, attr in (('origin_m', 'rotation_axis_origin'), ('axis', 'rotation_axis_direction')):
+                vec = [float(x) for x in mrf_cfg[vec_key]]
+                node = getattr(rf, attr)
+                if write:
+                    node.set_state(vec)
+                actual_v = node.get_state()
+                if (not isinstance(actual_v, (list, tuple)) or len(actual_v) != 3
+                        or any(not _same_float(a, b) for a, b in zip(actual_v, vec))):
+                    raise ValueError(f'{name}.mrf.{vec_key} readback mismatch: expected {vec!r}, got {actual_v!r}')
+                observed[f'{name}.mrf.{vec_key}'] = [float(x) for x in actual_v]
         power = config['power_density_w_m3']
         if 'udf' in settings:
             from .regional_udf import bind_sources
@@ -293,6 +347,24 @@ def _settings(session, settings, dimension, guard, *, write):
         for attr, field in fields.items():
             observe(getattr(thermal, attr).value, bc[field], name + '.' + field)
     _flow_boundaries(setup, physics, ports, [], write, observe, observed)
+    if settings.get('periodic_pairs'):
+        periodic_group = getattr(setup.boundary_conditions, 'periodic', None)
+        if periodic_group is None:
+            raise ValueError('missing_periodic_boundary_conditions_node')
+        live_periodic = set(periodic_group.get_object_names())
+        for role, pair in sorted(settings['periodic_pairs'].items()):
+            pz = pair['zone']
+            if pz not in live_periodic:
+                raise ValueError(f'missing_periodic_zone:{role}:{pz}')
+            observed[f'periodic.{role}.zone'] = pz
+            p_obj = periodic_group[pz]
+            p_type_node = getattr(p_obj, 'type', None) or getattr(p_obj, 'periodic_type', None)
+            if p_type_node is not None and hasattr(p_type_node, 'get_state'):
+                obs_raw = p_type_node.get_state()
+                obs_type = obs_raw.get('option', obs_raw) if isinstance(obs_raw, dict) else obs_raw
+                if str(obs_type).lower() != pair['periodic_type']:
+                    raise ValueError(f'periodic_type_mismatch:{role}:{obs_type}')
+                observed[f'periodic.{role}.type'] = str(obs_type).lower()
     for name, contact in settings['interfaces'].items():
         if contact['kind'] != 'thermal-contact':
             continue
@@ -397,6 +469,13 @@ def setup_case(session, plan, run, guard, native_check):
         diff = {k: (initial.get(k), final.get(k)) for k in initial.keys() | final.keys()
                 if initial.get(k) != final.get(k)}
         raise ValueError(f'regional_settings_changed_on_reload:{diff}')
+    # Verified on live Fluent 24.2 SP0: interior surface-massflowrate is positive INTO c0 (c1 -> c0),
+    # matching the inward-positive boundary flux convention.
+    continuity_signs = {
+        binding['role']: (1 if topology['faces'][name]['c0'] == topology['cells'][binding['owner']]['id'] else -1)
+        for name, binding in base_settings['interfaces'].items()
+        if binding['kind'] == 'fluid-continuity'
+    }
     return dict(regional_topology_verified=True, regional_settings_verified=True, regional_case_reloaded=True,
                 configured_case_sha256=digest, regional_topology=topology, regional_settings=final,
-                interface_walls=interface_walls, **evidence)
+                interface_walls=interface_walls, continuity_signs=continuity_signs, **evidence)

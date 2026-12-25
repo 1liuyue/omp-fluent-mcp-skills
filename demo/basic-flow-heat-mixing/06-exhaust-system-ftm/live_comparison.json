@@ -1,0 +1,83 @@
+{
+  "case_id": "06-exhaust-system-ftm",
+  "title": "Exhaust Manifold Fault-Tolerant Meshing & SST k-omega Flow",
+  "fluent_version": "24.2 SP0",
+  "route": "solve",
+  "comparison_scope": "official_1to1_ftm_mesh_benchmark",
+  "official_input": {
+    "cad_file": "exhaust_system.fmd",
+    "meshing_workflow": "Fault-tolerant Meshing (Fluent 24.2 SP0)",
+    "mesh_cells": 255481,
+    "min_orthogonal_quality": 0.079,
+    "zones": {
+      "fluid": ["fluid-region-1"],
+      "inlets": ["inlet-1", "inlet-2", "inlet-3"],
+      "outlet": ["outlet-1"],
+      "walls": ["main.1", "flow-pipe", "outpipe3.1", "object2.1", "object1.1"]
+    }
+  },
+  "run_id": "pyfluent-e87475ec0302",
+  "cores": 2,
+  "iterations_completed": 200,
+  "official_tutorial_iterations": 100,
+  "elapsed_s": 170.05,
+  "peak_rss_gb": 1.48,
+  "convergence_decision": "iteration_limit",
+  "convergence_note": "Official tutorial stops unconditionally at 100 iterations; OMP ran 200 iterations achieving mass_balance_rel_err = 5.17e-5 and matching official x=0.38 m peak velocity within -0.24%, while honestly flagging continuity=5.83e-2 (> 1e-3 limit) and observable span range 0.06 Pa (> 0.014 Pa tolerance) as iteration_limit.",
+  "flux_audit_verdict": "EVIDENCE-COMPLETE",
+  "residuals_iter_200": {
+    "continuity": 0.058265,
+    "x-velocity": 0.00013435,
+    "y-velocity": 0.00013277,
+    "z-velocity": 0.00017774,
+    "k": 0.0016916,
+    "omega": 0.00077351
+  },
+  "conservation": {
+    "mass_balance_rel_err": 5.1749207403699076e-05,
+    "inlet_1_kg_s": 0.001625687,
+    "inlet_2_kg_s": 0.001625166,
+    "inlet_3_kg_s": 0.001626452,
+    "outlet_1_kg_s": -0.004877053
+  },
+  "pressure_drop_pa": {
+    "inlet_1_to_outlet_1": 14.1371,
+    "inlet_2_to_outlet_1": 14.1312,
+    "inlet_3_to_outlet_1": 14.1306
+  },
+  "official_benchmark_comparison": {
+    "reference_figure": "exhaust_system_017.png (x = 0.38 m iso-surface)",
+    "official_max_velocity_m_s": 5.38,
+    "omp_live_x038_cell_max_velocity_m_s": 5.366974,
+    "omp_live_x038_node_max_velocity_m_s": 5.291438,
+    "relative_diff_cell_max_pct": -0.2421,
+    "official_min_velocity_m_s": 0.00193,
+    "omp_live_x038_cell_min_velocity_m_s": 0.00135,
+    "omp_live_x038_node_min_velocity_m_s": 0.00226
+  },
+  "p3_l2_ftm_end_to_end_live": {
+    "run_id": "p3-ftm-l2-02",
+    "l2_mesh_tx_id": "tx-03bc85d4",
+    "l2_mesh_verdict": "EVIDENCE-COMPLETE",
+    "l2_cell_count": 255481,
+    "l2_min_orthogonal_quality": 0.079112,
+    "l2_max_skewness": 0.920002,
+    "l2_bbox_m": [
+      [0.215412, -0.360055, -0.362715],
+      [0.539150, -0.129321, 0.084102]
+    ],
+    "l3_solve_tx_id": "tx-5534947f",
+    "l3_iterations": 100,
+    "l3_elapsed_s": 94.06,
+    "l3_mass_balance_rel_err": 3.334620682940798e-05,
+    "l3_flux_audit_verdict": "EVIDENCE-COMPLETE",
+    "l3_x038_max_velocity_m_s": 5.397468,
+    "official_max_velocity_m_s": 5.38,
+    "l3_x038_rel_diff_pct": 0.3247
+  },
+  "figures": [
+    "assets/x038_velocity_contour.png",
+    "assets/geometry_locator_sections.png",
+    "assets/boundary_layer_yplus_panel.png"
+  ]
+}

@@ -1,0 +1,34 @@
+{
+  "case_id": "03-parametric-static-mixer",
+  "solver": "Ansys Fluent 24.2 SP0 (3ddp, 2 cores)",
+  "source_file": "Static_Mixer_main.cas.h5",
+  "source_sha256": "717e1f40e4ee25a03a739a72a109e65faf3e36543300d6c208d6dd7f854860ec",
+  "cell_count": 22771,
+  "design_points": {
+    "base_dp": {
+      "inputs": {"inlet1_vel_m_s": 0.5, "inlet1_temp_k": 300.0, "inlet2_vel_m_s": 1.0, "inlet2_temp_k": 350.0},
+      "convergence": {"decision": "converged", "iterations": 150, "elapsed_s": 87.5, "continuity_residual": 0.00034855},
+      "flux_audit_verdict": "EVIDENCE-COMPLETE",
+      "outlet_temp_area_avg_k": {"omp_live": 333.375871, "official_benchmark": 333.333, "rel_diff_pct": 0.013},
+      "outlet_temp_mass_avg_k": {"omp_live": 333.333434, "analytic_adiabatic_mix_k": 333.333333, "abs_diff_k": 0.000101},
+      "outlet_vel_area_avg_m_s": {"omp_live": 1.512176, "official_benchmark": 1.506855, "rel_diff_pct": 0.353},
+      "mass_balance_rel_err": 1.8039e-06,
+      "energy_balance_rel_err": 5.5627e-11
+    },
+    "dp1_hot": {
+      "inputs": {"inlet1_vel_m_s": 1.0, "inlet1_temp_k": 500.0, "inlet2_vel_m_s": 1.0, "inlet2_temp_k": 350.0},
+      "convergence": {"decision": "converged", "iterations": 190, "elapsed_s": 96.9, "continuity_residual": 0.00051686},
+      "flux_audit_verdict": "EVIDENCE-COMPLETE",
+      "outlet_temp_area_avg_k": {"omp_live": 425.005153, "official_benchmark": 425.004, "rel_diff_pct": 0.00027},
+      "outlet_temp_mass_avg_k": {"omp_live": 424.999971, "analytic_adiabatic_mix_k": 425.0, "abs_diff_k": 0.000029},
+      "outlet_vel_area_avg_m_s": {"omp_live": 2.034557, "official_benchmark": 2.029791, "rel_diff_pct": 0.235},
+      "mass_balance_rel_err": 3.4384e-06,
+      "energy_balance_rel_err": 8.6938e-10
+    }
+  },
+  "figures": [
+    "assets/base_dp_sections.png",
+    "assets/base_dp_yplus.png",
+    "assets/dp1_hot_sections.png"
+  ]
+}

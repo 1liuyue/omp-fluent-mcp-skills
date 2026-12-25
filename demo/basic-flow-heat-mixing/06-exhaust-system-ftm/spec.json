@@ -1,0 +1,587 @@
+{
+  "schema_version": 2,
+  "project_slug": "pyfluent-06-exhaust-system-ftm",
+  "title": "PyFluent 06 — Official exhaust_system.fmd L2 Declarative FTM Meshing -> L3 Solve",
+  "source": {
+    "kind": "cad",
+    "rel_path": "inputs/geometry/exhaust_system.fmd",
+    "sha256": "0000000000000000000000000000000000000000000000000000000000000000",
+    "dimension": 3,
+    "coord_unit": "m"
+  },
+  "mesh": {
+    "method": "fluent-watertight-polyhexcore",
+    "profile": "ftm-dirty-geometry",
+    "workflow_type": "Fault-tolerant Meshing",
+    "max_cells": 500000,
+    "drop_zone_prefixes": [
+      "origin-"
+    ],
+    "part_management": {
+      "copy_paths": [
+        "/dirty_manifold-for-wrapper,1/dirty_manifold-for-wrapper,1/main,1",
+        "/dirty_manifold-for-wrapper,1/dirty_manifold-for-wrapper,1/flow-pipe,1",
+        "/dirty_manifold-for-wrapper,1/dirty_manifold-for-wrapper,1/outpipe3,1",
+        "/dirty_manifold-for-wrapper,1/dirty_manifold-for-wrapper,1/object2,1",
+        "/dirty_manifold-for-wrapper,1/dirty_manifold-for-wrapper,1/object1,1"
+      ],
+      "one_zone_per": "part"
+    },
+    "workflow_tasks": [
+      {
+        "task": "Import CAD and Part Management",
+        "args": {
+          "Context": 0,
+          "CreateObjectPer": "Custom",
+          "FMDFileName": "$SOURCE_PATH",
+          "FileLoaded": "yes",
+          "ObjectSetting": "DefaultObjectSetting",
+          "Options": {
+            "Line": false,
+            "Solid": false,
+            "Surface": false
+          }
+        }
+      },
+      {
+        "task": "Describe Geometry and Flow",
+        "args_sequence": [
+          {
+            "AddEnclosure": "No",
+            "CloseCaps": "Yes",
+            "FlowType": "Internal flow through the object"
+          }
+        ],
+        "update_child_tasks": false,
+        "execute": false
+      },
+      {
+        "task": "Describe Geometry and Flow",
+        "args": {
+          "AddEnclosure": "No",
+          "CloseCaps": "Yes",
+          "DescribeGeometryAndFlowOptions": {
+            "AdvancedOptions": true,
+            "ExtractEdgeFeatures": "Yes"
+          },
+          "FlowType": "Internal flow through the object"
+        },
+        "update_child_tasks": false
+      },
+      {
+        "task": "Enclose Fluid Regions (Capping)",
+        "args_sequence": [
+          {
+            "PatchName": "inlet-1",
+            "SelectionType": "zone",
+            "ZoneSelectionList": [
+              "inlet.1"
+            ]
+          },
+          {
+            "PatchName": "inlet-1",
+            "SelectionType": "zone",
+            "ZoneLocation": [
+              "1",
+              "351.68205",
+              "-361.34322",
+              "-301.88668",
+              "396.96205",
+              "-332.84759",
+              "-266.69751",
+              "inlet.1"
+            ],
+            "ZoneSelectionList": [
+              "inlet.1"
+            ]
+          }
+        ],
+        "add_child": true,
+        "child_name": "inlet-1",
+        "clear_parent_args": true
+      },
+      {
+        "task": "Enclose Fluid Regions (Capping)",
+        "args_sequence": [
+          {
+            "PatchName": "inlet-2",
+            "SelectionType": "zone",
+            "ZoneSelectionList": [
+              "inlet.2"
+            ]
+          },
+          {
+            "PatchName": "inlet-2",
+            "SelectionType": "zone",
+            "ZoneLocation": [
+              "1",
+              "441.68205",
+              "-361.34322",
+              "-301.88668",
+              "486.96205",
+              "-332.84759",
+              "-266.69751",
+              "inlet.2"
+            ],
+            "ZoneSelectionList": [
+              "inlet.2"
+            ]
+          }
+        ],
+        "add_child": true,
+        "child_name": "inlet-2",
+        "clear_parent_args": true
+      },
+      {
+        "task": "Enclose Fluid Regions (Capping)",
+        "args_sequence": [
+          {
+            "PatchName": "inlet-3",
+            "SelectionType": "zone",
+            "ZoneSelectionList": [
+              "inlet"
+            ]
+          },
+          {
+            "PatchName": "inlet-3",
+            "SelectionType": "zone",
+            "ZoneLocation": [
+              "1",
+              "261.68205",
+              "-361.34322",
+              "-301.88668",
+              "306.96205",
+              "-332.84759",
+              "-266.69751",
+              "inlet"
+            ],
+            "ZoneSelectionList": [
+              "inlet"
+            ]
+          }
+        ],
+        "add_child": true,
+        "child_name": "inlet-3",
+        "clear_parent_args": true
+      },
+      {
+        "task": "Enclose Fluid Regions (Capping)",
+        "args_sequence": [
+          {
+            "PatchName": "outlet-1",
+            "SelectionType": "zone",
+            "ZoneSelectionList": [
+              "outlet"
+            ],
+            "ZoneType": "pressure-outlet"
+          },
+          {
+            "PatchName": "outlet-1",
+            "SelectionType": "zone",
+            "ZoneLocation": [
+              "1",
+              "352.22702",
+              "-197.8957",
+              "84.102381",
+              "394.41707",
+              "-155.70565",
+              "84.102381",
+              "outlet"
+            ],
+            "ZoneSelectionList": [
+              "outlet"
+            ],
+            "ZoneType": "pressure-outlet"
+          }
+        ],
+        "add_child": true,
+        "child_name": "outlet-1",
+        "clear_parent_args": true
+      },
+      {
+        "task": "Extract Edge Features",
+        "args": {
+          "ExtractMethodType": "Intersection Loops",
+          "ObjectSelectionList": [
+            "flow_pipe",
+            "main"
+          ]
+        },
+        "add_child": true,
+        "child_name": "edge-group-1",
+        "child_args": {
+          "ExtractEdgesName": "edge-group-1",
+          "ExtractMethodType": "Intersection Loops",
+          "ObjectSelectionList": [
+            "flow_pipe",
+            "main"
+          ]
+        },
+        "clear_parent_args": true
+      },
+      {
+        "task": "Identify Regions",
+        "args": {
+          "SelectionType": "zone",
+          "X": 377.322045740589,
+          "Y": -176.800676988458,
+          "Z": -37.0764628583475,
+          "ZoneLocation": [
+            "1",
+            "213.32205",
+            "-225.28068",
+            "-158.25531",
+            "541.32205",
+            "-128.32068",
+            "84.102381",
+            "main.1"
+          ],
+          "ZoneSelectionList": [
+            "main.1"
+          ]
+        },
+        "add_child": true,
+        "child_name": "fluid-region-1",
+        "child_args": {
+          "MaterialPointsName": "fluid-region-1",
+          "SelectionType": "zone",
+          "X": 377.322045740589,
+          "Y": -176.800676988458,
+          "Z": -37.0764628583475,
+          "ZoneLocation": [
+            "1",
+            "213.32205",
+            "-225.28068",
+            "-158.25531",
+            "541.32205",
+            "-128.32068",
+            "84.102381",
+            "main.1"
+          ],
+          "ZoneSelectionList": [
+            "main.1"
+          ]
+        },
+        "clear_parent_args": true
+      },
+      {
+        "task": "Identify Regions",
+        "args": {
+          "MaterialPointsName": "void-region-1",
+          "NewRegionType": "void",
+          "ObjectSelectionList": [
+            "inlet-1",
+            "inlet-2",
+            "inlet-3",
+            "main"
+          ],
+          "X": 374.722045740589,
+          "Y": -278.9775145640143,
+          "Z": -161.1700719416913
+        },
+        "add_child": true,
+        "child_name": "void-region-1",
+        "clear_parent_args": true
+      },
+      {
+        "task": "Define Leakage Threshold",
+        "args": {
+          "AddChild": "yes",
+          "FlipDirection": true,
+          "PlaneDirection": "X",
+          "RegionSelectionSingle": "void-region-1"
+        },
+        "add_child": true,
+        "child_name": "leakage-1",
+        "child_args": {
+          "AddChild": "yes",
+          "FlipDirection": true,
+          "LeakageName": "leakage-1",
+          "PlaneDirection": "X",
+          "RegionSelectionSingle": "void-region-1"
+        }
+      },
+      {
+        "task": "Update Region Settings",
+        "args": {
+          "AllRegionFilterCategories": [
+            "2",
+            "2",
+            "2",
+            "2",
+            "2",
+            "1",
+            "1"
+          ],
+          "AllRegionLeakageSizeList": [
+            "none",
+            "none",
+            "none",
+            "none",
+            "none",
+            "none",
+            "6.4"
+          ],
+          "AllRegionLinkedConstructionSurfaceList": [
+            "n/a",
+            "n/a",
+            "n/a",
+            "n/a",
+            "n/a",
+            "n/a",
+            "no"
+          ],
+          "AllRegionMeshMethodList": [
+            "none",
+            "none",
+            "none",
+            "none",
+            "none",
+            "none",
+            "wrap"
+          ],
+          "AllRegionNameList": [
+            "main",
+            "flow_pipe",
+            "outpipe3",
+            "object2",
+            "object1",
+            "void-region-1",
+            "fluid-region-1"
+          ],
+          "AllRegionOversetComponentList": [
+            "no",
+            "no",
+            "no",
+            "no",
+            "no",
+            "no",
+            "no"
+          ],
+          "AllRegionSourceList": [
+            "object",
+            "object",
+            "object",
+            "object",
+            "object",
+            "mpt",
+            "mpt"
+          ],
+          "AllRegionTypeList": [
+            "void",
+            "void",
+            "void",
+            "void",
+            "void",
+            "void",
+            "fluid"
+          ],
+          "AllRegionVolumeFillList": [
+            "none",
+            "none",
+            "none",
+            "none",
+            "none",
+            "none",
+            "tet"
+          ],
+          "FilterCategory": "Identified Regions",
+          "OldRegionLeakageSizeList": [
+            ""
+          ],
+          "OldRegionMeshMethodList": [
+            "wrap"
+          ],
+          "OldRegionNameList": [
+            "fluid-region-1"
+          ],
+          "OldRegionOversetComponentList": [
+            "no"
+          ],
+          "OldRegionTypeList": [
+            "fluid"
+          ],
+          "OldRegionVolumeFillList": [
+            "hexcore"
+          ],
+          "RegionLeakageSizeList": [
+            ""
+          ],
+          "RegionMeshMethodList": [
+            "wrap"
+          ],
+          "RegionNameList": [
+            "fluid-region-1"
+          ],
+          "RegionOversetComponentList": [
+            "no"
+          ],
+          "RegionTypeList": [
+            "fluid"
+          ],
+          "RegionVolumeFillList": [
+            "tet"
+          ]
+        }
+      },
+      {
+        "task": "Choose Mesh Control Options"
+      },
+      {
+        "task": "Generate the Surface Mesh"
+      },
+      {
+        "task": "Update Boundaries"
+      },
+      {
+        "task": "Add Boundary Layers",
+        "add_child": true,
+        "child_name": "aspect-ratio_1",
+        "child_args": {
+          "BLControlName": "aspect-ratio_1"
+        },
+        "clear_parent_args": true
+      },
+      {
+        "task": "Generate the Volume Mesh",
+        "args": {
+          "AllRegionNameList": [
+            "main",
+            "flow_pipe",
+            "outpipe3",
+            "object2",
+            "object1",
+            "void-region-1",
+            "fluid-region-1"
+          ],
+          "AllRegionSizeList": [
+            "11.33375",
+            "11.33375",
+            "11.33375",
+            "11.33375",
+            "11.33375",
+            "11.33375",
+            "11.33375"
+          ],
+          "AllRegionVolumeFillList": [
+            "none",
+            "none",
+            "none",
+            "none",
+            "none",
+            "none",
+            "tet"
+          ],
+          "EnableParallel": true
+        }
+      }
+    ]
+  },
+  "physics": {
+    "time_mode": "steady",
+    "solver": "pressure-based",
+    "turbulence": "sst-k-omega",
+    "energy": false,
+    "operating_pressure_pa": 101325.0
+  },
+  "materials": {
+    "air": {
+      "name": "air",
+      "density_kg_m3": 1.225,
+      "viscosity_pa_s": 1.7894e-05
+    }
+  },
+  "regions": {
+    "fluid-region-1": "air"
+  },
+  "boundaries": {
+    "inlet_1": {
+      "kind": "velocity-inlet",
+      "zone": "inlet-1",
+      "velocity_m_s": 1.0,
+      "turbulence_intensity": 0.05,
+      "viscosity_ratio": 10.0
+    },
+    "inlet_2": {
+      "kind": "velocity-inlet",
+      "zone": "inlet-2",
+      "velocity_m_s": 1.0,
+      "turbulence_intensity": 0.05,
+      "viscosity_ratio": 10.0
+    },
+    "inlet_3": {
+      "kind": "velocity-inlet",
+      "zone": "inlet-3",
+      "velocity_m_s": 1.0,
+      "turbulence_intensity": 0.05,
+      "viscosity_ratio": 10.0
+    },
+    "outlet_1": {
+      "kind": "pressure-outlet",
+      "zone": "outlet-1",
+      "gauge_pressure": {
+        "value": 0.0,
+        "unit": "Pa",
+        "origin": "official",
+        "confirmed": true
+      },
+      "turbulence_intensity": 0.05,
+      "viscosity_ratio": 10.0
+    },
+    "wall_main": {
+      "kind": "wall",
+      "zone": "main.1"
+    },
+    "wall_flow_pipe": {
+      "kind": "wall",
+      "zone": "flow-pipe"
+    },
+    "wall_outpipe3": {
+      "kind": "wall",
+      "zone": "outpipe3.1"
+    },
+    "wall_object2": {
+      "kind": "wall",
+      "zone": "object2.1"
+    },
+    "wall_object1": {
+      "kind": "wall",
+      "zone": "object1.1"
+    }
+  },
+  "characteristic_length": {
+    "value": 0.045,
+    "unit": "m",
+    "origin": "exhaust runner diameter",
+    "confirmed": true
+  },
+  "solution": {
+    "initialization": "hybrid",
+    "coupling": "SIMPLE",
+    "stages": [
+      {
+        "iterations": 100,
+        "monitor": {
+          "batch_iterations": 10,
+          "window": 2,
+          "min_span_iterations": 50,
+          "consecutive": 3,
+          "absolute_tol_kg_s": 1e-06,
+          "relative_tol": 0.001,
+          "max_sample_age_s": 60
+        }
+      }
+    ]
+  },
+  "acceptance": {
+    "mass_balance_rel_tol": 0.001
+  },
+  "resources": {
+    "max_cores": 2,
+    "max_ram_gb": 4.0,
+    "max_wall_seconds": 900,
+    "min_free_disk_gb": 2.0
+  },
+  "confirmed": true,
+  "origin": "Official PyFluent exhaust_system.fmd L2 declarative FTM -> L3 solve"
+}

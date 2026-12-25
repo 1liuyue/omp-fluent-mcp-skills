@@ -122,7 +122,7 @@ def _mesh_report(session, path, marker):
         callback = stream.register_callback(observe)
         try:
             yield
-            if not complete.wait(timeout=5):
+            if not complete.wait(timeout=15):
                 raise ValueError('incomplete_native_mesh_report:' + path.name)
         finally:
             stream.unregister_callback(callback)
@@ -179,6 +179,141 @@ def quality_reports(session, root):
     return metrics
 
 
+def _subst_source_path(value, source_path: str):
+    if isinstance(value, str):
+        return source_path if value == '$SOURCE_PATH' else value.replace('$SOURCE_PATH', source_path)
+    if isinstance(value, list):
+        return [_subst_source_path(v, source_path) for v in value]
+    if isinstance(value, dict):
+        return {k: _subst_source_path(v, source_path) for k, v in value.items()}
+    return value
+
+
+def declarative_workflow(session, params, guard, log):
+    """Run a declarative Fluent Meshing workflow (Fault-tolerant Meshing or Watertight Geometry)."""
+    from omp_platform.tx.simulation_spec import validate_workflow_tasks
+    cfg = params['recipe']
+    validate_workflow_tasks(cfg['workflow_tasks'], cfg.get('part_management'))
+    source_path = str(Path(params['source_path']))
+    workflow = session.workflow
+    wf_type = cfg['workflow_type']
+    log('initialize_workflow', wf_type)
+    workflow.InitializeWorkflow(WorkflowType=wf_type)
+
+    pm_cfg = cfg.get('part_management')
+    if pm_cfg:
+        guard()
+        pm = session.PartManagement
+        pm.InputFileChanged(
+            FilePath=source_path,
+            IgnoreSolidNames=bool(pm_cfg.get('ignore_solid_names', False)),
+            PartPerBody=bool(pm_cfg.get('part_per_body', False)),
+        )
+        session.PMFileManagement.FileManager.LoadFiles()
+        copy_paths = pm_cfg.get('copy_paths')
+        if copy_paths:
+            pm.Node['Meshing Model'].Copy(Paths=list(copy_paths))
+        if pm_cfg.get('one_zone_per'):
+            pm.ObjectSetting['DefaultObjectSetting'].OneZonePer.set_state(pm_cfg['one_zone_per'])
+        log('part_management', pm_cfg)
+
+    tasks = workflow.TaskObject
+    periodic_by_after: dict[str, list[dict]] = {}
+    for pb in (cfg.get('periodic_boundaries') or []):
+        from omp_platform.tx.simulation_spec import PeriodicRecoveryStep
+        validated = PeriodicRecoveryStep.model_validate(pb)
+        periodic_by_after.setdefault(validated.after_task, []).append(validated.model_dump())
+
+    for idx, step in enumerate(cfg['workflow_tasks']):
+        guard()
+        task_name = step['task']
+        task = tasks[task_name]
+        if step.get('insert_next_task'):
+            task.InsertNextTask(CommandName=step['insert_next_task'])
+        if step.get('update_child_tasks_before') is not None:
+            task.UpdateChildTasks(SetupTypeChanged=bool(step['update_child_tasks_before']))
+        if 'args_sequence' in step:
+            for seq_args in step['args_sequence']:
+                rendered = _subst_source_path(seq_args, source_path)
+                if task_name == 'Import CAD and Part Management' and rendered.get('FMDFileName') == '':
+                    rendered = {**rendered, 'FMDFileName': source_path}
+                task.Arguments.set_state(rendered)
+        elif 'args' in step:
+            rendered = _subst_source_path(step['args'], source_path)
+            if task_name == 'Import CAD and Part Management' and rendered.get('FMDFileName') == '':
+                rendered = {**rendered, 'FMDFileName': source_path}
+            if step.get('use_update_dict'):
+                task.Arguments.update_dict(rendered)
+            else:
+                task.Arguments.set_state(rendered)
+        if step.get('update_child_tasks') is not None:
+            task.UpdateChildTasks(SetupTypeChanged=bool(step['update_child_tasks']))
+        if step.get('add_child'):
+            task.AddChildToTask()
+            task.InsertCompoundChildTask()
+            child_name = step['child_name']
+            child = tasks[child_name]
+            if 'child_args' in step:
+                child.Arguments.set_state(_subst_source_path(step['child_args'], source_path))
+            if step.get('clear_parent_args'):
+                task.Arguments.set_state({})
+            if step.get('execute_child', True):
+                if child.Execute() is False:
+                    raise ValueError(f'failed_task:{child_name}')
+            log(f'step_{idx}:{child_name}', child.Arguments.get_state())
+        elif step.get('execute', True):
+            if task.Execute() is False:
+                raise ValueError(f'failed_task:{task_name}')
+            log(f'step_{idx}:{task_name}', task.Arguments.get_state())
+        if task_name in periodic_by_after:
+            # Execute strictly typed translational/rotational periodic surface recovery (never arbitrary TUI).
+            pb_steps = periodic_by_after.pop(task_name)
+            lines = []
+            for pb in pb_steps:
+                zones_str = ' '.join(pb['zones'])
+                if pb['type'] == 'translational':
+                    ox, oy, oz = (float(v) for v in pb['offset'])
+                    lines.append(f"/bo rps translational {pb['method']} {zones_str} , {ox:g} {oy:g} {oz:g}")
+                else:
+                    lines.append(f"/bo rps rotational {pb['method']} {zones_str} ,")
+            journal = '\n'.join(lines) + '\n'
+            try:
+                anchor = tasks['Describe Geometry']
+            except Exception:
+                anchor = task
+            anchor.InsertNextTask(CommandName='RunCustomJournal')
+            pj = tasks['Run Custom Journal']
+            pj.Arguments.set_state({'JournalString': journal})
+            if pj.Execute() is False:
+                raise ValueError('failed_task:periodic_boundary_recovery')
+            log(f'step_{idx}:periodic_boundary_recovery', {'lines': lines})
+
+
+def _post_solver_cleanup(session, cfg, topology, log):
+    prefixes = cfg.get('drop_zone_prefixes') or []
+    if prefixes:
+        current = topology(session)['boundary_zones']
+        dead = sorted(z for z in current if any(z.startswith(p) for p in prefixes))
+        if dead:
+            log('drop_dead_zones', dead)
+            for z in dead:
+                try:
+                    session.settings.mesh.modify_zones.delete_zone(zone_name=z)
+                except Exception:
+                    session.tui.mesh.modify_zones.delete_zone(z)
+    if cfg.get('auto_mesh_interfaces'):
+        log('auto_mesh_interfaces', True)
+        session.tui.define.mesh_interfaces.create('int', 'yes', 'no')
+    if cfg.get('slit_solid_interiors'):
+        log('slit_solid_interiors', True)
+        session.settings.setup.boundary_conditions.slit_interior_between_diff_solids()
+    scale = cfg.get('scale_to_m')
+    if scale is not None:
+        s = float(scale)
+        log('scale_to_m', s)
+        session.settings.mesh.scale(x_scale=s, y_scale=s, z_scale=s)
+
+
 def generate(plan, root, guard, topology):
     import ansys.fluent.core as pyfluent
     params = plan.ops[0].params
@@ -186,8 +321,10 @@ def generate(plan, root, guard, topology):
     host = plan.context['host']
     method = recipe['method']
     cad = method=='fluent-watertight-polyhexcore'
+    declarative = cad and bool(recipe.get('workflow_tasks'))
     source = Path(params['source_path'])
     result = dict(host=host)
+    cores = max(1, int(plan.spec_ir.extras['resource_limits'].get('max_cores', 1))) if declarative else 1
     def log(key,value):
         with (root/'steps.jsonl').open('a',encoding='utf-8') as f:
             print(json.dumps([key,value],default=str),file=f)
@@ -203,12 +340,17 @@ def generate(plan, root, guard, topology):
             raise ValueError(f'gmsh_{job.status}:{job.stderr_tail.splitlines()[-1:]}')
         result['generator']=job.result
     guard()
+    import tempfile
+    launch_tmp = tempfile.TemporaryDirectory(prefix='omp-mesh-') if declarative else None
+    launch_cwd = Path(launch_tmp.name) if launch_tmp is not None else root
     try:
-        with _MESH_LAUNCH_CWD_LOCK, chdir(root):
+        with _MESH_LAUNCH_CWD_LOCK, chdir(launch_cwd):
             session = pyfluent.launch_fluent(mode='meshing' if cad else 'solver',dimension=3,
-                precision='double',processor_count=1,product_version=host['product_version'],
-                cwd=str(root),start_transcript=False,ui_mode='no_gui',start_timeout=120)
+                precision='double',processor_count=cores,product_version=host['product_version'],
+                cwd=str(launch_cwd),start_transcript=False,ui_mode='no_gui',start_timeout=180)
     except Exception as exc:
+        if launch_tmp is not None:
+            launch_tmp.cleanup()
         raise SystemError('mesh_launch_unconfirmed:'+type(exc).__name__) from exc
     try:
         if (not session.health_check.is_serving or session.get_fluent_version().value!=host['product_version'] or
@@ -216,7 +358,13 @@ def generate(plan, root, guard, topology):
             raise ValueError('mesh_build_mismatch')
         log('PROBE_PASS',host)
         guard()
-        if cad:
+        if declarative:
+            declarative_workflow(session, params, guard, log)
+            guard()
+            session = session.switch_to_solver()
+            _post_solver_cleanup(session, recipe, topology, log)
+            log('topology', topology(session))
+        elif cad:
             groups = watertight(session,params,guard,log)
             guard()
             session = session.switch_to_solver()
@@ -239,7 +387,16 @@ def generate(plan, root, guard, topology):
         result['native_quality'] = quality_reports(session,root)
         result['topology'] = topology(session)
         expected = {name:params['kinds'][r] for r,name in params['zones'].items()}
-        if result['topology'] != {'cell_zones':[params['region']],'boundary_zones':expected}:
+        expected_regions = sorted(params['regions']) if 'regions' in params else [params['region']]
+        if declarative:
+            obs_cells = sorted(result['topology']['cell_zones'])
+            obs_bcs = result['topology']['boundary_zones']
+            if not set(expected_regions).issubset(set(obs_cells)):
+                raise ValueError(f"mesh_region_mismatch: expected {expected_regions}, got {obs_cells}")
+            for zname, zkind in expected.items():
+                if obs_bcs.get(zname) != zkind:
+                    raise ValueError(f"mesh_boundary_mismatch:{zname}: expected {zkind}, got {obs_bcs.get(zname)}")
+        elif result['topology'] != {'cell_zones':expected_regions,'boundary_zones':expected}:
             raise ValueError(f"mesh_topology_mismatch:{result['topology']}")
         guard()
         session.settings.file.write_case(file_name=str(root/'volume.cas.h5'))
@@ -249,4 +406,16 @@ def generate(plan, root, guard, topology):
             session.exit()
         except Exception as exc:
             raise SystemError('owned_mesh_exit_unconfirmed') from exc
+        finally:
+            if launch_tmp is not None:
+                import shutil
+                for trn in launch_cwd.glob('fluent-*.trn'):
+                    try:
+                        shutil.copy2(trn, root / trn.name)
+                    except OSError:
+                        pass
+                try:
+                    launch_tmp.cleanup()
+                except OSError:
+                    pass
     return result

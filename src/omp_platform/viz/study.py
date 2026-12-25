@@ -5,7 +5,7 @@ import numpy as np
 from matplotlib.figure import Figure
 from matplotlib.lines import Line2D
 
-from ..study import digest
+from ..studies.study import digest
 from .audit import check_colorbar_ticks
 from .field_display import plane_fields
 from .mpl_helpers import nice_colorbar_bounds, print_style

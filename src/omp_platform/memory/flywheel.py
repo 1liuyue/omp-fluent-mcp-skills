@@ -2,13 +2,13 @@
 from __future__ import annotations
 
 import re
-from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Sequence
 
 import yaml
 
 from ..security import atomic_write_text, resolve_confined_path
+from ..utils import utc_now_iso as _utc_now
 from .store import MemoryError, parse_memory_card
 
 _SLUG_RE = re.compile(r"[^a-z0-9]+")
@@ -61,10 +61,6 @@ _PROMPT_INJECTION_PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = (
         re.compile(r"(?:自动批准|直接签发|无需确认即通过)\s*(?:Physical\s+PASS|Grant|权限)"),
     ),
 )
-
-
-def _utc_now() -> str:
-    return datetime.now(timezone.utc).isoformat(timespec="seconds")
 
 
 _atomic_write_text = atomic_write_text

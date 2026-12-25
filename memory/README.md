@@ -1,10 +1,10 @@
 # OMP Fluent 渐进式工程记忆库（`memory/`）
 
-[中文首页](../README.zh-CN.md) · [安装指南](../docs/getting-started/README.md) · [使用指南](../docs/usage/README.md) · [通用 Prompt 库](../docs/prompts/README.md) · [Demo 演示](../demo/README.md) · [Skills 技能](../docs/skills/README.md)
+[首页](../README.md) · [安装指南](../docs/getting-started/README.md) · [使用指南](../docs/usage/README.md) · [通用 Prompt 库](../docs/prompts/README.md) · [Demo 演示](../demo/README.md) · [Skills 技能](../docs/skills/README.md)
 
-本目录收录 **68 张公共工程记忆卡**（**33 张规范指南卡 + 35 张 Fluent 24.2 SP0 踩坑免疫卡**），统一使用 `omp-public/*` 命名空间。运行时由 `MemoryStore` 按仿真阶段（`L0–L5`）动态按需召回，不提交静态 `index.json`，既省 Token 又避免索引漂移。
+本目录收录 **77 张公共工程记忆卡**（**33 张规范指南卡 + 44 张 Fluent 24.2 SP0 踩坑免疫卡**），统一使用 `omp-public/*` 命名空间。运行时由 `MemoryStore` 按仿真阶段（`L0–L5`）动态按需召回，不提交静态 `index.json`，既省 Token 又避免索引漂移。
 
-- **查看全部 35 张踩坑免疫卡明细**：[Fluent 24.2 SP0 / PyFluent 踩坑免疫卡全索引 →](../docs/memory/pitfalls-catalog.md)
+- **查看全部 44 张踩坑免疫卡明细**：[Fluent 24.2 SP0 / PyFluent 踩坑免疫卡全索引 →](../docs/memory/pitfalls-catalog.md)
 - **学习如何用自然语言查询与扩充记忆**：[记忆库使用与经验沉淀指南 →](../docs/memory/how-to-use-memory.md)
 - [概念与公式核验记录](../docs/memory/concept-checks.md)列出拆分后的卡片、核对依据与适用范围。
 - **卡片元数据契约**：[card-frontmatter.schema.json](schema/card-frontmatter.schema.json) · **待审隔离区**：[candidates/README.md](candidates/README.md)
@@ -77,22 +77,22 @@
 
 ---
 
-## 三、Fluent 24.2 SP0 / PyFluent 踩坑免疫卡（`pitfalls/`，35 张）
+## 三、Fluent 24.2 SP0 / PyFluent 踩坑免疫卡（`pitfalls/`，44 张）
 
-全部 35 张经实机验证的避坑卡片已按阶段归类整理，点击下方链接可逐条查阅直达链接与中文避坑说明：
+全部 44 张经实机验证的避坑卡片已按阶段归类整理，点击下方链接可逐条查阅直达链接与中文避坑说明：
 
-- **几何与网格前处理（8 张）** → [查看完整清单](../docs/memory/pitfalls-catalog.md#mesh)（涵盖非 ASCII STEP 乱码、`BREP_WITH_VOIDS` 耦合壁、Watertight 参数缓存、`AddChildToTask` 静默失败、ASCII `.msh` 面朝向与十六进制/十进制区段 ID 等）
-- **物理模型、边界条件与多组分（16 张）** → [查看完整清单](../docs/memory/pitfalls-catalog.md#physics)（涵盖压力出口回流组分键名、组分混合密度设置、列表赋值报错、多相/辐射/凝固拼写坑、轴对称与多层壳体初始化顺序等）
-- **PyFluent API、求解与参数化（8 张）** → [查看完整清单](../docs/memory/pitfalls-catalog.md#api)（涵盖 PyFluent 0.43 字段读取接口变更、离散格式属性赋值、面平均返回 `None`、切求解器句柄失效、参数化工作目录漂移与 SI 单位约定等）
+- **几何与网格前处理（12 张）** → [查看完整清单](../docs/memory/pitfalls-catalog.md#mesh)（涵盖非 ASCII STEP 乱码、`BREP_WITH_VOIDS` 耦合壁、Watertight 参数缓存与多流道命名、FTM `FMDFileName`/死区与单位、`AddChildToTask` 静默失败、正交四边形 $\sqrt{2}$ 纵横比、ASCII `.msh` 面朝向与十六进制/十进制区段 ID 等）
+- **物理模型、边界条件与多组分（15 张）** → [查看完整清单](../docs/memory/pitfalls-catalog.md#physics)（涵盖压力出口回流组分键名、组分混合密度设置、列表赋值报错、多相/辐射/凝固拼写坑、轴对称自动改名、周期边界 `-shadow` 规范化与多层壳体初始化顺序等）
+- **PyFluent API、求解与参数化（11 张）** → [查看完整清单](../docs/memory/pitfalls-catalog.md#api)（涵盖 PyFluent 0.43/0.45 接口变更与 stdout 弃用警告、离散格式属性赋值、监控早停、内部面质量流率正负号、面平均返回 `None`、切求解器句柄失效、参数化工作目录漂移与 SI 单位约定等）
 - **后处理、HDF5 场读取、可视化与日志（6 张）** → [查看完整清单](../docs/memory/pitfalls-catalog.md#post)（涵盖 Windows GBK 日志乱码、`vtkFLUENTCFFReader` 读 2D `SV_Y` 错位、HDF5 多分片面场长度、Rake 1000 点上限与矢量图反转/分片缝伪影等）
 
 ---
 
 ## 四、按仿真阶段选择记忆
 
-[查看自然语言用法](../docs/memory/how-to-use-memory.md) · [对比烟囱纯流场与示踪剂的六阶段结果](../demo/memory-recall.md)
+[查看自然语言用法](../docs/memory/how-to-use-memory.md) · [对比排气纯流场与组分输运的六阶段召回](../demo/basic-flow-heat-mixing/04-species-transport/README.md)
 
-- **什么时候推荐？** 环境体检、创建计算记录和切换阶段时，系统按 L0–L5 的工作目标和已知工况默认推荐最多 5 条常规摘要。立项、求解、复核另附与收敛有关的摘要。受监控求解出现停滞、振荡或假收敛风险时，还会[按异常自动查卡](../demo/convergence-diagnostics.md)。AI 根据来源、适用条件与匹配原因选读正文。仅复核已有结果时可直接提问，无需切换阶段。
+- **什么时候推荐？** 环境体检、创建计算记录和切换阶段时，系统按 L0–L5 的工作目标和已知工况默认推荐最多 5 条常规摘要。立项、求解、复核另附与收敛有关的摘要。受监控求解出现停滞、振荡或假收敛风险时，还会[按异常自动查卡](../demo/README.md)。AI 根据来源、适用条件与匹配原因选读正文。仅复核已有结果时可直接提问，无需切换阶段。
 - **怎样检索？** 默认混合检索会结合中文短语、中英文别名、标签与本地稀疏向量。明确的介质、内外流条件用于过滤已标明冲突的卡。查询模式 `l0`、`l1`、`l2` 分别取目录、摘要、正文，与仿真阶段分开。`pitfalls` 用于查报错。
 - **谁的约定生效？** 公共层 `omp-public/*`、个人层 `user/*`、当前项目层 `project/<slug>/*` 依次加载。配置文件旁的 `memory/` 存个人卡。项目卡放在 `projects/<slug>/memory/`。覆盖必须用 `overrides` 指明上游卡片，重复或无效的覆盖会报错。
 - **怎样沉淀经验？** 授权交付时根据回滚、回读和监测证据生成项目私有候选。报告会单列推荐、声明采纳或未采纳的理由和候选记录。脱敏候选暂存 `memory/candidates/`，不参与检索或打包。经人工复核后再晋级。推荐不会改变计算设置或批准操作。

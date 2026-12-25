@@ -6,14 +6,14 @@ import importlib.metadata
 import json
 import os
 import sys
-import tempfile
 from dataclasses import dataclass
-from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
+from omp_platform.security import atomic_write_json as _atomic_write_json
 from omp_platform.store import RunStore, sha256_file
 from omp_platform.tx.case_spec_ir import CANONICAL_TURBULENCE_MODELS
+from omp_platform.utils import utc_now_iso as _utc_now
 from omp_platform.verdicts import MECHANICAL_MAX_VERDICT, Verdict
 
 
@@ -69,25 +69,6 @@ def resolve_fluent_profile(product_version: str = "24.2.0", service_pack: int = 
     if spec is None:
         raise ValueError(f"unsupported_fluent_version:{key[0]}:sp{key[1]}")
     return spec
-
-
-def _utc_now() -> str:
-    return datetime.now(timezone.utc).isoformat(timespec="seconds")
-
-
-def _atomic_write_json(path: Path, payload: dict[str, Any]) -> None:
-    path.parent.mkdir(parents=True, exist_ok=True)
-    fd, tmp_name = tempfile.mkstemp(prefix=f".{path.name}.", suffix=".tmp", dir=path.parent)
-    try:
-        with os.fdopen(fd, "w", encoding="utf-8", newline="\n") as handle:
-            handle.write(json.dumps(payload, indent=2, ensure_ascii=False) + "\n")
-            handle.flush()
-            os.fsync(handle.fileno())
-        os.replace(tmp_name, path)
-    except BaseException:
-        if os.path.exists(tmp_name):
-            os.unlink(tmp_name)
-        raise
 
 
 def _detect_pyfluent_version() -> str:

@@ -48,7 +48,7 @@
 
 ## 下一步做什么？
 
-- **想先跑通一个公开小算例练手**：前往 [Demo 专属提示词库](../../demo/prompts/README.md)，复制“公开受热通道端到端演练”或“Tier B01 实机验收”Prompt。
+- **想先跑通一个公开小算例练手**：前往 [Demo 专属提示词库](../../demo/prompts/README.md)，复制「基础流场、传热与混合」类别下的 `01-mixing-elbow` 或 `03-parametric-static-mixer` 演练 Prompt。
 - **准备直接算自己的工程项目**：前往 [使用指南](../usage/README.md)，按自然语言 5 步闭环推进你的第一个项目。
 
 ---
@@ -64,7 +64,7 @@ $cli = '.\.venv\Scripts\omp-fluent.exe'
 
 & $cli doctor --json
 $env:AWP_ROOT242
-& $py demo/run_tier_b.py --dry-run
+& $py demo/run_pyfluent_demos.py --offline
 & $cli profile status
 
 # 首次建档、更换本机构建版本或核实接口变化并备份旧档后执行：

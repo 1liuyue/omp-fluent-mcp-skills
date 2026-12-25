@@ -45,6 +45,12 @@ MESH_PROFILES: dict[str, MeshProfile] = {
         max_skewness=0.80,
         max_aspect_ratio=100.0,
     ),
+    "ftm-dirty-geometry": MeshProfile(
+        name="ftm-dirty-geometry",
+        min_orthogonal_quality=0.05,
+        max_skewness=0.96,
+        max_aspect_ratio=None,
+    ),
 }
 
 

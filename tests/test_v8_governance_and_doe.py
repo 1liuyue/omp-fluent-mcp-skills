@@ -7,7 +7,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from omp_fluent_mcp.cli import main as cli_main
-from omp_platform.experiments import Constraint, propose_next_batch
+from omp_platform.studies.experiments import Constraint, propose_next_batch
 from omp_platform.post.report import build_offline_report
 from omp_platform.security import AstSecurityError, validate_cad_script
 from omp_platform.store import RunStore, audit_run_integrity

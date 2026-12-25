@@ -47,15 +47,15 @@ def residual_plan(names, declared, monitors, *, scaling='global', normalize=Fals
     return criteria, sources
 
 
-def suggested_observables(boundaries, energy, species):
+def suggested_observables(boundaries, energy, species, *, reacting: bool = False):
     """Use only measured port fields. The caller can explicitly select different targets."""
     outlets = sorted(role for role, bc in boundaries.items() if bc.kind == 'pressure-outlet')
     inlets = sorted(role for role, bc in boundaries.items() if bc.kind.endswith('-inlet'))
     result = {}
     for outlet in outlets:
         if energy:
-            result[f'temperature:{outlet}'] = dict(role=outlet, field='temperature_k',
-                                                  absolute_tol=.01, relative_tol=0.)
+            temp_tol = dict(absolute_tol=.5, relative_tol=.0005) if reacting else dict(absolute_tol=.01, relative_tol=0.)
+            result[f'temperature:{outlet}'] = dict(role=outlet, field='temperature_k', **temp_tol)
         for name in species[:-1]:
             result[f'fraction:{outlet}:{name}'] = dict(role=outlet, field='mass_fraction', species=name,
                                                       absolute_tol=1e-12, relative_tol=.005)

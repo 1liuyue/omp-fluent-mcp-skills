@@ -1,0 +1,347 @@
+{
+  "schema_version": 3,
+  "execution": "regional_setup",
+  "project_slug": "pyfluent-05-catalytic-mesh",
+  "title": "PyFluent 05 — Official catalytic_converter.dsco L2 Watertight Meshing",
+  "source": {
+    "kind": "cad",
+    "rel_path": "inputs/geometry/catalytic_converter.dsco",
+    "sha256": "0000000000000000000000000000000000000000000000000000000000000000",
+    "dimension": 3,
+    "coord_unit": "m"
+  },
+  "mesh_profile": "ftm-dirty-geometry",
+  "mesh": {
+    "method": "fluent-watertight-polyhexcore",
+    "profile": "ftm-dirty-geometry",
+    "workflow_type": "Watertight Geometry",
+    "max_cells": 1500000,
+    "workflow_tasks": [
+      {
+        "task": "Import Geometry",
+        "args": {
+          "FileName": "$SOURCE_PATH"
+        }
+      },
+      {
+        "task": "Add Local Sizing",
+        "args": {
+          "AddChild": "yes",
+          "BOIControlName": "sensor",
+          "BOIExecution": "Curvature",
+          "BOIFaceLabelList": [
+            "sensing_element-65-solid",
+            "sensor_innertube-67-solid",
+            "sensor_protectiontube-66-solid1"
+          ],
+          "BOIMaxSize": 1.2,
+          "BOIMinSize": 0.1
+        },
+        "add_child": true,
+        "child_name": "sensor"
+      },
+      {
+        "task": "Generate the Surface Mesh",
+        "args": {
+          "CFDSurfaceMeshControls": {
+            "MinSize": 1.5
+          },
+          "SurfaceMeshPreferences": {
+            "SMQualityImprove": "yes",
+            "SMQualityImproveLimit": 0.95,
+            "ShowSurfaceMeshPreferences": true
+          }
+        }
+      },
+      {
+        "task": "Describe Geometry",
+        "update_child_tasks_before": false,
+        "args": {
+          "SetupType": "The geometry consists of both fluid and solid regions and/or voids"
+        },
+        "update_child_tasks": true,
+        "execute": false
+      },
+      {
+        "task": "Describe Geometry",
+        "args": {
+          "CappingRequired": "Yes",
+          "SetupType": "The geometry consists of both fluid and solid regions and/or voids",
+          "WallToInternal": "Yes"
+        },
+        "update_child_tasks": false
+      },
+      {
+        "task": "Enclose Fluid Regions (Capping)",
+        "args": {
+          "LabelSelectionList": [
+            "in1"
+          ],
+          "PatchName": "inlet"
+        },
+        "add_child": true,
+        "child_name": "inlet"
+      },
+      {
+        "task": "Enclose Fluid Regions (Capping)",
+        "args": {
+          "LabelSelectionList": [
+            "out1"
+          ],
+          "PatchName": "outlet",
+          "ZoneType": "pressure-outlet"
+        },
+        "add_child": true,
+        "child_name": "outlet"
+      },
+      {
+        "task": "Update Boundaries"
+      },
+      {
+        "task": "Create Regions",
+        "args": {
+          "NumberOfFlowVolumes": 3
+        }
+      },
+      {
+        "task": "Update Regions",
+        "args": {
+          "OldRegionNameList": [
+            "honeycomb-solid1",
+            "honeycomb_af0-solid1",
+            "pipe_connetions_cc-71-solid1",
+            "pipe_connetions_cc-solid1",
+            "quadribbed_body_bottom_af0-solid",
+            "quadribbed_body_top_af1-solid",
+            "recessed_cushioningmat-solid1",
+            "recessed_cushioningmat_af0-solid1",
+            "sensing_element-65-solid",
+            "sensor_innertube-67-solid",
+            "sensor_protectiontube-66-solid1",
+            "siderings-72-solid1",
+            "siderings-73-solid1",
+            "siderings-solid1",
+            "siderings_af0-solid1",
+            "socket_for_sensor_solid_1-solid1",
+            "welding_2-54-solid1",
+            "welding_2-solid1"
+          ],
+          "OldRegionTypeList": [
+            "solid",
+            "solid",
+            "solid",
+            "solid",
+            "solid",
+            "solid",
+            "solid",
+            "solid",
+            "solid",
+            "solid",
+            "solid",
+            "solid",
+            "solid",
+            "solid",
+            "solid",
+            "solid",
+            "solid",
+            "solid"
+          ],
+          "RegionNameList": [
+            "fluid:substrate:1",
+            "fluid:substrate:2",
+            "pipe_connetions_cc-71-solid1",
+            "pipe_connetions_cc-solid1",
+            "quadribbed_body_bottom_af0-solid",
+            "quadribbed_body_top_af1-solid",
+            "recessed_cushioningmat-solid1",
+            "recessed_cushioningmat_af0-solid1",
+            "sensing_element-65-solid",
+            "sensor_innertube-67-solid",
+            "sensor_protectiontube-66-solid1",
+            "siderings-72-solid1",
+            "siderings-73-solid1",
+            "siderings-solid1",
+            "siderings_af0-solid1",
+            "socket_for_sensor_solid_1-solid1",
+            "welding_2-54-solid1",
+            "welding_2-solid1"
+          ],
+          "RegionTypeList": [
+            "fluid",
+            "fluid",
+            "dead",
+            "dead",
+            "dead",
+            "dead",
+            "dead",
+            "dead",
+            "dead",
+            "dead",
+            "dead",
+            "dead",
+            "dead",
+            "dead",
+            "dead",
+            "dead",
+            "dead",
+            "dead"
+          ]
+        }
+      },
+      {
+        "task": "Add Boundary Layers",
+        "add_child": true,
+        "child_name": "smooth-transition_1",
+        "child_args": {
+          "BLControlName": "smooth-transition_1"
+        }
+      },
+      {
+        "task": "Generate the Volume Mesh",
+        "args": {
+          "VolumeMeshPreferences": {
+            "MergeBodyLabels": "yes"
+          }
+        }
+      }
+    ]
+  },
+  "physics": {
+    "time_mode": "steady",
+    "solver": "pressure-based",
+    "energy": false,
+    "turbulence": "k-epsilon-realizable",
+    "operating_pressure_pa": 101325.0
+  },
+  "materials": {
+    "nitrogen": {
+      "kind": "fluid",
+      "name": "nitrogen",
+      "density_kg_m3": 0.427,
+      "viscosity_pa_s": 3.5e-05
+    }
+  },
+  "regions": {
+    "fluid_1": {
+      "kind": "fluid",
+      "material": "nitrogen",
+      "zone": "fluid:0"
+    },
+    "fluid_2": {
+      "kind": "fluid",
+      "material": "nitrogen",
+      "zone": "fluid:1"
+    },
+    "fluid_3": {
+      "kind": "fluid",
+      "material": "nitrogen",
+      "zone": "fluid:3"
+    },
+    "sub_1": {
+      "kind": "fluid",
+      "material": "nitrogen",
+      "zone": "fluid:substrate:1",
+      "porous": {
+        "viscous_resistance_1_m2": [
+          1000000.0,
+          1000000.0,
+          1000.0
+        ],
+        "inertial_resistance_1_m": [
+          1000.0,
+          1000.0,
+          1000.0
+        ]
+      }
+    },
+    "sub_2": {
+      "kind": "fluid",
+      "material": "nitrogen",
+      "zone": "fluid:substrate:2",
+      "porous": {
+        "viscous_resistance_1_m2": [
+          1000000.0,
+          1000000.0,
+          1000.0
+        ],
+        "inertial_resistance_1_m": [
+          1000.0,
+          1000.0,
+          1000.0
+        ]
+      }
+    }
+  },
+  "interfaces": {
+    "if_f1_s1": {
+      "kind": "fluid-continuity",
+      "region_a": "fluid_1",
+      "region_b": "sub_1",
+      "zone": "fluid:0-fluid:substrate:1",
+      "connection": "conformal"
+    },
+    "if_s1_f2": {
+      "kind": "fluid-continuity",
+      "region_a": "sub_1",
+      "region_b": "fluid_2",
+      "zone": "fluid:substrate:1-fluid:1",
+      "connection": "conformal"
+    },
+    "if_f2_s2": {
+      "kind": "fluid-continuity",
+      "region_a": "fluid_2",
+      "region_b": "sub_2",
+      "zone": "fluid:1-fluid:substrate:2",
+      "connection": "conformal"
+    },
+    "if_s2_f3": {
+      "kind": "fluid-continuity",
+      "region_a": "sub_2",
+      "region_b": "fluid_3",
+      "zone": "fluid:substrate:2-fluid:3",
+      "connection": "conformal"
+    }
+  },
+  "boundaries": {
+    "inlet": {
+      "kind": "velocity-inlet",
+      "region": "fluid_1",
+      "zone": "inlet",
+      "velocity_m_s": 125.0,
+      "turbulence_intensity": 0.05,
+      "hydraulic_diameter_m": 0.05
+    },
+    "outlet": {
+      "kind": "pressure-outlet",
+      "region": "fluid_3",
+      "zone": "outlet",
+      "gauge_pressure": {
+        "value": 0.0,
+        "unit": "Pa",
+        "origin": "official",
+        "confirmed": true
+      },
+      "turbulence_intensity": 0.05,
+      "hydraulic_diameter_m": 0.05
+    }
+  },
+  "sources": {},
+  "metrics": {},
+  "characteristic_length": {
+    "value": 0.05,
+    "unit": "m",
+    "origin": "catalytic converter inlet diameter",
+    "confirmed": true
+  },
+  "acceptance": {
+    "mass_balance_rel_tol": 0.002
+  },
+  "resources": {
+    "max_cores": 2,
+    "max_ram_gb": 4.0,
+    "max_wall_seconds": 900,
+    "min_free_disk_gb": 2.0
+  },
+  "confirmed": true,
+  "origin": "Official PyFluent catalytic_converter_workflow (catalytic_converter.dsco L2 Watertight)"
+}

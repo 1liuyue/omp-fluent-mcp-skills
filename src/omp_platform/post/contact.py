@@ -65,14 +65,15 @@ def _parent_pairs(nci, contacts, faces, spans):
     return pairs
 
 
-def resolve_contacts(mesh, faces, spans, contacts, depth_m, *, expected=None, temperatures=None):
+def resolve_contacts(mesh, faces, spans, contacts, depth_m, *, expected=None, temperatures=None, allow_extra_nci=False):
     """Resolve all ordered wall pairs once and stream the selected area integrals."""
     if expected is not None and (not isinstance(expected, dict) or expected.keys() != {c.role for c in contacts}):
         raise ValueError('incomplete_contact_walls')
     if not contacts:
         return {}, {}
-    nci = nci_zones(mesh, spans)
-    pairs = _parent_pairs(nci, contacts, faces, spans)
+    has_nc = any(c.connection == 'nonconformal' for c in contacts)
+    nci = nci_zones(mesh, spans) if (has_nc or not allow_extra_nci) else {}
+    pairs = _parent_pairs(nci, contacts, faces, spans) if nci else {}
     walls = {}
     wanted = set()
     for c in contacts:

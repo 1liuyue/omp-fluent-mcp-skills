@@ -44,4 +44,4 @@ AI 在交付时核对 L5 的[工程记忆建议](../memory/how-to-use-memory.md)
 3. 按最终印刷尺寸完成字体嵌入、刻度、图例与灰度可读性检查，交付可选中文字的矢量 PDF、600 dpi PNG、可直接放入论文的图注、数据来源及核验清单。
 ```
 
-> 完整投稿出图 Prompt 也可从 [**通用 Prompt 库 · 期刊投稿图**](../prompts/README.md#figures) 复制。
+> 完整投稿出图 Prompt 也可从 [**通用 Prompt 库 · 期刊投稿图**](../prompts/05-offline-audit-and-figures.md#figures) 复制。

@@ -6,9 +6,8 @@
 
 ---
 
+<a id="offline"></a>
 ## 5.1 第三方 Case/Data 零许可离线独立复核
-
-完整自包含版本也可直接从[通用 Prompt 库首页 #offline](README.md#offline) 复制。
 
 ```text
 请使用 fluent-data-offline 技能，帮我独立复核第三方交付的仿真结果，全程只读，绝不启动 Fluent。
@@ -27,9 +26,8 @@
 
 ---
 
+<a id="figures"></a>
 ## 5.2 期刊投稿级论文出图与四轮目视质检
-
-完整自包含版本也可直接从[通用 Prompt 库首页 #figures](README.md#figures) 复制。
 
 ```text
 请使用 journal-figure 技能，从【已有计算目录或研究目录】制作用于论文投稿的高质量图件。
@@ -47,6 +45,7 @@
 
 ---
 
+<a id="memory"></a>
 ## 5.3 将新发现的工程坑或配方安全沉淀进记忆库
 
 适用场景：在某次真实仿真中踩到了新的 Fluent 报错、收敛技巧或特定行业的可靠参数，希望以后 AI 自动避坑，但又不想污染公共记忆库或泄露项目隐私。

@@ -60,6 +60,7 @@ report = ["python-docx>=1.1,<2"]
 
 [project.scripts]
 omp-fluent = "omp_fluent_mcp.cli:main"
+omp-fluent-worker = "omp_fluent_mcp.worker:main"
 omp-pyfluent-mcp = "pyfluent_mcp_compat.server:launcher"
 
 [tool.hatch.build.targets.wheel]

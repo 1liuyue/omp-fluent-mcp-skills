@@ -1,7 +1,8 @@
-"""P6 tests for 7 single types, 9 composite templates, ParaView script gen, deterministic figure QC, and Tier A demos."""
+"""P6 tests for 7 single types, 9 composite templates, ParaView script gen, deterministic figure QC, and offline demos."""
 from __future__ import annotations
 
 import json
+import os
 import subprocess
 import sys
 import tempfile
@@ -114,9 +115,10 @@ class TestP6VizAndDemos(unittest.TestCase):
             mpath.write_text("{corrupt", encoding="utf-8")
             self.assertEqual(audit_figure_manifest(mpath)["verdict"], Verdict.FAIL.value)
 
-    def test_tier_a_offline_demo_suite_executes_cleanly(self) -> None:
+    @unittest.skipIf(os.environ.get("OMP_SKIP_DEMO_SUBTEST") == "1", "Executed as a dedicated Suite A gate")
+    def test_pyfluent_6_case_offline_demo_suite_executes_cleanly(self) -> None:
         proc = subprocess.run(
-            [sys.executable, "demo/run_tier_a.py"],
+            [sys.executable, "demo/run_pyfluent_demos.py", "--offline"],
             cwd=ROOT,
             text=True,
             capture_output=True,
@@ -128,10 +130,21 @@ class TestP6VizAndDemos(unittest.TestCase):
         summary_path = Path(summary_info["summary_path"])
         self.assertTrue(summary_path.is_file())
         data = json.loads(summary_path.read_text(encoding="utf-8"))
-        self.assertEqual(data["01-step-geometry-audit"]["cleaned_verdict"], Verdict.EVIDENCE_COMPLETE.value)
-        self.assertEqual(data["02-mesh-quality-and-bbox"]["negative_volume_mesh"]["overall_verdict"], Verdict.BLOCKED.value)
-        self.assertEqual(data["06-figure-audit-qc"]["all_white_check"]["verdict"], Verdict.FAIL.value)
-        self.assertEqual(data["06-figure-audit-qc"]["colorbar_clip_check"]["verdict"], Verdict.FAIL.value)
+        self.assertEqual(data["01-mixing-elbow"]["route"], "solve")
+        self.assertEqual(data["01-mixing-elbow"]["figure_qc"]["all_white_check"]["verdict"], Verdict.FAIL.value)
+        self.assertEqual(data["01-mixing-elbow"]["figure_qc"]["colorbar_clip_check"]["verdict"], Verdict.FAIL.value)
+        self.assertEqual(data["02-conjugate-heat-transfer"]["route"], "regional_solve")
+        self.assertEqual(data["02-conjugate-heat-transfer"]["l2_mesh_route"], "regional_setup")
+        self.assertEqual(data["03-parametric-static-mixer"]["explicit_dp_count"], 3)
+        self.assertEqual(data["04-species-transport"]["reactions"], "eddy-dissipation")
+        self.assertEqual(data["05-catalytic-converter"]["route"], "regional_solve")
+        self.assertEqual(data["05-catalytic-converter"]["l2_mesh_route"], "regional_setup")
+        self.assertEqual(data["06-exhaust-system-ftm"]["route"], "mesh_then_solve")
+        self.assertEqual(data["06-exhaust-system-ftm"]["step_audit"]["cleaned_verdict"], Verdict.EVIDENCE_COMPLETE.value)
+        self.assertEqual(
+            data["06-exhaust-system-ftm"]["mesh_quality_negative_volume"]["overall_verdict"],
+            Verdict.BLOCKED.value,
+        )
 
 
 if __name__ == "__main__":

@@ -1,15 +1,16 @@
 """Strict path confinement rejecting UNC, ADS, symlinks, Windows junctions, and escapes."""
 from __future__ import annotations
 
+import json
 import os
 import shutil
 import stat
 import tempfile
 import time
 from pathlib import Path
-from typing import Sequence
+from typing import Any, Sequence
 
-from ..store import sha256_file
+from ..utils import sha256_file
 
 _FILE_ATTRIBUTE_REPARSE_POINT = 0x0400
 
@@ -146,6 +147,11 @@ def atomic_write_text(path: str | Path, content: str, *, encoding: str = "utf-8"
         tmp_path.unlink(missing_ok=True)
         raise
     return target
+
+
+def atomic_write_json(path: str | Path, payload: Any, *, indent: int = 2) -> Path:
+    """Atomically write UTF-8 formatted JSON with symlink guard, fsync, and NTFS retry."""
+    return atomic_write_text(path, json.dumps(payload, indent=indent, ensure_ascii=False) + "\n")
 
 
 def atomic_copy_file(src: str | Path, dst: str | Path) -> Path:

@@ -3,9 +3,11 @@ import json
 import subprocess
 
 from omp_platform.jobs import BatchSubprocessRunner
+from omp_platform.project import compute_required_actions
 from omp_platform.project.manager import ProjectError
+from omp_platform.security import OobAuthError, verify_oob_approval
 from omp_platform.store import RunStore, RunStoreError
-from omp_platform.study import checked, create, load, materialize
+from omp_platform.studies.study import checked, create, digest, load, materialize
 from pyfluent_mcp_compat.server import OmpMcpServer
 
 
@@ -19,13 +21,9 @@ def dispatch(control, point, action, resume):
     if job.get('state') == 'completed':
         return dict(state='completed', run=str(run))
     mesh = 'mesh' in spec and 'parent_id' not in point
-    actions = ['solve', 'qualify']
-    if mesh:
-        actions.append('mesh')
-    if spec.get('figures'):
-        actions.append('deliver')
-    if any(s['monitor']['recovery'] for s in spec['solution']['stages']):
-        actions.append('recover')
+    actions = [a for a in compute_required_actions(spec) if a != 'mesh' or mesh]
+    if 'qualify' not in actions:
+        actions.insert(1 if 'solve' in actions else 0, 'qualify')
     server = OmpMcpServer(backend_mode='pyfluent', allowed_roots=[run.parent.parent])
 
     def call(name, **kw):
@@ -78,7 +76,7 @@ def command(args):
             raise ValueError('--plan required')
         plan = json.loads(args.plan.read_bytes())
         if args.action=='preview':
-            from omp_platform.study import prepare, digest
+            from omp_platform.studies.study import prepare
             definition = prepare(args.path.resolve(strict=True),plan)
             reserved = sum(p['reserved_core_seconds'] for p in definition['points'].values())
             return dict(status='ok', definition_sha256=digest(definition), reserved_core_seconds=reserved, **definition)
@@ -93,26 +91,108 @@ def command(args):
             from omp_platform.jobs.endurance import audit
             return audit(control, definition, options)
         if args.action in ('plan-experiments', 'compare-sections'):
-            from omp_platform.counterfactuals import plan as propose, compare
+            from omp_platform.studies.counterfactuals import plan as propose, compare
             other = RunStore(args.compare_control.resolve(strict=True)) if args.compare_control else None
             operation = propose if args.action == 'plan-experiments' else compare
             return operation(control, definition, options, other)
         if args.action == 'diagnose':
             from omp_platform.post.credibility import diagnose
             return diagnose(control, definition, options)
-        from omp_platform.revisions import derive
+        from omp_platform.studies.revisions import derive
         return derive(control, definition, args.action, options)
+    if args.action == 'approve':
+        grantor = str(getattr(args, 'grantor', '') or '').strip()
+        if not grantor:
+            raise ValueError('--grantor is required for study approve')
+        def_sha = digest(definition)
+        target_id = def_sha[:16]
+        auth = verify_oob_approval(
+            action='study_approve',
+            target_id=target_id,
+            actor=grantor,
+            run_id=control.run_dir.name,
+            approval_token=getattr(args, 'approval_token', None),
+            issued_at=getattr(args, 'issued_at', None),
+            require_tty=bool(getattr(args, 'require_tty', False)),
+        )
+        selected_points = (
+            {args.point: definition['points'][args.point]}
+            if args.point and args.point in definition['points']
+            else (dict(definition['points']) if not args.point else {})
+        )
+        if not selected_points:
+            raise ValueError('unknown design point')
+        approved_rows = {}
+        for name, point in selected_points.items():
+            try:
+                store = materialize(control, point)
+            except ValueError as exc:
+                if 'parent_id' in point and 'verified cold parent required' in str(exc):
+                    approved_rows[name] = {
+                        'state': 'deferred_until_parent_complete',
+                        'parent_id': point['parent_id'],
+                    }
+                    continue
+                raise
+            spec = checked(store)
+            active = store.get_active_grant()
+            mesh = 'mesh' in spec and 'parent_id' not in point
+            actions = [a for a in compute_required_actions(spec) if a != 'mesh' or mesh]
+            if 'qualify' not in actions:
+                actions.insert(1 if 'solve' in actions else 0, 'qualify')
+            if active and set(actions).issubset(active['allow_actions']):
+                approved_rows[name] = {
+                    'state': 'active',
+                    'run': str(store.run_dir),
+                    'grant_id': active['grant_id'],
+                    'actions': active['allow_actions'],
+                }
+                continue
+            proposal = store.propose_grant(
+                scope='write-approved',
+                allow_actions=actions,
+                proposed_by=f'cli:study-approve:{target_id}',
+            )
+            granted = store.approve_grant_oob(
+                nonce=str(proposal['challenge_nonce']),
+                grantor=grantor,
+                approval_method=auth['approval_method'],
+            )
+            approved_rows[name] = {
+                'state': 'approved',
+                'run': str(store.run_dir),
+                'grant_id': granted['grant_id'],
+                'actions': granted.get('allow_actions', actions),
+                'approval_method': auth['approval_method'],
+            }
+        control.set_kv(
+            'study_batch_approval',
+            {
+                'definition_sha256': def_sha,
+                'target_id': target_id,
+                'grantor': grantor,
+                'approval_method': auth['approval_method'],
+                'points': list(approved_rows.keys()),
+            },
+        )
+        return {
+            'status': 'ok',
+            'definition_sha256': def_sha,
+            'target_id': target_id,
+            'approval_method': auth['approval_method'],
+            'points': approved_rows,
+        }
     if args.action=='report':
-        from omp_platform.study_report import report
+        from omp_platform.studies.study_report import report
         if getattr(args,'compare_control',None):
             if args.plot:
                 raise ValueError('cross-control comparisons are read-only')
-            from omp_platform.revisions import compare_controls
+            from omp_platform.studies.revisions import compare_controls
             return compare_controls(control,RunStore(args.compare_control.resolve(strict=True)))
         return report(control, definition, plot=args.plot, field_display=args.field_display)
     rows = {}
     if args.action=='run' and definition['plan'].get('adaptive_mesh'):
-        from omp_platform.adaptive import selection
+        from omp_platform.studies.adaptive import selection
         if args.point:
             raise ValueError('adaptive run requires whole family')
         while True:

@@ -1,6 +1,6 @@
 # 安装指南（全程让 AI 代办）
 
-[中文首页](../../README.zh-CN.md) · [使用指南](../usage/README.md) · [通用 Prompt 库](../prompts/README.md) · [记忆库](../../memory/README.md) · [Demo 演示](../../demo/README.md) · [Skills 技能](../skills/README.md)
+[首页](../../README.md) · [使用指南](../usage/README.md) · [通用 Prompt 库](../prompts/README.md) · [记忆库](../../memory/README.md) · [Demo 演示](../../demo/README.md) · [Skills 技能](../skills/README.md)
 
 本安装指南面向**不想手敲终端命令的工程与科研用户**。你只需要把下面每一步准备好的自然语言 Prompt 复制给具备本机文件与终端能力的 AI 助手，由它完成环境检测、隔离安装、工具接入与实机体检；你只需在关键节点确认路径和权限。
 

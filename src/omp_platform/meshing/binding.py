@@ -138,7 +138,18 @@ def _verified_mesh(store, spec):
         if key == 'native_check_sha256' and native_mesh_check(report) != receipt.get('native_check'):
             raise ValueError('native_mesh_check_mismatch')
     expected = {v['zone']: spec['boundaries'][r]['kind'] for r, v in spec['bindings'].items()}
-    if receipt.get('topology') != dict(cell_zones=sorted(spec['regions']), boundary_zones=expected):
+    expected_regions = (
+        sorted(spec['region_bindings'].values())
+        if spec.get('schema_version') == 3
+        else sorted(spec['regions'])
+    )
+    topology = receipt.get('topology') or {}
+    if spec.get('mesh', {}).get('workflow_tasks'):
+        obs_cells = set(topology.get('cell_zones') or [])
+        obs_bcs = topology.get('boundary_zones') or {}
+        if not set(expected_regions).issubset(obs_cells) or any(obs_bcs.get(z) != k for z, k in expected.items()):
+            raise ValueError('mesh_topology_mismatch')
+    elif topology != dict(cell_zones=expected_regions, boundary_zones=expected):
         raise ValueError('mesh_topology_mismatch')
     if spec.get('mesh', {}).get('max_cells') is not None and receipt['cell_count'] > spec['mesh']['max_cells']:
         raise ValueError('cell_budget_exceeded')
@@ -165,7 +176,7 @@ def selected_mesh(store, spec):
 
 def audit_mesh_receipt(store, spec):
     """Replay the solver's mesh checks, never a caller-supplied profile or metric."""
-    if spec.get('schema_version') != 2 or not spec.get('mesh'):
+    if spec.get('schema_version') not in (2, 3) or not spec.get('mesh'):
         return dict(verdict=Verdict.UNKNOWN.value, reason='no_controlled_mesh_recipe')
     try:
         _, receipt, gate = _verified_mesh(store, spec)

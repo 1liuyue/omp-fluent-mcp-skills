@@ -12,7 +12,7 @@ from .connectivity import face_topology
 from .study_metrics import _areas, summarize
 from .solve_evidence import verified_solution
 from ..store import RunStore
-from ..study import checked, digest, validate_binding
+from ..studies.study import checked, digest, validate_binding
 from ..tx.simulation_spec import _Strict
 
 

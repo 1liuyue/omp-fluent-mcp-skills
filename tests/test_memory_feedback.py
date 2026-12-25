@@ -7,7 +7,7 @@ from tempfile import TemporaryDirectory
 import unittest
 from unittest.mock import Mock, patch
 
-from demo.run_memory_recall import prepare
+from tests._demo_fixtures import prepare_synthetic_project as prepare_case_project
 from omp_platform.memory import MemoryError, promote_candidate
 from omp_platform.memory.learning import rollback_pairs, trial_observations
 from omp_platform.post import check_report_sync
@@ -23,7 +23,7 @@ class FeedbackTests(unittest.TestCase):
         self.root = Path(tmp.name)
         self.enterContext(patch.dict(os.environ, OMP_FLUENT_CONFIG=str(self.root / "user/config.toml")))
         self.server = OmpMcpServer(backend_mode="fake", allowed_roots=[self.root])
-        self.project = prepare(self.root, "alpha", tracer=True)
+        self.project = prepare_case_project(self.root, "04-species-transport", slug="alpha")
         self.run = self.project / "runs/offline"
         self.store = RunStore(self.run)
         self.call("create_run", decision="比较浓度加权对测量的影响")
@@ -134,7 +134,7 @@ class FeedbackTests(unittest.TestCase):
     def test_no_execution_from_text_and_frozen_step(self):
         cfg = self.project / "project.json"
         data = json.loads(cfg.read_bytes())
-        equations = "continuity x-velocity y-velocity z-velocity marker k omega".split()
+        equations = "continuity x-velocity y-velocity z-velocity h2o o2 k omega".split()
         monitor = dict(batch_iterations=10, window=2, consecutive=2, absolute_tol_kg_s=.001,
                        relative_tol=.01, residual_limits=dict.fromkeys(equations,.001),
                        max_sample_age_s=30, recovery=[dict(urf_pressure=.25)])

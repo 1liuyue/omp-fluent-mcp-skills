@@ -5,7 +5,7 @@ import unittest
 
 import h5py
 
-from demo.tier_b_inputs import prepare_project
+from tests._demo_fixtures import prepare_synthetic_project as prepare_case_project
 from omp_platform.post.cff_pair import validate_pair
 from omp_platform.post.solve_evidence import conservation_metrics
 from pyfluent_mcp_compat.backends.steady import configure_flow, stage_result, surface_fluxes
@@ -118,12 +118,12 @@ class TestSteadyInputs(unittest.TestCase):
             conservation_metrics(spec, samples)
 
     def test_renamed_zones_and_independent_fresh_plans(self):
-        for definition in sorted((Path(__file__).parents[1] / 'demo/tier-b').glob('0[12]-*')):
-            with self.subTest(case=definition.name), tempfile.TemporaryDirectory() as tmp:
+        for case_id in ('01-mixing-elbow', '04-species-transport'):
+            with self.subTest(case=case_id), tempfile.TemporaryDirectory() as tmp:
                 root = Path(tmp)
                 cases = []
                 for variant in (False, True):
-                    proj = prepare_project(root / str(variant), definition, variant=variant)
+                    proj = prepare_case_project(root / str(variant), case_id, variant=variant)
                     checked = check_project(proj)
                     self.assertEqual(checked['route'], 'solve')
                     run = init_project_run(proj, decision='offline variant')
@@ -142,17 +142,17 @@ class TestSteadyInputs(unittest.TestCase):
                 for variant, case in enumerate(cases):
                     setup = next(op['params'] for op in case['compiled_ops'] if op['op_type'] == 'configure_flow')
                     by_kind = list(case['expected_readback']['boundary_zones'].values())
-                    self.assertEqual(by_kind.count('velocity-inlet'), 1 if definition.name.startswith('01-') else 2 + variant)
+                    self.assertEqual(by_kind.count('velocity-inlet'), 2 if case_id == '01-mixing-elbow' else 2 + variant)
                     self.assertEqual(set(setup['conditions']), set(case['expected_readback']['boundary_zones']))
                     if 'species' in setup['material']:
                         outgoing = next(bc for bc in setup['conditions'].values() if bc['kind'] == 'pressure-outlet')
-                        self.assertEqual(outgoing['mass_fractions']['n2'], 1.)
+                        self.assertAlmostEqual(outgoing['mass_fractions']['o2'], 0.23)
+                        self.assertAlmostEqual(outgoing['mass_fractions']['n2'], 0.77)
 
     def test_resume_never_reinitializes_or_ignores_bad_pair(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
-            definition = next((Path(__file__).parents[1] / 'demo/tier-b').glob('01-*'))
-            project = prepare_project(root, definition)
+            project = prepare_case_project(root, '06-exhaust-system-ftm')
             source = project / 'project.json'
             spec = json.loads(source.read_text())
             for wrong in (True, False):
@@ -163,11 +163,11 @@ class TestSteadyInputs(unittest.TestCase):
                         f['settings/' + key] = g['settings/' + key] = [b'fixture']
                     g['settings/Case File'] = [b'wrong.cas.h5' if wrong else case.name.encode()]
                     mesh = f.create_group('meshes/1')
-                    mesh.attrs.update(dimension=2, cellCount=3)
-                    mesh['nodes/coords/1'] = [[0., 0.], [1., 1.]]
+                    mesh.attrs.update(dimension=3, cellCount=3)
+                    mesh['nodes/coords/1'] = [[0., 0., 0.], [1., 1., 1.]]
                     mesh['cells/zoneTopology/minId'] = [1]
                     mesh['cells/zoneTopology/maxId'] = [3]
-                    for key in ('SV_U', 'SV_V', 'SV_P'):
+                    for key in ('SV_U', 'SV_V', 'SV_W', 'SV_P', 'SV_K', 'SV_O'):
                         g['results/1/phase-1/cells/' + key + '/1'] = [1., 2., 3.]
                 c, d = (register_input_file(project, file, category='reference') for file in (case, data))
                 spec['source'].update(kind='case_data', rel_path=c['rel_path'], sha256=c['sha256'],
@@ -226,3 +226,18 @@ class TestSteadyInputs(unittest.TestCase):
                 g['settings/Case File'][0] = b'other.cas.h5'
             with self.assertRaisesRegex(ValueError, 'different Case'):
                 validate_pair(cas, dat, spec)
+
+    def test_multicore_preview_matches_connected_session_config(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            proj = prepare_case_project(root, '01-mixing-elbow')
+            run = init_project_run(proj, decision='multicore preview parity')
+            srv = OmpMcpServer(backend_mode='pyfluent', allowed_roots=[root])
+            args = {'run_dir': run['run_dir']}
+            srv.call_tool('set_workflow_phase', {**args, 'layer': 'solve'})
+            before = srv.call_tool('cfd_transaction', {**args, 'patch': {'solve_spec': True}, 'dry_run': True})
+            self.assertEqual(before['status'], 'preview', before)
+            self.assertEqual(before['context']['session']['cores'], 2)
+            srv._session_config = {'dimension': 3, 'cores': 2, 'mode': 'solver'}
+            after = srv.call_tool('cfd_transaction', {**args, 'patch': {'solve_spec': True}, 'dry_run': True})
+            self.assertEqual(after['preview_sha256'], before['preview_sha256'])

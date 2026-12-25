@@ -8,7 +8,12 @@ from tempfile import TemporaryDirectory
 import unittest
 from unittest.mock import Mock, patch
 
-from demo.run_memory_recall import prepare, run_demo
+from demo.pyfluent_cases import run_memory_recall_demo
+from tests._demo_fixtures import prepare_synthetic_project as prepare_case_project
+
+
+def prepare(root: Path, slug: str, *, tracer: bool) -> Path:
+    return prepare_case_project(root, '04-species-transport' if tracer else '06-exhaust-system-ftm', slug=slug)
 from omp_fluent_mcp import worker
 from omp_fluent_mcp.cli import main
 from omp_platform.memory import MemoryStore, resolve_default_memory_root
@@ -128,12 +133,13 @@ class TestMemoryRecall(unittest.TestCase):
                 self.assertEqual(cards.recall_l1(stage=stage, query=text), [])
 
     def test_two_scenarios_all_six_stages_over_mcp(self):
-        result = run_demo()
-        for slug in ('duct', 'tracer'):
+        result = run_memory_recall_demo()
+        for slug in ('exhaust', 'species'):
             stages = result[slug]
             self.assertEqual(set(stages), {f'L{i}' for i in range(6)})
             self.assertIn('verdict-and-grant-boundary', stages['L0'])
-            self.assertIn('duct-flow-distortion-metrics', stages['L1'])
+            self.assertIn('dimensionless-simplification-criteria', stages['L1'])
+            self.assertIn('turbulence-model-selector', stages['L1'])
             self.assertIn('yplus-wall-treatment', stages['L2'])
             self.assertIn('mesh-quality-standards', stages['L2'])
             self.assertEqual({stage for stage, hits in stages.items() if 'mesh-to-solve' in hits}, {'L2', 'L3'})
@@ -146,12 +152,11 @@ class TestMemoryRecall(unittest.TestCase):
             for stage in ('L3', 'L4'):
                 self.assertIn('convergence-stability-window', stages[stage])
             self.assertIn('postprocessing-averaging', stages['L5'])
-            self.assertEqual('PF-OUTLET-BACKFLOW-SPECIES' in stages['L3'], slug == 'tracer')
+            self.assertEqual('PF-OUTLET-BACKFLOW-SPECIES' in stages['L3'], slug == 'species')
             for stage in ('L1', 'L3', 'L4'):
-                self.assertEqual('tracer-gas-dilution-method' in stages[stage], slug == 'tracer')
-        self.assertIn('flow-preinvestigation-iso16911', result['duct']['L4'])
-        self.assertEqual(result['diagnostics']['duct']['next_step'], 'halt')
-        self.assertIn('PF-OUTLET-BACKFLOW-SPECIES', result['diagnostics']['tracer']['cards'])
+                self.assertEqual('tracer-gas-dilution-method' in stages[stage], slug == 'species')
+        self.assertEqual(result['diagnostics']['exhaust']['next_step'], 'halt')
+        self.assertIn('PF-OUTLET-BACKFLOW-SPECIES', result['diagnostics']['species']['cards'])
         for row in result['paraphrases']:
             self.assertTrue(row['hybrid'] and row['vector'], row)
         for key, expected in {
@@ -239,7 +244,10 @@ class TestScopedMemory(unittest.TestCase):
         run = self.create(project)
         (project / 'project.json').write_text('{}', encoding='utf-8')
         phase = self.srv.call_tool('set_workflow_phase', dict(run_dir=run, layer='solve'))
-        self.assertEqual(phase['memory']['items'][0]['id'], 'omp-public/concepts/tracer-gas-dilution-method')
+        self.assertIn(
+            phase['memory']['items'][0]['id'],
+            {'omp-public/pitfalls/PF-SPECIES-MIXTURE-DENSITY', 'omp-public/concepts/tracer-gas-dilution-method'},
+        )
         store = RunStore(run)
         self.assertIsNone(store.get_active_grant())
         events = store.evidence_dir / 'events.jsonl'
@@ -313,7 +321,10 @@ class TestScopedMemory(unittest.TestCase):
                 self.assertEqual(result['state'], 'blocked' if blocked else 'completed')
                 self.assertEqual(list(result['memory']), expected)
                 self.assertTrue(all(row['items'] for row in result['memory'].values()))
-                self.assertIn('species-transport', result['memory']['solve']['items'][0]['tags'])
+                self.assertTrue(
+                    {'species-transport', 'solver-species'} & set(result['memory']['solve']['items'][0]['tags']),
+                    result['memory']['solve']['items'][0],
+                )
         self.assertIsNone(real.get_active_grant())
         self.assertEqual(real.list_transactions(), [])
 

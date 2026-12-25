@@ -2,13 +2,13 @@
 
 [返回记忆库](../../memory/README.md) · [按问题查询](how-to-use-memory.md) · [数值与排版回归测试](../../tests/test_memory_concepts.py)
 
-首次核对将原有 13 张概念卡整理为 16 张。收敛专题增加 2 张，目前共 18 张，原编号与文件路径保留。35 张故障记录仅参与格式和检索检查，本轮没有在 Fluent 中逐项重现。
+首次核对将原有 13 张概念卡整理为 16 张。收敛专题增加 2 张，目前共 18 张，原编号与文件路径保留。原有 35 张故障记录仅参与格式和检索检查，本轮没有在 Fluent 中逐项重现；后续在 Fluent 24.2 SP0 实机复现并补充 9 张 SP0 踩坑卡，现共 44 张。
 
 ## 怎样查到拆分后的内容
 
 | 要解决的问题 | 现在查哪里 | 与过去用法的关系 |
 | --- | --- | --- |
-| 各方程应该监控到什么水平 | [残差判据](../../memory/concepts/residual-convergence-criteria.md)、[瞬态判断](../../memory/concepts/transient-convergence.md) | 单列缩放条件与时间步口径。平台的趋势诊断阈值见[离线验证](../../demo/convergence-diagnostics.md) |
+| 各方程应该监控到什么水平 | [残差判据](../../memory/concepts/residual-convergence-criteria.md)、[瞬态判断](../../memory/concepts/transient-convergence.md) | 单列缩放条件与时间步口径。平台的趋势诊断阈值见[离线验证](../../demo/README.md) |
 | 某个截面的测点浓度均匀吗 | [截面 RSD](../../memory/concepts/section-uniformity-rsd.md) | 合并烟道畸变、示踪剂和离散格式卡中重复的标准差与权重说明 |
 | 入口湍流度和局部脉动有什么关系 | [湍流强度](../../memory/concepts/turbulence-intensity.md) | 从烟道畸变卡拆出，多负荷配方引用同一套假设 |
 | 结果对加密是否敏感 | [三网格 GCI](../../memory/concepts/grid-convergence-index.md) | 从无实测可信度卡拆出，分别说明数值误差和实验确认 |

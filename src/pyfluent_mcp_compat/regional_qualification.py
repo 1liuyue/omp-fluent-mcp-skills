@@ -12,12 +12,12 @@ from omp_platform.jobs.supervision import workstation_slot
 from omp_platform.meshing import evaluate_mesh_quality
 from omp_platform.post.regional_reference import assess_inputs, benchmark_inputs
 from omp_platform.project import ProjectError
-from omp_platform.security import resolve_confined_path
+from omp_platform.security import atomic_write_json, resolve_confined_path
 from omp_platform.store import RunStoreError, sha256_file
 from omp_platform.tx import compute_preview_sha256
 from omp_platform.tx.case_spec_ir import is_finite_number
 from omp_platform.verdicts import MECHANICAL_MAX_VERDICT, Verdict
-from .profile import _atomic_write_json, _profile_inspection
+from .profile import _profile_inspection
 
 
 _COMPLETE = MECHANICAL_MAX_VERDICT.value
@@ -269,7 +269,7 @@ def regression(lock, runs=(), *, publish=False, dimension=None, allowed_roots=No
             if not runs or dimension is not None or _host(lock) != host or _index(lock, host) != entries:
                 raise ValueError('regional_publication_requires_unchanged_host_and_explicit_runs')
             indexed.update(updates)
-            _atomic_write_json(lock.with_name(_INDEX), dict(schema_version=1, host=host,
+            atomic_write_json(lock.with_name(_INDEX), dict(schema_version=1, host=host,
                                                            runs=[indexed[k] for k in sorted(indexed)]))
     return dict(verdict=_COMPLETE if passed else Verdict.BLOCKED.value if results else Verdict.UNKNOWN.value,
                 host=host, published=publish and passed, results=results)

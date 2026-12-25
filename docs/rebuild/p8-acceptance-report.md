@@ -1,5 +1,7 @@
 # P8 双轨发布门禁验收报告（OMP Fluent v4.2 洁净重构）
 
+> **历史验收归档说明**：本文为 2026-12-20 P8 阶段快照；后续已将旧 `demo/run_tier_a.py` 替换为基于 6 个官方 PyFluent 迁移案例的 `Suite A v2`（见 [demo/README.md](../../demo/README.md)）。
+
 - **验收日期**：2026-12-20
 - **重构工作区**：`omp-rebuild`（独立全新 Git 仓库，源仓库 `omp` 全程零修改，当前全部提交均在本地 `main`，未推送远程）
 - **机械验收结论**：`EVIDENCE-COMPLETE`（待你人工复核后签发最终 `Physical PASS`）

@@ -200,14 +200,15 @@ class SagaExecutor:
             raise SagaError("permission_denied", "A live recovery requires solve and recover permissions")
 
         regional = plan.spec_ir.extras.get('schema_version') == 3
-        if 'udf' in plan.spec_ir.extras and (not regional or not worker or 'udf' not in grant['allow_actions']
+        is_build_mesh = 'build_mesh' in plan.normalized_patch
+        if 'udf' in plan.spec_ir.extras and not is_build_mesh and (not regional or not worker or 'udf' not in grant['allow_actions']
                 or grant.get('approval_method') not in {'oob-tty', 'oob-hmac-token'}):
             raise SagaError('permission_denied', 'Compiled sources require explicit independent UDF approval')
-        if regional and (not plan.context.get('regional_setup') or 'qualify' not in grant['allow_actions']
+        if regional and not is_build_mesh and (not plan.context.get('regional_setup') or 'qualify' not in grant['allow_actions']
                          or self.backend.backend_status != 'available'
                          or bool(worker) != (plan.spec_ir.extras.get('execution') == 'regional_solve')):
             raise SagaError('permission_denied', 'Regional setup is direct; regional solving requires an authorized worker')
-        if 'build_mesh' in plan.normalized_patch and 'qualify' not in grant['allow_actions']:
+        if is_build_mesh and 'qualify' not in grant['allow_actions']:
             raise SagaError('permission_denied','Meshing requires explicit mesh and qualify grants')
         if worker and 'solve_spec' in plan.normalized_patch and all(
                 op.params.get('monitor') for op in plan.ops if op.op_type == 'solve_stage'):

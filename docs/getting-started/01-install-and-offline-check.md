@@ -17,7 +17,7 @@
 请按以下要求操作：
 1. 先检查本机 Git、Python（需 3.12–3.14）、目标目录是否已有仓库或虚拟环境。若缺少系统软件或存在冲突，先告诉我，绝不覆盖我已有的工作。
 2. 只在仓库内部的独立 .venv 中安装核心包及我需求对应的可选依赖，不要向全局 Python 环境装包，也不要修改许可或 AI 客户端配置。
-3. 安装后检查依赖无冲突，执行体检并运行 6 个离线验证示例（Tier A）。
+3. 安装后检查依赖无冲突，执行体检并运行 6 个离线验证示例（Suite A）。
 4. 用通俗语言向我汇报：实际使用的 Python 路径、已装模块、6 个离线示例的汇总结果、至少一项被正确拦截的错误输入案例，以及现在已具备哪些离线能力、实算还缺哪些条件。全程不要启动 Fluent。
 ```
 
@@ -78,7 +78,7 @@ $cli = '.\.venv\Scripts\omp-fluent.exe'
 & $py -m pip install .          # 按需改用 ".[figures]" 或 ".[fluent,figures]" 或 ".[meshing,fluent,figures]"
 & $py -m pip check
 & $cli doctor --json
-& $py demo/run_tier_a.py
+& $py demo/run_pyfluent_demos.py --offline
 ```
 
 Linux / macOS 离线环境将 `py -3.12` 与 `.\.venv\Scripts\` 替换为 `python3.12` 与 `.venv/bin/` 即可。
