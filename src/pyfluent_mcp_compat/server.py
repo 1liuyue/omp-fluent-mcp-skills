@@ -639,6 +639,8 @@ class OmpMcpServer:
                 if args.get('boundary_areas') is not None:
                     return dict(status='error', error_code='invalid_patch', message='Regional areas are mesh-bound')
                 if not args.get('dry_run'):
+                    if spec.get('execution') == 'regional_solve' and not self.worker_id:
+                        return dict(status='error', error_code='regional_worker_required')
                     for action in (('solve', 'qualify', 'udf') if 'udf' in spec else ('solve', 'qualify')):
                         denied = self._require_authorized_write(store, required_action=action, tool_name=name)
                         if denied:

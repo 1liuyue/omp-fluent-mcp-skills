@@ -72,6 +72,42 @@ def _sample(guard, policy, collect):
                 time.sleep(.1)
 
 
+def _suppress_fluent_early_stop(session, equation_names) -> list[str]:
+    """Disable Fluent's internal check_convergence during platform-monitored batches.
+
+    Returns the list of equation names whose check_convergence was flipped True -> False
+    so they can be restored cleanly before settings_audit / stage end / recovery.
+    """
+    try:
+        eqs = session.settings.solution.monitor.residual.equations
+    except AttributeError:
+        return []
+    suppressed: list[str] = []
+    for name in equation_names:
+        try:
+            node = eqs[name]
+            if node.check_convergence.get_state() is True:
+                node.check_convergence.set_state(False)
+                suppressed.append(name)
+        except (AttributeError, KeyError, TypeError):
+            continue
+    return suppressed
+
+
+def _restore_fluent_early_stop(session, suppressed: list[str]) -> None:
+    if not suppressed:
+        return
+    try:
+        eqs = session.settings.solution.monitor.residual.equations
+    except AttributeError:
+        return
+    for name in suppressed:
+        try:
+            eqs[name].check_convergence.set_state(True)
+        except (AttributeError, KeyError, TypeError):
+            continue
+
+
 def monitored_stage(backend, session, params, settings, index, guard, methods, stages):
     with ExitStack() as reports:
         return _batches(backend, session, params, settings, index, guard, methods, stages, reports)
@@ -123,116 +159,132 @@ def _batches(backend, session, params, settings, index, guard, methods, stages, 
     trial = None
     episode = None
     segment_start = len(history)
+    suppressed: list[str] = []
+
+    def restore_early_stop():
+        nonlocal suppressed
+        if suppressed:
+            _restore_fluent_early_stop(session, suppressed)
+            suppressed = []
 
     def verify_end():
         if not left or history[-1]['decision']=='converged':
+            restore_early_stop()
             verify_settings(session, settings, methods, f'stage_{index}_end', final=index==len(spec['solution']['stages'])-1)
 
-    while left and (not history or history[-1]['decision'] != 'converged'):
-        guard()
-        if journal and not journal.tx_id:
-            journal.begin({'iterate_stage':index, 'remaining':left, 'first_batch':len(history)+1})
-            checkpoint = journal.before
-        directory = store.run_dir / 'solve' / guard.tx_id
-        directory.mkdir(exist_ok=True)
-        count = min(left, policy['batch_iterations'])
-        transcript = directory / f'stage-{index}-{len(history)}.trn'
-        if sample is None:
-            sample = reports.enter_context(surface_reports(session, settings))
-        start = time.monotonic()
-        run_stage(session, {**params, 'iterations':count}, transcript, collect=False)
+    suppressed = _suppress_fluent_early_stop(session, policy['residual_limits'])
+    try:
+        while left and (not history or history[-1]['decision'] != 'converged'):
+            guard()
+            if journal and not journal.tx_id:
+                journal.begin({'iterate_stage':index, 'remaining':left, 'first_batch':len(history)+1})
+                checkpoint = journal.before
+            directory = store.run_dir / 'solve' / guard.tx_id
+            directory.mkdir(exist_ok=True)
+            count = min(left, policy['batch_iterations'])
+            transcript = directory / f'stage-{index}-{len(history)}.trn'
+            if sample is None:
+                sample = reports.enter_context(surface_reports(session, settings))
+            start = time.monotonic()
+            run_stage(session, {**params, 'iterations':count}, transcript, collect=False)
 
-        def collect():
-            sampled = time.monotonic()
-            measured = stage_result(transcript, count)
-            if history and history[-1]['last']['iter'] != measured['initial_iteration']:
-                raise ValueError('non_contiguous_batch')
-            if set(measured['last']['values']) != set(policy['residual_limits']):
-                raise ValueError('missing_or_stale_residuals')
-            fluxes = sample()
-            age = time.monotonic()-sampled
-            result = controller.sample(measured['last']['values'], fluxes, age, iteration=measured['last']['iter'])
-            return dict(measured, **result, age_s=age, fluxes=fluxes)
+            def collect():
+                sampled = time.monotonic()
+                measured = stage_result(transcript, count)
+                if history and history[-1]['last']['iter'] != measured['initial_iteration']:
+                    raise ValueError('non_contiguous_batch')
+                if set(measured['last']['values']) != set(policy['residual_limits']):
+                    raise ValueError('missing_or_stale_residuals')
+                fluxes = sample()
+                age = time.monotonic()-sampled
+                result = controller.sample(measured['last']['values'], fluxes, age, iteration=measured['last']['iter'])
+                return dict(measured, **result, age_s=age, fluxes=fluxes)
 
-        row, retries = _sample(guard, policy, collect)
-        row['batch_elapsed_s'] = time.monotonic() - start
-        left -= row['completed']
-        row.update(stage=index, batch=len(history)+1, remaining=left, resamples=retries, window_reset=reset,
-                   utc=utc_now(), checkpoint=checkpoint, tx_id=guard.tx_id,
-                   transcript=transcript.relative_to(store.run_dir).as_posix(), sha256=sha256_file(transcript))
-        reset = False
-        episode = recall_diagnosis(store, row['diagnosis'], episode, in_worker=True)
-        if episode:
-            row['diagnostic_memory'] = episode
-        if trial:
-            trial['ratios'].append(row['residual_ratio'])
-            if len(trial['ratios']) == policy['window'] or not left:
-                row['trial_ratio_before'] = trial['before']
-                row['trial_ratio_after'] = fmean(trial['ratios'])
-                if len(trial['ratios']) < policy['window'] or row['trial_ratio_after'] >= trial['before']:
-                    row['decision'] = 'recovery_not_improved'
-                    guard.publish(row)
-                    guard()
-                    machine = RecoveryStateMachine.from_dict(store.get_recovery_state())
-                    machine.halted, machine.halt_reason = True, 'residual_worsening'
-                    store.save_recovery_state(machine.to_dict())
-                    if journal:
-                        journal.before = trial['ref']
-                    elif not backend.rollback(trial['ref']).get('verified'):
-                        raise SystemError('Recovery checkpoint rollback unverified')
-                    raise ValueError(machine.halt_reason)
-                trial = None
-        history.append(row)
-        if gated:
-            row['native_window'] = native_window(history, spec)
-            if row['decision']=='converged' and row['native_window']['unstable']:
-                row['decision'] = 'continue'
-                row['reasons'] = ['unstable_study_monitors']
-        if not left and row['decision'] != 'converged':
-            row['reasons'].append('iteration_limit')
-        recover = row['decision'] == 'recover' and left > 0
-        reason = checkpoint_reason(row, len(history)-segment_start, policy, point)
-        if not trial and reason:
-            reports.close()
-            sample = None
-        if not journal and not trial:
-            verify_end()
-        if journal and not trial and reason:
-            row['checkpoint_reason'] = reason
-            journal.commit(dict(stage=index, methods=methods, stages=stages, batches=history[segment_start:],
-                                last_iteration=row['last']['iter']), restartable=not recover,
-                           objective_history=history if gated and not recover else None, verify_end=verify_end)
-            segment_start = len(history)
-        guard.publish(row)
-        if recover:
-            if left < policy['window'] * policy['batch_iterations']:
-                raise ValueError('insufficient_recovery_trial_budget')
-            if journal:
-                journal.begin({'recovery_stage':index, 'before':row['current_ratio']})
-            hints = episode or summary_receipt(incident_advice(store, 'stagnation', in_worker=True))
-            diag_signals = (row.get('diagnosis') or {}).get('signals') or []
-            symptom_name = 'oscillation' if 'oscillation' in diag_signals else 'stagnation'
-            eq_res = (row.get('last') or {}).get('values') or None
-            checkpoint = _adjust(
-                backend,
-                guard,
-                row['current_ratio'],
-                policy,
-                stage_index=index,
-                symptom=symptom_name,
-                equation_residuals=eq_res,
-            )
-            changes = policy['recovery'][store.get_recovery_state()['attempts']-1]
-            methods.setdefault('recoveries', []).append(dict(change=changes, stage=index, batch=len(history),
-                                                              checkpoint=checkpoint, tx_id=guard.tx_id,
-                                                              memory=hints))
-            verify_settings(session, settings, methods, f'stage_{index}_recovery')
-            if journal:
-                journal.commit(dict(stage=index, methods=methods, stages=stages, batches=[],
-                                    last_iteration=row['last']['iter']), restartable=False)
-            trial = dict(before=row['current_ratio'], ref=checkpoint, ratios=[])
-            controller = Convergence(policy, settings)
-            episode = None
+            row, retries = _sample(guard, policy, collect)
+            row['batch_elapsed_s'] = time.monotonic() - start
+            left -= row['completed']
+            row.update(stage=index, batch=len(history)+1, remaining=left, resamples=retries, window_reset=reset,
+                       utc=utc_now(), checkpoint=checkpoint, tx_id=guard.tx_id,
+                       transcript=transcript.relative_to(store.run_dir).as_posix(), sha256=sha256_file(transcript))
+            reset = False
+            episode = recall_diagnosis(store, row['diagnosis'], episode, in_worker=True)
+            if episode:
+                row['diagnostic_memory'] = episode
+            if trial:
+                trial['ratios'].append(row['residual_ratio'])
+                if len(trial['ratios']) == policy['window'] or not left:
+                    row['trial_ratio_before'] = trial['before']
+                    row['trial_ratio_after'] = fmean(trial['ratios'])
+                    if len(trial['ratios']) < policy['window'] or row['trial_ratio_after'] >= trial['before']:
+                        row['decision'] = 'recovery_not_improved'
+                        guard.publish(row)
+                        guard()
+                        machine = RecoveryStateMachine.from_dict(store.get_recovery_state())
+                        machine.halted, machine.halt_reason = True, 'residual_worsening'
+                        store.save_recovery_state(machine.to_dict())
+                        if journal:
+                            journal.before = trial['ref']
+                        elif not backend.rollback(trial['ref']).get('verified'):
+                            raise SystemError('Recovery checkpoint rollback unverified')
+                        raise ValueError(machine.halt_reason)
+                    trial = None
+            history.append(row)
+            if gated:
+                row['native_window'] = native_window(history, spec)
+                if row['decision']=='converged' and row['native_window']['unstable']:
+                    row['decision'] = 'continue'
+                    row['reasons'] = ['unstable_study_monitors']
+            if not left and row['decision'] != 'converged':
+                row['reasons'].append('iteration_limit')
+            recover = row['decision'] == 'recover' and left > 0
+            reason = checkpoint_reason(row, len(history)-segment_start, policy, point)
+            if not trial and reason:
+                reports.close()
+                sample = None
+            if not journal and not trial:
+                verify_end()
+            if journal and not trial and reason:
+                row['checkpoint_reason'] = reason
+                if not left or history[-1]['decision'] == 'converged':
+                    restore_early_stop()
+                journal.commit(dict(stage=index, methods=methods, stages=stages, batches=history[segment_start:],
+                                    last_iteration=row['last']['iter']), restartable=not recover,
+                               objective_history=history if gated and not recover else None, verify_end=verify_end)
+                segment_start = len(history)
+            guard.publish(row)
+            if recover:
+                if left < policy['window'] * policy['batch_iterations']:
+                    raise ValueError('insufficient_recovery_trial_budget')
+                if journal:
+                    journal.begin({'recovery_stage':index, 'before':row['current_ratio']})
+                hints = episode or summary_receipt(incident_advice(store, 'stagnation', in_worker=True))
+                diag_signals = (row.get('diagnosis') or {}).get('signals') or []
+                symptom_name = 'oscillation' if 'oscillation' in diag_signals else 'stagnation'
+                eq_res = (row.get('last') or {}).get('values') or None
+                checkpoint = _adjust(
+                    backend,
+                    guard,
+                    row['current_ratio'],
+                    policy,
+                    stage_index=index,
+                    symptom=symptom_name,
+                    equation_residuals=eq_res,
+                )
+                changes = policy['recovery'][store.get_recovery_state()['attempts']-1]
+                methods.setdefault('recoveries', []).append(dict(change=changes, stage=index, batch=len(history),
+                                                                  checkpoint=checkpoint, tx_id=guard.tx_id,
+                                                                  memory=hints))
+                restore_early_stop()
+                verify_settings(session, settings, methods, f'stage_{index}_recovery')
+                if journal:
+                    journal.commit(dict(stage=index, methods=methods, stages=stages, batches=[],
+                                        last_iteration=row['last']['iter']), restartable=False)
+                suppressed = _suppress_fluent_early_stop(session, policy['residual_limits'])
+                trial = dict(before=row['current_ratio'], ref=checkpoint, ratios=[])
+                controller = Convergence(policy, settings)
+                episode = None
+    finally:
+        restore_early_stop()
     return {'completed':params['iterations']-left, 'initial_iteration':history[0]['initial_iteration'],
             'last':history[-1]['last'], 'batches':history,
             'stop':'converged' if history[-1]['decision']=='converged' else 'iteration_limit',

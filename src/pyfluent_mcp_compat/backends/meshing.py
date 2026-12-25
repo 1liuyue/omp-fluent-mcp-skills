@@ -136,14 +136,26 @@ def capture_mesh_check(session, path):
     return native_mesh_check(path)
 
 
+def _set_mesh_check_verbosity(session, level: int) -> None:
+    """Use native Settings API set_state() to avoid PyFluent TUI/assignment deprecation notices."""
+    mesh_settings = getattr(getattr(session, 'settings', None), 'mesh', None)
+    node = getattr(mesh_settings, 'check_verbosity', None)
+    if node is not None and hasattr(node, 'set_state'):
+        node.set_state(level)
+    elif mesh_settings is not None and hasattr(mesh_settings, 'check_verbosity'):
+        mesh_settings.check_verbosity = level
+    else:
+        session.tui.mesh.check_verbosity(level)
+
+
 def quality_reports(session, root):
     path = root/'native-quality.trn'
     with _mesh_report(session, path, re.compile(r'Minimum Expansion Ratio\s*=')):
-        session.tui.mesh.check_verbosity(2)
+        _set_mesh_check_verbosity(session, 2)
         try:
             session.settings.mesh.quality()
         finally:
-            session.tui.mesh.check_verbosity(0)
+            _set_mesh_check_verbosity(session, 0)
     text=path.read_bytes().decode('ascii',errors='replace')
     metrics = {}
     for label,key in [('Minimum Orthogonal Quality','min_orthogonal_quality'),('Maximum Aspect Ratio','max_aspect_ratio')]:

@@ -150,6 +150,7 @@ def audit_run_integrity(run_dir: str | Path) -> dict[str, Any]:
             issues.append({"check": "report_sync", "reason": "report_stale_or_drifted"})
 
     return {
+        "ok": not issues,
         "status": "ok" if not issues else "failed",
         "run_id": meta["run_id"],
         "run_dir": str(store.run_dir),

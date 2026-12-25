@@ -126,7 +126,8 @@ def check_budget(root, limits, elapsed, *, admission=False):
             except psutil.NoSuchProcess:
                 continue
         if rss > cap * 1e9:
-            raise RunStoreError(f'memory_budget_exceeded: sampled_rss_bytes={rss}, limit_bytes={int(cap * 1e9)}')
+            hint = ' (Fluent 24.2 SP0 baseline RSS is ~1.5-1.6 GB/core; consider max_ram_gb >= 3.0)' if cap < 2.5 else ''
+            raise RunStoreError(f'memory_budget_exceeded: sampled_rss_bytes={rss}, limit_bytes={int(cap * 1e9)}{hint}')
     return rss, free
 
 

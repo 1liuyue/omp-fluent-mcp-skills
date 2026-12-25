@@ -253,7 +253,8 @@ def thermal_balance(contract, sample, *, contact_temperatures=None, energy_enabl
             raise ValueError('invalid_region_state:' + role)
         if energy_enabled:
             low, mean, high = (number(row[key], role) for key in ('min_k', 'volume_average_k', 'max_k'))
-            if low <= 0 or low > high or mean < low - 1e-8 or mean > high + 1e-8:
+            tol = max(1e-8, 1e-11 * max(abs(low), abs(high)))
+            if low <= 0 or low > high or mean < low - tol or mean > high + tol:
                 raise ValueError('invalid_region_state:' + role)
             heat[role].append(sources[role])
     expected = {contract['bindings'][r]['zone'] for r, bc in contract['boundaries'].items() if bc['kind'] != 'symmetry'}
