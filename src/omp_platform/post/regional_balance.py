@@ -212,7 +212,7 @@ def audit_interior_continuity_flux(
     }
 
 
-def thermal_balance(contract, sample, *, contact_temperatures=None):
+def thermal_balance(contract, sample, *, contact_temperatures=None, energy_enabled=True):
     """Online budgets, plus the independent contact law when final CFF fields are available."""
     limits = contract['tolerances']
     regions = contract['regions']
@@ -224,7 +224,7 @@ def thermal_balance(contract, sample, *, contact_temperatures=None):
     heat = {r: [] for r in regions}
     mass = {r: [] for r, region in regions.items() if region['kind'] == 'fluid'}
     external = []
-    sources = source_power(contract, sample['regions'])
+    sources = source_power(contract, sample['regions']) if energy_enabled else {}
     ports = {}
     interface_rates = {}
 
@@ -249,10 +249,13 @@ def thermal_balance(contract, sample, *, contact_temperatures=None):
 
     for role, row in sample['regions'].items():
         volume = number(row['volume_m3'], role)
-        low, mean, high = (number(row[key], role) for key in ('min_k', 'volume_average_k', 'max_k'))
-        if volume <= 0 or low <= 0 or low > high or mean < low - 1e-8 or mean > high + 1e-8:
+        if volume <= 0:
             raise ValueError('invalid_region_state:' + role)
-        heat[role].append(sources[role])
+        if energy_enabled:
+            low, mean, high = (number(row[key], role) for key in ('min_k', 'volume_average_k', 'max_k'))
+            if low <= 0 or low > high or mean < low - 1e-8 or mean > high + 1e-8:
+                raise ValueError('invalid_region_state:' + role)
+            heat[role].append(sources[role])
     expected = {contract['bindings'][r]['zone'] for r, bc in contract['boundaries'].items() if bc['kind'] != 'symmetry'}
     if sample['boundaries'].keys() != expected:
         raise ValueError('regional_boundary_coverage')
@@ -261,16 +264,17 @@ def thermal_balance(contract, sample, *, contact_temperatures=None):
             continue
         zone = contract['bindings'][role]['zone']
         row = sample['boundaries'][zone]
-        q = number(row['heat_rate_w'], zone)
-        heat[bc['region']].append(q)
-        external.append(q)
+        if energy_enabled:
+            q = number(row['heat_rate_w'], zone)
+            heat[bc['region']].append(q)
+            external.append(q)
         if bc['kind'] != 'wall':
             rate = number(row['mass_flow_kg_s'], zone)
             if not (rate > 0 if bc['kind'].endswith('inlet') else rate < 0):
                 raise ValueError('invalid_or_reversed_flux:' + zone)
             mass[bc['region']].append(rate)
             ports[zone] = rate
-    if contact_temperatures is not None:
+    if energy_enabled and contact_temperatures is not None:
         from ..tx.regional_spec import CONTACT_LIMITS
         contact_roles = {r for r, c in contract['interfaces'].items() if c.get('kind', 'thermal-contact') == 'thermal-contact'}
         if contact_temperatures.keys() != contact_roles:
@@ -280,11 +284,13 @@ def thermal_balance(contract, sample, *, contact_temperatures=None):
         law = limits if frozen else {**CONTACT_LIMITS, **limits}
     for role, contact in contract['interfaces'].items():
         pair = sample['interfaces'][role]
-        qa, qb = (number(pair[side], role) for side in ('a', 'b'))
-        heat[contact['region_a']].append(qa)
-        heat[contact['region_b']].append(qb)
-        interface_rates[role] = dict(into_a_w=qa, into_b_w=qb, imbalance_w=qa + qb)
-        energy('interface:' + role, qa + qb)
+        interface_rates[role] = {}
+        if energy_enabled:
+            qa, qb = (number(pair[side], role) for side in ('a', 'b'))
+            heat[contact['region_a']].append(qa)
+            heat[contact['region_b']].append(qb)
+            interface_rates[role].update(into_a_w=qa, into_b_w=qb, imbalance_w=qa + qb)
+            energy('interface:' + role, qa + qb)
         if contact.get('kind') == 'fluid-continuity':
             if 'mass_a_kg_s' not in pair or 'mass_b_kg_s' not in pair:
                 raise ValueError('missing_interior_mass_flux:' + role)
@@ -296,7 +302,7 @@ def thermal_balance(contract, sample, *, contact_temperatures=None):
                 denom = max(abs(ma), abs(mb))
                 if denom > 0:
                     check('interface:' + role + ':mass', abs(ma + mb) / denom, limits['mass_balance_rel_tol'], 'interface_mass')
-        if contact_temperatures is not None and contact.get('kind') == 'thermal-contact':
+        if energy_enabled and contact_temperatures is not None and contact.get('kind') == 'thermal-contact':
             observed = contact_temperatures[role]
             area = number(observed['area_a_m2'], role)
             resistance = number(contact['contact_resistance_m2_k_w'], role)
@@ -312,16 +318,19 @@ def thermal_balance(contract, sample, *, contact_temperatures=None):
         mass_check('mass:' + role, rates)
     if mass:
         mass_check('mass_balance_rel_err', ports.values())
-    residuals = {r: math.fsum(rates) for r, rates in heat.items()}
-    for role, net in residuals.items():
-        energy('region:' + role, net)
-    # Internal surfaces never enter the external balance, even if the two sides disagree.
-    total = math.fsum(external + list(sources.values()))
-    energy('global', total)
+    residuals = {r: math.fsum(rates) for r, rates in heat.items()} if energy_enabled else {}
+    if energy_enabled:
+        for role, net in residuals.items():
+            energy('region:' + role, net)
+        # Internal surfaces never enter the external balance, even if the two sides disagree.
+        total = math.fsum(external + list(sources.values()))
+        energy('global', total)
+    else:
+        total = None
     for key, value in sample['metrics'].items():
         number(value, key)
     observed = sample['metrics']
-    for name, integral in region_integrals(contract, sample['regions'], sources).items():
+    for name, integral in region_integrals(contract, sample['regions'], sources if energy_enabled else None).items():
         if not math.isclose(observed[name], integral, rel_tol=1e-9, abs_tol=1e-12):
             raise ValueError('region_integral_mismatch:' + name)
     if 'engineering' in contract:
@@ -331,7 +340,8 @@ def thermal_balance(contract, sample, *, contact_temperatures=None):
         for key, (error, tolerance, unit) in checks.items():
             check('engineering:' + key, error, tolerance, unit)
     return dict(overall_verdict=(MECHANICAL_MAX_VERDICT if all(x['observed'] <= x['tolerance'] for x in matrix)
-                                 else Verdict.FAIL).value, matrix=matrix, metrics=metrics, basis='heat_into_region_positive',
+                                 else Verdict.FAIL).value, matrix=matrix, metrics=metrics,
+                basis='heat_into_region_positive' if energy_enabled else 'isothermal_mass_balance',
                 source_power_w=sources, regional_net_w=residuals, global_net_w=total, interfaces=interface_rates,
                 regions=sample['regions'], observables=observed, boundaries=sample['boundaries'])
 

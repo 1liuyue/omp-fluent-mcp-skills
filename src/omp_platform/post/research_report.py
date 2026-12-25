@@ -15,6 +15,7 @@ from xml.etree import ElementTree as ET
 
 from ..security import atomic_write_text, resolve_confined_path
 from ..store import RunStore, sha256_file
+from ..tx.engineering import FIELDS
 from ..tx.spec_compiler import _unique_fields
 from ..verdicts import MECHANICAL_MAX_VERDICT, Verdict
 from .report import build_offline_report, check_report_sync
@@ -37,18 +38,25 @@ def observation_dataset(run):
     entries = {}
     for role, row in report['regions'].items():
         for key in ('min_k', 'volume_average_k', 'max_k', 'volume_m3'):
-            entries[f'region.{role}.{key}'] = dict(value=row[key], unit='K' if key.endswith('_k') else 'm3', source='receipt')
-        entries[f'source.{role}.power_w'] = dict(value=report['source_power_w'][role], unit='W', source='receipt')
-    for role, pair in report['interfaces'].items():
-        entries[f'interface.{role}.into_a_w'] = dict(value=pair['into_a_w'], unit='W', source='receipt')
-        entries[f'interface.{role}.into_b_w'] = dict(value=pair['into_b_w'], unit='W', source='receipt')
+            if key in row and row[key] is not None:
+                entries[f'region.{role}.{key}'] = dict(value=row[key], unit='K' if key.endswith('_k') else 'm3', source='receipt')
+        if role in report.get('source_power_w', {}) and report['source_power_w'][role] is not None:
+            entries[f'source.{role}.power_w'] = dict(value=report['source_power_w'][role], unit='W', source='receipt')
+    for role, pair in report.get('interfaces', {}).items():
+        if 'into_a_w' in pair and pair['into_a_w'] is not None:
+            entries[f'interface.{role}.into_a_w'] = dict(value=pair['into_a_w'], unit='W', source='receipt')
+        if 'into_b_w' in pair and pair['into_b_w'] is not None:
+            entries[f'interface.{role}.into_b_w'] = dict(value=pair['into_b_w'], unit='W', source='receipt')
     for name, value in report['observables'].items():
-        unit = spec['metrics'][name]['field'].replace('_kg_s', '').replace('_m_s', '').replace('_m2', '') if name in spec['metrics'] else 'derived'
-        unit_map = {'temperature_k': 'K', 'pressure_pa': 'Pa', 'heat_rate_w': 'W', 'mass_flow_kg_s': 'kg/s', 'speed_m_s': 'm/s'}
         if name in spec['metrics']:
-            unit = unit_map[spec['metrics'][name]['field']]
-        elif 'engineering' in spec:
+            field = spec['metrics'][name]['field']
+            if field not in FIELDS:
+                raise ValueError('unknown_metric_field:' + field)
+            unit = FIELDS[field]
+        elif 'engineering' in spec and name in spec['engineering']['derived']:
             unit = spec['engineering']['derived'][name]['unit']
+        else:
+            raise ValueError('unknown_observable_unit:' + name)
         entries['metric.' + name] = dict(value=value, unit=unit, source='receipt')
     return dict(run_id=store.get_run_meta(flush_projections=False)['run_id'], run_dir=str(store.run_dir),
                 spec_sha256=integrity['spec_sha256'], snapshot_sha256=integrity['snapshot_file_sha256'],
@@ -85,6 +93,23 @@ def math_isclose(a, b, *, rel_tol=1e-4, abs_tol=1e-9):
     return math.isclose(a, b, rel_tol=rel_tol, abs_tol=abs_tol)
 
 
+def _matches_rounded(n: str, target: float) -> bool:
+    """Accept formatted precision that rounds to target (fixed-point or scientific)."""
+    lower = n.lower()
+    if 'e' in lower:
+        mantissa = lower.split('e', 1)[0]
+        decimals = len(mantissa.split('.', 1)[1]) if '.' in mantissa else 0
+        try:
+            return float(format(target, f'.{decimals}e')) == float(n)
+        except (ValueError, OverflowError):
+            return False
+    decimals = len(n.split('.', 1)[1]) if '.' in n else 0
+    try:
+        return format(target, f'.{decimals}f') == n
+    except (ValueError, OverflowError):
+        return False
+
+
 def _check_structured(items, dataset, where):
     errors = []
     for row in items:
@@ -92,18 +117,21 @@ def _check_structured(items, dataset, where):
         if key not in dataset['entries']:
             errors.append(dict(where=where, key=key, reason='unbound_metric'))
             continue
-        nums = re.findall(r'-?\d+(?:\.\d+)?(?:[eE][+-]?\d+)?', text)
+        matches = re.findall(r'(-?\d+(?:\.\d+)?(?:[eE][+-]?\d+)?)(?:\s*(%))?', text)
         value = dataset['entries'][key]['value']
-        if not any(math_isclose(float(n), value) or (abs(value) > 0 and math_isclose(float(n), value * 100, rel_tol=1e-4)) for n in nums):
-            # Accept formatted precision that rounds to the true value, e.g. 19.9691 for 19.9691237.
-            ok = False
-            for n in nums:
-                value_str = format(value, f'.{len(n.split(".")[1]) if "." in n else 0}f')
-                if value_str == n:
-                    ok = True
-                    break
-            if not ok:
-                errors.append(dict(where=where, key=key, text=text, expected=value))
+        ok = False
+        for n, pct in matches:
+            parsed = float(n)
+            if math_isclose(parsed, value) or _matches_rounded(n, value):
+                ok = True
+                break
+            if pct == '%' and abs(value) > 0 and (
+                math_isclose(parsed, value * 100, rel_tol=1e-4) or _matches_rounded(n, value * 100)
+            ):
+                ok = True
+                break
+        if not ok:
+            errors.append(dict(where=where, key=key, text=text, expected=value))
     return errors
 
 

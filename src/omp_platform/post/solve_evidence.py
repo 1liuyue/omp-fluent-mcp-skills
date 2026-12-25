@@ -165,23 +165,30 @@ def audit_run_flux(store: RunStore, spec: dict) -> dict:
             runtime_walls = receipt.get('methods', {}).get('interface_walls')
             if runtime_walls is not None:
                 contract['interface_walls'] = runtime_walls
-            with h5py.File(final/'final.cas.h5', 'r') as handle:
-                mesh = handle['meshes/1']
-                spans = zone_ranges(mesh)
-                temperatures = interface_side_temperatures(mesh, spans, final/'final.dat.h5', contract,
-                                                           depth_m=spec['source'].get('planar_depth_m', 1.0))
-            report = thermal_balance(contract, receipt['fluxes'], contact_temperatures=temperatures)
-            report['interface_temperature_k'] = temperatures
-            report['cff_heat_w'] = check_face_heat(spans, final/'final.dat.h5', contract, receipt['fluxes'])
+            energy_enabled = bool(spec.get('physics', {}).get('energy', True))
+            if energy_enabled:
+                with h5py.File(final/'final.cas.h5', 'r') as handle:
+                    mesh = handle['meshes/1']
+                    spans = zone_ranges(mesh)
+                    temperatures = interface_side_temperatures(mesh, spans, final/'final.dat.h5', contract,
+                                                               depth_m=spec['source'].get('planar_depth_m', 1.0))
+                report = thermal_balance(contract, receipt['fluxes'], contact_temperatures=temperatures, energy_enabled=True)
+                report['interface_temperature_k'] = temperatures
+                report['cff_heat_w'] = check_face_heat(spans, final/'final.dat.h5', contract, receipt['fluxes'])
+            else:
+                report = thermal_balance(contract, receipt['fluxes'], contact_temperatures=None, energy_enabled=False)
+                report['interface_temperature_k'] = {}
+                report['cff_heat_w'] = {}
             if 'closed_section_abs_tol_kg_s' in spec['tolerances']:
                 from .sections import check_closed_sections
                 report['closed_sections'] = check_closed_sections(
                     final/'final.cas.h5', final/'final.dat.h5', spec,
                     integral_scale=spec['source'].get('integral_scale', 1.))
-            for role, field in pair['regions'].items():
-                for key in ('min_k', 'max_k'):
-                    if not math.isclose(field[key], report['regions'][role][key], rel_tol=1e-6, abs_tol=1e-6):
-                        raise ValueError('regional_temperature_mismatch:' + role)
+            if energy_enabled:
+                for role, field in pair['regions'].items():
+                    for key in ('min_k', 'max_k'):
+                        if not math.isclose(field[key], report['regions'][role][key], rel_tol=1e-6, abs_tol=1e-6):
+                            raise ValueError('regional_temperature_mismatch:' + role)
             return dict(report, source=source)
         metrics = conservation_metrics(spec, receipt['fluxes'])
         report = reconcile_post_solve(spec, metrics)

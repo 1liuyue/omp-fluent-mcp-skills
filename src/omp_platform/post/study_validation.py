@@ -13,7 +13,7 @@ from pathlib import Path
 from ..physics.scales import compute_gci
 from ..security import atomic_write_text, resolve_confined_path
 from ..store import RunStore, sha256_file
-from ..tx.engineering import Engineering
+from ..tx.engineering import Engineering, FIELDS
 from ..tx.spec_compiler import _unique_fields
 from ..verdicts import MECHANICAL_MAX_VERDICT, Verdict
 from .solve_evidence import evidence_check, verified_solution
@@ -22,10 +22,10 @@ from .solve_evidence import evidence_check, verified_solution
 def _metric_lookup(contract, name):
     if name in contract['metrics']:
         metric = contract['metrics'][name]
-        unit = {'temperature_k':'K', 'pressure_pa':'Pa', 'speed_m_s':'m/s', 'heat_rate_w':'W',
-                'mass_flow_kg_s':'kg/s', 'volume_m3':'m3', 'source_power_w':'W',
-                'temperature_integral_k_m3':'K m3'}[metric['field']]
-        return metric['field'], unit
+        field = metric['field']
+        if field not in FIELDS:
+            raise ValueError('unknown_metric_field:' + field)
+        return field, FIELDS[field]
     if 'engineering' in contract and name in contract['engineering']['derived']:
         row = contract['engineering']['derived'][name]
         return 'derived', row['unit']
@@ -47,7 +47,9 @@ def _run_observation(run, name):
     field, unit = _metric_lookup(spec, name)
     if name in spec['metrics']:
         metric = spec['metrics'][name]
-        if metric['scope'] == 'region':
+        if metric['scope'] == 'region' and metric['field'] in (
+            'temperature_k', 'volume_m3', 'source_power_w', 'temperature_integral_k_m3'
+        ):
             role = metric['role']
             row = check['regional']['regions'][role]
             field_map = {'min':'min_k', 'max':'max_k', 'volume_average':'volume_average_k',
@@ -78,7 +80,9 @@ def _run_observation(run, name):
     signature = dict(dimension=dim, physics=spec['physics'], materials=spec['materials'],
                      regions=spec['regions'], region_bindings=spec['region_bindings'],
                      interfaces=spec['interfaces'], interface_bindings=spec['interface_bindings'],
-                     boundaries=spec['boundaries'], source=dict(dimension=dim, planar_depth_m=spec['source'].get('planar_depth_m')),
+                     boundaries=spec['boundaries'], sources=spec.get('sources'),
+                     porous=spec.get('porous'), engineering=spec.get('engineering'),
+                     source=dict(dimension=dim, planar_depth_m=spec['source'].get('planar_depth_m')),
                      metric=name, field=field, unit=unit)
     return dict(run_dir=str(run.resolve()), run_id=store.get_run_meta(flush_projections=False)['run_id'],
                 tx_id=source['tx_id'], receipt_sha256=source['receipt_sha256'],
