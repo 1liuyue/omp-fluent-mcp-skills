@@ -71,31 +71,38 @@ def _regional_fields(mesh, cells, spec, count, dimension):
     if len(spans) != len(names) or set(bindings.values()) != spans.keys():
         raise ValueError('regional_field_zone_mismatch')
     fluid = sorted(spans[zone] for role, zone in bindings.items() if spec['regions'][role]['kind'] == 'fluid')
+    energy_enabled = bool(spec.get('physics', {}).get('energy', True))
     summaries = {}
     for role, zone in bindings.items():
         lo, hi = spans[zone]
-        summaries[role] = dict(zone=zone, count=hi-lo+1, min_k=math.inf, max_k=-math.inf)
-    for lo, hi, ds in cell_shards(cells['SV_T'], count):
-        if ds.ndim != 1 or ds.dtype.kind != 'f':
-            raise ValueError('invalid_temperature_layout')
-        for role, summary in summaries.items():
-            first, last = spans[summary['zone']]
-            end = min(hi, last) + 1
-            for start in range(max(lo, first), end, 32768):
-                values = ds[start-lo:min(start+32768, end)-lo]
-                if not np.isfinite(values).all() or values.min() <= 0:
-                    raise ValueError('invalid_regional_temperature:' + role)
-                summary['min_k'] = min(summary['min_k'], float(values.min()))
-                summary['max_k'] = max(summary['max_k'], float(values.max()))
-    fields = ['SV_T']
+        summaries[role] = dict(zone=zone, count=hi-lo+1, min_k=math.inf, max_k=-math.inf) if energy_enabled else dict(zone=zone, count=hi-lo+1)
+    fields = []
+    if energy_enabled:
+        if 'SV_T' not in cells:
+            raise ValueError('missing_regional_temperature_field:SV_T')
+        for lo, hi, ds in cell_shards(cells['SV_T'], count):
+            if ds.ndim != 1 or ds.dtype.kind != 'f':
+                raise ValueError('invalid_temperature_layout')
+            for role, summary in summaries.items():
+                first, last = spans[summary['zone']]
+                end = min(hi, last) + 1
+                for start in range(max(lo, first), end, 32768):
+                    values = ds[start-lo:min(start+32768, end)-lo]
+                    if not np.isfinite(values).all() or values.min() <= 0:
+                        raise ValueError('invalid_regional_temperature:' + role)
+                    summary['min_k'] = min(summary['min_k'], float(values.min()))
+                    summary['max_k'] = max(summary['max_k'], float(values.max()))
+        fields.append('SV_T')
+    flow_fields = []
     if fluid:
-        fields.extend(['SV_P', 'SV_U', 'SV_V'])
+        flow_fields.extend(['SV_P', 'SV_U', 'SV_V'])
         if dimension == 3:
-            fields.append('SV_W')
+            flow_fields.append('SV_W')
         model = spec['physics']['turbulence']
         if model != 'laminar':
-            fields.extend(['SV_K', 'SV_O' if model == 'sst-k-omega' else 'SV_D'])
-    for name in fields[1:]:
+            flow_fields.extend(['SV_K', 'SV_O' if model == 'sst-k-omega' else 'SV_D'])
+    fields.extend(flow_fields)
+    for name in flow_fields:
         parts = sorted((_scalar(ds.attrs['minId']), _scalar(ds.attrs['maxId']), ds) for ds in cells[name].values())
         previous = 0
         for lo, hi, ds in parts:

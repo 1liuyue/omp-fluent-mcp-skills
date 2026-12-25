@@ -40,8 +40,11 @@ def thermal_scope(spec, topology):
     pairs = defaultdict(list)
     for key, contact in spec['interfaces'].items():
         a, b = sorted((contact['region_a'], contact['region_b']))
-        resistance = 'resistive' if contact['contact_resistance_m2_k_w'] > 0 else 'ideal'
-        pairs[a, b].append(spec['interface_bindings'][key]['connection'] + ':' + resistance)
+        if contact.get('kind', 'thermal-contact') == 'fluid-continuity':
+            mode = 'continuity'
+        else:
+            mode = 'resistive' if (contact.get('contact_resistance_m2_k_w') or 0) > 0 else 'ideal'
+        pairs[a, b].append(spec['interface_bindings'][key]['connection'] + ':' + mode)
     contacts = sorted([sorted([regions[a]['kind'], regions[b]['kind']]), sorted(modes)]
                       for (a, b), modes in pairs.items())
     sources = defaultdict(list)
@@ -93,6 +96,19 @@ def thermal_scope(spec, topology):
         scope['wall_driven_flow'] = True
     if any(src.get('force_density_n_m3') or src.get('kind') == 'momentum' for src in spec['sources'].values()):
         scope['native_momentum_sources'] = True
+    prop_laws = sorted({
+        val['model']
+        for mat in spec.get('materials', {}).values()
+        for val in mat.values()
+        if isinstance(val, dict) and isinstance(val.get('model'), str)
+    })
+    if prop_laws:
+        scope['property_laws'] = prop_laws
+    if spec.get('physics', {}).get('gravity_m_s2') is not None:
+        scope['gravity'] = True
+    porous_count = sum(1 for r in regions.values() if r.get('porous') is not None)
+    if porous_count:
+        scope['native_porous_regions'] = porous_count
     return scope
 
 

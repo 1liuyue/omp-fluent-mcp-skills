@@ -22,7 +22,7 @@ class Contact:
 
 def _parent_zone(ids, count, starts, sources):
     """pf0/pf1 store one-based global face IDs, not zone IDs or local offsets."""
-    if ids.shape != (count,) or ids.dtype.kind not in 'iu':
+    if count <= 0 or ids.shape != (count,) or ids.dtype.kind not in 'iu':
         raise ValueError('invalid_nci_parent_layout')
     pos = bisect_right(starts, int(ids[0])) - 1
     if pos < 0:
