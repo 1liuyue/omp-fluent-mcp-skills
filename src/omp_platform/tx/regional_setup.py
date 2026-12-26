@@ -224,6 +224,8 @@ def compile_setup(ir, patch, registered_source, areas):
     for role, bc in sorted(spec['boundaries'].items()):
         binding = spec['bindings'][role]
         faces[binding['zone']] = dict(bc, owner=spec['region_bindings'][bc['region']], zone_id=binding['zone_id'])
+        if bc.get('shadow_region'):
+            faces[binding['zone']]['shadow_owner'] = spec['region_bindings'][bc['shadow_region']]
         if bc['kind'] == 'mass-flow-inlet' and source.get('integral_scale', 1.) != 1.:
             rate = bc['mass_flow_kg_s'] / source['integral_scale']
             if not 0 < rate < math.inf:

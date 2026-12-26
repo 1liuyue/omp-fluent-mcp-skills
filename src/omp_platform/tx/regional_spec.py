@@ -122,6 +122,7 @@ class PeriodicPair(_Strict):
 
 
 class RegionalBoundary(Boundary):
+    shadow_region: Role | None = None
     rotation: MRFZone | None = None
     region: Role
     heat_transfer_coefficient_w_m2_k: Positive | None = None
@@ -390,6 +391,14 @@ class RegionalSpec(_Strict):
             if required and getattr(bc, required) is None:
                 raise ValueError(f'{path}.{required}: required')
             conditions[role] = bc.si(path)
+            if bc.shadow_region is not None:
+                peer = self._region(bc.shadow_region, path + '.shadow_region')
+                if (bc.kind != 'wall' or self.physics.energy or self.vof or bc.shadow_region == bc.region
+                        or peer.kind != 'fluid' or region.kind != 'fluid' or bc.rotation is not None
+                        or bc.wall_velocity_m_s is not None or bc.shear_condition == 'specified-shear'
+                        or self.mesh_interfaces_mode == 'prepaired-nci'):
+                    raise ValueError(f'{path}.shadow_region requires two distinct isothermal fluid regions '
+                                     'with stationary no-slip wall conditions on both sides')
             if bc.rotation is not None:
                 if (bc.kind != 'wall' or region.kind != 'fluid' or self.source.dimension != 3
                         or bc.wall_motion is not None or bc.wall_velocity_m_s is not None or bc.shear_stress_pa is not None

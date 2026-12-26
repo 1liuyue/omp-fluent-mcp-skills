@@ -43,6 +43,8 @@ CAPABILITY_REGISTRY: tuple[CapabilitySpec, ...] = (
                    "vof_isosurface", (3,), requires=("multiphase.vof",), wave_status="offline"),
     CapabilitySpec("conservation.phase_inventory", "conservation", "Phase inventory and absolute vent mass balance",
                    "vof_inventory", (3,), requires=("multiphase.vof",), wave_status="offline"),
+    CapabilitySpec("wall.two_sided", "boundary", "Paired no-slip walls on distinct isothermal fluid regions",
+                   "wall_two_sided", (3,)),
     CapabilitySpec("wall.rotating", "boundary", "Absolute angular wall velocity about a declared axis",
                    "wall_rotation", (3,)),
     # --- Solver ---
@@ -549,6 +551,8 @@ def extract_spec_capabilities(spec: dict[str, Any]) -> list[str]:
             caps.add(bc_map[kind])
         if kind == "wall":
             vel = bc.get("wall_velocity_m_s")
+            if bc.get("shadow_region"):
+                caps.add("wall.two_sided")
             if bc.get("rotation"):
                 caps.add("wall.rotating")
             elif bc.get("wall_motion") == "moving" or (isinstance(vel, list) and any(float(x) != 0.0 for x in vel)):

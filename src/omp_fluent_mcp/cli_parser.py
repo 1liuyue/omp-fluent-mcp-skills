@@ -118,8 +118,14 @@ def build_parser() -> argparse.ArgumentParser:
     udf.add_argument('--out', type=Path, help='New omp_sources.c outside immutable inputs')
     p_reg.add_argument("--name", default=None, dest="target_name")
 
+    preflight = sub.add_parser('regional-preflight', help='Check raw CFF bindings and v242 interfaces offline')
+    preflight.add_argument('run_dir', type=Path)
+
     vof = sub.add_parser('vof-preview', help='Check initial volume fractions on a frozen regional mesh without Fluent')
     vof.add_argument('run_dir', type=Path)
+    vof.add_argument('--initial-case', type=Path, help='Optional initialized .cas.h5 with its matching .dat.h5')
+    vof.add_argument('--phase-groups', nargs=2, metavar=('PRIMARY', 'SECONDARY'),
+                     help='Verified CFF group names in primary, secondary order. No phase indices are inferred.')
 
     rs = sub.add_parser('regional-study', help='Prepare independent cold v3 study branches or evaluate verified results')
     rs.add_argument('action', choices=['prepare', 'evaluate'])

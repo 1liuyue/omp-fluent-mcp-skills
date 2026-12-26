@@ -41,6 +41,29 @@ omp-fluent vof-preview "$project/runs/vof-initial"
 
 此次回放对比了全部 334,344 个单元，水体积分数最大绝对差为 0。相邻单元形心的连线上有 3,901 个 `water@0.5` 交点，线性插值的 z 范围约 0.18767–0.19252 m。这些数值描述初始场离散化。求解后需要单独在 Fluent 的等值面上测量高度最小值、面积平均值和最大值。
 
+## SP0 接口预检和初始化回读
+
+```powershell
+$run = "$project/runs/vof-initial"
+omp-fluent regional-preflight $run
+```
+
+PyFluent 0.45.1 的 v242 模块可定位 42 项中的 39 项。用 `api_discover` 可以检查命令参数名。本机生成模块能找到 `setup.models.multiphase.models`、相域材料、次相回流体积分数、盒选区、`calculate_patch` 和等值面。下列三个来自新版示例的路径缺失，预检返回 `blocked` 和退出码 2。
+
+- `setup.models.multiphase.vof_parameters.vof_formulation`
+- `setup.models.multiphase.vof_parameters.vof_cutoff`
+- `setup.models.multiphase.advanced_formulation.implicit_body_force`
+
+只读适配器 `inspect_vof_setup` 按相域名逐区核对材料、次相回流值与初始选区。体积分数为常数时按 `option=value` 检查，实际枚举待 SP0 核实。节点存在不保证当前数值可读，也无法独立证明主次相顺序。当前 `submit`、`retry` 和直接写事务均阻止执行。禁止把显式 VOF 滤波截断值当作隐式模型截断值。
+
+后续取得初始化后、迭代前保存的同名 Case/Data 和独立的相域映射证据，再运行下列离线核对。`$case` 指向 `.cas.h5`，`$primaryGroup` 和 `$secondaryGroup` 必须分别是已确认的主相和次相 CFF 组名，不能按编号猜测。
+
+```powershell
+omp-fluent vof-preview $run --initial-case $case --phase-groups $primaryGroup $secondaryGroup
+```
+
+工具校验配对信息、网格范围、分区体积、选区单元数和连接面数，在加载后的网格顺序中重建目标场，读取两个 `SV_VOF` 标量场的全部分片。逐单元绝对误差和两相和偏差上限为 `1e-7`，体积相对偏差上限为 `1e-6`。缺相、漏片、非有限值或错误配对一律阻断。该诊断仅核实给定文件，映射来自调用方，不能签发实机资格。现阶段仅用合成 CFF 对验证了这条回读路径。
+
 ## 计算假设与签收条件
 
 - 沿用示例的重力、240 r/min 旋转参考系和上轴绝对转速，使用隐式 VOF、体积分数截断值 `1e-6`、隐式体积力和曲率修正。转速以 SI 值 `25.13274122871834 rad/s` 冻结。

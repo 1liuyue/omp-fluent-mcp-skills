@@ -533,10 +533,11 @@ class PyFluentBackend:
                 raise ValueError('resume_checkpoint_failed')
             settings = plan.ops[1].params
             methods, stages = resume['methods'], resume['stages']
-            if 'interface_walls' in methods:
-                settings = dict(settings, interface_walls=methods['interface_walls'])
-                if 'regional' in settings:
-                    settings = dict(settings, regional=dict(settings['regional'], interface_walls=methods['interface_walls']))
+            if 'regional' in settings:
+                from .regional import runtime_settings
+                settings = runtime_settings(settings, methods['regional_topology'], methods['interface_walls'])
+                if settings['regional']['continuity_signs'] != methods.get('continuity_signs', {}):
+                    raise ValueError('regional_resume_continuity_sign_mismatch')
             if not methods.get('settings_audit'):
                 raise ValueError('missing_resume_settings_baseline')
             verify_settings(session, settings, methods, 'restore')
@@ -550,16 +551,9 @@ class PyFluentBackend:
             if op.op_type.startswith('load_'):
                 self._load(plan)
             elif op.op_type == 'regional_setup':
-                from .regional import setup_case
-                settings = op.params
+                from .regional import runtime_settings, setup_case
                 regional = setup_case(session, plan, self._explicit_work_dir, authorize_step, self._receipt['native_check'])
-                settings = dict(settings, interface_walls=regional['interface_walls'])
-                if 'regional' in settings:
-                    settings = dict(settings, regional=dict(
-                        settings['regional'],
-                        interface_walls=regional['interface_walls'],
-                        continuity_signs=regional.get('continuity_signs', {}),
-                    ))
+                settings = runtime_settings(op.params, regional['regional_topology'], regional['interface_walls'])
             elif op.op_type in {'configure_flow', 'verify_setup'}:
                 settings = copy.deepcopy(op.params)
                 if op.op_type == 'verify_setup' and settings.get('allowed_transitions'):

@@ -7,20 +7,9 @@ from pathlib import Path
 import h5py
 import numpy as np
 
-from .cff_pair import _scalar, cell_shards, read_cell_field
-from .connectivity import _spans, zone_table
-
-
-def _neighbours(mesh, name, faces, cells):
-    group = mesh['faces/' + name]
-    values = np.empty(faces, dtype=np.int64)
-    for lo, hi, shard in cell_shards(group, faces):
-        if shard.ndim != 1 or shard.dtype.kind not in 'ui':
-            raise ValueError('invalid_mesh_adjacency:' + name)
-        shard.read_direct(values, dest_sel=np.s_[lo-1:hi])
-    if values.min() < (1 if name == 'c0' else 0) or values.max() > cells:
-        raise ValueError('invalid_mesh_adjacency:' + name)
-    return values - 1
+from .cff_pair import _scalar, read_cell_field
+from .connectivity import _adjacency, _spans, zone_ranges
+from .regional_mesh import neighbours, region_cells
 
 
 def _triangles(points, group, total):
@@ -71,8 +60,16 @@ def cell_geometry(mesh):
         raise ValueError('invalid_mesh_coordinates')
     origin = (points.min(axis=0) + points.max(axis=0)) / 2
     points -= origin
-    owners = _neighbours(mesh, 'c0', total, count)
-    others = _neighbours(mesh, 'c1', total, count)
+    if 'c1' in mesh.get('faces/zoneTopology', {}):
+        # Solver Case files use sparse c1 shards, with no c1 entries on exterior faces.
+        mask = np.zeros(total, dtype=bool)
+        for span, interior in zone_ranges(mesh).values():
+            mask[span] = interior
+        owners = _adjacency(mesh['faces/c0'], total, count, True)
+        others = _adjacency(mesh['faces/c1'], total, count, mask)
+    else:
+        owners = neighbours(mesh, 'c0', total, count)
+        others = neighbours(mesh, 'c1', total, count)
     if np.any(owners == others):
         raise ValueError('self_adjacent_face')
     cells = np.zeros((count, 8))
@@ -105,54 +102,6 @@ def patch_inventory(centers, volumes, patch):
     if not np.isfinite(fraction).all() or fraction.min() < 0 or fraction.max() > 1 or fraction.min() == fraction.max():
         raise ValueError('invalid_patch_fractions')
     return inside, fraction
-
-
-def _region_cells(mesh, spec, count, owners, others):
-    """Validate the registered raw mesh by cell IDs, including internal connections."""
-    cells = zone_table(mesh, 'cells', ('id', 'minId', 'maxId'))
-    if cells.keys() != set(spec['region_bindings'].values()):
-        raise ValueError('vof_cell_zone_coverage')
-    regions = {role: cells[name] for role, name in spec['region_bindings'].items()}
-    ids = np.zeros(count, dtype=np.int64)
-    slices = {}
-    for role, row in regions.items():
-        start, stop = row['minId']-1, row['maxId']
-        if not 0 <= start < stop <= count or ids[start:stop].any():
-            raise ValueError('vof_cell_span_mismatch')
-        ids[start:stop] = row['id']
-        slices[role] = slice(start, stop)
-    if not ids.all():
-        raise ValueError('vof_incomplete_cell_coverage')
-    faces = zone_table(mesh, 'faces', ('id', 'zoneType', 'minId', 'maxId'))
-    boundaries = {v['zone']: role for role, v in spec['bindings'].items()}
-    interfaces = {v['zone']: role for role, v in spec['interface_bindings'].items()}
-    if (boundaries.keys() | interfaces.keys()) - faces.keys():
-        raise ValueError('vof_missing_face_zone')
-    cursor = 0
-    for name, face in sorted(faces.items(), key=lambda pair: pair[1]['minId']):
-        start, stop = face['minId'] - 1, face['maxId']
-        if not cursor == start < stop <= len(owners):
-            raise ValueError('vof_invalid_face_span')
-        cursor = stop
-        a, b = owners[start:stop], others[start:stop]
-        if name in boundaries:
-            role = boundaries[name]
-            bc = spec['boundaries'][role]
-            expected = {'wall': 3, 'pressure-outlet': 5, 'symmetry': 7}[bc['kind']]
-            ok = (face['zoneType'] == expected and (b == -1).all() and (ids[a] == regions[bc['region']]['id']).all()
-                  and spec['bindings'][role].get('zone_id') in (None, face['id']))
-        elif name in interfaces:
-            contact = spec['interfaces'][interfaces[name]]
-            x, y = (regions[contact[k]]['id'] for k in ('region_a', 'region_b'))
-            ok = (face['zoneType'] in (2, 15) and (b >= 0).all()
-                  and (((ids[a] == x) & (ids[b] == y)) | ((ids[a] == y) & (ids[b] == x))).all())
-        else:
-            ok = face['zoneType'] == 2 and (b >= 0).all() and (ids[a] == ids[b]).all()
-        if not ok:
-            raise ValueError('vof_face_binding_mismatch:' + name)
-    if cursor != len(owners):
-        raise ValueError('vof_incomplete_face_coverage')
-    return slices
 
 
 def _edge_envelope(centers, owners, others, fraction, level):
@@ -214,7 +163,7 @@ def preview_mesh(path, spec, *, patch_steps=None):
         centers, volumes, owners, others = cell_geometry(mesh)
         if source.get('cell_count') not in (None, len(volumes)):
             raise ValueError('vof_mesh_cell_count_mismatch')
-        regions = _region_cells(mesh, spec, len(volumes), owners, others)
+        regions, links = region_cells(mesh, spec, len(volumes), owners, others)
     if sha256_file(path) != source['sha256']:
         raise ValueError('vof_mesh_changed_during_preview')
     patch = vof['patch']
@@ -240,16 +189,18 @@ def preview_mesh(path, spec, *, patch_steps=None):
     return dict(source_sha256=source['sha256'], bbox_m=audit['bbox_m'], node_count=audit['node_count'],
                 selection='polyhedral_cell_centroid_inclusive_box', **totals(slice(None)),
                 regions={key: totals(span) for key, span in regions.items()}, initial_edge_crossings=envelopes,
-                offline_patch_replay=replay)
+                offline_patch_replay=replay, connections=links)
 
 
-def preview_run(run_dir):
+def preview_run(run_dir, *, initial_case=None, phase_groups=None):
     """Use the anchored Run inputs. No solver, grants, guessed phase indices or result registration."""
     from ..security import resolve_confined_path
     from ..store import RunStore, sha256_file
     from ..tx import compile_transaction_plan
     from ..tx.capabilities import assess_physical_wellposedness
 
+    if (initial_case is None) != (phase_groups is None):
+        raise ValueError('initial_case_and_two_phase_groups_required')
     run = Path(run_dir).resolve(strict=True)
     if run.parent.name != 'runs' or not (run / '.evidence/state.db').is_file():
         raise ValueError('vof_preview_requires_registered_run')
@@ -265,8 +216,12 @@ def preview_run(run_dir):
     path = resolve_confined_path(project / spec['source']['rel_path'], [inputs], must_exist=True)
     plan = compile_transaction_plan(spec, {'solve_spec': True}, registered_source=str(path))
     patch = next(op.params['volume_fraction_patch'] for op in plan.ops if op.op_type == 'initialize')
-    return dict(status='ok', scope='offline_initial_field_preview', live_solve=False,
+    result = dict(status='ok', scope='offline_initial_field_preview', live_solve=False,
                 live_status='unavailable', live_reason='vof_phase_binding_unverified',
                 spec_sha256=integrity['spec_sha256'], operations=[op.op_type for op in plan.ops],
                 physics=assess_physical_wellposedness(spec), patch=spec['vof']['patch'], patch_steps=patch,
                 mesh=preview_mesh(path, spec, patch_steps=patch))
+    if initial_case is not None:
+        from .vof_readback import audit_initial_pair
+        result['initial_readback'] = audit_initial_pair(initial_case, phase_groups, spec, result['mesh'])
+    return result

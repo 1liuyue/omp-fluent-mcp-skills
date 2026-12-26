@@ -7,14 +7,12 @@ import math
 import h5py
 
 from omp_platform.post.cff_pair import _scalar
-from omp_platform.post.connectivity import nci_zones, zone_ranges, zone_table
+from omp_platform.post.connectivity import check_contact_pair, nci_zones, zone_ranges, zone_table
 from omp_platform.post.contact import Contact, resolve_contacts
+from omp_platform.post.regional_mesh import FACE_TYPES
 from omp_platform.security import resolve_confined_path
 from omp_platform.store import sha256_file
 from .shared_setup import _verify_cells, configure_settings as _settings
-
-
-_FACE_TYPES = {'wall': 3, 'symmetry': 7, 'velocity-inlet': 10, 'pressure-inlet': 4, 'pressure-outlet': 5, 'mass-flow-inlet': 20}
 
 
 def _topology(path, source, settings, *, initial=False):
@@ -32,6 +30,39 @@ def _topology(path, source, settings, *, initial=False):
     return dict(cells=cells, faces=faces, cell_count=count), walls, spans
 
 
+def _paired_walls(settings, cells, faces):
+    """Resolve solver-generated shadow names only through reciprocal, frozen region bindings."""
+    by_id = {face['id']: name for name, face in faces.items()}
+    reserved = set(settings['faces']) | set(settings['interfaces'])
+    pairs = {}
+    for name, bc in settings['faces'].items():
+        if 'shadow_owner' not in bc:
+            continue
+        face = faces[name]
+        shadow = by_id.get(face['shadowZoneId'])
+        if (bc['kind'] != 'wall' or not shadow or shadow in reserved or shadow in pairs.values()
+                or bc['zone_id'] not in (None, face['id'])):
+            raise ValueError('regional_wall_shadow_missing_or_ambiguous:' + name)
+        check_contact_pair(faces, name, shadow, cells[bc['owner']]['id'], cells[bc['shadow_owner']]['id'],
+                           nonconformal=False)
+        pairs[name] = shadow
+    return pairs
+
+
+def runtime_settings(settings, topology, interface_walls):
+    """Rebuild zone bindings and signed interior flux conventions on setup and resume."""
+    faces, cells = topology['faces'], topology['cells']
+    pairs = _paired_walls(settings, cells, faces)
+    result = dict(settings, interface_walls=interface_walls)
+    if pairs:
+        result['wall_shadows'] = pairs
+    if 'regional' in settings:
+        signs = {binding['role']: (1 if faces[name]['c0'] == cells[binding['owner']]['id'] else -1)
+                 for name, binding in settings['interfaces'].items() if binding['kind'] == 'fluid-continuity'}
+        result['regional'] = dict(settings['regional'], interface_walls=interface_walls, continuity_signs=signs)
+    return result
+
+
 def _bind_mesh(mesh, cells, faces, spans, count, settings, depth, initial):
     cursor = 1
     for name, cell in sorted(cells.items(), key=lambda item: item[1]['minId']):
@@ -44,9 +75,17 @@ def _bind_mesh(mesh, cells, faces, spans, count, settings, depth, initial):
         raise ValueError(f'regional_cell_coverage:{sorted(cells)}')
     contacts = []
     used = set()
+    pairs = _paired_walls(settings, cells, faces)
     for name, bc in settings['faces'].items():
+        if name in pairs:
+            other = pairs[name]
+            a, b = spans[name][0], spans[other][0]
+            if a.stop - a.start != b.stop - b.start:
+                raise ValueError('regional_wall_shadow_size_mismatch:' + name)
+            used.update((name, other))
+            continue
         face = faces[name]
-        if (face['zoneType'] != _FACE_TYPES[bc['kind']] or face['c0'] != cells[bc['owner']]['id']
+        if (face['zoneType'] != FACE_TYPES[bc['kind']] or face['c0'] != cells[bc['owner']]['id']
                 or face['c1'] or face['shadowZoneId'] or bc['zone_id'] not in (None, face['id'])):
             raise ValueError('regional_boundary_mismatch:' + name)
         used.add(name)
@@ -188,9 +227,7 @@ def setup_case(session, plan, run, guard, native_check):
         guard()
         session.settings.file.write_case(file_name=str(paired))
         topology, interface_walls, _ = _topology(paired, source, base_settings)
-    settings = dict(base_settings, interface_walls=interface_walls)
-    if 'regional' in settings:
-        settings['regional'] = dict(settings['regional'], interface_walls=interface_walls)
+    settings = runtime_settings(base_settings, topology, interface_walls)
     if 'udf' in settings:
         from .regional_udf import compile_and_load
         evidence['udf_build'] = compile_and_load(session, run, plan.spec_ir.extras, guard)
@@ -215,13 +252,7 @@ def setup_case(session, plan, run, guard, native_check):
         diff = {k: (initial.get(k), final.get(k)) for k in initial.keys() | final.keys()
                 if initial.get(k) != final.get(k)}
         raise ValueError(f'regional_settings_changed_on_reload:{diff}')
-    # Verified on live Fluent 24.2 SP0: interior surface-massflowrate is positive INTO c0 (c1 -> c0),
-    # matching the inward-positive boundary flux convention.
-    continuity_signs = {
-        binding['role']: (1 if topology['faces'][name]['c0'] == topology['cells'][binding['owner']]['id'] else -1)
-        for name, binding in base_settings['interfaces'].items()
-        if binding['kind'] == 'fluid-continuity'
-    }
+    continuity_signs = settings.get('regional', {}).get('continuity_signs', {})
     return dict(regional_topology_verified=True, regional_settings_verified=True, regional_case_reloaded=True,
                 configured_case_sha256=digest, regional_topology=topology, regional_settings=final,
                 interface_walls=interface_walls, continuity_signs=continuity_signs, **evidence)

@@ -47,7 +47,7 @@ class Reports(dict):
         return list(self)
 
     def create(self, name):
-        kinds = ['surface-volumeflowrate', 'surface-areaavg', 'surface-massflowrate', 'volume-zonevol']
+        kinds = ['moment', 'surface-volumeflowrate', 'surface-areaavg', 'surface-massflowrate', 'volume-zonevol']
         self[name] = NS(report_type=Node(None, kinds), surface_names=Node(), field=Node(), cell_zones=Node(),
                         zones=Node(), report_output_type=Node(None, ['Moment']), mom_axis=Node(), mom_center=Node())
         return self[name]

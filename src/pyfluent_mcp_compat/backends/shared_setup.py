@@ -93,6 +93,18 @@ def _sutherland(fluid, mat, observe):
     observe(fluid.viscosity.sutherland.effective_temperature, suth['effective_temperature_k'], 'sutherland.effective_temperature')
 
 
+def _wall_conditions(settings):
+    conditions = dict(settings['faces'])
+    for name, bc in settings['faces'].items():
+        if 'shadow_owner' in bc:
+            peer = settings.get('wall_shadows', {}).get(name)
+            if not peer or peer in conditions:
+                raise ValueError('missing_or_duplicate_wall_shadow:' + name)
+            conditions[peer] = dict(kind='wall', owner=bc['shadow_owner'], shear_condition='no-slip',
+                                    wall_motion='stationary')
+    return conditions
+
+
 def _verify_cells(setup, settings):
     for kind in ('fluid', 'solid'):
         expected = sorted(name for name, cell in settings['cells'].items() if cell['kind'] == kind)
@@ -308,7 +320,7 @@ def configure_settings(session, settings, dimension, guard, *, write):
             term = energy[0]
             observe(term.option, 'value', name + '.source_option')
             observe(term.value, power, name + '.power_density_w_m3')
-    _flow_boundaries(setup, physics, settings['faces'], species, write, observe, observed,
+    _flow_boundaries(setup, physics, _wall_conditions(settings), species, write, observe, observed,
                      dimension=dimension, cells=settings['cells'], guard=guard)
     if settings.get('reference_values') or settings.get('measurements'):
         observed.update(

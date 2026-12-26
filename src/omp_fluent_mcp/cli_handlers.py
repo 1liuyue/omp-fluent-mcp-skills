@@ -22,10 +22,19 @@ def dispatch_extended_command(args: Any, emit_json: Callable[..., None]) -> int 
     """
     cmd = args.command
 
+    if cmd == "regional-preflight":
+        try:
+            from pyfluent_mcp_compat.regional_preflight import regional_preflight
+            result = regional_preflight(args.run_dir)
+        except (ValueError, OSError, KeyError, TypeError, ImportError, RunStoreError, ProjectError) as exc:
+            result = {"status": "blocked", "reason": str(exc)}
+        emit_json(result)
+        return 0 if result["status"] == "ok" else 2
+
     if cmd == "vof-preview":
         try:
             from omp_platform.post.vof import preview_run
-            result = preview_run(args.run_dir)
+            result = preview_run(args.run_dir, initial_case=args.initial_case, phase_groups=args.phase_groups)
         except (ValueError, OSError, KeyError, TypeError, ImportError, RunStoreError) as exc:
             result = {"status": "blocked", "reason": str(exc)}
         emit_json(result)

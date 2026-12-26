@@ -118,33 +118,39 @@ def _regional_fields(mesh, cells, spec, count, dimension):
                 raise ValueError('missing_fluid_cells:' + name)
     return dict(dimension=dimension, cell_count=count, fields=fields, regions=summaries)
 
+def validate_pair_header(case, cas, dat, source):
+    """Check CFF identity and mesh coverage without assuming a particular result phase."""
+    if dat['settings/Case File'].asstr()[0] != case.name:
+        raise ValueError('Data references a different Case')
+    for key in ('Version', 'Solver', 'Origin'):
+        if cas['settings/' + key][0] != dat['settings/' + key][0]:
+            raise ValueError(f'Case/Data {key} mismatch')
+    mesh = cas['meshes/1']
+    count = _scalar(mesh.attrs['cellCount'])
+    dimension = _scalar(mesh.attrs['dimension'])
+    nodes = _scalar(mesh.attrs['nodeCount']) if 'nodeCount' in mesh.attrs else None
+    if (dimension not in (2, 3) or count <= 0 or dimension != source.get('dimension', dimension)
+            or (source.get('cell_count') is not None and source['cell_count'] != count)
+            or any(ds.shape[1:] != (dimension,) for _, _, ds in cell_shards(mesh['nodes/coords'], nodes))):
+        raise ValueError('Mesh dimension or cell count mismatch')
+    starts, ends = (mesh['cells/zoneTopology/' + k][:] for k in ('minId', 'maxId'))
+    cursor = 1
+    for start, end in sorted(zip(starts, ends, strict=True)):
+        if start != cursor or end < start:
+            raise ValueError('Cell zone coverage mismatch')
+        cursor = int(end) + 1
+    if cursor != count + 1:
+        raise ValueError('Missing cell zone')
+    return mesh, count, dimension
+
+
 def validate_pair(case: Path, data: Path, spec: dict | None = None) -> dict:
     if not case.name.endswith('.cas.h5') or data != case.with_name(case.name[:-7] + '.dat.h5'):
         raise ValueError('Case and Data must share directory and stem')
     spec = spec or {}
     source, physics, material = (spec.get(key, {}) for key in ('source', 'physics', 'fluid'))
     with h5py.File(case, 'r') as cas, h5py.File(data, 'r') as dat:
-        if dat['settings/Case File'].asstr()[0] != case.name:
-            raise ValueError('Data references a different Case')
-        for key in ('Version', 'Solver', 'Origin'):
-            if cas['settings/' + key][0] != dat['settings/' + key][0]:
-                raise ValueError(f'Case/Data {key} mismatch')
-        mesh = cas['meshes/1']
-        count = _scalar(mesh.attrs['cellCount'])
-        dimension = _scalar(mesh.attrs['dimension'])
-        nodes = _scalar(mesh.attrs['nodeCount']) if 'nodeCount' in mesh.attrs else None
-        if (dimension not in (2, 3) or count <= 0 or dimension != source.get('dimension', dimension)
-                or (source.get('cell_count') is not None and source['cell_count'] != count)
-                or any(ds.shape[1:] != (dimension,) for _, _, ds in cell_shards(mesh['nodes/coords'], nodes))):
-            raise ValueError('Mesh dimension or cell count mismatch')
-        starts, ends = (mesh['cells/zoneTopology/' + k][:] for k in ('minId', 'maxId'))
-        cursor = 1
-        for start, end in sorted(zip(starts, ends, strict=True)):
-            if start != cursor or end < start:
-                raise ValueError('Cell zone coverage mismatch')
-            cursor = int(end) + 1
-        if cursor != count + 1:
-            raise ValueError('Missing cell zone')
+        mesh, count, dimension = validate_pair_header(case, cas, dat, source)
         cells = dat['results/1/phase-1/cells']
         if spec.get('execution') == 'regional_solve':
             return _regional_fields(mesh, cells, spec, count, dimension)

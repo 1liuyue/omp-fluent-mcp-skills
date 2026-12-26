@@ -89,6 +89,9 @@ def configure_force_measurement(
 
     observed: dict[str, Any] = {"name": name, "group": group_name, "quantity": quantity}
 
+    if group_name == "moment" and hasattr(rd, "report_type"):
+        observed["report_type"] = choice_node(rd.report_type, "moment", write, f"measurements.{name}.report_type")
+
     # Zones (order-insensitive readback)
     if write:
         rd.zones.set_state(zones)

@@ -35,6 +35,11 @@ SOLVE_TOOL_NAMES: frozenset[str] = frozenset(
 )
 
 
+def _vof_unavailable():
+    return dict(status="unavailable", error_code="vof_phase_binding_unverified",
+                reason="SP0 phase order, formulation and independent patch readback remain unqualified")
+
+
 def _handle_cfd_transaction(server: OmpMcpServer, args: dict[str, Any], store: RunStore | None) -> dict[str, Any]:
     if store is None:
         return {"status": "error", "error_code": "run_not_found", "message": "Run not initialized"}
@@ -95,8 +100,7 @@ def _handle_cfd_transaction(server: OmpMcpServer, args: dict[str, Any], store: R
             return dict(status="error", error_code="invalid_patch", message="Regional areas are mesh-bound")
         if not args.get("dry_run") and key != "build_mesh":
             if spec.get("vof"):
-                return dict(status="unavailable", error_code="vof_phase_binding_unverified",
-                            reason="SP0 phase material assignment and independent patch readback are unavailable")
+                return _vof_unavailable()
             if spec.get("execution") == "regional_solve" and not server.worker_id:
                 return dict(status="error", error_code="regional_worker_required")
             for action in (("solve", "qualify", "udf") if "udf" in spec else ("solve", "qualify")):
@@ -257,6 +261,8 @@ def _handle_cfd_transaction(server: OmpMcpServer, args: dict[str, Any], store: R
     expected = args.get("expected_readback")
     if args.get("dry_run", False):
         preview = executor.dry_run(layer=layer, plan=compiled_plan, expected_readback=expected)
+        if spec.get("vof"):
+            preview["live_execution"] = _vof_unavailable()
         if isinstance(spec, dict) and spec.get("resource_limits"):
             preview["host_budget_advisory"] = host_budget_advisory(
                 store.run_dir,
@@ -365,6 +371,8 @@ def handle_solve_tool(
             return {"status": "ok", "job": store.transition_solve_job(job["job_id"], action)}
         if action in {"submit", "retry"}:
             frozen = store.verify_spec_snapshot_integrity().get("spec") or {}
+            if frozen.get("vof"):
+                return _vof_unavailable()
             if "udf" in frozen:
                 denied = server._require_authorized_write(store, required_action="udf", tool_name=name)
                 if denied:

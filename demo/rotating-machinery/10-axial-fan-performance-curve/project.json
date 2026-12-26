@@ -131,6 +131,7 @@
     },
     "partition": {
       "zone": "rotating-fan-stationary-upwards",
+      "shadow_region": "rotor",
       "region": "upstream",
       "kind": "wall"
     }
