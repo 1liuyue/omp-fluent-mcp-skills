@@ -815,9 +815,9 @@ class RegionalProject(unittest.TestCase):
         mesh.write_bytes(b'registration only')
         raw['source']['sha256'] = register_input_file(self.project, mesh)['sha256']
         self.file.write_text(json.dumps(raw))
-        first = Path(prepare_live_run(self.project)['run_dir'])
+        first = Path(prepare_live_run(self.project, backend_mode='fake')['run_dir'])
         snapshot = (first / 'input/spec-snapshot.json').read_bytes()
-        second = Path(prepare_live_run(self.project)['run_dir'])
+        second = Path(prepare_live_run(self.project, backend_mode='fake')['run_dir'])
         self.assertNotEqual(first, second)
         self.assertEqual((first / 'input/spec-snapshot.json').read_bytes(), snapshot)
         for run in (first, second):

@@ -417,11 +417,12 @@ def prepare_live_run(
     extra_actions: tuple[str, ...] = (),
     decision: str = "Official PyFluent demo run",
     run_prefix: str = "pyfluent-",
+    backend_mode: str = "auto",
 ) -> dict[str, Any]:
     """Freeze a project Run and propose an out-of-band human grant (never self-approves)."""
     project = project.resolve(strict=True)
     checked = check_project(project)
-    server = OmpMcpServer(allowed_roots=[project])
+    server = OmpMcpServer(backend_mode=backend_mode, allowed_roots=[project])
     run_dir = project / "runs" / f"{run_prefix}{uuid4().hex[:12]}"
     args = {"run_dir": str(run_dir)}
     created = _mcp_ok(server, "create_run", **args, decision=decision)

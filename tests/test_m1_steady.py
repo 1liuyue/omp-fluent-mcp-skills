@@ -228,7 +228,29 @@ class TestSteadyInputs(unittest.TestCase):
                 validate_pair(cas, dat, spec)
 
     def test_multicore_preview_matches_connected_session_config(self):
-        with tempfile.TemporaryDirectory() as tmp:
+        from unittest.mock import patch
+        from pyfluent_mcp_compat.backends.pyfluent_backend import PyFluentBackend
+        from pyfluent_mcp_compat.profile import _OPERATIONS
+
+        fake_matrix = {
+            'profile_sha256': '0' * 64,
+            'profile_status': 'matched_receipts',
+            'build_id': '10192',
+            'product_version': '24.2.0',
+            'service_pack': 0,
+            'pyfluent_version': '0.45.0',
+            'dimension': 3,
+            'mode': 'solver',
+            'operations': [
+                {'operation': op, 'state': 'verified_live', 'available': True, 'values': values}
+                for op, (_, _, values) in _OPERATIONS.items()
+            ],
+            'license_status': 'UNKNOWN',
+            'license_requires': 'PROBE_PASS',
+        }
+        with tempfile.TemporaryDirectory() as tmp, \
+             patch('pyfluent_mcp_compat.server.create_backend', return_value=PyFluentBackend(launcher=lambda **kw: None)), \
+             patch('pyfluent_mcp_compat.handlers_solve.capability_matrix', return_value=fake_matrix):
             root = Path(tmp)
             proj = prepare_case_project(root, '01-mixing-elbow')
             run = init_project_run(proj, decision='multicore preview parity')

@@ -51,7 +51,7 @@ class RegionalPyFluentDemos(unittest.TestCase):
 
     def test_batch_rejects_aliases_and_unapproved_runs_before_enqueue(self):
         project = prepare_case_project(self.root, "02-conjugate-heat-transfer")
-        first, second = (Path(prepare_live_run(project)["run_dir"]) for _ in range(2))
+        first, second = (Path(prepare_live_run(project, backend_mode="fake")["run_dir"]) for _ in range(2))
         with self.assertRaisesRegex(ValueError, "distinct"):
             submit_live_batch([first, first / ".." / first.name])
         with self.assertRaisesRegex(ValueError, "Pending independent"):

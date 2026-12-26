@@ -46,13 +46,14 @@ def _env_with_src(isolated_config: str | None = None) -> dict[str, str]:
 def _run_cmd(name: str, cmd: list[str], *, env: dict[str, str]) -> dict[str, Any]:
     started = time.perf_counter()
     proc = subprocess.run(cmd, cwd=ROOT, env=env, text=True, encoding="utf-8", errors="replace", capture_output=True)
+    tail_limit = 600 if proc.returncode == 0 else 4000
     return {
         "gate": name,
         "status": "PASS" if proc.returncode == 0 else "FAIL",
         "returncode": proc.returncode,
         "duration_s": round(time.perf_counter() - started, 3),
-        "stdout_tail": proc.stdout[-600:],
-        "stderr_tail": proc.stderr[-600:],
+        "stdout_tail": proc.stdout[-tail_limit:],
+        "stderr_tail": proc.stderr[-tail_limit:],
     }
 
 

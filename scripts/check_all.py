@@ -121,8 +121,8 @@ def _run_unit_tests(py: str, env: dict[str, str], workers: int) -> dict[str, Any
         + (f" (skipped={total_skipped})" if total_skipped else "")
     )
     if failed:
-        fail_snippets = "\n".join(f"[{br['name']} rc={br['returncode']}]\n{br['stderr_tail'][-600:]}" for br in failed)
-        stderr_tail = fail_snippets[-1500:]
+        fail_snippets = "\n".join(f"[{br['name']} rc={br['returncode']}]\n{br['stderr_tail'][-1500:]}" for br in failed)
+        stderr_tail = fail_snippets[-4000:]
     else:
         stderr_tail = ""
     return {
