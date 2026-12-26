@@ -18,6 +18,7 @@ from omp_platform.post.trn_parser import parse_transient_trn
 from omp_platform.store import sha256_file, utc_now
 
 from .measurements import evaluate_measurements
+from .shared_physics import energy_options
 from .steady import iteration_transcript, surface_reports, verify_settings
 
 
@@ -312,6 +313,11 @@ def run_transient_stage(
                 "transcript_sha256": sha256_file(transcript),
                 "utc": utc_now(),
             }
+            if settings["physics"].get("viscous_heating"):
+                options = energy_options(session.settings.setup.models, write=False)
+                if options != methods["settings_audit"][-1]["observed_setup"]["energy_options"]:
+                    raise ValueError("transient_energy_options_drift")
+                record["energy_options"] = options
             with history_path.open("a", encoding="utf-8") as fh:
                 fh.write(json.dumps(record, allow_nan=False) + "\n")
             batch_rows.append(record)

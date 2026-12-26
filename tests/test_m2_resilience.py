@@ -71,6 +71,18 @@ class Controls(unittest.TestCase):
             journal.begin('next')
         self.assertEqual(self.store.list_transactions(),[])
 
+    def test_final_segment_binds_backend_and_snapshot(self):
+        preview = dict(preview_sha256='p', patch={'solve_spec': True}, compiled_ops=[],
+                       boundary_areas={}, expected_readback={}, context={},
+                       backend='pyfluent-24.2.0', snapshot_sha256='snapshot')
+        journal = SegmentJournal(self.guard, None, preview, 'job')
+        journal.before = 'last-verified-segment'
+        with patch('time.time', return_value=86375.):
+            journal.begin('save_verify', final=True)
+        tx, = self.store.list_transactions()
+        self.assertEqual(tx['preview_sha256'], preview.pop('preview_sha256'))
+        self.assertEqual(json.loads(tx['request_json']), preview)
+
     def test_mismatched_rollback_does_not_allow_resume(self):
         with patch('time.time',return_value=86375.):
             tx,_ = self.store.begin_transaction(idempotency_key='job:part:0',layer='solve',preview_sha256='p',

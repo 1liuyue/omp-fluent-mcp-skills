@@ -120,6 +120,14 @@ CAPABILITY_REGISTRY: tuple[CapabilitySpec, ...] = (
         schema_versions=(2, 3),
     ),
     CapabilitySpec(
+        capability_id="thermal.viscous_heating",
+        category="thermal",
+        summary="Explicit viscous heating for pressure-based compressible flow",
+        qualification_key="energy_viscous_heating",
+        requires=("solver.pressure_based", "density.ideal_gas", "thermal.energy"),
+        schema_versions=(2,),
+    ),
+    CapabilitySpec(
         capability_id="radiation.p1",
         category="radiation",
         summary="P1 radiative heat transfer model",
@@ -461,6 +469,8 @@ def extract_spec_capabilities(spec: dict[str, Any]) -> list[str]:
 
     if physics.get("energy"):
         caps.add("thermal.energy")
+    if physics.get("viscous_heating"):
+        caps.add("thermal.viscous_heating")
     rad = physics.get("radiation")
     if rad == "p1":
         caps.add("radiation.p1")

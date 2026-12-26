@@ -67,6 +67,108 @@ class TransientVerification(unittest.TestCase):
         first, last = summary["cl_rms_halves"]
         self.assertLess(abs(last / first - 1), 0.10)
 
+    def test_independent_steady_run_preserves_the_original_first_stage(self):
+        folder = TESTS.parent / "demo" / "aero-compressible-transient" / "09-transient-compressible-nozzle"
+        summary = _load(folder, "steady-verification.json")
+        raw = _load(folder, summary["spec"])
+        self.assertEqual(_physical_sha(raw), summary["physical_sha256"])
+        original = _load(folder, "spec_extended.json")
+        original["project_slug"] = raw["project_slug"]
+        original["solution"]["stages"] = original["solution"]["stages"][:1]
+        self.assertEqual(raw, original)
+        self.assertTrue(summary["reloaded"])
+        self.assertFalse(summary["physical_pass_signed"])
+        self.assertEqual(summary["verdict"], "EVIDENCE-COMPLETE")
+        self.assertEqual(summary["flux_verdict"], "EVIDENCE-COMPLETE")
+        self.assertEqual(summary["flux_type"], raw["solution"]["flux_type"])
+        self.assertEqual(summary["solver"], raw["physics"]["solver"])
+        flows = summary["fluxes"]
+        mass = abs(flows["inlet"]["mass_flow_kg_s"] + flows["outlet"]["mass_flow_kg_s"])
+        heat = abs(math.fsum(q["heat_rate_w"] for q in flows.values()))
+        self.assertLessEqual(heat, raw["acceptance"]["energy_balance_abs_tol_w"])
+        self.assertLessEqual(mass / flows["inlet"]["mass_flow_kg_s"], raw["acceptance"]["mass_balance_rel_tol"])
+        for zone in ("inlet", "outlet"):
+            self.assertTrue(summary["ports"][zone]["matches"])
+            self.assertAlmostEqual(summary["ports"][zone]["net_kg_s"], flows[zone]["mass_flow_kg_s"])
+
+    def test_nozzle_transport_estimates_do_not_change_audit(self):
+        folder = TESTS.parent / "demo" / "aero-compressible-transient" / "09-transient-compressible-nozzle"
+        run = _load(folder, "live_comparison.json")["solve"]
+        data = _load(folder, "port-transport.json")
+        self.assertEqual(data["time_history_sha256"], run["transient"]["time_history_sha256"])
+        self.assertFalse(data["included_in_balance"])
+        self.assertEqual(data["verdict"], "FAIL")
+        self.assertEqual([s["step"] for s in data["samples"]], [0, 25, 50, 75, 100])
+        snapshots = [run["steady"], *run["transient"]["symmetry_snapshots"]]
+        for row, archive in zip(data["samples"], snapshots, strict=True):
+            for name in ("cas_sha256", "dat_sha256"):
+                self.assertEqual(row[name], archive[name])
+            delta = row["energy_rate_w"] - row["boundary_heat_rate_w"]
+            self.assertAlmostEqual(row["signed_defect_w"], delta)
+            for port in row["port_diagnostics"].values():
+                self.assertLess(port["max_abs_convective_defect_w"], 1e-12)
+        self.assertAlmostEqual(delta, run["transient"]["terminal_balance"]["matrix"][1]["observed"])
+        self.assertGreater(delta, 10.)
+
+    def test_coupled_run_closes_at_both_enthalpy_references(self):
+        folder = TESTS.parent / "demo" / "aero-compressible-transient" / "09-transient-compressible-nozzle"
+        summary = _load(folder, "coupled-verification.json")["solve"]
+        raw = _load(folder, summary["spec"])
+        self.assertEqual(_physical_sha(raw), summary["physical_sha256"])
+        original = _load(folder, "spec_extended.json")
+        for name in ("source", "materials", "regions", "measurements", "acceptance"):
+            self.assertEqual(raw[name], original[name])
+        self.assertEqual(raw["acceptance"]["energy_balance_abs_tol_w"], 10.)
+        self.assertEqual(raw["physics"]["solver"], "pressure-based")
+        self.assertIs(raw["physics"]["viscous_heating"], True)
+        self.assertEqual(summary["coupling"], "Coupled")
+        self.assertEqual(summary["step_balance_counts"], {"EVIDENCE-COMPLETE": 100})
+        self.assertEqual(summary["verdict"], "EVIDENCE-COMPLETE")
+        self.assertTrue(summary["reloaded"])
+        self.assertFalse(summary["physical_pass_signed"])
+        self.assertIs(summary["energy_options"]["viscous_heating"], True)
+        self.assertIs(summary["energy_options"]["viscous_dissipation"], True)
+        self.assertIs(summary["energy_options"]["inlet_diffusion"], True)
+        self._check_artifacts(folder / "coupled", summary["assets_sha256"])
+        cfg = raw["solution"]["stages"][1]
+        baseline = original["solution"]["stages"][1]
+        for name in ("num_time_steps", "time_step_s", "boundary_updates", "transient_formulation"):
+            self.assertEqual(cfg[name], baseline[name])
+        ref = summary["reference_check"]
+        cp = raw["materials"]["air"]["specific_heat_j_kg_k"]
+        shift = ref["shift_j_kg"]
+        self.assertAlmostEqual(shift / cp, ref["zero_temperature_k"])
+        dt = cfg["time_step_s"]
+        previous = summary["transient"]["initial_inventory"]
+        mass, energy = previous["mass_kg"], previous["energy_j"]
+        errors = []
+        with (folder / "coupled" / "time-history.csv").open(encoding="utf-8", newline="") as stream:
+            for step, row in enumerate(csv.DictReader(stream), 1):
+                self.assertEqual(step, int(row["step"]))
+                self.assertEqual(row["converged"], "True")
+                self.assertLessEqual(float(row["energy_residual"]), 1e-6)
+                self.assertLessEqual(int(row["inner_iterations"]), cfg["max_iter_per_step"])
+                self.assertAlmostEqual(float(row["time_s"]), step * dt, places=12)
+                command = 74676.525 + 12159. * math.sin(2200. * step * dt)
+                self.assertAlmostEqual(float(row["outlet_pa"]), command, delta=0.01)
+                m, e = float(row["mass_kg"]), float(row["energy_j"])
+                net = float(row["inlet_kg_s"]) + float(row["outlet_kg_s"])
+                q = float(row["net_heat_w"])
+                native = (e - energy) / dt - q
+                shifted = ((e + shift * m) - (energy + shift * mass)) / dt - (q + shift * net)
+                effect = shift * ((m - mass) / dt - net)
+                self.assertAlmostEqual(shifted - native, effect, delta=2e-7)
+                self.assertAlmostEqual(abs(native), float(row["energy_closure_abs_w"]), places=6)
+                self.assertLessEqual(max(abs(native), abs(shifted)), 10.)
+                self.assertLessEqual(abs((m - mass) / dt - net) / float(row["inlet_kg_s"]), .005)
+                errors.append((abs(native), abs(shifted), abs(effect)))
+                mass, energy = m, e
+        self.assertEqual(len(errors), cfg["num_time_steps"])
+        for i, key in enumerate(("native_defect_w", "shifted_defect_w", "reference_effect_w")):
+            values = [e[i] for e in errors]
+            self.assertAlmostEqual(max(values), ref["peaks"][key]["value"], delta=2e-7)
+            self.assertEqual(values.index(max(values)) + 1, ref["peaks"][key]["step"])
+
     def test_nozzle_time_series_pressure_and_storage(self):
         folder = TESTS.parent / "demo" / "aero-compressible-transient" / "09-transient-compressible-nozzle"
         summary = _load(folder, "live_comparison.json")["solve"]

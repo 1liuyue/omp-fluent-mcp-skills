@@ -9,6 +9,7 @@ from omp_platform.store import RunStore, sha256_file
 from omp_platform.tx import reconcile_post_solve
 from omp_platform.tx.case_spec_ir import is_finite_number
 from omp_platform.verdicts import Verdict
+from .trn_parser import parse_transient_trn
 
 
 def verified_solution(store: RunStore, *, verify_fields: bool) -> tuple[dict, dict]:
@@ -467,6 +468,36 @@ def audit_run_flux(store: RunStore, spec: dict) -> dict:
         return {'overall_verdict': Verdict.UNKNOWN.value, 'reason': str(exc), 'matrix': []}
 
 
+def _replay_transient_batch(transcript, row, cfg):
+    parsed = parse_transient_trn(transcript, max_iter_per_step=cfg['max_iter_per_step'])
+    if (not parsed['all_steps_converged'] or parsed['fatal_signals'] or parsed['divergence_flags']
+            or parsed['non_finite_row_count'] or parsed['time_step_count'] != row['step_count']
+            or parsed['residual_row_count'] != row['inner_iterations']
+            or parsed['last_coupled_residuals'] != row['last_residuals']):
+        raise ValueError('transient_batch_replay_mismatch')
+    dt = cfg['time_step_s']
+    for offset, step in enumerate(reversed(parsed['steps'])):
+        if (not 0 < step['inner_iterations'] <= cfg['max_iter_per_step']
+                or not is_finite_number(step['flow_time_s'])
+                or not math.isclose(step['flow_time_s'], row['flow_time_s'] - offset * dt,
+                                    rel_tol=1e-5, abs_tol=dt * 1e-5)):
+            raise ValueError('transient_time_replay_mismatch')
+
+
+def _first_order_balances(spec, stage, cfg):
+    """Audit every recorded backward-Euler step, including the initial handoff."""
+    dt = cfg['time_step_s']
+    previous = stage['initial_inventory']
+    for row in stage['batches']:
+        current = row['inventory']
+        rates = {}
+        for key, rate in (('mass_kg', 'storage_rate_kg_s'), ('energy_j', 'storage_energy_rate_w')):
+            if is_finite_number(previous.get(key)) and is_finite_number(current.get(key)):
+                rates[rate] = (current[key] - previous[key]) / dt
+        yield transient_conservation_audit(spec, row['fluxes'], time_window_s=dt, **rates)
+        previous = current
+
+
 def evidence_check(store, spec):
     from ..viz.audit import audit_figure_manifest
     from .sections import port_flux_check
@@ -543,6 +574,15 @@ def evidence_check(store, spec):
                     transcript = resolve_confined_path(store.run_dir / row['transcript'], [store.run_dir], must_exist=True)
                     if sha256_file(transcript) != row['transcript_sha256']:
                         raise ValueError('transient_batch_transcript_mismatch')
+                    _replay_transient_batch(transcript, row, cfg)
+                formulation = cfg.get('transient_formulation') or spec['physics'].get('transient_formulation')
+                if formulation == 'first-order-implicit' and all(row['step_count'] == 1 for row in batches):
+                    verdicts = [b['overall_verdict'] for b in _first_order_balances(spec, stage, cfg)]
+                    result['stages'][-1]['step_balance_counts'] = {v: verdicts.count(v) for v in sorted(set(verdicts))}
+                    if Verdict.FAIL.value in verdicts:
+                        result.update(verdict=Verdict.FAIL.value, reason='transient_step_imbalance')
+                    elif Verdict.UNKNOWN.value in verdicts and result['verdict'] == Verdict.EVIDENCE_COMPLETE.value:
+                        result.update(verdict=Verdict.UNKNOWN.value, reason='missing_transient_step_evidence')
                 if cfg.get('transient_monitor', {}).get('max_cfl') is not None:
                     if (stage.get('cfl_check') or {}).get('verdict') != Verdict.EVIDENCE_COMPLETE.value:
                         raise ValueError('transient_cfl_budget_not_verified')

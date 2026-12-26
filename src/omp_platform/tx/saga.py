@@ -17,7 +17,7 @@ import math
 from typing import Any, Protocol
 
 from ..jobs.supervision import SolveGuard
-from .segments import SegmentJournal
+from .segments import SegmentJournal, transaction_request
 from ..recovery import RecoveryStateMachine
 from ..store import RunStore, sha256_file
 from ..verdicts import MECHANICAL_MAX_VERDICT, Verdict
@@ -218,8 +218,7 @@ class SagaExecutor:
             idempotency_key=idempotency_key,
             layer=layer,
             preview_sha256=preview_sha256,
-            request={key: preview[key] for key in ("patch", "compiled_ops", "boundary_areas", "expected_readback",
-                                                    "context", "backend", "snapshot_sha256")},
+            request=transaction_request(preview),
             worker=worker,
         )
         if existed:

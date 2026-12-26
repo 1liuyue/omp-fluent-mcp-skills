@@ -17,6 +17,9 @@ def _iter_markdown_files() -> list[Path]:
         if any(part in _SKIP_DIRS for part in path.parts):
             continue
         rel_parts = path.relative_to(ROOT).parts
+        # Build output includes short-lived, concurrently removed test directories.
+        if rel_parts[0] == "build":
+            continue
         if len(rel_parts) >= 2 and rel_parts[0] == "projects" and rel_parts[1] != "_template":
             continue
         files.append(path)

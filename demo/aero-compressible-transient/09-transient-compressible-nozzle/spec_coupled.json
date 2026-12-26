@@ -1,0 +1,168 @@
+{
+  "schema_version": 2,
+  "project_slug": "pyfluent-09-nozzle-coupled-reference",
+  "title": "稳态喷管建场与正弦背压传播",
+  "source": {
+    "kind": "case",
+    "rel_path": "inputs/geometry/volume.cas.h5",
+    "sha256": "77004b45cc600f3d06468a82253afe7875dbe1a690605587d9e27d5b667857ee",
+    "dimension": 3,
+    "coord_unit": "m",
+    "cell_count": 16088
+  },
+  "physics": {
+    "time_mode": "steady",
+    "solver": "pressure-based",
+    "turbulence": "sst-k-omega",
+    "energy": true,
+    "compressible": true,
+    "operating_pressure_pa": 0.0,
+    "viscous_heating": true
+  },
+  "materials": {
+    "air": {
+      "name": "air",
+      "density_law": "ideal-gas",
+      "molecular_weight_kg_kmol": 28.966,
+      "viscosity_pa_s": 1.7894e-05,
+      "specific_heat_j_kg_k": 1006.43,
+      "thermal_conductivity_w_m_k": 0.0242
+    }
+  },
+  "regions": {
+    "solid": "air"
+  },
+  "boundaries": {
+    "inlet": {
+      "kind": "pressure-inlet",
+      "zone": "inlet",
+      "total_pressure": {
+        "value": 91192.5,
+        "unit": "Pa",
+        "confirmed": true,
+        "origin": "PyFluent"
+      },
+      "supersonic_initial_gauge_pressure": {
+        "value": 74666.3925,
+        "unit": "Pa",
+        "confirmed": true,
+        "origin": "PyFluent"
+      },
+      "temperature_k": 300.0,
+      "turbulence_intensity": 0.015,
+      "viscosity_ratio": 10.0
+    },
+    "outlet": {
+      "kind": "pressure-outlet",
+      "zone": "outlet",
+      "gauge_pressure": {
+        "type": "expression",
+        "expression": "steadybackpressure",
+        "unit": "Pa"
+      },
+      "temperature_k": 300.0,
+      "turbulence_intensity": 0.015,
+      "viscosity_ratio": 10.0
+    },
+    "wall": {
+      "kind": "wall",
+      "zone": "walls",
+      "heat_flux_w_m2": 0.0
+    },
+    "symmetry": {
+      "kind": "symmetry",
+      "zone": "symmetry"
+    },
+    "throat_wall": {
+      "kind": "wall",
+      "zone": "solid:1",
+      "heat_flux_w_m2": 0.0
+    }
+  },
+  "solution": {
+    "initialization": "hybrid",
+    "stages": [
+      {
+        "time_mode": "steady",
+        "iterations": 1600,
+        "monitor": {
+          "batch_iterations": 25
+        }
+      },
+      {
+        "time_mode": "transient",
+        "transient_formulation": "first-order-implicit",
+        "inherit_solution": true,
+        "time_step_s": 2.85596e-05,
+        "num_time_steps": 100,
+        "max_iter_per_step": 100,
+        "batch_time_steps": 1,
+        "monitor": null,
+        "boundary_updates": {
+          "outlet": {
+            "gauge_pressure": {
+              "type": "sinusoidal",
+              "mean": 74676.525,
+              "amplitude": 12159.0,
+              "frequency_hz": 350.1408748021698,
+              "unit": "Pa"
+            }
+          }
+        }
+      }
+    ],
+    "coupling": "Coupled",
+    "pseudo_time_method": "off",
+    "residual_criteria": {
+      "continuity": 5e-05,
+      "energy": 1e-06
+    }
+  },
+  "measurements": {
+    "throat_p": {
+      "kind": "surface",
+      "plane": {
+        "axis": "x",
+        "position_m": 0.15
+      },
+      "field": "pressure_pa",
+      "reduction": "area_average"
+    },
+    "outlet_p": {
+      "kind": "surface",
+      "role": "outlet",
+      "field": "pressure_pa",
+      "reduction": "area_average"
+    },
+    "outlet_mdot": {
+      "kind": "surface",
+      "role": "outlet",
+      "field": "mass_flow_kg_s",
+      "reduction": "integral"
+    }
+  },
+  "characteristic_length": {
+    "value": 0.2,
+    "unit": "m",
+    "confirmed": true,
+    "origin": "PyFluent"
+  },
+  "acceptance": {
+    "mass_balance_rel_tol": 0.005,
+    "energy_balance_abs_tol_w": 10.0
+  },
+  "resources": {
+    "max_cores": 2,
+    "max_ram_gb": 16.0,
+    "max_wall_seconds": 10800,
+    "min_free_disk_gb": 8.0
+  },
+  "confirmed": true,
+  "origin": "PyFluent transient_compressible_nozzle_workflow.py, fixed mesh, SST and 300 K reference conditions",
+  "named_expressions": {
+    "steadybackpressure": {
+      "definition": "74666.3925 [Pa]",
+      "unit": "Pa"
+    }
+  }
+}

@@ -5,6 +5,32 @@ from .shared_boundaries import apply_wall_momentum, choice_node as _choice, same
 from .shared_expressions import apply_scalar_or_expression, boundary_value
 
 
+def energy_options(models, *, write):
+    """Verify pressure-based total energy terms after ideal-gas material binding."""
+    def heating_nodes():
+        for parent, name in ((models.viscous.options, 'viscous_heating'),
+                             (models.energy, 'viscous_dissipation')):
+            if parent.is_active():
+                node = getattr(parent, name)
+                if node.is_active():
+                    yield name, node
+
+    if write:
+        for _, node in heating_nodes():
+            if node.get_state() is not True and not node.is_read_only():
+                node.set_state(True)
+    result = {name: node.get_state() for name, node in heating_nodes()}
+    if not result or any(value is not True for value in result.values()):
+        raise ValueError(f'viscous_heating_unverified:{result!r}')
+    for name in ('pressure_work', 'kinetic_energy', 'inlet_diffusion'):
+        node = getattr(models.energy, name)
+        if node.is_active():
+            value = node.get_state()
+            _same(name, True, value)
+            result[name] = value
+    return result
+
+
 def inlet_mode(momentum, kind, zone, *, write):
     """Only the absolute, boundary-normal scalar modes have a v2 contract."""
     if kind == 'velocity-inlet':

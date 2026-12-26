@@ -15,6 +15,17 @@ from .shared_physics import (
 from .shared_setup import configure_flow
 
 
+def _pseudo_time_node(formulation):
+    # SP0 exposes a group. Writing a string to that group triggers Scheme ASSQ.
+    if hasattr(formulation, 'allowed_values'):
+        return formulation
+    active = [node for name in ('coupled_solver', 'segregated_solver', 'density_based_solver')
+              if (node := getattr(formulation, name, None)) is not None and node.is_active()]
+    if len(active) != 1:
+        raise ValueError('expected_one_active_pseudo_time_formulation')
+    return active[0]
+
+
 def numerics(session, params):
     sol = session.settings.solution
     basis = None
@@ -35,13 +46,13 @@ def numerics(session, params):
     if 'courant_number' in params:
         _setting(sol.controls.courant_number, float(params['courant_number']), True, 'courant_number')
     if 'pseudo_time_method' in params:
-        ptm = sol.methods.pseudo_time_method.formulation
-        if hasattr(ptm, 'allowed_values'):
-            _choice(ptm, params['pseudo_time_method'], True, 'pseudo_time_method')
-        else:
-            _setting(ptm, params['pseudo_time_method'], True, 'pseudo_time_method')
+        ptm = _pseudo_time_node(sol.methods.pseudo_time_method.formulation)
+        _choice(ptm, params['pseudo_time_method'], True, 'pseudo_time_method')
     _apply_residual_criteria(sol, params['residual_criteria'])
-    return read_controls(session, basis)
+    controls = read_controls(session, basis)
+    if 'flux_type' in params:
+        controls['flux_type'] = _choice(ft_node, params['flux_type'], False, 'flux_type')
+    return controls
 
 
 def _apply_residual_criteria(sol, criteria):
@@ -100,6 +111,9 @@ def verify_settings(session, settings, methods, phase, *, params=None, final=Fal
     if 'regional' in settings and snapshot != methods['regional_settings']:
         raise ValueError('regional_settings_drift:' + phase)
     observed = read_controls(session, settings.get('residual_basis'))
+    if 'flux_type' in methods:
+        group = session.settings.solution.methods.flux_type.dbns_cases
+        observed['flux_type'] = _choice(getattr(group, 'flux_type', group), methods['flux_type'], False, 'flux_type')
     if 'residual_basis' in settings:
         verify_residual_criteria(observed['residual_criteria'], settings['residual_criteria'])
     species = settings.get('material', {}).get('species')
@@ -126,6 +140,8 @@ def verify_settings(session, settings, methods, phase, *, params=None, final=Fal
             if observed['residual_criteria'].get(name, {}).get('monitor') is not True:
                 raise ValueError('unmonitored_equation:'+name)
     audits = methods.setdefault('settings_audit', [])
+    if audits and settings['physics'].get('viscous_heating'):
+        _same('energy_options', audits[0]['observed_setup']['energy_options'], snapshot['energy_options'])
     expected = deepcopy(audits[-1]['controls']) if audits else {k:methods[k] for k in observed if k in methods}
     check_controls(expected, observed, methods, phase, params, final)
     audits.append(dict(phase=phase, controls=observed, observed_setup=snapshot))
@@ -250,6 +266,26 @@ def apply_restart_transitions(session, settings: dict, methods: dict | None = No
     return transitions
 
 
+def _retain_coupled_controls(sol, controls):
+    """Keep the audited pressure-based coupling through a time-mode change."""
+    _setting(sol.methods.p_v_coupling.flow_scheme, 'Coupled', True, 'coupling')
+    relaxation = controls['relaxation']
+    for group, keys in (('p_v_controls', ('flow_courant_number', 'explicit_pressure_under_relaxation',
+                                         'explicit_momentum_under_relaxation')),
+                        ('under_relaxation', ('density', 'body-force', 'k', 'omega', 'turb-viscosity', 'temperature'))):
+        expected = relaxation.get(group)
+        if not expected:
+            continue
+        node = getattr(sol.controls, group)
+        current = node.get_state()
+        changes = {k: expected[k] for k in keys if k in expected and k in current and current[k] != expected[k]}
+        if changes:
+            node.set_state(changes)
+            observed = node.get_state()
+            for key, value in changes.items():
+                _same(group + '.' + key, value, observed.get(key))
+
+
 def apply_stage(session, params, *, settings=None, methods=None):
     sol = session.settings.solution
     stage_transitions: list[dict] = []
@@ -265,6 +301,8 @@ def apply_stage(session, params, *, settings=None, methods=None):
             time_node.set_state(target_fluent)
             after = time_node.get_state()
             _same('stage.time_mode', target_fluent, after)
+            if before == 'steady' and target_mode == 'transient' and methods and methods.get('coupling') == 'Coupled':
+                _retain_coupled_controls(sol, methods['settings_audit'][-1]['controls'])
             # SP0 can reset equation thresholds when the time formulation changes.
             if settings is not None and 'residual_criteria' in settings:
                 _apply_residual_criteria(sol, settings['residual_criteria'])

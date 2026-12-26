@@ -1,0 +1,432 @@
+{
+  "host": {
+    "build_id": "10192",
+    "product_version": "24.2.0",
+    "profile_sha256": "854be9e716048c6a8cdd1a014b8edd5e99aa8ddc5a4c4ad8859d5f7ac0fac2a3",
+    "pyfluent_version": "0.45.1"
+  },
+  "solve": {
+    "run_id": "w3-coupled-09",
+    "verdict": "EVIDENCE-COMPLETE",
+    "source": {
+      "tx_id": "tx-e3796a18",
+      "recorded_utc": "2026-12-26T15:44:54Z",
+      "receipt_sha256": "3e79dd4f17a8c055e5df0c27274541f522c26d370499ae2c36032602e09c9535",
+      "fields_rehashed": true
+    },
+    "spec": "spec_coupled.json",
+    "physical_sha256": "2aaae15f1dab38239a86580ce7bb43eff9aabb462baea42d89b3ed7b096e7373",
+    "cas_sha256": "8bcef3f041e8225f1a2f89e47924474ab969d7d332058e4c1c66c69a3a20a015",
+    "dat_sha256": "af7fca4512c61ef0b95631c3fcb50ab4e793535c0915ee6f62afead5299718af",
+    "reloaded": true,
+    "steady": {
+      "cas_sha256": "0d8f5263f370d542f196d2c4a3bd45b473fbd9182dd02e3354d1eae612a76d8d",
+      "dat_sha256": "608612f985bb03af18960ecd1af9b4f45b60c5e6fcb5b319da5ae14c7c24643e",
+      "iterations": 475,
+      "consecutive": 3,
+      "residuals": {
+        "continuity": 3.1641e-05,
+        "x-velocity": 1.2782e-07,
+        "y-velocity": 3.8491e-08,
+        "z-velocity": 3.819e-08,
+        "energy": 2.9924e-07,
+        "k": 3.9472e-06,
+        "omega": 9.4341e-07
+      },
+      "metrics": {
+        "mass_balance_rel_err": 4.9594126135222035e-08,
+        "energy_balance_abs_err_w": 0.007913651681064948
+      },
+      "inlet_kg_s": 2.106305816300108,
+      "outlet_kg_s": -2.106305920760504,
+      "transcript_sha256": "0b7bf5250c7d6f5b8da82ba6690c74136c5ba057efada8b45965f61271946ac3",
+      "throat": {
+        "x_m": 0.15,
+        "area_m2": 0.010052604138128803,
+        "adjacent_sections": [
+          {
+            "x_m": 0.145,
+            "area_m2": 0.010136173667238988
+          },
+          {
+            "x_m": 0.155,
+            "area_m2": 0.010112284730030997
+          }
+        ],
+        "cell_constant_area_mean_pressure_pa": 56989.16978928553,
+        "critical_mass_flow_kg_s": 2.1385445830435237,
+        "relative_inlet_difference": -0.015075096866830062,
+        "R_j_kg_k": 287.0421396862957,
+        "gamma": 1.3990088734067945
+      },
+      "mach_max": 1.0853662053964503
+    },
+    "transient": {
+      "steps": 100,
+      "dt_s": 2.85596e-05,
+      "end_s": 0.002855959999999996,
+      "initial_inventory": {
+        "mass_kg": 0.005794639843743149,
+        "energy_j": -464.5606262848223
+      },
+      "time_history_sha256": "9b53a5ed751ca6f046524ac6a050fe5f2651d7fb4439e98c2e052759175ec7dd",
+      "all_steps_converged": true,
+      "inner_iterations_total": 1919,
+      "inner_iterations_min": 16,
+      "inner_iterations_max": 21,
+      "unconverged_steps": [],
+      "energy_residual_max": 2.7246e-08,
+      "throat_pa": {
+        "min": 56987.54662115514,
+        "max": 77878.79615557872,
+        "min_time_s": 0.0007425496000000002,
+        "max_time_s": 0.001970612400000001
+      },
+      "outlet_pa": {
+        "min": 62517.52501837734,
+        "max": 86835.524997958,
+        "min_time_s": 0.00214197,
+        "max_time_s": 0.0007139900000000002
+      },
+      "outlet_kg_s": {
+        "min": -2.46919504531455,
+        "max": -1.76039646379136,
+        "min_time_s": 0.0021705296,
+        "max_time_s": 0.0007139900000000002
+      },
+      "outlet_law_max_abs_difference_pa": 1.0186340659856796e-10,
+      "max_mass_closure_rel": 5.0937611879637915e-06,
+      "max_energy_closure_abs_w": 0.30285730242360387,
+      "steps_above_10_w": 0,
+      "terminal_balance": {
+        "overall_verdict": "EVIDENCE-COMPLETE",
+        "reason": "transient_conservation_verified",
+        "basis": "transient_control_volume_storage_vs_boundary_transport",
+        "boundary_net_mass_kg_s": -0.4009653642760749,
+        "storage_rate_kg_s": -0.4009660037561981,
+        "reference_mass_flux_kg_s": 1.67421040310172,
+        "boundary_net_heat_w": -645.6820783818303,
+        "storage_energy_rate_w": -645.723859608917,
+        "time_window_s": 2.85596e-05,
+        "matrix": [
+          {
+            "metric": "transient_mass_closure_rel_err",
+            "observed": 3.81959234071602e-07,
+            "tolerance": 0.005,
+            "verdict": "EVIDENCE-COMPLETE",
+            "boundary_net_mass_kg_s": -0.4009653642760749,
+            "storage_rate_kg_s": -0.4009660037561981,
+            "imbalance_kg_s": 6.394801232434411e-07,
+            "basis": "dm_dt_equals_boundary_net_transport"
+          },
+          {
+            "metric": "transient_energy_closure_abs_err_w",
+            "tolerance": 10.0,
+            "observed": 0.041781227086744366,
+            "verdict": "EVIDENCE-COMPLETE",
+            "boundary_net_heat_w": -645.6820783818303,
+            "storage_energy_rate_w": -645.723859608917,
+            "imbalance_w": 0.041781227086744366,
+            "basis": "dE_dt_equals_boundary_net_heat"
+          }
+        ],
+        "source": {
+          "tx_id": "tx-e3796a18",
+          "recorded_utc": "2026-12-26T15:44:54Z",
+          "receipt_sha256": "3e79dd4f17a8c055e5df0c27274541f522c26d370499ae2c36032602e09c9535",
+          "fields_rehashed": true
+        }
+      },
+      "end_symmetry_surface": {
+        "mach": {
+          "raw_min": 0.00783484656806376,
+          "raw_max": 0.9823477833071615,
+          "scale": [
+            0,
+            1.0
+          ],
+          "peak_mm": [
+            150.00432076842662,
+            21.16160811387653
+          ]
+        },
+        "kpa": {
+          "raw_min": 43.37664261604575,
+          "raw_max": 85.12246346304148,
+          "scale": [
+            40,
+            90.0
+          ],
+          "peak_mm": [
+            5.495203343168667,
+            30.619483255101784
+          ]
+        },
+        "grad": {
+          "raw_min": 0.022702521202264556,
+          "raw_max": 26.516776437633013,
+          "scale": [
+            0,
+            30.0
+          ],
+          "peak_mm": [
+            176.6315671931379,
+            186.3663412055053
+          ]
+        }
+      },
+      "symmetry_snapshots": [
+        {
+          "step": 25,
+          "time_s": 0.0007139900000000002,
+          "p_out_pa": 86835.524997958,
+          "cas_sha256": "f0cbb4ad7d5cfb4a1ecf6e4999499480b79edf8372aa3915d640eb5c57f60e86",
+          "dat_sha256": "3f7a8041bdda9dbbd9026d9d27249b7cb5b8fe678e788cb6579e79afcc8a9f50",
+          "mach_max": 1.0854341844786495,
+          "gradient_max_kg_m4": 38.489431758973055,
+          "gradient_max_xy_mm": [
+            156.3369320270768,
+            180.5484069659567
+          ]
+        },
+        {
+          "step": 50,
+          "time_s": 0.001427980000000001,
+          "p_out_pa": 74676.97067099814,
+          "cas_sha256": "e999fbfb512632a86488c7036069ee267854d888fd9a225ec3c30b53250c8e2b",
+          "dat_sha256": "771ecf4c34c5917afce1dcfbd6e55ed8679a3550445b94ee8b2627cd76262065",
+          "mach_max": 0.996546995497719,
+          "gradient_max_kg_m4": 39.06805959289001,
+          "gradient_max_xy_mm": [
+            156.3369320270768,
+            180.5484069659567
+          ]
+        },
+        {
+          "step": 75,
+          "time_s": 0.00214197,
+          "p_out_pa": 62517.52501837734,
+          "cas_sha256": "8efc8a53eee416bb2877b0eabfa6f208819c3282d7fbc73b5974a4955272c108",
+          "dat_sha256": "c393e94316fc80bc41e5e08dd26508a12fe3f3e777f1195fca8db1ae6a3ae5a9",
+          "mach_max": 0.7184350850221909,
+          "gradient_max_kg_m4": 18.735016774498632,
+          "gradient_max_xy_mm": [
+            170.02666150761377,
+            16.26864597901157
+          ]
+        },
+        {
+          "step": 100,
+          "time_s": 0.002855959999999996,
+          "p_out_pa": 74675.63365800408,
+          "cas_sha256": "8bcef3f041e8225f1a2f89e47924474ab969d7d332058e4c1c66c69a3a20a015",
+          "dat_sha256": "af7fca4512c61ef0b95631c3fcb50ab4e793535c0915ee6f62afead5299718af",
+          "mach_max": 0.9823477833071615,
+          "gradient_max_kg_m4": 26.516776437633013,
+          "gradient_max_xy_mm": [
+            176.6315671931379,
+            186.3663412055053
+          ]
+        }
+      ]
+    },
+    "assets_sha256": {
+      "pressure-history.png": "1aa0365eac22088134f1bc06bf0426e581e69aba346623e0ca571255a1a1ba92",
+      "pressure-history.pdf": "79cf78790556e1960beb2a05d90b8c69480b0b35be9c8a6677c04ae572fd3314",
+      "time-history.csv": "0b7e83810fb8c507f6e0347be2d04170fef4817ff1003a4402fb1b5888f1a038",
+      "symmetry-fields.png": "7982c322e1a6001b62fc19fa50f339877c55ff3133bddfc6e9f909f6c6b95418",
+      "symmetry-fields.pdf": "dce0ffd0e8c488822c0566c74c2310d321cd25898786af8ba7667150d738a7ec",
+      "shock-evolution.png": "5445b9f616e73c8a47b05fca71e4d863dadaf1843e13d3952d1b053068f1991f",
+      "shock-evolution.pdf": "8cb5b9969bee470bac96cdcd98645d4164ae7c334b300c9e7f6218b62709580a"
+    },
+    "physical_pass_signed": false,
+    "step_balance_counts": {
+      "EVIDENCE-COMPLETE": 100
+    },
+    "energy_options": {
+      "viscous_heating": true,
+      "viscous_dissipation": true,
+      "inlet_diffusion": true
+    },
+    "coupling": "Coupled",
+    "stage_transitions": [
+      {
+        "transition": "steady_to_transient",
+        "before": "steady",
+        "after": "unsteady-1st-order"
+      },
+      {
+        "transition": "bc_expression_update",
+        "zone": "outlet",
+        "role": "outlet",
+        "field": "gauge_pressure_pa",
+        "before": "steadybackpressure",
+        "after": "(74676.525 + 12159.0*sin(2200.0[Hz]*t))*1.0[Pa]"
+      }
+    ],
+    "reference_check": {
+      "shift_j_kg": 300067.10449999996,
+      "zero_temperature_k": 298.15,
+      "peaks": {
+        "native_defect_w": {
+          "step": 1,
+          "value": 0.30285730242360387
+        },
+        "shifted_defect_w": {
+          "step": 17,
+          "value": 3.2972319906693883
+        },
+        "mass_defect_kg_s": {
+          "step": 17,
+          "value": 1.0729231855410859e-05
+        },
+        "reference_effect_w": {
+          "step": 17,
+          "value": 3.219489536362299
+        }
+      },
+      "samples": [
+        {
+          "shift_j_kg": 300067.10449999996,
+          "shift_range_j_kg": [
+            300067.1044999999,
+            300067.1045
+          ],
+          "ports": {
+            "inlet": {
+              "cff_heat_flux_w": 3921.7468261863514,
+              "face_enthalpy_convection_w": 3921.7213209929373,
+              "heat_minus_face_convection_w": 0.025505193414119276,
+              "heat_minus_cell_convection_w": 0.37406081353037735,
+              "max_face_convective_defect_w": 0.0028952540462583443,
+              "solver_heat_report_w": 3921.664426753724
+            },
+            "outlet": {
+              "cff_heat_flux_w": -3921.656513102044,
+              "face_enthalpy_convection_w": -4043.1382233084396,
+              "heat_minus_face_convection_w": 121.48171020639575,
+              "heat_minus_cell_convection_w": 0.007234175645862706,
+              "max_face_convective_defect_w": 4.985073417631305,
+              "solver_heat_report_w": -3921.656513102043
+            }
+          },
+          "step": 0,
+          "cas_sha256": "0d8f5263f370d542f196d2c4a3bd45b473fbd9182dd02e3354d1eae612a76d8d",
+          "dat_sha256": "608612f985bb03af18960ecd1af9b4f45b60c5e6fcb5b319da5ae14c7c24643e"
+        },
+        {
+          "shift_j_kg": 300067.10449999996,
+          "shift_range_j_kg": [
+            300067.1044999999,
+            300067.1045
+          ],
+          "ports": {
+            "inlet": {
+              "cff_heat_flux_w": 3921.679245740746,
+              "face_enthalpy_convection_w": 3921.65392834068,
+              "heat_minus_face_convection_w": 0.02531740006588734,
+              "heat_minus_cell_convection_w": -0.29219970598705913,
+              "max_face_convective_defect_w": 0.0028662067281963743,
+              "solver_heat_report_w": 3921.597230424774
+            },
+            "outlet": {
+              "cff_heat_flux_w": -16925.527100159627,
+              "face_enthalpy_convection_w": -16918.714229773595,
+              "heat_minus_face_convection_w": -6.812870386031136,
+              "heat_minus_cell_convection_w": 0.0013360018965613563,
+              "max_face_convective_defect_w": 1.1769317066278973,
+              "solver_heat_report_w": -16925.52710015963
+            }
+          },
+          "step": 25,
+          "cas_sha256": "f0cbb4ad7d5cfb4a1ecf6e4999499480b79edf8372aa3915d640eb5c57f60e86",
+          "dat_sha256": "3f7a8041bdda9dbbd9026d9d27249b7cb5b8fe678e788cb6579e79afcc8a9f50"
+        },
+        {
+          "shift_j_kg": 300067.10449999996,
+          "shift_range_j_kg": [
+            300067.1044999999,
+            300067.1045
+          ],
+          "ports": {
+            "inlet": {
+              "cff_heat_flux_w": 3921.8963125365776,
+              "face_enthalpy_convection_w": 3921.870413186456,
+              "heat_minus_face_convection_w": 0.025899350121562748,
+              "heat_minus_cell_convection_w": 1.1211413287333016,
+              "max_face_convective_defect_w": 0.002875734872418434,
+              "solver_heat_report_w": 3921.814279349006
+            },
+            "outlet": {
+              "cff_heat_flux_w": -3797.3095837003184,
+              "face_enthalpy_convection_w": -4040.988891980242,
+              "heat_minus_face_convection_w": 243.6793082799236,
+              "heat_minus_cell_convection_w": -0.0024388103038290865,
+              "max_face_convective_defect_w": 5.8237716634585865,
+              "solver_heat_report_w": -3797.30958370032
+            }
+          },
+          "step": 50,
+          "cas_sha256": "e999fbfb512632a86488c7036069ee267854d888fd9a225ec3c30b53250c8e2b",
+          "dat_sha256": "771ecf4c34c5917afce1dcfbd6e55ed8679a3550445b94ee8b2627cd76262065"
+        },
+        {
+          "shift_j_kg": 300067.10449999996,
+          "shift_range_j_kg": [
+            300067.1044999999,
+            300067.1045
+          ],
+          "ports": {
+            "inlet": {
+              "cff_heat_flux_w": 3884.9830900558723,
+              "face_enthalpy_convection_w": 3885.0394118593167,
+              "heat_minus_face_convection_w": -0.05632180344446169,
+              "heat_minus_cell_convection_w": -207.03424169863183,
+              "max_face_convective_defect_w": 0.0029944353984490135,
+              "solver_heat_report_w": 3884.905883379527
+            },
+            "outlet": {
+              "cff_heat_flux_w": 9904.532777168917,
+              "face_enthalpy_convection_w": 9634.149802136257,
+              "heat_minus_face_convection_w": 270.3829750326604,
+              "heat_minus_cell_convection_w": -0.0011359905111021362,
+              "max_face_convective_defect_w": 10.700966999316186,
+              "solver_heat_report_w": 9904.53277716892
+            }
+          },
+          "step": 75,
+          "cas_sha256": "8efc8a53eee416bb2877b0eabfa6f208819c3282d7fbc73b5974a4955272c108",
+          "dat_sha256": "c393e94316fc80bc41e5e08dd26508a12fe3f3e777f1195fca8db1ae6a3ae5a9"
+        },
+        {
+          "shift_j_kg": 300067.10449999996,
+          "shift_range_j_kg": [
+            300067.1044999999,
+            300067.1045
+          ],
+          "ports": {
+            "inlet": {
+              "cff_heat_flux_w": 3117.304059082534,
+              "face_enthalpy_convection_w": 3117.2048155882358,
+              "heat_minus_face_convection_w": 0.09924349429820722,
+              "heat_minus_cell_convection_w": 175.65460367354808,
+              "max_face_convective_defect_w": 0.0032437105009535117,
+              "solver_heat_report_w": 3117.261366111107
+            },
+            "outlet": {
+              "cff_heat_flux_w": -3762.9861374643647,
+              "face_enthalpy_convection_w": -3817.909408934609,
+              "heat_minus_face_convection_w": 54.923271470244345,
+              "heat_minus_cell_convection_w": -0.0068357377022039145,
+              "max_face_convective_defect_w": 2.7001050083048224,
+              "solver_heat_report_w": -3762.986137464364
+            }
+          },
+          "step": 100,
+          "cas_sha256": "8bcef3f041e8225f1a2f89e47924474ab969d7d332058e4c1c66c69a3a20a015",
+          "dat_sha256": "af7fca4512c61ef0b95631c3fcb50ab4e793535c0915ee6f62afead5299718af"
+        }
+      ]
+    }
+  }
+}

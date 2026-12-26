@@ -101,6 +101,7 @@ class Physics(_Strict):
     turbulent_schmidt: float | None = Field(default=None, gt=0)
     enhanced_wall: Literal[True] | None = None
     energy: bool
+    viscous_heating: Literal[True] | None = None
     compressible: bool = False
     reactions: Literal['off', 'eddy-dissipation', 'finite-rate-eddy-dissipation'] | None = None
     operating_pressure_pa: float | None = Field(default=None, ge=0)
@@ -113,6 +114,8 @@ class Physics(_Strict):
             raise ValueError('density-based solver requires compressible=true')
         if self.compressible and not self.energy:
             raise ValueError('compressible ideal-gas flow requires energy=true')
+        if self.viscous_heating and (self.solver != 'pressure-based' or not self.compressible):
+            raise ValueError('explicit viscous_heating requires pressure-based compressible flow')
         if self.compressible and self.operating_pressure_pa is None:
             raise ValueError('compressible flow requires operating_pressure_pa')
         return self

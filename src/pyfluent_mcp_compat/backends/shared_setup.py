@@ -7,7 +7,7 @@ import math
 from .measurements import configure_measurements
 from .shared_boundaries import choice_node as _choice, same_value as _same, setting_node as _setting
 from .shared_expressions import apply_named_expressions
-from .shared_physics import _ensure_species_mixture, _flow_boundaries, _flow_models
+from .shared_physics import _ensure_species_mixture, _flow_boundaries, _flow_models, energy_options
 
 
 _PROPERTIES = {'density_kg_m3': 'density', 'viscosity_pa_s': 'viscosity',
@@ -298,6 +298,8 @@ def configure_settings(session, settings, dimension, guard, *, write):
             term = energy[0]
             observe(term.option, 'value', name + '.source_option')
             observe(term.value, power, name + '.power_density_w_m3')
+    if physics.get('viscous_heating'):
+        observed['energy_options'] = energy_options(setup.models, write=write)
     _flow_boundaries(setup, physics, settings['faces'], species, write, observe, observed,
                      dimension=dimension, cells=settings['cells'], guard=guard)
     if settings.get('reference_values') or settings.get('measurements'):

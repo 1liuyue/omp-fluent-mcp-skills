@@ -29,7 +29,7 @@
 | --- | --- | --- | --- | --- |
 | [**07 · Ahmed Body**](aero-compressible-transient/07-ahmed-body/README.md) | `ahmed_body_workflow` | 官方半车 CAD，v2 | 254,029 个单元，$C_d=0.2852$，$C_l=0.2550$，通量审计 `EVIDENCE-COMPLETE` | BOI 加密、多壁面选择与测力、移动地面 |
 | [**08 · External Compressible Flow**](aero-compressible-transient/08-external-compressible-flow/README.md) | `external_compressible_flow` | 官方机翼导入失败，改用 NACA 0012 二维网格 | PBNS + SST 的 $C_d=0.02478$，$C_l=0.2551$，通量审计 `EVIDENCE-COMPLETE`。DBNS + SA + FMG 冷重载成功，质量误差 3.60%，通量审计 `FAIL` | 远场、Sutherland 黏度、壁面压力系数 |
-| [**09 · Transient Compressible Nozzle**](aero-compressible-transient/09-transient-compressible-nozzle/README.md) | `transient_compressible_nozzle_workflow` | 官方 `nozzle.dsco`，v2 | 16,088 个单元，网格交接 `EVIDENCE-COMPLETE`。100 个物理步均收敛，末步能量误差 16.055 W，守恒审计 `FAIL` | 正弦背压、喉部和出口时序、四时刻激波诊断 |
+| [**09 · Transient Compressible Nozzle**](aero-compressible-transient/09-transient-compressible-nozzle/README.md) | `transient_compressible_nozzle_workflow` | 官方 `nozzle.dsco`，v2 | 16,088 个单元。压力基 Coupled 复测 100 步全部收敛，统一焓参考后最大 3.297 W，`EVIDENCE-COMPLETE`。原密度基瞬态峰值 16.055 W，保留 `FAIL` | 独立密度基稳态、正弦背压、喉部和出口时序、四时刻激波诊断、能量差对照 |
 
 07 和 08 的 PBNS 路线未留存监控式收敛证据，整案复核为 `UNKNOWN`。表中通量审计仅针对对应收支。
 
@@ -53,7 +53,7 @@ demo/
 └── aero-compressible-transient/       # 类别二：外气动、可压缩流与瞬态
     ├── 07-ahmed-body/                 # README.md · prompt.md · mesh_spec.json · spec.json · live_comparison.json · assets/
     ├── 08-external-compressible-flow/ # README.md · prompt.md · spec.json · spec_dbns_sa_fmg.json · live_comparison.json · assets/
-    └── 09-transient-compressible-nozzle/ # mesh_spec.json · spec.json · spec_extended.json · live_comparison.json · assets/
+    └── 09-transient-compressible-nozzle/ # 原始方案、独立稳态和压力基复测 · assets/ · coupled/
 ```
 
 ---

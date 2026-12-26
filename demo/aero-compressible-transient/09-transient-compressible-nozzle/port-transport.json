@@ -1,0 +1,179 @@
+{
+  "run_id": "w3-solve-04",
+  "tx_id": "tx-6aedeb5b",
+  "time_history_sha256": "5d6ab16ac36a98c683f803f011cf298ef36088792b05f0906e735f54fca91186",
+  "verdict": "FAIL",
+  "usage": "diagnostic_estimates_only",
+  "included_in_balance": false,
+  "positive_sign": "into control volume",
+  "turbulent_prandtl": 0.85,
+  "cp_j_kg_k": 1006.43,
+  "conductivity_w_m_k": 0.0242,
+  "samples": [
+    {
+      "step": 0,
+      "mode": "steady",
+      "cas_sha256": "ae99f0398cb98ae36ead16397274343aef78f69e10080539327ebf437e55f7e2",
+      "dat_sha256": "9fb308015ca6ad6f10cea1a690e166d96512c8aa8a0edb5cf04d667e8e449027",
+      "energy_rate_w": 0.0,
+      "boundary_heat_rate_w": -2.633706197026031,
+      "signed_defect_w": 2.633706197026031,
+      "port_diagnostics": {
+        "inlet": {
+          "least_squares": {
+            "conduction_w": -0.07659347107152545,
+            "viscous_work_w": -0.03790896435715338
+          },
+          "green_gauss": {
+            "conduction_w": 0.06715359767211114,
+            "viscous_work_w": -0.4422713871634859
+          },
+          "max_abs_convective_defect_w": 4.547473508864641e-13
+        },
+        "outlet": {
+          "least_squares": {
+            "conduction_w": -2.050786017961457,
+            "viscous_work_w": 5.287633629865403
+          },
+          "green_gauss": {
+            "conduction_w": 0.7455386301161562,
+            "viscous_work_w": 1.727338875951597
+          },
+          "max_abs_convective_defect_w": 0.0
+        }
+      }
+    },
+    {
+      "step": 25,
+      "mode": "transient",
+      "cas_sha256": "640e3901ebde12bf7e4b1c16a27714cb4f80d200595ef8418678c1b5b3c7cd83",
+      "dat_sha256": "05e09a8acb7eb7784c6ccc07dd93b5f3b293a9e935225593c1f50150d0cda64d",
+      "energy_rate_w": 90091.58111622909,
+      "boundary_heat_rate_w": 90086.85646647913,
+      "signed_defect_w": 4.724649749958189,
+      "port_diagnostics": {
+        "inlet": {
+          "least_squares": {
+            "conduction_w": -0.0766441192250222,
+            "viscous_work_w": -0.03788401887925602
+          },
+          "green_gauss": {
+            "conduction_w": 0.06709712262414196,
+            "viscous_work_w": -0.4422422959099205
+          },
+          "max_abs_convective_defect_w": 9.094947017729282e-13
+        },
+        "outlet": {
+          "least_squares": {
+            "conduction_w": 4.680068591604254,
+            "viscous_work_w": 1.005752290191777
+          },
+          "green_gauss": {
+            "conduction_w": 7.946883752862832,
+            "viscous_work_w": -1.7376003226010752
+          },
+          "max_abs_convective_defect_w": 0.0
+        }
+      }
+    },
+    {
+      "step": 50,
+      "mode": "transient",
+      "cas_sha256": "ae984b33d8305ec1288d575610a14ff945ca925c05b56b0a18a073a3f9438b7e",
+      "dat_sha256": "22713daf771b788a6a48121dd47c6c27714d55cea3e31adec4b1ba56c22fd181",
+      "energy_rate_w": -2320.753464374395,
+      "boundary_heat_rate_w": -2312.3265428006416,
+      "signed_defect_w": -8.426921573753589,
+      "port_diagnostics": {
+        "inlet": {
+          "least_squares": {
+            "conduction_w": -0.07541971019051014,
+            "viscous_work_w": -0.03835612815169243
+          },
+          "green_gauss": {
+            "conduction_w": 0.06844579629477286,
+            "viscous_work_w": -0.44281545124319704
+          },
+          "max_abs_convective_defect_w": 9.094947017729282e-13
+        },
+        "outlet": {
+          "least_squares": {
+            "conduction_w": -24.091269996233816,
+            "viscous_work_w": 15.082661658377802
+          },
+          "green_gauss": {
+            "conduction_w": -22.053772766010105,
+            "viscous_work_w": 11.808989221273487
+          },
+          "max_abs_convective_defect_w": 0.0
+        }
+      }
+    },
+    {
+      "step": 75,
+      "mode": "transient",
+      "cas_sha256": "9a8a5017abae72e499f9c701a75dd5d1f5dd9dfc51d70990f19719903230d9b6",
+      "dat_sha256": "36693982ab7a4fee8bbe73904ea0907a296bb32dc95dd80b246ce7eb48f8d10b",
+      "energy_rate_w": -93932.5230918193,
+      "boundary_heat_rate_w": -93934.09291647014,
+      "signed_defect_w": 1.5698246508400189,
+      "port_diagnostics": {
+        "inlet": {
+          "least_squares": {
+            "conduction_w": -0.17422106511937466,
+            "viscous_work_w": 0.007785732821005477
+          },
+          "green_gauss": {
+            "conduction_w": -0.03681924448669539,
+            "viscous_work_w": -0.3928046061441166
+          },
+          "max_abs_convective_defect_w": 0.0
+        },
+        "outlet": {
+          "least_squares": {
+            "conduction_w": -15.053026715292239,
+            "viscous_work_w": 17.155553968736214
+          },
+          "green_gauss": {
+            "conduction_w": -12.784947581851888,
+            "viscous_work_w": 12.675150541766863
+          },
+          "max_abs_convective_defect_w": 0.0
+        }
+      }
+    },
+    {
+      "step": 100,
+      "mode": "transient",
+      "cas_sha256": "8d5fe2f0680ed7650913c357f694f86b74601a0e356b49d01e1dbee57e1b31b5",
+      "dat_sha256": "a825d386c9dc22fae34683c39e6e14280f30dd1b7e5597d90b3e4b675ddb900d",
+      "energy_rate_w": -123641.30660762083,
+      "boundary_heat_rate_w": -123657.36193386262,
+      "signed_defect_w": 16.055326241781586,
+      "port_diagnostics": {
+        "inlet": {
+          "least_squares": {
+            "conduction_w": 0.018168301553845148,
+            "viscous_work_w": -0.027428653441060897
+          },
+          "green_gauss": {
+            "conduction_w": 0.09731739268459043,
+            "viscous_work_w": -0.23392908129129916
+          },
+          "max_abs_convective_defect_w": 0.0
+        },
+        "outlet": {
+          "least_squares": {
+            "conduction_w": 22.804785952075097,
+            "viscous_work_w": -5.361804489810204
+          },
+          "green_gauss": {
+            "conduction_w": 26.347007325455532,
+            "viscous_work_w": -9.25471995746002
+          },
+          "max_abs_convective_defect_w": 0.0
+        }
+      }
+    }
+  ]
+}

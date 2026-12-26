@@ -6,12 +6,18 @@ import tempfile
 from types import SimpleNamespace
 import unittest
 
+import numpy as np
+
+from omp_platform.post.port_transport import estimate_port_transport
+from omp_platform.post.solve_evidence import _first_order_balances, _replay_transient_batch
 from omp_platform.post.trn_parser import parse_transient_trn
 from omp_platform.tx.case_spec_ir import compile_transaction_plan
 from omp_platform.tx.simulation_spec import normalize_project
 from pyfluent_mcp_compat.backends.transient_runner import _checkpoint_batches, _inventory, _storage_rate
 from pyfluent_mcp_compat.backends.measurements import configure_measurements, evaluate_measurements
 from pyfluent_mcp_compat.backends.shared_expressions import boundary_value
+from pyfluent_mcp_compat.backends.shared_physics import energy_options
+from pyfluent_mcp_compat.backends.steady import _pseudo_time_node, _retain_coupled_controls
 from pyfluent_mcp_compat.universal import _fluid_inventory_check
 
 
@@ -44,6 +50,90 @@ class Collection(dict):
 
 
 class TransientVerification(unittest.TestCase):
+    def test_time_switch_retains_audited_coupled_settings(self):
+        flow = Value("PISO")
+        pv = Value({"flow_courant_number": 50.})
+        sol = SimpleNamespace(methods=SimpleNamespace(p_v_coupling=SimpleNamespace(flow_scheme=flow)),
+                              controls=SimpleNamespace(p_v_controls=pv))
+        controls = {"relaxation": {"p_v_controls": {"flow_courant_number": 200.}}}
+        _retain_coupled_controls(sol, controls)
+        self.assertEqual(flow.value, "Coupled")
+        self.assertEqual(pv.value, controls["relaxation"]["p_v_controls"])
+        pv.value = {"flow_courant_number": 50.}
+        pv.set_state = lambda _: None
+        with self.assertRaisesRegex(ValueError, "flow_courant_number"):
+            _retain_coupled_controls(sol, controls)
+
+    def test_port_estimator_recovers_linear_heat_and_normal_stress_on_unit_cell(self):
+        points = np.array([[x, y, z] for z in (0., 1.) for y in (0., 1.) for x in (0., 1.)])
+        faces = [np.array(face) for face in ([0, 2, 6, 4], [1, 5, 7, 3], [0, 4, 5, 1],
+                                             [2, 3, 7, 6], [0, 1, 3, 2], [4, 6, 7, 5])]
+        zones = {"left": (slice(0, 1), False), "right": (slice(1, 2), False)}
+        topology = points, faces, zones, np.zeros(6, int), -np.ones(6, int)
+        x = points[faces].mean(axis=1)[:, 0]
+        surface = dict(T=300 + 2*x, U=1 + 3*x, V=0*x, W=0*x)
+        cells = dict(T=[301.], U=[2.5], V=[0.], W=[0.], MU_LAM=[1.], MU_T=[.5])
+        def estimate():
+            return estimate_port_transport(topology, cells, surface, zones,
+                                           cp=4., conductivity=2., turbulent_prandtl=1.)
+        results = estimate()
+        for scheme in ("least_squares", "green_gauss"):
+            self.assertAlmostEqual(results["left"][scheme]["conduction_w"], -8.)
+            self.assertAlmostEqual(results["right"][scheme]["conduction_w"], 8.)
+            self.assertAlmostEqual(results["left"][scheme]["viscous_work_w"], -6.)
+            self.assertAlmostEqual(results["right"][scheme]["viscous_work_w"], 24.)
+        surface["T"][0] = np.nan
+        with self.assertRaisesRegex(ValueError, "gradient_sample"):
+            estimate()
+
+    def test_first_order_handoff_imbalance_is_not_hidden_by_passing_last_step(self):
+        spec = dict(physics={"energy": True}, tolerances=dict(mass_balance_rel_tol=.005,
+                    energy_balance_abs_tol_w=10.), bindings={"a": {"zone": "port"}},
+                    boundaries={"a": {"kind": "pressure-inlet"}})
+        batches = [dict(inventory=dict(mass_kg=i, energy_j=i*5.), fluxes={
+            "port": dict(mass_flow_kg_s=1., heat_rate_w=5.)}) for i in (2, 3)]
+        start = dict(mass_kg=1., energy_j=30.)
+        stage = dict(initial_inventory=start, batches=batches)
+        def results():
+            return [b["overall_verdict"] for b in _first_order_balances(spec, stage, {"time_step_s": 1.})]
+        self.assertEqual(results(), ["FAIL", "EVIDENCE-COMPLETE"])
+        del start["energy_j"]
+        self.assertEqual(results(), ["UNKNOWN", "EVIDENCE-COMPLETE"])
+
+    def test_pressure_based_heating_requires_readback_and_active_selector(self):
+        raw = json.loads((NOZZLE / "spec_extended.json").read_bytes())
+        raw["physics"]["viscous_heating"] = True
+        with self.assertRaisesRegex(ValueError, "pressure-based"):
+            normalize_project(raw)
+        raw["physics"]["solver"] = "pressure-based"
+        del raw["solution"]["flux_type"]
+        spec, _ = normalize_project(raw)
+        self.assertIs(spec["physics"]["viscous_heating"], True)
+        heating = Value(False)
+        heating.is_active = lambda: True
+        heating.is_read_only = lambda: False
+        off = SimpleNamespace(is_active=lambda: False)
+        opts = SimpleNamespace(is_active=lambda: True, viscous_heating=heating)
+        energy = SimpleNamespace(is_active=lambda: True, viscous_dissipation=off,
+                                 pressure_work=off, kinetic_energy=off, inlet_diffusion=off)
+        models = SimpleNamespace(viscous=SimpleNamespace(options=opts), energy=energy)
+        with self.assertRaisesRegex(ValueError, "unverified"):
+            energy_options(models, write=False)
+        self.assertFalse(heating.value)
+        self.assertEqual(energy_options(models, write=True), {"viscous_heating": True})
+        heating.value = False
+        heating.is_read_only = lambda: True
+        with self.assertRaisesRegex(ValueError, "unverified"):
+            energy_options(models, write=True)
+        opts.viscous_heating = off
+        with self.assertRaisesRegex(ValueError, "unverified"):
+            energy_options(models, write=False)
+        group = SimpleNamespace(coupled_solver=heating, segregated_solver=off)
+        self.assertIs(_pseudo_time_node(group), heating)
+        group.segregated_solver = heating
+        with self.assertRaisesRegex(ValueError, "one_active"):
+            _pseudo_time_node(group)
+
     def test_sampling_and_intermediate_checkpoints_are_independent(self):
         self.assertEqual(_checkpoint_batches(12000, 8), {375, 750, 1125})
         self.assertEqual(_checkpoint_batches(100, 1), {25, 50, 75})
@@ -141,6 +231,23 @@ class TransientVerification(unittest.TestCase):
             self.assertEqual(parsed["repeated_initial_rows"], 3)
             self.assertEqual(parsed["residual_row_count"], 3)
             self.assertEqual(parsed["unconverged_steps"], [5, 6, 7])
+
+    def test_restart_echo_does_not_certify_a_later_unconverged_step(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "restart.trn"
+            rows = (" iter continuity energy time/iter\n"
+                    " 17 1e-7 1e-8 0:00:00 2\n! 17 solution is converged\n"
+                    " 18 1e-7 1e-8 0:00:00 1\n! 18 solution is converged\n"
+                    " 19 1e1 2e1 0:00:00 0\n")
+            for notice in ("", "! 18 solution is converged\n", "! 19 solution is converged\n"):
+                path.write_text(rows + notice + "Flow time = 0.01s, time step = 7\n")
+                parsed = parse_transient_trn(path, max_iter_per_step=2)
+                self.assertEqual(parsed["repeated_initial_rows"], 1)
+                self.assertEqual(parsed["all_steps_converged"], notice.startswith("! 19"))
+                self.assertEqual(parsed["steps"][0]["last_iter"], 19)
+                if not notice:
+                    with self.assertRaisesRegex(ValueError, "replay_mismatch"):
+                        _replay_transient_batch(path, {"all_inner_converged": True}, {"max_iter_per_step": 2})
 
     def test_storage_cannot_be_inferred_from_boundary_flux(self):
         settings = {"regions": ["gas"], "physics": {"energy": True}}

@@ -33,6 +33,21 @@ class TestOperationQualification(unittest.TestCase):
         self.obs['farfield.mach_number'] = float('nan')
         self.assertEqual(_keys(self.spec, self.receipt, self.check), ['solver_density_based'])
 
+    def test_viscous_heating_must_survive_every_stage_and_reload(self):
+        self.spec["physics"].update(solver="pressure-based", viscous_heating=True)
+        self.obs.update(solver="pressure-based", density_law="ideal-gas", energy=True,
+                        energy_options={"viscous_heating": True})
+        phases = ["post_model_setup"]
+        for i, _ in enumerate(self.spec["solution"]["stages"]):
+            phases.extend((f"stage_{i}_start", f"stage_{i}_end"))
+        audits = [dict(phase=p, observed_setup=dict(self.obs)) for p in phases] + [self.audit]
+        self.receipt["methods"]["settings_audit"] = audits
+        keys = _keys(self.spec, self.receipt, self.check)
+        self.assertIn("energy_viscous_heating", keys)
+        self.assertNotIn("solver_density_based", keys)
+        audits[1]["observed_setup"]["energy_options"] = {"viscous_heating": False}
+        self.assertNotIn("energy_viscous_heating", _keys(self.spec, self.receipt, self.check))
+
     def test_missing_reload_or_authorization(self):
         self.audit['phase'] = 'initial'
         with self.assertRaisesRegex(ValueError, 'missing_reloaded_settings'):

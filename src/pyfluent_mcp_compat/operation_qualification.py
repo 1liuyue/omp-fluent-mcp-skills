@@ -19,6 +19,7 @@ READBACKS = {
     "solver_density_based": "solver",
     "turbulence_spalart_allmaras": "turbulence",
     "density_ideal_gas": "density_law",
+    "energy_viscous_heating": "active viscous heating controls at setup, stage checks and final reload",
     "viscosity_sutherland": "viscosity law and coefficients",
     "boundary_pressure_far_field": "boundary type and Mach number",
     "boundary_pressure_inlet": "boundary type and total pressure",
@@ -59,6 +60,20 @@ def _keys(spec, receipt, check):
     ):
         if obs.get(field) == target:
             verified.add(key)
+    if (spec["physics"].get("viscous_heating") and obs.get("solver") == "pressure-based"
+            and obs.get("density_law") == "ideal-gas" and obs.get("energy") is True):
+        controls = obs.get("energy_options") or {}
+        audits = methods["settings_audit"]
+        required = {"post_model_setup", "final_reload"}
+        for i, _ in enumerate(spec["solution"]["stages"]):
+            required.update((f"stage_{i}_start", f"stage_{i}_end"))
+        if ({"viscous_heating", "viscous_dissipation"}.intersection(controls)
+                and all(value is True for value in controls.values())
+                and required <= {a.get("phase") for a in audits}
+                and all(a["observed_setup"].get("energy_options") == controls for a in audits)
+                and all(row.get("energy_options") == controls for stage in receipt.get("stages", [])
+                        if stage.get("mode") == "transient" for row in stage["batches"])):
+            verified.add("energy_viscous_heating")
     suth = spec.get("fluid", {}).get("sutherland") or {}
     if obs.get("viscosity_law") == "sutherland" and all(
         _matches(obs.get("sutherland." + name), suth.get(field))
