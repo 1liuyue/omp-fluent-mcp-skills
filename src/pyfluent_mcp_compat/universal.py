@@ -4,6 +4,7 @@ Works for any Fluent simulation (standard or custom UDF/script) without requirin
 """
 from __future__ import annotations
 
+import math
 from pathlib import Path
 import shutil
 import tempfile
@@ -71,6 +72,24 @@ def native_mesh_check(
         shutil.rmtree(tmp, ignore_errors=True)
 
 
+def _fluid_inventory_check(session):
+    from .backends.transient_runner import _inventory
+
+    setup = session.settings.setup
+    zones = sorted(setup.cell_zone_conditions.fluid.get_object_names())
+    energy = setup.models.energy.enabled.get_state()
+    if type(energy) is not bool:
+        raise ValueError("missing_energy_model_state")
+    values = _inventory(session, {"regions": zones, "physics": {"energy": energy}}, cross_check=True)
+    complete = {"volume_m3", "mass_kg"} <= values.keys()
+    if energy:
+        complete = (complete and {"energy_j", "enthalpy_j", "pressure_volume_j"} <= values.keys()
+                    and math.isclose(values["energy_j"], values["enthalpy_j"] - values["pressure_volume_j"],
+                                     rel_tol=1e-9, abs_tol=1e-8))
+    return {"status": "ok" if complete else "unavailable", "inventory": values,
+            "fluid_zones": zones, "energy": energy}
+
+
 def cold_reopen_check(
     cas_path: str | Path,
     dat_path: str | Path,
@@ -79,8 +98,9 @@ def cold_reopen_check(
     dimension: int = 3,
     processor_count: int = 1,
     start_timeout: int = 240,
+    inventory_only: bool = False,
 ) -> dict[str, Any]:
-    """Copy case+data to an isolated ASCII temp dir, launch a fresh Fluent process, and run N verification steps."""
+    """Reopen an isolated copy for a read-only fluid inventory or N verification steps."""
     cas = Path(cas_path).resolve()
     dat = Path(dat_path).resolve()
     if not cas.is_file():
@@ -110,11 +130,18 @@ def cold_reopen_check(
             processor_count=processor_count,
             mode="solver",
             ui_mode="no_gui",
+            start_transcript=not inventory_only,
             cwd=str(tmp),
             start_timeout=start_timeout,
         )
         try:
             session.settings.file.read_case_data(file_name=str(cas_copy))
+            if inventory_only:
+                return {
+                    **_fluid_inventory_check(session), "reloaded": True,
+                    "iterations_requested": 0, "cas_sha256": sha256_file(cas_copy),
+                    "dat_sha256": sha256_file(dat_copy),
+                }
             session.transcript.start(file_name=str(trn_path))
             try:
                 session.settings.solution.run_calculation.iterate(iter_count=iterations)

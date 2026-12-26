@@ -151,15 +151,19 @@ class _GrantsMixin:
 
     def has_qualification_approval(self, job: dict, *, udf: bool = False) -> bool:
         """Historical qualification evidence, never authorization for a new write."""
+        return self.qualification_method(job, udf=udf) in {"oob-tty", "oob-hmac-token"}
+
+    def qualification_method(self, job: dict, *, udf: bool = False) -> str | None:
+        """Return recorded provenance for the exact permission interval of a finished job."""
         with self._connect(write=False) as conn:
             row = conn.execute(
-                """SELECT g.allow_actions_json FROM grants g
+                """SELECT g.allow_actions_json, g.approval_method FROM grants g
                 JOIN events e ON e.target=g.grant_id AND e.action='approve_grant_oob'
                 AND e.status='active' AND e.utc=g.activated_utc
-                WHERE g.grant_id=? AND g.approval_method IN ('oob-tty','oob-hmac-token')
+                WHERE g.grant_id=?
                 AND g.scope IN ('write-approved','full-delegation') AND g.activated_utc<=?
                 AND (g.revoked_utc IS NULL OR g.revoked_utc>=?)""",
                 (job["grant_id"], job["created_utc"], job["updated_utc"]),
             ).fetchone()
         required = {"solve", "qualify", "udf"} if udf else {"solve", "qualify"}
-        return row is not None and required <= set(json.loads(row[0]))
+        return row[1] if row is not None and required <= set(json.loads(row[0])) else None

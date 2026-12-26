@@ -218,6 +218,8 @@ def normalize_single(spec: SimulationSpec):
     _check_mesh(spec)
     fluid = next(iter(spec.materials.values()))
     mixture = isinstance(fluid, Mixture)
+    if spec.physics.viscous_heating and mixture:
+        raise ValueError('explicit viscous_heating requires a single ideal gas')
     reacting = spec.physics.reactions in ('eddy-dissipation', 'finite-rate-eddy-dissipation')
     if reacting and (not mixture or not spec.physics.energy or not fluid.fluent_database_mixture):
         raise ValueError('volumetric reactions require a Mixture with fluent_database_mixture and energy enabled')

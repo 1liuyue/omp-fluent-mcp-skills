@@ -291,6 +291,7 @@ def parse_transient_trn(trn_path: str | Path, *, max_iter_per_step: int | None =
 
     time_at_end = False
     repeated_rows = 0
+    marker_iter: int | None = None
     with path.open("rb") as fh:
         for raw_bytes in fh:
             line = _decode_trn_line(raw_bytes).rstrip("\r\n")
@@ -317,6 +318,7 @@ def parse_transient_trn(trn_path: str | Path, *, max_iter_per_step: int | None =
 
             m_ft = _FLOW_TIME_RE.search(line)
             if m_ft:
+                marker_iter = None
                 ft = float(m_ft.group(1))
                 st_no = int(m_ft.group(2)) if m_ft.group(2) else None
                 if not math.isfinite(ft):
@@ -333,15 +335,17 @@ def parse_transient_trn(trn_path: str | Path, *, max_iter_per_step: int | None =
 
             m_ts = _TIME_STEP_ONLY_RE.match(line)
             if m_ts:
+                marker_iter = None
                 st_no = int(m_ts.group(1))
                 _start_new_step(step_idx=st_no, flow_time_s=None)
                 continue
 
             m_conv = _CONVERGED_ITER_RE.match(line)
             if m_conv:
-                st = _ensure_step()
-                st["converged"] = True
-                st["last_iter"] = int(m_conv.group(1))
+                # A restart can echo both a full-budget row and the previous
+                # step's convergence notice. Only the last real row can pass.
+                if cur_step is not None and marker_iter == int(m_conv.group(1)):
+                    cur_step["converged"] = True
                 continue
 
             mh = _HEADER_RE.match(line)
@@ -355,6 +359,7 @@ def parse_transient_trn(trn_path: str | Path, *, max_iter_per_step: int | None =
                     row_tokens = toks[1 : 1 + len(current_cols)]
                     if all(_NUM_RE.match(t) or _NON_FINITE_RE.match(t) for t in row_tokens):
                         iter_no = int(toks[0])
+                        marker_iter = None
                         vals: dict[str, float] = {}
                         non_finite_col: tuple[str, str] | None = None
                         for col, raw_v in zip(current_cols, row_tokens):
@@ -396,6 +401,8 @@ def parse_transient_trn(trn_path: str | Path, *, max_iter_per_step: int | None =
                                 _start_new_step()
                             st = _ensure_step()
                             st["inner_iterations"] += 1
+                            st["converged"] = False
+                            marker_iter = iter_no
                             st["last_iter"] = iter_no
                             st["last_residuals"] = vals
 

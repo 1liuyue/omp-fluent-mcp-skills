@@ -83,7 +83,292 @@
     }
   },
   "solve": {
-    "verdict": "UNKNOWN",
-    "reason": "pending_verified_solution"
+    "run_id": "w3-solve-04",
+    "verdict": "FAIL",
+    "source": {
+      "tx_id": "tx-6aedeb5b",
+      "recorded_utc": "2026-12-26T14:21:15Z",
+      "receipt_sha256": "4fe0e3fae1ecfe513d2f2c333125115c82458349d8519269e8ee214ca0ddbb49",
+      "fields_rehashed": true
+    },
+    "spec": "spec_extended.json",
+    "physical_sha256": "466114e0a6294161d87dfcbe8f37a5d3861b7aef4f48f7eaa6bca5c249fc2706",
+    "cas_sha256": "8d5fe2f0680ed7650913c357f694f86b74601a0e356b49d01e1dbee57e1b31b5",
+    "dat_sha256": "a825d386c9dc22fae34683c39e6e14280f30dd1b7e5597d90b3e4b675ddb900d",
+    "reloaded": true,
+    "steady": {
+      "cas_sha256": "ae99f0398cb98ae36ead16397274343aef78f69e10080539327ebf437e55f7e2",
+      "dat_sha256": "9fb308015ca6ad6f10cea1a690e166d96512c8aa8a0edb5cf04d667e8e449027",
+      "iterations": 600,
+      "consecutive": 3,
+      "residuals": {
+        "continuity": 2.7333e-07,
+        "x-velocity": 6.9392e-07,
+        "y-velocity": 5.8087e-07,
+        "z-velocity": 7.0196e-07,
+        "energy": 2.7153e-07,
+        "k": 3.3084e-08,
+        "omega": 4.9806e-09
+      },
+      "metrics": {
+        "mass_balance_rel_err": 2.527355487360131e-08,
+        "energy_balance_abs_err_w": 2.633706197026031
+      },
+      "inlet_kg_s": 2.117932602161878,
+      "outlet_kg_s": -2.117932548634192,
+      "transcript_sha256": "4cf60ad0dcdf7a3d582f63a736c867ebd700d98a4f440b749573ebb45da9bf42",
+      "throat": {
+        "x_m": 0.15,
+        "area_m2": 0.010052604138128803,
+        "adjacent_sections": [
+          {
+            "x_m": 0.145,
+            "area_m2": 0.010136173667238988
+          },
+          {
+            "x_m": 0.155,
+            "area_m2": 0.010112284730030997
+          }
+        ],
+        "cell_constant_area_mean_pressure_pa": 53733.35473636088,
+        "critical_mass_flow_kg_s": 2.1385445830435237,
+        "relative_inlet_difference": -0.009638321803098204,
+        "R_j_kg_k": 287.0421396862957,
+        "gamma": 1.3990088734067945
+      },
+      "mach_max": 1.1939955174114298
+    },
+    "transient": {
+      "steps": 100,
+      "dt_s": 2.85596e-05,
+      "end_s": 0.002855959999999996,
+      "initial_inventory": {
+        "mass_kg": 0.005806438518801243,
+        "energy_j": 1276.842035879087
+      },
+      "time_history_sha256": "5d6ab16ac36a98c683f803f011cf298ef36088792b05f0906e735f54fca91186",
+      "all_steps_converged": true,
+      "inner_iterations_total": 2446,
+      "inner_iterations_min": 17,
+      "inner_iterations_max": 29,
+      "unconverged_steps": [],
+      "energy_residual_max": 9.9906e-07,
+      "throat_pa": {
+        "min": 53591.39077677007,
+        "max": 76652.18184662295,
+        "min_time_s": 0.0009710264000000005,
+        "max_time_s": 0.001999172000000001
+      },
+      "outlet_pa": {
+        "min": 62517.52501837734,
+        "max": 86835.524997958,
+        "min_time_s": 0.00214197,
+        "max_time_s": 0.0007139900000000002
+      },
+      "outlet_kg_s": {
+        "min": -2.481133044655152,
+        "max": -1.774046323519002,
+        "min_time_s": 0.0021705296,
+        "max_time_s": 0.0007139900000000002
+      },
+      "outlet_law_max_abs_difference_pa": 1.0186340659856796e-10,
+      "max_mass_closure_rel": 1.3970560963073966e-08,
+      "max_energy_closure_abs_w": 16.055326241781586,
+      "steps_above_10_w": 28,
+      "terminal_balance": {
+        "overall_verdict": "FAIL",
+        "reason": "transient_conservation_imbalance",
+        "basis": "transient_control_volume_storage_vs_boundary_transport",
+        "boundary_net_mass_kg_s": -0.40695422324734287,
+        "storage_rate_kg_s": -0.4069542085428755,
+        "reference_mass_flux_kg_s": 1.695161379609149,
+        "boundary_net_heat_w": -123657.36193386273,
+        "storage_energy_rate_w": -123641.30660762083,
+        "time_window_s": 2.85596e-05,
+        "matrix": [
+          {
+            "metric": "transient_mass_closure_rel_err",
+            "observed": 8.674376105327597e-09,
+            "tolerance": 0.005,
+            "verdict": "EVIDENCE-COMPLETE",
+            "boundary_net_mass_kg_s": -0.40695422324734287,
+            "storage_rate_kg_s": -0.4069542085428755,
+            "imbalance_kg_s": 1.4704467365955765e-08,
+            "basis": "dm_dt_equals_boundary_net_transport"
+          },
+          {
+            "metric": "transient_energy_closure_abs_err_w",
+            "observed": 16.055326241898,
+            "tolerance": 10.0,
+            "verdict": "FAIL",
+            "boundary_net_heat_w": -123657.36193386273,
+            "storage_energy_rate_w": -123641.30660762083,
+            "basis": "dE_dt_equals_boundary_net_heat"
+          }
+        ],
+        "source": {
+          "tx_id": "tx-6aedeb5b",
+          "recorded_utc": "2026-12-26T14:21:15Z",
+          "receipt_sha256": "4fe0e3fae1ecfe513d2f2c333125115c82458349d8519269e8ee214ca0ddbb49",
+          "fields_rehashed": true
+        }
+      },
+      "end_symmetry_surface": {
+        "mach": {
+          "raw_min": 0.005594780450804404,
+          "raw_max": 1.0343230784838917,
+          "scale": [
+            0,
+            1.1
+          ],
+          "peak_mm": [
+            156.36397283976538,
+            179.3265107584213
+          ]
+        },
+        "kpa": {
+          "raw_min": 41.445096981491176,
+          "raw_max": 85.43247292535477,
+          "scale": [
+            40,
+            90.0
+          ],
+          "peak_mm": [
+            99.34779626460865,
+            1.350390286444517
+          ]
+        },
+        "grad": {
+          "raw_min": 0.026086878301361586,
+          "raw_max": 32.45872101920825,
+          "scale": [
+            0,
+            35.0
+          ],
+          "peak_mm": [
+            156.3369320270768,
+            180.5484069659567
+          ]
+        }
+      },
+      "symmetry_snapshots": [
+        {
+          "step": 25,
+          "time_s": 0.0007139900000000002,
+          "p_out_pa": 86835.524997958,
+          "cas_sha256": "640e3901ebde12bf7e4b1c16a27714cb4f80d200595ef8418678c1b5b3c7cd83",
+          "dat_sha256": "05e09a8acb7eb7784c6ccc07dd93b5f3b293a9e935225593c1f50150d0cda64d",
+          "mach_max": 1.1961659769697204,
+          "gradient_max_kg_m4": 62.78923562182424,
+          "gradient_max_xy_mm": [
+            156.3369320270768,
+            180.5484069659567
+          ]
+        },
+        {
+          "step": 50,
+          "time_s": 0.001427980000000001,
+          "p_out_pa": 74676.97067099814,
+          "cas_sha256": "ae984b33d8305ec1288d575610a14ff945ca925c05b56b0a18a073a3f9438b7e",
+          "dat_sha256": "22713daf771b788a6a48121dd47c6c27714d55cea3e31adec4b1ba56c22fd181",
+          "mach_max": 1.1007934723228028,
+          "gradient_max_kg_m4": 62.8053536856295,
+          "gradient_max_xy_mm": [
+            156.3369320270768,
+            180.5484069659567
+          ]
+        },
+        {
+          "step": 75,
+          "time_s": 0.00214197,
+          "p_out_pa": 62517.52501837734,
+          "cas_sha256": "9a8a5017abae72e499f9c701a75dd5d1f5dd9dfc51d70990f19719903230d9b6",
+          "dat_sha256": "36693982ab7a4fee8bbe73904ea0907a296bb32dc95dd80b246ce7eb48f8d10b",
+          "mach_max": 0.7353793276544885,
+          "gradient_max_kg_m4": 17.323841876550155,
+          "gradient_max_xy_mm": [
+            156.3369320270768,
+            180.5484069659567
+          ]
+        },
+        {
+          "step": 100,
+          "time_s": 0.002855959999999996,
+          "p_out_pa": 74675.63365800408,
+          "cas_sha256": "8d5fe2f0680ed7650913c357f694f86b74601a0e356b49d01e1dbee57e1b31b5",
+          "dat_sha256": "a825d386c9dc22fae34683c39e6e14280f30dd1b7e5597d90b3e4b675ddb900d",
+          "mach_max": 1.0343230784838917,
+          "gradient_max_kg_m4": 32.45872101920825,
+          "gradient_max_xy_mm": [
+            156.3369320270768,
+            180.5484069659567
+          ]
+        }
+      ]
+    },
+    "assets_sha256": {
+      "pressure-history.png": "3854339e3f643f68fba4d341663f0da3d358955faabb1ca8ed418559bb658ffc",
+      "pressure-history.pdf": "fcc9cb7ed527c3460bf421782bb0ba167d807471bc269445989cd14de5b406d6",
+      "time-history.csv": "bf41ec50da0aab61c4a05508fc1e4fb9cb552332492b636de7e3ff4f3838a63f",
+      "symmetry-fields.png": "e994d8f801a1a7fde90a498b56b350607c5c4289d2ca15fb546b51ff87f63179",
+      "symmetry-fields.pdf": "ea2f51958f7129e8f342b4c98fe5086e42523490cd8fe8e5ae363ccf941811a8",
+      "shock-evolution.png": "43780b2990a2ae480e7e991ff9e9055caf8ea55a19c7c61ae697fba117ed8e20",
+      "shock-evolution.pdf": "02a060aeb877f5601b3aae07c2636a70688cc394bf21d8a43e09ce5e7eb1b253"
+    },
+    "physical_pass_signed": false
+  },
+  "energy_sensitivity": {
+    "run_id": "w3-sensitivity-05",
+    "source": {
+      "tx_id": "tx-8b1a4162",
+      "recorded_utc": "2026-12-26T14:31:46Z",
+      "receipt_sha256": "4e9c247961d16045c4523464f0e0c42cea61a6b2f75805a5db097a0256b8d743",
+      "fields_rehashed": true
+    },
+    "verdict": "FAIL",
+    "physical_sha256": "40e1a4ddde63d80da4cbc34d4e780a21eb40437b72163c9ee0183b1320b55f25",
+    "restart_cas_sha256": "9a8a5017abae72e499f9c701a75dd5d1f5dd9dfc51d70990f19719903230d9b6",
+    "restart_dat_sha256": "36693982ab7a4fee8bbe73904ea0907a296bb32dc95dd80b246ce7eb48f8d10b",
+    "cas_sha256": "968dbb292107c96dd2a5858fff3df99184ce227116ae51cc34230ee8162e8002",
+    "dat_sha256": "646184b38fadbe06e2d1a3f8585620605039f14b39d328b777f03aa972bdffab",
+    "time_history_sha256": "516ae95ce49e17af38006b6b6021c78659405252804b92f156fe0b32ac74e186",
+    "start_time_s": 0.00214197,
+    "end_time_s": 0.002855959999999995,
+    "energy_residual_limit": 1e-08,
+    "inner_iteration_cap": 100,
+    "all_steps_converged": true,
+    "inner_iterations_min": 32,
+    "inner_iterations_max": 36,
+    "steps_above_10_w": 15,
+    "max_closure_abs_w": 16.05103193418472,
+    "last_closure_abs_w": 16.05103193418472,
+    "largest_change_vs_original_w": 0.007161147921578959,
+    "energy_closure_abs_w": [
+      2.29443455504952,
+      3.0396758332353784,
+      3.809380430553574,
+      4.595416236406891,
+      5.431716170380241,
+      6.330305615731049,
+      7.236862140809535,
+      8.122292325933813,
+      8.972628934294335,
+      9.785159170918632,
+      10.497814190050121,
+      11.110113379574614,
+      11.660051751940046,
+      12.186858025524998,
+      12.671034586644964,
+      13.149314438545844,
+      13.652736980293412,
+      14.153750246041454,
+      14.62780809222022,
+      15.038300400570733,
+      15.36217254991061,
+      15.60314283327898,
+      15.78273878141772,
+      15.927907223784132,
+      16.05103193418472
+    ]
   }
 }

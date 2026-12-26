@@ -1,0 +1,77 @@
+{
+  "profile_sha256": "854be9e716048c6a8cdd1a014b8edd5e99aa8ddc5a4c4ad8859d5f7ac0fac2a3",
+  "pyfluent_version": "0.45.1",
+  "build_id": "10192",
+  "dimension": 3,
+  "mode": "solver",
+  "scope": "operation_readback",
+  "physical_pass_signed": false,
+  "operations": {
+    "solver_density_based": {
+      "run_id": "w3-steady-08",
+      "tx_id": "tx-eb591e9b",
+      "receipt_sha256": "2ce0a36dadc9abe6ec6fc7fda3d84bd7a57e7550b3f475aa287ce09758f44710",
+      "approval_method": "oob-cli"
+    },
+    "density_ideal_gas": {
+      "run_id": "w3-coupled-09",
+      "tx_id": "tx-e3796a18",
+      "receipt_sha256": "3e79dd4f17a8c055e5df0c27274541f522c26d370499ae2c36032602e09c9535",
+      "approval_method": "oob-cli"
+    },
+    "measurement_surface": {
+      "run_id": "w3-coupled-09",
+      "tx_id": "tx-e3796a18",
+      "receipt_sha256": "3e79dd4f17a8c055e5df0c27274541f522c26d370499ae2c36032602e09c9535",
+      "approval_method": "oob-cli"
+    },
+    "boundary_pressure_inlet": {
+      "run_id": "w3-coupled-09",
+      "tx_id": "tx-e3796a18",
+      "receipt_sha256": "3e79dd4f17a8c055e5df0c27274541f522c26d370499ae2c36032602e09c9535",
+      "approval_method": "oob-cli"
+    },
+    "energy_viscous_heating": {
+      "run_id": "w3-coupled-09",
+      "tx_id": "tx-e3796a18",
+      "receipt_sha256": "3e79dd4f17a8c055e5df0c27274541f522c26d370499ae2c36032602e09c9535",
+      "approval_method": "oob-cli"
+    },
+    "named_expression_readback": {
+      "run_id": "w3-coupled-09",
+      "tx_id": "tx-e3796a18",
+      "receipt_sha256": "3e79dd4f17a8c055e5df0c27274541f522c26d370499ae2c36032602e09c9535",
+      "approval_method": "oob-cli"
+    },
+    "stage_steady_to_transient": {
+      "run_id": "w3-coupled-09",
+      "tx_id": "tx-e3796a18",
+      "receipt_sha256": "3e79dd4f17a8c055e5df0c27274541f522c26d370499ae2c36032602e09c9535",
+      "approval_method": "oob-cli"
+    },
+    "bc_sinusoidal_expression": {
+      "run_id": "w3-coupled-09",
+      "tx_id": "tx-e3796a18",
+      "receipt_sha256": "3e79dd4f17a8c055e5df0c27274541f522c26d370499ae2c36032602e09c9535",
+      "approval_method": "oob-cli"
+    },
+    "solve_transient_dual_time": {
+      "run_id": "w3-coupled-09",
+      "tx_id": "tx-e3796a18",
+      "receipt_sha256": "3e79dd4f17a8c055e5df0c27274541f522c26d370499ae2c36032602e09c9535",
+      "approval_method": "oob-cli"
+    },
+    "transient_conservation_audit": {
+      "run_id": "w3-coupled-09",
+      "tx_id": "tx-e3796a18",
+      "receipt_sha256": "3e79dd4f17a8c055e5df0c27274541f522c26d370499ae2c36032602e09c9535",
+      "approval_method": "oob-cli"
+    },
+    "flux_audit": {
+      "run_id": "ahmed-l3-solve-sp0",
+      "tx_id": "tx-a9f062c9",
+      "receipt_sha256": "6a3a011a32aad74e3a51075c371b27e24e94070510e3136906d1d0f7fe6e7659",
+      "approval_method": "oob-tty"
+    }
+  }
+}

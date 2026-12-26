@@ -1,0 +1,76 @@
+{
+  "run_id": "w3-steady-08",
+  "source": {
+    "tx_id": "tx-eb591e9b",
+    "recorded_utc": "2026-12-26T15:20:22Z",
+    "receipt_sha256": "2ce0a36dadc9abe6ec6fc7fda3d84bd7a57e7550b3f475aa287ce09758f44710",
+    "fields_rehashed": true
+  },
+  "verdict": "EVIDENCE-COMPLETE",
+  "physical_pass_signed": false,
+  "physical_sha256": "62e068fa04811b3f76ccdd14712e7cccd5c18f8e17bcdf7d2333faae6a181a1e",
+  "cas_sha256": "9fb8e5499c2b3c96ecf8b96fa3371ca7cc7901b761a1a381f9376be133cd2e1f",
+  "dat_sha256": "728ec9be737b86b386a2e6bb62f4b4247042f828d1640321c2ed63d91b9be9d3",
+  "spec": "spec_steady.json",
+  "reloaded": true,
+  "solver": "density-based-implicit",
+  "flux_type": "Roe-FDS",
+  "commit_count": 5,
+  "iterations": 600,
+  "consecutive": 3,
+  "measurements": {
+    "outlet_mdot": -2.117932548633591,
+    "outlet_p": 74666.39249999999,
+    "throat_p": 53733.34245087393
+  },
+  "metrics": {
+    "mass_balance_rel_err": 2.527355487360131e-08,
+    "energy_balance_abs_err_w": 2.633706197026031
+  },
+  "fluxes": {
+    "inlet": {
+      "fractions": {},
+      "heat_rate_w": 639465.2726381319,
+      "mass_flow_kg_s": 2.117932602161872,
+      "temperature_k": 289.9021157081667
+    },
+    "outlet": {
+      "fractions": {},
+      "heat_rate_w": -639467.9063442992,
+      "mass_flow_kg_s": -2.117932548633591,
+      "temperature_k": 286.6975951547266
+    },
+    "solid:1": {
+      "fractions": {},
+      "heat_rate_w": 1.443399025701734e-14
+    },
+    "walls": {
+      "fractions": {},
+      "heat_rate_w": 1.402898903404177e-13
+    }
+  },
+  "residuals": {
+    "continuity": 2.7333e-07,
+    "x-velocity": 6.9392e-07,
+    "y-velocity": 5.8087e-07,
+    "z-velocity": 7.0196e-07,
+    "energy": 2.7153e-07,
+    "k": 3.3084e-08,
+    "omega": 4.9806e-09
+  },
+  "ports": {
+    "inlet": {
+      "incoming_kg_s": 2.1179326021618787,
+      "outgoing_kg_s": -0.0,
+      "net_kg_s": 2.1179326021618787,
+      "matches": true
+    },
+    "outlet": {
+      "incoming_kg_s": 0.0,
+      "outgoing_kg_s": 2.117932548634191,
+      "net_kg_s": -2.117932548634191,
+      "matches": true
+    }
+  },
+  "flux_verdict": "EVIDENCE-COMPLETE"
+}

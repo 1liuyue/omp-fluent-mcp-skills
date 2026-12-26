@@ -254,6 +254,8 @@ def build_parser() -> argparse.ArgumentParser:
     qualify = prof_sub.add_parser('qualify', help='Replay individual solver operations against verified cold reloads.')
     qualify.add_argument('runs', type=Path, nargs='+', help='Explicit completed solver Runs.')
     qualify.add_argument('--publish', action='store_true', help='Write qualified observations to the host evidence index.')
+    qualify.add_argument('--delegated', action='store_true',
+                         help='Allow recorded noninteractive CLI grants for complete v2 solver evidence only.')
     qualify.add_argument('--lock-path', type=Path, default=Path('.omp/runtime/pyfluent-profiles/v242-sp0/profile-lock.json'))
     replay.add_argument('runs', type=Path, nargs='*', help='Explicit Run paths. Omit to recheck the published index.')
     replay.add_argument('--publish', action='store_true', help='Index only if every explicitly supplied Run passes.')
@@ -371,7 +373,10 @@ def build_parser() -> argparse.ArgumentParser:
     p_rc = sub.add_parser("reopen-check", help="Cold-reopen .cas.h5/.dat.h5 in a fresh isolated Fluent process and verify N steps.")
     p_rc.add_argument("cas_path", type=Path)
     p_rc.add_argument("dat_path", type=Path)
-    p_rc.add_argument("--iterations", type=int, default=5)
+    mode = p_rc.add_mutually_exclusive_group()
+    mode.add_argument("--iterations", type=int, default=5)
+    mode.add_argument("--inventory-only", action="store_true",
+                      help="Measure fluid mass and, when enabled, total energy on the reloaded fields without iterating.")
     p_rc.add_argument("--dimension", type=int, choices=(2, 3), default=3)
     p_rc.add_argument("--cores", type=int, default=1)
 

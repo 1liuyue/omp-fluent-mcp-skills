@@ -8,11 +8,22 @@ from pathlib import Path
 
 from omp_platform.post import parse_fluent_trn
 from .shared_boundaries import choice_node as _choice, same_value as _same, setting_node as _setting
-from .shared_expressions import apply_named_expressions, apply_scalar_or_expression
+from .shared_expressions import apply_named_expressions, apply_scalar_or_expression, boundary_value
 from .shared_physics import (
     _ensure_species_mixture, _flow_boundaries, _flow_models, _fluent_time_value, _mixture_species_names, inlet_mode,
 )
 from .shared_setup import configure_flow
+
+
+def _pseudo_time_node(formulation):
+    # SP0 exposes a group. Writing a string to that group triggers Scheme ASSQ.
+    if hasattr(formulation, 'allowed_values'):
+        return formulation
+    active = [node for name in ('coupled_solver', 'segregated_solver', 'density_based_solver')
+              if (node := getattr(formulation, name, None)) is not None and node.is_active()]
+    if len(active) != 1:
+        raise ValueError('expected_one_active_pseudo_time_formulation')
+    return active[0]
 
 
 def numerics(session, params):
@@ -35,17 +46,21 @@ def numerics(session, params):
     if 'courant_number' in params:
         _setting(sol.controls.courant_number, float(params['courant_number']), True, 'courant_number')
     if 'pseudo_time_method' in params:
-        ptm = sol.methods.pseudo_time_method.formulation
-        if hasattr(ptm, 'allowed_values'):
-            _choice(ptm, params['pseudo_time_method'], True, 'pseudo_time_method')
-        else:
-            _setting(ptm, params['pseudo_time_method'], True, 'pseudo_time_method')
-    for name, criterion in params['residual_criteria'].items():
+        ptm = _pseudo_time_node(sol.methods.pseudo_time_method.formulation)
+        _choice(ptm, params['pseudo_time_method'], True, 'pseudo_time_method')
+    _apply_residual_criteria(sol, params['residual_criteria'])
+    controls = read_controls(session, basis)
+    if 'flux_type' in params:
+        controls['flux_type'] = _choice(ft_node, params['flux_type'], False, 'flux_type')
+    return controls
+
+
+def _apply_residual_criteria(sol, criteria):
+    for name, criterion in criteria.items():
         eq = sol.monitor.residual.equations[name]
         _setting(eq.monitor, True, True, f'{name}.monitor')
         _setting(eq.check_convergence, True, True, f'{name}.check_convergence')
         _setting(eq.absolute_criteria, criterion, True, name)
-    return read_controls(session, basis)
 
 
 def verify_residual_basis(options, expected):
@@ -96,6 +111,9 @@ def verify_settings(session, settings, methods, phase, *, params=None, final=Fal
     if 'regional' in settings and snapshot != methods['regional_settings']:
         raise ValueError('regional_settings_drift:' + phase)
     observed = read_controls(session, settings.get('residual_basis'))
+    if 'flux_type' in methods:
+        group = session.settings.solution.methods.flux_type.dbns_cases
+        observed['flux_type'] = _choice(getattr(group, 'flux_type', group), methods['flux_type'], False, 'flux_type')
     if 'residual_basis' in settings:
         verify_residual_criteria(observed['residual_criteria'], settings['residual_criteria'])
     species = settings.get('material', {}).get('species')
@@ -122,6 +140,8 @@ def verify_settings(session, settings, methods, phase, *, params=None, final=Fal
             if observed['residual_criteria'].get(name, {}).get('monitor') is not True:
                 raise ValueError('unmonitored_equation:'+name)
     audits = methods.setdefault('settings_audit', [])
+    if audits and settings['physics'].get('viscous_heating'):
+        _same('energy_options', audits[0]['observed_setup']['energy_options'], snapshot['energy_options'])
     expected = deepcopy(audits[-1]['controls']) if audits else {k:methods[k] for k in observed if k in methods}
     check_controls(expected, observed, methods, phase, params, final)
     audits.append(dict(phase=phase, controls=observed, observed_setup=snapshot))
@@ -187,7 +207,7 @@ def apply_boundary_updates(session, boundary_updates: dict, *, write: bool = Tru
             section, attr = mapping
             node = getattr(getattr(bc, section), attr).value
             before = node.get_state()
-            after = apply_scalar_or_expression(node, upd[field], write=write, key=f'{zone}.{field}')
+            after = apply_scalar_or_expression(node, boundary_value(upd, field), write=write, key=f'{zone}.{field}')
             transitions.append(
                 {
                     'transition': 'bc_expression_update' if isinstance(upd[field], str) else 'bc_scalar_update',
@@ -246,6 +266,26 @@ def apply_restart_transitions(session, settings: dict, methods: dict | None = No
     return transitions
 
 
+def _retain_coupled_controls(sol, controls):
+    """Keep the audited pressure-based coupling through a time-mode change."""
+    _setting(sol.methods.p_v_coupling.flow_scheme, 'Coupled', True, 'coupling')
+    relaxation = controls['relaxation']
+    for group, keys in (('p_v_controls', ('flow_courant_number', 'explicit_pressure_under_relaxation',
+                                         'explicit_momentum_under_relaxation')),
+                        ('under_relaxation', ('density', 'body-force', 'k', 'omega', 'turb-viscosity', 'temperature'))):
+        expected = relaxation.get(group)
+        if not expected:
+            continue
+        node = getattr(sol.controls, group)
+        current = node.get_state()
+        changes = {k: expected[k] for k in keys if k in expected and k in current and current[k] != expected[k]}
+        if changes:
+            node.set_state(changes)
+            observed = node.get_state()
+            for key, value in changes.items():
+                _same(group + '.' + key, value, observed.get(key))
+
+
 def apply_stage(session, params, *, settings=None, methods=None):
     sol = session.settings.solution
     stage_transitions: list[dict] = []
@@ -261,6 +301,11 @@ def apply_stage(session, params, *, settings=None, methods=None):
             time_node.set_state(target_fluent)
             after = time_node.get_state()
             _same('stage.time_mode', target_fluent, after)
+            if before == 'steady' and target_mode == 'transient' and methods and methods.get('coupling') == 'Coupled':
+                _retain_coupled_controls(sol, methods['settings_audit'][-1]['controls'])
+            # SP0 can reset equation thresholds when the time formulation changes.
+            if settings is not None and 'residual_criteria' in settings:
+                _apply_residual_criteria(sol, settings['residual_criteria'])
             stage_transitions.append(
                 {
                     'transition': 'steady_to_transient' if before == 'steady' and target_mode == 'transient' else 'time_mode_switch',
@@ -300,13 +345,22 @@ def apply_stage(session, params, *, settings=None, methods=None):
                 _same(name, value, observed[name])
 
 
-def run_stage(session, params, output: Path, *, collect=True):
-    sol = session.settings.solution
+@contextmanager
+def iteration_transcript(session, output: Path):
+    """Close the solver-owned file before reading the last row of a batch."""
     # Only the new iteration window, without connection details or launch banner.
     if output.exists():
         raise ValueError('Refusing to overwrite existing transcript')
-    session.transcript.start(file_name=str(output), write_to_stdout=False)
+    session.settings.file.start_transcript(file_name=str(output))
     try:
+        yield
+    finally:
+        session.settings.file.stop_transcript()
+
+
+def run_stage(session, params, output: Path, *, collect=True):
+    sol = session.settings.solution
+    with iteration_transcript(session, output):
         if params.get('time_step_s') is not None and params.get('num_time_steps') is not None:
             sol.run_calculation.transient_controls.time_step_size.set_state(float(params['time_step_s']))
             sol.run_calculation.dual_time_iterate(
@@ -317,8 +371,6 @@ def run_stage(session, params, output: Path, *, collect=True):
             sol.run_calculation.iterate(iter_count=params['iterations'])
         if not session.application_runtime.is_solution_data_available():
             raise ValueError('Solver produced no solution data')
-    finally:
-        session.transcript.stop()
     if collect:
         return stage_result(output, params['iterations'])
 

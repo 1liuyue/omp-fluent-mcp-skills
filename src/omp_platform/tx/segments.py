@@ -11,6 +11,12 @@ from ..security import resolve_confined_path
 from ..store import RunStoreError, sha256_file
 
 
+def transaction_request(preview: dict) -> dict:
+    """Bind both ordinary and final segmented solves to the exact preview."""
+    return {key: preview[key] for key in ('patch', 'compiled_ops', 'boundary_areas', 'expected_readback',
+                                          'context', 'backend', 'snapshot_sha256')}
+
+
 def checked_checkpoint(root: Path, record: dict) -> str:
     ref = record['resume_ref']
     name = ref.removeprefix('pyfluent-ckpt-')
@@ -91,7 +97,7 @@ class SegmentJournal:
             raise RunStoreError('insufficient_checkpoint_space')
         request = {'segment': self.number, 'operation': operation, 'checkpoint': self.before}
         if final:
-            request = {k:self.preview[k] for k in ('patch','compiled_ops','boundary_areas','expected_readback','context')}
+            request = transaction_request(self.preview)
         row, existed = self.store.begin_transaction(
             idempotency_key=self.key if final else f'{self.key}:part:{self.number}', layer='solve',
             preview_sha256=self.digest, request=request, worker=self.guard.worker)

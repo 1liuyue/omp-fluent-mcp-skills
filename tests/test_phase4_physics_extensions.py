@@ -87,9 +87,10 @@ class TestPhase4PhysicsExtensions(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             trn = Path(tmp) / "stage-0.trn"
             session = SimpleNamespace(
-                transcript=SimpleNamespace(start=lambda **kw: trn.write_text("", encoding="utf-8"), stop=lambda: None),
                 application_runtime=SimpleNamespace(is_solution_data_available=lambda: True),
                 settings=SimpleNamespace(
+                    file=SimpleNamespace(start_transcript=lambda **kw: trn.write_text("", encoding="utf-8"),
+                                         stop_transcript=lambda: None),
                     solution=SimpleNamespace(
                         run_calculation=SimpleNamespace(
                             transient_controls=SimpleNamespace(time_step_size=dt_node),

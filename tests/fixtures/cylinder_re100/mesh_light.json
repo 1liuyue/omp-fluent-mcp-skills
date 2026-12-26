@@ -1,0 +1,153 @@
+{
+  "regions": {
+    "fluid": {
+      "zone": "fluid",
+      "kind": "fluid"
+    }
+  },
+  "pairs": {},
+  "faces": {
+    "inlet": {
+      "zone": "inlet",
+      "kind": "velocity-inlet",
+      "region": "fluid"
+    },
+    "outlet": {
+      "zone": "outlet",
+      "kind": "pressure-outlet",
+      "region": "fluid"
+    },
+    "sides": {
+      "zone": "sides",
+      "kind": "symmetry",
+      "region": "fluid"
+    },
+    "cylinder": {
+      "zone": "cylinder",
+      "kind": "wall",
+      "region": "fluid"
+    }
+  },
+  "recipe": {
+    "topology": "tri",
+    "regions": {
+      "fluid": {
+        "add": [
+          {
+            "box_m": [
+              -15,
+              -15,
+              30,
+              15
+            ]
+          }
+        ],
+        "subtract": [
+          {
+            "center_m": [
+              0.0,
+              0.0
+            ],
+            "radius_m": 0.5
+          }
+        ],
+        "expected_area_m2": 1349.2146018366025
+      }
+    },
+    "selectors": {
+      "inlet": [
+        {
+          "box_m": [
+            -15,
+            -15,
+            -15,
+            15
+          ]
+        }
+      ],
+      "outlet": [
+        {
+          "box_m": [
+            30,
+            -15,
+            30,
+            15
+          ]
+        }
+      ],
+      "sides": [
+        {
+          "box_m": [
+            -15,
+            -15,
+            30,
+            -15
+          ]
+        },
+        {
+          "box_m": [
+            -15,
+            15,
+            30,
+            15
+          ]
+        }
+      ]
+    },
+    "interface_selectors": {},
+    "remaining_walls": {
+      "fluid": "cylinder"
+    },
+    "max_cells": 13000,
+    "max_size_m": 2.5,
+    "tolerance": 0.0005,
+    "min_sicn": 0.1,
+    "refinements": [
+      {
+        "box_m": [
+          -3,
+          -3,
+          17,
+          3
+        ],
+        "size_m": 0.55
+      },
+      {
+        "box_m": [
+          -1.5,
+          -1.6,
+          12,
+          1.6
+        ],
+        "size_m": 0.22
+      },
+      {
+        "box_m": [
+          -0.75,
+          -0.8,
+          7.5,
+          0.8
+        ],
+        "size_m": 0.075
+      },
+      {
+        "box_m": [
+          -0.66,
+          -0.65,
+          2,
+          0.65
+        ],
+        "size_m": 0.05
+      },
+      {
+        "box_m": [
+          -0.56,
+          -0.56,
+          0.59,
+          0.56
+        ],
+        "size_m": 0.02
+      }
+    ]
+  }
+}

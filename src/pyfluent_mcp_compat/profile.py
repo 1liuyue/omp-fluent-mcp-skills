@@ -373,6 +373,9 @@ def _receipts(lock, check, client):
             for key in ('receipt_sha256', 'physical_sha256')
         )):
             return 'operation_evidence_invalid', {}
+        if op in READBACKS and row.get('approval_method') == 'oob-cli' and any(
+                row.get(k) != MECHANICAL_MAX_VERDICT.value for k in ('case_verdict', 'flux_verdict')):
+            return 'operation_evidence_invalid', {}
         probes[dim, op] = row
     return 'binding_matched', probes
 

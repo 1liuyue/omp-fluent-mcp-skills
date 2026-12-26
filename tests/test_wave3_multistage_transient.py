@@ -1,10 +1,12 @@
 """Wave 3 tests: multistage steady->transient, shared expressions/sinusoidal BCs, transient runner, FFT/Strouhal, and conservation audit."""
 from __future__ import annotations
 
+from contextlib import contextmanager
 import json
 import math
 from pathlib import Path
 import tempfile
+from types import SimpleNamespace
 from typing import Any
 import unittest
 from unittest.mock import patch
@@ -197,14 +199,14 @@ class _FakeSession:
 
         outer = self
 
-        class _Transcript:
-            def start(self, *, file_name: str, write_to_stdout: bool = False) -> None:
+        class _File:
+            def start_transcript(self, *, file_name: str) -> None:
                 outer._transcript_path = Path(file_name)
 
-            def stop(self) -> None:
+            def stop_transcript(self) -> None:
                 outer._transcript_path = None
 
-        self.transcript = _Transcript()
+        self.settings.file = _File()
 
     def rp_vars(self, name: str) -> Any:
         if name == "flow-time":
@@ -341,6 +343,21 @@ class TestWave3MultistageTransient(unittest.TestCase):
         spec, _ = normalize_project(raw)
         self.assertEqual(spec["boundaries"]["outlet"]["gauge_pressure_pa"], "p_out_law")
         self.assertTrue(spec["named_expressions"]["p_out_law"]["definition"].startswith("(0.12*sin"))
+
+    def test_time_switch_restores_frozen_monitors_without_repairing_later_drift(self) -> None:
+        session = _FakeSession()
+        energy = SimpleNamespace(monitor=_FakeValueNode(False), check_convergence=_FakeValueNode(False),
+                                 absolute_criteria=_FakeValueNode(1e-3))
+        session.settings.solution.monitor = SimpleNamespace(residual=SimpleNamespace(equations={"energy": energy}))
+        settings = {"physics": {"time_mode": "steady"}, "residual_criteria": {"energy": 1e-6}}
+        params = {"time_mode": "transient", "equations": {}, "discretization": {}}
+        apply_stage(session, params, settings=settings)
+        self.assertIs(energy.monitor.get_state(), True)
+        self.assertIs(energy.check_convergence.get_state(), True)
+        self.assertEqual(energy.absolute_criteria.get_state(), 1e-6)
+        energy.absolute_criteria.set_state(1e-3)
+        apply_stage(session, params, settings=settings)
+        self.assertEqual(energy.absolute_criteria.get_state(), 1e-3)
 
     def test_shared_expression_and_stage_transition_adapters(self) -> None:
         session = _FakeSession(time_state="steady", p_out=-26648.475)
@@ -518,6 +535,16 @@ class TestWave3MultistageTransient(unittest.TestCase):
                 t = sess._flow_time
                 return {"lift_coeff": {"value": 0.25 * math.sin(2.0 * math.pi * 5.0 * t)}}
 
+            report_events = []
+
+            @contextmanager
+            def _reports(sess, cfg):
+                report_events.append(("start", len(checkpoints)))
+                try:
+                    yield lambda: {"inlet": {"mass_flow_kg_s": 0.5}, "outlet": {"mass_flow_kg_s": -0.5}}
+                finally:
+                    report_events.append(("stop", len(checkpoints)))
+
             guard = _FakeGuard(store)
             settings = {
                 "physics": {"time_mode": "transient", "energy": False},
@@ -526,7 +553,7 @@ class TestWave3MultistageTransient(unittest.TestCase):
             }
             params = {
                 "time_step_s": 0.01,
-                "num_time_steps": 20,
+                "num_time_steps": 40,
                 "max_iter_per_step": 10,
                 "batch_time_steps": 5,
                 "transient_monitor": {
@@ -544,8 +571,8 @@ class TestWave3MultistageTransient(unittest.TestCase):
             }
             with (
                 patch(
-                    "pyfluent_mcp_compat.backends.transient_runner.surface_fluxes",
-                    lambda sess, cfg: {"inlet": {"mass_flow_kg_s": 0.5}, "outlet": {"mass_flow_kg_s": -0.5}},
+                    "pyfluent_mcp_compat.backends.transient_runner.surface_reports",
+                    _reports,
                 ),
                 patch(
                     "pyfluent_mcp_compat.backends.transient_runner.evaluate_measurements",
@@ -558,10 +585,11 @@ class TestWave3MultistageTransient(unittest.TestCase):
             ):
                 res = run_transient_stage(_FakeBackend(), session, params, settings, 0, guard, {}, [], run_dir=run_dir, final=True)
 
-                self.assertEqual([c["time_step_count"] for c in session.dual_time_calls], [5, 5, 5, 5])
+                self.assertEqual([c["time_step_count"] for c in session.dual_time_calls], [5] * 8)
                 self.assertEqual(len(checkpoints), 3)
+                self.assertEqual(report_events, [(event, i) for i in range(4) for event in ("start", "stop")])
                 self.assertEqual(res["mode"], "transient")
-                self.assertEqual(res["steps_completed"], 20)
+                self.assertEqual(res["steps_completed"], 40)
                 self.assertIs(res["all_steps_converged"], True)
                 self.assertEqual(res["cfl_check"]["verdict"], Verdict.EVIDENCE_COMPLETE.value)
                 self.assertAlmostEqual(res["cfl_check"]["cfl"], 1.0)
@@ -569,18 +597,39 @@ class TestWave3MultistageTransient(unittest.TestCase):
                 th_file = run_dir / res["time_history_rel_path"]
                 self.assertTrue(th_file.is_file())
                 lines = [json.loads(ln) for ln in th_file.read_text(encoding="utf-8").splitlines() if ln.strip()]
-                self.assertEqual(len(lines), 4)
-                self.assertAlmostEqual(lines[-1]["flow_time_s"], 0.20, places=6)
+                self.assertEqual(len(lines), 8)
+                self.assertAlmostEqual(lines[-1]["flow_time_s"], 0.40, places=6)
 
                 server = OmpMcpServer(allowed_roots=[tmp_path])
                 mon = server.call_tool("solve_monitor", {"run_dir": str(run_dir)})
                 self.assertEqual(mon["status"], "ok")
-                self.assertEqual(mon["transient"]["sample_count"], 4)
-                self.assertAlmostEqual(mon["transient"]["latest"]["flow_time_s"], 0.20, places=6)
+                self.assertEqual(mon["transient"]["sample_count"], 8)
+                self.assertAlmostEqual(mon["transient"]["latest"]["flow_time_s"], 0.40, places=6)
 
                 bad_params = {**params, "transient_monitor": {**params["transient_monitor"], "max_cfl": 0.5}}
                 with self.assertRaisesRegex(ValueError, "cfl_budget_exceeded"):
                     run_transient_stage(_FakeBackend(), session, bad_params, settings, 1, guard, {}, [], run_dir=run_dir)
+
+                # A truncated SP0 batch can have the expected number of residual
+                # groups yet lack its final physical-time marker.
+                truncated = _FakeSession(time_state="unsteady-2nd-order")
+                stop = truncated.settings.file.stop_transcript
+
+                def close_truncated():
+                    path = truncated._transcript_path
+                    stop()
+                    path.write_text(
+                        "  iter  continuity  x-velocity  y-velocity  energy  time/iter\n"
+                        "  1  1.0e-05  2.0e-06  3.0e-06  1.0e-07  0:00:01  4\n",
+                        encoding="utf-8",
+                    )
+
+                truncated.settings.file.stop_transcript = close_truncated
+                incomplete = tmp_path / "incomplete"
+                one = dict(params, num_time_steps=1, batch_time_steps=1)
+                with self.assertRaisesRegex(ValueError, "incomplete_transient_transcript"):
+                    run_transient_stage(_FakeBackend(), truncated, one, settings, 0, guard, {}, [], run_dir=incomplete)
+                self.assertFalse((incomplete / "solve/time_history.jsonl").exists())
 
     def test_transient_conservation_audit_honest_unknown_and_closure(self) -> None:
         spec, _ = normalize_project(_base_v2_nozzle_spec())

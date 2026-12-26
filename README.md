@@ -40,6 +40,7 @@
 - `verified_live` 表示本机、该维度和对应 `qualification_key` 有匹配的实机回执。设置回读与守恒审计各自取证。
 - `declared_offline` 表示已实现，但缺少匹配的本机凭据。`unavailable` 表示当前不可用。
 - [运行时资格](src/pyfluent_mcp_compat/operation_qualification.py)可用 `omp-fluent profile qualify <run_dir>` 离线复核。添加 `--publish` 将核验结果写入与 `profile-lock.json` 哈希绑定的本机索引。用 `omp-fluent profile verify --require-operation 2:boundary_pressure_far_field` 检查单项资格。
+- 对已明确委托的 v2 运行，`profile qualify --delegated` 可复核带外 CLI 授权。它要求运行期间的 `solve` 和 `qualify` 记录、完整事务、冷重载、整案与通量双重 `EVIDENCE-COMPLETE`，按 `oob-cli` 留痕。该选项无法激活授权或签发 `Physical PASS`，也不适用于多区域或 UDF。
 
 ## 二、架构与安全底线
 
@@ -82,9 +83,11 @@ flowchart LR
 | --- | --- | --- |
 | [07 · Ahmed Body](demo/aero-compressible-transient/07-ahmed-body/README.md) | 官方半车 CAD，254,029 个单元，移动地面和车身多壁面测力 | $C_d=0.2852$，$C_l=0.2550$，质量相对误差 `4.90e-8` |
 | [08 · 跨声速外流](demo/aero-compressible-transient/08-external-compressible-flow/README.md) | 本机无法导入官方机翼 CAD，改用二维 NACA 0012，来流 Mach 数 0.8 | PBNS + SST 的激波位置 $x/c≈0.580$，质量相对误差 `1.36e-7`。DBNS + SA + FMG 的质量误差为 3.60%，守恒审计 `FAIL` |
-| [09 · 瞬态可压缩喷管](demo/aero-compressible-transient/09-transient-compressible-nozzle/README.md) | 官方 `nozzle.dsco`，稳态建场后施加正弦背压 | 已建网 16,088 个单元，最小正交质量 0.2850。求解证据待核验 |
+| [09 · 瞬态可压缩喷管](demo/aero-compressible-transient/09-transient-compressible-nozzle/README.md) | 官方 `nozzle.dsco`，稳态转正弦背压，附[能量差对照](demo/aero-compressible-transient/09-transient-compressible-nozzle/coupled/pressure-history.png)和[流场](demo/aero-compressible-transient/09-transient-compressible-nozzle/coupled/shock-evolution.png) | 压力基 Coupled 复测 100 步全部收敛，统一焓参考后峰值 3.297 W < 10 W，`EVIDENCE-COMPLETE`。原密度基瞬态有 28 步超限，保留 `FAIL` |
 
 07 和 08 的 PBNS 路线均通过冷重载与通量复核。历史 Run 缺少受监控的收敛记录，整案判定仍为 `UNKNOWN`。运行 `python demo/run_pyfluent_demos.py --offline` 可复核六个基础流程及三个新案例的规格编译。
+
+[二维圆柱绕流盲测](tests/fixtures/cylinder_re100/README.md)采用独立轻量网格。Re = 100 时，4,000 步均收敛，后 100 s 的升力时序给出 St = 0.16623，较 0.165 高 0.75%。原试验暴露两处通用日志问题，修复后复测，未满足首次零源码修改的要求。
 
 ### 科研出图样张
 
