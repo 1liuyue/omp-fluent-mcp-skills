@@ -227,7 +227,7 @@ _TIME_STEP_ONLY_RE = re.compile(r"^\s*(?:Updating solution at time level|Time st
 _CONVERGED_ITER_RE = re.compile(r"^\s*!\s*(\d+)\s+solution is converged", re.IGNORECASE)
 
 
-def parse_transient_trn(trn_path: str | Path) -> dict[str, Any]:
+def parse_transient_trn(trn_path: str | Path, *, max_iter_per_step: int | None = None) -> dict[str, Any]:
     """Dedicated parser for Fluent `dual_time_iterate` transcripts.
 
     Extracts per-time-step physical flow time (`Flow time = ...`), time-step index,
@@ -290,6 +290,7 @@ def parse_transient_trn(trn_path: str | Path) -> dict[str, Any]:
         return cur_step
 
     time_at_end = False
+    repeated_rows = 0
     with path.open("rb") as fh:
         for raw_bytes in fh:
             line = _decode_trn_line(raw_bytes).rstrip("\r\n")
@@ -373,6 +374,20 @@ def parse_transient_trn(trn_path: str | Path) -> dict[str, Any]:
                                 )
                                 non_finite_flag_count += 1
                         else:
+                            # SP0 echoes the previous final row at the next step's
+                            # full iteration budget, also at a transcript boundary.
+                            start = cur_step is None or not cur_step["inner_iterations"] or (
+                                time_at_end and cur_step["flow_time_s"] is not None
+                            )
+                            duplicate = last_coupled_residuals and iter_no == last_coupled_residuals["iter"]
+                            full_budget = (
+                                max_iter_per_step is not None and toks[-1].isdigit()
+                                and int(toks[-1]) == max_iter_per_step
+                            )
+                            if start and ((duplicate and vals == last_coupled_residuals["values"])
+                                          or (last_coupled_residuals is None and full_budget)):
+                                repeated_rows += 1
+                                continue
                             residual_row_count += 1
                             record = {"iter": iter_no, "columns": list(current_cols), "values": vals}
                             last_coupled_residuals = record
@@ -396,6 +411,7 @@ def parse_transient_trn(trn_path: str | Path) -> dict[str, Any]:
         "path": str(path),
         "residual_row_count": residual_row_count,
         "time_step_count": len(steps),
+        "repeated_initial_rows": repeated_rows,
         "flow_time_start_s": flow_times[0] if flow_times else None,
         "flow_time_end_s": flow_times[-1] if flow_times else None,
         "steps": steps,

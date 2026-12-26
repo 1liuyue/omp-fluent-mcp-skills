@@ -20,6 +20,12 @@ from .measurements import evaluate_measurements
 from .steady import surface_fluxes, verify_settings
 
 
+def _checkpoint_batches(total_steps: int, batch_steps: int) -> set[int]:
+    """Bound intermediate Case/Data pairs independently of sampling frequency."""
+    batches = (total_steps + batch_steps - 1) // batch_steps
+    return {i * batches // 4 for i in (1, 2, 3)} - {0}
+
+
 def _read_flow_time(session: Any, parsed: dict[str, Any]) -> float:
     if parsed.get("flow_time_end_s") is not None:
         ft = float(parsed["flow_time_end_s"])
@@ -141,6 +147,7 @@ def run_transient_stage(
     batch_steps = int(params.get("batch_time_steps") or tm.get("batch_time_steps") or total_steps)
     if batch_steps <= 0:
         raise ValueError("batch_time_steps must be positive")
+    checkpoint_batches = _checkpoint_batches(total_steps, batch_steps)
 
     base_dir = run_dir
     if base_dir is None and hasattr(guard, "store") and guard.store is not None:
@@ -207,7 +214,7 @@ def run_transient_stage(
             session.transcript.stop()
         elapsed_s = time.monotonic() - start_mono
 
-        parsed = parse_transient_trn(transcript)
+        parsed = parse_transient_trn(transcript, max_iter_per_step=max_iter_per_step)
         if parsed["fatal_signals"]:
             if "negative_cell_volume" in parsed["fatal_signals"]:
                 raise ValueError("negative_cell_volume")
@@ -272,6 +279,7 @@ def run_transient_stage(
             "inventory": _inventory(session, settings),
             "fluxes": fluxes,
             "inner_iterations": parsed["residual_row_count"],
+            "repeated_initial_rows": parsed["repeated_initial_rows"],
             "step_count": chunk,
             "steps_parsed": parsed["time_step_count"],
             "total_steps_completed": completed_steps,
@@ -295,7 +303,8 @@ def run_transient_stage(
         if hasattr(guard, "publish") and callable(guard.publish):
             guard.publish(record)
 
-        if remaining > 0 and not journal:
+        if remaining > 0 and not journal and batch_idx in checkpoint_batches:
+            guard()
             backend.checkpoint(f"{tx_tag}-transient-s{index}-b{batch_idx}")
 
     verify_settings(session, settings, methods, f"stage_{index}_end", final=final)

@@ -592,6 +592,10 @@ class PyFluentBackend:
                 history = self._explicit_work_dir / 'solve' / f'stage-{len(stages)}.trn'
                 if journal and not journal.tx_id:
                     journal.begin({'configure_stage':len(stages)})
+                if (not journal and stages and op.params.get('time_mode') == 'transient'
+                        and settings['physics']['time_mode'] == 'steady'):
+                    stages[-1]['handoff_checkpoint'] = self.checkpoint(f'{authorize_step.tx_id}-steady-handoff')
+                    authorize_step()
                 apply_stage(session, op.params, settings=settings, methods=methods)
                 last_stage = len(stages)+1 == plan.expected_readback['stages_verified']
                 verify_settings(session, settings, methods, f'stage_{len(stages)}_start', params=op.params, final=last_stage)

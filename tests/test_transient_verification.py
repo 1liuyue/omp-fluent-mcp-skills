@@ -9,7 +9,7 @@ import unittest
 from omp_platform.post.trn_parser import parse_transient_trn
 from omp_platform.tx.case_spec_ir import compile_transaction_plan
 from omp_platform.tx.simulation_spec import normalize_project
-from pyfluent_mcp_compat.backends.transient_runner import _inventory, _storage_rate
+from pyfluent_mcp_compat.backends.transient_runner import _checkpoint_batches, _inventory, _storage_rate
 from pyfluent_mcp_compat.backends.measurements import configure_measurements, evaluate_measurements
 
 
@@ -42,10 +42,20 @@ class Collection(dict):
 
 
 class TransientVerification(unittest.TestCase):
+    def test_sampling_and_intermediate_checkpoints_are_independent(self):
+        self.assertEqual(_checkpoint_batches(12000, 8), {375, 750, 1125})
+        self.assertEqual(_checkpoint_batches(100, 1), {25, 50, 75})
+        self.assertEqual(_checkpoint_batches(5, 5), set())
+        self.assertEqual(_checkpoint_batches(11, 5), {1, 2})
+
     def test_official_pressure_and_frozen_surfaces(self):
         raw = json.loads((NOZZLE / "spec.json").read_bytes())
         spec, _ = normalize_project(raw)
-        mesh = compile_transaction_plan(spec, {"build_mesh": True}, registered_source=spec["source"]["rel_path"])
+        cad, _ = normalize_project(json.loads((NOZZLE / "mesh_spec.json").read_bytes()))
+        mesh = compile_transaction_plan(cad, {"build_mesh": True}, registered_source=cad["source"]["rel_path"])
+        solve = compile_transaction_plan(spec, {"solve_spec": True}, registered_source=spec["source"]["rel_path"])
+        self.assertEqual(solve.expected_readback["boundary_zones"]["solid:1"], "wall")
+        self.assertEqual(solve.ops[1].params["conditions"]["solid:1"]["heat_flux_w_m2"], 0.)
         self.assertEqual(mesh.ops[0].op_type, "build_mesh")
         self.assertEqual(spec["physics"]["operating_pressure_pa"], 0.)
         self.assertEqual(spec["boundaries"]["outlet"]["gauge_pressure_pa"], 74666.3925)
@@ -98,6 +108,19 @@ class TransientVerification(unittest.TestCase):
             parsed = parse_transient_trn(path)
             self.assertEqual([s["inner_iterations"] for s in parsed["steps"]], [1, 1, 1])
             self.assertTrue(parsed["all_steps_converged"])
+
+    def test_sp0_reprints_last_residual_at_full_budget(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "continuation.trn"
+            path.write_text("".join(
+                "  iter continuity x-velocity y-velocity time/iter\n"
+                f" {i-1} 1e-3 1e-5 1e-6 0:00:01 1\n"
+                f" {i} 1e-3 1e-5 1e-6 0:00:01 0\n"
+                f"Flow time = {i * .1}s, time step = {i}\n" for i in (5, 6, 7)))
+            parsed = parse_transient_trn(path, max_iter_per_step=1)
+            self.assertEqual(parsed["repeated_initial_rows"], 3)
+            self.assertEqual(parsed["residual_row_count"], 3)
+            self.assertEqual(parsed["unconverged_steps"], [5, 6, 7])
 
     def test_storage_cannot_be_inferred_from_boundary_flux(self):
         settings = {"regions": ["gas"], "physics": {"energy": True}}

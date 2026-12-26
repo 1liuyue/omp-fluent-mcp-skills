@@ -1,0 +1,178 @@
+{
+  "schema_version": 2,
+  "project_slug": "pyfluent-09-transient-nozzle-mesh",
+  "title": "三维喷管 Watertight 建网",
+  "source": {
+    "kind": "cad",
+    "rel_path": "inputs/geometry/nozzle.dsco",
+    "sha256": "277bae408925049568617c0cc93e6a561c39063ffae172913f33d0cc3ef0aac3",
+    "dimension": 3,
+    "coord_unit": "m"
+  },
+  "mesh": {
+    "method": "fluent-watertight-polyhexcore",
+    "profile": "internal-steady-rans",
+    "workflow_type": "Watertight Geometry",
+    "max_cells": 800000,
+    "workflow_tasks": [
+      {
+        "task": "Import Geometry",
+        "args": {
+          "FileName": "$SOURCE_PATH"
+        }
+      },
+      {
+        "task": "Add Local Sizing"
+      },
+      {
+        "task": "Generate the Surface Mesh",
+        "args": {
+          "CFDSurfaceMeshControls": {
+            "MaxSize": 30,
+            "MinSize": 2,
+            "SizeFunctions": "Curvature"
+          }
+        }
+      },
+      {
+        "task": "Describe Geometry",
+        "args": {
+          "SetupType": "The geometry consists of only fluid regions with no voids",
+          "WallToInternal": "No",
+          "InvokeShareTopology": "No",
+          "Multizone": "No"
+        }
+      },
+      {
+        "task": "Update Boundaries",
+        "args": {
+          "BoundaryLabelList": [
+            "inlet"
+          ],
+          "BoundaryLabelTypeList": [
+            "pressure-inlet"
+          ],
+          "OldBoundaryLabelList": [
+            "inlet"
+          ],
+          "OldBoundaryLabelTypeList": [
+            "velocity-inlet"
+          ]
+        }
+      },
+      {
+        "task": "Update Regions"
+      },
+      {
+        "task": "Add Boundary Layers",
+        "add_child": true,
+        "child_name": "smooth-transition_1",
+        "child_args": {
+          "BLControlName": "smooth-transition_1",
+          "NumberOfLayers": 8,
+          "TransitionRatio": 0.35
+        }
+      },
+      {
+        "task": "Generate the Volume Mesh",
+        "args": {
+          "VolumeFill": "poly-hexcore",
+          "VolumeFillControls": {
+            "BufferLayers": 1,
+            "HexMaxCellLength": 20,
+            "HexMinCellLength": 5,
+            "PeelLayers": 0
+          },
+          "VolumeMeshPreferences": {
+            "Avoid1_8Transition": "yes",
+            "MergeBodyLabels": "yes",
+            "ShowVolumeMeshPreferences": true
+          }
+        },
+        "use_update_dict": true
+      }
+    ]
+  },
+  "physics": {
+    "time_mode": "steady",
+    "solver": "density-based-implicit",
+    "turbulence": "sst-k-omega",
+    "energy": true,
+    "compressible": true,
+    "operating_pressure_pa": 0.0
+  },
+  "materials": {
+    "air": {
+      "name": "air",
+      "density_law": "ideal-gas",
+      "molecular_weight_kg_kmol": 28.966,
+      "viscosity_pa_s": 1.7894e-05,
+      "specific_heat_j_kg_k": 1006.43,
+      "thermal_conductivity_w_m_k": 0.0242
+    }
+  },
+  "regions": {
+    "solid": "air"
+  },
+  "boundaries": {
+    "inlet": {
+      "kind": "pressure-inlet",
+      "zone": "inlet",
+      "total_pressure": {
+        "value": 91192.5,
+        "unit": "Pa",
+        "confirmed": true,
+        "origin": "PyFluent"
+      },
+      "supersonic_initial_gauge_pressure": {
+        "value": 74666.3925,
+        "unit": "Pa",
+        "confirmed": true,
+        "origin": "PyFluent"
+      },
+      "temperature_k": 300.0,
+      "turbulence_intensity": 0.015,
+      "viscosity_ratio": 10.0
+    },
+    "outlet": {
+      "kind": "pressure-outlet",
+      "zone": "outlet",
+      "gauge_pressure": {
+        "value": 74666.3925,
+        "unit": "Pa",
+        "confirmed": true,
+        "origin": "PyFluent"
+      },
+      "temperature_k": 300.0,
+      "turbulence_intensity": 0.015,
+      "viscosity_ratio": 10.0
+    },
+    "wall": {
+      "kind": "wall",
+      "zone": "walls",
+      "heat_flux_w_m2": 0.0
+    },
+    "symmetry": {
+      "kind": "symmetry",
+      "zone": "symmetry"
+    }
+  },
+  "characteristic_length": {
+    "value": 0.2,
+    "unit": "m",
+    "confirmed": true,
+    "origin": "PyFluent"
+  },
+  "acceptance": {
+    "mass_balance_rel_tol": 0.005,
+    "energy_balance_abs_tol_w": 10.0
+  },
+  "resources": {
+    "max_cores": 4,
+    "max_ram_gb": 16.0,
+    "max_wall_seconds": 7200,
+    "min_free_disk_gb": 8.0
+  },
+  "confirmed": true,
+  "origin": "PyFluent transient_compressible_nozzle_workflow.py, fixed mesh, SST and 300 K reference conditions"
+}
