@@ -70,7 +70,7 @@ $py = '.\.venv\Scripts\python.exe'
 <a id="mixing"></a>
 ## 静态高清图展示与诚实数据声明
 
-![双入口流道中心面和下游截面的质量分数，统一使用 0 到 1 的色标](../docs/assets/mixing-section.png)
+![汽车排气歧管容错建网实机复核图：x = 0.38 m 中心截面 100 步与 200 步速度模对比（600 dpi）](basic-flow-heat-mixing/06-exhaust-system-ftm/assets/x038_velocity_contour.png)
 
-- **诚实保真**：平滑云图仅用于视觉呈现，所有极值、通量守恒与截面均匀度均基于原始 CFF 面值/单元值计算；全部归档云图均为 600 dpi 无截断感知均匀色标，并通过像素与文本碰撞门禁。
-- **四工况共享色标样张**：见 [平滑矢量 PDF](../docs/assets/outlet-comparison.pdf) 与 [原始面值 PDF](../docs/assets/outlet-comparison-cell.pdf)，对应参数研究多工况对照（见 `03-parametric-static-mixer`）。
+- **诚实保真**：上图来自案例 `06-exhaust-system-ftm`（官方脏几何 `exhaust_system.fmd` 在本机 Fluent 24.2 SP0 完成 L2 容错建网 255,481 单元 → L3 三入口 `SST k-ω` 实机终解，600 dpi 无截断共享色标）；云图节点插值仅用于视觉呈现，截面峰值流速（`5.385 m/s` / `5.367 m/s`，对照官方 `5.38 m/s` 偏差 `+0.32% / −0.24%`）与通量守恒均严格基于原始三维 CFF 单元值计算，并通过像素与文本碰撞门禁。
+- **更多官方 600 dpi 实机复核图**：[01 · 混合弯管](basic-flow-heat-mixing/01-mixing-elbow/README.md) · [02 · 翅片管共轭传热](basic-flow-heat-mixing/02-conjugate-heat-transfer/README.md) · [03 · 静态混合器参数研究](basic-flow-heat-mixing/03-parametric-static-mixer/README.md) · [04 · 轴对称燃烧组分输运](basic-flow-heat-mixing/04-species-transport/README.md) · [05 · 催化转化器多孔介质](basic-flow-heat-mixing/05-catalytic-converter/README.md)。

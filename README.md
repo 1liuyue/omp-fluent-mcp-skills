@@ -68,9 +68,9 @@ flowchart LR
 <a id="figures"></a>
 ### 科研出图样张
 
-![四工况出口水质量分数同色标对比（180 mm 双栏，600 dpi）](docs/assets/outlet-comparison.png)
+![催化转化器 5 区多孔介质实机复核图：中心截面静压与速度模分布及 5 站位质量加权平均流速（600 dpi）](demo/basic-flow-heat-mixing/05-catalytic-converter/assets/catalytic_converter_official_flow.png)
 
-<sub><em>四工况出口 H₂O 质量分数同色标对比（双栏 180 mm，8 pt 嵌入字体，600 dpi）。云图平滑仅用于视觉呈现，极值、守恒与均匀度统计严格基于原始面值。<a href="docs/assets/outlet-comparison.pdf">矢量 PDF</a> · <a href="docs/assets/outlet-comparison-cell.pdf">原始面值对照 PDF</a> · <a href="docs/skills/journal-figure.md">了解 journal-figure 技能</a></em></sub>
+<sub><em>案例 05（官方 <code>catalytic_converter.dsco</code>）：L2 Watertight 建网（348,824 多面体单元，自动剔除 16 个外壳死区）→ L3 5 区串联多孔介质实机终解（600 dpi，无截断色标）。云图插值仅用于视觉呈现，压降 ΔP = 73.56 kPa 与各轴向站位质量加权平均流速均取自原始三维 CFF 单元值。<a href="demo/basic-flow-heat-mixing/05-catalytic-converter/README.md">查看案例详情</a> · <a href="demo/README.md">查看全部 6 个官方案例</a> · <a href="docs/skills/journal-figure.md">了解 journal-figure 技能</a></em></sub>
 
 ---
 
