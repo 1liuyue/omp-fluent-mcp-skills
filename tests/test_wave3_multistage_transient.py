@@ -5,6 +5,7 @@ import json
 import math
 from pathlib import Path
 import tempfile
+from types import SimpleNamespace
 from typing import Any
 import unittest
 from unittest.mock import patch
@@ -341,6 +342,21 @@ class TestWave3MultistageTransient(unittest.TestCase):
         spec, _ = normalize_project(raw)
         self.assertEqual(spec["boundaries"]["outlet"]["gauge_pressure_pa"], "p_out_law")
         self.assertTrue(spec["named_expressions"]["p_out_law"]["definition"].startswith("(0.12*sin"))
+
+    def test_time_switch_restores_frozen_monitors_without_repairing_later_drift(self) -> None:
+        session = _FakeSession()
+        energy = SimpleNamespace(monitor=_FakeValueNode(False), check_convergence=_FakeValueNode(False),
+                                 absolute_criteria=_FakeValueNode(1e-3))
+        session.settings.solution.monitor = SimpleNamespace(residual=SimpleNamespace(equations={"energy": energy}))
+        settings = {"physics": {"time_mode": "steady"}, "residual_criteria": {"energy": 1e-6}}
+        params = {"time_mode": "transient", "equations": {}, "discretization": {}}
+        apply_stage(session, params, settings=settings)
+        self.assertIs(energy.monitor.get_state(), True)
+        self.assertIs(energy.check_convergence.get_state(), True)
+        self.assertEqual(energy.absolute_criteria.get_state(), 1e-6)
+        energy.absolute_criteria.set_state(1e-3)
+        apply_stage(session, params, settings=settings)
+        self.assertEqual(energy.absolute_criteria.get_state(), 1e-3)
 
     def test_shared_expression_and_stage_transition_adapters(self) -> None:
         session = _FakeSession(time_state="steady", p_out=-26648.475)

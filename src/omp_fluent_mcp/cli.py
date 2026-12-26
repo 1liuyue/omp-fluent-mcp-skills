@@ -344,7 +344,7 @@ def main(argv: Sequence[str] | None = None) -> int:
                 return 0
             if args.prof_cmd == 'qualify':
                 from pyfluent_mcp_compat.operation_qualification import qualify_operations
-                _emit_json(qualify_operations(args.lock_path, args.runs, publish=args.publish))
+                _emit_json(qualify_operations(args.lock_path, args.runs, publish=args.publish, delegated=args.delegated))
                 return 0
             if args.prof_cmd == 'regress':
                 from pyfluent_mcp_compat.regional_qualification import regression

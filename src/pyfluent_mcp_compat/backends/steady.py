@@ -40,12 +40,16 @@ def numerics(session, params):
             _choice(ptm, params['pseudo_time_method'], True, 'pseudo_time_method')
         else:
             _setting(ptm, params['pseudo_time_method'], True, 'pseudo_time_method')
-    for name, criterion in params['residual_criteria'].items():
+    _apply_residual_criteria(sol, params['residual_criteria'])
+    return read_controls(session, basis)
+
+
+def _apply_residual_criteria(sol, criteria):
+    for name, criterion in criteria.items():
         eq = sol.monitor.residual.equations[name]
         _setting(eq.monitor, True, True, f'{name}.monitor')
         _setting(eq.check_convergence, True, True, f'{name}.check_convergence')
         _setting(eq.absolute_criteria, criterion, True, name)
-    return read_controls(session, basis)
 
 
 def verify_residual_basis(options, expected):
@@ -261,6 +265,9 @@ def apply_stage(session, params, *, settings=None, methods=None):
             time_node.set_state(target_fluent)
             after = time_node.get_state()
             _same('stage.time_mode', target_fluent, after)
+            # SP0 can reset equation thresholds when the time formulation changes.
+            if settings is not None and 'residual_criteria' in settings:
+                _apply_residual_criteria(sol, settings['residual_criteria'])
             stage_transitions.append(
                 {
                     'transition': 'steady_to_transient' if before == 'steady' and target_mode == 'transient' else 'time_mode_switch',

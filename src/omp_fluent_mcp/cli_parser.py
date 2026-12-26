@@ -235,6 +235,8 @@ def build_parser() -> argparse.ArgumentParser:
     qualify = prof_sub.add_parser('qualify', help='Replay individual solver operations against verified cold reloads.')
     qualify.add_argument('runs', type=Path, nargs='+', help='Explicit completed solver Runs.')
     qualify.add_argument('--publish', action='store_true', help='Write qualified observations to the host evidence index.')
+    qualify.add_argument('--delegated', action='store_true',
+                         help='Allow recorded noninteractive CLI grants for complete v2 solver evidence only.')
     qualify.add_argument('--lock-path', type=Path, default=Path('.omp/runtime/pyfluent-profiles/v242-sp0/profile-lock.json'))
     replay.add_argument('runs', type=Path, nargs='*', help='Explicit Run paths. Omit to recheck the published index.')
     replay.add_argument('--publish', action='store_true', help='Index only if every explicitly supplied Run passes.')

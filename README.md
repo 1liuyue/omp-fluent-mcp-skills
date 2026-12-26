@@ -40,6 +40,7 @@
 - `verified_live` 表示本机、该维度和对应 `qualification_key` 有匹配的实机回执。设置回读与守恒审计各自取证。
 - `declared_offline` 表示已实现，但缺少匹配的本机凭据。`unavailable` 表示当前不可用。
 - [运行时资格](src/pyfluent_mcp_compat/operation_qualification.py)可用 `omp-fluent profile qualify <run_dir>` 离线复核。添加 `--publish` 将核验结果写入与 `profile-lock.json` 哈希绑定的本机索引。用 `omp-fluent profile verify --require-operation 2:boundary_pressure_far_field` 检查单项资格。
+- 对已明确委托的 v2 运行，`profile qualify --delegated` 可复核带外 CLI 授权。它要求运行期间的 `solve` 和 `qualify` 记录、完整事务、冷重载、整案与通量双重 `EVIDENCE-COMPLETE`，按 `oob-cli` 留痕。该选项无法激活授权或签发 `Physical PASS`，也不适用于多区域或 UDF。
 
 ## 二、架构与安全底线
 

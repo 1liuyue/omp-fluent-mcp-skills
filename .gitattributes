@@ -18,6 +18,7 @@ docs/architecture/*.json text eol=lf
 **/expected-tools.json text eol=lf
 demo/**/*.json text eol=lf
 demo/**/*.csv text eol=lf
+tests/fixtures/**/*.csv text eol=lf
 benchmarks/**/*.json text eol=lf
 benchmarks/**/*.yaml text eol=lf
 benchmarks/**/*.yml text eol=lf

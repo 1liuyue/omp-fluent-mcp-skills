@@ -1,0 +1,138 @@
+{
+  "run_id": "w3-light-01",
+  "source": {
+    "tx_id": "tx-063ee9b5",
+    "recorded_utc": "2026-12-26T13:39:27Z",
+    "receipt_sha256": "cf6723b628abe0667439d129044f08cec04a71cd8f259f51671a517b2c6803e1",
+    "fields_rehashed": true
+  },
+  "solver": "Fluent 24.2 SP0 build 10192",
+  "pyfluent": "0.45.1",
+  "physical_sha256": "67d38ffb90c8b3acde4bc7e11163d43261600958f926f23b2ea5870e7ae029d1",
+  "mesh_sha256": "b872c4bc578b2dbf66017617cded49e7b1d6fc62bb542c283397c6ac97c381ca",
+  "cell_count": 11628,
+  "mesh_check_profile": "laminar-channel",
+  "mesh_handoff": "UNKNOWN",
+  "cas_sha256": "bab8113da0ae06b22e6e59da1eca4162f44cdac35bf973ecd7dc1eabbc015c75",
+  "dat_sha256": "8dcc74eac0f630044b0879534523ad53419623d593004942854f95ca60642d70",
+  "time_history_sha256": "ee13b12d7214230afdb267612af767d7b54a1feb9f6714d093fa6f982852934d",
+  "batches": 400,
+  "steps": 4000,
+  "time_step_s": 0.05,
+  "inner_iterations": 67043,
+  "all_steps_converged": true,
+  "ignored_repeated_rows": 3999,
+  "stats_window": {
+    "verdict": "EVIDENCE-COMPLETE",
+    "reason": "statistically_stationary",
+    "window_span_s": 100.0,
+    "active_samples": 201,
+    "metrics": {
+      "cd": {
+        "first_half_mean": 1.3387540278080663,
+        "second_half_mean": 1.3390768235718276,
+        "abs_drift": 0.0003227957637612633,
+        "tolerance": 0.02678153647143655,
+        "ok": true
+      },
+      "cl": {
+        "first_half_mean": -0.002563278731679731,
+        "second_half_mean": -0.010622384321432915,
+        "abs_drift": 0.008059105589753184,
+        "tolerance": 0.025,
+        "ok": true
+      },
+      "net_mass_flow_kg_s": {
+        "first_half_mean": -1.3252629540438932e-06,
+        "second_half_mean": -1.3172530706384577e-06,
+        "abs_drift": 8.00988340543542e-09,
+        "tolerance": 0.025,
+        "ok": true
+      }
+    }
+  },
+  "cl": {
+    "key": "cl",
+    "sample_count": 201,
+    "t_start_s": 100.0,
+    "t_end_s": 200.0,
+    "span_s": 100.0,
+    "time_mean": -0.006592831526556328,
+    "rms_fluctuation": 0.22654422496380325,
+    "min_val": -0.3235257903746668,
+    "max_val": 0.3191280191079597,
+    "peak_to_peak": 0.6426538094826264,
+    "dominant_freq_hz": 0.16623190276442845,
+    "dominant_amplitude": 0.2971739871262774,
+    "spectral_snr": 16799.18076683096,
+    "strouhal": 0.16623190276442845,
+    "verdict": "EVIDENCE-COMPLETE"
+  },
+  "cd_offline": {
+    "key": "cd",
+    "sample_count": 201,
+    "t_start_s": 100.0,
+    "t_end_s": 200.0,
+    "span_s": 100.0,
+    "time_mean": 1.3389154256899467,
+    "rms_fluctuation": 0.006356214238755413,
+    "min_val": 1.32966144479352,
+    "max_val": 1.348547460776627,
+    "peak_to_peak": 0.01888601598310702,
+    "dominant_freq_hz": 0.3309719143987614,
+    "dominant_amplitude": 0.00842821267487119,
+    "spectral_snr": 1163.6504229304417,
+    "strouhal": 0.3309719143987614,
+    "verdict": "EVIDENCE-COMPLETE"
+  },
+  "frequency_spacing_hz": 0.009950248756218905,
+  "fft_bin_peaks_hz": {
+    "cl": 0.1691542288557214,
+    "cd": 0.3283582089552239
+  },
+  "st_reference": 0.165,
+  "st_relative_difference": 0.007466077360172463,
+  "frequency_ratio_cd_cl": 1.9910252418140837,
+  "cl_rms_halves": [
+    0.22488233497743265,
+    0.22812284531047075
+  ],
+  "cl_rms_relative_difference": 0.014409803835251367,
+  "max_sampled_mass_relative_error": 1.036114479546768e-07,
+  "final_balance": {
+    "overall_verdict": "EVIDENCE-COMPLETE",
+    "reason": "transient_conservation_verified",
+    "basis": "transient_control_volume_storage_vs_boundary_transport",
+    "boundary_net_mass_kg_s": -2.0078120499533725e-06,
+    "storage_rate_kg_s": 0.0,
+    "reference_mass_flux_kg_s": 30.0,
+    "boundary_net_heat_w": null,
+    "storage_energy_rate_w": null,
+    "time_window_s": 0.5,
+    "matrix": [
+      {
+        "metric": "transient_mass_closure_rel_err",
+        "observed": 6.692706833177908e-08,
+        "tolerance": 0.001,
+        "verdict": "EVIDENCE-COMPLETE",
+        "boundary_net_mass_kg_s": -2.0078120499533725e-06,
+        "storage_rate_kg_s": 0.0,
+        "imbalance_kg_s": 2.0078120499533725e-06,
+        "basis": "dm_dt_equals_boundary_net_transport"
+      }
+    ],
+    "source": {
+      "tx_id": "tx-063ee9b5",
+      "recorded_utc": "2026-12-26T13:39:27Z",
+      "receipt_sha256": "cf6723b628abe0667439d129044f08cec04a71cd8f259f51671a517b2c6803e1",
+      "fields_rehashed": true
+    }
+  },
+  "solve_verdict": "EVIDENCE-COMPLETE",
+  "physical_pass_signed": false,
+  "artifacts_sha256": {
+    "force-spectrum.png": "63de670e37d7f97c9b713437662fe1967c71321c690ea5f6137586cacf5e6183",
+    "force-spectrum.pdf": "05a255bf5c0a266079258d6e01505f1c3430cb389db295f8d9cee465ac9ad5fb",
+    "force-history.csv": "76cc33cd4679cd03db133a46f841617e1a05258652b6923787897a501047ef17"
+  }
+}

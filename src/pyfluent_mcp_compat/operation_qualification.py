@@ -125,14 +125,17 @@ def _keys(spec, receipt, check):
     return sorted(verified & allowed)
 
 
-def _replay(store, binding):
+def _replay(store, binding, *, delegated=False):
     job = store.get_kv("solve_job") or {}
-    if job.get("state") != "completed" or not store.has_qualification_approval(job):
+    if job.get("state") != "completed":
+        raise ValueError("missing_independent_solve_qualification")
+    method = store.qualification_method(job)
+    if method not in ("oob-tty", "oob-hmac-token") and not (delegated and method == "oob-cli"):
         raise ValueError("missing_independent_solve_qualification")
     receipt, source = verified_solution(store, verify_fields=True)
     anchor = store.verify_spec_snapshot_integrity()
     spec = anchor["spec"]
-    if (not anchor["ok"] or not anchor["anchored"] or spec.get("schema_version") != 2
+    if (not anchor["ok"] or not anchor["anchored"] or spec.get("schema_version") != 2 or "udf" in spec
             or receipt.get("setup_verified") is not True):
         raise ValueError("verified_single_fluid_setup_required")
     tx = next(t for t in store.list_transactions() if t["tx_id"] == source["tx_id"])
@@ -158,17 +161,19 @@ def _replay(store, binding):
                    ("physics", "measurements", "resolved_entity_groups", "reference_values", "named_expressions"))):
         raise ValueError("frozen_setup_mismatch")
     check = evidence_check(store, spec)
+    if method == "oob-cli" and (legacy or check["verdict"] != _COMPLETE or check["balance"]["overall_verdict"] != _COMPLETE):
+        raise ValueError("delegated_qualification_requires_complete_solver_evidence")
     keys = _keys(spec, receipt, check)
     if not keys:
         raise ValueError("no_independent_operation_evidence")
     return dict(run_id=store.get_run_meta(flush_projections=False)["run_id"], tx_id=source["tx_id"],
-                dimension=dim, mode="solver", tested_utc=source["recorded_utc"], live_solve=True,
+                dimension=dim, mode="solver", tested_utc=source["recorded_utc"], live_solve=True, approval_method=method,
                 readback_verified=True, receipt_sha256=source["receipt_sha256"],
                 physical_sha256=anchor["physical_sha256"], case_verdict=check["verdict"],
                 flux_verdict=check["balance"]["overall_verdict"], operations=keys)
 
 
-def qualify_operations(lock: Path, runs: list[Path], *, publish=False):
+def qualify_operations(lock: Path, runs: list[Path], *, publish=False, delegated=False):
     """Publish only cold-read operations. Never promote a case verdict."""
     from .profile import _profile_inspection
     check, previous = _profile_inspection(lock, lock.with_name("expected-tools.json"))
@@ -176,10 +181,13 @@ def qualify_operations(lock: Path, runs: list[Path], *, publish=False):
             check["operation_evidence"]["reason"] not in ("binding_matched", "operation_evidence_missing")):
         raise ValueError("matching_host_profile_and_explicit_runs_required")
     binding = {k: check[k] for k in ("profile_sha256", "pyfluent_version", "build_id")}
-    results = [_replay(RunStore(path), binding) for path in runs]
+    results = [_replay(RunStore(path), binding, delegated=delegated) for path in runs]
     if publish:
         for result in results:
             for key in result["operations"]:
+                existing = previous.get((result["dimension"], key))
+                if existing and result["approval_method"] == "oob-cli" and existing.get("approval_method") != "oob-cli":
+                    continue
                 row = {k: v for k, v in result.items() if k != "operations"}
                 row["operation"] = key
                 previous[result["dimension"], key] = row
