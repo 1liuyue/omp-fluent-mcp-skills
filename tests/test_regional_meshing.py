@@ -7,6 +7,7 @@ import json
 from pathlib import Path
 import tempfile
 import unittest
+from unittest.mock import patch
 
 import numpy as np
 
@@ -16,6 +17,7 @@ from omp_platform.meshing.regional import prepare_regional_mesh
 from omp_platform.project import init_project, init_project_run, register_input_file, verify_inputs_integrity
 from omp_platform.store import RunStore, sha256_file
 from omp_platform.tx import compile_transaction_plan
+from pyfluent_mcp_compat.backends.pyfluent_backend import UnavailableFluentBackend
 from pyfluent_mcp_compat.server import OmpMcpServer
 
 
@@ -181,10 +183,18 @@ class RegionalMeshing(unittest.TestCase):
         self.assertAlmostEqual(result['regions']['foil']['volume_m3'],3.2e-7,delta=1e-16)
         check_export(self,child/result['mesh']['rel_path'],result)
         run = Path(init_project_run(child,decision='check automatic mesh',run_id='inspect')['run_dir'])
-        server = OmpMcpServer(allowed_roots=[child])
         args = dict(run_dir=str(run))
-        server.call_tool('set_workflow_phase',dict(args,layer='solve'))
-        preview = server.call_tool('cfd_transaction',dict(args,dry_run=True,patch={'solve_spec':True}))
+        request = dict(args, dry_run=True, patch={'solve_spec': True})
+        # Keep both checks independent of the developer's live SP0 profile.
+        unqualified = OmpMcpServer(allowed_roots=[child], backend=UnavailableFluentBackend())
+        unqualified.call_tool('set_workflow_phase', dict(args, layer='solve'))
+        with patch('pyfluent_mcp_compat.handlers_solve.DEFAULT_PROFILE', self.root/'missing-profile.json'):
+            blocked = unqualified.call_tool('cfd_transaction', request)
+        self.assertEqual(blocked['error_code'], 'operation_not_verified', blocked)
+        self.assertEqual(blocked['reason'], 'profile_lock_missing', blocked)
+        server = OmpMcpServer(allowed_roots=[child], backend_mode='fake')
+        server.call_tool('set_workflow_phase', dict(args, layer='solve'))
+        preview = server.call_tool('cfd_transaction', request)
         self.assertEqual(preview['status'],'preview',preview)
         store = RunStore(run)
         self.assertIsNone(store.get_active_grant())
