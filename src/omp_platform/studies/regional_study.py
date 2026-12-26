@@ -1,12 +1,13 @@
 """Cold-start v3 regional parameter study using independent project Run branches.
 
 Supports boundary/mass-flow/temperature/pressure conditions, source power density
-and thermal contact resistance. Never warm-starts across design points and never
+thermal contact resistance and MRF angular speed. Never warm-starts across design points and never
 writes into project.json after a point is materialized.
 """
 from __future__ import annotations
 
 import copy
+import hashlib
 import json
 import math
 from pathlib import Path
@@ -18,7 +19,7 @@ from ..project import init_project, init_project_run, register_input_file
 from ..security import atomic_write_text
 from ..store import RunStore, sha256_file
 from ..tx.simulation_spec import _Strict, normalize_project
-from ..tx.spec_compiler import prepare_spec_snapshot
+from .performance_curve import PerformanceCurve, curve_binding, curve_point, summarize_curve
 from ..tx.udf import source_definition
 
 FIELDS = {'velocity_m_s', 'mass_flow_kg_s', 'temperature_k', 'heat_flux_w_m2', 'gauge_pressure',
@@ -26,7 +27,7 @@ FIELDS = {'velocity_m_s', 'mass_flow_kg_s', 'temperature_k', 'heat_flux_w_m2', '
 
 
 class RegionalParameter(_Strict):
-    group: Literal['boundaries', 'sources', 'interfaces']
+    group: Literal['boundaries', 'sources', 'interfaces', 'mrf']
     role: str
     field: str
     minimum: float
@@ -34,7 +35,8 @@ class RegionalParameter(_Strict):
 
     @model_validator(mode='after')
     def bounds(self):
-        if self.field not in FIELDS or not math.isfinite(self.minimum) or not math.isfinite(self.maximum) or self.minimum > self.maximum:
+        allowed = {'omega_rad_s'} if self.group == 'mrf' else FIELDS
+        if self.field not in allowed or not math.isfinite(self.minimum) or not math.isfinite(self.maximum) or self.minimum > self.maximum:
             raise ValueError('Invalid regional parameter envelope: ' + self.field)
         return self
 
@@ -59,6 +61,7 @@ class RegionalStudyPlan(_Strict):
     name: str = Field(pattern='^[a-z][a-z0-9_-]{0,31}$')
     parameters: dict[str, RegionalParameter] = Field(min_length=1, max_length=16)
     points: list[RegionalPoint] = Field(min_length=2, max_length=256)
+    performance_curve: PerformanceCurve | None = None
     gci_metric: str | None = None
     gci_limit_pct: float = Field(default=5.0, gt=0)
 
@@ -81,20 +84,34 @@ def study_from_plan(project_dir, plan_path, *, register_deliver=False):
     targets = {point.name: [(p.group, p.role, p.field, point.values[key]) for key, p in plan.parameters.items()]
                for point in plan.points}
     # Verify baseline compatibility before any directory is written.
-    base_raw = json.loads((project / 'project.json').read_bytes())
+    baseline = (project / 'project.json').read_bytes()
+    base_raw = json.loads(baseline)
+    normalized = []
     original_udf = base_raw.get('udf')
     prepared = []
     for point in plan.points:
         out = copy.deepcopy(base_raw)
         out.pop('udf', None)
         for section, role, field, value in targets[point.name]:
-            if section == 'boundaries':
-                out[section][role][field] = dict(out[section][role][field], value=value) if field == 'gauge_pressure' else value
+            if section == 'mrf':
+                if not out['regions'].get(role, {}).get('mrf'):
+                    raise ValueError('missing MRF region: ' + role)
+                out['regions'][role]['mrf'][field] = value
+            elif section == 'boundaries':
+                if field == 'gauge_pressure':
+                    original = out[section][role][field]
+                    # Curve design tables always use Pa regardless of the baseline quantity unit.
+                    unit = 'Pa' if plan.performance_curve else original['unit']
+                    value = dict(original, unit=unit, value=value)
+                out[section][role][field] = value
             else:
                 out[section][role][field] = value
         out['project_slug'] = f'{plan.name}-{point.name}'
-        normalize_project(out)
+        effective, _ = normalize_project(out)
+        if plan.performance_curve:
+            normalized.append((point, effective))
         prepared.append((point, out))
+    binding = curve_binding(plan, hashlib.sha256(baseline).hexdigest(), normalized) if plan.performance_curve else None
     runs = []
     for point, out in prepared:
         name = f'{plan.name}-{point.name}'
@@ -128,10 +145,12 @@ def study_from_plan(project_dir, plan_path, *, register_deliver=False):
             study_meta['gci_limit_pct'] = plan.gci_limit_pct
         if point.mesh_derivation is not None:
             study_meta['mesh_derivation'] = point.mesh_derivation
+        if binding:
+            study_meta['performance_curve'] = binding
         store.set_kv('regional_study', study_meta)
         runs.append(dict(name=point.name, values=point.values, run_dir=str(run_dir), project_dir=str(folder),
                          run_id=run['run_meta']['run_id'], spec_sha256=store.verify_spec_snapshot_integrity()['spec_sha256']))
-    return dict(name=plan.name, runs=runs, requires_actions=sorted({'solve', 'qualify'} | ({'udf'} if 'udf' in base_raw else set())),
+    return dict(name=plan.name, runs=runs, **({'performance_curve': binding} if binding else {}), requires_actions=sorted({'solve', 'qualify'} | ({'udf'} if 'udf' in base_raw else set())),
                 unstarted=True)
 
 
@@ -156,16 +175,23 @@ def evaluate_study(runs, *, gci_metric: str | None = None, gci_limit_pct: float 
     mesh_samples: list[tuple[float, float, str, dict[str, Any]]] = []
     detected_gci_metric = gci_metric
     detected_gci_limit = gci_limit_pct
+    binding = None
     for item in runs:
         run = Path(item['run_dir'] if isinstance(item, dict) else item)
         store = RunStore(run)
         integrity = store.verify_spec_snapshot_integrity()
         if not integrity.get('ok'):
             raise ValueError(f"Frozen spec snapshot integrity check failed for {run}: {integrity.get('reason')}")
-        spec = json.loads((store.run_dir / 'input' / 'spec-snapshot.json').read_bytes())['spec']
+        if not integrity.get('anchored') or not integrity.get('spec'):
+            raise ValueError('unanchored study specification')
+        spec = integrity['spec']
         study = store.get_kv('regional_study')
         if not study:
             raise ValueError('Run is not a registered regional_study point')
+        if not rows:
+            binding = study.get('performance_curve')
+        elif binding != study.get('performance_curve'):
+            raise ValueError('cannot mix different performance_curve studies or baselines')
         if detected_gci_metric is None and study.get('gci_metric'):
             detected_gci_metric = str(study['gci_metric'])
         if detected_gci_limit is None and study.get('gci_limit_pct') is not None:
@@ -193,6 +219,12 @@ def evaluate_study(runs, *, gci_metric: str | None = None, gci_limit_pct: float 
             checks=checks,
             state='qualified' if evidence['verdict'] == 'EVIDENCE-COMPLETE' else 'unqualified',
         )
+        if binding:
+            point, reason = curve_point(binding, study, spec, evidence)
+            if point is None:
+                row.update(state='unqualified', curve_reason=reason)
+            else:
+                row['curve_point'] = point
         if h_eff is not None:
             row['characteristic_h_m'] = h_eff
         if study.get('mesh_derivation') is not None:
@@ -202,6 +234,9 @@ def evaluate_study(runs, *, gci_metric: str | None = None, gci_limit_pct: float 
             raw_metric = values[detected_gci_metric]
             if isinstance(raw_metric, (int, float)) and not isinstance(raw_metric, bool) and math.isfinite(float(raw_metric)):
                 mesh_samples.append((h_eff, float(raw_metric), study['name'], dict(study['values'])))
+    if binding:
+        curve = summarize_curve(binding, rows)
+        return dict(runs=rows, performance_curve=curve, all_qualified=curve['complete'])
     objectives = {name for r in rows for name, c in r['checks'].items() if c.get('ok')}
     frontier = []
     for candidate in rows:

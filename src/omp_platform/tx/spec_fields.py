@@ -92,7 +92,14 @@ class Source(_Strict):
         return source
 
 
+class SSTOptions(_Strict):
+    curvature_correction: bool
+    production_kato_launder: bool
+    production_limiter: bool
+
+
 class Physics(_Strict):
+    sst_options: SSTOptions | None = None
     time_mode: Literal['steady', 'transient']
     transient_formulation: Literal['first-order-implicit', 'second-order-implicit'] | None = None
     solver: Literal['pressure-based', 'density-based-implicit', 'density-based-explicit']
@@ -107,6 +114,8 @@ class Physics(_Strict):
 
     @model_validator(mode='after')
     def check_physics_modes(self) -> Self:
+        if self.sst_options and self.turbulence != 'sst-k-omega':
+            raise ValueError('sst_options requires sst-k-omega')
         if self.transient_formulation is not None and self.time_mode != 'transient':
             raise ValueError('transient_formulation requires time_mode="transient"')
         if self.solver.startswith('density-based') and not self.compressible:
@@ -256,11 +265,13 @@ class Stage(_Strict):
     monitor: Monitor | None = Field(default_factory=Monitor)
     transient_monitor: TransientMonitorSpec | None = None
     boundary_updates: dict[str, StageBoundaryUpdate] | None = None
-    discretization: dict[str, Literal['first-order-upwind', 'second-order-upwind', 'second-order']] = Field(default_factory=dict)
+    discretization: dict[str, Literal['first-order-upwind', 'second-order-upwind', 'second-order', 'presto!']] = Field(default_factory=dict)
     equations: dict[str, bool] = Field(default_factory=dict)
 
     @model_validator(mode='after')
     def check_stage_schedule(self) -> Self:
+        if any(scheme == 'presto!' and field != 'pressure' for field, scheme in self.discretization.items()):
+            raise ValueError('presto! applies only to pressure')
         transient_fields = (self.time_step_s, self.num_time_steps, self.max_iter_per_step)
         if any(v is not None for v in transient_fields):
             if not all(v is not None for v in transient_fields):

@@ -219,6 +219,8 @@ def audit_mesh_h5(
         # Check for unit metadata if caller did not explicitly verify it
         if coord_unit == "unknown":
             raw_unit = hf.attrs.get("coord_unit") or hf.attrs.get("length_unit")
+            if raw_unit is None and "meshes" in hf and list(hf["meshes"]) == ["1"]:
+                raw_unit = hf["meshes/1"].attrs.get("units")
             if isinstance(raw_unit, bytes):
                 raw_unit = raw_unit.decode("utf-8", errors="ignore")
             if raw_unit in {"m", "mm"}:

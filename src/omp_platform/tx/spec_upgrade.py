@@ -158,8 +158,8 @@ def upgrade_v2_to_v3(
     if src.get("title"):
         upgraded["title"] = src["title"]
     if src.get("solution") is not None:
-        if not physics.get("energy") or not upgraded["metrics"]:
-            raise ValueError("v2_upgrade_unsupported:regional_solve_requires_energy_and_metrics")
+        if not upgraded["metrics"]:
+            raise ValueError("v2_upgrade_unsupported:regional_solve_requires_metrics")
         sol = copy.deepcopy(src["solution"])
         if sol.get("initialization") == "resume" or sol.get("initial_relaxation"):
             raise ValueError("v2_upgrade_unsupported:regional_solve_requires_fresh_init")

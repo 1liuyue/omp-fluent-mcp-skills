@@ -22,6 +22,19 @@ def scale_mesh(session, dimension, factor):
     return scale
 
 
+def _mrf_vector(frame, vector, component, write, key):
+    # Fluent 24.2 exposes reference-frame components as a ListObject of value nodes.
+    native = getattr(frame, 'reference_frame_axis_' + component, None)
+    if native is not None:
+        if len(native) != 3:
+            raise ValueError(f'{key}: expected three components')
+        return [_setting(native[i].value, value, write, f'{key}[{i}]') for i, value in enumerate(vector)]
+    node = getattr(frame, 'rotation_axis_' + component)
+    if write:
+        node.set_state(vector)
+    return node.get_state()
+
+
 def _zone_settings(settings):
     """Expand a frozen single-material operation without mutating its preview."""
     if 'materials' in settings:
@@ -269,12 +282,9 @@ def configure_settings(session, settings, dimension, guard, *, write):
                 raise ValueError(f'{name}: missing native reference_frame settings node')
             observe(rf.frame_motion, True, name + '.mrf.enable')
             observe(rf.mrf_omega.value, float(mrf_cfg['omega_rad_s']), name + '.mrf.omega_rad_s')
-            for vec_key, attr in (('origin_m', 'rotation_axis_origin'), ('axis', 'rotation_axis_direction')):
+            for vec_key, component in (('origin_m', 'origin'), ('axis', 'direction')):
                 vec = [float(x) for x in mrf_cfg[vec_key]]
-                node = getattr(rf, attr)
-                if write:
-                    node.set_state(vec)
-                actual_v = node.get_state()
+                actual_v = _mrf_vector(rf, vec, component, write, f'{name}.mrf.{vec_key}')
                 if (not isinstance(actual_v, (list, tuple)) or len(actual_v) != 3
                         or any(not _same_float(a, b) for a, b in zip(actual_v, vec))):
                     raise ValueError(f'{name}.mrf.{vec_key} readback mismatch: expected {vec!r}, got {actual_v!r}')

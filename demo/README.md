@@ -4,6 +4,8 @@
 
 本目录按 Ansys PyFluent 官方示例分类体系组织，完整复用 **OMP Fluent L0–L5 分层 MCP、`CaseSpecIR` 冻结规格、带外授权审批、多证据收敛审计与 600 dpi 科研图件质检**。所有运行产物严格隔离在 `demo/.runs/`（`.gitignore`），绝不写入 `projects/`。
 
+[10 · 轴流风机性能曲线](rotating-machinery/10-axial-fan-performance-curve/README.md) 已完成五个工况的离线编译，SP0 实机验证待完成。
+
 > **想直接让 AI 带你跑通这些官方案例？** 请查看 [**PyFluent Demo 专属提示词库 →**](prompts/README.md)。
 
 ---

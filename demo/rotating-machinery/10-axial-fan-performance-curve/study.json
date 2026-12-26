@@ -1,0 +1,63 @@
+{
+  "name": "axial-fan",
+  "parameters": {
+    "backpressure": {
+      "group": "boundaries",
+      "role": "discharge",
+      "field": "gauge_pressure",
+      "minimum": 25,
+      "maximum": 200
+    },
+    "speed": {
+      "group": "mrf",
+      "role": "rotor",
+      "field": "omega_rad_s",
+      "minimum": 155.534,
+      "maximum": 155.534
+    }
+  },
+  "points": [
+    {
+      "name": "p25",
+      "values": {
+        "backpressure": 25,
+        "speed": 155.534
+      }
+    },
+    {
+      "name": "p50",
+      "values": {
+        "backpressure": 50,
+        "speed": 155.534
+      }
+    },
+    {
+      "name": "p125",
+      "values": {
+        "backpressure": 125,
+        "speed": 155.534
+      }
+    },
+    {
+      "name": "p150",
+      "values": {
+        "backpressure": 150,
+        "speed": 155.534
+      }
+    },
+    {
+      "name": "p200",
+      "values": {
+        "backpressure": 200,
+        "speed": 155.534
+      }
+    }
+  ],
+  "performance_curve": {
+    "rotor": "rotor",
+    "volume_flow": "inlet_flow",
+    "inlet_total_pressure": "inlet_total",
+    "outlet_static_pressure": "outlet_static",
+    "torque": "shaft_torque"
+  }
+}

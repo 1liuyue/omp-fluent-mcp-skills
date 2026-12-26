@@ -143,6 +143,7 @@ def configure_force_measurement(
 
 _SURFACE_FIELDS = {
     "pressure_pa": "pressure",
+    "total_pressure_pa": "total-pressure",
     "temperature_k": "temperature",
     "velocity_magnitude_m_s": "velocity-magnitude",
 }
@@ -174,6 +175,8 @@ def _configure_surface(session, name, entry, write):
     reduction = entry["reduction"]
     if field == "mass_flow_kg_s" and reduction == "integral":
         report_type = "surface-massflowrate"
+    elif field == "volume_flow_m3_s" and reduction == "integral":
+        report_type = "surface-volumeflowrate"
     elif field in _SURFACE_FIELDS and reduction in _SURFACE_REDUCTIONS:
         report_type = _SURFACE_REDUCTIONS[reduction]
     else:

@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import hashlib
+import math
 
 import h5py
 
@@ -108,6 +109,38 @@ def _bind_mesh(mesh, cells, faces, spans, count, settings, depth, initial):
     return walls
 
 
+def _same_bounds(actual, expected):
+    return bool(actual and expected and all(
+        len(actual[key]) == len(expected[key]) == 3
+        and all(math.isclose(a, b, rel_tol=1e-6, abs_tol=1e-10)
+                for a, b in zip(actual[key], expected[key], strict=True))
+        for key in ('min', 'max', 'extent')))
+
+
+def _ensure_si_mesh(session, load, before, guard):
+    # Some Fluent readers convert CFF units on import. Check the loaded case before scaling.
+    from omp_platform.meshing.h5_audit import audit_mesh_h5
+    from .shared_setup import scale_mesh
+    raw = audit_mesh_h5(load['source_path'])
+    if (raw['sha256'] != load['sha256'] or raw['coord_unit'] != 'mm' or not raw.get('bbox_m')
+            or load['verify_scale_to_m'] != .001 or raw['non_finite_coord_count']):
+        raise ValueError('regional_mesh_unit_or_digest_mismatch')
+    bounds = audit_mesh_h5(before)['bbox_raw']
+    applied = False
+    if not _same_bounds(bounds, raw['bbox_m']):
+        if not _same_bounds(bounds, raw['bbox_raw']):
+            raise ValueError('regional_import_scale_ambiguous')
+        guard()
+        scale_mesh(session, load['dimension'], load['verify_scale_to_m'])
+        guard()
+        before = before.with_name('scaled.cas.h5')
+        session.settings.file.write_case(file_name=str(before))
+        if not _same_bounds(audit_mesh_h5(before)['bbox_raw'], raw['bbox_m']):
+            raise ValueError('regional_scaled_bounds_mismatch')
+        applied = True
+    return before, dict(applied=applied, bbox_m=raw['bbox_m'], source_unit=raw['coord_unit'])
+
+
 def setup_case(session, plan, run, guard, native_check):
     source = plan.spec_ir.extras['source']
     base_settings = plan.ops[1].params
@@ -130,6 +163,8 @@ def setup_case(session, plan, run, guard, native_check):
             native_report_sha256=sha256_file(root/'native-quality.trn'), native_ranges_sha256=sha256_file(root/'ranges.json'))
         guard()
     session.settings.file.write_case(file_name=str(before))
+    if 'verify_scale_to_m' in plan.ops[0].params:
+        before, evidence['coordinate_scale'] = _ensure_si_mesh(session, plan.ops[0].params, before, guard)
     nonconformal = [(n, c) for n, c in sorted(base_settings['interfaces'].items())
                     if c['kind'] == 'thermal-contact' and c['connection'] == 'nonconformal']
     topology, interface_walls, _ = _topology(before, source, base_settings, initial=bool(nonconformal))
@@ -162,6 +197,10 @@ def setup_case(session, plan, run, guard, native_check):
     initial = _settings(session, settings, source['dimension'], guard, write=True)
     guard()
     session.settings.file.write_case(file_name=str(configured))
+    if 'coordinate_scale' in evidence:
+        from omp_platform.meshing.h5_audit import audit_mesh_h5
+        if not _same_bounds(audit_mesh_h5(configured)['bbox_raw'], evidence['coordinate_scale']['bbox_m']):
+            raise ValueError('regional_configured_bounds_mismatch')
     digest = sha256_file(configured)
     reloaded_topology, _, _ = _topology(configured, source, settings)
     if reloaded_topology != topology:

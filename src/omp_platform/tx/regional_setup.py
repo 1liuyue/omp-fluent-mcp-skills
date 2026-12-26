@@ -18,8 +18,11 @@ def setup_issues(spec):
 
     source = spec['source']
     has_cad_mesh = spec.get('mesh') is not None and source['kind'] == 'cad'
-    if not has_cad_mesh and (source['kind'] not in ('mesh', 'case') or source['coord_unit'] != 'm'):
-        reject('source', 'regional_mesh_required', 'Supply a registered SI Fluent mesh, or a CAD source with declarative mesh recipe')
+    mm_mesh = (source['kind'] == 'mesh' and source.get('rel_path', '').lower().endswith('.msh.h5')
+               and source['coord_unit'] == 'mm' and source.get('scale_factor') == .001)
+    if not has_cad_mesh and not mm_mesh and (source['kind'] not in ('mesh', 'case')
+                                            or source['coord_unit'] != 'm' or source.get('scale_factor') not in (None, 1.)):
+        reject('source', 'regional_mesh_required', 'Supply an SI Fluent mesh, a millimetre .msh.h5 with scale_factor=0.001, or CAD with mesh recipe')
     if 'udf' in spec:
         from .udf import validated_hooks
         validated_hooks(spec)
@@ -161,6 +164,11 @@ def regional_contract(spec):
                                           'interface_bindings', 'metrics', 'sources')}
     contract['tolerances'] = spec['tolerances'] if 'tolerances' in spec else spec['balance_limits']
     contract['dimension'] = spec['source']['dimension']
+    if not spec.get('physics', {}).get('energy', True):
+        contract['energy_enabled'] = False
+    monitored = {name: entry for name, entry in spec.get('measurements', {}).items() if 'absolute_tol' in entry}
+    if monitored:
+        contract['measurement_monitors'] = monitored
     if 'engineering' in spec:
         contract['engineering'] = spec['engineering']
     if spec['source'].get('integral_scale', 1.) != 1.:
@@ -193,6 +201,8 @@ def compile_setup(ir, patch, registered_source, areas):
         return CompiledTransactionPlan(ir, dict(patch), [PatchOp('build_mesh', 0, params)],
                                        {'input_sha256': source['sha256']}, pre, {})
     load = dict(source_path=registered_source, sha256=source['sha256'], dimension=source['dimension'])
+    if source['kind'] == 'mesh' and source['coord_unit'] == 'mm':
+        load['verify_scale_to_m'] = source['scale_factor']
     if spec.get('mesh_profile'):
         load['mesh_profile'] = spec['mesh_profile']
     cells, faces, interfaces = {}, {}, {}

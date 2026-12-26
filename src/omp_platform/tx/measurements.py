@@ -65,6 +65,8 @@ class MeasurementSpec(_Strict):
     # Surface / Volume fields
     field: Literal[
         "pressure_pa",
+        "total_pressure_pa",
+        "volume_flow_m3_s",
         "temperature_k",
         "velocity_magnitude_m_s",
         "mass_flow_kg_s",
@@ -116,6 +118,11 @@ class MeasurementSpec(_Strict):
                 raise ValueError(f"{self.kind} measurement requires both field and reduction")
             if self.quantity is not None or self.force_vector is not None or self.moment_center_m is not None:
                 raise ValueError(f"{self.kind} measurement forbids force/moment fields")
+            if self.field == "volume_flow_m3_s" and (self.kind != "surface" or self.reduction != "integral"):
+                raise ValueError("volume_flow_m3_s requires a surface integral")
+            if self.field == "total_pressure_pa" and (self.kind != "surface" or self.reduction not in (
+                    "area_average", "mass_weighted_average", "min", "max")):
+                raise ValueError("total_pressure_pa requires a supported surface reduction")
             if self.kind == "surface" and self.reduction in ("volume_average", "volume_integral"):
                 raise ValueError(f"surface measurement forbids volume reduction {self.reduction!r}")
             if self.kind == "volume" and self.reduction in ("area_average", "mass_weighted_average"):

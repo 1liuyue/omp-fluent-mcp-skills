@@ -9,7 +9,7 @@ from pydantic import Field, StringConstraints, model_validator
 from .entities import EntityGroupSpec
 from .expressions import NamedExpression
 from .measurements import MeasurementSpec, ReferenceValuesSpec
-from .spec_fields import Boundary, FigureStyle, MeshRecipe, Quantity, Resources, Solution, Source, Stage, _Strict
+from .spec_fields import Boundary, FigureStyle, MeshRecipe, Quantity, Resources, Solution, Source, SSTOptions, Stage, _Strict
 from .engineering import Engineering
 from .udf import CompiledSources
 from ..convergence.criteria import equations
@@ -151,6 +151,7 @@ class Metric(_Strict):
 
 
 class RegionalPhysics(_Strict):
+    sst_options: SSTOptions | None = None
     time_mode: Literal['steady']
     solver: Literal['pressure-based', 'conduction']
     energy: bool
@@ -161,6 +162,8 @@ class RegionalPhysics(_Strict):
 
     @model_validator(mode='after')
     def check_radiation(self):
+        if self.sst_options and self.turbulence != 'sst-k-omega':
+            raise ValueError('sst_options requires sst-k-omega')
         if self.radiation in ('p1', 'do') and not self.energy:
             raise ValueError('radiation model requires energy=true')
         return self
@@ -181,7 +184,7 @@ class BalanceLimits(_Strict):
 
 
 class RegionalStage(Stage):
-    relaxation: dict[Literal['pressure', 'mom'], Annotated[float, Field(gt=0, le=1)]] | None = None
+    relaxation: dict[Literal['pressure', 'mom', 'k', 'omega', 'epsilon', 'turb-viscosity'], Annotated[float, Field(gt=0, le=1)]] | None = None
 
     @model_validator(mode='after')
     def reject_transient_fields_in_steady_regional(self):
@@ -392,10 +395,15 @@ class RegionalSpec(_Strict):
             if bc.shear_stress_pa is not None:
                 if region.kind != 'fluid' or len(bc.shear_stress_pa) != self.source.dimension:
                     raise ValueError(f'{path}.shear_stress_pa: requires fluid wall and length matching source.dimension')
-            if bc.gauge_pressure is not None:
-                absolute = self.physics.operating_pressure_pa + conditions[role]['gauge_pressure_pa']
+            for field in ('gauge_pressure', 'total_pressure', 'supersonic_initial_gauge_pressure'):
+                if getattr(bc, field) is None:
+                    continue
+                value = conditions[role][field + '_pa']
+                if not isinstance(value, (int, float)):
+                    raise ValueError(f'{path}.{field}: regional steady pressure must be constant')
+                absolute = self.physics.operating_pressure_pa + value
                 if not math.isfinite(absolute) or absolute <= 0:
-                    raise ValueError(f'{path}.gauge_pressure: expected positive finite absolute pressure')
+                    raise ValueError(f'{path}.{field}: expected positive finite absolute pressure')
         return conditions
 
     def _check_solid_temperature_reference(self) -> None:
@@ -487,22 +495,38 @@ class RegionalSpec(_Strict):
         sol = self.solution
         if sol is None or sol.initialization == 'resume' or sol.initial_relaxation:
             raise ValueError('regional_solve requires a fresh standard or hybrid initialization')
-        if not self.physics.energy or not self.metrics:
-            raise ValueError('regional_solve requires energy and explicit engineering metrics')
+        monitors = {}
+        for name, entry in self.measurements.items():
+            if entry.absolute_tol is None and entry.relative_tol is None:
+                continue
+            if (entry.kind not in ('surface', 'force') or entry.per_zone
+                    or entry.absolute_tol is None or entry.relative_tol is None):
+                raise ValueError(f'measurements.{name}: provide both tolerances for a scalar surface or force report')
+            monitors[name] = dict(absolute_tol=entry.absolute_tol, relative_tol=entry.relative_tol)
+        if not self.metrics and not monitors:
+            raise ValueError('regional_solve requires explicit engineering metrics or monitored reports')
+        if not self.physics.energy and self.acceptance.mass_balance_rel_tol is None:
+            raise ValueError('isothermal regional_solve requires open-port mass balance')
         conduction = self.physics.solver == 'conduction'
         if conduction and (sol.coupling or sol.initialization != 'standard'):
             raise ValueError('solid conduction requires standard initialization and no pressure coupling')
-        names = ['energy'] if conduction else equations(self.source.dimension, self.physics.turbulence, True)
+        names = ['energy'] if conduction else equations(self.source.dimension, self.physics.turbulence, self.physics.energy)
         schemes = {}
         for stage in sol.stages:
             monitor = stage.monitor
             if not monitor or monitor.observables or monitor.recovery:
                 raise ValueError('regional stages require monitoring via metrics without recovery')
-            required = {'flow': not conduction, 'temperature': True}
+            required = {'flow': not conduction, 'temperature': self.physics.energy}
             if not stage.equations.items() <= required.items():
                 raise ValueError('regional stages cannot disable monitored equations or enable nonphysical equations')
-            if stage.relaxation is not None and (not stage.relaxation or conduction or sol.coupling != 'SIMPLE'):
-                raise ValueError('regional stage relaxation requires SIMPLE flow and nonempty settings')
+            if stage.relaxation is not None:
+                if not stage.relaxation or conduction or sol.coupling not in ('SIMPLE', 'SIMPLEC'):
+                    raise ValueError('regional stage relaxation requires segregated flow and nonempty settings')
+                allowed = {'pressure', 'mom'}
+                if self.physics.turbulence != 'laminar':
+                    allowed.update(('k', 'turb-viscosity', 'omega' if self.physics.turbulence == 'sst-k-omega' else 'epsilon'))
+                if not stage.relaxation.keys() <= allowed:
+                    raise ValueError('relaxation requires an active turbulence equation')
             schemes.update(stage.discretization)
         if 'first-order-upwind' in schemes.values():
             raise ValueError('regional final stage must restore second order')
@@ -511,6 +535,9 @@ class RegionalSpec(_Strict):
         if self.engineering:
             self.engineering.compile(targets)
             targets.update({k:v.model_dump(exclude_none=True) for k,v in self.engineering.derived.items()})
+        if monitors.keys() & targets.keys():
+            raise ValueError('monitored measurement conflicts with a regional metric')
+        targets.update(monitors)
         for stage in schedule['stages']:
             stage['monitor']['observables'] = targets
         return {'solution': schedule}

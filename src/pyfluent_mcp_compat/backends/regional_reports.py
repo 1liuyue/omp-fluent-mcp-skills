@@ -14,6 +14,7 @@ _VOLUME = {'min': 'volume-min', 'max': 'volume-max', 'volume_average': 'volume-a
 @contextmanager
 def regional_reports(session, contract):
     reports = session.settings.solution.report_definitions
+    energy = contract.get('energy_enabled', True)
     definitions = {}
     created = []
 
@@ -60,25 +61,27 @@ def regional_reports(session, contract):
         groups = dict(regions={}, interfaces={}, boundaries={})
         for role, zone in sorted(contract['region_bindings'].items()):
             row = {'volume_m3': define('volume', 'volume-zonevol', zone)}
-            for reduction, kind in _VOLUME.items():
-                row[reduction + '_k'] = define('volume', kind, zone, 'temperature')
+            if energy:
+                for reduction, kind in _VOLUME.items():
+                    row[reduction + '_k'] = define('volume', kind, zone, 'temperature')
             groups['regions'][role] = row
         for role, bc in sorted(contract['boundaries'].items()):
             if bc['kind'] == 'symmetry':
                 continue
             zone = contract['bindings'][role]['zone']
-            row = {'heat_rate_w': define('flux', 'flux-heattransfer', zone)}
+            row = {'heat_rate_w': define('flux', 'flux-heattransfer', zone)} if energy else {}
             if bc['kind'] != 'wall':
                 row['mass_flow_kg_s'] = define('surface', 'surface-massflowrate', zone)
-                row['temperature_k'] = define('surface', 'surface-massavg', zone, 'temperature')
+                if energy:
+                    row['temperature_k'] = define('surface', 'surface-massavg', zone, 'temperature')
             groups['boundaries'][zone] = row
-        continuity_ifaces: dict[str, tuple[str, str]] = {}
+        continuity_ifaces: dict[str, tuple[str, str | None]] = {}
         for role, binding in sorted(contract['interface_bindings'].items()):
             iface_meta = (contract.get('interfaces') or {}).get(role, {})
             if iface_meta.get('kind') == 'fluid-continuity':
                 z = binding['zone']
                 m_key = define('surface', 'surface-massflowrate', z)
-                h_key = define('surface', 'surface-massavg', z, 'enthalpy')
+                h_key = define('surface', 'surface-massavg', z, 'enthalpy') if energy else None
                 continuity_ifaces[role] = (m_key, h_key)
                 continue
             iw = (contract.get('interface_walls') or {}).get(role)
@@ -140,13 +143,16 @@ def regional_reports(session, contract):
                 # Default +1 assumes c0 == region_a (flow into c0 => positive mass/heat into region_a).
                 into_a_sign = int(continuity_signs.get(role, 1))
                 m_dot = values[m_key]
-                q_adv = m_dot * values[h_key]
-                result['interfaces'][role] = {
-                    'a': into_a_sign * q_adv,
-                    'b': -into_a_sign * q_adv,
+                pair = result['interfaces'][role] = {
                     'mass_a_kg_s': into_a_sign * m_dot,
                     'mass_b_kg_s': -into_a_sign * m_dot,
                 }
+                if h_key is not None:
+                    q_adv = into_a_sign * m_dot * values[h_key]
+                    pair.update(a=q_adv, b=-q_adv)
+            if contract.get('measurement_monitors'):
+                from .measurements import evaluate_measurements
+                result['measurements'] = evaluate_measurements(session, contract['measurement_monitors'])
             result['metrics'] = {k: sign * (values[key] - values[ref] if ref else values[key])
                                  for k, (key, ref, sign) in targets.items()}
             if integrals:

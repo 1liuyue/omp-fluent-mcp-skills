@@ -355,6 +355,12 @@ def thermal_balance(contract, sample, *, contact_temperatures=None, energy_enabl
         observed = {**observed, **derived}
         for key, (error, tolerance, unit) in checks.items():
             check('engineering:' + key, error, tolerance, unit)
+    monitors = contract.get('measurement_monitors', {})
+    reports = sample.get('measurements', {})
+    if reports.keys() != monitors.keys():
+        raise ValueError('regional_report_coverage')
+    if monitors:
+        observed = {**observed, **{name: number(reports[name], name) for name in monitors}}
     return dict(overall_verdict=(MECHANICAL_MAX_VERDICT if all(x['observed'] <= x['tolerance'] for x in matrix)
                                  else Verdict.FAIL).value, matrix=matrix, metrics=metrics,
                 basis='heat_into_region_positive' if energy_enabled else 'isothermal_mass_balance',
@@ -373,12 +379,14 @@ class RegionalConvergence:
                           for name, obs in contract['metrics'].items()})
         monitored.update({'target:' + name: (obs['absolute_tol'], obs['relative_tol'])
                           for name, obs in contract.get('engineering', {}).get('derived', {}).items()})
+        monitored.update({'target:' + name: (obs['absolute_tol'], obs['relative_tol'])
+                          for name, obs in contract.get('measurement_monitors', {}).items()})
         self.window = StabilityWindow(policy, monitored)
 
     def sample(self, residuals, fluxes, age_s, *, iteration):
         if not is_finite_number(age_s) or not 0 <= age_s <= self.policy['max_sample_age_s']:
             raise ValueError('missing_or_stale_residuals')
-        audit = thermal_balance(self.contract, fluxes)
+        audit = thermal_balance(self.contract, fluxes, energy_enabled=self.contract.get('energy_enabled', True))
         balances = {x['metric']: (x['observed'], x['tolerance']) for x in audit['matrix']}
         values = {'mass_flow:' + z: fluxes['boundaries'][z]['mass_flow_kg_s'] for z in self.ports}
         values.update({'target:' + k: v for k, v in audit['observables'].items()})

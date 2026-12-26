@@ -489,6 +489,15 @@ def evidence_check(store, spec):
         result['ports'] = ports
         if regional:
             result['thermal'] = external
+            monitored = {k: entry for k, entry in spec.get('measurements', {}).items() if 'absolute_tol' in entry}
+            if monitored:
+                final_reports = receipt['methods']['measurements']
+                for name, entry in monitored.items():
+                    observed, value = report['observables'][name], final_reports[name]
+                    if (not is_finite_number(value)
+                            or abs(observed - value) > entry['absolute_tol'] + entry['relative_tol'] * abs(observed)):
+                        raise ValueError('regional_reload_report_mismatch:' + name)
+                result['measurements'] = {k: final_reports[k] for k in monitored}
             result['regional'] = {k: report[k] for k in ('regions', 'source_power_w', 'regional_net_w',
                                                         'interfaces', 'global_net_w', 'observables')}
         elif spec['physics']['energy']:

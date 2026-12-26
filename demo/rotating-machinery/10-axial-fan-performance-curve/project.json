@@ -1,0 +1,219 @@
+{
+  "schema_version": 3,
+  "execution": "regional_solve",
+  "title": "Axial fan performance study",
+  "origin": "PyFluent axial fan workflow, independent monitored cold starts",
+  "confirmed": true,
+  "source": {
+    "kind": "mesh",
+    "rel_path": "inputs/geometry/axial_fan.msh.h5",
+    "sha256": "24d61debdd8501daf7546f7680e5bf95f2f1b1c18f01b1445df5b1ee56ff71d1",
+    "dimension": 3,
+    "cell_count": 56963,
+    "coord_unit": "mm",
+    "scale_factor": 0.001
+  },
+  "physics": {
+    "time_mode": "steady",
+    "solver": "pressure-based",
+    "turbulence": "sst-k-omega",
+    "energy": false,
+    "operating_pressure_pa": 101325,
+    "gravity_m_s2": [
+      -9.81,
+      0,
+      0
+    ],
+    "sst_options": {
+      "curvature_correction": true,
+      "production_kato_launder": true,
+      "production_limiter": true
+    }
+  },
+  "materials": {
+    "air": {
+      "kind": "fluid",
+      "name": "air",
+      "density_kg_m3": 1.225,
+      "viscosity_pa_s": 0.000017894
+    }
+  },
+  "regions": {
+    "upstream": {
+      "kind": "fluid",
+      "zone": "stationary-upwards",
+      "material": "air"
+    },
+    "downstream": {
+      "kind": "fluid",
+      "zone": "stationary-backwards",
+      "material": "air"
+    },
+    "rotor": {
+      "kind": "fluid",
+      "zone": "rotating-fan",
+      "material": "air",
+      "mrf": {
+        "omega_rad_s": 155.534,
+        "origin_m": [
+          0,
+          0,
+          0
+        ],
+        "axis": [
+          0,
+          1,
+          0
+        ]
+      }
+    }
+  },
+  "interfaces": {
+    "upstream_link": {
+      "kind": "fluid-continuity",
+      "region_a": "upstream",
+      "region_b": "rotor",
+      "zone": "interior-upwards-rotating"
+    },
+    "downstream_link": {
+      "kind": "fluid-continuity",
+      "region_a": "downstream",
+      "region_b": "rotor",
+      "zone": "interior-rotating-backwards"
+    }
+  },
+  "boundaries": {
+    "inlet": {
+      "kind": "pressure-inlet",
+      "region": "upstream",
+      "zone": "inlet",
+      "total_pressure": {
+        "value": 0,
+        "unit": "Pa",
+        "origin": "PyFluent axial fan example",
+        "confirmed": true
+      },
+      "turbulence_intensity": 0.05,
+      "viscosity_ratio": 10
+    },
+    "discharge": {
+      "kind": "pressure-outlet",
+      "region": "downstream",
+      "zone": "pressure-outlet",
+      "gauge_pressure": {
+        "value": 0,
+        "unit": "Pa",
+        "origin": "PyFluent axial fan example",
+        "confirmed": true
+      },
+      "turbulence_intensity": 0.05,
+      "viscosity_ratio": 10
+    },
+    "blades": {
+      "zone": "fan-walls",
+      "region": "rotor",
+      "kind": "wall"
+    },
+    "tip": {
+      "zone": "fan-tip-wall",
+      "region": "rotor",
+      "kind": "wall"
+    },
+    "front": {
+      "zone": "walls-domain-upwards",
+      "region": "upstream",
+      "kind": "wall"
+    },
+    "rear": {
+      "zone": "walls-domain-backwards",
+      "region": "downstream",
+      "kind": "wall"
+    },
+    "partition": {
+      "zone": "rotating-fan-stationary-upwards",
+      "region": "upstream",
+      "kind": "wall"
+    }
+  },
+  "characteristic_length": {
+    "value": 2400,
+    "unit": "mm",
+    "origin": "domain width from HDF5 bounds",
+    "confirmed": true
+  },
+  "solution": {
+    "initialization": "hybrid",
+    "coupling": "SIMPLEC",
+    "stages": [
+      {
+        "iterations": 2500,
+        "discretization": {
+          "mom": "second-order-upwind",
+          "k": "second-order-upwind",
+          "omega": "second-order-upwind",
+          "pressure": "presto!"
+        },
+        "monitor": {},
+        "relaxation": {
+          "pressure": 0.3,
+          "mom": 0.7,
+          "k": 0.6,
+          "omega": 0.6,
+          "turb-viscosity": 0.8
+        }
+      }
+    ]
+  },
+  "measurements": {
+    "inlet_flow": {
+      "kind": "surface",
+      "role": "inlet",
+      "field": "volume_flow_m3_s",
+      "reduction": "integral",
+      "absolute_tol": 0.000001,
+      "relative_tol": 0.001
+    },
+    "inlet_total": {
+      "kind": "surface",
+      "role": "inlet",
+      "field": "total_pressure_pa",
+      "reduction": "area_average",
+      "absolute_tol": 0.05,
+      "relative_tol": 0.001
+    },
+    "outlet_static": {
+      "kind": "surface",
+      "role": "discharge",
+      "field": "pressure_pa",
+      "reduction": "area_average",
+      "absolute_tol": 0.05,
+      "relative_tol": 0.001
+    },
+    "shaft_torque": {
+      "kind": "force",
+      "quantity": "moment",
+      "role": "blades",
+      "moment_center_m": [
+        0,
+        0,
+        0
+      ],
+      "moment_axis": [
+        0,
+        1,
+        0
+      ],
+      "absolute_tol": 0.001,
+      "relative_tol": 0.001
+    }
+  },
+  "acceptance": {
+    "mass_balance_rel_tol": 0.001
+  },
+  "resources": {
+    "max_cores": 4,
+    "max_ram_gb": 8,
+    "max_wall_seconds": 7200,
+    "min_free_disk_gb": 3
+  }
+}

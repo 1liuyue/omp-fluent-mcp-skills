@@ -52,6 +52,8 @@ def dispatch_extended_command(args: Any, emit_json: Callable[..., None]) -> int 
         try:
             if cmd == "regional-study":
                 if args.action == "prepare":
+                    if getattr(args, 'csv', False) or getattr(args, 'svg', False):
+                        raise ValueError('curve exports require regional-study evaluate')
                     if not args.plan:
                         raise ValueError("--plan required")
                     result = study_from_plan(args.project, args.plan)
@@ -59,6 +61,14 @@ def dispatch_extended_command(args: Any, emit_json: Callable[..., None]) -> int 
                     if not args.runs:
                         raise ValueError("--runs required")
                     result = evaluate_study(args.runs)
+                    if getattr(args, 'csv', False):
+                        from omp_platform.studies.performance_curve import curve_csv
+                        print(curve_csv(result.get('performance_curve')), end='')
+                        return 0
+                    if getattr(args, 'svg', False):
+                        from omp_platform.viz.performance_curve import curve_svg
+                        print(curve_svg(result.get('performance_curve')), end='')
+                        return 0
             elif cmd == "validate-study":
                 if args.project:
                     result = validate_registered(args.project, args.document, sha256=args.sha256, gci_limit_pct=args.gci_limit_pct)
@@ -83,6 +93,7 @@ def dispatch_extended_command(args: Any, emit_json: Callable[..., None]) -> int 
             if "status" in result
             else result.get("verdict") == MECHANICAL_MAX_VERDICT.value
             or result.get("all_qualified") is True
+            or (cmd == 'regional-study' and result.get('unstarted') is True)
             or result.get("published") is True
             or "files" in result
         )

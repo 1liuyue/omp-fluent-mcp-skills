@@ -73,6 +73,12 @@ def _flow_models(setup, physics, species, observe, *, mixture_material: str | No
     observe(visc.model, {'sst-k-omega': 'k-omega', 'k-epsilon-realizable': 'k-epsilon', 'spalart-allmaras': 'spalart-allmaras'}.get(model, model), 'turbulence')
     if model == 'sst-k-omega':
         observe(visc.k_omega_model, 'sst', 'k_omega_model')
+        if sst := physics.get('sst_options'):
+            options = visc.options
+            curvature = options.curvature_correction
+            observe(getattr(curvature, 'enabled', curvature), sst['curvature_correction'], 'sst.curvature_correction')
+            observe(options.production_kato_launder_enabled, sst['production_kato_launder'], 'sst.production_kato_launder')
+            observe(options.production_limiter.enabled, sst['production_limiter'], 'sst.production_limiter')
     elif model == 'k-epsilon-realizable':
         observe(visc.k_epsilon_model, 'realizable', 'k_epsilon_model')
         if physics.get('enhanced_wall'):
