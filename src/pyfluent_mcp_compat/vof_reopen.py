@@ -23,12 +23,12 @@ def _workspace(result):
     try:
         yield root
     finally:
-        for attempt in range(21):
+        for attempt in range(61):
             try:
                 shutil.rmtree(root)
             except OSError as exc:
-                if attempt < 20:
-                    time.sleep(.25)
+                if attempt < 60:
+                    time.sleep(.5)
                     continue
                 result.update(status='blocked', cleanup='incomplete', cleanup_error=type(exc).__name__)
             else:
@@ -56,7 +56,7 @@ def _readback(session, spec, saved, directory, result):
     result['cutoff'] = cutoff
     if hasattr(session.settings, 'results'):
         from .backends.vof_runtime import inspect_vof_runtime
-        result['vof_runtime'] = inspect_vof_runtime(session, directory)
+        result['vof_runtime'] = inspect_vof_runtime(session, directory, spec=spec)
         detailed = result['vof_runtime'].get('reported_limits')
         if detailed and cutoff['state'] in ('ambiguous_defaults', 'candidate_only', 'value_corroborated'):
             extra = compare_cutoff(native['controls'], cutoff['other_limits'], report=detailed)
@@ -74,16 +74,28 @@ def _readback(session, spec, saved, directory, result):
     if order['roles'] and set(order['roles'].values()) == set(saved['phase_domains']):
         order['case_groups'] = {role: 'phase-' + str(saved['phase_domains'][label]['domain_id'])
                                 for role, label in order['roles'].items()}
+    from .backends.vof_runtime import corroborate_materials
+    verified_by_fields = corroborate_materials(binding, saved, result.get('vof_runtime', {}))
+    result['zone_material_evidence'] = dict(settings_match=binding['material_names_match'],
+                                            named_phase_fields_match=verified_by_fields)
     hint = saved['phase_order'].get('residual_secondary')
     checks = dict(native_values=native['values_consistent'], saved_controls=not drift,
                   saved_residual=not hint or hint == order.get('residual_secondary'),
                   phase_order=order['matches_spec'] is True,
-                  zone_materials=binding['material_names_match'], vent_backflow=binding['backflow_matches'],
+                  zone_materials=binding['material_names_match'] or verified_by_fields,
+                  vent_backflow=binding['backflow_matches'],
                   cutoff_value=cutoff['state'] == 'value_corroborated',
                   saved_materials=saved['material_names_match'], steady=saved['steady'],
                   saved_zone_bindings=all(saved['saved_zones'][k] for k in (
                       'matches_spec', 'matches_domains', 'matches_regions')),
                   live_properties=binding['properties_match'], saved_properties=saved['phase_fields']['properties_match'])
+    # The named-field service, when present, must agree even with active Settings selectors.
+    if getattr(session, 'fields', None) is not None:
+        checks['named_phase_fields'] = verified_by_fields
+        runtime = result.get('vof_runtime', {})
+        checks['native_phase_closure'] = all(
+            runtime.get('native_fields:' + zone, {}).get('fraction_check', {}).get('within_tolerance') is True
+            for zone in spec['region_bindings'].values())
     mismatches = [key for key, ok in checks.items() if not ok]
     return dict(status='blocked' if mismatches else 'ok', mismatches=mismatches,
                 saved_control_drift=drift, counters_unchanged=True, live_observed=True)

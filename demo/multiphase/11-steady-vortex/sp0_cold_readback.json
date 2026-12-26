@@ -1,0 +1,651 @@
+{
+  "scope": "SP0 native mesh and read-only cold reopens of existing rotating diagnostic",
+  "qualified": false,
+  "live_iterations_requested": 0,
+  "static_pressure_patch_verified": false,
+  "spec_sha256": "781eef8c7cd74bf9b9b1cfa121b26ea185c327c3410ba3eba203c1ed13cf8c82",
+  "profile_sha256": "854be9e716048c6a8cdd1a014b8edd5e99aa8ddc5a4c4ad8859d5f7ac0fac2a3",
+  "source_sha256": "33a8aeac6ac2a897bc95b3a45fc2e5f0bf9a291d147eded97f7d66508046ab18",
+  "mesh_check": {
+    "sha256": "cfb1136d123b47627feffec7632f92bb9eb7becd896b9605792e39eafd965039",
+    "cores": 2,
+    "profile": "internal-steady-rans",
+    "metrics": {
+      "min_orthogonal_quality": 0.2019034493015817,
+      "max_aspect_ratio": 29.34784551697817,
+      "max_skewness": 1.305949887836983e-10,
+      "min_cell_volume": 4.135848e-12
+    },
+    "source_intact": true,
+    "overall_verdict": "EVIDENCE-COMPLETE"
+  },
+  "pairs": {
+    "preparation": {
+      "unverified": [
+        "cutoff_mapping",
+        "mesh_identity",
+        "patch_readback",
+        "solver_qualification"
+      ],
+      "status": "ok",
+      "parent_tx_id": "tx-ab365459",
+      "hashes": {
+        "case": "53b92e5fe3a9d4fbebccb7dd6c4dc1c8c73ca32abe20ebb934fc1becf9a4113b",
+        "data": "e7581250e5b904255c87fe53c7b7e10536015bde489a922b9dabd2ebf4a17a14"
+      },
+      "observed_at": "2026-12-27T01:18:36+08:00",
+      "receipt_sha256": "29187f25b25a4a92be2ec0eee3bfa579322c07b40f3b0c54eb50c2ccebaeec0b",
+      "counters": {
+        "iterations": 0,
+        "flow_time_s": 0
+      },
+      "counters_unchanged": true,
+      "solver_cores": 1,
+      "cleanup": "removed",
+      "session_exited": true,
+      "license_probe": "PROBE_PASS",
+      "product_version": "24.2.0",
+      "build_id": "10192",
+      "native_fields": {
+        "mrf": {
+          "cells": 150920,
+          "min_m": [
+            -0.06540236882432209,
+            -0.06557932418949287,
+            0.039733766009367094
+          ],
+          "max_m": [
+            0.06557100152728478,
+            0.06541650514323465,
+            0.08655309652887624
+          ],
+          "pressure_range_pa": [
+            0.0,
+            0.0
+          ],
+          "peak_speed_m_s": 1.651241299904487,
+          "peak_speed_location_m": [
+            -0.03897013910962782,
+            0.05289540504642309,
+            0.07645894244612014
+          ],
+          "pressure_at_peak_speed_pa": 0.0,
+          "fraction_check": {
+            "cells": 150920,
+            "max_abs_closure_error": 0.0,
+            "within_bounds": true,
+            "within_tolerance": true,
+            "fractions_at_peak_speed": {
+              "water": 1.0,
+              "air": 0.0
+            }
+          }
+        },
+        "tank": {
+          "cells": 183424,
+          "min_m": [
+            -0.09464913629526253,
+            -0.09465097572048636,
+            0.0002932825153712345
+          ],
+          "max_m": [
+            0.09465728923375963,
+            0.09464685389384346,
+            0.28982025795611466
+          ],
+          "pressure_range_pa": [
+            0.0,
+            0.0
+          ],
+          "peak_speed_m_s": 0.0,
+          "peak_speed_location_m": [
+            -0.09458910768470366,
+            -1.321678411221336e-06,
+            0.28910292986590097
+          ],
+          "pressure_at_peak_speed_pa": 0.0,
+          "fraction_check": {
+            "cells": 183424,
+            "max_abs_closure_error": 0.0,
+            "within_bounds": true,
+            "within_tolerance": true,
+            "fractions_at_peak_speed": {
+              "water": 0.0,
+              "air": 1.0
+            }
+          }
+        }
+      },
+      "zone_material_evidence": {
+        "settings_match": false,
+        "named_phase_fields_match": true
+      },
+      "active_phase_order": {
+        "primary": "water",
+        "secondary": "air"
+      },
+      "active_phase_domains": {
+        "air": {
+          "domain_id": 3,
+          "material": "air"
+        },
+        "water": {
+          "domain_id": 2,
+          "material": "water-liquid"
+        }
+      },
+      "saved_zone_materials": {
+        "mrf": {
+          "air": "air",
+          "water": "water-liquid"
+        },
+        "tank": {
+          "air": "air",
+          "water": "water-liquid"
+        }
+      },
+      "settings_materials": {
+        "mrf": {
+          "water": null,
+          "air": null
+        },
+        "tank": {
+          "water": null,
+          "air": null
+        }
+      },
+      "density_method": "minimum-phase-averaged",
+      "density_method_code": 0,
+      "operating_density_kg_m3": 1.225,
+      "gravity_m_s2": [
+        0,
+        0,
+        -9.81
+      ],
+      "cutoff_report": [
+        1e-06
+      ],
+      "saved_closure_max": 0.0,
+      "patch_variables": [],
+      "patch_domains": [
+        "mixture",
+        "air"
+      ],
+      "available_defaults": [
+        "air-mp",
+        "k",
+        "omega",
+        "pressure",
+        "x-velocity",
+        "y-velocity",
+        "z-velocity"
+      ],
+      "observed": {
+        "phase_fields:mrf:water": {
+          "SV_DENSITY": {
+            "cells": 150920,
+            "minimum": 998.2,
+            "maximum": 998.2
+          },
+          "SV_MU_LAM": {
+            "cells": 150920,
+            "minimum": 0.001003,
+            "maximum": 0.001003
+          },
+          "SV_VOF": {
+            "cells": 150920,
+            "minimum": 1.0,
+            "maximum": 1.0
+          }
+        },
+        "material_active:mrf:water": false,
+        "phase_fields:mrf:air": {
+          "SV_DENSITY": {
+            "cells": 150920,
+            "minimum": 1.225,
+            "maximum": 1.225
+          },
+          "SV_MU_LAM": {
+            "cells": 150920,
+            "minimum": 1.7894e-05,
+            "maximum": 1.7894e-05
+          },
+          "SV_VOF": {
+            "cells": 150920,
+            "minimum": 0.0,
+            "maximum": 0.0
+          }
+        },
+        "material_active:mrf:air": false,
+        "frame_motion:mrf": true,
+        "phase_fields:tank:water": {
+          "SV_DENSITY": {
+            "cells": 183424,
+            "minimum": 998.2,
+            "maximum": 998.2
+          },
+          "SV_MU_LAM": {
+            "cells": 183424,
+            "minimum": 0.001003,
+            "maximum": 0.001003
+          },
+          "SV_VOF": {
+            "cells": 183424,
+            "minimum": 0.0,
+            "maximum": 1.0
+          }
+        },
+        "material_active:tank:water": false,
+        "phase_fields:tank:air": {
+          "SV_DENSITY": {
+            "cells": 183424,
+            "minimum": 1.225,
+            "maximum": 1.225
+          },
+          "SV_MU_LAM": {
+            "cells": 183424,
+            "minimum": 1.7894e-05,
+            "maximum": 1.7894e-05
+          },
+          "SV_VOF": {
+            "cells": 183424,
+            "minimum": 0.0,
+            "maximum": 1.0
+          }
+        },
+        "material_active:tank:air": false,
+        "frame_motion:tank": false,
+        "wall_motion:wall_tank": "Stationary Wall",
+        "wall_motion:shaft_mrf": "Stationary Wall",
+        "wall_motion:shaft_tank": "Moving Wall",
+        "wall_motion:wall_impeller": "Stationary Wall"
+      },
+      "native_minus_cff_volume_m3": {
+        "air": 8.19424569864502e-10,
+        "water": -1.0784340113631496e-09
+      },
+      "max_abs_report_plus_cff_kg_s": 5.421010862427522e-20,
+      "prior_success_sha256": "b515200eb3b8fca840fa7ab8e6b4823328646b6a6bc3f84b6c1c10193135096f",
+      "existing_reports": {
+        "area_m2": 0.02850024507446031,
+        "position_m": {
+          "max": 0.1951613029667636,
+          "area_average": 0.1928008655149106,
+          "min": 0.1864794850948077
+        },
+        "phase_volume_m3": {
+          "rotor": {
+            "water": 0.0006331411718878164,
+            "air": 0.0
+          },
+          "vessel": {
+            "water": 0.004740042549216762,
+            "air": 0.0028054635569538713
+          }
+        },
+        "mass_flow_kg_s": {
+          "tank_top": {
+            "mixture": 0.0,
+            "water": 0.0,
+            "air": 0.0
+          },
+          "mrf-tank": {
+            "mixture": -0.0002439417774428477,
+            "water": -0.0002439417774428477,
+            "air": 0.0
+          }
+        }
+      },
+      "max_abs_change_from_original_reloaded": {
+        "area_m2": 2.17339687913487e-11,
+        "position_m": 2.506994611906066e-12,
+        "phase_volume_m3": 4.926614671774132e-16,
+        "mass_flow_kg_s": 0.0
+      },
+      "phase_volume_totals_m3": {
+        "water": 0.005373183721104579,
+        "air": 0.0028054635569538713
+      },
+      "viscosity_limit": 100000.0,
+      "local_turbulence": false
+    },
+    "batch": {
+      "unverified": [
+        "cutoff_mapping",
+        "mesh_identity",
+        "patch_readback",
+        "solver_qualification"
+      ],
+      "status": "ok",
+      "parent_tx_id": "tx-1d1c78df",
+      "hashes": {
+        "case": "727e50a38627c7f556b835175c9fc3b21bc8442da0f1b745b5ec197b99d4eaa1",
+        "data": "6acc93d837b749c9ca420b573c9c05a2a31539bcd4f8b15aa8f11296e0b565a0"
+      },
+      "observed_at": "2026-12-27T01:21:45+08:00",
+      "receipt_sha256": "c2f3db87201a75a4931c39888a79d77cbe07b1964f94474056cee31acaa6b0f5",
+      "counters": {
+        "iterations": 10,
+        "flow_time_s": 0
+      },
+      "counters_unchanged": true,
+      "solver_cores": 1,
+      "cleanup": "removed",
+      "session_exited": true,
+      "license_probe": "PROBE_PASS",
+      "product_version": "24.2.0",
+      "build_id": "10192",
+      "native_fields": {
+        "mrf": {
+          "cells": 150920,
+          "min_m": [
+            -0.06540236882432209,
+            -0.06557932418949287,
+            0.039733766009367094
+          ],
+          "max_m": [
+            0.06557100152728478,
+            0.06541650514323465,
+            0.08655309652887624
+          ],
+          "pressure_range_pa": [
+            4627765.6422658805,
+            5694158.409074461
+          ],
+          "peak_speed_m_s": 33.9962731194604,
+          "peak_speed_location_m": [
+            0.005699450298001462,
+            -0.06265985478004985,
+            0.08600684105386402
+          ],
+          "pressure_at_peak_speed_pa": 5661259.854938964,
+          "fraction_check": {
+            "cells": 150920,
+            "max_abs_closure_error": 0.0,
+            "within_bounds": true,
+            "within_tolerance": true,
+            "fractions_at_peak_speed": {
+              "water": 1.0,
+              "air": 0.0
+            }
+          }
+        },
+        "tank": {
+          "cells": 183424,
+          "min_m": [
+            -0.09464913629526253,
+            -0.09465097572048636,
+            0.0002932825153712345
+          ],
+          "max_m": [
+            0.09465728923375963,
+            0.09464685389384346,
+            0.28982025795611466
+          ],
+          "pressure_range_pa": [
+            -68143538.07268372,
+            273343737.9733933
+          ],
+          "peak_speed_m_s": 8269.655178274606,
+          "peak_speed_location_m": [
+            -0.08909377229409751,
+            -0.03176459290456954,
+            0.17228075344166613
+          ],
+          "pressure_at_peak_speed_pa": -3892506.2932246476,
+          "fraction_check": {
+            "cells": 183424,
+            "max_abs_closure_error": 0.0,
+            "within_bounds": true,
+            "within_tolerance": true,
+            "fractions_at_peak_speed": {
+              "water": 0.0017493665038329498,
+              "air": 0.998250633496167
+            }
+          }
+        }
+      },
+      "zone_material_evidence": {
+        "settings_match": false,
+        "named_phase_fields_match": true
+      },
+      "active_phase_order": {
+        "primary": "water",
+        "secondary": "air"
+      },
+      "active_phase_domains": {
+        "air": {
+          "domain_id": 3,
+          "material": "air"
+        },
+        "water": {
+          "domain_id": 2,
+          "material": "water-liquid"
+        }
+      },
+      "saved_zone_materials": {
+        "mrf": {
+          "air": "air",
+          "water": "water-liquid"
+        },
+        "tank": {
+          "air": "air",
+          "water": "water-liquid"
+        }
+      },
+      "settings_materials": {
+        "mrf": {
+          "water": null,
+          "air": null
+        },
+        "tank": {
+          "water": null,
+          "air": null
+        }
+      },
+      "density_method": "minimum-phase-averaged",
+      "density_method_code": 0,
+      "operating_density_kg_m3": 1.225,
+      "gravity_m_s2": [
+        0,
+        0,
+        -9.81
+      ],
+      "cutoff_report": [
+        1e-06
+      ],
+      "saved_closure_max": 0.0,
+      "patch_variables": [],
+      "patch_domains": [
+        "mixture",
+        "air"
+      ],
+      "available_defaults": [
+        "air-mp",
+        "k",
+        "omega",
+        "pressure",
+        "x-velocity",
+        "y-velocity",
+        "z-velocity"
+      ],
+      "observed": {
+        "phase_fields:mrf:water": {
+          "SV_DENSITY": {
+            "cells": 150920,
+            "minimum": 998.2,
+            "maximum": 998.2
+          },
+          "SV_MU_LAM": {
+            "cells": 150920,
+            "minimum": 0.001003,
+            "maximum": 0.001003
+          },
+          "SV_VOF": {
+            "cells": 150920,
+            "minimum": 1.0,
+            "maximum": 1.0
+          }
+        },
+        "material_active:mrf:water": false,
+        "phase_fields:mrf:air": {
+          "SV_DENSITY": {
+            "cells": 150920,
+            "minimum": 1.225,
+            "maximum": 1.225
+          },
+          "SV_MU_LAM": {
+            "cells": 150920,
+            "minimum": 1.7894e-05,
+            "maximum": 1.7894e-05
+          },
+          "SV_VOF": {
+            "cells": 150920,
+            "minimum": 0.0,
+            "maximum": 0.0
+          }
+        },
+        "material_active:mrf:air": false,
+        "frame_motion:mrf": true,
+        "phase_fields:tank:water": {
+          "SV_DENSITY": {
+            "cells": 183424,
+            "minimum": 998.2,
+            "maximum": 998.2
+          },
+          "SV_MU_LAM": {
+            "cells": 183424,
+            "minimum": 0.001003,
+            "maximum": 0.001003
+          },
+          "SV_VOF": {
+            "cells": 183424,
+            "minimum": 0.0,
+            "maximum": 1.0
+          }
+        },
+        "material_active:tank:water": false,
+        "phase_fields:tank:air": {
+          "SV_DENSITY": {
+            "cells": 183424,
+            "minimum": 1.225,
+            "maximum": 1.225
+          },
+          "SV_MU_LAM": {
+            "cells": 183424,
+            "minimum": 1.7894e-05,
+            "maximum": 1.7894e-05
+          },
+          "SV_VOF": {
+            "cells": 183424,
+            "minimum": 0.0,
+            "maximum": 1.0
+          }
+        },
+        "material_active:tank:air": false,
+        "frame_motion:tank": false,
+        "wall_motion:wall_tank": "Stationary Wall",
+        "wall_motion:shaft_mrf": "Stationary Wall",
+        "wall_motion:shaft_tank": "Moving Wall",
+        "wall_motion:wall_impeller": "Stationary Wall"
+      },
+      "native_minus_cff_volume_m3": {
+        "air": 1.5186947446149679e-09,
+        "water": -1.7777044107603057e-09
+      },
+      "max_abs_report_plus_cff_kg_s": 9.947598300641403e-14,
+      "prior_success_sha256": "f73feda6b46cbaf8047572bc43de3cd9997548f8d9e0b9d60d633ca7254d66aa",
+      "existing_reports": {
+        "area_m2": 0.05295257726251684,
+        "position_m": {
+          "max": 0.2324190095885729,
+          "area_average": 0.1991501982864427,
+          "min": 0.1603334988456384
+        },
+        "phase_volume_m3": {
+          "rotor": {
+            "water": 0.0006331411718878164,
+            "air": 0.0
+          },
+          "vessel": {
+            "water": 0.00506404501960398,
+            "air": 0.0024814610865664137
+          }
+        },
+        "mass_flow_kg_s": {
+          "tank_top": {
+            "mixture": 0.1861874833307513,
+            "water": -0.02326831295442041,
+            "air": 0.2094557962851717
+          },
+          "mrf-tank": {
+            "mixture": 79.81824471801704,
+            "water": 79.81824471801704,
+            "air": 0.0
+          }
+        }
+      },
+      "max_abs_change_from_original_reloaded": {
+        "area_m2": 5.4247237320226294e-08,
+        "position_m": 9.69080379831233e-09,
+        "phase_volume_m3": 1.3129688308799459e-16,
+        "mass_flow_kg_s": 8.526512829121202e-14
+      },
+      "phase_volume_totals_m3": {
+        "water": 0.005697186191491797,
+        "air": 0.0024814610865664137
+      },
+      "viscosity_limit": 100000.0,
+      "local_turbulence": false
+    }
+  },
+  "hypothetical_hydrostatic_reference": {
+    "min_native_coordinate_m": 0.0002932825153712345,
+    "predicted_peak_pa": 1855.393304256173,
+    "reconstructed_peak_pa": 1855.3930669422068,
+    "absolute_difference_pa": 0.0002373139661813184,
+    "pressure_written": false
+  },
+  "diagnostic_note": "Only the mesh and the existing rotating Case/Data pairs were inspected. No stationary field was written or advanced. Native phase closure is checked pointwise. Saved CFF closure is recorded independently. The cutoff report verifies the current value only.",
+  "cleanup_recheck_sha256": "f5fe5e1638e2e74b1c8e12f8e2bd9c011b17bf70f10d7ce6265a4d3d18e34ac4",
+  "first_attempts": [
+    {
+      "scope": "preparation",
+      "status": "blocked",
+      "mismatches": [
+        "zone_materials"
+      ],
+      "session_exited": true,
+      "cleanup": "incomplete",
+      "cleanup_error": "PermissionError",
+      "receipt_sha256": "59d7b6dabef8ebb04f2af1c7ebb3926d2a63a71687f21464c1938f4696174434",
+      "cleanup_recheck": {
+        "absent": true,
+        "checked_at": "2026-12-27T01:19:44+08:00"
+      },
+      "resolution": "Deferred cleanup verified. Repeated in an independent session."
+    },
+    {
+      "scope": "batch",
+      "status": "blocked",
+      "mismatches": [
+        "zone_materials"
+      ],
+      "session_exited": true,
+      "cleanup": "incomplete",
+      "cleanup_error": "PermissionError",
+      "receipt_sha256": "2c67b7aceeccc97a144827b88bd7121aa848213983f3428b3c85b7403d099836",
+      "cleanup_recheck": {
+        "absent": true,
+        "checked_at": "2026-12-27T01:19:44+08:00"
+      },
+      "resolution": "Deferred cleanup verified. Repeated in an independent session."
+    }
+  ],
+  "phase_inventory_change_relative": {
+    "water": 0.06029990545728303,
+    "air": -0.1154898161426322
+  },
+  "phase_volume_rel_tol": 0.005,
+  "phase_inventory_within_tolerance": false
+}

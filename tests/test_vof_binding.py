@@ -26,6 +26,101 @@ class Binding(unittest.TestCase):
         self.activity = dict(air=True, water=False)
         self.controls = compare_controls(self.vof, 'vof', native_values())['controls']
 
+    def test_inactive_zone_materials_require_complete_independent_fields(self):
+        from copy import deepcopy
+        from pyfluent_mcp_compat.backends.vof_runtime import corroborate_materials
+        cfg = self.spec['materials']
+        names = {phase: fluid['name'] for phase, fluid in cfg.items()}
+        domains = {p: dict(material=n, domain_id=i) for i, (p, n) in enumerate(names.items(), 2)}
+        zones = dict(complete=True, matches_spec=True, matches_regions=True, matches_domains=True,
+                     materials={'zone': names})
+        saved = dict(saved_zones=zones, phase_domains=domains, material_names_match=True,
+                     phase_fields=dict(cells=4, properties_match=True))
+        binding = dict(phase_materials={'zone': dict.fromkeys(cfg)}, order=dict(matches_spec=True),
+                       properties_match=True, properties={})
+        runtime = {'native_fields:zone': dict(cells=4), 'phase_domains': deepcopy(domains)}
+        for phase, mat in cfg.items():
+            binding['properties'][phase] = {}
+            sample = {}
+            for key, prop in [('SV_DENSITY', 'density_kg_m3'), ('SV_MU_LAM', 'viscosity_pa_s')]:
+                sample[key] = dict(cells=4, minimum=mat[prop], maximum=mat[prop])
+                binding['properties'][phase][prop] = dict(expected=mat[prop])
+            runtime[f'phase_fields:zone:{phase}'] = sample
+            runtime[f'material_active:zone:{phase}'] = False
+        self.assertTrue(corroborate_materials(binding, saved, runtime))
+        for k in runtime:
+            partial = dict(runtime)
+            del partial[k]
+            self.assertFalse(corroborate_materials(binding, saved, partial))
+        for wrong in (True, None):
+            partial = dict(runtime, **{'material_active:zone:air': wrong})
+            self.assertFalse(corroborate_materials(binding, saved, partial))
+        for key, bad in [('cells', 3), ('minimum', 0.), ('maximum', float('nan'))]:
+            partial = deepcopy(runtime)
+            partial['phase_fields:zone:water']['SV_MU_LAM'][key] = bad
+            self.assertFalse(corroborate_materials(binding, saved, partial))
+        partial = deepcopy(runtime)
+        partial['phase_domains']['air']['material'] = 'water-liquid'
+        self.assertFalse(corroborate_materials(binding, saved, partial))
+        binding['phase_materials']['zone']['air'] = 'water-liquid'
+        self.assertFalse(corroborate_materials(binding, saved, runtime))
+
+    def test_phase_samples_use_only_named_fields_and_never_fill_missing_values(self):
+        from pyfluent_mcp_compat.backends.vof_runtime import _phase_sample
+        fields = dict(SV_DENSITY=[1.2, 1.2], SV_VOF=[0., 0.9])
+        info = Mock(return_value=NS(solution_variables=list(fields)))
+        read = Mock(side_effect=lambda **kw: {'zone': fields[kw['variable_name']]})
+        session = NS(fields=NS(solution_variable_info=NS(get_variables_info=info),
+                               solution_variable_data=NS(get_data=read)))
+        fractions = {}
+        result = _phase_sample(session, 'light', 'zone', fractions)
+        info.assert_called_once_with(zone_names=['zone'], domain_name='light')
+        self.assertEqual(set(result), set(fields))
+        self.assertEqual(fractions['light'].tolist(), fields['SV_VOF'])
+        self.assertEqual(result['SV_DENSITY'], dict(cells=2, minimum=1.2, maximum=1.2))
+        self.assertTrue(all(call.kwargs['domain_name'] == 'light' for call in read.call_args_list))
+        fields['SV_VOF'] = [float('inf')]
+        with self.assertRaisesRegex(ValueError, 'invalid_phase_field'):
+            _phase_sample(session, 'light', 'zone', {})
+
+    def test_native_mixture_sample_checks_field_alignment(self):
+        from pyfluent_mcp_compat.backends.vof_runtime import _zone_sample
+        fields = dict(SV_CENTROID=[1., 2., 3., -1., 9., 0.], SV_P=[-5., 10.],
+                      SV_U=[3., 0.], SV_V=[4., 0.], SV_W=[0., 1.])
+
+        def get_data(*, variable_name, zone_names, domain_name):
+            self.assertEqual(zone_names, ['zone'])
+            self.assertEqual(domain_name, 'mixture')
+            return {'zone': fields[variable_name]}
+
+        session = NS(fields=NS(solution_variable_data=NS(get_data=get_data)))
+        sample = _zone_sample(session, 'zone')
+        self.assertEqual(sample['cells'], 2)
+        self.assertEqual(sample['pressure_range_pa'], [-5., 10.])
+        self.assertEqual(sample['peak_speed_m_s'], 5.)
+        self.assertEqual(sample['min_m'], [-1., 2., 0.])
+        import numpy as np
+        fractions = dict(light=np.array([0.25, 0.75]), heavy=np.array([0.75, 0.25]))
+        fields_check = _zone_sample(session, 'zone', fractions)
+        self.assertEqual(fields_check['peak_speed_location_m'], [1., 2., 3.])
+        check = fields_check['fraction_check']
+        self.assertTrue(check['within_tolerance'])
+        self.assertEqual(check['fractions_at_peak_speed'], dict(light=0.25, heavy=0.75))
+        # Matching extrema alone cannot detect a misaligned pair.
+        fractions['heavy'] = fractions['heavy'][::-1]
+        self.assertFalse(_zone_sample(session, 'zone', fractions)['fraction_check']['within_tolerance'])
+        fractions.update(light=np.array([-0.1, 0.]), heavy=np.array([1.1, 1.]))
+        self.assertFalse(_zone_sample(session, 'zone', fractions)['fraction_check']['within_bounds'])
+        fractions['heavy'] = np.array([1.])
+        with self.assertRaisesRegex(ValueError, 'incomplete_native_fractions'):
+            _zone_sample(session, 'zone', fractions)
+        fields['SV_W'] = [0.]
+        with self.assertRaisesRegex(ValueError, 'native_field_size'):
+            _zone_sample(session, 'zone')
+        fields['SV_W'] = [0., float('nan')]
+        with self.assertRaisesRegex(ValueError, 'invalid_native_field'):
+            _zone_sample(session, 'zone')
+
     def test_arbitrary_ids_names_and_iteration_order(self):
         config = dict(primary='zinc', secondary='argon')
         for names in [('argon', 'zinc'), ('zinc', 'argon')]:
@@ -155,6 +250,13 @@ class Reopen(SolverFixture):
         self.assertTrue(all(len(c.args) == 1 and not c.kwargs for c in self.solver.rp_vars.call_args_list))
         self.assertFalse(result['cutoff']['mapping_confirmed'])
         self.backend.disconnect.assert_called_once()
+
+    def test_active_settings_do_not_hide_unreadable_live_fields(self):
+        self.solver.fields = NS()
+        result = self.probe()
+        self.assertTrue(result['zone_material_evidence']['settings_match'])
+        self.assertIn('named_phase_fields', result['mismatches'])
+        self.assertIn('native_phase_closure', result['mismatches'])
 
     def test_property_drift_despite_matching_zone_names(self):
         import h5py

@@ -148,6 +148,54 @@ class Diagnostic(unittest.TestCase):
         prep['readback']['cutoff']['samples'][1]['report']['value'] = 1.e-6
         self.assertFalse(verified_preparation(prep['readback'], self.spec))
 
+    def test_cold_reopens_match_original_pairs_without_qualifying_the_solution(self):
+        import json
+
+        folder = Path(__file__).resolve().parents[1] / 'demo/multiphase/11-steady-vortex'
+        original = json.loads((folder / 'batch_readback.json').read_bytes())
+        cold = json.loads((folder / 'sp0_cold_readback.json').read_bytes())
+        self.assertFalse(cold['qualified'] or cold['static_pressure_patch_verified'])
+        self.assertEqual(cold['live_iterations_requested'], 0)
+        for key in ('profile_sha256', 'spec_sha256', 'source_sha256'):
+            self.assertEqual(cold[key], original[key])
+        for key, iterations in [('preparation', 0), ('batch', 10)]:
+            pair = cold['pairs'][key]
+            prior = original[key]['readback']
+            self.assertEqual(pair['parent_tx_id'], original[key]['tx_id'])
+            self.assertEqual(pair['hashes'], {k: prior[k + '_sha256'] for k in ('case', 'data')})
+            self.assertEqual(pair['counters'], dict(iterations=iterations, flow_time_s=0.))
+            self.assertTrue(pair['counters_unchanged'] and pair['session_exited'])
+            self.assertEqual(pair['cleanup'], 'removed')
+            self.assertEqual(pair['status'], 'ok')
+            self.assertTrue(pair['zone_material_evidence']['named_phase_fields_match'])
+            zones = pair['native_fields']
+            self.assertEqual(sum(row['cells'] for row in zones.values()), self.spec['source']['cell_count'])
+            for row in zones.values():
+                check = row['fraction_check']
+                self.assertEqual(check['cells'], row['cells'])
+                self.assertTrue(check['within_bounds'])
+                self.assertLessEqual(check['max_abs_closure_error'], 1.e-7)
+            live = pair['existing_reports']
+            saved = prior['reloaded']
+            changes = pair['max_abs_change_from_original_reloaded']
+            self.assertGreater(live['area_m2'], 0.)
+            self.assertEqual(changes['area_m2'], abs(live['area_m2'] - saved['area_m2']))
+            offsets = [abs(live['position_m'][name] - value) for name, value in saved['position_m'].items()]
+            self.assertEqual(changes['position_m'], max(offsets))
+            self.assertLess(max(offsets), 1.e-4)
+            for field in ('phase_volume_m3', 'mass_flow_kg_s'):
+                self.assertEqual(live[field].keys(), saved[field].keys())
+                for name, values in saved[field].items():
+                    self.assertEqual(live[field][name].keys(), values.keys())
+                    for phase, value in values.items():
+                        self.assertAlmostEqual(live[field][name][phase], value, delta=1.e-10)
+            cff = original['batch']['readback']['baseline' if key == 'preparation' else 'inventory']
+            for zone, row in cff['raw_cff_flux_sums'].items():
+                for phase, value in row.items():
+                    self.assertAlmostEqual(live['mass_flow_kg_s'][zone][phase], -value, delta=1.e-10)
+        self.assertFalse(cold['phase_inventory_within_tolerance'])
+        self.assertGreater(cold['phase_inventory_change_relative']['water'], cold['phase_volume_rel_tol'])
+
     def test_phase_shards_and_limiter(self):
         with tempfile.TemporaryDirectory() as tmp:
             data = Path(tmp)/'initial.dat.h5'
