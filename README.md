@@ -33,6 +33,14 @@
 
 ---
 
+### 通用能力注册表
+
+通过现有的 `api_discover(path="capabilities", dimension=2)` 查询 47 项能力，三维工况改用 `dimension=3`。可用 `capabilities.measurement` 等子路径按类别筛选。v2 与 v3 共用边界设置、测量解析、求解阶段编译与冷重载校验，MCP 工具数仍为 29。
+
+- `verified_live` 表示本机、该维度和对应 `qualification_key` 有匹配的实机回执。设置回读与守恒审计各自取证。
+- `declared_offline` 表示已实现，但缺少匹配的本机凭据。`unavailable` 表示当前不可用。
+- [运行时资格](src/pyfluent_mcp_compat/operation_qualification.py)可用 `omp-fluent profile qualify <run_dir>` 离线复核。添加 `--publish` 将核验结果写入与 `profile-lock.json` 哈希绑定的本机索引。用 `omp-fluent profile verify --require-operation 2:boundary_pressure_far_field` 检查单项资格。
+
 ## 二、架构与安全底线
 
 ```mermaid
@@ -52,7 +60,9 @@ flowchart LR
 
 ---
 
-## 三、PyFluent 官方案例实机闭环（6 / 6）
+## 三、PyFluent 案例与实机证据
+
+### 基础流场、传热与混合（6 / 6）
 
 仓库完整迁移了 Ansys PyFluent 官方示例中的 **「基础流场、传热与混合」** 全部 6 个代表算例，均已使用官方原文件在本机 **Ansys Fluent 24.2 SP0** 通过 OMP Fluent 平台主导完成端到端实机闭环（[查看完整对比与复核图件 →](demo/README.md)）：
 
@@ -66,11 +76,21 @@ flowchart LR
 | [**06 · 排气歧管容错建网**](demo/basic-flow-heat-mixing/06-exhaust-system-ftm/README.md) | `exhaust_system.fmd` | `v2` · L2 FTM + L3 三入口 SST k-ω | `255,481` 网格，x = 0.38 m 截面峰值流速偏差 `+0.32% / −0.24%` |
 
 <a id="figures"></a>
+### 外气动、可压缩流与瞬态
+
+| 案例 | 输入和求解方法 | SP0 实机证据 |
+| --- | --- | --- |
+| [07 · Ahmed Body](demo/aero-compressible-transient/07-ahmed-body/README.md) | 官方半车 CAD，254,029 个单元，移动地面和车身多壁面测力 | $C_d=0.2852$，$C_l=0.2550$，质量相对误差 `4.90e-8` |
+| [08 · 跨声速外流](demo/aero-compressible-transient/08-external-compressible-flow/README.md) | 本机无法导入官方机翼 CAD，改用二维 NACA 0012，来流 Mach 数 0.8 | PBNS + SST 的激波位置 $x/c≈0.580$，质量相对误差 `1.36e-7`。DBNS + SA + FMG 的质量误差为 3.60%，守恒审计 `FAIL` |
+| [09 · 瞬态可压缩喷管](demo/aero-compressible-transient/09-transient-compressible-nozzle/README.md) | 官方 `nozzle.dsco`，稳态建场后施加正弦背压 | 已建网 16,088 个单元，最小正交质量 0.2850。求解证据待核验 |
+
+07 和 08 的 PBNS 路线均通过冷重载与通量复核。历史 Run 缺少受监控的收敛记录，整案判定仍为 `UNKNOWN`。运行 `python demo/run_pyfluent_demos.py --offline` 可复核六个基础流程及三个新案例的规格编译。
+
 ### 科研出图样张
 
 ![催化转化器 5 区多孔介质实机复核图：中心截面静压与速度模分布及 5 站位质量加权平均流速（600 dpi）](demo/basic-flow-heat-mixing/05-catalytic-converter/assets/catalytic_converter_official_flow.png)
 
-<sub><em>案例 05（官方 <code>catalytic_converter.dsco</code>）：L2 Watertight 建网（348,824 多面体单元，自动剔除 16 个外壳死区）→ L3 5 区串联多孔介质实机终解（600 dpi，无截断色标）。云图插值仅用于视觉呈现，压降 ΔP = 73.56 kPa 与各轴向站位质量加权平均流速均取自原始三维 CFF 单元值。<a href="demo/basic-flow-heat-mixing/05-catalytic-converter/README.md">查看案例详情</a> · <a href="demo/README.md">查看全部 6 个官方案例</a> · <a href="docs/skills/journal-figure.md">了解 journal-figure 技能</a></em></sub>
+<sub><em>案例 05（官方 <code>catalytic_converter.dsco</code>）：L2 Watertight 建网（348,824 多面体单元，自动剔除 16 个外壳死区）→ L3 5 区串联多孔介质实机终解（600 dpi，无截断色标）。云图插值仅用于视觉呈现，压降 ΔP = 73.56 kPa 与各轴向站位质量加权平均流速均取自原始三维 CFF 单元值。<a href="demo/basic-flow-heat-mixing/05-catalytic-converter/README.md">查看案例详情</a> · <a href="demo/README.md">查看全部案例</a> · <a href="docs/skills/journal-figure.md">了解 journal-figure 技能</a></em></sub>
 
 ---
 
@@ -115,7 +135,7 @@ python -m venv .venv
 | **2. 使用指南** | 立项冻结、带外授权审批、后台求解监控、异常续算与论文出图闭环手册 | [进入使用指南 →](docs/usage/README.md) |
 | **3. 通用 Prompt 库** | 按仿真全流程归档的实战 Prompt（置顶：烟囱流场与示踪剂稀释法完整仿真） | [进入通用 Prompt 库 →](docs/prompts/README.md) |
 | **4. 工程记忆库** | 77 张公共记忆卡（33 张规范卡 + 44 张 SP0 踩坑免疫卡）与自然语言召回指南 | [进入工程记忆库 →](memory/README.md) |
-| **5. 官方案例 Demo** | 6 个 1:1 PyFluent 官方案例实机对照、600 dpi 复核图与 Demo 专属提示词 | [进入官方案例 Demo →](demo/README.md) |
+| **5. 官方案例 Demo** | 6 个基础流程、3 个外气动和瞬态案例、复核图与提示词 | [进入官方案例 Demo →](demo/README.md) |
 | **6. Skills 技能** | `fluent-sim-flow`、`fluent-data-offline`、`journal-figure`、`ansys-license-recovery` 详解 | [进入 Skills 技能 →](docs/skills/README.md) |
 
 ---

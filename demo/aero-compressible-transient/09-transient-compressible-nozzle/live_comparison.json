@@ -1,0 +1,89 @@
+{
+  "host": {
+    "build_id": "10192",
+    "product_version": "24.2.0",
+    "profile_sha256": "854be9e716048c6a8cdd1a014b8edd5e99aa8ddc5a4c4ad8859d5f7ac0fac2a3",
+    "pyfluent_version": "0.45.1"
+  },
+  "source_sha256": "277bae408925049568617c0cc93e6a561c39063ffae172913f33d0cc3ef0aac3",
+  "mesh": {
+    "tx_id": "tx-7884aeb2",
+    "case_sha256": "77004b45cc600f3d06468a82253afe7875dbe1a690605587d9e27d5b667857ee",
+    "quality_sha256": "ddb7d72317c73fe6d2001e6c0006bf6c33a3ab650c94111304741ecbbb513e73",
+    "verdict": "EVIDENCE-COMPLETE",
+    "profile": "internal-steady-rans",
+    "cell_count": 16088,
+    "volume_m3": 0.006468387591261612,
+    "non_positive_cell_count": 0,
+    "bbox_m": [
+      [
+        0.0,
+        0.0,
+        -3.469446951953614e-16
+      ],
+      [
+        0.4398900146484375,
+        0.2,
+        0.09996866861979166
+      ]
+    ],
+    "checks": [
+      {
+        "metric": "min_cell_volume",
+        "observed": 2.8027317603040864e-09,
+        "verdict": "EVIDENCE-COMPLETE",
+        "source": "offline_cff"
+      },
+      {
+        "metric": "min_orthogonal_quality",
+        "observed": 0.2850351164984046,
+        "threshold": 0.1,
+        "verdict": "EVIDENCE-COMPLETE",
+        "source": "fluent_native"
+      },
+      {
+        "metric": "max_skewness",
+        "observed": 0.7149648835015954,
+        "threshold": 0.9,
+        "verdict": "EVIDENCE-COMPLETE",
+        "source": "fluent_native"
+      },
+      {
+        "metric": "max_aspect_ratio",
+        "verdict": "N/A",
+        "source": "fluent_native"
+      }
+    ],
+    "zones": {
+      "walls": {
+        "id": 27,
+        "area_m2": 0.12262995499116455,
+        "faces": 1063
+      },
+      "solid:1": {
+        "id": 26,
+        "area_m2": 0.013251590642924704,
+        "faces": 235
+      },
+      "outlet": {
+        "id": 30,
+        "area_m2": 0.015207143180454418,
+        "faces": 117
+      },
+      "inlet": {
+        "id": 29,
+        "area_m2": 0.015285916431789982,
+        "faces": 128
+      },
+      "symmetry": {
+        "id": 28,
+        "area_m2": 0.08545491039606733,
+        "faces": 835
+      }
+    }
+  },
+  "solve": {
+    "verdict": "UNKNOWN",
+    "reason": "pending_verified_solution"
+  }
+}

@@ -19,7 +19,7 @@ for _p in (str(ROOT), str(SRC_DIR)):
     if _p not in sys.path:
         sys.path.insert(0, _p)
 
-from demo.pyfluent_cases import CASE_ORDER, CASE_REL_PATHS, CATEGORY_SLUG
+from demo.pyfluent_cases import AERO_CATEGORY, AERO_INPUTS, CASE_ORDER, CASE_REL_PATHS, CATEGORY_SLUG
 
 # CI on Windows uses cp1252 by default; reports intentionally contain Chinese
 # documentation excerpts. Reconfigure at the process boundary rather than
@@ -58,7 +58,7 @@ def _run_cmd(name: str, cmd: list[str], *, env: dict[str, str]) -> dict[str, Any
 
 
 def run_suite_a(*, workers: int = 0) -> dict[str, Any]:
-    """Gate Suite A: PyFluent 6-Demo Open-Source Release Gate (hermetic, parallel, zero Fluent / zero license)."""
+    """Gate Suite A: PyFluent Demo Open-Source Release Gate (hermetic, parallel, zero Fluent / zero license)."""
     started = time.perf_counter()
     py = sys.executable
     check_cmd = [py, "scripts/check_all.py", "--group", "all", "--skip-demo-subtest"]
@@ -74,7 +74,7 @@ def run_suite_a(*, workers: int = 0) -> dict[str, Any]:
         gate_specs: list[tuple[str, list[str]]] = [
             ("git_diff_check", ["git", "diff", "--check"]),
             ("check_all_static_and_unit", check_cmd),
-            ("pyfluent_6_demos_offline_governance", [py, "demo/run_pyfluent_demos.py", "--offline"]),
+            ("pyfluent_demos_offline_governance", [py, "demo/run_pyfluent_demos.py", "--offline"]),
             ("pyfluent_live_smoke_preflight", [py, "scripts/verify_live_smoke.py"]),
             ("walk_m0_vertical_slice", [py, "-m", "omp_fluent_mcp.cli", "walk-m0", str(walk_dir)]),
         ]
@@ -85,12 +85,13 @@ def run_suite_a(*, workers: int = 0) -> dict[str, Any]:
     overall = "PASS" if all(g["status"] == "PASS" for g in gates) else "FAIL"
     return {
         "schema_version": 3,
-        "suite": "A (PyFluent 6-Demo Open-Source Zero-License Release Gate)",
+        "suite": "A (PyFluent Demo Open-Source Zero-License Release Gate)",
         "category": CATEGORY_SLUG,
+        "categories": [CATEGORY_SLUG, AERO_CATEGORY],
         "checked_utc": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
         "duration_s": round(time.perf_counter() - started, 3),
         "status": overall,
-        "demo_cases": list(PYFLUENT_DEMO_CASES),
+        "demo_cases": [*PYFLUENT_DEMO_CASES, *(f"demo/{AERO_CATEGORY}/{case}" for case in AERO_INPUTS)],
         "gates": gates,
     }
 

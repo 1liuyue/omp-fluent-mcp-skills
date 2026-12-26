@@ -27,8 +27,11 @@
 
 | 编号与目录 | 对应 PyFluent 官方页面 | 官方输入与 OMP 路由 | 实机验收状态（Fluent 24.2 SP0） | 核心演示能力 |
 | --- | --- | --- | --- | --- |
-| [**07 · Ahmed Body**](aero-compressible-transient/07-ahmed-body/README.md) | `ahmed_body_workflow` | `ahmed_body_20_0degree_boi_half.scdoc` · `SimulationSpec v2` (L2 Watertight + L3 外流) | **1:1 实机验收**（`254,029` 网格，$C_d = 0.2852$、$C_l = 0.2550$、质量误差 `4.90e-8`，`EVIDENCE-COMPLETE`） | 局部/BOI 加密、多壁面 `entity_groups`、冻结 `reference_values`、多壁面 $C_d/C_l$ 与开放外流移动地面 |
-| [**08 · External Compressible Flow**](aero-compressible-transient/08-external-compressible-flow/README.md) | `external_compressible_flow` | NACA 0012 跨声速网格 · `SimulationSpec v2` (PBNS+SST & DBNS+SA+FMG) | **实机验收**（$M=0.80, \alpha=1.25^\circ$，PBNS+SST $C_d = 0.02478$、$C_l = 0.2551$、激波 $x/c=0.580$、质量误差 `1.36e-7`，`EVIDENCE-COMPLETE`；DBNS+SA+FMG 完成冷重载校验） | `pressure-far-field`、三系数 `sutherland`、`density-based` (`Roe-FDS`)、`spalart-allmaras`、`fmg`、远场守恒与壁面 $C_p(x/c)$ |
+| [**07 · Ahmed Body**](aero-compressible-transient/07-ahmed-body/README.md) | `ahmed_body_workflow` | 官方半车 CAD，v2 | 254,029 个单元，$C_d=0.2852$，$C_l=0.2550$，通量审计 `EVIDENCE-COMPLETE` | BOI 加密、多壁面选择与测力、移动地面 |
+| [**08 · External Compressible Flow**](aero-compressible-transient/08-external-compressible-flow/README.md) | `external_compressible_flow` | 官方机翼导入失败，改用 NACA 0012 二维网格 | PBNS + SST 的 $C_d=0.02478$，$C_l=0.2551$，通量审计 `EVIDENCE-COMPLETE`。DBNS + SA + FMG 冷重载成功，质量误差 3.60%，通量审计 `FAIL` | 远场、Sutherland 黏度、壁面压力系数 |
+| [**09 · Transient Compressible Nozzle**](aero-compressible-transient/09-transient-compressible-nozzle/README.md) | `transient_compressible_nozzle_workflow` | 官方 `nozzle.dsco`，v2 | 16,088 个单元，网格交接 `EVIDENCE-COMPLETE`。求解待核验 | 稳态转瞬态、正弦背压、喉部与出口截面测量 |
+
+07 和 08 的 PBNS 路线未留存监控式收敛证据，整案复核为 `UNKNOWN`。表中通量审计仅针对对应收支。
 
 ---
 
@@ -49,19 +52,20 @@ demo/
 │   └── 06-exhaust-system-ftm/         # README.md · prompt.md · spec.json · reference.json · live_comparison.json · assets/
 └── aero-compressible-transient/       # 类别二：外气动、可压缩流与瞬态
     ├── 07-ahmed-body/                 # README.md · prompt.md · mesh_spec.json · spec.json · live_comparison.json · assets/
-    └── 08-external-compressible-flow/ # README.md · prompt.md · spec.json · spec_dbns_sa_fmg.json · live_comparison.json · assets/
+    ├── 08-external-compressible-flow/ # README.md · prompt.md · spec.json · spec_dbns_sa_fmg.json · live_comparison.json · assets/
+    └── 09-transient-compressible-nozzle/ # README.md · prompt.md · mesh_spec.json · spec.json · live_comparison.json
 ```
 
 ---
 
 ## 统一命令入口（零许可离线 + 实机准备）
 
-在仓库根目录 PowerShell 中运行：
+`--list` 和 `--offline` 覆盖 9 案。`--download`、`--prepare` 与 `--verify-existing` 适用于 01–06。07–09 的实机输入与复核流程见各案例说明。
 
 ```powershell
 $py = '.\.venv\Scripts\python.exe'
 
-# 1. 零许可、零网络一键跑通全部 6 个 1:1 官方案例的规格编译、干跑预览与归档图件 QC（Suite A 核心项）
+# 1. 离线复核 01–06 基础流程和 07–09 的全部规格编译
 & $py demo/run_pyfluent_demos.py --offline
 
 # 2. 查看按类别组织的官方案例清单与官方文档链接

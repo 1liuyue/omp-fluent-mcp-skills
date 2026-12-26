@@ -141,6 +141,13 @@ PYFLUENT_CASES: dict[str, PyFluentCaseMeta] = {
     ),
 }
 
+AERO_CATEGORY = "aero-compressible-transient"
+AERO_INPUTS = {
+    "07-ahmed-body": ("mesh_spec.json", "spec.json"),
+    "08-external-compressible-flow": ("spec.json", "spec_dbns_sa_fmg.json"),
+    "09-transient-compressible-nozzle": ("mesh_spec.json", "spec.json"),
+}
+
 CASE_ORDER: tuple[str, ...] = tuple(PYFLUENT_CASES.keys())
 CASE_REL_PATHS: tuple[str, ...] = tuple(f"demo/{CATEGORY_SLUG}/{cid}" for cid in CASE_ORDER)
 

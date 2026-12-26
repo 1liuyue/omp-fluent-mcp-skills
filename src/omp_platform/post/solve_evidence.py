@@ -497,7 +497,12 @@ def evidence_check(store, spec):
             def mean_temperature(sign):
                 rows = [row for row in streams if row['mass_flow_kg_s']*sign > 0]
                 return math.fsum(row['temperature_k']*row['mass_flow_kg_s'] for row in rows)/math.fsum(row['mass_flow_kg_s'] for row in rows)
-            result['temperature_rise_k'] = mean_temperature(-1)-mean_temperature(1)
+            # A closed far-field surface only reports net flow. Its two stream
+            # temperatures cannot be inferred from the signed surface total.
+            if any(r['mass_flow_kg_s'] > 0 for r in streams) and any(r['mass_flow_kg_s'] < 0 for r in streams):
+                result['temperature_rise_k'] = mean_temperature(-1)-mean_temperature(1)
+            elif not any(b['kind'] == 'pressure-far-field' for b in spec['boundaries'].values()):
+                raise ValueError('missing_inlet_or_outlet_stream')
         closed_loop = bool(spec.get('closed_sections')) and not ports
         if flow and not closed_loop and (not ports or not all(p['matches'] for p in ports.values())):
             raise ValueError('surface_integral_mismatch')

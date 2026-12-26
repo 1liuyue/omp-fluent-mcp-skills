@@ -15,6 +15,7 @@ from omp_platform.store import RunStore, sha256_file
 from omp_platform.tx.case_spec_ir import CANONICAL_TURBULENCE_MODELS
 from omp_platform.utils import utc_now_iso as _utc_now
 from omp_platform.verdicts import MECHANICAL_MAX_VERDICT, Verdict
+from .operation_qualification import READBACKS
 
 
 @dataclass(frozen=True)
@@ -365,7 +366,12 @@ def _receipts(lock, check, client):
             return 'operation_evidence_invalid', {}
         dim, op = row.get('dimension'), row.get('operation')
         if (type(dim) is not int or dim not in (2, 3) or row.get('mode') != 'solver'
-                or not isinstance(op, str) or op not in _OPERATIONS or (dim, op) in probes):
+                or not isinstance(op, str) or (op not in _OPERATIONS and op not in READBACKS) or (dim, op) in probes):
+            return 'operation_evidence_invalid', {}
+        if op in READBACKS and (not row.get('tx_id') or any(
+            not isinstance(row.get(key), str) or len(row[key]) != 64 or any(c not in '0123456789abcdef' for c in row[key])
+            for key in ('receipt_sha256', 'physical_sha256')
+        )):
             return 'operation_evidence_invalid', {}
         probes[dim, op] = row
     return 'binding_matched', probes
@@ -428,7 +434,8 @@ def verify_profile(lock_path: str | Path, *, expected_tools_path: str | Path | N
     return check
 
 
-def capability_matrix(lock: Path, *, dimension: int, mode: str, backend_status: str) -> dict[str, Any]:
+def capability_matrix(lock: Path, *, dimension: int, mode: str, backend_status: str,
+                      include_capabilities: bool = False) -> dict[str, Any]:
     """Read host-owned SP0 probe receipts; never accept verification supplied by a tool caller."""
     if type(dimension) is not int or dimension not in (2, 3):
         raise ValueError('dimension must be 2 or 3')
@@ -438,7 +445,11 @@ def capability_matrix(lock: Path, *, dimension: int, mode: str, backend_status: 
     if check['verdict'] == MECHANICAL_MAX_VERDICT.value and reason not in ('host_unavailable_or_changed', 'build_or_client_unknown'):
         reason = 'sp0_revalidation_required'
     rows = []
-    for operation, (path, readback, values) in _OPERATIONS.items():
+    operations = dict(_OPERATIONS)
+    if include_capabilities:
+        # Discovery-only receipts must not invalidate a queued transaction preview.
+        operations.update({key: ('final_reload', readback, 'operation only') for key, readback in READBACKS.items()})
+    for operation, (path, readback, values) in operations.items():
         row = probes.get((dimension, operation), {}) if mode == 'solver' else {}
         verified = backend_status == 'available' and _verified(row)
         if verified:

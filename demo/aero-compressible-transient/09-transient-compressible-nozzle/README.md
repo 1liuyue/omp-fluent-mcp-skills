@@ -1,12 +1,14 @@
 # 09 · 可压缩喷管的瞬态背压响应
 
-[Demo 索引](../../README.md) · [冻结规格模板](spec.json) · [任务原文](prompt.md) · [PyFluent 官方脚本](https://github.com/ansys/pyfluent/blob/main/examples/00-fluent/transient_compressible_nozzle_workflow.py)
+[Demo 索引](../../README.md) · [建网规格](mesh_spec.json) · [求解规格](spec.json) · [实机对照](live_comparison.json) · [任务原文](prompt.md) · [PyFluent 官方脚本](https://github.com/ansys/pyfluent/blob/main/examples/00-fluent/transient_compressible_nozzle_workflow.py)
 
-**当前证据为离线规格校验与 L2 建网预览。** 尚无 SP0 终解、喉部和出口实测曲线或激波云图。物理结论保持 `UNKNOWN`。
+**Fluent 24.2 SP0 建网和网格交接已通过。** 求解结果尚未核验，物理结论为 `UNKNOWN`。
+
+官方几何经 Watertight Geometry 生成 16,088 个单元，体积为 0.00646839 m³，无非正体积单元。最小正交质量 0.285035，按多面体网格口径计算的最大偏斜度 0.714965，最大长宽比 17.21。实际流体区名为 `solid`。除 `walls` 外还存在一个面积为 0.0132516 m² 的壁面 `solid:1`，含 235 个面。两处均设为无滑移绝热壁面。
 
 ## 输入与验收口径
 
-Windows 使用 `examples.download_file("nozzle.dsco", "pyfluent/transient_compressible_simulation")`。下载到项目外的临时目录，按 [源文件登记流程](../../../docs/usage/README.md) 登记原文件与提示词，核对 `spec.json` 的 SHA-256。使用 Watertight Geometry、8 层边界层及 poly-hexcore。建网后核对米制尺度、流体区 `solid`、壁面 `walls`、入口、出口与对称面。区名或尺度不同须重新冻结。当前固定网格规格未包含教程的密度梯度自适应。
+Windows 使用 `examples.download_file("nozzle.dsco", "pyfluent/transient_compressible_simulation")`。下载到项目外的临时目录，按 [源文件登记流程](../../../docs/usage/README.md) 登记原文件与提示词，核对 `mesh_spec.json` 中的 CAD SHA-256。使用 Watertight Geometry、8 层边界层及 poly-hexcore。建网后核对米制尺度、流体区 `solid`、壁面 `walls`、入口、出口与对称面。将通过交接的 `volume.cas.h5` 作为独立的只读源登记。求解用 `spec.json` 绑定本次 Case 的哈希和全部五个边界。重新生成时按新文件的实际哈希、区名和尺度重新冻结。当前固定网格规格未包含教程的密度梯度自适应。
 
 | 阶段 | 输入和判据 |
 | --- | --- |

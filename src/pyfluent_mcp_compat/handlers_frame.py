@@ -187,6 +187,7 @@ def handle_frame_tool(
             caps = list_capabilities(category=category, query=q or None)
             matrix = capability_matrix(
                 DEFAULT_PROFILE,
+                include_capabilities=True,
                 dimension=args.get("dimension", server._session_config.get("dimension", 3)),
                 mode=args.get("mode", "solver"),
                 backend_status=server.backend.backend_status,

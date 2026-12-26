@@ -49,3 +49,9 @@
 ### 6. PyFluent 06 · 排气歧管容错网格（FTM）端到端演练
 
 见 [06-exhaust-system-ftm/prompt.md](../basic-flow-heat-mixing/06-exhaust-system-ftm/prompt.md)。
+
+## 外气动、可压缩流与瞬态
+
+- [07 · Ahmed Body 外气动与车身测力](../aero-compressible-transient/07-ahmed-body/prompt.md)
+- [08 · 跨声速外流与激波定位](../aero-compressible-transient/08-external-compressible-flow/prompt.md)
+- [09 · 喷管稳态建场与瞬态背压](../aero-compressible-transient/09-transient-compressible-nozzle/prompt.md)

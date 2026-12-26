@@ -1,4 +1,4 @@
-"""Unified CLI and zero-license offline verification suite for the 6 official PyFluent demos."""
+"""Run the basic PyFluent demos and replay both public demo categories offline."""
 from __future__ import annotations
 
 import argparse
@@ -21,6 +21,8 @@ if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
 from demo.pyfluent_cases import (
+    AERO_CATEGORY,
+    AERO_INPUTS,
     CASE_ORDER,
     CATEGORY_SLUG,
     CATEGORY_TITLE_ZH,
@@ -188,8 +190,23 @@ def _preview_case(project: Path, *, root: Path, patch: dict[str, Any], layer: st
     }
 
 
+def _offline_plans(case_id: str) -> dict[str, Any]:
+    folder = ROOT / "demo" / AERO_CATEGORY / case_id
+    plans = {}
+    for name in AERO_INPUTS[case_id]:
+        spec, physical = normalize_project(json.loads((folder / name).read_bytes()))
+        patch = {"build_mesh" if name == "mesh_spec.json" else "solve_spec": True}
+        plan = compile_transaction_plan(spec, patch, registered_source=spec["source"]["rel_path"])
+        if not plan.ops:
+            raise ValueError(f"{case_id}/{name}: empty execution plan")
+        canonical = json.dumps(physical, sort_keys=True, separators=(",", ":"), allow_nan=False)
+        plans[name] = {"compiled_op_types": [op.op_type for op in plan.ops],
+                       "physical_sha256": hashlib.sha256(canonical.encode()).hexdigest()}
+    return {"category": AERO_CATEGORY, "route": "offline_compile", "plans": plans}
+
+
 def run_all_offline() -> dict[str, Any]:
-    """Run zero-license, zero-network governance checks across all 6 1:1 official PyFluent demos."""
+    """Run the six basic workflows and compile the three aerodynamic demos without Fluent."""
     OFFLINE_RUN_ROOT.mkdir(parents=True, exist_ok=True)
     results: dict[str, Any] = {}
     mem = MemoryStore(ROOT / "memory")
@@ -377,12 +394,14 @@ def run_all_offline() -> dict[str, Any]:
             ),
         }
 
+    results.update({case_id: _offline_plans(case_id) for case_id in AERO_INPUTS})
     summary_path = OFFLINE_RUN_ROOT / "offline_summary.json"
     summary_path.write_text(json.dumps(results, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
     return {
         "status": "ok",
         "category": CATEGORY_SLUG,
         "category_title": CATEGORY_TITLE_ZH,
+        "categories": [CATEGORY_SLUG, AERO_CATEGORY],
         "case_count": len(results),
         "summary_path": str(summary_path),
         "results": results,
@@ -390,10 +409,10 @@ def run_all_offline() -> dict[str, Any]:
 
 
 def main(argv: list[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(description="Run or prepare the 6 official PyFluent demos on OMP Fluent.")
+    parser = argparse.ArgumentParser(description="Replay nine PyFluent demos and prepare the six basic workflows.")
     group = parser.add_mutually_exclusive_group()
-    group.add_argument("--offline", action="store_true", help="Run zero-license offline verification for all 6 cases (default).")
-    group.add_argument("--list", action="store_true", help="List the 6 official PyFluent demo cases.")
+    group.add_argument("--offline", action="store_true", help="Run zero-license offline verification for all nine cases (default).")
+    group.add_argument("--list", action="store_true", help="List both PyFluent demo categories.")
     group.add_argument("--download", metavar="CASE|all", help="Download official PyFluent inputs via ansys.fluent.core.examples.")
     group.add_argument("--prepare", metavar="CASE|all", help="Prepare live Run proposals requiring out-of-band human approval.")
     group.add_argument("--verify-existing", action="store_true", help="Re-verify archived receipts under demo/.runs/pyfluent-live/.")
@@ -419,8 +438,17 @@ def main(argv: list[str] | None = None) -> int:
             }
             for m in PYFLUENT_CASES.values()
         ]
-        print(json.dumps({"status": "ok", "category": CATEGORY_SLUG, "category_title": CATEGORY_TITLE_ZH, "cases": payload}, indent=2, ensure_ascii=False))
+        for case_id, files in AERO_INPUTS.items():
+            spec = json.loads((ROOT / "demo" / AERO_CATEGORY / case_id / "spec.json").read_bytes())
+            payload.append(dict(case_id=case_id, category=AERO_CATEGORY, title=spec["title"],
+                                spec_version=spec["schema_version"], expected_route="offline_compile",
+                                has_mesh_spec="mesh_spec.json" in files, specs=files))
+        print(json.dumps({"status": "ok", "category": CATEGORY_SLUG, "category_title": CATEGORY_TITLE_ZH,
+                          "categories": [CATEGORY_SLUG, AERO_CATEGORY], "cases": payload}, indent=2, ensure_ascii=False))
         return 0
+
+    if (args.download or args.prepare) in AERO_INPUTS:
+        parser.error("Automated download and preparation cover demos 01–06. See the selected demo README for its input workflow.")
 
     if args.download:
         targets = CASE_ORDER if args.download == "all" else (args.download,)
@@ -464,7 +492,7 @@ def main(argv: list[str] | None = None) -> int:
         return 0 if res["overall_verdict"] == "EVIDENCE-COMPLETE" else 1
 
     out = run_all_offline()
-    print(json.dumps({"status": out["status"], "category": out["category"], "case_count": out["case_count"], "summary_path": out["summary_path"]}, indent=2))
+    print(json.dumps({key: out[key] for key in ("status", "category", "categories", "case_count", "summary_path")}, indent=2))
     return 0
 
 
