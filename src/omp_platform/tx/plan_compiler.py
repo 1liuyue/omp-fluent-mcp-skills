@@ -1,6 +1,7 @@
 """Deterministic PatchOp and transaction-plan compiler for CaseSpecIR."""
 from __future__ import annotations
 
+from copy import deepcopy
 from typing import Any
 
 from omp_platform.verdicts import Verdict
@@ -18,6 +19,7 @@ from .ir_types import (
     regional_execution_issue,
 )
 from .execution_plan import attach_reports, compile_schedule
+from .far_field import far_field_reference
 from .precheck import evaluate_precheck
 
 
@@ -228,7 +230,8 @@ def compile_transaction_plan(
             material = spec_ir.extras['material_spec']
             settings = {'physics': physics, 'material': material, 'regions': sorted(spec_ir.extras['regions']),
                         'dimension': source['dimension'],
-                        'conditions': {spec_ir.extras['bindings'][role]['zone']: bc
+                        # Stage updates mutate the active settings, never the frozen spec.
+                        'conditions': {spec_ir.extras['bindings'][role]['zone']: deepcopy(bc)
                                        for role, bc in sorted(spec_ir.extras['boundaries'].items())}}
             if source.get('scale_factor'):
                 settings['scale_factor'] = source['scale_factor']
@@ -249,6 +252,13 @@ def compile_transaction_plan(
                 ops.append(PatchOp('verify_species', 15, {'species': material['species']}))
             if any(s.get('monitor') or s.get('transient_monitor') for s in cfg['stages']):
                 settings['tolerances'] = spec_ir.extras['balance_limits']
+                if 'pressure-far-field' in zones.values():
+                    # Keep the initial audit scale separate from mutable BCs and Fluent report settings.
+                    settings['balance_reference_values'] = far_field_reference({
+                        'boundaries': settings['conditions'], 'physics': physics, 'fluid': material, 'source': source,
+                        'reference_values': settings.get('reference_values'),
+                        'operating_point': {'characteristic_length_m': spec_ir.operating_point.characteristic_length_m},
+                    })
                 settings['residual_criteria'] = cfg['residual_criteria']
                 settings['roles'] = {role: binding['zone'] for role, binding in spec_ir.extras['bindings'].items()}
                 settings['extra_reports'] = sorted({(settings['roles'][obs[key]], obs['field'])

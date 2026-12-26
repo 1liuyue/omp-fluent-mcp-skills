@@ -7,6 +7,7 @@ from typing import TYPE_CHECKING
 
 from ..convergence.criteria import equations, suggested_observables
 from .execution_plan import freeze_schedule, resolve_targets
+from .far_field import far_field_reference
 from .spec_fields import Mixture, Observable, Stage, boundary_scalars
 
 if TYPE_CHECKING:
@@ -50,6 +51,24 @@ def _check_mesh(spec: SimulationSpec):
         raise ValueError('STEP or CAD source requires a mesh recipe')
 
 
+def _check_absolute_pressures(physics, condition, path):
+    if not physics.compressible:
+        return
+    for field in ('gauge_pressure_pa', 'total_pressure_pa', 'supersonic_initial_gauge_pressure_pa'):
+        if field not in condition:
+            continue
+        value = condition[field]
+        if isinstance(value, str):
+            law = condition['expressions'][field]
+            if law['type'] != 'sinusoidal':
+                # Arbitrary Fluent expressions have no statically known bounds.
+                continue
+            value = law['mean_si'] - law['amplitude_si']
+        absolute = physics.operating_pressure_pa + value
+        if not math.isfinite(absolute) or absolute <= 0:
+            raise ValueError(f'{path}.{field}: expected positive finite absolute pressure')
+
+
 def _schedule(spec: SimulationSpec, source, fluid, mixture, reacting, axisymmetric):
     steady_stages: list[Stage] = []
     for idx_s, stage in enumerate(spec.solution.stages):
@@ -87,6 +106,7 @@ def _schedule(spec: SimulationSpec, source, fluid, mixture, reacting, axisymmetr
                 norm_updates[role] = boundary_scalars(
                     upd, f'solution.stages[{idx_s}].boundary_updates.{role}', spec.named_expressions,
                     update_kind=bc.kind, energy=spec.physics.energy)
+                _check_absolute_pressures(spec.physics, norm_updates[role], f'solution.stages[{idx_s}].boundary_updates.{role}')
             frozen_s['boundary_updates'] = norm_updates
     for stage, frozen in zip(spec.solution.stages, solution['stages'], strict=True):
         if stage.monitor:
@@ -184,6 +204,7 @@ def _conditions(spec: SimulationSpec, fluid, mixture, axisymmetric):
         if bc.shear_stress_pa is not None and len(bc.shear_stress_pa) != spec.source.dimension:
             raise ValueError(f'boundaries.{role}.shear_stress_pa: length must match source.dimension')
         cond = bc.si(f'boundaries.{role}', named_expressions=spec.named_expressions)
+        _check_absolute_pressures(spec.physics, cond, f'boundaries.{role}')
         if bc.kind == 'pressure-far-field' and bc.angle_of_attack_deg is not None:
             rad = math.radians(float(bc.angle_of_attack_deg))
             if spec.source.dimension == 2:
@@ -262,21 +283,26 @@ def normalize_single(spec: SimulationSpec):
         fluid_dump.pop('density_law', None)
     if not mixture and fluid_dump.get('viscosity_law') == 'constant':
         fluid_dump.pop('viscosity_law', None)
-    return {'schema_version': 2, 'source': source, 'bindings': bindings, 'boundaries': conditions,
-            'regions': spec.regions, 'physics': physics_dict,
-            'solution': solution,
-            'regime': {'energy': spec.physics.energy, 'turbulent': spec.physics.turbulence != 'laminar',
-                       'compressible': bool(spec.physics.compressible), 'reacting': reacting, 'axisymmetric': axisymmetric},
-            'fluid': fluid_dump,
-            'operating_point': {'characteristic_length_m': length},
-            'tolerances': spec.acceptance.model_dump(exclude_none=True),
-            'resource_limits': spec.resources.model_dump(exclude_none=True),
-            **({'named_expressions': {k: v.model_dump(exclude_none=True) for k, v in spec.named_expressions.items()}}
-               if spec.named_expressions else {}),
-            **({'entity_groups': {k: v.model_dump(exclude_none=True) for k, v in spec.entity_groups.items()},
-                'resolved_entity_groups': resolved_groups} if spec.entity_groups else {}),
-            **({'reference_values': ref_dump} if ref_dump else {}),
-            **({'measurements': resolved_measurements} if resolved_measurements else {}),
-            **({'mesh': spec.mesh.model_dump(exclude_none=True)} if spec.mesh else {}),
-            **({'figure_style': spec.figure_style.model_dump(exclude_none=True)} if spec.figure_style else {}),
-            **({'figures': spec.figures} if spec.figures else {})}
+    normalized = {
+        'schema_version': 2, 'source': source, 'bindings': bindings, 'boundaries': conditions,
+        'regions': spec.regions, 'physics': physics_dict,
+        'solution': solution,
+        'regime': {'energy': spec.physics.energy, 'turbulent': spec.physics.turbulence != 'laminar',
+                   'compressible': bool(spec.physics.compressible), 'reacting': reacting, 'axisymmetric': axisymmetric},
+        'fluid': fluid_dump,
+        'operating_point': {'characteristic_length_m': length},
+        'tolerances': spec.acceptance.model_dump(exclude_none=True),
+        'resource_limits': spec.resources.model_dump(exclude_none=True),
+        **({'named_expressions': {k: v.model_dump(exclude_none=True) for k, v in spec.named_expressions.items()}}
+           if spec.named_expressions else {}),
+        **({'entity_groups': {k: v.model_dump(exclude_none=True) for k, v in spec.entity_groups.items()},
+            'resolved_entity_groups': resolved_groups} if spec.entity_groups else {}),
+        **({'reference_values': ref_dump} if ref_dump else {}),
+        **({'measurements': resolved_measurements} if resolved_measurements else {}),
+        **({'mesh': spec.mesh.model_dump(exclude_none=True)} if spec.mesh else {}),
+        **({'figure_style': spec.figure_style.model_dump(exclude_none=True)} if spec.figure_style else {}),
+        **({'figures': spec.figures} if spec.figures else {})
+    }
+    if solution and any(bc['kind'] == 'pressure-far-field' for bc in conditions.values()):
+        far_field_reference(normalized)
+    return normalized
