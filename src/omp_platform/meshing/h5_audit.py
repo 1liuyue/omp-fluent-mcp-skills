@@ -183,6 +183,27 @@ def _compute_bbox_from_coords(coords_list: list[Any], coord_unit: str) -> dict[s
     }
 
 
+def _coordinate_unit(attrs, declared_unit):
+    units = {declared_unit} if declared_unit in ("m", "mm") else set()
+    for key in ("coord_unit", "length_unit"):
+        raw = attrs.get(key)
+        if isinstance(raw, bytes):
+            raw = raw.decode("utf-8", errors="replace")
+        if isinstance(raw, str) and raw.strip().lower() in ("m", "mm"):
+            units.add(raw.strip().lower())
+    if len(units) > 1:
+        raise ValueError("source.coord_unit conflicts with HDF5 coordinate metadata")
+    return next(iter(units), "unknown")
+
+
+def check_coordinate_metadata(path: Path, declared_unit: str) -> None:
+    """Read only the root attributes, without materializing coordinates during freeze."""
+    import h5py
+    if h5py.is_hdf5(path):
+        with h5py.File(path, "r") as hf:
+            _coordinate_unit(hf.attrs, declared_unit)
+
+
 def audit_mesh_h5(
     h5_path: str | Path,
     *,
@@ -216,13 +237,7 @@ def audit_mesh_h5(
     zone_names: list[str] = []
 
     with h5py.File(path, "r") as hf:
-        # Check for unit metadata if caller did not explicitly verify it
-        if coord_unit == "unknown":
-            raw_unit = hf.attrs.get("coord_unit") or hf.attrs.get("length_unit")
-            if isinstance(raw_unit, bytes):
-                raw_unit = raw_unit.decode("utf-8", errors="ignore")
-            if raw_unit in {"m", "mm"}:
-                coord_unit = str(raw_unit)
+        coord_unit = _coordinate_unit(hf.attrs, coord_unit)
 
         def _visit(name: str, obj: Any) -> None:
             if isinstance(obj, h5py.Dataset):

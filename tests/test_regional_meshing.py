@@ -181,11 +181,12 @@ class RegionalMeshing(unittest.TestCase):
         self.assertAlmostEqual(result['regions']['foil']['volume_m3'],3.2e-7,delta=1e-16)
         check_export(self,child/result['mesh']['rel_path'],result)
         run = Path(init_project_run(child,decision='check automatic mesh',run_id='inspect')['run_dir'])
-        server = OmpMcpServer(allowed_roots=[child])
+        server = OmpMcpServer(backend_mode="fake", allowed_roots=[child])
         args = dict(run_dir=str(run))
         server.call_tool('set_workflow_phase',dict(args,layer='solve'))
         preview = server.call_tool('cfd_transaction',dict(args,dry_run=True,patch={'solve_spec':True}))
         self.assertEqual(preview['status'],'preview',preview)
+        self.assertEqual(preview['context']['required_actions'], ['solve', 'qualify'])
         store = RunStore(run)
         self.assertIsNone(store.get_active_grant())
         spec = store.verify_spec_snapshot_integrity()['spec']

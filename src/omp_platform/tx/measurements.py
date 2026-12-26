@@ -45,6 +45,80 @@ COEFFICIENT_QUANTITIES = frozenset({"drag_coefficient", "lift_coefficient", "mom
 MOMENT_QUANTITIES = frozenset({"moment", "moment_coefficient"})
 
 
+_SCALARS = {
+    "pressure_pa": ("pressure", "Pa"),
+    "temperature_k": ("temperature", "K"),
+    "velocity_magnitude_m_s": ("velocity-magnitude", "m/s"),
+}
+_REDUCTIONS = {
+    "surface": {"area_average": "surface-areaavg", "mass_weighted_average": "surface-massavg",
+                "min": "surface-facetmin", "max": "surface-facetmax"},
+    "volume": {"volume_average": "volume-average", "min": "volume-min", "max": "volume-max"},
+}
+
+
+def measurement_contract(entry):
+    """Return the expected report readback and SI unit for exactly one scalar."""
+    kind, field, reduction = entry.get("kind"), entry.get("field"), entry.get("reduction")
+    if entry.get("reference_role") is not None or entry.get("per_zone"):
+        raise ValueError("measurement: reference_role and per_zone reports are unsupported")
+    if kind == "force" and (quantity := entry.get("quantity")) in FORCE_QUANTITIES:
+        scaled = quantity in COEFFICIENT_QUANTITIES
+        return dict(quantity=quantity, scaled=scaled), ("1" if scaled else "N m" if quantity == "moment" else "N")
+    if kind == "surface" and field == "mass_flow_kg_s" and reduction == "integral":
+        return dict(report_type="surface-massflowrate"), "kg/s"
+    if field not in _SCALARS or reduction not in _REDUCTIONS.get(kind, {}):
+        raise ValueError(f"unsupported measurement: {kind}/{field}/{reduction}")
+    variable, unit = _SCALARS[field]
+    return dict(report_type=_REDUCTIONS[kind][reduction], field=variable), unit
+
+
+def validate_measurement_targets(measurements, physics, regions, region_bindings=None):
+    cells = {(region_bindings or {}).get(role) or (r.get("zone") if isinstance(r, dict) else None) or role:
+             r.get("kind", "fluid") if isinstance(r, dict) else "fluid" for role, r in regions.items()}
+    for name, entry in (measurements or {}).items():
+        measurement_contract(entry)
+        zones = entry.get("zones")
+        if (not isinstance(zones, list) or not zones or not all(isinstance(z, str) and z.strip() for z in zones)
+                or len(set(zones)) != len(zones)):
+            raise ValueError(f"measurements.{name}: expected nonempty distinct zones")
+        thermal = entry.get("field") == "temperature_k"
+        if thermal and not physics.get("energy"):
+            raise ValueError(f"measurements.{name}: temperature requires energy")
+        if entry["kind"] == "volume" and (entry.get("plane") or any(
+                z not in cells or (not thermal and cells[z] != "fluid") for z in zones)):
+            raise ValueError(f"measurements.{name}: incompatible volume target")
+
+
+def verify_measurement_values(targets, values):
+    if not isinstance(values, dict) or set(values) != set(targets):
+        raise ValueError("measurement_result_names_mismatch")
+    for name, value in values.items():
+        if type(value) not in (float, int) or not math.isfinite(value):
+            raise ValueError(f"measurement_non_finite:{name}")
+
+
+def verify_measurement_receipt(targets, methods):
+    if not targets:
+        return
+    verify_measurement_values(targets, methods.get("measurements"))
+    audit = methods.get("settings_audit")
+    if not audit:
+        raise ValueError("missing_measurement_readback")
+    observed = audit[-1].get("observed_setup", {})
+    units = {}
+    for name, entry in targets.items():
+        expected, units[name] = measurement_contract(entry)
+        report = observed.get(entry["kind"] + "_reports", {}).get(name, {})
+        if (not entry.get("zones") or sorted(entry["zones"]) != sorted(report.get("zones", []))
+                or any(report.get(k) != v for k, v in expected.items())):
+            raise ValueError(f"measurement_readback_mismatch:{name}")
+    # Legacy surface and force receipts encode units in the verified field and output type.
+    if ("measurement_units" in methods or any(v["kind"] == "volume" for v in targets.values())) and (
+            methods.get("measurement_units") != units):
+        raise ValueError("measurement_units_mismatch")
+
+
 class PlaneSpec(_Strict):
     """Unbounded coordinate plane through the 3D domain, expressed in SI."""
 
@@ -111,17 +185,13 @@ class MeasurementSpec(_Strict):
         if self.plane is not None and self.kind != "surface":
             raise ValueError("plane requires a surface measurement")
 
+        measurement_contract(self.model_dump(exclude_none=True))
         if self.kind in ("surface", "volume"):
             if self.field is None or self.reduction is None:
                 raise ValueError(f"{self.kind} measurement requires both field and reduction")
             if self.quantity is not None or self.force_vector is not None or self.moment_center_m is not None:
                 raise ValueError(f"{self.kind} measurement forbids force/moment fields")
-            if self.kind == "surface" and self.reduction in ("volume_average", "volume_integral"):
-                raise ValueError(f"surface measurement forbids volume reduction {self.reduction!r}")
-            if self.kind == "volume" and self.reduction in ("area_average", "mass_weighted_average"):
-                raise ValueError(f"volume measurement forbids surface reduction {self.reduction!r}")
         else:
-            # force measurement
             if self.quantity is None:
                 raise ValueError("force measurement requires quantity (drag, lift, drag_coefficient, ...)")
             if self.field is not None or self.reduction is not None:

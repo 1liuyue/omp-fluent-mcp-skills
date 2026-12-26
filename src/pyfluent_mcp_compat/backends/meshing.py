@@ -136,6 +136,54 @@ def capture_mesh_check(session, path):
     return native_mesh_check(path)
 
 
+def _native_bounds(path, dimension):
+    return native_bounds(path.read_bytes().decode('ascii', errors='replace'), dimension)
+
+
+def native_bounds(text, dimension):
+    matches = re.findall(
+        r'^\s*([xyz])-coordinate:\s*min \(m\)\s*=\s*([^,\s]+),\s*max \(m\)\s*=\s*(\S+)\s*$',
+        text, re.I | re.M)
+    if dimension not in (2, 3) or sorted(axis.lower() for axis, _, _ in matches) != list('xyz'[:dimension]):
+        raise ValueError('incomplete_native_coordinate_bounds')
+    bounds = np.array([[float(lo), float(hi)] for _, lo, hi in sorted(matches, key=lambda row: row[0].lower())]).T
+    if not np.isfinite(bounds).all() or (bounds[1] <= bounds[0]).any():
+        raise ValueError('invalid_native_coordinate_bounds')
+    return bounds
+
+
+def checked_mesh_import(session, dimension, factor, path):
+    """Scale once, then require a second native check of all extrema in metres."""
+    if factor is None:
+        return capture_mesh_check(session, path), None
+    if factor != .001:
+        raise ValueError('unsupported_coordinate_conversion')
+    before = path.with_suffix('.before-scale.trn')
+    capture_mesh_check(session, before)
+    raw = _native_bounds(before, dimension)
+    session.settings.mesh.scale(**{f'{axis}_scale': factor for axis in 'xyz'[:dimension]})
+    native = capture_mesh_check(session, path)
+    observed = _native_bounds(path, dimension)
+    # Native SP0 extrema are printed with six decimals in scientific notation.
+    if not np.allclose(observed, raw * factor, rtol=2e-6, atol=0.):
+        raise ValueError('coordinate_scale_readback_mismatch')
+    return native, dict(coord_unit='mm', scale_factor=factor, bbox_raw=raw.tolist(), bbox_m=observed.tolist(),
+                        before_transcript=before.read_bytes().decode('ascii', errors='replace'))
+
+
+def verify_scaled_grid(native, dimension):
+    """Replay all axes at import, after conversion and after reloading the saved Case."""
+    conversion = native['coordinate_scale']
+    raw = native_bounds(conversion['before_transcript'], dimension)
+    metres = native_bounds(native['transcript'], dimension)
+    reloaded = native_bounds(conversion['reload_transcript'], dimension)
+    if (conversion['coord_unit'] != 'mm' or conversion['scale_factor'] != .001
+            or raw.tolist() != conversion['bbox_raw'] or metres.tolist() != conversion['bbox_m']
+            or not np.allclose(metres, raw * .001, rtol=2e-6, atol=0.)
+            or not np.allclose(reloaded, metres, rtol=2e-6, atol=0.)):
+        raise ValueError('coordinate_scale_reload_mismatch')
+
+
 def _set_mesh_check_verbosity(session, level: int) -> None:
     """Use native Settings API set_state() to avoid PyFluent TUI/assignment deprecation notices."""
     mesh_settings = getattr(getattr(session, 'settings', None), 'mesh', None)
@@ -309,12 +357,6 @@ def _post_solver_cleanup(session, cfg, topology, log):
     if cfg.get('slit_solid_interiors'):
         log('slit_solid_interiors', True)
         session.settings.setup.boundary_conditions.slit_interior_between_diff_solids()
-    scale = cfg.get('scale_to_m')
-    if scale is not None:
-        s = float(scale)
-        log('scale_to_m', s)
-        from .shared_setup import scale_mesh
-        scale_mesh(session, 3, s)
 
 
 def generate(plan, root, guard, topology):
@@ -386,7 +428,11 @@ def generate(plan, root, guard, topology):
             session.tui.mesh.polyhedra.options.preserve_boundary_layer(2)
             guard()
             session.tui.mesh.polyhedra.convert_domain()
-        result['native_check'] = capture_mesh_check(session, root / 'native-check.trn')
+        result['native_check'], conversion = checked_mesh_import(
+            session, 3, recipe.get('scale_to_m'), root / 'native-check.trn')
+        if conversion is not None:
+            result['coordinate_scale'] = conversion
+            log('coordinate_scale', conversion)
         result['native_quality'] = quality_reports(session,root)
         result['topology'] = topology(session)
         expected = {name:params['kinds'][r] for r,name in params['zones'].items()}

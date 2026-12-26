@@ -40,6 +40,14 @@ def verified_solution(store: RunStore, *, verify_fields: bool) -> tuple[dict, di
     integrity = store.verify_spec_snapshot_integrity()
     if not integrity['ok'] or not integrity.get('anchored') or not integrity.get('spec'):
         raise ValueError('invalid_specification')
+    from ..tx.measurements import verify_measurement_receipt, verify_measurement_values
+    targets = integrity['spec'].get('measurements')
+    if targets:
+        verify_measurement_receipt(targets, receipt.get('methods', {}))
+        for stage in receipt['stages']:
+            for row in stage.get('batches', []):
+                if 'step_count' in row:
+                    verify_measurement_values(targets, row.get('measurements'))
     source = integrity['spec']['source']
     if 'udf' in integrity['spec']:
         from ..tx.udf import verify_reload
@@ -163,21 +171,20 @@ def conservation_metrics(spec: dict, fluxes: dict, *, include_reacting_enthalpy:
         if not all(is_finite_number(q) for q in heat.values()):
             raise ValueError('invalid_heat_flux')
         imbalance = abs(math.fsum(heat.values()))
-        if reacting:
-            if include_reacting_enthalpy or 'energy_balance_rel_tol' in spec.get('tolerances', {}):
-                reference = 0.5 * math.fsum(abs(q) for q in heat.values())
-                result['total_enthalpy_balance_rel_err'] = imbalance / reference if reference > 0 else None
-        else:
-            limits = spec.get('tolerances', {})
-            if 'energy_balance_abs_tol_w' in limits:
-                result['energy_balance_abs_err_w'] = imbalance
-            if 'energy_balance_rel_tol' in limits or 'energy_balance_abs_tol_w' not in limits:
-                reference = limits.get('energy_reference_w')
-                if reference is None:
-                    reference = math.fsum(abs(heat[z]) for z in walls)
-                if not is_finite_number(reference) or reference < 0:
-                    raise ValueError('invalid_energy_reference')
-                result['energy_balance_rel_err'] = imbalance / reference if reference else None
+        limits = spec.get('tolerances', {})
+        if 'energy_balance_abs_tol_w' in limits:
+            result['energy_balance_abs_err_w'] = imbalance
+        if reacting and (include_reacting_enthalpy or 'energy_balance_rel_tol' in limits):
+            reference = math.fsum(abs(q) * .5 for q in heat.values())
+            result['total_enthalpy_balance_rel_err'] = imbalance / reference if reference > 0 else None
+        if 'energy_balance_rel_tol' in limits or (not reacting and 'energy_balance_abs_tol_w' not in limits):
+            reference = limits.get('energy_reference_w')
+            if reference is None:
+                reference = (math.fsum(abs(q) * .5 for q in heat.values()) if reacting
+                             else math.fsum(abs(heat[z]) for z in walls))
+            if not is_finite_number(reference) or reference < 0:
+                raise ValueError('invalid_energy_reference')
+            result['energy_balance_rel_err'] = imbalance / reference if reference else None
     return result
 
 
@@ -251,9 +258,11 @@ def transient_conservation_audit(
             raise ValueError('invalid_transient_storage_rate')
         imbalance = abs(float(storage_rate_kg_s) - boundary_net_mass_kg_s)
         rel_err = imbalance / ref_mass
+        if not math.isfinite(rel_err):
+            raise ValueError('invalid_transient_mass_ratio')
         verdict = (
             Verdict.UNKNOWN.value
-            if mass_tol is None
+            if not is_finite_number(mass_tol) or mass_tol < 0
             else (Verdict.EVIDENCE_COMPLETE.value if rel_err <= float(mass_tol) else Verdict.FAIL.value)
         )
         matrix.append(
@@ -275,74 +284,39 @@ def transient_conservation_audit(
         if not all(is_finite_number(q) for q in heat.values()):
             raise ValueError('invalid_heat_flux')
         boundary_net_heat_w = math.fsum(float(q) for q in heat.values())
-        if storage_energy_rate_w is None:
-            matrix.append(
-                {
-                    'metric': 'transient_energy_closure',
-                    'observed': None,
-                    'tolerance': tolerances.get('energy_balance_rel_tol', tolerances.get('energy_balance_abs_tol_w')),
-                    'verdict': Verdict.UNKNOWN.value,
-                    'reason': 'missing_transient_energy_storage_evidence',
-                    'boundary_net_heat_w': boundary_net_heat_w,
-                    'storage_energy_rate_w': None,
-                    'basis': 'dE_dt_equals_boundary_net_heat',
-                }
-            )
-        else:
-            if not is_finite_number(storage_energy_rate_w):
-                raise ValueError('invalid_transient_energy_storage_rate')
-            e_imbalance = abs(float(storage_energy_rate_w) - boundary_net_heat_w)
-            if 'energy_balance_abs_tol_w' in tolerances and 'energy_balance_rel_tol' not in tolerances:
-                e_tol = float(tolerances['energy_balance_abs_tol_w'])
-                e_verdict = Verdict.EVIDENCE_COMPLETE.value if e_imbalance <= e_tol else Verdict.FAIL.value
-                matrix.append(
-                    {
-                        'metric': 'transient_energy_closure_abs_err_w',
-                        'observed': e_imbalance,
-                        'tolerance': e_tol,
-                        'verdict': e_verdict,
-                        'boundary_net_heat_w': boundary_net_heat_w,
-                        'storage_energy_rate_w': float(storage_energy_rate_w),
-                        'basis': 'dE_dt_equals_boundary_net_heat',
-                    }
-                )
+        if storage_energy_rate_w is not None and not is_finite_number(storage_energy_rate_w):
+            raise ValueError('invalid_transient_energy_storage_rate')
+        error_w = None if storage_energy_rate_w is None else abs(storage_energy_rate_w - boundary_net_heat_w)
+        if error_w is not None and not math.isfinite(error_w):
+            raise ValueError('invalid_transient_energy_imbalance')
+        absolute = tolerances.get('energy_balance_abs_tol_w')
+        relative = tolerances.get('energy_balance_rel_tol')
+        limits = []
+        if absolute is not None:
+            limits.append(('transient_energy_closure_abs_err_w', absolute, 1.0))
+        if relative is not None or absolute is None:
+            reference = tolerances.get('energy_reference_w')
+            if reference is None:
+                reference = math.fsum(abs(q) * .5 for q in heat.values())
+            limits.append(('transient_energy_closure_rel_err', relative, reference))
+
+        for metric, tolerance, denominator in limits:
+            row = dict(metric=metric, tolerance=tolerance, observed=None, verdict=Verdict.UNKNOWN.value,
+                       boundary_net_heat_w=boundary_net_heat_w, storage_energy_rate_w=storage_energy_rate_w,
+                       imbalance_w=error_w, basis='dE_dt_equals_boundary_net_heat')
+            if error_w is None:
+                row['reason'] = 'missing_transient_energy_storage_evidence'
+            elif not is_finite_number(tolerance) or tolerance < 0:
+                row['reason'] = 'invalid_transient_energy_tolerance'
+            elif not is_finite_number(denominator) or denominator <= 0:
+                row['reason'] = 'zero_transient_energy_reference'
             else:
-                e_ref = tolerances.get('energy_reference_w')
-                if e_ref is None:
-                    e_ref = 0.5 * math.fsum(abs(float(q)) for q in heat.values())
-                if not is_finite_number(e_ref) or float(e_ref) <= 0:
-                    matrix.append(
-                        {
-                            'metric': 'transient_energy_closure_rel_err',
-                            'observed': None,
-                            'tolerance': tolerances.get('energy_balance_rel_tol'),
-                            'verdict': Verdict.UNKNOWN.value,
-                            'reason': 'zero_transient_energy_reference',
-                            'boundary_net_heat_w': boundary_net_heat_w,
-                            'storage_energy_rate_w': float(storage_energy_rate_w),
-                            'basis': 'dE_dt_equals_boundary_net_heat',
-                        }
-                    )
-                else:
-                    e_rel = e_imbalance / float(e_ref)
-                    e_tol = tolerances.get('energy_balance_rel_tol')
-                    e_verdict = (
-                        Verdict.UNKNOWN.value
-                        if e_tol is None
-                        else (Verdict.EVIDENCE_COMPLETE.value if e_rel <= float(e_tol) else Verdict.FAIL.value)
-                    )
-                    matrix.append(
-                        {
-                            'metric': 'transient_energy_closure_rel_err',
-                            'observed': e_rel,
-                            'tolerance': e_tol,
-                            'verdict': e_verdict,
-                            'boundary_net_heat_w': boundary_net_heat_w,
-                            'storage_energy_rate_w': float(storage_energy_rate_w),
-                            'imbalance_w': e_imbalance,
-                            'basis': 'dE_dt_equals_boundary_net_heat',
-                        }
-                    )
+                observed = error_w / denominator
+                if not math.isfinite(observed):
+                    raise ValueError('invalid_transient_energy_ratio')
+                row.update(observed=observed, verdict=(
+                    Verdict.EVIDENCE_COMPLETE.value if observed <= tolerance else Verdict.FAIL.value))
+            matrix.append(row)
 
     verdicts = {r['verdict'] for r in matrix}
     if Verdict.FAIL.value in verdicts:
@@ -442,7 +416,8 @@ def audit_run_flux(store: RunStore, spec: dict) -> dict:
                     Verdict.EVIDENCE_COMPLETE if value <= tol else Verdict.FAIL)
                 report['matrix'].append({'metric': 'species:' + name, 'observed': value, 'tolerance': tol,
                                          'verdict': result.value, 'basis': 'absolute_kg_s' if absolute else 'inlet_species_mass_flow'})
-        elif 'total_enthalpy_balance_rel_err' in metrics:
+        elif ('total_enthalpy_balance_rel_err' in metrics
+              and not {'energy_balance_rel_tol', 'energy_balance_abs_tol_w'} & spec['tolerances'].keys()):
             tol = spec.get('tolerances', {}).get('energy_balance_rel_tol', 0.01)
             value = metrics['total_enthalpy_balance_rel_err']
             result = Verdict.UNKNOWN if value is None or tol is None else (
@@ -455,7 +430,9 @@ def audit_run_flux(store: RunStore, spec: dict) -> dict:
                 report['overall_verdict'] = outcome.value
                 break
         basis = 'N/A'
-        if 'total_enthalpy_balance_rel_err' in metrics:
+        if reacting and 'energy_balance_rel_tol' not in spec['tolerances'] and 'energy_balance_abs_tol_w' not in spec['tolerances']:
+            basis = 'reacting_total_enthalpy_closure'
+        elif reacting and 'energy_balance_rel_err' in metrics and 'energy_reference_w' not in spec['tolerances']:
             basis = 'reacting_total_enthalpy_closure'
         elif 'energy_balance_rel_err' in metrics:
             basis = ('signed_total_heat_rate_over_frozen_reference' if 'energy_reference_w' in spec['tolerances']
@@ -511,6 +488,13 @@ def evidence_check(store, spec):
         receipt, source = verified_solution(store, verify_fields=False)
         if source['tx_id'] != report['source']['tx_id']:
             raise ValueError('changed_solution')
+        if spec.get('measurements'):
+            from ..tx.measurements import measurement_contract
+            result['measurements'] = {
+                name: dict(value=receipt['methods']['measurements'][name], unit=measurement_contract(entry)[1],
+                           zones=entry['zones'])
+                for name, entry in spec['measurements'].items()
+            }
         final = store.run_dir / 'solve/final'
         regional = spec.get('execution') == 'regional_solve'
         external = receipt['fluxes']['boundaries'] if regional else receipt['fluxes']

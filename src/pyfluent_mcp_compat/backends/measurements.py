@@ -9,6 +9,7 @@ from __future__ import annotations
 import math
 from typing import Any
 
+from omp_platform.tx.measurements import measurement_contract, verify_measurement_values
 from .shared_boundaries import choice_node, same_value, setting_node
 
 _REF_FIELD_MAP: tuple[tuple[str, str], ...] = (
@@ -111,6 +112,8 @@ def configure_force_measurement(
         observed["scaled"] = bool(scaled)
     elif hasattr(rd, "scaled"):
         observed["scaled"] = setting_node(rd.scaled, bool(scaled), write, f"measurements.{name}.scaled")
+    else:
+        raise ValueError(f"measurements.{name}: missing report output type")
 
     if hasattr(rd, "per_zone") and "per_zone" in spec_entry:
         observed["per_zone"] = setting_node(
@@ -141,20 +144,9 @@ def configure_force_measurement(
     return observed
 
 
-_SURFACE_FIELDS = {
-    "pressure_pa": "pressure",
-    "temperature_k": "temperature",
-    "velocity_magnitude_m_s": "velocity-magnitude",
-}
-_SURFACE_REDUCTIONS = {
-    "area_average": "surface-areaavg",
-    "mass_weighted_average": "surface-massavg",
-    "min": "surface-facetmin",
-    "max": "surface-facetmax",
-}
-
-
-def _configure_surface(session, name, entry, write):
+def _configure_field(session, name, entry, write):
+    expected, _ = measurement_contract(entry)
+    kind = entry["kind"]
     zones = entry["zones"]
     key = "measurements." + name
     observed = {}
@@ -170,26 +162,19 @@ def _configure_surface(session, name, entry, write):
         method = {"x": "yz-plane", "y": "zx-plane", "z": "xy-plane"}[axis]
         observed["method"] = choice_node(target.method, method, write, key + ".plane.method")
         observed["position_m"] = setting_node(getattr(target, axis), plane["position_m"], write, key + ".plane.position")
-    field = entry["field"]
-    reduction = entry["reduction"]
-    if field == "mass_flow_kg_s" and reduction == "integral":
-        report_type = "surface-massflowrate"
-    elif field in _SURFACE_FIELDS and reduction in _SURFACE_REDUCTIONS:
-        report_type = _SURFACE_REDUCTIONS[reduction]
-    else:
-        raise ValueError(f"{key}: unsupported surface measurement {field}/{reduction}")
-    group = session.settings.solution.report_definitions.surface
+    group = getattr(session.settings.solution.report_definitions, kind)
     if name not in group.get_object_names():
         if not write:
-            raise ValueError(f"{key}: missing surface report")
+            raise ValueError(f"{key}: missing {kind} report")
         group.create(name)
     report = group[name]
-    observed["report_type"] = choice_node(report.report_type, report_type, write, key + ".report_type")
-    if field in _SURFACE_FIELDS:
-        observed["field"] = setting_node(report.field, _SURFACE_FIELDS[field], write, key + ".field")
+    observed["report_type"] = choice_node(report.report_type, expected["report_type"], write, key + ".report_type")
+    if "field" in expected:
+        observed["field"] = setting_node(report.field, expected["field"], write, key + ".field")
+    target = report.cell_zones if kind == "volume" else report.surface_names
     if write:
-        report.surface_names.set_state(zones)
-    observed["zones"] = sorted(report.surface_names.get_state())
+        target.set_state(zones)
+    observed["zones"] = sorted(target.get_state())
     same_value(key + ".zones", sorted(zones), observed["zones"])
     return observed
 
@@ -206,15 +191,12 @@ def configure_measurements(
     if reference_values:
         snapshot["reference_values"] = apply_reference_values(session, reference_values, write=write)
     if measurements:
-        configured: dict[str, Any] = {}
-        for name in sorted(measurements):
-            entry = measurements[name]
-            if entry.get("kind") == "force":
-                configured[name] = configure_force_measurement(session, name, entry, write=write)
-            elif entry.get("kind") == "surface":
-                snapshot.setdefault("surface_reports", {})[name] = _configure_surface(session, name, entry, write)
-        if configured:
-            snapshot["force_reports"] = configured
+        for name, entry in sorted(measurements.items()):
+            measurement_contract(entry)
+            if not entry.get("zones"):
+                raise ValueError(f"measurements.{name}: empty zones")
+            configure = configure_force_measurement if entry["kind"] == "force" else _configure_field
+            snapshot.setdefault(entry["kind"] + "_reports", {})[name] = configure(session, name, entry, write=write)
     return snapshot
 
 
@@ -228,15 +210,11 @@ def _extract_scalar(raw: Any, name: str) -> float:
     if isinstance(val, dict):
         if name in val:
             val = val[name]
-        elif len(val) == 1:
-            val = next(iter(val.values()))
     if isinstance(val, (list, tuple)):
         if len(val) == 1:
             val = val[0]
         elif len(val) == 2 and isinstance(val[0], (int, float)) and not isinstance(val[0], bool) and val[1] in (0, "", None):
             val = val[0]
-    if isinstance(val, dict) and len(val) == 1:
-        val = next(iter(val.values()))
     if isinstance(val, (list, tuple)) and len(val) == 1:
         val = val[0]
     if not isinstance(val, (int, float)) or isinstance(val, bool) or not math.isfinite(float(val)):
@@ -256,9 +234,16 @@ def evaluate_force_measurements(
 
 
 def evaluate_measurements(session, measurements):
-    results = evaluate_force_measurements(session, measurements)
-    names = [name for name, entry in sorted(measurements.items()) if entry["kind"] == "surface"]
-    results.update(compute_reports(session, names))
+    targets = measurements or {}
+    for entry in targets.values():
+        measurement_contract(entry)
+    results = {}
+    for kind in ("force", "surface", "volume"):
+        names = [name for name, entry in sorted(targets.items()) if entry["kind"] == kind]
+        results.update(compute_reports(session, names))
+    for name in results:
+        results[name] *= targets[name].get("integral_scale", 1.)
+    verify_measurement_values(targets, results)
     return results
 
 
@@ -272,6 +257,8 @@ def compute_reports(session, names):
     elif isinstance(raw, (list, tuple)):
         for row in raw:
             if isinstance(row, dict):
+                if merged.keys() & row.keys() & set(names):
+                    raise ValueError("duplicate_measurement_result")
                 merged.update(row)
     else:
         raise ValueError(f"unexpected_report_compute_payload:{type(raw).__name__}")

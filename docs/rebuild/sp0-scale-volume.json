@@ -1,0 +1,164 @@
+{
+  "scope": "2D solver operation readback",
+  "profile_sha256": "854be9e716048c6a8cdd1a014b8edd5e99aa8ddc5a4c4ad8859d5f7ac0fac2a3",
+  "qualification": {
+    "run_id": "p0-sp0-01",
+    "tx_id": "tx-ed5bc30c",
+    "dimension": 2,
+    "mode": "solver",
+    "tested_utc": "2026-12-26T16:17:07Z",
+    "live_solve": true,
+    "approval_method": "oob-cli",
+    "readback_verified": true,
+    "receipt_sha256": "d4a4fb752b2285e36fced6460e55978cbe23a402b2744e46a3464834a0ace158",
+    "physical_sha256": "40c12d21a6f07aaec0dd0788cdb78e53b7c9e57d883a136f4808069c1c98fb8c",
+    "case_verdict": "EVIDENCE-COMPLETE",
+    "flux_verdict": "EVIDENCE-COMPLETE",
+    "operations": [
+      "flux_audit",
+      "measurement_volume",
+      "mesh_scale_mm_to_m"
+    ]
+  },
+  "input_sha256": "209cce21e194a7966ec1c119fddc8ec9bc3f3b2aed7fa2ebaf14094b117a484e",
+  "case_sha256": "c4d8127507239ec083ff9c7ff8cca897373581082ac6bfab805b27c12952e935",
+  "data_sha256": "6d82da8a6cb1beb476cea25570318a661e41e20a4ae340612d1af2fd4b3922ae",
+  "cells": 1615,
+  "fresh_solver_reload": true,
+  "scale": {
+    "coord_unit": "mm",
+    "scale_factor": 0.001,
+    "bbox_raw": [
+      [
+        0.0,
+        0.0
+      ],
+      [
+        1800.0,
+        225.0
+      ]
+    ],
+    "bbox_m": [
+      [
+        0.0,
+        0.0
+      ],
+      [
+        1.8,
+        0.225
+      ]
+    ]
+  },
+  "final_cff_bbox_m": [
+    [
+      0.0,
+      0.0
+    ],
+    [
+      1.800000122,
+      0.225000015
+    ]
+  ],
+  "iterations": 360,
+  "stop": "converged",
+  "last_three_batches": [
+    {
+      "batch": 16,
+      "span_iterations": 60,
+      "consecutive": 1,
+      "residual_ratio": 0.7345999999999999,
+      "metrics": {
+        "mass_balance_rel_err": 2.2911862964740636e-06,
+        "total_enthalpy_balance_rel_err": 1.762704456092962e-05,
+        "energy_balance_rel_err": 1.762704456092962e-05
+      },
+      "reasons": [
+        "collecting_consecutive"
+      ],
+      "sha256": "71bb88dbef70a58f017c526a73a7d23ba6945824adbb3af1ce7bc63d2e5cad13"
+    },
+    {
+      "batch": 17,
+      "span_iterations": 60,
+      "consecutive": 2,
+      "residual_ratio": 0.64554,
+      "metrics": {
+        "mass_balance_rel_err": 1.1873224225433715e-06,
+        "total_enthalpy_balance_rel_err": 2.0229309855684102e-05,
+        "energy_balance_rel_err": 2.0229309855684102e-05
+      },
+      "reasons": [
+        "collecting_consecutive"
+      ],
+      "sha256": "bd08193983b03e6c0abc24807a558abd4908267df1610ec7d745db9de3502018"
+    },
+    {
+      "batch": 18,
+      "span_iterations": 60,
+      "consecutive": 3,
+      "residual_ratio": 0.41585,
+      "metrics": {
+        "mass_balance_rel_err": 2.790817123243252e-07,
+        "total_enthalpy_balance_rel_err": 1.5206591936465386e-05,
+        "energy_balance_rel_err": 1.5206591936465386e-05
+      },
+      "reasons": [
+        "all_checks_passed"
+      ],
+      "sha256": "7b8d939584bbe9c6ffa1859cd4810496e4a8e6da838dab5ddad5d9b3d2017e67"
+    }
+  ],
+  "balance": [
+    {
+      "metric": "mass_balance_rel_err",
+      "observed": 2.790817123243252e-07,
+      "tolerance": 0.002,
+      "verdict": "EVIDENCE-COMPLETE"
+    },
+    {
+      "metric": "energy_balance_rel_err",
+      "observed": 1.5206591936465386e-05,
+      "tolerance": 0.01,
+      "verdict": "EVIDENCE-COMPLETE"
+    }
+  ],
+  "volume_m3": 0.2862758706636316,
+  "reports": {
+    "tavg": {
+      "report_type": "volume-average",
+      "field": "temperature",
+      "zones": [
+        "fluid-1"
+      ]
+    },
+    "tmax": {
+      "report_type": "volume-max",
+      "field": "temperature",
+      "zones": [
+        "fluid-1"
+      ]
+    },
+    "tmin": {
+      "report_type": "volume-min",
+      "field": "temperature",
+      "zones": [
+        "fluid-1"
+      ]
+    }
+  },
+  "report_values_K": {
+    "tavg": 1088.064852475565,
+    "tmax": 2303.934137114328,
+    "tmin": 299.999992533378
+  },
+  "independent_cff_K": {
+    "tmin": 299.999992533378,
+    "tavg": 1088.0648524755659,
+    "tmax": 2303.9341371143278
+  },
+  "absolute_difference_K": {
+    "tavg": 9.094947017729282e-13,
+    "tmax": 4.547473508864641e-13,
+    "tmin": 0.0
+  }
+}

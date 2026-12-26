@@ -122,17 +122,25 @@ def bind_sources(cell, zone, power, cfg, observed, write):
 
 
 def fresh_session(backend, plan, methods, guard):
-    """Replace only the owned solver, preserving transaction checkpoints and source provenance."""
+    """Guard the library before closing the solver and immediately before loading the Case."""
     run = backend._explicit_work_dir
     spec = plan.spec_ir.extras
     guard()
     verify_library(run, spec, methods['udf_build'])
+    session = restart_solver(backend, plan, guard)
+    verify_library(run, spec, methods['udf_build'])
+    return session
+
+
+def restart_solver(backend, plan, guard):
+    """Replace only the owned solver, preserving transaction checkpoints and source provenance."""
+    guard()
     old = backend._require_session()
     old.exit()
     backend.connected = False
     backend._session = None
     if old.wait_process_finished(wait=30) is not True:
-        raise ValueError('udf_exit_unverified')
+        raise ValueError('solver_exit_unverified')
     guard()
     backend.connect()
     session = backend._require_session()
@@ -140,8 +148,6 @@ def fresh_session(backend, plan, methods, guard):
     if (session is old or session.get_fluent_version().value != matrix['product_version']
             or str(session.application_runtime.get_build_info().build_id) != matrix['build_id']
             or not session.health_check.is_serving):
-        raise ValueError('udf_restart_host_mismatch')
-    # Fluent reloads the referenced library during read_case_data. Do not re-hook it here.
+        raise ValueError('solver_restart_host_mismatch')
     guard()
-    verify_library(run, spec, methods['udf_build'])
     return session

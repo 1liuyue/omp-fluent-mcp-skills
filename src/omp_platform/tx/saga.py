@@ -101,13 +101,18 @@ class SagaExecutor:
                     raise SagaError("invalid_readback", f"Cannot override required readback: {key}")
                 expected.setdefault(key, value)
         meta = self.store.get_run_meta(flush_projections=False)
+        context = dict(plan.context)
+        if plan.normalized_patch.keys() & {"solve_spec", "regional_setup"}:
+            from .permissions import required_solve_actions, stage_qualifications
+            context.update(required_actions=required_solve_actions(plan.spec_ir.extras),
+                           required_stage_qualifications=stage_qualifications(plan.spec_ir.extras))
         binding = {
             "layer": layer,
             "run_id": meta["run_id"],
             "spec_sha256": meta.get("spec_sha256") or "",
             "snapshot_sha256": self.store.get_kv("spec_snapshot_sha256"),
             "backend": self.backend.backend_name,
-            "context": plan.context,
+            "context": context,
             "patch": plan.normalized_patch,
             "expected_readback": expected,
             "compiled_ops": [op.to_dict() for op in plan.ops],
@@ -187,6 +192,9 @@ class SagaExecutor:
                 "permission_denied",
                 "Active out-of-band write-approved or full-delegation Permission Grant is required.",
             )
+        missing = set(preview["context"].get("required_actions", [])) - set(grant["allow_actions"])
+        if missing:
+            raise SagaError("permission_denied", f"Missing required permissions: {sorted(missing)}")
         if 'qualification_grant' in plan.context and (plan.context['qualification_grant'] != grant['grant_id']
                                                        or 'qualify' not in grant['allow_actions']):
             raise SagaError('permission_denied', 'Fresh host qualification grant required')

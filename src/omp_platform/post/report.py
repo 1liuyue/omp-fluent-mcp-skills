@@ -108,6 +108,9 @@ def _render_sections(store: RunStore, *, exclude_self_report: bool = False) -> t
             rows.append(f"- Reload receipt SHA-256: `{evidence['balance']['source']['receipt_sha256']}`")
         for stage in evidence.get('stages', []):
             rows.append(f"- {stage['completed']} iterations: {stage['stop']}; residuals: `{stage['last']['values']}`")
+        for name, measurement in evidence.get('measurements', {}).items():
+            rows.append(f"- `{name}` = {measurement['value']:.9g} {measurement['unit']} "
+                        f"({', '.join(measurement['zones'])})")
         for metric in evidence.get('balance', {}).get('matrix', []):
             basis = metric.get('basis', 'relative')
             rows.append(f"- {metric['metric']} [{basis}]: {metric['observed']} (limit {metric['tolerance']}) — {metric['verdict']}")

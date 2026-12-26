@@ -57,6 +57,13 @@ class _TransactionsMixin:
         detail: str = "",
     ) -> dict[str, Any]:
         """Single durable job per frozen Run. No external call or automatic takeover under this lock."""
+        required = {"solve"}
+        if action in {"submit", "claim", "retry", "resume"}:
+            from ..tx.permissions import required_solve_actions
+            integrity = self.verify_spec_snapshot_integrity()
+            if not integrity["ok"]:
+                raise RunStoreError("Invalid solve specification")
+            required.update(required_solve_actions(integrity.get("spec") or {}, delivery=True))
         now = utc_now()
         with self._connect(write=True) as conn:
             row = conn.execute("SELECT value_json FROM run_kv WHERE key='solve_job'").fetchone()
@@ -74,7 +81,7 @@ class _TransactionsMixin:
                     not grant
                     or grant["grant_id"] != expected
                     or grant["scope"] == "read-only"
-                    or "solve" not in json.loads(grant["allow_actions_json"])
+                    or not required.issubset(json.loads(grant["allow_actions_json"]))
                 ):
                     raise RunStoreError("Missing or changed solve grant")
                 if action in {"submit", "claim", "resume"}:

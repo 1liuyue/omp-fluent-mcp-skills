@@ -13,6 +13,7 @@ from pydantic import ValidationError
 from omp_platform.security import PathSecurityError, atomic_copy_file, atomic_write_text, resolve_confined_path
 from omp_platform.store import RunStore, sha256_file
 from omp_platform.tx import freeze_spec_snapshot
+from omp_platform.tx.permissions import compute_required_actions
 from omp_platform.tx.case_spec_ir import UnsupportedRoute, regional_execution_issue
 from omp_platform.tx.spec_compiler import SourceBindingError, prepare_spec_snapshot
 from omp_platform.utils import utc_now_iso as _utc_now
@@ -426,48 +427,6 @@ def _project_diagnostics():
         raise ProjectError('invalid_specification', str(exc)) from exc
     except OSError as exc:
         raise ProjectError('project_io_error', str(exc)) from exc
-
-
-def compute_required_actions(spec: dict[str, Any]) -> list[str]:
-    """Single source of truth for minimal required Permission Grant actions across v2 and v3 specs."""
-    if isinstance(spec.get('spec'), dict) and isinstance(spec.get('schema_version'), str):
-        spec = spec['spec']
-    version = spec.get('schema_version')
-    actions: list[str] = []
-    if version == 3:
-        if 'mesh' in spec:
-            actions.extend(['mesh', 'qualify'])
-        if spec.get('execution') in ('regional_setup', 'regional_solve') or (
-            'execution' not in spec and spec.get('solution') is not None
-        ):
-            actions.extend(['solve', 'qualify'])
-        if 'udf' in spec:
-            actions.append('udf')
-        if spec.get('figures'):
-            actions.append('deliver')
-        return list(dict.fromkeys(actions))
-    if version == 2:
-        if 'mesh' in spec:
-            actions.extend(['mesh', 'qualify'])
-        solution = spec.get('solution')
-        if solution is not None:
-            actions.append('solve')
-            has_species = bool((spec.get('fluid') or {}).get('species')) or any(
-                isinstance(m, dict) and bool(m.get('species'))
-                for m in (spec.get('materials') or {}).values()
-            )
-            if (
-                ((spec.get('source') or {}).get('dimension') == 2 and (has_species or (spec.get('physics') or {}).get('reactions')))
-                or (spec.get('physics') or {}).get('time_mode') == 'transient'
-                or (spec.get('physics') or {}).get('compressible') is True
-            ):
-                actions.append('qualify')
-            if any((s.get('monitor') or {}).get('recovery') for s in solution.get('stages', [])):
-                actions.append('recover')
-        if spec.get('figures'):
-            actions.append('deliver')
-        return list(dict.fromkeys(actions)) or ['solve']
-    return ['solve']
 
 
 def _regional_scope(spec: dict) -> dict:

@@ -33,6 +33,12 @@ class CapabilitySpec:
 
 
 CAPABILITY_REGISTRY: tuple[CapabilitySpec, ...] = (
+    CapabilitySpec(
+        capability_id="mesh.scale_mm_to_m",
+        category="mesh",
+        summary="Millimetre mesh import with native SI bounds verified on reload",
+        qualification_key="mesh_scale_mm_to_m",
+    ),
     # --- Solver ---
     CapabilitySpec(
         capability_id="solver.pressure_based",
@@ -71,6 +77,7 @@ CAPABILITY_REGISTRY: tuple[CapabilitySpec, ...] = (
         category="time",
         summary="Unsteady dual-time-stepping transient solver",
         qualification_key="solve_transient_dual_time",
+        required_actions=("solve", "qualify"),
         schema_versions=(2,),
     ),
     CapabilitySpec(
@@ -78,6 +85,7 @@ CAPABILITY_REGISTRY: tuple[CapabilitySpec, ...] = (
         category="time",
         summary="Controlled multi-stage steady-to-transient handoff with inherited solution and stage BC updates",
         qualification_key="stage_steady_to_transient",
+        required_actions=("solve", "qualify"),
         schema_versions=(2,),
         requires=("time.steady", "time.transient"),
     ),
@@ -360,7 +368,7 @@ CAPABILITY_REGISTRY: tuple[CapabilitySpec, ...] = (
     CapabilitySpec(
         capability_id="measurement.volume",
         category="measurement",
-        summary="Unified volume average / integral / extremum measurement",
+        summary="Volume average or cell extrema of temperature, pressure or speed",
         qualification_key="measurement_volume",
         schema_versions=(2, 3),
     ),
@@ -430,18 +438,10 @@ def list_capabilities(*, category: str | None = None, query: str | None = None) 
     return out
 
 
-def extract_spec_capabilities(spec: dict[str, Any]) -> list[str]:
-    """Deterministically derive the active capability IDs referenced by a normalized or raw v2/v3 spec."""
-    caps: set[str] = set()
+def time_capabilities(spec: dict[str, Any]) -> set[str]:
+    """Include inherited stage modes as well as a restart handoff."""
+    caps = set()
     physics = spec.get("physics") or {}
-    solver = physics.get("solver", "pressure-based")
-    if solver == "conduction":
-        caps.add("solver.conduction")
-    elif str(solver).startswith("density-based"):
-        caps.add("solver.density_based")
-    else:
-        caps.add("solver.pressure_based")
-
     time_mode = physics.get("time_mode", "steady")
     caps.add("time.transient" if time_mode == "transient" else "time.steady")
     stages = (spec.get("solution") or {}).get("stages") or []
@@ -456,6 +456,26 @@ def extract_spec_capabilities(spec: dict[str, Any]) -> list[str]:
         caps.add("time.steady")
         caps.add("time.transient")
         caps.add("time.multistage_steady_to_transient")
+
+    return caps
+
+
+def extract_spec_capabilities(spec: dict[str, Any]) -> list[str]:
+    """Deterministically derive the active capability IDs referenced by a normalized or raw v2/v3 spec."""
+    caps: set[str] = set()
+    source = spec.get("source") or {}
+    if source.get("kind") == "mesh" and source.get("coord_unit") == "mm" and source.get("scale_factor") == .001:
+        caps.add("mesh.scale_mm_to_m")
+    physics = spec.get("physics") or {}
+    solver = physics.get("solver", "pressure-based")
+    if solver == "conduction":
+        caps.add("solver.conduction")
+    elif str(solver).startswith("density-based"):
+        caps.add("solver.density_based")
+    else:
+        caps.add("solver.pressure_based")
+
+    caps.update(time_capabilities(spec))
 
     turb = physics.get("turbulence")
     turb_map = {
@@ -573,7 +593,7 @@ def extract_spec_capabilities(spec: dict[str, Any]) -> list[str]:
     for bc in (spec.get("boundaries") or {}).values():
         if isinstance(bc, dict):
             _scan_bc_expressions(bc)
-    for st in stages:
+    for st in (spec.get("solution") or {}).get("stages") or []:
         if isinstance(st, dict) and isinstance(st.get("boundary_updates"), dict):
             for upd in st["boundary_updates"].values():
                 if isinstance(upd, dict):

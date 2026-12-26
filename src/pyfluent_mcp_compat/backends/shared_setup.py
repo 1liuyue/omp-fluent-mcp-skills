@@ -14,14 +14,6 @@ _PROPERTIES = {'density_kg_m3': 'density', 'viscosity_pa_s': 'viscosity',
                'thermal_conductivity_w_m_k': 'thermal_conductivity', 'specific_heat_j_kg_k': 'specific_heat'}
 
 
-def scale_mesh(session, dimension, factor):
-    scale = float(factor)
-    if dimension not in (2, 3) or not math.isfinite(scale) or scale <= 0:
-        raise ValueError('invalid coordinate scale or dimension')
-    session.settings.mesh.scale(**{f'{axis}_scale': scale for axis in 'xyz'[:dimension]})
-    return scale
-
-
 def _zone_settings(settings):
     """Expand a frozen single-material operation without mutating its preview."""
     if 'materials' in settings:
@@ -36,8 +28,6 @@ def _zone_settings(settings):
 
 def _space(session, settings, dimension, write, observed):
     setup = session.settings.setup
-    if write and settings.get('scale_factor') is not None:
-        observed['scaled_factor'] = scale_mesh(session, dimension, settings['scale_factor'])
     if dimension != 2:
         return
     mode = settings['physics'].get('two_dim_space') or 'planar'

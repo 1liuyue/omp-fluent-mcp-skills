@@ -16,6 +16,7 @@ _COMPLETE = MECHANICAL_MAX_VERDICT.value
 # Only measured operations can be added to the profile. A successful setup
 # alone cannot establish flux closure or time integration.
 READBACKS = {
+    "mesh_scale_mm_to_m": "native coordinate bounds before and after scaling and in a fresh solver",
     "solver_density_based": "solver",
     "turbulence_spalart_allmaras": "turbulence",
     "density_ideal_gas": "density_law",
@@ -27,6 +28,7 @@ READBACKS = {
     "wall_specified_shear": "specified shear and stress components",
     "measurement_force_coefficient": "force report, reference values and finite coefficient",
     "measurement_surface": "surface report and finite result",
+    "measurement_volume": "volume report, cell zones and finite result",
     "entity_selector_freeze": "resolved zones and report zones",
     "far_field_flux_audit": "far-field balance and independent surface integral",
     "flux_audit": "balance and independent port integrals",
@@ -53,6 +55,10 @@ def _keys(spec, receipt, check):
         raise ValueError("missing_reloaded_settings")
     obs = audit["observed_setup"]
     verified = set()
+    if "mesh_scale_mm_to_m" in allowed and methods.get("fresh_solver_reload") is True:
+        from .backends.meshing import verify_scaled_grid
+        verify_scaled_grid(methods["native_check"], spec["source"]["dimension"])
+        verified.add("mesh_scale_mm_to_m")
     for key, field, target in (
         ("solver_density_based", "solver", spec["physics"]["solver"]),
         ("turbulence_spalart_allmaras", "turbulence", "spalart-allmaras"),
@@ -114,8 +120,13 @@ def _keys(spec, receipt, check):
                 and report.get("quantity") == config["quantity"] and report.get("scaled") is True
                 and obs.get("reference_values")):
             verified.add("measurement_force_coefficient")
-        if check["verdict"] != "FAIL" and config["kind"] == "surface" and zones and zones == sorted(config.get("zones", [])):
-            verified.add("measurement_surface")
+        if check["verdict"] != "FAIL" and config["kind"] in ("surface", "volume") and zones:
+            from omp_platform.tx.measurements import measurement_contract
+            expected, unit = measurement_contract(config)
+            if ((config["kind"] != "volume" or methods.get("fresh_solver_reload") is True)
+                    and zones == sorted(config.get("zones", [])) and all(report.get(k) == v for k, v in expected.items())
+                    and methods.get("measurement_units", {}).get(name, unit if config["kind"] == "surface" else None) == unit):
+                verified.add("measurement_" + config["kind"])
     for name, expr in spec.get("named_expressions", {}).items():
         if obs.get("named_expression." + name) == expr["definition"]:
             verified.add("named_expression_readback")
@@ -179,6 +190,11 @@ def _replay(store, binding, *, delegated=False):
     if method == "oob-cli" and (legacy or check["verdict"] != _COMPLETE or check["balance"]["overall_verdict"] != _COMPLETE):
         raise ValueError("delegated_qualification_requires_complete_solver_evidence")
     keys = _keys(spec, receipt, check)
+    if "mesh_scale_mm_to_m" in keys:
+        loads = [op["params"] for op in req["compiled_ops"] if op["op_type"] == "load_mesh"]
+        if (len(loads) != 1 or loads[0].get("scale_factor") != .001
+                or loads[0].get("sha256") != spec["source"]["sha256"] or loads[0].get("dimension") != dim):
+            raise ValueError("unverified_scaled_mesh_import")
     if not keys:
         raise ValueError("no_independent_operation_evidence")
     return dict(run_id=store.get_run_meta(flush_projections=False)["run_id"], tx_id=source["tx_id"],

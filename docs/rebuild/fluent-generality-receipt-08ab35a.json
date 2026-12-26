@@ -1,0 +1,978 @@
+{
+  "base_commit": "08ab35a71464f3be93623a281bc0eeed9626c4cd",
+  "working_tree_file_sha256": {
+    "memory/pitfalls/PF-SP0-TRANSIENT-TRANSCRIPT-TAIL.md": "84bc2634aca32885a013b7c7538261d9d57948c463ef496b00066d678a764742",
+    "scripts/check_markdown_links.py": "bc24e3d226c056a1c536bcbe4742e3d9f207694fdd4182843849035b0f8e1926",
+    "src/omp_platform/post/solve_evidence.py": "68840209b398fcdd993b2ce92f7a80a12ebc23d5f87107eb88c82984bbfa5d66",
+    "src/omp_platform/post/trn_parser.py": "264efe8faa205eccc23f2f27c81842d1ff02957905de34f6c2a3dae0af2fb702",
+    "src/omp_platform/tx/saga.py": "1a4c3b5098bec8c2af921705e4ee63ea5ae2d748720f6e992005061c19b7ed72",
+    "src/omp_platform/tx/segments.py": "5464dfacd6c8969f4446536af65f42b30154fc8d7fbdfcdff40a479f1a6f59d1",
+    "src/omp_platform/tx/single_fluid.py": "d5f06dfe5b4000ec0eb60b23f248fe70ba3520736eb30bce3050842ced63ce4e",
+    "src/omp_platform/tx/spec_fields.py": "f83d824b363558d0d3cc7394345a4425f44cd9908e01d2a245799fda81a54d07",
+    "src/pyfluent_mcp_compat/backends/shared_physics.py": "f5d085ee27f53c8c575d4e22e8aceec8625d7d757e407b220c991de4170f65b2",
+    "src/pyfluent_mcp_compat/backends/shared_setup.py": "a07ba02722a119610fe1a11e7def1214326ba08d92489f65c2969bff329df58c",
+    "src/pyfluent_mcp_compat/backends/steady.py": "c3f429ea5d40a17730d8beb4ef86a7ea371d9b918abdbc0cdc9705b8712ccdd5",
+    "tests/test_m2_resilience.py": "150d975a8a7b186380fefce3c0ca375ee1adac0a135a898e4d823ef5043b7cb5",
+    "tests/test_transient_verification.py": "a7f849bbca85f9f919d91362d8a7c6953754c997cd907482299cee8331e5ecc0"
+  },
+  "python": "3.12.10",
+  "src_files": 157,
+  "test_modules": 66,
+  "release_gate_A_with_host_profile": {
+    "utc": "2026-12-26T15:08:29Z",
+    "overall": "FAIL",
+    "tests": 456,
+    "skipped": 2,
+    "details": [
+      {
+        "gate": "git_diff_check",
+        "status": "PASS",
+        "returncode": 0,
+        "duration_s": 1.071
+      },
+      {
+        "gate": "check_all_static_and_unit",
+        "status": "FAIL",
+        "returncode": 1,
+        "duration_s": 155.864
+      },
+      {
+        "gate": "pyfluent_demos_offline_governance",
+        "status": "PASS",
+        "returncode": 0,
+        "duration_s": 85.199
+      },
+      {
+        "gate": "pyfluent_live_smoke_preflight",
+        "status": "PASS",
+        "returncode": 0,
+        "duration_s": 10.757
+      },
+      {
+        "gate": "walk_m0_vertical_slice",
+        "status": "PASS",
+        "returncode": 0,
+        "duration_s": 15.901
+      }
+    ],
+    "diagnostic": "insufficient_available_memory",
+    "workers": 4
+  },
+  "earlier_A_without_profile": {
+    "utc": "2026-12-26T14:56:33Z",
+    "overall": "FAIL",
+    "tests": 454,
+    "skipped": 2,
+    "details": [
+      {
+        "gate": "git_diff_check",
+        "status": "PASS",
+        "returncode": 0,
+        "duration_s": 0.252
+      },
+      {
+        "gate": "check_all_static_and_unit",
+        "status": "FAIL",
+        "returncode": 1,
+        "duration_s": 138.423
+      },
+      {
+        "gate": "pyfluent_demos_offline_governance",
+        "status": "PASS",
+        "returncode": 0,
+        "duration_s": 66.653
+      },
+      {
+        "gate": "pyfluent_live_smoke_preflight",
+        "status": "PASS",
+        "returncode": 0,
+        "duration_s": 3.252
+      },
+      {
+        "gate": "walk_m0_vertical_slice",
+        "status": "PASS",
+        "returncode": 0,
+        "duration_s": 6.645
+      }
+    ]
+  },
+  "no_profile_repeat": {
+    "test": "tests.test_regional_meshing.RegionalMeshing.test_three_bodies_to_registered_solver_preview",
+    "expected": "preview",
+    "observed": "unavailable",
+    "reason": "profile_lock_missing"
+  },
+  "suite_B_probe": {
+    "status": "READY_FOR_LICENSED_RUN",
+    "live_solve": false,
+    "license": "UNKNOWN"
+  },
+  "verify_existing": {
+    "overall_verdict": "UNKNOWN",
+    "missing_summary": 6,
+    "scope": "01-06"
+  },
+  "live_solve_started": false,
+  "physical_pass_issued": false,
+  "dimensions": {
+    "2": {
+      "profile_status": "matched_receipts",
+      "counts": {
+        "verified_live": 26,
+        "declared_offline": 20,
+        "unavailable": 1
+      },
+      "distinct_verified_keys": 14,
+      "distinct_run_ids": 5,
+      "verified": {
+        "configure_flow": {
+          "run_id": "m1-dn2hqgxq-b01",
+          "capabilities": [
+            "solver.pressure_based",
+            "turbulence.laminar",
+            "turbulence.sst_k_omega",
+            "turbulence.k_epsilon_realizable",
+            "thermal.energy",
+            "density.constant",
+            "viscosity.constant",
+            "boundary.velocity_inlet",
+            "boundary.mass_flow_inlet",
+            "boundary.pressure_outlet",
+            "boundary.symmetry",
+            "wall.stationary_no_slip"
+          ]
+        },
+        "solver_density_based": {
+          "run_id": "dbns-sa-fmg-sp0-v4",
+          "capabilities": [
+            "solver.density_based"
+          ]
+        },
+        "solve_stage": {
+          "run_id": "m1-dn2hqgxq-b01",
+          "capabilities": [
+            "time.steady"
+          ]
+        },
+        "solve_transient_dual_time": {
+          "run_id": "w3-light-01",
+          "capabilities": [
+            "time.transient"
+          ]
+        },
+        "turbulence_spalart_allmaras": {
+          "run_id": "dbns-sa-fmg-sp0-v4",
+          "capabilities": [
+            "turbulence.spalart_allmaras"
+          ]
+        },
+        "density_ideal_gas": {
+          "run_id": "pbns-sst-sp0",
+          "capabilities": [
+            "density.ideal_gas"
+          ]
+        },
+        "regional_setup": {
+          "run_id": "v36-g2844a6r-balanced",
+          "capabilities": [
+            "density.piecewise_linear",
+            "viscosity.piecewise_linear"
+          ]
+        },
+        "viscosity_sutherland": {
+          "run_id": "pbns-sst-sp0",
+          "capabilities": [
+            "viscosity.sutherland"
+          ]
+        },
+        "boundary_pressure_far_field": {
+          "run_id": "pbns-sst-sp0",
+          "capabilities": [
+            "boundary.pressure_far_field"
+          ]
+        },
+        "entity_selector_freeze": {
+          "run_id": "pbns-sst-sp0",
+          "capabilities": [
+            "entity.selector_group"
+          ]
+        },
+        "measurement_force_coefficient": {
+          "run_id": "pbns-sst-sp0",
+          "capabilities": [
+            "measurement.force_coefficient"
+          ]
+        },
+        "flux_audit": {
+          "run_id": "w3-light-01",
+          "capabilities": [
+            "conservation.open_inlet_outlet"
+          ]
+        },
+        "far_field_flux_audit": {
+          "run_id": "pbns-sst-sp0",
+          "capabilities": [
+            "conservation.far_field_reference"
+          ]
+        },
+        "transient_conservation_audit": {
+          "run_id": "w3-light-01",
+          "capabilities": [
+            "conservation.transient_storage"
+          ]
+        }
+      },
+      "declared_offline": [
+        "solver.conduction",
+        "time.multistage_steady_to_transient",
+        "radiation.p1",
+        "radiation.do",
+        "density.boussinesq",
+        "species.transport",
+        "species.volumetric_reactions",
+        "boundary.pressure_inlet",
+        "boundary.axis",
+        "boundary.periodic",
+        "wall.moving",
+        "wall.specified_shear",
+        "body_force.gravity",
+        "zone.porous_medium",
+        "zone.mrf",
+        "expression.named_expression",
+        "expression.sinusoidal_bc",
+        "measurement.surface",
+        "measurement.volume",
+        "conservation.closed_sections"
+      ],
+      "unavailable": [
+        "boundary.outflow"
+      ]
+    },
+    "3": {
+      "profile_status": "matched_receipts",
+      "counts": {
+        "verified_live": 19,
+        "declared_offline": 27,
+        "unavailable": 1
+      },
+      "distinct_verified_keys": 8,
+      "distinct_run_ids": 4,
+      "verified": {
+        "configure_flow": {
+          "run_id": "m1-dn2hqgxq-b02",
+          "capabilities": [
+            "solver.pressure_based",
+            "turbulence.laminar",
+            "turbulence.sst_k_omega",
+            "turbulence.k_epsilon_realizable",
+            "thermal.energy",
+            "density.constant",
+            "viscosity.constant",
+            "boundary.velocity_inlet",
+            "boundary.mass_flow_inlet",
+            "boundary.pressure_outlet",
+            "boundary.symmetry",
+            "wall.stationary_no_slip"
+          ]
+        },
+        "solve_stage": {
+          "run_id": "m1-dn2hqgxq-resume",
+          "capabilities": [
+            "time.steady"
+          ]
+        },
+        "verify_species": {
+          "run_id": "m1-dn2hqgxq-resume",
+          "capabilities": [
+            "species.transport"
+          ]
+        },
+        "wall_moving_momentum": {
+          "run_id": "ahmed-l3-solve-sp0",
+          "capabilities": [
+            "wall.moving"
+          ]
+        },
+        "wall_specified_shear": {
+          "run_id": "slip-probe-sp0",
+          "capabilities": [
+            "wall.specified_shear"
+          ]
+        },
+        "entity_selector_freeze": {
+          "run_id": "ahmed-l3-solve-sp0",
+          "capabilities": [
+            "entity.selector_group"
+          ]
+        },
+        "measurement_force_coefficient": {
+          "run_id": "ahmed-l3-solve-sp0",
+          "capabilities": [
+            "measurement.force_coefficient"
+          ]
+        },
+        "flux_audit": {
+          "run_id": "ahmed-l3-solve-sp0",
+          "capabilities": [
+            "conservation.open_inlet_outlet"
+          ]
+        }
+      },
+      "declared_offline": [
+        "solver.conduction",
+        "solver.density_based",
+        "time.transient",
+        "time.multistage_steady_to_transient",
+        "turbulence.spalart_allmaras",
+        "radiation.p1",
+        "radiation.do",
+        "density.ideal_gas",
+        "density.boussinesq",
+        "density.piecewise_linear",
+        "viscosity.piecewise_linear",
+        "viscosity.sutherland",
+        "species.volumetric_reactions",
+        "boundary.pressure_inlet",
+        "boundary.pressure_far_field",
+        "boundary.axis",
+        "boundary.periodic",
+        "body_force.gravity",
+        "zone.porous_medium",
+        "zone.mrf",
+        "expression.named_expression",
+        "expression.sinusoidal_bc",
+        "measurement.surface",
+        "measurement.volume",
+        "conservation.closed_sections",
+        "conservation.far_field_reference",
+        "conservation.transient_storage"
+      ],
+      "unavailable": [
+        "boundary.outflow"
+      ]
+    }
+  },
+  "run_selection": "demo/.runs/{pyfluent-live,wave1-live,wave2-live,w3-live,w3-blind}/**/runs/* with .evidence/state.db and solve/final/final.dat.h5",
+  "run_totals": {
+    "verdict": {
+      "UNKNOWN": 14,
+      "EVIDENCE-COMPLETE": 9,
+      "FAIL": 3
+    },
+    "flux": {
+      "EVIDENCE-COMPLETE": 21,
+      "UNKNOWN": 2,
+      "FAIL": 3
+    }
+  },
+  "replays": [
+    {
+      "run": "demo/.runs/pyfluent-live/p3-02-cht-official-l3/runs/cht-official-l3-01",
+      "anchored": true,
+      "ok": true,
+      "verdict": "UNKNOWN",
+      "reason": "no_monitored_convergence",
+      "flux": "EVIDENCE-COMPLETE",
+      "balance_counts": null,
+      "stages": [
+        "iteration_limit"
+      ],
+      "model": "laminar",
+      "cells": 452614
+    },
+    {
+      "run": "demo/.runs/pyfluent-live/p3-04-gascomb-live/runs/p3-gascomb-01",
+      "anchored": true,
+      "ok": true,
+      "verdict": "UNKNOWN",
+      "reason": "latest_solve_has_no_verified_final",
+      "flux": "UNKNOWN",
+      "error": "latest_solve_has_no_verified_final"
+    },
+    {
+      "run": "demo/.runs/pyfluent-live/p3-04-gascomb-live/runs/p3-gascomb-02",
+      "anchored": true,
+      "ok": true,
+      "verdict": "EVIDENCE-COMPLETE",
+      "reason": null,
+      "flux": "EVIDENCE-COMPLETE",
+      "balance_counts": null,
+      "stages": [
+        "converged"
+      ],
+      "model": "k-epsilon-realizable",
+      "cells": 1615
+    },
+    {
+      "run": "demo/.runs/pyfluent-live/p3-05-cat-official-l3/runs/cat-official-l3-02",
+      "anchored": true,
+      "ok": true,
+      "verdict": "UNKNOWN",
+      "reason": "no_monitored_convergence",
+      "flux": "EVIDENCE-COMPLETE",
+      "balance_counts": null,
+      "stages": [
+        "iteration_limit"
+      ],
+      "model": "k-epsilon-realizable",
+      "cells": 348824
+    },
+    {
+      "run": "demo/.runs/pyfluent-live/p3-06-exhaust-ftm-l2/runs/p3-ftm-l2-02",
+      "anchored": true,
+      "ok": true,
+      "verdict": "UNKNOWN",
+      "reason": "no_monitored_convergence",
+      "flux": "EVIDENCE-COMPLETE",
+      "balance_counts": null,
+      "stages": [
+        "iteration_limit"
+      ],
+      "model": "sst-k-omega",
+      "cells": 255481
+    },
+    {
+      "run": "demo/.runs/pyfluent-live/phase3-03-study/runs/static-mixer-dp-base_dp-3f7444773283",
+      "anchored": true,
+      "ok": true,
+      "verdict": "UNKNOWN",
+      "reason": "no_monitored_convergence",
+      "flux": "EVIDENCE-COMPLETE",
+      "balance_counts": null,
+      "stages": [
+        "iteration_limit"
+      ],
+      "model": "sst-k-omega",
+      "cells": 22771
+    },
+    {
+      "run": "demo/.runs/pyfluent-live/phase3-03-study/runs/static-mixer-dp-dp1_hot-5837c4e238f0",
+      "anchored": true,
+      "ok": true,
+      "verdict": "UNKNOWN",
+      "reason": "no_monitored_convergence",
+      "flux": "EVIDENCE-COMPLETE",
+      "balance_counts": null,
+      "stages": [
+        "iteration_limit"
+      ],
+      "model": "sst-k-omega",
+      "cells": 22771
+    },
+    {
+      "run": "demo/.runs/pyfluent-live/phase3-continue-06-v2/runs/continue-20261225t120512z",
+      "anchored": true,
+      "ok": true,
+      "verdict": "UNKNOWN",
+      "reason": "no_monitored_convergence",
+      "flux": "EVIDENCE-COMPLETE",
+      "balance_counts": null,
+      "stages": [
+        "iteration_limit"
+      ],
+      "model": "sst-k-omega",
+      "cells": 255481
+    },
+    {
+      "run": "demo/.runs/pyfluent-live/pyfluent-01-mixing-elbow/runs/pyfluent-807235a060a9",
+      "anchored": true,
+      "ok": true,
+      "verdict": "EVIDENCE-COMPLETE",
+      "reason": null,
+      "flux": "EVIDENCE-COMPLETE",
+      "balance_counts": null,
+      "stages": [
+        "converged"
+      ],
+      "model": "sst-k-omega",
+      "cells": 17822
+    },
+    {
+      "run": "demo/.runs/pyfluent-live/pyfluent-02-cht-3gb/runs/pyfluent-c11e72904a56",
+      "anchored": true,
+      "ok": true,
+      "verdict": "EVIDENCE-COMPLETE",
+      "reason": null,
+      "flux": "EVIDENCE-COMPLETE",
+      "balance_counts": null,
+      "stages": [
+        "converged"
+      ],
+      "model": "laminar",
+      "cells": 48
+    },
+    {
+      "run": "demo/.runs/pyfluent-live/pyfluent-03-parametric-static-mixer/runs/pyfluent-8e62f107a3d6",
+      "anchored": true,
+      "ok": true,
+      "verdict": "UNKNOWN",
+      "reason": "no_monitored_convergence",
+      "flux": "EVIDENCE-COMPLETE",
+      "balance_counts": null,
+      "stages": [
+        "iteration_limit"
+      ],
+      "model": "sst-k-omega",
+      "cells": 22771
+    },
+    {
+      "run": "demo/.runs/pyfluent-live/pyfluent-03-static-mixer-base-dp200/runs/pyfluent-ebb4450ef2e9",
+      "anchored": true,
+      "ok": true,
+      "verdict": "EVIDENCE-COMPLETE",
+      "reason": null,
+      "flux": "EVIDENCE-COMPLETE",
+      "balance_counts": null,
+      "stages": [
+        "converged"
+      ],
+      "model": "sst-k-omega",
+      "cells": 22771
+    },
+    {
+      "run": "demo/.runs/pyfluent-live/pyfluent-03-static-mixer-dp1-hot200/runs/pyfluent-a44fd1ba10a3",
+      "anchored": true,
+      "ok": true,
+      "verdict": "EVIDENCE-COMPLETE",
+      "reason": null,
+      "flux": "EVIDENCE-COMPLETE",
+      "balance_counts": null,
+      "stages": [
+        "converged"
+      ],
+      "model": "sst-k-omega",
+      "cells": 22771
+    },
+    {
+      "run": "demo/.runs/pyfluent-live/pyfluent-04-species-live/runs/pyfluent-90b75349c624",
+      "anchored": true,
+      "ok": true,
+      "verdict": "EVIDENCE-COMPLETE",
+      "reason": null,
+      "flux": "EVIDENCE-COMPLETE",
+      "balance_counts": null,
+      "stages": [
+        "converged"
+      ],
+      "model": "sst-k-omega",
+      "cells": 16
+    },
+    {
+      "run": "demo/.runs/pyfluent-live/pyfluent-05-catalytic-live/runs/pyfluent-b8339c29807e",
+      "anchored": true,
+      "ok": true,
+      "verdict": "EVIDENCE-COMPLETE",
+      "reason": null,
+      "flux": "EVIDENCE-COMPLETE",
+      "balance_counts": null,
+      "stages": [
+        "converged"
+      ],
+      "model": "k-epsilon-realizable",
+      "cells": 32
+    },
+    {
+      "run": "demo/.runs/pyfluent-live/pyfluent-06-exhaust-ftm-3gb/runs/pyfluent-e87475ec0302",
+      "anchored": true,
+      "ok": true,
+      "verdict": "UNKNOWN",
+      "reason": "no_monitored_convergence",
+      "flux": "EVIDENCE-COMPLETE",
+      "balance_counts": null,
+      "stages": [
+        "iteration_limit"
+      ],
+      "model": "sst-k-omega",
+      "cells": 255481
+    },
+    {
+      "run": "demo/.runs/wave1-live/pyfluent-07-ahmed-body-solve/runs/ahmed-l3-solve-sp0",
+      "anchored": true,
+      "ok": true,
+      "verdict": "UNKNOWN",
+      "reason": "latest_solve_has_no_verified_final",
+      "flux": "UNKNOWN",
+      "error": "latest_solve_has_no_verified_final"
+    },
+    {
+      "run": "demo/.runs/wave1-live/pyfluent-07-ahmed-body-solve-v2/runs/ahmed-l3-solve-sp0",
+      "anchored": true,
+      "ok": true,
+      "verdict": "UNKNOWN",
+      "reason": "no_monitored_convergence",
+      "flux": "EVIDENCE-COMPLETE",
+      "balance_counts": null,
+      "stages": [
+        "iteration_limit"
+      ],
+      "model": "k-epsilon-realizable",
+      "cells": 254029
+    },
+    {
+      "run": "demo/.runs/wave1-live/wave1-blind-buoyancy-cavity/runs/wave1-blind-buoyancy-cavity-sp0",
+      "anchored": true,
+      "ok": true,
+      "verdict": "UNKNOWN",
+      "reason": "no_monitored_convergence",
+      "flux": "EVIDENCE-COMPLETE",
+      "balance_counts": null,
+      "stages": [
+        "iteration_limit"
+      ],
+      "model": "laminar",
+      "cells": 1600
+    },
+    {
+      "run": "demo/.runs/wave1-live/wave1-blind-lid-cavity/runs/wave1-blind-lid-cavity-sp0",
+      "anchored": true,
+      "ok": true,
+      "verdict": "EVIDENCE-COMPLETE",
+      "reason": null,
+      "flux": "EVIDENCE-COMPLETE",
+      "balance_counts": null,
+      "stages": [
+        "converged"
+      ],
+      "model": "laminar",
+      "cells": 1600
+    },
+    {
+      "run": "demo/.runs/wave1-live/wave1-sp0-slip-wall-probe/runs/slip-probe-sp0",
+      "anchored": true,
+      "ok": true,
+      "verdict": "UNKNOWN",
+      "reason": "no_monitored_convergence",
+      "flux": "EVIDENCE-COMPLETE",
+      "balance_counts": null,
+      "stages": [
+        "iteration_limit"
+      ],
+      "model": "k-epsilon-realizable",
+      "cells": 254029
+    },
+    {
+      "run": "demo/.runs/wave2-live/wave2-naca0012-dbns-sa-fmg/runs/dbns-sa-fmg-sp0-v4",
+      "anchored": true,
+      "ok": true,
+      "verdict": "FAIL",
+      "reason": "surface_integral_mismatch",
+      "flux": "FAIL",
+      "stages": [
+        "iteration_limit"
+      ],
+      "model": "spalart-allmaras",
+      "cells": 28812
+    },
+    {
+      "run": "demo/.runs/wave2-live/wave2-naca0012-pbns-sst/runs/pbns-sst-sp0",
+      "anchored": true,
+      "ok": true,
+      "verdict": "UNKNOWN",
+      "reason": "no_monitored_convergence",
+      "flux": "EVIDENCE-COMPLETE",
+      "balance_counts": null,
+      "stages": [
+        "converged"
+      ],
+      "model": "sst-k-omega",
+      "cells": 28812
+    },
+    {
+      "run": "demo/.runs/w3-live/cylinder-re100-light/runs/w3-light-01",
+      "anchored": true,
+      "ok": true,
+      "verdict": "EVIDENCE-COMPLETE",
+      "reason": "transient_conservation_verified",
+      "flux": "EVIDENCE-COMPLETE",
+      "balance_counts": null,
+      "stages": [
+        "time_steps_completed"
+      ],
+      "model": "laminar",
+      "cells": 11628
+    },
+    {
+      "run": "demo/.runs/w3-live/pyfluent-09-nozzle-energy-sensitivity/runs/w3-sensitivity-05",
+      "anchored": true,
+      "ok": true,
+      "verdict": "FAIL",
+      "reason": "transient_step_imbalance",
+      "flux": "FAIL",
+      "balance_counts": {
+        "EVIDENCE-COMPLETE": 10,
+        "FAIL": 15
+      },
+      "stages": [
+        "time_steps_completed"
+      ],
+      "model": "sst-k-omega",
+      "cells": 16088
+    },
+    {
+      "run": "demo/.runs/w3-live/pyfluent-09-transient-nozzle-monitored/runs/w3-solve-04",
+      "anchored": true,
+      "ok": true,
+      "verdict": "FAIL",
+      "reason": "transient_step_imbalance",
+      "flux": "FAIL",
+      "balance_counts": {
+        "EVIDENCE-COMPLETE": 72,
+        "FAIL": 28
+      },
+      "stages": [
+        "converged",
+        "time_steps_completed"
+      ],
+      "model": "sst-k-omega",
+      "cells": 16088
+    }
+  ],
+  "offline_probes": {
+    "project_preview": [
+      {
+        "coord_unit": "m",
+        "scale_factor": null,
+        "measurement": null,
+        "route": "solve",
+        "physical_sha256_prefix": "db41864acc",
+        "status": "preview"
+      },
+      {
+        "coord_unit": "m",
+        "scale_factor": 0.001,
+        "measurement": null,
+        "route": "solve",
+        "physical_sha256_prefix": "db41864acc",
+        "status": "preview"
+      },
+      {
+        "coord_unit": "mm",
+        "scale_factor": 1000.0,
+        "measurement": null,
+        "route": "solve",
+        "physical_sha256_prefix": "db41864acc",
+        "status": "preview"
+      },
+      {
+        "coord_unit": "m",
+        "scale_factor": null,
+        "measurement": "temperature_k",
+        "route": "solve",
+        "physical_sha256_prefix": "c4854c8593",
+        "status": "preview"
+      },
+      {
+        "coord_unit": "m",
+        "scale_factor": null,
+        "measurement": "y_plus",
+        "route": "solve",
+        "physical_sha256_prefix": "aa0856e35f",
+        "status": "preview"
+      }
+    ],
+    "normalization_and_dispatch": [
+      "base OK  None {} 6",
+      "renamed OK samePhys=True None {} 6",
+      "SI OK samePhys=True None {} 6",
+      "Pa OK  None {} 6",
+      "kPa OK samePhys=True None {} 6",
+      "('mm', None) REJECT source.coord_unit: solver import currently requires SI mesh coordinates or explicit scale_factor; no implicit scaling",
+      "('unknown', None) REJECT 1 validation error for SimulationSpec",
+      "  Input should be 'm' or 'mm' [type=literal_error, input_value='unknown', input_type=str]",
+      "('mm', 0.001) OK samePhys=True 0.001 {} 6",
+      "('m', 0.001) OK samePhys=True 0.001 {} 6",
+      "('mm', 1000.0) OK samePhys=True 1000.0 {} 6",
+      "third_in OK  None {} 7",
+      "duplicate_zone REJECT boundaries.in3: duplicate zone or zone ID",
+      "volume OK  None {'g': {'kind': 'volume', 'role': 'elbow-fluid', 'field': 'temperature_k', 'reduction': 'volume_average', 'per_zone': False, 'zones': ['elbow-fluid']}} 6",
+      "volume adapter {} {}",
+      "yplus OK  None {'g': {'kind': 'surface', 'role': 'wall_elbow', 'field': 'y_plus', 'reduction': 'area_average', 'per_zone': False, 'zones': ['wall-elbow']}} 6",
+      "yplus REJECT measurements.g: unsupported surface measurement y_plus/area_average"
+    ],
+    "stage_actions": [
+      "steady then transient ['solve', 'deliver'] ['conservation.open_inlet_outlet', 'conservation.transient_storage', 'time.multistage_steady_to_transient', 'time.steady', 'time.transient', 'turbulence.sst_k_omega']",
+      "project actions ['solve', 'deliver']"
+    ],
+    "transient_limit_test_and_group_rename": [
+      "08 group rename False delta keys ['resolved_entity_groups', 'measurements'] same roles True",
+      "09 compiled tolerances {'mass_balance_rel_tol': 0.005, 'energy_balance_rel_tol': 0.01, 'energy_balance_abs_tol_w': 10.0, 'energy_reference_w': 5000.0}",
+      "actual tolerances {'mass_balance_rel_tol': 0.005, 'energy_balance_abs_tol_w': 10.0}",
+      "original FAIL {'metric': 'transient_energy_closure_abs_err_w', 'observed': 16.055326241898, 'tolerance': 10.0, 'verdict': 'FAIL', 'boundary_net_heat_w': -123657.36193386273, 'storage_energy_rate_w': -123641.30660762083, 'basis': 'dE_dt_equals_boundary_net_heat'}",
+      "synthetic_dual_limit EVIDENCE-COMPLETE {'metric': 'transient_energy_closure_rel_err', 'observed': 0.0032110652483796002, 'tolerance': 0.01, 'verdict': 'EVIDENCE-COMPLETE', 'boundary_net_heat_w': -123657.36193386273, 'storage_energy_rate_w': -123641.30660762083, 'imbalance_w': 16.055326241898, 'basis': 'dE_dt_equals_boundary_net_heat'}"
+    ]
+  },
+  "release_gate_retry": {
+    "utc": "2026-12-26T15:13:05Z",
+    "overall": "PASS",
+    "tests": 456,
+    "skipped": 2,
+    "details": [
+      {
+        "gate": "git_diff_check",
+        "status": "PASS",
+        "returncode": 0,
+        "duration_s": 0.752
+      },
+      {
+        "gate": "check_all_static_and_unit",
+        "status": "PASS",
+        "returncode": 0,
+        "duration_s": 250.222
+      },
+      {
+        "gate": "pyfluent_demos_offline_governance",
+        "status": "PASS",
+        "returncode": 0,
+        "duration_s": 83.494
+      },
+      {
+        "gate": "pyfluent_live_smoke_preflight",
+        "status": "PASS",
+        "returncode": 0,
+        "duration_s": 9.757
+      },
+      {
+        "gate": "walk_m0_vertical_slice",
+        "status": "PASS",
+        "returncode": 0,
+        "duration_s": 15.063
+      }
+    ],
+    "workers": 2
+  },
+  "supplement": {
+    "distinct_keys": 36,
+    "missing_keys": [
+      "boundary_axis",
+      "boundary_outflow",
+      "closed_section_audit",
+      "measurement_volume",
+      "regional_boussinesq",
+      "regional_conduction",
+      "regional_gravity",
+      "regional_mrf",
+      "regional_periodic",
+      "regional_porous",
+      "regional_radiation_do",
+      "regional_radiation_p1",
+      "species_volumetric_reactions"
+    ],
+    "by_dimension": {
+      "2": {
+        "counts": {
+          "verified_live": 26,
+          "declared_offline": 21,
+          "unavailable": 1
+        },
+        "viscous_heating": [
+          "declared_offline"
+        ]
+      },
+      "3": {
+        "counts": {
+          "verified_live": 19,
+          "declared_offline": 28,
+          "unavailable": 1
+        },
+        "viscous_heating": [
+          "declared_offline"
+        ]
+      }
+    },
+    "updates": {
+      "src/pyfluent_mcp_compat/operation_qualification.py": "90ce0363377438359491d298ae6df0e3acd8f31841ba7a37708769bd0d2def84",
+      "src/omp_platform/post/port_transport.py": "d1b2788a94c684fb0d28c4f8d2d4398ec1c9c78bc8c678263edd5988782484d0",
+      "src/omp_platform/tx/capabilities.py": "fee22d9a29ba7761709168b2983b1a9519b546a6175416629a593b7c02b2b332",
+      "tests/test_operation_qualification.py": "ffdaec8f56375e72d9c13df4645ace37ae11a4877d3fb69ad9b3116072cf26d9",
+      "tests/test_transient_verification.py": "17bc11eaad25170550cd91abf9ba15bb10edac098cc0ff2d285e775b19c8f00e"
+    },
+    "focused_tests": {
+      "modules": [
+        "test_operation_qualification",
+        "test_wave1_universal_kernel",
+        "test_wave2_compressible_farfield",
+        "test_transient_verification",
+        "test_transient_demo_evidence",
+        "test_wave3_multistage_transient"
+      ],
+      "status": "PASS",
+      "count": 42
+    }
+  },
+  "prior_host_run": {
+    "utc": "2026-12-26T14:59:37Z",
+    "overall": "PASS",
+    "tests": 454,
+    "skipped": 2,
+    "details": [
+      {
+        "gate": "git_diff_check",
+        "status": "PASS",
+        "returncode": 0,
+        "duration_s": 0.586
+      },
+      {
+        "gate": "check_all_static_and_unit",
+        "status": "PASS",
+        "returncode": 0,
+        "duration_s": 143.595
+      },
+      {
+        "gate": "pyfluent_demos_offline_governance",
+        "status": "PASS",
+        "returncode": 0,
+        "duration_s": 74.998
+      },
+      {
+        "gate": "pyfluent_live_smoke_preflight",
+        "status": "PASS",
+        "returncode": 0,
+        "duration_s": 6.439
+      },
+      {
+        "gate": "walk_m0_vertical_slice",
+        "status": "PASS",
+        "returncode": 0,
+        "duration_s": 11.728
+      }
+    ]
+  },
+  "prior_final_run": {
+    "utc": "2026-12-26T15:05:13Z",
+    "overall": "PASS",
+    "tests": 456,
+    "skipped": 2,
+    "details": [
+      {
+        "gate": "git_diff_check",
+        "status": "PASS",
+        "returncode": 0,
+        "duration_s": 0.907
+      },
+      {
+        "gate": "check_all_static_and_unit",
+        "status": "PASS",
+        "returncode": 0,
+        "duration_s": 175.893
+      },
+      {
+        "gate": "pyfluent_demos_offline_governance",
+        "status": "PASS",
+        "returncode": 0,
+        "duration_s": 81.791
+      },
+      {
+        "gate": "pyfluent_live_smoke_preflight",
+        "status": "PASS",
+        "returncode": 0,
+        "duration_s": 9.867
+      },
+      {
+        "gate": "walk_m0_vertical_slice",
+        "status": "PASS",
+        "returncode": 0,
+        "duration_s": 15.683
+      }
+    ]
+  }
+}
