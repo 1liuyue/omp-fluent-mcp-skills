@@ -61,6 +61,9 @@ def _requirements(spec, plan):
         for row in control_routes(spec['vof']).values():
             paths[row['settings_path']] = set()
         fields('setup.cell_zone_conditions.fluid.*.phase.*.general', 'material')
+        fields('setup.boundary_conditions.pressure_outlet.*.phase.*.multiphase', 'volume_frac_spec_method')
+        fields('solution.monitor.residual', 'equations')
+        paths['results.report.summary'] = {'write_to_file', 'file_name'}
         fields('setup.boundary_conditions.pressure_outlet.*.phase.*.multiphase.backflow_volume_fraction',
                'option', 'value')
         fields('solution.cell_registers.*.type', 'option', 'hexahedron.min_point',

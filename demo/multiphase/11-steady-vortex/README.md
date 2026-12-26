@@ -48,7 +48,7 @@ $run = "$project/runs/vof-initial"
 omp-fluent regional-preflight $run
 ```
 
-PyFluent 0.45.1 的 v242 模块可定位 42 项中的 39 项。用 `api_discover` 可以检查命令参数名。本机生成模块能找到 `setup.models.multiphase.models`、相域材料、次相回流体积分数、盒选区、`calculate_patch` 和等值面。下列三个来自新版示例的路径缺失，预检返回 `blocked` 和退出码 2。
+PyFluent 0.45.1 的 v242 模块可定位 45 项中的 42 项。用 `api_discover` 可以检查命令参数名。本机生成模块能找到 `setup.models.multiphase.models`、相域材料、次相回流体积分数、盒选区、`calculate_patch` 和等值面。下列三个来自新版示例的路径缺失，预检返回 `blocked` 和退出码 2。
 
 - `setup.models.multiphase.vof_parameters.vof_formulation`
 - `setup.models.multiphase.vof_parameters.vof_cutoff`
@@ -80,6 +80,22 @@ omp-fluent vof-native-check $run --case $case --data $data
 该命令校验冻结 Run、原始网格哈希和本机 Profile 绑定。它只从 Case 的 `settings/Rampant Variables` 解析数据，以 `case-config` 内的 `sg-mphase?` 判断模型。顶层同名布尔值可能与活动模型不同。提供 Data 时按相域 ID 读取 `SV_VOF` 分片，检查值域和两相之和，主次相顺序仍需独立证据。退出码 2 表示阻断，0 仅表示所检查的离线项目一致。完成比较的报告始终保留 `qualified=false`、`writable=false` 和未核实项。
 
 [Ansys 公开的搅拌罐文件](https://github.com/ansys/example-data/tree/f23145746df5a2711d5144bdcecf2bdca01bcdf4/pyfluent/examples/Steady-Vortex-VOF) 中，`vortex_init.cas.h5` 为 23.1 Build 164，三项读数分别为 `0`、`true`、`1e-6`。隐式候选值与 `vof/explicit-low-limit` 相同，另一个 `mp/implicit-vof-low-limit` 为 0。两相的材料名字段都指向 `air`，与本例冻结配置不符。配对 Data 覆盖 334,344 个单元，两相之和的最大绝对偏差为 0，其中 2,012 个单元处于混合状态。严格初始化检查还检测到网格边界范围不符。该文件只用于诊断回归。本机 24.2 Build 10192 单相弯管 Case 同样保存截断值 `1e-6`，模型检查将三项均标记为 `inactive`。
+
+### 实机只读核对相序与截断值
+
+先在受信任的外部 Case/Data 上完成离线检查。确认 SP0 的负载与许可可用后，在有本机 Profile 的仓库根目录执行下列命令。使用当前分支安装的 CLI。
+
+```powershell
+omp-fluent reopen-check $case $data --vof-readback $run --dimension 3 --cores 1
+```
+
+**保留 `--vof-readback` 参数。** 该参数与 `--iterations` 互斥。普通 `reopen-check` 默认会迭代。此模式只启动单核隔离会话，在临时目录中读入经哈希复核的副本，采集活动设置与内置汇总报告，比较前后计数和读数，最后关闭自有会话。全程不修改原文件，不进行设置、初始化、Patch 或迭代。报告区分输入 Case 的导出版本和实际运行版本。返回 `blocked` 时可检查 `live_observed`、`mismatches` 与 `failed_stage`，区分已成功读取的不一致项和读取失败。仅 `PROBE_PASS` 表示功能签出成功。
+
+- **主次相**。按 [Fluent 相域索引说明](https://ansyshelp.ansys.com/public/Views/Secured/corp/v242/en/flu_udf/flu_udf_GenPurposeLoopingMacros.html)，主相索引为 0。域 ID 和文件排列顺序不能替代索引。本模式要求恰有两个相，确认未启用全相求解时，核对唯一的 `vf-<相名>` [体积分数方程](https://ansyshelp.ansys.com/public/Views/Secured/corp/v242/en/flu_ug/flu_ug_sec_multiphase_solution.html) 与压力出口唯一启用体积分数指定方式的相。两项都应指向同一个次相。缺少活动标记、相名或方程时保留 `undetermined`，证据相反时返回 `conflict`。有了相序证据再按名称关联 CFF 组。还要逐区比对实际材料、常数密度、动力黏度和次相回流体积分数。单凭相名吻合无法通过。
+- **隐式截断值**。比较 `vof/implicit-low-limit`、其他相似变量、服务器实际返回的 `vof-parameters/vof-cutoff` 及原生汇总中的独立标签。无有效独立读数且存在同值变量时返回 `ambiguous_defaults`。独立读数与候选一致时返回 `value_corroborated`，仅支持当前工况。单一默认值无法证明参数映射，始终保留 `mapping_confirmed=false`。若报告未提供对应项，不从最小正体积分数反推限值。
+- **物性及初始场**。提供 Data 时逐分片检查 `SV_DENSITY` 和 `SV_MU_LAM`，按两相各自的冻结常物性比对。缺字段、分片不完整或非有限值均不能通过。上述 23.1 官方文件的两相密度均为 1000 kg/m³，动力黏度均为 0.001 Pa·s。水相最小正体积分数约为 `4.71e-7`，有一个单元的正值低于规格中的 `1e-6`。这只描述该文件保存的场值。
+
+上述检查仅产生外部文件诊断。正式求解仍要求原网格、材料与初始化回读均符合冻结规格，并通过独立的 SP0 资格验证。
 
 ### 初始化核对
 

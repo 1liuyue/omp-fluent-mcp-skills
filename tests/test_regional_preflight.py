@@ -93,7 +93,8 @@ class SolverTopology(unittest.TestCase):
         def lookup(path, query):
             if path.endswith('.vof_cutoff'):
                 return {'status': 'error'}
-            return dict(status='ok', arguments=['report_defs', 'domain', 'variable', 'cell_zones', 'value',
+            return dict(status='ok', arguments=['report_defs', 'write_to_file', 'file_name', 'domain',
+                                                'variable', 'cell_zones', 'value',
                                                 'reference_frame', 'use_custom_field_function'])
         with patch('pyfluent_mcp_compat.regional_preflight.discover_settings', lookup):
             report = inspect_paths(spec, plan)

@@ -369,7 +369,10 @@ def build_parser() -> argparse.ArgumentParser:
     p_rc = sub.add_parser("reopen-check", help="Cold-reopen .cas.h5/.dat.h5 in a fresh isolated Fluent process and verify N steps.")
     p_rc.add_argument("cas_path", type=Path)
     p_rc.add_argument("dat_path", type=Path)
-    p_rc.add_argument("--iterations", type=int, default=5)
+    reopen_mode = p_rc.add_mutually_exclusive_group()
+    reopen_mode.add_argument("--iterations", type=int, default=5)
+    reopen_mode.add_argument("--vof-readback", type=Path, metavar="RUN",
+                             help="Inspect an external VOF pair on SP0 against a frozen run without iterating")
     p_rc.add_argument("--dimension", type=int, choices=(2, 3), default=3)
     p_rc.add_argument("--cores", type=int, default=1)
 

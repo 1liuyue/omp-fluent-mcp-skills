@@ -114,7 +114,7 @@ class ReadOnlyControls(unittest.TestCase):
             compare_case_properties(rows, self.spec)
 
 
-class SavedControls(unittest.TestCase):
+class SavedPairFixture(unittest.TestCase):
     def setUp(self):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
@@ -143,6 +143,10 @@ class SavedControls(unittest.TestCase):
             dat['settings/Case File'] = [self.case.name.encode()]
             dat['results/1/phase-2/cells/SV_VOF/1'] = [0., 1.]
             dat['results/1/phase-3/cells/SV_VOF/1'] = [1., 0.]
+            for domain, name in [(2, 'air'), (3, 'water')]:
+                cells = dat[f'results/1/phase-{domain}/cells']
+                cells['SV_DENSITY/1'] = [self.spec['materials'][name]['density_kg_m3']] * 2
+                cells['SV_MU_LAM/1'] = [self.spec['materials'][name]['viscosity_pa_s']] * 2
         self.profile = dict(verdict='EVIDENCE-COMPLETE', build_id='123', product_version='24.2.0',
                             service_pack=0, operation_evidence=dict(reason='binding_matched'))
         self.rows = properties()
@@ -151,6 +155,8 @@ class SavedControls(unittest.TestCase):
             mocked.start()
             self.addCleanup(mocked.stop)
 
+
+class SavedControls(SavedPairFixture):
     def cli(self, expected):
         args = build_parser().parse_args(['vof-native-check', str(self.run_dir), '--case', str(self.case),
                                           '--data', str(self.data)])

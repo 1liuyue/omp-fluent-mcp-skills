@@ -1,19 +1,20 @@
 """Standalone read-only diagnostic of saved Fluent VOF controls against a frozen Run."""
 from __future__ import annotations
 
-import math
 from pathlib import Path
 import re
 
 import h5py
 import numpy as np
 
-from omp_platform.post.cff_pair import _scalar, validate_pair_header
+from omp_platform.post.cff_pair import _scalar, cell_shards, validate_pair_header
 from omp_platform.post.vof_readback import _phase_field
 from omp_platform.project.manager import verify_live_project
 from omp_platform.security import resolve_confined_path
 from omp_platform.store import RunStore, sha256_file
+from .backends.vof_binding import phase_order
 from .backends.vof_controls import ROUTES, compare_controls
+from .backends.vof_cutoff import OTHER_LIMITS, alternative_limits, compare_cutoff
 
 
 def _selected(rows, keys):
@@ -54,17 +55,20 @@ def _domains(rows):
 def compare_case_properties(rows, spec):
     """The top-level sg-mphase? can be false even when case-config identifies VOF."""
     keys = {key for _, key in ROUTES.values()} | {'case-config', 'domains', 'rp-unsteady?'}
-    alternatives = ('vof/explicit-low-limit', 'mp/implicit-vof-low-limit')
-    rp = _selected(rows, keys.union(alternatives))
+    keys.update({'residuals/settings', 'residuals/settings-transient', 'mp/phase-continuity/n-phase?'})
+    rp = _selected(rows, keys.union(OTHER_LIMITS))
     mode = _selected(rp.get('case-config', []), {'sg-mphase?'}).get('sg-mphase?')
     model = 'off' if mode is False else str(mode) if isinstance(mode, str) else None
     result = compare_controls(spec['vof'], model, rp)
     # Saved defaults can be identical. Show the ambiguity without using these values as a fallback.
-    other_limits = {k: rp[k] for k in alternatives if type(rp.get(k)) in (int, float) and math.isfinite(rp[k])}
-    cutoff = result['controls']['cutoff']
-    result['cutoff_context'] = dict(other_limits=other_limits,
-                                    same_as_candidate=[k for k, v in other_limits.items() if v == cutoff.get('observed')])
+    result['cutoff_context'] = compare_cutoff(result['controls'], alternative_limits(rp.get))
     phases = _domains(rp.get('domains', []))
+    transient = rp.get('rp-unsteady?')
+    equations = rp.get('residuals/settings-transient' if transient else 'residuals/settings')
+    observed = []
+    if model == 'vof' and type(transient) is bool and isinstance(equations, list):
+        observed = [r[0] for r in equations if isinstance(r, (tuple, list)) and r]
+    result['phase_order'] = phase_order(spec['vof'], phases, observed, rp.get('mp/phase-continuity/n-phase?'))
     expected = {name: spec['materials'][name]['name']
                 for name in (spec['vof']['primary'], spec['vof']['secondary'])}
     result.update(phase_domains=phases, expected_materials=expected,
@@ -85,6 +89,28 @@ def _read_properties(text):
     return section[1]
 
 
+def _saved_properties(cells, expected, count):
+    """Compare every saved constant-property cell, including sharded fields."""
+    result = {}
+    for name, key in [('density_kg_m3', 'SV_DENSITY'), ('viscosity_pa_s', 'SV_MU_LAM')]:
+        target = expected.get(name)
+        if key not in cells:
+            result[name] = dict(state='missing', expected=target)
+            continue
+        lo, hi = np.inf, -np.inf
+        for _, _, ds in cell_shards(cells[key], count):
+            if ds.ndim != 1 or ds.dtype.kind != 'f':
+                raise ValueError('invalid_phase_property_layout:' + key)
+            for i in range(0, len(ds), 65536):
+                values = ds[i:i+65536]
+                if not np.isfinite(values).all() or values.min() <= 0:
+                    raise ValueError('invalid_phase_property:' + key)
+                lo, hi = min(lo, float(values.min())), max(hi, float(values.max()))
+        matched = target is not None and np.allclose([lo, hi], target, rtol=1.e-7, atol=0.)
+        result[name] = dict(state='match' if matched else 'mismatch', minimum=lo, maximum=hi, expected=target)
+    return result
+
+
 def _data_summary(case, cas, data, spec, phases):
     """Check both saved fields. This does not establish initial conditions or phase order."""
     if data != case.with_name(case.name[:-7] + '.dat.h5'):
@@ -99,11 +125,18 @@ def _data_summary(case, cas, data, spec, phases):
             group = 'phase-' + str(phase['domain_id'])
             values = _phase_field(dat, group, count)
             total += values
+            props = _saved_properties(dat['results/1/' + group + '/cells'], spec['materials'].get(name, {}), count)
+            limit = spec['vof']['cutoff']
+            positive = values[values > 0]
             summaries[name] = dict(group=group, minimum=float(values.min()), maximum=float(values.max()),
+                                   properties=props, smallest_positive=float(positive.min()) if positive.size else None,
+                                   below_spec_cutoff=int(((values > 0) & (values < limit)).sum()),
                                    above_half=int((values > .5).sum()),
                                    mixed_cells=int(((values > 0) & (values < 1)).sum()))
     error = float(np.abs(total - 1).max())
+    matched = all(p['state'] == 'match' for phase in summaries.values() for p in phase['properties'].values())
     return dict(scope='field_coverage_only', cells=count, fields=summaries, max_abs_closure_error=error,
+                spec_cutoff=spec['vof']['cutoff'], properties_match=matched,
                 closure_within_tolerance=error <= 1.e-7)
 
 
@@ -138,9 +171,7 @@ def inspect_case(case, spec, *, data=None):
     return result
 
 
-def native_check(run_dir, case, *, data=None):
-    from .profile import DEFAULT_PROFILE, verify_profile
-
+def verified_spec(run_dir):
     run = Path(run_dir).resolve(strict=True)
     if run.parent.name != 'runs' or not (run / '.evidence/state.db').is_file():
         raise ValueError('registered_regional_run_required')
@@ -154,6 +185,14 @@ def native_check(run_dir, case, *, data=None):
     source = resolve_confined_path(run.parent.parent / spec['source']['rel_path'], [inputs], must_exist=True)
     if sha256_file(source) != spec['source']['sha256']:
         raise ValueError('vof_source_digest_mismatch')
+    return integrity
+
+
+def native_check(run_dir, case, *, data=None):
+    from .profile import DEFAULT_PROFILE, verify_profile
+
+    integrity = verified_spec(run_dir)
+    spec = integrity['spec']
     result = inspect_case(case, spec, data=data)
     profile = verify_profile(DEFAULT_PROFILE, expected_tools_path=DEFAULT_PROFILE.with_name('expected-tools.json'))
     build_matches = (profile.get('verdict') == 'EVIDENCE-COMPLETE' and profile.get('service_pack') == 0
@@ -167,6 +206,7 @@ def native_check(run_dir, case, *, data=None):
                   cells=spec['source'].get('cell_count') in (None, result['cells']))
     if data is not None:
         checks['phase_field_closure'] = result.get('phase_fields', {}).get('closure_within_tolerance', False)
+        checks['phase_properties'] = result.get('phase_fields', {}).get('properties_match', False)
     blockers = [name for name, matches in checks.items() if not matches]
     return dict(result, scope='offline_native_vof_diagnostic', status='blocked' if blockers else 'ok',
                 mismatches=blockers, spec_sha256=integrity['spec_sha256'], profile_build_matches=build_matches,

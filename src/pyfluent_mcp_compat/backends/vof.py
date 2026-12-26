@@ -3,6 +3,7 @@ from __future__ import annotations
 
 from omp_platform.tx.vof import compile_patch
 from .shared_boundaries import same_value
+from .vof_binding import inspect_phase_binding
 from .vof_controls import inspect_native_controls
 
 
@@ -68,7 +69,14 @@ def inspect_vof_setup(session, spec):
     native = inspect_native_controls(session, spec)
     if native['model'] != 'vof':
         raise ValueError('vof_model_changed_during_readback')
-    pending = ['primary_phase_order', 'patched_cell_fractions']
+    binding = inspect_phase_binding(session, spec)
+    if binding['order']['state'] == 'conflict' or binding['order']['matches_spec'] is False:
+        raise ValueError('vof_phase_order_mismatch')
+    pending = ['patched_cell_fractions']
+    if binding['order']['matches_spec'] is not True:
+        pending.append('primary_phase_order')
+    if not binding['binding_matches']:
+        pending.append('phase_binding')
     for name, row in native['controls'].items():
         if row['state'] in ('invalid', 'mismatch'):
             raise ValueError('vof_native_control_mismatch:' + name)
@@ -76,4 +84,4 @@ def inspect_vof_setup(session, spec):
             pending.append('implicit_body_force' if name == 'implicit_body_force' else 'vof_' + name)
     return dict(scope='vof_partial_settings_readback', phase_materials=materials,
                 secondary_backflow_fraction=observed, box=box, qualified=False,
-                native_controls=native, unverified=pending)
+                native_controls=native, phase_binding=binding, unverified=pending)
