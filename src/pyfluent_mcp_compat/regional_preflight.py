@@ -121,7 +121,11 @@ def _initial_readback(run):
     order = initial.get('binding', {}).get('order', {})
     fields = initial.get('fields', {})
     patch = initial['patch']
-    return dict(status='ok', scope=snap['phase'], qualified=False, tx_id=snap['tx_id'],
+    diagnostics = [dict(tx_id=d['tx_id'], scope=d['scope'], cores=d['session_cores'],
+                        iterations=d['readback']['iterations'], qualified=False,
+                        mapping_confirmed=d['readback']['cutoff'].get('mapping_confirmed'))
+                   for d in snap.get('diagnostics', ())]
+    return dict(status='ok', scope=snap['phase'], qualified=False, tx_id=snap['tx_id'], diagnostics=diagnostics,
                 session_cores=snap.get('session_cores'), roles=order.get('roles'),
                 order_state=order.get('state'), cutoff_state=initial.get('cutoff', {}).get('state'),
                 saved_zone_materials_match=initial.get('zones', {}).get('matches_spec'),

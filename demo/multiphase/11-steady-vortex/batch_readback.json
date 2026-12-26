@@ -1,0 +1,900 @@
+{
+  "scope": "SP0 implicit VOF diagnostic only",
+  "version": "24.2.0",
+  "build": 10192,
+  "source_sha256": "33a8aeac6ac2a897bc95b3a45fc2e5f0bf9a291d147eded97f7d66508046ab18",
+  "profile_sha256": "854be9e716048c6a8cdd1a014b8edd5e99aa8ddc5a4c4ad8859d5f7ac0fac2a3",
+  "spec_sha256": "781eef8c7cd74bf9b9b1cfa121b26ea185c327c3410ba3eba203c1ed13cf8c82",
+  "initial_tx": "tx-9dfcc8a6",
+  "preparation": {
+    "tx_id": "tx-ab365459",
+    "scope": "prepare_vof",
+    "session_cores": 2,
+    "readback": {
+      "vof_checks_verified": true,
+      "iterations": 0,
+      "qualified": false,
+      "ready_for_batch": true,
+      "parent_tx_id": "tx-9dfcc8a6",
+      "case_sha256": "53b92e5fe3a9d4fbebccb7dd6c4dc1c8c73ca32abe20ebb934fc1becf9a4113b",
+      "data_sha256": "e7581250e5b904255c87fe53c7b7e10536015bde489a922b9dabd2ebf4a17a14",
+      "cutoff": {
+        "mapping_confirmed": true,
+        "scope": "active_implicit_sp0_profile_only",
+        "route": "define.models.multiphase.volume_fraction_parameters.volume_fraction_cutoff",
+        "rp_variable": "vof/implicit-low-limit",
+        "samples": [
+          {
+            "report": {
+              "value": 1e-06,
+              "line": "- Volume Fraction Cut-Off = 1.00e-06"
+            },
+            "raw": 1e-06,
+            "other_limits": {
+              "vof/explicit-low-limit": 1e-06,
+              "mp/implicit-vof-low-limit": 0.0,
+              "mp/eulerian-implicit-vof-low-limit": 0.0
+            },
+            "roles": {
+              "primary": "water",
+              "secondary": "air"
+            },
+            "case_sha256": "c4f2647c3e235bbb18a79d07bdeb4b8125d02b8d1e61e91aec6ef5b0b5b48d03"
+          },
+          {
+            "report": {
+              "value": 5e-07,
+              "line": "- Volume Fraction Cut-Off = 5.00e-07"
+            },
+            "raw": 5e-07,
+            "other_limits": {
+              "vof/explicit-low-limit": 1e-06,
+              "mp/implicit-vof-low-limit": 0.0,
+              "mp/eulerian-implicit-vof-low-limit": 0.0
+            },
+            "roles": {
+              "primary": "water",
+              "secondary": "air"
+            },
+            "case_sha256": "b62adf26d0d8e50c705f1fa81850b92851f636aaf7f4abb5e4ddd06c9a9e7441"
+          },
+          {
+            "report": {
+              "value": 1e-06,
+              "line": "- Volume Fraction Cut-Off = 1.00e-06"
+            },
+            "raw": 1e-06,
+            "other_limits": {
+              "vof/explicit-low-limit": 1e-06,
+              "mp/implicit-vof-low-limit": 0.0,
+              "mp/eulerian-implicit-vof-low-limit": 0.0
+            },
+            "roles": {
+              "primary": "water",
+              "secondary": "air"
+            },
+            "case_sha256": "da39380f78c74f3d34dfa6215fdb47f42d08634b038c433e7d714983bbf03a4c"
+          },
+          {
+            "report": {
+              "value": 1e-06,
+              "line": "- Volume Fraction Cut-Off = 1.00e-06"
+            },
+            "raw": 1e-06,
+            "other_limits": {
+              "vof/explicit-low-limit": 1e-06,
+              "mp/implicit-vof-low-limit": 0.0,
+              "mp/eulerian-implicit-vof-low-limit": 0.0
+            },
+            "roles": {
+              "primary": "water",
+              "secondary": "air"
+            },
+            "case_sha256": "c4f2647c3e235bbb18a79d07bdeb4b8125d02b8d1e61e91aec6ef5b0b5b48d03"
+          }
+        ]
+      },
+      "turbulence": {
+        "saved": {
+          "cells": 334344,
+          "viscosity_limit": 100000.0,
+          "k_range": [
+            0.02137756313275955,
+            0.02137756313275955
+          ],
+          "omega_range": [
+            2127.525774588294,
+            2127.525774588294
+          ],
+          "ratio_range": [
+            0.6878789555636268,
+            9.999999999999996
+          ],
+          "at_limit": 0
+        },
+        "reloaded": {
+          "cells": 334344,
+          "viscosity_limit": 100000.0,
+          "k_range": [
+            0.02137756313275955,
+            0.02137756313275955
+          ],
+          "omega_range": [
+            2127.525774588294,
+            2127.525774588294
+          ],
+          "ratio_range": [
+            0.6878789555636268,
+            9.999999999999996
+          ],
+          "at_limit": 0
+        }
+      },
+      "seed": {
+        "reference_velocity_m_s": 2.3876104167282426,
+        "k_m2_s2": 0.02137756313275955,
+        "omega_s_inv": 2127.5257745882936,
+        "target_max_ratio": 10.0,
+        "method": "standard",
+        "patch": {
+          "phase": "water",
+          "min_point_m": [
+            -100.0,
+            -100.0,
+            -100.0
+          ],
+          "max_point_m": [
+            100.0,
+            100.0,
+            0.19
+          ],
+          "inside_fraction": 1.0,
+          "outside_fraction": 0.0
+        }
+      },
+      "initial": {
+        "scope": "supplied_initial_pair_only",
+        "qualified": false,
+        "group_mapping_source": "caller",
+        "regions": {
+          "rotor": {
+            "cells": 150920,
+            "phase_volume_m3": {
+              "water": 0.0006331409597255643,
+              "air": 0.0
+            },
+            "max_abs_fraction_error": 0.0
+          },
+          "vessel": {
+            "cells": 183424,
+            "phase_volume_m3": {
+              "water": 0.004740043839813026,
+              "air": 0.0028054627375293014
+            },
+            "max_abs_fraction_error": 0.0
+          }
+        },
+        "case_sha256": "53b92e5fe3a9d4fbebccb7dd6c4dc1c8c73ca32abe20ebb934fc1becf9a4113b",
+        "data_sha256": "e7581250e5b904255c87fe53c7b7e10536015bde489a922b9dabd2ebf4a17a14",
+        "phase_groups": {
+          "water": "phase-2",
+          "air": "phase-3"
+        },
+        "referenced_geometry": {
+          "nodes": 976591,
+          "unused_slots": 36330,
+          "xyz_sha256": "141c7c6051e5ecf1e2613888525bf151dcc37a4e5d9b7cf0898962019ff87c68"
+        },
+        "cells_compared": 334344,
+        "max_abs_fraction_error": 0.0,
+        "max_abs_closure_error": 0.0,
+        "phase_volume_m3": {
+          "water": 0.005373184799538566,
+          "air": 0.0028054627375293014
+        }
+      },
+      "reports": {
+        "area_m2": 0.02850024505272634,
+        "position_m": {
+          "max": 0.1951613029667636,
+          "area_average": 0.1928008655174176,
+          "min": 0.1864794850948077
+        },
+        "phase_volume_m3": {
+          "rotor": {
+            "water": 0.0006331411718876851,
+            "air": 0.0
+          },
+          "vessel": {
+            "water": 0.0047400425492162696,
+            "air": 0.00280546355695432
+          }
+        },
+        "mass_flow_kg_s": {
+          "tank_top": {
+            "mixture": 0.0,
+            "water": 0.0,
+            "air": 0.0
+          },
+          "mrf-tank": {
+            "mixture": -0.0002439417774428481,
+            "water": -0.0002439417774428481,
+            "air": 0.0
+          }
+        }
+      },
+      "reloaded": {
+        "area_m2": 0.02850024505272634,
+        "position_m": {
+          "max": 0.1951613029667636,
+          "area_average": 0.1928008655174176,
+          "min": 0.1864794850948077
+        },
+        "phase_volume_m3": {
+          "rotor": {
+            "water": 0.0006331411718876851,
+            "air": 0.0
+          },
+          "vessel": {
+            "water": 0.0047400425492162696,
+            "air": 0.00280546355695432
+          }
+        },
+        "mass_flow_kg_s": {
+          "tank_top": {
+            "mixture": 0.0,
+            "water": 0.0,
+            "air": 0.0
+          },
+          "mrf-tank": {
+            "mixture": -0.0002439417774428477,
+            "water": -0.0002439417774428477,
+            "air": 0.0
+          }
+        }
+      }
+    },
+    "transaction_status": "committed",
+    "session_exited": true,
+    "preview_sha256": "29820d77f69dff2c8ce2fc2a20a19e9cd19f9c3b069ffe225c27b77f8c8a40b6"
+  },
+  "batch": {
+    "tx_id": "tx-1d1c78df",
+    "scope": "probe_vof_batch",
+    "session_cores": 2,
+    "readback": {
+      "vof_checks_verified": true,
+      "qualified": false,
+      "scope": "first_batch_only",
+      "parent_tx_id": "tx-ab365459",
+      "iterations": 10,
+      "flow_time_s": 0.0,
+      "transcript_sha256": "37fa26fdd9895f81b794bace0502648db91ff3bbe73ccc843af0158131be783b",
+      "case_sha256": "727e50a38627c7f556b835175c9fc3b21bc8442da0f1b745b5ec197b99d4eaa1",
+      "data_sha256": "6acc93d837b749c9ca420b573c9c05a2a31539bcd4f8b15aa8f11296e0b565a0",
+      "cutoff": {
+        "report": {
+          "value": 1e-06,
+          "line": "- Volume Fraction Cut-Off = 1.00e-06"
+        },
+        "raw": 1e-06,
+        "other_limits": {
+          "vof/explicit-low-limit": 1e-06,
+          "mp/implicit-vof-low-limit": 0.0,
+          "mp/eulerian-implicit-vof-low-limit": 0.0
+        },
+        "roles": {
+          "primary": "water",
+          "secondary": "air"
+        },
+        "case_sha256": "727e50a38627c7f556b835175c9fc3b21bc8442da0f1b745b5ec197b99d4eaa1"
+      },
+      "turbulence": {
+        "before": {
+          "cells": 334344,
+          "viscosity_limit": 100000.0,
+          "k_range": [
+            0.02137756313275955,
+            0.02137756313275955
+          ],
+          "omega_range": [
+            2127.525774588294,
+            2127.525774588294
+          ],
+          "ratio_range": [
+            0.6878789555636268,
+            9.999999999999996
+          ],
+          "at_limit": 0
+        },
+        "after": {
+          "cells": 334344,
+          "viscosity_limit": 100000.0,
+          "k_range": [
+            0.004876621793325409,
+            147377.08935382616
+          ],
+          "omega_range": [
+            493.45945266167087,
+            3570052.541116984
+          ],
+          "ratio_range": [
+            0.15390646239597883,
+            19535.35725879413
+          ],
+          "at_limit": 0
+        }
+      },
+      "progress": {
+        "rows": [
+          {
+            "iter": 1,
+            "columns": [
+              "continuity",
+              "x-velocity",
+              "y-velocity",
+              "z-velocity",
+              "k",
+              "omega",
+              "vf-air"
+            ],
+            "values": {
+              "continuity": 1.0,
+              "x-velocity": 0.014655,
+              "y-velocity": 0.014591,
+              "z-velocity": 0.00027461,
+              "k": 2.1638,
+              "omega": 0.53002,
+              "vf-air": 0.033933
+            }
+          },
+          {
+            "iter": 2,
+            "columns": [
+              "continuity",
+              "x-velocity",
+              "y-velocity",
+              "z-velocity",
+              "k",
+              "omega",
+              "vf-air"
+            ],
+            "values": {
+              "continuity": 1.0,
+              "x-velocity": 0.088184,
+              "y-velocity": 0.093182,
+              "z-velocity": 0.17877,
+              "k": 1.2541,
+              "omega": 0.27227,
+              "vf-air": 0.056117
+            }
+          },
+          {
+            "iter": 3,
+            "columns": [
+              "continuity",
+              "x-velocity",
+              "y-velocity",
+              "z-velocity",
+              "k",
+              "omega",
+              "vf-air"
+            ],
+            "values": {
+              "continuity": 1.0,
+              "x-velocity": 0.023252,
+              "y-velocity": 0.023679,
+              "z-velocity": 0.098645,
+              "k": 1.0972,
+              "omega": 0.31192,
+              "vf-air": 0.02378
+            }
+          },
+          {
+            "iter": 4,
+            "columns": [
+              "continuity",
+              "x-velocity",
+              "y-velocity",
+              "z-velocity",
+              "k",
+              "omega",
+              "vf-air"
+            ],
+            "values": {
+              "continuity": 1.0,
+              "x-velocity": 0.019194,
+              "y-velocity": 0.019709,
+              "z-velocity": 0.085496,
+              "k": 0.38148,
+              "omega": 0.40624,
+              "vf-air": 0.024138
+            }
+          },
+          {
+            "iter": 5,
+            "columns": [
+              "continuity",
+              "x-velocity",
+              "y-velocity",
+              "z-velocity",
+              "k",
+              "omega",
+              "vf-air"
+            ],
+            "values": {
+              "continuity": 1.0,
+              "x-velocity": 0.014913,
+              "y-velocity": 0.016537,
+              "z-velocity": 0.054569,
+              "k": 0.20261,
+              "omega": 0.12015,
+              "vf-air": 0.023985
+            }
+          },
+          {
+            "iter": 6,
+            "columns": [
+              "continuity",
+              "x-velocity",
+              "y-velocity",
+              "z-velocity",
+              "k",
+              "omega",
+              "vf-air"
+            ],
+            "values": {
+              "continuity": 0.95533,
+              "x-velocity": 0.015077,
+              "y-velocity": 0.016421,
+              "z-velocity": 0.041034,
+              "k": 0.16135,
+              "omega": 0.088531,
+              "vf-air": 0.023322
+            }
+          },
+          {
+            "iter": 7,
+            "columns": [
+              "continuity",
+              "x-velocity",
+              "y-velocity",
+              "z-velocity",
+              "k",
+              "omega",
+              "vf-air"
+            ],
+            "values": {
+              "continuity": 1.5437,
+              "x-velocity": 0.011589,
+              "y-velocity": 0.013946,
+              "z-velocity": 0.03035,
+              "k": 0.25101,
+              "omega": 0.11207,
+              "vf-air": 0.022189
+            }
+          },
+          {
+            "iter": 8,
+            "columns": [
+              "continuity",
+              "x-velocity",
+              "y-velocity",
+              "z-velocity",
+              "k",
+              "omega",
+              "vf-air"
+            ],
+            "values": {
+              "continuity": 1.6476,
+              "x-velocity": 0.015085,
+              "y-velocity": 0.01687,
+              "z-velocity": 0.030637,
+              "k": 0.13773,
+              "omega": 0.08041,
+              "vf-air": 0.022335
+            }
+          },
+          {
+            "iter": 9,
+            "columns": [
+              "continuity",
+              "x-velocity",
+              "y-velocity",
+              "z-velocity",
+              "k",
+              "omega",
+              "vf-air"
+            ],
+            "values": {
+              "continuity": 3.5406,
+              "x-velocity": 0.010843,
+              "y-velocity": 0.01242,
+              "z-velocity": 0.022801,
+              "k": 0.10958,
+              "omega": 0.065953,
+              "vf-air": 0.02224
+            }
+          },
+          {
+            "iter": 10,
+            "columns": [
+              "continuity",
+              "x-velocity",
+              "y-velocity",
+              "z-velocity",
+              "k",
+              "omega",
+              "vf-air"
+            ],
+            "values": {
+              "continuity": 5.8826,
+              "x-velocity": 0.017714,
+              "y-velocity": 0.021724,
+              "z-velocity": 0.020041,
+              "k": 0.35943,
+              "omega": 0.18851,
+              "vf-air": 0.022161
+            }
+          }
+        ],
+        "stop": "iteration_limit",
+        "pathology": {
+          "reversed_flow": {
+            "count": 8,
+            "sample": "Reversed flow on 2646 faces of pressure-outlet 26."
+          }
+        },
+        "residuals_within_limits": false
+      },
+      "start": {
+        "area_m2": 0.02850024505272634,
+        "position_m": {
+          "max": 0.1951613029667636,
+          "area_average": 0.1928008655174176,
+          "min": 0.1864794850948077
+        },
+        "phase_volume_m3": {
+          "rotor": {
+            "water": 0.0006331411718876851,
+            "air": 0.0
+          },
+          "vessel": {
+            "water": 0.0047400425492162696,
+            "air": 0.00280546355695432
+          }
+        },
+        "mass_flow_kg_s": {
+          "tank_top": {
+            "mixture": 0.0,
+            "water": 0.0,
+            "air": 0.0
+          },
+          "mrf-tank": {
+            "mixture": -0.0002439417774428477,
+            "water": -0.0002439417774428477,
+            "air": 0.0
+          }
+        }
+      },
+      "reports": {
+        "area_m2": 0.05295263150975416,
+        "position_m": {
+          "max": 0.2324190095885729,
+          "area_average": 0.1991501885956389,
+          "min": 0.1603334988456384
+        },
+        "phase_volume_m3": {
+          "rotor": {
+            "water": 0.0006331411718876851,
+            "air": 0.0
+          },
+          "vessel": {
+            "water": 0.005064045019604074,
+            "air": 0.002481461086566388
+          }
+        },
+        "mass_flow_kg_s": {
+          "tank_top": {
+            "mixture": 0.186187483330752,
+            "water": -0.02326831295442041,
+            "air": 0.2094557962851719
+          },
+          "mrf-tank": {
+            "mixture": 79.81824471801694,
+            "water": 79.81824471801694,
+            "air": 0.0
+          }
+        }
+      },
+      "reloaded": {
+        "area_m2": 0.05295263150975416,
+        "position_m": {
+          "max": 0.2324190095885729,
+          "area_average": 0.1991501885956389,
+          "min": 0.1603334988456384
+        },
+        "phase_volume_m3": {
+          "rotor": {
+            "water": 0.0006331411718876851,
+            "air": 0.0
+          },
+          "vessel": {
+            "water": 0.005064045019604074,
+            "air": 0.002481461086566388
+          }
+        },
+        "mass_flow_kg_s": {
+          "tank_top": {
+            "mixture": 0.186187483330752,
+            "water": -0.02326831295442041,
+            "air": 0.2094557962851719
+          },
+          "mrf-tank": {
+            "mixture": 79.81824471801696,
+            "water": 79.81824471801696,
+            "air": 0.0
+          }
+        }
+      },
+      "baseline": {
+        "regions": {
+          "rotor": {
+            "cells": 150920,
+            "phase_volume_m3": {
+              "air": 0.0,
+              "water": 0.0006331409597255643
+            }
+          },
+          "vessel": {
+            "cells": 183424,
+            "phase_volume_m3": {
+              "air": 0.0028054627375293014,
+              "water": 0.004740043839813026
+            }
+          }
+        },
+        "raw_cff_flux_sums": {
+          "tank_top": {
+            "air": 0.0,
+            "water": 0.0,
+            "mixture": 0.0
+          },
+          "mrf-tank": {
+            "air": 0.0,
+            "water": 0.00024394177744284774,
+            "mixture": 0.00024394177744284774
+          }
+        },
+        "report_plus_cff_kg_s": {
+          "tank_top": {
+            "mixture": 0.0,
+            "water": 0.0,
+            "air": 0.0
+          },
+          "mrf-tank": {
+            "mixture": 5.421010862427522e-20,
+            "water": 5.421010862427522e-20,
+            "air": 0.0
+          }
+        },
+        "balance": {
+          "vent": "tank_top",
+          "mass_flow_kg_s": {
+            "tank_top": {
+              "mixture": 0.0,
+              "water": 0.0,
+              "air": 0.0
+            },
+            "mrf-tank": {
+              "mixture": -0.0002439417774428477,
+              "water": -0.0002439417774428477,
+              "air": 0.0
+            }
+          },
+          "zone_mixture_minus_phases_kg_s": {
+            "tank_top": 0.0,
+            "mrf-tank": 0.0
+          },
+          "regional_net_kg_s": {
+            "rotor": {
+              "water": -0.0002439417774428477,
+              "air": 0.0,
+              "mixture": -0.0002439417774428477
+            },
+            "vessel": {
+              "water": 0.0002439417774428477,
+              "air": 0.0,
+              "mixture": 0.0002439417774428477
+            }
+          },
+          "phase_volume_m3": {
+            "air": 0.0028054627375293014,
+            "water": 0.00537318479953859
+          },
+          "relative_volume_change": {
+            "water": -3.389906950403148e-15,
+            "air": 3.091688677185094e-16
+          },
+          "within_mass_tolerance": false,
+          "primary_volume_within_tolerance": true
+        }
+      },
+      "inventory": {
+        "regions": {
+          "rotor": {
+            "cells": 150920,
+            "phase_volume_m3": {
+              "air": 0.0,
+              "water": 0.0006331409597255643
+            }
+          },
+          "vessel": {
+            "cells": 183424,
+            "phase_volume_m3": {
+              "air": 0.002481459567871669,
+              "water": 0.005064047009470643
+            }
+          }
+        },
+        "raw_cff_flux_sums": {
+          "tank_top": {
+            "air": -0.20945579628517164,
+            "water": 0.023268312954420403,
+            "mixture": -0.1861874833307512
+          },
+          "mrf-tank": {
+            "air": 0.0,
+            "water": -79.81824471801694,
+            "mixture": -79.81824471801694
+          }
+        },
+        "report_plus_cff_kg_s": {
+          "tank_top": {
+            "mixture": 8.049116928532385e-16,
+            "water": -6.938893903907228e-18,
+            "air": 2.7755575615628914e-16
+          },
+          "mrf-tank": {
+            "mixture": 0.0,
+            "water": 0.0,
+            "air": 0.0
+          }
+        },
+        "balance": {
+          "vent": "tank_top",
+          "mass_flow_kg_s": {
+            "tank_top": {
+              "mixture": 0.186187483330752,
+              "water": -0.02326831295442041,
+              "air": 0.2094557962851719
+            },
+            "mrf-tank": {
+              "mixture": 79.81824471801694,
+              "water": 79.81824471801694,
+              "air": 0.0
+            }
+          },
+          "zone_mixture_minus_phases_kg_s": {
+            "tank_top": 4.996003610813204e-16,
+            "mrf-tank": 0.0
+          },
+          "regional_net_kg_s": {
+            "rotor": {
+              "water": 79.81824471801694,
+              "air": 0.0,
+              "mixture": 79.81824471801694
+            },
+            "vessel": {
+              "water": -79.84151303097136,
+              "air": 0.2094557962851719,
+              "mixture": -79.63205723468619
+            }
+          },
+          "phase_volume_m3": {
+            "air": 0.002481459567871669,
+            "water": 0.005697187969196208
+          },
+          "relative_volume_change": {
+            "water": 0.060300023495454935,
+            "air": -0.1154900991281648
+          },
+          "within_mass_tolerance": false,
+          "primary_volume_within_tolerance": false
+        }
+      },
+      "fields": {
+        "scope": "field_coverage_only",
+        "cells": 334344,
+        "fields": {
+          "air": {
+            "group": "phase-3",
+            "minimum": 0.0,
+            "maximum": 1.0,
+            "properties": {
+              "density_kg_m3": {
+                "state": "match",
+                "minimum": 1.225,
+                "maximum": 1.225,
+                "expected": 1.225
+              },
+              "viscosity_pa_s": {
+                "state": "match",
+                "minimum": 1.7894e-05,
+                "maximum": 1.7894e-05,
+                "expected": 1.7894e-05
+              }
+            },
+            "smallest_positive": 1.0014259816034504e-06,
+            "below_spec_cutoff": 0,
+            "above_half": 64314,
+            "mixed_cells": 69816
+          },
+          "water": {
+            "group": "phase-2",
+            "minimum": 0.0,
+            "maximum": 1.0,
+            "properties": {
+              "density_kg_m3": {
+                "state": "match",
+                "minimum": 998.2,
+                "maximum": 998.2,
+                "expected": 998.2
+              },
+              "viscosity_pa_s": {
+                "state": "match",
+                "minimum": 0.001003,
+                "maximum": 0.001003,
+                "expected": 0.001003
+              }
+            },
+            "smallest_positive": 1.0003269858005481e-06,
+            "below_spec_cutoff": 0,
+            "above_half": 270030,
+            "mixed_cells": 69816
+          }
+        },
+        "max_abs_closure_error": 0.0,
+        "spec_cutoff": 1e-06,
+        "properties_match": true,
+        "closure_within_tolerance": true
+      }
+    },
+    "transaction_status": "committed",
+    "session_exited": true,
+    "preview_sha256": "c44c6b28a5df6d09f665618f217b80a9548218240757f793986aaae95aae7ff5"
+  },
+  "initial_data_sha256": "b90d4d4a173e1d05f2c50d467d9cb1378251880a844f5f815fb162d1b3a2737a",
+  "native_to_cff_flow_convention": "report positive into c0, SV_FLUX positive out of c0",
+  "vent": {
+    "face_count": 2650,
+    "inflow_faces": 1369,
+    "outflow_faces": 1281,
+    "inflow_kg_s": 0.5683781401376642,
+    "outflow_kg_s": 0.382190656806913
+  },
+  "extremes": {
+    "sv_p_pa": [
+      -68143538.07268372,
+      273343737.9733933
+    ],
+    "sv_uvw_norm_max_m_s": 8269.655178274606,
+    "peak_velocity_cell_id": 231248
+  },
+  "criteria": {
+    "residual_limits": {
+      "continuity": 0.001,
+      "x-velocity": 0.001,
+      "y-velocity": 0.001,
+      "z-velocity": 0.001,
+      "k": 0.001,
+      "omega": 0.001,
+      "vf-air": 0.001
+    },
+    "vent_mass_abs_tol_kg_s": 1e-05,
+    "phase_volume_rel_tol": 0.005
+  },
+  "physical_criteria_met": false,
+  "qualified": false,
+  "final_integrity": "UNKNOWN"
+}

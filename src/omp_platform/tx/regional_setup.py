@@ -4,6 +4,7 @@ from __future__ import annotations
 import math
 
 from .execution_plan import attach_reports, compile_schedule
+from .vof_probe import PROBES
 from .case_spec_ir import CompiledTransactionPlan, PatchOp, UnsupportedRoute, regional_execution_issue
 from ..verdicts import MECHANICAL_MAX_VERDICT, Verdict
 
@@ -156,8 +157,8 @@ def regional_precheck(spec, patch, areas):
                     repairs=issues)
     key = 'solve_spec' if spec.get('execution') == 'regional_solve' else 'regional_setup'
     if (spec.get('vof') and 'study_point' not in spec and not spec.get('mesh')
-            and isinstance(patch, dict) and 'initialize_vof' in patch):
-        key = 'initialize_vof'
+            and isinstance(patch, dict) and len(patch) == 1 and patch.keys() & (PROBES | {'initialize_vof'})):
+        key = next(iter(patch))
     if not isinstance(patch, dict) or patch.keys() != {key} or patch[key] is not True or areas:
         issues.append(dict(field='patch', code='regional_patch_forbidden', message=f'Only {key}: true without area overrides is supported'))
     return dict(overall_verdict=Verdict.BLOCKED.value if issues else MECHANICAL_MAX_VERDICT.value,
@@ -195,6 +196,10 @@ def compile_setup(ir, patch, registered_source, areas):
     pre = regional_precheck(spec, patch, areas)
     if pre['repairs']:
         raise UnsupportedRoute(pre['repairs'])
+    if patch.keys() & PROBES:
+        from .vof_probe import operations
+        ops = operations(spec, next(iter(patch)))
+        return CompiledTransactionPlan(ir, dict(patch), ops, dict(vof_checks_verified=True), pre, {})
     if not registered_source:
         raise ValueError('regional setup requires a registered mesh or CAD source')
     source = spec['source']

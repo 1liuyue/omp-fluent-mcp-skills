@@ -367,6 +367,8 @@ class PyFluentBackend:
                 result[k] = session.application_runtime.is_solution_data_available()
             elif k == 'data_sha256':
                 result[k] = _sha256_file(Path(self._shadow_state['data_path']))
+            elif k == 'vof_checks_verified':
+                result.update(self._receipt['vof_probe'])
             elif k == 'regional_topology_verified':
                 result.update(self._receipt['regional'])
             elif k in {'regional_settings_verified', 'regional_case_reloaded', 'phase_assignment_verified',
@@ -503,8 +505,10 @@ class PyFluentBackend:
 
     def solve_plan(self, plan: CompiledTransactionPlan, authorize_step: Callable[[], None]) -> None:
         from omp_platform.tx.vof import is_initialization
+        from omp_platform.tx.vof_probe import is_probe
         initial = is_initialization(plan)
-        if not initial:
+        probe = is_probe(plan)
+        if not (initial or probe):
             _require_live_physics(plan)
         elif (self._empty_checkpoint != f'empty-owned:{authorize_step.tx_id}'
               or self._explicit_work_dir != authorize_step.store.run_dir.resolve()
@@ -518,6 +522,12 @@ class PyFluentBackend:
             raise ValueError('Fluent build or health differs from the bound host')
         if self._explicit_work_dir is None:
             raise ValueError('A bound run directory is required')
+        if probe:
+            from .vof_probe import run_probe
+            self._receipt = {}
+            authorize_step()
+            self._receipt['vof_probe'] = run_probe(session, plan, authorize_step)
+            return
         if initial:
             from .vof_initial import initialize_case
             self._receipt = {}

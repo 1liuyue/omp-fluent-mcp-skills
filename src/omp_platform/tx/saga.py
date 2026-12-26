@@ -19,6 +19,7 @@ from typing import Any, Protocol
 from ..jobs.supervision import SolveGuard
 from .segments import SegmentJournal
 from .vof import is_initialization
+from .vof_probe import PROBES, is_probe, register_probe
 from ..recovery import RecoveryStateMachine
 from ..store import RunStore, sha256_file
 from ..verdicts import MECHANICAL_MAX_VERDICT, Verdict
@@ -206,12 +207,18 @@ class SagaExecutor:
                 or grant.get('approval_method') not in {'oob-tty', 'oob-hmac-token'}):
             raise SagaError('permission_denied', 'Compiled sources require explicit independent UDF approval')
         initial = is_initialization(plan)
+        probe = is_probe(plan)
+        if plan.normalized_patch.keys() & PROBES and (
+                not probe or layer != 'solve' or worker or not regional
+                or grant.get('approval_method') not in {'oob-tty', 'oob-hmac-token'}
+                or plan.context.get('session', {}).get('cores') != 2 or not plan.context.get('vof_parent')):
+            raise SagaError('permission_denied', 'VOF diagnostics require a bound two-core plan and independent approval')
         if 'initialize_vof' in plan.normalized_patch and (
                 not initial or layer != 'solve' or grant.get('approval_method') not in {'oob-tty', 'oob-hmac-token', 'oob-cli'}):
             raise SagaError('permission_denied', 'VOF initialization requires a dedicated plan and out-of-band approval')
         if regional and not is_build_mesh and (not plan.context.get('regional_setup') or 'qualify' not in grant['allow_actions']
                          or self.backend.backend_status != 'available'
-                         or bool(worker) != (plan.spec_ir.extras.get('execution') == 'regional_solve' and not initial)):
+                         or bool(worker) != (plan.spec_ir.extras.get('execution') == 'regional_solve' and not initial and not probe)):
             raise SagaError('permission_denied', 'Regional setup is direct; regional solving requires an authorized worker')
         if is_build_mesh and 'qualify' not in grant['allow_actions']:
             raise SagaError('permission_denied','Meshing requires explicit mesh and qualify grants')
@@ -308,7 +315,10 @@ class SagaExecutor:
             }
             if mismatches:
                 raise ValueError(f"readback mismatch: {mismatches}")
-            if regional:
+            if probe:
+                guard()
+                register_probe(self.store, plan, tx_id, observed)
+            elif regional:
                 guard()
                 path = self.store.run_dir / 'setup' / 'physics' / tx_id / 'configured.cas.h5'
                 if sha256_file(path) != observed.get('configured_case_sha256'):

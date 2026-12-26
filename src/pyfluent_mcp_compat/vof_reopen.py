@@ -12,7 +12,7 @@ from omp_platform.store import sha256_file
 from .backends.pyfluent_backend import PyFluentBackend
 from .backends.vof_binding import inspect_phase_binding
 from .backends.vof_controls import inspect_native_controls
-from .backends.vof_cutoff import inspect_cutoff
+from .backends.vof_cutoff import inspect_cutoff, compare_cutoff
 from .vof_native import inspect_case, verified_spec
 
 
@@ -54,6 +54,15 @@ def _readback(session, spec, saved, directory, result):
     result['phase_binding'] = binding
     cutoff = inspect_cutoff(session, native['controls'], directory)
     result['cutoff'] = cutoff
+    if hasattr(session.settings, 'results'):
+        from .backends.vof_runtime import inspect_vof_runtime
+        result['vof_runtime'] = inspect_vof_runtime(session, directory)
+        detailed = result['vof_runtime'].get('reported_limits')
+        if detailed and cutoff['state'] in ('ambiguous_defaults', 'candidate_only', 'value_corroborated'):
+            extra = compare_cutoff(native['controls'], cutoff['other_limits'], report=detailed)
+            cutoff['independent']['multiphase_summary'] = detailed
+            if cutoff['state'] != 'value_corroborated' or extra['state'] != 'value_corroborated':
+                cutoff['state'] = extra['state']
     if (native != inspect_native_controls(session, spec) or binding != inspect_phase_binding(session, spec)
             or before != _counter(session)):
         raise ValueError('vof_state_changed_during_inspection')

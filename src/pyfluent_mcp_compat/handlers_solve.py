@@ -17,6 +17,7 @@ from omp_platform.security import resolve_confined_path
 from omp_platform.store import RunStore, sha256_file
 from omp_platform.tx import SagaExecutor, compile_transaction_plan
 from omp_platform.verdicts import Verdict
+from omp_platform.tx.vof_probe import PROBES, parent
 
 from .backends.steady import stage_result
 from .profile import DEFAULT_PROFILE, capability_matrix
@@ -90,8 +91,8 @@ def _handle_cfd_transaction(server: OmpMcpServer, args: dict[str, Any], store: R
             return {"status": "error", "error_code": "immutable_design_point"}
     regional = spec.get("schema_version") == 3
     if regional:
-        if layer == "solve" and spec.get("vof") and "initialize_vof" in patch:
-            key = "initialize_vof"
+        if layer == "solve" and spec.get("vof") and len(patch) == 1 and patch.keys() & (PROBES | {"initialize_vof"}):
+            key = next(iter(patch))
         elif layer == "mesh" and spec.get("mesh") is not None:
             key = "build_mesh"
         else:
@@ -101,9 +102,9 @@ def _handle_cfd_transaction(server: OmpMcpServer, args: dict[str, Any], store: R
         if args.get("boundary_areas") is not None:
             return dict(status="error", error_code="invalid_patch", message="Regional areas are mesh-bound")
         if not args.get("dry_run") and key != "build_mesh":
-            if spec.get("vof") and key != "initialize_vof":
+            if spec.get("vof") and key not in PROBES | {"initialize_vof"}:
                 return _vof_unavailable()
-            if key == "initialize_vof" and server.worker_id:
+            if key in PROBES | {"initialize_vof"} and server.worker_id:
                 return dict(status="error", error_code="direct_initialization_only")
             if key == "solve_spec" and not server.worker_id:
                 return dict(status="error", error_code="regional_worker_required")
@@ -159,6 +160,8 @@ def _handle_cfd_transaction(server: OmpMcpServer, args: dict[str, Any], store: R
             boundary_areas=cached if layer == "solve" and areas is None else areas,
             strict_missing_areas=True,
         )
+        if patch.keys() & PROBES:
+            compiled_plan.context['vof_parent'] = parent(store, compiled_plan)
     except ValueError as exc:
         return {"status": "error", "error_code": "invalid_patch", "message": str(exc)}
     if "build_mesh" in patch:
@@ -265,7 +268,11 @@ def _handle_cfd_transaction(server: OmpMcpServer, args: dict[str, Any], store: R
     expected = args.get("expected_readback")
     if args.get("dry_run", False):
         preview = executor.dry_run(layer=layer, plan=compiled_plan, expected_readback=expected)
-        if "initialize_vof" in patch:
+        if patch.keys() & PROBES:
+            preview["live_execution"] = dict(scope=next(iter(patch)), qualified=False, cores=2,
+                                             iterations=compiled_plan.ops[-1].params['iterations'],
+                                             required_actions=["solve", "qualify"])
+        elif "initialize_vof" in patch:
             preview["live_execution"] = dict(scope="initialization_only", qualified=False,
                                              required_actions=["solve", "qualify"], cutoff_mapping="candidate")
         elif spec.get("vof"):

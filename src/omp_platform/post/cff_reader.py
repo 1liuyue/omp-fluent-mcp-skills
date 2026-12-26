@@ -168,7 +168,7 @@ def load_cff_fields(
     return {"centroids": centroids, "fields": fields, "n_cells": int(centroids.shape[0])}
 
 
-def read_cff_face_field_merged(dat_path: str | Path, field_name: str = "SV_FLUX") -> dict[str, Any]:
+def read_cff_face_field_merged(dat_path: str | Path, field_name: str = "SV_FLUX", *, phase_group: str = "phase-1") -> dict[str, Any]:
     """Read and merge a possibly multi-shard face dataset from Fluent CFF `.dat.h5` (zero license).
 
     Handles the CFF layout where face fields (e.g. `SV_FLUX`, `SV_WALL_YPLUS`) are split into
@@ -180,7 +180,10 @@ def read_cff_face_field_merged(dat_path: str | Path, field_name: str = "SV_FLUX"
     if not dpath.is_file():
         raise FileNotFoundError(f"CFF data file not found: {dpath}")
 
-    base = f"results/1/phase-1/faces/{field_name}"
+    import re
+    if not re.fullmatch(r"phase-[1-9][0-9]*", phase_group):
+        raise ValueError("Expected a CFF phase group")
+    base = f"results/1/{phase_group}/faces/{field_name}"
     with h5py.File(dpath, "r") as hf:
         if base not in hf:
             raise KeyError(f"Dataset group {base!r} not found in {dpath.name}")

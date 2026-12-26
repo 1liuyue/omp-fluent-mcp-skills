@@ -1,8 +1,29 @@
 # 11 · 搅拌罐自由液面
 
-**Fluent 24.2 SP0 双核零步初始化已通过逐单元核验。** 从原始网格建立水和空气两相，执行 Patch，保存并重载 Case/Data，退出后再从磁盘复算。当前结论仅覆盖初始化，完整求解、最终涡面和实机资格仍待验证。见 [SP0 回读记录](initial_readback.json)。
+**Fluent 24.2 SP0 双核零步初始化已通过逐单元核验。** 从原始网格建立水和空气两相，执行 Patch，保存并重载 Case/Data，退出后再从磁盘复算。零步基线、改进后的 SST 准备和首批诊断分别记录。完整求解、最终涡面和实机资格仍待验证。见 [SP0 回读记录](initial_readback.json)。
 
 [PyFluent 官方示例](https://fluent.docs.pyansys.com/version/stable/examples/00-fluent/steady_vortex.html) · [原始网格](https://github.com/ansys/example-data/blob/main/pyfluent/examples/Steady-Vortex-VOF/vortex-mixingtank.msh.h5) · [冻结规格模板](project.json)
+
+### 首批 10 步实测结果
+
+**试算已在第 10 步停止。** 两笔诊断事务都已提交并从文件复核。第 10 步出现明显数值失稳，不可用作物理结果或续算起点。参见 [两阶段回读与哈希](batch_readback.json) 和 [七项逐步残差](residuals.csv)。
+
+| 监测量 | 改进初场 | 第 10 步 |
+| --- | ---: | ---: |
+| 水体积 / L | 5.373185 | 5.697188 |
+| 空气体积 / L | 2.805463 | 2.481460 |
+| 水相 0.5 等值面面积 / m² | 0.028500 | 0.052953 |
+| 面元最低高度 / m | 0.186479 | 0.160333 |
+| 面积加权平均高度 / m | 0.192801 | 0.199150 |
+| 面元最高高度 / m | 0.195161 | 0.232419 |
+| 罐顶混合相净流入 / (kg/s) | 0 | 0.186187 |
+| 罐顶水相净流入 / (kg/s) | 0 | −0.023268 |
+| 罐顶空气净流入 / (kg/s) | 0 | 0.209456 |
+| 内部面向转子区净流入 / (kg/s) | −0.000244 | 79.818245 |
+
+- **监测核验。** 准备事务 `tx-ab365459` 和试算事务 `tx-1d1c78df` 均使用 2 个计算节点。保存重载后各项等值面读数复现。按面法向换算，原生报告与 CFF 三组 `SV_FLUX` 的最大绝对差小于 1e-15 kg/s。罐顶流入 0.568378 kg/s，流出 0.382191 kg/s。内部面的水相流量仅计入区域收支。
+- **验收失败。** 水量相对漂移 +6.03%，超过 0.5% 限值。罐顶净流量和两个区域的不平衡均超过 1e-5 kg/s。出现 8 次回流警告。连续性残差从第 6 步的 0.95533 升至 5.8826，第 10 步七项均超过 1e-3。
+- **定位线索。** 零步时全域 `SV_P` 为 0，重力已启用，内部面已有可测的净流量。第 10 步速度分量合成峰值约 8,270 m/s，超过 1,000 m/s 的 475 格全在罐区，含 129 格纯空气和 346 格混合单元。此时 SST 黏度比仍未触顶。后续应从零步状态单独验证静水平衡初场及旋转区启动方式，现有证据尚不能判定唯一原因。
 
 ## 原始网格实机结果
 
@@ -89,6 +110,16 @@ PyFluent 0.45.1 的 v242 模块可定位 45 项中的 42 项。用 `api_discover
 3. 在 SP0 上，`change_phases_names` 的实测输入顺序为次相、主相。先通过唯一活动回流相与唯一 `vf-*` 方程确认相序，再逐相配置材料。回读隐式形式、体积力、候选截断值、两相常物性、回流和各区域材料。标准初始化后按次相执行原生场函数 Patch，保存并重载 `setup/physics/<tx_id>/initial.cas.h5` 和同名 Data。
 4. 用 `case_inspect(run_dir=..., verify_hashes=true)` 复核 `setup_snapshot`。成功时阶段为 `vof_initialization_only`。相域按具名域 ID 关联保存字段。逐格分数和闭合误差上限为 1e-7，两相全域与逐区体积相对误差上限为 1e-6。保存和重载前后，迭代数和流动时间必须均为零。核验结束后断开自有会话。若事务回滚，保留失败证据，禁止把中间文件认作已验收产物。
 
+### 双核零步准备与首批试算
+
+仅在核实上述零步 Case/Data 后，在同一个 Run 分别提交 `prepare_vof` 和 `probe_vof_batch`。每个阶段各用新的自有双核空会话，仍需带外 `solve` 与 `qualify`。预览后将同一补丁、`preview_sha256` 与独立幂等键交给 `cfd_transaction`。退出会话后用 `case_inspect(verify_hashes=true)` 检查 `setup_snapshot.diagnostics`。批次从准备事务的文件副本起算，禁用用户自选重启文件、额外迭代和参数覆盖。这两项诊断均保留 `qualified=false`。
+
+1. **隐式截断值。** [Fluent 24.2 §26.2.2.3](https://ansyshelp.ansys.com/public/Views/Secured/corp/v242/en/flu_ug/flu_ug_sec_multiphase_setup.html) 说明该输入项仅在显式模型中可指定，也给出隐式默认值及上下限。本机 SP0 Build 10192 的隐式模型动态菜单实测开放了 `define.models.multiphase.volume_fraction_parameters.volume_fraction_cutoff`。只在零步副本上依次检查基准、减半、恢复、重读原副本。专用 `results.report.multiphase_summary(verbosity_option="detailed")`、`vof/implicit-low-limit` 和各态保存的 Case 一致读到 `1e-6 → 5e-7 → 1e-6 → 1e-6`。显式值一直为 `1e-6`，另外两个 `mp/` 对照项均为 0。此证据验证本机该路径的参数映射，不能外推到其他版本，也未直接测量求解器内部截断算法。
+2. **SST 初值。** 由水平特征长度、转速及出口回流设置估计启动尺度。取 `U = |Ω| L / 2`、`k = 1.5 (I U)²`、`ω = k max(ρ/μ) / R`，其中 `R` 为规格中的回流黏度比。所得 `k = 0.02137756 m²/s²`、`ω = 2127.526 s⁻¹` 仅为数值初值。标准初始化后重新调用原 Case 中已存在的次相场函数。保存及重载均对 334,344 格检查 `SV_K`、`SV_O`、`SV_MU_T`、`SV_MU_LAM`。黏度比范围 0.688–10，触顶 0 格。原限幅上限 `1e5` 保持不变。
+3. **液面及分相监测。** 在 `water-vof = 0.5` 上计算面元最低高度、面积平均高度、面元最高高度和面积。各相各区分别由原生体积加权平均乘区域体积计算库存，再由 CFF 单元体积与相分数积分核对。出口与内部连接面分别建立混合相、水相和空气相的质量流量报告，按原生报告流入相邻区域为正的方向对账。内部面在相邻区域取相反符号。稳态迭代没有可用于累计通量的物理时间增量。
+
+[Fluent 稳态 VOF 适用条件](https://ansyshelp.ansys.com/public/Views/Secured/corp/v242/en/flu_th/flu_th_vof_ss_td.html) 对由初始液位决定最终液面的工况有明确限制。此处沿用冻结的稳态设置做接口与数值诊断。短批结果不用于推断真实涡面、物理时间历程或收敛解。
+
 ### 三个缺失设置的只读核对
 
 `regional-preflight` 中的 `native_readback` 列出三项固定映射，原始 `schema.gaps` 保留。对服务自有、已加载的会话，`inspect_native_controls` 先确认多相模型为 `vof`，再按固定名称调用 [PyFluent RPVars](https://fluent.docs.pyansys.com/version/stable/api/hidden/ansys_fluent_core_rpvars.html) 单参数读取，并复查模型。没有创建会话、修改设置或发送交互式 TUI 回答的入口。
@@ -99,9 +130,9 @@ PyFluent 0.45.1 的 v242 模块可定位 45 项中的 42 项。用 `api_discover
 | `implicit_body_force` | `implicit-bf?` | 仅接受布尔值。本次会话及保存的 Case 均为 `true`。 |
 | `vof_cutoff` | `vof/implicit-low-limit` | 仅在隐式已确认时比较，最多返回 `candidate_match`。同时记录其他同值变量，不作为替代值。 |
 
-[Fluent 2024 R2 多相模型手册](https://ansyshelp.ansys.com/public/Views/Secured/corp/v242/en/flu_ug/flu_ug_sec_multiphase_setup.html) 给出隐式截断值范围 `[0, 1e-6]`，同时说明该输入项仅在显式形式下可指定。因此本例将 `1e-6` 作为期望值核对。不能由默认值相同推断 SP0 支持隐式截断值写入，也不能调用显式滤波菜单代替。本次启用 VOF 的会话及 Case 均读到这一默认值，原生汇总没有独立的截断值标签，故继续标为候选。
+[Fluent 2024 R2 多相模型手册](https://ansyshelp.ansys.com/public/Views/Secured/corp/v242/en/flu_ug/flu_ug_sec_multiphase_setup.html) 给出隐式截断值范围 `[0, 1e-6]`，同时说明该输入项仅在显式形式下可指定。因此本例将 `1e-6` 作为期望值核对。不能由默认值相同推断 SP0 支持隐式截断值写入，也不能调用显式滤波菜单代替。原始零步事务只查通用汇总，未获得独立标签。后续准备事务增加了多相专用汇总和零步对照。两类报告保留各自的证据范围。
 
-24.2 的 `sg_mphase.h` 分别定义了 `VOF_LOW_LIMIT` 与用于相方程的 `VOF_LOW_CUTOFF`，头文件没有证明它们与保存变量一一对应。v242 生成的 `tui.define.models.multiphase` 下有 `model`、`volume_fraction_parameters`、`body_force_formulation` 三个命令。这里的 `volume_fraction_parameters` 是整条交互命令，生成接口没有给出可按字段读取的子菜单。当前只记录这些入口，不调用、不猜测提示顺序。
+24.2 的 `sg_mphase.h` 分别定义了 `VOF_LOW_LIMIT` 与用于相方程的 `VOF_LOW_CUTOFF`，头文件没有证明它们与保存变量一一对应。v242 生成的 `tui.define.models.multiphase` 下有 `model`、`volume_fraction_parameters`、`body_force_formulation` 三个命令。这里的 `volume_fraction_parameters` 是整条交互命令，生成接口没有给出可按字段读取的子菜单。只读模式不调用交互式菜单。受控准备事务在隐式 VOF 激活后检查动态子菜单，仅使用实测可用的专用叶。
 
 已有保存文件时，`$case` 指向 `.cas.h5`，可选的 `$data` 指向同目录、同文件名前缀的 `.dat.h5`。使用安装了 PyFluent 的环境执行。
 
@@ -158,4 +189,4 @@ omp-fluent vof-preview $run --initial-case $case --phase-groups $primaryGroup $s
 - 沿用示例的重力、240 r/min 旋转参考系和上轴绝对转速，使用隐式 VOF、体积分数截断值 `1e-6`、隐式体积力和曲率修正。转速以 SI 值 `25.13274122871834 rad/s` 冻结。
 - 常物性、SST、SIMPLE、顶面表压 0 Pa、回流为空气、迭代上限 2,000 和监控阈值均为本例的工程假设。官方示例的演示步数及多相稳定化开关不能据此视为已复现。
 - 仅有一个压力开口，净流量可以为零。检查各区域、内部连接及罐顶的质量不平衡绝对值，限值为 `1e-5 kg/s`。另检查水体积相对初始化回读值的漂移，限值为 0.5%。液面高度采用 0.1 mm 绝对稳定容差和 0.1% 相对容差。缺失或非有限读数均不能通过。
-- 进入迭代前还需确认截断值来源、排查湍流黏度限幅，验证重载后的 `water-vof` 等值面报告与分相守恒监测。完整求解事务仍返回 `vof_phase_binding_unverified`，不切换到单相求解，不登记实机资格。
+- 正式验收仍须核对完整的监测窗口、体积漂移和逐区守恒。完整求解事务仍返回 `vof_phase_binding_unverified`，不切换到单相求解，不登记实机资格。

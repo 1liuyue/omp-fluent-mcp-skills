@@ -136,7 +136,8 @@ class ArtifactView:
                 or self.store.has_unresolved_transactions()):
             return dict(verdict=Verdict.UNKNOWN.value, reason='unverified_regional_run')
         tx = next((t for t in reversed(self.store.list_transactions())
-                   if t['layer'] == 'solve' and t['status'] == 'committed'), None)
+                   if t['layer'] == 'solve' and t['status'] == 'committed'
+                   and (not initial or json.loads(t['request_json']).get('patch') == {'initialize_vof': True})), None)
         if tx is None:
             return dict(verdict=Verdict.UNKNOWN.value, reason='no_committed_setup')
         path = f"setup/physics/{tx['tx_id']}/configured.cas.h5"
@@ -166,7 +167,9 @@ class ArtifactView:
             if not all(observed.get(key) is True for key in ('zero_steps_verified', 'phase_assignment_verified',
                        'volume_fraction_patch_verified', 'phase_inventory_verified')):
                 return dict(verdict=Verdict.UNKNOWN.value, reason='unverified_vof_initialization')
+            from ..tx.vof_probe import probe_history
             return dict(status='ok', phase='vof_initialization_only', tx_id=tx['tx_id'],
+                        diagnostics=probe_history(self.store, artifacts, tx['tx_id']),
                         session_cores=request.get('context', {}).get('session', {}).get('cores'),
                         qualified=False, configured_case_sha256=case['sha256'], vof_initial=evidence)
         return dict(status='ok', phase='regional_setup_only', tx_id=tx['tx_id'], case_sha256=case['sha256'],

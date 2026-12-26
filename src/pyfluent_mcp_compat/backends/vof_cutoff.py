@@ -10,7 +10,7 @@ from .vof_controls import _decode
 
 OTHER_LIMITS = ('vof/explicit-low-limit', 'mp/implicit-vof-low-limit', 'mp/eulerian-implicit-vof-low-limit')
 _REPORT_LIMIT = re.compile(
-    r'\s*(?:implicit[ -]+)?(?:vof|volume[ -]+fraction)[ -]+cut[ -]?off(?:[ -]+(?:value|limit))?'
+    r'\s*(?:-\s+)?(?:implicit[ -]+)?(?:vof|volume[ -]+fraction)[ -]+cut[ -]?off(?:[ -]+(?:value|limit))?'
     r'(?:\s*[:=]\s*|\s+)([+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:[Ee][+-]?\d+)?)\s*', re.I)
 
 

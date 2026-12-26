@@ -170,6 +170,8 @@ class CaseSpecIR:
             extras['material_spec'] = fluid_raw
         if spec.get('schema_version') in (2, 3):
             extras['balance_limits'] = tol_raw
+            if spec.get('vof') and 'characteristic_length_m' in op_raw:
+                extras['characteristic_length_m'] = op_raw['characteristic_length_m']
 
         return cls(
             fluid=FluidSpec(

@@ -46,3 +46,9 @@ SP0 保存 Case 时可能把没有被任何网格面引用的节点槽坐标清�
 按网格区域 ID、区域名与相域 ID 核对 `Thread Variables` 中的流体材料，再用 `SV_DENSITY` 和 `SV_MU_LAM` 全分片核对常物性。文件记录与实时设置分开保存。活动会话的材料字段不可读时保留未确认。
 
 只有在隐式形式确认后才比较 `vof/implicit-low-limit`。若与显式默认值相同且缺乏独立证据，保留 `ambiguous_defaults`。禁止用显式滤波设置代替隐式模型截断值，也不能从初始化文件中最小正体积分数反推限值。
+
+## 受控差异验证
+
+24.2 SP0 Build 10192 的通用汇总可能省略截断值。先读 `results.report.multiphase_summary(verbosity_option="detailed")` 独立的 `- Volume Fraction Cut-Off` 行，区分过滤器和速度限值。静态生成模块缺失的动态子菜单，可在已启用隐式 VOF 的会话中检查。仅在独立授权、已预览的零步副本上经 `volume_fraction_parameters.volume_fraction_cutoff` 验证基准、减半、恢复及重载。专用汇总、隐式 RP 与各态 Case 须同时跟随，三个相近的限值须完整且不变。确认范围限于对应构建和该隐式路径。
+
+原始零步 Case 已保存编译后的自定义场函数。重新初始化时直接复用经哈希确认的函数，并再次逐格核验。重复定义同名函数会报错。SST 限幅用混合相单元场 `SV_MU_T / SV_MU_LAM` 和原生限值核对，勿调高上限掩盖不合适的初值。
