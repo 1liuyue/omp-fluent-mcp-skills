@@ -22,6 +22,15 @@ def dispatch_extended_command(args: Any, emit_json: Callable[..., None]) -> int 
     """
     cmd = args.command
 
+    if cmd == "vof-preview":
+        try:
+            from omp_platform.post.vof import preview_run
+            result = preview_run(args.run_dir)
+        except (ValueError, OSError, KeyError, TypeError, ImportError, RunStoreError) as exc:
+            result = {"status": "blocked", "reason": str(exc)}
+        emit_json(result)
+        return 0 if result["status"] == "ok" else 2
+
     if cmd == "continue":
         from omp_platform.project import prepare_continuation_run
         try:

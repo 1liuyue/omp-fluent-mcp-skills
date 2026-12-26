@@ -13,7 +13,8 @@ def resolve_targets(spec, conditions, bindings, regions, *, region_bindings=None
     reference = spec.reference_values.model_dump(exclude_none=True) if spec.reference_values else None
     measurements = validate_and_resolve_measurements(
         spec.measurements, dimension=spec.source.dimension, **topology,
-        resolved_entity_groups=groups, reference_values=reference)
+        resolved_entity_groups=groups, reference_values=reference,
+        vof_phases=(spec.vof.primary, spec.vof.secondary) if getattr(spec, 'vof', None) else ())
     return groups, reference, measurements
 
 
@@ -49,7 +50,11 @@ def compile_schedule(spec, ops, expected):
     controls = {k: v for k, v in cfg.items() if k not in ('stages', 'initialization', 'initial_relaxation')}
     ops.append(PatchOp('setup_numerics', 20, controls))
     if spec['source']['kind'] != 'case_data':
-        ops.append(PatchOp('initialize', 25, {'method': cfg['initialization']}))
+        initialization = {'method': cfg['initialization']}
+        if spec.get('vof'):
+            from .vof import compile_patch
+            initialization['volume_fraction_patch'] = compile_patch(spec)
+        ops.append(PatchOp('initialize', 25, initialization))
     if cfg.get('initial_relaxation'):
         key, value = next(iter(cfg['initial_relaxation'].items()))
         ops.append(PatchOp('set_relaxation', 27, {'name': key, 'value': value}))

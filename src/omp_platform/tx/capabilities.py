@@ -33,6 +33,18 @@ class CapabilitySpec:
 
 
 CAPABILITY_REGISTRY: tuple[CapabilitySpec, ...] = (
+    CapabilitySpec("multiphase.vof", "multiphase", "Steady vented two-phase volume of fluid",
+                   "vof_phase_binding", (3,), requires=("solver.pressure_based", "time.steady"),
+                   required_actions=("solve", "qualify"), wave_status="offline"),
+    CapabilitySpec("initialization.volume_fraction_patch", "initialization",
+                   "Initialize a phase fraction inside and outside an SI cell register",
+                   "vof_patch_readback", (3,), requires=("multiphase.vof",), wave_status="offline"),
+    CapabilitySpec("measurement.iso_surface", "measurement", "Phase-fraction isosurface coordinate reports",
+                   "vof_isosurface", (3,), requires=("multiphase.vof",), wave_status="offline"),
+    CapabilitySpec("conservation.phase_inventory", "conservation", "Phase inventory and absolute vent mass balance",
+                   "vof_inventory", (3,), requires=("multiphase.vof",), wave_status="offline"),
+    CapabilitySpec("wall.rotating", "boundary", "Absolute angular wall velocity about a declared axis",
+                   "wall_rotation", (3,)),
     # --- Solver ---
     CapabilitySpec(
         capability_id="solver.pressure_based",
@@ -503,6 +515,11 @@ def extract_spec_capabilities(spec: dict[str, Any]) -> list[str]:
         elif v_val is not None:
             caps.add("viscosity.constant")
 
+    if spec.get("vof"):
+        caps.add("multiphase.vof")
+        if spec["vof"].get("patch"):
+            caps.add("initialization.volume_fraction_patch")
+
     # Regions
     regions = spec.get("regions") or {}
     if isinstance(regions, dict):
@@ -532,7 +549,9 @@ def extract_spec_capabilities(spec: dict[str, Any]) -> list[str]:
             caps.add(bc_map[kind])
         if kind == "wall":
             vel = bc.get("wall_velocity_m_s")
-            if bc.get("wall_motion") == "moving" or (isinstance(vel, list) and any(float(x) != 0.0 for x in vel)):
+            if bc.get("rotation"):
+                caps.add("wall.rotating")
+            elif bc.get("wall_motion") == "moving" or (isinstance(vel, list) and any(float(x) != 0.0 for x in vel)):
                 caps.add("wall.moving")
             else:
                 caps.add("wall.stationary_no_slip")
@@ -577,6 +596,8 @@ def extract_spec_capabilities(spec: dict[str, Any]) -> list[str]:
         mkind = meas.get("kind")
         if mkind == "surface":
             caps.add("measurement.surface")
+            if meas.get("iso_surface"):
+                caps.add("measurement.iso_surface")
         elif mkind == "volume":
             caps.add("measurement.volume")
         elif mkind == "force":
@@ -584,7 +605,9 @@ def extract_spec_capabilities(spec: dict[str, Any]) -> list[str]:
 
     if "time.transient" in caps and solver != "conduction":
         caps.add("conservation.transient_storage")
-    if spec.get("closed_sections"):
+    if spec.get("vof"):
+        caps.add("conservation.phase_inventory")
+    elif spec.get("closed_sections"):
         caps.add("conservation.closed_sections")
     elif "boundary.pressure_far_field" in caps:
         caps.add("conservation.far_field_reference")
@@ -629,12 +652,12 @@ def assess_physical_wellposedness(spec: dict[str, Any]) -> dict[str, Any]:
     Dimensions:
       1. regions: fluid / solid / porous / mrf
       2. connectivity: single_fluid / multi_region_cht / solid_conduction_only / periodic_coupled
-      3. mass_exchange: open_inlet_outlet / open_far_field / closed_loop / periodic_open / none_solid
+      3. mass_exchange: open_inlet_outlet / open_far_field / closed_loop / periodic_open / vented_free_surface / none_solid
       4. driving_mechanism: inlet_flow / pressure_gradient / moving_wall / buoyancy / mrf_rotation /
                             momentum_source / heat_source / thermal_bc
       5. time_mode: steady / transient
       6. conservation_policy: inlet_outlet_mass_balance / closed_section_and_outer_zero /
-                              far_field_reference_flux / energy_only_conduction
+                              far_field_reference_flux / energy_only_conduction / phase_inventory_and_vent_mass
     """
     physics = spec.get("physics") or {}
     boundaries = spec.get("boundaries") or {}
@@ -681,6 +704,8 @@ def assess_physical_wellposedness(spec: dict[str, Any]) -> dict[str, Any]:
 
     if not has_fluid:
         mass_exchange = "none_solid"
+    elif spec.get("vof") and has_outlet and not has_inlet and not has_far_field:
+        mass_exchange = "vented_free_surface"
     elif has_far_field:
         mass_exchange = "open_far_field"
     elif has_inlet and has_outlet:
@@ -711,6 +736,8 @@ def assess_physical_wellposedness(spec: dict[str, Any]) -> dict[str, Any]:
     active_caps = extract_spec_capabilities(spec)
     if "density.boussinesq" in active_caps or (physics.get("gravity_m_s2") and physics.get("energy")):
         drivers.append("buoyancy")
+    if "wall.rotating" in active_caps:
+        drivers.append("rotating_wall")
     if "zone.mrf" in active_caps:
         drivers.append("mrf_rotation")
     for src in (sources.values() if isinstance(sources, dict) else ()):
@@ -726,6 +753,8 @@ def assess_physical_wellposedness(spec: dict[str, Any]) -> dict[str, Any]:
     # 6. Conservation policy
     if not has_fluid:
         conservation_policy = "energy_only_conduction"
+    elif mass_exchange == "vented_free_surface":
+        conservation_policy = "phase_inventory_and_vent_mass"
     elif mass_exchange == "open_far_field":
         conservation_policy = "far_field_reference_flux"
     elif mass_exchange == "closed_loop":
@@ -748,7 +777,7 @@ def assess_physical_wellposedness(spec: dict[str, Any]) -> dict[str, Any]:
                 }
             )
         elif mass_exchange == "closed_loop":
-            flow_drivers = {"moving_wall", "buoyancy", "mrf_rotation", "momentum_source"}
+            flow_drivers = {"moving_wall", "rotating_wall", "buoyancy", "mrf_rotation", "momentum_source"}
             if not (set(drivers) & flow_drivers):
                 issues.append(
                     {

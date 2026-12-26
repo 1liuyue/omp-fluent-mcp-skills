@@ -12,6 +12,7 @@ from .measurements import MeasurementSpec, ReferenceValuesSpec
 from .spec_fields import Boundary, FigureStyle, MeshRecipe, Quantity, Resources, Solution, Source, SSTOptions, Stage, _Strict
 from .engineering import Engineering
 from .udf import CompiledSources
+from .vof import VOFSpec
 from ..convergence.criteria import equations
 from .execution_plan import freeze_schedule, resolve_targets
 
@@ -121,6 +122,7 @@ class PeriodicPair(_Strict):
 
 
 class RegionalBoundary(Boundary):
+    rotation: MRFZone | None = None
     region: Role
     heat_transfer_coefficient_w_m2_k: Positive | None = None
     ambient_temperature_k: Positive | None = None
@@ -218,6 +220,7 @@ class RegionalSpec(_Strict):
     schema_version: Literal[3]
     execution: Literal['regional_setup', 'regional_solve'] | None = None
     udf: CompiledSources | None = None
+    vof: VOFSpec | None = None
     mesh_profile: Literal['cht-solid-fluid', 'laminar-channel', 'ftm-dirty-geometry'] | None = None
     mesh_interfaces_mode: Literal['explicit', 'prepaired-nci'] | None = None
     mesh: MeshRecipe | None = None
@@ -271,7 +274,10 @@ class RegionalSpec(_Strict):
                     raise ValueError(f'regions.{role}.mrf: MRF requires a fluid region')
                 if self.source.dimension != 3:
                     raise ValueError(f'regions.{role}.mrf: steady MRF requires a 3D mesh')
-        if {r.material for r in self.regions.values()} != self.materials.keys():
+        assigned = {r.material for r in self.regions.values()}
+        if self.vof:
+            assigned.add(self.vof.secondary)
+        if assigned != self.materials.keys():
             raise ValueError('materials: every material must be assigned to a region')
         boussinesq_op_temps: set[float] = set()
         for role, material in self.materials.items():
@@ -308,7 +314,7 @@ class RegionalSpec(_Strict):
             raise ValueError('physics: solids alone require conduction without flow settings')
         elif physics.gravity_m_s2 is not None:
             raise ValueError('physics.gravity_m_s2: gravity applies only to fluid regions')
-        if (self.acceptance.mass_balance_rel_tol is not None) != (flow and not closed):
+        if not self.vof and (self.acceptance.mass_balance_rel_tol is not None) != (flow and not closed):
             raise ValueError('acceptance.mass_balance_rel_tol: required only for open fluid circuits')
         relative = self.acceptance.energy_balance_rel_tol is not None
         if closed and (self.acceptance.closed_section_abs_tol_kg_s is None or len(self.closed_sections) < 2
@@ -384,7 +390,13 @@ class RegionalSpec(_Strict):
             if required and getattr(bc, required) is None:
                 raise ValueError(f'{path}.{required}: required')
             conditions[role] = bc.si(path)
-            if bc.wall_velocity_m_s is not None:
+            if bc.rotation is not None:
+                if (bc.kind != 'wall' or region.kind != 'fluid' or self.source.dimension != 3
+                        or bc.wall_motion is not None or bc.wall_velocity_m_s is not None or bc.shear_stress_pa is not None
+                        or bc.shear_condition == 'specified-shear'):
+                    raise ValueError(f'{path}.rotation requires a 3D no-slip fluid wall without translation')
+                conditions[role]['rotation'] = bc.rotation.model_dump()
+            elif bc.wall_velocity_m_s is not None:
                 if (bc.kind != 'wall' or region.kind != 'fluid'
                         or len(bc.wall_velocity_m_s) != self.source.dimension
                         or not any(abs(v) > 0 for v in bc.wall_velocity_m_s)):
@@ -505,12 +517,14 @@ class RegionalSpec(_Strict):
             monitors[name] = dict(absolute_tol=entry.absolute_tol, relative_tol=entry.relative_tol)
         if not self.metrics and not monitors:
             raise ValueError('regional_solve requires explicit engineering metrics or monitored reports')
-        if not self.physics.energy and self.acceptance.mass_balance_rel_tol is None:
+        if not self.vof and not self.physics.energy and self.acceptance.mass_balance_rel_tol is None:
             raise ValueError('isothermal regional_solve requires open-port mass balance')
         conduction = self.physics.solver == 'conduction'
         if conduction and (sol.coupling or sol.initialization != 'standard'):
             raise ValueError('solid conduction requires standard initialization and no pressure coupling')
         names = ['energy'] if conduction else equations(self.source.dimension, self.physics.turbulence, self.physics.energy)
+        if self.vof:
+            names.append('vf-' + self.vof.secondary)
         schemes = {}
         for stage in sol.stages:
             monitor = stage.monitor
@@ -558,6 +572,8 @@ class RegionalSpec(_Strict):
                 raise ValueError('regional mesh requires 3D cad source with fluent-watertight-polyhexcore declarative workflow')
         elif self.source.kind == 'cad':
             raise ValueError('CAD source requires a mesh recipe')
+        if self.vof:
+            self.vof.validate_project(self)
         turbulent = self._check_materials()
         self._check_interfaces()
         zones = set()
@@ -601,6 +617,7 @@ class RegionalSpec(_Strict):
         return dict(schema_version=3, source=self.source.si(), physics=self.physics.model_dump(exclude_none=True),
                     **({'execution': self.execution} if self.execution else {}),
                     **({'udf': self.udf.model_dump()} if self.udf else {}),
+                    **({'vof': self.vof.model_dump()} if self.vof else {}),
                     **({'engineering': self.engineering.model_dump(exclude_none=True)} if self.engineering else {}),
                     **({'closed_sections': [s.model_dump() for s in self.closed_sections]} if self.closed_sections else {}),
                     **({'named_expressions': {k: v.model_dump() for k, v in self.named_expressions.items()}} if self.named_expressions else {}),

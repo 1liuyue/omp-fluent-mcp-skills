@@ -118,6 +118,9 @@ def build_parser() -> argparse.ArgumentParser:
     udf.add_argument('--out', type=Path, help='New omp_sources.c outside immutable inputs')
     p_reg.add_argument("--name", default=None, dest="target_name")
 
+    vof = sub.add_parser('vof-preview', help='Check initial volume fractions on a frozen regional mesh without Fluent')
+    vof.add_argument('run_dir', type=Path)
+
     rs = sub.add_parser('regional-study', help='Prepare independent cold v3 study branches or evaluate verified results')
     rs.add_argument('action', choices=['prepare', 'evaluate'])
     rs.add_argument('project', type=Path, help='Baseline v3 project for prepare')

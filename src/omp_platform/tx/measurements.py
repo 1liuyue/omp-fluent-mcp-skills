@@ -52,11 +52,17 @@ class PlaneSpec(_Strict):
     position_m: float = Field(allow_inf_nan=False)
 
 
+class VolumeFractionIsoSurface(_Strict):
+    phase: str = Field(pattern=r'^[a-z][a-z0-9_-]{0,31}$')
+    value: float = Field(gt=0, lt=1)
+
+
 class MeasurementSpec(_Strict):
     """Unified declarative measurement spanning surface, volume, and force/coefficient quantities."""
 
     kind: Literal["surface", "volume", "force"]
     plane: PlaneSpec | None = None
+    iso_surface: VolumeFractionIsoSurface | None = None
     entity_group: str | None = Field(default=None, min_length=1, max_length=64)
     role: str | None = Field(default=None, min_length=1, max_length=64)
     roles: list[str] | None = Field(default=None, min_length=1, max_length=128)
@@ -65,6 +71,7 @@ class MeasurementSpec(_Strict):
     # Surface / Volume fields
     field: Literal[
         "pressure_pa",
+        "x_coordinate_m", "y_coordinate_m", "z_coordinate_m",
         "total_pressure_pa",
         "volume_flow_m3_s",
         "temperature_k",
@@ -107,16 +114,22 @@ class MeasurementSpec(_Strict):
 
     @model_validator(mode="after")
     def validate_measurement(self) -> MeasurementSpec:
-        targets = sum(x is not None for x in (self.entity_group, self.role, self.roles, self.plane))
+        targets = sum(x is not None for x in (self.entity_group, self.role, self.roles, self.plane, self.iso_surface))
         if targets != 1:
-            raise ValueError("measurement must specify exactly one target: entity_group, role, roles, or plane")
+            raise ValueError("measurement must specify exactly one target: entity_group, role, roles, plane or iso_surface")
+        if self.iso_surface is not None:
+            if (self.kind != "surface" or self.field not in ("x_coordinate_m", "y_coordinate_m", "z_coordinate_m")
+                    or self.reduction not in ("area_average", "min", "max") or self.reference_role or self.per_zone):
+                raise ValueError("iso_surface requires a scalar coordinate minimum, maximum or area average")
+        if self.field and self.field.endswith("_coordinate_m") and self.kind != "surface":
+            raise ValueError("coordinate measurements require a surface")
         if self.plane is not None and self.kind != "surface":
             raise ValueError("plane requires a surface measurement")
 
         if self.kind in ("surface", "volume"):
             if self.field is None or self.reduction is None:
                 raise ValueError(f"{self.kind} measurement requires both field and reduction")
-            if self.quantity is not None or self.force_vector is not None or self.moment_center_m is not None:
+            if any(v is not None for v in (self.quantity, self.force_vector, self.moment_center_m, self.moment_axis)):
                 raise ValueError(f"{self.kind} measurement forbids force/moment fields")
             if self.field == "volume_flow_m3_s" and (self.kind != "surface" or self.reduction != "integral"):
                 raise ValueError("volume_flow_m3_s requires a surface integral")
@@ -161,6 +174,7 @@ def validate_and_resolve_measurements(
     regions: dict[str, Any] | None = None,
     region_bindings: dict[str, str] | None = None,
     resolved_entity_groups: dict[str, dict[str, Any]] | None = None,
+    vof_phases: tuple[str, ...] = (),
     reference_values: dict[str, Any] | ReferenceValuesSpec | None = None,
 ) -> dict[str, dict[str, Any]]:
     """Validate cross-field references (dimension, target zones, reference_values) and freeze zone lists."""
@@ -198,7 +212,15 @@ def validate_and_resolve_measurements(
         # Resolve target zones
         expected_entity = "cell_zone" if spec.kind == "volume" else "boundary"
         target_zones: list[str]
-        if spec.plane is not None:
+        if spec.iso_surface is not None:
+            if spec.iso_surface.phase not in vof_phases or dimension != 3:
+                raise ValueError(f"measurements.{name}: iso_surface requires a declared 3D VOF phase")
+            if not name.isascii() or not name.isidentifier() or len(name) > 48:
+                raise ValueError("iso_surface requires a short ASCII identifier")
+            target_zones = ["omp_iso_" + name]
+            if any(binding.get("zone") in target_zones for binding in (bindings or {}).values()):
+                raise ValueError(f"measurements.{name}: iso_surface collides with a boundary")
+        elif spec.plane is not None:
             if dimension != 3 or not name.isascii() or not name.isidentifier() or len(name) > 48:
                 raise ValueError("plane requires a 3D domain and a short ASCII measurement identifier")
             target_zones = ["omp_plane_" + name]

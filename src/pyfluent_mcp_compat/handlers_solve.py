@@ -94,6 +94,9 @@ def _handle_cfd_transaction(server: OmpMcpServer, args: dict[str, Any], store: R
         if args.get("boundary_areas") is not None:
             return dict(status="error", error_code="invalid_patch", message="Regional areas are mesh-bound")
         if not args.get("dry_run") and key != "build_mesh":
+            if spec.get("vof"):
+                return dict(status="unavailable", error_code="vof_phase_binding_unverified",
+                            reason="SP0 phase material assignment and independent patch readback are unavailable")
             if spec.get("execution") == "regional_solve" and not server.worker_id:
                 return dict(status="error", error_code="regional_worker_required")
             for action in (("solve", "qualify", "udf") if "udf" in spec else ("solve", "qualify")):

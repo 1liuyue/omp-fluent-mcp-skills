@@ -93,6 +93,8 @@ def apply_wall_momentum(
     else:
         observed[zone + ".shear"] = setting_node(mom.shear_condition, shear_label, write, zone + ".shear")
 
+    rotation = condition.get("rotation")
+    moving = moving or rotation is not None
     if moving or hasattr(mom, "wall_motion"):
         motion_node = getattr(mom, "wall_motion", None)
         if motion_node is not None:
@@ -103,6 +105,21 @@ def apply_wall_momentum(
                 observed[zone + ".wall_motion"] = setting_node(motion_node, motion_label, write, zone + ".wall_motion")
         elif moving:
             raise ValueError(f"{zone}: wall.momentum lacks wall_motion node for moving wall")
+
+    if rotation:
+        observed[zone + ".relative"] = setting_node(mom.relative, False, write, zone + ".relative")
+        observed[zone + ".rotating"] = setting_node(mom.rotating, True, write, zone + ".rotating")
+        observed[zone + ".omega_rad_s"] = setting_node(
+            mom.rotation_speed.value, rotation["omega_rad_s"], write, zone + ".omega_rad_s")
+        for key, node in (("axis", mom.rotation_axis_direction), ("origin_m", mom.rotation_axis_origin)):
+            if write:
+                node.set_state(rotation[key])
+            values = node.get_state()
+            same_value(zone + "." + key + ".size", 3, len(values))
+            for idx, value in enumerate(values):
+                same_value(f"{zone}.{key}.{idx}", rotation[key][idx], value)
+            observed[zone + "." + key] = list(values)
+        return
 
     if moving:
         observed[zone + ".components"] = setting_node(mom.components, True, write, zone + ".components")

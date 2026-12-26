@@ -43,6 +43,12 @@ class BackendUnavailableError(RuntimeError):
 _SUPPORTED_PATCH_KEYS = LIVE_PYFLUENT_PATCH_KEYS
 
 
+def _require_live_physics(plan: CompiledTransactionPlan) -> None:
+    if plan.spec_ir.extras.get('vof'):
+        raise BackendUnavailableError('vof_phase_binding_unverified',
+                                      'SP0 phase assignment and patch verification unavailable')
+
+
 def _has_pyfluent() -> bool:
     try:
         return importlib.util.find_spec("ansys.fluent.core") is not None
@@ -495,6 +501,7 @@ class PyFluentBackend:
                     raise ValueError(f'Loaded {key} does not match frozen bindings: {actual}')
 
     def solve_plan(self, plan: CompiledTransactionPlan, authorize_step: Callable[[], None]) -> None:
+        _require_live_physics(plan)
         session = self._require_session()
         matrix = plan.context['capabilities']
         if (session.get_fluent_version().value != matrix['product_version']
@@ -713,6 +720,7 @@ class PyFluentBackend:
             raise ValueError('Relaxation readback mismatch')
 
     def apply_plan(self, plan: CompiledTransactionPlan) -> None:
+        _require_live_physics(plan)
         session = self._require_session()
         for op in plan.ops:
             if op.op_type in {'load_mesh', 'load_case', 'load_case_data'}:

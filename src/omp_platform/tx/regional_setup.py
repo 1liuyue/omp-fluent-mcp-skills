@@ -116,7 +116,11 @@ def setup_issues(spec):
                         stack.extend(adj[cur] - comp)
                     seen.update(comp)
                     ports = {bc['kind'] for bc in spec['boundaries'].values() if bc['region'] in comp}
-                    if not any(k.endswith('-inlet') for k in ports) or 'pressure-outlet' not in ports:
+                    if spec.get('vof'):
+                        if 'pressure-outlet' not in ports or len(comp) != len(fluid_roles):
+                            reject('regions.' + min(comp), 'vof_vent_disconnected',
+                                   'Every VOF fluid region must be connected to the pressure vent')
+                    elif not any(k.endswith('-inlet') for k in ports) or 'pressure-outlet' not in ports:
                         reject(
                             'regions.' + min(comp),
                             'unbalanced_flow_path',
@@ -164,6 +168,8 @@ def regional_contract(spec):
                                           'interface_bindings', 'metrics', 'sources')}
     contract['tolerances'] = spec['tolerances'] if 'tolerances' in spec else spec['balance_limits']
     contract['dimension'] = spec['source']['dimension']
+    if spec.get('vof'):
+        contract['vof'] = spec['vof']
     if not spec.get('physics', {}).get('energy', True):
         contract['energy_enabled'] = False
     monitored = {name: entry for name, entry in spec.get('measurements', {}).items() if 'absolute_tol' in entry}
@@ -237,6 +243,8 @@ def compile_setup(ir, patch, registered_source, areas):
         }
     if spec.get('mesh_interfaces_mode'):
         settings['mesh_interfaces_mode'] = spec['mesh_interfaces_mode']
+    if spec.get('vof'):
+        settings['vof'] = spec['vof']
     attach_reports(settings, spec)
     if 'udf' in spec:
         from .udf import library_name, validated_hooks
@@ -251,4 +259,7 @@ def compile_setup(ir, patch, registered_source, areas):
                         residual_basis=dict(scaling=schedule['residual_scaling'], normalize=schedule['normalize_residuals']))
         expected = dict(source_sha256=source['sha256'])
         compile_schedule(spec, ops, expected)
+        if spec.get('vof'):
+            expected.update(phase_assignment_verified=True, volume_fraction_patch_verified=True,
+                            phase_inventory_verified=True, iso_surfaces_verified=True)
     return CompiledTransactionPlan(ir, dict(patch), ops, expected, pre, {})

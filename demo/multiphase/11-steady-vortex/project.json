@@ -1,0 +1,216 @@
+{
+  "schema_version": 3,
+  "execution": "regional_solve",
+  "title": "Steady free surface in a stirred tank",
+  "origin": "PyFluent steady vortex example, geometry-verified offline input",
+  "confirmed": true,
+  "source": {
+    "kind": "mesh",
+    "rel_path": "inputs/geometry/vortex-mixingtank.msh.h5",
+    "sha256": "33a8aeac6ac2a897bc95b3a45fc2e5f0bf9a291d147eded97f7d66508046ab18",
+    "dimension": 3,
+    "cell_count": 334344,
+    "coord_unit": "m"
+  },
+  "physics": {
+    "time_mode": "steady",
+    "solver": "pressure-based",
+    "energy": false,
+    "turbulence": "sst-k-omega",
+    "operating_pressure_pa": 101325,
+    "gravity_m_s2": [
+      0,
+      0,
+      -9.81
+    ],
+    "sst_options": {
+      "curvature_correction": true,
+      "production_kato_launder": false,
+      "production_limiter": true
+    }
+  },
+  "materials": {
+    "water": {
+      "kind": "fluid",
+      "name": "water-liquid",
+      "density_kg_m3": 998.2,
+      "viscosity_pa_s": 0.001003
+    },
+    "air": {
+      "kind": "fluid",
+      "name": "air",
+      "density_kg_m3": 1.225,
+      "viscosity_pa_s": 0.000017894
+    }
+  },
+  "regions": {
+    "rotor": {
+      "material": "water",
+      "kind": "fluid",
+      "zone": "mrf",
+      "mrf": {
+        "omega_rad_s": 25.13274122871834,
+        "origin_m": [
+          0,
+          0,
+          0
+        ],
+        "axis": [
+          0,
+          0,
+          1
+        ]
+      }
+    },
+    "vessel": {
+      "material": "water",
+      "kind": "fluid",
+      "zone": "tank"
+    }
+  },
+  "interfaces": {
+    "internal": {
+      "kind": "fluid-continuity",
+      "region_a": "rotor",
+      "region_b": "vessel",
+      "zone": "mrf-tank"
+    }
+  },
+  "boundaries": {
+    "shell": {
+      "zone": "wall_tank",
+      "kind": "wall",
+      "region": "vessel"
+    },
+    "rotor_shaft": {
+      "zone": "shaft_mrf",
+      "kind": "wall",
+      "region": "rotor"
+    },
+    "upper_shaft": {
+      "zone": "shaft_tank",
+      "kind": "wall",
+      "region": "vessel",
+      "rotation": {
+        "omega_rad_s": 25.13274122871834,
+        "origin_m": [
+          0,
+          0,
+          0
+        ],
+        "axis": [
+          0,
+          0,
+          1
+        ]
+      }
+    },
+    "impeller": {
+      "zone": "wall_impeller",
+      "kind": "wall",
+      "region": "rotor"
+    },
+    "vent": {
+      "kind": "pressure-outlet",
+      "region": "vessel",
+      "zone": "tank_top",
+      "gauge_pressure": {
+        "value": 0,
+        "unit": "Pa",
+        "origin": "atmospheric vent",
+        "confirmed": true
+      },
+      "turbulence_intensity": 0.05,
+      "viscosity_ratio": 10
+    }
+  },
+  "vof": {
+    "primary": "water",
+    "secondary": "air",
+    "formulation": "implicit",
+    "cutoff": 0.000001,
+    "implicit_body_force": true,
+    "vent": "vent",
+    "primary_backflow_fraction": 0,
+    "patch": {
+      "phase": "water",
+      "min_point_m": [
+        -100,
+        -100,
+        -100
+      ],
+      "max_point_m": [
+        100,
+        100,
+        0.19
+      ],
+      "inside_fraction": 1,
+      "outside_fraction": 0
+    },
+    "vent_mass_abs_tol_kg_s": 0.00001,
+    "phase_volume_rel_tol": 0.005
+  },
+  "characteristic_length": {
+    "value": 0.19,
+    "unit": "m",
+    "origin": "horizontal mesh extent",
+    "confirmed": true
+  },
+  "solution": {
+    "initialization": "standard",
+    "coupling": "SIMPLE",
+    "stages": [
+      {
+        "iterations": 2000,
+        "discretization": {
+          "mom": "second-order-upwind",
+          "k": "second-order-upwind",
+          "omega": "second-order-upwind"
+        },
+        "monitor": {}
+      }
+    ]
+  },
+  "measurements": {
+    "surface_min": {
+      "kind": "surface",
+      "iso_surface": {
+        "phase": "water",
+        "value": 0.5
+      },
+      "field": "z_coordinate_m",
+      "reduction": "min",
+      "absolute_tol": 0.0001,
+      "relative_tol": 0.001
+    },
+    "surface_mean": {
+      "kind": "surface",
+      "iso_surface": {
+        "phase": "water",
+        "value": 0.5
+      },
+      "field": "z_coordinate_m",
+      "reduction": "area_average",
+      "absolute_tol": 0.0001,
+      "relative_tol": 0.001
+    },
+    "surface_max": {
+      "kind": "surface",
+      "iso_surface": {
+        "phase": "water",
+        "value": 0.5
+      },
+      "field": "z_coordinate_m",
+      "reduction": "max",
+      "absolute_tol": 0.0001,
+      "relative_tol": 0.001
+    }
+  },
+  "acceptance": {},
+  "resources": {
+    "max_cores": 4,
+    "max_ram_gb": 8,
+    "max_wall_seconds": 7200,
+    "min_free_disk_gb": 4
+  }
+}

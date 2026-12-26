@@ -142,6 +142,9 @@ def configure_force_measurement(
 
 
 _SURFACE_FIELDS = {
+    "x_coordinate_m": "x-coordinate",
+    "y_coordinate_m": "y-coordinate",
+    "z_coordinate_m": "z-coordinate",
     "pressure_pa": "pressure",
     "total_pressure_pa": "total-pressure",
     "temperature_k": "temperature",
@@ -159,6 +162,16 @@ def _configure_surface(session, name, entry, write):
     zones = entry["zones"]
     key = "measurements." + name
     observed = {}
+    if iso := entry.get("iso_surface"):
+        surfaces = session.settings.results.surfaces.iso_surface
+        target_name, = zones
+        if target_name not in surfaces.get_object_names():
+            if not write:
+                raise ValueError(f"{key}: missing isosurface")
+            surfaces.create(target_name)
+        target = surfaces[target_name]
+        observed["iso_field"] = setting_node(target.field, iso["phase"] + "-vof", write, key + ".iso_field")
+        observed["iso_values"] = setting_node(target.iso_values, [iso["value"]], write, key + ".iso_values")
     if plane := entry.get("plane"):
         axis = plane["axis"]
         planes = session.settings.results.surfaces.plane_surface
