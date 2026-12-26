@@ -11,6 +11,7 @@ from omp_platform.tx.case_spec_ir import compile_transaction_plan
 from omp_platform.tx.simulation_spec import normalize_project
 from pyfluent_mcp_compat.backends.transient_runner import _checkpoint_batches, _inventory, _storage_rate
 from pyfluent_mcp_compat.backends.measurements import configure_measurements, evaluate_measurements
+from pyfluent_mcp_compat.backends.shared_expressions import boundary_value
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -61,6 +62,12 @@ class TransientVerification(unittest.TestCase):
         self.assertEqual(spec["boundaries"]["outlet"]["gauge_pressure_pa"], 74666.3925)
         stage = spec["solution"]["stages"][1]
         law = stage["boundary_updates"]["outlet"]["expressions"]["gauge_pressure_pa"]
+        update = stage["boundary_updates"]["outlet"]
+        self.assertEqual(boundary_value(update, "gauge_pressure_pa"),
+                         "(74676.525 + 12159.0*sin(2200.0[Hz]*t))*1.0[Pa]")
+        self.assertEqual(update["gauge_pressure_pa"], law["compiled_expression"])
+        with self.assertRaisesRegex(ValueError, "mismatch"):
+            boundary_value(dict(update, gauge_pressure_pa="0[Pa]"), "gauge_pressure_pa")
         for k in range(101):
             t = k * stage["time_step_s"]
             p = law["mean_si"] + law["amplitude_si"] * math.sin(math.tau * law["frequency_hz"] * t)

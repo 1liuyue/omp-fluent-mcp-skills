@@ -8,7 +8,7 @@ from pathlib import Path
 
 from omp_platform.post import parse_fluent_trn
 from .shared_boundaries import choice_node as _choice, same_value as _same, setting_node as _setting
-from .shared_expressions import apply_named_expressions, apply_scalar_or_expression
+from .shared_expressions import apply_named_expressions, apply_scalar_or_expression, boundary_value
 from .shared_physics import (
     _ensure_species_mixture, _flow_boundaries, _flow_models, _fluent_time_value, _mixture_species_names, inlet_mode,
 )
@@ -187,7 +187,7 @@ def apply_boundary_updates(session, boundary_updates: dict, *, write: bool = Tru
             section, attr = mapping
             node = getattr(getattr(bc, section), attr).value
             before = node.get_state()
-            after = apply_scalar_or_expression(node, upd[field], write=write, key=f'{zone}.{field}')
+            after = apply_scalar_or_expression(node, boundary_value(upd, field), write=write, key=f'{zone}.{field}')
             transitions.append(
                 {
                     'transition': 'bc_expression_update' if isinstance(upd[field], str) else 'bc_scalar_update',

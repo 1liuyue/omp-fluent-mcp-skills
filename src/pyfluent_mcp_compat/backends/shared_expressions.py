@@ -5,7 +5,10 @@ creation, write, and exact readback happen through one verified code path.
 """
 from __future__ import annotations
 
+import math
 from typing import Any
+
+from omp_platform.tx.expressions import SinusoidalLaw, validate_fluent_expression
 
 from .shared_boundaries import same_value
 
@@ -46,6 +49,31 @@ def apply_named_expressions(
         out[f'named_expression.{expr_name}'] = actual_def
         result[expr_name] = actual_def
     return result
+
+
+def boundary_value(condition, field):
+    """Render a frozen harmonic law in SP0 syntax without altering its IR."""
+    value = condition[field]
+    meta = condition.get('expressions', {}).get(field, {})
+    if meta.get('type') != 'sinusoidal':
+        return value
+    unit = {'total_pressure_pa': 'Pa', 'gauge_pressure_pa': 'Pa',
+            'heat_flux_w_m2': 'W/m2', 'velocity_m_s': 'm/s'}[field]
+    law = SinusoidalLaw(type='sinusoidal', mean=meta['mean_si'], amplitude=meta['amplitude_si'],
+                        frequency_hz=meta['frequency_hz'], phase_rad=meta['phase_rad'], unit=unit)
+    canonical, _ = law.compile_si(unit, field_path=field)
+    if value != canonical or meta.get('compiled_expression') != canonical or meta.get('unit_si') != unit:
+        raise ValueError(f'{field}: frozen sinusoidal expression mismatch')
+    omega = math.tau * law.frequency_hz
+    if not math.isfinite(omega):
+        raise ValueError(f'{field}: non-finite angular frequency')
+    # SP0 has no predefined pi. Unit suffixes attach to numeric literals.
+    arg = f'{omega!r}[Hz]*t'
+    if law.phase_rad:
+        arg += f' + ({law.phase_rad!r})'
+    suffix = canonical[canonical.rindex('['):]
+    rendered = f'({law.mean!r} + {law.amplitude!r}*sin({arg}))*1.0{suffix}'
+    return validate_fluent_expression(rendered, context=field)
 
 
 def apply_scalar_or_expression(

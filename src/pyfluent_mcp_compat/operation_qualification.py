@@ -44,6 +44,7 @@ def _matches(actual, expected):
 
 
 def _keys(spec, receipt, check):
+    from .backends.shared_expressions import boundary_value
     allowed = {get_capability(c).qualification_key for c in extract_spec_capabilities(spec)}
     methods = receipt["methods"]
     audit = methods["settings_audit"][-1]
@@ -108,7 +109,7 @@ def _keys(spec, receipt, check):
             for field, meta in update.get("expressions", {}).items():
                 zone = spec["bindings"][role]["zone"]
                 if (meta.get("type") == "sinusoidal" and isinstance(update.get(field), str)
-                        and obs.get(zone + "." + field) == update[field]):
+                        and obs.get(zone + "." + field) == boundary_value(update, field)):
                     verified.add("bc_sinusoidal_expression")
     ports = check.get("ports") or {}
     if (check["balance"]["overall_verdict"] == _COMPLETE and ports
