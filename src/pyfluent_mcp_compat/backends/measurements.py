@@ -141,6 +141,59 @@ def configure_force_measurement(
     return observed
 
 
+_SURFACE_FIELDS = {
+    "pressure_pa": "pressure",
+    "temperature_k": "temperature",
+    "velocity_magnitude_m_s": "velocity-magnitude",
+}
+_SURFACE_REDUCTIONS = {
+    "area_average": "surface-areaavg",
+    "mass_weighted_average": "surface-massavg",
+    "min": "surface-facetmin",
+    "max": "surface-facetmax",
+}
+
+
+def _configure_surface(session, name, entry, write):
+    zones = entry["zones"]
+    key = "measurements." + name
+    observed = {}
+    if plane := entry.get("plane"):
+        axis = plane["axis"]
+        planes = session.settings.results.surfaces.plane_surface
+        plane_name, = zones
+        if plane_name not in planes.get_object_names():
+            if not write:
+                raise ValueError(f"{key}: missing measurement plane")
+            planes.create(plane_name)
+        target = planes[plane_name]
+        method = {"x": "yz-plane", "y": "zx-plane", "z": "xy-plane"}[axis]
+        observed["method"] = choice_node(target.method, method, write, key + ".plane.method")
+        observed["position_m"] = setting_node(getattr(target, axis), plane["position_m"], write, key + ".plane.position")
+    field = entry["field"]
+    reduction = entry["reduction"]
+    if field == "mass_flow_kg_s" and reduction == "integral":
+        report_type = "surface-massflowrate"
+    elif field in _SURFACE_FIELDS and reduction in _SURFACE_REDUCTIONS:
+        report_type = _SURFACE_REDUCTIONS[reduction]
+    else:
+        raise ValueError(f"{key}: unsupported surface measurement {field}/{reduction}")
+    group = session.settings.solution.report_definitions.surface
+    if name not in group.get_object_names():
+        if not write:
+            raise ValueError(f"{key}: missing surface report")
+        group.create(name)
+    report = group[name]
+    observed["report_type"] = choice_node(report.report_type, report_type, write, key + ".report_type")
+    if field in _SURFACE_FIELDS:
+        observed["field"] = setting_node(report.field, _SURFACE_FIELDS[field], write, key + ".field")
+    if write:
+        report.surface_names.set_state(zones)
+    observed["zones"] = sorted(report.surface_names.get_state())
+    same_value(key + ".zones", sorted(zones), observed["zones"])
+    return observed
+
+
 def configure_measurements(
     session: Any,
     measurements: dict[str, dict[str, Any]] | None,
@@ -148,7 +201,7 @@ def configure_measurements(
     reference_values: dict[str, Any] | None = None,
     write: bool,
 ) -> dict[str, Any]:
-    """Configure frozen reference_values and force/coefficient report definitions."""
+    """Configure reference values and persistent measurement reports."""
     snapshot: dict[str, Any] = {}
     if reference_values:
         snapshot["reference_values"] = apply_reference_values(session, reference_values, write=write)
@@ -158,6 +211,8 @@ def configure_measurements(
             entry = measurements[name]
             if entry.get("kind") == "force":
                 configured[name] = configure_force_measurement(session, name, entry, write=write)
+            elif entry.get("kind") == "surface":
+                snapshot.setdefault("surface_reports", {})[name] = _configure_surface(session, name, entry, write)
         if configured:
             snapshot["force_reports"] = configured
     return snapshot
@@ -197,6 +252,17 @@ def evaluate_force_measurements(
     if not measurements:
         return {}
     names = [name for name in sorted(measurements) if measurements[name].get("kind") == "force"]
+    return compute_reports(session, names)
+
+
+def evaluate_measurements(session, measurements):
+    results = evaluate_force_measurements(session, measurements)
+    names = [name for name, entry in sorted(measurements.items()) if entry["kind"] == "surface"]
+    results.update(compute_reports(session, names))
+    return results
+
+
+def compute_reports(session, names):
     if not names:
         return {}
     raw = session.settings.solution.report_definitions.compute(report_defs=names)

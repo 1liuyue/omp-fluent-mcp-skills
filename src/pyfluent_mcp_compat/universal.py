@@ -19,7 +19,7 @@ def native_mesh_check(
     mesh_path: str | Path,
     *,
     dimension: int = 3,
-    profile: str = "standard-internal-rans",
+    profile: str = "internal-steady-rans",
     processor_count: int = 1,
     start_timeout: int = 240,
 ) -> dict[str, Any]:

@@ -1,0 +1,138 @@
+{
+  "schema_version": 2,
+  "project_slug": "cylinder-re100-blind",
+  "title": "二维圆柱涡脱落频率盲测",
+  "source": {
+    "kind": "mesh",
+    "rel_path": "inputs/geometry/cylinder.msh",
+    "sha256": "0000000000000000000000000000000000000000000000000000000000000000",
+    "dimension": 2,
+    "coord_unit": "m",
+    "planar_depth": {
+      "value": 1.0,
+      "unit": "m",
+      "confirmed": true,
+      "origin": "Re=100, SI benchmark"
+    },
+    "reference_depth": {
+      "value": 1.0,
+      "unit": "m",
+      "confirmed": true,
+      "origin": "Re=100, SI benchmark"
+    }
+  },
+  "physics": {
+    "time_mode": "transient",
+    "solver": "pressure-based",
+    "turbulence": "laminar",
+    "energy": false,
+    "operating_pressure_pa": 101325.0
+  },
+  "materials": {
+    "fluid": {
+      "name": "fluid-re100",
+      "density_kg_m3": 1.0,
+      "viscosity_pa_s": 0.01
+    }
+  },
+  "regions": {
+    "fluid": "fluid"
+  },
+  "boundaries": {
+    "inlet": {
+      "kind": "velocity-inlet",
+      "zone": "inlet",
+      "velocity_m_s": 1.0
+    },
+    "outlet": {
+      "kind": "pressure-outlet",
+      "zone": "outlet",
+      "gauge_pressure": {
+        "value": 0.0,
+        "unit": "Pa",
+        "confirmed": true,
+        "origin": "reference"
+      }
+    },
+    "sides": {
+      "kind": "symmetry",
+      "zone": "sides"
+    },
+    "cylinder": {
+      "kind": "wall",
+      "zone": "cylinder"
+    }
+  },
+  "solution": {
+    "initialization": "hybrid",
+    "coupling": "SIMPLE",
+    "stages": [
+      {
+        "time_mode": "transient",
+        "transient_formulation": "second-order-implicit",
+        "time_step_s": 0.025,
+        "num_time_steps": 12000,
+        "max_iter_per_step": 20,
+        "monitor": null,
+        "discretization": {
+          "mom": "second-order-upwind",
+          "pressure": "second-order"
+        },
+        "transient_monitor": {
+          "batch_time_steps": 8,
+          "burn_in_time_s": 100.0,
+          "min_window_s": 195.0,
+          "min_samples": 980,
+          "mean_rel_tol": 0.02,
+          "mean_abs_tol": 0.01,
+          "fft_measurement": "cl",
+          "characteristic_velocity_m_s": 1.0
+        }
+      }
+    ]
+  },
+  "measurements": {
+    "cl": {
+      "kind": "force",
+      "role": "cylinder",
+      "quantity": "lift_coefficient",
+      "force_vector": [
+        0.0,
+        1.0
+      ]
+    },
+    "cd": {
+      "kind": "force",
+      "role": "cylinder",
+      "quantity": "drag_coefficient",
+      "force_vector": [
+        1.0,
+        0.0
+      ]
+    }
+  },
+  "reference_values": {
+    "area_m2": 1.0,
+    "density_kg_m3": 1.0,
+    "velocity_m_s": 1.0,
+    "length_m": 1.0,
+    "depth_m": 1.0
+  },
+  "characteristic_length": {
+    "value": 1.0,
+    "unit": "m",
+    "confirmed": true,
+    "origin": "Re=100, SI benchmark"
+  },
+  "acceptance": {
+    "mass_balance_rel_tol": 0.001
+  },
+  "resources": {
+    "max_cores": 4,
+    "max_ram_gb": 8.0,
+    "max_wall_seconds": 14400,
+    "min_free_disk_gb": 10.0
+  },
+  "confirmed": true,
+  "origin": "Re=100 dimensional similarity benchmark, SI unit scales"
+}

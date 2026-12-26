@@ -289,6 +289,7 @@ def parse_transient_trn(trn_path: str | Path) -> dict[str, Any]:
         steps.append(cur_step)
         return cur_step
 
+    time_at_end = False
     with path.open("rb") as fh:
         for raw_bytes in fh:
             line = _decode_trn_line(raw_bytes).rstrip("\r\n")
@@ -321,6 +322,7 @@ def parse_transient_trn(trn_path: str | Path) -> dict[str, Any]:
                     divergence_flags.append(f"non_finite_flow_time:{m_ft.group(1)}")
                 else:
                     if cur_step is not None and cur_step["flow_time_s"] is None:
+                        time_at_end = cur_step["inner_iterations"] > 0
                         cur_step["flow_time_s"] = ft
                         if st_no is not None:
                             cur_step["step_index"] = st_no
@@ -374,6 +376,9 @@ def parse_transient_trn(trn_path: str | Path) -> dict[str, Any]:
                             residual_row_count += 1
                             record = {"iter": iter_no, "columns": list(current_cols), "values": vals}
                             last_coupled_residuals = record
+                            # Fluent can print the time marker after each converged block.
+                            if time_at_end and cur_step is not None and cur_step["flow_time_s"] is not None:
+                                _start_new_step()
                             st = _ensure_step()
                             st["inner_iterations"] += 1
                             st["last_iter"] = iter_no

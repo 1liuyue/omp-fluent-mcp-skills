@@ -548,7 +548,7 @@ class TestWave3MultistageTransient(unittest.TestCase):
                     lambda sess, cfg: {"inlet": {"mass_flow_kg_s": 0.5}, "outlet": {"mass_flow_kg_s": -0.5}},
                 ),
                 patch(
-                    "pyfluent_mcp_compat.backends.transient_runner.evaluate_force_measurements",
+                    "pyfluent_mcp_compat.backends.transient_runner.evaluate_measurements",
                     _fake_meas,
                 ),
                 patch(

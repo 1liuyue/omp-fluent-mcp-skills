@@ -16,7 +16,7 @@ from omp_platform.convergence.transient import (
 from omp_platform.post.trn_parser import parse_transient_trn
 from omp_platform.store import sha256_file, utc_now
 
-from .measurements import evaluate_force_measurements
+from .measurements import evaluate_measurements
 from .steady import surface_fluxes, verify_settings
 
 
@@ -33,6 +33,48 @@ def _read_flow_time(session: Any, parsed: dict[str, Any]) -> float:
         except Exception:  # noqa: BLE001
             pass
     raise ValueError("missing_transient_flow_time")
+
+
+def _inventory(session, settings):
+    """Obtain independent SI inventories on the fixed fluid domain."""
+    zones = settings.get("regions")
+    if not zones:
+        return {"unavailable": "missing_fluid_zones"}
+    values = {}
+    fields = {"mass_kg": "Density"}
+    if settings["physics"]["energy"]:
+        # rho*E = rho*H_total - p_abs, for a stationary control volume.
+        fields["energy_j"] = "Density * TotalEnthalpy - AbsolutePressure"
+    for field, expression in fields.items():
+        try:
+            raw = session.fields.reduction.volume_integral(expression=expression, locations=zones)
+        except Exception as exc:
+            # Some hosts do not expose every reduction or field. Preserve UNKNOWN.
+            values[field + "_unavailable"] = type(exc).__name__
+            continue
+        if isinstance(raw, bool) or not isinstance(raw, (int, float)) or not math.isfinite(raw):
+            raise ValueError(f"invalid_inventory:{field}")
+        if field == "mass_kg" and raw <= 0:
+            raise ValueError("nonpositive_domain_mass")
+        values[field] = float(raw)
+    return values
+
+
+def _storage_rate(rows, formulation):
+    """Compare terminal flux with the time derivative on the same physical step."""
+    if not rows:
+        return {}
+    count = 2 if formulation == "first-order-implicit" else 3
+    tail = rows[-count:]
+    if len(tail) != count or any(r["step_count"] != 1 for r in tail[1:]):
+        return {}
+    dt = tail[-1]["time_step_s"]
+    weights = [-1., 1.] if count == 2 else [.5, -2., 1.5]
+    result = {"time_window_s": (count - 1) * dt, "formulation": formulation}
+    for key, rate in (("mass_kg", "storage_rate_kg_s"), ("energy_j", "storage_energy_rate_w")):
+        if all(key in r["inventory"] for r in tail):
+            result[rate] = math.fsum(w * r["inventory"][key] for w, r in zip(weights, tail, strict=True)) / dt
+    return result
 
 
 def _extract_scalar_metrics(fluxes: dict[str, Any], measurements: dict[str, Any]) -> dict[str, float]:
@@ -128,6 +170,10 @@ def run_transient_stage(
         )
 
     sol = session.settings.solution
+    start_time = _read_flow_time(session, {})
+    previous_time = start_time
+    previous_step = None
+    actual_iterations = 0
     remaining = total_steps
     completed_steps = 0
     batch_rows: list[dict[str, Any]] = []
@@ -137,6 +183,8 @@ def run_transient_stage(
     pathology: list[dict[str, Any]] = []
     journal = getattr(guard, "journal", None)
 
+    if history_path.exists() and not any(st.get("mode") == "transient" for st in stages):
+        raise ValueError("existing_transient_history")
     while remaining > 0:
         guard()
         chunk = min(remaining, batch_steps)
@@ -170,10 +218,24 @@ def run_transient_stage(
             raise ValueError("nan_or_inf")
         if parsed["divergence_flags"]:
             raise ValueError("divergence")
-        if parsed["time_step_count"] <= 0:
-            raise ValueError("missing_transient_step_history")
+        if parsed["time_step_count"] != chunk:
+            raise ValueError("transient_step_count_mismatch")
+        for step in parsed["steps"]:
+            if not 0 < step["inner_iterations"] <= max_iter_per_step:
+                raise ValueError("invalid_transient_inner_iterations")
+            actual_iterations += step["inner_iterations"]
+            if previous_step is not None and step["step_index"] != previous_step + 1:
+                raise ValueError("transient_step_index_mismatch")
+            previous_step = step["step_index"]
+            t = step["flow_time_s"]
+            if t is None or t <= previous_time or not math.isclose(t, previous_time + dt, rel_tol=1e-5, abs_tol=dt * 1e-5):
+                raise ValueError("transient_flow_time_mismatch")
+            previous_time = t
 
-        flow_time_s = _read_flow_time(session, parsed)
+        flow_time_s = _read_flow_time(session, {})
+        expected_time = start_time + (completed_steps + chunk) * dt
+        if not math.isclose(flow_time_s, expected_time, rel_tol=1e-9, abs_tol=dt * 1e-6):
+            raise ValueError("transient_solver_time_mismatch")
         if parsed["last_coupled_residuals"] is not None:
             last_residuals = parsed["last_coupled_residuals"]
         if not parsed["all_steps_converged"]:
@@ -184,7 +246,7 @@ def run_transient_stage(
         fluxes = surface_fluxes(session, settings)
         meas_vals: dict[str, Any] = {}
         if settings.get("measurements"):
-            meas_vals = evaluate_force_measurements(session, settings["measurements"])
+            meas_vals = evaluate_measurements(session, settings["measurements"])
         scalar_metrics = _extract_scalar_metrics(fluxes, meas_vals)
 
         completed_steps += chunk
@@ -206,6 +268,10 @@ def run_transient_stage(
         record = {
             "stage": index,
             "batch": batch_idx,
+            "decision": "continue" if remaining else "time_steps_completed",
+            "inventory": _inventory(session, settings),
+            "fluxes": fluxes,
+            "inner_iterations": parsed["residual_row_count"],
             "step_count": chunk,
             "steps_parsed": parsed["time_step_count"],
             "total_steps_completed": completed_steps,
@@ -253,19 +319,35 @@ def run_transient_stage(
             characteristic_velocity_m_s=float(char_vel) if char_vel else None,
         )
 
+    # A fixed-density fluid in a fixed volume has constant mass. Require two
+    # independent volume readings even on that route, including batched steps.
+    formulation = params.get("transient_formulation") or settings["physics"].get("transient_formulation", "second-order-implicit")
+    storage = _storage_rate(batch_rows, formulation)
+    material = settings.get("material", {})
+    if not storage and material.get("density_kg_m3") and material.get("density_law", "constant") == "constant" and len(batch_rows) >= 2:
+        a, b = batch_rows[-2:]
+        if "mass_kg" in a["inventory"] and "mass_kg" in b["inventory"]:
+            elapsed = b["flow_time_s"] - a["flow_time_s"]
+            storage = {"time_window_s": elapsed, "formulation": "constant-density-fixed-domain",
+                       "storage_rate_kg_s": (b["inventory"]["mass_kg"] - a["inventory"]["mass_kg"]) / elapsed}
+    history_sha = sha256_file(history_path)
+    for prior in stages:
+        if prior.get("time_history_rel_path") == "solve/time_history.jsonl":
+            prior["time_history_sha256"] = history_sha
     return {
         "mode": "transient",
+        "transient_storage": storage,
         "time_step_s": dt,
         "steps_completed": completed_steps,
-        "completed": completed_steps * max_iter_per_step,
-        "flow_time_start_s": batch_rows[0]["flow_time_s"] if batch_rows else None,
+        "completed": actual_iterations,
+        "flow_time_start_s": start_time,
         "flow_time_end_s": batch_rows[-1]["flow_time_s"] if batch_rows else None,
         "all_steps_converged": all_steps_converged,
         "last": last_residuals,
         "batches": batch_rows,
         "stop": "time_steps_completed",
         "time_history_rel_path": history_path.relative_to(base_dir).as_posix(),
-        "time_history_sha256": sha256_file(history_path),
+        "time_history_sha256": history_sha,
         "cfl_check": cfl_check,
         "stats_window": stats_window,
         "spectral_stats": spectral_stats,

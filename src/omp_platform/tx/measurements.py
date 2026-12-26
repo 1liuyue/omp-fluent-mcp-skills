@@ -45,10 +45,18 @@ COEFFICIENT_QUANTITIES = frozenset({"drag_coefficient", "lift_coefficient", "mom
 MOMENT_QUANTITIES = frozenset({"moment", "moment_coefficient"})
 
 
+class PlaneSpec(_Strict):
+    """Unbounded coordinate plane through the 3D domain, expressed in SI."""
+
+    axis: Literal["x", "y", "z"]
+    position_m: float = Field(allow_inf_nan=False)
+
+
 class MeasurementSpec(_Strict):
     """Unified declarative measurement spanning surface, volume, and force/coefficient quantities."""
 
     kind: Literal["surface", "volume", "force"]
+    plane: PlaneSpec | None = None
     entity_group: str | None = Field(default=None, min_length=1, max_length=64)
     role: str | None = Field(default=None, min_length=1, max_length=64)
     roles: list[str] | None = Field(default=None, min_length=1, max_length=128)
@@ -97,9 +105,11 @@ class MeasurementSpec(_Strict):
 
     @model_validator(mode="after")
     def validate_measurement(self) -> MeasurementSpec:
-        targets = sum(x is not None for x in (self.entity_group, self.role, self.roles))
+        targets = sum(x is not None for x in (self.entity_group, self.role, self.roles, self.plane))
         if targets != 1:
-            raise ValueError("measurement must specify exactly one target: entity_group, role, or roles")
+            raise ValueError("measurement must specify exactly one target: entity_group, role, roles, or plane")
+        if self.plane is not None and self.kind != "surface":
+            raise ValueError("plane requires a surface measurement")
 
         if self.kind in ("surface", "volume"):
             if self.field is None or self.reduction is None:
@@ -181,7 +191,13 @@ def validate_and_resolve_measurements(
         # Resolve target zones
         expected_entity = "cell_zone" if spec.kind == "volume" else "boundary"
         target_zones: list[str]
-        if spec.entity_group is not None:
+        if spec.plane is not None:
+            if dimension != 3 or not name.isascii() or not name.isidentifier() or len(name) > 48:
+                raise ValueError("plane requires a 3D domain and a short ASCII measurement identifier")
+            target_zones = ["omp_plane_" + name]
+            if any(binding.get("zone") in target_zones for binding in (bindings or {}).values()):
+                raise ValueError(f"measurements.{name}: plane collides with a boundary")
+        elif spec.entity_group is not None:
             if spec.entity_group not in groups:
                 raise ValueError(f"measurements.{name}: unknown entity_group {spec.entity_group!r}")
             grp = groups[spec.entity_group]

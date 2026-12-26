@@ -554,7 +554,7 @@ class PyFluentBackend:
                         continuity_signs=regional.get('continuity_signs', {}),
                     ))
             elif op.op_type in {'configure_flow', 'verify_setup'}:
-                settings = op.params
+                settings = copy.deepcopy(op.params)
                 if op.op_type == 'verify_setup' and settings.get('allowed_transitions'):
                     restart_transitions = apply_restart_transitions(session, settings)
                     self._receipt['restart_transitions'] = restart_transitions
@@ -669,8 +669,8 @@ class PyFluentBackend:
                 methods['relaxation_before_solve'] = methods.pop('relaxation')
                 fluxes = surface_fluxes(session, settings)
                 if settings.get('measurements'):
-                    from .measurements import evaluate_force_measurements
-                    meas_vals = evaluate_force_measurements(session, settings['measurements'])
+                    from .measurements import evaluate_measurements
+                    meas_vals = evaluate_measurements(session, settings['measurements'])
                     if meas_vals:
                         methods['measurements'] = meas_vals
                 if 'regional' in settings and settings['physics'].get('energy', True):
@@ -694,6 +694,8 @@ class PyFluentBackend:
                                  'setup_verified': True, 'stages_verified': len(stages), 'final_verified': True,
                                  'pair': pair, 'stages': stages, 'fluxes': fluxes, 'methods': methods,
                                  'cas_sha256': _sha256_file(case), 'dat_sha256': _sha256_file(data)}
+                if stages[-1].get('transient_storage'):
+                    self._receipt['transient_storage'] = stages[-1]['transient_storage']
                 (final / 'reload-receipt.json').write_text(json.dumps(self._receipt, allow_nan=False, indent=2), encoding='utf-8')
             else:
                 raise ValueError(f'Unknown execution operation: {op.op_type}')

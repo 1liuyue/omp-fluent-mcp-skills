@@ -519,15 +519,38 @@ def evidence_check(store, spec):
                 th_path = resolve_confined_path(store.run_dir / th_rel, [store.run_dir], must_exist=True)
                 if sha256_file(th_path) != th_sha:
                     raise ValueError('transient_time_history_sha_mismatch')
-                for row in batches:
+                history = [json.loads(line) for line in th_path.read_text(encoding='utf-8').splitlines()]
+                if [row for row in history if row['stage'] == index] != batches:
+                    raise ValueError('transient_history_rows_mismatch')
+                elapsed_steps = 0
+                for batch_number, row in enumerate(batches, 1):
+                    chunk = row['step_count']
+                    limit = cfg.get('batch_time_steps') or cfg.get('transient_monitor', {}).get('batch_time_steps') or cfg['num_time_steps']
+                    if (row['batch'] != batch_number or type(chunk) is not int or chunk <= 0
+                            or chunk != min(limit, cfg['num_time_steps'] - elapsed_steps) or row['steps_parsed'] != chunk):
+                        raise ValueError('transient_step_count_mismatch')
+                    elapsed_steps += chunk
+                    expected_time = stage['flow_time_start_s'] + elapsed_steps * cfg['time_step_s']
+                    if not math.isclose(row['flow_time_s'], expected_time, rel_tol=1e-9, abs_tol=cfg['time_step_s'] * 1e-6):
+                        raise ValueError('transient_flow_time_mismatch')
+                    if row['all_inner_converged'] is not True or row['unconverged_steps']:
+                        raise ValueError('transient_inner_convergence_failed')
                     transcript = resolve_confined_path(store.run_dir / row['transcript'], [store.run_dir], must_exist=True)
                     if sha256_file(transcript) != row['transcript_sha256']:
                         raise ValueError('transient_batch_transcript_mismatch')
                 if cfg.get('transient_monitor', {}).get('max_cfl') is not None:
                     if (stage.get('cfl_check') or {}).get('verdict') != Verdict.EVIDENCE_COMPLETE.value:
                         raise ValueError('transient_cfl_budget_not_verified')
-                if (stage.get('stats_window') or {}).get('verdict') == Verdict.FAIL.value:
-                    raise ValueError('transient_inner_convergence_failed')
+                if elapsed_steps != cfg['num_time_steps'] or stage.get('all_steps_converged') is not True:
+                    raise ValueError('incomplete_transient_stage')
+                monitor = cfg.get('transient_monitor') or {}
+                if monitor and (stage.get('stats_window') or {}).get('verdict') != Verdict.EVIDENCE_COMPLETE.value:
+                    raise ValueError('transient_statistics_unverified')
+                if monitor.get('fft_measurement'):
+                    spectrum = stage.get('spectral_stats') or {}
+                    if (spectrum.get('key') != monitor['fft_measurement']
+                            or not is_finite_number(spectrum.get('dominant_freq_hz')) or spectrum['dominant_freq_hz'] <= 0):
+                        raise ValueError('transient_spectrum_unverified')
                 continue
             if stage['stop'] != 'converged' or not cfg.get('monitor') or not batches:
                 raise ValueError('no_monitored_convergence')

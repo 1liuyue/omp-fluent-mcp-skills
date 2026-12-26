@@ -106,7 +106,7 @@ class Physics(_Strict):
     energy: bool
     compressible: bool = False
     reactions: Literal['off', 'eddy-dissipation', 'finite-rate-eddy-dissipation'] | None = None
-    operating_pressure_pa: float | None = Field(default=None, gt=0)
+    operating_pressure_pa: float | None = Field(default=None, ge=0)
 
     @model_validator(mode='after')
     def check_physics_modes(self) -> Self:

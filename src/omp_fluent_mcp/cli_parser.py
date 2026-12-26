@@ -341,7 +341,8 @@ def build_parser() -> argparse.ArgumentParser:
     p_mc = sub.add_parser("mesh-check", help="Run native Fluent 24.2 SP0 mesh.check() and mesh.quality() on any .msh/.cas.h5.")
     p_mc.add_argument("mesh_path", type=Path)
     p_mc.add_argument("--dimension", type=int, choices=(2, 3), default=3)
-    p_mc.add_argument("--profile", default="standard-internal-rans")
+    from omp_platform.meshing.h5_audit import MESH_PROFILES
+    p_mc.add_argument("--profile", choices=sorted(MESH_PROFILES), default="internal-steady-rans")
     p_mc.add_argument("--cores", type=int, default=1)
 
     p_rc = sub.add_parser("reopen-check", help="Cold-reopen .cas.h5/.dat.h5 in a fresh isolated Fluent process and verify N steps.")
