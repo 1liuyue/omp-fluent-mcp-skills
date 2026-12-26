@@ -328,8 +328,11 @@ class TestWave1UniversalKernel(unittest.TestCase):
         self.assertFalse(by_id["wall.moving"]["verified_live"])
         self.assertEqual(by_id["wall.specified_shear"]["state"], "declared_offline")
         self.assertEqual(by_id["measurement.force_coefficient"]["state"], "declared_offline")
-        # Wave 2 planned capabilities stay unavailable
-        self.assertEqual(by_id["boundary.pressure_far_field"]["state"], "unavailable")
+        # Wave 2 implemented capabilities still must NOT inherit configure_flow's verified_live status
+        self.assertEqual(by_id["boundary.pressure_far_field"]["state"], "declared_offline")
+        self.assertFalse(by_id["boundary.pressure_far_field"]["verified_live"])
+        # Unimplemented planned capabilities stay unavailable
+        self.assertEqual(by_id["boundary.outflow"]["state"], "unavailable")
 
     def test_api_discover_capabilities_endpoint(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:

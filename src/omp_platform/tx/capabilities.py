@@ -56,7 +56,7 @@ CAPABILITY_REGISTRY: tuple[CapabilitySpec, ...] = (
         qualification_key="solver_density_based",
         schema_versions=(2, 3),
         requires=("thermal.energy", "density.ideal_gas"),
-        wave_status="planned_wave2",
+        wave_status="implemented",
     ),
     # --- Time ---
     CapabilitySpec(
@@ -101,7 +101,7 @@ CAPABILITY_REGISTRY: tuple[CapabilitySpec, ...] = (
         summary="Spalart-Allmaras one-equation aerospace RANS model",
         qualification_key="turbulence_spalart_allmaras",
         schema_versions=(2, 3),
-        wave_status="planned_wave2",
+        wave_status="implemented",
     ),
     # --- Thermal & Radiation ---
     CapabilitySpec(
@@ -181,7 +181,7 @@ CAPABILITY_REGISTRY: tuple[CapabilitySpec, ...] = (
         qualification_key="viscosity_sutherland",
         schema_versions=(2, 3),
         requires=("thermal.energy",),
-        wave_status="planned_wave2",
+        wave_status="implemented",
     ),
     # --- Species & Reactions ---
     CapabilitySpec(
@@ -245,7 +245,7 @@ CAPABILITY_REGISTRY: tuple[CapabilitySpec, ...] = (
         qualification_key="boundary_pressure_far_field",
         schema_versions=(2, 3),
         requires=("density.ideal_gas", "thermal.energy"),
-        wave_status="planned_wave2",
+        wave_status="implemented",
     ),
     CapabilitySpec(
         capability_id="boundary.symmetry",
@@ -372,7 +372,7 @@ CAPABILITY_REGISTRY: tuple[CapabilitySpec, ...] = (
         qualification_key="far_field_flux_audit",
         schema_versions=(2, 3),
         required_actions=("qualify",),
-        wave_status="planned_wave2",
+        wave_status="implemented",
     ),
 )
 
@@ -433,10 +433,12 @@ def extract_spec_capabilities(spec: dict[str, Any]) -> list[str]:
     if physics.get("gravity_m_s2"):
         caps.add("body_force.gravity")
 
-    # Materials (support both v2 material_spec/materials and v3 materials)
+    # Materials (support normalized v2 `fluid`, CaseSpecIR `material_spec`, and raw v2/v3 `materials`)
     materials: list[dict[str, Any]] = []
     if isinstance(spec.get("material_spec"), dict):
         materials.append(spec["material_spec"])
+    elif isinstance(spec.get("fluid"), dict):
+        materials.append(spec["fluid"])
     elif isinstance(spec.get("materials"), dict):
         materials.extend(v for v in spec["materials"].values() if isinstance(v, dict))
     for mat in materials:

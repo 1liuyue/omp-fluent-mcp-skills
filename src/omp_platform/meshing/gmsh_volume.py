@@ -16,7 +16,17 @@ _FACES = {
 }
 _EDGES = {2: ((0, 1), (1, 2), (2, 0)), 3: ((0, 1), (1, 2), (2, 3), (3, 0))}
 _FLUENT_CELL_CODES = {2: 1, 3: 3, 4: 2, 6: 6, 7: 5}
-_CODES = {'wall': 3, 'velocity-inlet': 10, 'pressure-outlet': 5, 'mass-flow-inlet': 20, 'symmetry': 7, 'interior': 2}
+_CODES = {
+    'wall': 3,
+    'pressure-inlet': 4,
+    'pressure-outlet': 5,
+    'symmetry': 7,
+    'pressure-far-field': 9,
+    'velocity-inlet': 10,
+    'mass-flow-inlet': 20,
+    'axis': 37,
+    'interior': 2,
+}
 
 
 def _edges(model, tag):

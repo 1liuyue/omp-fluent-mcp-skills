@@ -99,7 +99,14 @@ def configure_flow(session, settings, *, write):
                 constant(fluid.molecular_weight, mat['molecular_weight_kg_kmol'], 'molecular_weight_kg_kmol')
         else:
             constant(fluid.density, mat['density_kg_m3'], 'density_kg_m3')
-    if mat.get('viscosity_pa_s') is not None:
+    if mat.get('viscosity_law') == 'sutherland':
+        suth = mat.get('sutherland') or {}
+        observe(fluid.viscosity.option, 'sutherland', 'viscosity_law')
+        observe(fluid.viscosity.sutherland.option, suth.get('option', 'three-coefficient-method'), 'sutherland.option')
+        observe(fluid.viscosity.sutherland.reference_viscosity, suth['reference_viscosity_pa_s'], 'sutherland.reference_viscosity')
+        observe(fluid.viscosity.sutherland.reference_temperature, suth['reference_temperature_k'], 'sutherland.reference_temperature')
+        observe(fluid.viscosity.sutherland.effective_temperature, suth['effective_temperature_k'], 'sutherland.effective_temperature')
+    elif mat.get('viscosity_pa_s') is not None:
         constant(fluid.viscosity, mat['viscosity_pa_s'], 'viscosity_pa_s')
     observe(setup.models.energy.enabled, physics['energy'], 'energy')
     if physics['energy']:
@@ -160,7 +167,7 @@ def _flow_models(setup, physics, species, observe, *, mixture_material: str | No
         time_value = 'unsteady-1st-order' if formulation == 'first-order-implicit' else 'unsteady-2nd-order'
     observe(setup.general.solver.time, time_value, 'time')
     observe(setup.general.operating_conditions.operating_pressure, physics['operating_pressure_pa'], 'operating_pressure_pa')
-    observe(visc.model, {'sst-k-omega': 'k-omega', 'k-epsilon-realizable': 'k-epsilon'}.get(model, model), 'turbulence')
+    observe(visc.model, {'sst-k-omega': 'k-omega', 'k-epsilon-realizable': 'k-epsilon', 'spalart-allmaras': 'spalart-allmaras'}.get(model, model), 'turbulence')
     if model == 'sst-k-omega':
         observe(visc.k_omega_model, 'sst', 'k_omega_model')
     elif model == 'k-epsilon-realizable':
@@ -215,6 +222,59 @@ def _flow_boundaries(setup, physics, conditions, species, write, observe, snapsh
                 snapshot[zone + '.thermal_condition'] = _choice(bc.thermal.thermal_condition, 'temperature', write, zone)
                 observe(bc.thermal.temperature.value, condition['temperature_k'], zone + '.temperature_k')
             continue
+        if kind == 'pressure-far-field':
+            observe(bc.momentum.gauge_pressure.value, condition['gauge_pressure_pa'], zone + '.gauge_pressure_pa')
+            observe(bc.momentum.mach_number.value, condition['mach_number'], zone + '.mach_number')
+            fdir = condition['flow_direction']
+            dir_node = bc.momentum.flow_direction
+            if hasattr(dir_node, 'get_size'):
+                if write and dir_node.get_size() != len(fdir):
+                    dir_node.resize(size=len(fdir))
+                _same(zone + '.flow_direction_count', len(fdir), dir_node.get_size())
+                for axis, comp in enumerate(fdir):
+                    observe(dir_node[axis].value, float(comp), f'{zone}.flow_direction_{axis}')
+            else:
+                if write:
+                    dir_node.set_state([float(c) for c in fdir])
+                actual_dir = dir_node.get_state()
+                if not isinstance(actual_dir, (list, tuple)) or len(actual_dir) != len(fdir):
+                    raise ValueError(f'{zone}.flow_direction: expected {fdir!r}, observed {actual_dir!r}')
+                for axis, (exp_c, obs_c) in enumerate(zip(fdir, actual_dir, strict=True)):
+                    _same(f'{zone}.flow_direction_{axis}', float(exp_c), float(obs_c))
+                snapshot[zone + '.flow_direction'] = [float(c) for c in actual_dir]
+            if physics['energy']:
+                observe(bc.thermal.temperature.value, condition['temperature_k'], zone + '.temperature_k')
+            if 'turbulence_intensity' in condition or 'viscosity_ratio' in condition:
+                turb = bc.turbulence
+                selector = turb.turbulence_specification
+                if 'turbulence_intensity' in condition and 'viscosity_ratio' in condition:
+                    options = [v for v in selector.allowed_values() if 'intensity' in v.lower() and 'viscosity' in v.lower()]
+                    if len(options) != 1:
+                        raise ValueError(f'{zone}: turbulence intensity/viscosity-ratio method ambiguous')
+                    observe(selector, options[0], zone + '.turbulence')
+                    observe(turb.turbulent_intensity, condition['turbulence_intensity'], zone + '.turbulence_intensity')
+                    observe(turb.turbulent_viscosity_ratio, condition['viscosity_ratio'], zone + '.viscosity_ratio')
+                elif 'turbulence_intensity' in condition and 'hydraulic_diameter_m' in condition:
+                    options = [v for v in selector.allowed_values() if 'intensity' in v.lower() and 'hydraulic' in v.lower()]
+                    if len(options) != 1:
+                        raise ValueError(f'{zone}: turbulence intensity/hydraulic-diameter method ambiguous')
+                    observe(selector, options[0], zone + '.turbulence')
+                    observe(turb.turbulent_intensity, condition['turbulence_intensity'], zone + '.turbulence_intensity')
+                    observe(turb.hydraulic_diameter, condition['hydraulic_diameter_m'], zone + '.hydraulic_diameter_m')
+                elif 'viscosity_ratio' in condition:
+                    options = [v for v in selector.allowed_values() if 'viscosity' in v.lower() and 'ratio' in v.lower() and 'intensity' not in v.lower()]
+                    if len(options) != 1:
+                        raise ValueError(f'{zone}: turbulent viscosity ratio method ambiguous')
+                    observe(selector, options[0], zone + '.turbulence')
+                    tvr = getattr(turb, 'turbulent_viscosity_ratio', None)
+                    tvr_prof = getattr(turb, 'turbulent_viscosity_ratio_profile', None)
+                    if tvr is not None and (not hasattr(tvr, 'is_active') or tvr.is_active()):
+                        observe(tvr, condition['viscosity_ratio'], zone + '.viscosity_ratio')
+                    elif tvr_prof is not None and (not hasattr(tvr_prof, 'is_active') or tvr_prof.is_active()):
+                        observe(tvr_prof.value, condition['viscosity_ratio'], zone + '.viscosity_ratio')
+                    else:
+                        raise ValueError(f'{zone}: turbulent_viscosity_ratio node inactive')
+            continue
         outlet = kind == 'pressure-outlet'
         if kind in ('velocity-inlet', 'mass-flow-inlet'):
             snapshot[zone + '.selectors'] = inlet_mode(bc.momentum, kind, zone, write=write)
@@ -252,6 +312,22 @@ def _flow_boundaries(setup, physics, conditions, species, write, observe, snapsh
                 observe(selector, options[0], zone + '.turbulence')
                 for param, key in [('turbulent_intensity', 'turbulence_intensity'), ('turbulent_viscosity_ratio', 'viscosity_ratio')]:
                     observe(getattr(turb, prefix + param), condition[key], zone + '.' + key)
+        elif 'viscosity_ratio' in condition:
+            turb = bc.turbulence
+            selector = turb.turbulence_specification
+            prefix = 'backflow_' if outlet else ''
+            options = [v for v in selector.allowed_values() if 'viscosity' in v.lower() and 'ratio' in v.lower() and 'intensity' not in v.lower()]
+            if len(options) != 1:
+                raise ValueError(f'{zone}: turbulent viscosity ratio method ambiguous')
+            observe(selector, options[0], zone + '.turbulence')
+            tvr = getattr(turb, prefix + 'turbulent_viscosity_ratio', None)
+            tvr_prof = getattr(turb, prefix + 'turbulent_viscosity_ratio_profile', None)
+            if tvr is not None and (not hasattr(tvr, 'is_active') or tvr.is_active()):
+                observe(tvr, condition['viscosity_ratio'], zone + '.viscosity_ratio')
+            elif tvr_prof is not None and (not hasattr(tvr_prof, 'is_active') or tvr_prof.is_active()):
+                observe(tvr_prof.value, condition['viscosity_ratio'], zone + '.viscosity_ratio')
+            else:
+                raise ValueError(f'{zone}: turbulent_viscosity_ratio node inactive')
         if species:
             fractions = bc.species.backflow_species_mass_fraction if outlet else bc.species.species_mass_fraction
             _same(zone + '.transported_species', species[:-1], list(fractions.get_object_names()))
@@ -272,6 +348,18 @@ def numerics(session, params):
         verify_residual_basis(opts.get_state(), basis)
     if 'coupling' in params:
         _setting(sol.methods.p_v_coupling.flow_scheme, params['coupling'], True, 'coupling')
+    if 'flux_type' in params:
+        ft_parent = sol.methods.flux_type.dbns_cases
+        ft_node = getattr(ft_parent, 'flux_type', ft_parent)
+        _choice(ft_node, params['flux_type'], True, 'flux_type')
+    if 'courant_number' in params:
+        _setting(sol.controls.courant_number, float(params['courant_number']), True, 'courant_number')
+    if 'pseudo_time_method' in params:
+        ptm = sol.methods.pseudo_time_method.formulation
+        if hasattr(ptm, 'allowed_values'):
+            _choice(ptm, params['pseudo_time_method'], True, 'pseudo_time_method')
+        else:
+            _setting(ptm, params['pseudo_time_method'], True, 'pseudo_time_method')
     for name, criterion in params['residual_criteria'].items():
         eq = sol.monitor.residual.equations[name]
         _setting(eq.monitor, True, True, f'{name}.monitor')
@@ -307,6 +395,9 @@ def read_controls(session, basis=None):
         node = getattr(sol.controls, name)
         if node.is_active():
             relaxation[name] = node.get_state()
+    cn = getattr(sol.controls, 'courant_number', None)
+    if cn is not None and hasattr(cn, 'is_active') and cn.is_active():
+        relaxation['courant_number'] = cn.get_state()
     if not relaxation:
         raise ValueError('No applicable relaxation controls available')
     criteria = sol.monitor.residual.equations.get_state()
@@ -390,7 +481,8 @@ def check_controls(expected, observed, methods, phase, params, final):
         if observed[key] != value:
             raise ValueError(f'settings_drift:{phase}:{key}: {value!r} -> {observed[key]!r}')
     if final and 'first-order-upwind' in observed['discretization'].values():
-        raise ValueError('first_order_final_not_allowed')
+        bad = sorted(k for k, v in observed['discretization'].items() if v == 'first-order-upwind')
+        raise ValueError(f'first_order_final_not_allowed:{bad}')
 
 
 def apply_stage(session, params):
@@ -406,7 +498,11 @@ def apply_stage(session, params):
     for key, group in [('equations', sol.controls.equations), ('discretization', sol.methods.discretization_scheme)]:
         values = params[key]
         if values:
-            if any(group.get_state().get(name) != value for name, value in values.items()):
+            current = group.get_state()
+            missing = sorted(set(values) - set(current))
+            if missing:
+                raise ValueError(f'unknown_{key}_keys:{missing}:available={sorted(current)}')
+            if any(current.get(name) != value for name, value in values.items()):
                 group.set_state(values)
             observed = group.get_state()
             for name, value in values.items():

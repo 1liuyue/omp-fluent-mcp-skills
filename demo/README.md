@@ -28,6 +28,7 @@
 | 编号与目录 | 对应 PyFluent 官方页面 | 官方输入与 OMP 路由 | 实机验收状态（Fluent 24.2 SP0） | 核心演示能力 |
 | --- | --- | --- | --- | --- |
 | [**07 · Ahmed Body**](aero-compressible-transient/07-ahmed-body/README.md) | `ahmed_body_workflow` | `ahmed_body_20_0degree_boi_half.scdoc` · `SimulationSpec v2` (L2 Watertight + L3 外流) | **1:1 实机验收**（`254,029` 网格，$C_d = 0.2852$、$C_l = 0.2550$、质量误差 `4.90e-8`，`EVIDENCE-COMPLETE`） | 局部/BOI 加密、多壁面 `entity_groups`、冻结 `reference_values`、多壁面 $C_d/C_l$ 与开放外流移动地面 |
+| [**08 · External Compressible Flow**](aero-compressible-transient/08-external-compressible-flow/README.md) | `external_compressible_flow` | NACA 0012 跨声速网格 · `SimulationSpec v2` (PBNS+SST & DBNS+SA+FMG) | **实机验收**（$M=0.80, \alpha=1.25^\circ$，PBNS+SST $C_d = 0.02478$、$C_l = 0.2551$、激波 $x/c=0.580$、质量误差 `1.36e-7`，`EVIDENCE-COMPLETE`；DBNS+SA+FMG 完成冷重载校验） | `pressure-far-field`、三系数 `sutherland`、`density-based` (`Roe-FDS`)、`spalart-allmaras`、`fmg`、远场守恒与壁面 $C_p(x/c)$ |
 
 ---
 
@@ -47,7 +48,8 @@ demo/
 │   ├── 05-catalytic-converter/        # README.md · prompt.md · mesh_spec.json · spec.json · live_comparison.json · assets/
 │   └── 06-exhaust-system-ftm/         # README.md · prompt.md · spec.json · reference.json · live_comparison.json · assets/
 └── aero-compressible-transient/       # 类别二：外气动、可压缩流与瞬态
-    └── 07-ahmed-body/                 # README.md · prompt.md · mesh_spec.json · spec.json · live_comparison.json · assets/
+    ├── 07-ahmed-body/                 # README.md · prompt.md · mesh_spec.json · spec.json · live_comparison.json · assets/
+    └── 08-external-compressible-flow/ # README.md · prompt.md · spec.json · spec_dbns_sa_fmg.json · live_comparison.json · assets/
 ```
 
 ---

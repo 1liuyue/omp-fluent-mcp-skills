@@ -108,11 +108,14 @@ def conservation_metrics(spec: dict, fluxes: dict, *, include_reacting_enthalpy:
     if not zones or set(fluxes) != set(zones) | walls:
         raise ValueError('incomplete_surface_coverage')
     reacting = spec.get('physics', {}).get('reactions') in ('eddy-dissipation', 'finite-rate-eddy-dissipation')
+    has_far_field = any(kind == 'pressure-far-field' for kind in zones.values())
     names = spec['fluid'].get('species', [])
     flows, species = [], {name: [] for name in names}
     for zone, kind in zones.items():
         mass = fluxes[zone]['mass_flow_kg_s']
-        if not is_finite_number(mass) or (mass <= 0 if kind.endswith('inlet') else mass >= 0):
+        if not is_finite_number(mass):
+            raise ValueError(f'invalid_or_reversed_flux:{zone}')
+        if kind != 'pressure-far-field' and (mass <= 0 if kind.endswith('inlet') else mass >= 0):
             raise ValueError(f'invalid_or_reversed_flux:{zone}')
         flows.append(mass)
         if names:
@@ -122,9 +125,31 @@ def conservation_metrics(spec: dict, fluxes: dict, *, include_reacting_enthalpy:
                 raise ValueError(f'invalid_mass_fractions:{zone}')
             for name in names:
                 species[name].append(mass * y[name])
-    incoming = math.fsum(x for x in flows if x > 0)
-    if not incoming:
-        raise ValueError('zero_inlet_mass')
+    if has_far_field:
+        ref = spec.get('reference_values') or {}
+        if all(is_finite_number(ref.get(k)) and float(ref[k]) > 0 for k in ('density_kg_m3', 'velocity_m_s', 'area_m2')):
+            incoming = float(ref['density_kg_m3']) * float(ref['velocity_m_s']) * float(ref['area_m2'])
+        else:
+            # Fallback: ideal-gas freestream rho_inf * U_inf * L_char^(dim-1)
+            ff_bcs = [bc for bc in spec['boundaries'].values() if bc.get('kind') == 'pressure-far-field']
+            ff = ff_bcs[0]
+            p_abs = float(spec['physics']['operating_pressure_pa']) + float(ff['gauge_pressure_pa'])
+            t_inf = float(ff['temperature_k'])
+            mw = float(spec['fluid'].get('molecular_weight_kg_kmol', 28.966))
+            r_spec = 8314.462618 / mw
+            cp = float(spec['fluid'].get('specific_heat_j_kg_k', 1006.43))
+            gamma = cp / (cp - r_spec) if cp > r_spec else 1.4
+            rho_inf = p_abs / (r_spec * t_inf)
+            u_inf = float(ff['mach_number']) * math.sqrt(gamma * r_spec * t_inf)
+            l_char = float(spec.get('operating_point', {}).get('characteristic_length_m', 1.0))
+            dim = int(spec.get('source', {}).get('dimension', 3))
+            incoming = rho_inf * u_inf * (l_char ** max(1, dim - 1))
+        if not is_finite_number(incoming) or incoming <= 0:
+            raise ValueError('zero_far_field_reference_flux')
+    else:
+        incoming = math.fsum(x for x in flows if x > 0)
+        if not incoming:
+            raise ValueError('zero_inlet_mass')
     result = {'mass_balance_rel_err': abs(math.fsum(flows)) / incoming}
     if not reacting:
         for name, values in species.items():

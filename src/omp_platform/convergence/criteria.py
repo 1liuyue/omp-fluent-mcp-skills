@@ -8,7 +8,9 @@ def equations(dimension, turbulence, energy, species=()):
     names = ['continuity', 'x-velocity', 'y-velocity']
     if dimension == 3:
         names.append('z-velocity')
-    if turbulence != 'laminar':
+    if turbulence == 'spalart-allmaras':
+        names.append('nut')
+    elif turbulence != 'laminar':
         names.extend(('k', 'omega' if turbulence == 'sst-k-omega' else 'epsilon'))
     if energy:
         names.append('energy')

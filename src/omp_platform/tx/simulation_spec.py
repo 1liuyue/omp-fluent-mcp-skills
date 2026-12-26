@@ -90,9 +90,9 @@ class Source(_Strict):
 class Physics(_Strict):
     time_mode: Literal['steady', 'transient']
     transient_formulation: Literal['first-order-implicit', 'second-order-implicit'] | None = None
-    solver: Literal['pressure-based']
+    solver: Literal['pressure-based', 'density-based-implicit', 'density-based-explicit']
     two_dim_space: Literal['planar', 'axisymmetric'] | None = None
-    turbulence: Literal['laminar', 'sst-k-omega', 'k-epsilon-realizable']
+    turbulence: Literal['laminar', 'sst-k-omega', 'k-epsilon-realizable', 'spalart-allmaras']
     turbulent_schmidt: float | None = Field(default=None, gt=0)
     enhanced_wall: Literal[True] | None = None
     energy: bool
@@ -104,6 +104,8 @@ class Physics(_Strict):
     def check_physics_modes(self) -> Self:
         if self.transient_formulation is not None and self.time_mode != 'transient':
             raise ValueError('transient_formulation requires time_mode="transient"')
+        if self.solver.startswith('density-based') and not self.compressible:
+            raise ValueError('density-based solver requires compressible=true')
         if self.compressible and not self.energy:
             raise ValueError('compressible ideal-gas flow requires energy=true')
         if self.compressible and self.operating_pressure_pa is None:
@@ -111,12 +113,21 @@ class Physics(_Strict):
         return self
 
 
+class SutherlandViscosity(_Strict):
+    option: Literal['three-coefficient-method'] = 'three-coefficient-method'
+    reference_viscosity_pa_s: float = Field(default=1.716e-5, gt=0)
+    reference_temperature_k: float = Field(default=273.11, gt=0)
+    effective_temperature_k: float = Field(default=110.56, gt=0)
+
+
 class Material(_Strict):
     name: str = Field(min_length=1)
     density_law: Literal['constant', 'ideal-gas'] = 'constant'
     density_kg_m3: float | None = Field(default=None, gt=0)
     molecular_weight_kg_kmol: float | None = Field(default=None, gt=0)
-    viscosity_pa_s: float = Field(gt=0)
+    viscosity_law: Literal['constant', 'sutherland'] = 'constant'
+    viscosity_pa_s: float | None = Field(default=None, gt=0)
+    sutherland: SutherlandViscosity | None = None
     specific_heat_j_kg_k: float | None = Field(default=None, gt=0)
     thermal_conductivity_w_m_k: float | None = Field(default=None, gt=0)
 
@@ -124,6 +135,14 @@ class Material(_Strict):
     def check_density_law(self) -> Self:
         if self.density_law == 'constant' and self.density_kg_m3 is None:
             raise ValueError('constant density material requires density_kg_m3')
+        if self.viscosity_law == 'constant':
+            if self.viscosity_pa_s is None:
+                raise ValueError('constant viscosity material requires viscosity_pa_s')
+            if self.sutherland is not None:
+                raise ValueError('sutherland parameters require viscosity_law="sutherland"')
+        else:
+            if self.sutherland is None:
+                self.sutherland = SutherlandViscosity()
         return self
 
 
@@ -202,12 +221,15 @@ class Stage(_Strict):
 
 
 class Solution(_Strict):
-    initialization: Literal['standard', 'hybrid', 'resume']
+    initialization: Literal['standard', 'hybrid', 'resume', 'fmg']
     stages: list[Stage] = Field(min_length=1)
     residual_criteria: dict[str, float] = Field(default_factory=dict)
     residual_scaling: Literal['global', 'local', 'unscaled'] = 'global'
     normalize_residuals: bool = False
     coupling: Literal['SIMPLE', 'SIMPLEC', 'Coupled'] | None = None
+    flux_type: Literal['Roe-FDS', 'AUSM'] | None = None
+    courant_number: float | None = Field(default=None, gt=0)
+    pseudo_time_method: Literal['off', 'global-time-step', 'local-time-step'] | None = None
     initial_relaxation: dict[Literal['urf_pressure', 'urf_momentum'], float] | None = None
 
     @model_validator(mode='after')
@@ -220,7 +242,16 @@ class Solution(_Strict):
 
 
 class Boundary(_Strict):
-    kind: Literal['velocity-inlet', 'mass-flow-inlet', 'pressure-inlet', 'pressure-outlet', 'wall', 'symmetry', 'axis']
+    kind: Literal[
+        'velocity-inlet',
+        'mass-flow-inlet',
+        'pressure-inlet',
+        'pressure-outlet',
+        'pressure-far-field',
+        'wall',
+        'symmetry',
+        'axis',
+    ]
     zone: str = Field(min_length=1)
     zone_id: int | None = Field(default=None, gt=0)
     convert_from_kind: Literal['symmetry'] | None = None
@@ -228,6 +259,9 @@ class Boundary(_Strict):
     total_pressure: Quantity | None = None
     supersonic_initial_gauge_pressure: Quantity | None = None
     velocity_m_s: float | None = Field(default=None, gt=0)
+    mach_number: float | None = Field(default=None, gt=0)
+    flow_direction: list[float] | None = Field(default=None, min_length=2, max_length=3)
+    angle_of_attack_deg: float | None = None
     inlet_method: Literal['normal-velocity', 'normal-mass-flow-rate'] | None = None
     reference_frame: Literal['absolute'] | None = None
     mass_flow_kg_s: float | None = Field(default=None, gt=0)
@@ -280,9 +314,23 @@ class Boundary(_Strict):
             raise ValueError('reference_frame is only supported for inlets')
         for key, kind in (('velocity_m_s', 'velocity-inlet'), ('mass_flow_kg_s', 'mass-flow-inlet'),
                           ('total_pressure', 'pressure-inlet'), ('supersonic_initial_gauge_pressure', 'pressure-inlet'),
-                          ('gauge_pressure', 'pressure-outlet'), ('heat_flux_w_m2', 'wall')):
+                          ('mach_number', 'pressure-far-field'), ('flow_direction', 'pressure-far-field'),
+                          ('angle_of_attack_deg', 'pressure-far-field'), ('heat_flux_w_m2', 'wall')):
             if getattr(self, key) is not None and self.kind != kind:
                 raise ValueError(f'{key} requires {kind}')
+        if self.gauge_pressure is not None and self.kind not in ('pressure-outlet', 'pressure-far-field'):
+            raise ValueError('gauge_pressure requires pressure-outlet or pressure-far-field')
+        if self.flow_direction is not None and self.angle_of_attack_deg is not None:
+            raise ValueError('specify either flow_direction or angle_of_attack_deg, not both')
+        if self.flow_direction is not None:
+            if not all(math.isfinite(float(v)) for v in self.flow_direction):
+                raise ValueError('flow_direction must contain finite numbers')
+            norm = math.sqrt(sum(float(v) * float(v) for v in self.flow_direction))
+            if not math.isfinite(norm) or norm <= 0.0:
+                raise ValueError('flow_direction must be a non-zero vector')
+            self.flow_direction = [float(v) / norm for v in self.flow_direction]
+        if self.angle_of_attack_deg is not None and not math.isfinite(float(self.angle_of_attack_deg)):
+            raise ValueError('angle_of_attack_deg must be finite')
         return self
 
     def si(self, path: str) -> dict:
@@ -597,6 +645,12 @@ class SimulationSpec(_Strict):
             raise ValueError('isothermal mixture requires distinct species and a species balance tolerance')
         if self.physics.compressible and fluid.density_law != 'ideal-gas':
             raise ValueError('compressible flow requires fluid density_law="ideal-gas"')
+        if not mixture and fluid.viscosity_law == 'sutherland' and not self.physics.energy:
+            raise ValueError('sutherland viscosity requires energy=true')
+        if self.solution and self.solution.flux_type is not None and not self.physics.solver.startswith('density-based'):
+            raise ValueError('solution.flux_type requires a density-based solver')
+        if self.solution and self.physics.solver.startswith('density-based') and self.solution.coupling is not None:
+            raise ValueError('density-based solver does not use pressure-velocity coupling')
         physics_dict = self.physics.model_dump(exclude_none=True)
         if not self.physics.compressible:
             physics_dict.pop('compressible', None)
@@ -623,6 +677,11 @@ class SimulationSpec(_Strict):
                     raise ValueError('final stage must restore second-order discretization for k and epsilon')
                 final_disc.setdefault('k', 'second-order-upwind')
                 final_disc.setdefault('epsilon', 'second-order-upwind')
+            elif self.physics.turbulence == 'spalart-allmaras':
+                final_disc = solution['stages'][-1].setdefault('discretization', {})
+                if final_disc.get('nut') == 'first-order-upwind':
+                    raise ValueError('final stage must restore second-order discretization for nut')
+                final_disc.setdefault('nut', 'second-order-upwind')
             criteria, sources = residual_plan(
                 names, self.solution.residual_criteria,
                 [s.monitor.residual_limits for s in self.solution.stages if s.monitor],
@@ -674,6 +733,9 @@ class SimulationSpec(_Strict):
                 and not any((b.heat_flux_w_m2 or (b.kind == 'wall' and b.temperature_k is not None)) for b in self.boundaries.values())):
             raise ValueError('adiabatic balance requires energy_reference_w or an absolute-only tolerance in W')
         zones, ids, conditions, bindings = set(), set(), {}, {}
+        has_far_field = any(bc.kind == 'pressure-far-field' for bc in self.boundaries.values())
+        if has_far_field and (not self.physics.compressible or fluid.density_law != 'ideal-gas' or not self.physics.energy):
+            raise ValueError('pressure-far-field requires compressible=true, density_law="ideal-gas" and energy=true')
         for role, bc in self.boundaries.items():
             if bc.kind == 'axis' and not axisymmetric:
                 raise ValueError(f'boundaries.{role}: axis boundary requires 2D axisymmetric physics')
@@ -688,22 +750,38 @@ class SimulationSpec(_Strict):
                         or not math.isclose(math.fsum(y.values()), 1., rel_tol=0., abs_tol=1e-9)):
                     raise ValueError(f'boundaries.{role}: named species fractions must close to unity')
             turbulent = flow and self.physics.turbulence != 'laminar'
+            is_sa = self.physics.turbulence == 'spalart-allmaras'
             has_turb_len = bc.viscosity_ratio is not None or bc.hydraulic_diameter_m is not None
-            if (bc.turbulence_intensity is None) != (not has_turb_len) or (
+            if is_sa and turbulent:
+                if not has_turb_len and bc.turbulence_intensity is not None:
+                    raise ValueError(f'boundaries.{role}: invalid turbulence parameter pair')
+            elif (bc.turbulence_intensity is None) != (not has_turb_len) or (
                     not turbulent and bc.turbulence_intensity is not None):
                 raise ValueError(f'boundaries.{role}: invalid turbulence parameter pair')
             if bc.temperature_k is not None and not ((flow or bc.kind == 'wall') and self.physics.energy):
                 raise ValueError(f'boundaries.{role}: temperature requires a thermal flow port or wall')
+            if bc.flow_direction is not None and len(bc.flow_direction) != self.source.dimension:
+                raise ValueError(f'boundaries.{role}.flow_direction: length must match source.dimension')
             if self.solution:
                 if self.physics.energy and ((flow and bc.temperature_k is None) or
                                             (bc.kind == 'wall' and bc.heat_flux_w_m2 is None and bc.temperature_k is None)):
                     raise ValueError(f'boundaries.{role}: explicit inlet/backflow temperature or wall thermal condition required')
                 key = {'velocity-inlet': 'velocity_m_s', 'mass-flow-inlet': 'mass_flow_kg_s',
-                       'pressure-inlet': 'total_pressure', 'pressure-outlet': 'gauge_pressure'}.get(bc.kind)
+                       'pressure-inlet': 'total_pressure', 'pressure-outlet': 'gauge_pressure',
+                       'pressure-far-field': 'mach_number'}.get(bc.kind)
                 if key and getattr(bc, key) is None:
                     raise ValueError(f'boundaries.{role}.{key} required')
-                if turbulent and bc.turbulence_intensity is None:
-                    raise ValueError(f'boundaries.{role}: turbulence intensity and length/viscosity scale required')
+                if bc.kind == 'pressure-far-field':
+                    if bc.gauge_pressure is None:
+                        raise ValueError(f'boundaries.{role}.gauge_pressure required')
+                    if bc.flow_direction is None and bc.angle_of_attack_deg is None:
+                        raise ValueError(f'boundaries.{role}: pressure-far-field requires flow_direction or angle_of_attack_deg')
+                if turbulent:
+                    if is_sa:
+                        if bc.viscosity_ratio is None:
+                            raise ValueError(f'boundaries.{role}: spalart-allmaras requires viscosity_ratio')
+                    elif bc.turbulence_intensity is None:
+                        raise ValueError(f'boundaries.{role}: turbulence intensity and length/viscosity scale required')
             zones.add(bc.zone)
             ids.add(bc.zone_id)
             if bc.heat_flux_w_m2 is not None and not self.physics.energy:
@@ -712,7 +790,14 @@ class SimulationSpec(_Strict):
                 raise ValueError(f'boundaries.{role}.wall_velocity_m_s: length must match source.dimension')
             if bc.shear_stress_pa is not None and len(bc.shear_stress_pa) != self.source.dimension:
                 raise ValueError(f'boundaries.{role}.shear_stress_pa: length must match source.dimension')
-            conditions[role] = bc.si(f'boundaries.{role}')
+            cond = bc.si(f'boundaries.{role}')
+            if bc.kind == 'pressure-far-field' and bc.angle_of_attack_deg is not None:
+                rad = math.radians(float(bc.angle_of_attack_deg))
+                if self.source.dimension == 2:
+                    cond['flow_direction'] = [math.cos(rad), math.sin(rad)]
+                else:
+                    cond['flow_direction'] = [math.cos(rad), 0.0, math.sin(rad)]
+            conditions[role] = cond
             bindings[role] = {'zone': bc.zone, 'zone_id': bc.zone_id}
         resolved_groups = resolve_entity_groups(
             self.entity_groups,
@@ -734,6 +819,8 @@ class SimulationSpec(_Strict):
         fluid_dump = fluid.model_dump(exclude_none=True)
         if not mixture and fluid_dump.get('density_law') == 'constant':
             fluid_dump.pop('density_law', None)
+        if not mixture and fluid_dump.get('viscosity_law') == 'constant':
+            fluid_dump.pop('viscosity_law', None)
         return {'schema_version': 2, 'source': source, 'bindings': bindings, 'boundaries': conditions,
                 'regions': self.regions, 'physics': physics_dict,
                 'solution': solution,

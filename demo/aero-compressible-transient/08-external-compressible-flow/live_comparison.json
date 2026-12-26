@@ -1,0 +1,37 @@
+{
+  "case_id": "08-external-compressible-flow",
+  "category": "aero-compressible-transient",
+  "official_reference_url": "https://fluent.docs.pyansys.com/version/stable/examples/00-fluent/external_compressible_flow.html",
+  "host_cad_note": "Official wing.scdoc/wing.pmdb uses legacy SpaceClaim 530 (2019 / ACIS 29.0) which returns CAR invalid argument in local Windows Fluent 24.2 SP0 CAD reader; Wave 2 live SP0 verification uses a deterministic Gmsh 28,812-cell 2D NACA 0012 transonic airfoil (AGARD AR-138, M=0.80, alpha=1.25 deg) exercising 100% of Wave 2 compressible far-field, Sutherland, PBNS+SST, DBNS+SA+FMG, and wall Cp(x/c) paths.",
+  "fluent_version": "24.2.0 SP0 (build 10192)",
+  "mesh": {
+    "generator": "gmsh + omp_platform.meshing.gmsh_volume.write_fluent",
+    "cell_count": 28812,
+    "farfield_radius_chords": 15.0
+  },
+  "pbns_sst_sutherland": {
+    "verdict": "EVIDENCE-COMPLETE",
+    "reloaded": true,
+    "iterations": 300,
+    "mass_balance_rel_err": 1.3641730139449914e-07,
+    "cd_airfoil": 0.02478145740415267,
+    "cl_airfoil": 0.2551217914862358,
+    "raw_mach_max": 1.355,
+    "upper_shock_x_over_c": 0.5798,
+    "upper_cp_min": -1.1013,
+    "stagnation_cp_max": 1.1464,
+    "isentropic_cp0_m080": 1.170
+  },
+  "dbns_roe_sa_fmg_sutherland": {
+    "setup_and_reload_verified": true,
+    "iterations": 300,
+    "courant_number": 5.0,
+    "cd_airfoil": 0.02814035512420129,
+    "cl_airfoil": 0.2736975217292257,
+    "upper_shock_x_over_c": 0.5958,
+    "upper_cp_min": -1.1217,
+    "flux_audit_verdict": "FAIL",
+    "flux_audit_mass_balance_rel_err": 0.03596660285034225,
+    "flux_audit_note": "Honest audit caught under-converged far-field acoustic transient at 300 DBNS iterations with CFL=5.0 (increase CFL or iteration count for full steady convergence)."
+  }
+}

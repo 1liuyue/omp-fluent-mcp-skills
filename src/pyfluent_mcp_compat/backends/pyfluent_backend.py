@@ -738,6 +738,13 @@ class PyFluentBackend:
             init_obj.hybrid_initialize()
         elif m == "standard":
             init_obj.standard_initialize()
+        elif m == "fmg":
+            init_obj.hybrid_initialize()
+            fmg_node = getattr(init_obj, "fmg", None)
+            if fmg_node is not None and hasattr(fmg_node, "fmg_initialize"):
+                fmg_node.fmg_initialize()
+            else:
+                init_obj.fmg_initialize()
         else:
             raise ValueError(f"Unsupported initialization method: {method!r}")
         return {"initialized": True, "method": m}
