@@ -307,13 +307,22 @@ def apply_stage(session, params, *, settings=None, methods=None):
                 _same(name, value, observed[name])
 
 
-def run_stage(session, params, output: Path, *, collect=True):
-    sol = session.settings.solution
+@contextmanager
+def iteration_transcript(session, output: Path):
+    """Close the solver-owned file before reading the last row of a batch."""
     # Only the new iteration window, without connection details or launch banner.
     if output.exists():
         raise ValueError('Refusing to overwrite existing transcript')
-    session.transcript.start(file_name=str(output), write_to_stdout=False)
+    session.settings.file.start_transcript(file_name=str(output))
     try:
+        yield
+    finally:
+        session.settings.file.stop_transcript()
+
+
+def run_stage(session, params, output: Path, *, collect=True):
+    sol = session.settings.solution
+    with iteration_transcript(session, output):
         if params.get('time_step_s') is not None and params.get('num_time_steps') is not None:
             sol.run_calculation.transient_controls.time_step_size.set_state(float(params['time_step_s']))
             sol.run_calculation.dual_time_iterate(
@@ -324,8 +333,6 @@ def run_stage(session, params, output: Path, *, collect=True):
             sol.run_calculation.iterate(iter_count=params['iterations'])
         if not session.application_runtime.is_solution_data_available():
             raise ValueError('Solver produced no solution data')
-    finally:
-        session.transcript.stop()
     if collect:
         return stage_result(output, params['iterations'])
 

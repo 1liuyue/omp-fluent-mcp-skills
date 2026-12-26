@@ -12,6 +12,7 @@ from omp_platform.tx.simulation_spec import normalize_project
 from pyfluent_mcp_compat.backends.transient_runner import _checkpoint_batches, _inventory, _storage_rate
 from pyfluent_mcp_compat.backends.measurements import configure_measurements, evaluate_measurements
 from pyfluent_mcp_compat.backends.shared_expressions import boundary_value
+from pyfluent_mcp_compat.universal import _fluid_inventory_check
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -144,8 +145,16 @@ class TransientVerification(unittest.TestCase):
     def test_storage_cannot_be_inferred_from_boundary_flux(self):
         settings = {"regions": ["gas"], "physics": {"energy": True}}
         values = iter([2., 10., 3., 14., 5., 22.])
-        reduction = SimpleNamespace(volume_integral=lambda **kwargs: next(values))
-        session = SimpleNamespace(fields=SimpleNamespace(reduction=reduction))
+        zone = object()
+
+        def reduce_field(*, expression, locations):
+            self.assertEqual(locations, [zone])
+            self.assertIn(expression, ("Density", "Density * SpecificTotalEnthalpy - AbsolutePressure"))
+            return next(values)
+
+        reduction = SimpleNamespace(volume_integral=reduce_field)
+        setup = SimpleNamespace(cell_zone_conditions=SimpleNamespace(fluid={"gas": zone}))
+        session = SimpleNamespace(fields=SimpleNamespace(reduction=reduction), settings=SimpleNamespace(setup=setup))
         rows = [dict(step_count=1, time_step_s=.5, inventory=_inventory(session, settings)) for _ in range(3)]
         first = _storage_rate(rows, "first-order-implicit")
         second = _storage_rate(rows, "second-order-implicit")
@@ -160,3 +169,28 @@ class TransientVerification(unittest.TestCase):
         reduction.volume_integral = lambda **kwargs: math.nan
         with self.assertRaisesRegex(ValueError, "invalid_inventory"):
             _inventory(session, settings)
+
+    def test_inventory_probe_cross_checks_total_energy_on_the_fluid_only(self):
+        fluid = Collection(gas=object())
+        setup = SimpleNamespace(cell_zone_conditions=SimpleNamespace(fluid=fluid),
+                                models=SimpleNamespace(energy=SimpleNamespace(enabled=Value(True))))
+        fields = {"Density": 2., "Density * SpecificTotalEnthalpy": 10., "AbsolutePressure": 4.,
+                  "Density * SpecificTotalEnthalpy - AbsolutePressure": 6., "1": 1.5}
+        calls = []
+
+        def integral(*, expression, locations):
+            calls.append(locations)
+            return fields[expression]
+
+        session = SimpleNamespace(settings=SimpleNamespace(setup=setup),
+                                  fields=SimpleNamespace(reduction=SimpleNamespace(volume_integral=integral)))
+        result = _fluid_inventory_check(session)
+        self.assertEqual(result["status"], "ok")
+        self.assertEqual(result["inventory"]["energy_j"], 6.)
+        self.assertEqual(calls, [[fluid["gas"]]] * 5)
+        fields["AbsolutePressure"] = 3.
+        self.assertEqual(_fluid_inventory_check(session)["status"], "unavailable")
+        del fields["AbsolutePressure"]
+        self.assertEqual(_fluid_inventory_check(session)["status"], "unavailable")
+        setup.models.energy.enabled = Value(False)
+        self.assertEqual(_fluid_inventory_check(session)["inventory"], {"mass_kg": 2., "volume_m3": 1.5})

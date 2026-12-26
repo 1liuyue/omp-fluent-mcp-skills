@@ -1,6 +1,7 @@
 """Dedicated transient dual-time-stepping batch runner with time_history.jsonl, CFL check, and FFT."""
 from __future__ import annotations
 
+from contextlib import ExitStack
 import json
 import math
 from pathlib import Path
@@ -17,7 +18,7 @@ from omp_platform.post.trn_parser import parse_transient_trn
 from omp_platform.store import sha256_file, utc_now
 
 from .measurements import evaluate_measurements
-from .steady import surface_fluxes, verify_settings
+from .steady import iteration_transcript, surface_reports, verify_settings
 
 
 def _checkpoint_batches(total_steps: int, batch_steps: int) -> set[int]:
@@ -41,27 +42,39 @@ def _read_flow_time(session: Any, parsed: dict[str, Any]) -> float:
     raise ValueError("missing_transient_flow_time")
 
 
-def _inventory(session, settings):
+def _inventory(session, settings, *, cross_check=False):
     """Obtain independent SI inventories on the fixed fluid domain."""
     zones = settings.get("regions")
     if not zones:
         return {"unavailable": "missing_fluid_zones"}
+    # PyFluent validates string locations against the top-level cell-zone
+    # groups. Pass the actual fluid children so a zone name cannot be
+    # mistaken for a group or a boundary with the same name.
+    try:
+        fluid = session.settings.setup.cell_zone_conditions.fluid
+        locations = [fluid[zone] for zone in zones]
+    except Exception as exc:
+        return {"unavailable": "fluid_zone_lookup:" + type(exc).__name__}
     values = {}
     fields = {"mass_kg": "Density"}
     if settings["physics"]["energy"]:
         # rho*E = rho*H_total - p_abs, for a stationary control volume.
-        fields["energy_j"] = "Density * TotalEnthalpy - AbsolutePressure"
+        fields["energy_j"] = "Density * SpecificTotalEnthalpy - AbsolutePressure"
+        if cross_check:
+            fields.update(enthalpy_j="Density * SpecificTotalEnthalpy", pressure_volume_j="AbsolutePressure")
+    if cross_check:
+        fields["volume_m3"] = "1"
     for field, expression in fields.items():
         try:
-            raw = session.fields.reduction.volume_integral(expression=expression, locations=zones)
+            raw = session.fields.reduction.volume_integral(expression=expression, locations=locations)
         except Exception as exc:
             # Some hosts do not expose every reduction or field. Preserve UNKNOWN.
             values[field + "_unavailable"] = type(exc).__name__
             continue
         if isinstance(raw, bool) or not isinstance(raw, (int, float)) or not math.isfinite(raw):
             raise ValueError(f"invalid_inventory:{field}")
-        if field == "mass_kg" and raw <= 0:
-            raise ValueError("nonpositive_domain_mass")
+        if field in ("mass_kg", "volume_m3") and raw <= 0:
+            raise ValueError(f"nonpositive_inventory:{field}")
         values[field] = float(raw)
     return values
 
@@ -178,6 +191,7 @@ def run_transient_stage(
 
     sol = session.settings.solution
     start_time = _read_flow_time(session, {})
+    initial_inventory = _inventory(session, settings)
     previous_time = start_time
     previous_step = None
     actual_iterations = 0
@@ -192,124 +206,124 @@ def run_transient_stage(
 
     if history_path.exists() and not any(st.get("mode") == "transient" for st in stages):
         raise ValueError("existing_transient_history")
-    while remaining > 0:
-        guard()
-        chunk = min(remaining, batch_steps)
-        batch_idx = len(batch_rows) + 1
-        transcript = batch_dir / f"transient-stage-{index}-batch-{batch_idx}.trn"
-        if transcript.exists():
-            raise ValueError(f"Refusing to overwrite existing transient transcript: {transcript}")
+    # Native report setup is expensive. Remove temporary definitions before
+    # every Case/Data export, including when a stage is interrupted.
+    with ExitStack() as reports:
+        sample_fluxes = None
+        while remaining > 0:
+            guard()
+            chunk = min(remaining, batch_steps)
+            batch_idx = len(batch_rows) + 1
+            transcript = batch_dir / f"transient-stage-{index}-batch-{batch_idx}.trn"
+            start_mono = time.monotonic()
+            with iteration_transcript(session, transcript):
+                sol.run_calculation.transient_controls.time_step_size.set_state(dt)
+                sol.run_calculation.dual_time_iterate(
+                    time_step_count=chunk,
+                    max_iter_per_step=max_iter_per_step,
+                )
+                if not session.application_runtime.is_solution_data_available():
+                    raise ValueError("Solver produced no transient solution data")
+            elapsed_s = time.monotonic() - start_mono
 
-        start_mono = time.monotonic()
-        # The streaming client's stop() unregisters its callback before queued
-        # output has drained. Close a solver-owned file before parsing the batch.
-        session.settings.file.start_transcript(file_name=str(transcript))
-        try:
-            sol.run_calculation.transient_controls.time_step_size.set_state(dt)
-            sol.run_calculation.dual_time_iterate(
-                time_step_count=chunk,
-                max_iter_per_step=max_iter_per_step,
-            )
-            if not session.application_runtime.is_solution_data_available():
-                raise ValueError("Solver produced no transient solution data")
-        finally:
-            session.settings.file.stop_transcript()
-        elapsed_s = time.monotonic() - start_mono
+            parsed = parse_transient_trn(transcript, max_iter_per_step=max_iter_per_step)
+            if parsed["fatal_signals"]:
+                if "negative_cell_volume" in parsed["fatal_signals"]:
+                    raise ValueError("negative_cell_volume")
+                if "license_lost" in parsed["fatal_signals"]:
+                    raise ValueError("license_lost")
+                raise ValueError("divergence")
+            if parsed["non_finite_row_count"] > 0:
+                raise ValueError("nan_or_inf")
+            if parsed["divergence_flags"]:
+                raise ValueError("divergence")
+            if parsed["time_step_count"] != chunk:
+                raise ValueError("transient_step_count_mismatch")
+            for step in parsed["steps"]:
+                if step["flow_time_s"] is None:
+                    raise ValueError("incomplete_transient_transcript")
+                if not 0 < step["inner_iterations"] <= max_iter_per_step:
+                    raise ValueError("invalid_transient_inner_iterations")
+                actual_iterations += step["inner_iterations"]
+                if previous_step is not None and step["step_index"] != previous_step + 1:
+                    raise ValueError("transient_step_index_mismatch")
+                previous_step = step["step_index"]
+                t = step["flow_time_s"]
+                if t is None or t <= previous_time or not math.isclose(t, previous_time + dt, rel_tol=1e-5, abs_tol=dt * 1e-5):
+                    raise ValueError("transient_flow_time_mismatch")
+                previous_time = t
 
-        parsed = parse_transient_trn(transcript, max_iter_per_step=max_iter_per_step)
-        if parsed["fatal_signals"]:
-            if "negative_cell_volume" in parsed["fatal_signals"]:
-                raise ValueError("negative_cell_volume")
-            if "license_lost" in parsed["fatal_signals"]:
-                raise ValueError("license_lost")
-            raise ValueError("divergence")
-        if parsed["non_finite_row_count"] > 0:
-            raise ValueError("nan_or_inf")
-        if parsed["divergence_flags"]:
-            raise ValueError("divergence")
-        if parsed["time_step_count"] != chunk:
-            raise ValueError("transient_step_count_mismatch")
-        for step in parsed["steps"]:
-            if step["flow_time_s"] is None:
-                raise ValueError("incomplete_transient_transcript")
-            if not 0 < step["inner_iterations"] <= max_iter_per_step:
-                raise ValueError("invalid_transient_inner_iterations")
-            actual_iterations += step["inner_iterations"]
-            if previous_step is not None and step["step_index"] != previous_step + 1:
-                raise ValueError("transient_step_index_mismatch")
-            previous_step = step["step_index"]
-            t = step["flow_time_s"]
-            if t is None or t <= previous_time or not math.isclose(t, previous_time + dt, rel_tol=1e-5, abs_tol=dt * 1e-5):
-                raise ValueError("transient_flow_time_mismatch")
-            previous_time = t
+            flow_time_s = _read_flow_time(session, {})
+            expected_time = start_time + (completed_steps + chunk) * dt
+            if not math.isclose(flow_time_s, expected_time, rel_tol=1e-9, abs_tol=dt * 1e-6):
+                raise ValueError("transient_solver_time_mismatch")
+            if parsed["last_coupled_residuals"] is not None:
+                last_residuals = parsed["last_coupled_residuals"]
+            if not parsed["all_steps_converged"]:
+                all_steps_converged = False
+            if parsed["pathology_warnings"]:
+                pathology.append(parsed["pathology_warnings"])
 
-        flow_time_s = _read_flow_time(session, {})
-        expected_time = start_time + (completed_steps + chunk) * dt
-        if not math.isclose(flow_time_s, expected_time, rel_tol=1e-9, abs_tol=dt * 1e-6):
-            raise ValueError("transient_solver_time_mismatch")
-        if parsed["last_coupled_residuals"] is not None:
-            last_residuals = parsed["last_coupled_residuals"]
-        if not parsed["all_steps_converged"]:
-            all_steps_converged = False
-        if parsed["pathology_warnings"]:
-            pathology.append(parsed["pathology_warnings"])
+            if sample_fluxes is None:
+                sample_fluxes = reports.enter_context(surface_reports(session, settings))
+            fluxes = sample_fluxes()
+            meas_vals: dict[str, Any] = {}
+            if settings.get("measurements"):
+                meas_vals = evaluate_measurements(session, settings["measurements"])
+            scalar_metrics = _extract_scalar_metrics(fluxes, meas_vals)
 
-        fluxes = surface_fluxes(session, settings)
-        meas_vals: dict[str, Any] = {}
-        if settings.get("measurements"):
-            meas_vals = evaluate_measurements(session, settings["measurements"])
-        scalar_metrics = _extract_scalar_metrics(fluxes, meas_vals)
+            completed_steps += chunk
+            remaining -= chunk
 
-        completed_steps += chunk
-        remaining -= chunk
-
-        sample = TransientSample(
-            time_s=flow_time_s,
-            inner_converged=bool(parsed["all_steps_converged"]),
-            metrics=scalar_metrics,
-        )
-        samples.append(sample)
-        if window is not None:
-            window.observe(
+            sample = TransientSample(
                 time_s=flow_time_s,
-                inner_converged=sample.inner_converged,
+                inner_converged=bool(parsed["all_steps_converged"]),
                 metrics=scalar_metrics,
             )
+            samples.append(sample)
+            if window is not None:
+                window.observe(
+                    time_s=flow_time_s,
+                    inner_converged=sample.inner_converged,
+                    metrics=scalar_metrics,
+                )
 
-        record = {
-            "stage": index,
-            "batch": batch_idx,
-            "decision": "continue" if remaining else "time_steps_completed",
-            "inventory": _inventory(session, settings),
-            "fluxes": fluxes,
-            "inner_iterations": parsed["residual_row_count"],
-            "repeated_initial_rows": parsed["repeated_initial_rows"],
-            "step_count": chunk,
-            "steps_parsed": parsed["time_step_count"],
-            "total_steps_completed": completed_steps,
-            "remaining_steps": remaining,
-            "time_step_s": dt,
-            "flow_time_s": flow_time_s,
-            "all_inner_converged": bool(parsed["all_steps_converged"]),
-            "unconverged_steps": parsed["unconverged_steps"],
-            "last_residuals": parsed["last_coupled_residuals"],
-            "measurements": meas_vals,
-            "metrics": scalar_metrics,
-            "batch_elapsed_s": elapsed_s,
-            "transcript": transcript.relative_to(base_dir).as_posix(),
-            "transcript_sha256": sha256_file(transcript),
-            "utc": utc_now(),
-        }
-        with history_path.open("a", encoding="utf-8") as fh:
-            fh.write(json.dumps(record, allow_nan=False) + "\n")
-        batch_rows.append(record)
+            record = {
+                "stage": index,
+                "batch": batch_idx,
+                "decision": "continue" if remaining else "time_steps_completed",
+                "inventory": _inventory(session, settings),
+                "fluxes": fluxes,
+                "inner_iterations": parsed["residual_row_count"],
+                "repeated_initial_rows": parsed["repeated_initial_rows"],
+                "step_count": chunk,
+                "steps_parsed": parsed["time_step_count"],
+                "total_steps_completed": completed_steps,
+                "remaining_steps": remaining,
+                "time_step_s": dt,
+                "flow_time_s": flow_time_s,
+                "all_inner_converged": bool(parsed["all_steps_converged"]),
+                "unconverged_steps": parsed["unconverged_steps"],
+                "last_residuals": parsed["last_coupled_residuals"],
+                "measurements": meas_vals,
+                "metrics": scalar_metrics,
+                "batch_elapsed_s": elapsed_s,
+                "transcript": transcript.relative_to(base_dir).as_posix(),
+                "transcript_sha256": sha256_file(transcript),
+                "utc": utc_now(),
+            }
+            with history_path.open("a", encoding="utf-8") as fh:
+                fh.write(json.dumps(record, allow_nan=False) + "\n")
+            batch_rows.append(record)
 
-        if hasattr(guard, "publish") and callable(guard.publish):
-            guard.publish(record)
+            if hasattr(guard, "publish") and callable(guard.publish):
+                guard.publish(record)
 
-        if remaining > 0 and not journal and batch_idx in checkpoint_batches:
-            guard()
-            backend.checkpoint(f"{tx_tag}-transient-s{index}-b{batch_idx}")
+            if remaining > 0 and not journal and batch_idx in checkpoint_batches:
+                guard()
+                reports.close()
+                sample_fluxes = None
+                backend.checkpoint(f"{tx_tag}-transient-s{index}-b{batch_idx}")
 
     verify_settings(session, settings, methods, f"stage_{index}_end", final=final)
 
@@ -354,6 +368,7 @@ def run_transient_stage(
         "steps_completed": completed_steps,
         "completed": actual_iterations,
         "flow_time_start_s": start_time,
+        "initial_inventory": initial_inventory,
         "flow_time_end_s": batch_rows[-1]["flow_time_s"] if batch_rows else None,
         "all_steps_converged": all_steps_converged,
         "last": last_residuals,

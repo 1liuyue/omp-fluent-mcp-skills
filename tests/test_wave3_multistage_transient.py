@@ -1,6 +1,7 @@
 """Wave 3 tests: multistage steady->transient, shared expressions/sinusoidal BCs, transient runner, FFT/Strouhal, and conservation audit."""
 from __future__ import annotations
 
+from contextlib import contextmanager
 import json
 import math
 from pathlib import Path
@@ -534,6 +535,16 @@ class TestWave3MultistageTransient(unittest.TestCase):
                 t = sess._flow_time
                 return {"lift_coeff": {"value": 0.25 * math.sin(2.0 * math.pi * 5.0 * t)}}
 
+            report_events = []
+
+            @contextmanager
+            def _reports(sess, cfg):
+                report_events.append(("start", len(checkpoints)))
+                try:
+                    yield lambda: {"inlet": {"mass_flow_kg_s": 0.5}, "outlet": {"mass_flow_kg_s": -0.5}}
+                finally:
+                    report_events.append(("stop", len(checkpoints)))
+
             guard = _FakeGuard(store)
             settings = {
                 "physics": {"time_mode": "transient", "energy": False},
@@ -542,7 +553,7 @@ class TestWave3MultistageTransient(unittest.TestCase):
             }
             params = {
                 "time_step_s": 0.01,
-                "num_time_steps": 20,
+                "num_time_steps": 40,
                 "max_iter_per_step": 10,
                 "batch_time_steps": 5,
                 "transient_monitor": {
@@ -560,8 +571,8 @@ class TestWave3MultistageTransient(unittest.TestCase):
             }
             with (
                 patch(
-                    "pyfluent_mcp_compat.backends.transient_runner.surface_fluxes",
-                    lambda sess, cfg: {"inlet": {"mass_flow_kg_s": 0.5}, "outlet": {"mass_flow_kg_s": -0.5}},
+                    "pyfluent_mcp_compat.backends.transient_runner.surface_reports",
+                    _reports,
                 ),
                 patch(
                     "pyfluent_mcp_compat.backends.transient_runner.evaluate_measurements",
@@ -574,10 +585,11 @@ class TestWave3MultistageTransient(unittest.TestCase):
             ):
                 res = run_transient_stage(_FakeBackend(), session, params, settings, 0, guard, {}, [], run_dir=run_dir, final=True)
 
-                self.assertEqual([c["time_step_count"] for c in session.dual_time_calls], [5, 5, 5, 5])
+                self.assertEqual([c["time_step_count"] for c in session.dual_time_calls], [5] * 8)
                 self.assertEqual(len(checkpoints), 3)
+                self.assertEqual(report_events, [(event, i) for i in range(4) for event in ("start", "stop")])
                 self.assertEqual(res["mode"], "transient")
-                self.assertEqual(res["steps_completed"], 20)
+                self.assertEqual(res["steps_completed"], 40)
                 self.assertIs(res["all_steps_converged"], True)
                 self.assertEqual(res["cfl_check"]["verdict"], Verdict.EVIDENCE_COMPLETE.value)
                 self.assertAlmostEqual(res["cfl_check"]["cfl"], 1.0)
@@ -585,14 +597,14 @@ class TestWave3MultistageTransient(unittest.TestCase):
                 th_file = run_dir / res["time_history_rel_path"]
                 self.assertTrue(th_file.is_file())
                 lines = [json.loads(ln) for ln in th_file.read_text(encoding="utf-8").splitlines() if ln.strip()]
-                self.assertEqual(len(lines), 4)
-                self.assertAlmostEqual(lines[-1]["flow_time_s"], 0.20, places=6)
+                self.assertEqual(len(lines), 8)
+                self.assertAlmostEqual(lines[-1]["flow_time_s"], 0.40, places=6)
 
                 server = OmpMcpServer(allowed_roots=[tmp_path])
                 mon = server.call_tool("solve_monitor", {"run_dir": str(run_dir)})
                 self.assertEqual(mon["status"], "ok")
-                self.assertEqual(mon["transient"]["sample_count"], 4)
-                self.assertAlmostEqual(mon["transient"]["latest"]["flow_time_s"], 0.20, places=6)
+                self.assertEqual(mon["transient"]["sample_count"], 8)
+                self.assertAlmostEqual(mon["transient"]["latest"]["flow_time_s"], 0.40, places=6)
 
                 bad_params = {**params, "transient_monitor": {**params["transient_monitor"], "max_cfl": 0.5}}
                 with self.assertRaisesRegex(ValueError, "cfl_budget_exceeded"):

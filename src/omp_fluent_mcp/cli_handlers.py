@@ -180,7 +180,8 @@ def dispatch_extended_command(args: Any, emit_json: Callable[..., None]) -> int 
     if cmd == "reopen-check":
         from pyfluent_mcp_compat.universal import cold_reopen_check
         res = cold_reopen_check(
-            args.cas_path, args.dat_path, iterations=args.iterations, dimension=args.dimension, processor_count=args.cores
+            args.cas_path, args.dat_path, iterations=args.iterations, dimension=args.dimension, processor_count=args.cores,
+            inventory_only=args.inventory_only,
         )
         print(json.dumps(res, ensure_ascii=False, indent=2))
         return 0 if res.get("status") == "ok" else 1

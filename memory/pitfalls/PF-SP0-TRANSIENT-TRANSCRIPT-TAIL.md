@@ -11,6 +11,8 @@ symptom_patterns:
 - transient_step_index_mismatch
 - incomplete_transient_transcript
 - transient_flow_time_mismatch
+- Incomplete iteration history without verified convergence
+- sample_missing_after_resume
 code_patterns:
 - dual_time_iterate
 - stop_transcript
@@ -21,8 +23,12 @@ auto_action: inspect_transient_step_history
 
 在 Fluent 24.2 SP0 build 10192 和 PyFluent 0.45.1 上曾观察到批末残差尚未收齐，文件已结束。最后一个时间步只有内迭代行，缺少 `Flow time` 和物理步号。流式客户端的 `stop()` 会先注销回调，求解命令返回本身无法证明异步日志已全部写入。
 
+稳态分批监控也可遇到同样的截尾。残差表最后一列仍为 1，没有求解器收敛标记。暂停后重采样只会重读同一批已关闭的文件，不能据此补推最后一行。
+
 ## 处理
 
 用当前自有会话的 `settings.file.start_transcript` 和 `stop_transcript` 成对记录受控求解区间。文件关闭后核对时间步总数、每步物理时间、连续步号、每步内迭代数和独立读取的求解器时钟。缺少时间标记时拒收该批，不补写最后一行，不用计划时间代替实测值。
+
+稳态和瞬态共用求解器原生日志。稳态按剩余迭代计数和原生收敛标记复核实际工作量。重采样仍无法证实批末时，等待受控回滚并确认未决状态已清除，再按冻结规格重新预览。
 
 时序样本和 Case/Data 检查点分别验收。发生回滚后，保留下来的时序仅供诊断。只有实际存在且通过哈希、配对与重启时间核验的检查点才可用于新 Run 续算。

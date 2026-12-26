@@ -354,7 +354,10 @@ def build_parser() -> argparse.ArgumentParser:
     p_rc = sub.add_parser("reopen-check", help="Cold-reopen .cas.h5/.dat.h5 in a fresh isolated Fluent process and verify N steps.")
     p_rc.add_argument("cas_path", type=Path)
     p_rc.add_argument("dat_path", type=Path)
-    p_rc.add_argument("--iterations", type=int, default=5)
+    mode = p_rc.add_mutually_exclusive_group()
+    mode.add_argument("--iterations", type=int, default=5)
+    mode.add_argument("--inventory-only", action="store_true",
+                      help="Measure fluid mass and, when enabled, total energy on the reloaded fields without iterating.")
     p_rc.add_argument("--dimension", type=int, choices=(2, 3), default=3)
     p_rc.add_argument("--cores", type=int, default=1)
 
