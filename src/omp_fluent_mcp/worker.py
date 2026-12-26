@@ -58,7 +58,16 @@ def process_job(run_dir: Path) -> dict:
                 preview = call('cfd_transaction', dry_run=True, patch=request)
                 if preview['preview_sha256'] != job['preview_sha256']:
                     raise RunStoreError('stale_job_preview')
-                spec = store.verify_spec_snapshot_integrity()['spec']
+                from omp_platform.tx.permissions import required_solve_actions
+                integrity = store.verify_spec_snapshot_integrity()
+                if not integrity['ok'] or not integrity.get('anchored') or not integrity.get('spec'):
+                    raise RunStoreError('invalid_worker_spec')
+                spec = integrity['spec']
+                grant = store.get_active_grant()
+                if (not grant or grant['grant_id'] != job['grant_id'] or grant['scope'] == 'read-only'
+                        or not set(required_solve_actions(spec, delivery=True)).issubset(grant['allow_actions'])
+                        or ('udf' in spec and grant.get('approval_method') not in {'oob-tty', 'oob-hmac-token'})):
+                    raise RunStoreError('permission_denied')
                 check_budget(
                     run_dir,
                     spec['resource_limits'],

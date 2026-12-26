@@ -41,7 +41,7 @@
   },
   "basic-flow-heat-mixing/04-species-transport/spec.json": {
     "physical_sha256": "90e39c8033cd21d8d73a34a0c610bcf7ceac7c7ba95557b4b9deda49c342ff0c",
-    "plan_sha256": "0cf9a62977bee30a5ef882326feefa97621251311be0970cc625a6b63aaec2ff"
+    "plan_sha256": "192c6611d7947684db8ec87bfcd02b6ea62a79b6059c37bb63d69cbd1b3ff43f"
   },
   "basic-flow-heat-mixing/05-catalytic-converter/mesh_spec.json": {
     "physical_sha256": "a70431d8125cceadb3bd96765810df7365404179f6ffb671c055eeb5d4aa1379",

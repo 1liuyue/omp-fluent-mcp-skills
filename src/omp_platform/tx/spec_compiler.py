@@ -100,6 +100,11 @@ def prepare_spec_snapshot(
             if (len(entries) != 1 or entries[0]['sha256'] != ref[prefix + 'sha256']
                     or type(entries[0].get('size_bytes')) is not int or entries[0]['size_bytes'] <= 0):
                 raise SourceBindingError(f"source.{prefix}rel_path must match exactly one nonempty registered input and its SHA-256")
+        if ref["kind"] == "mesh" and ref["rel_path"].lower().endswith(".msh.h5"):
+            from ..meshing.h5_audit import check_coordinate_metadata
+            from ..security import resolve_confined_path
+            path = resolve_confined_path(src.parent / ref["rel_path"], [src.parent / "inputs"], must_exist=True)
+            check_coordinate_metadata(path, ref["coord_unit"])
     if input_manifest_sha256 is not None:
         if not any(effective.get(key) for key in ("regime", "fluid", "operating_point")):
             raise ValueError("Project requires a physical specification")

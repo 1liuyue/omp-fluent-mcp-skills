@@ -252,8 +252,13 @@ class SolveGuard:
                 raise RunStoreError('permission_denied: grant revoked or changed')
             if (self.store.get_recovery_state() or {}).get('halted'):
                 raise RunStoreError('recovery_halted')
-            if not self.store.verify_spec_snapshot_integrity()['ok']:
+            integrity = self.store.verify_spec_snapshot_integrity()
+            if not integrity['ok']:
                 raise RunStoreError('invalid_spec_snapshot')
+            if spec := integrity.get('spec'):
+                from ..tx.permissions import required_solve_actions
+                if not set(required_solve_actions(spec, delivery=bool(self.worker))).issubset(active['allow_actions']):
+                    raise RunStoreError('permission_denied: required grant actions changed')
             rss, free = check_budget(self.store.run_dir, self.limits, time.monotonic() - self.started)
             if rss is not None:
                 self.peak_rss = max(self.peak_rss or rss, rss)

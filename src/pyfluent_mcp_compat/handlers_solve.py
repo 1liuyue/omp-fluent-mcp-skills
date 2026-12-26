@@ -10,7 +10,7 @@ from omp_platform.convergence.diagnostics import monitor_diagnosis
 from omp_platform.jobs.supervision import host_budget_advisory
 from omp_platform.memory.incidents import frozen_step, incident_advice
 from omp_platform.post.solve_evidence import terminal_observation
-from omp_platform.project import compute_required_actions
+from omp_platform.tx.permissions import required_solve_actions
 from omp_platform.project.manager import verify_live_project
 from omp_platform.recovery import RecoveryStateMachine
 from omp_platform.security import resolve_confined_path
@@ -90,6 +90,12 @@ def _handle_cfd_transaction(server: OmpMcpServer, args: dict[str, Any], store: R
         if patch not in ({"build_mesh": True}, {"solve_spec": True}):
             return {"status": "error", "error_code": "immutable_design_point"}
     regional = spec.get("schema_version") == 3
+    if (not args.get("dry_run") and (regional or server.backend.backend_status != "simulated")
+            and patch.keys() & (PROBES | {"initialize_vof", "solve_spec", "regional_setup"})):
+        for action in required_solve_actions(spec):
+            denied = server._require_authorized_write(store, required_action=action, tool_name="cfd_transaction")
+            if denied:
+                return denied
     if regional:
         if layer == "solve" and spec.get("vof") and len(patch) == 1 and patch.keys() & (PROBES | {"initialize_vof"}):
             key = next(iter(patch))
@@ -108,10 +114,6 @@ def _handle_cfd_transaction(server: OmpMcpServer, args: dict[str, Any], store: R
                 return dict(status="error", error_code="direct_initialization_only")
             if key == "solve_spec" and not server.worker_id:
                 return dict(status="error", error_code="regional_worker_required")
-            for action in (("solve", "qualify", "udf") if "udf" in spec else ("solve", "qualify")):
-                denied = server._require_authorized_write(store, required_action=action, tool_name="cfd_transaction")
-                if denied:
-                    return denied
             if server.backend.backend_status != "available" or not server.backend.connected:
                 return dict(status="unavailable", error_code="connected_live_solver_required")
     source_path = None
@@ -137,7 +139,9 @@ def _handle_cfd_transaction(server: OmpMcpServer, args: dict[str, Any], store: R
             from omp_platform.meshing.binding import selected_mesh
 
             source_path, source = selected_mesh(store, spec)
+            # The selected Case is SI. Keep the L2 recipe in the frozen snapshot only.
             spec = dict(spec, source=source)
+            spec.pop("mesh")
         if source["kind"] == "case_data" and not warm:
             from omp_platform.post.cff_pair import validate_pair
 
@@ -243,8 +247,7 @@ def _handle_cfd_transaction(server: OmpMcpServer, args: dict[str, Any], store: R
                 row["state"] == "unavailable" for row in matrix["operations"] if row["operation"] in missing
             ):
                 return dict(status="unavailable", error_code="operation_not_verified", reason=matrix["profile_status"])
-            actions = [a for a in compute_required_actions(spec) if a != "deliver"]
-            compiled_plan.context.update(regional_setup=True, required_actions=actions, unverified_operations=missing)
+            compiled_plan.context.update(regional_setup=True, unverified_operations=missing)
         elif missing:
             active = store.get_active_grant()
             qualification = (
@@ -277,6 +280,15 @@ def _handle_cfd_transaction(server: OmpMcpServer, args: dict[str, Any], store: R
                                              required_actions=["solve", "qualify"], cutoff_mapping="candidate")
         elif spec.get("vof"):
             preview["live_execution"] = _vof_unavailable()
+        # Supplement the digest-bound requirements with current discovery evidence only.
+        keys = preview["context"].get("required_stage_qualifications")
+        if keys:
+            evidence = {}
+            if server.backend.backend_status == "available":
+                discovery = capability_matrix(DEFAULT_PROFILE, dimension=spec["source"]["dimension"],
+                    mode="solver", backend_status="available", include_capabilities=True)
+                evidence = {r["operation"]: r["state"] for r in discovery["operations"]}
+            preview["stage_qualifications"] = {k: evidence.get(k, "declared_offline") for k in keys}
         if isinstance(spec, dict) and spec.get("resource_limits"):
             preview["host_budget_advisory"] = host_budget_advisory(
                 store.run_dir,
@@ -387,17 +399,8 @@ def handle_solve_tool(
             frozen = store.verify_spec_snapshot_integrity().get("spec") or {}
             if frozen.get("vof"):
                 return _vof_unavailable()
-        if action in {"submit", "retry"}:
-            if "udf" in frozen:
-                denied = server._require_authorized_write(store, required_action="udf", tool_name=name)
-                if denied:
-                    return denied
-            if frozen.get("execution") == "regional_solve":
-                denied = server._require_authorized_write(store, required_action="qualify", tool_name=name)
-                if denied:
-                    return denied
-            if action == "submit" and frozen.get("figures"):
-                denied = server._require_authorized_write(store, required_action="deliver", tool_name=name)
+            for required in required_solve_actions(frozen, delivery=True):
+                denied = server._require_authorized_write(store, required_action=required, tool_name=name)
                 if denied:
                     return denied
             if server.backend.backend_status != "available" or server.backend.connected:

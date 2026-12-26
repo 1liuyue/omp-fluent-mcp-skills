@@ -483,14 +483,17 @@ class PyFluentBackend:
                 raise ValueError('Missing restart solution')
             state['data_path'] = str(data)
         self._shadow_state = state
-        from .meshing import capture_mesh_check
+        from .meshing import checked_mesh_import
         # Fluent's transcript callback can outlive transcript.stop() briefly. Keep the
         # file in the owned session directory; deleting a TemporaryDirectory here can
         # race that callback on Windows and roll back an otherwise valid mesh load.
         with tempfile.NamedTemporaryFile(dir=self._ensure_work_dir(), prefix='native-check-',
                                          suffix='.trn', delete=False) as stream:
             check_path = Path(stream.name)
-        self._receipt['native_check'] = capture_mesh_check(session, check_path)
+        self._receipt['native_check'], conversion = checked_mesh_import(
+            session, self.dimension, op.params.get('scale_factor'), check_path)
+        if conversion is not None:
+            self._receipt['native_check']['coordinate_scale'] = conversion
         self._receipt['native_check']['transcript'] = check_path.read_bytes().decode('ascii', errors='replace')
         if plan.spec_ir.extras.get('schema_version') != 3:
             pre_convert = op.params.get('pre_convert_zones') or {}
@@ -664,12 +667,25 @@ class PyFluentBackend:
                 else:
                     pair = validate_pair(case, data, {**plan.spec_ir.extras, 'fluid': settings['material']})
                 authorize_step()
+                conversion = methods['native_check'].get('coordinate_scale')
+                volume = any(m['kind'] == 'volume' for m in (settings.get('measurements') or {}).values())
                 if 'udf' in settings:
                     from .regional_udf import fresh_session
                     session = fresh_session(self, plan, methods, authorize_step)
+                elif conversion or volume:
+                    from .regional_udf import restart_solver
+                    session = restart_solver(self, plan, authorize_step)
                 session.settings.file.read_case_data(file_name=str(case))
                 if not session.application_runtime.is_solution_data_available():
                     raise ValueError('Reload failed')
+                if conversion or volume:
+                    methods['fresh_solver_reload'] = True
+                if conversion:
+                    from .meshing import capture_mesh_check, verify_scaled_grid
+                    path = self._ensure_work_dir() / 'reload-grid-check.trn'
+                    capture_mesh_check(session, path)
+                    conversion['reload_transcript'] = path.read_bytes().decode('ascii', errors='replace')
+                    verify_scaled_grid(methods['native_check'], self.dimension)
                 verify_settings(session, settings, methods, 'final_reload', final=True)
                 if 'udf' in settings:
                     from omp_platform.tx.udf import verify_reload
@@ -701,9 +717,11 @@ class PyFluentBackend:
                 fluxes = surface_fluxes(session, settings)
                 if settings.get('measurements'):
                     from .measurements import evaluate_measurements
-                    meas_vals = evaluate_measurements(session, settings['measurements'])
-                    if meas_vals:
-                        methods['measurements'] = meas_vals
+                    from omp_platform.tx.measurements import measurement_contract, verify_measurement_receipt
+                    targets = settings['measurements']
+                    methods['measurements'] = evaluate_measurements(session, targets)
+                    methods['measurement_units'] = {k: measurement_contract(v)[1] for k, v in targets.items()}
+                    verify_measurement_receipt(targets, methods)
                 if 'regional' in settings and settings['physics'].get('energy', True):
                     from omp_platform.post.regional_balance import check_face_heat
                     methods['cff_heat_w'] = check_face_heat(face_spans, data, settings['regional'], fluxes)

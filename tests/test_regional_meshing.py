@@ -196,6 +196,7 @@ class RegionalMeshing(unittest.TestCase):
         server.call_tool('set_workflow_phase', dict(args, layer='solve'))
         preview = server.call_tool('cfd_transaction', request)
         self.assertEqual(preview['status'],'preview',preview)
+        self.assertEqual(preview['context']['required_actions'], ['solve', 'qualify'])
         store = RunStore(run)
         self.assertIsNone(store.get_active_grant())
         spec = store.verify_spec_snapshot_integrity()['spec']

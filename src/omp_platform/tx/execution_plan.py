@@ -3,11 +3,13 @@ from __future__ import annotations
 
 from ..convergence.criteria import residual_plan
 from .entities import resolve_entity_groups
-from .measurements import validate_and_resolve_measurements
+from .measurements import validate_and_resolve_measurements, validate_measurement_targets
 from .ir_types import PatchOp
+from .spec_fields import validate_coordinate_scaling
 
 
 def resolve_targets(spec, conditions, bindings, regions, *, region_bindings=None, interfaces=None):
+    validate_coordinate_scaling(spec.source.model_dump(), spec.mesh.model_dump() if spec.mesh else None)
     topology = dict(boundaries=conditions, bindings=bindings, regions=regions, region_bindings=region_bindings)
     groups = resolve_entity_groups(spec.entity_groups, **topology, interfaces=interfaces)
     reference = spec.reference_values.model_dump(exclude_none=True) if spec.reference_values else None
@@ -15,6 +17,7 @@ def resolve_targets(spec, conditions, bindings, regions, *, region_bindings=None
         spec.measurements, dimension=spec.source.dimension, **topology,
         resolved_entity_groups=groups, reference_values=reference,
         vof_phases=(spec.vof.primary, spec.vof.secondary) if getattr(spec, 'vof', None) else ())
+    validate_measurement_targets(measurements, spec.physics.model_dump(), regions, region_bindings)
     return groups, reference, measurements
 
 
@@ -39,9 +42,18 @@ def freeze_schedule(solution, equations, turbulence):
 
 
 def attach_reports(settings, spec):
+    validate_measurement_targets(spec.get('measurements'), spec['physics'], spec['regions'], spec.get('region_bindings'))
     for key in ('named_expressions', 'reference_values', 'measurements', 'resolved_entity_groups'):
         if spec.get(key):
             settings[key] = spec[key]
+    scale = spec['source'].get('integral_scale', 1.)
+    if scale != 1. and settings.get('measurements'):
+        # Match the existing planar depth correction for dimensional integrals only.
+        settings['measurements'] = {
+            name: dict(entry, integral_scale=scale) if (entry.get('field') == 'mass_flow_kg_s'
+                or (entry['kind'] == 'force' and not entry['scaled'])) else entry
+            for name, entry in settings['measurements'].items()
+        }
 
 
 def compile_schedule(spec, ops, expected):

@@ -18,6 +18,7 @@ from .ir_types import (
     regional_execution_issue,
 )
 from .execution_plan import attach_reports, compile_schedule
+from .spec_fields import validate_coordinate_scaling
 from .precheck import evaluate_precheck
 
 
@@ -154,6 +155,8 @@ def compile_transaction_plan(
     spec_ir = CaseSpecIR.from_raw(spec)
     if not isinstance(patch, dict):
         raise ValueError("patch must be an object")
+    if spec_ir.extras.get('schema_version') in (2, 3):
+        validate_coordinate_scaling(spec_ir.extras.get('source', {}), spec_ir.extras.get('mesh'))
     if spec_ir.extras.get('schema_version') == 3:
         from .regional_setup import compile_setup
         return compile_setup(spec_ir, patch, registered_source, boundary_areas)
@@ -214,6 +217,8 @@ def compile_transaction_plan(
             for role, v in spec_ir.extras["bindings"].items()
             if kind != "case_data" and spec_ir.extras["boundaries"][role].get("convert_from_kind")
         }
+        if source.get('scale_factor') not in (None, 1.):
+            op.params['scale_factor'] = source['scale_factor']
         if pre_convert:
             op.params["pre_convert_zones"] = pre_convert
         expected = {"source_sha256": source["sha256"], "cell_zones": sorted(spec_ir.extras["regions"]),
@@ -230,8 +235,8 @@ def compile_transaction_plan(
                         'dimension': source['dimension'],
                         'conditions': {spec_ir.extras['bindings'][role]['zone']: bc
                                        for role, bc in sorted(spec_ir.extras['boundaries'].items())}}
-            if source.get('scale_factor'):
-                settings['scale_factor'] = source['scale_factor']
+            if 'scale_factor' in op.params:
+                settings['scale_factor'] = op.params['scale_factor']
             if source.get('allowed_transitions'):
                 settings['allowed_transitions'] = list(source['allowed_transitions'])
             attach_reports(settings, spec_ir.extras)

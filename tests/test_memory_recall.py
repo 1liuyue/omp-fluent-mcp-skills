@@ -284,8 +284,14 @@ class TestScopedMemory(unittest.TestCase):
         self.assertEqual((store.evidence_dir / 'events.jsonl').read_bytes(), before)
 
     def test_worker_only_enters_reached_phases(self):
-        run = Path(self.create(prepare(self.projects, 'alpha', tracer=True)))
-        real = RunStore(run)
+        with_figures = Path(self.create(prepare(self.projects, 'alpha', tracer=True)))
+        project = prepare(self.projects, 'beta', tracer=True)
+        path = project / 'project.json'
+        raw = json.loads(path.read_bytes())
+        raw.pop('figures', None)
+        raw.pop('figure_style', None)
+        path.write_text(json.dumps(raw), encoding='utf8')
+        without_figures = Path(self.create(project))
         job = dict(state='queued', job_id='offline', preview_sha256='preview', grant_id='test-only')
         for blocked, deliver, expected in [
             (True, False, ['solve']),
@@ -293,14 +299,17 @@ class TestScopedMemory(unittest.TestCase):
             (False, True, ['solve', 'post', 'deliver']),
         ]:
             with self.subTest(blocked=blocked, deliver=deliver):
+                run = with_figures if deliver else without_figures
+                real = RunStore(run)
                 # Only the phase tool reaches a real handler. The queue, grants and solver are stubs.
                 store = Mock(run_dir=run)
                 store.get_kv.return_value = job
                 store.has_unresolved_transactions.return_value = False
                 store.verify_spec_snapshot_integrity.side_effect = real.verify_spec_snapshot_integrity
                 store.transition_solve_job.side_effect = lambda uid, state, **kw: dict(state=state)
-                store.get_active_grant.return_value = (
-                    dict(grant_id='test-only', allow_actions=['deliver']) if deliver else None)
+                store.get_active_grant.return_value = dict(
+                    grant_id='test-only', scope='write-approved',
+                    allow_actions=['solve', 'qualify'] + (['deliver'] if deliver else []))
                 server = Mock()
                 server.backend.connected = False
 
@@ -325,8 +334,9 @@ class TestScopedMemory(unittest.TestCase):
                     {'species-transport', 'solver-species'} & set(result['memory']['solve']['items'][0]['tags']),
                     result['memory']['solve']['items'][0],
                 )
-        self.assertIsNone(real.get_active_grant())
-        self.assertEqual(real.list_transactions(), [])
+        for run in (with_figures, without_figures):
+            self.assertIsNone(RunStore(run).get_active_grant())
+            self.assertEqual(RunStore(run).list_transactions(), [])
 
     def test_malformed_or_conflicting_overlays_never_switch_to_public_silently(self):
         project = Path(init_project(self.projects, 'alpha')['project_dir'])

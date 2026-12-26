@@ -40,6 +40,23 @@ class Quantity(_Strict):
         return result
 
 
+def validate_coordinate_scaling(source: dict, mesh: dict | None = None) -> None:
+    """Unit conversion has one owner. Case/Data and generated solver inputs are already SI."""
+    kind, unit = source.get('kind'), source.get('coord_unit')
+    factor = source.get('scale_factor')
+    post_mesh = (mesh or {}).get('scale_to_m')
+    if kind in ('case', 'case_data') and unit != 'm':
+        raise ValueError('source.coord_unit: Case and Case/Data require SI coordinates')
+    if factor is not None:
+        if (kind != 'mesh' or mesh is not None or type(factor) not in (int, float)
+                or factor != {'m': 1., 'mm': .001}.get(unit)):
+            raise ValueError('source.scale_factor: only direct mesh import may convert m (1) or mm (0.001) to SI')
+    if post_mesh is not None:
+        if (kind != 'cad' or unit != 'mm' or type(post_mesh) not in (int, float) or post_mesh != .001
+                or not mesh.get('workflow_type')):
+            raise ValueError('mesh.scale_to_m: only a millimetre CAD workflow may convert to SI once (0.001)')
+
+
 class Source(_Strict):
     kind: Literal['mesh', 'case', 'case_data', 'step', 'cad']
     data_rel_path: str | None = Field(default=None, pattern=r'^inputs/[^/]+/[^/]+\.dat\.h5$')
@@ -49,13 +66,14 @@ class Source(_Strict):
     sha256: str = Field(pattern='^[a-f0-9]{64}$')
     dimension: Literal[2, 3]
     coord_unit: Literal['m', 'mm']
-    scale_factor: float | None = Field(default=None, gt=0)
+    scale_factor: float | None = Field(default=None, gt=0, strict=True)
     planar_depth: Quantity | None = None
     reference_depth: Quantity | None = None
     allowed_transitions: list[Literal['steady_to_transient', 'bc_expression_update']] = Field(default_factory=list)
 
     @model_validator(mode='after')
     def check_dimension(self) -> Self:
+        validate_coordinate_scaling(self.model_dump())
         if self.dimension != 2 and self.planar_depth is not None:
             raise ValueError('planar_depth applies only to 2D')
         if self.reference_depth is not None and self.dimension != 2:
@@ -646,7 +664,7 @@ class MeshRecipe(_Strict):
     periodic_boundaries: list[PeriodicRecoveryStep] | None = Field(default=None, max_length=16)
     auto_mesh_interfaces: bool | None = None
     slit_solid_interiors: bool | None = None
-    scale_to_m: float | None = Field(default=None, gt=0)
+    scale_to_m: float | None = Field(default=None, gt=0, strict=True)
     drop_zone_prefixes: list[str] = Field(default_factory=list, max_length=16)
     selectors: dict[str, list[dict]] = Field(default_factory=dict)
     remaining_wall: str | None = None

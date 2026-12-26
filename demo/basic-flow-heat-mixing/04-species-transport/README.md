@@ -1,5 +1,7 @@
 # PyFluent 04 · 组分输运与 2D 轴对称甲烷-空气燃烧（Species Transport）
 
+[SP0 毫米网格与体积温度独立复测](../../../docs/rebuild/phase1-generality-review.md)使用相同物理设置，新增三项温度报告。第 360 次迭代联合收敛，新进程重载后体积平均温度为 1088.065 K。
+
 - **所属分类**：基础流场、传热与混合（[返回 Demo 总目录](../../README.md)）
 - **官方来源**：[Modeling Species Transport and Gaseous Combustion](https://fluent.docs.pyansys.com/version/stable/examples/00-fluent/species_transport.html)
 - **官方输入**：`examples.download_file("gascomb.msh.gz", "pyfluent/tutorials/species_transport")`（原始单位 mm，经 `scale_factor = 0.001` 缩放到 SI 米）

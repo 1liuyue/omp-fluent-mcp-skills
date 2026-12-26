@@ -256,7 +256,8 @@ class InitialField(unittest.TestCase):
         self.assertFalse(result['live_solve'])
         store = RunStore(run)
         store.set_session_layer('offline', 'solve')
-        server = NS(backend=NS(backend_status='simulated'), session_id='offline', progress_lease=None)
+        server = NS(backend=NS(backend_status='simulated'), session_id='offline', progress_lease=None,
+                    _require_authorized_write=lambda *args, **kwargs: None)
         result_write = _handle_cfd_transaction(server, {'patch': {'solve_spec': True}}, store)
         self.assertEqual(result_write['error_code'], 'vof_phase_binding_unverified')
         self.assertIsNone(store.get_active_grant())

@@ -49,8 +49,6 @@ def _zone_settings(settings):
 
 def _space(session, settings, dimension, write, observed):
     setup = session.settings.setup
-    if write and settings.get('scale_factor') is not None:
-        observed['scaled_factor'] = scale_mesh(session, dimension, settings['scale_factor'])
     if dimension != 2:
         return
     mode = settings['physics'].get('two_dim_space') or 'planar'
