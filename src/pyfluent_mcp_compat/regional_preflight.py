@@ -15,6 +15,7 @@ from omp_platform.store import RunStore, sha256_file
 from omp_platform.tx import compile_transaction_plan
 from omp_platform.tx.capabilities import extract_spec_capabilities, get_capability
 from .backends.vof import vof_targets
+from .backends.vof_controls import control_routes
 from .settings_schema import discover_settings
 
 
@@ -56,8 +57,9 @@ def _requirements(spec, plan):
         fields('solution.report_definitions.moment.*', 'zones', 'mom_axis', 'mom_center',
                'report_output_type', 'report_type')
     if spec.get('vof'):
-        fields('setup.models.multiphase', 'models', 'number_of_phases', 'vof_parameters.vof_formulation',
-               'vof_parameters.vof_cutoff', 'advanced_formulation.implicit_body_force')
+        fields('setup.models.multiphase', 'models', 'number_of_phases')
+        for row in control_routes(spec['vof']).values():
+            paths[row['settings_path']] = set()
         fields('setup.cell_zone_conditions.fluid.*.phase.*.general', 'material')
         fields('setup.boundary_conditions.pressure_outlet.*.phase.*.multiphase.backflow_volume_fraction',
                'option', 'value')
@@ -141,4 +143,5 @@ def regional_preflight(run_dir):
                 qualification_keys=sorted(set(qualifications.values())), qualification_by_capability=qualifications,
                 mrf={r: reg['mrf'] for r, reg in spec['regions'].items() if reg.get('mrf')},
                 measurements=spec.get('measurements', {}),
-                **({'vof_targets': vof_targets(spec)} if spec.get('vof') else {}))
+                **({'vof_targets': vof_targets(spec), 'native_readback': control_routes(spec['vof'])}
+                   if spec.get('vof') else {}))

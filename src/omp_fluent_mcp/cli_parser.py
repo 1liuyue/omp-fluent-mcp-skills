@@ -121,6 +121,11 @@ def build_parser() -> argparse.ArgumentParser:
     preflight = sub.add_parser('regional-preflight', help='Check raw CFF bindings and v242 interfaces offline')
     preflight.add_argument('run_dir', type=Path)
 
+    native = sub.add_parser('vof-native-check', help='Compare saved VOF controls to a frozen Run, offline')
+    native.add_argument('run_dir', type=Path)
+    native.add_argument('--case', type=Path, required=True, help='Explicit Fluent .cas.h5')
+    native.add_argument('--data', type=Path, help='Matching .dat.h5 to inspect phase field coverage')
+
     vof = sub.add_parser('vof-preview', help='Check initial volume fractions on a frozen regional mesh without Fluent')
     vof.add_argument('run_dir', type=Path)
     vof.add_argument('--initial-case', type=Path, help='Optional initialized .cas.h5 with its matching .dat.h5')

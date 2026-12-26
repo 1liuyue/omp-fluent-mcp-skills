@@ -56,13 +56,40 @@ PyFluent 0.45.1 的 v242 模块可定位 42 项中的 39 项。用 `api_discover
 
 只读适配器 `inspect_vof_setup` 按相域名逐区核对材料、次相回流值与初始选区。体积分数为常数时按 `option=value` 检查，实际枚举待 SP0 核实。节点存在不保证当前数值可读，也无法独立证明主次相顺序。当前 `submit`、`retry` 和直接写事务均阻止执行。禁止把显式 VOF 滤波截断值当作隐式模型截断值。
 
+### 三个缺失设置的只读核对
+
+`regional-preflight` 中的 `native_readback` 列出三项固定映射，原始 `schema.gaps` 保留。对服务自有、已加载的会话，`inspect_native_controls` 先确认多相模型为 `vof`，再按固定名称调用 [PyFluent RPVars](https://fluent.docs.pyansys.com/version/stable/api/hidden/ansys_fluent_core_rpvars.html) 单参数读取，并复查模型。没有创建会话、修改设置或发送交互式 TUI 回答的入口。
+
+| 缺失的 Settings 字段 | 原生读取 | 判定依据 |
+| --- | --- | --- |
+| `vof_formulation` | `mp/scheme-type` | 24.2 安装目录 `src/mphase/sg_mphase.h` 给出隐式 `0`、显式 `1`。空值 `-1` 和布尔值无效。 |
+| `implicit_body_force` | `implicit-bf?` | 仅接受布尔值。24.2 的 `src/pbns/sg_press.h` 的压力修正函数有布尔参数 `implicit_bf_p`，仍需当前模型的实机对照。 |
+| `vof_cutoff` | `vof/implicit-low-limit` | 仅在隐式已确认时比较，最多返回 `candidate_match`。同时记录其他同值变量，不作为替代值。 |
+
+[Fluent 2024 R2 多相模型手册](https://ansyshelp.ansys.com/public/Views/Secured/corp/v242/en/flu_ug/flu_ug_sec_multiphase_setup.html) 给出隐式截断值范围 `[0, 1e-6]`，同时说明该输入项仅在显式形式下可指定。因此本例将 `1e-6` 作为期望值核对。不能由默认值相同推断 SP0 支持隐式截断值写入，也不能调用显式滤波菜单代替。后续需在启用 VOF 的同版本独立会话中核对原生设置和保存的 Case，特别是截断值的有效来源。缺少独立证据时继续标为候选。
+
+24.2 的 `sg_mphase.h` 分别定义了 `VOF_LOW_LIMIT` 与用于相方程的 `VOF_LOW_CUTOFF`，头文件没有证明它们与保存变量一一对应。v242 生成的 `tui.define.models.multiphase` 下有 `model`、`volume_fraction_parameters`、`body_force_formulation` 三个命令。这里的 `volume_fraction_parameters` 是整条交互命令，生成接口没有给出可按字段读取的子菜单。当前只记录这些入口，不调用、不猜测提示顺序。
+
+已有保存文件时，`$case` 指向 `.cas.h5`，可选的 `$data` 指向同目录、同文件名前缀的 `.dat.h5`。使用安装了 PyFluent 的环境执行。
+
+```powershell
+omp-fluent vof-native-check $run --case $case
+omp-fluent vof-native-check $run --case $case --data $data
+```
+
+该命令校验冻结 Run、原始网格哈希和本机 Profile 绑定。它只从 Case 的 `settings/Rampant Variables` 解析数据，以 `case-config` 内的 `sg-mphase?` 判断模型。顶层同名布尔值可能与活动模型不同。提供 Data 时按相域 ID 读取 `SV_VOF` 分片，检查值域和两相之和，主次相顺序仍需独立证据。退出码 2 表示阻断，0 仅表示所检查的离线项目一致。完成比较的报告始终保留 `qualified=false`、`writable=false` 和未核实项。
+
+[Ansys 公开的搅拌罐文件](https://github.com/ansys/example-data/tree/f23145746df5a2711d5144bdcecf2bdca01bcdf4/pyfluent/examples/Steady-Vortex-VOF) 中，`vortex_init.cas.h5` 为 23.1 Build 164，三项读数分别为 `0`、`true`、`1e-6`。隐式候选值与 `vof/explicit-low-limit` 相同，另一个 `mp/implicit-vof-low-limit` 为 0。两相的材料名字段都指向 `air`，与本例冻结配置不符。配对 Data 覆盖 334,344 个单元，两相之和的最大绝对偏差为 0，其中 2,012 个单元处于混合状态。严格初始化检查还检测到网格边界范围不符。该文件只用于诊断回归。本机 24.2 Build 10192 单相弯管 Case 同样保存截断值 `1e-6`，模型检查将三项均标记为 `inactive`。
+
+### 初始化核对
+
 后续取得初始化后、迭代前保存的同名 Case/Data 和独立的相域映射证据，再运行下列离线核对。`$case` 指向 `.cas.h5`，`$primaryGroup` 和 `$secondaryGroup` 必须分别是已确认的主相和次相 CFF 组名，不能按编号猜测。
 
 ```powershell
 omp-fluent vof-preview $run --initial-case $case --phase-groups $primaryGroup $secondaryGroup
 ```
 
-工具校验配对信息、网格范围、分区体积、选区单元数和连接面数，在加载后的网格顺序中重建目标场，读取两个 `SV_VOF` 标量场的全部分片。逐单元绝对误差和两相和偏差上限为 `1e-7`，体积相对偏差上限为 `1e-6`。缺相、漏片、非有限值或错误配对一律阻断。该诊断仅核实给定文件，映射来自调用方，不能签发实机资格。现阶段仅用合成 CFF 对验证了这条回读路径。
+工具校验配对信息、网格范围、分区体积、选区单元数和连接面数，在加载后的网格顺序中重建目标场，读取两个 `SV_VOF` 标量场的全部分片。逐单元绝对误差和两相和偏差上限为 `1e-7`，体积相对偏差上限为 `1e-6`。缺相、漏片、非有限值或错误配对一律阻断。该诊断仅核实给定文件，映射来自调用方，不能签发实机资格。合成 CFF 覆盖了正常回读、分片缺失、相序颠倒和字段损坏。仍需取得与原网格匹配的 SP0 初始化文件。
 
 ## 计算假设与签收条件
 

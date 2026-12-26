@@ -33,7 +33,7 @@ class VOFSpec(_Strict):
     primary: Phase
     secondary: Phase
     formulation: Literal['implicit']
-    cutoff: float = Field(gt=0, lt=.5)
+    cutoff: float = Field(ge=0, le=1.e-6)
     implicit_body_force: bool
     vent: str = Field(min_length=1)
     primary_backflow_fraction: Fraction

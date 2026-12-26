@@ -3,6 +3,7 @@ from __future__ import annotations
 
 from omp_platform.tx.vof import compile_patch
 from .shared_boundaries import same_value
+from .vof_controls import inspect_native_controls
 
 
 def vof_targets(spec):
@@ -64,7 +65,15 @@ def inspect_vof_setup(session, spec):
     _require(kind.option, register['type']['option'], 'register.type')
     box = {key: _require(getattr(kind.hexahedron, key), value, 'register.' + key)
            for key, value in register['type']['hexahedron'].items()}
+    native = inspect_native_controls(session, spec)
+    if native['model'] != 'vof':
+        raise ValueError('vof_model_changed_during_readback')
+    pending = ['primary_phase_order', 'patched_cell_fractions']
+    for name, row in native['controls'].items():
+        if row['state'] in ('invalid', 'mismatch'):
+            raise ValueError('vof_native_control_mismatch:' + name)
+        if row['state'] != 'match':
+            pending.append('implicit_body_force' if name == 'implicit_body_force' else 'vof_' + name)
     return dict(scope='vof_partial_settings_readback', phase_materials=materials,
                 secondary_backflow_fraction=observed, box=box, qualified=False,
-                unverified=['primary_phase_order', 'vof_formulation', 'vof_cutoff',
-                            'implicit_body_force', 'patched_cell_fractions'])
+                native_controls=native, unverified=pending)

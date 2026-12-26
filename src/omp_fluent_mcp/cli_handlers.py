@@ -31,6 +31,15 @@ def dispatch_extended_command(args: Any, emit_json: Callable[..., None]) -> int 
         emit_json(result)
         return 0 if result["status"] == "ok" else 2
 
+    if cmd == "vof-native-check":
+        try:
+            from pyfluent_mcp_compat.vof_native import native_check
+            result = native_check(args.run_dir, args.case, data=args.data)
+        except (ValueError, OSError, KeyError, TypeError, IndexError, ImportError, RunStoreError, ProjectError) as exc:
+            result = {"status": "blocked", "reason": str(exc), "qualified": False}
+        emit_json(result)
+        return 0 if result["status"] == "ok" else 2
+
     if cmd == "vof-preview":
         try:
             from omp_platform.post.vof import preview_run
