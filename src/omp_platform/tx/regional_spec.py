@@ -1,4 +1,4 @@
-"""Version 3: steady regional physics, independent of any solver adapter."""
+"""Version 3 regional physics, including an offline transient VOF schedule."""
 from __future__ import annotations
 
 import math
@@ -155,7 +155,7 @@ class Metric(_Strict):
 
 class RegionalPhysics(_Strict):
     sst_options: SSTOptions | None = None
-    time_mode: Literal['steady']
+    time_mode: Literal['steady', 'transient']
     solver: Literal['pressure-based', 'conduction']
     energy: bool
     radiation: Literal['off', 'p1', 'do'] | None = None
@@ -206,8 +206,28 @@ class RegionalStage(Stage):
         return self
 
 
+class VOFTransientStage(Stage):
+    """One backward-Euler sample per step so phase transport can be audited."""
+    time_mode: Literal['transient']
+    transient_formulation: Literal['first-order-implicit']
+    batch_time_steps: Literal[1]
+
+    @model_validator(mode='after')
+    def require_phase_sampling(self):
+        tm = self.transient_monitor
+        if (not tm or tm.batch_time_steps != 1 or tm.max_cfl is None or self.inherit_solution
+                or self.iterations != self.num_time_steps * self.max_iter_per_step):
+            raise ValueError('transient VOF requires per-step monitoring, CFL inputs and a fresh time budget')
+        from ..convergence.transient import check_cfl_budget
+        check = check_cfl_budget(dt_s=self.time_step_s, velocity_m_s=tm.characteristic_velocity_m_s,
+                                 min_cell_size_m=tm.min_cell_size_m, max_cfl=tm.max_cfl)
+        if check['cfl'] > tm.max_cfl:
+            raise ValueError('cfl_budget_exceeded')
+        return self
+
+
 class RegionalSolution(Solution):
-    stages: list[RegionalStage] = Field(min_length=1)
+    stages: list[RegionalStage | VOFTransientStage] = Field(min_length=1)
 
 
 class SectionCut(_Strict):
@@ -508,6 +528,19 @@ class RegionalSpec(_Strict):
                         or not ref or ref.kind in ('wall', 'symmetry')):
                     raise ValueError(f'{path}.reference_role: pressure difference requires two distinct flow ports')
 
+    @model_validator(mode='after')
+    def validate_regional_time(self):
+        stages = self.solution.stages if self.solution else []
+        if self.physics.time_mode == 'transient':
+            if not self.vof or len(stages) != 1 or not isinstance(stages[0], VOFTransientStage):
+                raise ValueError('regional transient requires one explicit transient VOF stage')
+            fft_key = stages[0].transient_monitor.fft_measurement
+            if fft_key and fft_key not in self.measurements:
+                raise ValueError('unknown transient VOF measurement')
+        elif any(isinstance(stage, VOFTransientStage) for stage in stages):
+            raise ValueError('regional steady stage forbids transient time-step fields')
+        return self
+
     def _schedule(self) -> dict:
         if self.execution != 'regional_solve':
             if self.solution is not None or self.engineering is not None:
@@ -537,12 +570,13 @@ class RegionalSpec(_Strict):
         schemes = {}
         for stage in sol.stages:
             monitor = stage.monitor
-            if not monitor or monitor.observables or monitor.recovery:
+            transient = isinstance(stage, VOFTransientStage)
+            if not transient and (not monitor or monitor.observables or monitor.recovery):
                 raise ValueError('regional stages require monitoring via metrics without recovery')
             required = {'flow': not conduction, 'temperature': self.physics.energy}
             if not stage.equations.items() <= required.items():
                 raise ValueError('regional stages cannot disable monitored equations or enable nonphysical equations')
-            if stage.relaxation is not None:
+            if not transient and stage.relaxation is not None:
                 if not stage.relaxation or conduction or sol.coupling not in ('SIMPLE', 'SIMPLEC'):
                     raise ValueError('regional stage relaxation requires segregated flow and nonempty settings')
                 allowed = {'pressure', 'mom'}
@@ -562,7 +596,8 @@ class RegionalSpec(_Strict):
             raise ValueError('monitored measurement conflicts with a regional metric')
         targets.update(monitors)
         for stage in schedule['stages']:
-            stage['monitor']['observables'] = targets
+            if 'monitor' in stage:
+                stage['monitor']['observables'] = targets
         return {'solution': schedule}
 
     def normalize(self) -> dict:
@@ -626,7 +661,7 @@ class RegionalSpec(_Strict):
         return dict(schema_version=3, source=self.source.si(), physics=self.physics.model_dump(exclude_none=True),
                     **({'execution': self.execution} if self.execution else {}),
                     **({'udf': self.udf.model_dump()} if self.udf else {}),
-                    **({'vof': self.vof.model_dump()} if self.vof else {}),
+                    **({'vof': self.vof.model_dump(exclude_none=True)} if self.vof else {}),
                     **({'engineering': self.engineering.model_dump(exclude_none=True)} if self.engineering else {}),
                     **({'closed_sections': [s.model_dump() for s in self.closed_sections]} if self.closed_sections else {}),
                     **({'named_expressions': {k: v.model_dump() for k, v in self.named_expressions.items()}} if self.named_expressions else {}),

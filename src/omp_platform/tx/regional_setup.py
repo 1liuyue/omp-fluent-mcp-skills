@@ -155,6 +155,9 @@ def regional_precheck(spec, patch, areas):
         return dict(overall_verdict=Verdict.BLOCKED.value if issues else MECHANICAL_MAX_VERDICT.value,
                     checks=[dict(check='execution_route', verdict=Verdict.BLOCKED.value, reason=i['code']) for i in issues],
                     repairs=issues)
+    if spec.get('vof') and spec['physics']['time_mode'] == 'transient' and patch != {'solve_spec': True}:
+        issues.append(dict(field='physics.time_mode', code='transient_vof_preview_only',
+                           message='Transient VOF supports offline solve_spec preview only'))
     key = 'solve_spec' if spec.get('execution') == 'regional_solve' else 'regional_setup'
     if (spec.get('vof') and 'study_point' not in spec and not spec.get('mesh')
             and isinstance(patch, dict) and len(patch) == 1 and patch.keys() & (PROBES | {'initialize_vof'})):

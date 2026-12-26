@@ -29,14 +29,15 @@ def _define(session, family, kind, name, zone, write, *, phase=None, field=None)
         setting_node(node.phase, phase, False, name + '.phase')
 
 
-def monitors(session, spec, guard, *, write):
+def monitors(session, spec, guard, *, write, inventory_only=False):
     cfg = spec['vof']
     phases = (cfg['primary'], cfg['secondary'])
     vent = spec['bindings'][cfg['vent']]['zone']
     faces = [vent] + sorted(b['zone'] for b in spec['interface_bindings'].values())
-    measurements = spec['measurements']
+    measurements = {} if inventory_only else spec['measurements']
     guard()
-    configure_measurements(session, measurements, write=write)
+    if measurements:
+        configure_measurements(session, measurements, write=write)
     names = list(measurements)
     areas, inventory, volumes, flows = {}, {}, {}, {}
 
@@ -57,14 +58,28 @@ def monitors(session, spec, guard, *, write):
         flows[zone] = {p: define('surface', 'surface-massflowrate', zone, phase=p)
                        for p in ('mixture', *phases)}
     raw = compute_reports(session, names)
-    positions = {m['reduction']: raw[name] for name, m in measurements.items()}
-    a = [raw[name] for name in areas.values()]
-    if (min(a) <= 0 or not math.isclose(min(a), max(a), rel_tol=1.e-6)
-            or not positions['min'] <= positions['area_average'] <= positions['max']):
-        raise ValueError('vof_invalid_surface')
+    surface = {}
+    if not inventory_only:
+        positions = {m['reduction']: raw[name] for name, m in measurements.items()}
+        a = [raw[name] for name in areas.values()]
+        if (min(a) <= 0 or not math.isclose(min(a), max(a), rel_tol=1.e-6)
+                or not positions['min'] <= positions['area_average'] <= positions['max']):
+            raise ValueError('vof_invalid_surface')
+        surface = dict(area_m2=a[0], position_m=positions)
     if not all(raw[v] > 0 for v in volumes.values()):
         raise ValueError('vof_empty_volume')
-    return dict(area_m2=a[0], position_m=positions,
+    return dict(**surface,
                 phase_volume_m3={r: {p: raw[k] * raw[volumes[r]] for p, k in row.items()}
                                  for r, row in inventory.items()},
                 mass_flow_kg_s={z: {p: raw[k] for p, k in row.items()} for z, row in flows.items()})
+
+
+def phase_sample(session, settings, guard, *, write=False):
+    """Use the same phase-bound report definitions at initialization and every time step."""
+    reports = monitors(session, settings['regional'], guard, write=write, inventory_only=True)
+    cfg = settings['vof']
+    zones = reports['phase_volume_m3']
+    totals = {p: math.fsum(row[p] for row in zones.values()) for p in (cfg['primary'], cfg['secondary'])}
+    if any(not math.isfinite(x) or x < 0 for x in totals.values()):
+        raise ValueError('vof_invalid_phase_sample')
+    return dict(phase_volume_m3=totals, region_phase_volume_m3=zones), dict(mass_flow_kg_s=reports['mass_flow_kg_s'])

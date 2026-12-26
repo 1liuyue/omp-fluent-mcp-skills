@@ -5,6 +5,7 @@ import json
 import math
 
 from ..security import resolve_confined_path
+from .vof_static import compile_pressure
 from ..store import sha256_file
 
 
@@ -15,12 +16,19 @@ def sst_seed(spec):
     cfg = spec['vof']
     vent = spec['boundaries'][cfg['vent']]
     speeds = {abs(r['mrf']['omega_rad_s']) for r in spec['regions'].values() if r.get('mrf')}
-    if len(speeds) != 1 or spec['physics']['turbulence'] != 'sst-k-omega':
-        raise ValueError('vof_requires_one_sst_rotation_scale')
-    length = spec.get('characteristic_length_m')
-    if type(length) not in (int, float) or length <= 0:
-        raise ValueError('vof_requires_characteristic_length')
-    u_ref = speeds.pop() * length * .5
+    if spec['physics']['turbulence'] != 'sst-k-omega':
+        raise ValueError('vof_requires_sst')
+    if init := cfg.get('static_initialization'):
+        if speeds or any(b.get('rotation') for b in spec['boundaries'].values()):
+            raise ValueError('vof_stationary_motion')
+        u_ref = init['sst_reference_velocity_m_s']
+    else:
+        if len(speeds) != 1:
+            raise ValueError('vof_requires_one_sst_rotation_scale')
+        length = spec.get('characteristic_length_m')
+        if type(length) not in (int, float) or length <= 0:
+            raise ValueError('vof_requires_characteristic_length')
+        u_ref = speeds.pop() * length * .5
     ratio = vent['viscosity_ratio']
     k = 1.5 * (u_ref * vent['turbulence_intensity']) ** 2
     inverse_nu = max(m['density_kg_m3'] / m['viscosity_pa_s'] for m in spec['materials'].values())
@@ -60,10 +68,13 @@ def operations(spec, key):
                                                             route='volume_fraction_cutoff', restore=True)))
         ops.append(PatchOp('prepare_sst', 10, dict(**sst_seed(spec), method='standard',
                                                   patch=spec['vof']['patch'])))
+        if spec['vof'].get('static_initialization'):
+            ops.append(PatchOp('prepare_pressure', 15, compile_pressure(spec)))
     ops.append(PatchOp('verify_vof_monitors', 20, dict(measurements=measurements, vof=spec['vof'])))
     if not first:
         ops.append(PatchOp('probe_vof_batch', 30, dict(iterations=batch, discretization=stage['discretization'],
-                                                       residual_limits=stage['monitor']['residual_limits'])))
+                                                       residual_limits=stage['monitor']['residual_limits'],
+                                                       guard=spec['vof'].get('instability_guard'))))
     ops.append(PatchOp('verify_vof_diagnostic', 40, dict(reload=True, iterations=0 if first else batch)))
     return ops
 
@@ -94,7 +105,26 @@ def verified_preparation(observed, spec):
     count = observed['initial']['cells_compared']
     if not count or count != spec['source']['cell_count']:
         return False
+    if cfg.get('static_initialization') and not sst_seed(spec).items() <= observed['seed'].items():
+        return False
     for name in ('saved', 'reloaded'):
+        if init := cfg.get('static_initialization'):
+            check = observed['static_pressure'][name]
+            target = compile_pressure(spec)
+            op = check['operating']
+            if (check['cells'] != count or check['pressure_mode'] != init['pressure_mode']
+                    or not 0 <= check['native_max_error_pa'] <= init['pressure_abs_tol_pa']
+                    or not 0 <= check['cff_distribution_error_pa'] <= init['pressure_abs_tol_pa']
+                    or not 0 <= check['peak_speed_m_s'] <= init['velocity_abs_tol_m_s']
+                    or not 0 <= check['max_abs_closure_error'] <= 1.e-7
+                    or op['method'] != target['operating_density_method'] or op['method_code'] != 0
+                    or not math.isclose(op['density_kg_m3'], target['operating_density_kg_m3'])
+                    or set(op['frames']) != set(spec['region_bindings'].values())
+                    or any(v is not False for v in op['frames'].values())
+                    or set(op['walls']) != {spec['bindings'][r]['zone'] for r, b in spec['boundaries'].items()
+                                            if b['kind'] == 'wall'}
+                    or any(v != 'Stationary Wall' for v in op['walls'].values())):
+                return False
         state = observed['turbulence'][name]
         if (state['cells'] != count or state['at_limit'] != 0
                 or not 0 < state['ratio_range'][0] <= state['ratio_range'][1] < state['viscosity_limit']):
@@ -111,7 +141,9 @@ def verified_preparation(observed, spec):
             return False
         for row in report['mass_flow_kg_s'].values():
             if (row.keys() != {'mixture', cfg['primary'], cfg['secondary']}
-                    or not all(type(v) in (float, int) and math.isfinite(v) for v in row.values())):
+                    or not all(type(v) in (float, int) and math.isfinite(v) for v in row.values())
+                    or (cfg.get('static_initialization') and any(
+                        abs(v) > cfg['vent_mass_abs_tol_kg_s'] for v in row.values()))):
                 return False
     return True
 
@@ -187,7 +219,11 @@ def register_probe(store, plan, tx_id, observed):
     first = 'prepare_vof' in plan.normalized_patch
     if first and not verified_preparation(observed, plan.spec_ir.extras):
         raise ValueError('vof_diagnostic_missing_preparation')
-    if (observed['iterations'] != plan.ops[-1].params['iterations'] or observed['qualified'] is not False
+    from ..post.vof_guard import validate_progress
+    budget = plan.ops[-1].params['iterations']
+    if not first and not validate_progress(plan.spec_ir.extras, observed['progress'], observed['iterations'], budget):
+        raise ValueError('vof_diagnostic_progress_mismatch')
+    if (observed['qualified'] is not False
             or observed['parent_tx_id'] != plan.context['vof_parent']['tx_id']
             or parent(store, plan) != plan.context['vof_parent']):
         raise ValueError('vof_diagnostic_readback_mismatch')
@@ -196,6 +232,13 @@ def register_probe(store, plan, tx_id, observed):
     files = [('case', stem + '.cas.h5'), ('data', stem + '.dat.h5')]
     if not first:
         files.append(('transcript', 'iterations.trn'))
+        for sample in observed['progress'].get('samples', ()):
+            for ext, key in [('dat.h5', 'data'), ('trn', 'transcript')]:
+                name = f"step-{sample['iteration']}.{ext}"
+                path = resolve_confined_path(root / name, [store.run_dir], must_exist=True)
+                if sha256_file(path) != sample[key + '_sha256']:
+                    raise ValueError('vof_guard_file_changed')
+                store.register_artifact(path=path, role='vof_step_' + key, producer='cfd_transaction')
     for key, name in files:
         path = resolve_confined_path(root / name, [store.run_dir], must_exist=True)
         if sha256_file(path) != observed[key + '_sha256']:
@@ -241,6 +284,16 @@ def probe_history(store, artifacts, tx_id):
                        and a['sha256'] == result[role + '_sha256'] for a in artifacts)
                for role, name in names.items()):
             break
+        if not first and anchor['spec']['vof'].get('instability_guard'):
+            from ..post.vof_guard import validate_progress
+            budget = request['compiled_ops'][-1]['params']['iterations']
+            if not validate_progress(anchor['spec'], result['progress'], result['iterations'], budget):
+                break
+            verified = {a['rel_path']: a['sha256'] for a in artifacts if a['hash_verified']
+                        and not a['pruned'] and a['producer'] == 'cfd_transaction'}
+            if any(verified.get(f"setup/physics/{tx_id}/step-{r['iteration']}.{ext}") != r[key + '_sha256']
+                   for r in result['progress']['samples'] for ext, key in [('dat.h5', 'data'), ('trn', 'transcript')]):
+                break
         records.append(dict(tx_id=tx_id, scope=expected, session_cores=request['context']['session']['cores'],
                             readback=result))
     return records

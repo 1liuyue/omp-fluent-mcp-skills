@@ -1,4 +1,4 @@
-"""Steady vented two-phase VOF. Phase roles refer to frozen fluid material roles."""
+"""Vented two-phase VOF. Phase roles refer to frozen fluid material roles."""
 from __future__ import annotations
 
 from decimal import Decimal
@@ -8,6 +8,7 @@ from typing import Annotated, Literal
 from pydantic import Field, model_validator
 
 from .spec_fields import _Strict
+from .vof_static import HydrostaticInitializationSpec, NumericalInstabilityGuard, static_column
 
 
 Phase = Annotated[str, Field(pattern=r'^[a-z][a-z0-9_-]{0,31}$')]
@@ -39,6 +40,8 @@ class VOFSpec(_Strict):
     vent: str = Field(min_length=1)
     primary_backflow_fraction: Fraction
     patch: VolumeFractionPatch
+    static_initialization: HydrostaticInitializationSpec | None = None
+    instability_guard: NumericalInstabilityGuard | None = None
     vent_mass_abs_tol_kg_s: float = Field(gt=0)
     phase_volume_rel_tol: float = Field(gt=0, lt=1)
 
@@ -64,8 +67,16 @@ class VOFSpec(_Strict):
         ports = {r: b.kind for r, b in spec.boundaries.items() if b.kind not in ('wall', 'symmetry')}
         if ports != {self.vent: 'pressure-outlet'} or spec.acceptance.mass_balance_rel_tol is not None:
             raise ValueError('vented VOF requires one pressure outlet and an absolute vent flux tolerance')
+        if self.static_initialization:
+            vent = spec.boundaries[self.vent]
+            if (spec.physics.turbulence != 'sst-k-omega' or not self.instability_guard or
+                    any(r.mrf for r in spec.regions.values()) or any(b.rotation for b in spec.boundaries.values())
+                    or getattr(vent.gauge_pressure, 'value', None) != 0):
+                raise ValueError('static VOF requires stationary walls and zones, SST, guard and zero vent pressure')
+            static_column(self.model_dump(), spec.physics.gravity_m_s2,
+                          {p: v.density_kg_m3 for p, v in spec.materials.items()})
         if any(stage.boundary_updates for stage in spec.solution.stages):
-            raise ValueError('steady VOF requires frozen vent conditions')
+            raise ValueError('VOF requires frozen vent conditions')
         limits = sorted([self.patch.inside_fraction, self.patch.outside_fraction])
         for name, m in spec.measurements.items():
             if m.iso_surface:
@@ -133,6 +144,7 @@ def is_initialization(plan):
         return False
     spec = plan.spec_ir.extras
     return (spec.get('schema_version') == 3 and spec.get('execution') == 'regional_solve'
+            and spec['physics']['time_mode'] == 'steady'
             and bool(spec.get('vof')) and spec['source']['kind'] == 'mesh'
             and not {'mesh', 'udf', 'study_point'}.intersection(spec)
             and [op.op_type for op in plan.ops] == ['load_mesh', 'regional_setup', 'initialize', 'verify_vof_initial']

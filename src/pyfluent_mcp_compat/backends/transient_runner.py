@@ -16,9 +16,11 @@ from omp_platform.convergence.transient import (
 )
 from omp_platform.post.trn_parser import parse_transient_trn
 from omp_platform.store import sha256_file, utc_now
+from omp_platform.tx.execution_plan import dual_time_parameters
 
 from .measurements import evaluate_measurements
 from .shared_physics import energy_options
+from .vof_monitors import phase_sample
 from .steady import iteration_transcript, surface_reports, verify_settings
 
 
@@ -192,7 +194,19 @@ def run_transient_stage(
 
     sol = session.settings.solution
     start_time = _read_flow_time(session, {})
-    initial_inventory = _inventory(session, settings)
+    phase_history = params.get("phase_history")
+    if settings.get("vof"):
+        if (not phase_history or batch_steps != 1 or start_time != 0.0
+                or params.get("transient_formulation") != "first-order-implicit"
+                or phase_history["dual_time_iterate"] != dual_time_parameters(1, max_iter_per_step)):
+            raise ValueError("transient_vof_requires_per_step_contract")
+        if history_path.exists():
+            raise ValueError("existing_transient_history")
+        initial_inventory, _ = phase_sample(session, settings, guard, write=True)
+    else:
+        if phase_history is not None:
+            raise ValueError("unexpected_phase_history")
+        initial_inventory = _inventory(session, settings)
     previous_time = start_time
     previous_step = None
     actual_iterations = 0
@@ -219,10 +233,7 @@ def run_transient_stage(
             start_mono = time.monotonic()
             with iteration_transcript(session, transcript):
                 sol.run_calculation.transient_controls.time_step_size.set_state(dt)
-                sol.run_calculation.dual_time_iterate(
-                    time_step_count=chunk,
-                    max_iter_per_step=max_iter_per_step,
-                )
+                sol.run_calculation.dual_time_iterate(**dual_time_parameters(chunk, max_iter_per_step))
                 if not session.application_runtime.is_solution_data_available():
                     raise ValueError("Solver produced no transient solution data")
             elapsed_s = time.monotonic() - start_mono
@@ -265,9 +276,12 @@ def run_transient_stage(
             if parsed["pathology_warnings"]:
                 pathology.append(parsed["pathology_warnings"])
 
-            if sample_fluxes is None:
-                sample_fluxes = reports.enter_context(surface_reports(session, settings))
-            fluxes = sample_fluxes()
+            if phase_history:
+                current_inventory, fluxes = phase_sample(session, settings, guard)
+            else:
+                if sample_fluxes is None:
+                    sample_fluxes = reports.enter_context(surface_reports(session, settings))
+                fluxes = sample_fluxes()
             meas_vals: dict[str, Any] = {}
             if settings.get("measurements"):
                 meas_vals = evaluate_measurements(session, settings["measurements"])
@@ -293,7 +307,7 @@ def run_transient_stage(
                 "stage": index,
                 "batch": batch_idx,
                 "decision": "continue" if remaining else "time_steps_completed",
-                "inventory": _inventory(session, settings),
+                "inventory": current_inventory if phase_history else _inventory(session, settings),
                 "fluxes": fluxes,
                 "inner_iterations": parsed["residual_row_count"],
                 "repeated_initial_rows": parsed["repeated_initial_rows"],
@@ -364,6 +378,11 @@ def run_transient_stage(
             storage = {"time_window_s": elapsed, "formulation": "constant-density-fixed-domain",
                        "storage_rate_kg_s": (b["inventory"]["mass_kg"] - a["inventory"]["mass_kg"]) / elapsed}
     history_sha = sha256_file(history_path)
+    if phase_history:
+        from omp_platform.post.vof_transient import replay_phase_history
+        phase_spec = dict(settings["regional"], materials=settings["materials"], physics=settings["physics"],
+                          measurements=settings["measurements"], solution=dict(stages=[params]))
+        storage = replay_phase_history(phase_spec, initial_inventory["phase_volume_m3"], history_path, history_sha)
     for prior in stages:
         if prior.get("time_history_rel_path") == "solve/time_history.jsonl":
             prior["time_history_sha256"] = history_sha

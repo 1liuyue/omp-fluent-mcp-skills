@@ -399,6 +399,7 @@ def handle_solve_tool(
             frozen = store.verify_spec_snapshot_integrity().get("spec") or {}
             if frozen.get("vof"):
                 return _vof_unavailable()
+        if action in {"submit", "retry"}:
             for required in required_solve_actions(frozen, delivery=True):
                 denied = server._require_authorized_write(store, required_action=required, tool_name=name)
                 if denied:

@@ -33,8 +33,11 @@ class CapabilitySpec:
 
 
 CAPABILITY_REGISTRY: tuple[CapabilitySpec, ...] = (
-    CapabilitySpec("multiphase.vof", "multiphase", "Steady vented two-phase volume of fluid",
-                   "vof_phase_binding", (3,), requires=("solver.pressure_based", "time.steady"),
+    CapabilitySpec("multiphase.vof", "multiphase", "Vented two-phase volume of fluid",
+                   "vof_phase_binding", (3,), requires=("solver.pressure_based",),
+                   required_actions=("solve", "qualify"), wave_status="offline"),
+    CapabilitySpec("multiphase.vof_transient", "multiphase", "Implicit VOF with per-step phase inventories",
+                   "vof_transient_storage", (3,), requires=("multiphase.vof", "time.transient"),
                    required_actions=("solve", "qualify"), wave_status="offline"),
     CapabilitySpec("initialization.volume_fraction_patch", "initialization",
                    "Initialize a phase fraction inside and outside an SI cell register",
@@ -100,7 +103,7 @@ CAPABILITY_REGISTRY: tuple[CapabilitySpec, ...] = (
         summary="Unsteady dual-time-stepping transient solver",
         qualification_key="solve_transient_dual_time",
         required_actions=("solve", "qualify"),
-        schema_versions=(2,),
+        schema_versions=(2, 3),
     ),
     CapabilitySpec(
         capability_id="time.multistage_steady_to_transient",
@@ -432,7 +435,7 @@ CAPABILITY_REGISTRY: tuple[CapabilitySpec, ...] = (
         category="conservation",
         summary="Transient control-volume conservation audit separating boundary transport from storage (dm/dt)",
         qualification_key="transient_conservation_audit",
-        schema_versions=(2,),
+        schema_versions=(2, 3),
         requires=("time.transient",),
         required_actions=("qualify",),
     ),
@@ -563,6 +566,8 @@ def extract_spec_capabilities(spec: dict[str, Any]) -> list[str]:
             caps.add("turbulence.sst_options")
     if spec.get("vof"):
         caps.add("multiphase.vof")
+        if "time.transient" in caps:
+            caps.add("multiphase.vof_transient")
         if spec["vof"].get("patch"):
             caps.add("initialization.volume_fraction_patch")
 

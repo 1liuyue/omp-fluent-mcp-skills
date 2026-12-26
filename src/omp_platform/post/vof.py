@@ -203,6 +203,43 @@ def replay_patch(steps, spec, centers, expected):
     return dict(cells_compared=len(field), max_abs_fraction_error=float(difference.max()))
 
 
+def static_reference(mesh, spec, bounds, centers, volumes):
+    """The atmospheric vent must stay entirely above the initial geometric fill."""
+    from .connectivity import zone_table
+    from ..tx.vof_static import compile_pressure
+
+    init = compile_pressure(spec, bounds)
+    axis = init['axis']
+    vent = spec['bindings'][spec['vof']['vent']]['zone']
+    face = zone_table(mesh, 'faces', ('id', 'minId', 'maxId'))[vent]
+    start, end = face['minId'] - 1, face['maxId']
+    points = read_cell_field(mesh['nodes/coords'])
+    covered, lower, upper = 0, math.inf, -math.inf
+    for lo, hi, shard in _spans(mesh['faces/nodes'], _scalar(mesh.attrs['faceCount'])):
+        left, right = max(lo, start), min(hi, end)
+        if left >= right:
+            continue
+        sizes = shard['nnodes']
+        offset = int(sizes[:left-lo].sum())
+        length = int(sizes[left-lo:right-lo].sum())
+        ids = shard['nodes'][offset:offset+length]
+        if not length or len(ids) != length or ids.min() < 1 or ids.max() > len(points):
+            raise ValueError('vof_static_invalid_vent_nodes')
+        coords = points[ids-1, axis]
+        if not np.isfinite(coords).all():
+            raise ValueError('vof_static_invalid_vent_nodes')
+        lower, upper = min(lower, float(coords.min())), max(upper, float(coords.max()))
+        covered += right - left
+    if not covered or covered != end-start or lower <= init['level_m']:
+        raise ValueError('vof_static_vent_must_be_above_fill')
+    depth = np.maximum(init['level_m'] - centers[:, axis], 0.)
+    pressure = init['gradient_pa_m'] * depth if init['pressure_mode'] == 'hydrostatic' else np.zeros_like(depth)
+    return dict(pressure_mode=init['pressure_mode'], vent=vent, vent_faces=covered,
+                vent_range_m=[lower, upper], axis=axis, level_m=init['level_m'],
+                predicted_range_pa=[float(pressure.min()), float(pressure.max())],
+                predicted_volume_average_pa=float(np.average(pressure, weights=volumes)))
+
+
 def preview_mesh(path, spec, *, patch_steps=None):
     """Validate topology and estimate initial phase inventories without loading a solver."""
     from ..meshing.h5_audit import audit_mesh_h5
@@ -222,6 +259,9 @@ def preview_mesh(path, spec, *, patch_steps=None):
             raise ValueError('vof_mesh_cell_count_mismatch')
         regions, links = region_cells(mesh, spec, len(volumes), owners, others)
         geometry = referenced_geometry(mesh)
+        extra = {}
+        if vof.get('static_initialization'):
+            extra['static_reference'] = static_reference(mesh, spec, audit['bbox_m'], centers, volumes)
     if sha256_file(path) != source['sha256']:
         raise ValueError('vof_mesh_changed_during_preview')
     patch = vof['patch']
@@ -248,7 +288,7 @@ def preview_mesh(path, spec, *, patch_steps=None):
                 referenced_geometry=geometry, selection='polyhedral_cell_centroid_inclusive_box', **totals(slice(None)),
                 separating_planes_m=separating_planes(centers, patch),
                 regions={key: totals(span) for key, span in regions.items()}, initial_edge_crossings=envelopes,
-                offline_patch_replay=replay, connections=links)
+                offline_patch_replay=replay, connections=links, **extra)
 
 
 def preview_run(run_dir, *, initial_case=None, phase_groups=None):

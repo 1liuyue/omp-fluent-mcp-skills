@@ -19,6 +19,7 @@ from .shared_boundaries import setting_node
 from .vof_contrast import verify_cutoff, observe
 from .vof_initial import _binding, _zero
 from .vof_monitors import monitors
+from .vof_static import apply_pressure, verify_static
 
 
 def turbulence(data, count, seed, limit, *, initial):
@@ -130,12 +131,20 @@ def run_probe(session, plan, guard):
         guard()
         init.patch.calculate_patch(**field['command'])
         _zero(session)
+        static = spec['vof'].get('static_initialization')
+        if static:
+            apply_pressure(session, plan, reference, guard)
         reports = monitors(session, spec, guard, write=True)
         (root / 'reports.json').write_text(json.dumps(reports, indent=2), encoding='utf8')
         case = root / 'prepared.cas.h5'
         data = root / 'prepared.dat.h5'
         guard()
         session.settings.file.write_case_data(file_name=str(case))
+        pressure = {}
+        if static:
+            group_ids = tuple(origin['phase_fields']['fields'][spec['vof'][p]]['group']
+                              for p in ('primary', 'secondary'))
+            pressure['saved'] = verify_static(session, spec, reference, data, group_ids, reports)
         _zero(session)
         guard()
         session.settings.file.read_case_data(file_name=str(case))
@@ -146,6 +155,8 @@ def run_probe(session, plan, guard):
         check = root / 'check.dat.h5'
         guard()
         session.settings.file.write_data(file_name=str(check))
+        if static:
+            pressure['reloaded'] = verify_static(session, spec, reference, check, group_ids, repeated, compare=data)
     finally:
         session.transcript.stop()
     text = log.read_text(encoding='utf8', errors='replace').lower()
@@ -173,4 +184,5 @@ def run_probe(session, plan, guard):
     _zero(session)
     return dict(vof_checks_verified=True, iterations=0, qualified=False, ready_for_batch=True,
                 parent_tx_id=ref['tx_id'], case_sha256=saved['hashes']['case'], data_sha256=saved['hashes']['data'],
-                cutoff=mapping, turbulence=k, seed=seed, initial=audit, reports=reports, reloaded=repeated)
+                cutoff=mapping, turbulence=k, seed=seed, initial=audit, reports=reports, reloaded=repeated,
+                **(dict(static_pressure=pressure) if static else {}))

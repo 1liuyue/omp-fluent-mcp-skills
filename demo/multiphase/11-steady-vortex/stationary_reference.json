@@ -1,0 +1,132 @@
+{
+  "prior-velocity": {
+    "scope": "read_only_replay_of_previous_rotating_diagnostic",
+    "qualified": false,
+    "rotor": {
+      "cells": 150920,
+      "nonzero": 150920,
+      "max_m_s": 1.651241299904487,
+      "max_diff_with_-1_omega_cross_r": 3.3024672827743937,
+      "max_diff_with_1_omega_cross_r": 0.0002899329103268974
+    },
+    "vessel": {
+      "cells": 183424,
+      "nonzero": 0,
+      "max_m_s": 0.0
+    },
+    "batch": {
+      "cells": 334344,
+      "peak_speed_m_s": 8269.655178274606,
+      "max_abs_closure_error": 0.0,
+      "pressure_range_pa": [
+        -68143538.07268372,
+        273343737.9733933
+      ],
+      "relative_volume_change": {
+        "water": 0.060300023495454935,
+        "air": -0.1154900991281648
+      },
+      "continuity": [
+        1.0,
+        1.0,
+        1.0,
+        1.0,
+        1.0,
+        0.95533,
+        1.5437,
+        1.6476,
+        3.5406,
+        5.8826
+      ],
+      "reasons": [
+        "speed_limit",
+        "inventory_drift:air",
+        "inventory_drift:water",
+        "continuity_growth"
+      ]
+    },
+    "prepared_rotating_pair": {
+      "tx_id": "tx-ab365459",
+      "case_sha256": "53b92e5fe3a9d4fbebccb7dd6c4dc1c8c73ca32abe20ebb934fc1becf9a4113b",
+      "data_sha256": "e7581250e5b904255c87fe53c7b7e10536015bde489a922b9dabd2ebf4a17a14"
+    },
+    "source_sha256": "33a8aeac6ac2a897bc95b3a45fc2e5f0bf9a291d147eded97f7d66508046ab18",
+    "previous_batch_pair": {
+      "tx_id": "tx-1d1c78df",
+      "case_sha256": "727e50a38627c7f556b835175c9fc3b21bc8442da0f1b745b5ec197b99d4eaa1",
+      "data_sha256": "6acc93d837b749c9ca420b573c9c05a2a31539bcd4f8b15aa8f11296e0b565a0"
+    },
+    "residuals_sha256": "92434ac339c99ce8f54b5397a4c266a7993494afc55ee18db91547d912124b67",
+    "guard_note": "Thresholds replayed on the saved endpoint. No inference about prior unsaved fields."
+  },
+  "pressure-reference": {
+    "actual_zero_pressure": {
+      "cells": 334344,
+      "peak_speed_m_s": 1.651241299904487,
+      "max_abs_closure_error": 0.0,
+      "pressure_range_pa": [
+        0.0,
+        0.0
+      ]
+    },
+    "zero": {
+      "cells": 334344,
+      "formula": "(0.0)*(((0.19)-(z_coordinate))+abs(((0.19)-(z_coordinate))))/2",
+      "min_pa": 0.0,
+      "max_pa": 0.0,
+      "volume_average_pa": 0.0,
+      "liquid_cells": 272748,
+      "analytic_consistency_error_pa": 0.0
+    },
+    "hydrostatic": {
+      "cells": 334344,
+      "formula": "(9780.324750000002)*(((0.19)-(z_coordinate))+abs(((0.19)-(z_coordinate))))/2",
+      "min_pa": 0.0,
+      "max_pa": 1855.3930669422068,
+      "volume_average_pa": 607.5391913637776,
+      "liquid_cells": 272748,
+      "analytic_consistency_error_pa": 0.0
+    },
+    "scope": "analytic_reference_at_reconstructed_centroids",
+    "source_sha256": "33a8aeac6ac2a897bc95b3a45fc2e5f0bf9a291d147eded97f7d66508046ab18",
+    "qualified": false,
+    "prepared_rotating_pair": {
+      "tx_id": "tx-ab365459",
+      "case_sha256": "53b92e5fe3a9d4fbebccb7dd6c4dc1c8c73ca32abe20ebb934fc1becf9a4113b",
+      "data_sha256": "e7581250e5b904255c87fe53c7b7e10536015bde489a922b9dabd2ebf4a17a14"
+    },
+    "note": "Only actual_zero_pressure refers to the previous rotating preparation. Neither control has run.",
+    "reference_sha256": {
+      "zero": "b8ff50beaad71f3bd4d3ea0c229e4a329fe8edb626cf98ad485db3b1afe73314",
+      "hydrostatic": "b8ff50beaad71f3bd4d3ea0c229e4a329fe8edb626cf98ad485db3b1afe73314"
+    }
+  },
+  "static_specs": {
+    "zero": {
+      "run_id": "static-zero",
+      "spec_sha256": "aadaaea264ed2a14dce861d2bb570025adfc18393e09d3d678fe2becc90049a4",
+      "project_sha256": "aadaaea264ed2a14dce861d2bb570025adfc18393e09d3d678fe2becc90049a4"
+    },
+    "hydrostatic": {
+      "run_id": "static-hydrostatic",
+      "spec_sha256": "fb3681e13ac2d33aef4ea960a41823a113b02d972b0012d4c87364ba52b4d919",
+      "project_sha256": "fb3681e13ac2d33aef4ea960a41823a113b02d972b0012d4c87364ba52b4d919"
+    }
+  },
+  "diagnostic_only": true,
+  "guard_conditions": {
+    "max_speed_m_s": 19.307511491644902,
+    "growth_steps": 3,
+    "continuity_factor": 5.0
+  },
+  "vent_mesh": {
+    "vent": "tank_top",
+    "vent_faces": 2650,
+    "vent_range_m": [
+      0.28999999165534973,
+      0.28999999165534973
+    ],
+    "axis": 2,
+    "level_m": 0.19
+  }
+}

@@ -56,6 +56,12 @@ def attach_reports(settings, spec):
         }
 
 
+def dual_time_parameters(time_step_count, max_iter_per_step):
+    if any(type(x) is not int or x <= 0 for x in (time_step_count, max_iter_per_step)):
+        raise ValueError('dual_time_iterate requires positive integer counts')
+    return dict(time_step_count=time_step_count, max_iter_per_step=max_iter_per_step)
+
+
 def compile_schedule(spec, ops, expected):
     """Append the canonical numeric controls, initialization, stages and final verification."""
     cfg = spec['solution']
@@ -66,12 +72,23 @@ def compile_schedule(spec, ops, expected):
         if spec.get('vof'):
             from .vof import compile_patch
             initialization['volume_fraction_patch'] = compile_patch(spec)
+            if spec['vof'].get('static_initialization'):
+                from .vof_static import compile_pressure
+                from .vof_probe import sst_seed
+                initialization.update(pressure=compile_pressure(spec), sst_seed=sst_seed(spec))
         ops.append(PatchOp('initialize', 25, initialization))
     if cfg.get('initial_relaxation'):
         key, value = next(iter(cfg['initial_relaxation'].items()))
         ops.append(PatchOp('set_relaxation', 27, {'name': key, 'value': value}))
     for i, stage in enumerate(cfg['stages']):
         params = dict(stage)
+        if spec.get('vof') and spec['physics']['time_mode'] == 'transient':
+            cfg_vof = spec['vof']
+            params['phase_history'] = dict(
+                relative_path='solve/time_history.jsonl', phases=[cfg_vof['primary'], cfg_vof['secondary']],
+                vent_zone=spec['bindings'][cfg_vof['vent']]['zone'], positive_into_domain=True,
+                dual_time_iterate=dual_time_parameters(stage['batch_time_steps'], stage['max_iter_per_step']))
+            expected['phase_transient_balance_verified'] = True
         if stage.get('boundary_updates'):
             params['boundary_updates'] = {
                 spec['bindings'][role]['zone']: dict(update, role=role, kind=spec['boundaries'][role]['kind'])
