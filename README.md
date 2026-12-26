@@ -83,9 +83,11 @@ flowchart LR
 | --- | --- | --- |
 | [07 · Ahmed Body](demo/aero-compressible-transient/07-ahmed-body/README.md) | 官方半车 CAD，254,029 个单元，移动地面和车身多壁面测力 | $C_d=0.2852$，$C_l=0.2550$，质量相对误差 `4.90e-8` |
 | [08 · 跨声速外流](demo/aero-compressible-transient/08-external-compressible-flow/README.md) | 本机无法导入官方机翼 CAD，改用二维 NACA 0012，来流 Mach 数 0.8 | PBNS + SST 的激波位置 $x/c≈0.580$，质量相对误差 `1.36e-7`。DBNS + SA + FMG 的质量误差为 3.60%，守恒审计 `FAIL` |
-| [09 · 瞬态可压缩喷管](demo/aero-compressible-transient/09-transient-compressible-nozzle/README.md) | 官方 `nozzle.dsco`，稳态建场后施加正弦背压 | 已建网 16,088 个单元，最小正交质量 0.2850。求解证据待核验 |
+| [09 · 瞬态可压缩喷管](demo/aero-compressible-transient/09-transient-compressible-nozzle/README.md) | 官方 `nozzle.dsco`，稳态转正弦背压，附[时序](demo/aero-compressible-transient/09-transient-compressible-nozzle/assets/pressure-history.png)和[流场](demo/aero-compressible-transient/09-transient-compressible-nozzle/assets/shock-evolution.png) | 稳态 600 步达标，100 个瞬态步均收敛。28 步能量误差超限，末步 16.055 W > 10 W，守恒审计 `FAIL` |
 
 07 和 08 的 PBNS 路线均通过冷重载与通量复核。历史 Run 缺少受监控的收敛记录，整案判定仍为 `UNKNOWN`。运行 `python demo/run_pyfluent_demos.py --offline` 可复核六个基础流程及三个新案例的规格编译。
+
+[二维圆柱绕流盲测](tests/fixtures/cylinder_re100/README.md)采用独立轻量网格。Re = 100 时，4,000 步均收敛，后 100 s 的升力时序给出 St = 0.16623，较 0.165 高 0.75%。原试验暴露两处通用日志问题，修复后复测，未满足首次零源码修改的要求。
 
 ### 科研出图样张
 

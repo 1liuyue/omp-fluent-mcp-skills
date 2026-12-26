@@ -72,3 +72,30 @@ class TestOperationQualification(unittest.TestCase):
             self.assertFalse(store.has_qualification_approval(job))
             self.assertIsNone(store.qualification_method(job, udf=True))
             self.assertIsNone(store.qualification_method(dict(job, created_utc="1970-01-01T00:00:00Z")))
+
+    def test_retry_requires_exact_job_and_terminal_transaction(self):
+        store = Mock()
+        store.qualification_method.return_value = "oob-cli"
+        job = dict(state="completed", job_id="job-a:tx-old", preview_sha256="preview", detail="tx-new")
+        store.get_kv.return_value = job
+        store.verify_spec_snapshot_integrity.return_value = dict(
+            ok=True, anchored=True, spec=self.spec, snapshot_file_sha256="snapshot")
+        conditions = {self.spec["bindings"][k]["zone"]: v for k, v in self.spec["boundaries"].items()}
+        setup = {k: self.spec.get(k) for k in
+                 ("physics", "measurements", "resolved_entity_groups", "reference_values", "named_expressions")}
+        setup.update(conditions=conditions, material=self.spec["fluid"])
+        request = dict(context=dict(capabilities=dict(mode="solver", dimension=2)), patch={"solve_spec": True},
+                       backend="pyfluent-24.2.0", snapshot_sha256="snapshot",
+                       compiled_ops=[dict(op_type="configure_flow", params=setup)])
+        tx = dict(tx_id="tx-new", idempotency_key=job["job_id"], preview_sha256="preview",
+                  request_json=json.dumps(request))
+        store.list_transactions.return_value = [tx]
+        module = "pyfluent_mcp_compat.operation_qualification"
+        with patch(module + ".verified_solution", return_value=({"setup_verified": True}, {"tx_id": "tx-new"})), \
+                patch(module + ".evidence_check", return_value=self.check):
+            with self.assertRaisesRegex(ValueError, "delegated_qualification_requires_complete"):
+                _replay(store, {}, delegated=True)
+            for changed in (dict(job_id="job-a"), dict(detail="tx-old")):
+                store.get_kv.return_value = dict(job, **changed)
+                with self.assertRaisesRegex(ValueError, "different_host_or_solve"):
+                    _replay(store, {}, delegated=True)

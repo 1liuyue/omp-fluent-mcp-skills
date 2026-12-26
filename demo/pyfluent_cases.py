@@ -145,7 +145,7 @@ AERO_CATEGORY = "aero-compressible-transient"
 AERO_INPUTS = {
     "07-ahmed-body": ("mesh_spec.json", "spec.json"),
     "08-external-compressible-flow": ("spec.json", "spec_dbns_sa_fmg.json"),
-    "09-transient-compressible-nozzle": ("mesh_spec.json", "spec.json"),
+    "09-transient-compressible-nozzle": ("mesh_spec.json", "spec.json", "spec_extended.json"),
 }
 
 CASE_ORDER: tuple[str, ...] = tuple(PYFLUENT_CASES.keys())

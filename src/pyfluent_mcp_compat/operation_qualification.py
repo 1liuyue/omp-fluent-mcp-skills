@@ -148,7 +148,7 @@ def _replay(store, binding, *, delegated=False):
               and any(t["status"] == "committed" and t["idempotency_key"].startswith(job["job_id"] + ":part:")
                       for t in store.list_transactions()))
     if (req["patch"] != {"solve_spec": True} or job["preview_sha256"] != tx["preview_sha256"]
-            or tx["idempotency_key"].split(":")[0] != job["job_id"]
+            or tx["idempotency_key"] != job["job_id"] or tx["tx_id"] != job.get("detail")
             or (not legacy and (req.get("backend") != "pyfluent-24.2.0"
                                 or req.get("snapshot_sha256") != anchor["snapshot_file_sha256"]))
             or host["dimension"] != dim or host["mode"] != "solver"

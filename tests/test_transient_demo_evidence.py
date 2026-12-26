@@ -2,6 +2,7 @@
 import csv
 import hashlib
 import json
+import math
 import unittest
 from pathlib import Path
 
@@ -65,3 +66,62 @@ class TransientVerification(unittest.TestCase):
             self.assertAlmostEqual(rms, summary["cl_rms_halves"][i])
         first, last = summary["cl_rms_halves"]
         self.assertLess(abs(last / first - 1), 0.10)
+
+    def test_nozzle_time_series_pressure_and_storage(self):
+        folder = TESTS.parent / "demo" / "aero-compressible-transient" / "09-transient-compressible-nozzle"
+        summary = _load(folder, "live_comparison.json")["solve"]
+        self._check_artifacts(folder / "assets", summary["assets_sha256"])
+        raw = _load(folder, summary["spec"])
+        self.assertEqual(_physical_sha(raw), summary["physical_sha256"])
+        spec, _ = normalize_project(raw)
+        stage = raw["solution"]["stages"][1]
+        law = stage["boundary_updates"]["outlet"]["gauge_pressure"]
+        step = stage["time_step_s"]
+        stats = summary["transient"]
+        previous = stats["initial_inventory"]
+        errors = []
+        with (folder / "assets" / "time-history.csv").open(encoding="utf-8", newline="") as stream:
+            for i, row in enumerate(csv.DictReader(stream), start=1):
+                self.assertEqual(int(row["step"]), i)
+                self.assertEqual(row["converged"], "True")
+                self.assertTrue(0 < int(row["inner_iterations"]) <= stage["max_iter_per_step"])
+                self.assertLessEqual(float(row["energy_residual"]), spec["solution"]["residual_criteria"]["energy"])
+                t = float(row["time_s"])
+                self.assertAlmostEqual(t, step * i, places=12)
+                pressure = law["mean"] + law["amplitude"] * math.sin(2 * math.pi * law["frequency_hz"] * t)
+                self.assertAlmostEqual(float(row["command_pa"]), pressure, places=6)
+                self.assertAlmostEqual(float(row["outlet_pa"]), pressure, delta=0.01)
+                self.assertGreater(float(row["throat_pa"]), 0.)
+                current = {k: float(row[k]) for k in ("mass_kg", "energy_j")}
+                inlet, outlet = float(row["inlet_kg_s"]), float(row["outlet_kg_s"])
+                self.assertGreater(inlet, 0.)
+                self.assertLess(outlet, 0.)
+                mass = abs((current["mass_kg"] - previous["mass_kg"]) / step - (inlet + outlet)) / inlet
+                energy = abs((current["energy_j"] - previous["energy_j"]) / step - float(row["net_heat_w"]))
+                self.assertAlmostEqual(mass, float(row["mass_closure_rel"]), places=9)
+                self.assertAlmostEqual(energy, float(row["energy_closure_abs_w"]), places=6)
+                errors.append((mass, energy))
+                previous = current
+        self.assertEqual(len(errors), stage["num_time_steps"])
+        self.assertAlmostEqual(max(m for m, _ in errors), stats["max_mass_closure_rel"])
+        self.assertAlmostEqual(max(e for _, e in errors), stats["max_energy_closure_abs_w"])
+        self.assertEqual(sum(e > raw["acceptance"]["energy_balance_abs_tol_w"] for _, e in errors), stats["steps_above_10_w"])
+        self.assertLessEqual(errors[-1][0], raw["acceptance"]["mass_balance_rel_tol"])
+        self.assertGreater(errors[-1][1], raw["acceptance"]["energy_balance_abs_tol_w"])
+        self.assertEqual(summary["verdict"], "FAIL")
+        self.assertEqual(stats["terminal_balance"]["overall_verdict"], "FAIL")
+        self.assertEqual(stats["steps_above_10_w"], 28)
+        self.assertAlmostEqual(stats["terminal_balance"]["matrix"][1]["observed"], errors[-1][1])
+        self.assertEqual([snapshot["step"] for snapshot in stats["symmetry_snapshots"]], [25, 50, 75, 100])
+        sensitivity = _load(folder, "live_comparison.json")["energy_sensitivity"]
+        checkpoint = stats["symmetry_snapshots"][2]
+        for key in ("cas_sha256", "dat_sha256"):
+            self.assertEqual(sensitivity["restart_" + key], checkpoint[key])
+        self.assertAlmostEqual(sensitivity["start_time_s"], checkpoint["time_s"], places=12)
+        self.assertAlmostEqual(sensitivity["end_time_s"], stats["end_s"], places=12)
+        trial = sensitivity["energy_closure_abs_w"]
+        self.assertEqual(len(trial), len(errors) - checkpoint["step"])
+        changes = [abs(a - b) for (_, a), b in zip(errors[checkpoint["step"]:], trial, strict=True)]
+        self.assertAlmostEqual(max(changes), sensitivity["largest_change_vs_original_w"])
+        self.assertEqual(sum(e > raw["acceptance"]["energy_balance_abs_tol_w"] for e in trial), 15)
+        self.assertEqual(sensitivity["verdict"], "FAIL")
