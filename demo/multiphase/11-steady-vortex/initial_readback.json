@@ -1,0 +1,477 @@
+{
+  "scope": "vof_initialization_only",
+  "tx_id": "tx-9dfcc8a6",
+  "transaction_status": "committed",
+  "verdict": "EVIDENCE-COMPLETE",
+  "qualified": false,
+  "final_integrity": "UNKNOWN",
+  "session": {
+    "dimension": 3,
+    "cores": 2,
+    "mode": "solver",
+    "version": "24.2.0",
+    "build": 10192,
+    "mesh_partitions": 4,
+    "compute_nodes": 2,
+    "exited": true
+  },
+  "hashes": {
+    "source_sha256": "33a8aeac6ac2a897bc95b3a45fc2e5f0bf9a291d147eded97f7d66508046ab18",
+    "configured_case_sha256": "dac2fa349637f1cea95b944b5303b8f46696b7bf807f4193f0b131f62862724c",
+    "initial_case_sha256": "c4f2647c3e235bbb18a79d07bdeb4b8125d02b8d1e61e91aec6ef5b0b5b48d03",
+    "initial_data_sha256": "b90d4d4a173e1d05f2c50d467d9cb1378251880a844f5f815fb162d1b3a2737a"
+  },
+  "spec_sha256": "781eef8c7cd74bf9b9b1cfa121b26ea185c327c3410ba3eba203c1ed13cf8c82",
+  "preview_sha256": "fd85b06fac38a91c82a0158f7a2c98bc2f85d6505532dae9d4e8a97459f464ee",
+  "checks": {
+    "regional_topology_verified": true,
+    "regional_settings_verified": true,
+    "regional_case_reloaded": true,
+    "phase_assignment_verified": true,
+    "volume_fraction_patch_verified": true,
+    "phase_inventory_verified": true,
+    "zero_steps_verified": true
+  },
+  "counters": {
+    "loaded": {
+      "iterations": 0,
+      "flow_time_s": 0
+    },
+    "configured": {
+      "iterations": 0,
+      "flow_time_s": 0
+    },
+    "patched": {
+      "iterations": 0,
+      "flow_time_s": 0
+    },
+    "saved": {
+      "iterations": 0,
+      "flow_time_s": 0
+    },
+    "reloaded": {
+      "iterations": 0,
+      "flow_time_s": 0
+    },
+    "verified": {
+      "iterations": 0,
+      "flow_time_s": 0
+    }
+  },
+  "phase_order": {
+    "state": "corroborated",
+    "residuals": [
+      "vf-air"
+    ],
+    "solve_all": false,
+    "outlet_activity": {
+      "water": false,
+      "air": true
+    },
+    "roles": {
+      "primary": "water",
+      "secondary": "air"
+    },
+    "matches_spec": true,
+    "residual_secondary": "air"
+  },
+  "pressure_outlet": {
+    "zone": "tank_top",
+    "phases": {
+      "water": {
+        "method_active": false,
+        "backflow_active": false,
+        "active": false
+      },
+      "air": {
+        "method_active": true,
+        "backflow_active": true,
+        "method": "Backflow Volume Fraction",
+        "option": "value",
+        "value": 1.0,
+        "active": true
+      }
+    }
+  },
+  "domains": {
+    "air": {
+      "domain_id": 3,
+      "material": "air"
+    },
+    "water": {
+      "domain_id": 2,
+      "material": "water-liquid"
+    }
+  },
+  "saved_zones": {
+    "source": "cff_thread_variables",
+    "materials": {
+      "mrf": {
+        "air": "air",
+        "water": "water-liquid"
+      },
+      "tank": {
+        "air": "air",
+        "water": "water-liquid"
+      }
+    },
+    "complete": true,
+    "matches_domains": true,
+    "matches_spec": true,
+    "matches_regions": true
+  },
+  "live_zone_materials_confirmed": false,
+  "settings_phase_materials": {
+    "mrf": {
+      "water": null,
+      "air": null
+    },
+    "tank": {
+      "water": null,
+      "air": null
+    }
+  },
+  "material_properties": {
+    "water": {
+      "density_kg_m3": {
+        "option": "constant",
+        "value": 998.2,
+        "expected": 998.2,
+        "matches": true
+      },
+      "viscosity_pa_s": {
+        "option": "constant",
+        "value": 0.001003,
+        "expected": 0.001003,
+        "matches": true
+      }
+    },
+    "air": {
+      "density_kg_m3": {
+        "option": "constant",
+        "value": 1.225,
+        "expected": 1.225,
+        "matches": true
+      },
+      "viscosity_pa_s": {
+        "option": "constant",
+        "value": 1.7894e-05,
+        "expected": 1.7894e-05,
+        "matches": true
+      }
+    }
+  },
+  "native_controls": {
+    "formulation": {
+      "rp_variable": "mp/scheme-type",
+      "raw": 0,
+      "observed": "implicit",
+      "state": "match",
+      "writable": false
+    },
+    "implicit_body_force": {
+      "rp_variable": "implicit-bf?",
+      "raw": true,
+      "observed": true,
+      "state": "match",
+      "writable": false
+    },
+    "cutoff": {
+      "rp_variable": "vof/implicit-low-limit",
+      "raw": 1e-06,
+      "observed": 1e-06,
+      "state": "candidate_match",
+      "writable": false
+    }
+  },
+  "cutoff": {
+    "state": "ambiguous_defaults",
+    "same_as_candidate": [
+      "vof/explicit-low-limit"
+    ],
+    "other_limits": {
+      "vof/explicit-low-limit": 1e-06,
+      "mp/implicit-vof-low-limit": 0.0,
+      "mp/eulerian-implicit-vof-low-limit": 0.0
+    },
+    "independent": {},
+    "mapping_confirmed": false,
+    "multiphase_server_keys": [
+      "models",
+      "number-of-phases"
+    ],
+    "summary_observed": true
+  },
+  "fields": {
+    "scope": "field_coverage_only",
+    "cells": 334344,
+    "fields": {
+      "air": {
+        "group": "phase-3",
+        "minimum": 0.0,
+        "maximum": 1.0,
+        "properties": {
+          "density_kg_m3": {
+            "state": "match",
+            "minimum": 1.225,
+            "maximum": 1.225,
+            "expected": 1.225
+          },
+          "viscosity_pa_s": {
+            "state": "match",
+            "minimum": 1.7894e-05,
+            "maximum": 1.7894e-05,
+            "expected": 1.7894e-05
+          }
+        },
+        "smallest_positive": 1.0,
+        "below_spec_cutoff": 0,
+        "above_half": 61596,
+        "mixed_cells": 0
+      },
+      "water": {
+        "group": "phase-2",
+        "minimum": 0.0,
+        "maximum": 1.0,
+        "properties": {
+          "density_kg_m3": {
+            "state": "match",
+            "minimum": 998.2,
+            "maximum": 998.2,
+            "expected": 998.2
+          },
+          "viscosity_pa_s": {
+            "state": "match",
+            "minimum": 0.001003,
+            "maximum": 0.001003,
+            "expected": 0.001003
+          }
+        },
+        "smallest_positive": 1.0,
+        "below_spec_cutoff": 0,
+        "above_half": 272748,
+        "mixed_cells": 0
+      }
+    },
+    "max_abs_closure_error": 0.0,
+    "spec_cutoff": 1e-06,
+    "properties_match": true,
+    "closure_within_tolerance": true
+  },
+  "reference": {
+    "patch": {
+      "phase": "water",
+      "min_point_m": [
+        -100.0,
+        -100.0,
+        -100.0
+      ],
+      "max_point_m": [
+        100.0,
+        100.0,
+        0.19
+      ],
+      "inside_fraction": 1.0,
+      "outside_fraction": 0.0
+    },
+    "selection": "polyhedral_cell_centroid_inclusive_box",
+    "regions": {
+      "rotor": {
+        "cells": 150920,
+        "selected_cells": 150920,
+        "volume_m3": 0.0006331409597255628,
+        "phase_volume_m3": {
+          "water": 0.0006331409597255628,
+          "air": 0.0
+        }
+      },
+      "vessel": {
+        "cells": 183424,
+        "selected_cells": 121828,
+        "volume_m3": 0.007545506577342346,
+        "phase_volume_m3": {
+          "water": 0.004740043839813047,
+          "air": 0.0028054627375293014
+        }
+      }
+    }
+  },
+  "separating_planes_m": {
+    "cuts": [
+      {
+        "key": "max_point_m",
+        "axis": 2,
+        "bound": 0.19,
+        "lower": 0.18999897242625788,
+        "upper": 0.19000008560497886,
+        "threshold": 0.18999952901561837
+      }
+    ],
+    "min_point_m": [
+      -100.0,
+      -100.0,
+      -100.0
+    ],
+    "max_point_m": [
+      100.0,
+      100.0,
+      0.18999952901561837
+    ],
+    "compared_cells": 334344,
+    "changed_cells": 0
+  },
+  "patch_readback": {
+    "scope": "initialization_only",
+    "qualified": false,
+    "group_mapping_source": "active_equation_outlet_and_cff_domains",
+    "regions": {
+      "rotor": {
+        "cells": 150920,
+        "phase_volume_m3": {
+          "water": 0.0006331409597255643,
+          "air": 0.0
+        },
+        "max_abs_fraction_error": 0.0
+      },
+      "vessel": {
+        "cells": 183424,
+        "phase_volume_m3": {
+          "water": 0.004740043839813026,
+          "air": 0.0028054627375293014
+        },
+        "max_abs_fraction_error": 0.0
+      }
+    },
+    "case_sha256": "c4f2647c3e235bbb18a79d07bdeb4b8125d02b8d1e61e91aec6ef5b0b5b48d03",
+    "data_sha256": "b90d4d4a173e1d05f2c50d467d9cb1378251880a844f5f815fb162d1b3a2737a",
+    "phase_groups": {
+      "water": "phase-2",
+      "air": "phase-3"
+    },
+    "referenced_geometry": {
+      "nodes": 976591,
+      "unused_slots": 36330,
+      "xyz_sha256": "141c7c6051e5ecf1e2613888525bf151dcc37a4e5d9b7cf0898962019ff87c68"
+    },
+    "cells_compared": 334344,
+    "max_abs_fraction_error": 0.0,
+    "max_abs_closure_error": 0.0,
+    "phase_volume_m3": {
+      "water": 0.005373184799538566,
+      "air": 0.0028054627375293014
+    }
+  },
+  "post_exit_comparison": "match",
+  "turbulent_viscosity_limits": [
+    {
+      "ratio": 100000.0,
+      "cells": 334344
+    },
+    {
+      "ratio": 100000.0,
+      "cells": 334344
+    },
+    {
+      "ratio": 100000.0,
+      "cells": 259687
+    },
+    {
+      "ratio": 100000.0,
+      "cells": 245358
+    }
+  ],
+  "unverified": [
+    "cutoff_mapping",
+    "solver_qualification"
+  ],
+  "saved_turbulence": {
+    "data_sha256": "b90d4d4a173e1d05f2c50d467d9cb1378251880a844f5f815fb162d1b3a2737a",
+    "group": "phase-1",
+    "cells": 334344,
+    "fields": {
+      "SV_K": {
+        "count": 334344,
+        "finite_count": 334344,
+        "nan_count": 0,
+        "inf_count": 0,
+        "non_numeric_count": 0,
+        "min": 1.0,
+        "max": 1.0,
+        "mean": 1.0
+      },
+      "SV_O": {
+        "count": 334344,
+        "finite_count": 334344,
+        "nan_count": 0,
+        "inf_count": 0,
+        "non_numeric_count": 0,
+        "min": 1.0,
+        "max": 1.0,
+        "mean": 1.0
+      },
+      "SV_MU_LAM": {
+        "count": 334344,
+        "finite_count": 334344,
+        "nan_count": 0,
+        "inf_count": 0,
+        "non_numeric_count": 0,
+        "min": 1.7894e-05,
+        "max": 0.001003,
+        "mean": 0.000821514496518556
+      },
+      "SV_MU_T": {
+        "count": 334344,
+        "finite_count": 334344,
+        "nan_count": 0,
+        "inf_count": 0,
+        "non_numeric_count": 0,
+        "min": 0.310269573278114,
+        "max": 100.3,
+        "mean": 78.81345148108575
+      },
+      "SV_DENSITY": {
+        "count": 334344,
+        "finite_count": 334344,
+        "nan_count": 0,
+        "inf_count": 0,
+        "non_numeric_count": 0,
+        "min": 1.225,
+        "max": 998.2,
+        "mean": 814.527877575192
+      }
+    },
+    "ratio": {
+      "count": 334344,
+      "finite_count": 334344,
+      "nan_count": 0,
+      "inf_count": 0,
+      "non_numeric_count": 0,
+      "min": 309.3415486322173,
+      "max": 100000.0,
+      "mean": 90964.81888676865
+    },
+    "ratio_rtol": 1e-08,
+    "at_limit": 259687,
+    "pure_phase_cells": {
+      "water": {
+        "cells": 272748,
+        "at_limit": 259687,
+        "ratio_range": [
+          309.3415486322173,
+          100000.0
+        ]
+      },
+      "air": {
+        "cells": 61596,
+        "at_limit": 0,
+        "ratio_range": [
+          68458.70124063933,
+          68458.70124063933
+        ]
+      }
+    },
+    "scope": "saved_initial_data_before_reload",
+    "ratio_definition": "SV_MU_T / SV_MU_LAM",
+    "ratio_limit": 100000.0
+  }
+}

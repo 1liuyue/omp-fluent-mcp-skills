@@ -1,8 +1,24 @@
 # 11 · 搅拌罐自由液面
 
-**Wave 4B 已完成离线初始场核对。** 目前可核对网格、相体积、Patch 操作和测量计划。Fluent 24.2 SP0 求解、最终涡面、收敛与实机资格均待验证。
+**Fluent 24.2 SP0 双核零步初始化已通过逐单元核验。** 从原始网格建立水和空气两相，执行 Patch，保存并重载 Case/Data，退出后再从磁盘复算。当前结论仅覆盖初始化，完整求解、最终涡面和实机资格仍待验证。见 [SP0 回读记录](initial_readback.json)。
 
 [PyFluent 官方示例](https://fluent.docs.pyansys.com/version/stable/examples/00-fluent/steady_vortex.html) · [原始网格](https://github.com/ansys/example-data/blob/main/pyfluent/examples/Steady-Vortex-VOF/vortex-mixingtank.msh.h5) · [冻结规格模板](project.json)
+
+## 原始网格实机结果
+
+事务 `tx-9dfcc8a6` 已提交。Fluent 24.2 Build 10192 将原网格的 4 个分区合并到 2 个计算节点。加载、配置、Patch、保存、重载和终检均为 0 次迭代、0 s。事务证据为 `EVIDENCE-COMPLETE`，`qualified=false`，最终解完整性为 `UNKNOWN`。
+
+| 检查 | SP0 实测 |
+| --- | --- |
+| 相序及回流 | 唯一活动体积分数方程为 `vf-air`。未启用全相求解。仅空气在 `tank_top` 启用回流体积分数，值为 1。主相为水，次相为空气。 |
+| 材料绑定 | `mrf`、`tank` 各自的相线程与具名相域均为 `water → water-liquid`、`air → air`。Settings 逐区材料名为空，保留 `live_zone_materials_confirmed=false`。 |
+| 密度和动力黏度 | 水为 998.2 kg/m³、0.001003 Pa·s，空气为 1.225 kg/m³、0.000017894 Pa·s。材料设置与全部分片的 `SV_DENSITY`、`SV_MU_LAM` 一致。 |
+| 初始填充 | 两相的 `SV_VOF` 均逐格核对原始盒选，334,344 个单元最大绝对误差为 0，两相之和最大偏差为 0。水 272,748 格，空气 61,596 格。分区体积见下表。 |
+| 模型控制 | `mp/scheme-type=0`，`implicit-bf?=true`。隐式及显式候选截断值均为 `1e-6`。缺少独立读值，保留 `ambiguous_defaults`。 |
+
+**湍流黏度限幅需单独跟踪。** 保存的混合相字段 `SV_K`、`SV_O` 均全域为 1。按 `SV_MU_T / SV_MU_LAM` 复算，259,687 个单元在限值 `1e5` 处，全部位于水相，空气相为 0 格。该计数与写盘前日志一致。重载后 Fluent 又报告 245,358 格限幅，未另存重载后的场。两次计数代表不同阶段，不能据此判断迭代趋势。材料分子动力黏度核验独立于湍流黏度。
+
+原始网格和本机生成的 Case/Data 不随示例分发，可用记录中的 SHA-256 核对本次文件。
 
 ## 如何复核
 
@@ -31,7 +47,7 @@ omp-fluent vof-preview "$project/runs/vof-initial"
 
 官方页面写罐径 0.29 m。原网格以 m 标注，X、Y 跨度约 0.19 m，Z 跨度约 0.29 m。本例保留网格原尺寸和官方初始液位 0.19 m。规格的特征长度取横向跨度。没有按页面的直径数字缩放网格。
 
-初始化采用水为主相、空气为次相。先显式设置所有流体区域的背景水体积分数为 0，再把形心落入闭区间盒内的单元设为 1。盒顶位于 z = 0.19 m。离线逐单元回放编译的两条命令，并与独立的几何选区比较。
+初始化采用水为主相、空气为次相。按 [Fluent 24.2 用户指南 §26.2.12.1](https://ansyshelp.ansys.com/public/Views/Secured/corp/v242/en/flu_ug/flu_ug_sec_multiphase_setup.html) 对次相执行 Patch。盒外的空气体积分数为 1，形心落入闭区间盒内的单元为 0。盒顶位于 z = 0.19 m。离线逐单元回放背景和盒内两条参考指令，按互补关系计算水相，与独立几何选区比较。实机初始化走独立的原生场函数 Patch，预览会同时给出参考指令以及实际执行的 `field_patch`。
 
 | 区域 | 单元数 | 选中单元数 | 初始水量 / L | 初始空气体积 / L |
 | --- | ---: | ---: | ---: | ---: |
@@ -40,6 +56,14 @@ omp-fluent vof-preview "$project/runs/vof-initial"
 | 全域 | 334,344 | 272,748 | 5.373185 | 2.805463 |
 
 此次回放对比了全部 334,344 个单元，水体积分数最大绝对差为 0。相邻单元形心的连线上有 3,901 个 `water@0.5` 交点，线性插值的 z 范围约 0.18767–0.19252 m。这些数值描述初始场离散化。求解后需要单独在 Fluent 的等值面上测量高度最小值、面积平均值和最大值。
+
+### SP0 原生 Patch 的离散判别
+
+单独使用六面体寄存器和坐标范围寄存器时，SP0 在本次运行中均报 `0 cells marked`。同时给出流体区和寄存器时，全域被填成水。改用 Fluent 原生自定义场函数时，名称和公式都须按字符串传入，数值须采用普通小数。使用 `1e-30` 时，本机 Case 保存的语法树把它拆成了 `1 - 30`。
+
+直接用 0.19 m 计算原生坐标函数时，水相单元比独立几何积分多 1 格。对当前固定网格，编译器在每个实际切分网格的盒面上求相邻的内外形心投影，取两者中点用于数值判别。每次预览和提交都要从原网格重算，逐面比较和整体比较均须零差异。此处相邻高度为 0.18999897242625788 m 和 0.19000008560497886 m，执行判别位置为 0.18999952901561837 m。原始规格、期望场及最终逐格验收仍使用 0.19 m。
+
+原网格有 1,012,921 个节点槽，其中 976,591 个被网格面引用。保存时 SP0 清零了 36,330 个未使用槽。初始化核验比较所有有效坐标排序后的 SHA-256、槽数、拓扑与分区体积。原始网格文件哈希另行严格核对。
 
 ## SP0 接口预检和初始化回读
 
@@ -54,7 +78,14 @@ PyFluent 0.45.1 的 v242 模块可定位 45 项中的 42 项。用 `api_discover
 - `setup.models.multiphase.vof_parameters.vof_cutoff`
 - `setup.models.multiphase.advanced_formulation.implicit_body_force`
 
-只读适配器 `inspect_vof_setup` 按相域名逐区核对材料、次相回流值与初始选区。体积分数为常数时按 `option=value` 检查，实际枚举待 SP0 核实。节点存在不保证当前数值可读，也无法独立证明主次相顺序。当前 `submit`、`retry` 和直接写事务均阻止执行。禁止把显式 VOF 滤波截断值当作隐式模型截断值。
+只读适配器 `inspect_vof_setup` 按相域名逐区核对材料、次相回流值与初始选区。SP0 已核实回流体积分数为常数时使用 `option=value`。节点存在不保证当前数值可读，也无法独立证明主次相顺序。常规 `solve_spec`、`submit` 和 `retry` 保持阻断。禁止把显式 VOF 滤波截断值当作隐式模型截断值。
+
+### 从原始网格执行零步初始化
+
+1. 先执行 `omp-fluent mesh-check <原始网格> --dimension 3 --cores 1`。本例网格的 SP0 单核原生检查得到最小单元体积 4.135848×10⁻¹² m³、最小正交质量 0.201903、最大长宽比 29.35。网格检查与初始场验收分别记录。
+2. 在 `frame` 层为本 Run 提议 `solve`、`qualify`。人工带外激活后用 `connect(run_dir=..., cores=2)` 建立自有空会话。进入 `solve` 层，仅向 `cfd_transaction` 提交 `patch={"initialize_vof": true}`，先用 `dry_run=true` 预览。确认操作只有 `load_mesh`、`regional_setup`、`initialize`、`verify_vof_initial`，再用同一会话的 `preview_sha256` 和独立的 `idempotency_key` 提交。
+3. 在 SP0 上，`change_phases_names` 的实测输入顺序为次相、主相。先通过唯一活动回流相与唯一 `vf-*` 方程确认相序，再逐相配置材料。回读隐式形式、体积力、候选截断值、两相常物性、回流和各区域材料。标准初始化后按次相执行原生场函数 Patch，保存并重载 `setup/physics/<tx_id>/initial.cas.h5` 和同名 Data。
+4. 用 `case_inspect(run_dir=..., verify_hashes=true)` 复核 `setup_snapshot`。成功时阶段为 `vof_initialization_only`。相域按具名域 ID 关联保存字段。逐格分数和闭合误差上限为 1e-7，两相全域与逐区体积相对误差上限为 1e-6。保存和重载前后，迭代数和流动时间必须均为零。核验结束后断开自有会话。若事务回滚，保留失败证据，禁止把中间文件认作已验收产物。
 
 ### 三个缺失设置的只读核对
 
@@ -63,10 +94,10 @@ PyFluent 0.45.1 的 v242 模块可定位 45 项中的 42 项。用 `api_discover
 | 缺失的 Settings 字段 | 原生读取 | 判定依据 |
 | --- | --- | --- |
 | `vof_formulation` | `mp/scheme-type` | 24.2 安装目录 `src/mphase/sg_mphase.h` 给出隐式 `0`、显式 `1`。空值 `-1` 和布尔值无效。 |
-| `implicit_body_force` | `implicit-bf?` | 仅接受布尔值。24.2 的 `src/pbns/sg_press.h` 的压力修正函数有布尔参数 `implicit_bf_p`，仍需当前模型的实机对照。 |
+| `implicit_body_force` | `implicit-bf?` | 仅接受布尔值。本次会话及保存的 Case 均为 `true`。 |
 | `vof_cutoff` | `vof/implicit-low-limit` | 仅在隐式已确认时比较，最多返回 `candidate_match`。同时记录其他同值变量，不作为替代值。 |
 
-[Fluent 2024 R2 多相模型手册](https://ansyshelp.ansys.com/public/Views/Secured/corp/v242/en/flu_ug/flu_ug_sec_multiphase_setup.html) 给出隐式截断值范围 `[0, 1e-6]`，同时说明该输入项仅在显式形式下可指定。因此本例将 `1e-6` 作为期望值核对。不能由默认值相同推断 SP0 支持隐式截断值写入，也不能调用显式滤波菜单代替。后续需在启用 VOF 的同版本独立会话中核对原生设置和保存的 Case，特别是截断值的有效来源。缺少独立证据时继续标为候选。
+[Fluent 2024 R2 多相模型手册](https://ansyshelp.ansys.com/public/Views/Secured/corp/v242/en/flu_ug/flu_ug_sec_multiphase_setup.html) 给出隐式截断值范围 `[0, 1e-6]`，同时说明该输入项仅在显式形式下可指定。因此本例将 `1e-6` 作为期望值核对。不能由默认值相同推断 SP0 支持隐式截断值写入，也不能调用显式滤波菜单代替。本次启用 VOF 的会话及 Case 均读到这一默认值，原生汇总没有独立的截断值标签，故继续标为候选。
 
 24.2 的 `sg_mphase.h` 分别定义了 `VOF_LOW_LIMIT` 与用于相方程的 `VOF_LOW_CUTOFF`，头文件没有证明它们与保存变量一一对应。v242 生成的 `tui.define.models.multiphase` 下有 `model`、`volume_fraction_parameters`、`body_force_formulation` 三个命令。这里的 `volume_fraction_parameters` 是整条交互命令，生成接口没有给出可按字段读取的子菜单。当前只记录这些入口，不调用、不猜测提示顺序。
 
@@ -97,7 +128,7 @@ omp-fluent vof-native-check $run --case $case --data $data --reopen
 
 上述检查仅产生外部文件诊断。正式求解仍要求原网格、材料与初始化回读均符合冻结规格，并通过独立的 SP0 资格验证。
 
-#### 24.2 SP0 Build 10192 的实机记录
+#### 对照试验 · 将公开 23.1 文件重载到 24.2 SP0
 
 用上述 23.1 公开文件做过一次完整的 SP0 重载读回。功能签出为 `PROBE_PASS`，读回前后迭代数和物理时间均为 0。服务已退出。Windows 暂未释放工作目录，清理状态为 `incomplete`。实测结果如下。
 
@@ -112,17 +143,17 @@ omp-fluent vof-native-check $run --case $case --data $data --reopen
 
 ### 初始化核对
 
-后续取得初始化后、迭代前保存的同名 Case/Data 和独立的相域映射证据，再运行下列离线核对。`$case` 指向 `.cas.h5`，`$primaryGroup` 和 `$secondaryGroup` 必须分别是已确认的主相和次相 CFF 组名，不能按编号猜测。
+取得零步 Case/Data 和独立的相域映射证据后，运行下列离线核对。`$case` 指向 `.cas.h5`，`$primaryGroup` 和 `$secondaryGroup` 必须分别是已确认的主相和次相 CFF 组名，不能按编号猜测。
 
 ```powershell
 omp-fluent vof-preview $run --initial-case $case --phase-groups $primaryGroup $secondaryGroup
 ```
 
-工具校验配对信息、网格范围、分区体积、选区单元数和连接面数，在加载后的网格顺序中重建目标场，读取两个 `SV_VOF` 标量场的全部分片。逐单元绝对误差和两相和偏差上限为 `1e-7`，体积相对偏差上限为 `1e-6`。缺相、漏片、非有限值或错误配对一律阻断。该诊断仅核实给定文件，映射来自调用方，不能签发实机资格。合成 CFF 覆盖了正常回读、分片缺失、相序颠倒和字段损坏。仍需取得与原网格匹配的 SP0 初始化文件。
+工具校验配对信息、网格范围、分区体积、选区单元数和连接面数，在加载后的网格顺序中重建目标场，读取两个 `SV_VOF` 标量场的全部分片。逐单元绝对误差和两相和偏差上限为 `1e-7`，体积相对偏差上限为 `1e-6`。缺相、漏片、非有限值或错误配对一律阻断。该诊断仅核实给定文件，映射来自调用方，不能签发实机资格。合成 CFF 覆盖了正常回读、分片缺失、相序颠倒和字段损坏。本次事务退出后使用已确认的 `phase-2`（水）与 `phase-3`（空气）复算，与事务内逐格结果和文件哈希一致。
 
 ## 计算假设与签收条件
 
 - 沿用示例的重力、240 r/min 旋转参考系和上轴绝对转速，使用隐式 VOF、体积分数截断值 `1e-6`、隐式体积力和曲率修正。转速以 SI 值 `25.13274122871834 rad/s` 冻结。
 - 常物性、SST、SIMPLE、顶面表压 0 Pa、回流为空气、迭代上限 2,000 和监控阈值均为本例的工程假设。官方示例的演示步数及多相稳定化开关不能据此视为已复现。
 - 仅有一个压力开口，净流量可以为零。检查各区域、内部连接及罐顶的质量不平衡绝对值，限值为 `1e-5 kg/s`。另检查水体积相对初始化回读值的漂移，限值为 0.5%。液面高度采用 0.1 mm 绝对稳定容差和 0.1% 相对容差。缺失或非有限读数均不能通过。
-- SP0 还需核实相域和材料绑定、回流相分数、`mrf-tank` 的加载后拓扑、`vf-air` 残差名、初始单元场和相体积独立回读，以及重载后的 `water-vof` 等值面报告。当前真实事务返回 `vof_phase_binding_unverified`，不切换到单相求解，不登记实机资格。
+- 进入迭代前还需确认截断值来源、排查湍流黏度限幅，验证重载后的 `water-vof` 等值面报告与分相守恒监测。完整求解事务仍返回 `vof_phase_binding_unverified`，不切换到单相求解，不登记实机资格。

@@ -91,7 +91,7 @@ class Binding(unittest.TestCase):
             self.assertEqual(compare_cutoff(checks, {}, report=[1.e-6])['state'], 'unconfirmed')
 
 
-class Reopen(SavedPairFixture):
+class SolverFixture(SavedPairFixture):
     def setUp(self):
         super().setUp()
         mp = NS(models=Node('vof'), number_of_phases=Node(2))
@@ -138,6 +138,8 @@ class Reopen(SavedPairFixture):
         self.argv = ['vof-native-check', str(self.run_dir), '--reopen', '--case', str(self.case),
                      '--data', str(self.data)]
 
+
+class Reopen(SolverFixture):
     def probe(self, expected=2):
         result = []
         self.assertEqual(dispatch_extended_command(build_parser().parse_args(self.argv), result.append), expected)

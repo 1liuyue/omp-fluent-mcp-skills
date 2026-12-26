@@ -232,8 +232,14 @@ def setup_case(session, plan, run, guard, native_check):
         from .regional_udf import compile_and_load
         evidence['udf_build'] = compile_and_load(session, run, plan.spec_ir.extras, guard)
     initial = _settings(session, settings, source['dimension'], guard, write=True)
+    if settings.get('vof'):
+        from .vof_initial import configure_phases
+        configure_phases(session, plan.spec_ir.extras, guard)
     guard()
     session.settings.file.write_case(file_name=str(configured))
+    if settings.get('vof'):
+        # Model selection may reset the solver, gravity or wall settings. Verify the active mixture.
+        initial = _settings(session, settings, source['dimension'], guard, write=False)
     if 'coordinate_scale' in evidence:
         from omp_platform.meshing.h5_audit import audit_mesh_h5
         if not _same_bounds(audit_mesh_h5(configured)['bbox_raw'], evidence['coordinate_scale']['bbox_m']):

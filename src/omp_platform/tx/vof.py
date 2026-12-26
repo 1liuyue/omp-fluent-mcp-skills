@@ -1,6 +1,7 @@
 """Steady vented two-phase VOF. Phase roles refer to frozen fluid material roles."""
 from __future__ import annotations
 
+from decimal import Decimal
 import math
 from typing import Annotated, Literal
 
@@ -78,24 +79,70 @@ class VOFSpec(_Strict):
 
 
 def compile_patch(spec):
-    """Build a deterministic primary-phase initialization. No default field is assumed."""
+    """Patch the solved secondary fraction (Fluent 24.2 User's Guide §26.2.12.1)."""
     config = spec['vof']
     patch = config['patch']
     name = 'omp_vof_fill'
     box = dict(inside=True, min_point=patch['min_point_m'], max_point=patch['max_point_m'])
     register = dict(name=name, type=dict(option='hexahedron', hexahedron=box))
 
-    def primary_value(key):
+    def secondary_value(key):
         value = patch[key]
-        return value if patch['phase'] == config['primary'] else 1. - value
+        return value if patch['phase'] == config['secondary'] else 1. - value
 
-    base = dict(domain=config['primary'], variable='mp', reference_frame='Relative to Cell Zone',
+    base = dict(domain=config['secondary'], variable='mp', reference_frame='Relative to Cell Zone',
                 use_custom_field_function=False)
     zones = sorted(spec['region_bindings'].values())
     return dict(cell_register=register, commands=[
-        dict(base, cell_zones=zones, registers=[], value=primary_value('outside_fraction')),
-        dict(base, cell_zones=[], registers=[name], value=primary_value('inside_fraction')),
+        dict(base, cell_zones=zones, registers=[], value=secondary_value('outside_fraction')),
+        dict(base, cell_zones=[], registers=[name], value=secondary_value('inside_fraction')),
     ])
+
+
+def compile_field_patch(spec, bounds, planes=None):
+    """Use only fixed Fluent coordinate symbols and frozen numeric literals in the field function."""
+    steps = compile_patch(spec)
+    outside, inside = steps['commands']
+    box = steps['cell_register']['type']['hexahedron']
+    if planes is not None:
+        box = dict(min_point=planes['min_point_m'], max_point=planes['max_point_m'])
+    # SP0's custom field parser tokenizes 1e-30 as 1 minus 30, silently changing the function.
+    def number(value):
+        return format(Decimal(str(value)), 'f')
+
+    factors = []
+    for i, axis in enumerate('xyz'):
+        coordinate = axis + '_coordinate'
+        if box['min_point'][i] > bounds['min'][i]:
+            factors.append(f"({number(box['min_point'][i])}-({coordinate}))")
+        if box['max_point'][i] < bounds['max'][i]:
+            factors.append(f"({coordinate}-({number(box['max_point'][i])}))")
+    if not factors:
+        raise ValueError('empty_vof_complement')
+    terms = [f"(1-(({s}+abs({s}))/(2*abs({s})+{number(1.e-30)})))" for s in factors]
+    expr = f"({number(outside['value'])})+({number(inside['value']-outside['value'])})*" + '*'.join(terms)
+    name = 'ompvoffill'
+    command = dict(outside, use_custom_field_function=True, custom_field_function_name=name)
+    del command['value']
+    return dict(name=name, formula=expr, command=command)
+
+
+def is_initialization(plan):
+    """The only VOF plan permitted in an owned, empty solver during qualification."""
+    if plan.normalized_patch.keys() != {'initialize_vof'} or plan.normalized_patch['initialize_vof'] is not True:
+        return False
+    spec = plan.spec_ir.extras
+    return (spec.get('schema_version') == 3 and spec.get('execution') == 'regional_solve'
+            and bool(spec.get('vof')) and spec['source']['kind'] == 'mesh'
+            and not {'mesh', 'udf', 'study_point'}.intersection(spec)
+            and [op.op_type for op in plan.ops] == ['load_mesh', 'regional_setup', 'initialize', 'verify_vof_initial']
+            and plan.ops[0].params['sha256'] == spec['source']['sha256']
+            and plan.ops[1].params.get('vof') == spec['vof']
+            and plan.ops[2].params == dict(method='standard', volume_fraction_patch=compile_patch(spec),
+                    field_patch=compile_field_patch(spec, plan.ops[2].params['reference']['bbox_m'],
+                                                    plan.ops[2].params['reference']['separating_planes_m']),
+                    reference=plan.ops[2].params['reference'])
+            and plan.ops[3].params == dict(iterations=0, flow_time_s=0., reload=True))
 
 
 def phase_balance(config, vent_rate, initial_volume, current_volume):

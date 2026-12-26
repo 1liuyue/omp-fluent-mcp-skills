@@ -60,9 +60,9 @@ class VOFContract(unittest.TestCase):
         steps = init['volume_fraction_patch']
         background, fill = steps['commands']
         self.assertEqual(background['cell_zones'], ['mrf', 'tank'])
-        self.assertEqual(background['value'], 0.)
+        self.assertEqual(background['value'], 1.)
         self.assertEqual(fill['registers'], [steps['cell_register']['name']])
-        self.assertEqual((fill['domain'], fill['variable'], fill['value']), ('water', 'mp', 1.))
+        self.assertEqual((fill['domain'], fill['variable'], fill['value']), ('air', 'mp', 0.))
         self.assertEqual(steps['cell_register']['type']['hexahedron']['max_point'][-1], .19)
         for key in ('phase_assignment', 'volume_fraction_patch', 'phase_inventory', 'iso_surfaces'):
             self.assertTrue(plan.expected_readback[key + '_verified'])
@@ -71,12 +71,12 @@ class VOFContract(unittest.TestCase):
         with self.assertRaises(BackendUnavailableError):
             PyFluentBackend.apply_plan(None, plan)
 
-    def test_secondary_patch_normalized_to_primary(self):
+    def test_secondary_patch_keeps_its_fractions(self):
         data = raw()
         data['vof']['patch'].update(phase='air', inside_fraction=.125, outside_fraction=.75)
         _, plan = compile_demo(data)
         commands = plan.ops[3].params['volume_fraction_patch']['commands']
-        self.assertEqual([(c['domain'], c['value']) for c in commands], [('water', .25), ('water', .875)])
+        self.assertEqual([(c['domain'], c['value']) for c in commands], [('air', .75), ('air', .125)])
 
     def test_bad_physics_and_ambiguous_measurements(self):
         for path, value in [

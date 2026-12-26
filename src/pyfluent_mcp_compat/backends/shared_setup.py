@@ -256,7 +256,11 @@ def configure_settings(session, settings, dimension, guard, *, write):
         if guard:
             guard()
         cell = getattr(setup.cell_zone_conditions, config['kind'])[name]
-        observe(cell.general.material, config['material'], name + '.material')
+        # After VOF activation the mixture has no single material. Check the saved phase threads separately.
+        if write or not settings.get('vof'):
+            observe(cell.general.material, config['material'], name + '.material')
+        else:
+            cell = cell.phase['mixture']
         if config.get('porous') is not None:
             porous_cfg = config['porous']
             # Verified on live Fluent 24.2 SP0 (build 10192): `cell.porous_zone.porous` + dict entries
@@ -321,7 +325,7 @@ def configure_settings(session, settings, dimension, guard, *, write):
             observe(term.option, 'value', name + '.source_option')
             observe(term.value, power, name + '.power_density_w_m3')
     _flow_boundaries(setup, physics, _wall_conditions(settings), species, write, observe, observed,
-                     dimension=dimension, cells=settings['cells'], guard=guard)
+                     dimension=dimension, cells=settings['cells'], guard=guard, vof=bool(settings.get('vof')) and not write)
     if settings.get('reference_values') or settings.get('measurements'):
         observed.update(
             configure_measurements(

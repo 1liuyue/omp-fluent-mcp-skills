@@ -96,7 +96,7 @@ def _flow_models(setup, physics, species, observe, *, mixture_material: str | No
         observe(setup.models.species.turb_chem_interaction_model, reactions, 'turb_chem_interaction')
 
 
-def _flow_boundaries(setup, physics, conditions, species, write, observe, snapshot, *, dimension: int = 3, cells=None, guard=None):
+def _flow_boundaries(setup, physics, conditions, species, write, observe, snapshot, *, dimension: int = 3, cells=None, guard=None, vof=False):
     groups = {}
     if write:
         for zone, condition in conditions.items():
@@ -125,6 +125,8 @@ def _flow_boundaries(setup, physics, conditions, species, write, observe, snapsh
         bc = group[zone]
         if kind in ('symmetry', 'axis'):
             continue
+        if vof:
+            bc = bc.phase['mixture']
         if kind == 'wall':
             owner = condition.get('owner')
             if owner is None or cells[owner]['kind'] == 'fluid':

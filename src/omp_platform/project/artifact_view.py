@@ -131,7 +131,8 @@ class ArtifactView:
     def _regional_snapshot(self, artifacts):
         anchor = self.store.verify_spec_snapshot_integrity()
         spec = anchor.get('spec') or {}
-        if (not anchor['ok'] or not anchor['anchored'] or spec.get('execution') != 'regional_setup'
+        initial = bool(spec.get('vof')) and spec.get('execution') == 'regional_solve'
+        if (not anchor['ok'] or not anchor['anchored'] or (not initial and spec.get('execution') != 'regional_setup')
                 or self.store.has_unresolved_transactions()):
             return dict(verdict=Verdict.UNKNOWN.value, reason='unverified_regional_run')
         tx = next((t for t in reversed(self.store.list_transactions())
@@ -145,12 +146,28 @@ class ArtifactView:
         request = json.loads(tx['request_json'])
         if (not case or not case['hash_verified'] or case['sha256'] != observed.get('configured_case_sha256')
                 or request.get('snapshot_sha256') != anchor['snapshot_file_sha256']
-                or request.get('patch') != {'regional_setup': True}
+                or request.get('patch') != ({'initialize_vof': True} if initial else {'regional_setup': True})
                 or observed.get('source_sha256') != spec['source']['sha256']
                 or not all(observed.get(k) is True for k in ('regional_topology_verified', 'regional_settings_verified',
                                                             'regional_case_reloaded'))
                 or not observed.get('regional_topology') or not observed.get('regional_settings')):
             return dict(verdict=Verdict.UNKNOWN.value, reason='unverified_regional_case')
+        if initial:
+            evidence = observed.get('vof_initial') or {}
+            audit = evidence.get('patch') or {}
+            for ext, role in [('cas', 'initial_case'), ('dat', 'initial_data')]:
+                rel = f"setup/physics/{tx['tx_id']}/initial.{ext}.h5"
+                digest = observed.get(role + '_sha256')
+                if (not digest or digest != audit.get(role.removeprefix('initial_') + '_sha256')
+                        or not any(a['rel_path'] == rel and a['role'] == role and not a['pruned']
+                                   and a['producer'] == 'cfd_transaction' and a['hash_verified']
+                                   and a['sha256'] == digest for a in artifacts)):
+                    return dict(verdict=Verdict.UNKNOWN.value, reason='unverified_vof_pair')
+            if not all(observed.get(key) is True for key in ('zero_steps_verified', 'phase_assignment_verified',
+                       'volume_fraction_patch_verified', 'phase_inventory_verified')):
+                return dict(verdict=Verdict.UNKNOWN.value, reason='unverified_vof_initialization')
+            return dict(status='ok', phase='vof_initialization_only', tx_id=tx['tx_id'],
+                        qualified=False, configured_case_sha256=case['sha256'], vof_initial=evidence)
         return dict(status='ok', phase='regional_setup_only', tx_id=tx['tx_id'], case_sha256=case['sha256'],
                     topology=observed['regional_topology'], observed=observed['regional_settings'])
 

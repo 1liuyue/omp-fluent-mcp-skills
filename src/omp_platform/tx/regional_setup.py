@@ -155,6 +155,9 @@ def regional_precheck(spec, patch, areas):
                     checks=[dict(check='execution_route', verdict=Verdict.BLOCKED.value, reason=i['code']) for i in issues],
                     repairs=issues)
     key = 'solve_spec' if spec.get('execution') == 'regional_solve' else 'regional_setup'
+    if (spec.get('vof') and 'study_point' not in spec and not spec.get('mesh')
+            and isinstance(patch, dict) and 'initialize_vof' in patch):
+        key = 'initialize_vof'
     if not isinstance(patch, dict) or patch.keys() != {key} or patch[key] is not True or areas:
         issues.append(dict(field='patch', code='regional_patch_forbidden', message=f'Only {key}: true without area overrides is supported'))
     return dict(overall_verdict=Verdict.BLOCKED.value if issues else MECHANICAL_MAX_VERDICT.value,
@@ -247,7 +250,8 @@ def compile_setup(ir, patch, registered_source, areas):
         settings['mesh_interfaces_mode'] = spec['mesh_interfaces_mode']
     if spec.get('vof'):
         settings['vof'] = spec['vof']
-    attach_reports(settings, spec)
+    if 'initialize_vof' not in patch:
+        attach_reports(settings, spec)
     if 'udf' in spec:
         from .udf import library_name, validated_hooks
         settings['udf'] = dict(spec['udf'], library=library_name(spec), hooks=validated_hooks(spec))
@@ -255,7 +259,20 @@ def compile_setup(ir, patch, registered_source, areas):
                     regional_settings_verified=True, regional_case_reloaded=True)
     load_op = 'load_case' if source['kind'] == 'case' else 'load_mesh'
     ops = [PatchOp(load_op, 0, load), PatchOp('regional_setup', 10, settings)]
-    if spec['execution'] == 'regional_solve':
+    if 'initialize_vof' in patch:
+        from pathlib import Path
+        from ..post.vof import preview_mesh
+        from .vof import compile_field_patch, compile_patch
+        steps = compile_patch(spec)
+        reference = preview_mesh(Path(registered_source), spec, patch_steps=steps)
+        settings['coupling'] = spec['solution']['coupling']
+        params = dict(method='standard', volume_fraction_patch=steps, reference=reference,
+                      field_patch=compile_field_patch(spec, reference['bbox_m'], reference['separating_planes_m']))
+        ops.extend([PatchOp('initialize', 25, params),
+                    PatchOp('verify_vof_initial', 30, dict(iterations=0, flow_time_s=0., reload=True))])
+        expected.update(phase_assignment_verified=True, volume_fraction_patch_verified=True,
+                        phase_inventory_verified=True, zero_steps_verified=True)
+    elif spec['execution'] == 'regional_solve':
         schedule = spec['solution']
         settings.update(regional=regional_contract(spec), residual_criteria=schedule['residual_criteria'],
                         residual_basis=dict(scaling=schedule['residual_scaling'], normalize=schedule['normalize_residuals']))

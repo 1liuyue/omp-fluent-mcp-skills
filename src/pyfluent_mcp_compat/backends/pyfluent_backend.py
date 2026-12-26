@@ -369,7 +369,8 @@ class PyFluentBackend:
                 result[k] = _sha256_file(Path(self._shadow_state['data_path']))
             elif k == 'regional_topology_verified':
                 result.update(self._receipt['regional'])
-            elif k in {'regional_settings_verified', 'regional_case_reloaded'}:
+            elif k in {'regional_settings_verified', 'regional_case_reloaded', 'phase_assignment_verified',
+                       'volume_fraction_patch_verified', 'phase_inventory_verified', 'zero_steps_verified'}:
                 result[k] = self._receipt['regional'][k]
             elif k in {'setup_verified', 'stages_verified', 'final_verified'}:
                 result[k] = self._receipt.get(k)
@@ -501,7 +502,14 @@ class PyFluentBackend:
                     raise ValueError(f'Loaded {key} does not match frozen bindings: {actual}')
 
     def solve_plan(self, plan: CompiledTransactionPlan, authorize_step: Callable[[], None]) -> None:
-        _require_live_physics(plan)
+        from omp_platform.tx.vof import is_initialization
+        initial = is_initialization(plan)
+        if not initial:
+            _require_live_physics(plan)
+        elif (self._empty_checkpoint != f'empty-owned:{authorize_step.tx_id}'
+              or self._explicit_work_dir != authorize_step.store.run_dir.resolve()
+              or authorize_step.worker or not {'solve', 'qualify'} <= set(authorize_step.grant['allow_actions'])):
+            raise BackendUnavailableError('vof_empty_session_required', 'Use a fresh authorized initialization session')
         session = self._require_session()
         matrix = plan.context['capabilities']
         if (session.get_fluent_version().value != matrix['product_version']
@@ -510,6 +518,14 @@ class PyFluentBackend:
             raise ValueError('Fluent build or health differs from the bound host')
         if self._explicit_work_dir is None:
             raise ValueError('A bound run directory is required')
+        if initial:
+            from .vof_initial import initialize_case
+            self._receipt = {}
+            authorize_step()
+            self._load(plan)
+            self._receipt['regional'] = initialize_case(session, plan, self._explicit_work_dir, authorize_step,
+                                                        self._receipt['native_check'])
+            return
         if plan.spec_ir.extras.get('execution') == 'regional_setup':
             from .regional import setup_case
             self._receipt = {}

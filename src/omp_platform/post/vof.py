@@ -50,6 +50,29 @@ def _triangles(points, group, total):
         raise ValueError('incomplete_face_coverage')
 
 
+def referenced_geometry(mesh):
+    """SP0 can reorder nodes and clear unused coordinate slots. Compare every referenced point."""
+    from hashlib import sha256
+
+    points = read_cell_field(mesh['nodes/coords'])
+    if (points.shape != (_scalar(mesh.attrs['nodeCount']), 3) or not np.isfinite(points).all()):
+        raise ValueError('invalid_mesh_coordinates')
+    used = np.zeros(len(points), dtype=bool)
+    for group in mesh['faces/nodes'].values():
+        ids = group['nodes']
+        for start in range(0, len(ids), 262144):
+            block = ids[start:start + 262144]
+            if block.dtype.kind not in 'ui' or block.min() < 1 or block.max() > len(used):
+                raise ValueError('invalid_polygon_nodes')
+            used[block - 1] = True
+    active = points[used].astype('<f8')
+    if not len(active):
+        raise ValueError('empty_vof_geometry')
+    active[active == 0] = 0.  # Normalize signed zeros only.
+    return dict(nodes=len(active), unused_slots=len(points) - len(active),
+                xyz_sha256=sha256(active[np.lexsort(active.T)]).hexdigest())
+
+
 def cell_geometry(mesh):
     """Integrate oriented tetrahedra with a common origin to recover volumes and centroids."""
     count, total, n = (_scalar(mesh.attrs[k]) for k in ('cellCount', 'faceCount', 'nodeCount'))
@@ -104,6 +127,40 @@ def patch_inventory(centers, volumes, patch):
     return inside, fraction
 
 
+def separating_planes(centers, patch):
+    """Represent a fixed, inclusive cell mask away from near-ties on this exact mesh."""
+    if not np.isfinite(centers).all():
+        raise ValueError('invalid_cell_centroid')
+    result = {'cuts': []}
+    original = np.ones(len(centers), dtype=bool)
+    compiled = original.copy()
+    for key, lower in [('min_point_m', True), ('max_point_m', False)]:
+        planes = []
+        for axis, bound in enumerate(patch[key]):
+            if not math.isfinite(bound):
+                raise ValueError('invalid_patch_geometry')
+            values = centers[:, axis]
+            selected = values >= bound if lower else values <= bound
+            threshold = bound
+            if selected.any() and not selected.all():
+                left = ~selected if lower else selected
+                lo, hi = float(values[left].max()), float(values[~left].min())
+                threshold = lo + (hi - lo) / 2.
+                result['cuts'].append(dict(key=key, axis=axis, bound=bound, lower=lo, upper=hi, threshold=threshold))
+                if not lo < threshold < hi:
+                    raise ValueError('vof_unrepresentable_centroid_split')
+            actual = values >= threshold if lower else values <= threshold
+            if not np.array_equal(selected, actual):
+                raise ValueError('vof_centroid_mask_changed')
+            original &= selected
+            compiled &= actual
+            planes.append(threshold)
+        result[key] = planes
+    if not np.all(np.asarray(result['min_point_m']) < result['max_point_m']) or not np.array_equal(original, compiled):
+        raise ValueError('vof_centroid_mask_changed')
+    return dict(result, compared_cells=len(centers), changed_cells=int(np.count_nonzero(original ^ compiled)))
+
+
 def _edge_envelope(centers, owners, others, fraction, level):
     """Linear cell-centre crossings estimate an initialized interface, not Fluent facet extrema."""
     internal = others >= 0
@@ -118,7 +175,7 @@ def _edge_envelope(centers, owners, others, fraction, level):
 
 
 def replay_patch(steps, spec, centers, expected):
-    """Compare the compiled primary-phase commands with the geometric mask in raw cell order."""
+    """Compare the compiled secondary-phase commands with the geometric mask in raw cell order."""
     register = steps['cell_register']
     kind = register['type']
     box = kind['hexahedron']
@@ -134,13 +191,13 @@ def replay_patch(steps, spec, centers, expected):
         raise ValueError('invalid_vof_patch_sequence')
     field = np.full(len(centers), np.nan)
     for i, command in enumerate(commands):
-        if (command['domain'] != spec['vof']['primary'] or command['variable'] != 'mp'
+        if (command['domain'] != spec['vof']['secondary'] or command['variable'] != 'mp'
                 or command['use_custom_field_function'] is not False
                 or command['cell_zones'] != ([] if i else zones)
                 or command['registers'] != ([register['name']] if i else [])):
             raise ValueError('invalid_vof_patch_target')
         field[selected if i else slice(None)] = command['value']
-    difference = np.abs(field - expected)
+    difference = np.abs((1. - field) - expected)
     if not np.isfinite(difference).all() or difference.max() > 1e-12:
         raise ValueError('vof_patch_field_mismatch')
     return dict(cells_compared=len(field), max_abs_fraction_error=float(difference.max()))
@@ -164,6 +221,7 @@ def preview_mesh(path, spec, *, patch_steps=None):
         if source.get('cell_count') not in (None, len(volumes)):
             raise ValueError('vof_mesh_cell_count_mismatch')
         regions, links = region_cells(mesh, spec, len(volumes), owners, others)
+        geometry = referenced_geometry(mesh)
     if sha256_file(path) != source['sha256']:
         raise ValueError('vof_mesh_changed_during_preview')
     patch = vof['patch']
@@ -187,7 +245,8 @@ def preview_mesh(path, spec, *, patch_steps=None):
             field = primary if iso['phase'] == vof['primary'] else 1. - primary
             envelopes[key] = _edge_envelope(centers, owners, others, field, iso['value'])
     return dict(source_sha256=source['sha256'], bbox_m=audit['bbox_m'], node_count=audit['node_count'],
-                selection='polyhedral_cell_centroid_inclusive_box', **totals(slice(None)),
+                referenced_geometry=geometry, selection='polyhedral_cell_centroid_inclusive_box', **totals(slice(None)),
+                separating_planes_m=separating_planes(centers, patch),
                 regions={key: totals(span) for key, span in regions.items()}, initial_edge_crossings=envelopes,
                 offline_patch_replay=replay, connections=links)
 

@@ -337,7 +337,9 @@ def handle_frame_tool(
                 verify_live_project(store, integrity)
             spec = integrity.get("spec") or {}
         if spec.get("schema_version") == 3:
-            if spec.get("execution") == "regional_solve" and not server.worker_id:
+            vof_init = (spec.get("vof") and spec["source"]["kind"] == "mesh"
+                        and "study_point" not in spec and "mesh" not in spec and not server.worker_id)
+            if spec.get("execution") == "regional_solve" and not server.worker_id and not vof_init:
                 return dict(status="error", error_code="regional_worker_required")
             for action in compute_required_actions(spec):
                 if action == "deliver":

@@ -11,7 +11,7 @@ import numpy as np
 from ..store import sha256_file
 from .cff_pair import cell_shards, read_cell_field, validate_pair_header
 from .regional_mesh import region_cells
-from .vof import cell_geometry, patch_inventory
+from .vof import cell_geometry, patch_inventory, referenced_geometry
 
 
 def _phase_field(data, group, count):
@@ -41,10 +41,8 @@ def audit_initial_pair(case, groups, spec, reference):
     phases = [config['primary'], config['secondary']]
     with h5py.File(case, 'r') as cas, h5py.File(data, 'r') as dat:
         mesh, count, _ = validate_pair_header(case, cas, dat, spec['source'])
-        points = read_cell_field(mesh['nodes/coords'])
-        if (count != reference['cells'] or len(points) != reference['node_count']
-                or not np.allclose(points.min(axis=0), reference['bbox_m']['min'], rtol=1e-6, atol=1e-10)
-                or not np.allclose(points.max(axis=0), reference['bbox_m']['max'], rtol=1e-6, atol=1e-10)):
+        geometry = referenced_geometry(mesh)
+        if count != reference['cells'] or geometry != reference['referenced_geometry']:
             raise ValueError('vof_initial_mesh_size_or_bounds_mismatch')
         centers, volumes, owners, others = cell_geometry(mesh)
         spans, links = region_cells(mesh, spec, len(volumes), owners, others)
@@ -70,7 +68,17 @@ def audit_initial_pair(case, groups, spec, reference):
     if any(not math.isclose(total, reference['phase_volume_m3'][key], rel_tol=1e-6)
            for key, total in totals.items()):
         raise ValueError('vof_initial_phase_inventory_mismatch')
-    return dict(scope='supplied_initial_pair_only', qualified=False, group_mapping_source='caller',
+    regional = {}
+    for role, span in spans.items():
+        inventory = {name: float(np.dot(values[span], volumes[span]))
+                     for name, values in zip(phases, (first, second), strict=True)}
+        for name, total in inventory.items():
+            target = reference['regions'][role]['phase_volume_m3'][name]
+            if not math.isclose(total, target, rel_tol=1.e-6):
+                raise ValueError('vof_initial_region_inventory_mismatch:' + role + ':' + name)
+        regional[role] = dict(cells=len(first[span]), phase_volume_m3=inventory,
+                              max_abs_fraction_error=float(np.abs(first[span] - expected[span]).max()))
+    return dict(scope='supplied_initial_pair_only', qualified=False, group_mapping_source='caller', regions=regional,
                 case_sha256=hashes[0], data_sha256=hashes[1], phase_groups=dict(zip(phases, groups, strict=True)),
-                cells_compared=len(volumes), max_abs_fraction_error=error, max_abs_closure_error=closure,
+                referenced_geometry=geometry, cells_compared=len(volumes), max_abs_fraction_error=error, max_abs_closure_error=closure,
                 phase_volume_m3=totals)

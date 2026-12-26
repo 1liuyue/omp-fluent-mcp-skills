@@ -18,6 +18,7 @@ from typing import Any, Protocol
 
 from ..jobs.supervision import SolveGuard
 from .segments import SegmentJournal
+from .vof import is_initialization
 from ..recovery import RecoveryStateMachine
 from ..store import RunStore, sha256_file
 from ..verdicts import MECHANICAL_MAX_VERDICT, Verdict
@@ -204,9 +205,13 @@ class SagaExecutor:
         if 'udf' in plan.spec_ir.extras and not is_build_mesh and (not regional or not worker or 'udf' not in grant['allow_actions']
                 or grant.get('approval_method') not in {'oob-tty', 'oob-hmac-token'}):
             raise SagaError('permission_denied', 'Compiled sources require explicit independent UDF approval')
+        initial = is_initialization(plan)
+        if 'initialize_vof' in plan.normalized_patch and (
+                not initial or layer != 'solve' or grant.get('approval_method') not in {'oob-tty', 'oob-hmac-token', 'oob-cli'}):
+            raise SagaError('permission_denied', 'VOF initialization requires a dedicated plan and out-of-band approval')
         if regional and not is_build_mesh and (not plan.context.get('regional_setup') or 'qualify' not in grant['allow_actions']
                          or self.backend.backend_status != 'available'
-                         or bool(worker) != (plan.spec_ir.extras.get('execution') == 'regional_solve')):
+                         or bool(worker) != (plan.spec_ir.extras.get('execution') == 'regional_solve' and not initial)):
             raise SagaError('permission_denied', 'Regional setup is direct; regional solving requires an authorized worker')
         if is_build_mesh and 'qualify' not in grant['allow_actions']:
             raise SagaError('permission_denied','Meshing requires explicit mesh and qualify grants')
@@ -308,7 +313,15 @@ class SagaExecutor:
                 path = self.store.run_dir / 'setup' / 'physics' / tx_id / 'configured.cas.h5'
                 if sha256_file(path) != observed.get('configured_case_sha256'):
                     raise ValueError('regional_case_changed')
-                self.store.register_artifact(path=path, role='configured_case', producer='cfd_transaction')
+                files = [(path, 'configured_case')]
+                if initial:
+                    for ext, role in [('cas', 'initial_case'), ('dat', 'initial_data')]:
+                        item = path.with_name(f'initial.{ext}.h5')
+                        if sha256_file(item) != observed.get(role + '_sha256'):
+                            raise ValueError('vof_initial_files_changed')
+                        files.append((item, role))
+                for item, role in files:
+                    self.store.register_artifact(path=item, role=role, producer='cfd_transaction')
         except SystemError as crash_exc:
             # Unverified external state after apply -> MUST become unknown-interrupted
             self.store.finalize_transaction(

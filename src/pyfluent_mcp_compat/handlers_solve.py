@@ -90,7 +90,9 @@ def _handle_cfd_transaction(server: OmpMcpServer, args: dict[str, Any], store: R
             return {"status": "error", "error_code": "immutable_design_point"}
     regional = spec.get("schema_version") == 3
     if regional:
-        if layer == "mesh" and spec.get("mesh") is not None:
+        if layer == "solve" and spec.get("vof") and "initialize_vof" in patch:
+            key = "initialize_vof"
+        elif layer == "mesh" and spec.get("mesh") is not None:
             key = "build_mesh"
         else:
             key = "solve_spec" if spec.get("execution") == "regional_solve" else "regional_setup"
@@ -99,9 +101,11 @@ def _handle_cfd_transaction(server: OmpMcpServer, args: dict[str, Any], store: R
         if args.get("boundary_areas") is not None:
             return dict(status="error", error_code="invalid_patch", message="Regional areas are mesh-bound")
         if not args.get("dry_run") and key != "build_mesh":
-            if spec.get("vof"):
+            if spec.get("vof") and key != "initialize_vof":
                 return _vof_unavailable()
-            if spec.get("execution") == "regional_solve" and not server.worker_id:
+            if key == "initialize_vof" and server.worker_id:
+                return dict(status="error", error_code="direct_initialization_only")
+            if key == "solve_spec" and not server.worker_id:
                 return dict(status="error", error_code="regional_worker_required")
             for action in (("solve", "qualify", "udf") if "udf" in spec else ("solve", "qualify")):
                 denied = server._require_authorized_write(store, required_action=action, tool_name="cfd_transaction")
@@ -261,7 +265,10 @@ def _handle_cfd_transaction(server: OmpMcpServer, args: dict[str, Any], store: R
     expected = args.get("expected_readback")
     if args.get("dry_run", False):
         preview = executor.dry_run(layer=layer, plan=compiled_plan, expected_readback=expected)
-        if spec.get("vof"):
+        if "initialize_vof" in patch:
+            preview["live_execution"] = dict(scope="initialization_only", qualified=False,
+                                             required_actions=["solve", "qualify"], cutoff_mapping="candidate")
+        elif spec.get("vof"):
             preview["live_execution"] = _vof_unavailable()
         if isinstance(spec, dict) and spec.get("resource_limits"):
             preview["host_budget_advisory"] = host_budget_advisory(
@@ -369,10 +376,11 @@ def handle_solve_tool(
         job = store.get_kv("solve_job")
         if job and action in {"pause", "resume", "interrupt"}:
             return {"status": "ok", "job": store.transition_solve_job(job["job_id"], action)}
-        if action in {"submit", "retry"}:
+        if action != "interrupt":
             frozen = store.verify_spec_snapshot_integrity().get("spec") or {}
             if frozen.get("vof"):
                 return _vof_unavailable()
+        if action in {"submit", "retry"}:
             if "udf" in frozen:
                 denied = server._require_authorized_write(store, required_action="udf", tool_name=name)
                 if denied:

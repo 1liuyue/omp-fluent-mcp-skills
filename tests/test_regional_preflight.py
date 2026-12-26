@@ -146,7 +146,7 @@ class NativeVOF(unittest.TestCase):
     def test_submit_or_retry_blocked_before_scheduling(self):
         server = NS(_require_authorized_write=lambda *args, **kw: None)
         store = NS(get_kv=lambda k: None, verify_spec_snapshot_integrity=lambda: dict(ok=True, spec=self.spec))
-        for action in ('submit', 'retry'):
+        for action in ('submit', 'retry', 'initialize', 'standard_initialize', 'hybrid_initialize', 'save_reload'):
             result = handle_solve_tool(server, 'solve_control', {'action': action}, store)
             self.assertEqual(result['error_code'], 'vof_phase_binding_unverified')
 
@@ -182,6 +182,22 @@ class InitialPair(unittest.TestCase):
 
     def audit(self, groups=('phase-2', 'phase-3')):
         return audit_initial_pair(self.case, groups, self.spec, self.ref)
+
+    def test_inactive_coordinate_slots_may_be_cleared_but_referenced_points_must_match(self):
+        for path, extra in [(self.path, [4., 5., 6.]), (self.case, [0., 0., 0.])]:
+            with h5py.File(path, 'r+') as h:
+                mesh = h['meshes/1']
+                coords = mesh['nodes/coords/1'][:]
+                del mesh['nodes/coords/1']
+                mesh['nodes/coords/1'] = np.vstack((coords, extra))
+                mesh.attrs['nodeCount'] = 6
+        self.spec['source']['sha256'] = sha256_file(self.path)
+        self.ref = preview_mesh(self.path, self.spec)
+        self.assertEqual(self.audit()['referenced_geometry']['unused_slots'], 1)
+        with h5py.File(self.case, 'r+') as h:
+            h['meshes/1/nodes/coords/1'][0, 1] = 1.e-9
+        with self.assertRaisesRegex(ValueError, 'mesh_size_or_bounds'):
+            self.audit()
 
     def test_sparse_c1_and_sharded_phase_fields(self):
         result = self.audit()
