@@ -140,6 +140,7 @@ class SavedPairFixture(unittest.TestCase):
                 f['settings/Solver'] = [b'ANSYS_FLUENT']
                 f['settings/Origin'] = [b'ANSYS_FLUENT 24.2 Build 123']
             cas['settings/Rampant Variables'] = [b'synthetic']
+            cas['settings/Thread Variables'] = [b'synthetic']
             dat['settings/Case File'] = [self.case.name.encode()]
             dat['results/1/phase-2/cells/SV_VOF/1'] = [0., 1.]
             dat['results/1/phase-3/cells/SV_VOF/1'] = [1., 0.]
@@ -150,7 +151,11 @@ class SavedPairFixture(unittest.TestCase):
         self.profile = dict(verdict='EVIDENCE-COMPLETE', build_id='123', product_version='24.2.0',
                             service_pack=0, operation_evidence=dict(reason='binding_matched'))
         self.rows = properties()
-        for target, value in [('profile.verify_profile', self.profile), ('vof_native._read_properties', self.rows)]:
+        self.threads = [[39, [i, 'fluid', zone, domain], [('material', mat)]]
+                        for i, zone in enumerate(('mrf', 'tank'), start=1)
+                        for domain, mat in ((2, 'air'), (3, 'water-liquid'))]
+        for target, value in [('profile.verify_profile', self.profile), ('vof_native._read_properties', self.rows),
+                              ('vof_native._thread_rows', self.threads)]:
             mocked = patch('pyfluent_mcp_compat.' + target, return_value=value)
             mocked.start()
             self.addCleanup(mocked.stop)
@@ -175,7 +180,19 @@ class SavedControls(SavedPairFixture):
     def test_foreign_build_binding_and_duplicated_material(self):
         self.profile.update(build_id='999', operation_evidence=dict(reason='profile_sha256_mismatch'))
         self.rows[2][1][0][1] = ('material', 'air')
-        self.assertCountEqual(self.cli(2)['mismatches'], ['phase_material_names', 'profile_build', 'profile_binding'])
+        self.assertCountEqual(self.cli(2)['mismatches'],
+                              ['phase_material_names', 'profile_build', 'profile_binding', 'saved_zone_bindings'])
+
+    def test_saved_threads_require_consistent_ids_domains_and_coverage(self):
+        self.threads.reverse()
+        self.assertTrue(self.cli(0)['saved_zones']['matches_domains'])
+        self.threads.append(self.threads[0])
+        self.assertIn('duplicate_vof_phase_thread', self.cli(2)['reason'])
+        self.threads.pop()
+        self.threads.pop()
+        self.assertFalse(self.cli(2)['saved_zones']['complete'])
+        self.threads[0][1][0] = 999
+        self.assertIn('vof_thread_zone_mismatch', self.cli(2)['reason'])
 
     def test_invalid_data_ignored_until_requested_and_snapshot_required(self):
         with h5py.File(self.data, 'r+') as dat:

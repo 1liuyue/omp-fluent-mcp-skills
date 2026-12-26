@@ -89,6 +89,46 @@ def _read_properties(text):
     return section[1]
 
 
+def _thread_rows(text):
+    from ansys.fluent.core.offline import _lispy
+    try:
+        return _lispy.parse('(' + text + ')')
+    except (SyntaxError, TypeError, IndexError, RecursionError, EOFError) as exc:
+        raise ValueError('invalid_thread_variables') from exc
+
+
+def saved_zone_materials(rows, topology, phase_domains, expected):
+    """Join section 39 to the mesh by both zone ID and name, then to named phase domains by ID."""
+    ids = {p['domain_id']: name for name, p in phase_domains.items()}
+    zones = {int(i): name for i, name in zip(topology['id'][:], topology['name'].asstr()[0].split(';'), strict=True)}
+    if len(zones) != len(topology['id']) or len(set(zones.values())) != len(zones):
+        raise ValueError('ambiguous_vof_zone_topology')
+    materials = {}
+    for row in rows:
+        if not isinstance(row, (tuple, list)) or len(row) != 3 or row[0] != 39:
+            raise ValueError('invalid_thread_section')
+        header = row[1]
+        if not isinstance(header, (tuple, list)) or len(header) != 4 or header[1] != 'fluid':
+            continue
+        zone_id, _, zone, domain = header
+        if type(domain) is not int or domain not in ids:
+            continue  # Mixture or interaction records do not establish a phase material.
+        if type(zone_id) is not int or zone_id not in zones or zones[zone_id] != zone:
+            raise ValueError('vof_thread_zone_mismatch')
+        name = ids[domain]
+        values = materials.setdefault(str(zone), {})
+        if name in values:
+            raise ValueError('duplicate_vof_phase_thread')
+        value = _selected(row[2], {'material'}).get('material')
+        values[name] = str(value) if isinstance(value, str) else None
+    declared = {n: p['material'] for n, p in phase_domains.items()}
+    complete = (bool(materials) and set(materials) == set(zones.values())
+                and all(v.keys() == declared.keys() and all(v.values()) for v in materials.values()))
+    return dict(source='cff_thread_variables', materials=materials, complete=complete,
+                matches_domains=complete and all(v == declared for v in materials.values()),
+                matches_spec=complete and all(v == expected for v in materials.values()))
+
+
 def _saved_properties(cells, expected, count):
     """Compare every saved constant-property cell, including sharded fields."""
     result = {}
@@ -164,6 +204,13 @@ def inspect_case(case, spec, *, data=None):
         mesh = cas['meshes/1']
         result.update(case_version=version, case_build=build, hashes=hashes,
                       dimension=_scalar(mesh.attrs['dimension']), cells=_scalar(mesh.attrs['cellCount']))
+        if result['model'] == 'vof':
+            threads = settings.get('Thread Variables')
+            rows = _thread_rows(threads.asstr()[0]) if threads is not None else []
+            zone_check = saved_zone_materials(rows, mesh['cells/zoneTopology'],
+                                              result['phase_domains'], result['expected_materials'])
+            zone_check['matches_regions'] = set(zone_check['materials']) == set(spec['region_bindings'].values())
+            result['saved_zones'] = zone_check
         if data is not None and result['model'] == 'vof':
             result['phase_fields'] = _data_summary(case, cas, paths['data'], spec, result['phase_domains'])
     if any(sha256_file(path) != hashes[key] for key, path in paths.items()):
@@ -204,6 +251,9 @@ def native_check(run_dir, case, *, data=None):
                   native_values=result['values_consistent'], phase_material_names=result['material_names_match'],
                   dimension=result['dimension'] == spec['source']['dimension'],
                   cells=spec['source'].get('cell_count') in (None, result['cells']))
+    if 'saved_zones' in result:
+        checks['saved_zone_bindings'] = all(result['saved_zones'][k] for k in (
+            'matches_spec', 'matches_domains', 'matches_regions'))
     if data is not None:
         checks['phase_field_closure'] = result.get('phase_fields', {}).get('closure_within_tolerance', False)
         checks['phase_properties'] = result.get('phase_fields', {}).get('properties_match', False)

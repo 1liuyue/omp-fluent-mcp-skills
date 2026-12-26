@@ -69,6 +69,24 @@ def _observe_phase(outlet, name):
     return result
 
 
+def backflow_composition(config, order, conditions):
+    """Compare physical fractions by name, independently of the required solver phase order."""
+    roles = order.get('roles')
+    if (order.get('state') != 'corroborated' or not roles or
+            set(roles.values()) != {config['primary'], config['secondary']}):
+        return None
+    secondary = conditions.get(roles['secondary'], {})
+    value = secondary.get('value')
+    if (secondary.get('active') is not True or secondary.get('method') != 'Backflow Volume Fraction'
+            or secondary.get('option') not in ('value', 'constant') or type(value) not in (int, float)
+            or not 0 <= value <= 1):
+        return None
+    fractions = {roles['secondary']: value, roles['primary']: 1. - value}
+    matched = math.isclose(fractions[config['primary']], config['primary_backflow_fraction'],
+                           rel_tol=1.e-7, abs_tol=1.e-12)
+    return dict(fractions=fractions, matches_spec=matched)
+
+
 def _material_values(setup, name, expected):
     material = _read(lambda: setup.materials.fluid[name])
     result = {}
@@ -122,12 +140,9 @@ def inspect_phase_binding(session, spec):
                and all(v == expected for v in materials.values()))
     properties = {k: _material_values(setup, v, spec['materials'][k]) for k, v in expected.items()}
     properties_match = all(p['matches'] for by_property in properties.values() for p in by_property.values())
-    secondary = conditions.get(config['secondary'], {})
-    value = secondary.get('value')
-    backflow = (secondary.get('active') is True and secondary.get('option') in ('value', 'constant')
-                and value is not None and math.isclose(value, 1. - config['primary_backflow_fraction'],
-                                                        rel_tol=1.e-7, abs_tol=1.e-12))
+    composition = backflow_composition(config, order, conditions)
+    backflow = composition is not None and composition['matches_spec']
     return dict(order=order, phase_count=count, phase_materials=materials, material_names_match=matched,
                 vent=vent, outlet_phases=available, outlet_conditions=conditions, backflow_matches=backflow,
-                properties=properties, properties_match=properties_match,
+                composition=composition, properties=properties, properties_match=properties_match,
                 binding_matches=order['matches_spec'] is True and matched and properties_match and backflow)

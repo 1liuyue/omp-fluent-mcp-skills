@@ -9,7 +9,7 @@ from unittest.mock import Mock, patch
 from omp_fluent_mcp.cli_handlers import dispatch_extended_command
 from omp_fluent_mcp.cli_parser import build_parser
 from omp_platform.store import sha256_file
-from pyfluent_mcp_compat.backends.vof_binding import phase_order
+from pyfluent_mcp_compat.backends.vof_binding import backflow_composition, phase_order
 from pyfluent_mcp_compat.backends.vof_controls import compare_controls
 from pyfluent_mcp_compat.backends.vof_cutoff import compare_cutoff, reported_limits
 from pyfluent_mcp_compat.vof_native import compare_case_properties
@@ -58,6 +58,17 @@ class Binding(unittest.TestCase):
         self.assertFalse(reversed_order['matches_spec'])
         self.assertEqual(reversed_order['roles']['primary'], 'air')
 
+    def test_reversed_phase_order_can_still_have_the_requested_composition(self):
+        activity = dict(water=True, air=False)
+        order = phase_order(self.vof, ['water', 'air'], ['vf-water'], False, activity)
+        conditions = dict(water=dict(active=True, method='Backflow Volume Fraction', option='value', value=0))
+        self.assertFalse(order['matches_spec'])
+        composition = backflow_composition(self.vof, order, conditions)
+        self.assertTrue(composition['matches_spec'])
+        self.assertEqual(composition['fractions'], {'air': 1., 'water': 0.})
+        conditions['water']['method'] = 'From Neighboring Cell'
+        self.assertIsNone(backflow_composition(self.vof, order, conditions))
+
     def test_cutoff_summary_label_scope_and_correspondence(self):
         text = ('Velocity limiting VOF cutoff 0.99\nVolume fraction filtering cut-off 0.01\n'
                 'volume fraction cutoff = 1e-6\nExplicit VOF Cutoff 1.0e-4\n')
@@ -94,7 +105,7 @@ class Reopen(SavedPairFixture):
         self.outlet = Group()
         for name, active in [('water', False), ('air', True)]:
             volume = NS(option=Node('value'), value=Node(1.), is_active=lambda v=active: v)
-            self.outlet[name] = NS(multiphase=NS(volume_frac_spec_method=Node('volume-fraction', active=active),
+            self.outlet[name] = NS(multiphase=NS(volume_frac_spec_method=Node('Backflow Volume Fraction', active=active),
                                                  backflow_volume_fraction=volume))
         setup = NS(models=NS(multiphase=mp), cell_zone_conditions=NS(fluid=self.cells),
                    boundary_conditions=NS(pressure_outlet={'tank_top': NS(phase=self.outlet)}))
@@ -124,7 +135,8 @@ class Reopen(SavedPairFixture):
         fake = patch('pyfluent_mcp_compat.vof_reopen.PyFluentBackend', return_value=self.backend)
         self.factory = fake.start()
         self.addCleanup(fake.stop)
-        self.argv = ['reopen-check', str(self.case), str(self.data), '--vof-readback', str(self.run_dir)]
+        self.argv = ['vof-native-check', str(self.run_dir), '--reopen', '--case', str(self.case),
+                     '--data', str(self.data)]
 
     def probe(self, expected=2):
         result = []
@@ -208,9 +220,34 @@ class Reopen(SavedPairFixture):
         self.backend.disconnect.return_value = dict(exited=False)
         self.assertFalse(self.probe()['session_exited'])
 
+    def test_delayed_windows_release_does_not_erase_observations(self):
+        import shutil
+        remove = shutil.rmtree
+        calls = []
+        def delayed(path):
+            calls.append(path)
+            if len(calls) == 1:
+                raise PermissionError('locked transcript')
+            remove(path)
+        with patch('pyfluent_mcp_compat.vof_reopen.shutil.rmtree', delayed):
+            result = self.probe(0)
+        self.assertEqual(result['cleanup'], 'removed')
+        self.assertEqual(len(calls), 2)
+        self.assertTrue(result['live_observed'])
+
+    def test_permanent_lock_blocks_but_preserves_data(self):
+        import shutil
+        with patch('pyfluent_mcp_compat.vof_reopen.shutil.rmtree', side_effect=PermissionError) as remove, \
+                patch('pyfluent_mcp_compat.vof_reopen.time.sleep'):
+            result = self.probe()
+        shutil.rmtree(remove.call_args.args[0])
+        self.assertEqual(result['cleanup'], 'incomplete')
+        self.assertIn('phase_binding', result)
+        self.assertTrue(result['session_exited'])
+
     def test_readback_cannot_fall_through_to_normal_reopen(self):
         with contextlib.redirect_stderr(io.StringIO()), self.assertRaises(SystemExit):
             build_parser().parse_args([*self.argv, '--iterations', '1'])
-        self.argv.extend(['--cores', '2'])
-        self.probe()
+        self.argv = self.argv[:-2]
+        self.assertIn('paired_data', self.probe()['reason'])
         self.factory.assert_not_called()

@@ -33,8 +33,14 @@ def dispatch_extended_command(args: Any, emit_json: Callable[..., None]) -> int 
 
     if cmd == "vof-native-check":
         try:
-            from pyfluent_mcp_compat.vof_native import native_check
-            result = native_check(args.run_dir, args.case, data=args.data)
+            if args.reopen:
+                from pyfluent_mcp_compat.vof_reopen import vof_reopen_check
+                if args.data is None:
+                    raise ValueError("vof_readback_requires_paired_data")
+                result = vof_reopen_check(args.run_dir, args.case, args.data)
+            else:
+                from pyfluent_mcp_compat.vof_native import native_check
+                result = native_check(args.run_dir, args.case, data=args.data)
         except (ValueError, OSError, KeyError, TypeError, IndexError, ImportError, RunStoreError, ProjectError) as exc:
             result = {"status": "blocked", "reason": str(exc), "qualified": False}
         emit_json(result)
@@ -216,15 +222,6 @@ def dispatch_extended_command(args: Any, emit_json: Callable[..., None]) -> int 
         return 0 if res.get("status") == "ok" and res.get("overall_verdict") == MECHANICAL_MAX_VERDICT.value else 1
 
     if cmd == "reopen-check":
-        if args.vof_readback is not None:
-            try:
-                from pyfluent_mcp_compat.vof_reopen import vof_reopen_check
-                res = vof_reopen_check(args.vof_readback, args.cas_path, args.dat_path,
-                                       dimension=args.dimension, processor_count=args.cores)
-            except (ValueError, OSError, KeyError, TypeError, IndexError, ImportError, RunStoreError, ProjectError) as exc:
-                res = dict(status="blocked", reason=str(exc), qualified=False, live_solve=False)
-            emit_json(res)
-            return 0 if res["status"] == "ok" else 2
         from pyfluent_mcp_compat.universal import cold_reopen_check
         res = cold_reopen_check(
             args.cas_path, args.dat_path, iterations=args.iterations, dimension=args.dimension, processor_count=args.cores

@@ -121,8 +121,10 @@ def build_parser() -> argparse.ArgumentParser:
     preflight = sub.add_parser('regional-preflight', help='Check raw CFF bindings and v242 interfaces offline')
     preflight.add_argument('run_dir', type=Path)
 
-    native = sub.add_parser('vof-native-check', help='Compare saved VOF controls to a frozen Run, offline')
+    native = sub.add_parser('vof-native-check', help='Compare VOF controls to a frozen Run, offline by default')
     native.add_argument('run_dir', type=Path)
+    native.add_argument('--reopen', action='store_true',
+                        help='Read an isolated copy with one SP0 core and zero iterations. Requires --data')
     native.add_argument('--case', type=Path, required=True, help='Explicit Fluent .cas.h5')
     native.add_argument('--data', type=Path, help='Matching .dat.h5 to inspect phase field coverage')
 
@@ -369,10 +371,7 @@ def build_parser() -> argparse.ArgumentParser:
     p_rc = sub.add_parser("reopen-check", help="Cold-reopen .cas.h5/.dat.h5 in a fresh isolated Fluent process and verify N steps.")
     p_rc.add_argument("cas_path", type=Path)
     p_rc.add_argument("dat_path", type=Path)
-    reopen_mode = p_rc.add_mutually_exclusive_group()
-    reopen_mode.add_argument("--iterations", type=int, default=5)
-    reopen_mode.add_argument("--vof-readback", type=Path, metavar="RUN",
-                             help="Inspect an external VOF pair on SP0 against a frozen run without iterating")
+    p_rc.add_argument("--iterations", type=int, default=5)
     p_rc.add_argument("--dimension", type=int, choices=(2, 3), default=3)
     p_rc.add_argument("--cores", type=int, default=1)
 

@@ -2,9 +2,11 @@
 from __future__ import annotations
 
 import math
+from contextlib import contextmanager
 from pathlib import Path
 import shutil
 import tempfile
+import time
 
 from omp_platform.store import sha256_file
 from .backends.pyfluent_backend import PyFluentBackend
@@ -12,6 +14,26 @@ from .backends.vof_binding import inspect_phase_binding
 from .backends.vof_controls import inspect_native_controls
 from .backends.vof_cutoff import inspect_cutoff
 from .vof_native import inspect_case, verified_spec
+
+
+@contextmanager
+def _workspace(result):
+    # On Windows the solver may release its transcript handle shortly after session.exit().
+    root = Path(tempfile.mkdtemp(prefix='omp_vof_reopen_'))
+    try:
+        yield root
+    finally:
+        for attempt in range(21):
+            try:
+                shutil.rmtree(root)
+            except OSError as exc:
+                if attempt < 20:
+                    time.sleep(.25)
+                    continue
+                result.update(status='blocked', cleanup='incomplete', cleanup_error=type(exc).__name__)
+            else:
+                result['cleanup'] = 'removed'
+            break
 
 
 def _counter(session):
@@ -22,13 +44,16 @@ def _counter(session):
     return dict(iterations=iterations, flow_time_s=time)
 
 
-def _readback(session, spec, saved, directory):
+def _readback(session, spec, saved, directory, result):
     before = _counter(session)
     native = inspect_native_controls(session, spec)
+    result.update(native=native, counters=before)
     if native['model'] != 'vof':
         raise ValueError('vof_not_active_after_reopen')
     binding = inspect_phase_binding(session, spec)
+    result['phase_binding'] = binding
     cutoff = inspect_cutoff(session, native['controls'], directory)
+    result['cutoff'] = cutoff
     if (native != inspect_native_controls(session, spec) or binding != inspect_phase_binding(session, spec)
             or before != _counter(session)):
         raise ValueError('vof_state_changed_during_inspection')
@@ -47,11 +72,12 @@ def _readback(session, spec, saved, directory):
                   zone_materials=binding['material_names_match'], vent_backflow=binding['backflow_matches'],
                   cutoff_value=cutoff['state'] == 'value_corroborated',
                   saved_materials=saved['material_names_match'], steady=saved['steady'],
+                  saved_zone_bindings=all(saved['saved_zones'][k] for k in (
+                      'matches_spec', 'matches_domains', 'matches_regions')),
                   live_properties=binding['properties_match'], saved_properties=saved['phase_fields']['properties_match'])
     mismatches = [key for key, ok in checks.items() if not ok]
     return dict(status='blocked' if mismatches else 'ok', mismatches=mismatches,
-                native=native, cutoff=cutoff, phase_binding=binding, saved_control_drift=drift,
-                counters=before, counters_unchanged=True, live_observed=True)
+                saved_control_drift=drift, counters_unchanged=True, live_observed=True)
 
 
 def vof_reopen_check(run_dir, case, data, *, dimension=3, processor_count=1):
@@ -76,10 +102,10 @@ def vof_reopen_check(run_dir, case, data, *, dimension=3, processor_count=1):
                   spec_sha256=integrity['spec_sha256'], profile_sha256=profile.get('profile_sha256'),
                   hashes=saved['hashes'], case_version=saved['case_version'], case_build=saved['case_build'],
                   saved_phase_fields=saved['phase_fields'], saved_domains=saved['phase_domains'],
+                  saved_zones=saved['saved_zones'],
                   unverified=['cutoff_mapping', 'mesh_identity', 'patch_readback', 'solver_qualification'])
     paths = dict(case=case, data=data)
-    with tempfile.TemporaryDirectory(prefix='omp_vof_reopen_') as tmp:
-        root = Path(tmp)
+    with _workspace(result) as root:
         copies = dict(case=root / 'reopen.cas.h5', data=root / 'reopen.dat.h5')
         for key, path in paths.items():
             shutil.copyfile(path, copies[key])
@@ -103,10 +129,14 @@ def vof_reopen_check(run_dir, case, data, *, dimension=3, processor_count=1):
             stage = 'read_case_data'
             session.settings.file.read_case_data(file_name=str(copies['case']))
             stage = 'readback'
-            result.update(_readback(session, spec, saved, root))
+            result.update(_readback(session, spec, saved, root, result))
         except Exception as exc:
             # Never echo a launcher/RPC exception, which can contain connection credentials.
             result.update(status='blocked', failed_stage=stage, error_type=type(exc).__name__)
+            if isinstance(exc, ValueError) and str(exc) in (
+                    'vof_state_changed_during_inspection', 'vof_not_active_after_reopen',
+                    'vof_model_changed_during_readback', 'vof_invalid_solver_counters'):
+                result['reason'] = str(exc)
         finally:
             result['session_exited'] = service.disconnect()['exited']
             if not result['session_exited']:
