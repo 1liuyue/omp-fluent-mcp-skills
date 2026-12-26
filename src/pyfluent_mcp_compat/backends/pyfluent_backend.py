@@ -46,7 +46,7 @@ _SUPPORTED_PATCH_KEYS = LIVE_PYFLUENT_PATCH_KEYS
 def _require_live_physics(plan: CompiledTransactionPlan) -> None:
     if plan.spec_ir.extras.get('vof'):
         raise BackendUnavailableError('vof_phase_binding_unverified',
-                                      'SP0 phase assignment and patch verification unavailable')
+                                      'SP0 VOF iteration is unqualified. Initialization evidence covers zero iterations only.')
 
 
 def _has_pyfluent() -> bool:

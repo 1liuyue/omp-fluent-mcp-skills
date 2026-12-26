@@ -37,7 +37,7 @@ SOLVE_TOOL_NAMES: frozenset[str] = frozenset(
 
 def _vof_unavailable():
     return dict(status="unavailable", error_code="vof_phase_binding_unverified",
-                reason="SP0 phase order, formulation and independent patch readback remain unqualified")
+                reason="SP0 VOF iteration is unqualified. Check regional-preflight for separate initialization evidence.")
 
 
 def _handle_cfd_transaction(server: OmpMcpServer, args: dict[str, Any], store: RunStore | None) -> dict[str, Any]:

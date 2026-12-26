@@ -78,6 +78,8 @@ PyFluent 0.45.1 的 v242 模块可定位 45 项中的 42 项。用 `api_discover
 - `setup.models.multiphase.vof_parameters.vof_cutoff`
 - `setup.models.multiphase.advanced_formulation.implicit_body_force`
 
+预检用 SQLite 事务、冻结规格和三个文件的实时哈希核实已提交的初场。`vof_initialization` 单列会话核数、相序、材料依据、截断值状态、比较格数和误差。存在有效零步记录时报告 `vof_solver_unqualified`。文件损坏或尚未提交时显示 `vof_phase_binding_unverified`，不沿用过期读数。两种状态都不能启动完整求解。
+
 只读适配器 `inspect_vof_setup` 按相域名逐区核对材料、次相回流值与初始选区。SP0 已核实回流体积分数为常数时使用 `option=value`。节点存在不保证当前数值可读，也无法独立证明主次相顺序。常规 `solve_spec`、`submit` 和 `retry` 保持阻断。禁止把显式 VOF 滤波截断值当作隐式模型截断值。
 
 ### 从原始网格执行零步初始化

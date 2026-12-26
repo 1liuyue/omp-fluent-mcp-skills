@@ -110,6 +110,28 @@ def _mesh(path, spec):
                 cells_by_region={r: span.stop-span.start for r, span in spans.items()})
 
 
+def _initial_readback(run):
+    """Report an anchored initialization separately from permission to iterate."""
+    from omp_platform.project.artifact_view import ArtifactView
+
+    snap = ArtifactView(run).inspect(verify_hashes=True)['setup_snapshot']
+    if snap.get('phase') != 'vof_initialization_only' or snap.get('status') != 'ok':
+        return dict(status='unavailable', reason=snap.get('reason', 'no_verified_initialization'))
+    initial = snap['vof_initial']
+    order = initial.get('binding', {}).get('order', {})
+    fields = initial.get('fields', {})
+    patch = initial['patch']
+    return dict(status='ok', scope=snap['phase'], qualified=False, tx_id=snap['tx_id'],
+                session_cores=snap.get('session_cores'), roles=order.get('roles'),
+                order_state=order.get('state'), cutoff_state=initial.get('cutoff', {}).get('state'),
+                saved_zone_materials_match=initial.get('zones', {}).get('matches_spec'),
+                live_zone_materials_confirmed=initial.get('live_zone_materials_confirmed'),
+                field_properties_match=fields.get('properties_match'),
+                cells_compared=patch.get('cells_compared'), phase_volume_m3=patch.get('phase_volume_m3'),
+                max_abs_fraction_error=patch.get('max_abs_fraction_error'),
+                max_abs_closure_error=patch.get('max_abs_closure_error'))
+
+
 def regional_preflight(run_dir):
     """Check the frozen Run without starting a solver, creating jobs or issuing grants."""
     run = Path(run_dir).resolve(strict=True)
@@ -134,7 +156,11 @@ def regional_preflight(run_dir):
     if schema['status'] != 'ok':
         blockers.append('v242_generated_settings_incomplete')
     if spec.get('vof'):
-        blockers.append('vof_phase_binding_unverified')
+        initial = _initial_readback(run)
+        if initial['status'] == 'ok':
+            blockers.append('vof_solver_unqualified')
+        else:
+            blockers.append('vof_phase_binding_unverified')
     if store.has_unresolved_transactions():
         blockers.append('unresolved_transactions')
     qualifications = {name: get_capability(name).qualification_key for name in extract_spec_capabilities(spec)}
@@ -146,5 +172,6 @@ def regional_preflight(run_dir):
                 qualification_keys=sorted(set(qualifications.values())), qualification_by_capability=qualifications,
                 mrf={r: reg['mrf'] for r, reg in spec['regions'].items() if reg.get('mrf')},
                 measurements=spec.get('measurements', {}),
-                **({'vof_targets': vof_targets(spec), 'native_readback': control_routes(spec['vof'])}
+                **({'vof_targets': vof_targets(spec), 'native_readback': control_routes(spec['vof']),
+                    'vof_initialization': initial}
                    if spec.get('vof') else {}))

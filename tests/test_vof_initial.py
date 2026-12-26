@@ -130,9 +130,23 @@ class InitialVOF(SolverFixture):
             summary = view.inspect(verify_hashes=True)
             self.assertEqual(summary['setup_snapshot']['phase'], 'vof_initialization_only')
             self.assertEqual(summary['final_integrity']['verdict'], 'UNKNOWN')
+            from pyfluent_mcp_compat.regional_preflight import regional_preflight
+            def preflight():
+                with patch('pyfluent_mcp_compat.regional_preflight.inspect_paths', return_value={'status': 'ok'}):
+                    return regional_preflight(self.run_dir)
+
+            report = preflight()
+            self.assertEqual(report['status'], 'blocked')
+            self.assertEqual(report['blockers'], ['vof_solver_unqualified'])
+            self.assertEqual(report['vof_initialization']['tx_id'], ok['tx_id'])
+            self.assertFalse(report['vof_initialization']['qualified'])
+            self.assertIsNone(report['vof_initialization']['max_abs_fraction_error'])
             data = self.run_dir / 'setup/physics' / ok['tx_id'] / 'initial.dat.h5'
             data.write_bytes(b'tampered')
             self.assertEqual(view.inspect(verify_hashes=True)['setup_snapshot']['reason'], 'unverified_vof_pair')
+            report = preflight()
+            self.assertEqual(report['blockers'], ['vof_phase_binding_unverified'])
+            self.assertEqual(report['vof_initialization'], dict(status='unavailable', reason='unverified_vof_pair'))
 
     def run_initial(self):
         def setup(session, plan, run, guard, check):

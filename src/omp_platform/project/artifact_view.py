@@ -167,6 +167,7 @@ class ArtifactView:
                        'volume_fraction_patch_verified', 'phase_inventory_verified')):
                 return dict(verdict=Verdict.UNKNOWN.value, reason='unverified_vof_initialization')
             return dict(status='ok', phase='vof_initialization_only', tx_id=tx['tx_id'],
+                        session_cores=request.get('context', {}).get('session', {}).get('cores'),
                         qualified=False, configured_case_sha256=case['sha256'], vof_initial=evidence)
         return dict(status='ok', phase='regional_setup_only', tx_id=tx['tx_id'], case_sha256=case['sha256'],
                     topology=observed['regional_topology'], observed=observed['regional_settings'])
