@@ -70,10 +70,10 @@ flowchart LR
 | 编号与案例 | 官方原文件 | 平台规格与路由 | 实机复核结果（Fluent 24.2 SP0） |
 | --- | --- | --- | --- |
 | [**01 · 混合弯管**](demo/basic-flow-heat-mixing/01-mixing-elbow/README.md) | `mixing_elbow.msh.h5` | `v2` · 3D 湍流冷热混合 | 对称面峰值流速偏差 `+0.15%`，质量/能量守恒闭合，`EVIDENCE-COMPLETE` |
-| [**02 · 翅片管共轭传热**](demo/basic-flow-heat-mixing/02-conjugate-heat-transfer/README.md) | `cht_fin_htc_new.scdoc` | `v3` · L2 周期建网 + L3 14 区 CHT | `452,614` 网格、9 对周期面恢复，质量 `1.57×10⁻⁶`、能量 `3.14×10⁻⁵` |
+| [**02 · 翅片管共轭传热**](demo/basic-flow-heat-mixing/02-conjugate-heat-transfer/README.md) | `cht_fin_htc_new.scdoc` | `v3` · L2 周期建网 + L3 14 区 CHT | `452,614` 网格、9 对周期面恢复，300 次后质量相对误差 `1.14e-6`、全局能量相对误差 `5.08e-6` |
 | [**03 · 静态混合器参数研究**](demo/basic-flow-heat-mixing/03-parametric-static-mixer/README.md) | `Static_Mixer_main.cas.h5` | `v2` + `Study v1` 显式设计点 / Sobol | `Base DP` 与 `DP1` 出口温差 `< 0.04 K`、速差 `< 0.36%` |
 | [**04 · 轴对称燃烧组分输运**](demo/basic-flow-heat-mixing/04-species-transport/README.md) | `gascomb.msh.gz` | `v2` · 2D 轴对称 `eddy-dissipation` | 火焰峰值温差 `+0.17%`，出口平均温差 `+0.35%`，CH₄/CO₂ 组分闭合 |
-| [**05 · 催化转化器多孔介质**](demo/basic-flow-heat-mixing/05-catalytic-converter/README.md) | `catalytic_converter.dsco` | `v3` · L2 5 区建网 + L3 多孔载体 | `348,824` 网格、16 死区自动剔除，压降 `73.56 kPa`，5 区误差 `< 3.2×10⁻⁵` |
+| [**05 · 催化转化器多孔介质**](demo/basic-flow-heat-mixing/05-catalytic-converter/README.md) | `catalytic_converter.dsco` | `v3` · L2 5 区建网 + L3 多孔载体 | `348,824` 网格、16 死区自动剔除，续算至第 1000 次，压降 `73.377 kPa` |
 | [**06 · 排气歧管容错建网**](demo/basic-flow-heat-mixing/06-exhaust-system-ftm/README.md) | `exhaust_system.fmd` | `v2` · L2 FTM + L3 三入口 SST k-ω | `255,481` 网格，x = 0.38 m 截面峰值流速偏差 `+0.32% / −0.24%` |
 
 <a id="figures"></a>
@@ -81,11 +81,13 @@ flowchart LR
 
 | 案例 | 输入和求解方法 | SP0 实机证据 |
 | --- | --- | --- |
-| [07 · Ahmed Body](demo/aero-compressible-transient/07-ahmed-body/README.md) | 官方半车 CAD，254,029 个单元，移动地面和车身多壁面测力 | $C_d=0.2852$，$C_l=0.2550$，质量相对误差 `4.90e-8` |
-| [08 · 跨声速外流](demo/aero-compressible-transient/08-external-compressible-flow/README.md) | 本机无法导入官方机翼 CAD，改用二维 NACA 0012，来流 Mach 数 0.8 | PBNS + SST 的激波位置 $x/c≈0.580$，质量相对误差 `1.36e-7`。DBNS + SA + FMG 的质量误差为 3.60%，守恒审计 `FAIL` |
+| [07 · Ahmed Body](demo/aero-compressible-transient/07-ahmed-body/README.md) | 官方半车 CAD，254,029 个单元，移动地面和车身多壁面测力 | 监控续算至第 350 次，$C_d=0.28520$，$C_l=0.25435$，质量相对误差 `5.04e-10` |
+| [08 · 跨声速外流](demo/aero-compressible-transient/08-external-compressible-flow/README.md) | 本机无法导入官方机翼 CAD，改用二维 NACA 0012，来流 Mach 数 0.8 | PBNS + SST 监控续算的 $C_d=0.02478$，$C_l=0.25511$，质量相对误差 `1.33e-9`。DBNS + SA + FMG 的质量误差为 3.60%，守恒审计 `FAIL` |
 | [09 · 瞬态可压缩喷管](demo/aero-compressible-transient/09-transient-compressible-nozzle/README.md) | 官方 `nozzle.dsco`，稳态转正弦背压，附[能量差对照](demo/aero-compressible-transient/09-transient-compressible-nozzle/coupled/pressure-history.png)和[流场](demo/aero-compressible-transient/09-transient-compressible-nozzle/coupled/shock-evolution.png) | 压力基 Coupled 复测 100 步全部收敛，统一焓参考后峰值 3.297 W < 10 W，`EVIDENCE-COMPLETE`。原密度基瞬态有 28 步超限，保留 `FAIL` |
 
-07 和 08 的 PBNS 路线均通过冷重载与通量复核。历史 Run 缺少受监控的收敛记录，整案判定仍为 `UNKNOWN`。运行 `python demo/run_pyfluent_demos.py --offline` 可复核六个基础流程及三个新案例的规格编译。
+**SP0 整案复核 9/9**，详见[实机复核摘要](demo/monitored-replay.json)。10 份指定运行的整案与守恒均达到 `EVIDENCE-COMPLETE`，其中 03 包含两个设计点。机械验收未签发 `Physical PASS`。07 和 08 原始运行缺少监控记录，保留 `UNKNOWN`，上表列出新的监控续算结果。
+
+运行 `python demo/run_pyfluent_demos.py --offline` 可复核六个基础流程及三个新案例的规格编译。持有本地实机归档时，运行 `python demo/run_pyfluent_demos.py --verify-existing` 可按[运行索引](demo/live-runs.json)独立复核 9 案。
 
 [二维圆柱绕流盲测](tests/fixtures/cylinder_re100/README.md)采用独立轻量网格。Re = 100 时，4,000 步均收敛，后 100 s 的升力时序给出 St = 0.16623，较 0.165 高 0.75%。原试验暴露两处通用日志问题，修复后复测，未满足首次零源码修改的要求。
 

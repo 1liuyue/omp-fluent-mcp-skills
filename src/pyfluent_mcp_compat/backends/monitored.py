@@ -198,8 +198,14 @@ def _batches(backend, session, params, settings, index, guard, methods, stages, 
                 if set(measured['last']['values']) != set(policy['residual_limits']):
                     raise ValueError('missing_or_stale_residuals')
                 fluxes = sample()
+                names = {v['measurement'] for v in policy.get('observables', {}).values() if 'measurement' in v}
+                if names:
+                    from .measurements import evaluate_measurements
+                    measured['measurements'] = evaluate_measurements(
+                        session, {k: settings['measurements'][k] for k in sorted(names)})
                 age = time.monotonic()-sampled
-                result = controller.sample(measured['last']['values'], fluxes, age, iteration=measured['last']['iter'])
+                result = controller.sample(measured['last']['values'], fluxes, age, iteration=measured['last']['iter'],
+                                           measurements=measured.get('measurements'))
                 return dict(measured, **result, age_s=age, fluxes=fluxes)
 
             row, retries = _sample(guard, policy, collect)

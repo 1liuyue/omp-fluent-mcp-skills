@@ -468,7 +468,9 @@ class PyFluentBackend:
             data = path.with_name(path.name[:-7] + '.dat.h5')
             if _sha256_file(data) != op.params['data_sha256']:
                 raise ValueError('Data hash changed before restart')
-            validate_pair(path, data, {**plan.spec_ir.extras, 'fluid': plan.spec_ir.extras['material_spec']})
+            spec = plan.spec_ir.extras
+            validate_pair(path, data, spec if spec.get('execution') == 'regional_solve'
+                          else dict(spec, fluid=spec['material_spec']))
             session.settings.file.read_case_data(file_name=str(path))
             if not session.application_runtime.is_solution_data_available():
                 raise ValueError('Missing restart solution')
@@ -703,7 +705,7 @@ class PyFluentBackend:
                     policy = plan.ops[-2].params['monitor']
                     terminal = stages[-1]['last']
                     final_check = Convergence.for_settings(policy, settings).sample(
-                        terminal['values'], fluxes, 0., iteration=terminal['iter'])
+                        terminal['values'], fluxes, 0., iteration=terminal['iter'], measurements=methods.get('measurements'))
                     stages[-1]['reload_metrics'] = final_check['metrics']
                     if not final_check['balanced'] and stages[-1]['stop'] == 'converged':
                         raise ValueError('Post-reload conservation mismatch')

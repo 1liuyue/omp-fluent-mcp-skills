@@ -5,6 +5,10 @@
 - **官方输入**：`examples.download_file("cht_fin_htc_new.scdoc", "pyfluent/examples/CHT")`（Linux/macOS 使用 `.scdoc.pmdb`）
 - **OMP 规格**：[L2 周期建网规格 `mesh_spec.json`](mesh_spec.json) · [L3 14 区求解规格 `spec.json`](spec.json) · [实机对照数据 `live_comparison.json`](live_comparison.json) · [提示词 `prompt.md`](prompt.md)
 
+## 四核监控复测
+
+`p1-sp0-02-01` 使用原 452,614 单元的 L2 文件重新初始化。七项工程量、进出口流量、各方程残差及热平衡在第 250、300 次连续两批达标，末窗跨度 150 次。末批平均压降 401.09 Pa，出口温度 316.09 K。重载复核后整案达到 `EVIDENCE-COMPLETE`。下文保留原 250 次运行的图件与对照结果。
+
 ## 物理与多区域周期性耦合（1:1 对齐官方）
 
 - **材料**：

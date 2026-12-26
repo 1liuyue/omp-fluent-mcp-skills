@@ -16,6 +16,8 @@ class Convergence:
         return cls(solution['stages'][index]['monitor'], {
             'conditions': {roles[k]: bc for k, bc in spec['boundaries'].items()},
             'physics': spec['physics'], 'material': spec['fluid'], 'tolerances': spec['tolerances'],
+            'reference_values': spec.get('reference_values'), 'operating_point': spec.get('operating_point', {}),
+            'dimension': spec.get('source', {}).get('dimension'),
             'roles': roles, 'residual_criteria': solution['residual_criteria']})
 
     @classmethod
@@ -38,6 +40,8 @@ class Convergence:
             self.policy.pop('min_span_iterations', None)
         self.spec = {'boundaries': settings['conditions'], 'bindings': {z: {'zone': z} for z in settings['conditions']},
                      'physics': settings['physics'], 'fluid': settings['material'], 'tolerances': settings['tolerances']}
+        self.spec.update(reference_values=settings.get('reference_values'), operating_point=settings.get('operating_point', {}),
+                         source={'dimension': settings.get('dimension')})
         self.tolerances = settings['tolerances']
         self.roles = settings.get('roles', {})
         self.observables = policy.get('observables', {})
@@ -47,7 +51,7 @@ class Convergence:
                           for name, obs in self.observables.items()})
         self.window = StabilityWindow(self.policy, monitored)
 
-    def sample(self, residuals, fluxes, age_s, *, iteration=None):
+    def sample(self, residuals, fluxes, age_s, *, iteration=None, measurements=None):
         if not is_finite_number(age_s) or not 0 <= age_s <= self.policy['max_sample_age_s']:
             raise ValueError('missing_or_stale_residuals')
         if iteration is None:
@@ -76,6 +80,12 @@ class Convergence:
         rates = {'mass_flow:' + z: v['mass_flow_kg_s'] for z, v in fluxes.items() if 'mass_flow_kg_s' in v}
         values = {}
         for name, obs in self.observables.items():
+            if 'measurement' in obs:
+                value = (measurements or {}).get(obs['measurement'])
+                if not is_finite_number(value):
+                    raise ValueError('invalid_monitored_measurement:' + obs['measurement'])
+                values[name] = value
+                continue
             sample = fluxes[self.roles[obs['role']]]
             value = sample['fractions'][obs['species']] if obs['field'] == 'mass_fraction' else sample[obs['field']]
             if not is_finite_number(value):

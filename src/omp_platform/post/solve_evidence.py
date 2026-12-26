@@ -55,13 +55,13 @@ def verified_solution(store: RunStore, *, verify_fields: bool) -> tuple[dict, di
     if integrity['spec'].get('study_point', {}).get('parent_id'):
         from ..studies.study import warm_source
         _, source = warm_source(store, integrity['spec'])
-        if source['kind']=='case_data' and readback.get('data_sha256') != source['data_sha256']:
-            raise ValueError('restart_data_mismatch')
     elif 'mesh' in integrity['spec']:
         from ..meshing.binding import selected_mesh
         _,source = selected_mesh(store,integrity['spec'])
     if readback.get('source_sha256') != source['sha256']:
         raise ValueError('source_mismatch')
+    if source.get('kind') == 'case_data' and readback.get('data_sha256') != source['data_sha256']:
+        raise ValueError('restart_data_mismatch')
     if len(receipt['stages']) != readback['stages_verified'] or not receipt['stages']:
         raise ValueError('missing_stages')
     parts = [row for row in txs if row['idempotency_key'].startswith(tx['idempotency_key'] + ':part:')]
@@ -597,7 +597,8 @@ def evidence_check(store, spec):
                     tracker = Convergence.from_spec(spec, index)
                 if type(row['completed']) is not int or row['completed'] <= 0:
                     raise ValueError('invalid_batch_progress')
-                replay = tracker.sample(row['last']['values'], row['fluxes'], row['age_s'], iteration=step)
+                replay = tracker.sample(row['last']['values'], row['fluxes'], row['age_s'], iteration=step,
+                                        measurements=row.get('measurements'))
                 if replay['observables'] != row.get('observables', {}):
                     raise ValueError('observable_replay_mismatch')
                 version = cfg['monitor'].get('policy_version')

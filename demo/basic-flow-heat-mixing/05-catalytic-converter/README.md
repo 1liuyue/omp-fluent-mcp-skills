@@ -5,6 +5,12 @@
 - **官方输入**：`examples.download_file("catalytic_converter.dsco", "/pyfluent/catalytic_converter/")`（Linux/macOS 使用 `.dsco.pmdb`）
 - **OMP 规格**：[L2 多区建网规格 `mesh_spec.json`](mesh_spec.json) · [L3 五区多孔求解规格 `spec.json`](spec.json) · [实机对照数据 `live_comparison.json`](live_comparison.json) · [提示词 `prompt.md`](prompt.md)
 
+## 四核监控续算
+
+`p1-sp0-05-04` 从第 750 次的成对终解续算，保留原 348,824 个单元、五区拓扑、多孔阻力、材料、边界和二阶格式。Fluent 读取后核验物理设置，并重载已配置的 case/data，未重新初始化。Coupled 关闭伪时间，流动 Courant 数为 1，内部 AMG 终止阈值为 0.001。第 950 和 1000 次连续两批通过，末窗跨度为 150 次。
+
+末批压降 73.377 kPa，出口平均温度 800.00 K。终解重载后的质量相对误差为 `8.48e-8`，全局能量相对误差为 `8.48e-8`，整案达到 `EVIDENCE-COMPLETE`。下文保留初次运行的对照结果。
+
 ## 物理与多孔介质参数（1:1 对齐官方）
 
 - **介质**：Fluent 内置 `nitrogen`（$\rho = 1.138\ \mathrm{kg/m^3}$，$\mu = 1.663\times 10^{-5}\ \mathrm{Pa\cdot s}$，$c_p = 1040.67\ \mathrm{J/(kg\cdot K)}$，$k = 0.0242\ \mathrm{W/(m\cdot K)}$）

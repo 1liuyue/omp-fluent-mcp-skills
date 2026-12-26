@@ -4,7 +4,7 @@ from __future__ import annotations
 import math
 import re
 from decimal import Decimal
-from typing import Any, Literal, Self
+from typing import Annotated, Any, Literal, Self
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
@@ -211,6 +211,7 @@ class Monitor(_Strict):
     segment_batches: int = Field(default=10, gt=0)
     stagnation_drop: float = Field(default=.02, ge=0., le=.1)
     observables: dict[str, Observable] = Field(default_factory=dict)
+    measurements: list[str] | None = Field(default=None, min_length=1)
     recovery: list[dict[Literal['urf_momentum', 'urf_pressure'], float]] = Field(default_factory=list, max_length=3)
 
     @model_validator(mode='after')
@@ -265,6 +266,11 @@ class StageBoundaryUpdate(_Strict):
         return self
 
 
+RelaxationField = Literal['k', 'omega', 'epsilon', 'turb-viscosity', 'density', 'temperature',
+                          'explicit_pressure', 'explicit_momentum']
+RelaxationFactor = Annotated[float, Field(gt=0, le=1)]
+
+
 class Stage(_Strict):
     time_mode: Literal['steady', 'transient'] | None = None
     transient_formulation: Literal['first-order-implicit', 'second-order-implicit'] | None = None
@@ -279,6 +285,29 @@ class Stage(_Strict):
     boundary_updates: dict[str, StageBoundaryUpdate] | None = None
     discretization: dict[str, Literal['first-order-upwind', 'second-order-upwind', 'second-order']] = Field(default_factory=dict)
     equations: dict[str, bool] = Field(default_factory=dict)
+    relaxation: dict[RelaxationField, RelaxationFactor] | None = None
+
+    def check_relaxation(self, solution, physics):
+        if self.relaxation is None:
+            return
+        allowed = set()
+        if solution.coupling == 'SIMPLE':
+            allowed.update({'pressure', 'mom'})
+        if solution.pseudo_time_method == 'off':
+            turbulence = {'sst-k-omega': {'k', 'omega'}, 'k-epsilon-realizable': {'k', 'epsilon'}}
+            if physics.turbulence in turbulence:
+                allowed.update(turbulence[physics.turbulence], {'turb-viscosity'})
+            if physics.energy:
+                allowed.add('temperature')
+            if getattr(physics, 'compressible', False):
+                allowed.add('density')
+            if solution.coupling == 'Coupled':
+                allowed.update({'explicit_pressure', 'explicit_momentum'})
+        if (not self.relaxation or not self.relaxation.keys() <= allowed
+                or (self.time_mode or physics.time_mode) != 'steady'
+                or physics.solver != 'pressure-based' or self.monitor is None):
+            raise ValueError('stage.relaxation requires active monitored steady pressure-based controls '
+                             'with pseudo time off except SIMPLE pressure/mom')
 
     @model_validator(mode='after')
     def check_stage_schedule(self) -> Self:
@@ -321,11 +350,14 @@ class Solution(_Strict):
     coupling: Literal['SIMPLE', 'SIMPLEC', 'Coupled'] | None = None
     flux_type: Literal['Roe-FDS', 'AUSM'] | None = None
     courant_number: float | None = Field(default=None, gt=0)
+    coupled_amg_termination: float | None = Field(default=None, gt=0, lt=1)
     pseudo_time_method: Literal['off', 'global-time-step', 'local-time-step'] | None = None
     initial_relaxation: dict[Literal['urf_pressure', 'urf_momentum'], float] | None = None
 
     @model_validator(mode='after')
     def check_initial_relaxation(self):
+        if self.coupled_amg_termination is not None and self.coupling != 'Coupled':
+            raise ValueError('coupled_amg_termination requires pressure-based Coupled flow')
         changes = self.initial_relaxation
         if changes is not None and (self.coupling not in ('SIMPLE', 'SIMPLEC') or len(changes) != 1
                                     or not 0 < next(iter(changes.values())) <= 1):

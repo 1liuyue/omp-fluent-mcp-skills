@@ -34,7 +34,6 @@ from demo.pyfluent_cases import (
     download_official_input,
     prepare_case_project,
     prepare_live_run,
-    verify_existing_runs,
 )
 from omp_platform.geometry import audit_step_file, clean_step_non_ascii
 from omp_platform.memory import MemoryStore
@@ -415,7 +414,9 @@ def main(argv: list[str] | None = None) -> int:
     group.add_argument("--list", action="store_true", help="List both PyFluent demo categories.")
     group.add_argument("--download", metavar="CASE|all", help="Download official PyFluent inputs via ansys.fluent.core.examples.")
     group.add_argument("--prepare", metavar="CASE|all", help="Prepare live Run proposals requiring out-of-band human approval.")
-    group.add_argument("--verify-existing", action="store_true", help="Re-verify archived receipts under demo/.runs/pyfluent-live/.")
+    group.add_argument("--verify-existing", action="store_true", help="Replay the nine pinned demo cases from RunStore.")
+    parser.add_argument("--archive-root", type=Path, default=LIVE_RUN_ROOT.parent,
+                        help="Local RunStore archive for --verify-existing (default demo/.runs).")
     parser.add_argument(
         "--stage",
         choices=("solve", "mesh"),
@@ -487,7 +488,8 @@ def main(argv: list[str] | None = None) -> int:
         return 0
 
     if args.verify_existing:
-        res = verify_existing_runs(LIVE_RUN_ROOT)
+        from demo.replay_live import replay_archive
+        res = replay_archive(args.archive_root)
         print(json.dumps(res, indent=2, ensure_ascii=False))
         return 0 if res["overall_verdict"] == "EVIDENCE-COMPLETE" else 1
 

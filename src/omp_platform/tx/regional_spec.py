@@ -10,6 +10,7 @@ from .entities import EntityGroupSpec
 from .expressions import NamedExpression
 from .measurements import MeasurementSpec, ReferenceValuesSpec
 from .spec_fields import Boundary, FigureStyle, MeshRecipe, Quantity, Resources, Solution, Source, Stage, _Strict
+from .spec_fields import RelaxationFactor, RelaxationField
 from .engineering import Engineering
 from .udf import CompiledSources
 from ..convergence.criteria import equations
@@ -181,7 +182,7 @@ class BalanceLimits(_Strict):
 
 
 class RegionalStage(Stage):
-    relaxation: dict[Literal['pressure', 'mom'], Annotated[float, Field(gt=0, le=1)]] | None = None
+    relaxation: dict[Literal['pressure', 'mom'] | RelaxationField, RelaxationFactor] | None = None
 
     @model_validator(mode='after')
     def reject_transient_fields_in_steady_regional(self):
@@ -480,13 +481,16 @@ class RegionalSpec(_Strict):
                     raise ValueError(f'{path}.reference_role: pressure difference requires two distinct flow ports')
 
     def _schedule(self) -> dict:
+        restart = self.source.kind == 'case_data'
+        if restart and (self.execution != 'regional_solve' or self.udf or self.source.allowed_transitions):
+            raise ValueError('regional restart requires unchanged regional_solve settings without UDF')
         if self.execution != 'regional_solve':
             if self.solution is not None or self.engineering is not None:
                 raise ValueError('solution requires regional_solve')
             return {}
         sol = self.solution
-        if sol is None or sol.initialization == 'resume' or sol.initial_relaxation:
-            raise ValueError('regional_solve requires a fresh standard or hybrid initialization')
+        if sol is None or (sol.initialization == 'resume') != restart or sol.initial_relaxation:
+            raise ValueError('regional_solve requires resume exactly for a paired case_data source')
         if not self.physics.energy or not self.metrics:
             raise ValueError('regional_solve requires energy and explicit engineering metrics')
         conduction = self.physics.solver == 'conduction'
@@ -496,13 +500,12 @@ class RegionalSpec(_Strict):
         schemes = {}
         for stage in sol.stages:
             monitor = stage.monitor
-            if not monitor or monitor.observables or monitor.recovery:
+            if not monitor or monitor.observables or monitor.measurements or monitor.recovery:
                 raise ValueError('regional stages require monitoring via metrics without recovery')
             required = {'flow': not conduction, 'temperature': True}
             if not stage.equations.items() <= required.items():
                 raise ValueError('regional stages cannot disable monitored equations or enable nonphysical equations')
-            if stage.relaxation is not None and (not stage.relaxation or conduction or sol.coupling != 'SIMPLE'):
-                raise ValueError('regional stage relaxation requires SIMPLE flow and nonempty settings')
+            stage.check_relaxation(sol, self.physics)
             schemes.update(stage.discretization)
         if 'first-order-upwind' in schemes.values():
             raise ValueError('regional final stage must restore second order')

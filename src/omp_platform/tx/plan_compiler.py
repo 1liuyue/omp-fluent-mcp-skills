@@ -253,6 +253,12 @@ def compile_transaction_plan(
             if 'species' in material:
                 ops.append(PatchOp('verify_species', 15, {'species': material['species']}))
             if any(s.get('monitor') or s.get('transient_monitor') for s in cfg['stages']):
+                if (any(bc['kind'] == 'pressure-far-field' for bc in settings['conditions'].values())
+                        and not {'density_kg_m3', 'velocity_m_s', 'area_m2'} <= (settings.get('reference_values') or {}).keys()):
+                    length = spec_ir.operating_point.characteristic_length_m
+                    if length is None or length <= 0:
+                        raise ValueError('far-field monitor requires reference flux or characteristic length')
+                    settings['operating_point'] = dict(characteristic_length_m=length)
                 settings['tolerances'] = spec_ir.extras['balance_limits']
                 settings['residual_criteria'] = cfg['residual_criteria']
                 settings['roles'] = {role: binding['zone'] for role, binding in spec_ir.extras['bindings'].items()}

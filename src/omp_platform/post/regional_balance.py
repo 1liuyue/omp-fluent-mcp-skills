@@ -375,7 +375,7 @@ class RegionalConvergence:
                           for name, obs in contract.get('engineering', {}).get('derived', {}).items()})
         self.window = StabilityWindow(policy, monitored)
 
-    def sample(self, residuals, fluxes, age_s, *, iteration):
+    def sample(self, residuals, fluxes, age_s, *, iteration, measurements=None):
         if not is_finite_number(age_s) or not 0 <= age_s <= self.policy['max_sample_age_s']:
             raise ValueError('missing_or_stale_residuals')
         audit = thermal_balance(self.contract, fluxes)

@@ -26,6 +26,31 @@ def _pseudo_time_node(formulation):
     return active[0]
 
 
+def _set_courant(sol, params):
+    """Use the active solver's control after the pseudo-time mode has been selected."""
+    if params.get('coupling') == 'Coupled':
+        group = sol.controls.p_v_controls
+        if not group.is_active() or 'flow_courant_number' not in group.get_state():
+            raise ValueError('inactive_coupled_flow_courant_number')
+        _setting(group.flow_courant_number, float(params['courant_number']), True, 'flow_courant_number')
+    else:
+        _setting(sol.controls.courant_number, float(params['courant_number']), True, 'courant_number')
+
+
+def _coupled_amg(sol, target, *, write):
+    """Tighten the inner linear solve without changing the outer residual criteria."""
+    mg = sol.controls.advanced.multi_grid.mg_controls
+    state = mg.get_state()
+    names = [k for k in ('flow', 'pressure-coupled') if k in state and 'termination_criteria' in state[k]]
+    if len(names) != 1:
+        raise ValueError(f'unavailable_coupled_amg_termination:{sorted(state)}')
+    key, = names
+    if write and target > state[key]['termination_criteria']:
+        raise ValueError('cannot_loosen_coupled_amg_termination')
+    value = _setting(mg[key].termination_criteria, target, write, 'coupled_amg_termination')
+    return dict(equation=key, value=value)
+
+
 def numerics(session, params):
     sol = session.settings.solution
     basis = None
@@ -43,13 +68,17 @@ def numerics(session, params):
         ft_parent = sol.methods.flux_type.dbns_cases
         ft_node = getattr(ft_parent, 'flux_type', ft_parent)
         _choice(ft_node, params['flux_type'], True, 'flux_type')
-    if 'courant_number' in params:
-        _setting(sol.controls.courant_number, float(params['courant_number']), True, 'courant_number')
     if 'pseudo_time_method' in params:
         ptm = _pseudo_time_node(sol.methods.pseudo_time_method.formulation)
         _choice(ptm, params['pseudo_time_method'], True, 'pseudo_time_method')
+    if 'courant_number' in params:
+        _set_courant(sol, params)
+    if 'coupled_amg_termination' in params:
+        _coupled_amg(sol, params['coupled_amg_termination'], write=True)
     _apply_residual_criteria(sol, params['residual_criteria'])
     controls = read_controls(session, basis)
+    if 'coupled_amg_termination' in params:
+        controls['coupled_amg_termination'] = _coupled_amg(sol, params['coupled_amg_termination'], write=False)
     if 'flux_type' in params:
         controls['flux_type'] = _choice(ft_node, params['flux_type'], False, 'flux_type')
     return controls
@@ -111,6 +140,9 @@ def verify_settings(session, settings, methods, phase, *, params=None, final=Fal
     if 'regional' in settings and snapshot != methods['regional_settings']:
         raise ValueError('regional_settings_drift:' + phase)
     observed = read_controls(session, settings.get('residual_basis'))
+    if 'coupled_amg_termination' in methods:
+        observed['coupled_amg_termination'] = _coupled_amg(
+            session.settings.solution, methods['coupled_amg_termination']['value'], write=False)
     if 'flux_type' in methods:
         group = session.settings.solution.methods.flux_type.dbns_cases
         observed['flux_type'] = _choice(getattr(group, 'flux_type', group), methods['flux_type'], False, 'flux_type')
@@ -157,13 +189,23 @@ def verify_residual_criteria(observed, expected):
             raise ValueError(f'{name}.absolute_criteria: expected {limit}, observed {value}')
 
 
+def _stage_relaxation(params):
+    groups = {}
+    for key, value in (params.get('relaxation') or {}).items():
+        if key in ('explicit_pressure', 'explicit_momentum'):
+            groups.setdefault('p_v_controls', {})[key + '_under_relaxation'] = value
+        else:
+            groups.setdefault('under_relaxation', {})[key] = value
+    return groups
+
+
 def check_controls(expected, observed, methods, phase, params, final):
     if params:
         for key in ('equations','discretization'):
             if params[key]:
                 expected[key].update(params[key])
-        if params.get('relaxation'):
-            expected['relaxation']['under_relaxation'].update(params['relaxation'])
+        for group, changes in _stage_relaxation(params).items():
+            expected['relaxation'][group].update(changes)
     changes = {}
     if 'adjustment' in methods:
         adj = methods['adjustment']
@@ -323,13 +365,13 @@ def apply_stage(session, params, *, settings=None, methods=None):
         stage_transitions.extend(apply_boundary_updates(session, params['boundary_updates'], write=True, settings=settings))
     if methods is not None and stage_transitions:
         methods.setdefault('stage_transitions', []).extend(stage_transitions)
-    if params.get('relaxation'):
-        group = sol.controls.under_relaxation
-        if not group.is_active() or not params['relaxation'].keys() <= group.get_state().keys():
+    for name, changes in _stage_relaxation(params).items():
+        group = getattr(sol.controls, name)
+        if not group.is_active() or not changes.keys() <= group.get_state().keys():
             raise ValueError('unavailable_stage_relaxation')
-        group.set_state(params['relaxation'])
+        group.set_state(changes)
         readback = group.get_state()
-        for key, value in params['relaxation'].items():
+        for key, value in changes.items():
             _same('stage.relaxation.'+key, value, readback[key])
     for key, group in [('equations', sol.controls.equations), ('discretization', sol.methods.discretization_scheme)]:
         values = params[key]

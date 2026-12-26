@@ -6,6 +6,12 @@
 
 > **诚实说明**：官方示例目录中的 `wing.scdoc / wing.pmdb` 为 2019 年旧版 SpaceClaim 530（ACIS 29.0）格式，在本机 Windows Fluent 24.2 SP0 CAD 读取器下触发 `CAR: invalid argument` 导入回滚。为在不造假的前提下 100% 实机验证 **Wave 2 全部可压缩外流能力**，本目录使用平台内置 Gmsh + `write_fluent` 生成的 **28,812 单元 2D NACA 0012 跨声速翼型网格**（AGARD AR-138 Test Case 01，$M_\infty = 0.80, \alpha = 1.25^\circ$），在同一不可变网格上完成 **PBNS+SST** 与 **DBNS+SA+FMG** 双求解路线实机验证。
 
+## 四核监控续算
+
+`p1-sp0-08-13` 沿用二维 PBNS + SST 的网格、气体模型、边界和二阶格式，从第 1148 次续算至第 1228 次。Coupled 关闭伪时间，流动 Courant 数取 10000，压力和动量显式松弛均为 0.25，$k$ 和 $\omega$ 松弛均为 0.5，耦合方程 AMG 内部终止阈值取 `1e-5`。这一组数值只在当前网格和续算起点上验证。
+
+每 10 次采样，末窗跨度 50 次。远场净流量、温度、升阻力系数、各方程残差与守恒连续三批达标。末窗净流量极差为 `4.63e-7 kg/s`，绝对容差 `1e-6 kg/s`，相对容差 0.001。重载后 $C_d=0.024780$、$C_l=0.255111$，质量相对误差 `1.33e-9`，能量差 0.1112 W。80 个远场面的 CFF 积分与报告相差 `7.19e-13 kg/s`。整案达到 `EVIDENCE-COMPLETE`。原始 Wave 2 数据、图件及密度基失败记录见下文。
+
 ## 物理与 Wave 2 通用内核能力
 
 - **可压缩理想气体 + 三系数 Sutherland 黏度律**：`density_law: "ideal-gas"` + `viscosity_law: "sutherland"`（$\mu_0 = 1.716\times 10^{-5}\ \mathrm{Pa\cdot s}, T_0 = 273.11\ \mathrm{K}, S = 110.56\ \mathrm{K}$）。

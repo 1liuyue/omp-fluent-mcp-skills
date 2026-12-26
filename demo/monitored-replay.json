@@ -1,0 +1,712 @@
+{
+  "overall_verdict": "EVIDENCE-COMPLETE",
+  "complete": 9,
+  "cases": {
+    "01-mixing-elbow": {
+      "verdict": "EVIDENCE-COMPLETE",
+      "runs": [
+        {
+          "run_id": "pyfluent-807235a060a9",
+          "verdict": "EVIDENCE-COMPLETE",
+          "reason": null,
+          "delivery": {
+            "verdict": "EVIDENCE-COMPLETE",
+            "reason": null,
+            "gates": {
+              "delivery": "EVIDENCE-COMPLETE",
+              "environment": "EVIDENCE-COMPLETE",
+              "inputs": "EVIDENCE-COMPLETE",
+              "solve_integrity": "EVIDENCE-COMPLETE"
+            },
+            "report_sha256": "9298a59fdb741f8c34f1f378568634e5d5e333c5d0d0ee14998adb79a9298e47"
+          },
+          "spec_sha256": "08237aef34207ab495144a8af0c4d6d7b615ea0b7f31481696e7be1ad584f63a",
+          "receipt_sha256": "aca23f190afbeabca5ce88273d27e3d890fd6986ac8a17e4465170e3b52ade20",
+          "cas_sha256": "6bfbd70d8815fdc92d91ea167f136a01dffaf714447db16838ee781c63a1431b",
+          "dat_sha256": "c104e23f70bddba54b9a1430aff029fac8e70305f6dfc7e3eb9967cabde1c7d6",
+          "source": {
+            "kind": "mesh",
+            "sha256": "0e449d741dd7cdc48aa3f75e19f1f99281972b9f8d4637da2d1a6be25f9e2cb0",
+            "dimension": 3,
+            "cell_count": 17822
+          },
+          "controls": {
+            "coupling": "SIMPLE"
+          },
+          "reloaded": true,
+          "balance": "EVIDENCE-COMPLETE",
+          "stages": [
+            {
+              "stop": "converged",
+              "completed": 120,
+              "batches": 12,
+              "final_iteration": 120,
+              "initial_iteration": 0,
+              "consecutive": 3,
+              "span_iterations": 50,
+              "residual_ratio": 0.022213,
+              "observables": {
+                "temperature:outlet": 296.2297836351543
+              },
+              "reload_metrics": {
+                "mass_balance_rel_err": 1.193724545429329e-07,
+                "energy_balance_abs_err_w": 0.04133870248006133,
+                "energy_balance_rel_err": 8.267740496012265e-06
+              }
+            }
+          ],
+          "measurements": {}
+        }
+      ]
+    },
+    "02-conjugate-heat-transfer": {
+      "verdict": "EVIDENCE-COMPLETE",
+      "runs": [
+        {
+          "run_id": "p1-sp0-02-01",
+          "verdict": "EVIDENCE-COMPLETE",
+          "reason": null,
+          "delivery": {
+            "verdict": "EVIDENCE-COMPLETE",
+            "reason": null,
+            "gates": {
+              "delivery": "EVIDENCE-COMPLETE",
+              "environment": "EVIDENCE-COMPLETE",
+              "inputs": "EVIDENCE-COMPLETE",
+              "solve_integrity": "EVIDENCE-COMPLETE"
+            },
+            "report_sha256": "0c4ae11f63fce87c75c9a7d5dea66f58de08142899da3fef078597882c5c1b57"
+          },
+          "spec_sha256": "cf553c3fdfc188274c12644776677a329169eb80b72c7d31d265d7be3ec6e753",
+          "receipt_sha256": "977ef8796859af5e7c4130e12699b1be1f21974ba9f46f601b222bf7c49705cd",
+          "cas_sha256": "30754975c2cfb66bc49cc3710609cd163954d465529428f830bf6578c3e7fcd0",
+          "dat_sha256": "bb15c15a23b3953b53999ae988b6c6123b8a348be7990aad335b1936d81f83ad",
+          "source": {
+            "kind": "case",
+            "sha256": "9486c53d5f5706662882820c5c30cb303a308077131af8696ebada6a9c61fc7d",
+            "dimension": 3,
+            "cell_count": 452614
+          },
+          "controls": {},
+          "reloaded": true,
+          "balance": "EVIDENCE-COMPLETE",
+          "stages": [
+            {
+              "stop": "converged",
+              "completed": 300,
+              "batches": 6,
+              "final_iteration": 300,
+              "initial_iteration": 0,
+              "consecutive": 2,
+              "span_iterations": 150,
+              "residual_ratio": 0.043663,
+              "observables": {
+                "avg_pressure_drop": 401.0868646156501,
+                "max_vel_louvers4": 17.03294247766399,
+                "outlet_temp": 316.0921985454509,
+                "tube1_heat_duty": 3.13125107214425,
+                "tube1_peak_temp": 320.1803596481026,
+                "tube2_heat_duty": 2.474362915467534,
+                "tube2_peak_temp": 326.7708398936135
+              },
+              "reload_metrics": {
+                "interface:fin_sweep_cht:relative": 1.5883701998120615e-08,
+                "interface:fin_tet1_cht:relative": 5.593118634905637e-10,
+                "interface:fin_tet2_cht:relative": 8.814705565463044e-09,
+                "interface:fin_tet3_cht:relative": 1.5840356581975358e-09,
+                "interface:fin_tet4_cht:relative": 7.329171936021339e-10,
+                "mass_balance_rel_err": 1.1357883020471024e-06,
+                "global:relative": 5.076288090721803e-06
+              }
+            }
+          ],
+          "measurements": {}
+        }
+      ]
+    },
+    "03-parametric-static-mixer": {
+      "verdict": "EVIDENCE-COMPLETE",
+      "runs": [
+        {
+          "run_id": "pyfluent-ebb4450ef2e9",
+          "verdict": "EVIDENCE-COMPLETE",
+          "reason": null,
+          "delivery": {
+            "verdict": "EVIDENCE-COMPLETE",
+            "reason": null,
+            "gates": {
+              "delivery": "EVIDENCE-COMPLETE",
+              "environment": "EVIDENCE-COMPLETE",
+              "inputs": "EVIDENCE-COMPLETE",
+              "solve_integrity": "EVIDENCE-COMPLETE"
+            },
+            "report_sha256": "c600c97a20544039109d35cd329fa28bda486f809a2fa9803713b68d83490461"
+          },
+          "spec_sha256": "3036b632b644e00dea5a90568feaa4b7e590fd32d5f4dfa1d471d11d95d2ba6f",
+          "receipt_sha256": "af5ce6d7e5926e3d567a5dc13290971189a5c7f8691d7bfd1d28f37de1126893",
+          "cas_sha256": "0b6b7f3497d16a03f500d3deaf0edcfe0a29a0fc865c4b2277b463f50ae30253",
+          "dat_sha256": "6553af30a126098d24fb3316877c89dcd6d1228c8f790eaa7159cea333276ece",
+          "source": {
+            "kind": "case",
+            "sha256": "717e1f40e4ee25a03a739a72a109e65faf3e36543300d6c208d6dd7f854860ec",
+            "dimension": 3,
+            "cell_count": 22771
+          },
+          "controls": {
+            "coupling": "SIMPLE"
+          },
+          "reloaded": true,
+          "balance": "EVIDENCE-COMPLETE",
+          "stages": [
+            {
+              "stop": "converged",
+              "completed": 150,
+              "batches": 15,
+              "final_iteration": 150,
+              "initial_iteration": 0,
+              "consecutive": 3,
+              "span_iterations": 50,
+              "residual_ratio": 0.34854999999999997,
+              "observables": {
+                "temperature:outlet": 333.3334341818488
+              },
+              "reload_metrics": {
+                "mass_balance_rel_err": 1.8039154464802657e-06,
+                "energy_balance_abs_err_w": 5.562653063813285e-08,
+                "energy_balance_rel_err": 5.562653063813285e-11
+              }
+            }
+          ],
+          "measurements": {}
+        },
+        {
+          "run_id": "pyfluent-a44fd1ba10a3",
+          "verdict": "EVIDENCE-COMPLETE",
+          "reason": null,
+          "delivery": {
+            "verdict": "EVIDENCE-COMPLETE",
+            "reason": null,
+            "gates": {
+              "delivery": "EVIDENCE-COMPLETE",
+              "environment": "EVIDENCE-COMPLETE",
+              "inputs": "EVIDENCE-COMPLETE",
+              "solve_integrity": "EVIDENCE-COMPLETE"
+            },
+            "report_sha256": "dd63aa341354b55e48efc04a05e376d18a068e6f342ac42a7e6f27f6d7c5931d"
+          },
+          "spec_sha256": "b48dec5a312d794e68634344c546fe2bbe60608dc7cce59225611248ff5be641",
+          "receipt_sha256": "0c45d4a133eba701ef0d5bdbf2aa5d9f801634ece0a398b40f9bdc2105441305",
+          "cas_sha256": "fcc1fabc6467999b14f4cb28266ac3ea80f9954d9dc4cf5d9338569c7ef64e04",
+          "dat_sha256": "50c3ffe55106f4b8dabbf863dc604ff565a0f35c90f62a52857d4cd6a11f8852",
+          "source": {
+            "kind": "case",
+            "sha256": "717e1f40e4ee25a03a739a72a109e65faf3e36543300d6c208d6dd7f854860ec",
+            "dimension": 3,
+            "cell_count": 22771
+          },
+          "controls": {
+            "coupling": "SIMPLE"
+          },
+          "reloaded": true,
+          "balance": "EVIDENCE-COMPLETE",
+          "stages": [
+            {
+              "stop": "converged",
+              "completed": 190,
+              "batches": 19,
+              "final_iteration": 190,
+              "initial_iteration": 0,
+              "consecutive": 3,
+              "span_iterations": 50,
+              "residual_ratio": 0.51686,
+              "observables": {
+                "temperature:outlet": 424.9999713273878
+              },
+              "reload_metrics": {
+                "mass_balance_rel_err": 3.438384618854979e-06,
+                "energy_balance_abs_err_w": 8.693826055727882e-07,
+                "energy_balance_rel_err": 8.693826055727882e-10
+              }
+            }
+          ],
+          "measurements": {}
+        }
+      ]
+    },
+    "04-species-transport": {
+      "verdict": "EVIDENCE-COMPLETE",
+      "runs": [
+        {
+          "run_id": "p0-sp0-01",
+          "verdict": "EVIDENCE-COMPLETE",
+          "reason": null,
+          "delivery": {
+            "verdict": "EVIDENCE-COMPLETE",
+            "reason": null,
+            "gates": {
+              "delivery": "EVIDENCE-COMPLETE",
+              "environment": "EVIDENCE-COMPLETE",
+              "inputs": "EVIDENCE-COMPLETE",
+              "solve_integrity": "EVIDENCE-COMPLETE"
+            },
+            "report_sha256": "0ce78697de5c6e2a6e03c4f268cf6a023fd0c13920771dcc8556ee0a079fa6fa"
+          },
+          "spec_sha256": "e92046a6e69533f1c6b0eed57369f849a36ec213c0f987cf9d09eb9e2eea6685",
+          "receipt_sha256": "d4a4fb752b2285e36fced6460e55978cbe23a402b2744e46a3464834a0ace158",
+          "cas_sha256": "c4d8127507239ec083ff9c7ff8cca897373581082ac6bfab805b27c12952e935",
+          "dat_sha256": "6d82da8a6cb1beb476cea25570318a661e41e20a4ae340612d1af2fd4b3922ae",
+          "source": {
+            "kind": "mesh",
+            "sha256": "209cce21e194a7966ec1c119fddc8ec9bc3f3b2aed7fa2ebaf14094b117a484e",
+            "dimension": 2
+          },
+          "controls": {
+            "coupling": "Coupled"
+          },
+          "reloaded": true,
+          "balance": "EVIDENCE-COMPLETE",
+          "stages": [
+            {
+              "stop": "converged",
+              "completed": 360,
+              "batches": 18,
+              "final_iteration": 360,
+              "initial_iteration": 0,
+              "consecutive": 3,
+              "span_iterations": 60,
+              "residual_ratio": 0.41585,
+              "observables": {
+                "temperature:outlet": 1846.382802517292,
+                "fraction:outlet:ch4": 0.0004878206660563128,
+                "fraction:outlet:o2": 0.05404006451264081,
+                "fraction:outlet:co2": 0.1143361908036728,
+                "fraction:outlet:h2o": 0.09360635599536357
+              },
+              "reload_metrics": {
+                "mass_balance_rel_err": 2.790817123243252e-07,
+                "total_enthalpy_balance_rel_err": 1.5206591936465386e-05,
+                "energy_balance_rel_err": 1.5206591936465386e-05
+              }
+            }
+          ],
+          "measurements": {
+            "tavg": {
+              "value": 1088.064852475565,
+              "unit": "K",
+              "zones": [
+                "fluid-1"
+              ]
+            },
+            "tmax": {
+              "value": 2303.934137114328,
+              "unit": "K",
+              "zones": [
+                "fluid-1"
+              ]
+            },
+            "tmin": {
+              "value": 299.999992533378,
+              "unit": "K",
+              "zones": [
+                "fluid-1"
+              ]
+            }
+          }
+        }
+      ]
+    },
+    "05-catalytic-converter": {
+      "verdict": "EVIDENCE-COMPLETE",
+      "runs": [
+        {
+          "run_id": "p1-sp0-05-04",
+          "verdict": "EVIDENCE-COMPLETE",
+          "reason": null,
+          "delivery": {
+            "verdict": "EVIDENCE-COMPLETE",
+            "reason": null,
+            "gates": {
+              "delivery": "EVIDENCE-COMPLETE",
+              "environment": "EVIDENCE-COMPLETE",
+              "inputs": "EVIDENCE-COMPLETE",
+              "solve_integrity": "EVIDENCE-COMPLETE"
+            },
+            "report_sha256": "5161554080f024ada3d7e65129bdfcef123542919236e00a68085d9cf38ac1b9"
+          },
+          "spec_sha256": "73daa0649145e54b6773d0e34167260bff39230316370b3c677c3afd45456d7d",
+          "receipt_sha256": "3e1aa30624efac859e431550a1c2a5074aaa72f97a5b5fdad70400be175de32e",
+          "cas_sha256": "14c10a1e242fc2bcb5dd54867b84a460d7d72284db5f6fc7acd066434d5c821b",
+          "dat_sha256": "5249ac617cf238a6f6c53d7720a8c6ff47cf2e5018c24a1dea63b75c8b3064e5",
+          "source": {
+            "kind": "case_data",
+            "sha256": "b37a0d29656aab06f56005ebffac40fc8ce93ff4346ef9f17983df55685b01e8",
+            "data_sha256": "a06994f43381add6ea05e589b6c90b14d4e8325dc236deccbfc82fc1e981c66c",
+            "dimension": 3,
+            "cell_count": 348824
+          },
+          "controls": {
+            "coupling": "Coupled",
+            "pseudo_time_method": "off",
+            "courant_number": 1.0,
+            "coupled_amg_termination": 0.001
+          },
+          "reloaded": true,
+          "balance": "EVIDENCE-COMPLETE",
+          "stages": [
+            {
+              "stop": "converged",
+              "completed": 250,
+              "batches": 5,
+              "final_iteration": 1000,
+              "initial_iteration": 750,
+              "consecutive": 2,
+              "span_iterations": 150,
+              "residual_ratio": 0.27471,
+              "observables": {
+                "converter_pressure_drop": 73377.21936200616,
+                "outlet_mass_flow": -0.27846418217609,
+                "outlet_mean_temp": 799.9999999999995,
+                "sub1_mean_speed": 25.78911684662399,
+                "sub2_mean_speed": 26.32636108811894
+              },
+              "reload_metrics": {
+                "interface:if_f0_s2:relative": 0.0,
+                "interface:if_f0_s2:mass": 0.0,
+                "interface:if_s2_f3:relative": 0.0,
+                "interface:if_s2_f3:mass": 0.0,
+                "interface:if_f3_s1:relative": 0.0,
+                "interface:if_f3_s1:mass": 0.0,
+                "interface:if_s1_f1:relative": 0.0,
+                "interface:if_s1_f1:mass": 0.0,
+                "mass:fluid_0": 1.3818922119363814e-07,
+                "mass:sub_2": 1.5902319257956898e-08,
+                "mass:fluid_3": 4.276442322306202e-09,
+                "mass:sub_1": 8.786913102682884e-09,
+                "mass:fluid_1": 7.378479721049434e-08,
+                "mass_balance_rel_err": 8.48172051740377e-08,
+                "region:fluid_0:relative": 1.3817093893277324e-07,
+                "region:sub_2:relative": 1.5900219557246582e-08,
+                "region:fluid_3:relative": 4.275881145219903e-09,
+                "region:sub_1:relative": 8.785754486075809e-09,
+                "region:fluid_1:relative": 7.377504890553472e-08,
+                "global:relative": 8.480598292534101e-08
+              }
+            }
+          ],
+          "measurements": {}
+        }
+      ]
+    },
+    "06-exhaust-system-ftm": {
+      "verdict": "EVIDENCE-COMPLETE",
+      "runs": [
+        {
+          "run_id": "p1-sp0-06-05",
+          "verdict": "EVIDENCE-COMPLETE",
+          "reason": null,
+          "delivery": {
+            "verdict": "EVIDENCE-COMPLETE",
+            "reason": null,
+            "gates": {
+              "delivery": "EVIDENCE-COMPLETE",
+              "environment": "EVIDENCE-COMPLETE",
+              "inputs": "EVIDENCE-COMPLETE",
+              "solve_integrity": "EVIDENCE-COMPLETE"
+            },
+            "report_sha256": "7a4e37d25f999e286507f1a496e16b834978790e088a2da3b6c546633fb0903e"
+          },
+          "spec_sha256": "f292adece339c297bdfd08f2363a1474a57d9c096580c56d48d871a64b7e8b2b",
+          "receipt_sha256": "db010353f120687f51a4aab28f2b2082ec7cc88727f5e38bfa4ffe4385229269",
+          "cas_sha256": "64b53c0593cb7f671b750463bfd25043601d9b836b5d4ef0c5ed1e20b0df1e2d",
+          "dat_sha256": "794e2171e3764781c5b0208f470464e30c08848d8a21b751885df89b0d6fcc26",
+          "source": {
+            "kind": "case_data",
+            "sha256": "e82f54ff218eeed3e02caeedce1c6bd7d2918fa7dc5bbcb1b35d57b8321b0897",
+            "data_sha256": "463f7f9d66c22b4e0a918e83e243a27955ea851cdaac0fe38c11b6fc9e051139",
+            "dimension": 3,
+            "cell_count": 255481
+          },
+          "controls": {
+            "coupling": "Coupled",
+            "pseudo_time_method": "off",
+            "courant_number": 1.0,
+            "coupled_amg_termination": 0.001
+          },
+          "reloaded": true,
+          "balance": "EVIDENCE-COMPLETE",
+          "stages": [
+            {
+              "stop": "converged",
+              "completed": 80,
+              "batches": 8,
+              "final_iteration": 630,
+              "initial_iteration": 550,
+              "consecutive": 3,
+              "span_iterations": 50,
+              "residual_ratio": 0.30319999999999997,
+              "observables": {
+                "drop:inlet_1:outlet_1": 14.17312862084781,
+                "drop:inlet_2:outlet_1": 14.16957536983894,
+                "drop:inlet_3:outlet_1": 14.16935040375963
+              },
+              "reload_metrics": {
+                "mass_balance_rel_err": 2.2559629291622442e-05
+              }
+            }
+          ],
+          "measurements": {}
+        }
+      ]
+    },
+    "07-ahmed-body": {
+      "verdict": "EVIDENCE-COMPLETE",
+      "runs": [
+        {
+          "run_id": "p1-sp0-07-01",
+          "verdict": "EVIDENCE-COMPLETE",
+          "reason": null,
+          "delivery": {
+            "verdict": "EVIDENCE-COMPLETE",
+            "reason": null,
+            "gates": {
+              "delivery": "EVIDENCE-COMPLETE",
+              "environment": "EVIDENCE-COMPLETE",
+              "inputs": "EVIDENCE-COMPLETE",
+              "solve_integrity": "EVIDENCE-COMPLETE"
+            },
+            "report_sha256": "8f786a31c5807f3170eb17aedc4a63991e66d8b5522cd2f81c95faa27a3ab418"
+          },
+          "spec_sha256": "ffaae4d5713a28fa6a45fed642a3ac9731d69ed1490c3e41b0f4d10f5d71cfaa",
+          "receipt_sha256": "5e47f16a7aace0c35f58cfebbde4a9fadc4e934ac2e9bc6f3a8717d030caa68d",
+          "cas_sha256": "4cae70758c7f28d8b1571eb2799d3d3a0b0e2514203677eee3d100fb195cff5d",
+          "dat_sha256": "e7f3152a39644ebf3e5bb841814f1ec09c9db9ac3b910e5d7aef325989cb89db",
+          "source": {
+            "kind": "case_data",
+            "sha256": "c772a7b338f63c90ac97a3f70314cb93a9ecbf87f3264383335faac70c0ed4d4",
+            "data_sha256": "a65b6263911b724db6f02bbaa079a6ce450f69d11f4d0edd2f1306bbe35d361e",
+            "dimension": 3
+          },
+          "controls": {
+            "coupling": "Coupled"
+          },
+          "reloaded": true,
+          "balance": "EVIDENCE-COMPLETE",
+          "stages": [
+            {
+              "stop": "converged",
+              "completed": 200,
+              "batches": 8,
+              "final_iteration": 350,
+              "initial_iteration": 150,
+              "consecutive": 3,
+              "span_iterations": 125,
+              "residual_ratio": 0.12261,
+              "observables": {
+                "drop:inlet:outlet": 8.454862552893827,
+                "measurement:cd_ahmed": 0.2851956250747973,
+                "measurement:cl_ahmed": 0.25435133897609
+              },
+              "reload_metrics": {
+                "mass_balance_rel_err": 5.03915982962472e-10
+              }
+            }
+          ],
+          "measurements": {
+            "cd_ahmed": {
+              "value": 0.2851956250747973,
+              "unit": "1",
+              "zones": [
+                "wall_ahmed_body_front",
+                "wall_ahmed_body_main",
+                "wall_ahmed_body_rear"
+              ]
+            },
+            "cl_ahmed": {
+              "value": 0.25435133897609,
+              "unit": "1",
+              "zones": [
+                "wall_ahmed_body_front",
+                "wall_ahmed_body_main",
+                "wall_ahmed_body_rear"
+              ]
+            },
+            "drag_force_n": {
+              "value": 8.806505943613036,
+              "unit": "N",
+              "zones": [
+                "wall_ahmed_body_front",
+                "wall_ahmed_body_main",
+                "wall_ahmed_body_rear"
+              ]
+            }
+          }
+        }
+      ]
+    },
+    "08-external-compressible-flow": {
+      "verdict": "EVIDENCE-COMPLETE",
+      "runs": [
+        {
+          "run_id": "p1-sp0-08-13",
+          "verdict": "EVIDENCE-COMPLETE",
+          "reason": null,
+          "delivery": {
+            "verdict": "EVIDENCE-COMPLETE",
+            "reason": null,
+            "gates": {
+              "delivery": "EVIDENCE-COMPLETE",
+              "environment": "EVIDENCE-COMPLETE",
+              "inputs": "EVIDENCE-COMPLETE",
+              "solve_integrity": "EVIDENCE-COMPLETE"
+            },
+            "report_sha256": "de7a061924397595eefd35b0486e0aa561fb85d2c1b3b1bb65dc47cb4b109652"
+          },
+          "spec_sha256": "031514d6eba1d2ae5fe12cd51fdcecdc9d67e3bbac50cc42704445733c594b16",
+          "receipt_sha256": "1e91c737dad46626001c3883f2b6ae2929af88078ef034cf81d9cd70c03e0a83",
+          "cas_sha256": "21021b3119679308a99c2e46ade820352d721003065955cc269dd05151ddf592",
+          "dat_sha256": "0f9cb4722ae70458a415709aa3b0954330ea1ad7821d4bcf0a09a84ff5dfad32",
+          "source": {
+            "kind": "case_data",
+            "sha256": "f87f2f0cb71eb92512a2d1c2ef015b7b81fc50e45f40085fec8feaace4f39109",
+            "data_sha256": "de57f380c8e3b81b8399cb92cb5064a11c0b0a6556d663287538bfda6159eb98",
+            "dimension": 2
+          },
+          "controls": {
+            "coupling": "Coupled",
+            "pseudo_time_method": "off",
+            "courant_number": 10000.0,
+            "coupled_amg_termination": 1e-05
+          },
+          "reloaded": true,
+          "balance": "EVIDENCE-COMPLETE",
+          "stages": [
+            {
+              "stop": "converged",
+              "completed": 80,
+              "batches": 8,
+              "final_iteration": 1228,
+              "initial_iteration": 1148,
+              "consecutive": 3,
+              "span_iterations": 50,
+              "residual_ratio": 0.25578999999999996,
+              "observables": {
+                "farfield_temperature": 288.1729540029907,
+                "measurement:cd_airfoil": 0.02477964819049673,
+                "measurement:cl_airfoil": 0.2551105300211265
+              },
+              "reload_metrics": {
+                "mass_balance_rel_err": 1.3267677262830618e-09,
+                "energy_balance_abs_err_w": 0.1112256208434701
+              }
+            }
+          ],
+          "measurements": {
+            "cd_airfoil": {
+              "value": 0.02477964819049673,
+              "unit": "1",
+              "zones": [
+                "airfoil_lower",
+                "airfoil_upper"
+              ]
+            },
+            "cl_airfoil": {
+              "value": 0.2551105300211265,
+              "unit": "1",
+              "zones": [
+                "airfoil_lower",
+                "airfoil_upper"
+              ]
+            }
+          }
+        }
+      ]
+    },
+    "09-transient-compressible-nozzle": {
+      "verdict": "EVIDENCE-COMPLETE",
+      "runs": [
+        {
+          "run_id": "w3-coupled-09",
+          "verdict": "EVIDENCE-COMPLETE",
+          "reason": null,
+          "delivery": {
+            "verdict": "EVIDENCE-COMPLETE",
+            "reason": null,
+            "gates": {
+              "delivery": "EVIDENCE-COMPLETE",
+              "environment": "EVIDENCE-COMPLETE",
+              "inputs": "EVIDENCE-COMPLETE",
+              "solve_integrity": "EVIDENCE-COMPLETE"
+            },
+            "report_sha256": "b51c3dcd765071043da49c4f7031094f4edd0ba4544dc803c4bb84366f3801e5"
+          },
+          "spec_sha256": "ede79f36728c7b8038974970164b3bc4235aed82f468e1d3be31b8c2a6b644c2",
+          "receipt_sha256": "3e79dd4f17a8c055e5df0c27274541f522c26d370499ae2c36032602e09c9535",
+          "cas_sha256": "8bcef3f041e8225f1a2f89e47924474ab969d7d332058e4c1c66c69a3a20a015",
+          "dat_sha256": "af7fca4512c61ef0b95631c3fcb50ab4e793535c0915ee6f62afead5299718af",
+          "source": {
+            "kind": "case",
+            "sha256": "77004b45cc600f3d06468a82253afe7875dbe1a690605587d9e27d5b667857ee",
+            "dimension": 3,
+            "cell_count": 16088
+          },
+          "controls": {
+            "coupling": "Coupled",
+            "pseudo_time_method": "off"
+          },
+          "reloaded": true,
+          "balance": "EVIDENCE-COMPLETE",
+          "stages": [
+            {
+              "stop": "converged",
+              "completed": 475,
+              "batches": 19,
+              "final_iteration": 475,
+              "initial_iteration": 0,
+              "consecutive": 3,
+              "span_iterations": 75,
+              "residual_ratio": 0.6328199999999999,
+              "observables": {
+                "temperature:outlet": 286.7668844403844
+              }
+            },
+            {
+              "stop": "time_steps_completed",
+              "completed": 1919,
+              "batches": 100,
+              "final_iteration": 2394,
+              "steps_completed": 100,
+              "time_step_s": 2.85596e-05,
+              "step_balance_counts": {
+                "EVIDENCE-COMPLETE": 100
+              },
+              "time_history_sha256": "9b53a5ed751ca6f046524ac6a050fe5f2651d7fb4439e98c2e052759175ec7dd"
+            }
+          ],
+          "measurements": {
+            "outlet_mdot": {
+              "value": -2.075175767377795,
+              "unit": "kg/s",
+              "zones": [
+                "outlet"
+              ]
+            },
+            "outlet_p": {
+              "value": 74675.63365800408,
+              "unit": "Pa",
+              "zones": [
+                "outlet"
+              ]
+            },
+            "throat_p": {
+              "value": 58670.48912725741,
+              "unit": "Pa",
+              "zones": [
+                "omp_plane_throat_p"
+              ]
+            }
+          }
+        }
+      ]
+    }
+  }
+}

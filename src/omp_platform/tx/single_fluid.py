@@ -54,6 +54,7 @@ def _schedule(spec: SimulationSpec, source, fluid, mixture, reacting, axisymmetr
     steady_stages: list[Stage] = []
     for idx_s, stage in enumerate(spec.solution.stages):
         eff_mode = stage.time_mode or spec.physics.time_mode
+        stage.check_relaxation(spec.solution, spec.physics)
         is_tr_stage = stage.time_step_s is not None
         if eff_mode == 'transient':
             if not is_tr_stage:
@@ -99,6 +100,16 @@ def _schedule(spec: SimulationSpec, source, fluid, mixture, reacting, axisymmetr
                 name: Observable.model_validate(obs) for name, obs in
                 suggested_observables(spec.boundaries, spec.physics.energy, species, reacting=reacting).items()}
             monitor['observables'] = {name: obs.model_dump(exclude_none=True) for name, obs in targets.items()}
+            selected = stage.monitor.measurements or []
+            if len(set(selected)) != len(selected) or not set(selected) <= spec.measurements.keys():
+                raise ValueError('monitor.measurements requires distinct declared report names')
+            for name in selected:
+                target = spec.measurements[name]
+                key = 'measurement:' + name
+                if key in targets or not (target.absolute_tol or target.relative_tol):
+                    raise ValueError(f'invalid monitored measurement: {name}')
+                monitor['observables'][key] = dict(measurement=name, absolute_tol=target.absolute_tol or 0.,
+                                                   relative_tol=target.relative_tol or 0.)
             for name, obs in targets.items():
                 bc = spec.boundaries.get(obs.role)
                 if not name or not bc or bc.kind in ('symmetry', 'axis') or (bc.kind == 'wall' and obs.field != 'heat_rate_w'):

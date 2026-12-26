@@ -5,6 +5,10 @@
 - **官方输入**：`examples.download_file("exhaust_system.fmd", "pyfluent/exhaust_system")`
 - **OMP 规格**：[1:1 官方 L2 FTM + L3 求解规格 `spec.json`](spec.json) · [官方基准 `reference.json`](reference.json) · [实机对照数据 `live_comparison.json`](live_comparison.json) · [提示词 `prompt.md`](prompt.md)
 
+## 四核监控续算
+
+`p1-sp0-06-05` 读取第 550 次已提交的成对检查点，保留原 255,481 单元、三入口、SST 和二阶离散。Coupled 关闭伪时间，流动 Courant 数为 1，内部 AMG 终止阈值为 0.001。续算 80 次后连续三批满足残差、质量和三组压降稳定性要求，连续性残差为 `3.032e-4`，末批三组压降分别为 14.1731、14.1696 和 14.1694 Pa。重载后质量相对误差为 `2.26e-5`，整案达到 `EVIDENCE-COMPLETE`。下文的 100 和 200 次截面图保留原始出处。
+
 ## 物理与 L2 声明式 FTM 参数（1:1 对齐官方）
 
 - **L2 容错网格（`Fault-tolerant Meshing`，内嵌于 `spec.json` `mesh` 节点）**：

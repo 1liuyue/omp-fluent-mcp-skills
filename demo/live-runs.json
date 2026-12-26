@@ -1,0 +1,70 @@
+{
+  "01-mixing-elbow": [
+    {
+      "path": "pyfluent-live/pyfluent-01-mixing-elbow/runs/pyfluent-807235a060a9",
+      "receipt_sha256": "aca23f190afbeabca5ce88273d27e3d890fd6986ac8a17e4465170e3b52ade20",
+      "spec_sha256": "08237aef34207ab495144a8af0c4d6d7b615ea0b7f31481696e7be1ad584f63a"
+    }
+  ],
+  "02-conjugate-heat-transfer": [
+    {
+      "path": "p0p1-live/p1-monitor-02-01/runs/p1-sp0-02-01",
+      "receipt_sha256": "977ef8796859af5e7c4130e12699b1be1f21974ba9f46f601b222bf7c49705cd",
+      "spec_sha256": "cf553c3fdfc188274c12644776677a329169eb80b72c7d31d265d7be3ec6e753"
+    }
+  ],
+  "03-parametric-static-mixer": [
+    {
+      "path": "pyfluent-live/pyfluent-03-static-mixer-base-dp200/runs/pyfluent-ebb4450ef2e9",
+      "receipt_sha256": "af5ce6d7e5926e3d567a5dc13290971189a5c7f8691d7bfd1d28f37de1126893",
+      "spec_sha256": "3036b632b644e00dea5a90568feaa4b7e590fd32d5f4dfa1d471d11d95d2ba6f"
+    },
+    {
+      "path": "pyfluent-live/pyfluent-03-static-mixer-dp1-hot200/runs/pyfluent-a44fd1ba10a3",
+      "receipt_sha256": "0c45d4a133eba701ef0d5bdbf2aa5d9f801634ece0a398b40f9bdc2105441305",
+      "spec_sha256": "b48dec5a312d794e68634344c546fe2bbe60608dc7cce59225611248ff5be641"
+    }
+  ],
+  "04-species-transport": [
+    {
+      "path": "p0p1-live/p0-scale-volume/runs/p0-sp0-01",
+      "receipt_sha256": "d4a4fb752b2285e36fced6460e55978cbe23a402b2744e46a3464834a0ace158",
+      "spec_sha256": "e92046a6e69533f1c6b0eed57369f849a36ec213c0f987cf9d09eb9e2eea6685"
+    }
+  ],
+  "05-catalytic-converter": [
+    {
+      "path": "p0p1-live/p1-monitor-05-04/runs/p1-sp0-05-04",
+      "receipt_sha256": "3e1aa30624efac859e431550a1c2a5074aaa72f97a5b5fdad70400be175de32e",
+      "spec_sha256": "73daa0649145e54b6773d0e34167260bff39230316370b3c677c3afd45456d7d"
+    }
+  ],
+  "06-exhaust-system-ftm": [
+    {
+      "path": "p0p1-live/p1-monitor-06-05/runs/p1-sp0-06-05",
+      "receipt_sha256": "db010353f120687f51a4aab28f2b2082ec7cc88727f5e38bfa4ffe4385229269",
+      "spec_sha256": "f292adece339c297bdfd08f2363a1474a57d9c096580c56d48d871a64b7e8b2b"
+    }
+  ],
+  "07-ahmed-body": [
+    {
+      "path": "p0p1-live/p1-monitor-07-01/runs/p1-sp0-07-01",
+      "receipt_sha256": "5e47f16a7aace0c35f58cfebbde4a9fadc4e934ac2e9bc6f3a8717d030caa68d",
+      "spec_sha256": "ffaae4d5713a28fa6a45fed642a3ac9731d69ed1490c3e41b0f4d10f5d71cfaa"
+    }
+  ],
+  "08-external-compressible-flow": [
+    {
+      "path": "p0p1-live/p1-monitor-08-13/runs/p1-sp0-08-13",
+      "receipt_sha256": "1e91c737dad46626001c3883f2b6ae2929af88078ef034cf81d9cd70c03e0a83",
+      "spec_sha256": "031514d6eba1d2ae5fe12cd51fdcecdc9d67e3bbac50cc42704445733c594b16"
+    }
+  ],
+  "09-transient-compressible-nozzle": [
+    {
+      "path": "w3-live/pyfluent-09-nozzle-coupled-reference/runs/w3-coupled-09",
+      "receipt_sha256": "3e79dd4f17a8c055e5df0c27274541f522c26d370499ae2c36032602e09c9535",
+      "spec_sha256": "ede79f36728c7b8038974970164b3bc4235aed82f468e1d3be31b8c2a6b644c2"
+    }
+  ]
+}

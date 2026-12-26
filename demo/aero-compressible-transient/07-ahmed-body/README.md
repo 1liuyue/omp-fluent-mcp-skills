@@ -5,6 +5,10 @@
 - **官方输入**：`examples.download_file("ahmed_body_20_0degree_boi_half.scdoc", "pyfluent/examples/Ahmed-Body-Simulation")`（Linux/macOS 使用 `.scdoc.pmdb`）
 - **OMP 规格**：[L2 Watertight 建网规格 `mesh_spec.json`](mesh_spec.json) · [L3 外气动求解规格 `spec.json`](spec.json) · [实机对照数据 `live_comparison.json`](live_comparison.json) · [提示词 `prompt.md`](prompt.md)
 
+## 四核监控续算
+
+从原第 150 次的 case/data 续算，`p1-sp0-07-01` 在第 350 次停止。升阻力系数、压差、流量、残差和质量守恒连续三批达标，末窗跨度 125 次。冷重载后 $C_d=0.28520$、$C_l=0.25435$，质量相对误差为 `5.04e-10`，整案达到 `EVIDENCE-COMPLETE`。见[运行索引](../../live-runs.json)。下文和原图记录 Wave 1 终解，保留原判定。
+
 ## 物理与 Wave 1 通用内核能力
 
 - **介质与模型**：空气（$\rho = 1.225\ \mathrm{kg/m^3}$，$\mu = 1.7894\times 10^{-5}\ \mathrm{Pa\cdot s}$），`k-epsilon-realizable` 稳态外流（`Coupled`），自由来流 $U_\infty = 30.0\ \mathrm{m/s}$（官方半模几何中 `inlet` 位于 $z = +2.088\ \mathrm{m}$、`outlet` 位于 $z = -2.088\ \mathrm{m}$，主流沿 $-Z$）。

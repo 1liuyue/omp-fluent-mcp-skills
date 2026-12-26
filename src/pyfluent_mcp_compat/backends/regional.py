@@ -110,6 +110,7 @@ def _bind_mesh(mesh, cells, faces, spans, count, settings, depth, initial):
 
 def setup_case(session, plan, run, guard, native_check):
     source = plan.spec_ir.extras['source']
+    restart = source['kind'] == 'case_data'
     base_settings = plan.ops[1].params
     root = resolve_confined_path(run/'setup'/'physics'/guard.tx_id, [run])
     guard()
@@ -132,8 +133,8 @@ def setup_case(session, plan, run, guard, native_check):
     session.settings.file.write_case(file_name=str(before))
     nonconformal = [(n, c) for n, c in sorted(base_settings['interfaces'].items())
                     if c['kind'] == 'thermal-contact' and c['connection'] == 'nonconformal']
-    topology, interface_walls, _ = _topology(before, source, base_settings, initial=bool(nonconformal))
-    if nonconformal:
+    topology, interface_walls, _ = _topology(before, source, base_settings, initial=bool(nonconformal) and not restart)
+    if nonconformal and not restart:
         mesh_interfaces = session.settings.setup.mesh_interfaces
         for _, c in nonconformal:
             if (base_settings['cells'][c['owner']]['kind'] == 'solid'
@@ -159,9 +160,16 @@ def setup_case(session, plan, run, guard, native_check):
     if 'udf' in settings:
         from .regional_udf import compile_and_load
         evidence['udf_build'] = compile_and_load(session, run, plan.spec_ir.extras, guard)
-    initial = _settings(session, settings, source['dimension'], guard, write=True)
+    initial = _settings(session, settings, source['dimension'], guard, write=not restart)
     guard()
-    session.settings.file.write_case(file_name=str(configured))
+    if restart:
+        from omp_platform.post.cff_pair import validate_pair
+        session.settings.file.write_case_data(file_name=str(root / 'configured'))
+        data = root / 'configured.dat.h5'
+        validate_pair(configured, data, plan.spec_ir.extras)
+        evidence['configured_data_sha256'] = sha256_file(data)
+    else:
+        session.settings.file.write_case(file_name=str(configured))
     digest = sha256_file(configured)
     reloaded_topology, _, _ = _topology(configured, source, settings)
     if reloaded_topology != topology:
@@ -170,7 +178,12 @@ def setup_case(session, plan, run, guard, native_check):
     if 'udf' in settings:
         from omp_platform.tx.udf import verify_library
         verify_library(run, plan.spec_ir.extras, evidence['udf_build'])
-    session.settings.file.read_case(file_name=str(configured))
+    if restart:
+        session.settings.file.read_case_data(file_name=str(configured))
+        if not session.application_runtime.is_solution_data_available():
+            raise ValueError('missing_regional_restart_solution')
+    else:
+        session.settings.file.read_case(file_name=str(configured))
     final = _settings(session, settings, source['dimension'], guard, write=False)
     if initial != final:
         diff = {k: (initial.get(k), final.get(k)) for k in initial.keys() | final.keys()

@@ -105,6 +105,7 @@ class OperatingPointSpec:
     target_heat_load_w: float | None = None
     inlet_boundary: str | None = None
     heated_boundary: str | None = None
+    characteristic_length_m: float | None = None
 
 
 @dataclass(frozen=True)
@@ -198,6 +199,7 @@ class CaseSpecIR:
                 target_heat_load_w=_opt_float(raw_q),
                 inlet_boundary=inlet_b,
                 heated_boundary=heated_b,
+                characteristic_length_m=_opt_float(op_raw.get("characteristic_length_m")),
             ),
             raw_target_mass_flow=raw_mdot,
             raw_target_heat_load=raw_q,

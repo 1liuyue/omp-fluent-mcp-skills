@@ -18,8 +18,13 @@ def setup_issues(spec):
 
     source = spec['source']
     has_cad_mesh = spec.get('mesh') is not None and source['kind'] == 'cad'
-    if not has_cad_mesh and (source['kind'] not in ('mesh', 'case') or source['coord_unit'] != 'm'):
+    if not has_cad_mesh and (source['kind'] not in ('mesh', 'case', 'case_data') or source['coord_unit'] != 'm'):
         reject('source', 'regional_mesh_required', 'Supply a registered SI Fluent mesh, or a CAD source with declarative mesh recipe')
+    restart = source['kind'] == 'case_data'
+    resume = (spec.get('solution') or {}).get('initialization') == 'resume'
+    if restart != resume or (restart and (spec['execution'] != 'regional_solve' or 'udf' in spec
+                                         or source.get('allowed_transitions') or not source.get('data_sha256'))):
+        reject('source', 'regional_restart_mismatch', 'Use a verified pair and resume without UDF or transitions')
     if 'udf' in spec:
         from .udf import validated_hooks
         validated_hooks(spec)
@@ -234,11 +239,16 @@ def compile_setup(ir, patch, registered_source, areas):
     expected = dict(source_sha256=source['sha256'], regional_topology_verified=True,
                     regional_settings_verified=True, regional_case_reloaded=True)
     load_op = 'load_case' if source['kind'] == 'case' else 'load_mesh'
+    if source['kind'] == 'case_data':
+        load_op = 'load_case_data'
+        load['data_sha256'] = source['data_sha256']
     ops = [PatchOp(load_op, 0, load), PatchOp('regional_setup', 10, settings)]
     if spec['execution'] == 'regional_solve':
         schedule = spec['solution']
         settings.update(regional=regional_contract(spec), residual_criteria=schedule['residual_criteria'],
                         residual_basis=dict(scaling=schedule['residual_scaling'], normalize=schedule['normalize_residuals']))
         expected = dict(source_sha256=source['sha256'])
+        if load_op == 'load_case_data':
+            expected['data_sha256'] = load['data_sha256']
         compile_schedule(spec, ops, expected)
     return CompiledTransactionPlan(ir, dict(patch), ops, expected, pre, {})
