@@ -78,11 +78,12 @@ def validate_reference(spec, ref):
         raise ValueError('Unknown or incompatible benchmark stream basis')
     if closed:
         cuts = ref.get('section_rows')
+        max_rel_limit = spec['tolerances'].get('closed_section_rel_tol', 1.0)
         if (not isinstance(cuts, dict) or cuts.keys() != {s['name'] for s in spec.get('closed_sections', [])}
                 or any(not isinstance(row.get('throughflow_ratio'), (int, float)) or row['throughflow_ratio'] <= 0
                        or not 0.0 < row.get('balance_band', 0.1) < 1.0
                        for row in cuts.values())
-                or not is_finite_number(ref.get('max_section_error', -1)) or not 0 <= ref['max_section_error'] <= spec['tolerances']['closed_section_abs_tol_kg_s']):
+                or not is_finite_number(ref.get('max_section_error', -1)) or not 0 <= ref['max_section_error'] <= max_rel_limit):
             raise ValueError('Incomplete closed-loop section reference')
         if not ref.get('metric_values'):
             raise ValueError('Closed-loop reference requires frozen metric targets')

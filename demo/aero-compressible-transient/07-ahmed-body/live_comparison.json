@@ -1,0 +1,62 @@
+{
+  "case_id": "07-ahmed-body",
+  "category": "aero-compressible-transient",
+  "official_url": "https://fluent.docs.pyansys.com/version/stable/examples/00-fluent/ahmed_body_workflow.html",
+  "official_input": {
+    "directory": "pyfluent/examples/Ahmed-Body-Simulation",
+    "filename_windows": "ahmed_body_20_0degree_boi_half.scdoc",
+    "filename_other": "ahmed_body_20_0degree_boi_half.scdoc.pmdb"
+  },
+  "fluent_version": "24.2.0 SP0 (build 10192)",
+  "l2_meshing": {
+    "tx_id": "tx-f2e9f43b",
+    "verdict": "EVIDENCE-COMPLETE",
+    "cell_count": 254029,
+    "min_cell_volume_m3": 1.6180308454961992e-09,
+    "min_orthogonal_quality": 0.1669231483091802,
+    "max_skewness": 0.8330768516908198,
+    "max_aspect_ratio": 25.18246093987123,
+    "cell_zones": ["component1-solid1"],
+    "boundary_count": 10
+  },
+  "l3_solve": {
+    "verdict": "EVIDENCE-COMPLETE",
+    "reloaded": true,
+    "iterations": 150,
+    "mass_balance_rel_err": 4.9049056803547794e-08,
+    "entity_group_ahmed_body": [
+      "wall_ahmed_body_front",
+      "wall_ahmed_body_main",
+      "wall_ahmed_body_rear"
+    ],
+    "reference_values": {
+      "area_m2": 0.05601601,
+      "density_kg_m3": 1.225,
+      "velocity_m_s": 30.0,
+      "length_m": 1.044
+    },
+    "measurements": {
+      "cd_ahmed": 0.2851758410328862,
+      "cl_ahmed": 0.2549601010783728,
+      "drag_force_n": 8.805895035634933
+    },
+    "analytic_cd_check": {
+      "q_inf_pa": 551.25,
+      "fd_over_q_aref": 0.2851758410328862,
+      "ahmed_ramm_1984_20deg_range": [0.25, 0.285]
+    },
+    "symmetry_slice_x002": {
+      "raw_speed_min_m_s": 0.1593,
+      "raw_speed_max_m_s": 48.0152,
+      "raw_cp_min": -1.733,
+      "raw_cp_max": 1.0373
+    }
+  },
+  "wave1_sp0_slip_wall_probe": {
+    "verdict": "EVIDENCE-COMPLETE",
+    "shear_condition": "specified-shear",
+    "shear_stress_pa": [0.0, 0.0, 0.0],
+    "mass_balance_rel_err": 2.484230967061433e-05,
+    "reloaded": true
+  }
+}

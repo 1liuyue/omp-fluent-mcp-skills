@@ -7,33 +7,12 @@ import re
 from pathlib import Path
 
 from omp_platform.post import parse_fluent_trn
+from .measurements import configure_measurements
+from .shared_boundaries import apply_wall_momentum, choice_node, same_value, setting_node
 
-
-def _same(key, expected, actual):
-    if type(expected) in (int, float):
-        matches = type(actual) in (float, int) and math.isclose(expected, actual, rel_tol=1e-7, abs_tol=1e-12)
-    else:
-        matches = type(expected) is type(actual) and expected == actual
-    if not matches:
-        raise ValueError(f'{key}: expected {expected!r}, observed {actual!r}')
-
-
-def _setting(node, expected, write, key):
-    actual = node.get_state()
-    if write and actual != expected:
-        node.set_state(expected)
-        actual = node.get_state()
-    _same(key, expected, actual)
-    return actual
-
-
-def _choice(node, label, write, key):
-    def canonical(value):
-        return re.sub('[^a-z0-9]', '', value.lower())
-    allowed = [v for v in node.allowed_values() if canonical(v) == canonical(label)]
-    if len(allowed) != 1:
-        raise ValueError(f'{key}: unavailable or ambiguous selector {label}')
-    return _setting(node, allowed[0], write, key)
+_same = same_value
+_setting = setting_node
+_choice = choice_node
 
 
 def inlet_mode(momentum, kind, zone, *, write):
@@ -130,7 +109,17 @@ def configure_flow(session, settings, *, write):
             constant(fluid.thermal_conductivity, mat['thermal_conductivity_w_m_k'], 'thermal_conductivity_w_m_k')
     for zone in settings['regions']:
         observe(cells.fluid[zone].general.material, name, f'{zone}.material')
-    _flow_boundaries(setup, physics, settings['conditions'], species, write, observe, snapshot)
+    dim = int(settings.get('dimension', 2 if 'planar' in settings or physics.get('two_dim_space') == 'axisymmetric' else 3))
+    _flow_boundaries(setup, physics, settings['conditions'], species, write, observe, snapshot, dimension=dim)
+    if settings.get('reference_values') or settings.get('measurements'):
+        snapshot.update(
+            configure_measurements(
+                session,
+                settings.get('measurements'),
+                reference_values=settings.get('reference_values'),
+                write=write,
+            )
+        )
     return snapshot
 
 
@@ -191,7 +180,7 @@ def _flow_models(setup, physics, species, observe, *, mixture_material: str | No
         observe(setup.models.species.turb_chem_interaction_model, reactions, 'turb_chem_interaction')
 
 
-def _flow_boundaries(setup, physics, conditions, species, write, observe, snapshot):
+def _flow_boundaries(setup, physics, conditions, species, write, observe, snapshot, *, dimension: int = 3):
     groups = {}
     if write:
         for zone, condition in conditions.items():
@@ -218,7 +207,7 @@ def _flow_boundaries(setup, physics, conditions, species, write, observe, snapsh
         if kind in ('symmetry', 'axis'):
             continue
         if kind == 'wall':
-            observe(bc.momentum.shear_condition, 'No Slip', zone + '.shear')
+            apply_wall_momentum(bc, zone, condition, dimension=dimension, write=write, observed=snapshot)
             if 'heat_flux_w_m2' in condition:
                 snapshot[zone + '.thermal_condition'] = _choice(bc.thermal.thermal_condition, 'heat flux', write, zone)
                 observe(bc.thermal.heat_flux.value, condition['heat_flux_w_m2'], zone + '.heat_flux_w_m2')

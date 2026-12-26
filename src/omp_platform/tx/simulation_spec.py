@@ -9,6 +9,8 @@ from typing import Any, Literal, Self
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from ..convergence.criteria import equations, residual_plan, suggested_observables
+from .entities import EntityGroupSpec, resolve_entity_groups
+from .measurements import MeasurementSpec, ReferenceValuesSpec, validate_and_resolve_measurements
 
 
 class _Strict(BaseModel):
@@ -235,6 +237,10 @@ class Boundary(_Strict):
     viscosity_ratio: float | None = Field(default=None, gt=0)
     hydraulic_diameter_m: float | None = Field(default=None, gt=0)
     mass_fractions: dict[str, float] | None = None
+    wall_motion: Literal['stationary', 'moving'] | None = None
+    wall_velocity_m_s: list[float] | None = Field(default=None, min_length=2, max_length=3)
+    shear_condition: Literal['no-slip', 'specified-shear'] | None = None
+    shear_stress_pa: list[float] | None = Field(default=None, min_length=2, max_length=3)
 
     @model_validator(mode='after')
     def check_condition(self) -> Self:
@@ -244,6 +250,26 @@ class Boundary(_Strict):
             raise ValueError('specify either viscosity_ratio or hydraulic_diameter_m, not both')
         if self.kind == 'wall' and self.heat_flux_w_m2 is not None and self.temperature_k is not None:
             raise ValueError('wall thermal condition cannot set both heat_flux_w_m2 and temperature_k')
+        if self.kind != 'wall' and any(
+            v is not None for v in (self.wall_motion, self.wall_velocity_m_s, self.shear_condition, self.shear_stress_pa)
+        ):
+            raise ValueError('wall_motion, wall_velocity_m_s, shear_condition and shear_stress_pa require kind="wall"')
+        if self.wall_velocity_m_s is not None and not all(math.isfinite(float(v)) for v in self.wall_velocity_m_s):
+            raise ValueError('wall_velocity_m_s must contain finite numbers')
+        if self.wall_motion == 'moving' and (
+            self.wall_velocity_m_s is None or not any(abs(float(v)) > 0 for v in self.wall_velocity_m_s)
+        ):
+            raise ValueError('wall_motion="moving" requires non-zero wall_velocity_m_s')
+        if self.shear_stress_pa is not None:
+            if self.shear_condition != 'specified-shear':
+                raise ValueError('shear_stress_pa requires shear_condition="specified-shear"')
+            if not all(math.isfinite(float(v)) for v in self.shear_stress_pa):
+                raise ValueError('shear_stress_pa must contain finite numbers')
+        if self.shear_condition == 'specified-shear' and (
+            self.wall_motion == 'moving'
+            or (self.wall_velocity_m_s is not None and any(abs(float(v)) > 0 for v in self.wall_velocity_m_s))
+        ):
+            raise ValueError('specified-shear wall cannot combine with moving wall velocity')
         method = {'velocity-inlet': 'normal-velocity', 'mass-flow-inlet': 'normal-mass-flow-rate'}.get(self.kind)
         if self.inlet_method is not None and self.inlet_method != method:
             raise ValueError('inlet_method does not match boundary kind')
@@ -306,6 +332,7 @@ ALLOWED_WORKFLOW_TASKS: frozenset[str] = frozenset({
     'Generate the Surface Mesh',
     'Describe Geometry',
     'Describe Geometry and Flow',
+    'Add Enclosure',
     'Enclose Fluid Regions (Capping)',
     'Create Regions',
     'Extract Edge Features',
@@ -380,6 +407,7 @@ def validate_workflow_tasks(workflow_tasks: list[dict[str, Any]], part_managemen
         'task', 'args', 'args_sequence', 'use_update_dict', 'insert_next_task',
         'update_child_tasks_before', 'update_child_tasks', 'add_child', 'child_name',
         'child_args', 'clear_parent_args', 'execute_child', 'execute',
+        'insert_compound_child',
     }
     for idx, step in enumerate(workflow_tasks):
         if not isinstance(step, dict):
@@ -491,6 +519,9 @@ class SimulationSpec(_Strict):
     figure_style: FigureStyle | None = None
     regions: dict[str, str] = Field(min_length=1)
     boundaries: dict[str, Boundary] = Field(min_length=1)
+    entity_groups: dict[str, EntityGroupSpec] = Field(default_factory=dict)
+    reference_values: ReferenceValuesSpec | None = None
+    measurements: dict[str, MeasurementSpec] = Field(default_factory=dict)
     characteristic_length: Quantity
     acceptance: Acceptance
     resources: Resources
@@ -577,6 +608,8 @@ class SimulationSpec(_Strict):
                 is_tr_stage = stage.time_step_s is not None
                 if self.physics.time_mode == 'transient' and not is_tr_stage:
                     raise ValueError(f'solution.stages[{idx_s}]: transient physics requires time_step_s, num_time_steps and max_iter_per_step')
+                if self.physics.time_mode == 'transient' and stage.monitor is not None:
+                    raise ValueError(f'solution.stages[{idx_s}]: transient_steady_monitor_unsupported: set monitor=null for transient stages')
                 if self.physics.time_mode == 'steady' and is_tr_stage:
                     raise ValueError(f'solution.stages[{idx_s}]: steady physics forbids transient time-step fields')
             if any(s.monitor for s in self.solution.stages) and not all(s.monitor for s in self.solution.stages):
@@ -675,8 +708,28 @@ class SimulationSpec(_Strict):
             ids.add(bc.zone_id)
             if bc.heat_flux_w_m2 is not None and not self.physics.energy:
                 raise ValueError(f'boundaries.{role}: heat flux requires energy')
+            if bc.wall_velocity_m_s is not None and len(bc.wall_velocity_m_s) != self.source.dimension:
+                raise ValueError(f'boundaries.{role}.wall_velocity_m_s: length must match source.dimension')
+            if bc.shear_stress_pa is not None and len(bc.shear_stress_pa) != self.source.dimension:
+                raise ValueError(f'boundaries.{role}.shear_stress_pa: length must match source.dimension')
             conditions[role] = bc.si(f'boundaries.{role}')
             bindings[role] = {'zone': bc.zone, 'zone_id': bc.zone_id}
+        resolved_groups = resolve_entity_groups(
+            self.entity_groups,
+            boundaries=conditions,
+            bindings=bindings,
+            regions=self.regions,
+        )
+        ref_dump = self.reference_values.model_dump(exclude_none=True) if self.reference_values else None
+        resolved_measurements = validate_and_resolve_measurements(
+            self.measurements,
+            dimension=self.source.dimension,
+            boundaries=conditions,
+            bindings=bindings,
+            regions=self.regions,
+            resolved_entity_groups=resolved_groups,
+            reference_values=ref_dump,
+        )
         length = self.characteristic_length.length_m('characteristic_length')
         fluid_dump = fluid.model_dump(exclude_none=True)
         if not mixture and fluid_dump.get('density_law') == 'constant':
@@ -690,6 +743,10 @@ class SimulationSpec(_Strict):
                 'operating_point': {'characteristic_length_m': length},
                 'tolerances': self.acceptance.model_dump(exclude_none=True),
                 'resource_limits': self.resources.model_dump(exclude_none=True),
+                **({'entity_groups': {k: v.model_dump(exclude_none=True) for k, v in self.entity_groups.items()},
+                    'resolved_entity_groups': resolved_groups} if self.entity_groups else {}),
+                **({'reference_values': ref_dump} if ref_dump else {}),
+                **({'measurements': resolved_measurements} if resolved_measurements else {}),
                 **({'mesh': self.mesh.model_dump(exclude_none=True)} if self.mesh else {}),
                 **({'figure_style': self.figure_style.model_dump(exclude_none=True)} if self.figure_style else {}),
                 **({'figures': self.figures} if self.figures else {})}

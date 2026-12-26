@@ -129,6 +129,8 @@ def checkpoint_reason(row, pending, policy, point):
 
 
 def _batches(backend, session, params, settings, index, guard, methods, stages, reports):
+    if params.get('time_step_s') is not None or params.get('num_time_steps') is not None:
+        raise ValueError('transient_steady_monitor_unsupported')
     policy = params['monitor']
     controller = Convergence.for_settings(policy, settings)
     store, journal = guard.store, guard.journal

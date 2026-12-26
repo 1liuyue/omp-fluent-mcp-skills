@@ -23,6 +23,14 @@
 
 ---
 
+## 二、外气动、可压缩流与瞬态（`aero-compressible-transient/`）
+
+| 编号与目录 | 对应 PyFluent 官方页面 | 官方输入与 OMP 路由 | 实机验收状态（Fluent 24.2 SP0） | 核心演示能力 |
+| --- | --- | --- | --- | --- |
+| [**07 · Ahmed Body**](aero-compressible-transient/07-ahmed-body/README.md) | `ahmed_body_workflow` | `ahmed_body_20_0degree_boi_half.scdoc` · `SimulationSpec v2` (L2 Watertight + L3 外流) | **1:1 实机验收**（`254,029` 网格，$C_d = 0.2852$、$C_l = 0.2550$、质量误差 `4.90e-8`，`EVIDENCE-COMPLETE`） | 局部/BOI 加密、多壁面 `entity_groups`、冻结 `reference_values`、多壁面 $C_d/C_l$ 与开放外流移动地面 |
+
+---
+
 ## 目录结构（精简原则：仅保留官方 1:1 必要文件）
 
 ```text
@@ -31,13 +39,15 @@ demo/
 ├── pyfluent_cases.py                  # 官方案例元数据、下载与冻结脚手架
 ├── run_pyfluent_demos.py              # 统一 CLI（--list / --offline / --download / --prepare / --verify-existing）
 ├── prompts/README.md                  # Demo 专属自然语言提示词索引
-└── basic-flow-heat-mixing/            # 类别一：基础流场、传热与混合
-    ├── 01-mixing-elbow/               # README.md · prompt.md · spec.json · reference.json · live_comparison.json · assets/
-    ├── 02-conjugate-heat-transfer/    # README.md · prompt.md · mesh_spec.json · spec.json · live_comparison.json · assets/
-    ├── 03-parametric-static-mixer/    # README.md · prompt.md · spec.json · study_plan.json · sampling_plan.json · reference.json · live_comparison.json · assets/
-    ├── 04-species-transport/          # README.md · prompt.md · spec.json · live_comparison.json · assets/
-    ├── 05-catalytic-converter/        # README.md · prompt.md · mesh_spec.json · spec.json · live_comparison.json · assets/
-    └── 06-exhaust-system-ftm/         # README.md · prompt.md · spec.json · reference.json · live_comparison.json · assets/
+├── basic-flow-heat-mixing/            # 类别一：基础流场、传热与混合
+│   ├── 01-mixing-elbow/               # README.md · prompt.md · spec.json · reference.json · live_comparison.json · assets/
+│   ├── 02-conjugate-heat-transfer/    # README.md · prompt.md · mesh_spec.json · spec.json · live_comparison.json · assets/
+│   ├── 03-parametric-static-mixer/    # README.md · prompt.md · spec.json · study_plan.json · sampling_plan.json · reference.json · live_comparison.json · assets/
+│   ├── 04-species-transport/          # README.md · prompt.md · spec.json · live_comparison.json · assets/
+│   ├── 05-catalytic-converter/        # README.md · prompt.md · mesh_spec.json · spec.json · live_comparison.json · assets/
+│   └── 06-exhaust-system-ftm/         # README.md · prompt.md · spec.json · reference.json · live_comparison.json · assets/
+└── aero-compressible-transient/       # 类别二：外气动、可压缩流与瞬态
+    └── 07-ahmed-body/                 # README.md · prompt.md · mesh_spec.json · spec.json · live_comparison.json · assets/
 ```
 
 ---

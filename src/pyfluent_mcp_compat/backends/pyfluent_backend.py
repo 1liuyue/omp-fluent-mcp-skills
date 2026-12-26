@@ -637,6 +637,11 @@ class PyFluentBackend:
                         raise ValueError('recovered_control_changed_on_reload')
                 methods['relaxation_before_solve'] = methods.pop('relaxation')
                 fluxes = surface_fluxes(session, settings)
+                if settings.get('measurements'):
+                    from .measurements import evaluate_force_measurements
+                    meas_vals = evaluate_force_measurements(session, settings['measurements'])
+                    if meas_vals:
+                        methods['measurements'] = meas_vals
                 if 'regional' in settings and settings['physics'].get('energy', True):
                     from omp_platform.post.regional_balance import check_face_heat
                     methods['cff_heat_w'] = check_face_heat(face_spans, data, settings['regional'], fluxes)

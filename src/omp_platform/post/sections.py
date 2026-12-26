@@ -71,7 +71,10 @@ def check_closed_sections(case, data, spec, *, integral_scale=1.0):
     cuts = spec.get('closed_sections')
     if not isinstance(cuts, list) or not cuts:
         raise ValueError('closed_sections_missing')
-    tol = spec['tolerances']['closed_section_abs_tol_kg_s']
+    abs_tol = float(spec['tolerances']['closed_section_abs_tol_kg_s'])
+    rel_tol_raw = spec['tolerances'].get('closed_section_rel_tol')
+    rel_tol = float(rel_tol_raw) if rel_tol_raw is not None else None
+    rel_tol_source = 'frozen_spec' if rel_tol is not None else 'legacy_abs_kg_s_only'
     dim = spec['source']['dimension']
     results = []
     if dim == 2:
@@ -125,10 +128,15 @@ def check_closed_sections(case, data, spec, *, integral_scale=1.0):
             if scale <= 0 or not math.isfinite(scale):
                 raise ValueError('closed_section_no_flow:' + item['name'])
             net = forward - reverse
-            error = abs(net) / scale
+            abs_error_kg_s = abs(net)
+            rel_error = abs_error_kg_s / scale
+            section_ok = (rel_error <= rel_tol) if rel_tol is not None else (abs_error_kg_s <= abs_tol)
             results.append(dict(name=item['name'], forward_kg_s=forward, reverse_kg_s=reverse, net_kg_s=net,
                                 throughflow_kg_s=scale, forward_reverse_ratio=forward / scale,
-                                reverse_forward_ratio=reverse / scale, error=error, tolerance=tol, ok=error <= tol))
+                                reverse_forward_ratio=reverse / scale, error=rel_error, abs_error_kg_s=abs_error_kg_s,
+                                rel_tolerance=rel_tol, abs_tolerance_kg_s=abs_tol,
+                                tolerance=rel_tol if rel_tol is not None else abs_tol,
+                                tolerance_source=rel_tol_source, ok=section_ok))
         with h5py.File(case, 'r') as handle:
             zones = zone_ranges(handle['meshes/1'])
         outer = math.fsum(float(values[i]) for _, (span, interior) in zones.items()
@@ -146,23 +154,31 @@ def check_closed_sections(case, data, spec, *, integral_scale=1.0):
             scale = max(forward, reverse) * integral_scale
             if scale <= 0 or not math.isfinite(scale):
                 raise ValueError('closed_section_no_flow:' + item['name'])
-            net = forward - reverse
-            error = abs(net) * integral_scale / scale
+            net_scaled = (forward - reverse) * integral_scale
+            abs_error_kg_s = abs(net_scaled)
+            rel_error = abs_error_kg_s / scale
+            section_ok = (rel_error <= rel_tol) if rel_tol is not None else (abs_error_kg_s <= abs_tol)
             results.append(dict(name=item['name'], area_m2=reading['area_m2'] * integral_scale,
                                 forward_kg_s=forward * integral_scale, reverse_kg_s=reverse * integral_scale,
-                                net_kg_s=net * integral_scale, throughflow_kg_s=scale,
-                                forward_reverse_ratio=forward / scale, reverse_forward_ratio=reverse / scale,
-                                error=error, tolerance=tol, ok=error <= tol))
+                                net_kg_s=net_scaled, throughflow_kg_s=scale,
+                                forward_reverse_ratio=forward / (scale / integral_scale),
+                                reverse_forward_ratio=reverse / (scale / integral_scale),
+                                error=rel_error, abs_error_kg_s=abs_error_kg_s,
+                                rel_tolerance=rel_tol, abs_tolerance_kg_s=abs_tol,
+                                tolerance=rel_tol if rel_tol is not None else abs_tol,
+                                tolerance_source=rel_tol_source, ok=section_ok))
         with h5py.File(case, 'r') as handle:
             zones = zone_ranges(handle['meshes/1'])
         flux = read_cff_face_field_merged(data, 'SV_FLUX')['values']
         outer = math.fsum(float(flux[i]) for _, (span, interior) in zones.items()
                           if not interior for i in range(span.start, span.stop)) * integral_scale
-    outer_ok = abs(outer) <= tol * integral_scale
+    outer_ok = abs(outer) <= abs_tol
     ok = all(row['ok'] for row in results) and outer_ok
     if not ok:
         raise ValueError('closed_section_imbalance')
-    return dict(sections=results, outer_boundary_net_kg_s=outer, tolerance=tol, ok=True,
+    return dict(sections=results, outer_boundary_net_kg_s=outer,
+                abs_tolerance_kg_s=abs_tol, rel_tolerance=rel_tol,
+                tolerance=abs_tol, tolerance_source=rel_tol_source, ok=True,
                 basis='signed_face_SV_FLUX_or_cell_chord_and_outer_zero')
 
 

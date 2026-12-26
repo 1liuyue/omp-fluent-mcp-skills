@@ -264,6 +264,8 @@ def declarative_workflow(session, params, guard, log):
         elif step.get('execute', True):
             if task.Execute() is False:
                 raise ValueError(f'failed_task:{task_name}')
+            if step.get('insert_compound_child'):
+                task.InsertCompoundChildTask()
             log(f'step_{idx}:{task_name}', task.Arguments.get_state())
         if task_name in periodic_by_after:
             # Execute strictly typed translational/rotational periodic surface recovery (never arbitrary TUI).

@@ -228,6 +228,12 @@ def compile_setup(ir, patch, registered_source, areas):
         settings['mesh_interfaces_mode'] = spec['mesh_interfaces_mode']
     if spec.get('named_expressions'):
         settings['named_expressions'] = spec['named_expressions']
+    if spec.get('reference_values'):
+        settings['reference_values'] = spec['reference_values']
+    if spec.get('measurements'):
+        settings['measurements'] = spec['measurements']
+    if spec.get('resolved_entity_groups'):
+        settings['resolved_entity_groups'] = spec['resolved_entity_groups']
     if 'udf' in spec:
         from .udf import library_name, validated_hooks
         settings['udf'] = dict(spec['udf'], library=library_name(spec), hooks=validated_hooks(spec))

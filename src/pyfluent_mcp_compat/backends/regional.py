@@ -11,6 +11,8 @@ from omp_platform.post.connectivity import nci_zones, zone_ranges, zone_table
 from omp_platform.post.contact import Contact, resolve_contacts
 from omp_platform.security import resolve_confined_path
 from omp_platform.store import sha256_file
+from .measurements import configure_measurements
+from .shared_boundaries import apply_wall_momentum
 from .steady import _choice, _flow_boundaries, _flow_models, _same, _setting
 
 
@@ -318,21 +320,7 @@ def _settings(session, settings, dimension, guard, *, write):
             continue
         wall = setup.boundary_conditions.wall[name]
         if settings['cells'][bc['owner']]['kind'] == 'fluid':
-            mom = wall.momentum
-            velocity = bc.get('wall_velocity_m_s', [0.0] * dimension)
-            moving = any(velocity)
-            _choice(mom.shear_condition, 'No Slip', write, name + '.shear')
-            observed[name + '.shear'] = 'No Slip'
-            observed[name + '.wall_motion'] = _choice(
-                mom.wall_motion, 'Moving Wall' if moving else 'Stationary Wall', write, name + '.wall_motion')
-            if moving:
-                observed[name + '.components'] = _setting(mom.components, True, write, name + '.components')
-                rows = mom.velocity_components
-                if write and rows.get_size() != len(velocity):
-                    rows.resize(size=len(velocity))
-                _same(name + '.velocity_count', len(velocity), rows.get_size())
-                for axis, component in enumerate(velocity):
-                    observed[f'{name}.velocity_{axis}'] = _setting(rows[axis].value, component, write, f'{name}.velocity_{axis}')
+            apply_wall_momentum(wall, name, bc, dimension=dimension, write=write, observed=observed)
         if not physics['energy']:
             continue
         thermal = wall.thermal
@@ -346,7 +334,16 @@ def _settings(session, settings, dimension, guard, *, write):
         observed[name + '.thermal'] = _choice(thermal.thermal_condition, mode, write, name)
         for attr, field in fields.items():
             observe(getattr(thermal, attr).value, bc[field], name + '.' + field)
-    _flow_boundaries(setup, physics, ports, [], write, observe, observed)
+    _flow_boundaries(setup, physics, ports, [], write, observe, observed, dimension=dimension)
+    if settings.get('reference_values') or settings.get('measurements'):
+        observed.update(
+            configure_measurements(
+                session,
+                settings.get('measurements'),
+                reference_values=settings.get('reference_values'),
+                write=write,
+            )
+        )
     if settings.get('periodic_pairs'):
         periodic_group = getattr(setup.boundary_conditions, 'periodic', None)
         if periodic_group is None:

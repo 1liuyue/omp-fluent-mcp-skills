@@ -6,6 +6,8 @@ from typing import Annotated, Literal
 
 from pydantic import Field, StringConstraints, model_validator
 
+from .entities import EntityGroupSpec, resolve_entity_groups
+from .measurements import MeasurementSpec, ReferenceValuesSpec, validate_and_resolve_measurements
 from .simulation_spec import Boundary, FigureStyle, MeshRecipe, Quantity, Resources, Solution, Source, Stage, _Strict
 from .engineering import Engineering
 from .udf import CompiledSources
@@ -120,7 +122,6 @@ class RegionalBoundary(Boundary):
     region: Role
     heat_transfer_coefficient_w_m2_k: Positive | None = None
     ambient_temperature_k: Positive | None = None
-    wall_velocity_m_s: list[float] | None = Field(default=None, min_length=2, max_length=3)
 
 
 class HeatSource(_Strict):
@@ -169,6 +170,7 @@ CONTACT_LIMITS = dict(contact_jump_abs_tol_k=1e-6, contact_jump_rel_tol=1e-6)
 class BalanceLimits(_Strict):
     contact_jump_abs_tol_k: float | None = Field(default=None, ge=0)
     closed_section_abs_tol_kg_s: float | None = Field(default=None, gt=0)
+    closed_section_rel_tol: float | None = Field(default=None, gt=0, lt=1)
     contact_jump_rel_tol: float | None = Field(default=None, ge=0)
     mass_balance_rel_tol: float | None = Field(default=None, ge=0)
     energy_balance_rel_tol: float | None = Field(default=None, ge=0)
@@ -178,6 +180,12 @@ class BalanceLimits(_Strict):
 
 class RegionalStage(Stage):
     relaxation: dict[Literal['pressure', 'mom'], Annotated[float, Field(gt=0, le=1)]] | None = None
+
+    @model_validator(mode='after')
+    def reject_transient_fields_in_steady_regional(self):
+        if any(v is not None for v in (self.time_step_s, self.num_time_steps, self.max_iter_per_step)):
+            raise ValueError('regional steady stage forbids transient time-step fields')
+        return self
 
 
 class RegionalSolution(Solution):
@@ -254,6 +262,9 @@ class RegionalSpec(_Strict):
     boundaries: dict[Role, RegionalBoundary] = Field(min_length=1)
     sources: dict[Role, Annotated[HeatSource | MomentumSource, Field(discriminator='kind')]] = Field(default_factory=dict)
     metrics: dict[Role, Metric] = Field(default_factory=dict)
+    entity_groups: dict[Role, EntityGroupSpec] = Field(default_factory=dict)
+    reference_values: ReferenceValuesSpec | None = None
+    measurements: dict[Role, MeasurementSpec] = Field(default_factory=dict)
     characteristic_length: Quantity
     acceptance: BalanceLimits
     resources: Resources
@@ -302,13 +313,13 @@ class RegionalSpec(_Strict):
             raise ValueError('materials: all Boussinesq fluids must share one global operating_temperature_k')
         flow = any(r.kind == 'fluid' for r in self.regions.values())
         closed = flow and all(bc.kind in ('wall', 'symmetry') for bc in self.boundaries.values())
-        closed_wall_driven = any(bc.wall_velocity_m_s for bc in self.boundaries.values())
-        if closed_wall_driven and not closed:
-            raise ValueError('wall_velocity_m_s applies to closed fluid loops')
         if closed and self.acceptance.mass_balance_rel_tol is not None:
             raise ValueError('Closed loops use closed_section_abs_tol_kg_s, not inlet-based balance')
-        if not closed and self.acceptance.closed_section_abs_tol_kg_s is not None:
-            raise ValueError('closed_section_abs_tol_kg_s requires a closed fluid loop')
+        if not closed and (
+            self.acceptance.closed_section_abs_tol_kg_s is not None
+            or self.acceptance.closed_section_rel_tol is not None
+        ):
+            raise ValueError('closed_section tolerances require a closed fluid loop')
         if flow:
             if physics.solver != 'pressure-based' or physics.turbulence is None or physics.operating_pressure_pa is None:
                 raise ValueError('physics: fluid regions require pressure-based flow, turbulence and operating pressure')
@@ -405,6 +416,9 @@ class RegionalSpec(_Strict):
                 conditions[role]['wall_velocity_m_s'] = list(bc.wall_velocity_m_s)
             elif bc.kind == 'wall' and region.kind == 'fluid':
                 conditions[role]['wall_velocity_m_s'] = [0.0] * self.source.dimension
+            if bc.shear_stress_pa is not None:
+                if region.kind != 'fluid' or len(bc.shear_stress_pa) != self.source.dimension:
+                    raise ValueError(f'{path}.shear_stress_pa: requires fluid wall and length matching source.dimension')
             if bc.gauge_pressure is not None:
                 absolute = self.physics.operating_pressure_pa + conditions[role]['gauge_pressure_pa']
                 if not math.isfinite(absolute) or absolute <= 0:
@@ -587,6 +601,29 @@ class RegionalSpec(_Strict):
             limits = {**CONTACT_LIMITS, **limits}
         elif self.acceptance.contact_jump_abs_tol_k is not None or self.acceptance.contact_jump_rel_tol is not None:
             raise ValueError('contact jump tolerances require a thermal contact')
+        bindings = {k: dict(zone=v.zone, zone_id=v.zone_id) for k, v in self.boundaries.items()}
+        region_bindings = {k: v.zone for k, v in self.regions.items()}
+        iface_map = {k: v.model_dump(exclude_none=True) for k, v in self.interfaces.items()}
+        reg_map = {k: v.model_dump(exclude_none=True) for k, v in self.regions.items()}
+        resolved_groups = resolve_entity_groups(
+            self.entity_groups,
+            boundaries=conditions,
+            bindings=bindings,
+            regions=reg_map,
+            region_bindings=region_bindings,
+            interfaces=iface_map,
+        )
+        ref_dump = self.reference_values.model_dump(exclude_none=True) if self.reference_values else None
+        resolved_measurements = validate_and_resolve_measurements(
+            self.measurements,
+            dimension=self.source.dimension,
+            boundaries=conditions,
+            bindings=bindings,
+            regions=reg_map,
+            region_bindings=region_bindings,
+            resolved_entity_groups=resolved_groups,
+            reference_values=ref_dump,
+        )
         return dict(schema_version=3, source=self.source.si(), physics=self.physics.model_dump(exclude_none=True),
                     **({'execution': self.execution} if self.execution else {}),
                     **({'udf': self.udf.model_dump()} if self.udf else {}),
@@ -594,6 +631,10 @@ class RegionalSpec(_Strict):
                     **({'closed_sections': [s.model_dump() for s in self.closed_sections]} if self.closed_sections else {}),
                     **({'named_expressions': {k: v.model_dump() for k, v in self.named_expressions.items()}} if self.named_expressions else {}),
                     **({'periodic_pairs': {k: v.model_dump() for k, v in self.periodic_pairs.items()}} if self.periodic_pairs else {}),
+                    **({'entity_groups': {k: v.model_dump(exclude_none=True) for k, v in self.entity_groups.items()},
+                        'resolved_entity_groups': resolved_groups} if self.entity_groups else {}),
+                    **({'reference_values': ref_dump} if ref_dump else {}),
+                    **({'measurements': resolved_measurements} if resolved_measurements else {}),
                     **({'mesh_profile': self.mesh_profile} if self.mesh_profile else {}),
                     **({'mesh_interfaces_mode': self.mesh_interfaces_mode} if self.mesh_interfaces_mode else {}),
                     **({'mesh': self.mesh.model_dump(exclude_none=True)} if self.mesh else {}),
@@ -611,9 +652,9 @@ class RegionalSpec(_Strict):
                         }
                         for k, v in self.regions.items()
                     },
-                    region_bindings={k: v.zone for k, v in self.regions.items()},
+                    region_bindings=region_bindings,
                     interfaces={k: v.model_dump(exclude={'zone', 'shadow_zone', 'connection'}, exclude_none=True) for k, v in self.interfaces.items()},
                     interface_bindings={k: v.model_dump(include={'zone', 'shadow_zone', 'connection'}, exclude_none=True) for k, v in self.interfaces.items()},
-                    boundaries=conditions, bindings={k: dict(zone=v.zone, zone_id=v.zone_id) for k, v in self.boundaries.items()},
+                    boundaries=conditions, bindings=bindings,
                     sources={k: v.model_dump() for k, v in self.sources.items()},
                     metrics={k: v.model_dump(exclude_none=True) for k, v in self.metrics.items()})

@@ -180,6 +180,32 @@ def handle_frame_tool(
                 schema=RegionalSpec.model_json_schema(),
             )
         path = args.get("path") or ""
+        if path == "capabilities" or path.startswith("capabilities."):
+            from omp_platform.tx.capabilities import capability_qualification_status, list_capabilities
+
+            category = path.split(".", 1)[1] if "." in path else None
+            caps = list_capabilities(category=category, query=q or None)
+            matrix = capability_matrix(
+                DEFAULT_PROFILE,
+                dimension=args.get("dimension", server._session_config.get("dimension", 3)),
+                mode=args.get("mode", "solver"),
+                backend_status=server.backend.backend_status,
+            )
+            op_states = {row["operation"]: row for row in matrix["operations"]}
+            qualified_caps = capability_qualification_status(
+                caps,
+                operation_states=op_states,
+                backend_status=server.backend.backend_status,
+            )
+            return {
+                "status": "ok",
+                "source": "capability_registry",
+                "count": len(qualified_caps),
+                "dimension": matrix["dimension"],
+                "mode": matrix["mode"],
+                "profile_status": matrix["profile_status"],
+                "capabilities": qualified_caps,
+            }
         if (path == "settings" or path.startswith("settings.")) and not args.get("capabilities"):
             from .settings_schema import discover_settings
 

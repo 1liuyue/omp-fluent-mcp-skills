@@ -5,6 +5,7 @@ from typing import Any
 
 from omp_platform.verdicts import Verdict
 
+from .capabilities import assess_physical_wellposedness
 from .ir_types import (
     CANONICAL_TURBULENCE_MODELS,
     LIVE_PYFLUENT_PATCH_KEYS,
@@ -134,10 +135,8 @@ def check_execution_route(spec: CaseSpecIR, *, solve: bool, generated_mesh: bool
     if solve:
         if not spec.extras.get('solution'):
             raise ValueError('solve_spec requires a frozen solution schedule')
-        kinds = {bc['kind'] for bc in spec.extras['boundaries'].values()}
-        if not any(k.endswith('-inlet') for k in kinds) or 'pressure-outlet' not in kinds:
-            issues.append(dict(field='boundaries', code='unsupported_flow_topology',
-                               message='Steady internal flow requires inlets and a pressure outlet'))
+        wp = assess_physical_wellposedness(spec.extras)
+        issues.extend(wp['issues'])
     if issues:
         raise UnsupportedRoute(issues)
 
@@ -227,11 +226,17 @@ def compile_transaction_plan(
             physics = spec_ir.extras['physics']
             material = spec_ir.extras['material_spec']
             settings = {'physics': physics, 'material': material, 'regions': sorted(spec_ir.extras['regions']),
+                        'dimension': source['dimension'],
                         'conditions': {spec_ir.extras['bindings'][role]['zone']: bc
                                        for role, bc in sorted(spec_ir.extras['boundaries'].items())}}
             if source.get('scale_factor'):
                 settings['scale_factor'] = source['scale_factor']
-                settings['dimension'] = source['dimension']
+            if spec_ir.extras.get('reference_values'):
+                settings['reference_values'] = spec_ir.extras['reference_values']
+            if spec_ir.extras.get('measurements'):
+                settings['measurements'] = spec_ir.extras['measurements']
+            if spec_ir.extras.get('resolved_entity_groups'):
+                settings['resolved_entity_groups'] = spec_ir.extras['resolved_entity_groups']
             if source['dimension'] == 2 and physics.get('two_dim_space') != 'axisymmetric':
                 settings['planar'] = dict(physical_depth_m=source['planar_depth_m'],
                                           reference_depth_m=source.get('reference_depth_m', 1.),
