@@ -11,7 +11,7 @@ import numpy as np
 from omp_platform.post.vof import preview_mesh
 from omp_platform.post.vof_readback import audit_initial_pair
 from omp_platform.store import sha256_file
-from omp_platform.tx.capabilities import extract_spec_capabilities
+from omp_platform.tx.capabilities import capability_qualification_status, extract_spec_capabilities, get_capability
 from pyfluent_mcp_compat.backends.regional import _bind_mesh, runtime_settings
 from pyfluent_mcp_compat.backends.shared_setup import _wall_conditions
 from pyfluent_mcp_compat.backends.vof import inspect_vof_setup
@@ -55,6 +55,18 @@ class SolverTopology(unittest.TestCase):
         self.assertNotIn('renamed', self.cfg['faces'])
         with self.assertRaisesRegex(ValueError, 'duplicate_wall_shadow'):
             _wall_conditions(self.cfg)
+
+    def test_fan_requires_independent_sp0_readbacks(self):
+        capabilities = extract_spec_capabilities(self.spec)
+        extra = {'mesh.regional_scale', 'turbulence.sst_options', 'measurement.moment',
+                 'measurement.volume_flow', 'wall.two_sided'}
+        self.assertTrue(extra.issubset(capabilities))
+        legacy = {name: {'state': 'verified_live'} for name in (
+            'configure_flow', 'measurement_force_coefficient', 'measurement_surface', 'regional_mrf')}
+        rows = capability_qualification_status([get_capability(k).to_dict() for k in extra],
+                                               operation_states=legacy)
+        self.assertTrue(all(row['state'] == 'declared_offline' for row in rows))
+        self.assertEqual(len({row['qualification_key'] for row in rows}), len(extra))
 
     def test_bad_shadow_owner_id_or_size(self):
         for changes in (dict(c0=21), dict(shadowZoneId=17), dict(zoneType=2), dict(c1=23)):

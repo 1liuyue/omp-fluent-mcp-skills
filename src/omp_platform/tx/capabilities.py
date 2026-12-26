@@ -43,6 +43,14 @@ CAPABILITY_REGISTRY: tuple[CapabilitySpec, ...] = (
                    "vof_isosurface", (3,), requires=("multiphase.vof",), wave_status="offline"),
     CapabilitySpec("conservation.phase_inventory", "conservation", "Phase inventory and absolute vent mass balance",
                    "vof_inventory", (3,), requires=("multiphase.vof",), wave_status="offline"),
+    CapabilitySpec("mesh.regional_scale", "mesh", "Verify native CFF scale and SI bounds after import",
+                   "regional_mesh_scale", (3,)),
+    CapabilitySpec("turbulence.sst_options", "turbulence", "SST curvature and production controls",
+                   "regional_sst_options", (3,), requires=("turbulence.sst_k_omega",)),
+    CapabilitySpec("measurement.moment", "measurement", "Dimensional moment about a frozen centre and axis",
+                   "measurement_moment", requires=("measurement.force_coefficient",)),
+    CapabilitySpec("measurement.volume_flow", "measurement", "Signed volumetric flow surface integral",
+                   "measurement_volume_flow", requires=("measurement.surface",)),
     CapabilitySpec("wall.two_sided", "boundary", "Paired no-slip walls on distinct isothermal fluid regions",
                    "wall_two_sided", (3,)),
     CapabilitySpec("wall.rotating", "boundary", "Absolute angular wall velocity about a declared axis",
@@ -517,6 +525,12 @@ def extract_spec_capabilities(spec: dict[str, Any]) -> list[str]:
         elif v_val is not None:
             caps.add("viscosity.constant")
 
+    source = spec.get("source") or {}
+    if spec.get("schema_version") == 3:
+        if source.get("kind") == "mesh" and source.get("scale_factor") not in (None, 1.):
+            caps.add("mesh.regional_scale")
+        if physics.get("sst_options"):
+            caps.add("turbulence.sst_options")
     if spec.get("vof"):
         caps.add("multiphase.vof")
         if spec["vof"].get("patch"):
@@ -600,12 +614,16 @@ def extract_spec_capabilities(spec: dict[str, Any]) -> list[str]:
         mkind = meas.get("kind")
         if mkind == "surface":
             caps.add("measurement.surface")
+            if meas.get("field") == "volume_flow_m3_s":
+                caps.add("measurement.volume_flow")
             if meas.get("iso_surface"):
                 caps.add("measurement.iso_surface")
         elif mkind == "volume":
             caps.add("measurement.volume")
         elif mkind == "force":
             caps.add("measurement.force_coefficient")
+            if meas.get("quantity") == "moment":
+                caps.add("measurement.moment")
 
     if "time.transient" in caps and solver != "conduction":
         caps.add("conservation.transient_storage")

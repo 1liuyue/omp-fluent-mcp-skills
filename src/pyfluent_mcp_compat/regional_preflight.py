@@ -132,12 +132,13 @@ def regional_preflight(run_dir):
         blockers.append('vof_phase_binding_unverified')
     if store.has_unresolved_transactions():
         blockers.append('unresolved_transactions')
+    qualifications = {name: get_capability(name).qualification_key for name in extract_spec_capabilities(spec)}
     return dict(status='blocked' if blockers else 'ok', scope='offline_regional_preflight',
                 live_solve=False, runtime_verified=False, blockers=blockers, run_id=run.name,
                 spec_sha256=integrity['spec_sha256'], snapshot_sha256=integrity['snapshot_file_sha256'],
                 mesh=mesh, schema=schema, resources=spec['resource_limits'],
                 required_actions=compute_required_actions(spec), operations=[op.op_type for op in plan.ops],
-                qualification_keys=sorted(get_capability(k).qualification_key for k in extract_spec_capabilities(spec)),
+                qualification_keys=sorted(set(qualifications.values())), qualification_by_capability=qualifications,
                 mrf={r: reg['mrf'] for r, reg in spec['regions'].items() if reg.get('mrf')},
                 measurements=spec.get('measurements', {}),
                 **({'vof_targets': vof_targets(spec)} if spec.get('vof') else {}))
