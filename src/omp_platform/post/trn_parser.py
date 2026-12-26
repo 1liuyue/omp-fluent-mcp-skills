@@ -216,3 +216,189 @@ def parse_fluent_trn(trn_path: str | Path, *, on_residual: Callable[[dict], None
         "non_finite_row_count": non_finite_row_count,
         "pathology_warnings": pathology_warnings,
     }
+
+
+_FLOW_TIME_RE = re.compile(
+    r"Flow\s+time\s*=\s*([+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?)"
+    r"(?:\s*s)?(?:,\s*time\s+step\s*=\s*(\d+))?",
+    re.IGNORECASE,
+)
+_TIME_STEP_ONLY_RE = re.compile(r"^\s*(?:Updating solution at time level|Time step)\s*[=:]?\s*(\d+)", re.IGNORECASE)
+_CONVERGED_ITER_RE = re.compile(r"^\s*!\s*(\d+)\s+solution is converged", re.IGNORECASE)
+
+
+def parse_transient_trn(trn_path: str | Path) -> dict[str, Any]:
+    """Dedicated parser for Fluent `dual_time_iterate` transcripts.
+
+    Extracts per-time-step physical flow time (`Flow time = ...`), time-step index,
+    inner iteration count, inner-iteration convergence flag, final residuals per step,
+    and fatal/divergence/non-finite/pathology signals without assuming steady-state
+    monotonic remaining-iteration counters.
+    """
+    path = Path(trn_path).resolve()
+    if not path.is_file():
+        raise FileNotFoundError(f"Transcript file not found: {path}")
+
+    current_cols: list[str] = []
+    steps: list[dict[str, Any]] = []
+    cur_step: dict[str, Any] | None = None
+    last_coupled_residuals: dict[str, Any] | None = None
+    divergence_flags: list[str] = []
+    fatal_signals: dict[str, int] = {}
+    non_finite_flag_count = 0
+    non_finite_row_count = 0
+    pathology_counts: dict[str, int] = {}
+    pathology_samples: dict[str, str] = {}
+    residual_row_count = 0
+
+    def _ensure_step(step_idx: int | None = None, flow_time_s: float | None = None) -> dict[str, Any]:
+        nonlocal cur_step
+        if cur_step is None:
+            cur_step = {
+                "step_index": step_idx if step_idx is not None else len(steps) + 1,
+                "flow_time_s": flow_time_s,
+                "inner_iterations": 0,
+                "converged": False,
+                "last_iter": None,
+                "last_residuals": None,
+            }
+            steps.append(cur_step)
+        else:
+            if step_idx is not None:
+                cur_step["step_index"] = step_idx
+            if flow_time_s is not None:
+                cur_step["flow_time_s"] = flow_time_s
+        return cur_step
+
+    def _start_new_step(step_idx: int | None = None, flow_time_s: float | None = None) -> dict[str, Any]:
+        nonlocal cur_step
+        if cur_step is not None and cur_step["inner_iterations"] == 0 and cur_step["flow_time_s"] is None:
+            if step_idx is not None:
+                cur_step["step_index"] = step_idx
+            if flow_time_s is not None:
+                cur_step["flow_time_s"] = flow_time_s
+            return cur_step
+        cur_step = {
+            "step_index": step_idx if step_idx is not None else len(steps) + 1,
+            "flow_time_s": flow_time_s,
+            "inner_iterations": 0,
+            "converged": False,
+            "last_iter": None,
+            "last_residuals": None,
+        }
+        steps.append(cur_step)
+        return cur_step
+
+    with path.open("rb") as fh:
+        for raw_bytes in fh:
+            line = _decode_trn_line(raw_bytes).rstrip("\r\n")
+            low = line.lower()
+
+            matched_fatal = False
+            for f_key, f_needle in _FATAL_PATTERNS:
+                if f_needle in low:
+                    fatal_signals[f_key] = fatal_signals.get(f_key, 0) + 1
+                    matched_fatal = True
+            if "negative volume detected" in low:
+                fatal_signals["negative_cell_volume"] = fatal_signals.get("negative_cell_volume", 0) + 1
+                matched_fatal = True
+            if "license lost" in low or "license connection lost" in low:
+                fatal_signals["license_lost"] = fatal_signals.get("license_lost", 0) + 1
+                matched_fatal = True
+            if matched_fatal:
+                divergence_flags.append(line.strip()[:120])
+
+            for p_key, p_needle in _PATHOLOGY_PATTERNS:
+                if p_needle in low:
+                    pathology_counts[p_key] = pathology_counts.get(p_key, 0) + 1
+                    pathology_samples.setdefault(p_key, line.strip()[:120])
+
+            m_ft = _FLOW_TIME_RE.search(line)
+            if m_ft:
+                ft = float(m_ft.group(1))
+                st_no = int(m_ft.group(2)) if m_ft.group(2) else None
+                if not math.isfinite(ft):
+                    divergence_flags.append(f"non_finite_flow_time:{m_ft.group(1)}")
+                else:
+                    if cur_step is not None and cur_step["flow_time_s"] is None:
+                        cur_step["flow_time_s"] = ft
+                        if st_no is not None:
+                            cur_step["step_index"] = st_no
+                    else:
+                        _start_new_step(step_idx=st_no, flow_time_s=ft)
+                continue
+
+            m_ts = _TIME_STEP_ONLY_RE.match(line)
+            if m_ts:
+                st_no = int(m_ts.group(1))
+                _start_new_step(step_idx=st_no, flow_time_s=None)
+                continue
+
+            m_conv = _CONVERGED_ITER_RE.match(line)
+            if m_conv:
+                st = _ensure_step()
+                st["converged"] = True
+                st["last_iter"] = int(m_conv.group(1))
+                continue
+
+            mh = _HEADER_RE.match(line)
+            if mh:
+                current_cols = mh.group(1).split()
+                continue
+
+            if current_cols:
+                toks = line.strip().split()
+                if len(toks) >= len(current_cols) + 1 and toks[0].isdigit():
+                    row_tokens = toks[1 : 1 + len(current_cols)]
+                    if all(_NUM_RE.match(t) or _NON_FINITE_RE.match(t) for t in row_tokens):
+                        iter_no = int(toks[0])
+                        vals: dict[str, float] = {}
+                        non_finite_col: tuple[str, str] | None = None
+                        for col, raw_v in zip(current_cols, row_tokens):
+                            if _NON_FINITE_RE.match(raw_v):
+                                non_finite_col = (col, raw_v)
+                                break
+                            v = float(raw_v)
+                            if not math.isfinite(v):
+                                non_finite_col = (col, raw_v)
+                                break
+                            vals[col] = v
+                        if non_finite_col is not None:
+                            non_finite_row_count += 1
+                            if non_finite_flag_count < _MAX_NON_FINITE_FLAGS:
+                                divergence_flags.append(
+                                    f"non_finite_residual_row:iter={iter_no}:{non_finite_col[0]}={non_finite_col[1]}"
+                                )
+                                non_finite_flag_count += 1
+                        else:
+                            residual_row_count += 1
+                            record = {"iter": iter_no, "columns": list(current_cols), "values": vals}
+                            last_coupled_residuals = record
+                            st = _ensure_step()
+                            st["inner_iterations"] += 1
+                            st["last_iter"] = iter_no
+                            st["last_residuals"] = vals
+
+    # Drop any trailing placeholder step that recorded neither iterations nor flow_time
+    steps = [s for s in steps if s["inner_iterations"] > 0 or s["flow_time_s"] is not None]
+    flow_times = [s["flow_time_s"] for s in steps if s["flow_time_s"] is not None]
+    unconverged_steps = [s["step_index"] for s in steps if not s["converged"]]
+    pathology_warnings = {
+        k: {"count": pathology_counts[k], "sample": pathology_samples[k]}
+        for k in sorted(pathology_counts.keys())
+    }
+    return {
+        "path": str(path),
+        "residual_row_count": residual_row_count,
+        "time_step_count": len(steps),
+        "flow_time_start_s": flow_times[0] if flow_times else None,
+        "flow_time_end_s": flow_times[-1] if flow_times else None,
+        "steps": steps,
+        "all_steps_converged": bool(steps) and not unconverged_steps,
+        "unconverged_steps": unconverged_steps,
+        "last_coupled_residuals": last_coupled_residuals,
+        "divergence_flags": divergence_flags,
+        "fatal_signals": fatal_signals,
+        "non_finite_row_count": non_finite_row_count,
+        "pathology_warnings": pathology_warnings,
+    }

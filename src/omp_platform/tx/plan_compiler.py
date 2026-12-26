@@ -231,6 +231,10 @@ def compile_transaction_plan(
                                        for role, bc in sorted(spec_ir.extras['boundaries'].items())}}
             if source.get('scale_factor'):
                 settings['scale_factor'] = source['scale_factor']
+            if source.get('allowed_transitions'):
+                settings['allowed_transitions'] = list(source['allowed_transitions'])
+            if spec_ir.extras.get('named_expressions'):
+                settings['named_expressions'] = spec_ir.extras['named_expressions']
             if spec_ir.extras.get('reference_values'):
                 settings['reference_values'] = spec_ir.extras['reference_values']
             if spec_ir.extras.get('measurements'):
@@ -255,16 +259,26 @@ def compile_transaction_plan(
             if cfg.get('initial_relaxation'):
                 key, value = next(iter(cfg['initial_relaxation'].items()))
                 ops.append(PatchOp('set_relaxation', 27, {'name': key, 'value': value}))
-            if any(s.get('monitor') for s in cfg['stages']):
+            if any(s.get('monitor') or s.get('transient_monitor') for s in cfg['stages']):
                 settings['tolerances'] = spec_ir.extras['balance_limits']
                 settings['residual_criteria'] = cfg['residual_criteria']
                 settings['roles'] = {role: binding['zone'] for role, binding in spec_ir.extras['bindings'].items()}
                 settings['extra_reports'] = sorted({(settings['roles'][obs[key]], obs['field'])
-                    for stage in cfg['stages'] for obs in stage.get('monitor', {}).get('observables', {}).values()
+                    for stage in cfg['stages'] for obs in (stage.get('monitor') or {}).get('observables', {}).values()
                     for key in ('role', 'reference_role') if key in obs
                     if obs['field'] in ('pressure_pa', 'speed_m_s')})
             for i, stage in enumerate(cfg['stages']):
-                ops.append(PatchOp('solve_stage', 30 + i, stage))
+                stage_params = dict(stage)
+                if stage.get('boundary_updates'):
+                    stage_params['boundary_updates'] = {
+                        spec_ir.extras['bindings'][role]['zone']: {
+                            **upd,
+                            'role': role,
+                            'kind': spec_ir.extras['boundaries'][role]['kind'],
+                        }
+                        for role, upd in stage['boundary_updates'].items()
+                    }
+                ops.append(PatchOp('solve_stage', 30 + i, stage_params))
             ops.append(PatchOp('save_verify', 30 + len(cfg['stages']), {}))
             expected.update(setup_verified=True, solution_available=True, stages_verified=len(cfg['stages']),
                             final_verified=True)

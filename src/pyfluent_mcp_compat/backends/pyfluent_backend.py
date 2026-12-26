@@ -16,8 +16,18 @@ _LAUNCH_CWD_LOCK = threading.Lock()
 
 from omp_platform.tx.case_spec_ir import LIVE_PYFLUENT_PATCH_KEYS, CompiledTransactionPlan
 from omp_platform.post.cff_pair import validate_pair
-from .steady import apply_stage, configure_flow, inlet_mode, numerics, run_stage, surface_fluxes, verify_settings
+from .steady import (
+    apply_restart_transitions,
+    apply_stage,
+    configure_flow,
+    inlet_mode,
+    numerics,
+    run_stage,
+    surface_fluxes,
+    verify_settings,
+)
 from .monitored import monitored_stage
+from .transient_runner import run_transient_stage
 
 _RELAXATION_KEYS = {'urf_pressure': 'pressure', 'urf_momentum': 'mom'}
 
@@ -545,6 +555,9 @@ class PyFluentBackend:
                     ))
             elif op.op_type in {'configure_flow', 'verify_setup'}:
                 settings = op.params
+                if op.op_type == 'verify_setup' and settings.get('allowed_transitions'):
+                    restart_transitions = apply_restart_transitions(session, settings)
+                    self._receipt['restart_transitions'] = restart_transitions
                 if 'prior_conditions' in settings:
                     configure_flow(session, dict(settings, conditions=settings['prior_conditions']), write=False)
                     authorize_step()
@@ -557,6 +570,8 @@ class PyFluentBackend:
             elif op.op_type == 'setup_numerics':
                 methods = numerics(session, op.params)
                 methods['native_check'] = self._receipt['native_check']
+                if self._receipt.get('restart_transitions'):
+                    methods['restart_transitions'] = list(self._receipt['restart_transitions'])
                 if 'regional' in settings:
                     methods.update(regional)
                 verify_settings(session, settings, methods, 'post_model_setup')
@@ -577,10 +592,26 @@ class PyFluentBackend:
                 history = self._explicit_work_dir / 'solve' / f'stage-{len(stages)}.trn'
                 if journal and not journal.tx_id:
                     journal.begin({'configure_stage':len(stages)})
-                apply_stage(session, op.params)
+                apply_stage(session, op.params, settings=settings, methods=methods)
                 last_stage = len(stages)+1 == plan.expected_readback['stages_verified']
                 verify_settings(session, settings, methods, f'stage_{len(stages)}_start', params=op.params, final=last_stage)
-                if op.params.get('monitor'):
+                is_transient_stage = op.params.get('time_step_s') is not None and op.params.get('num_time_steps') is not None
+                if is_transient_stage:
+                    stages.append(
+                        run_transient_stage(
+                            self,
+                            session,
+                            op.params,
+                            settings,
+                            len(stages),
+                            authorize_step,
+                            methods,
+                            stages,
+                            run_dir=self._explicit_work_dir,
+                            final=last_stage,
+                        )
+                    )
+                elif op.params.get('monitor'):
                     if journal and journal.tx_id:
                         journal.commit(dict(stage=len(stages), methods=methods, stages=stages, batches=[], last_iteration=None))
                     stages.append(monitored_stage(self, session, op.params, settings, len(stages), authorize_step, methods, stages))
@@ -645,7 +676,7 @@ class PyFluentBackend:
                 if 'regional' in settings and settings['physics'].get('energy', True):
                     from omp_platform.post.regional_balance import check_face_heat
                     methods['cff_heat_w'] = check_face_heat(face_spans, data, settings['regional'], fluxes)
-                if stages[-1].get('batches'):
+                if stages[-1].get('batches') and stages[-1].get('mode') != 'transient' and plan.ops[-2].params.get('monitor'):
                     from omp_platform.jobs.convergence import Convergence
                     policy = plan.ops[-2].params['monitor']
                     terminal = stages[-1]['last']

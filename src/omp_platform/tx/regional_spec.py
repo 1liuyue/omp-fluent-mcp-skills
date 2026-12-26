@@ -7,6 +7,7 @@ from typing import Annotated, Literal
 from pydantic import Field, StringConstraints, model_validator
 
 from .entities import EntityGroupSpec, resolve_entity_groups
+from .expressions import NamedExpression
 from .measurements import MeasurementSpec, ReferenceValuesSpec, validate_and_resolve_measurements
 from .simulation_spec import Boundary, FigureStyle, MeshRecipe, Quantity, Resources, Solution, Source, Stage, _Strict
 from .engineering import Engineering
@@ -183,7 +184,17 @@ class RegionalStage(Stage):
 
     @model_validator(mode='after')
     def reject_transient_fields_in_steady_regional(self):
-        if any(v is not None for v in (self.time_step_s, self.num_time_steps, self.max_iter_per_step)):
+        if self.time_mode == 'transient' or any(
+            v is not None
+            for v in (
+                self.time_step_s,
+                self.num_time_steps,
+                self.max_iter_per_step,
+                self.transient_formulation,
+                self.batch_time_steps,
+                self.transient_monitor,
+            )
+        ):
             raise ValueError('regional steady stage forbids transient time-step fields')
         return self
 
@@ -196,45 +207,6 @@ class SectionCut(_Strict):
     name: str = Field(pattern='^[a-z][a-z0-9_-]{0,31}$')
     axis: Literal[0, 1, 2]
     origin_m: list[float] = Field(min_length=2, max_length=3)
-
-
-class NamedExpression(_Strict):
-    """Fluent native Named Expression (zero-UDF declarative field/boundary/source law)."""
-    definition: str = Field(min_length=1, max_length=512)
-    description: str = Field(default='', max_length=256)
-
-    @model_validator(mode='after')
-    def check_safe_expression(self):
-        import re
-        expr = self.definition.strip()
-        if not expr:
-            raise ValueError('named_expression definition must not be empty')
-        forbidden = (';', '\n', '\r', '`', '$', '__', 'import ', 'exec(', 'eval(', 'system(', 'rp-var', 'ti-menu')
-        low = expr.lower()
-        for bad in forbidden:
-            if bad in low:
-                raise ValueError(f'forbidden token in named_expression: {bad!r}')
-        if not re.fullmatch(r'[A-Za-z0-9_.\s+\-*/^(),\[\]<>=!&|?:]+', expr):
-            raise ValueError('unsupported character in named_expression')
-        depth_p = depth_b = 0
-        for ch in expr:
-            if ch == '(':
-                depth_p += 1
-            elif ch == ')':
-                depth_p -= 1
-                if depth_p < 0:
-                    raise ValueError('unbalanced parentheses in named_expression')
-            elif ch == '[':
-                depth_b += 1
-            elif ch == ']':
-                depth_b -= 1
-                if depth_b < 0:
-                    raise ValueError('unbalanced brackets in named_expression')
-        if depth_p != 0:
-            raise ValueError('unbalanced parentheses in named_expression')
-        if depth_b != 0:
-            raise ValueError('unbalanced brackets in named_expression')
-        return self
 
 
 class RegionalSpec(_Strict):

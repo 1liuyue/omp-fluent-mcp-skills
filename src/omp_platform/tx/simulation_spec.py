@@ -10,6 +10,7 @@ from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from ..convergence.criteria import equations, residual_plan, suggested_observables
 from .entities import EntityGroupSpec, resolve_entity_groups
+from .expressions import ExpressionRef, NamedExpression, SinusoidalLaw, resolve_expression_source
 from .measurements import MeasurementSpec, ReferenceValuesSpec, validate_and_resolve_measurements
 
 
@@ -54,6 +55,7 @@ class Source(_Strict):
     scale_factor: float | None = Field(default=None, gt=0)
     planar_depth: Quantity | None = None
     reference_depth: Quantity | None = None
+    allowed_transitions: list[Literal['steady_to_transient', 'bc_expression_update']] = Field(default_factory=list)
 
     @model_validator(mode='after')
     def check_dimension(self) -> Self:
@@ -61,6 +63,10 @@ class Source(_Strict):
             raise ValueError('planar_depth applies only to 2D')
         if self.reference_depth is not None and self.dimension != 2:
             raise ValueError('source.reference_depth applies only to planar 2D')
+        if self.allowed_transitions and self.kind != 'case_data':
+            raise ValueError('allowed_transitions applies only to case_data restarts')
+        if len(set(self.allowed_transitions)) != len(self.allowed_transitions):
+            raise ValueError('allowed_transitions must not contain duplicates')
         suffix = {
             'step': ('.stp', '.step'),
             'cad': ('.fmd', '.scdoc', '.dsco', '.pmdb', '.stp', '.step'),
@@ -76,7 +82,9 @@ class Source(_Strict):
         return self
 
     def si(self) -> dict:
-        source = self.model_dump(exclude={'planar_depth', 'reference_depth'})
+        source = self.model_dump(exclude={'planar_depth', 'reference_depth', 'allowed_transitions'})
+        if self.allowed_transitions:
+            source['allowed_transitions'] = list(self.allowed_transitions)
         if self.planar_depth:
             depth = self.planar_depth.length_m('source.planar_depth')
             reference = self.reference_depth.length_m('source.reference_depth') if self.reference_depth else 1.
@@ -198,12 +206,59 @@ class Monitor(_Strict):
         return self
 
 
+class TransientMonitorSpec(_Strict):
+    """Dedicated transient dual-time-stepping monitoring, CFL guard, and statistical window policy."""
+
+    batch_time_steps: int = Field(default=10, gt=0)
+    burn_in_time_s: float = Field(default=0.0, ge=0.0)
+    min_window_s: float | None = Field(default=None, gt=0.0)
+    min_samples: int = Field(default=4, ge=4)
+    mean_rel_tol: float = Field(default=0.01, ge=0.0)
+    mean_abs_tol: float = Field(default=1e-6, ge=0.0)
+    max_cfl: float | None = Field(default=None, gt=0.0)
+    min_cell_size_m: float | None = Field(default=None, gt=0.0)
+    characteristic_velocity_m_s: float | None = Field(default=None, gt=0.0)
+    fft_measurement: str | None = Field(default=None, min_length=1)
+
+    @model_validator(mode='after')
+    def check_cfl_inputs(self) -> Self:
+        if self.max_cfl is not None and (self.min_cell_size_m is None or self.characteristic_velocity_m_s is None):
+            raise ValueError('transient_monitor.max_cfl requires min_cell_size_m and characteristic_velocity_m_s')
+        return self
+
+
+class StageBoundaryUpdate(_Strict):
+    """Controlled boundary scalar/expression update applied right before executing a stage."""
+
+    gauge_pressure: Quantity | ExpressionRef | SinusoidalLaw | None = None
+    total_pressure: Quantity | ExpressionRef | SinusoidalLaw | None = None
+    velocity_m_s: float | ExpressionRef | SinusoidalLaw | None = None
+    heat_flux_w_m2: float | ExpressionRef | SinusoidalLaw | None = None
+
+    @model_validator(mode='after')
+    def check_nonempty(self) -> Self:
+        if all(
+            getattr(self, k) is None
+            for k in ('gauge_pressure', 'total_pressure', 'velocity_m_s', 'heat_flux_w_m2')
+        ):
+            raise ValueError('boundary_updates entry must specify at least one supported field')
+        if isinstance(self.velocity_m_s, (int, float)) and (isinstance(self.velocity_m_s, bool) or self.velocity_m_s <= 0):
+            raise ValueError('boundary_updates.velocity_m_s scalar must be > 0')
+        return self
+
+
 class Stage(_Strict):
+    time_mode: Literal['steady', 'transient'] | None = None
+    transient_formulation: Literal['first-order-implicit', 'second-order-implicit'] | None = None
+    inherit_solution: bool | None = None
     iterations: int | None = Field(default=None, gt=0)
     time_step_s: float | None = Field(default=None, gt=0)
     num_time_steps: int | None = Field(default=None, gt=0)
     max_iter_per_step: int | None = Field(default=None, gt=0)
+    batch_time_steps: int | None = Field(default=None, gt=0)
     monitor: Monitor | None = Field(default_factory=Monitor)
+    transient_monitor: TransientMonitorSpec | None = None
+    boundary_updates: dict[str, StageBoundaryUpdate] | None = None
     discretization: dict[str, Literal['first-order-upwind', 'second-order-upwind', 'second-order']] = Field(default_factory=dict)
     equations: dict[str, bool] = Field(default_factory=dict)
 
@@ -217,6 +272,25 @@ class Stage(_Strict):
                 self.iterations = int(self.num_time_steps) * int(self.max_iter_per_step)
         elif self.iterations is None:
             raise ValueError('steady stage requires iterations')
+        if self.time_mode == 'steady' and any(
+            v is not None
+            for v in (
+                self.time_step_s,
+                self.num_time_steps,
+                self.max_iter_per_step,
+                self.batch_time_steps,
+                self.transient_monitor,
+                self.transient_formulation,
+            )
+        ):
+            raise ValueError('steady stage forbids transient time-step fields')
+        if self.time_mode == 'transient':
+            if not all(v is not None for v in transient_fields):
+                raise ValueError('transient stage requires time_step_s, num_time_steps and max_iter_per_step')
+            if self.monitor is not None:
+                raise ValueError('transient_steady_monitor_unsupported: set monitor=null for transient stages')
+        if self.transient_monitor is not None and not all(v is not None for v in transient_fields):
+            raise ValueError('transient_monitor requires a transient stage with time_step_s, num_time_steps and max_iter_per_step')
         return self
 
 
@@ -255,17 +329,17 @@ class Boundary(_Strict):
     zone: str = Field(min_length=1)
     zone_id: int | None = Field(default=None, gt=0)
     convert_from_kind: Literal['symmetry'] | None = None
-    gauge_pressure: Quantity | None = None
-    total_pressure: Quantity | None = None
+    gauge_pressure: Quantity | ExpressionRef | SinusoidalLaw | None = None
+    total_pressure: Quantity | ExpressionRef | SinusoidalLaw | None = None
     supersonic_initial_gauge_pressure: Quantity | None = None
-    velocity_m_s: float | None = Field(default=None, gt=0)
+    velocity_m_s: float | ExpressionRef | SinusoidalLaw | None = None
     mach_number: float | None = Field(default=None, gt=0)
     flow_direction: list[float] | None = Field(default=None, min_length=2, max_length=3)
     angle_of_attack_deg: float | None = None
     inlet_method: Literal['normal-velocity', 'normal-mass-flow-rate'] | None = None
     reference_frame: Literal['absolute'] | None = None
     mass_flow_kg_s: float | None = Field(default=None, gt=0)
-    heat_flux_w_m2: float | None = None
+    heat_flux_w_m2: float | ExpressionRef | SinusoidalLaw | None = None
     temperature_k: float | None = Field(default=None, gt=0)
     turbulence_intensity: float | None = Field(default=None, gt=0, le=1)
     viscosity_ratio: float | None = Field(default=None, gt=0)
@@ -278,6 +352,8 @@ class Boundary(_Strict):
 
     @model_validator(mode='after')
     def check_condition(self) -> Self:
+        if isinstance(self.velocity_m_s, (int, float)) and (isinstance(self.velocity_m_s, bool) or self.velocity_m_s <= 0):
+            raise ValueError('velocity_m_s must be positive')
         if self.convert_from_kind is not None and self.kind != 'axis':
             raise ValueError('convert_from_kind applies only to axis boundaries')
         if self.viscosity_ratio is not None and self.hydraulic_diameter_m is not None:
@@ -333,19 +409,74 @@ class Boundary(_Strict):
             raise ValueError('angle_of_attack_deg must be finite')
         return self
 
-    def si(self, path: str) -> dict:
+    def si(self, path: str, *, named_expressions: dict[str, NamedExpression] | None = None) -> dict:
         condition = self.model_dump(
-            exclude={'zone', 'zone_id', 'gauge_pressure', 'total_pressure', 'supersonic_initial_gauge_pressure'},
+            exclude={
+                'zone',
+                'zone_id',
+                'gauge_pressure',
+                'total_pressure',
+                'supersonic_initial_gauge_pressure',
+                'velocity_m_s',
+                'heat_flux_w_m2',
+            },
             exclude_none=True,
         )
+        expr_meta: dict[str, dict[str, Any]] = {}
         if self.gauge_pressure is not None:
-            condition['gauge_pressure_pa'] = self.gauge_pressure.si(f'{path}.gauge_pressure', 'Pa', 'kPa', '1000')
+            if isinstance(self.gauge_pressure, Quantity):
+                condition['gauge_pressure_pa'] = self.gauge_pressure.si(f'{path}.gauge_pressure', 'Pa', 'kPa', '1000')
+            else:
+                compiled, meta = resolve_expression_source(
+                    self.gauge_pressure,
+                    expected_si_unit='Pa',
+                    field_path=f'{path}.gauge_pressure',
+                    named_expressions=named_expressions,
+                )
+                condition['gauge_pressure_pa'] = compiled
+                expr_meta['gauge_pressure_pa'] = meta
         if self.total_pressure is not None:
-            condition['total_pressure_pa'] = self.total_pressure.si(f'{path}.total_pressure', 'Pa', 'kPa', '1000')
+            if isinstance(self.total_pressure, Quantity):
+                condition['total_pressure_pa'] = self.total_pressure.si(f'{path}.total_pressure', 'Pa', 'kPa', '1000')
+            else:
+                compiled, meta = resolve_expression_source(
+                    self.total_pressure,
+                    expected_si_unit='Pa',
+                    field_path=f'{path}.total_pressure',
+                    named_expressions=named_expressions,
+                )
+                condition['total_pressure_pa'] = compiled
+                expr_meta['total_pressure_pa'] = meta
         if self.supersonic_initial_gauge_pressure is not None:
             condition['supersonic_initial_gauge_pressure_pa'] = self.supersonic_initial_gauge_pressure.si(
                 f'{path}.supersonic_initial_gauge_pressure', 'Pa', 'kPa', '1000'
             )
+        if self.velocity_m_s is not None:
+            if isinstance(self.velocity_m_s, (int, float)):
+                condition['velocity_m_s'] = float(self.velocity_m_s)
+            else:
+                compiled, meta = resolve_expression_source(
+                    self.velocity_m_s,
+                    expected_si_unit='m/s',
+                    field_path=f'{path}.velocity_m_s',
+                    named_expressions=named_expressions,
+                )
+                condition['velocity_m_s'] = compiled
+                expr_meta['velocity_m_s'] = meta
+        if self.heat_flux_w_m2 is not None:
+            if isinstance(self.heat_flux_w_m2, (int, float)):
+                condition['heat_flux_w_m2'] = float(self.heat_flux_w_m2)
+            else:
+                compiled, meta = resolve_expression_source(
+                    self.heat_flux_w_m2,
+                    expected_si_unit='W/m2',
+                    field_path=f'{path}.heat_flux_w_m2',
+                    named_expressions=named_expressions,
+                )
+                condition['heat_flux_w_m2'] = compiled
+                expr_meta['heat_flux_w_m2'] = meta
+        if expr_meta:
+            condition['expressions'] = expr_meta
         return condition
 
 
@@ -567,6 +698,7 @@ class SimulationSpec(_Strict):
     figure_style: FigureStyle | None = None
     regions: dict[str, str] = Field(min_length=1)
     boundaries: dict[str, Boundary] = Field(min_length=1)
+    named_expressions: dict[str, NamedExpression] = Field(default_factory=dict, max_length=64)
     entity_groups: dict[str, EntityGroupSpec] = Field(default_factory=dict)
     reference_values: ReferenceValuesSpec | None = None
     measurements: dict[str, MeasurementSpec] = Field(default_factory=dict)
@@ -658,19 +790,105 @@ class SimulationSpec(_Strict):
             physics_dict.setdefault('transient_formulation', 'second-order-implicit')
         solution = None
         if self.solution:
+            steady_stages: list[Stage] = []
             for idx_s, stage in enumerate(self.solution.stages):
+                eff_mode = stage.time_mode or self.physics.time_mode
                 is_tr_stage = stage.time_step_s is not None
-                if self.physics.time_mode == 'transient' and not is_tr_stage:
-                    raise ValueError(f'solution.stages[{idx_s}]: transient physics requires time_step_s, num_time_steps and max_iter_per_step')
-                if self.physics.time_mode == 'transient' and stage.monitor is not None:
-                    raise ValueError(f'solution.stages[{idx_s}]: transient_steady_monitor_unsupported: set monitor=null for transient stages')
-                if self.physics.time_mode == 'steady' and is_tr_stage:
-                    raise ValueError(f'solution.stages[{idx_s}]: steady physics forbids transient time-step fields')
-            if any(s.monitor for s in self.solution.stages) and not all(s.monitor for s in self.solution.stages):
+                if eff_mode == 'transient':
+                    if not is_tr_stage:
+                        raise ValueError(f'solution.stages[{idx_s}]: transient physics requires time_step_s, num_time_steps and max_iter_per_step')
+                    if stage.monitor is not None:
+                        raise ValueError(f'solution.stages[{idx_s}]: transient_steady_monitor_unsupported: set monitor=null for transient stages')
+                else:
+                    if is_tr_stage or stage.batch_time_steps is not None or stage.transient_monitor is not None or stage.transient_formulation is not None:
+                        raise ValueError(f'solution.stages[{idx_s}]: steady physics forbids transient time-step fields')
+                    steady_stages.append(stage)
+                if idx_s == 0 and stage.inherit_solution is True and self.source.kind != 'case_data':
+                    raise ValueError('solution.stages[0]: inherit_solution=true requires a case_data source')
+                if stage.transient_monitor and stage.transient_monitor.fft_measurement:
+                    if stage.transient_monitor.fft_measurement not in self.measurements:
+                        raise ValueError(
+                            f'solution.stages[{idx_s}].transient_monitor.fft_measurement: '
+                            f'unknown measurement {stage.transient_monitor.fft_measurement!r}'
+                        )
+            if any(s.monitor for s in steady_stages) and not all(s.monitor for s in steady_stages):
                 raise ValueError('all stages of a monitored solution require a monitor')
             species = fluid.species if mixture else []
             names = equations(self.source.dimension, self.physics.turbulence, self.physics.energy, species)
             solution = self.solution.model_dump(exclude_none=True)
+            for idx_s, (stage, frozen_s) in enumerate(zip(self.solution.stages, solution['stages'], strict=True)):
+                if stage.boundary_updates:
+                    norm_updates: dict[str, dict[str, Any]] = {}
+                    for role, upd in stage.boundary_updates.items():
+                        bc = self.boundaries.get(role)
+                        if bc is None:
+                            raise ValueError(f'solution.stages[{idx_s}].boundary_updates.{role}: unknown boundary role')
+                        entry: dict[str, Any] = {}
+                        upd_expr_meta: dict[str, dict[str, Any]] = {}
+                        if upd.gauge_pressure is not None:
+                            if bc.kind not in ('pressure-outlet', 'pressure-far-field'):
+                                raise ValueError(f'solution.stages[{idx_s}].boundary_updates.{role}.gauge_pressure requires pressure-outlet or pressure-far-field')
+                            if isinstance(upd.gauge_pressure, Quantity):
+                                entry['gauge_pressure_pa'] = upd.gauge_pressure.si(
+                                    f'solution.stages[{idx_s}].boundary_updates.{role}.gauge_pressure', 'Pa', 'kPa', '1000'
+                                )
+                            else:
+                                compiled, meta = resolve_expression_source(
+                                    upd.gauge_pressure,
+                                    expected_si_unit='Pa',
+                                    field_path=f'solution.stages[{idx_s}].boundary_updates.{role}.gauge_pressure',
+                                    named_expressions=self.named_expressions,
+                                )
+                                entry['gauge_pressure_pa'] = compiled
+                                upd_expr_meta['gauge_pressure_pa'] = meta
+                        if upd.total_pressure is not None:
+                            if bc.kind != 'pressure-inlet':
+                                raise ValueError(f'solution.stages[{idx_s}].boundary_updates.{role}.total_pressure requires pressure-inlet')
+                            if isinstance(upd.total_pressure, Quantity):
+                                entry['total_pressure_pa'] = upd.total_pressure.si(
+                                    f'solution.stages[{idx_s}].boundary_updates.{role}.total_pressure', 'Pa', 'kPa', '1000'
+                                )
+                            else:
+                                compiled, meta = resolve_expression_source(
+                                    upd.total_pressure,
+                                    expected_si_unit='Pa',
+                                    field_path=f'solution.stages[{idx_s}].boundary_updates.{role}.total_pressure',
+                                    named_expressions=self.named_expressions,
+                                )
+                                entry['total_pressure_pa'] = compiled
+                                upd_expr_meta['total_pressure_pa'] = meta
+                        if upd.velocity_m_s is not None:
+                            if bc.kind != 'velocity-inlet':
+                                raise ValueError(f'solution.stages[{idx_s}].boundary_updates.{role}.velocity_m_s requires velocity-inlet')
+                            if isinstance(upd.velocity_m_s, (int, float)):
+                                entry['velocity_m_s'] = float(upd.velocity_m_s)
+                            else:
+                                compiled, meta = resolve_expression_source(
+                                    upd.velocity_m_s,
+                                    expected_si_unit='m/s',
+                                    field_path=f'solution.stages[{idx_s}].boundary_updates.{role}.velocity_m_s',
+                                    named_expressions=self.named_expressions,
+                                )
+                                entry['velocity_m_s'] = compiled
+                                upd_expr_meta['velocity_m_s'] = meta
+                        if upd.heat_flux_w_m2 is not None:
+                            if bc.kind != 'wall' or not self.physics.energy:
+                                raise ValueError(f'solution.stages[{idx_s}].boundary_updates.{role}.heat_flux_w_m2 requires thermal wall')
+                            if isinstance(upd.heat_flux_w_m2, (int, float)):
+                                entry['heat_flux_w_m2'] = float(upd.heat_flux_w_m2)
+                            else:
+                                compiled, meta = resolve_expression_source(
+                                    upd.heat_flux_w_m2,
+                                    expected_si_unit='W/m2',
+                                    field_path=f'solution.stages[{idx_s}].boundary_updates.{role}.heat_flux_w_m2',
+                                    named_expressions=self.named_expressions,
+                                )
+                                entry['heat_flux_w_m2'] = compiled
+                                upd_expr_meta['heat_flux_w_m2'] = meta
+                        if upd_expr_meta:
+                            entry['expressions'] = upd_expr_meta
+                        norm_updates[role] = entry
+                    frozen_s['boundary_updates'] = norm_updates
             if self.physics.turbulence == 'k-epsilon-realizable':
                 final_disc = solution['stages'][-1].setdefault('discretization', {})
                 if final_disc.get('k') == 'first-order-upwind' or final_disc.get('epsilon') == 'first-order-upwind':
@@ -790,7 +1008,7 @@ class SimulationSpec(_Strict):
                 raise ValueError(f'boundaries.{role}.wall_velocity_m_s: length must match source.dimension')
             if bc.shear_stress_pa is not None and len(bc.shear_stress_pa) != self.source.dimension:
                 raise ValueError(f'boundaries.{role}.shear_stress_pa: length must match source.dimension')
-            cond = bc.si(f'boundaries.{role}')
+            cond = bc.si(f'boundaries.{role}', named_expressions=self.named_expressions)
             if bc.kind == 'pressure-far-field' and bc.angle_of_attack_deg is not None:
                 rad = math.radians(float(bc.angle_of_attack_deg))
                 if self.source.dimension == 2:
@@ -830,6 +1048,8 @@ class SimulationSpec(_Strict):
                 'operating_point': {'characteristic_length_m': length},
                 'tolerances': self.acceptance.model_dump(exclude_none=True),
                 'resource_limits': self.resources.model_dump(exclude_none=True),
+                **({'named_expressions': {k: v.model_dump(exclude_none=True) for k, v in self.named_expressions.items()}}
+                   if self.named_expressions else {}),
                 **({'entity_groups': {k: v.model_dump(exclude_none=True) for k, v in self.entity_groups.items()},
                     'resolved_entity_groups': resolved_groups} if self.entity_groups else {}),
                 **({'reference_values': ref_dump} if ref_dump else {}),

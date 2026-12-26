@@ -1,0 +1,273 @@
+"""Dedicated transient dual-time-stepping batch runner with time_history.jsonl, CFL check, and FFT."""
+from __future__ import annotations
+
+import json
+import math
+from pathlib import Path
+import time
+from typing import Any
+
+from omp_platform.convergence.transient import (
+    TransientSample,
+    TransientStatsWindow,
+    check_cfl_budget,
+    compute_time_series_stats,
+)
+from omp_platform.post.trn_parser import parse_transient_trn
+from omp_platform.store import sha256_file, utc_now
+
+from .measurements import evaluate_force_measurements
+from .steady import surface_fluxes, verify_settings
+
+
+def _read_flow_time(session: Any, parsed: dict[str, Any]) -> float:
+    if parsed.get("flow_time_end_s") is not None:
+        ft = float(parsed["flow_time_end_s"])
+        if math.isfinite(ft):
+            return ft
+    if hasattr(session, "rp_vars"):
+        try:
+            ft = float(session.rp_vars("flow-time"))
+            if math.isfinite(ft):
+                return ft
+        except Exception:  # noqa: BLE001
+            pass
+    raise ValueError("missing_transient_flow_time")
+
+
+def _extract_scalar_metrics(fluxes: dict[str, Any], measurements: dict[str, Any]) -> dict[str, float]:
+    out: dict[str, float] = {}
+    mass_flows = [
+        float(v["mass_flow_kg_s"])
+        for v in fluxes.values()
+        if isinstance(v, dict) and "mass_flow_kg_s" in v and math.isfinite(float(v["mass_flow_kg_s"]))
+    ]
+    if mass_flows:
+        out["net_mass_flow_kg_s"] = math.fsum(mass_flows)
+    for mname, mval in measurements.items():
+        if isinstance(mval, (int, float)) and not isinstance(mval, bool) and math.isfinite(float(mval)):
+            out[mname] = float(mval)
+        elif isinstance(mval, dict) and "value" in mval:
+            val = mval["value"]
+            if isinstance(val, (int, float)) and not isinstance(val, bool) and math.isfinite(float(val)):
+                out[mname] = float(val)
+    return out
+
+
+def run_transient_stage(
+    backend: Any,
+    session: Any,
+    params: dict[str, Any],
+    settings: dict[str, Any],
+    index: int,
+    guard: Any,
+    methods: dict[str, Any],
+    stages: list[dict[str, Any]],
+    *,
+    run_dir: Path | None = None,
+    final: bool = False,
+) -> dict[str, Any]:
+    """Execute a transient dual-time-stepping stage in bounded `batch_time_steps` segments.
+
+    Guarantees:
+    - Never uses steady `monitor` or overrides `iterations` to slice transient runs.
+    - Runs optional pre-flight `check_cfl_budget` and fails closed when `max_cfl` is exceeded.
+    - Parses every batch transcript via `parse_transient_trn` and fails closed on divergence/NaN.
+    - Persists every batch sample to `<run_dir>/solve/time_history.jsonl` with SHA-256 receipt.
+    - Evaluates `TransientStatsWindow` and `compute_time_series_stats` (mean, RMS, FFT/Strouhal).
+    """
+    dt = float(params["time_step_s"])
+    total_steps = int(params["num_time_steps"])
+    max_iter_per_step = int(params["max_iter_per_step"])
+    if dt <= 0 or total_steps <= 0 or max_iter_per_step <= 0:
+        raise ValueError("transient stage requires positive time_step_s, num_time_steps, and max_iter_per_step")
+
+    tm = params.get("transient_monitor") or {}
+    cfl_check: dict[str, Any] | None = None
+    if tm.get("max_cfl") is not None:
+        cfl_check = check_cfl_budget(
+            dt_s=dt,
+            velocity_m_s=float(tm["characteristic_velocity_m_s"]),
+            min_cell_size_m=float(tm["min_cell_size_m"]),
+            max_cfl=float(tm["max_cfl"]),
+        )
+        if cfl_check["verdict"] != "EVIDENCE-COMPLETE":
+            raise ValueError(
+                f"cfl_budget_exceeded:cfl={cfl_check['cfl']:.4g}>max={cfl_check['max_cfl']:.4g}"
+            )
+
+    batch_steps = int(params.get("batch_time_steps") or tm.get("batch_time_steps") or total_steps)
+    if batch_steps <= 0:
+        raise ValueError("batch_time_steps must be positive")
+
+    base_dir = run_dir
+    if base_dir is None and hasattr(guard, "store") and guard.store is not None:
+        base_dir = guard.store.run_dir
+    if base_dir is None:
+        base_dir = getattr(backend, "_explicit_work_dir", None)
+    if base_dir is None:
+        raise ValueError("transient_stage_requires_run_dir")
+    base_dir = Path(base_dir).resolve()
+
+    tx_tag = getattr(guard, "tx_id", None) or f"stage-{index}"
+    batch_dir = base_dir / "solve" / tx_tag
+    batch_dir.mkdir(parents=True, exist_ok=True)
+    history_path = base_dir / "solve" / "time_history.jsonl"
+    history_path.parent.mkdir(parents=True, exist_ok=True)
+
+    window: TransientStatsWindow | None = None
+    if tm:
+        min_samples = int(tm.get("min_samples", 4))
+        min_window_s = float(tm.get("min_window_s") or max(dt * max(1, min_samples - 1), dt))
+        window = TransientStatsWindow(
+            burn_in_time_s=float(tm.get("burn_in_time_s", 0.0)),
+            min_window_s=min_window_s,
+            min_samples=min_samples,
+            mean_rel_tol=float(tm.get("mean_rel_tol", 0.01)),
+            mean_abs_tol=float(tm.get("mean_abs_tol", 1e-6)),
+        )
+
+    sol = session.settings.solution
+    remaining = total_steps
+    completed_steps = 0
+    batch_rows: list[dict[str, Any]] = []
+    samples: list[TransientSample] = []
+    last_residuals: dict[str, Any] | None = None
+    all_steps_converged = True
+    pathology: list[dict[str, Any]] = []
+    journal = getattr(guard, "journal", None)
+
+    while remaining > 0:
+        guard()
+        chunk = min(remaining, batch_steps)
+        batch_idx = len(batch_rows) + 1
+        transcript = batch_dir / f"transient-stage-{index}-batch-{batch_idx}.trn"
+        if transcript.exists():
+            raise ValueError(f"Refusing to overwrite existing transient transcript: {transcript}")
+
+        start_mono = time.monotonic()
+        session.transcript.start(file_name=str(transcript), write_to_stdout=False)
+        try:
+            sol.run_calculation.transient_controls.time_step_size.set_state(dt)
+            sol.run_calculation.dual_time_iterate(
+                time_step_count=chunk,
+                max_iter_per_step=max_iter_per_step,
+            )
+            if not session.application_runtime.is_solution_data_available():
+                raise ValueError("Solver produced no transient solution data")
+        finally:
+            session.transcript.stop()
+        elapsed_s = time.monotonic() - start_mono
+
+        parsed = parse_transient_trn(transcript)
+        if parsed["fatal_signals"]:
+            if "negative_cell_volume" in parsed["fatal_signals"]:
+                raise ValueError("negative_cell_volume")
+            if "license_lost" in parsed["fatal_signals"]:
+                raise ValueError("license_lost")
+            raise ValueError("divergence")
+        if parsed["non_finite_row_count"] > 0:
+            raise ValueError("nan_or_inf")
+        if parsed["divergence_flags"]:
+            raise ValueError("divergence")
+        if parsed["time_step_count"] <= 0:
+            raise ValueError("missing_transient_step_history")
+
+        flow_time_s = _read_flow_time(session, parsed)
+        if parsed["last_coupled_residuals"] is not None:
+            last_residuals = parsed["last_coupled_residuals"]
+        if not parsed["all_steps_converged"]:
+            all_steps_converged = False
+        if parsed["pathology_warnings"]:
+            pathology.append(parsed["pathology_warnings"])
+
+        fluxes = surface_fluxes(session, settings)
+        meas_vals: dict[str, Any] = {}
+        if settings.get("measurements"):
+            meas_vals = evaluate_force_measurements(session, settings["measurements"])
+        scalar_metrics = _extract_scalar_metrics(fluxes, meas_vals)
+
+        completed_steps += chunk
+        remaining -= chunk
+
+        sample = TransientSample(
+            time_s=flow_time_s,
+            inner_converged=bool(parsed["all_steps_converged"]),
+            metrics=scalar_metrics,
+        )
+        samples.append(sample)
+        if window is not None:
+            window.observe(
+                time_s=flow_time_s,
+                inner_converged=sample.inner_converged,
+                metrics=scalar_metrics,
+            )
+
+        record = {
+            "stage": index,
+            "batch": batch_idx,
+            "step_count": chunk,
+            "steps_parsed": parsed["time_step_count"],
+            "total_steps_completed": completed_steps,
+            "remaining_steps": remaining,
+            "time_step_s": dt,
+            "flow_time_s": flow_time_s,
+            "all_inner_converged": bool(parsed["all_steps_converged"]),
+            "unconverged_steps": parsed["unconverged_steps"],
+            "last_residuals": parsed["last_coupled_residuals"],
+            "measurements": meas_vals,
+            "metrics": scalar_metrics,
+            "batch_elapsed_s": elapsed_s,
+            "transcript": transcript.relative_to(base_dir).as_posix(),
+            "transcript_sha256": sha256_file(transcript),
+            "utc": utc_now(),
+        }
+        with history_path.open("a", encoding="utf-8") as fh:
+            fh.write(json.dumps(record, allow_nan=False) + "\n")
+        batch_rows.append(record)
+
+        if hasattr(guard, "publish") and callable(guard.publish):
+            guard.publish(record)
+
+        if remaining > 0 and not journal:
+            backend.checkpoint(f"{tx_tag}-transient-s{index}-b{batch_idx}")
+
+    verify_settings(session, settings, methods, f"stage_{index}_end", final=final)
+
+    stats_window = window.evaluate() if window is not None else None
+    spectral_stats: dict[str, Any] | None = None
+    fft_key = tm.get("fft_measurement")
+    if not fft_key and settings.get("measurements"):
+        for mname, mcfg in settings["measurements"].items():
+            if isinstance(mcfg, dict) and mcfg.get("kind") == "force":
+                fft_key = mname
+                break
+    if fft_key and samples and any(fft_key in s.metrics for s in samples):
+        char_len = (settings.get("reference_values") or {}).get("length_m")
+        char_vel = tm.get("characteristic_velocity_m_s") or (settings.get("reference_values") or {}).get("velocity_m_s")
+        spectral_stats = compute_time_series_stats(
+            samples,
+            fft_key,
+            burn_in_time_s=float(tm.get("burn_in_time_s", 0.0)),
+            characteristic_length_m=float(char_len) if char_len else None,
+            characteristic_velocity_m_s=float(char_vel) if char_vel else None,
+        )
+
+    return {
+        "mode": "transient",
+        "time_step_s": dt,
+        "steps_completed": completed_steps,
+        "completed": completed_steps * max_iter_per_step,
+        "flow_time_start_s": batch_rows[0]["flow_time_s"] if batch_rows else None,
+        "flow_time_end_s": batch_rows[-1]["flow_time_s"] if batch_rows else None,
+        "all_steps_converged": all_steps_converged,
+        "last": last_residuals,
+        "batches": batch_rows,
+        "stop": "time_steps_completed",
+        "time_history_rel_path": history_path.relative_to(base_dir).as_posix(),
+        "time_history_sha256": sha256_file(history_path),
+        "cfl_check": cfl_check,
+        "stats_window": stats_window,
+        "spectral_stats": spectral_stats,
+        "pathology": pathology,
+    }

@@ -180,6 +180,194 @@ def conservation_metrics(spec: dict, fluxes: dict, *, include_reacting_enthalpy:
     return result
 
 
+def transient_conservation_audit(
+    spec: dict,
+    fluxes: dict,
+    *,
+    storage_rate_kg_s: float | None = None,
+    storage_energy_rate_w: float | None = None,
+    time_window_s: float | None = None,
+) -> dict:
+    """Transient conservation audit separating boundary net transport from control-volume storage (dm/dt, dE/dt).
+
+    Honest-evidence rule: when storage evidence (`storage_rate_kg_s` or `storage_energy_rate_w`) is
+    missing (`None`), returns `UNKNOWN` with explicit reason — NEVER defaults storage to zero.
+    Sign convention (Fluent): inlet mass/heat flux into the domain is positive, outlet is negative,
+    so integral control-volume balance is `dm/dt = sum(m_dot_boundary)` and `dE/dt = sum(Q_dot_boundary)`.
+    """
+    zones = {
+        binding['zone']: spec['boundaries'][role]['kind']
+        for role, binding in spec['bindings'].items()
+        if spec['boundaries'][role]['kind'] not in {'wall', 'symmetry', 'axis'}
+    }
+    walls = {
+        binding['zone']
+        for role, binding in spec['bindings'].items()
+        if spec['boundaries'][role]['kind'] == 'wall' and spec.get('physics', {}).get('energy')
+    }
+    if not zones or set(fluxes) != set(zones) | walls:
+        raise ValueError('incomplete_surface_coverage')
+
+    has_far_field = any(kind == 'pressure-far-field' for kind in zones.values())
+    flows: list[float] = []
+    for zone in zones:
+        mass = fluxes[zone]['mass_flow_kg_s']
+        if not is_finite_number(mass):
+            raise ValueError(f'invalid_transient_flux:{zone}')
+        flows.append(float(mass))
+
+    boundary_net_mass_kg_s = math.fsum(flows)
+    if has_far_field:
+        ref = spec.get('reference_values') or {}
+        if all(is_finite_number(ref.get(k)) and float(ref[k]) > 0 for k in ('density_kg_m3', 'velocity_m_s', 'area_m2')):
+            ref_mass = float(ref['density_kg_m3']) * float(ref['velocity_m_s']) * float(ref['area_m2'])
+        else:
+            ref_mass = math.fsum(abs(x) for x in flows) * 0.5
+    else:
+        pos = math.fsum(x for x in flows if x > 0)
+        ref_mass = pos if pos > 0 else math.fsum(abs(x) for x in flows) * 0.5
+    if not is_finite_number(ref_mass) or ref_mass <= 0:
+        raise ValueError('zero_transient_reference_flux')
+
+    tolerances = spec.get('tolerances') or {}
+    mass_tol = tolerances.get('mass_balance_rel_tol')
+    matrix: list[dict] = []
+    if storage_rate_kg_s is None:
+        matrix.append(
+            {
+                'metric': 'transient_mass_closure_rel_err',
+                'observed': None,
+                'tolerance': mass_tol,
+                'verdict': Verdict.UNKNOWN.value,
+                'reason': 'missing_transient_storage_evidence',
+                'boundary_net_mass_kg_s': boundary_net_mass_kg_s,
+                'storage_rate_kg_s': None,
+                'basis': 'dm_dt_equals_boundary_net_transport',
+            }
+        )
+    else:
+        if not is_finite_number(storage_rate_kg_s):
+            raise ValueError('invalid_transient_storage_rate')
+        imbalance = abs(float(storage_rate_kg_s) - boundary_net_mass_kg_s)
+        rel_err = imbalance / ref_mass
+        verdict = (
+            Verdict.UNKNOWN.value
+            if mass_tol is None
+            else (Verdict.EVIDENCE_COMPLETE.value if rel_err <= float(mass_tol) else Verdict.FAIL.value)
+        )
+        matrix.append(
+            {
+                'metric': 'transient_mass_closure_rel_err',
+                'observed': rel_err,
+                'tolerance': mass_tol,
+                'verdict': verdict,
+                'boundary_net_mass_kg_s': boundary_net_mass_kg_s,
+                'storage_rate_kg_s': float(storage_rate_kg_s),
+                'imbalance_kg_s': imbalance,
+                'basis': 'dm_dt_equals_boundary_net_transport',
+            }
+        )
+
+    boundary_net_heat_w: float | None = None
+    if spec.get('physics', {}).get('energy'):
+        heat = {z: fluxes[z]['heat_rate_w'] for z in fluxes}
+        if not all(is_finite_number(q) for q in heat.values()):
+            raise ValueError('invalid_heat_flux')
+        boundary_net_heat_w = math.fsum(float(q) for q in heat.values())
+        if storage_energy_rate_w is None:
+            matrix.append(
+                {
+                    'metric': 'transient_energy_closure',
+                    'observed': None,
+                    'tolerance': tolerances.get('energy_balance_rel_tol', tolerances.get('energy_balance_abs_tol_w')),
+                    'verdict': Verdict.UNKNOWN.value,
+                    'reason': 'missing_transient_energy_storage_evidence',
+                    'boundary_net_heat_w': boundary_net_heat_w,
+                    'storage_energy_rate_w': None,
+                    'basis': 'dE_dt_equals_boundary_net_heat',
+                }
+            )
+        else:
+            if not is_finite_number(storage_energy_rate_w):
+                raise ValueError('invalid_transient_energy_storage_rate')
+            e_imbalance = abs(float(storage_energy_rate_w) - boundary_net_heat_w)
+            if 'energy_balance_abs_tol_w' in tolerances and 'energy_balance_rel_tol' not in tolerances:
+                e_tol = float(tolerances['energy_balance_abs_tol_w'])
+                e_verdict = Verdict.EVIDENCE_COMPLETE.value if e_imbalance <= e_tol else Verdict.FAIL.value
+                matrix.append(
+                    {
+                        'metric': 'transient_energy_closure_abs_err_w',
+                        'observed': e_imbalance,
+                        'tolerance': e_tol,
+                        'verdict': e_verdict,
+                        'boundary_net_heat_w': boundary_net_heat_w,
+                        'storage_energy_rate_w': float(storage_energy_rate_w),
+                        'basis': 'dE_dt_equals_boundary_net_heat',
+                    }
+                )
+            else:
+                e_ref = tolerances.get('energy_reference_w')
+                if e_ref is None:
+                    e_ref = 0.5 * math.fsum(abs(float(q)) for q in heat.values())
+                if not is_finite_number(e_ref) or float(e_ref) <= 0:
+                    matrix.append(
+                        {
+                            'metric': 'transient_energy_closure_rel_err',
+                            'observed': None,
+                            'tolerance': tolerances.get('energy_balance_rel_tol'),
+                            'verdict': Verdict.UNKNOWN.value,
+                            'reason': 'zero_transient_energy_reference',
+                            'boundary_net_heat_w': boundary_net_heat_w,
+                            'storage_energy_rate_w': float(storage_energy_rate_w),
+                            'basis': 'dE_dt_equals_boundary_net_heat',
+                        }
+                    )
+                else:
+                    e_rel = e_imbalance / float(e_ref)
+                    e_tol = tolerances.get('energy_balance_rel_tol')
+                    e_verdict = (
+                        Verdict.UNKNOWN.value
+                        if e_tol is None
+                        else (Verdict.EVIDENCE_COMPLETE.value if e_rel <= float(e_tol) else Verdict.FAIL.value)
+                    )
+                    matrix.append(
+                        {
+                            'metric': 'transient_energy_closure_rel_err',
+                            'observed': e_rel,
+                            'tolerance': e_tol,
+                            'verdict': e_verdict,
+                            'boundary_net_heat_w': boundary_net_heat_w,
+                            'storage_energy_rate_w': float(storage_energy_rate_w),
+                            'imbalance_w': e_imbalance,
+                            'basis': 'dE_dt_equals_boundary_net_heat',
+                        }
+                    )
+
+    verdicts = {r['verdict'] for r in matrix}
+    if Verdict.FAIL.value in verdicts:
+        overall = Verdict.FAIL.value
+        reason = 'transient_conservation_imbalance'
+    elif Verdict.UNKNOWN.value in verdicts:
+        overall = Verdict.UNKNOWN.value
+        reason = next((r.get('reason', 'missing_transient_storage_evidence') for r in matrix if r['verdict'] == Verdict.UNKNOWN.value), 'missing_transient_storage_evidence')
+    else:
+        overall = Verdict.EVIDENCE_COMPLETE.value
+        reason = 'transient_conservation_verified'
+
+    return {
+        'overall_verdict': overall,
+        'reason': reason,
+        'basis': 'transient_control_volume_storage_vs_boundary_transport',
+        'boundary_net_mass_kg_s': boundary_net_mass_kg_s,
+        'storage_rate_kg_s': float(storage_rate_kg_s) if storage_rate_kg_s is not None else None,
+        'reference_mass_flux_kg_s': ref_mass,
+        'boundary_net_heat_w': boundary_net_heat_w,
+        'storage_energy_rate_w': float(storage_energy_rate_w) if storage_energy_rate_w is not None else None,
+        'time_window_s': float(time_window_s) if time_window_s is not None else None,
+        'matrix': matrix,
+    }
+
+
 def _port_integral_scale(spec: dict) -> float:
     if spec.get('execution') == 'regional_solve':
         return float(spec['source'].get('integral_scale', 1.0))
@@ -230,6 +418,17 @@ def audit_run_flux(store: RunStore, spec: dict) -> dict:
                         if not math.isclose(field[key], report['regions'][role][key], rel_tol=1e-6, abs_tol=1e-6):
                             raise ValueError('regional_temperature_mismatch:' + role)
             return dict(report, source=source)
+        terminal_stage = receipt['stages'][-1] if receipt.get('stages') else {}
+        if terminal_stage.get('mode') == 'transient' or spec.get('physics', {}).get('time_mode') == 'transient':
+            storage = receipt.get('transient_storage') or {}
+            tr_report = transient_conservation_audit(
+                spec,
+                receipt['fluxes'],
+                storage_rate_kg_s=storage.get('storage_rate_kg_s'),
+                storage_energy_rate_w=storage.get('storage_energy_rate_w'),
+                time_window_s=storage.get('time_window_s'),
+            )
+            return {**tr_report, 'source': source}
         metrics = conservation_metrics(spec, receipt['fluxes'], include_reacting_enthalpy=True)
         report = reconcile_post_solve(spec, metrics)
         reacting = spec.get('physics', {}).get('reactions') in ('eddy-dissipation', 'finite-rate-eddy-dissipation')
@@ -303,15 +502,38 @@ def evidence_check(store, spec):
         if flow and not closed_loop and (not ports or not all(p['matches'] for p in ports.values())):
             raise ValueError('surface_integral_mismatch')
         result['stages'] = []
+        gated = False
+        point = spec.get('study_point', {})
         for index, (stage, cfg) in enumerate(zip(receipt['stages'], spec['solution']['stages'], strict=True)):
             result['stages'].append({'completed':stage['completed'], 'stop':stage['stop'], 'last':stage['last']})
             batches = stage.get('batches', [])
+            if stage.get('mode') == 'transient':
+                if stage.get('stop') != 'time_steps_completed' or not batches:
+                    raise ValueError('incomplete_transient_stage')
+                if stage.get('steps_completed') != cfg.get('num_time_steps'):
+                    raise ValueError('transient_step_count_mismatch')
+                th_rel = stage.get('time_history_rel_path')
+                th_sha = stage.get('time_history_sha256')
+                if not th_rel or not th_sha:
+                    raise ValueError('missing_transient_time_history')
+                th_path = resolve_confined_path(store.run_dir / th_rel, [store.run_dir], must_exist=True)
+                if sha256_file(th_path) != th_sha:
+                    raise ValueError('transient_time_history_sha_mismatch')
+                for row in batches:
+                    transcript = resolve_confined_path(store.run_dir / row['transcript'], [store.run_dir], must_exist=True)
+                    if sha256_file(transcript) != row['transcript_sha256']:
+                        raise ValueError('transient_batch_transcript_mismatch')
+                if cfg.get('transient_monitor', {}).get('max_cfl') is not None:
+                    if (stage.get('cfl_check') or {}).get('verdict') != Verdict.EVIDENCE_COMPLETE.value:
+                        raise ValueError('transient_cfl_budget_not_verified')
+                if (stage.get('stats_window') or {}).get('verdict') == Verdict.FAIL.value:
+                    raise ValueError('transient_inner_convergence_failed')
+                continue
             if stage['stop'] != 'converged' or not cfg.get('monitor') or not batches:
                 raise ValueError('no_monitored_convergence')
             from ..jobs.convergence import Convergence
             tracker = Convergence.from_spec(spec, index)
             step = stage['initial_iteration']
-            point = spec.get('study_point', {})
             gated = 'iteration_window' in point and stage is receipt['stages'][-1]
             history = []
             for row in batches:

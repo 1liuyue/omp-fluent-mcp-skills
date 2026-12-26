@@ -176,3 +176,133 @@ class TransientStatsWindow:
             "active_samples": len(active),
             "metrics": checks,
         }
+
+
+def compute_time_series_stats(
+    samples: list[TransientSample | dict[str, Any]],
+    key: str,
+    *,
+    burn_in_time_s: float = 0.0,
+    characteristic_length_m: float | None = None,
+    characteristic_velocity_m_s: float | None = None,
+) -> dict[str, Any]:
+    """Compute post-burn-in time-weighted mean, RMS fluctuation, peak-to-peak, FFT dominant frequency, and Strouhal number."""
+    import numpy as np
+
+    if isinstance(burn_in_time_s, bool) or not isinstance(burn_in_time_s, (int, float)) or not math.isfinite(float(burn_in_time_s)) or float(burn_in_time_s) < 0:
+        raise ValueError("burn_in_time_s must be a non-negative finite number")
+    for pname, pval in (("characteristic_length_m", characteristic_length_m), ("characteristic_velocity_m_s", characteristic_velocity_m_s)):
+        if pval is not None and (isinstance(pval, bool) or not isinstance(pval, (int, float)) or not math.isfinite(float(pval)) or float(pval) <= 0):
+            raise ValueError(f"{pname} must be a positive finite number")
+
+    ts: list[float] = []
+    ys: list[float] = []
+    for item in samples:
+        if isinstance(item, TransientSample):
+            t_raw = item.time_s
+            metrics = item.metrics
+        elif isinstance(item, dict):
+            t_raw = item.get("time_s", item.get("flow_time_s"))
+            metrics = item.get("metrics") if isinstance(item.get("metrics"), dict) else item
+        else:
+            continue
+        if t_raw is None or key not in metrics:
+            continue
+        v_raw = metrics[key]
+        if isinstance(t_raw, bool) or isinstance(v_raw, bool):
+            continue
+        t_val = float(t_raw)
+        v_val = float(v_raw)
+        if not (math.isfinite(t_val) and math.isfinite(v_val)):
+            raise ValueError(f"Non-finite time series sample for {key}")
+        if t_val < float(burn_in_time_s):
+            continue
+        if ts and t_val <= ts[-1]:
+            raise ValueError("Time series timestamps must be strictly increasing")
+        ts.append(t_val)
+        ys.append(v_val)
+
+    if not ts:
+        return {
+            "key": key,
+            "sample_count": 0,
+            "verdict": Verdict.UNKNOWN.value,
+            "reason": "no_post_burn_in_samples",
+        }
+
+    t_arr = np.asarray(ts, dtype=np.float64)
+    y_arr = np.asarray(ys, dtype=np.float64)
+    span_s = float(t_arr[-1] - t_arr[0])
+    if len(t_arr) == 1 or span_s <= 0.0:
+        time_mean = float(y_arr[0])
+        rms_fluct = 0.0
+    else:
+        time_mean = float(np.trapezoid(y_arr, t_arr) / span_s) if hasattr(np, "trapezoid") else float(np.trapz(y_arr, t_arr) / span_s)
+        dev_sq = (y_arr - time_mean) ** 2
+        var = float(np.trapezoid(dev_sq, t_arr) / span_s) if hasattr(np, "trapezoid") else float(np.trapz(dev_sq, t_arr) / span_s)
+        rms_fluct = math.sqrt(max(0.0, var))
+
+    y_min = float(np.min(y_arr))
+    y_max = float(np.max(y_arr))
+    p2p = y_max - y_min
+
+    dominant_freq_hz: float | None = None
+    dominant_amplitude: float | None = None
+    spectral_snr: float | None = None
+    strouhal: float | None = None
+
+    if len(t_arr) >= 8 and span_s > 0.0 and p2p > 1e-15:
+        n_grid = len(t_arr)
+        t_uniform = np.linspace(t_arr[0], t_arr[-1], n_grid)
+        dt_u = float(t_uniform[1] - t_uniform[0])
+        y_uniform = np.interp(t_uniform, t_arr, y_arr)
+        y_centered = y_uniform - float(np.mean(y_uniform))
+        window = np.hanning(n_grid)
+        w_sum = float(np.sum(window))
+        spec = np.fft.rfft(y_centered * window)
+        freqs = np.fft.rfftfreq(n_grid, d=dt_u)
+        mags = (2.0 / w_sum) * np.abs(spec) if w_sum > 0 else np.abs(spec)
+        if len(mags) > 1:
+            ac_mags = mags[1:]
+            ac_freqs = freqs[1:]
+            peak_idx = int(np.argmax(ac_mags))
+            # Parabolic log-magnitude interpolation for sub-bin frequency accuracy
+            if 0 < peak_idx < len(ac_mags) - 1:
+                a0 = float(ac_mags[peak_idx - 1])
+                a1 = float(ac_mags[peak_idx])
+                a2 = float(ac_mags[peak_idx + 1])
+                denom = a0 - 2.0 * a1 + a2
+                delta = 0.5 * (a0 - a2) / denom if abs(denom) > 1e-18 else 0.0
+                delta = max(-0.5, min(0.5, delta))
+                df = float(ac_freqs[1] - ac_freqs[0]) if len(ac_freqs) > 1 else 0.0
+                dominant_freq_hz = float(ac_freqs[peak_idx] + delta * df)
+            else:
+                dominant_freq_hz = float(ac_freqs[peak_idx])
+            dominant_amplitude = float(ac_mags[peak_idx])
+            median_noise = float(np.median(ac_mags))
+            spectral_snr = float(dominant_amplitude / median_noise) if median_noise > 0.0 else None
+            if (
+                dominant_freq_hz is not None
+                and dominant_freq_hz > 0.0
+                and characteristic_length_m is not None
+                and characteristic_velocity_m_s is not None
+            ):
+                strouhal = float(dominant_freq_hz * float(characteristic_length_m) / float(characteristic_velocity_m_s))
+
+    return {
+        "key": key,
+        "sample_count": len(t_arr),
+        "t_start_s": float(t_arr[0]),
+        "t_end_s": float(t_arr[-1]),
+        "span_s": span_s,
+        "time_mean": time_mean,
+        "rms_fluctuation": rms_fluct,
+        "min_val": y_min,
+        "max_val": y_max,
+        "peak_to_peak": p2p,
+        "dominant_freq_hz": dominant_freq_hz,
+        "dominant_amplitude": dominant_amplitude,
+        "spectral_snr": spectral_snr,
+        "strouhal": strouhal,
+        "verdict": MECHANICAL_MAX_VERDICT.value,
+    }

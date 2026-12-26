@@ -73,6 +73,14 @@ CAPABILITY_REGISTRY: tuple[CapabilitySpec, ...] = (
         qualification_key="solve_transient_dual_time",
         schema_versions=(2,),
     ),
+    CapabilitySpec(
+        capability_id="time.multistage_steady_to_transient",
+        category="time",
+        summary="Controlled multi-stage steady-to-transient handoff with inherited solution and stage BC updates",
+        qualification_key="stage_steady_to_transient",
+        schema_versions=(2,),
+        requires=("time.steady", "time.transient"),
+    ),
     # --- Turbulence ---
     CapabilitySpec(
         capability_id="turbulence.laminar",
@@ -318,6 +326,13 @@ CAPABILITY_REGISTRY: tuple[CapabilitySpec, ...] = (
         qualification_key="named_expression_readback",
         schema_versions=(2, 3),
     ),
+    CapabilitySpec(
+        capability_id="expression.sinusoidal_bc",
+        category="expression",
+        summary="Structured sinusoidal time-varying boundary law compiled to Fluent SI expression",
+        qualification_key="bc_sinusoidal_expression",
+        schema_versions=(2,),
+    ),
     # --- Entity Selection & Unified Measurements ---
     CapabilitySpec(
         capability_id="entity.selector_group",
@@ -374,6 +389,15 @@ CAPABILITY_REGISTRY: tuple[CapabilitySpec, ...] = (
         required_actions=("qualify",),
         wave_status="implemented",
     ),
+    CapabilitySpec(
+        capability_id="conservation.transient_storage",
+        category="conservation",
+        summary="Transient control-volume conservation audit separating boundary transport from storage (dm/dt)",
+        qualification_key="transient_conservation_audit",
+        schema_versions=(2,),
+        requires=("time.transient",),
+        required_actions=("qualify",),
+    ),
 )
 
 _BY_ID: dict[str, CapabilitySpec] = {c.capability_id: c for c in CAPABILITY_REGISTRY}
@@ -412,6 +436,18 @@ def extract_spec_capabilities(spec: dict[str, Any]) -> list[str]:
 
     time_mode = physics.get("time_mode", "steady")
     caps.add("time.transient" if time_mode == "transient" else "time.steady")
+    stages = (spec.get("solution") or {}).get("stages") or []
+    stage_modes = [str(st.get("time_mode") or time_mode) for st in stages if isinstance(st, dict)]
+    if "transient" in stage_modes:
+        caps.add("time.transient")
+    if "steady" in stage_modes:
+        caps.add("time.steady")
+    if ("steady" in stage_modes and "transient" in stage_modes) or (
+        "steady_to_transient" in ((spec.get("source") or {}).get("allowed_transitions") or ())
+    ):
+        caps.add("time.steady")
+        caps.add("time.transient")
+        caps.add("time.multistage_steady_to_transient")
 
     turb = physics.get("turbulence")
     turb_map = {
@@ -507,6 +543,31 @@ def extract_spec_capabilities(spec: dict[str, Any]) -> list[str]:
         caps.add("boundary.periodic")
     if spec.get("named_expressions"):
         caps.add("expression.named_expression")
+    # Detect sinusoidal or expression boundary laws on base boundaries or stage boundary_updates
+    def _scan_bc_expressions(bc_dict: dict[str, Any]) -> None:
+        exprs = bc_dict.get("expressions")
+        if isinstance(exprs, dict):
+            for meta in exprs.values():
+                if isinstance(meta, dict):
+                    if meta.get("type") == "sinusoidal":
+                        caps.add("expression.sinusoidal_bc")
+                    elif meta.get("type") in ("expression", "named_expression_ref"):
+                        caps.add("expression.named_expression")
+        for fval in bc_dict.values():
+            if isinstance(fval, dict):
+                if fval.get("type") == "sinusoidal":
+                    caps.add("expression.sinusoidal_bc")
+                elif fval.get("type") == "expression":
+                    caps.add("expression.named_expression")
+
+    for bc in (spec.get("boundaries") or {}).values():
+        if isinstance(bc, dict):
+            _scan_bc_expressions(bc)
+    for st in stages:
+        if isinstance(st, dict) and isinstance(st.get("boundary_updates"), dict):
+            for upd in st["boundary_updates"].values():
+                if isinstance(upd, dict):
+                    _scan_bc_expressions(upd)
     if spec.get("entity_groups"):
         caps.add("entity.selector_group")
 
@@ -521,6 +582,8 @@ def extract_spec_capabilities(spec: dict[str, Any]) -> list[str]:
         elif mkind == "force":
             caps.add("measurement.force_coefficient")
 
+    if "time.transient" in caps and solver != "conduction":
+        caps.add("conservation.transient_storage")
     if spec.get("closed_sections"):
         caps.add("conservation.closed_sections")
     elif "boundary.pressure_far_field" in caps:

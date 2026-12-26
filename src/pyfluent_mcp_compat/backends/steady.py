@@ -9,6 +9,7 @@ from pathlib import Path
 from omp_platform.post import parse_fluent_trn
 from .measurements import configure_measurements
 from .shared_boundaries import apply_wall_momentum, choice_node, same_value, setting_node
+from .shared_expressions import apply_named_expressions, apply_scalar_or_expression
 
 _same = same_value
 _setting = setting_node
@@ -116,6 +117,8 @@ def configure_flow(session, settings, *, write):
             constant(fluid.thermal_conductivity, mat['thermal_conductivity_w_m_k'], 'thermal_conductivity_w_m_k')
     for zone in settings['regions']:
         observe(cells.fluid[zone].general.material, name, f'{zone}.material')
+    if settings.get('named_expressions'):
+        apply_named_expressions(session, settings['named_expressions'], write=write, observed=snapshot)
     dim = int(settings.get('dimension', 2 if 'planar' in settings or physics.get('two_dim_space') == 'axisymmetric' else 3))
     _flow_boundaries(setup, physics, settings['conditions'], species, write, observe, snapshot, dimension=dim)
     if settings.get('reference_values') or settings.get('measurements'):
@@ -157,14 +160,18 @@ def _ensure_species_mixture(session, setup, name: str, species: list[str], *, en
     _same('species order', list(species), actual)
 
 
+def _fluent_time_value(time_mode: str, transient_formulation: str | None = None) -> str:
+    if time_mode == 'transient':
+        formulation = transient_formulation or 'second-order-implicit'
+        return 'unsteady-1st-order' if formulation == 'first-order-implicit' else 'unsteady-2nd-order'
+    return 'steady'
+
+
 def _flow_models(setup, physics, species, observe, *, mixture_material: str | None = None):
     model = physics['turbulence']
     visc = setup.models.viscous
     observe(setup.general.solver.type, physics['solver'], 'solver')
-    time_value = physics['time_mode']
-    if time_value == 'transient':
-        formulation = physics.get('transient_formulation', 'second-order-implicit')
-        time_value = 'unsteady-1st-order' if formulation == 'first-order-implicit' else 'unsteady-2nd-order'
+    time_value = _fluent_time_value(physics['time_mode'], physics.get('transient_formulation'))
     observe(setup.general.solver.time, time_value, 'time')
     observe(setup.general.operating_conditions.operating_pressure, physics['operating_pressure_pa'], 'operating_pressure_pa')
     observe(visc.model, {'sst-k-omega': 'k-omega', 'k-epsilon-realizable': 'k-epsilon', 'spalart-allmaras': 'spalart-allmaras'}.get(model, model), 'turbulence')
@@ -217,13 +224,17 @@ def _flow_boundaries(setup, physics, conditions, species, write, observe, snapsh
             apply_wall_momentum(bc, zone, condition, dimension=dimension, write=write, observed=snapshot)
             if 'heat_flux_w_m2' in condition:
                 snapshot[zone + '.thermal_condition'] = _choice(bc.thermal.thermal_condition, 'heat flux', write, zone)
-                observe(bc.thermal.heat_flux.value, condition['heat_flux_w_m2'], zone + '.heat_flux_w_m2')
+                snapshot[zone + '.heat_flux_w_m2'] = apply_scalar_or_expression(
+                    bc.thermal.heat_flux.value, condition['heat_flux_w_m2'], write=write, key=zone + '.heat_flux_w_m2'
+                )
             elif 'temperature_k' in condition:
                 snapshot[zone + '.thermal_condition'] = _choice(bc.thermal.thermal_condition, 'temperature', write, zone)
                 observe(bc.thermal.temperature.value, condition['temperature_k'], zone + '.temperature_k')
             continue
         if kind == 'pressure-far-field':
-            observe(bc.momentum.gauge_pressure.value, condition['gauge_pressure_pa'], zone + '.gauge_pressure_pa')
+            snapshot[zone + '.gauge_pressure_pa'] = apply_scalar_or_expression(
+                bc.momentum.gauge_pressure.value, condition['gauge_pressure_pa'], write=write, key=zone + '.gauge_pressure_pa'
+            )
             observe(bc.momentum.mach_number.value, condition['mach_number'], zone + '.mach_number')
             fdir = condition['flow_direction']
             dir_node = bc.momentum.flow_direction
@@ -287,7 +298,12 @@ def _flow_boundaries(setup, physics, conditions, species, write, observe, snapsh
                        'mass-flow-inlet': ('mass_flow_kg_s', 'mass_flow_rate'),
                        'pressure-inlet': ('total_pressure_pa', 'gauge_total_pressure'),
                        'pressure-outlet': ('gauge_pressure_pa', 'gauge_pressure')}[kind]
-        observe(getattr(bc.momentum, attr).value, condition[field], zone + '.' + field)
+        if field in ('velocity_m_s', 'total_pressure_pa', 'gauge_pressure_pa'):
+            snapshot[zone + '.' + field] = apply_scalar_or_expression(
+                getattr(bc.momentum, attr).value, condition[field], write=write, key=zone + '.' + field
+            )
+        else:
+            observe(getattr(bc.momentum, attr).value, condition[field], zone + '.' + field)
         if kind == 'pressure-inlet' and 'supersonic_initial_gauge_pressure_pa' in condition:
             observe(
                 bc.momentum.supersonic_or_initial_gauge_pressure.value,
@@ -485,8 +501,123 @@ def check_controls(expected, observed, methods, phase, params, final):
         raise ValueError(f'first_order_final_not_allowed:{bad}')
 
 
-def apply_stage(session, params):
+_BC_UPDATE_NODES: dict[tuple[str, str], tuple[str, str]] = {
+    ('pressure-outlet', 'gauge_pressure_pa'): ('momentum', 'gauge_pressure'),
+    ('pressure-far-field', 'gauge_pressure_pa'): ('momentum', 'gauge_pressure'),
+    ('pressure-inlet', 'total_pressure_pa'): ('momentum', 'gauge_total_pressure'),
+    ('velocity-inlet', 'velocity_m_s'): ('momentum', 'velocity'),
+    ('wall', 'heat_flux_w_m2'): ('thermal', 'heat_flux'),
+}
+
+
+def apply_boundary_updates(session, boundary_updates: dict, *, write: bool = True, settings: dict | None = None) -> list[dict]:
+    """Apply allowlisted scalar/expression boundary updates and return exact before/after receipts."""
+    setup = session.settings.setup
+    transitions: list[dict] = []
+    for zone, upd in sorted(boundary_updates.items()):
+        kind = upd['kind']
+        group = getattr(setup.boundary_conditions, kind.replace('-', '_'))
+        bc = group[zone]
+        for field in ('gauge_pressure_pa', 'total_pressure_pa', 'velocity_m_s', 'heat_flux_w_m2'):
+            if field not in upd:
+                continue
+            mapping = _BC_UPDATE_NODES.get((kind, field))
+            if mapping is None:
+                raise ValueError(f'unsupported_boundary_update:{zone}:{kind}:{field}')
+            section, attr = mapping
+            node = getattr(getattr(bc, section), attr).value
+            before = node.get_state()
+            after = apply_scalar_or_expression(node, upd[field], write=write, key=f'{zone}.{field}')
+            transitions.append(
+                {
+                    'transition': 'bc_expression_update' if isinstance(upd[field], str) else 'bc_scalar_update',
+                    'zone': zone,
+                    'role': upd.get('role'),
+                    'field': field,
+                    'before': before,
+                    'after': after,
+                }
+            )
+            if settings is not None and zone in settings.get('conditions', {}):
+                settings['conditions'][zone][field] = upd[field]
+                if isinstance(upd.get('expressions'), dict) and field in upd['expressions']:
+                    settings['conditions'][zone].setdefault('expressions', {})[field] = upd['expressions'][field]
+    return transitions
+
+
+def apply_restart_transitions(session, settings: dict, methods: dict | None = None) -> list[dict]:
+    """Apply explicitly allowlisted case_data restart transitions before read-only verify_setup."""
+    allowed = set(settings.get('allowed_transitions') or ())
+    if not allowed:
+        return []
+    setup = session.settings.setup
+    transitions: list[dict] = []
+    if 'steady_to_transient' in allowed:
+        target = _fluent_time_value(
+            settings['physics']['time_mode'],
+            settings['physics'].get('transient_formulation'),
+        )
+        before = setup.general.solver.time.get_state()
+        if before != target:
+            if before != 'steady' or not target.startswith('unsteady-'):
+                raise ValueError(f'invalid_steady_to_transient_transition:{before}->{target}')
+            setup.general.solver.time.set_state(target)
+            after = setup.general.solver.time.get_state()
+            _same('restart.time_mode', target, after)
+            transitions.append({'transition': 'steady_to_transient', 'before': before, 'after': after})
+    if 'bc_expression_update' in allowed:
+        if settings.get('named_expressions'):
+            apply_named_expressions(session, settings['named_expressions'], write=True)
+        updates: dict[str, dict] = {}
+        for zone, cond in settings.get('conditions', {}).items():
+            expr_fields = cond.get('expressions') or {}
+            if not expr_fields:
+                continue
+            entry = {'kind': cond['kind']}
+            for field in expr_fields:
+                if field in cond:
+                    entry[field] = cond[field]
+            if len(entry) > 1:
+                updates[zone] = entry
+        if updates:
+            transitions.extend(apply_boundary_updates(session, updates, write=True, settings=None))
+    if methods is not None and transitions:
+        methods.setdefault('restart_transitions', []).extend(transitions)
+    return transitions
+
+
+def apply_stage(session, params, *, settings=None, methods=None):
     sol = session.settings.solution
+    stage_transitions: list[dict] = []
+    if params.get('time_mode'):
+        target_mode = params['time_mode']
+        formulation = params.get('transient_formulation') or (
+            (settings or {}).get('physics', {}).get('transient_formulation')
+        )
+        target_fluent = _fluent_time_value(target_mode, formulation)
+        time_node = session.settings.setup.general.solver.time
+        before = time_node.get_state()
+        if before != target_fluent:
+            time_node.set_state(target_fluent)
+            after = time_node.get_state()
+            _same('stage.time_mode', target_fluent, after)
+            stage_transitions.append(
+                {
+                    'transition': 'steady_to_transient' if before == 'steady' and target_mode == 'transient' else 'time_mode_switch',
+                    'before': before,
+                    'after': after,
+                }
+            )
+        if settings is not None:
+            settings['physics'] = dict(settings['physics'], time_mode=target_mode)
+            if formulation is not None:
+                settings['physics']['transient_formulation'] = formulation
+            elif target_mode == 'transient':
+                settings['physics'].setdefault('transient_formulation', 'second-order-implicit')
+    if params.get('boundary_updates'):
+        stage_transitions.extend(apply_boundary_updates(session, params['boundary_updates'], write=True, settings=settings))
+    if methods is not None and stage_transitions:
+        methods.setdefault('stage_transitions', []).extend(stage_transitions)
     if params.get('relaxation'):
         group = sol.controls.under_relaxation
         if not group.is_active() or not params['relaxation'].keys() <= group.get_state().keys():
