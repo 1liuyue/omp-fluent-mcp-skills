@@ -313,7 +313,8 @@ def _post_solver_cleanup(session, cfg, topology, log):
     if scale is not None:
         s = float(scale)
         log('scale_to_m', s)
-        session.settings.mesh.scale(x_scale=s, y_scale=s, z_scale=s)
+        from .shared_setup import scale_mesh
+        scale_mesh(session, 3, s)
 
 
 def generate(plan, root, guard, topology):

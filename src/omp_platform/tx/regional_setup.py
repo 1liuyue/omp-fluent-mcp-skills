@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import math
 
+from .execution_plan import attach_reports, compile_schedule
 from .case_spec_ir import CompiledTransactionPlan, PatchOp, UnsupportedRoute, regional_execution_issue
 from ..verdicts import MECHANICAL_MAX_VERDICT, Verdict
 
@@ -226,14 +227,7 @@ def compile_setup(ir, patch, registered_source, areas):
         }
     if spec.get('mesh_interfaces_mode'):
         settings['mesh_interfaces_mode'] = spec['mesh_interfaces_mode']
-    if spec.get('named_expressions'):
-        settings['named_expressions'] = spec['named_expressions']
-    if spec.get('reference_values'):
-        settings['reference_values'] = spec['reference_values']
-    if spec.get('measurements'):
-        settings['measurements'] = spec['measurements']
-    if spec.get('resolved_entity_groups'):
-        settings['resolved_entity_groups'] = spec['resolved_entity_groups']
+    attach_reports(settings, spec)
     if 'udf' in spec:
         from .udf import library_name, validated_hooks
         settings['udf'] = dict(spec['udf'], library=library_name(spec), hooks=validated_hooks(spec))
@@ -245,10 +239,6 @@ def compile_setup(ir, patch, registered_source, areas):
         schedule = spec['solution']
         settings.update(regional=regional_contract(spec), residual_criteria=schedule['residual_criteria'],
                         residual_basis=dict(scaling=schedule['residual_scaling'], normalize=schedule['normalize_residuals']))
-        ops.append(PatchOp('setup_numerics', 20, {k: v for k, v in schedule.items() if k not in ('stages', 'initialization')}))
-        ops.append(PatchOp('initialize', 25, {'method': schedule['initialization']}))
-        ops.extend(PatchOp('solve_stage', 30 + i, stage) for i, stage in enumerate(schedule['stages']))
-        ops.append(PatchOp('save_verify', 30 + len(schedule['stages']), {}))
-        expected = dict(source_sha256=source['sha256'], setup_verified=True, solution_available=True,
-                        stages_verified=len(schedule['stages']), final_verified=True)
+        expected = dict(source_sha256=source['sha256'])
+        compile_schedule(spec, ops, expected)
     return CompiledTransactionPlan(ir, dict(patch), ops, expected, pre, {})

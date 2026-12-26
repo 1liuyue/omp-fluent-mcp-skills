@@ -6,13 +6,14 @@ from typing import Annotated, Literal
 
 from pydantic import Field, StringConstraints, model_validator
 
-from .entities import EntityGroupSpec, resolve_entity_groups
+from .entities import EntityGroupSpec
 from .expressions import NamedExpression
-from .measurements import MeasurementSpec, ReferenceValuesSpec, validate_and_resolve_measurements
-from .simulation_spec import Boundary, FigureStyle, MeshRecipe, Quantity, Resources, Solution, Source, Stage, _Strict
+from .measurements import MeasurementSpec, ReferenceValuesSpec
+from .spec_fields import Boundary, FigureStyle, MeshRecipe, Quantity, Resources, Solution, Source, Stage, _Strict
 from .engineering import Engineering
 from .udf import CompiledSources
-from ..convergence.criteria import equations, residual_plan
+from ..convergence.criteria import equations
+from .execution_plan import freeze_schedule, resolve_targets
 
 
 # Role names are stable references; mesh zone names are separate bindings.
@@ -505,22 +506,13 @@ class RegionalSpec(_Strict):
             schemes.update(stage.discretization)
         if 'first-order-upwind' in schemes.values():
             raise ValueError('regional final stage must restore second order')
-        limits, sources = residual_plan(names, sol.residual_criteria, [s.monitor.residual_limits for s in sol.stages],
-                                        scaling=sol.residual_scaling, normalize=sol.normalize_residuals)
-        schedule = sol.model_dump(exclude_none=True)
-        schedule['residual_criteria'] = limits
-        if not conduction and self.physics.turbulence == 'k-epsilon-realizable':
-            # Fluent 24.2 SP0 defaults k/epsilon to first-order-upwind; pin second-order in frozen final stage.
-            final_disc = schedule['stages'][-1].setdefault('discretization', {})
-            final_disc.setdefault('k', 'second-order-upwind')
-            final_disc.setdefault('epsilon', 'second-order-upwind')
+        schedule = freeze_schedule(sol, names, None if conduction else self.physics.turbulence)
         targets = {name: metric.model_dump(exclude_none=True) for name, metric in self.metrics.items()}
         if self.engineering:
             self.engineering.compile(targets)
             targets.update({k:v.model_dump(exclude_none=True) for k,v in self.engineering.derived.items()})
         for stage in schedule['stages']:
-            stage['monitor'].update(policy_version=3, residual_limits=limits, residual_sources=sources,
-                                    observables=targets)
+            stage['monitor']['observables'] = targets
         return {'solution': schedule}
 
     def normalize(self) -> dict:
@@ -577,25 +569,8 @@ class RegionalSpec(_Strict):
         region_bindings = {k: v.zone for k, v in self.regions.items()}
         iface_map = {k: v.model_dump(exclude_none=True) for k, v in self.interfaces.items()}
         reg_map = {k: v.model_dump(exclude_none=True) for k, v in self.regions.items()}
-        resolved_groups = resolve_entity_groups(
-            self.entity_groups,
-            boundaries=conditions,
-            bindings=bindings,
-            regions=reg_map,
-            region_bindings=region_bindings,
-            interfaces=iface_map,
-        )
-        ref_dump = self.reference_values.model_dump(exclude_none=True) if self.reference_values else None
-        resolved_measurements = validate_and_resolve_measurements(
-            self.measurements,
-            dimension=self.source.dimension,
-            boundaries=conditions,
-            bindings=bindings,
-            regions=reg_map,
-            region_bindings=region_bindings,
-            resolved_entity_groups=resolved_groups,
-            reference_values=ref_dump,
-        )
+        resolved_groups, ref_dump, resolved_measurements = resolve_targets(
+            self, conditions, bindings, reg_map, region_bindings=region_bindings, interfaces=iface_map)
         return dict(schema_version=3, source=self.source.si(), physics=self.physics.model_dump(exclude_none=True),
                     **({'execution': self.execution} if self.execution else {}),
                     **({'udf': self.udf.model_dump()} if self.udf else {}),

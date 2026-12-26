@@ -1,0 +1,58 @@
+{
+  "aero-compressible-transient/07-ahmed-body/mesh_spec.json": {
+    "physical_sha256": "65cb1361e78ee2ab0bf71c41429eb6bbb0734e54636d05f776248980001c138f",
+    "plan_sha256": "88bf5f8793b6a907a7253a4101a8ae4b77d19ffe427686d1f0e658b575b74104"
+  },
+  "aero-compressible-transient/07-ahmed-body/spec.json": {
+    "physical_sha256": "5c72e64c2da4246cd2011d240fdde3a55ef918f8f15373d69d83138671087f20",
+    "plan_sha256": "19c7e250cc81c7c9983e480a24814f515c1284da68d1008b57958167032a5573"
+  },
+  "aero-compressible-transient/08-external-compressible-flow/spec.json": {
+    "physical_sha256": "4ef5bf08d238f492b1a654f0b9d47cf5601e40de9f06cdc9cbccc9c0a02a40fe",
+    "plan_sha256": "e2f74e2c45d3de749c14512cc0707bf12398a60f8e8345e9da5ff433474f6dbc"
+  },
+  "aero-compressible-transient/08-external-compressible-flow/spec_dbns_sa_fmg.json": {
+    "physical_sha256": "7234628a092f0a706d81e7b3758cee2df3cf028937f0945a6691206f1de2b052",
+    "plan_sha256": "fd70dc09f537e01c8b36f863f85789e364c29283c1addda84f67e5a80319837f"
+  },
+  "aero-compressible-transient/09-transient-compressible-nozzle/mesh_spec.json": {
+    "physical_sha256": "0613973f5d6c7b91078e3153677176281d88fefe0cc1491673a38e649af9f953",
+    "plan_sha256": "2d0275b477d877341a9a00d5952ff96103b1356b093a00c2a774932c05e0479d"
+  },
+  "aero-compressible-transient/09-transient-compressible-nozzle/spec.json": {
+    "physical_sha256": "54eedd842e407fddedb62832d86ba0b7f97f2568a4a3d1e19380554d9f5e5b24",
+    "plan_sha256": "17cbc67502aa35d77a4707f22f77773709bc1e82eca45c77841e923e0e278e5b"
+  },
+  "basic-flow-heat-mixing/01-mixing-elbow/spec.json": {
+    "physical_sha256": "db41864accf299a1663bc9f3502638e2a5654c4e7cad2b56ae9ecb2e182fa4fe",
+    "plan_sha256": "d49bee36ed0194cccefe9b202f70ce40f03674eea1ad89430c11112141eef583"
+  },
+  "basic-flow-heat-mixing/02-conjugate-heat-transfer/mesh_spec.json": {
+    "physical_sha256": "931a9d0b6929755dca44817967b1dd56aab36a20e295ac68109e1cc789eba58e",
+    "plan_sha256": "1edeb520554c03296a812adea887b229e42780eace09b47551b26f5be394688c"
+  },
+  "basic-flow-heat-mixing/02-conjugate-heat-transfer/spec.json": {
+    "physical_sha256": "2f9c45e762e31b364b40b29a36106c2915f40071cc10377bbc603e289d100999",
+    "plan_sha256": "b52417dec328683d0187cb57f9ef4cda37927385b9a9a7a73f92b8f7b9c5c656"
+  },
+  "basic-flow-heat-mixing/03-parametric-static-mixer/spec.json": {
+    "physical_sha256": "76b11df8f80dee8863eb084b9b2463a5c7691bfd4acb5acf93274a66bce8ee8f",
+    "plan_sha256": "bef4e599f15dc35f717d0690a3844b150f3f298d1a173d7743b4243d793f34f6"
+  },
+  "basic-flow-heat-mixing/04-species-transport/spec.json": {
+    "physical_sha256": "90e39c8033cd21d8d73a34a0c610bcf7ceac7c7ba95557b4b9deda49c342ff0c",
+    "plan_sha256": "0cf9a62977bee30a5ef882326feefa97621251311be0970cc625a6b63aaec2ff"
+  },
+  "basic-flow-heat-mixing/05-catalytic-converter/mesh_spec.json": {
+    "physical_sha256": "a70431d8125cceadb3bd96765810df7365404179f6ffb671c055eeb5d4aa1379",
+    "plan_sha256": "2bc76ba91801c151ed9590d5223ca3422418ec1528f76d0ccf42b4b07b1217e9"
+  },
+  "basic-flow-heat-mixing/05-catalytic-converter/spec.json": {
+    "physical_sha256": "27cc46f078ffa9dd0b93c20889d7a717a03b0d366c7e6c1325cb05456d15804e",
+    "plan_sha256": "5f8240a34f0e995eac19bb3fef54d27ced7b135a14f75ad86ede4d420a0cc70e"
+  },
+  "basic-flow-heat-mixing/06-exhaust-system-ftm/spec.json": {
+    "physical_sha256": "992a722f7f9933af76a0ee2848c47d92af418ce3619aaeb1dbcbc7366c88fa7b",
+    "plan_sha256": "3702730c4af0718d017e577ae725267efda54a9d265758136efc7b52246b1e78"
+  }
+}

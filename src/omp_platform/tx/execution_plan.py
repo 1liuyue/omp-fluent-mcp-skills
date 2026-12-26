@@ -1,0 +1,66 @@
+"""Common physical normalization and stage compilation for both public schemas."""
+from __future__ import annotations
+
+from ..convergence.criteria import residual_plan
+from .entities import resolve_entity_groups
+from .measurements import validate_and_resolve_measurements
+from .ir_types import PatchOp
+
+
+def resolve_targets(spec, conditions, bindings, regions, *, region_bindings=None, interfaces=None):
+    topology = dict(boundaries=conditions, bindings=bindings, regions=regions, region_bindings=region_bindings)
+    groups = resolve_entity_groups(spec.entity_groups, **topology, interfaces=interfaces)
+    reference = spec.reference_values.model_dump(exclude_none=True) if spec.reference_values else None
+    measurements = validate_and_resolve_measurements(
+        spec.measurements, dimension=spec.source.dimension, **topology,
+        resolved_entity_groups=groups, reference_values=reference)
+    return groups, reference, measurements
+
+
+def freeze_schedule(solution, equations, turbulence):
+    """Freeze solver defaults once, including SP0's first-order turbulence defaults."""
+    result = solution.model_dump(exclude_none=True)
+    fields = {'k-epsilon-realizable': ('k', 'epsilon'), 'spalart-allmaras': ('nut',)}.get(turbulence)
+    if fields:
+        schemes = result['stages'][-1].setdefault('discretization', {})
+        if any(schemes.get(k) == 'first-order-upwind' for k in fields):
+            raise ValueError('final stage must restore second-order discretization for ' + ' and '.join(fields))
+        for key in fields:
+            schemes.setdefault(key, 'second-order-upwind')
+    limits, sources = residual_plan(
+        equations, solution.residual_criteria, [s.monitor.residual_limits for s in solution.stages if s.monitor],
+        scaling=solution.residual_scaling, normalize=solution.normalize_residuals)
+    result['residual_criteria'] = limits
+    for stage in result['stages']:
+        if 'monitor' in stage:
+            stage['monitor'].update(policy_version=3, residual_limits=limits.copy(), residual_sources=sources.copy())
+    return result
+
+
+def attach_reports(settings, spec):
+    for key in ('named_expressions', 'reference_values', 'measurements', 'resolved_entity_groups'):
+        if spec.get(key):
+            settings[key] = spec[key]
+
+
+def compile_schedule(spec, ops, expected):
+    """Append the canonical numeric controls, initialization, stages and final verification."""
+    cfg = spec['solution']
+    controls = {k: v for k, v in cfg.items() if k not in ('stages', 'initialization', 'initial_relaxation')}
+    ops.append(PatchOp('setup_numerics', 20, controls))
+    if spec['source']['kind'] != 'case_data':
+        ops.append(PatchOp('initialize', 25, {'method': cfg['initialization']}))
+    if cfg.get('initial_relaxation'):
+        key, value = next(iter(cfg['initial_relaxation'].items()))
+        ops.append(PatchOp('set_relaxation', 27, {'name': key, 'value': value}))
+    for i, stage in enumerate(cfg['stages']):
+        params = dict(stage)
+        if stage.get('boundary_updates'):
+            params['boundary_updates'] = {
+                spec['bindings'][role]['zone']: dict(update, role=role, kind=spec['boundaries'][role]['kind'])
+                for role, update in stage['boundary_updates'].items()
+            }
+        ops.append(PatchOp('solve_stage', 30 + i, params))
+    count = len(cfg['stages'])
+    ops.append(PatchOp('save_verify', 30 + count, {}))
+    expected.update(setup_verified=True, solution_available=True, stages_verified=count, final_verified=True)

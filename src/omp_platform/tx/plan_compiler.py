@@ -17,6 +17,7 @@ from .ir_types import (
     is_finite_number,
     regional_execution_issue,
 )
+from .execution_plan import attach_reports, compile_schedule
 from .precheck import evaluate_precheck
 
 
@@ -233,14 +234,7 @@ def compile_transaction_plan(
                 settings['scale_factor'] = source['scale_factor']
             if source.get('allowed_transitions'):
                 settings['allowed_transitions'] = list(source['allowed_transitions'])
-            if spec_ir.extras.get('named_expressions'):
-                settings['named_expressions'] = spec_ir.extras['named_expressions']
-            if spec_ir.extras.get('reference_values'):
-                settings['reference_values'] = spec_ir.extras['reference_values']
-            if spec_ir.extras.get('measurements'):
-                settings['measurements'] = spec_ir.extras['measurements']
-            if spec_ir.extras.get('resolved_entity_groups'):
-                settings['resolved_entity_groups'] = spec_ir.extras['resolved_entity_groups']
+            attach_reports(settings, spec_ir.extras)
             if source['dimension'] == 2 and physics.get('two_dim_space') != 'axisymmetric':
                 settings['planar'] = dict(physical_depth_m=source['planar_depth_m'],
                                           reference_depth_m=source.get('reference_depth_m', 1.),
@@ -253,12 +247,6 @@ def compile_transaction_plan(
             ops.append(PatchOp('verify_setup' if kind == 'case_data' else 'configure_flow', 10, settings))
             if 'species' in material:
                 ops.append(PatchOp('verify_species', 15, {'species': material['species']}))
-            ops.append(PatchOp('setup_numerics', 20, {k: v for k, v in cfg.items() if k not in ('stages', 'initialization', 'initial_relaxation')}))
-            if kind != 'case_data':
-                ops.append(PatchOp('initialize', 25, {'method': cfg['initialization']}))
-            if cfg.get('initial_relaxation'):
-                key, value = next(iter(cfg['initial_relaxation'].items()))
-                ops.append(PatchOp('set_relaxation', 27, {'name': key, 'value': value}))
             if any(s.get('monitor') or s.get('transient_monitor') for s in cfg['stages']):
                 settings['tolerances'] = spec_ir.extras['balance_limits']
                 settings['residual_criteria'] = cfg['residual_criteria']
@@ -267,21 +255,7 @@ def compile_transaction_plan(
                     for stage in cfg['stages'] for obs in (stage.get('monitor') or {}).get('observables', {}).values()
                     for key in ('role', 'reference_role') if key in obs
                     if obs['field'] in ('pressure_pa', 'speed_m_s')})
-            for i, stage in enumerate(cfg['stages']):
-                stage_params = dict(stage)
-                if stage.get('boundary_updates'):
-                    stage_params['boundary_updates'] = {
-                        spec_ir.extras['bindings'][role]['zone']: {
-                            **upd,
-                            'role': role,
-                            'kind': spec_ir.extras['boundaries'][role]['kind'],
-                        }
-                        for role, upd in stage['boundary_updates'].items()
-                    }
-                ops.append(PatchOp('solve_stage', 30 + i, stage_params))
-            ops.append(PatchOp('save_verify', 30 + len(cfg['stages']), {}))
-            expected.update(setup_verified=True, solution_available=True, stages_verified=len(cfg['stages']),
-                            final_verified=True)
+            compile_schedule(spec_ir.extras, ops, expected)
         return CompiledTransactionPlan(spec_ir, patch, ops, expected, evaluate_precheck(spec_ir, {}), areas)
     if {"velocity_m_s", "mass_flow_kg_s"} <= patch.keys():
         conflict = evaluate_precheck(spec_ir, patch, boundary_areas=areas, strict_missing_areas=strict_missing_areas)
