@@ -201,7 +201,9 @@ def run_transient_stage(
             raise ValueError(f"Refusing to overwrite existing transient transcript: {transcript}")
 
         start_mono = time.monotonic()
-        session.transcript.start(file_name=str(transcript), write_to_stdout=False)
+        # The streaming client's stop() unregisters its callback before queued
+        # output has drained. Close a solver-owned file before parsing the batch.
+        session.settings.file.start_transcript(file_name=str(transcript))
         try:
             sol.run_calculation.transient_controls.time_step_size.set_state(dt)
             sol.run_calculation.dual_time_iterate(
@@ -211,7 +213,7 @@ def run_transient_stage(
             if not session.application_runtime.is_solution_data_available():
                 raise ValueError("Solver produced no transient solution data")
         finally:
-            session.transcript.stop()
+            session.settings.file.stop_transcript()
         elapsed_s = time.monotonic() - start_mono
 
         parsed = parse_transient_trn(transcript, max_iter_per_step=max_iter_per_step)
@@ -228,6 +230,8 @@ def run_transient_stage(
         if parsed["time_step_count"] != chunk:
             raise ValueError("transient_step_count_mismatch")
         for step in parsed["steps"]:
+            if step["flow_time_s"] is None:
+                raise ValueError("incomplete_transient_transcript")
             if not 0 < step["inner_iterations"] <= max_iter_per_step:
                 raise ValueError("invalid_transient_inner_iterations")
             actual_iterations += step["inner_iterations"]

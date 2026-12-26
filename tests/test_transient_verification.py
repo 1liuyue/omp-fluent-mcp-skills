@@ -99,6 +99,18 @@ class TransientVerification(unittest.TestCase):
         self.assertGreater(stage["time_step_s"] * stage["num_time_steps"] - policy["burn_in_time_s"],
                            policy["min_window_s"])
 
+    def test_light_re100_keeps_flow_and_records_complete_window(self):
+        original, _ = normalize_project(json.loads((CYLINDER / "spec.json").read_bytes()))
+        light, _ = normalize_project(json.loads((CYLINDER / "spec_light.json").read_bytes()))
+        for key in ("physics", "fluid", "boundaries", "measurements", "reference_values", "tolerances"):
+            self.assertEqual(original[key], light[key], key)
+        stage = light["solution"]["stages"][0]
+        tm = stage["transient_monitor"]
+        self.assertEqual(stage["num_time_steps"] / tm["batch_time_steps"], 400)
+        self.assertEqual(stage["time_step_s"] * tm["batch_time_steps"], .5)
+        self.assertEqual(stage["time_step_s"] * stage["num_time_steps"] - tm["burn_in_time_s"], 100.)
+        self.assertEqual(_checkpoint_batches(stage["num_time_steps"], tm["batch_time_steps"]), {100, 200, 300})
+
     def test_time_marker_after_residuals(self):
         with tempfile.TemporaryDirectory() as tmp:
             path = Path(tmp) / "dual.trn"

@@ -197,14 +197,14 @@ class _FakeSession:
 
         outer = self
 
-        class _Transcript:
-            def start(self, *, file_name: str, write_to_stdout: bool = False) -> None:
+        class _File:
+            def start_transcript(self, *, file_name: str) -> None:
                 outer._transcript_path = Path(file_name)
 
-            def stop(self) -> None:
+            def stop_transcript(self) -> None:
                 outer._transcript_path = None
 
-        self.transcript = _Transcript()
+        self.settings.file = _File()
 
     def rp_vars(self, name: str) -> Any:
         if name == "flow-time":
@@ -581,6 +581,27 @@ class TestWave3MultistageTransient(unittest.TestCase):
                 bad_params = {**params, "transient_monitor": {**params["transient_monitor"], "max_cfl": 0.5}}
                 with self.assertRaisesRegex(ValueError, "cfl_budget_exceeded"):
                     run_transient_stage(_FakeBackend(), session, bad_params, settings, 1, guard, {}, [], run_dir=run_dir)
+
+                # A truncated SP0 batch can have the expected number of residual
+                # groups yet lack its final physical-time marker.
+                truncated = _FakeSession(time_state="unsteady-2nd-order")
+                stop = truncated.settings.file.stop_transcript
+
+                def close_truncated():
+                    path = truncated._transcript_path
+                    stop()
+                    path.write_text(
+                        "  iter  continuity  x-velocity  y-velocity  energy  time/iter\n"
+                        "  1  1.0e-05  2.0e-06  3.0e-06  1.0e-07  0:00:01  4\n",
+                        encoding="utf-8",
+                    )
+
+                truncated.settings.file.stop_transcript = close_truncated
+                incomplete = tmp_path / "incomplete"
+                one = dict(params, num_time_steps=1, batch_time_steps=1)
+                with self.assertRaisesRegex(ValueError, "incomplete_transient_transcript"):
+                    run_transient_stage(_FakeBackend(), truncated, one, settings, 0, guard, {}, [], run_dir=incomplete)
+                self.assertFalse((incomplete / "solve/time_history.jsonl").exists())
 
     def test_transient_conservation_audit_honest_unknown_and_closure(self) -> None:
         spec, _ = normalize_project(_base_v2_nozzle_spec())
