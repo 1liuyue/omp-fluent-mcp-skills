@@ -114,14 +114,14 @@ def wall_feedback(store, *, target=None, heights=None, remaining_attempts=None, 
                 case_sha256=receipt['cas_sha256'], data_sha256=receipt['dat_sha256'])
 
 
-def _wall_measurements(root, spec, target, heights, first_height):
+def _wall_samples(root, spec):
     with h5py.File(root/'final.cas.h5','r') as case:
         mesh = case['meshes/1']
         spans = zone_ranges(mesh)
         topology = mesh['faces/zoneTopology']
         walls = {z for z,t in zip(topology['name'].asstr()[0].split(';'), topology['zoneType'][:], strict=True) if t==3}
     roles = {r:spec['bindings'][r]['zone'] for r,b in spec['boundaries'].items() if b['kind']=='wall'}
-    if not walls or set(roles.values()) != walls or heights.keys() - roles.keys():
+    if not walls or set(roles.values()) != walls or len(roles) != len(walls):
         raise ValueError('wall binding mismatch')
     field = read_cff_face_field_merged(root/'final.dat.h5','SV_WALL_YPLUS')
     values = field['values']
@@ -130,8 +130,20 @@ def _wall_measurements(root, spec, target, heights, first_height):
     result = {}
     for role, zone in roles.items():
         span, interior = spans[zone]
-        if interior or span.stop > len(values):
+        if interior or span.start < 0 or span.stop <= span.start or span.stop > len(values):
             raise ValueError('missing wall coverage')
-        result[role] = dict(zone=zone, **layer_advice(values[span], target=target,
-                                                    first_height_m=heights.get(role, first_height)))
+        result[role] = (zone, values[span])
+    return result
+
+
+def _wall_measurements(root, spec, target, heights, first_height, *, include_samples=False):
+    samples = _wall_samples(root, spec)
+    if heights.keys() - samples.keys():
+        raise ValueError('wall binding mismatch')
+    result = {}
+    for role, (zone, values) in samples.items():
+        result[role] = dict(zone=zone, **layer_advice(values, target=target,
+                                                     first_height_m=heights.get(role, first_height)))
+        if include_samples:
+            result[role]['samples'] = values.tolist()
     return result

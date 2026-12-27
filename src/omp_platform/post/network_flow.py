@@ -52,7 +52,7 @@ def _window(stage, policy, conditions):
     return samples[0], dict(iterations=span, samples=len(rows), ranges=extents)
 
 
-def _observe(level, solved):
+def _observe(level, solved, *, include_series=False):
     (settings, _), mesh = level
     run, store, anchor, receipt, source, job, method = _load(solved)
     spec = anchor["spec"]
@@ -83,7 +83,8 @@ def _observe(level, solved):
     last, window = _window(stage, cfg["monitor"], conditions)
     if any(not math.isclose(values[k], v, rel_tol=1e-7, abs_tol=1e-10) for k,v in last.items()):
         raise ValueError("changed_terminal_port_response")
-    wall, = _wall_measurements(run/"solve/final", spec, 1., {}, mesh["first_height_m"]).values()
+    wall, = _wall_measurements(run/"solve/final", spec, 1., {}, mesh["first_height_m"],
+                               include_samples=include_series).values()
     stats = wall["audit"]["summary"]
     if not stats or wall["status"] == "blocked":
         raise ValueError("unverified_wall_field")
@@ -98,7 +99,7 @@ def _observe(level, solved):
         flags.append("flow_warnings")
     if mesh["prism_columns"]["coverage"] != 1.:
         flags.append("incomplete_layer_coverage")
-    return dict(run_id=run.name, snapshot_sha256=anchor["snapshot_file_sha256"], job_id=job["job_id"],
+    result = dict(run_id=run.name, snapshot_sha256=anchor["snapshot_file_sha256"], job_id=job["job_id"],
                 approval_method=method, receipt_sha256=source["receipt_sha256"], mesh_sha256=src["sha256"],
                 cas_sha256=receipt["cas_sha256"], dat_sha256=receipt["dat_sha256"],
                 requested_cores=spec["resource_limits"]["max_cores"], cells=mesh["cells"], blockers=flags,
@@ -107,6 +108,15 @@ def _observe(level, solved):
                 relative_imbalance=imbalance, y_plus=stats, reversal_warnings=sum(
                     "reversed_flow" in issue for issue in stage["pathology"]),
                 outlet_backflow_kg_s={z: check["ports"][z]["incoming_kg_s"] for z in port_zones(conditions)[1]})
+    if include_series:
+        monitor = cfg["monitor"]
+        result["series"] = dict(step_sha256=level[0][1]["step_sha256"], wall_zone=wall["zone"],
+                                face_count=wall["audit"]["total_count"], y_plus=wall["samples"],
+                                continuity_limit=monitor["residual_limits"]["continuity"],
+                                batch_iterations=monitor["batch_iterations"],
+                                continuity=[[b["last"]["iter"], b["last"]["values"]["continuity"]]
+                                            for b in stage["batches"]])
+    return result
 
 
 def _compare(rows, ratios):
@@ -158,10 +168,10 @@ def _compare(rows, ratios):
                 asymptotic_band=[.95, 1.05], max_iteration_fraction=.25)
 
 
-def network_seed(run, native, solution=None):
+def network_seed(run, native, solution=None, *, include_series=False):
     """Inspect one terminal state, including a completed but unconverged initialization."""
     level = _network_level(run, Path(native))
-    result = _observe(level, run if solution is None else solution)
+    result = _observe(level, run if solution is None else solution, include_series=include_series)
     return dict(scope="steady_network_terminal_diagnostic", grid_independence=_UNKNOWN,
                 mesh=level[1], observation=result)
 
