@@ -1,6 +1,8 @@
 """Extracted CLI subcommand dispatchers for study, meshing, and universal audit commands."""
 from __future__ import annotations
 
+from contextlib import redirect_stdout
+import io
 import json
 import shutil
 import sys
@@ -173,7 +175,10 @@ def dispatch_extended_command(args: Any, emit_json: Callable[..., None]) -> int 
 
     if cmd == "mesh-check":
         from pyfluent_mcp_compat.universal import native_mesh_check
-        res = native_mesh_check(args.mesh_path, dimension=args.dimension, profile=args.profile, processor_count=args.cores)
+        # Some PyFluent releases print startup text. Reserve stdout for the JSON receipt.
+        with redirect_stdout(io.StringIO()):
+            res = native_mesh_check(args.mesh_path, dimension=args.dimension, profile=args.profile,
+                                    processor_count=args.cores)
         print(json.dumps(res, ensure_ascii=False, indent=2))
         return 0 if res.get("status") == "ok" and res.get("overall_verdict") == MECHANICAL_MAX_VERDICT.value else 1
 

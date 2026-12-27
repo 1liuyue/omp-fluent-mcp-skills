@@ -150,6 +150,10 @@ def _configure_field(session, name, entry, write):
     zones = entry["zones"]
     key = "measurements." + name
     observed = {}
+    if interior := entry.get("interior_zone"):
+        names = session.settings.setup.boundary_conditions.interior.get_object_names()
+        if zones != [interior] or interior not in names:
+            raise ValueError(f"{key}: interior zone missing or mismatched")
     if plane := entry.get("plane"):
         axis = plane["axis"]
         planes = session.settings.results.surfaces.plane_surface
