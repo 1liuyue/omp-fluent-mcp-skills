@@ -838,9 +838,12 @@ def capability_qualification_status(
                 evidence = record.get("evidence")
                 if (version in cap["schema_versions"] and record.get("state") == "verified_live"
                         and record.get("operation", qkey) == qkey and record.get("mode", mode) == mode
-                        and record.get("dimension") == dimension and record.get("schema_version", version) == version
+                        and type(record.get("dimension")) is int and record["dimension"] == dimension
+                        and type(record.get("schema_version", version)) is int
+                        and record.get("schema_version", version) == version
                         and isinstance(evidence, str) and evidence.strip()):
                     matches.append(dict(schema_version=version, evidence=evidence,
+                                        tx_id=record.get("tx_id"), receipt_sha256=record.get("receipt_sha256"),
                                         case_verdict=record.get("case_verdict"),
                                         flux_verdict=record.get("flux_verdict")))
         state = "verified_live" if matches else "declared_offline" if supported else "unavailable"
@@ -854,4 +857,32 @@ def capability_qualification_status(
                 "qualification_evidence": matches,
             }
         )
+    _check_prerequisite_evidence(rows)
     return rows
+
+
+def _check_prerequisite_evidence(rows):
+    """Report missing same-receipt dependencies without extending operation-level claims."""
+    indexed = {row["capability_id"]:row for row in rows}
+    for row in rows:
+        pending = list(row.get("requires", ()))
+        required = set()
+        while pending:
+            key = pending.pop()
+            if key == row["capability_id"]:
+                raise ValueError("cyclic_capability_prerequisites")
+            if key not in required:
+                required.add(key)
+                pending.extend(indexed.get(key, {}).get("requires", ()))
+        for proof in row["qualification_evidence"]:
+            digest = proof.get("receipt_sha256")
+            bound = (isinstance(digest, str) and len(digest) == 64
+                     and not set(digest)-set("0123456789abcdef")
+                     and isinstance(proof.get("tx_id"), str) and bool(proof["tx_id"].strip()))
+            missing = []
+            for key in sorted(required):
+                candidates = indexed.get(key, {}).get("qualification_evidence", ())
+                if not bound or not any(all(proof[k] == other[k] for k in (
+                        "schema_version", "evidence", "tx_id", "receipt_sha256")) for other in candidates):
+                    missing.append(key)
+            proof["missing_same_receipt"] = missing

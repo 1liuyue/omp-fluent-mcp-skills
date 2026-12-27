@@ -1,0 +1,797 @@
+{
+  "scope": "api_discover_capabilities_host_index_only",
+  "profile_sha256": "854be9e716048c6a8cdd1a014b8edd5e99aa8ddc5a4c4ad8859d5f7ac0fac2a3",
+  "regional_replay": "explicit_run_required",
+  "published": false,
+  "new_solve": false,
+  "independent_experiment": "UNKNOWN",
+  "dimensions": {
+    "2": {
+      "source_sha256": "7ae540dd4b7a3c16229dcba8e05e078f82bd2678e0df255f822586761e799aef",
+      "counts": {
+        "verified_live": 13,
+        "declared_offline": 34,
+        "unavailable": 2
+      },
+      "operations": {
+        "mesh.scale_mm_to_m": {
+          "state": "verified_live",
+          "declared_schemas": [
+            2,
+            3
+          ],
+          "schema_version": 2,
+          "case_verdict": "EVIDENCE-COMPLETE",
+          "flux_verdict": "EVIDENCE-COMPLETE",
+          "missing_same_receipt": []
+        },
+        "solver.pressure_based": {
+          "state": "declared_offline",
+          "declared_schemas": [
+            2,
+            3
+          ]
+        },
+        "solver.conduction": {
+          "state": "declared_offline",
+          "declared_schemas": [
+            3
+          ]
+        },
+        "solver.density_based": {
+          "state": "verified_live",
+          "declared_schemas": [
+            2
+          ],
+          "schema_version": 2,
+          "case_verdict": "FAIL",
+          "flux_verdict": "FAIL",
+          "missing_same_receipt": [
+            "density.ideal_gas",
+            "thermal.energy"
+          ]
+        },
+        "time.steady": {
+          "state": "declared_offline",
+          "declared_schemas": [
+            2,
+            3
+          ]
+        },
+        "time.transient": {
+          "state": "verified_live",
+          "declared_schemas": [
+            2
+          ],
+          "schema_version": 2,
+          "case_verdict": "EVIDENCE-COMPLETE",
+          "flux_verdict": "EVIDENCE-COMPLETE",
+          "missing_same_receipt": []
+        },
+        "time.multistage_steady_to_transient": {
+          "state": "declared_offline",
+          "declared_schemas": [
+            2
+          ]
+        },
+        "turbulence.laminar": {
+          "state": "declared_offline",
+          "declared_schemas": [
+            2,
+            3
+          ]
+        },
+        "turbulence.sst_k_omega": {
+          "state": "declared_offline",
+          "declared_schemas": [
+            2,
+            3
+          ]
+        },
+        "turbulence.k_epsilon_realizable": {
+          "state": "declared_offline",
+          "declared_schemas": [
+            2,
+            3
+          ]
+        },
+        "turbulence.spalart_allmaras": {
+          "state": "verified_live",
+          "declared_schemas": [
+            2
+          ],
+          "schema_version": 2,
+          "case_verdict": "FAIL",
+          "flux_verdict": "FAIL",
+          "missing_same_receipt": []
+        },
+        "thermal.energy": {
+          "state": "declared_offline",
+          "declared_schemas": [
+            2,
+            3
+          ]
+        },
+        "thermal.viscous_heating": {
+          "state": "declared_offline",
+          "declared_schemas": [
+            2
+          ]
+        },
+        "radiation.p1": {
+          "state": "declared_offline",
+          "declared_schemas": [
+            3
+          ]
+        },
+        "radiation.do": {
+          "state": "declared_offline",
+          "declared_schemas": [
+            3
+          ]
+        },
+        "density.constant": {
+          "state": "declared_offline",
+          "declared_schemas": [
+            2,
+            3
+          ]
+        },
+        "density.ideal_gas": {
+          "state": "verified_live",
+          "declared_schemas": [
+            2
+          ],
+          "schema_version": 2,
+          "case_verdict": "UNKNOWN",
+          "flux_verdict": "EVIDENCE-COMPLETE",
+          "missing_same_receipt": [
+            "thermal.energy"
+          ]
+        },
+        "density.boussinesq": {
+          "state": "declared_offline",
+          "declared_schemas": [
+            3
+          ]
+        },
+        "density.piecewise_linear": {
+          "state": "declared_offline",
+          "declared_schemas": [
+            3
+          ]
+        },
+        "viscosity.constant": {
+          "state": "declared_offline",
+          "declared_schemas": [
+            2,
+            3
+          ]
+        },
+        "viscosity.piecewise_linear": {
+          "state": "declared_offline",
+          "declared_schemas": [
+            3
+          ]
+        },
+        "viscosity.sutherland": {
+          "state": "verified_live",
+          "declared_schemas": [
+            2
+          ],
+          "schema_version": 2,
+          "case_verdict": "UNKNOWN",
+          "flux_verdict": "EVIDENCE-COMPLETE",
+          "missing_same_receipt": [
+            "thermal.energy"
+          ]
+        },
+        "species.transport": {
+          "state": "declared_offline",
+          "declared_schemas": [
+            2
+          ]
+        },
+        "species.volumetric_reactions": {
+          "state": "declared_offline",
+          "declared_schemas": [
+            2
+          ]
+        },
+        "boundary.velocity_inlet": {
+          "state": "declared_offline",
+          "declared_schemas": [
+            2,
+            3
+          ]
+        },
+        "boundary.mass_flow_inlet": {
+          "state": "declared_offline",
+          "declared_schemas": [
+            2,
+            3
+          ]
+        },
+        "boundary.pressure_inlet": {
+          "state": "declared_offline",
+          "declared_schemas": [
+            2,
+            3
+          ]
+        },
+        "boundary.pressure_outlet": {
+          "state": "declared_offline",
+          "declared_schemas": [
+            2,
+            3
+          ]
+        },
+        "boundary.outflow": {
+          "state": "unavailable",
+          "declared_schemas": [
+            2,
+            3
+          ]
+        },
+        "boundary.pressure_far_field": {
+          "state": "verified_live",
+          "declared_schemas": [
+            2
+          ],
+          "schema_version": 2,
+          "case_verdict": "UNKNOWN",
+          "flux_verdict": "EVIDENCE-COMPLETE",
+          "missing_same_receipt": [
+            "thermal.energy"
+          ]
+        },
+        "boundary.symmetry": {
+          "state": "declared_offline",
+          "declared_schemas": [
+            2,
+            3
+          ]
+        },
+        "boundary.axis": {
+          "state": "declared_offline",
+          "declared_schemas": [
+            2
+          ]
+        },
+        "boundary.periodic": {
+          "state": "declared_offline",
+          "declared_schemas": [
+            3
+          ]
+        },
+        "wall.stationary_no_slip": {
+          "state": "declared_offline",
+          "declared_schemas": [
+            2,
+            3
+          ]
+        },
+        "wall.moving": {
+          "state": "declared_offline",
+          "declared_schemas": [
+            2,
+            3
+          ]
+        },
+        "wall.specified_shear": {
+          "state": "declared_offline",
+          "declared_schemas": [
+            2,
+            3
+          ]
+        },
+        "body_force.gravity": {
+          "state": "declared_offline",
+          "declared_schemas": [
+            3
+          ]
+        },
+        "zone.porous_medium": {
+          "state": "declared_offline",
+          "declared_schemas": [
+            3
+          ]
+        },
+        "zone.mrf": {
+          "state": "unavailable",
+          "declared_schemas": [
+            3
+          ]
+        },
+        "expression.named_expression": {
+          "state": "declared_offline",
+          "declared_schemas": [
+            2,
+            3
+          ]
+        },
+        "expression.sinusoidal_bc": {
+          "state": "declared_offline",
+          "declared_schemas": [
+            2
+          ]
+        },
+        "entity.selector_group": {
+          "state": "verified_live",
+          "declared_schemas": [
+            2,
+            3
+          ],
+          "schema_version": 2,
+          "case_verdict": "UNKNOWN",
+          "flux_verdict": "EVIDENCE-COMPLETE",
+          "missing_same_receipt": []
+        },
+        "measurement.surface": {
+          "state": "declared_offline",
+          "declared_schemas": [
+            2,
+            3
+          ]
+        },
+        "measurement.volume": {
+          "state": "verified_live",
+          "declared_schemas": [
+            2,
+            3
+          ],
+          "schema_version": 2,
+          "case_verdict": "EVIDENCE-COMPLETE",
+          "flux_verdict": "EVIDENCE-COMPLETE",
+          "missing_same_receipt": []
+        },
+        "measurement.force_coefficient": {
+          "state": "verified_live",
+          "declared_schemas": [
+            2,
+            3
+          ],
+          "schema_version": 2,
+          "case_verdict": "UNKNOWN",
+          "flux_verdict": "EVIDENCE-COMPLETE",
+          "missing_same_receipt": []
+        },
+        "conservation.open_inlet_outlet": {
+          "state": "verified_live",
+          "declared_schemas": [
+            2,
+            3
+          ],
+          "schema_version": 2,
+          "case_verdict": "EVIDENCE-COMPLETE",
+          "flux_verdict": "EVIDENCE-COMPLETE",
+          "missing_same_receipt": []
+        },
+        "conservation.closed_sections": {
+          "state": "declared_offline",
+          "declared_schemas": [
+            3
+          ]
+        },
+        "conservation.far_field_reference": {
+          "state": "verified_live",
+          "declared_schemas": [
+            2
+          ],
+          "schema_version": 2,
+          "case_verdict": "UNKNOWN",
+          "flux_verdict": "EVIDENCE-COMPLETE",
+          "missing_same_receipt": []
+        },
+        "conservation.transient_storage": {
+          "state": "verified_live",
+          "declared_schemas": [
+            2
+          ],
+          "schema_version": 2,
+          "case_verdict": "EVIDENCE-COMPLETE",
+          "flux_verdict": "EVIDENCE-COMPLETE",
+          "missing_same_receipt": []
+        }
+      }
+    },
+    "3": {
+      "source_sha256": "b1b0f1be1b76a50c6a8edecb1bab6f5c6c05bf9d3735365ee6ad1e5f21f4ab3c",
+      "counts": {
+        "declared_offline": 32,
+        "verified_live": 15,
+        "unavailable": 2
+      },
+      "operations": {
+        "mesh.scale_mm_to_m": {
+          "state": "declared_offline",
+          "declared_schemas": [
+            2,
+            3
+          ]
+        },
+        "solver.pressure_based": {
+          "state": "declared_offline",
+          "declared_schemas": [
+            2,
+            3
+          ]
+        },
+        "solver.conduction": {
+          "state": "declared_offline",
+          "declared_schemas": [
+            3
+          ]
+        },
+        "solver.density_based": {
+          "state": "verified_live",
+          "declared_schemas": [
+            2
+          ],
+          "schema_version": 2,
+          "case_verdict": "EVIDENCE-COMPLETE",
+          "flux_verdict": "EVIDENCE-COMPLETE",
+          "missing_same_receipt": [
+            "density.ideal_gas",
+            "thermal.energy"
+          ]
+        },
+        "time.steady": {
+          "state": "declared_offline",
+          "declared_schemas": [
+            2,
+            3
+          ]
+        },
+        "time.transient": {
+          "state": "verified_live",
+          "declared_schemas": [
+            2
+          ],
+          "schema_version": 2,
+          "case_verdict": "EVIDENCE-COMPLETE",
+          "flux_verdict": "EVIDENCE-COMPLETE",
+          "missing_same_receipt": []
+        },
+        "time.multistage_steady_to_transient": {
+          "state": "verified_live",
+          "declared_schemas": [
+            2
+          ],
+          "schema_version": 2,
+          "case_verdict": "EVIDENCE-COMPLETE",
+          "flux_verdict": "EVIDENCE-COMPLETE",
+          "missing_same_receipt": [
+            "time.steady"
+          ]
+        },
+        "turbulence.laminar": {
+          "state": "declared_offline",
+          "declared_schemas": [
+            2,
+            3
+          ]
+        },
+        "turbulence.sst_k_omega": {
+          "state": "declared_offline",
+          "declared_schemas": [
+            2,
+            3
+          ]
+        },
+        "turbulence.k_epsilon_realizable": {
+          "state": "declared_offline",
+          "declared_schemas": [
+            2,
+            3
+          ]
+        },
+        "turbulence.spalart_allmaras": {
+          "state": "declared_offline",
+          "declared_schemas": [
+            2
+          ]
+        },
+        "thermal.energy": {
+          "state": "declared_offline",
+          "declared_schemas": [
+            2,
+            3
+          ]
+        },
+        "thermal.viscous_heating": {
+          "state": "verified_live",
+          "declared_schemas": [
+            2
+          ],
+          "schema_version": 2,
+          "case_verdict": "EVIDENCE-COMPLETE",
+          "flux_verdict": "EVIDENCE-COMPLETE",
+          "missing_same_receipt": [
+            "solver.pressure_based",
+            "thermal.energy"
+          ]
+        },
+        "radiation.p1": {
+          "state": "declared_offline",
+          "declared_schemas": [
+            3
+          ]
+        },
+        "radiation.do": {
+          "state": "declared_offline",
+          "declared_schemas": [
+            3
+          ]
+        },
+        "density.constant": {
+          "state": "declared_offline",
+          "declared_schemas": [
+            2,
+            3
+          ]
+        },
+        "density.ideal_gas": {
+          "state": "verified_live",
+          "declared_schemas": [
+            2
+          ],
+          "schema_version": 2,
+          "case_verdict": "EVIDENCE-COMPLETE",
+          "flux_verdict": "EVIDENCE-COMPLETE",
+          "missing_same_receipt": [
+            "thermal.energy"
+          ]
+        },
+        "density.boussinesq": {
+          "state": "declared_offline",
+          "declared_schemas": [
+            3
+          ]
+        },
+        "density.piecewise_linear": {
+          "state": "declared_offline",
+          "declared_schemas": [
+            3
+          ]
+        },
+        "viscosity.constant": {
+          "state": "declared_offline",
+          "declared_schemas": [
+            2,
+            3
+          ]
+        },
+        "viscosity.piecewise_linear": {
+          "state": "declared_offline",
+          "declared_schemas": [
+            3
+          ]
+        },
+        "viscosity.sutherland": {
+          "state": "declared_offline",
+          "declared_schemas": [
+            2
+          ]
+        },
+        "species.transport": {
+          "state": "declared_offline",
+          "declared_schemas": [
+            2
+          ]
+        },
+        "species.volumetric_reactions": {
+          "state": "declared_offline",
+          "declared_schemas": [
+            2
+          ]
+        },
+        "boundary.velocity_inlet": {
+          "state": "declared_offline",
+          "declared_schemas": [
+            2,
+            3
+          ]
+        },
+        "boundary.mass_flow_inlet": {
+          "state": "declared_offline",
+          "declared_schemas": [
+            2,
+            3
+          ]
+        },
+        "boundary.pressure_inlet": {
+          "state": "verified_live",
+          "declared_schemas": [
+            2,
+            3
+          ],
+          "schema_version": 2,
+          "case_verdict": "EVIDENCE-COMPLETE",
+          "flux_verdict": "EVIDENCE-COMPLETE",
+          "missing_same_receipt": []
+        },
+        "boundary.pressure_outlet": {
+          "state": "declared_offline",
+          "declared_schemas": [
+            2,
+            3
+          ]
+        },
+        "boundary.outflow": {
+          "state": "unavailable",
+          "declared_schemas": [
+            2,
+            3
+          ]
+        },
+        "boundary.pressure_far_field": {
+          "state": "declared_offline",
+          "declared_schemas": [
+            2
+          ]
+        },
+        "boundary.symmetry": {
+          "state": "declared_offline",
+          "declared_schemas": [
+            2,
+            3
+          ]
+        },
+        "boundary.axis": {
+          "state": "unavailable",
+          "declared_schemas": [
+            2
+          ]
+        },
+        "boundary.periodic": {
+          "state": "declared_offline",
+          "declared_schemas": [
+            3
+          ]
+        },
+        "wall.stationary_no_slip": {
+          "state": "declared_offline",
+          "declared_schemas": [
+            2,
+            3
+          ]
+        },
+        "wall.moving": {
+          "state": "verified_live",
+          "declared_schemas": [
+            2,
+            3
+          ],
+          "schema_version": 2,
+          "case_verdict": "UNKNOWN",
+          "flux_verdict": "EVIDENCE-COMPLETE",
+          "missing_same_receipt": []
+        },
+        "wall.specified_shear": {
+          "state": "verified_live",
+          "declared_schemas": [
+            2,
+            3
+          ],
+          "schema_version": 2,
+          "case_verdict": "UNKNOWN",
+          "flux_verdict": "EVIDENCE-COMPLETE",
+          "missing_same_receipt": []
+        },
+        "body_force.gravity": {
+          "state": "declared_offline",
+          "declared_schemas": [
+            3
+          ]
+        },
+        "zone.porous_medium": {
+          "state": "declared_offline",
+          "declared_schemas": [
+            3
+          ]
+        },
+        "zone.mrf": {
+          "state": "declared_offline",
+          "declared_schemas": [
+            3
+          ]
+        },
+        "expression.named_expression": {
+          "state": "verified_live",
+          "declared_schemas": [
+            2,
+            3
+          ],
+          "schema_version": 2,
+          "case_verdict": "EVIDENCE-COMPLETE",
+          "flux_verdict": "EVIDENCE-COMPLETE",
+          "missing_same_receipt": []
+        },
+        "expression.sinusoidal_bc": {
+          "state": "verified_live",
+          "declared_schemas": [
+            2
+          ],
+          "schema_version": 2,
+          "case_verdict": "EVIDENCE-COMPLETE",
+          "flux_verdict": "EVIDENCE-COMPLETE",
+          "missing_same_receipt": []
+        },
+        "entity.selector_group": {
+          "state": "verified_live",
+          "declared_schemas": [
+            2,
+            3
+          ],
+          "schema_version": 2,
+          "case_verdict": "UNKNOWN",
+          "flux_verdict": "EVIDENCE-COMPLETE",
+          "missing_same_receipt": []
+        },
+        "measurement.surface": {
+          "state": "verified_live",
+          "declared_schemas": [
+            2,
+            3
+          ],
+          "schema_version": 2,
+          "case_verdict": "EVIDENCE-COMPLETE",
+          "flux_verdict": "EVIDENCE-COMPLETE",
+          "missing_same_receipt": []
+        },
+        "measurement.volume": {
+          "state": "declared_offline",
+          "declared_schemas": [
+            2,
+            3
+          ]
+        },
+        "measurement.force_coefficient": {
+          "state": "verified_live",
+          "declared_schemas": [
+            2,
+            3
+          ],
+          "schema_version": 2,
+          "case_verdict": "UNKNOWN",
+          "flux_verdict": "EVIDENCE-COMPLETE",
+          "missing_same_receipt": []
+        },
+        "conservation.open_inlet_outlet": {
+          "state": "verified_live",
+          "declared_schemas": [
+            2,
+            3
+          ],
+          "schema_version": 2,
+          "case_verdict": "UNKNOWN",
+          "flux_verdict": "EVIDENCE-COMPLETE",
+          "missing_same_receipt": []
+        },
+        "conservation.closed_sections": {
+          "state": "declared_offline",
+          "declared_schemas": [
+            3
+          ]
+        },
+        "conservation.far_field_reference": {
+          "state": "declared_offline",
+          "declared_schemas": [
+            2
+          ]
+        },
+        "conservation.transient_storage": {
+          "state": "verified_live",
+          "declared_schemas": [
+            2
+          ],
+          "schema_version": 2,
+          "case_verdict": "EVIDENCE-COMPLETE",
+          "flux_verdict": "EVIDENCE-COMPLETE",
+          "missing_same_receipt": []
+        }
+      }
+    }
+  }
+}

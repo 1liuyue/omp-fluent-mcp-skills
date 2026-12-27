@@ -124,6 +124,14 @@ def _matches_coordinates(entry, report):
     return True
 
 
+def measurement_report_matches(entry, report):
+    """Match target geometry and reduction independently of result and unit checks."""
+    expected, _ = measurement_contract(entry)
+    return (bool(entry.get("zones")) and sorted(entry["zones"]) == sorted(report.get("zones", []))
+            and _matches_coordinates(entry, report)
+            and all(type(report.get(k)) is type(v) and report[k] == v for k, v in expected.items()))
+
+
 def verify_measurement_receipt(targets, methods):
     if not targets:
         return
@@ -134,11 +142,9 @@ def verify_measurement_receipt(targets, methods):
     observed = audit[-1].get("observed_setup", {})
     units = {}
     for name, entry in targets.items():
-        expected, units[name] = measurement_contract(entry)
+        _, units[name] = measurement_contract(entry)
         report = observed.get(entry["kind"] + "_reports", {}).get(name, {})
-        if (not entry.get("zones") or sorted(entry["zones"]) != sorted(report.get("zones", []))
-                or not _matches_coordinates(entry, report)
-                or any(type(report.get(k)) is not type(v) or report[k] != v for k, v in expected.items())):
+        if not measurement_report_matches(entry, report):
             raise ValueError(f"measurement_readback_mismatch:{name}")
     # Legacy surface and force receipts encode units in the verified field and output type.
     if ("measurement_units" in methods or any(v["kind"] == "volume" for v in targets.values())) and (

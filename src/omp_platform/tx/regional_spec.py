@@ -10,7 +10,7 @@ from .entities import EntityGroupSpec
 from .expressions import NamedExpression
 from .measurements import MeasurementSpec, ReferenceValuesSpec
 from .spec_fields import Boundary, FigureStyle, MeshRecipe, Quantity, Resources, Solution, Source, Stage, _Strict
-from .spec_fields import RelaxationFactor, RelaxationField
+from .spec_fields import RelaxationFactor, RelaxationField, unit_direction
 from .engineering import Engineering
 from .udf import CompiledSources
 from ..convergence.criteria import equations, joint_monitor
@@ -82,10 +82,9 @@ class MRFZone(_Strict):
     def check_mrf(self):
         if not math.isfinite(self.omega_rad_s) or self.omega_rad_s == 0.0:
             raise ValueError('mrf.omega_rad_s must be finite and non-zero')
-        norm = math.sqrt(sum(float(x) * float(x) for x in self.axis))
-        if not math.isfinite(norm) or norm <= 0.0:
+        if not any(self.axis):
             raise ValueError('mrf.axis must be a non-zero 3D vector')
-        self.axis = [float(x) / norm for x in self.axis]
+        self.axis = unit_direction(self.axis, "mrf.axis")
         return self
 
 

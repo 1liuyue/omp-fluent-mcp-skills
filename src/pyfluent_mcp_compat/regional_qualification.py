@@ -109,6 +109,9 @@ def thermal_scope(spec, topology):
     porous_count = sum(1 for r in regions.values() if r.get('porous') is not None)
     if porous_count:
         scope['native_porous_regions'] = porous_count
+    rotating = sum(1 for r in regions.values() if r.get('mrf') is not None)
+    if rotating:
+        scope['native_mrf_regions'] = rotating
     if spec.get('named_expressions'):
         scope['named_expressions'] = sorted(spec['named_expressions'])
     return scope
@@ -189,6 +192,10 @@ def _replay(run, host, *, claims=None):
         raise ValueError('regional_receipt_changed')
     receipt = json.loads(path.read_bytes())
     topology = _mesh_evidence(store, spec, receipt, txs[0]['tx_id'])
+    from .operation_qualification import region_model_checks
+    observed = receipt['methods']['settings_audit'][-1]['observed_setup']
+    if not all(region_model_checks(spec, observed).values()):
+        raise ValueError('incomplete_regional_model_readback')
     if ref.get('stream_basis') == 'uniform-cartesian-inlet-conduction' and topology != ['hex']:
         raise ValueError('incompatible_inlet_reference_mesh')
     if claims is not None:

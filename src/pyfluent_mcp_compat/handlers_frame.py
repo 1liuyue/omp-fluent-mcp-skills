@@ -206,15 +206,18 @@ def handle_frame_tool(
             regional = regional_evidence(matrix)
             reg_states = {
                 key: dict(state=row["state"], evidence=row["run_id"], dimension=row["scope"]["dimension"],
+                          tx_id=row.get("tx_id"), receipt_sha256=row.get("receipt_sha256"),
                           case_verdict=row["verdict"], flux_verdict=row["verdict"])
                 for row in regional["scopes"] for key in row.get("operations", [])
             }
             qualified_caps = capability_qualification_status(
-                caps,
+                list_capabilities(),
                 operation_states=op_states, regional_states=reg_states,
                 dimension=matrix["dimension"], mode=matrix["mode"],
                 backend_status=server.backend.backend_status,
             )
+            requested = {c["capability_id"] for c in caps}
+            qualified_caps = [c for c in qualified_caps if c["capability_id"] in requested]
             return {
                 "status": "ok",
                 "source": "capability_registry",
@@ -222,6 +225,7 @@ def handle_frame_tool(
                 "dimension": matrix["dimension"],
                 "mode": matrix["mode"],
                 "profile_status": matrix["profile_status"],
+                "profile_sha256": matrix["profile_sha256"],
                 "capabilities": qualified_caps,
                 "regional_qualifications": regional,
             }

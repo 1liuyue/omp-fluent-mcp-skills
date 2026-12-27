@@ -108,7 +108,10 @@ def _keys(spec, receipt, check):
         verified.add("turbulence_sst_k_omega")
     if obs.get("turbulence") == "k-epsilon" and obs.get("k_epsilon_model") == "realizable":
         verified.add("turbulence_k_epsilon_realizable")
+    mixture = spec.get("fluid", {}).get("fluent_database_mixture")
     if ("species_transport" in verified and obs.get("volumetric_reactions") is True
+            and "thermal_energy" in verified and isinstance(mixture, str) and mixture.strip()
+            and obs.get("mixture_material") == mixture
             and obs.get("turb_chem_interaction") == spec["physics"].get("reactions")):
         verified.add("species_volumetric_reactions")
     for field, key in (("density_kg_m3", "density_constant"), ("viscosity_pa_s", "viscosity_constant")):
@@ -133,12 +136,13 @@ def _keys(spec, receipt, check):
                         if stage.get("mode") == "transient" for row in stage["batches"])):
             verified.add("energy_viscous_heating")
     suth = spec.get("fluid", {}).get("sutherland") or {}
-    if obs.get("viscosity_law") == "sutherland" and all(
+    if (obs.get("viscosity_law") == "sutherland"
+            and obs.get("sutherland.option") == suth.get("option", "three-coefficient-method") and all(
         _matches(obs.get("sutherland." + name), suth.get(field))
         for name, field in (("reference_temperature", "reference_temperature_k"),
                             ("reference_viscosity", "reference_viscosity_pa_s"),
                             ("effective_temperature", "effective_temperature_k"))
-    ):
+    )):
         verified.add("viscosity_sutherland")
     boundary_checks = {}
     fields = {"velocity-inlet": "velocity_m_s", "mass-flow-inlet": "mass_flow_kg_s",
@@ -176,30 +180,11 @@ def _keys(spec, receipt, check):
                 obs.get(zone + ".shear") == "Specified Shear" and all(
                     _matches(obs.get(f"{zone}.shear_stress_{i}"), v) for i, v in enumerate(stress)))
     verified.update(key for key, matches in boundary_checks.items() if all(matches))
-    for name, config in spec.get("measurements", {}).items():
-        value = methods.get("measurements", {}).get(name)
-        if type(value) not in (int, float) or not math.isfinite(value):
-            continue
-        report = obs.get(config["kind"] + "_reports", {}).get(name, {})
-        zones = sorted(report.get("zones", []))
-        group = spec.get("resolved_entity_groups", {}).get(config.get("entity_group"), {})
-        if zones and zones == sorted(group.get("zones", [])) == sorted(config.get("zones", [])):
-            verified.add("entity_selector_freeze")
-        if (check["verdict"] != "FAIL" and config["kind"] == "force" and zones and zones == sorted(config.get("zones", []))
-                and config["quantity"] in ("drag_coefficient", "lift_coefficient")
-                and report.get("quantity") == config["quantity"] and report.get("scaled") is True
-                and obs.get("reference_values")):
-            verified.add("measurement_force_coefficient")
-        if check["verdict"] != "FAIL" and config["kind"] in ("surface", "volume") and zones:
-            from omp_platform.tx.measurements import measurement_contract
-            expected, unit = measurement_contract(config)
-            if ((config["kind"] != "volume" or methods.get("fresh_solver_reload") is True)
-                    and zones == sorted(config.get("zones", [])) and all(report.get(k) == v for k, v in expected.items())
-                    and methods.get("measurement_units", {}).get(name, unit if config["kind"] == "surface" else None) == unit):
-                verified.add("measurement_" + config["kind"])
-    for name, expr in spec.get("named_expressions", {}).items():
-        if obs.get("named_expression." + name) == expr["definition"]:
-            verified.add("named_expression_readback")
+    verified.update(_measurement_keys(spec, obs, methods, check))
+    expressions = spec.get("named_expressions") or {}
+    if expressions and all(obs.get("named_expression." + name) == expr["definition"]
+                           for name, expr in expressions.items()):
+        verified.add("named_expression_readback")
     for stage in spec["solution"]["stages"]:
         for role, update in stage.get("boundary_updates", {}).items():
             for field, meta in update.get("expressions", {}).items():
@@ -230,6 +215,79 @@ def _keys(spec, receipt, check):
     return sorted(verified & allowed)
 
 
+def _vector_matches(actual, expected, size):
+    return (isinstance(actual, (tuple, list)) and isinstance(expected, (tuple, list))
+            and len(actual) == len(expected) == size
+            and all(_matches(a,b) for a,b in zip(actual,expected,strict=True)))
+
+
+def _measurement_keys(spec, obs, methods, check):
+    """Require every requested report of a given kind, including the declared unit."""
+    from omp_platform.tx.measurements import COEFFICIENT_QUANTITIES, measurement_contract, measurement_report_matches
+
+    results = {}
+    for name, config in spec.get("measurements", {}).items():
+        kind = config["kind"]
+        report = obs.get(kind + "_reports", {}).get(name, {})
+        zones = sorted(report.get("zones", []))
+        value = methods.get("measurements", {}).get(name)
+        _, unit = measurement_contract(config)
+        valid = (measurement_report_matches(config, report)
+                 and type(value) in (int, float) and math.isfinite(value)
+                 and methods.get("measurement_units", {}).get(name) == unit)
+        if config.get("entity_group"):
+            group = spec.get("resolved_entity_groups", {}).get(config["entity_group"], {})
+            results.setdefault("entity_selector_freeze", []).append(valid and zones == sorted(group.get("zones", [])))
+        if kind == "volume":
+            valid = valid and methods.get("fresh_solver_reload") is True
+        if kind == "force":
+            if config["quantity"] not in COEFFICIENT_QUANTITIES:
+                continue
+            moment = config["quantity"] == "moment_coefficient"
+            refs = spec.get("reference_values") or {}
+            required = {"area_m2", "density_kg_m3", "velocity_m_s"}
+            if moment:
+                required.add("length_m")
+            observed_refs = obs.get("reference_values") or {}
+            valid = (valid and report.get("scaled") is True and required <= refs.keys()
+                     and all(_matches(observed_refs.get(k), v) for k,v in refs.items() if v is not None)
+                     and all(refs[k] is not None for k in required))
+            kind = "force_coefficient"
+        results.setdefault("measurement_" + kind, []).append(valid and check["verdict"] != "FAIL")
+    return {key for key,rows in results.items() if all(rows)}
+
+
+def region_model_checks(spec, obs):
+    """One good cell zone cannot qualify other zones with missing or changed settings."""
+    dim = spec.get("source", {}).get("dimension")
+    outcomes = {}
+    seen = set()
+    for role, region in spec["regions"].items():
+        if region.get("mrf") is None and region.get("porous") is None:
+            continue
+        zone = spec["region_bindings"][role]
+        if not zone or zone in seen or region["kind"] != "fluid":
+            raise ValueError("invalid_region_model_binding")
+        seen.add(zone)
+        if (cfg := region.get("mrf")) is not None:
+            prefix = zone + ".mrf."
+            omega = obs.get(prefix+"omega_rad_s")
+            matched = (type(dim) is int and dim == 3 and spec["physics"].get("time_mode") == "steady"
+                       and obs.get(prefix+"enable") is True
+                       and _matches(omega, cfg["omega_rad_s"])
+                       and omega != 0 and math.isclose(omega, cfg["omega_rad_s"], rel_tol=1.e-8)
+                       and all(_vector_matches(obs.get(prefix+k), cfg[k], 3) for k in ("axis","origin_m")))
+            outcomes.setdefault("regional_mrf", []).append(matched)
+        if (cfg := region.get("porous")) is not None:
+            prefix = zone + ".porous."
+            matched = (type(dim) is int and dim in (2,3) and obs.get(prefix+"enable") is True
+                       and (cfg.get("laminar_zone") is None or obs.get(prefix+"laminar") is cfg["laminar_zone"])
+                       and all(_vector_matches(obs.get(prefix+k), cfg[k], dim)
+                               for k in ("viscous_resistance_1_m2","inertial_resistance_1_m")))
+            outcomes.setdefault("regional_porous", []).append(matched)
+    return {key:all(rows) for key,rows in outcomes.items()}
+
+
 def _regional_keys(spec, obs, check):
     """Match each regional feature to a readback from the independently assessed run."""
     keys = set()
@@ -245,13 +303,7 @@ def _regional_keys(spec, obs, check):
         keys.add("regional_periodic")
     if check["verdict"] == _COMPLETE and spec.get("closed_sections"):
         keys.add("closed_section_audit")
-    for role, region in spec["regions"].items():
-        zone = spec["region_bindings"][role]
-        if region.get("porous") and obs.get(zone + ".porous.enable") is True:
-            keys.add("regional_porous")
-        if (region.get("mrf") and obs.get(zone + ".mrf.enable") is True
-                and _matches(obs.get(zone + ".mrf.omega_rad_s"), region["mrf"]["omega_rad_s"])):
-            keys.add("regional_mrf")
+    keys.update(key for key, matched in region_model_checks(spec, obs).items() if matched)
     for name, mat in spec["materials"].items():
         if mat["kind"] != "fluid":
             continue

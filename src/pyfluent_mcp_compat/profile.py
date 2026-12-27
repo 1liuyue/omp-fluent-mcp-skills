@@ -472,6 +472,7 @@ def capability_matrix(lock: Path, *, dimension: int, mode: str, backend_status: 
                      "last_tested_version": client if verified else None})
         if include_capabilities and operation in READBACKS and verified:
             rows[-1].update(case_verdict=row.get('case_verdict'), flux_verdict=row.get('flux_verdict'),
+                            tx_id=row.get('tx_id'), receipt_sha256=row.get('receipt_sha256'),
                             dimension=dimension, mode=mode)
     return {"profile_sha256": check.get('profile_sha256'), "profile_status": reason,
             "build_id": check['build_id'], "product_version": check.get('product_version', '24.2.0'),
