@@ -3,10 +3,76 @@ import math
 from unittest import TestCase
 from unittest.mock import patch
 
-from omp_platform.post.network_flow import _compare, _responses, _window, network_flow_study
+from omp_platform.meshing.feedback import prism_adjustment
+from omp_platform.post.network_flow import (
+    _check_wall_coverage, _compare, _responses, _verify_terminal, _window, network_flow_study,
+)
 
 
 class NetworkFlows(TestCase):
+    def test_record_real_mass_failure_without_qualifying_or_accepting_bad_evidence(self):
+        metric = dict(metric="mass_balance_rel_err", observed=.002, tolerance=.001, verdict="FAIL")
+        balance = dict(overall_verdict="FAIL", matrix=[metric])
+        check = dict(verdict="FAIL", reason="no_monitored_convergence", balance=balance,
+                     ports={"out": dict(matches=True)}, stages=[dict(limiter="iteration_limit")])
+        stage = dict(stop="iteration_limit", completed=60)
+        self.assertFalse(_verify_terminal(check, stage, 60, .002, .001))
+        for change in (dict(reason="batch_replay_mismatch"), dict(verdict="UNKNOWN"),
+                       dict(ports={"out": dict(matches=False)}), dict(stages=[dict(limiter="other")])):
+            with self.assertRaises(ValueError):
+                _verify_terminal(dict(check, **change), stage, 60, .002, .001)
+        for limits in ((70, .002, .001), (60, .002, .003), (60, .0001, .001), (60, .003, .001)):
+            with self.assertRaises(ValueError):
+                _verify_terminal(check, stage, *limits)
+        for change in (dict(observed=math.nan), dict(metric="energy"), dict(verdict="UNKNOWN")):
+            bad = dict(balance, matrix=[dict(metric, **change)])
+            with self.assertRaises(ValueError):
+                _verify_terminal(dict(check, balance=bad), stage, 60, .002, .001)
+
+    def stack(self):
+        columns = dict(coverage=1., traced_columns=8, wall_triangles=8, layers=3,
+                       traced_prisms=24, growth=dict(max=1.2))
+        mesh = dict(mesh_sha256="a"*64, cells=40, tets=16, wall_faces=8, prism_columns=columns,
+                    first_height_m=1.e-4, total_depth_m=3.64e-4, layers=3)
+        state = dict(mesh_sha256=mesh["mesh_sha256"], cells=40, stop="converged", blockers=["wall_resolution"],
+                     outlet_backflow_kg_s={"out": 0.}, y_plus=dict(p95=3.))
+        return mesh, state
+
+    def test_correspondence_of_mesh_wall_and_field_is_mandatory(self):
+        mesh, _ = self.stack()
+        audit = dict(total_count=8, finite_count=8, non_finite_count=0)
+        _check_wall_coverage(mesh, audit)
+        for change in [dict(total_count=7), dict(finite_count=7), dict(non_finite_count=1)]:
+            with self.assertRaisesRegex(ValueError, "coverage"):
+                _check_wall_coverage(mesh, dict(audit, **change))
+        mesh["prism_columns"]["traced_columns"] = 7
+        with self.assertRaisesRegex(ValueError, "coverage"):
+            _check_wall_coverage(mesh, audit)
+
+    def test_refinement_keeps_stack_depth_growth_and_budget(self):
+        mesh, state = self.stack()
+        result = prism_adjustment(mesh, state, 6, 64)
+        self.assertEqual(result["decision"], "refine")
+        self.assertEqual(result["layers"], 5)
+        self.assertEqual(result["estimated_cells_fixed_core"], 56)
+        self.assertLessEqual(result["growth"], 1.2)
+        self.assertEqual(result["first_height_m"], 5.e-5)
+        total = result["first_height_m"] * sum(result["growth"]**i for i in range(result["layers"]))
+        self.assertAlmostEqual(total, mesh["total_depth_m"], places=14)
+        for limits in ((4, 64), (6, 55)):
+            self.assertEqual(prism_adjustment(mesh, state, *limits)["status"], "blocked")
+        state.update(y_plus=dict(p95=.9), blockers=[])
+        self.assertEqual(prism_adjustment(mesh, state, 6, 64)["decision"], "hold")
+
+    def test_steady_limit_reverse_flow_or_mismatched_wall_never_advises(self):
+        mesh, state = self.stack()
+        for change in [dict(stop="iteration_limit"), dict(outlet_backflow_kg_s={"out": .03}),
+                       dict(blockers=["mass_imbalance"]), dict(outlet_backflow_kg_s={})]:
+            self.assertEqual(prism_adjustment(mesh, dict(state, **change), 6, 64)["status"], "blocked")
+        for change in [dict(mesh_sha256="x"), dict(y_plus=dict(p95=math.nan))]:
+            with self.assertRaises(ValueError):
+                prism_adjustment(mesh, dict(state, **change), 6, 64)
+
     def rows(self, values=(101.6, 100.4, 100.1), scatter=.001):
         return [dict(terminal={"dp": v}, window=dict(ranges={"dp": scatter}),
                      requested_cores=4, blockers=[]) for v in values]

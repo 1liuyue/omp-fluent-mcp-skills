@@ -25,6 +25,61 @@ def layer_advice(values, *, target, first_height_m=None, min_factor=.5):
     return result
 
 
+def prism_adjustment(mesh, observation, max_layers, max_cells):
+    """Read-only proposal for an audited stack. Preserve depth without increasing growth."""
+    if (type(max_layers) is not int or not 1 <= max_layers <= 100
+            or type(max_cells) is not int or max_cells < 1):
+        raise ValueError("invalid_layer_budget")
+    columns = mesh["prism_columns"]
+    n = mesh["layers"]
+    walls = mesh["wall_faces"]
+    if (observation["mesh_sha256"] != mesh["mesh_sha256"] or observation["cells"] != mesh["cells"]
+            or columns["coverage"] != 1. or columns["traced_columns"] != walls
+            or columns["layers"] != n or columns["traced_prisms"] != n * walls
+            or mesh["cells"] != mesh["tets"] + n * walls):
+        raise ValueError("unmatched_layer_and_solution")
+    if observation["stop"] != "converged" or set(observation["blockers"]) - {"wall_resolution", "flow_warnings"}:
+        return dict(status="blocked", reason="unqualified_steady_state")
+    backflow = observation["outlet_backflow_kg_s"]
+    if not backflow or any(type(x) not in (int, float) or x != 0. for x in backflow.values()):
+        return dict(status="blocked", reason="outlet_backflow_or_missing_evidence")
+    first, depth = mesh["first_height_m"], mesh["total_depth_m"]
+    p95 = observation["y_plus"]["p95"]
+    if any(type(x) not in (int, float) or not math.isfinite(x) or x <= 0. for x in (first, depth, p95)):
+        raise ValueError("invalid_spacing_or_yplus")
+    if not columns["growth"] or n < 2:
+        return dict(status="blocked", reason="growth_not_measured")
+    upper = columns["growth"]["max"]
+    if type(upper) not in (int, float) or not math.isfinite(upper) or not 1 < upper <= 2.00002:
+        raise ValueError("invalid_measured_growth")
+    upper = min(2., upper)
+    target = first * min(1., max(.5, 1. / p95))
+    common = dict(status="advisory", total_depth_m=depth, first_height_m=target,
+                  target_p95=1., warnings=observation["blockers"], requires_new_run=target < first)
+    if target == first:
+        return dict(**common, decision="hold", layers=n, measured_growth_max=upper)
+    # The core is held fixed only for budgeting. Remeshing requires a fresh cell and quality audit.
+    for count in range(n, max_layers+1):
+        estimate = mesh["tets"] + walls * count
+        if estimate > max_cells or target * count >= depth:
+            break
+        def thickness(growth):
+            return target * sum(growth**k for k in range(count))
+        if thickness(upper) < depth:
+            continue
+        lo, hi = 1., upper
+        for _ in range(60):
+            mid = (lo+hi)/2
+            if thickness(mid) > depth:
+                hi = mid
+            else:
+                lo = mid
+        if lo > 1. and math.isclose(thickness(lo), depth, rel_tol=1e-12):
+            return dict(**common, decision="refine", layers=count, growth=lo,
+                        estimated_cells_fixed_core=estimate, requires_mesh_audit=True)
+    return dict(status="blocked", reason="no_depth_preserving_stack_in_budget")
+
+
 def design_boundary_layer(*, length_m, density_kg_m3, viscosity_pa_s, velocity_m_s, target_yplus,
                           gap_m, growth, outer_height_m, max_layers):
     scales = operating_scales(velocity_m_s,length_m,density_kg_m3,viscosity_pa_s,target_yplus=target_yplus)

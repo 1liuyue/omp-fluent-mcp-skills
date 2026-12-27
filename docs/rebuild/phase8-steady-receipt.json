@@ -82,6 +82,93 @@
       ]
     },
     {
+      "mesh_run": "grid-b1",
+      "native_sha256": "574571a2ce96903c9dae8f92e1ae3eebfa0de08b221545d64a7cb579b74aa057",
+      "diagnostic_sha256": "8bdffc9cb72287e87f75fe5ee1e5cde11f5f518445c50bad50007d59f3025e58",
+      "run_id": "grid-b1",
+      "snapshot_sha256": "3f4dc95fb70c0f80946db65a90a7df65c12fada53bc016ab4aca824db37bb137",
+      "job_id": "job-b19e80b4f1657c4ac727",
+      "approval_method": "oob-cli",
+      "receipt_sha256": "75bdee95464c5e76336c607b9d2ee77250cb2dac48ab5f9b3bd91516a1f7d446",
+      "mesh_sha256": "ab07d84530d183a51c47c36f398add2530c6065f89bba048668496898fcfc213",
+      "cas_sha256": "5f068036df4e04bd6e9401b511b6d44dd0b0d3d2574235f8f9fb2c932fe064c3",
+      "dat_sha256": "81b46ccff7b3ba64f5eed2f90c51a48ada82a6fd272885d56b77d769bb28f2c4",
+      "requested_cores": 4,
+      "cells": 181141,
+      "blockers": [
+        "steady_iteration_limit",
+        "mass_imbalance",
+        "flow_warnings"
+      ],
+      "stop": "iteration_limit",
+      "iterations": 800,
+      "residuals": {
+        "continuity": 0.10456,
+        "x-velocity": 0.00026293,
+        "y-velocity": 0.00037061,
+        "z-velocity": 0.00028221,
+        "k": 0.0051029,
+        "omega": 0.00011282
+      },
+      "window": {
+        "iterations": 50,
+        "samples": 6,
+        "ranges": {
+          "drop_pa:feed0:exit0": 57.81197424411096,
+          "drop_pa:feed0:exit1": 57.81197424411096,
+          "drop_pa:feed0:exit2": 57.81197424411096,
+          "drop_pa:feed1:exit0": 52.78876183957942,
+          "drop_pa:feed1:exit1": 52.78876183957942,
+          "drop_pa:feed1:exit2": 52.78876183957942,
+          "discharge_kg_s:exit0": 0.00831942338437458,
+          "split:exit0": 0.01005604889534395,
+          "discharge_kg_s:exit1": 0.0169095058092259,
+          "split:exit1": 0.023651925888003245,
+          "discharge_kg_s:exit2": 0.01527494844446009,
+          "split:exit2": 0.01889406128913529
+        }
+      },
+      "terminal": {
+        "drop_pa:feed0:exit0": 340.0729189007035,
+        "drop_pa:feed0:exit1": 340.0729189007035,
+        "drop_pa:feed0:exit2": 340.0729189007035,
+        "drop_pa:feed1:exit0": 412.0997446520094,
+        "drop_pa:feed1:exit1": 412.0997446520094,
+        "drop_pa:feed1:exit2": 412.0997446520094,
+        "discharge_kg_s:exit0": 0.2000599647720828,
+        "split:exit0": 0.26788538830153963,
+        "discharge_kg_s:exit1": 0.1986043596961415,
+        "split:exit1": 0.2659362960309974,
+        "discharge_kg_s:exit2": 0.3481474596328534,
+        "split:exit2": 0.46617831566746293
+      },
+      "relative_imbalance": 0.001179262598750424,
+      "y_plus": {
+        "min": 0.01636729174265198,
+        "median": 0.19461491453981655,
+        "p95": 0.37318220714634553,
+        "max": 1.0476009843718492,
+        "mean": 0.21343817005210816
+      },
+      "reversal_warnings": 1,
+      "outlet_backflow_kg_s": {
+        "exit0": 0.0,
+        "exit1": 0.0,
+        "exit2": 0.0
+      },
+      "failed_balance_check": {
+        "metric": "mass_balance_rel_err",
+        "observed": 0.001179262598750424,
+        "tolerance": 0.001,
+        "verdict": "FAIL"
+      },
+      "last_reasons": [
+        "residuals",
+        "conservation",
+        "unstable_observables"
+      ]
+    },
+    {
       "mesh_run": "grid-c0",
       "native_sha256": "def8981dcdce5225b9f6c7e9cd1a548eefb27c9c3eb3ff41f0a66edf97fe19fd",
       "diagnostic_sha256": "e9c4bcccc2a87ec2bcace1ad796598b61a30632387922806e188cd5a5f0bbc4a",

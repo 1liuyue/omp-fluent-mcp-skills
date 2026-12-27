@@ -52,6 +52,38 @@ def _window(stage, policy, conditions):
     return samples[0], dict(iterations=span, samples=len(rows), ranges=extents)
 
 
+def _check_wall_coverage(mesh, audit):
+    counts = (mesh["wall_faces"], mesh["prism_columns"]["wall_triangles"],
+              mesh["prism_columns"]["traced_columns"], audit["total_count"], audit["finite_count"])
+    if (any(type(n) is not int or n <= 0 for n in counts) or len(set(counts)) != 1
+            or audit["non_finite_count"] != 0 or mesh["prism_columns"]["coverage"] != 1.):
+        raise ValueError("inconsistent_mesh_and_wall_field_coverage")
+
+
+def _verify_terminal(check, stage, iterations, imbalance, tolerance):
+    """Allow a failed mass check only as a fully replayed iteration-limit diagnostic."""
+    ready = check["verdict"] == _COMPLETE
+    balance = check["balance"]
+    failed = balance["overall_verdict"] == Verdict.FAIL.value
+    if not ready and not (check["verdict"] == (Verdict.FAIL.value if failed else _UNKNOWN)
+                          and check.get("reason") == "no_monitored_convergence"
+                          and stage["stop"] == "iteration_limit" and stage["completed"] == iterations
+                          and check["stages"][0]["limiter"] == "iteration_limit"):
+        raise ValueError("unverified_steady_solution")
+    if failed:
+        metric, = balance["matrix"]
+        if (ready or metric["metric"] != "mass_balance_rel_err" or metric["verdict"] != Verdict.FAIL.value
+                or not is_finite_number(metric["observed"]) or not is_finite_number(metric["tolerance"])
+                or metric["tolerance"] != tolerance or not imbalance > tolerance > 0
+                or not math.isclose(metric["observed"], imbalance, rel_tol=1.e-10, abs_tol=1.e-14)):
+            raise ValueError("inconsistent_failed_mass_check")
+    elif balance["overall_verdict"] != _COMPLETE:
+        raise ValueError("unverified_mass_check")
+    if not check["ports"] or not all(p["matches"] is True for p in check["ports"].values()):
+        raise ValueError("unverified_port_integrals")
+    return ready
+
+
 def _observe(level, solved, *, include_series=False):
     (settings, _), mesh = level
     run, store, anchor, receipt, source, job, method = _load(solved)
@@ -66,20 +98,14 @@ def _observe(level, solved, *, include_series=False):
     cfg, = spec["solution"]["stages"]
     stage, = receipt["stages"]
     check = evidence_check(store, spec)
-    ready = check["verdict"] == _COMPLETE
     if (not cfg.get("monitor") or not stage["batches"] or type(spec["resource_limits"]["max_cores"]) is not int
             or spec["resource_limits"]["max_cores"] < 1):
         raise ValueError("missing_control_evidence")
-    if not ready and not (check["verdict"] == _UNKNOWN and check.get("reason") == "no_monitored_convergence"
-                          and stage["stop"] == "iteration_limit" and stage["completed"] == cfg["iterations"]):
-        raise ValueError("unverified_steady_solution")
-    if (check["balance"]["overall_verdict"] != _COMPLETE or not check["ports"]
-            or not all(p["matches"] is True for p in check["ports"].values())):
-        raise ValueError("unverified_port_integrals")
-    verify_steady_reload(Convergence.from_spec(spec, 0), stage, receipt["fluxes"],
-                         receipt["methods"].get("measurements"))
     conditions = {spec["bindings"][r]["zone"]: bc for r, bc in spec["boundaries"].items()}
     values, imbalance = _responses(conditions, receipt["fluxes"])
+    ready = _verify_terminal(check, stage, cfg["iterations"], imbalance, spec["tolerances"]["mass_balance_rel_tol"])
+    verify_steady_reload(Convergence.from_spec(spec, 0), stage, receipt["fluxes"],
+                         receipt["methods"].get("measurements"))
     last, window = _window(stage, cfg["monitor"], conditions)
     if any(not math.isclose(values[k], v, rel_tol=1e-7, abs_tol=1e-10) for k,v in last.items()):
         raise ValueError("changed_terminal_port_response")
@@ -88,6 +114,7 @@ def _observe(level, solved, *, include_series=False):
     stats = wall["audit"]["summary"]
     if not stats or wall["status"] == "blocked":
         raise ValueError("unverified_wall_field")
+    _check_wall_coverage(mesh, wall["audit"])
     flags = []
     if not ready or stage["stop"] != "converged":
         flags.append("steady_iteration_limit")
@@ -97,8 +124,6 @@ def _observe(level, solved, *, include_series=False):
         flags.append("mass_imbalance")
     if stage["pathology"]:
         flags.append("flow_warnings")
-    if mesh["prism_columns"]["coverage"] != 1.:
-        flags.append("incomplete_layer_coverage")
     result = dict(run_id=run.name, snapshot_sha256=anchor["snapshot_file_sha256"], job_id=job["job_id"],
                 approval_method=method, receipt_sha256=source["receipt_sha256"], mesh_sha256=src["sha256"],
                 cas_sha256=receipt["cas_sha256"], dat_sha256=receipt["dat_sha256"],
@@ -108,6 +133,8 @@ def _observe(level, solved, *, include_series=False):
                 relative_imbalance=imbalance, y_plus=stats, reversal_warnings=sum(
                     "reversed_flow" in issue for issue in stage["pathology"]),
                 outlet_backflow_kg_s={z: check["ports"][z]["incoming_kg_s"] for z in port_zones(conditions)[1]})
+    if check["balance"]["overall_verdict"] == Verdict.FAIL.value:
+        result["failed_balance_check"] = check["balance"]["matrix"][0]
     if include_series:
         monitor = cfg["monitor"]
         result["series"] = dict(step_sha256=level[0][1]["step_sha256"], wall_zone=wall["zone"],
@@ -168,12 +195,16 @@ def _compare(rows, ratios):
                 asymptotic_band=[.95, 1.05], max_iteration_fraction=.25)
 
 
-def network_seed(run, native, solution=None, *, include_series=False):
+def network_seed(run, native, solution=None, *, include_series=False, layer_budget=None):
     """Inspect one terminal state, including a completed but unconverged initialization."""
     level = _network_level(run, Path(native))
     result = _observe(level, run if solution is None else solution, include_series=include_series)
-    return dict(scope="steady_network_terminal_diagnostic", grid_independence=_UNKNOWN,
-                mesh=level[1], observation=result)
+    report = dict(scope="steady_network_terminal_diagnostic", grid_independence=_UNKNOWN,
+                  mesh=level[1], observation=result)
+    if layer_budget is not None:
+        from ..meshing.feedback import prism_adjustment
+        report["layer_advice"] = prism_adjustment(level[1], result, *layer_budget)
+    return report
 
 
 def network_flow_study(runs, native, solutions):

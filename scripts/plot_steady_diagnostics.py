@@ -32,6 +32,8 @@ def validate(data):
         raise ValueError("wrong_terminal_diagnostic")
     y = series["y_plus"]
     if (not y or type(series["face_count"]) is not int or len(y) != series["face_count"]
+            or len(y) != data["mesh"]["wall_faces"]
+            or len(y) != data["mesh"]["prism_columns"]["traced_columns"]
             or any(type(v) not in (int, float) or not math.isfinite(v) or v < 0 for v in y)):
         raise ValueError("invalid_wall_samples")
     stats = dict(min=min(y), max=max(y), median=np.median(y), mean=np.mean(y), p95=np.percentile(y, 95))
