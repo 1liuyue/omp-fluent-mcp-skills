@@ -61,11 +61,19 @@ def _node_field(polygons, values):
     return mesh, nodes, float(sigma)
 
 
-def _sample(mesh, nodes, sigma, bounds):
+def _sample(mesh, nodes, sigma, bounds, window=None):
     from matplotlib.tri import LinearTriInterpolator
 
     lo = np.array([mesh.x.min(), mesh.y.min()])
     hi = np.array([mesh.x.max(), mesh.y.max()])
+    if window is not None:
+        if sigma:
+            raise ValueError('Cannot refilter a cropped field')
+        x0, x1, y0, y1 = window
+        lo = np.maximum(lo, [x0, y0])
+        hi = np.minimum(hi, [x1, y1])
+        if not np.isfinite([lo, hi]).all() or np.any(hi <= lo):
+            raise ValueError('Invalid field detail window')
     span = hi - lo
     # Keep enough samples across thin ducts for the magnified panels.
     resolution = np.clip(3 * np.sqrt(len(mesh.triangles) * span.max() / span.min()), 1024, 2048)
@@ -84,7 +92,7 @@ def _sample(mesh, nodes, sigma, bounds):
 
 
 class _PlaneField:
-    """Reuse the same scalar samples for the overview and any detail views."""
+    """Use one reconstruction and one physical smoothing scale across views."""
 
     def __init__(self, polygons, values, mode):
         self.polygons = polygons
@@ -104,20 +112,29 @@ class _PlaneField:
     def prepare(self, sigma, unit):
         if self.mesh is None:
             return dict(method='cell_constant', raw_range=self.bounds, display_range=self.bounds)
+        self.sigma = sigma
         self.samples, self.extent = _sample(self.mesh, self.nodes, sigma, self.bounds)
         displayed = [float(self.samples.min()), float(self.samples.max())]
         return dict(method='angle_weighted_linear', raw_range=self.bounds, display_range=displayed,
                     gaussian_sigma=sigma, coordinate_unit=unit, grid_shape=list(self.samples.shape))
 
-    def draw(self, ax, cmap, lo, hi):
+    def draw(self, ax, cmap, lo, hi, *, window=None, detail_record=None):
         if self.samples is not None:
             from matplotlib import colormaps, colors
 
             palette = colormaps[cmap]
             continuous = colors.LinearSegmentedColormap.from_list(cmap, palette(np.linspace(0, 1, palette.N)),
                                                                   N=1024)
-            return ax.imshow(self.samples, origin='lower', extent=self.extent, cmap=continuous, vmin=lo, vmax=hi,
-                             interpolation='nearest' if np.ma.is_masked(self.samples) else 'bilinear',
+            samples, extent = self.samples, self.extent
+            if window is not None and not self.sigma:
+                # Sample the original triangles at zoom resolution. Interpolating a coarse
+                # raster would either pixelate the detail or smear values through holes.
+                samples, extent = _sample(self.mesh, self.nodes, 0., self.bounds, window)
+                if detail_record is not None:
+                    detail_record.update(grid_shape=list(samples.shape), extent=list(map(float, extent)),
+                                         display_range=[float(samples.min()), float(samples.max())])
+            return ax.imshow(samples, origin='lower', extent=extent, cmap=continuous, vmin=lo, vmax=hi,
+                             interpolation='nearest' if np.ma.is_masked(samples) else 'bilinear',
                              interpolation_stage='data')
         from matplotlib.collections import PolyCollection
 

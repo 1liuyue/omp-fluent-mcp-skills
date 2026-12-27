@@ -12,7 +12,8 @@
   "pbns_sst_sutherland": {
     "verdict": "EVIDENCE-COMPLETE",
     "reloaded": true,
-    "iterations": 300,
+    "iteration_limit": 300,
+    "iterations": 248,
     "mass_balance_rel_err": 1.3641730139449914e-07,
     "cd_airfoil": 0.02478145740415267,
     "cl_airfoil": 0.2551217914862358,

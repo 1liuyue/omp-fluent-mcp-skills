@@ -4,6 +4,8 @@
 
 **Fluent 24.2 SP0 的压力基 Coupled 复测为 `EVIDENCE-COMPLETE`。100 个瞬态步全部收敛，逐步能量差在两种焓参考下均小于 10 W。** 原密度基瞬态结果保留 `FAIL`，第 5–17 和 86–100 步共 28 步超限。三维密度基稳态另行复测通过。所有结论限于本机操作与数值证据，未签发 `Physical PASS`。
 
+同名图按目录区分。下载时保留 `coupled`（压力基复测）或 `assets`（密度基历史诊断）前缀。四时刻视图与终态视图的色标范围分别确定，密度梯度使用平方根色阶。跨方案比较需按刻度读值或从原始场用共用范围重绘。能量差共轴图中原生焓参考曲线靠近零，峰值请读下表。
+
 ## 通过守恒审计的压力基复测
 
 [冻结规格](spec_coupled.json) · [实机回执摘要](coupled-verification.json) · [逐步数据](coupled/time-history.csv) · [三组能量差对照 PDF](coupled/pressure-history.pdf)

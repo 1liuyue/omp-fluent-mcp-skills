@@ -33,7 +33,13 @@
 | [**08 · External Compressible Flow**](aero-compressible-transient/08-external-compressible-flow/README.md) | `external_compressible_flow` | 官方 ONERA M6 机翼与独立的 NACA 0012 二维网格 | 三维 PMDB 导入、458,937 单元、四核建场与双核续算，独立复核远场相消后达到 `EVIDENCE-COMPLETE`。二维 PBNS + SST 的 $C_d=0.02478$，$C_l=0.25511$，整案 `EVIDENCE-COMPLETE`。DBNS + SA + FMG 冷重载成功，质量误差 3.60%，通量审计 `FAIL` | 远场、Sutherland 黏度、壁面压力系数 |
 | [**09 · Transient Compressible Nozzle**](aero-compressible-transient/09-transient-compressible-nozzle/README.md) | `transient_compressible_nozzle_workflow` | 官方 `nozzle.dsco`，v2 | 16,088 个单元。压力基 Coupled 复测 100 步全部收敛，统一焓参考后最大 3.297 W，`EVIDENCE-COMPLETE`。原密度基瞬态峰值 16.055 W，保留 `FAIL` | 独立密度基稳态、正弦背压、喉部和出口时序、四时刻激波诊断、能量差对照 |
 
-07 和 08 的新运行将升阻力系数列入联合收敛监控。原始运行缺少该证据，整案仍为 `UNKNOWN`。各案例中原有的对照图、误差和迭代次数均对应各自的历史运行。
+07 和 08 的联合收敛结论来自后续监控复测。历史运行缺少相同的监控证据，不能用复测状态替代原图对应的状态。08 密度基方案和 09 密度基瞬态仍保留各自的失败记录。
+
+## 使用和清理归档
+
+- 公开目录保留说明、冻结规格、数据和历史图。图件复审覆盖 9 个案例的 21 张 PNG 与 8 份配套 PDF。使用前请读各案例勘误，尤其是 04 转化率、07 对称面、08 弦向坐标及 09 两套焓参考。独立投稿图的要求见[选图与数据核验](../skills/journal-figure/references/data.md)。
+- `--offline` 检查两类 demo 的图片链接、印刷分辨率和可见内容，并对有摘要的外流与瞬态资产复核 SHA-256。像素检查不能证明物理结论。只有本机归档完整时才使用 `--verify-existing` 重放实算记录。
+- 清理本地缓存先用 `omp-fluent cleanup-run <run_dir> --keep-latest 1` 预览。核对实算已完成、终解成对且可验证，并检查跨目录续算引用。研究统计窗、耐久性分段、瞬态时刻场和恢复点可能依赖旧检查点。保留这些证据，确认候选集合后再对对应 Run 使用 `--apply`。清理后重新执行 `--verify-existing`。
 
 ---
 

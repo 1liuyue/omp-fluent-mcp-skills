@@ -28,15 +28,19 @@ def extract_wall_cp_profile(
     span_axis: int | None = None,
     span_target_m: float | None = None,
     span_tol_m: float | None = None,
+    chord_bounds_m: tuple[float, float] | None = None,
 ) -> dict[str, Any]:
     """Extract sorted dimensionless chord Cp(x/c) along one or more wall zones.
 
     Uses adjacent cell-center `SV_P` (no approximate interpolation) and exact wall
     face centroids. For 3D wings, pass `span_axis`, `span_target_m`, and `span_tol_m`
-    to isolate a spanwise station.
+    to isolate a spanwise station. Supply the physical leading and trailing coordinates
+    for geometric x/c. Otherwise the coordinate spans only the sampled face centres.
     """
     if not wall_zones:
         raise ValueError("wall_zones must be non-empty")
+    if not math.isfinite(p_inf_pa):
+        raise ValueError("p_inf_pa must be finite")
     if not math.isfinite(q_inf_pa) or q_inf_pa <= 0.0:
         raise ValueError("q_inf_pa must be positive and finite")
     if not math.isfinite(p_inf_pa):
@@ -58,7 +62,8 @@ def extract_wall_cp_profile(
     if span_axis is not None:
         if span_axis not in range(dim) or span_axis in (chord_axis, normal_axis):
             raise ValueError(f"invalid span_axis={span_axis} for dim={dim}")
-        if span_target_m is None or span_tol_m is None or span_tol_m <= 0:
+        if (span_target_m is None or span_tol_m is None or not math.isfinite(span_target_m)
+                or not math.isfinite(span_tol_m) or span_tol_m <= 0):
             raise ValueError("span_axis requires span_target_m and positive span_tol_m")
 
     coords_list = []
@@ -77,7 +82,7 @@ def extract_wall_cp_profile(
                 continue
             c0 = int(owners[idx])
             if c0 < 0 or c0 >= len(p_cell):
-                continue
+                raise ValueError(f"missing_pressure_owner:{zname}:{idx}")
             p_val = float(p_cell[c0])
             if not math.isfinite(p_val):
                 raise ValueError(f"non_finite_pressure_at_face:{zname}:{idx}")
@@ -92,6 +97,11 @@ def extract_wall_cp_profile(
     cp_arr = np.asarray(cp_list, dtype=float)
     x_raw = coords[:, chord_axis]
     x_min, x_max = float(x_raw.min()), float(x_raw.max())
+    if chord_bounds_m is not None:
+        start, end = map(float, chord_bounds_m)
+        if not math.isfinite(start) or not math.isfinite(end) or not start <= x_min <= x_max <= end:
+            raise ValueError("chord_bounds_m do not enclose wall samples")
+        x_min, x_max = start, end
     chord = x_max - x_min
     if chord <= 0.0 or not math.isfinite(chord):
         raise ValueError("degenerate_zero_chord_span")
@@ -103,6 +113,7 @@ def extract_wall_cp_profile(
         "wall_zones": list(wall_zones),
         "sample_count": int(len(cp_arr)),
         "chord_m": chord,
+        "coordinate_basis": "physical_chord" if chord_bounds_m is not None else "sample_extent",
         "x_min_m": x_min,
         "x_max_m": x_max,
         "cp_min": float(cp_arr.min()),

@@ -427,6 +427,16 @@ class TestWave2CompressibleFarField(unittest.TestCase):
                 p_inf_pa=0.0, q_inf_pa=1000.0, chord_axis=0, normal_axis=1,
                 span_axis=2, span_target_m=0.51, span_tol_m=0.05,
             )
+            geometric = extract_wall_cp_profile(
+                "fake.cas.h5", "fake.dat.h5", ["wing_top"], q_inf_pa=1000.,
+                span_axis=2, span_target_m=0.51, span_tol_m=0.05, chord_bounds_m=(0., 1.),
+            )
+            self.assertEqual(geometric["x_over_c"], [.25, .75])
+            self.assertEqual(geometric["coordinate_basis"], "physical_chord")
+            self.assertEqual(geometric["cp"], prof["cp"])
+            with self.assertRaisesRegex(ValueError, "chord_bounds"):
+                extract_wall_cp_profile("case", "data", ["wing_top"], q_inf_pa=1., chord_bounds_m=(.3, 1.))
+        self.assertEqual(prof["coordinate_basis"], "sample_extent")
         self.assertEqual(prof["sample_count"], 2)  # 3rd face at z=0.91 excluded by span filter
         self.assertEqual(prof["cp"], [-0.5, 0.2])
         self.assertEqual(prof["x_over_c"], [0.0, 1.0])

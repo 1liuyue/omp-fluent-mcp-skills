@@ -14,6 +14,33 @@ from .publication import publish
 from .renderer import prepare_figure_recipe
 
 
+def _outline(grid, camera):
+    """Include smooth outer contours, which feature edges alone omit on round pipes."""
+    import pyvista as pv
+    from vtkmodules.vtkFiltersGeometry import vtkDataSetSurfaceFilter
+    from vtkmodules.vtkFiltersHybrid import vtkPolyDataSilhouette
+
+    elev, azim = np.deg2rad(camera)
+    direction = np.array([np.cos(elev)*np.cos(azim), np.cos(elev)*np.sin(azim), np.sin(elev)])
+    # VTK tests strict opposite signs. Break ties on exactly edge-on facets for
+    # visibility only. All vertices and the camera used to draw them stay unchanged.
+    direction += np.sqrt(np.finfo(float).eps) * np.array([1., np.sqrt(2.), np.sqrt(3.)])
+    exterior = vtkDataSetSurfaceFilter()
+    exterior.SetInputData(grid)
+    exterior.Update()
+    surface = pv.wrap(exterior.GetOutput()).triangulate()
+    contour = vtkPolyDataSilhouette()
+    contour.SetInputData(surface)
+    contour.SetDirectionToSpecifiedVector()
+    contour.SetVector(*direction)
+    contour.SetEnableFeatureAngle(True)
+    contour.SetFeatureAngle(40.)
+    contour.SetBorderEdges(True)
+    contour.Update()
+    lines = pv.wrap(contour.GetOutput())
+    return lines.points[lines.lines.reshape(-1, 3)[:, 1:]] if lines.n_lines else None
+
+
 def render_solution(store, figure_id, template, preset, **overrides):
     try:
         import pyvista
@@ -29,6 +56,7 @@ def render_solution(store, figure_id, template, preset, **overrides):
         return _render_convergence_dashboard(store, figure_id, preset, spec, receipt, source, **overrides)
     panels, positions, measures, planes = [], [], [], []
     edges = None
+    camera = [28, -65]
     field, unit = 'speed', 'm/s'
     bands = None
     locator = template == 'geometry_locator_sections'
@@ -56,9 +84,7 @@ def render_solution(store, figure_id, template, preset, **overrides):
             panels.append(([points[ids,:2] for ids in grid.irregular_faces], grid.cell_data[field], 'Full domain'))
         elif locator or template == 'multi_branch_shared_colorbar':
             if locator:
-                outline = grid.extract_feature_edges(feature_angle=40, manifold_edges=False)
-                if outline.n_lines:
-                    edges = outline.points[outline.lines.reshape(-1, 3)[:, 1:]]
+                edges = _outline(grid, camera)
             axis = int(np.argmax(np.ptp(points,axis=0)))
             normal = np.eye(3)[axis]
             # Interior cuts, excluding exact cell interfaces. A single Run compares stations, not design points.
@@ -84,7 +110,7 @@ def render_solution(store, figure_id, template, preset, **overrides):
         return dict(status='unavailable', available_backends=available, image_rendered=False,
                     verdict=Verdict.UNKNOWN.value)
     recipe.update(source=source, case_sha256=receipt['cas_sha256'], solution_sha256=receipt['dat_sha256'],
-                  frame='solver_SI', sections=measures, bands_pct=bands, camera=[28, -65],
+                  frame='solver_SI', sections=measures, bands_pct=bands, camera=camera,
                   vtk=pyvista.vtk_version_info[:3])
     with print_style(preset, recipe['preset_spec']) as style:
         recipe['preset_spec'] = style
@@ -156,9 +182,10 @@ def _draw_solution(store, recipe, points, panels, planes, positions, edges):
         ax.set_title('(a)  Section locations')
         curve = fig.add_subplot(gs[-1, :])
         curve.plot(positions, [m['area_mean'] for m in recipe['sections']], 'o-', color='#006c72')
-        curve.set_xticks(positions)
+        axis = 'xyz'[np.argmax(np.abs(recipe['sections'][0]['normal']))]
+        curve.set_xticks(positions, [f'({chr(98+i)})' for i in range(len(positions))])
         curve.locator_params(axis='y', nbins=3)
-        curve.set(xlabel='Position (m)', ylabel='Speed (m/s)', title='(f)  Area-averaged speed')
+        curve.set(xlabel=f'Section (increasing {axis})', ylabel='Speed (m/s)', title='(f)  Area-averaged speed')
         curve.grid(axis='y')
     elif walls:
         if narrow:
@@ -195,7 +222,13 @@ def _draw_solution(store, recipe, points, panels, planes, positions, edges):
         hist = fig.add_subplot(distribution)
         bands = recipe['bands_pct']
         ranges = {'<1': '< 1', '1-5': '[1, 5)', '5-30': '[5, 30)', '30-300': '[30, 300)', '>=300': '≥ 300'}
-        hist.barh(list(ranges.values()), [bands[k] for k in ranges], color='#136e79', height=.68)
+        bars = hist.barh(list(ranges.values()), [bands[k] for k in ranges], color='#136e79', height=.68)
+        for bar_patch in bars:
+            value = bar_patch.get_width()
+            label = '<0.1' if 0 < value < .1 else ('>99.9' if 99.9 < value < 100 else f'{value:.1f}')
+            inside = value > 68
+            hist.text(value + (-2 if inside else 2), bar_patch.get_y() + bar_patch.get_height()/2, label,
+                      ha='right' if inside else 'left', va='center', color='white' if inside else '#182935')
         hist.set(xlabel='Wall faces (%)', xlim=(0, 100), ylabel='y⁺ interval', title='(b)  Face fractions')
         hist.set_xticks([0, 25, 50, 75, 100])
         hist.set_axisbelow(True)
@@ -246,7 +279,11 @@ def _draw_solution(store, recipe, points, panels, planes, positions, edges):
                     for index, (left, right) in enumerate(windows):
                         zoom = fig.add_subplot(gs[1, index])
                         axes.append(zoom)
-                        fields[i].draw(zoom, config['colormap'], lo, hi)
+                        sampling = {}
+                        fields[i].draw(zoom, config['colormap'], lo, hi,
+                                       window=(left, right, lower[1], upper[1]), detail_record=sampling)
+                        if sampling:
+                            recipe['field_display'].setdefault('detail_samples', []).append(sampling)
                         zoom.set(xlim=(left, right), ylim=(lower[1], upper[1]), aspect='equal',
                                  xticks=[], yticks=[], title=f'({chr(98+index)})  {left:.4g} to {right:.4g} m'.replace('-', '−'))
                 elif i == 0 or narrow:
@@ -261,116 +298,100 @@ def _draw_solution(store, recipe, points, panels, planes, positions, edges):
     return publish(store, fig, recipe, producer='figure_render', field_axes=axes)
 
 
+def _diagnostic_rows(spec, obs, audit):
+    """Require measured values and explicit limits. Ratios keep zero and every failed check."""
+    import math
+
+    def number(value, *, positive=False):
+        if isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(value):
+            raise ValueError('missing or invalid measurement')
+        if positive and value <= 0:
+            raise ValueError('invalid tolerance')
+        return float(value)
+
+    stages = obs.get('stages') or []
+    last = (stages[-1].get('last') or {}).get('values') if stages else None
+    criteria = spec['solution'].get('residual_criteria')
+    regions = audit.get('regions')
+    matrix = audit.get('matrix')
+    if not last or not criteria or not regions or not matrix:
+        raise ValueError('incomplete convergence dashboard')
+
+    residuals = []
+    for key, limit in criteria.items():
+        residual = number(last.get(key))
+        if residual < 0:
+            raise ValueError('negative residual')
+        residuals.append((key, residual / number(limit, positive=True)))
+    temperatures = [(name, number(row.get('volume_average_k'))) for name, row in sorted(regions.items())]
+    balances = []
+    for row in matrix:
+        if not row.get('metric') or row.get('verdict') not in ('EVIDENCE-COMPLETE', 'FAIL'):
+            raise ValueError('unverified conservation check')
+        ratio = abs(number(row.get('observed'))) / number(row.get('tolerance'), positive=True)
+        balances.append((row['metric'], ratio))
+    if any(not math.isfinite(x) for group in (residuals, balances) for _, x in group):
+        raise ValueError('non-finite ratio')
+    return residuals, temperatures, balances
+
+
 def _render_convergence_dashboard(store, figure_id, preset, spec, receipt, source, **overrides):
-    """Render a verified 3-panel convergence & conservation summary for v2 or v3 (regional_solve) runs."""
-    import matplotlib
-    matplotlib.use('Agg')
-    import matplotlib.pyplot as plt
+    """Plot the terminal diagnostics of a regional solve without mixing units or hiding failed rows."""
+    from matplotlib.figure import Figure
 
     audit = audit_run_flux(store, spec)
     obs = terminal_observation(store) or {}
-    stages = obs.get('stages') or []
-    last_values = ((stages[-1].get('last') or {}).get('values') if stages else {}) or {}
-    criteria = (spec.get('solution') or {}).get('residual_criteria') or {}
-    res_keys = [k for k in criteria if k in last_values] or sorted(last_values)
-    res_vals = [max(float(last_values[k]), 1e-16) for k in res_keys]
-    res_lims = [float(criteria.get(k, 1e-3)) for k in res_keys]
-
-    matrix = audit.get('matrix') or []
-    bal_labels = [str(row.get('metric', f'm{i}')) for i, row in enumerate(matrix)]
-    bal_obs = [max(float(row.get('observed', 0.0)), 1e-16) for row in matrix]
-    bal_tol = [max(float(row.get('tolerance', 1e-3)), 1e-16) for row in matrix]
-    bal_ratios = [o / t for o, t in zip(bal_obs, bal_tol)]
-
-    regions = (audit.get('regions') or {})
-    observables = (audit.get('observables') or {})
-    metric_items = []
-    if regions:
-        for role, row in sorted(regions.items()):
-            if 'volume_average_k' in row:
-                metric_items.append((f'{role} T (K)', float(row['volume_average_k'])))
-    if not metric_items:
-        for k, v in sorted(observables.items())[:6]:
-            if isinstance(v, (int, float)) and np.isfinite(v):
-                metric_items.append((str(k), float(v)))
-
-    panel_arrays = [
-        np.asarray(res_vals or [1e-6], dtype=float),
-        np.asarray([v for _, v in metric_items] or [0.0], dtype=float),
-        np.asarray(bal_ratios or [1e-6], dtype=float),
-    ]
+    try:
+        panels = _diagnostic_rows(spec, obs, audit)
+    except (KeyError, TypeError, ValueError, AttributeError, OverflowError) as exc:
+        return dict(status='unavailable', reason=str(exc), verdict=Verdict.UNKNOWN.value, image_rendered=False)
     recipe, available = prepare_figure_recipe(
-        figure_id=figure_id,
-        template='convergence_dashboard',
-        backend='pyvista',
-        preset=preset,
-        source_field='residuals_and_conservation',
-        unit='1',
-        panel_data=panel_arrays,
-        **overrides,
+        figure_id=figure_id, template='convergence_dashboard', backend='pyvista', preset=preset,
+        source_field='terminal_diagnostics', unit='per_panel',
+        panel_data=[[v for _, v in rows] for rows in panels], **overrides,
     )
     if recipe['resolved_backend'] == 'unavailable':
         return dict(status='unavailable', available_backends=available, image_rendered=False,
                     verdict=Verdict.UNKNOWN.value)
-    recipe.update(
-        source=source,
-        case_sha256=receipt['cas_sha256'],
-        solution_sha256=receipt['dat_sha256'],
-        frame='solver_SI',
-        verdict_summary=audit.get('overall_verdict'),
-    )
+    recipe.update(source=source, case_sha256=receipt['cas_sha256'], solution_sha256=receipt['dat_sha256'],
+                  frame='solver_SI', verdict_summary=audit.get('overall_verdict'), shared_colorbar_range=None,
+                  panel_units=['1', 'K', '1'], panel_rows=panels)
     with print_style(preset, recipe['preset_spec']) as style:
         recipe['preset_spec'] = style
-        width_in = style['width_mm'] / 25.4
-        font_pt = float(style['font_size_pt'])
-        fig, axes = plt.subplots(3, 1, figsize=(width_in, max(5.4, width_in * 1.05)), constrained_layout=True)
-        ax0, ax1, ax2 = axes
-
-        def _short_label(text: str, limit: int = 24) -> str:
-            return text if len(text) <= limit else text[: limit - 1] + '…'
-
-        from matplotlib.ticker import FuncFormatter, LogLocator, NullFormatter
-
-        def _fmt_log(val, _pos):
-            if val <= 0:
-                return '0'
-            exp = int(round(np.log10(val)))
-            return f'1e{exp}'
-
-        if res_keys:
-            y = np.arange(len(res_keys))
-            ax0.barh(y, res_vals, color='#0f766e', height=0.58, label='Final')
-            ax0.scatter(res_lims, y, color='#dc2626', marker='|', s=110, linewidths=1.8, zorder=5, label='Limit')
-            ax0.set_xscale('log')
-            ax0.xaxis.set_major_locator(LogLocator(base=10.0, numticks=5))
-            ax0.xaxis.set_major_formatter(FuncFormatter(_fmt_log))
-            ax0.xaxis.set_minor_formatter(NullFormatter())
-            ax0.set_yticks(y, [_short_label(k) for k in res_keys])
-            ax0.legend(fontsize=font_pt, loc='lower right', frameon=True)
-        ax0.set(xlabel='Scaled residual', title='(a) Final equation residuals')
-        ax0.grid(axis='x', alpha=0.25)
-
-        if metric_items:
-            labels_m = [_short_label(k) for k, _ in metric_items[:6]]
-            vals_m = [v for _, v in metric_items[:6]]
-            y1 = np.arange(len(labels_m))
-            ax1.barh(y1, vals_m, color='#0284c7', height=0.56)
-            ax1.set_yticks(y1, labels_m)
-        ax1.set(xlabel='Observed value (SI)', title='(b) Key regional / boundary observables')
-        ax1.grid(axis='x', alpha=0.25)
-
-        if bal_labels:
-            shown = min(6, len(bal_labels))
-            y2 = np.arange(shown)
-            colors = ['#15803d' if r <= 1.0 else '#b91c1c' for r in bal_ratios[:shown]]
-            ax2.barh(y2, bal_ratios[:shown], color=colors, height=0.56)
-            ax2.axvline(1.0, color='#b91c1c', linestyle='--', linewidth=1.1)
-            ax2.set_xscale('log')
-            ax2.xaxis.set_major_locator(LogLocator(base=10.0, numticks=5))
-            ax2.xaxis.set_major_formatter(FuncFormatter(_fmt_log))
-            ax2.xaxis.set_minor_formatter(NullFormatter())
-            ax2.set_yticks(y2, [_short_label(k) for k in bal_labels[:shown]])
-        ax2.set(xlabel='Observed / Tolerance (pass <= 1)', title='(c) Conservation balance margin')
-        ax2.grid(axis='x', alpha=0.25)
-
-        return publish(store, fig, recipe, producer='figure_render', field_axes=[])
+        pt = style['font_size_pt']
+        heights = [max(5, len(rows) * 1.55) for rows in panels]
+        height = (sum(heights) + 17) * pt / 72
+        if height > 12:
+            return dict(status='unavailable', reason='too_many_rows_for_page',
+                        verdict=Verdict.UNKNOWN.value, image_rendered=False)
+        fig = Figure(figsize=(style['width_mm'] / 25.4, height), layout='constrained')
+        axes = fig.subplots(3, gridspec_kw={'height_ratios': heights})
+        titles = ['(a)  Final scaled residuals', '(b)  Regional temperatures', '(c)  Conservation checks']
+        for index, (ax, rows) in enumerate(zip(axes, panels, strict=True)):
+            names, values = zip(*rows)
+            y = np.arange(len(names))
+            if index == 1:
+                ax.plot(values, y, 'o', color='#00627b')
+                ax.set_xlabel('Volume average (K)')
+            else:
+                # A zero is a measured result. Keep it on the axis without substituting an epsilon.
+                nonzero = [v for v in values if v > 0]
+                if nonzero and max(1., max(values)) / min(1., min(nonzero)) > 100:
+                    if len(nonzero) == len(values):
+                        ax.set_xscale('log')
+                    else:
+                        ax.set_xscale('symlog', linthresh=min(1., min(nonzero)))
+                    from matplotlib.ticker import FuncFormatter, NullFormatter
+                    ax.xaxis.set_major_formatter(FuncFormatter(lambda x, _: f'{x:.0e}' if x else '0'))
+                    ax.xaxis.set_minor_formatter(NullFormatter())
+                ax.axvline(1., ls='--', color='#505b64', lw=.8)
+                for j, value in enumerate(values):
+                    ax.plot(value, j, 'o' if value <= 1. else 'X',
+                            color='#00547b' if value <= 1. else '#be3600')
+                ax.set_xlabel('Residual / limit' if index == 0 else 'Absolute error / limit')
+            ax.set_yticks(y, names)
+            ax.set_ylim(len(names)-.5, -.5)
+            ax.set_title(titles[index])
+            ax.grid(axis='y', alpha=.6)
+            ax.set_axisbelow(True)
+        return publish(store, fig, recipe, producer='figure_render')

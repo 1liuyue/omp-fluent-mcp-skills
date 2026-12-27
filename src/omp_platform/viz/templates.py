@@ -60,11 +60,11 @@ COMPOSITE_TEMPLATES: dict[str, CompositeTemplate] = {
     ),
     "convergence_dashboard": CompositeTemplate(
         template_id="convergence_dashboard",
-        title="Residuals + Engineering Monitors + Conservation Summary",
+        title="Terminal residuals, regional temperatures and conservation",
         panels=3,
         shared_colorbar=False,
-        layout_spec="residuals-log + monitor-history + conservation-bar",
-        description="Multi-evidence convergence overview for steady or transient runs.",
+        layout_spec="residual ratios + volume averages + conservation ratios",
+        description="Final diagnostics for a regional solution with explicit limits.",
     ),
     "gci_grid_independence": CompositeTemplate(
         template_id="gci_grid_independence",

@@ -157,11 +157,12 @@ def collect_text_bboxes(
         for li, leg in enumerate(getattr(fig, "legends", ())):
             candidates.append((f"fig_legend_{li}", leg))
     for i, ax in enumerate(fig.axes):
-        if ax.title.get_text().strip():
-            candidates.append((f"ax{i}_title", ax.title))
-        if ax.xaxis.label.get_text().strip():
+        for loc, title in (("center", ax.title), ("left", ax._left_title), ("right", ax._right_title)):
+            if title.get_text().strip():
+                candidates.append((f"ax{i}_title_{loc}", title))
+        if ax.axison and ax.xaxis.get_visible() and ax.xaxis.label.get_text().strip():
             candidates.append((f"ax{i}_xlabel", ax.xaxis.label))
-        if ax.yaxis.label.get_text().strip():
+        if ax.axison and ax.yaxis.get_visible() and ax.yaxis.label.get_text().strip():
             candidates.append((f"ax{i}_ylabel", ax.yaxis.label))
         if ax.axison:
             for axis in (ax.xaxis, ax.yaxis):

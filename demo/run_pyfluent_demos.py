@@ -122,21 +122,54 @@ def _audit_archived_demo_artifacts(case_id: str) -> dict[str, Any]:
             f"Asset mismatch between disk and README.md for {case_id}: disk={sorted(disk_rels)} vs readme={sorted(readme_rels)}"
         )
 
-    # 4. Pixel content + publication DPI (>= 300 dpi) check on every archived PNG
-    asset_qc: dict[str, dict[str, Any]] = {}
-    from PIL import Image  # type: ignore[import-not-found]
-    for png in pngs:
-        with Image.open(png) as img:
-            dpi = img.info.get("dpi")
-            dpi_x = float(dpi[0]) if dpi and len(dpi) >= 2 else 0.0
-            if dpi_x < 299.0:
-                raise RuntimeError(f"Archived asset DPI < 300 for {case_id}/{png.name}: dpi={dpi}")
-            rgb = np.asarray(img.convert("RGB"))
-        qc = check_image_content(rgb)
-        if qc["verdict"] != "EVIDENCE-COMPLETE":
-            raise RuntimeError(f"Archived asset failed pixel QC for {case_id}/{png.name}: {qc}")
-        asset_qc[png.name] = {"verdict": qc["verdict"], "dpi": round(dpi_x)}
-    return {"live_comparison_verdicts": verdicts, "assets_verified": asset_qc}
+    return {"live_comparison_verdicts": verdicts, "assets_verified": {
+        png.name: _check_archived_png(png) for png in pngs
+    }}
+
+
+def _check_archived_png(path: Path) -> dict[str, Any]:
+    """Check both print axes and visible content on a white page, including transparent plots."""
+    from PIL import Image
+
+    with Image.open(path) as img:
+        dpi = img.info.get("dpi")
+        if img.format != "PNG" or not dpi or len(dpi) != 2 or not all(np.isfinite(d) and d >= 299.9 for d in dpi):
+            raise RuntimeError(f"Invalid PNG or print resolution for {path.name}: {dpi}")
+        size = img.size
+        img.thumbnail((1400, 1400))
+        page = Image.new("RGB", img.size, "white")
+        rgba = img.convert("RGBA")
+        page.paste(rgba, mask=rgba.getchannel("A"))
+        qc = check_image_content(np.asarray(page))
+    if qc["verdict"] != "EVIDENCE-COMPLETE":
+        raise RuntimeError(f"Archived asset failed pixel QC for {path.name}: {qc}")
+    return {"verdict": qc["verdict"], "dpi": round(dpi[0]),
+            "dimensions_mm": [round(25.4 * px / d, 2) for px, d in zip(size, dpi)]}
+
+
+def _audit_aero_figures(folder: Path) -> dict[str, Any]:
+    """A diagnostic archive may include failed solver comparisons. Check file integrity separately."""
+    text = (folder / "README.md").read_text(encoding="utf-8")
+    linked = set(re.findall(r"!?\[[^\]]*\]\(((?:assets|coupled)/[^)\s]+\.png)\)", text))
+    files = {p.relative_to(folder).as_posix(): p for name in ("assets", "coupled")
+             for p in (folder / name).glob("*.png")}
+    if not files or linked != set(files):
+        raise RuntimeError(f"Image links differ from files in {folder.name}: {linked ^ set(files)}")
+    checked = {}
+    for header in (*sorted(folder.glob("live*.json")), folder / "coupled-verification.json"):
+        if not header.is_file():
+            continue
+        data = json.loads(header.read_bytes())
+        directory = "coupled" if header.name == "coupled-verification.json" else "assets"
+        for group in (data.get("figure_sha256", {}), data.get("solve", {}).get("assets_sha256", {})):
+            for name, digest in group.items():
+                path = folder / directory / name
+                if (Path(name).name != name or path.resolve().parent != (folder / directory).resolve()
+                        or not path.is_file() or hashlib.sha256(path.read_bytes()).hexdigest() != digest):
+                    raise RuntimeError(f"Invalid or changed asset in {header.name}: {name}")
+                checked[path.relative_to(folder).as_posix()] = digest
+    return {"assets_verified": {k: _check_archived_png(p) for k, p in files.items()},
+            "verified_sha256": checked}
 
 
 def _preview_case(project: Path, *, root: Path, patch: dict[str, Any], layer: str = "solve") -> dict[str, Any]:
@@ -201,7 +234,8 @@ def _offline_plans(case_id: str) -> dict[str, Any]:
             raise ValueError(f"{case_id}/{name}: empty execution plan")
         plans[name] = {"compiled_op_types": [op.op_type for op in plan.ops],
                        **normalized_identity(spec, physical)}
-    return {"category": AERO_CATEGORY, "route": "offline_compile", "plans": plans}
+    return {"category": AERO_CATEGORY, "route": "offline_compile", "plans": plans,
+            "archived_live": _audit_aero_figures(folder)}
 
 
 def run_all_offline() -> dict[str, Any]:
