@@ -54,6 +54,24 @@ def matrix(folder):
 
 
 class Acceptance(unittest.TestCase):
+    def test_warning_loss_or_changed_count_rejects_steady_replay(self):
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / 'batch.trn'
+            path.write_text('Reversed flow on 2 faces of pressure-outlet 10.\n'
+                            'iter continuity x-velocity y-velocity time/iter\n'
+                            '83 0.0004 0.0001 0.0001 0:00:00 0\n')
+            row = dict(stage_result(path, 1), stage=0, batch=1, remaining=0)
+            cfg = dict(iterations=1, monitor=dict(batch_iterations=1))
+            def replay():
+                return replay_steady_batch(path, row, cfg, stage_index=0, batch_number=1, completed=0)
+            self.assertEqual(replay()['iter'], 83)
+            row['pathology']['reversed_flow']['count'] = True
+            with self.assertRaisesRegex(ValueError, 'warning_mismatch'):
+                replay()
+            row['pathology'] = {}
+            with self.assertRaisesRegex(ValueError, 'warning_mismatch'):
+                replay()
+
     def test_replay_raw_logs_not_receipt_values(self):
         with tempfile.TemporaryDirectory() as folder:
             path = Path(folder) / 'batch.trn'

@@ -425,9 +425,16 @@ def audit_run_flux(store: RunStore, spec: dict) -> dict:
         return {'overall_verdict': Verdict.UNKNOWN.value, 'reason': str(exc), 'matrix': []}
 
 
-def _replay_transient_batch(transcript, row, cfg, limits=None, previous_step=None, *, rejected=None):
+def _check_warnings(expected, recorded):
+    if json.dumps(expected, sort_keys=True, allow_nan=False) != json.dumps(recorded, sort_keys=True, allow_nan=False):
+        raise ValueError('transcript_warning_mismatch')
+
+
+def _replay_transient_batch(transcript, row, cfg, limits=None, previous_step=None, *, rejected=None, warnings=None):
     from ..convergence.criteria import validate_step_residuals
     parsed = parse_transient_trn(transcript, max_iter_per_step=cfg['max_iter_per_step'])
+    if warnings is not None and parsed['pathology_warnings']:
+        warnings.append(parsed['pathology_warnings'])
     if rejected is not None:
         if (row['all_inner_converged'] is not parsed['all_steps_converged']
                 or row['unconverged_steps'] != parsed['unconverged_steps']):
@@ -481,6 +488,7 @@ def replay_steady_batch(transcript, row, cfg, *, stage_index, batch_number, comp
             or row.get('remaining') != remaining - row['completed']):
         raise ValueError('invalid_batch_progress')
     actual = stage_result(transcript, requested)
+    _check_warnings(actual['pathology'], row.get('pathology'))
     if any(actual[k] != row.get(k) for k in ('completed', 'initial_iteration', 'last', 'stop')):
         raise ValueError('steady_transcript_mismatch')
     return actual['last']
@@ -581,6 +589,7 @@ def evidence_check(store, spec):
                 elapsed_steps = 0
                 previous_step = None
                 rejected = []
+                warnings = []
                 for batch_number, row in enumerate(batches, 1):
                     chunk = row['step_count']
                     limit = cfg.get('batch_time_steps') or cfg.get('transient_monitor', {}).get('batch_time_steps') or cfg['num_time_steps']
@@ -598,7 +607,9 @@ def evidence_check(store, spec):
                     if sha256_file(transcript) != row['transcript_sha256']:
                         raise ValueError('transient_batch_transcript_mismatch')
                     previous_step = _replay_transient_batch(
-                        transcript, row, cfg, spec['solution']['residual_criteria'], previous_step, rejected=rejected)
+                        transcript, row, cfg, spec['solution']['residual_criteria'], previous_step,
+                        rejected=rejected, warnings=warnings)
+                _check_warnings(warnings, stage.get('pathology'))
                 if (stage['completed'] != sum(b['inner_iterations'] for b in batches)
                         or stage['last'] != batches[-1]['last_residuals']
                         or stage['flow_time_end_s'] != batches[-1]['flow_time_s']
@@ -676,6 +687,7 @@ def evidence_check(store, spec):
                     raise ValueError('batch_replay_mismatch')
                 if decision == 'recover':
                     tracker = Convergence.from_spec(spec, index)
+            _check_warnings([b['pathology'] for b in batches if b['pathology']], stage.get('pathology'))
             summary['last_checks'] = {k: replay[k] for k in (
                 'residual_failures', 'balance_failures', 'span_iterations', 'consecutive', 'stability', 'reasons')
                 if k in replay}

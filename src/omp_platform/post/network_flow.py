@@ -84,7 +84,7 @@ def _verify_terminal(check, stage, iterations, imbalance, tolerance):
     return ready
 
 
-def _observe(level, solved, *, include_series=False):
+def _observe(level, solved, *, include_series=False, transition=False):
     (settings, _), mesh = level
     run, store, anchor, receipt, source, job, method = _load(solved)
     spec = anchor["spec"]
@@ -135,6 +135,9 @@ def _observe(level, solved, *, include_series=False):
                 outlet_backflow_kg_s={z: check["ports"][z]["incoming_kg_s"] for z in port_zones(conditions)[1]})
     if check["balance"]["overall_verdict"] == Verdict.FAIL.value:
         result["failed_balance_check"] = check["balance"]["matrix"][0]
+    if transition:
+        from .steady_transition import review_transition
+        result["transition_review"] = review_transition(stage, result, cfg["monitor"])
     if include_series:
         monitor = cfg["monitor"]
         result["series"] = dict(step_sha256=level[0][1]["step_sha256"], wall_zone=wall["zone"],
@@ -195,10 +198,11 @@ def _compare(rows, ratios):
                 asymptotic_band=[.95, 1.05], max_iteration_fraction=.25)
 
 
-def network_seed(run, native, solution=None, *, include_series=False, layer_budget=None):
+def network_seed(run, native, solution=None, *, include_series=False, layer_budget=None, transition=False):
     """Inspect one terminal state, including a completed but unconverged initialization."""
     level = _network_level(run, Path(native))
-    result = _observe(level, run if solution is None else solution, include_series=include_series)
+    result = _observe(level, run if solution is None else solution, include_series=include_series,
+                      transition=transition)
     report = dict(scope="steady_network_terminal_diagnostic", grid_independence=_UNKNOWN,
                   mesh=level[1], observation=result)
     if layer_budget is not None:

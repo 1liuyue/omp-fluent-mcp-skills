@@ -205,6 +205,14 @@ class PortStatistics(unittest.TestCase):
             self.assertEqual(rejected, [1])
             with self.assertRaisesRegex(ValueError, "marker_mismatch"):
                 _replay_transient_batch(path, dict(row, unconverged_steps=[]), cfg, dict(continuity=.001), rejected=[])
+            from omp_platform.post.solve_evidence import _check_warnings
+            warnings = []
+            path.write_text("Reversed flow on 2 faces of pressure-outlet 10.\n"+path.read_text())
+            _replay_transient_batch(path, row, cfg, dict(continuity=.001), rejected=[], warnings=warnings)
+            self.assertEqual(warnings[0]["reversed_flow"]["count"], 1)
+            for recorded in (None, [], warnings * 2):
+                with self.assertRaisesRegex(ValueError, "warning_mismatch"):
+                    _check_warnings(warnings, recorded)
 
     def test_restart_evidence_requires_authorized_and_observed_transition(self):
         spec = network()

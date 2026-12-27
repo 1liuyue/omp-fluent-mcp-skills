@@ -79,7 +79,44 @@
       "last_reasons": [
         "residuals",
         "unstable_observables"
-      ]
+      ],
+      "transition_review": {
+        "advisory_only": true,
+        "stop": "iteration_limit",
+        "blockers": [
+          "steady_iteration_limit",
+          "flow_warnings"
+        ],
+        "requires_new_run_for_transition": true,
+        "transient_candidate": false,
+        "windows": [
+          {
+            "start": 690,
+            "end": 740,
+            "oscillating_observables": []
+          },
+          {
+            "start": 750,
+            "end": 800,
+            "oscillating_observables": []
+          }
+        ],
+        "recurring_observables": [],
+        "signal_batches": {},
+        "warning_batches": {
+          "reversed_flow": 12
+        },
+        "balance_failure_batches": 0,
+        "final_reasons": [
+          "residuals",
+          "unstable_observables"
+        ],
+        "action": "review_recent_flow_warnings"
+      },
+      "layer_advice": {
+        "status": "blocked",
+        "reason": "unqualified_steady_state"
+      }
     },
     {
       "mesh_run": "grid-b1",
@@ -166,7 +203,44 @@
         "residuals",
         "conservation",
         "unstable_observables"
-      ]
+      ],
+      "transition_review": {
+        "advisory_only": true,
+        "stop": "iteration_limit",
+        "blockers": [
+          "steady_iteration_limit",
+          "mass_imbalance",
+          "flow_warnings"
+        ],
+        "requires_new_run_for_transition": true,
+        "transient_candidate": false,
+        "windows": [
+          {
+            "start": 690,
+            "end": 740,
+            "oscillating_observables": []
+          },
+          {
+            "start": 750,
+            "end": 800,
+            "oscillating_observables": []
+          }
+        ],
+        "recurring_observables": [],
+        "signal_batches": {},
+        "warning_batches": {},
+        "balance_failure_batches": 8,
+        "final_reasons": [
+          "residuals",
+          "conservation",
+          "unstable_observables"
+        ],
+        "action": "resolve_conservation"
+      },
+      "layer_advice": {
+        "status": "blocked",
+        "reason": "unqualified_steady_state"
+      }
     },
     {
       "mesh_run": "grid-c0",
@@ -236,7 +310,42 @@
       "last_reasons": [
         "residuals",
         "unstable_observables"
-      ]
+      ],
+      "transition_review": {
+        "advisory_only": true,
+        "stop": "iteration_limit",
+        "blockers": [
+          "steady_iteration_limit",
+          "flow_warnings"
+        ],
+        "requires_new_run_for_transition": true,
+        "transient_candidate": false,
+        "windows": [
+          {
+            "start": 690,
+            "end": 740,
+            "oscillating_observables": []
+          },
+          {
+            "start": 750,
+            "end": 800,
+            "oscillating_observables": []
+          }
+        ],
+        "recurring_observables": [],
+        "signal_batches": {},
+        "warning_batches": {},
+        "balance_failure_batches": 0,
+        "final_reasons": [
+          "residuals",
+          "unstable_observables"
+        ],
+        "action": "review_unstable_observables"
+      },
+      "layer_advice": {
+        "status": "blocked",
+        "reason": "unqualified_steady_state"
+      }
     },
     {
       "mesh_run": "grid-c1-repair",
@@ -304,7 +413,257 @@
       },
       "last_reasons": [
         "all_checks_passed"
-      ]
+      ],
+      "transition_review": {
+        "advisory_only": true,
+        "stop": "converged",
+        "blockers": [
+          "flow_warnings"
+        ],
+        "requires_new_run_for_transition": true,
+        "transient_candidate": false,
+        "windows": [
+          {
+            "start": 550,
+            "end": 600,
+            "oscillating_observables": []
+          },
+          {
+            "start": 610,
+            "end": 660,
+            "oscillating_observables": []
+          }
+        ],
+        "recurring_observables": [],
+        "signal_batches": {},
+        "warning_batches": {},
+        "balance_failure_batches": 0,
+        "final_reasons": [
+          "all_checks_passed"
+        ],
+        "action": "retain_monitored_steady_result"
+      },
+      "layer_advice": {
+        "status": "advisory",
+        "total_depth_m": 0.0007510799999999999,
+        "first_height_m": 1.5611450703264884e-05,
+        "target_p95": 1.0,
+        "warnings": [
+          "flow_warnings"
+        ],
+        "requires_new_run": false,
+        "decision": "hold",
+        "layers": 14,
+        "measured_growth_max": 1.1727931964423421
+      }
+    },
+    {
+      "mesh_run": "grid-c2-repair",
+      "native_sha256": "882569c7b42990f9ed36aed569431e83dcfb2a6754af969fecb6e02075d12f7c",
+      "diagnostic_sha256": "48027368705e1b0b57c9229ba0a2995a194cd239c75bb096acf27a5d6bbd3f6a",
+      "run_id": "grid-c2-repair",
+      "snapshot_sha256": "1bcd55dc82a02ccf7556acb80a1d363bec6a1f0f824ca3d71be23b751154763c",
+      "job_id": "job-f8e262069bca54f52041",
+      "approval_method": "oob-cli",
+      "receipt_sha256": "285dee3fbf782403d2381d317bdf4cef679756352aa4f86501845752708448c7",
+      "mesh_sha256": "38f89402b49b9033ade5a96bbe1ec6bf9169607ca5c24aca29ba35f8fd48158c",
+      "cas_sha256": "bd59068293d55bd346e5e869520543f2b65e30121842316442c8e481275e3c1f",
+      "dat_sha256": "32196dd5b0e85558983775b8f2c9f8aedeb4c85e6bd169fe3514380550386fff",
+      "requested_cores": 4,
+      "cells": 278432,
+      "blockers": [
+        "steady_iteration_limit",
+        "flow_warnings"
+      ],
+      "stop": "iteration_limit",
+      "iterations": 800,
+      "residuals": {
+        "continuity": 0.0027282,
+        "x-velocity": 2.0354e-06,
+        "y-velocity": 1.8941e-06,
+        "z-velocity": 2.1708e-06,
+        "k": 7.0902e-05,
+        "omega": 1.2869e-06
+      },
+      "window": {
+        "iterations": 50,
+        "samples": 6,
+        "ranges": {
+          "drop_pa:feed0:exit0": 0.04373140938474762,
+          "drop_pa:feed0:exit1": 0.04373140938474762,
+          "drop_pa:feed1:exit0": 0.016681467035425612,
+          "drop_pa:feed1:exit1": 0.016681467035425612,
+          "discharge_kg_s:exit0": 1.6860371790383688e-06,
+          "split:exit0": 5.059209263746922e-06,
+          "discharge_kg_s:exit1": 3.2499909616845457e-06,
+          "split:exit1": 5.059209263802433e-06
+        }
+      },
+      "terminal": {
+        "drop_pa:feed0:exit0": 71.35239802253713,
+        "drop_pa:feed0:exit1": 71.35239802253713,
+        "drop_pa:feed1:exit0": 85.2363081479518,
+        "drop_pa:feed1:exit1": 85.2363081479518,
+        "discharge_kg_s:exit0": 0.2633542189272705,
+        "split:exit0": 0.5481932698216057,
+        "discharge_kg_s:exit1": 0.2170497433705006,
+        "split:exit1": 0.45180673017839434
+      },
+      "relative_imbalance": 2.4182971089901268e-06,
+      "y_plus": {
+        "min": 0.00478003010398734,
+        "median": 0.16979304974122406,
+        "p95": 0.2936572740632319,
+        "max": 0.7406297630738203,
+        "mean": 0.16543892601680704
+      },
+      "reversal_warnings": 1,
+      "outlet_backflow_kg_s": {
+        "exit0": 0.0,
+        "exit1": 0.0
+      },
+      "last_reasons": [
+        "residuals"
+      ],
+      "transition_review": {
+        "advisory_only": true,
+        "stop": "iteration_limit",
+        "blockers": [
+          "steady_iteration_limit",
+          "flow_warnings"
+        ],
+        "requires_new_run_for_transition": true,
+        "transient_candidate": false,
+        "windows": [
+          {
+            "start": 690,
+            "end": 740,
+            "oscillating_observables": []
+          },
+          {
+            "start": 750,
+            "end": 800,
+            "oscillating_observables": []
+          }
+        ],
+        "recurring_observables": [],
+        "signal_batches": {},
+        "warning_batches": {},
+        "balance_failure_batches": 0,
+        "final_reasons": [
+          "residuals"
+        ],
+        "action": "review_steady_iteration_budget"
+      },
+      "layer_advice": {
+        "status": "blocked",
+        "reason": "unqualified_steady_state"
+      }
     }
-  ]
+  ],
+  "diagnostic_layer_budget": {
+    "max_layers": 30,
+    "max_cells": 500000
+  },
+  "comparisons": {
+    "C": {
+      "scope": "steady_network_terminal_sensitivity",
+      "refinement_ratios": [
+        1.365630801325094,
+        1.4328032394986634
+      ],
+      "grid_independence": "UNKNOWN",
+      "relative_limit": 0.02,
+      "source_sha256": "50ddbee81cb7945f7996314913b607068be65d8c0c1728e26f5509470f12cd54",
+      "levels": [
+        "junction-c0",
+        "grid-c1-repair",
+        "grid-c2-repair"
+      ],
+      "quantities": {
+        "drop_pa:feed0:exit0": {
+          "medium_fine_change": 0.05404138606467668,
+          "blockers": [
+            "different_core_requests",
+            "flow_warnings",
+            "steady_iteration_limit"
+          ],
+          "verdict": "UNKNOWN",
+          "gci": null
+        },
+        "drop_pa:feed0:exit1": {
+          "medium_fine_change": 0.05404138606467668,
+          "blockers": [
+            "different_core_requests",
+            "flow_warnings",
+            "steady_iteration_limit"
+          ],
+          "verdict": "UNKNOWN",
+          "gci": null
+        },
+        "drop_pa:feed1:exit0": {
+          "medium_fine_change": 0.06707284774008482,
+          "blockers": [
+            "different_core_requests",
+            "flow_warnings",
+            "steady_iteration_limit"
+          ],
+          "verdict": "UNKNOWN",
+          "gci": null
+        },
+        "drop_pa:feed1:exit1": {
+          "medium_fine_change": 0.06707284774008482,
+          "blockers": [
+            "different_core_requests",
+            "flow_warnings",
+            "steady_iteration_limit"
+          ],
+          "verdict": "UNKNOWN",
+          "gci": null
+        },
+        "discharge_kg_s:exit0": {
+          "medium_fine_change": 0.0025761839684219634,
+          "blockers": [
+            "different_core_requests",
+            "flow_warnings",
+            "steady_iteration_limit"
+          ],
+          "verdict": "UNKNOWN",
+          "gci": null
+        },
+        "split:exit0": {
+          "medium_fine_change": 0.00026393490900877836,
+          "blockers": [
+            "different_core_requests",
+            "flow_warnings",
+            "steady_iteration_limit",
+            "iteration_scatter"
+          ],
+          "verdict": "UNKNOWN",
+          "gci": null
+        },
+        "discharge_kg_s:exit1": {
+          "medium_fine_change": 0.003158701852080892,
+          "blockers": [
+            "different_core_requests",
+            "flow_warnings",
+            "steady_iteration_limit"
+          ],
+          "verdict": "UNKNOWN",
+          "gci": null
+        },
+        "split:exit1": {
+          "medium_fine_change": 0.0003202416677867692,
+          "blockers": [
+            "different_core_requests",
+            "flow_warnings",
+            "steady_iteration_limit",
+            "iteration_scatter"
+          ],
+          "verdict": "UNKNOWN",
+          "gci": null
+        }
+      }
+    }
+  }
 }

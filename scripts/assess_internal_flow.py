@@ -40,6 +40,7 @@ if __name__ == '__main__':
     parser.add_argument('--seed-receipt', type=Path, help='Inspect a single steady terminal state')
     parser.add_argument('--seed-solution', type=Path, help='Use a distinct completed Run on the exact seed mesh')
     parser.add_argument('--seed-series', action='store_true', help='Include wall samples and batch continuity history')
+    parser.add_argument('--transition-review', action='store_true', help='Review steady trends before a transient study')
     parser.add_argument('--layer-budget', nargs=2, type=int, metavar=('MAX_LAYERS', 'MAX_CELLS'),
                         help='Request fixed-depth prism advice for a verified seed')
     args = vars(parser.parse_args())
@@ -50,15 +51,17 @@ if __name__ == '__main__':
     seed = args.pop('seed_receipt')
     solution = args.pop('seed_solution')
     series = args.pop('seed_series')
+    transition = args.pop('transition_review')
     budget = args.pop('layer_budget')
-    if (solution or series or budget) and not seed:
-        parser.error('Seed diagnostics and layer advice require --seed-receipt')
+    if (solution or series or budget or transition) and not seed:
+        parser.error('Seed diagnostics and advice require --seed-receipt')
     if seed:
         if len(args['runs']) != 1 or native or any(args[k] for k in (
                 'reference', 'reference_sha256', 'prediction_sha256')):
             parser.error('A seed diagnostic requires a single mesh Run without reference data')
         from omp_platform.post.network_flow import network_seed
-        result = network_seed(args['runs'][0], seed, solution, include_series=series, layer_budget=budget)
+        result = network_seed(args['runs'][0], seed, solution, include_series=series, layer_budget=budget,
+                              transition=transition)
     elif native:
         from omp_platform.post.network_grid import network_grid_study
         if any(args[k] for k in ('reference', 'reference_sha256', 'prediction_sha256')):
