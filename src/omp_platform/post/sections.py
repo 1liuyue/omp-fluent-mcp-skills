@@ -31,11 +31,22 @@ def cell_grid(case, data):
     return grid
 
 
-def probes(grid, points, field):
-    ids = np.atleast_1d(grid.find_containing_cell(np.asarray(points, float)))
-    if np.any(ids < 0):
+def probes(grid, points, field, *, with_clearance=False):
+    xyz = np.atleast_2d(np.asarray(points, dtype=float))
+    if xyz.ndim != 2 or xyz.shape[1] != 3 or not len(xyz) or not np.isfinite(xyz).all():
+        raise ValueError('Invalid probe coordinates')
+    if hasattr(grid, "cell_connectivity") or with_clearance:
+        from .point_location import containing_cells
+        ids, distances = containing_cells(grid, xyz)
+    else:
+        ids = np.atleast_1d(grid.find_containing_cell(xyz))
+    if (ids.shape != (len(xyz),) or ids.dtype.kind not in 'iu' or np.any(ids < 0)
+            or np.any(ids >= grid.n_cells)):
         raise ValueError('Probe outside fluid')
-    return grid.cell_data[field][ids]
+    values = grid.cell_data[field][ids]
+    if not np.isfinite(values).all():
+        raise ValueError('Invalid probe field')
+    return (ids, values, distances) if with_clearance else values
 
 
 def section(grid, origin, normal, field='speed'):

@@ -1,0 +1,78 @@
+{
+  "scope": "known_geometry_regression_only",
+  "first_attempt": {
+    "outcome": "rejected",
+    "reason": "ambiguous_probe_location",
+    "plan_sha256": "43684ebb4c93333555666041856cf630a4b7f018be36f5cd80de0b8cd60f14e5",
+    "candidate_indices_zero_based": {
+      "feed0": 4643,
+      "feed1": 9442,
+      "exit0": 7538,
+      "exit1": 13821
+    },
+    "outside_candidate": [
+      "feed0",
+      "feed1",
+      "exit0"
+    ]
+  },
+  "replay": {
+    "scope": "steady_velocity_diagnostic",
+    "plan_sha256": "43684ebb4c93333555666041856cf630a4b7f018be36f5cd80de0b8cd60f14e5",
+    "points": {
+      "feed0": {
+        "value": 0.5383338251689365,
+        "unit": "m/s",
+        "cell_index_zero_based": 13600,
+        "face_clearance_m": 0.00014055959013085052,
+        "definition_sha256": "71609425cdd9b1e8bcc1a3284ce4335f16c3cd0c184c8ba47e474b822162d0d6",
+        "station_sha256s": [
+          "bbd28d60075263e416dd27f8cee34de906d3f802d8da423461d0ee99fe6752a1"
+        ]
+      },
+      "feed1": {
+        "value": 0.6743602519879044,
+        "unit": "m/s",
+        "cell_index_zero_based": 9684,
+        "face_clearance_m": 6.877203944958105e-05,
+        "definition_sha256": "705be62b745fe0f70452bec9319426e8a50b28b531924e83dffe7bde415bf814",
+        "station_sha256s": [
+          "0d2d9f81b64434d8561124bfd3e40802ef29068a706a805301c1a4cedfc4260e"
+        ]
+      },
+      "exit0": {
+        "value": 0.7834692097540213,
+        "unit": "m/s",
+        "cell_index_zero_based": 7159,
+        "face_clearance_m": 0.00022162659885174813,
+        "definition_sha256": "c1eab30defcabdb9e90e049c03d94341b740950495d455931f04e44ba7ebf437",
+        "station_sha256s": [
+          "ecf49a4bb5defa1033d0a78104ecdf0806b408f6cd6ec65f1ac7ed0b2d32d0a5"
+        ]
+      },
+      "exit1": {
+        "value": 0.6514983154661738,
+        "unit": "m/s",
+        "cell_index_zero_based": 13821,
+        "face_clearance_m": 1.0058522001782017e-05,
+        "definition_sha256": "35ac3b0d36030dca60a7706bb7a5a7e08ddb6fd52afc80af441814eb648255bd",
+        "station_sha256s": [
+          "7a67c6f11852deecf2ff60d5d6152c446299da973986c89a9c96e56c40f5fe4a"
+        ]
+      }
+    },
+    "source": {
+      "run_id": "grid-c1-repair",
+      "snapshot_sha256": "19f75168ca4011eb3adceaf9f96eed84c11e16948eef13903add4994c225d88a",
+      "mesh_sha256": "00be11d9855dc98f7ed7d9e9cf3254ea58e737d98d72f457b7e025ed78bf5535",
+      "receipt_sha256": "1ea31f224b181baf72992272e883c64499c92181854ea8b315ef61110840a34f",
+      "cas_sha256": "61b297af140048dab38789bacf904546c039553e233fd0ee50f4cbc28b3c0324",
+      "dat_sha256": "d6cf0344b9429de9827b97947b3744af1154d92c37354b10f28c5d0a3722da97",
+      "iterations": 660,
+      "blockers": [
+        "flow_warnings"
+      ]
+    },
+    "physical_verdict": "UNKNOWN"
+  }
+}

@@ -1,0 +1,69 @@
+{
+  "snapshot_sha256": "19f75168ca4011eb3adceaf9f96eed84c11e16948eef13903add4994c225d88a",
+  "points": {
+    "feed0": {
+      "station_sha256": "bbd28d60075263e416dd27f8cee34de906d3f802d8da423461d0ee99fe6752a1",
+      "xyz_m": [
+        0.07798010322345753,
+        -0.1060141810076094,
+        0.0712777416230322
+      ],
+      "direction": [
+        0.5696082347727177,
+        0.39035438455980653,
+        -0.7233048550466417
+      ],
+      "clearance_m": 1e-08,
+      "reduction": "cell_constant_component",
+      "unit": "m/s"
+    },
+    "feed1": {
+      "station_sha256": "0d2d9f81b64434d8561124bfd3e40802ef29068a706a805301c1a4cedfc4260e",
+      "xyz_m": [
+        0.05733878207186852,
+        -0.11316244209020941,
+        0.05116475405137222
+      ],
+      "direction": [
+        0.5696082347727177,
+        0.39035438455980653,
+        -0.7233048550466417
+      ],
+      "clearance_m": 1e-08,
+      "reduction": "cell_constant_component",
+      "unit": "m/s"
+    },
+    "exit0": {
+      "station_sha256": "ecf49a4bb5defa1033d0a78104ecdf0806b408f6cd6ec65f1ac7ed0b2d32d0a5",
+      "xyz_m": [
+        0.11899887348603648,
+        -0.0709065799616206,
+        -0.027132996507409204
+      ],
+      "direction": [
+        0.5696082347727177,
+        0.39035438455980653,
+        -0.7233048550466417
+      ],
+      "clearance_m": 1e-08,
+      "reduction": "cell_constant_component",
+      "unit": "m/s"
+    },
+    "exit1": {
+      "station_sha256": "7a67c6f11852deecf2ff60d5d6152c446299da973986c89a9c96e56c40f5fe4a",
+      "xyz_m": [
+        0.13964019463762645,
+        -0.0637583188791106,
+        -0.007020008935749212
+      ],
+      "direction": [
+        0.5696082347727177,
+        0.39035438455980653,
+        -0.7233048550466417
+      ],
+      "clearance_m": 1e-08,
+      "reduction": "cell_constant_component",
+      "unit": "m/s"
+    }
+  }
+}
