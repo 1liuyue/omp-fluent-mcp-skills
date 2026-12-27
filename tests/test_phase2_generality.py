@@ -5,6 +5,9 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
+import h5py
+
+from omp_platform.post.cff_pair import validate_pair
 from omp_platform.convergence.criteria import convergence_plan, validate_step_residuals
 from omp_platform.jobs.convergence import Convergence
 from omp_platform.post.solve_evidence import replay_steady_batch, verify_steady_reload
@@ -319,3 +322,41 @@ class PhysicalProjection(unittest.TestCase):
         after, updated = normalize_project(item)
         self.assertNotEqual(intent, updated)
         self.assertEqual(binding_digest(before), binding_digest(after))
+
+
+class Transfer(unittest.TestCase):
+    def test_mixed_cell_threads_require_verified_coverage(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            case = Path(tmp) / 'sample.cas.h5'
+            data = Path(tmp) / 'sample.dat.h5'
+            with h5py.File(case, 'w') as f, h5py.File(data, 'w') as g:
+                for key in ('Solver', 'Version', 'Origin'):
+                    f['settings/' + key] = g['settings/' + key] = [b'fixture']
+                g['settings/Case File'] = [case.name.encode()]
+                f['settings/Thread Variables'] = [b'(39 (2 solid b 1)())\n(39 (1 fluid a 1)())']
+                m = f.create_group('meshes/1')
+                m.attrs.update(dimension=2, cellCount=4)
+                m['nodes/coords/1'] = [[0., 0.], [1., 1.]]
+                for k, values in dict(name=[b'b;a'], id=[2, 1], minId=[1, 3], maxId=[2, 4], zoneType=[1, 1]).items():
+                    m['cells/zoneTopology/' + k] = values
+                for field in ('SV_P', 'SV_U', 'SV_V'):
+                    ds = g.create_dataset('results/1/phase-1/cells/' + field + '/1', data=[1., 2.])
+                    ds.attrs.update(minId=3, maxId=4)
+            def inspect():
+                return validate_pair(case, data, inspect_regions=True)
+            self.assertEqual(inspect()['unverified_fields'], ['SV_T'])
+            with self.assertRaises(ValueError):
+                validate_pair(case, data)
+            with self.assertRaises(ValueError):
+                validate_pair(case, data, {}, inspect_regions=True)
+            with h5py.File(data, 'a') as g:
+                g['results/1/phase-1/cells/SV_T/1'] = [300.] * 4
+            self.assertEqual(inspect()['region_counts'], {'fluid': 1, 'solid': 1})
+            with h5py.File(data, 'a') as g:
+                g['results/1/phase-1/cells/SV_P/1'].attrs.update(minId=2, maxId=3)
+            with self.assertRaisesRegex(ValueError, 'missing_fluid_cells'):
+                inspect()
+            with h5py.File(case, 'a') as f:
+                f['settings/Thread Variables'][0] = b'(39 (2 solid b 1)())\n(39 (1 fluid b 1)())'
+            with self.assertRaisesRegex(ValueError, 'conflicting_cell_thread'):
+                inspect()
