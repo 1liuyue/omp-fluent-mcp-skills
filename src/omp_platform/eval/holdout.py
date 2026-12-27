@@ -25,10 +25,21 @@ class _Strict(BaseModel):
     model_config = ConfigDict(strict=True, extra="forbid", allow_inf_nan=False)
 
 
-class Target(_Strict):
-    quantity: Key
+class _Measurement(_Strict):
+    """An ordered list covers both ends of a drop or every port used by a split."""
+
     unit: Key | Literal["m/s", "kg/s"]
     definition_sha256: Digest
+    station_sha256s: list[Digest] = Field(min_length=1)
+
+    @model_validator(mode="after")
+    def unique_stations(self):
+        _unique(self.station_sha256s, "duplicate_measurement_station")
+        return self
+
+
+class Target(_Measurement):
+    quantity: Key
     absolute_tolerance: Positive
 
     @model_validator(mode="after")
@@ -60,6 +71,7 @@ class Case(_Strict):
     role: Literal["development", "regression", "blind", "delivery"]
     problem_sha256: Digest
     registration: Registration | None = None
+    input_station_sha256s: list[Digest] | None = None
 
 
 def _unique(values, reason):
@@ -78,6 +90,14 @@ class Plan(_Strict):
     def check_registration(self):
         _unique([c.problem_sha256 for c in self.cases.values()], "duplicate_problem")
         _unique([s.protocol_sha256 for s in self.sources.values()], "duplicate_source")
+        # Shared experimental data may enter through another operating point or a regression fit.
+        inputs = set()
+        for case in self.cases.values():
+            if case.role == "blind" and case.input_station_sha256s is None:
+                raise ValueError("missing_station_partition")
+            stations = case.input_station_sha256s or []
+            _unique(stations, "duplicate_input_station")
+            inputs.update(stations)
         refs = []
         for case in self.cases.values():
             reg = case.registration
@@ -90,6 +110,8 @@ class Plan(_Strict):
             source = self.sources[reg.source]
             if source.gaps or source.family != case.family:
                 raise ValueError("unresolved_reference_conditions")
+            if any(inputs.intersection(t.station_sha256s) for t in reg.targets.values()):
+                raise ValueError("input_station_used_for_validation")
             refs.append(reg.reference_sha256)
         _unique(refs, "duplicate_reference")
         return self
@@ -119,11 +141,9 @@ class Retests(_Strict):
     attempts: list[Attempt] = Field(min_length=1)
 
 
-class Observation(_Strict):
+class Observation(_Measurement):
     value: float
     reported_absolute_error: Positive
-    definition_sha256: Digest
-    unit: Key | Literal["m/s", "kg/s"]
 
 
 class Reference(_Strict):
@@ -173,6 +193,7 @@ def _score(attempt, case, ref):
     for name, target in targets.items():
         observed = ref.observations[name]
         if ((observed.definition_sha256, observed.unit) != (target.definition_sha256, target.unit)
+                or observed.station_sha256s != target.station_sha256s
                 or target.quantity == "split" and not 0 <= observed.value <= 1):
             raise ValueError("incompatible_observation")
         error = abs(attempt.predictions[name] - observed.value)

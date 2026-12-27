@@ -25,13 +25,14 @@ class HoldoutTests(unittest.TestCase):
         self.refs, self.attempts = {}, []
         for i, key in enumerate(("low", "high")):
             problem = str(i+1)*64
-            point = dict(unit="1", definition_sha256="c"*64)
+            point = dict(unit="1", definition_sha256="c"*64, station_sha256s=["a"*64, "b"*64])
             observation = dict(**point, value=.5, reported_absolute_error=.01)
             target = dict(**point, quantity="split", absolute_tolerance=.05)
             path, digest = self.save(key, dict(problem_sha256=problem, observations={"exit": observation}))
             self.refs[key] = path
             reg = dict(source="lab", reference_sha256=digest, targets={"exit": target})
-            self.plan["cases"][key] = dict(family="duct", problem_sha256=problem, role="blind", registration=reg)
+            self.plan["cases"][key] = dict(family="duct", problem_sha256=problem, role="blind", registration=reg,
+                                          input_station_sha256s=[])
             self.attempts.append(dict(case=key, number=1, predictions={"exit": .53}, receipt_sha256=str(i+3)*64))
 
     def audit(self, attempts=None, refs=None, repeats=None):
@@ -110,13 +111,39 @@ class HoldoutTests(unittest.TestCase):
     def test_reject_missing_uncertainty_misaligned_point_and_unit(self):
         original = json.loads(self.refs["low"].read_bytes())
         for change in (dict(reported_absolute_error=0), dict(reported_absolute_error=None),
-                       dict(value=float("inf")), dict(unit="Pa"), dict(definition_sha256="d"*64)):
+                       dict(value=float("inf")), dict(unit="Pa"), dict(definition_sha256="d"*64),
+                       dict(station_sha256s=["b"*64, "a"*64]), dict(station_sha256s=[])):
             doc = deepcopy(original)
             doc["observations"]["exit"].update(change)
             _, pin = self.save("low", doc)
             self.plan["cases"]["low"]["registration"]["reference_sha256"] = pin
             with self.assertRaises(ValueError):
                 self.audit(self.attempts, self.refs)
+
+    def test_boundary_or_fit_stations_excluded_across_cases_before_reveal(self):
+        missing = {"low": self.root/"never-open"}
+        low = self.plan["cases"]["low"]
+        del low["input_station_sha256s"]
+        with self.assertRaisesRegex(ValueError, "missing_station_partition"):
+            self.audit(self.attempts, missing)
+        low["input_station_sha256s"] = ["b"*64]
+        with self.assertRaisesRegex(ValueError, "input_station_used"):
+            self.audit(self.attempts, missing)
+        low["input_station_sha256s"] = ["9"*64]
+        self.assertEqual(self.audit(self.attempts, self.refs)["compared"], 2)
+        self.plan["cases"]["fit"] = dict(family="duct", role="development", problem_sha256="f"*64,
+                                         input_station_sha256s=["a"*64])
+        with self.assertRaisesRegex(ValueError, "input_station_used"):
+            self.audit(self.attempts, missing)
+
+    def test_missing_or_duplicate_target_stations_refuse_registration(self):
+        point = self.plan["cases"]["high"]["registration"]["targets"]["exit"]
+        del point["station_sha256s"]
+        with self.assertRaises(ValueError):
+            self.audit()
+        point["station_sha256s"] = ["a"*64, "a"*64]
+        with self.assertRaisesRegex(ValueError, "duplicate_measurement_station"):
+            self.audit()
 
     def test_reused_receipt_or_retest_without_original_rejected(self):
         for trial in (dict(self.attempts[0], number=2), dict(self.attempts[0], receipt_sha256="4"*64)):
