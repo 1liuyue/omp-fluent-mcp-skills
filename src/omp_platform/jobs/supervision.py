@@ -15,6 +15,8 @@ import psutil
 
 from omp_platform.store import RunStoreError
 
+from .process_memory import worker_memory
+
 
 def _resolve_max_slots(max_slots: int | None) -> int:
     if max_slots is not None:
@@ -159,13 +161,7 @@ def check_budget(root, limits, elapsed, *, admission=False, cell_count: int | No
             floor_gb = estimate_admission_ram_gb(limits, cell_count=cell_count)
             if floor_gb is not None and effective_avail < floor_gb * 1e9:
                 raise RunStoreError('insufficient_available_memory')
-        owner = psutil.Process()
-        rss = owner.memory_info().rss
-        for child in owner.children(recursive=True):
-            try:
-                rss += child.memory_info().rss
-            except psutil.NoSuchProcess:
-                continue
+        rss = worker_memory(root, psutil.Process())["rss_bytes"]
         if rss > cap * 1e9:
             hint = ' (Fluent 24.2 SP0 baseline RSS is ~1.5-1.6 GB/core; consider max_ram_gb >= 3.0)' if 1.0 <= cap < 2.5 else ''
             raise RunStoreError(f'memory_budget_exceeded: sampled_rss_bytes={rss}, limit_bytes={int(cap * 1e9)}{hint}')
