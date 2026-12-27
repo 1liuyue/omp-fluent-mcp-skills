@@ -1,4 +1,4 @@
-"""Joint convergence and replay checks against public inputs."""
+"""Joint convergence, replay and scoped qualification checks against public inputs."""
 import json
 from pathlib import Path
 import tempfile
@@ -10,7 +10,9 @@ from omp_platform.jobs.convergence import Convergence
 from omp_platform.post.solve_evidence import replay_steady_batch, verify_steady_reload
 from omp_platform.post.trn_parser import stage_result
 from omp_platform.tx import compile_transaction_plan
+from omp_platform.tx.capabilities import capability_qualification_status, list_capabilities
 from omp_platform.tx.simulation_spec import normalize_project
+from pyfluent_mcp_compat.operation_qualification import _keys, _regional_keys
 from scripts.verify_release_gates import verify_existing_run
 
 
@@ -124,3 +126,124 @@ class Acceptance(unittest.TestCase):
             missing = Path(folder) / 'missing'
             self.assertEqual(verify_existing_run(missing)['reason'], 'run_not_found')
             self.assertFalse(missing.exists())
+
+
+class Qualifications(unittest.TestCase):
+    def test_unique_keys_dimension_mode_schema_and_backend(self):
+        caps = list_capabilities()
+        self.assertEqual(len(caps), len({c['qualification_key'] for c in caps}))
+        proof = dict(state='verified_live', evidence='r', dimension=2, case_verdict='FAIL')
+        def states(dim=2, mode='solver', backend='available'):
+            rows = capability_qualification_status(caps, dimension=dim, mode=mode, backend_status=backend,
+                operation_states={'configure_flow': proof, 'solver_pressure_based': proof,
+                                  'boundary_velocity_inlet': dict(proof, evidence='')},
+                regional_states={'solver_density_based': proof})
+            return {r['capability_id']: r for r in rows}
+        live = states()
+        self.assertEqual([k for k, v in live.items() if v['verified_live']], ['solver.pressure_based'])
+        self.assertEqual(live['solver.pressure_based']['verified_schema_versions'], [2])
+        self.assertEqual(live['solver.pressure_based']['qualification_evidence'][0]['case_verdict'], 'FAIL')
+        self.assertEqual(live['zone.mrf']['state'], 'unavailable')
+        self.assertEqual(states(3)['boundary.axis']['state'], 'unavailable')
+        for invalid in (states(3), states(mode='meshing'), states(backend='simulated')):
+            self.assertFalse(any(r['verified_live'] for r in invalid.values()))
+
+    def test_qualification_requires_a_scoped_receipt_for_each_schema(self):
+        caps = [c for c in list_capabilities() if c['capability_id'] == 'solver.pressure_based']
+        key = caps[0]['qualification_key']
+        proof = dict(state='verified_live', evidence='single', dimension=2, schema_version=2)
+        regional = dict(proof, schema_version=3, evidence='regional')
+
+        def versions(single, multi, dimension=2):
+            row, = capability_qualification_status(caps, operation_states={key: single},
+                                                  regional_states={key: multi}, dimension=dimension)
+            return row['verified_schema_versions']
+
+        self.assertEqual(versions(proof, regional), [2, 3])
+        self.assertEqual(versions(regional, proof), [])
+        self.assertEqual(versions(dict(proof, mode='meshing'), regional), [3])
+        self.assertEqual(versions(proof, regional, None), [])
+        del proof['dimension']
+        self.assertEqual(versions(proof, {}), [])
+
+    def test_discovery_never_scans_unbound_regional_projects(self):
+        from pyfluent_mcp_compat.server import OmpMcpServer
+        with tempfile.TemporaryDirectory() as tmp, patch(
+                'pyfluent_mcp_compat.regional_qualification.regional_matrix',
+                return_value=dict(status='UNKNOWN', scopes=[], rejected=[])) as lookup:
+            server = OmpMcpServer(allowed_roots=[tmp], backend_mode='fake')
+            response = server.call_tool('api_discover', {'path': 'capabilities'})
+            self.assertEqual(response['regional_qualifications']['reason'], 'explicit_run_required')
+            lookup.assert_not_called()
+            server._bound_run_dir = Path(tmp) / 'runs' / 'selected'
+            server.call_tool('api_discover', {'path': 'capabilities'})
+            self.assertEqual(lookup.call_args.kwargs['runs'], [server._bound_run_dir])
+
+    def test_every_inlet_and_model_variant_requires_a_match(self):
+        spec, _ = normalize_project(raw(1))
+        obs = {'solver': 'pressure-based', 'energy': True, 'time': 'steady', 'density_kg_m3.option': 'constant',
+               'density_kg_m3': spec['fluid']['density_kg_m3']}
+        for role, bc in spec['boundaries'].items():
+            zone = spec['bindings'][role]['zone']
+            obs[zone + '.kind'] = bc['kind']
+            if bc['kind'] == 'velocity-inlet':
+                obs[zone + '.velocity_m_s'] = bc['velocity_m_s']
+        receipt = dict(methods=dict(settings_audit=[dict(phase='final_reload', observed_setup=obs)]), stages=[])
+        check = dict(verdict='UNKNOWN', balance={'overall_verdict': 'UNKNOWN'})
+        keys = _keys(spec, receipt, check)
+        self.assertTrue({'boundary_velocity_inlet', 'density_constant', 'thermal_energy'} <= set(keys))
+        self.assertNotIn('time_steady', keys)
+        stage = dict(plan={'mode': 'transient'}, convergence='EVIDENCE-COMPLETE')
+        check['stages'] = [stage]
+        self.assertNotIn('time_steady', _keys(spec, receipt, check))
+        stage.update(plan={'mode': 'steady'}, convergence='UNKNOWN')
+        self.assertNotIn('time_steady', _keys(spec, receipt, check))
+        stage['convergence'] = 'EVIDENCE-COMPLETE'
+        self.assertIn('time_steady', _keys(spec, receipt, check))
+        obs[spec['bindings']['hot_inlet']['zone'] + '.velocity_m_s'] = float('nan')
+        obs['density_kg_m3.option'] = 'ideal-gas'
+        self.assertFalse({'boundary_velocity_inlet', 'density_constant'} & set(_keys(spec, receipt, check)))
+        spec['physics']['turbulence'] = 'sst-k-omega'
+        obs.update(turbulence='k-omega', k_omega_model='standard')
+        self.assertNotIn('turbulence_sst_k_omega', _keys(spec, receipt, check))
+        obs.update(k_omega_model='sst')
+        self.assertIn('turbulence_sst_k_omega', _keys(spec, receipt, check))
+
+    def test_regional_wall_uses_thermal_readback_and_checks_fluid_motion_separately(self):
+        spec, _ = normalize_project(raw(2))
+        spec['region_bindings'] = {'metal': 'metal-cell', 'air': 'fluid-cell'}
+        spec['regions'] = {'metal': {'kind': 'solid'}, 'air': {'kind': 'fluid'}}
+        spec['boundaries'] = {'a': dict(kind='wall', region='metal', heat_transfer_coefficient_w_m2_k=5.,
+                                       ambient_temperature_k=300.)}
+        spec['bindings'] = {'a': dict(zone='shell')}
+        obs = {'shell.thermal': 'Convection', 'shell.heat_transfer_coefficient_w_m2_k': 5.,
+               'shell.ambient_temperature_k': 300., 'time': 'steady', 'energy': True}
+        receipt = dict(methods=dict(settings_audit=[dict(phase='final_reload', observed_setup=obs)]), stages=[])
+        check = dict(verdict='UNKNOWN', balance={'overall_verdict': 'UNKNOWN'})
+        self.assertNotIn('wall_stationary_no_slip', _keys(spec, receipt, check))
+        spec['boundaries']['b'] = dict(kind='wall', region='air', heat_flux_w_m2=0., wall_velocity_m_s=[0.] * 3)
+        spec['bindings']['b'] = dict(zone='duct')
+        obs.update({'duct.thermal': 'Heat Flux', 'duct.heat_flux_w_m2': 0., 'duct.wall_motion': 'Stationary Wall'})
+        self.assertNotIn('wall_stationary_no_slip', _keys(spec, receipt, check))
+        obs['duct.shear'] = 'No Slip'
+        self.assertIn('wall_stationary_no_slip', _keys(spec, receipt, check))
+        for key, invalid in (('duct.kind', 'symmetry'), ('shell.thermal', 'Heat Flux'),
+                             ('shell.ambient_temperature_k', 301.), ('duct.heat_flux_w_m2', None)):
+            with self.subTest(key=key), patch.dict(obs, {key: invalid}):
+                with self.assertRaisesRegex(ValueError, 'boundary_readback_mismatch'):
+                    _keys(spec, receipt, check)
+
+    def test_regional_periodic_requires_all_roles_and_matching_types(self):
+        pairs = {'a': dict(zone='x', periodic_type='rotational'), 'b': dict(zone='y', periodic_type='translational')}
+        spec = dict(physics={}, regions={}, materials={}, periodic_pairs=pairs)
+        obs = {'periodic.a.zone': 'x', 'periodic.a.type': 'rotational', 'periodic.b.zone': 'y'}
+        self.assertFalse(_regional_keys(spec, obs, {'verdict': 'EVIDENCE-COMPLETE'}))
+        obs['periodic.b.type'] = 'translational'
+        self.assertEqual(_regional_keys(spec, obs, {'verdict': 'EVIDENCE-COMPLETE'}), {'regional_periodic'})
+
+    def test_regional_laws_are_not_interchangeable(self):
+        table = [[300., 1.], [400., .9]]
+        spec = dict(physics={}, regions={}, materials={'a': dict(kind='fluid',
+                    density_kg_m3={'model': 'piecewise-linear', 'data': table})})
+        obs = {'materials.a.density_kg_m3.option': 'piecewise-linear', 'materials.a.density_kg_m3': table}
+        self.assertEqual(_regional_keys(spec, obs, {'verdict': 'EVIDENCE-COMPLETE'}), {'density_piecewise_linear'})

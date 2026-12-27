@@ -181,6 +181,15 @@ def handle_frame_tool(
                 schema=RegionalSpec.model_json_schema(),
             )
         path = args.get("path") or ""
+        def regional_evidence(matrix):
+            bound = server._bound_run_dir
+            if bound is None:
+                return dict(status="UNKNOWN", reason="explicit_run_required", scopes=[], rejected=[])
+            from .regional_qualification import regional_matrix
+            return regional_matrix(DEFAULT_PROFILE, dimension=matrix["dimension"], mode=matrix["mode"],
+                                   backend_status=server.backend.backend_status, allowed_roots=server.allowed_roots,
+                                   runs=[bound])
+
         if path == "capabilities" or path.startswith("capabilities."):
             from omp_platform.tx.capabilities import capability_qualification_status, list_capabilities
 
@@ -194,9 +203,16 @@ def handle_frame_tool(
                 backend_status=server.backend.backend_status,
             )
             op_states = {row["operation"]: row for row in matrix["operations"]}
+            regional = regional_evidence(matrix)
+            reg_states = {
+                key: dict(state=row["state"], evidence=row["run_id"], dimension=row["scope"]["dimension"],
+                          case_verdict=row["verdict"], flux_verdict=row["verdict"])
+                for row in regional["scopes"] for key in row.get("operations", [])
+            }
             qualified_caps = capability_qualification_status(
                 caps,
-                operation_states=op_states,
+                operation_states=op_states, regional_states=reg_states,
+                dimension=matrix["dimension"], mode=matrix["mode"],
                 backend_status=server.backend.backend_status,
             )
             return {
@@ -207,6 +223,7 @@ def handle_frame_tool(
                 "mode": matrix["mode"],
                 "profile_status": matrix["profile_status"],
                 "capabilities": qualified_caps,
+                "regional_qualifications": regional,
             }
         if (path == "settings" or path.startswith("settings.")) and not args.get("capabilities"):
             from .settings_schema import discover_settings
@@ -226,15 +243,7 @@ def handle_frame_tool(
                 row for row in matrix["operations"] if term in row["operation"] or term in row["path"]
             ]
             if not term or "regional" in term or any(row["operation"] == "regional_setup" for row in matrix["operations"]):
-                from .regional_qualification import regional_matrix
-
-                matrix["regional_qualifications"] = regional_matrix(
-                    DEFAULT_PROFILE,
-                    dimension=matrix["dimension"],
-                    mode=matrix["mode"],
-                    backend_status=server.backend.backend_status,
-                    allowed_roots=server.allowed_roots,
-                )
+                matrix["regional_qualifications"] = regional_evidence(matrix)
             return {"status": "ok", "source": "host_profile_receipts", **matrix}
         matches = [
             {"name": s.name, "layer": s.layer, "access": s.access, "description": s.description}

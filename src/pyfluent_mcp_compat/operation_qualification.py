@@ -17,6 +17,22 @@ _COMPLETE = MECHANICAL_MAX_VERDICT.value
 # alone cannot establish flux closure or time integration.
 READBACKS = {
     "mesh_scale_mm_to_m": "native coordinate bounds before and after scaling and in a fresh solver",
+    "solver_pressure_based": "pressure-based solver",
+    "time_steady": "steady time mode and replayed joint convergence",
+    "thermal_energy": "energy enabled",
+    "turbulence_laminar": "laminar model",
+    "turbulence_sst_k_omega": "k-omega model and SST variant",
+    "turbulence_k_epsilon_realizable": "k-epsilon model and realizable variant",
+    "density_constant": "constant law and density",
+    "viscosity_constant": "constant law and viscosity",
+    "species_transport": "species transport model",
+    "species_volumetric_reactions": "volumetric reactions and turbulence-chemistry model",
+    "boundary_velocity_inlet": "all velocity inlet types and speeds",
+    "boundary_mass_flow_inlet": "all mass flow inlet types and rates",
+    "boundary_pressure_outlet": "all pressure outlet types and gauge pressures",
+    "boundary_symmetry": "symmetry boundary type",
+    "boundary_axis": "axis boundary type",
+    "wall_stationary_no_slip": "stationary wall motion and no slip",
     "solver_density_based": "solver",
     "turbulence_spalart_allmaras": "turbulence",
     "density_ideal_gas": "density_law",
@@ -46,11 +62,27 @@ def _matches(actual, expected):
             and math.isclose(actual, expected, rel_tol=1e-8, abs_tol=1e-12))
 
 
+def _boundary_matches(bc, field, actual):
+    from .backends.shared_expressions import boundary_value
+    expected = bc.get(field)
+    return _matches(actual, expected) or (isinstance(expected, str) and actual == boundary_value(bc, field))
+
+
+def _regional_wall_matches(bc, zone, obs):
+    # Regional wall snapshots use the thermal selector and its values in place of .kind.
+    for mode, fields in (("Heat Flux", ("heat_flux_w_m2",)), ("Temperature", ("temperature_k",)),
+                         ("Convection", ("heat_transfer_coefficient_w_m2_k", "ambient_temperature_k"))):
+        if fields[0] in bc:
+            return obs.get(zone + ".thermal") == mode and all(
+                _boundary_matches(bc, field, obs.get(zone + "." + field)) for field in fields)
+    return False
+
+
 def _keys(spec, receipt, check):
     from .backends.shared_expressions import boundary_value
     allowed = {get_capability(c).qualification_key for c in extract_spec_capabilities(spec)}
     methods = receipt["methods"]
-    audit = methods["settings_audit"][-1]
+    audit = (methods.get("settings_audit") or [{}])[-1]
     if audit.get("phase") != "final_reload" or not audit.get("observed_setup"):
         raise ValueError("missing_reloaded_settings")
     obs = audit["observed_setup"]
@@ -60,12 +92,31 @@ def _keys(spec, receipt, check):
         verify_scaled_grid(methods["native_check"], spec["source"]["dimension"])
         verified.add("mesh_scale_mm_to_m")
     for key, field, target in (
+        ("solver_pressure_based", "solver", "pressure-based"),
+        ("turbulence_laminar", "turbulence", "laminar"),
+        ("species_transport", "species", "species-transport"),
         ("solver_density_based", "solver", spec["physics"]["solver"]),
         ("turbulence_spalart_allmaras", "turbulence", "spalart-allmaras"),
         ("density_ideal_gas", "density_law", "ideal-gas"),
     ):
         if obs.get(field) == target:
             verified.add(key)
+    if obs.get("energy") is True:
+        verified.add("thermal_energy")
+    if obs.get("turbulence") == "k-omega" and obs.get("k_omega_model") == "sst":
+        verified.add("turbulence_sst_k_omega")
+    if obs.get("turbulence") == "k-epsilon" and obs.get("k_epsilon_model") == "realizable":
+        verified.add("turbulence_k_epsilon_realizable")
+    if ("species_transport" in verified and obs.get("volumetric_reactions") is True
+            and obs.get("turb_chem_interaction") == spec["physics"].get("reactions")):
+        verified.add("species_volumetric_reactions")
+    for field, key in (("density_kg_m3", "density_constant"), ("viscosity_pa_s", "viscosity_constant")):
+        if obs.get(field + ".option") == "constant" and _matches(obs.get(field), spec.get("fluid", {}).get(field)):
+            verified.add(key)
+    if obs.get("time") == "steady" and any(
+        s.get("convergence") == _COMPLETE and s["plan"]["mode"] == "steady" for s in check.get("stages", [])
+    ):
+        verified.add("time_steady")
     if (spec["physics"].get("viscous_heating") and obs.get("solver") == "pressure-based"
             and obs.get("density_law") == "ideal-gas" and obs.get("energy") is True):
         controls = obs.get("energy_options") or {}
@@ -88,24 +139,42 @@ def _keys(spec, receipt, check):
                             ("effective_temperature", "effective_temperature_k"))
     ):
         verified.add("viscosity_sutherland")
+    boundary_checks = {}
+    fields = {"velocity-inlet": "velocity_m_s", "mass-flow-inlet": "mass_flow_kg_s",
+              "pressure-outlet": "gauge_pressure_pa", "pressure-inlet": "total_pressure_pa",
+              "pressure-far-field": "mach_number"}
     for role, bc in spec["boundaries"].items():
         zone = spec["bindings"][role]["zone"]
-        if obs.get(zone + ".kind") != bc["kind"]:
+        kind = bc["kind"]
+        if spec.get("schema_version") == 3 and kind == "wall":
+            if obs.get(zone + ".kind", kind) != kind or not _regional_wall_matches(bc, zone, obs):
+                raise ValueError("boundary_readback_mismatch")
+            if spec["regions"][bc["region"]]["kind"] != "fluid":
+                continue
+        elif obs.get(zone + ".kind") != kind:
             raise ValueError("boundary_readback_mismatch")
-        for kind, field, key in (("pressure-far-field", "mach_number", "boundary_pressure_far_field"),
-                                 ("pressure-inlet", "total_pressure_pa", "boundary_pressure_inlet")):
-            if bc["kind"] == kind and _matches(obs.get(zone + "." + field), bc.get(field)):
-                verified.add(key)
+        key = "boundary_" + kind.replace("-", "_")
+        if kind in fields:
+            field = fields[kind]
+            actual = obs.get(zone + "." + field)
+            boundary_checks.setdefault(key, []).append(_boundary_matches(bc, field, actual))
+        elif kind in ("symmetry", "axis"):
+            verified.add(key)
+        elif (kind == "wall" and bc.get("wall_motion", "stationary") == "stationary"
+              and bc.get("shear_condition", "no-slip") == "no-slip" and not any(bc.get("wall_velocity_m_s") or ())):
+            boundary_checks.setdefault("wall_stationary_no_slip", []).append(
+                obs.get(zone + ".shear") == "No Slip" and obs.get(zone + ".wall_motion") == "Stationary Wall")
         velocity = bc.get("wall_velocity_m_s")
-        if velocity and obs.get(zone + ".wall_motion") == "Moving Wall" and all(
-            _matches(obs.get(f"{zone}.velocity_{i}"), v) for i, v in enumerate(velocity)
-        ):
-            verified.add("wall_moving_momentum")
+        if velocity and any(velocity):
+            boundary_checks.setdefault("wall_moving_momentum", []).append(
+                obs.get(zone + ".wall_motion") == "Moving Wall" and all(
+                    _matches(obs.get(f"{zone}.velocity_{i}"), v) for i, v in enumerate(velocity)))
         stress = bc.get("shear_stress_pa")
-        if stress and obs.get(zone + ".shear") == "Specified Shear" and all(
-            _matches(obs.get(f"{zone}.shear_stress_{i}"), v) for i, v in enumerate(stress)
-        ):
-            verified.add("wall_specified_shear")
+        if stress:
+            boundary_checks.setdefault("wall_specified_shear", []).append(
+                obs.get(zone + ".shear") == "Specified Shear" and all(
+                    _matches(obs.get(f"{zone}.shear_stress_{i}"), v) for i, v in enumerate(stress)))
+    verified.update(key for key, matches in boundary_checks.items() if all(matches))
     for name, config in spec.get("measurements", {}).items():
         value = methods.get("measurements", {}).get(name)
         if type(value) not in (int, float) or not math.isfinite(value):
@@ -148,7 +217,49 @@ def _keys(spec, receipt, check):
         if any(t.get("transition") == "steady_to_transient" and t.get("before") == "steady"
                and t.get("after") == obs.get("time") for t in methods.get("stage_transitions", [])):
             verified.add("stage_steady_to_transient")
+    if spec.get("schema_version") == 3:
+        verified.update(_regional_keys(spec, obs, check))
     return sorted(verified & allowed)
+
+
+def _regional_keys(spec, obs, check):
+    """Match each regional feature to a readback from the independently assessed run."""
+    keys = set()
+    if obs.get("conduction.equations") and obs.get("energy") is True:
+        keys.add("regional_conduction")
+    if obs.get("gravity.enable") is True and obs.get("gravity.components") == spec["physics"].get("gravity_m_s2"):
+        keys.add("regional_gravity")
+    if obs.get("radiation") in ("p1", "discrete-ordinates"):
+        keys.add("regional_radiation_p1" if obs["radiation"] == "p1" else "regional_radiation_do")
+    pairs = spec.get("periodic_pairs") or {}
+    if pairs and all(obs.get(f"periodic.{role}.zone") == pair["zone"]
+                     and obs.get(f"periodic.{role}.type") == pair["periodic_type"] for role, pair in pairs.items()):
+        keys.add("regional_periodic")
+    if check["verdict"] == _COMPLETE and spec.get("closed_sections"):
+        keys.add("closed_section_audit")
+    for role, region in spec["regions"].items():
+        zone = spec["region_bindings"][role]
+        if region.get("porous") and obs.get(zone + ".porous.enable") is True:
+            keys.add("regional_porous")
+        if (region.get("mrf") and obs.get(zone + ".mrf.enable") is True
+                and _matches(obs.get(zone + ".mrf.omega_rad_s"), region["mrf"]["omega_rad_s"])):
+            keys.add("regional_mrf")
+    for name, mat in spec["materials"].items():
+        if mat["kind"] != "fluid":
+            continue
+        for field, key in (("density_kg_m3", "density"), ("viscosity_pa_s", "viscosity")):
+            prefix = f"materials.{name}.{field}"
+            law = obs.get(prefix + ".option")
+            value = mat.get(field)
+            if law == "constant" and _matches(obs.get(prefix), value):
+                keys.add(key + "_constant")
+            if isinstance(value, dict) and value.get("model") == law:
+                if law == "piecewise-linear" and value.get("data") and obs.get(prefix) == value["data"]:
+                    keys.add(key + "_piecewise_linear")
+                if law == "boussinesq" and all(_matches(obs.get(prefix + "." + k), value.get(k)) for k in
+                        ("reference_density_kg_m3", "thermal_expansion_1_k", "operating_temperature_k")):
+                    keys.add("regional_boussinesq")
+    return keys
 
 
 def _replay(store, binding, *, delegated=False):
@@ -182,9 +293,13 @@ def _replay(store, binding, *, delegated=False):
         raise ValueError("different_host_or_solve")
     setup = [op["params"] for op in req["compiled_ops"] if op["op_type"] == "configure_flow"]
     conditions = {spec["bindings"][role]["zone"]: bc for role, bc in spec["boundaries"].items()}
+    from omp_platform.tx.execution_plan import attach_reports
+    reports = {}
+    attach_reports(reports, spec)
     if (len(setup) != 1 or setup[0]["material"] != spec["fluid"] or setup[0]["conditions"] != conditions
-            or any(setup[0].get(k) != spec.get(k) for k in
-                   ("physics", "measurements", "resolved_entity_groups", "reference_values", "named_expressions"))):
+            or setup[0].get("physics") != spec.get("physics")
+            or any(setup[0].get(k) != reports.get(k) for k in
+                   ("measurements", "resolved_entity_groups", "reference_values", "named_expressions"))):
         raise ValueError("frozen_setup_mismatch")
     check = evidence_check(store, spec)
     if method == "oob-cli" and (legacy or check["verdict"] != _COMPLETE or check["balance"]["overall_verdict"] != _COMPLETE):

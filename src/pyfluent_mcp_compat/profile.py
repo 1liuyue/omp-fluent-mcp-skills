@@ -373,6 +373,10 @@ def _receipts(lock, check, client):
             for key in ('receipt_sha256', 'physical_sha256')
         )):
             return 'operation_evidence_invalid', {}
+        if op in READBACKS and (row.get('approval_method') not in ('oob-tty', 'oob-hmac-token', 'oob-cli')
+                                or any(row.get(k) not in ('FAIL', 'UNKNOWN', MECHANICAL_MAX_VERDICT.value)
+                                       for k in ('case_verdict', 'flux_verdict'))):
+            return 'operation_evidence_invalid', {}
         if op in READBACKS and row.get('approval_method') == 'oob-cli' and any(
                 row.get(k) != MECHANICAL_MAX_VERDICT.value for k in ('case_verdict', 'flux_verdict')):
             return 'operation_evidence_invalid', {}
@@ -466,6 +470,9 @@ def capability_matrix(lock: Path, *, dimension: int, mode: str, backend_status: 
                      "state": state, "available": verified, "evidence": row.get("run_id") if verified else None,
                      "last_tested_utc": row.get("tested_utc") if verified else None,
                      "last_tested_version": client if verified else None})
+        if include_capabilities and operation in READBACKS and verified:
+            rows[-1].update(case_verdict=row.get('case_verdict'), flux_verdict=row.get('flux_verdict'),
+                            dimension=dimension, mode=mode)
     return {"profile_sha256": check.get('profile_sha256'), "profile_status": reason,
             "build_id": check['build_id'], "product_version": check.get('product_version', '24.2.0'),
             "service_pack": check.get('service_pack', 0), "pyfluent_version": client,

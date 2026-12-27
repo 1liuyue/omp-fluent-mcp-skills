@@ -150,7 +150,7 @@ def _mesh_evidence(store, spec, receipt, setup_tx):
     return sorted(names[n] for n in codes)
 
 
-def _replay(run, host):
+def _replay(run, host, *, claims=None):
     store, spec, ref = benchmark_inputs(run)
     integrity = store.verify_spec_snapshot_integrity()
     if not integrity['ok'] or integrity['spec'] != spec:
@@ -191,6 +191,10 @@ def _replay(run, host):
     topology = _mesh_evidence(store, spec, receipt, txs[0]['tx_id'])
     if ref.get('stream_basis') == 'uniform-cartesian-inlet-conduction' and topology != ['hex']:
         raise ValueError('incompatible_inlet_reference_mesh')
+    if claims is not None:
+        from .operation_qualification import _keys
+        from omp_platform.post.solve_evidence import evidence_check
+        claims.extend(_keys(spec, receipt, evidence_check(store, spec)))
     scope = thermal_scope(spec, topology)
     if ref.get('closed_loop_basis'):
         scope['reference_basis'] = 'closed_loop_sections'
@@ -251,13 +255,16 @@ def regression(lock, runs=(), *, publish=False, dimension=None, allowed_roots=No
                 raise ValueError('regional_index_path_changed')
             if original and Path(original['path']) != run:
                 raise ValueError('duplicate_regional_run_id')
-            row = _replay(run, host)
+            claims = []
+            row = _replay(run, host, claims=claims) if runs and not publish else _replay(run, host)
             if row['verdict'] == _COMPLETE:
                 entry = dict(run_id=run.name, path=str(run), dimension=row['scope']['dimension'],
                              digest=compute_preview_sha256(row))
                 if original and original != entry:
                     raise ValueError('regional_evidence_drift')
                 updates[run.name] = entry
+                if claims:
+                    row = dict(row, operations=claims)
         except (OSError, ValueError, TypeError, LookupError, AttributeError, ArithmeticError,
                 sqlite3.Error, RunStoreError, ProjectError) as exc:
             row = dict(run_id=target.name, verdict=Verdict.BLOCKED.value, reason=str(exc))
@@ -275,10 +282,10 @@ def regression(lock, runs=(), *, publish=False, dimension=None, allowed_roots=No
                 host=host, published=publish and passed, results=results)
 
 
-def regional_matrix(lock, *, dimension, mode, backend_status, allowed_roots=None):
+def regional_matrix(lock, *, dimension, mode, backend_status, allowed_roots=None, runs=()):
     if backend_status != 'available' or mode != 'solver':
         return dict(status='unavailable', scopes=[], rejected=[])
-    report = regression(lock, dimension=dimension, allowed_roots=allowed_roots)
+    report = regression(lock, runs=runs, dimension=dimension, allowed_roots=allowed_roots)
     scopes, rejected = [], []
     for row in report['results']:
         if row['verdict'] == _COMPLETE:
