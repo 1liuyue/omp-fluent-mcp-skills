@@ -48,10 +48,11 @@ def _assembly(model, source):
         if not 0 < area < math.inf:
             raise ValueError('invalid_STEP_area')
         normal = None
-        if surface == 'Plane' and len(adjacent) == 1:
+        if surface == 'Plane':
             normal = model.getNormal(tag, [0., 0.]).tolist()
         faces[tag] = dict(id=str(tag), owners=adjacent, area_m2=area, centroid_m=list(occ.getCenterOfMass(2, tag)),
-                          surface=surface, planar=surface == 'Plane', outward_normal=normal)
+                          surface=surface, planar=surface == 'Plane', plane_normal=normal,
+                          outward_normal=normal if len(adjacent) == 1 else None)
     return bodies, faces
 
 
