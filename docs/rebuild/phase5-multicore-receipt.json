@@ -1,0 +1,363 @@
+{
+  "schema_version": 1,
+  "kind": "multicore_regression",
+  "profile_sha256": "854be9e716048c6a8cdd1a014b8edd5e99aa8ddc5a4c4ad8859d5f7ac0fac2a3",
+  "prepared_utc": "2026-12-27T07:37:34.210447+00:00",
+  "recorded_utc": "2026-12-27T08:03:17.206452+00:00",
+  "solver_commit": "14298337d8724bf4ab171c2c64999e8c7f393fab",
+  "analysis_commit": "c2de0b2f52c6767c45d0f5fee661dfa76bec84e6",
+  "original_registration_sha256": "b1759ac67347d0360322f176210fba0e3276d9002270aa534eb6d48789362150",
+  "regression_sha256": "8f8037ca6be7e5135efb90f315cba848af8342416af37130b8dc133663af1f28",
+  "predictions_sha256": "0d0f1c7c502f14e1d8a66320b81c17437def42e0aaaa38e6d8e91294b7473faa",
+  "grading_sha256": "a1c18953e7a90bb08f04a6a5ae3fc9a54d80c474ad922aa70987dc49f9dc6a0b",
+  "resources": {
+    "max_cores": 4,
+    "max_ram_gb": 6.0,
+    "max_wall_seconds": 1000,
+    "min_free_disk_gb": 1.0
+  },
+  "qualification_promoted": false,
+  "physical_pass": false,
+  "samples": {
+    "A": {
+      "answer_sha256": "99b622cec28aad5a3b5a8d912729437504856076996aead6db312e3de759abbf",
+      "pressure_relative_error": 0.0015140600548700922,
+      "max_mass_relative_error": 2.220446049250313e-16,
+      "physical_reference_ok": true,
+      "verdict": "EVIDENCE-COMPLETE",
+      "grid": {
+        "mode": "gci_valid",
+        "apparent_order_p": 1.9493475623233478,
+        "gci_medium_pct": 0.7715008512745007,
+        "gci_fine_pct": 0.19885771482310366,
+        "fine_change_pct": 0.45530436750417236,
+        "verdict": "EVIDENCE-COMPLETE"
+      },
+      "runs": [
+        {
+          "run_id": "mc-a1",
+          "verdict": "EVIDENCE-COMPLETE",
+          "approval_method": "oob-cli",
+          "snapshot_sha256": "0fdd2cbe0cec8cd076f5747ddfd33b07f7c2fcea1cadb88f0f1d7169aad0bb33",
+          "mesh_sha256": "8f7c41d8696f10c8a671f26b0b6ee1eacbc56da17198fa31e7023720a9bb52d1",
+          "cas_sha256": "2cdada4be363ecbb68d3ba5e5e3f4fda513832aadd0c58baf8b92bdbef050d55",
+          "dat_sha256": "66adddb98545ed5314655478168efa4ef8612858d4f739c9be6a71a07c9eee4d",
+          "receipt_sha256": "57ab1bae1047bed16fb846626287da5662b6996e07fb723457ddcbe88896b112",
+          "intent_sha256": "91298ac6d6f1fd0c8d367ea31c535c488120f5e74793a4530cb4d5984333ddc5",
+          "batch_count": 10,
+          "last": {
+            "iter": 100,
+            "columns": [
+              "continuity",
+              "x-velocity",
+              "y-velocity"
+            ],
+            "values": {
+              "continuity": 2.957e-13,
+              "x-velocity": 3.6092e-17,
+              "y-velocity": 4.8066e-17
+            }
+          },
+          "stop": "converged",
+          "pressure_drop_pa": 10.435685853081893,
+          "pressures_pa": {
+            "p_down": 2.270858516376097,
+            "p_up": 12.70654436945799
+          },
+          "iteration_range_pa": 1.5987211554602254e-14,
+          "cff_pressures_pa": {
+            "p_up": 12.706544972986462,
+            "p_down": 2.2708586242360944
+          },
+          "cff_pressure_drop_pa": 10.435686348750368,
+          "mass_error": 0.0,
+          "inlet_mass_flow_kg_s": 0.184,
+          "outlet_mass_flow_kg_s": 0.184,
+          "grid": {
+            "nx": 118,
+            "ny": 10,
+            "cell_count": 1180,
+            "stretch": 1.1
+          },
+          "cores": 4,
+          "effective_intent_sha256": "78e19fcd1bd34dadd8191d1f74a7b0cd0ecaccbda66d538721a9505df174404d",
+          "committed_transactions": 3,
+          "unresolved_transactions": 0,
+          "final_consecutive": 3
+        },
+        {
+          "run_id": "mc-a2",
+          "verdict": "EVIDENCE-COMPLETE",
+          "approval_method": "oob-cli",
+          "snapshot_sha256": "e9ca1b484b9253bbd42917ab97807415a6b1520874cdb4d1d6b7b588c30872b0",
+          "mesh_sha256": "c414e092efdb79666ebc24660465ef511ded54d0d47bbaa5204ba96a7e96bbb5",
+          "cas_sha256": "47a8ed94a0821aa48a68936a04f50ceddc4ef544174c19c770d4a2a0aba6cb38",
+          "dat_sha256": "eb4d98fb2def80d6d79bbeae22e42599acde3942964ce76243be4b10189f20fc",
+          "receipt_sha256": "6d5c5775708921a4d4365c03be59ddef2d6c1004539267cf32a5644be69c5d10",
+          "intent_sha256": "91298ac6d6f1fd0c8d367ea31c535c488120f5e74793a4530cb4d5984333ddc5",
+          "batch_count": 9,
+          "last": {
+            "iter": 90,
+            "columns": [
+              "continuity",
+              "x-velocity",
+              "y-velocity"
+            ],
+            "values": {
+              "continuity": 7.2471e-13,
+              "x-velocity": 4.2936e-17,
+              "y-velocity": 6.3214e-17
+            }
+          },
+          "stop": "converged",
+          "pressure_drop_pa": 10.623339426676939,
+          "pressures_pa": {
+            "p_down": 2.313722131889231,
+            "p_up": 12.93706155856617
+          },
+          "iteration_range_pa": 4.0678571622265736e-13,
+          "cff_pressures_pa": {
+            "p_up": 12.937062173043618,
+            "p_down": 2.313722241785141
+          },
+          "cff_pressure_drop_pa": 10.623339931258476,
+          "mass_error": 0.0,
+          "inlet_mass_flow_kg_s": 0.184,
+          "outlet_mass_flow_kg_s": 0.184,
+          "grid": {
+            "nx": 236,
+            "ny": 20,
+            "cell_count": 4720,
+            "stretch": 1.1
+          },
+          "cores": 4,
+          "effective_intent_sha256": "78e19fcd1bd34dadd8191d1f74a7b0cd0ecaccbda66d538721a9505df174404d",
+          "committed_transactions": 3,
+          "unresolved_transactions": 0,
+          "final_consecutive": 3
+        },
+        {
+          "run_id": "mc-a4",
+          "verdict": "EVIDENCE-COMPLETE",
+          "approval_method": "oob-cli",
+          "snapshot_sha256": "112097f8134b559ab3c87a7b2bf0e870e1873c38bd6eb6e6ce951b945a7886fa",
+          "mesh_sha256": "5ce9a3fef3b9cc907e743e3fca0cfbab6b8fbc9f60cfcc2e0b3d7a16da4534b2",
+          "cas_sha256": "3277f88a33e5b7157d6a61bbccda0bb454fcadef5ead997c38a6345a4c3a5d94",
+          "dat_sha256": "4ce7a083b6e882a7841665c18ba3362da41811c2a242534e53a0444af409e47c",
+          "receipt_sha256": "970bc3461802d15b5f1e78f507abf29f38134df1b8bcb27f24f875b2f30e8de1",
+          "intent_sha256": "91298ac6d6f1fd0c8d367ea31c535c488120f5e74793a4530cb4d5984333ddc5",
+          "batch_count": 9,
+          "last": {
+            "iter": 90,
+            "columns": [
+              "continuity",
+              "x-velocity",
+              "y-velocity"
+            ],
+            "values": {
+              "continuity": 1.4915e-12,
+              "x-velocity": 3.74e-17,
+              "y-velocity": 5.6184e-17
+            }
+          },
+          "stop": "converged",
+          "pressure_drop_pa": 10.671929186359385,
+          "pressures_pa": {
+            "p_down": 2.324881024739336,
+            "p_up": 12.99681021109872
+          },
+          "iteration_range_pa": 2.842170943040401e-14,
+          "cff_pressures_pa": {
+            "p_up": 12.99681082841408,
+            "p_down": 2.3248811351652656
+          },
+          "cff_pressure_drop_pa": 10.671929693248815,
+          "mass_error": 1.5084551965015714e-16,
+          "inlet_mass_flow_kg_s": 0.184,
+          "outlet_mass_flow_kg_s": 0.18400000000000002,
+          "grid": {
+            "nx": 472,
+            "ny": 40,
+            "cell_count": 18880,
+            "stretch": 1.1
+          },
+          "cores": 4,
+          "effective_intent_sha256": "78e19fcd1bd34dadd8191d1f74a7b0cd0ecaccbda66d538721a9505df174404d",
+          "committed_transactions": 3,
+          "unresolved_transactions": 0,
+          "final_consecutive": 3
+        }
+      ]
+    },
+    "B": {
+      "answer_sha256": "974cb01f50229df3d0e04dd53ff3f2f6b826ab0c2d730f3378754e3b4712253d",
+      "pressure_relative_error": 0.0015586326753729285,
+      "max_mass_relative_error": 3.3306690738754696e-16,
+      "physical_reference_ok": true,
+      "verdict": "EVIDENCE-COMPLETE",
+      "grid": {
+        "mode": "gci_valid",
+        "apparent_order_p": 1.9385952589525193,
+        "gci_medium_pct": 0.7812116136828741,
+        "gci_fine_pct": 0.20285785868259282,
+        "fine_change_pct": 0.45980933684801606,
+        "verdict": "EVIDENCE-COMPLETE"
+      },
+      "runs": [
+        {
+          "run_id": "mc-b1",
+          "verdict": "EVIDENCE-COMPLETE",
+          "approval_method": "oob-cli",
+          "snapshot_sha256": "a2d2d9edc1574cb257f8ddd51281b1f6196846405bb5a718b0e45d8ba46a582a",
+          "mesh_sha256": "ef716f554b4dab3d3bfff4b7bd0ad61f5910f72dc2bb8c0da315828b4de68215",
+          "cas_sha256": "744828086a13f832ae52961426932a376120c7cf8db5283b38240493a73c01a1",
+          "dat_sha256": "4937ab30861562ece46b7e3c24645ca2ec430389d56e3a3249f8ed60eb217be8",
+          "receipt_sha256": "ef65d8d54a4fea9d3d5cf1f1bbbdd77c0b4540238d43fed7d6ae671197186794",
+          "intent_sha256": "67a528b49f9dca43c5e15d46de17079dba012e42e967e66ad553e5e9b7e0e2b6",
+          "batch_count": 9,
+          "last": {
+            "iter": 90,
+            "columns": [
+              "continuity",
+              "x-velocity",
+              "y-velocity"
+            ],
+            "values": {
+              "continuity": 3.1248e-13,
+              "x-velocity": 7.2297e-17,
+              "y-velocity": 1.068e-16
+            }
+          },
+          "stop": "converged",
+          "pressure_drop_pa": 23.189798288923534,
+          "pressures_pa": {
+            "p_down": 4.512959296998235,
+            "p_up": 27.70275758592177
+          },
+          "iteration_range_pa": 3.481659405224491e-13,
+          "cff_pressures_pa": {
+            "p_up": 27.702757435811527,
+            "p_down": 4.512959272544292
+          },
+          "cff_pressure_drop_pa": 23.189798163267234,
+          "mass_error": 0.0,
+          "inlet_mass_flow_kg_s": 0.4474799999999999,
+          "outlet_mass_flow_kg_s": 0.4474799999999999,
+          "grid": {
+            "nx": 141,
+            "ny": 10,
+            "cell_count": 1410,
+            "stretch": 1.1
+          },
+          "cores": 4,
+          "effective_intent_sha256": "6c613988d3ff8032eb749a3aafaac5ab85e3df64b7250278dc575b02401c159f",
+          "committed_transactions": 3,
+          "unresolved_transactions": 0,
+          "final_consecutive": 3
+        },
+        {
+          "run_id": "mc-b2",
+          "verdict": "EVIDENCE-COMPLETE",
+          "approval_method": "oob-cli",
+          "snapshot_sha256": "920471899d9536c8abf6acf523d949916d5cafb930018ed81dc200cd384c7f0e",
+          "mesh_sha256": "7db12e829c89771bfa65c20510815d6208b37e99729130dee3dbb8403ce32c65",
+          "cas_sha256": "a282767a363cdbbc3aafb33322cbfecd8910271b3cc015d17fc5d0e8828affb3",
+          "dat_sha256": "ba85489b58402b35e6b9b0ebdf4ed6cdb69b50fa2dd50b10f9ff157c86be2d8b",
+          "receipt_sha256": "fa1d7626b507cdc2a76583f961e7deb1d719a75356720b28e3eaa7289ed91920",
+          "intent_sha256": "67a528b49f9dca43c5e15d46de17079dba012e42e967e66ad553e5e9b7e0e2b6",
+          "batch_count": 10,
+          "last": {
+            "iter": 100,
+            "columns": [
+              "continuity",
+              "x-velocity",
+              "y-velocity"
+            ],
+            "values": {
+              "continuity": 6.2011e-13,
+              "x-velocity": 2.8913e-17,
+              "y-velocity": 3.5859e-17
+            }
+          },
+          "stop": "converged",
+          "pressure_drop_pa": 23.60783145151307,
+          "pressures_pa": {
+            "p_down": 4.59759903340168,
+            "p_up": 28.20543048491475
+          },
+          "iteration_range_pa": 7.105427357601002e-14,
+          "cff_pressures_pa": {
+            "p_up": 28.205430332080713,
+            "p_down": 4.597599008489108
+          },
+          "cff_pressure_drop_pa": 23.607831323591604,
+          "mass_error": 2.4810561916178525e-16,
+          "inlet_mass_flow_kg_s": 0.44747999999999993,
+          "outlet_mass_flow_kg_s": 0.4474799999999998,
+          "grid": {
+            "nx": 282,
+            "ny": 20,
+            "cell_count": 5640,
+            "stretch": 1.1
+          },
+          "cores": 4,
+          "effective_intent_sha256": "6c613988d3ff8032eb749a3aafaac5ab85e3df64b7250278dc575b02401c159f",
+          "committed_transactions": 3,
+          "unresolved_transactions": 0,
+          "final_consecutive": 3
+        },
+        {
+          "run_id": "mc-b4",
+          "verdict": "EVIDENCE-COMPLETE",
+          "approval_method": "oob-cli",
+          "snapshot_sha256": "1e6b806018aca1553aceec859954a7f0b9e9408ea93347ce06c485ab1faf50ec",
+          "mesh_sha256": "74dd4ff3bb2cf73cda4b89a884369d4e7f1066f72fa5757ea44dcd0d6fdc23a8",
+          "cas_sha256": "a3163331cf5a7c8a40fa8fa33c6822223ed57471121e724675066d5eb8cb38ba",
+          "dat_sha256": "c10d5b8ced1bc6be944754b677e97410503274c1eb4ed251991dd126a6e89e54",
+          "receipt_sha256": "2b4d3b835b73e05187b28a356c00eba8719acc0d0ed677544282a1d9eeb00521",
+          "intent_sha256": "67a528b49f9dca43c5e15d46de17079dba012e42e967e66ad553e5e9b7e0e2b6",
+          "batch_count": 9,
+          "last": {
+            "iter": 90,
+            "columns": [
+              "continuity",
+              "x-velocity",
+              "y-velocity"
+            ],
+            "values": {
+              "continuity": 2.1276e-12,
+              "x-velocity": 4.1907e-17,
+              "y-velocity": 5.723e-17
+            }
+          },
+          "stop": "converged",
+          "pressure_drop_pa": 23.716883898085875,
+          "pressures_pa": {
+            "p_down": 4.619478522973736,
+            "p_up": 28.33636242105961
+          },
+          "iteration_range_pa": 9.627854069549358e-13,
+          "cff_pressures_pa": {
+            "p_up": 28.3363622675161,
+            "p_down": 4.619478497942608
+          },
+          "cff_pressure_drop_pa": 23.716883769573492,
+          "mass_error": 1.2405280958089262e-16,
+          "inlet_mass_flow_kg_s": 0.44747999999999993,
+          "outlet_mass_flow_kg_s": 0.44748,
+          "grid": {
+            "nx": 564,
+            "ny": 40,
+            "cell_count": 22560,
+            "stretch": 1.1
+          },
+          "cores": 4,
+          "effective_intent_sha256": "6c613988d3ff8032eb749a3aafaac5ab85e3df64b7250278dc575b02401c159f",
+          "committed_transactions": 3,
+          "unresolved_transactions": 0,
+          "final_consecutive": 3
+        }
+      ]
+    }
+  }
+}

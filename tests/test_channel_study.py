@@ -372,3 +372,48 @@ class EvidenceReplay(unittest.TestCase):
                     self.assertAlmostEqual(cff['upstream_pa'] - cff['downstream_pa'], cff['static_drop_pa'])
                     self.assertAlmostEqual(abs(cff['static_drop_pa'] - row['pressure_drop_pa']), cff['abs_difference_pa'])
         self.assertEqual(digest(predictions), receipt['predictions_sha256'])
+
+    def test_multicore_replay_against_the_original_meshes_and_answers(self):
+        folder = Path(__file__).resolve().parents[1]/'docs/rebuild'
+        blind = json.loads((folder/'phase5-fluid-receipt.json').read_bytes())
+        repeat = json.loads((folder/'phase5-multicore-receipt.json').read_bytes())
+        self.assertEqual(repeat['original_registration_sha256'], blind['registered_sha256'])
+        self.assertEqual(repeat['profile_sha256'], blind['registration']['profile_sha256'])
+        self.assertEqual(set(repeat['samples']), set(blind['scores']))
+        self.assertFalse(repeat['physical_pass'])
+        self.assertFalse(repeat['qualification_promoted'])
+        with tempfile.TemporaryDirectory() as tmp:
+            for sample, study in repeat['samples'].items():
+                original = blind['scores'][sample]
+                rows = study['runs']
+                for new, old in zip(rows, original['runs'], strict=True):
+                    self.assertEqual(new['cores'], 4)
+                    self.assertEqual(new['approval_method'], 'oob-cli')
+                    self.assertEqual(new['unresolved_transactions'], 0)
+                    self.assertEqual(new['mesh_sha256'], old['mesh_sha256'])
+                    self.assertEqual(new['effective_intent_sha256'], old['intent_sha256'])
+                    self.assertNotEqual(new['run_id'], old['run_id'])
+                    self.assertEqual(new['stop'], 'converged')
+                    self.assertGreaterEqual(new['final_consecutive'], 3)
+                    self.assertLessEqual(max(new['last']['values'].values()), 1.e-6)
+                    self.assertLessEqual(new['mass_error'], 1.e-5)
+                    self.assertEqual(_delta(new['pressures_pa']), new['pressure_drop_pa'])
+                    self.assertEqual(_delta(new['cff_pressures_pa']), new['cff_pressure_drop_pa'])
+                    for key, reported in new['pressures_pa'].items():
+                        self.assertAlmostEqual(new['cff_pressures_pa'][key], reported,
+                                               delta=1.e-7 + abs(reported)*1.e-5)
+                answer = Path(tmp)/'answer.json'
+                answer.write_bytes((json.dumps(original['reference'], indent=2)+'\n').encode())
+                self.assertEqual(study['answer_sha256'], original['answer_sha256'])
+                # The geometry was frozen with the identical mesh in the original receipt.
+                bound = [dict(r, channel=old['channel']) for r, old in zip(rows, original['runs'], strict=True)]
+                checked = score_channel(bound, answer, sha256=original['answer_sha256'])
+                self.assertEqual(checked['verdict'], 'EVIDENCE-COMPLETE')
+                self.assertEqual(checked['verdict'], study['verdict'])
+                self.assertAlmostEqual(checked['pressure_relative_error'], study['pressure_relative_error'])
+                self.assertAlmostEqual(checked['max_mass_relative_error'], study['max_mass_relative_error'])
+                for key, value in study['grid'].items():
+                    if type(value) is float:
+                        self.assertAlmostEqual(value, checked['grid'][key], places=11)
+                    else:
+                        self.assertEqual(value, checked['grid'][key])
