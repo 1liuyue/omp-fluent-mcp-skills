@@ -177,7 +177,8 @@ def dispatch_extended_command(args: Any, emit_json: Callable[..., None]) -> int 
             if cmd == "geometry-features":
                 executable = load_config(args.config_path).freecad_exe or shutil.which("freecadcmd")
                 selectors = json.loads(args.selectors.read_bytes()) if args.selectors else {}
-                result = inspect_fluid(args.step, executable, selectors)
+                result = inspect_fluid(args.step, executable, selectors, cavity=args.sealed_cavity,
+                                       draft_project=args.draft_project)
             else:
                 heights = json.loads(args.heights.read_bytes()) if args.heights else {}
                 result = wall_feedback(

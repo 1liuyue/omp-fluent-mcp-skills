@@ -37,8 +37,10 @@ def build_parser() -> argparse.ArgumentParser:
                        help='Display interpolated or original face values in study outlet maps')
     study.add_argument('--compare-control', type=Path, help='Paired section control or matched model study')
 
-    features = sub.add_parser('geometry-features', help='Inspect one STEP fluid solid with headless FreeCAD.')
+    features = sub.add_parser('geometry-features', help='Inspect a STEP/STP or ASCII IGES/IGS domain with FreeCAD.')
     features.add_argument('step', type=Path)
+    features.add_argument('--sealed-cavity', action='store_true', help='Inspect the sole sealed void in one solid')
+    features.add_argument('--draft-project', type=Path, help='Write a new verified STEP draft in the source project')
     features.add_argument('--selectors', type=Path, help='JSON object of named port constraints in solver SI coordinates')
     features.add_argument('--config-path', type=Path)
 

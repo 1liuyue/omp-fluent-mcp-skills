@@ -1,0 +1,331 @@
+{
+  "scope": "synthetic_geometry_only",
+  "blind": false,
+  "solver": false,
+  "records": [
+    {
+      "source": "duct.stp",
+      "sha256": "885b5379dc0ef971d4f037c51a85c03399eb41ec4dff45ea4d40947a726f226c",
+      "unit": "mm",
+      "mode": "body",
+      "topology": {
+        "solids": 1,
+        "shells": 1,
+        "faces": 6,
+        "valid": true,
+        "sewn": false,
+        "cavities": []
+      },
+      "status": "matched",
+      "volume_m3": 2.1000000000000002e-05,
+      "expected_mm3": 21000,
+      "ports": {
+        "feed": {
+          "centroid_m": [
+            0.005,
+            0.02,
+            0.0195
+          ],
+          "area_m2": 0.0003,
+          "perimeter_m": 0.07,
+          "hydraulic_diameter_m": 0.017142857142857144,
+          "outward_normal": [
+            -1.0,
+            -0.0,
+            0.0
+          ]
+        },
+        "discharge": {
+          "centroid_m": [
+            0.075,
+            0.02,
+            0.0195
+          ],
+          "area_m2": 0.0003,
+          "perimeter_m": 0.07,
+          "hydraulic_diameter_m": 0.017142857142857144,
+          "outward_normal": [
+            1.0,
+            0.0,
+            -0.0
+          ]
+        }
+      }
+    },
+    {
+      "source": "closed.step",
+      "sha256": "73466b09421d0b55dd2a5071327647b0824026378d89dc76b9227dbbd3581d14",
+      "unit": "mm",
+      "mode": "cavity",
+      "topology": {
+        "solids": 1,
+        "shells": 2,
+        "faces": 12,
+        "valid": true,
+        "sewn": false,
+        "cavities": [
+          {
+            "body": 1,
+            "shell": 2,
+            "volume_m3": 2.1000000000000002e-05
+          }
+        ]
+      },
+      "status": "matched",
+      "volume_m3": 2.1000000000000002e-05,
+      "expected_mm3": 21000,
+      "ports": {
+        "feed": {
+          "centroid_m": [
+            0.005,
+            0.02,
+            0.0195
+          ],
+          "area_m2": 0.0003,
+          "perimeter_m": 0.07,
+          "hydraulic_diameter_m": 0.017142857142857144,
+          "outward_normal": [
+            -1.0,
+            -0.0,
+            0.0
+          ]
+        },
+        "discharge": {
+          "centroid_m": [
+            0.075,
+            0.02,
+            0.0195
+          ],
+          "area_m2": 0.0003,
+          "perimeter_m": 0.07,
+          "hydraulic_diameter_m": 0.017142857142857144,
+          "outward_normal": [
+            1.0,
+            0.0,
+            -0.0
+          ]
+        }
+      },
+      "draft": {
+        "sha256": "80fa9afcf4e18d4c35c975788bb75792c778b8414e1a75b30aaee16f9a33e88b",
+        "promoted": false,
+        "reloaded_volume_m3": 2.1000000000000002e-05
+      }
+    },
+    {
+      "source": "duct.iges",
+      "sha256": "b08a74980efaa5147cf68f300eff346a5de0f1c5608704baef7b9ce84c8c63e8",
+      "unit": "mm",
+      "mode": "body",
+      "topology": {
+        "solids": 0,
+        "shells": 0,
+        "faces": 6,
+        "valid": true,
+        "sewn": true,
+        "cavities": []
+      },
+      "status": "matched",
+      "volume_m3": 2.1000000000000002e-05,
+      "expected_mm3": 21000,
+      "ports": {
+        "feed": {
+          "centroid_m": [
+            0.005,
+            0.02,
+            0.0195
+          ],
+          "area_m2": 0.0003,
+          "perimeter_m": 0.07,
+          "hydraulic_diameter_m": 0.017142857142857144,
+          "outward_normal": [
+            -1.0,
+            -0.0,
+            0.0
+          ]
+        },
+        "discharge": {
+          "centroid_m": [
+            0.075,
+            0.02,
+            0.0195
+          ],
+          "area_m2": 0.0003,
+          "perimeter_m": 0.07,
+          "hydraulic_diameter_m": 0.017142857142857144,
+          "outward_normal": [
+            1.0,
+            0.0,
+            -0.0
+          ]
+        }
+      },
+      "draft": {
+        "sha256": "38c4fb1ce72b505ddd85d968d5fef5af3f41be817af41a1e759e3135a9216bde",
+        "promoted": false,
+        "reloaded_volume_m3": 2.1000000000000002e-05
+      }
+    },
+    {
+      "source": "tee.step",
+      "sha256": "aa185a38e570df0b9cc70ba4cf3b86ad8adfc997e91e49608f8063bfd1e007d8",
+      "unit": "mm",
+      "mode": "body",
+      "topology": {
+        "solids": 1,
+        "shells": 1,
+        "faces": 10,
+        "valid": true,
+        "sewn": false,
+        "cavities": []
+      },
+      "status": "matched",
+      "volume_m3": 1.5e-05,
+      "expected_mm3": 15000,
+      "ports": {
+        "feed": {
+          "centroid_m": [
+            0.0,
+            0.0075,
+            0.005
+          ],
+          "area_m2": 0.00014999999999999996,
+          "perimeter_m": 0.05,
+          "hydraulic_diameter_m": 0.011999999999999999,
+          "outward_normal": [
+            -1.0,
+            -0.0,
+            0.0
+          ]
+        },
+        "straight": {
+          "centroid_m": [
+            0.08,
+            0.0075,
+            0.005
+          ],
+          "area_m2": 0.00014999999999999996,
+          "perimeter_m": 0.05,
+          "hydraulic_diameter_m": 0.011999999999999999,
+          "outward_normal": [
+            1.0,
+            0.0,
+            -0.0
+          ]
+        },
+        "branch": {
+          "centroid_m": [
+            0.026000000000000002,
+            0.04,
+            0.005
+          ],
+          "area_m2": 0.00011999999999999996,
+          "perimeter_m": 0.044,
+          "hydraulic_diameter_m": 0.010909090909090906,
+          "outward_normal": [
+            -0.0,
+            1.0,
+            0.0
+          ]
+        }
+      }
+    },
+    {
+      "source": "open.igs",
+      "sha256": "7987d37abcde460a4a80ff3ac6848912aa3511df3daba703751162fc5c71b4c1",
+      "unit": "mm",
+      "mode": "body",
+      "topology": {
+        "solids": 0,
+        "shells": 0,
+        "faces": 1,
+        "valid": true,
+        "sewn": false,
+        "cavities": []
+      },
+      "status": "blocked",
+      "reason": "iges_requires_closed_surface_set"
+    },
+    {
+      "source": "through.step",
+      "sha256": "3173a562e34d1074152be51f3b76f90b0eb54f9cd2d744ae6a99035796185494",
+      "unit": "mm",
+      "mode": "cavity",
+      "topology": {
+        "solids": 1,
+        "shells": 1,
+        "faces": 10,
+        "valid": true,
+        "sewn": false,
+        "cavities": []
+      },
+      "status": "blocked",
+      "reason": "expected_unique_cavity_in_single_body"
+    },
+    {
+      "source": "double.step",
+      "sha256": "6473be164d08f7b6940871a5c37be2ede068c18db5bbfa93260a85537e9ff92b",
+      "unit": "mm",
+      "mode": "cavity",
+      "topology": {
+        "solids": 1,
+        "shells": 3,
+        "faces": 18,
+        "valid": true,
+        "sewn": false,
+        "cavities": [
+          {
+            "body": 1,
+            "shell": 2,
+            "volume_m3": 7.5e-07
+          },
+          {
+            "body": 1,
+            "shell": 3,
+            "volume_m3": 9.999999999999997e-07
+          }
+        ]
+      },
+      "status": "blocked",
+      "reason": "expected_unique_cavity_in_single_body"
+    },
+    {
+      "source": "multiple.step",
+      "sha256": "784ca28b9393120fca63b3de3b241529e0b8aec649fa449130d939900018c8bc",
+      "unit": "mm",
+      "mode": "body",
+      "topology": {
+        "solids": 2,
+        "shells": 2,
+        "faces": 12,
+        "valid": true,
+        "sewn": false,
+        "cavities": []
+      },
+      "status": "blocked",
+      "reason": "expected_one_closed_fluid_solid"
+    },
+    {
+      "source": "inclusion.step",
+      "sha256": "718839a2fb3b10031f859f499668122e3cac01b2d5ccc1c8c0897ddb21cc4a15",
+      "unit": "mm",
+      "mode": "cavity",
+      "topology": {
+        "solids": 2,
+        "shells": 3,
+        "faces": 18,
+        "valid": true,
+        "sewn": false,
+        "cavities": [
+          {
+            "body": 1,
+            "shell": 2,
+            "volume_m3": 2.1000000000000002e-05
+          }
+        ]
+      },
+      "status": "blocked",
+      "reason": "expected_unique_cavity_in_single_body"
+    }
+  ]
+}
