@@ -7,6 +7,7 @@ import math
 from omp_platform.security import resolve_confined_path
 from omp_platform.store import RunStore, sha256_file
 from omp_platform.tx import reconcile_post_solve
+from omp_platform.tx.far_field import far_field_mass_flux
 from omp_platform.tx.case_spec_ir import is_finite_number
 from omp_platform.verdicts import Verdict
 from .trn_parser import parse_transient_trn
@@ -109,7 +110,7 @@ def terminal_observation(store: RunStore) -> dict:
 
 
 def conservation_metrics(spec: dict, fluxes: dict, *, include_reacting_enthalpy: bool = False) -> dict:
-    """Steady internal flow; inlet positive. Reacting flows audit total mass & valid species fractions."""
+    """Steady signed boundary fluxes, positive into the domain. Reacting flows audit total mass & valid species fractions."""
     zones = {binding['zone']: spec['boundaries'][role]['kind'] for role, binding in spec['bindings'].items()
              if spec['boundaries'][role]['kind'] not in {'wall', 'symmetry', 'axis'}}
     walls = {binding['zone'] for role, binding in spec['bindings'].items()
@@ -135,26 +136,7 @@ def conservation_metrics(spec: dict, fluxes: dict, *, include_reacting_enthalpy:
             for name in names:
                 species[name].append(mass * y[name])
     if has_far_field:
-        ref = spec.get('reference_values') or {}
-        if all(is_finite_number(ref.get(k)) and float(ref[k]) > 0 for k in ('density_kg_m3', 'velocity_m_s', 'area_m2')):
-            incoming = float(ref['density_kg_m3']) * float(ref['velocity_m_s']) * float(ref['area_m2'])
-        else:
-            # Fallback: ideal-gas freestream rho_inf * U_inf * L_char^(dim-1)
-            ff_bcs = [bc for bc in spec['boundaries'].values() if bc.get('kind') == 'pressure-far-field']
-            ff = ff_bcs[0]
-            p_abs = float(spec['physics']['operating_pressure_pa']) + float(ff['gauge_pressure_pa'])
-            t_inf = float(ff['temperature_k'])
-            mw = float(spec['fluid'].get('molecular_weight_kg_kmol', 28.966))
-            r_spec = 8314.462618 / mw
-            cp = float(spec['fluid'].get('specific_heat_j_kg_k', 1006.43))
-            gamma = cp / (cp - r_spec) if cp > r_spec else 1.4
-            rho_inf = p_abs / (r_spec * t_inf)
-            u_inf = float(ff['mach_number']) * math.sqrt(gamma * r_spec * t_inf)
-            l_char = float(spec.get('operating_point', {}).get('characteristic_length_m', 1.0))
-            dim = int(spec.get('source', {}).get('dimension', 3))
-            incoming = rho_inf * u_inf * (l_char ** max(1, dim - 1))
-        if not is_finite_number(incoming) or incoming <= 0:
-            raise ValueError('zero_far_field_reference_flux')
+        incoming = far_field_mass_flux(spec)
     else:
         incoming = math.fsum(x for x in flows if x > 0)
         if not incoming:
@@ -226,11 +208,7 @@ def transient_conservation_audit(
 
     boundary_net_mass_kg_s = math.fsum(flows)
     if has_far_field:
-        ref = spec.get('reference_values') or {}
-        if all(is_finite_number(ref.get(k)) and float(ref[k]) > 0 for k in ('density_kg_m3', 'velocity_m_s', 'area_m2')):
-            ref_mass = float(ref['density_kg_m3']) * float(ref['velocity_m_s']) * float(ref['area_m2'])
-        else:
-            ref_mass = math.fsum(abs(x) for x in flows) * 0.5
+        ref_mass = far_field_mass_flux(spec)
     else:
         pos = math.fsum(x for x in flows if x > 0)
         ref_mass = pos if pos > 0 else math.fsum(abs(x) for x in flows) * 0.5
@@ -406,6 +384,8 @@ def audit_run_flux(store: RunStore, spec: dict) -> dict:
             return {**tr_report, 'source': source}
         metrics = conservation_metrics(spec, receipt['fluxes'], include_reacting_enthalpy=True)
         report = reconcile_post_solve(spec, metrics)
+        if any(bc['kind'] == 'pressure-far-field' for bc in spec['boundaries'].values()):
+            report['reference_mass_flux_kg_s'] = far_field_mass_flux(spec)
         reacting = spec.get('physics', {}).get('reactions') in ('eddy-dissipation', 'finite-rate-eddy-dissipation')
         if not reacting:
             for name in spec['fluid'].get('species', []):

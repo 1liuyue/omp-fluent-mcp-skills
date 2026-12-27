@@ -2,6 +2,7 @@
 from omp_platform.convergence.window import StabilityWindow
 from omp_platform.post.solve_evidence import conservation_metrics
 from omp_platform.tx.case_spec_ir import is_finite_number
+from omp_platform.tx.far_field import far_field_reference
 
 
 class Convergence:
@@ -13,12 +14,13 @@ class Convergence:
             from ..post.regional_balance import RegionalConvergence
             return RegionalConvergence(solution['stages'][index]['monitor'], regional_contract(spec))
         roles = {role: b['zone'] for role, b in spec['bindings'].items()}
-        return cls(solution['stages'][index]['monitor'], {
+        settings = {
             'conditions': {roles[k]: bc for k, bc in spec['boundaries'].items()},
             'physics': spec['physics'], 'material': spec['fluid'], 'tolerances': spec['tolerances'],
-            'reference_values': spec.get('reference_values'), 'operating_point': spec.get('operating_point', {}),
-            'dimension': spec.get('source', {}).get('dimension'),
-            'roles': roles, 'residual_criteria': solution['residual_criteria']})
+            'roles': roles, 'residual_criteria': solution['residual_criteria']}
+        if any(bc['kind'] == 'pressure-far-field' for bc in spec['boundaries'].values()):
+            settings['balance_reference_values'] = far_field_reference(spec)
+        return cls(solution['stages'][index]['monitor'], settings)
 
     @classmethod
     def for_settings(cls, policy, settings):
@@ -40,8 +42,7 @@ class Convergence:
             self.policy.pop('min_span_iterations', None)
         self.spec = {'boundaries': settings['conditions'], 'bindings': {z: {'zone': z} for z in settings['conditions']},
                      'physics': settings['physics'], 'fluid': settings['material'], 'tolerances': settings['tolerances']}
-        self.spec.update(reference_values=settings.get('reference_values'), operating_point=settings.get('operating_point', {}),
-                         source={'dimension': settings.get('dimension')})
+        self.spec['reference_values'] = settings.get('balance_reference_values') or settings.get('reference_values')
         self.tolerances = settings['tolerances']
         self.roles = settings.get('roles', {})
         self.observables = policy.get('observables', {})
