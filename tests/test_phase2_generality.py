@@ -1,4 +1,5 @@
-"""Joint convergence, replay and scoped qualification checks against public inputs."""
+"""Acceptance, capability evidence and transfer regressions on public data only."""
+import copy
 import json
 from pathlib import Path
 import tempfile
@@ -7,9 +8,9 @@ from unittest.mock import patch
 
 import h5py
 
-from omp_platform.post.cff_pair import validate_pair
 from omp_platform.convergence.criteria import convergence_plan, validate_step_residuals
 from omp_platform.jobs.convergence import Convergence
+from omp_platform.post.cff_pair import validate_pair
 from omp_platform.post.solve_evidence import replay_steady_batch, verify_steady_reload
 from omp_platform.post.trn_parser import stage_result
 from omp_platform.tx import compile_transaction_plan
@@ -19,11 +20,37 @@ from omp_platform.tx.measurements import MeasurementSpec
 from omp_platform.tx.simulation_spec import binding_digest, normalize_project
 from pyfluent_mcp_compat.operation_qualification import _keys, _regional_keys
 from scripts.verify_release_gates import verify_existing_run
+from scripts.verify_transfer import freeze, inspect_spec, run, score
 
 
 def raw(number):
     path = next((Path(__file__).parents[1] / 'demo').glob(f'*/{number:02d}-*/spec.json'))
     return json.loads(path.read_bytes())
+
+
+def matrix(folder):
+    """Public development controls. No answer key or identifying metadata in input rows."""
+    items, labels = [], {}
+    for group, number in enumerate((1, 2, 9)):
+        for variant in range(4):
+            item = raw(number)
+            uid = f'g{group}v{variant}'
+            if variant == 0:
+                item['boundaries'] = dict(reversed(item['boundaries'].items()))
+            elif variant == 1:
+                for i, bc in enumerate(item['boundaries'].values()):
+                    bc['zone'] = f'zone_{i}'
+            elif variant == 2:
+                length = item['characteristic_length']
+                length.update(unit='mm', value=length['value'] * 1000.)
+            else:
+                del item['source']['dimension']
+            (folder / (uid + '.json')).write_text(json.dumps(item), encoding='utf-8')
+            items.append(dict(id=uid, kind='spec', group=str(group), path=uid + '.json'))
+            labels[uid] = 'compiled' if variant != 3 else {'reject': 'source.dimension/missing'}
+    path = folder / 'manifest.json'
+    path.write_text(json.dumps(items))
+    return path, labels
 
 
 class Acceptance(unittest.TestCase):
@@ -51,6 +78,8 @@ class Acceptance(unittest.TestCase):
                 plan = convergence_plan(spec)[0]
                 self.assertEqual(plan['reason'], reason)
                 self.assertFalse(plan['acceptance_possible'])
+                with self.assertRaisesRegex(ValueError, reason):
+                    inspect_spec(raw(n))
                 if 'minimum_iterations' in plan:
                     stage = spec['solution']['stages'][0]
                     for offset in (-1, 0):
@@ -90,6 +119,7 @@ class Acceptance(unittest.TestCase):
         spec, _ = normalize_project(item)
         tracker = Convergence.from_spec(spec, 0)
         self.assertIn('measurement:out_temp', convergence_plan(spec)[0]['targets'])
+        self.assertIn('measurement:out_temp', inspect_spec(item)['stages'][0]['targets'])
         audit = dict(matrix=[], metrics={}, observables={})
         with patch('omp_platform.post.regional_balance.thermal_balance', return_value=audit):
             with self.assertRaisesRegex(ValueError, 'invalid_monitored_measurement'):
@@ -360,3 +390,43 @@ class Transfer(unittest.TestCase):
                 f['settings/Thread Variables'][0] = b'(39 (2 solid b 1)())\n(39 (1 fluid b 1)())'
             with self.assertRaisesRegex(ValueError, 'conflicting_cell_thread'):
                 inspect()
+
+    def test_public_matrix_first_attempt_and_separate_scoring(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            folder = Path(tmp)
+            freeze(folder)
+            manifest, labels = matrix(folder)
+            rows = run(folder, manifest)
+            result = score(folder, labels)
+            self.assertTrue(result['passed'], rows)
+            for group in result['groups'].values():
+                self.assertEqual((group['accepted'], group['correct_rejections']), (3, 1))
+            for group in ('0', '1', '2'):
+                accepted = [r for r in rows if r['group'] == group and r['outcome'] == 'compiled']
+                self.assertEqual(len({r['physical_sha256'] for r in accepted}), 1)
+            wrong = copy.deepcopy(labels)
+            wrong['g0v0'] = {'reject': 'missing'}
+            wrong['g0v3'] = {'reject': 'wrong_reason'}
+            counts = score(folder, wrong)['groups']['0']
+            self.assertEqual((counts['false_accepts'], counts['errors']), (1, 1))
+            with self.assertRaises(FileExistsError):
+                run(folder, manifest)
+            with (folder / 'attempts.jsonl').open('a') as stream:
+                stream.write('{}\n')
+            with self.assertRaisesRegex(ValueError, 'changed_attempts'):
+                score(folder, labels)
+
+    def test_code_change_and_missing_pair(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            folder = Path(tmp)
+            freeze(folder)
+            path = folder / 'manifest.json'
+            (folder / 'x.dat.h5').write_bytes(b'no pair')
+            path.write_text(json.dumps([dict(id='x', path='x.dat.h5', kind='pair', group='f')]))
+            with patch('scripts.verify_transfer.code_digest', return_value='other'):
+                with self.assertRaisesRegex(ValueError, 'implementation_changed'):
+                    run(folder, path)
+            self.assertEqual(run(folder, path)[0]['reason'], 'missing_paired_case')
+            freeze(folder / 'second')
+            run(folder / 'second', path, retest_of=folder)
+            self.assertFalse(json.loads((folder / 'second/completed.json').read_bytes())['first_attempt'])

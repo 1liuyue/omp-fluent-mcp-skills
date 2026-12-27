@@ -7,6 +7,7 @@ import unittest
 import h5py
 
 from omp_platform.post.cff_pair import validate_pair
+from scripts.verify_transfer import freeze, inspect_input, run, score
 
 
 class ExternalCffTransfer(unittest.TestCase):
@@ -52,6 +53,12 @@ class ExternalCffTransfer(unittest.TestCase):
         self.assertEqual(row['phase_fields']['phase-2'], ['SV_VOF'])
         with self.assertRaisesRegex(ValueError, 'multiphase_restart'):
             validate_pair(self.case, self.data)
+        freeze(self.base)
+        run(self.base, self.manifest)
+        self.assertTrue(score(self.base, {'z': dict(dimension=2, phase_count=3)})['passed'])
+        for d, n in ((3, 3), (2, 2)):
+            counts = score(self.base, {'z': dict(dimension=d, phase_count=n)})['groups']['multi']
+            self.assertEqual(counts['false_accepts'], 1)
 
     def test_same_zone_same_phase_and_missing_thread_rejected(self):
         for threads in (self.threads * 2, self.threads[:2],
@@ -107,13 +114,36 @@ class ExternalCffTransfer(unittest.TestCase):
     def test_species_identity_is_separate_from_finite_fractions(self):
         with h5py.File(self.data, 'r+') as f:
             self.shard(f, 1, 'SV_Y', 1, [[.25, .75]] * 4)
+        freeze(self.base)
         self.assertEqual(self.inspect()['unverified_fields'], ['phase-1:species_order'])
+        self.assertEqual(run(self.base, self.manifest)[0]['outcome'], 'partial')
+        expected = dict(dimension=2, phase_count=3)
+        self.assertFalse(score(self.base, {'z': expected})['passed'])
+        expected.update(unverified_fields=['phase-1:species_order'])
+        counts = score(self.base, {'z': expected})['groups']['multi']
+        self.assertEqual((counts['accepted'], counts['partial']), (0, 1))
         for vector, reason in (([.1, .2], 'species_sum'), ([-.1, 1.1], 'fraction_bounds'),
                                ([float('inf'), 0.], 'nonfinite_phase_field')):
             with h5py.File(self.data, 'r+') as f:
                 f['results/1/phase-1/cells/SV_Y/1'][2] = vector
             with self.assertRaisesRegex(ValueError, reason):
                 self.inspect()
+
+    def test_origin_version_missing_and_contradictory_case_reference(self):
+        for key in ('Version', 'Origin', 'Solver'):
+            with h5py.File(self.data, 'r+') as f:
+                f['settings/' + key][0] = b'unknown'
+            self.assertEqual(inspect_input(self.base, self.item)['outcome'], 'unknown')
+            with h5py.File(self.data, 'r+') as f:
+                f['settings/' + key][0] = b'fixture'
+        with h5py.File(self.data, 'r+') as f:
+            del f['settings/Case File']
+        row = inspect_input(self.base, self.item)
+        self.assertEqual((row['outcome'], row['reason']), ('unknown', 'missing_case_reference'))
+        with h5py.File(self.data, 'r+') as f:
+            f['settings/Case File'] = [b'other.cas.h5']
+        row = inspect_input(self.base, self.item)
+        self.assertEqual((row['outcome'], row['reason']), ('rejected', 'Data references a different Case'))
 
     def test_ambiguous_or_empty_reference_cannot_identify_a_different_case(self):
         for names in ([b''], [b'  '], [self.case.name.encode(), b'other.cas.h5']):
