@@ -10,7 +10,7 @@ from typing import Any
 from omp_platform.jobs.supervision import host_budget_advisory
 from omp_platform.project.manager import compute_required_actions
 from omp_platform.security import OobAuthError, verify_oob_approval
-from omp_platform.store import RunStore
+from omp_platform.store import RunStore, RunStoreError
 from omp_platform.verdicts import Verdict
 
 from .config import load_config
@@ -206,8 +206,32 @@ def handle_solve_submit(run_dir: Path, *, backend_mode: str = "auto") -> dict[st
     return srv.call_tool("solve_control", {"run_dir": str(resolved), "action": "submit"})
 
 
-def handle_solve_run(run_dir: Path) -> dict[str, Any]:
+def handle_solve_run(run_dir: Path, *, disk_reference=None, prune_obsolete=False) -> dict[str, Any]:
     """Execute one queued solve job serially in the foreground using omp_fluent_mcp.worker."""
     from omp_fluent_mcp.worker import process_job
 
-    return process_job(Path(run_dir).resolve())
+    from omp_platform.project.cleanup import CleanupError, cleanup_run
+    from omp_platform.project.disk_plan import plan_disk
+
+    run = Path(run_dir).resolve()
+    plan = plan_disk(run, disk_reference) if disk_reference else None
+    if plan and not plan["fits_frequent"]:
+        return dict(state="blocked", reason="insufficient_estimated_disk_space", disk_plan=plan)
+    if prune_obsolete:
+        store = RunStore(run)
+        grant = store.get_active_grant()
+        if (not grant or grant["scope"] == "read-only" or "deliver" not in grant["allow_actions"]
+                or grant["grant_id"] != (store.get_kv("solve_job") or {}).get("grant_id")):
+            raise CleanupError("permission_denied", "Pruning requires the queued job's active deliver grant.")
+    result = process_job(run)
+    if plan:
+        result["disk_plan"] = plan
+    if prune_obsolete and result["state"] == "completed" and not result.get("delivery_error"):
+        try:
+            if store.get_active_grant() != grant:
+                raise CleanupError("permission_denied", "The job's grant changed during the solve.")
+            result["cleanup"] = cleanup_run(run, dry_run=False, obsolete_segments=True)
+        except (CleanupError, RunStoreError, OSError, ValueError) as exc:
+            # A committed solve must never be requeued after a cleanup failure.
+            result["cleanup_error"] = getattr(exc, "code", type(exc).__name__)
+    return result

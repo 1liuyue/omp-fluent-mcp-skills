@@ -128,6 +128,7 @@ def cleanup_run(
     keep_latest_checkpoints: int = 0,
     require_final_artifacts: bool = True,
     target_free_gb: float | None = None,
+    obsolete_segments: bool = False,
 ) -> dict[str, Any]:
     """Clean intermediate files under `solve/checkpoints/` while protecting `solve/final/` and `.evidence/state.db*`.
 
@@ -137,11 +138,15 @@ def cleanup_run(
         raise CleanupError("invalid_keep_count", "keep_latest_checkpoints must be a non-negative integer.")
     if type(dry_run) is not bool or require_final_artifacts is not True:
         raise CleanupError("invalid_cleanup_policy", "Final artifacts and explicit boolean dry_run required.")
+    if type(obsolete_segments) is not bool or (obsolete_segments and target_free_gb is not None):
+        raise CleanupError("invalid_cleanup_policy", "Select either a free-space target or obsolete segments.")
     target = None
     if target_free_gb is not None:
         if (type(target_free_gb) not in (int, float) or not 0 < target_free_gb < 1e10):
             raise CleanupError("invalid_disk_target", "Expected a positive finite disk target in GB.")
         target = math.ceil(target_free_gb * 1e9)
+    verified_only = obsolete_segments or target is not None
+    if verified_only:
         keep_latest_checkpoints = max(1, keep_latest_checkpoints)
 
     store = RunStore(run_dir)
@@ -162,7 +167,7 @@ def cleanup_run(
     verified_final = _verify_final_artifacts_live(store)
     free = shutil.disk_usage(store.run_dir).free
     records = {}
-    if target is not None:
+    if verified_only:
         expected = {"solve/final/" + f for f in ("final.cas.h5", "final.dat.h5", "reload-receipt.json")}
         if not expected.issubset(a["rel_path"] for a in verified_final):
             raise CleanupError("incomplete_final_set", "A registered final pair and reload receipt are required.")
@@ -238,7 +243,7 @@ def cleanup_run(
     for idx, (_gkey, gfiles) in enumerate(ordered_groups):
         referenced_by_child = bool(child_protected_hashes) and any(sha256_file(f) in child_protected_hashes for f in gfiles)
         safe_group = True
-        if target is not None:
+        if verified_only:
             names = {f.relative_to(ckpt_dir).as_posix() for f in gfiles}
             safe_group = (names == {_gkey + ext for ext in (".cas.h5", ".dat.h5", ".ckpt.json")}
                           and _gkey in records and "/" not in _gkey and all(f.stat().st_nlink == 1 for f in gfiles))
@@ -253,7 +258,7 @@ def cleanup_run(
         if target is not None and free + planned >= target:
             kept.extend(group)
         else:
-            if target is not None:
+            if verified_only:
                 _verify_group(store, records[_ckpt_group_key(group[0])])
             selected.append(group)
             planned += sum(p.stat().st_size for p in group)
@@ -270,8 +275,8 @@ def cleanup_run(
         current_rel = ""
         try:
             for group in selected:
-                if target is not None:
-                    if shutil.disk_usage(store.run_dir).free >= target:
+                if verified_only:
+                    if target is not None and shutil.disk_usage(store.run_dir).free >= target:
                         break
                     _verify_group(store, records[_ckpt_group_key(group[0])])
                     if store.has_unresolved_transactions() or store.get_kv("solve_job") != job:

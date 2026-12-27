@@ -134,7 +134,11 @@ def _sample_stats(stage, cfg, conditions):
 
 
 def _observe(path, *, allow_refinement_only=False):
-    run, store, anchor, receipt, source, job, method = _load(path)
+    return _observe_loaded(_load(path), allow_refinement_only=allow_refinement_only)
+
+
+def _observe_loaded(loaded, *, allow_refinement_only=False):
+    run, store, anchor, receipt, source, job, method = loaded
     spec = anchor["spec"]
     identity = _identity(spec)
     cfg, = spec["solution"]["stages"]

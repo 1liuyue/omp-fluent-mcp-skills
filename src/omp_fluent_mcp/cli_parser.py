@@ -167,7 +167,9 @@ def build_parser() -> argparse.ArgumentParser:
     p_cln.add_argument("run_dir", type=Path)
     p_cln.add_argument("--apply", action="store_true", help="Actually delete checkpoints (default is dry-run preview).")
     p_cln.add_argument("--keep-latest", type=int, default=1)
-    p_cln.add_argument("--target-free-gb", type=float, help="Select only old verified worker sets until the free-space target in GB")
+    selection = p_cln.add_mutually_exclusive_group()
+    selection.add_argument("--target-free-gb", type=float, help="Select only old verified worker sets until the free-space target in GB")
+    selection.add_argument("--obsolete-segments", action="store_true", help="Select verified unreferenced older worker segments only")
 
     p_art = sub.add_parser("inspect-artifacts", help="Read-only ArtifactView over a run's artifacts, stages, and lineage.")
     p_art.add_argument("run_dir", type=Path)
@@ -292,6 +294,12 @@ def build_parser() -> argparse.ArgumentParser:
     p_ss.add_argument("--backend", default="auto", choices=["auto", "pyfluent", "fake"])
     p_sr = solve_sub.add_parser("run", help="Run a queued solve job via the isolated worker.")
     p_sr.add_argument("run_dir", type=Path)
+    p_sr.add_argument("--disk-reference", type=Path, help="Check space against a completed comparable Run before claiming")
+    p_sr.add_argument("--prune-obsolete-segments", action="store_true",
+                      help="After completion, prune verified old segments only with active deliver permission")
+    p_disk = solve_sub.add_parser("disk-plan", help="Estimate file sizes for normal and frequent checkpointing")
+    p_disk.add_argument("run_dir", type=Path)
+    p_disk.add_argument("--reference", type=Path, required=True)
 
     p_gate = sub.add_parser("gate", help="Out-of-band human gate sign-off (including Physical PASS).")
     gate_sub = p_gate.add_subparsers(dest="gate_cmd", required=True)

@@ -208,6 +208,20 @@ class DiskTargets(unittest.TestCase):
                 cleanup_run(self.run_dir)
         self.assertEqual(len(list(self.folder.iterdir())),12)
 
+    def test_obsolete_selection_preserves_latest_registered_and_foreign(self):
+        records = {k: {} for k in ("old", "mid", "latest")}
+        self.store.register_artifact(path=self.folder/"mid.dat.h5", role="measurement", producer="test")
+        with (patch("omp_platform.project.cleanup._segment_records", return_value=records),
+              patch("omp_platform.tx.segments.checked_checkpoint")):
+            result = cleanup_run(self.run_dir, obsolete_segments=True)
+            self.assertEqual(len(result["planned_delete"]), 3)
+            self.assertTrue(all("/old." in f for f in result["planned_delete"]))
+            self.assertEqual(len(result["kept_checkpoints"]), 9)
+            with self.assertRaises(CleanupError):
+                cleanup_run(self.run_dir, obsolete_segments=True, target_free_gb=2.)
+            with self.assertRaises(CleanupError):
+                cleanup_run(self.run_dir, obsolete_segments=True, dry_run=False)
+
 
 class BlindBaseline(unittest.TestCase):
     def test_seal_binds_all_cases_and_policy_before_answer_access(self):

@@ -33,6 +33,8 @@
 
 ---
 
+三维湍流的实测范围和局限见[三档网格审查](docs/rebuild/phase8-reliability-review.md)和[核数、残差与统计窗对照](docs/rebuild/phase8-control-review.md)。两套管网的脉动统计仍未收敛。
+
 ### 通用能力注册表
 
 通过现有的 `api_discover(path="capabilities", dimension=2)` 查询 47 项能力，三维工况改用 `dimension=3`。可用 `capabilities.measurement` 等子路径按类别筛选。v2 与 v3 共用边界设置、测量解析、求解阶段编译与冷重载校验，MCP 工具数仍为 29。

@@ -269,6 +269,7 @@ def main(argv: Sequence[str] | None = None) -> int:
                 dry_run=not args.apply,
                 keep_latest_checkpoints=args.keep_latest,
                 target_free_gb=args.target_free_gb,
+                obsolete_segments=args.obsolete_segments,
             )
             print(json.dumps(res, ensure_ascii=False, indent=2))
             return 0 if res["verdict"] == MECHANICAL_MAX_VERDICT.value else 2
@@ -383,11 +384,20 @@ def main(argv: Sequence[str] | None = None) -> int:
             res = handle_solve_submit(args.run_dir, backend_mode=args.backend)
             print(json.dumps(res, ensure_ascii=False, indent=2))
             return 0 if res.get("status") == "ok" else 1
+        if args.command == "solve" and args.solve_cmd == "disk-plan":
+            from omp_platform.project.disk_plan import plan_disk
+
+            res = plan_disk(args.run_dir, args.reference)
+            print(json.dumps(res, ensure_ascii=False, indent=2))
+            return 0 if res["fits_frequent"] else 2
         if args.command == "solve" and args.solve_cmd == "run":
             from omp_fluent_mcp.cli_ops import handle_solve_run
 
-            res = handle_solve_run(args.run_dir)
+            res = handle_solve_run(args.run_dir, disk_reference=args.disk_reference,
+                                   prune_obsolete=args.prune_obsolete_segments)
             print(json.dumps(res, ensure_ascii=False, indent=2))
+            if "cleanup_error" in res:
+                return 2
             return 0 if res.get("state") == "completed" else 1
         if args.command == "grant" and args.grant_cmd == "approve":
             from omp_fluent_mcp.cli_ops import handle_grant_approve
