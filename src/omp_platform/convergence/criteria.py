@@ -66,3 +66,80 @@ def suggested_observables(boundaries, energy, species, *, reacting: bool = False
                 result[f'drop:{inlet}:{outlet}'] = dict(role=inlet, reference_role=outlet, field='pressure_pa',
                                                         absolute_tol=1e-6, relative_tol=.001)
     return result
+
+
+def joint_monitor(policy, measurements):
+    """Resolve the frozen measurement tolerances without mutating the serialized schedule."""
+    targets = dict(policy.get('observables', {}))
+    selected = policy.get('measurements')
+    if selected is not None and (len(set(selected)) != len(selected) or not set(selected) <= measurements.keys()):
+        raise ValueError('monitor.measurements requires distinct declared report names')
+    for name in measurements if selected is None else selected:
+        report = measurements[name]
+        absolute, relative = report.get('absolute_tol'), report.get('relative_tol')
+        if selected is None and absolute is None and relative is None:
+            continue
+        limits = [v for v in (absolute, relative) if v is not None]
+        if (not limits or any(type(v) not in (int, float) or not math.isfinite(v) or v < 0 for v in limits)
+                or not any(limits)):
+            raise ValueError(f'invalid monitored measurement: {name}')
+        entry = dict(measurement=name, absolute_tol=absolute or 0., relative_tol=relative or 0.)
+        key = 'measurement:' + name
+        if key in targets and targets[key] != entry:
+            raise ValueError(f'invalid monitored measurement: {name}')
+        targets[key] = entry
+    return dict(policy, observables=targets)
+
+
+def measured_targets(observables, measurements):
+    values = {}
+    for key, obs in observables.items():
+        if 'measurement' not in obs:
+            continue
+        value = (measurements or {}).get(obs['measurement'])
+        if type(value) not in (float, int) or not math.isfinite(value):
+            raise ValueError('invalid_monitored_measurement:' + obs['measurement'])
+        values[key] = value
+    return values
+
+
+def validate_step_residuals(step, limits):
+    """Verify every final equation in a time step, including intermediate steps in a batch."""
+    values = step.get('last_residuals')
+    if not limits or not isinstance(values, dict) or values.keys() != limits.keys():
+        raise ValueError('missing_transient_residuals')
+    for key, limit in limits.items():
+        value = values[key]
+        if (type(limit) not in (float, int) or not math.isfinite(limit) or limit <= 0
+                or type(value) not in (float, int) or not math.isfinite(value) or not 0 <= value <= limit):
+            raise ValueError('transient_residual_limit:' + key)
+
+
+def convergence_plan(spec):
+    """Earliest possible acceptance at the scheduled cadence, without recovery or resets."""
+    stages = (spec.get("solution") or {}).get("stages", [])
+    result = []
+    for index, cfg in enumerate(stages):
+        mode = cfg.get("time_mode") or spec.get("physics", {}).get("time_mode", "steady")
+        row = dict(stage=index, mode=mode)
+        if mode == "transient":
+            row.update(policy="time_steps", steps=cfg.get("num_time_steps"),
+                       batch_steps=cfg.get("batch_time_steps") or (cfg.get("transient_monitor") or {}).get(
+                           "batch_time_steps") or cfg.get("num_time_steps"))
+        elif not (monitor := cfg.get("monitor")):
+            row.update(policy="native_only", acceptance_possible=False, reason="missing_monitor")
+        else:
+            monitor = joint_monitor(monitor, spec.get("measurements", {}))
+            batch = monitor["batch_iterations"]
+            span = monitor.get("min_span_iterations", 0)
+            first = max(2 * monitor["window"], 1 + (span + batch - 1) // batch)
+            # Only the last requested batch can be shorter than the cadence.
+            minimum = max((first + monitor["consecutive"] - 2) * batch + 1, batch + span)
+            row.update(policy="joint", minimum_iterations=minimum, budget=cfg["iterations"],
+                       acceptance_possible=cfg["iterations"] >= minimum,
+                       batch_iterations=batch, span_iterations=span, consecutive=monitor["consecutive"],
+                       residual_limits=monitor["residual_limits"], targets=sorted(monitor.get("observables", {})))
+            if cfg["iterations"] < minimum:
+                row["reason"] = "insufficient_monitor_budget"
+        result.append(row)
+    return result

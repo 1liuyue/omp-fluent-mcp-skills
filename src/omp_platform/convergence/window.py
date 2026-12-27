@@ -27,6 +27,8 @@ class StabilityWindow:
             raise ValueError('non_increasing_iteration')
         if not limits or set(residuals) != set(limits):
             raise ValueError('missing_or_stale_residuals')
+        if not all(_finite(x) and x > 0 for x in limits.values()):
+            raise ValueError('invalid_residual_limit')
         if not all(_finite(x) and x >= 0 for x in residuals.values()):
             raise ValueError('nan_or_inf')
         if not balances or not all(_finite(x) and x >= 0 and _finite(t) and t >= 0 for x, t in balances.values()):

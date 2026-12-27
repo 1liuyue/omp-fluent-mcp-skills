@@ -247,7 +247,10 @@ class TransientVerification(unittest.TestCase):
                 self.assertEqual(parsed["steps"][0]["last_iter"], 19)
                 if not notice:
                     with self.assertRaisesRegex(ValueError, "replay_mismatch"):
-                        _replay_transient_batch(path, {"all_inner_converged": True}, {"max_iter_per_step": 2})
+                        _replay_transient_batch(
+                            path, {"all_inner_converged": True}, {"max_iter_per_step": 2},
+                            limits={"continuity": 1e-5, "energy": 1e-6},
+                        )
 
     def test_storage_cannot_be_inferred_from_boundary_flux(self):
         settings = {"regions": ["gas"], "physics": {"energy": True}}

@@ -13,7 +13,7 @@ from .spec_fields import Boundary, FigureStyle, MeshRecipe, Quantity, Resources,
 from .spec_fields import RelaxationFactor, RelaxationField
 from .engineering import Engineering
 from .udf import CompiledSources
-from ..convergence.criteria import equations
+from ..convergence.criteria import equations, joint_monitor
 from .execution_plan import freeze_schedule, resolve_targets
 
 
@@ -514,6 +514,8 @@ class RegionalSpec(_Strict):
         if self.engineering:
             self.engineering.compile(targets)
             targets.update({k:v.model_dump(exclude_none=True) for k,v in self.engineering.derived.items()})
+        reports = {k: v.model_dump(exclude_none=True) for k, v in self.measurements.items()}
+        joint_monitor({'observables': targets}, reports)
         for stage in schedule['stages']:
             stage['monitor']['observables'] = targets
         return {'solution': schedule}

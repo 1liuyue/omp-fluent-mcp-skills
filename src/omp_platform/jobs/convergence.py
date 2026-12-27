@@ -1,4 +1,5 @@
 """Map signed port samples into the shared convergence window."""
+from omp_platform.convergence.criteria import joint_monitor, measured_targets
 from omp_platform.convergence.window import StabilityWindow
 from omp_platform.post.solve_evidence import conservation_metrics
 from omp_platform.tx.case_spec_ir import is_finite_number
@@ -8,22 +9,23 @@ from omp_platform.tx.far_field import far_field_reference
 class Convergence:
     @classmethod
     def from_spec(cls, spec, index):
-        solution = spec['solution']
+        policy = joint_monitor(spec['solution']['stages'][index]['monitor'], spec.get('measurements', {}))
         if spec.get('execution') == 'regional_solve':
             from ..tx.regional_setup import regional_contract
             from ..post.regional_balance import RegionalConvergence
-            return RegionalConvergence(solution['stages'][index]['monitor'], regional_contract(spec))
+            return RegionalConvergence(policy, regional_contract(spec))
         roles = {role: b['zone'] for role, b in spec['bindings'].items()}
         settings = {
             'conditions': {roles[k]: bc for k, bc in spec['boundaries'].items()},
             'physics': spec['physics'], 'material': spec['fluid'], 'tolerances': spec['tolerances'],
-            'roles': roles, 'residual_criteria': solution['residual_criteria']}
+            'roles': roles, 'residual_criteria': spec['solution']['residual_criteria']}
         if any(bc['kind'] == 'pressure-far-field' for bc in spec['boundaries'].values()):
             settings['balance_reference_values'] = far_field_reference(spec)
-        return cls(solution['stages'][index]['monitor'], settings)
+        return cls(policy, settings)
 
     @classmethod
     def for_settings(cls, policy, settings):
+        policy = joint_monitor(policy, settings.get('measurements', {}))
         if 'regional' in settings:
             from ..post.regional_balance import RegionalConvergence
             return RegionalConvergence(policy, settings['regional'])
@@ -79,13 +81,9 @@ class Convergence:
                 raise ValueError(f'missing_balance_evidence:{name}')
             balances[name] = (value, self.tolerances[key])
         rates = {'mass_flow:' + z: v['mass_flow_kg_s'] for z, v in fluxes.items() if 'mass_flow_kg_s' in v}
-        values = {}
+        values = measured_targets(self.observables, measurements)
         for name, obs in self.observables.items():
             if 'measurement' in obs:
-                value = (measurements or {}).get(obs['measurement'])
-                if not is_finite_number(value):
-                    raise ValueError('invalid_monitored_measurement:' + obs['measurement'])
-                values[name] = value
                 continue
             sample = fluxes[self.roles[obs['role']]]
             value = sample['fractions'][obs['species']] if obs['field'] == 'mass_fraction' else sample[obs['field']]

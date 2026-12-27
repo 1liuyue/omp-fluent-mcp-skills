@@ -259,6 +259,9 @@ def _handle_cfd_transaction(server: OmpMcpServer, args: dict[str, Any], store: R
     expected = args.get("expected_readback")
     if args.get("dry_run", False):
         preview = executor.dry_run(layer=layer, plan=compiled_plan, expected_readback=expected)
+        if "solve_spec" in patch:
+            from omp_platform.convergence.criteria import convergence_plan
+            preview["convergence_plan"] = convergence_plan(spec)
         # Supplement the digest-bound requirements with current discovery evidence only.
         keys = preview["context"].get("required_stage_qualifications")
         if keys:

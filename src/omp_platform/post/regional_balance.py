@@ -373,12 +373,16 @@ class RegionalConvergence:
                           for name, obs in contract['metrics'].items()})
         monitored.update({'target:' + name: (obs['absolute_tol'], obs['relative_tol'])
                           for name, obs in contract.get('engineering', {}).get('derived', {}).items()})
+        self.measurements = {k: v for k, v in policy.get('observables', {}).items() if 'measurement' in v}
+        monitored.update({'target:' + k: (v['absolute_tol'], v['relative_tol']) for k, v in self.measurements.items()})
         self.window = StabilityWindow(policy, monitored)
 
     def sample(self, residuals, fluxes, age_s, *, iteration, measurements=None):
         if not is_finite_number(age_s) or not 0 <= age_s <= self.policy['max_sample_age_s']:
             raise ValueError('missing_or_stale_residuals')
+        from ..convergence.criteria import measured_targets
         audit = thermal_balance(self.contract, fluxes)
+        audit['observables'].update(measured_targets(self.measurements, measurements))
         balances = {x['metric']: (x['observed'], x['tolerance']) for x in audit['matrix']}
         values = {'mass_flow:' + z: fluxes['boundaries'][z]['mass_flow_kg_s'] for z in self.ports}
         values.update({'target:' + k: v for k, v in audit['observables'].items()})

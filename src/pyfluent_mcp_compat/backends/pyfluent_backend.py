@@ -702,18 +702,10 @@ class PyFluentBackend:
                     methods['cff_heat_w'] = check_face_heat(face_spans, data, settings['regional'], fluxes)
                 if stages[-1].get('batches') and stages[-1].get('mode') != 'transient' and plan.ops[-2].params.get('monitor'):
                     from omp_platform.jobs.convergence import Convergence
-                    policy = plan.ops[-2].params['monitor']
-                    terminal = stages[-1]['last']
-                    final_check = Convergence.for_settings(policy, settings).sample(
-                        terminal['values'], fluxes, 0., iteration=terminal['iter'], measurements=methods.get('measurements'))
-                    stages[-1]['reload_metrics'] = final_check['metrics']
-                    if not final_check['balanced'] and stages[-1]['stop'] == 'converged':
-                        raise ValueError('Post-reload conservation mismatch')
-                    for name, value in final_check['observables'].items():
-                        before = stages[-1]['batches'][-1]['observables'][name]
-                        obs = policy['observables'][name]
-                        if abs(value - before) > obs['absolute_tol'] + obs['relative_tol'] * abs(before):
-                            raise ValueError('Post-reload observable mismatch: ' + name)
+                    from omp_platform.post.solve_evidence import verify_steady_reload
+                    controller = Convergence.for_settings(plan.ops[-2].params['monitor'], settings)
+                    stages[-1]['reload_metrics'] = verify_steady_reload(
+                        controller, stages[-1], fluxes, methods.get('measurements'))
                 self._receipt = {'schema_version': 3 if 'regional' in settings else 2, 'reloaded': True, 'finite_ok': True,
                                  'setup_verified': True, 'stages_verified': len(stages), 'final_verified': True,
                                  'pair': pair, 'stages': stages, 'fluxes': fluxes, 'methods': methods,

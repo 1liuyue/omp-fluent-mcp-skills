@@ -14,6 +14,7 @@ from omp_platform.security import PathSecurityError, atomic_copy_file, atomic_wr
 from omp_platform.store import RunStore, sha256_file
 from omp_platform.tx import freeze_spec_snapshot
 from omp_platform.tx.permissions import compute_required_actions
+from omp_platform.convergence.criteria import convergence_plan
 from omp_platform.tx.case_spec_ir import UnsupportedRoute, regional_execution_issue
 from omp_platform.tx.spec_compiler import SourceBindingError, prepare_spec_snapshot
 from omp_platform.utils import utc_now_iso as _utc_now
@@ -459,6 +460,7 @@ def check_project(project_dir: str | Path) -> dict[str, Any]:
         required_actions=compute_required_actions(spec),
     )
     return dict(status='ok', scope='baseline_freeze', **scope, spec_sha256=snapshot['spec_sha256'],
+                convergence_plan=convergence_plan(spec) if spec.get('schema_version') in (2, 3) else [],
                 physical_sha256=snapshot['physical_sha256'], input_manifest_sha256=digest)
 
 

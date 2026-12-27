@@ -5,7 +5,7 @@ import math
 import re
 from typing import TYPE_CHECKING
 
-from ..convergence.criteria import equations, suggested_observables
+from ..convergence.criteria import equations, joint_monitor, suggested_observables
 from .execution_plan import freeze_schedule, resolve_targets
 from .far_field import far_field_reference
 from .spec_fields import Mixture, Observable, Stage, boundary_scalars
@@ -109,6 +109,7 @@ def _schedule(spec: SimulationSpec, source, fluid, mixture, reacting, axisymmetr
                     update_kind=bc.kind, energy=spec.physics.energy)
                 _check_absolute_pressures(spec.physics, norm_updates[role], f'solution.stages[{idx_s}].boundary_updates.{role}')
             frozen_s['boundary_updates'] = norm_updates
+    reports = {k: v.model_dump(exclude_none=True) for k, v in spec.measurements.items()}
     for stage, frozen in zip(spec.solution.stages, solution['stages'], strict=True):
         if stage.monitor:
             if not all(stage.equations.values()):
@@ -120,16 +121,11 @@ def _schedule(spec: SimulationSpec, source, fluid, mixture, reacting, axisymmetr
                 name: Observable.model_validate(obs) for name, obs in
                 suggested_observables(spec.boundaries, spec.physics.energy, species, reacting=reacting).items()}
             monitor['observables'] = {name: obs.model_dump(exclude_none=True) for name, obs in targets.items()}
-            selected = stage.monitor.measurements or []
-            if len(set(selected)) != len(selected) or not set(selected) <= spec.measurements.keys():
-                raise ValueError('monitor.measurements requires distinct declared report names')
-            for name in selected:
-                target = spec.measurements[name]
-                key = 'measurement:' + name
-                if key in targets or not (target.absolute_tol or target.relative_tol):
-                    raise ValueError(f'invalid monitored measurement: {name}')
-                monitor['observables'][key] = dict(measurement=name, absolute_tol=target.absolute_tol or 0.,
-                                                   relative_tol=target.relative_tol or 0.)
+            # Keep explicit stage selections in the archived format. Implicit targets
+            # already have their tolerances in the frozen measurement definitions.
+            resolved = joint_monitor(monitor, reports)
+            if stage.monitor.measurements is not None:
+                monitor['observables'] = resolved['observables']
             for name, obs in targets.items():
                 bc = spec.boundaries.get(obs.role)
                 if not name or not bc or bc.kind in ('symmetry', 'axis') or (bc.kind == 'wall' and obs.field != 'heat_rate_w'):
