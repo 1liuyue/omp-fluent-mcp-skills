@@ -85,6 +85,8 @@ def build_parser() -> argparse.ArgumentParser:
 
     p_doc = sub.add_parser("doctor", help="Check runtime environment and optional external adapters.")
     p_doc.add_argument("--json", action="store_true", dest="as_json")
+    p_doc.add_argument("--check-license", action="store_true",
+                       help="Launch and exit one isolated, single-core Fluent solver to verify checkout")
     p_doc.add_argument("--config-path", type=Path, default=None)
 
     p_cfg = sub.add_parser("config", help="Merge-safe machine-local config.toml administration.")

@@ -136,8 +136,9 @@ def _observe(level, solved, *, include_series=False, transition=False):
     if check["balance"]["overall_verdict"] == Verdict.FAIL.value:
         result["failed_balance_check"] = check["balance"]["matrix"][0]
     if transition:
-        from .steady_transition import review_transition
+        from .steady_transition import review_long_windows, review_transition
         result["transition_review"] = review_transition(stage, result, cfg["monitor"])
+        result["long_window_review"] = review_long_windows(stage, spec)
     if include_series:
         monitor = cfg["monitor"]
         result["series"] = dict(step_sha256=level[0][1]["step_sha256"], wall_zone=wall["zone"],

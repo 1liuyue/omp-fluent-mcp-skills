@@ -63,6 +63,21 @@ def _forecast(spec, reference, *, pair_bytes, other_bytes, reference_batches, fr
                 exclusions=["external_solver_scratch", "other_writers", "retries", "compression_variation"])
 
 
+def _history_bytes(run, stage, *, transient):
+    def size(rel, expected):
+        path = resolve_confined_path(run / rel, [run / "solve"], must_exist=True)
+        if not expected or sha256_file(path) != expected:
+            raise ValueError("storage_reference_file_changed")
+        return path.stat().st_size
+
+    # The two worker routes use different keys for the signed batch transcript.
+    key = "transcript_sha256" if transient else "sha256"
+    total = sum(size(row["transcript"], row.get(key)) for row in stage["batches"])
+    if transient:
+        total += size("solve/time_history.jsonl", stage.get("time_history_sha256"))
+    return total
+
+
 def plan_disk(run_dir, reference_dir):
     """No implicit discovery. A forecast is neither a reservation nor a measured peak."""
     run = RunStore(Path(run_dir).resolve(strict=True))
@@ -88,17 +103,8 @@ def plan_disk(run_dir, reference_dir):
     pair = sum((final / f"final.{kind}.h5").stat().st_size for kind in ("cas", "dat"))
     # Measure the receipt, history and logs separately from the field files.
     other = (final / "reload-receipt.json").stat().st_size
-    solve = ref.run_dir / "solve"
-    def size(rel, expected):
-        path = resolve_confined_path(ref.run_dir / rel, [solve], must_exist=True)
-        if expected is not None and sha256_file(path) != expected:
-            raise ValueError("storage_reference_file_changed")
-        return path.stat().st_size
-
-    stage = receipt["stages"][0]
-    if anchor["spec"]["physics"]["time_mode"] == "transient":
-        other += size("solve/time_history.jsonl", stage["time_history_sha256"])
-    other += sum(size(row["transcript"], row.get("transcript_sha256")) for row in stage["batches"])
+    other += _history_bytes(ref.run_dir, receipt["stages"][0],
+                            transient=anchor["spec"]["physics"]["time_mode"] == "transient")
     return dict(run_id=run.run_dir.name, reference_id=ref.run_dir.name,
                 snapshot_sha256=target["snapshot_file_sha256"], reference_receipt_sha256=source["receipt_sha256"],
                 **_forecast(target["spec"], anchor["spec"], pair_bytes=pair, other_bytes=other,

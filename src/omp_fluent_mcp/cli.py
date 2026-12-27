@@ -178,8 +178,14 @@ def main(argv: Sequence[str] | None = None) -> int:
         return 1
     if args.command == "doctor":
         rep = run_doctor(config_path=args.config_path)
+        if args.check_license:
+            from pyfluent_mcp_compat.license_probe import check_license
+            cfg = load_config(args.config_path)
+            rep["license_probe"] = check_license(ansys_root=cfg.ansys_root, license_file=cfg.license_file)
+            if rep["license_probe"]["status"] != "PROBE_PASS":
+                rep["overall"] = "DEGRADED"
         print(json.dumps(rep, ensure_ascii=False, indent=2))
-        return 0
+        return 1 if args.check_license and rep["license_probe"]["status"] != "PROBE_PASS" else 0
     if args.command == "config":
         updates = {
             "ansys_root": args.ansys_root,

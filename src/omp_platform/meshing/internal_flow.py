@@ -52,16 +52,18 @@ def sst_spec(source, recipe, grid, *, resources):
 
 
 def register_flow(output, mesh, recipe, grid, resources, files):
+    output = output.resolve()
     if output.exists() or 'inputs' in (s.lower() for s in output.parts):
         raise ValueError('expected_new_project_outside_inputs')
     source = dict(rel_path='inputs/geometry/'+mesh.name, sha256=sha256_file(mesh), cell_count=grid['cell_count'])
     raw = sst_spec(source, recipe, grid, resources=resources)
     normalize_project(raw)
     record = dict(recipe=recipe, grid=grid, mesh_sha256=source['sha256'])
-    plan = mesh.parent/'discretization.json'
-    with plan.open('x', encoding='utf8') as stream:
-        json.dump(record, stream, indent=2, allow_nan=False)
     with tempfile.TemporaryDirectory(dir=output.parent, prefix='.flow-') as tmp:
+        # A reused mesh may live under immutable inputs. Stage the new recipe separately.
+        plan = Path(tmp)/'discretization.json'
+        with plan.open('x', encoding='utf8') as stream:
+            json.dump(record, stream, indent=2, allow_nan=False)
         project = Path(init_project(Path(tmp), output.name, title='3D internal flow',
                                 physics_regime='steady-internal')['project_dir'])
         for src, category, expected in [*files, (mesh, 'geometry', source['sha256']), (plan, 'reference', sha256_file(plan))]:

@@ -1,0 +1,474 @@
+{
+  "scope": "steady_iteration_diagnostics_only",
+  "replay_sha256": "d8688715d31b9e006b7babd08248be3a487232c18b7cc93f9ca89e0dbfede487",
+  "studies": [
+    {
+      "run_id": "junction-b4",
+      "receipt_sha256": "ed96a9c3c13270a998c2847d87483a4bd840d58e884d4b02e6b4dab38c368012",
+      "stop": "iteration_limit",
+      "blockers": [
+        "steady_iteration_limit",
+        "flow_warnings"
+      ],
+      "windows": [
+        {
+          "start": 590,
+          "end": 690,
+          "samples": 11,
+          "max_mass_imbalance": 0.00017102692447868155,
+          "mass_failure_batches": 0,
+          "warnings": {
+            "reversed_flow": 11
+          },
+          "unstable": [
+            "mass_flow:exit0",
+            "mass_flow:exit1",
+            "mass_flow:exit2",
+            "target:drop:feed0:exit0",
+            "target:drop:feed0:exit1",
+            "target:drop:feed0:exit2",
+            "target:drop:feed1:exit0",
+            "target:drop:feed1:exit1",
+            "target:drop:feed1:exit2"
+          ],
+          "continuity": {
+            "minimum": 0.017625,
+            "maximum": 0.025161,
+            "limit": 0.001,
+            "above_limit": 11
+          }
+        },
+        {
+          "start": 700,
+          "end": 800,
+          "samples": 11,
+          "max_mass_imbalance": 0.0002642875111035036,
+          "mass_failure_batches": 0,
+          "warnings": {
+            "reversed_flow": 11
+          },
+          "unstable": [
+            "mass_flow:exit0",
+            "mass_flow:exit1",
+            "mass_flow:exit2",
+            "target:drop:feed0:exit0",
+            "target:drop:feed0:exit1",
+            "target:drop:feed0:exit2",
+            "target:drop:feed1:exit0",
+            "target:drop:feed1:exit1",
+            "target:drop:feed1:exit2"
+          ],
+          "continuity": {
+            "minimum": 0.018956,
+            "maximum": 0.025868,
+            "limit": 0.001,
+            "above_limit": 11
+          }
+        }
+      ],
+      "recurring": [
+        "mass_flow:exit1",
+        "target:drop:feed1:exit0",
+        "target:drop:feed1:exit1",
+        "target:drop:feed1:exit2"
+      ]
+    },
+    {
+      "run_id": "grid-b1",
+      "receipt_sha256": "75bdee95464c5e76336c607b9d2ee77250cb2dac48ab5f9b3bd91516a1f7d446",
+      "stop": "iteration_limit",
+      "blockers": [
+        "steady_iteration_limit",
+        "mass_imbalance",
+        "flow_warnings"
+      ],
+      "windows": [
+        {
+          "start": 590,
+          "end": 690,
+          "samples": 11,
+          "max_mass_imbalance": 0.0015772559706227743,
+          "mass_failure_batches": 4,
+          "warnings": {},
+          "unstable": [
+            "mass_flow:exit0",
+            "mass_flow:exit1",
+            "mass_flow:exit2",
+            "target:drop:feed0:exit0",
+            "target:drop:feed0:exit1",
+            "target:drop:feed0:exit2",
+            "target:drop:feed1:exit0",
+            "target:drop:feed1:exit1",
+            "target:drop:feed1:exit2"
+          ],
+          "continuity": {
+            "minimum": 0.058236,
+            "maximum": 0.077782,
+            "limit": 0.001,
+            "above_limit": 11
+          }
+        },
+        {
+          "start": 700,
+          "end": 800,
+          "samples": 11,
+          "max_mass_imbalance": 0.002804211499355957,
+          "mass_failure_batches": 8,
+          "warnings": {},
+          "unstable": [
+            "mass_flow:exit0",
+            "mass_flow:exit1",
+            "mass_flow:exit2",
+            "target:drop:feed0:exit0",
+            "target:drop:feed0:exit1",
+            "target:drop:feed0:exit2",
+            "target:drop:feed1:exit0",
+            "target:drop:feed1:exit1",
+            "target:drop:feed1:exit2"
+          ],
+          "continuity": {
+            "minimum": 0.061409,
+            "maximum": 0.10456,
+            "limit": 0.001,
+            "above_limit": 11
+          }
+        }
+      ],
+      "recurring": [
+        "target:drop:feed1:exit0",
+        "target:drop:feed1:exit1",
+        "target:drop:feed1:exit2"
+      ]
+    },
+    {
+      "run_id": "grid-b2-repair",
+      "receipt_sha256": "59f7b33e4f0b32a20c0c458aa49ec459e2327b7e352ee0f108007915942aca7f",
+      "stop": "iteration_limit",
+      "blockers": [
+        "steady_iteration_limit",
+        "flow_warnings"
+      ],
+      "windows": [
+        {
+          "start": 590,
+          "end": 690,
+          "samples": 11,
+          "max_mass_imbalance": 0.0005902752688217977,
+          "mass_failure_batches": 0,
+          "warnings": {},
+          "unstable": [
+            "mass_flow:exit0",
+            "mass_flow:exit1",
+            "mass_flow:exit2",
+            "target:drop:feed0:exit0",
+            "target:drop:feed0:exit1",
+            "target:drop:feed0:exit2",
+            "target:drop:feed1:exit0",
+            "target:drop:feed1:exit1",
+            "target:drop:feed1:exit2"
+          ],
+          "continuity": {
+            "minimum": 0.053387,
+            "maximum": 0.077554,
+            "limit": 0.001,
+            "above_limit": 11
+          }
+        },
+        {
+          "start": 700,
+          "end": 800,
+          "samples": 11,
+          "max_mass_imbalance": 0.0003764528998786038,
+          "mass_failure_batches": 0,
+          "warnings": {},
+          "unstable": [
+            "mass_flow:exit0",
+            "mass_flow:exit1",
+            "mass_flow:exit2",
+            "target:drop:feed0:exit0",
+            "target:drop:feed0:exit1",
+            "target:drop:feed0:exit2",
+            "target:drop:feed1:exit0",
+            "target:drop:feed1:exit1",
+            "target:drop:feed1:exit2"
+          ],
+          "continuity": {
+            "minimum": 0.042187,
+            "maximum": 0.051638,
+            "limit": 0.001,
+            "above_limit": 11
+          }
+        }
+      ],
+      "recurring": []
+    },
+    {
+      "run_id": "junction-c0",
+      "receipt_sha256": "a5b7638e9269b4ecb89a8b190bac41df28c939f89824a5f383a0dc11305bcda8",
+      "stop": "iteration_limit",
+      "blockers": [
+        "steady_iteration_limit",
+        "flow_warnings"
+      ],
+      "windows": [
+        {
+          "start": 590,
+          "end": 690,
+          "samples": 11,
+          "max_mass_imbalance": 9.294258743601888e-06,
+          "mass_failure_batches": 0,
+          "warnings": {},
+          "unstable": [
+            "target:drop:feed0:exit0",
+            "target:drop:feed0:exit1",
+            "target:drop:feed1:exit0",
+            "target:drop:feed1:exit1"
+          ],
+          "continuity": {
+            "minimum": 0.002257,
+            "maximum": 0.0026739,
+            "limit": 0.001,
+            "above_limit": 11
+          }
+        },
+        {
+          "start": 700,
+          "end": 800,
+          "samples": 11,
+          "max_mass_imbalance": 8.399239465084201e-06,
+          "mass_failure_batches": 0,
+          "warnings": {},
+          "unstable": [
+            "target:drop:feed0:exit0",
+            "target:drop:feed0:exit1",
+            "target:drop:feed1:exit0",
+            "target:drop:feed1:exit1"
+          ],
+          "continuity": {
+            "minimum": 0.0023511,
+            "maximum": 0.0027917,
+            "limit": 0.001,
+            "above_limit": 11
+          }
+        }
+      ],
+      "recurring": []
+    },
+    {
+      "run_id": "grid-c1-repair",
+      "receipt_sha256": "1ea31f224b181baf72992272e883c64499c92181854ea8b315ef61110840a34f",
+      "stop": "converged",
+      "blockers": [
+        "flow_warnings"
+      ],
+      "windows": [
+        {
+          "start": 450,
+          "end": 550,
+          "samples": 11,
+          "max_mass_imbalance": 1.6781413894591376e-06,
+          "mass_failure_batches": 0,
+          "warnings": {},
+          "unstable": [],
+          "continuity": {
+            "minimum": 0.00091034,
+            "maximum": 0.0014806,
+            "limit": 0.001,
+            "above_limit": 9
+          }
+        },
+        {
+          "start": 560,
+          "end": 660,
+          "samples": 11,
+          "max_mass_imbalance": 1.669970036494829e-06,
+          "mass_failure_batches": 0,
+          "warnings": {},
+          "unstable": [],
+          "continuity": {
+            "minimum": 0.00087882,
+            "maximum": 0.0013069,
+            "limit": 0.001,
+            "above_limit": 6
+          }
+        }
+      ],
+      "recurring": []
+    },
+    {
+      "run_id": "grid-c2-repair",
+      "receipt_sha256": "285dee3fbf782403d2381d317bdf4cef679756352aa4f86501845752708448c7",
+      "stop": "iteration_limit",
+      "blockers": [
+        "steady_iteration_limit",
+        "flow_warnings"
+      ],
+      "windows": [
+        {
+          "start": 590,
+          "end": 690,
+          "samples": 11,
+          "max_mass_imbalance": 2.5356697848947846e-06,
+          "mass_failure_batches": 0,
+          "warnings": {},
+          "unstable": [],
+          "continuity": {
+            "minimum": 0.0018307,
+            "maximum": 0.0024268,
+            "limit": 0.001,
+            "above_limit": 11
+          }
+        },
+        {
+          "start": 700,
+          "end": 800,
+          "samples": 11,
+          "max_mass_imbalance": 2.8521052725824133e-06,
+          "mass_failure_batches": 0,
+          "warnings": {},
+          "unstable": [],
+          "continuity": {
+            "minimum": 0.0018382,
+            "maximum": 0.0027282,
+            "limit": 0.001,
+            "above_limit": 11
+          }
+        }
+      ],
+      "recurring": []
+    }
+  ],
+  "planned": [
+    {
+      "preview_sha256": "4d34e1593e78885cac5f5a46ef823c3ae080295a1077fabcbaab34f9d0947c69",
+      "required_actions": [
+        "solve"
+      ],
+      "disk_estimate": {
+        "run_id": "c-budget-coarse",
+        "reference_id": "junction-c0",
+        "snapshot_sha256": "fdeb42f584e67b80e13d4dce8a9631844a7212cee489a653c9af4813e515f7a6",
+        "reference_receipt_sha256": "a5b7638e9269b4ecb89a8b190bac41df28c939f89824a5f383a0dc11305bcda8",
+        "scope": "estimated_additional_run_files",
+        "batches": 160,
+        "estimated_pair_bytes": 5587087,
+        "estimated_other_bytes": 1049868,
+        "normal_checkpoints": 17,
+        "frequent_checkpoints": 161,
+        "estimated_bytes": 101617434,
+        "frequent_save_bytes": 906157962,
+        "free_bytes": 11686547456,
+        "reserve_bytes": 4300000000,
+        "fits_normal": true,
+        "fits_frequent": true,
+        "exclusions": [
+          "external_solver_scratch",
+          "other_writers",
+          "retries",
+          "compression_variation"
+        ]
+      },
+      "cells": 36805,
+      "mesh_sha256": "48e47c22881b8a115c7626d011118a5317db02803a97e527038128aacf4d1494",
+      "native_sha256": "def8981dcdce5225b9f6c7e9cd1a548eefb27c9c3eb3ff41f0a66edf97fe19fd",
+      "run_id": "c-budget-coarse",
+      "snapshot_sha256": "fdeb42f584e67b80e13d4dce8a9631844a7212cee489a653c9af4813e515f7a6",
+      "quality": {
+        "min_orthogonal_quality": 0.1473553834357604,
+        "max_aspect_ratio": 355.7896128268538,
+        "max_skewness": 0.8171054890504637,
+        "min_cell_volume": 7.378966e-11
+      }
+    },
+    {
+      "preview_sha256": "8be83761436e24aa1472dfa8b6fd92400336816a70c75ca58c54e2f5f7e86717",
+      "required_actions": [
+        "solve"
+      ],
+      "disk_estimate": {
+        "run_id": "c-budget-medium",
+        "reference_id": "grid-c1-repair",
+        "snapshot_sha256": "0b590a78739f3b709c95a17709bb3076e66012767cb65a7c5e8a2734289cad19",
+        "reference_receipt_sha256": "1ea31f224b181baf72992272e883c64499c92181854ea8b315ef61110840a34f",
+        "scope": "estimated_additional_run_files",
+        "batches": 160,
+        "estimated_pair_bytes": 12969504,
+        "estimated_other_bytes": 1011060,
+        "normal_checkpoints": 17,
+        "frequent_checkpoints": 161,
+        "estimated_bytes": 234462132,
+        "frequent_save_bytes": 2102070708,
+        "free_bytes": 11686510592,
+        "reserve_bytes": 4300000000,
+        "fits_normal": true,
+        "fits_frequent": true,
+        "exclusions": [
+          "external_solver_scratch",
+          "other_writers",
+          "retries",
+          "compression_variation"
+        ]
+      },
+      "cells": 94316,
+      "mesh_sha256": "00be11d9855dc98f7ed7d9e9cf3254ea58e737d98d72f457b7e025ed78bf5535",
+      "native_sha256": "e8901d25a4fd66c42ae37522c68623c9c40bf7763aed4ac1e37744a80eb7bd33",
+      "run_id": "c-budget-medium",
+      "snapshot_sha256": "0b590a78739f3b709c95a17709bb3076e66012767cb65a7c5e8a2734289cad19",
+      "quality": {
+        "min_orthogonal_quality": 0.1177157198177142,
+        "max_aspect_ratio": 378.871678927173,
+        "max_skewness": 0.8188963792097893,
+        "min_cell_volume": 2.348587e-11
+      }
+    },
+    {
+      "preview_sha256": "5e86570f1ddf71ae246bae2d300addc9ae4e63664ada8b2d5249ccc0c7d4c972",
+      "required_actions": [
+        "solve"
+      ],
+      "disk_estimate": {
+        "run_id": "c-budget-fine",
+        "reference_id": "grid-c2-repair",
+        "snapshot_sha256": "1b2b3b4d341c1cb41be9cb323087eb25bb866747da191ef63cd347c120e385fc",
+        "reference_receipt_sha256": "285dee3fbf782403d2381d317bdf4cef679756352aa4f86501845752708448c7",
+        "scope": "estimated_additional_run_files",
+        "batches": 160,
+        "estimated_pair_bytes": 36257353,
+        "estimated_other_bytes": 1009708,
+        "normal_checkpoints": 17,
+        "frequent_checkpoints": 161,
+        "estimated_bytes": 653642062,
+        "frequent_save_bytes": 5874700894,
+        "free_bytes": 11686531072,
+        "reserve_bytes": 4300000000,
+        "fits_normal": true,
+        "fits_frequent": true,
+        "exclusions": [
+          "external_solver_scratch",
+          "other_writers",
+          "retries",
+          "compression_variation"
+        ]
+      },
+      "cells": 278432,
+      "mesh_sha256": "38f89402b49b9033ade5a96bbe1ec6bf9169607ca5c24aca29ba35f8fd48158c",
+      "native_sha256": "882569c7b42990f9ed36aed569431e83dcfb2a6754af969fecb6e02075d12f7c",
+      "run_id": "c-budget-fine",
+      "snapshot_sha256": "1b2b3b4d341c1cb41be9cb323087eb25bb866747da191ef63cd347c120e385fc",
+      "quality": {
+        "min_orthogonal_quality": 0.1103702833968629,
+        "max_aspect_ratio": 388.3094429312476,
+        "max_skewness": 0.8566962921120403,
+        "min_cell_volume": 8.14197e-12
+      }
+    }
+  ],
+  "execution": "preview_only",
+  "prompt_sha256": "c910708c99666a3ed010c8e3aca5ad6f15d8679401b66d02a5ebaaa8098d402c",
+  "resources": {
+    "max_cores": 4,
+    "max_ram_gb": 6.0,
+    "max_wall_seconds": 5400,
+    "min_free_disk_gb": 4.3
+  }
+}

@@ -2,13 +2,15 @@
 from copy import deepcopy
 import math
 from pathlib import Path
+from tempfile import TemporaryDirectory
 import unittest
 from unittest.mock import patch
 
 from omp_fluent_mcp.cli_ops import handle_solve_run
 from omp_platform.post.transient_controls import _Control, _paired, _responses
 from omp_platform.project.cleanup import CleanupError
-from omp_platform.project.disk_plan import _forecast, _schedule
+from omp_platform.project.disk_plan import _forecast, _history_bytes, _schedule
+from omp_platform.store import sha256_file
 
 
 class PairedControls(unittest.TestCase):
@@ -116,6 +118,26 @@ class PairedControls(unittest.TestCase):
 
 
 class Storage(unittest.TestCase):
+    def test_history_size_requires_correct_route_digest_and_original_bytes(self):
+        with TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "solve").mkdir()
+            trn = root / "solve/batch.trn"
+            history = root / "solve/time_history.jsonl"
+            history.write_bytes(b"{}\n")
+            for transient in (False, True):
+                trn.write_bytes(b"batch")
+                key = "transcript_sha256" if transient else "sha256"
+                row = {"transcript": "solve/batch.trn"}
+                stage = dict(batches=[row], time_history_sha256=sha256_file(history))
+                with self.assertRaisesRegex(ValueError, "storage_reference_file_changed"):
+                    _history_bytes(root, stage, transient=transient)
+                row[key] = sha256_file(trn)
+                self.assertEqual(_history_bytes(root, stage, transient=transient), 8 if transient else 5)
+                trn.write_bytes(b"other")
+                with self.assertRaisesRegex(ValueError, "storage_reference_file_changed"):
+                    _history_bytes(root, stage, transient=transient)
+
     def spec(self):
         return dict(source=dict(cell_count=100, kind="mesh", dimension=3), physics=dict(time_mode="steady"),
                     solution=dict(stages=[dict(iterations=100, monitor=dict(batch_iterations=5, segment_batches=4))]),

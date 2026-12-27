@@ -1,6 +1,74 @@
 """Advisory routing for replayed steady stages. Never authorize or start a transient job."""
 from collections import Counter
+from copy import deepcopy
 from math import isfinite
+
+from ..jobs.convergence import Convergence
+
+
+def _replay_interval(rows, spec):
+    """Evaluate one independent block of batch endpoints with the platform's joint monitor."""
+    monitor = Convergence.from_spec(spec, 0)
+    limits = monitor.policy["residual_limits"]
+    failures = Counter()
+    warnings = Counter()
+    imbalance = []
+    for row in rows:
+        last = row["last"]
+        sample = monitor.sample(last["values"], row["fluxes"], row["age_s"], iteration=last["iter"],
+                                measurements=row.get("measurements"))
+        failures.update(sample["residual_failures"].keys())
+        warnings.update(row["pathology"].keys())
+        imbalance.append(sample["metrics"]["mass_balance_rel_err"])
+    trend = sample["diagnosis"]
+    if (not trend["trend_ready"] or trend["first_iteration"] != rows[0]["last"]["iter"]
+            or sample["samples"] != len(rows)):
+        raise ValueError("inconsistent_replay_interval")
+    envelopes = {}
+    for name, limit in limits.items():
+        series = [r["last"]["values"][name] for r in rows]
+        envelopes[name] = dict(minimum=min(series), maximum=max(series), limit=limit,
+                               above_limit=failures[name])
+    checks = sample["stability"]
+    oscillating = trend["evidence"].get("oscillation", {})
+    return dict(start=trend["first_iteration"], end=trend["iteration"], samples=len(rows),
+                residuals=envelopes, stability=checks, warnings=dict(warnings),
+                max_mass_imbalance=max(imbalance),
+                mass_failure_batches=sum(x > spec["tolerances"]["mass_balance_rel_tol"] for x in imbalance),
+                unstable=sorted(k for k, v in checks.items() if not v["stable"]),
+                oscillating_observables=sorted(k for k in oscillating if k in checks),
+                signals=trend["signals"])
+
+
+def review_long_windows(stage, spec):
+    """Supplement short stopping windows without modifying the frozen stop or inferring physical time."""
+    audit = deepcopy(spec)
+    cfg, = audit["solution"]["stages"]
+    policy = cfg["monitor"]
+    result = dict(advisory_only=True, scope="steady_batch_endpoints", windows=[],
+                  recurring_observables=None)
+    if policy.get("policy_version") != 3:
+        return dict(**result, reason="unsupported_monitor_version")
+    stride = policy["batch_iterations"]
+    span = 2 * policy["min_span_iterations"]
+    count = max(6, 2 * policy["window"], 1 + (span + stride - 1) // stride)
+    policy["min_span_iterations"] = (count - 1) * stride
+    result.update(required_samples_per_window=count, minimum_span_iterations=policy["min_span_iterations"])
+    rows = []
+    for row in reversed(stage["batches"]):
+        if rows and rows[-1]["last"]["iter"] - row["last"]["iter"] != stride:
+            return dict(**result, reason="irregular_sampling")
+        rows.append(row)
+        if row["window_reset"] or len(rows) == 2 * count:
+            break
+    if len(rows) != 2 * count:
+        return dict(**result, reason="insufficient_uninterrupted_history")
+    if rows[0]["last"]["iter"] != stage["last"]["iter"]:
+        raise ValueError("unaligned_terminal_iteration")
+    rows.reverse()
+    windows = [_replay_interval(part, audit) for part in (rows[:count], rows[count:])]
+    repeated = set(windows[0]["oscillating_observables"]) & set(windows[1]["oscillating_observables"])
+    return dict(result, windows=windows, recurring_observables=sorted(repeated))
 
 
 def review_transition(stage, observation, policy):
