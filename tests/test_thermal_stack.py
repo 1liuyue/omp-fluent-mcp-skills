@@ -1,4 +1,5 @@
 """Metamorphic controls for held-out CAD stacks. Never read actual blind samples."""
+import copy
 import importlib.util
 import json
 import math
@@ -7,8 +8,10 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from unittest.mock import patch
 
 from omp_platform.meshing.thermal_stack import StackRequest, stack_bindings
+from omp_platform.post.stack_reference import _verify_stack_inputs, assess_stack, compare_stack
 from omp_platform.tx.simulation_spec import normalize_project
 from scripts.prepare_thermal_stack import specification
 
@@ -128,7 +131,7 @@ class OrientedGeometry(unittest.TestCase):
     @unittest.skipUnless(importlib.util.find_spec('gmsh'), 'optional Gmsh required')
     def test_step_to_frozen_run_without_solver(self):
         from tests.test_regional_meshing import assembly
-        from omp_platform.store import sha256_file
+        from omp_platform.store import RunStore, sha256_file
 
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
@@ -154,3 +157,73 @@ class OrientedGeometry(unittest.TestCase):
             self.assertTrue((Path(result['run_dir'])/'.evidence/state.db').is_file())
             spec = json.loads((output/'meshed/project.json').read_bytes())
             self.assertEqual(spec['resources']['max_cores'], 2)
+            anchor = RunStore(Path(result['run_dir'])).verify_spec_snapshot_integrity()
+            _verify_stack_inputs(output/'meshed', anchor, *original)
+            with self.assertRaisesRegex(ValueError, 'stack_mesh_binding_mismatch'):
+                _verify_stack_inputs(output/'meshed', anchor, result['mesh']['sha256'], original[1])
+            for field, new_value, error in [
+                ('temperature_k', 400., 'stack_request_mismatch'),
+                ('thermal_conductivity_w_m_k', 8., 'stack_material_or_wall_mismatch')
+            ]:
+                altered = copy.deepcopy(anchor)
+                frozen = altered['spec']
+                target = frozen['boundaries']['hot'] if field == 'temperature_k' else frozen['materials']['mat1']
+                target[field] = new_value
+                with self.assertRaisesRegex(ValueError, error):
+                    _verify_stack_inputs(output/'meshed', altered, *original)
+            with self.assertRaisesRegex(ValueError, 'completed_stack_worker_required'):
+                assess_stack(result['run_dir'], root/'unopened.json', answer_sha256='a'*64,
+                             step_sha256=original[0], request_sha256=original[1])
+
+
+class IndependentReference(unittest.TestCase):
+    def setUp(self):
+        self.spec, _ = contract()
+        self.ref = dict(area_m2=1., volumes_m3=[1., 1.], heat_flow_w=40.,
+                        mean_temperatures_k=[310., 280.], interface_temperature_k=290.)
+        self.pair = dict(area_a_m2=1., area_b_m2=1., side_a_k=290., side_b_k=290.)
+        self.obs = dict(mean0=310., mean1=280., heat1=40.)
+        self.report = dict(regions={k: dict(volume_m3=1.) for k in self.spec['regions']},
+                           source_power_w=dict(layer0=0., layer1=0.), interface_temperature_k=dict(contact1=self.pair),
+                           interfaces=dict(contact1=dict(into_a_w=-40.)), observables=self.obs)
+
+    def test_positive_control_and_tolerance_boundaries(self):
+        self.assertTrue(all(c['ok'] for c in compare_stack(self.spec, self.report, self.ref).values()))
+        self.obs['mean0'] += .5
+        self.assertTrue(compare_stack(self.spec, self.report, self.ref)['mean0']['ok'])
+        self.obs['mean0'] += .001
+        self.assertFalse(compare_stack(self.spec, self.report, self.ref)['mean0']['ok'])
+
+    def test_reject_boolean_measurements_before_numeric_conversion(self):
+        for section, field in [(self.report['interfaces']['contact1'], 'into_a_w'),
+                               (self.report['regions']['layer0'], 'volume_m3'),
+                               (self.report['source_power_w'], 'layer0')]:
+            with patch.dict(section, {field: False}), self.assertRaisesRegex(ValueError, 'invalid_stack_measurement'):
+                compare_stack(self.spec, self.report, self.ref)
+
+    def test_both_sides_must_match(self):
+        for field in self.pair:
+            bad = copy.deepcopy(self.report)
+            bad['interface_temperature_k']['contact1'][field] += 1.
+            self.assertFalse(all(c['ok'] for c in compare_stack(self.spec, bad, self.ref).values()))
+
+    def test_reversed_flux_and_signed_monitor_cannot_pass_together(self):
+        self.report['interfaces']['contact1']['into_a_w'] = 40.
+        self.obs['heat1'] = -40.
+        self.assertFalse(compare_stack(self.spec, self.report, self.ref)['contact1:duty_w']['ok'])
+
+    def test_reject_stale_or_missing_temperature_and_wrong_order(self):
+        for stale in (True, None, float('nan')):
+            with self.assertRaises(ValueError):
+                compare_stack(self.spec, dict(self.report, observables=dict(self.obs, mean0=stale)), self.ref)
+        with self.assertRaises(ValueError):
+            compare_stack(self.spec, self.report, dict(self.ref, mean_temperatures_k=[300.]))
+        self.spec['metrics']['mean0']['role'] = 'layer1'
+        with self.assertRaisesRegex(ValueError, 'unexpected_temperature'):
+            compare_stack(self.spec, self.report, self.ref)
+
+    def test_no_answer_access_without_run(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            with patch.object(Path, 'read_bytes', side_effect=AssertionError('early disclosure')):
+                with self.assertRaisesRegex(ValueError, 'missing_run'):
+                    assess_stack(tmp, Path(tmp)/'answer.json', step_sha256='s', request_sha256='q', answer_sha256='a')
