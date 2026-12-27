@@ -3,7 +3,10 @@ from pathlib import Path
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
+
+import psutil
 
 from omp_platform.jobs.convergence import Convergence
 from omp_platform.jobs.supervision import SolveGuard, check_budget, workstation_slot
@@ -135,6 +138,21 @@ if sys.argv[2] != 'before':
 os._exit(17)'''
         proc = subprocess.run([sys.executable,'-c',code,str(self.root),stage],timeout=10)
         self.assertEqual(proc.returncode,17)
+        # On Windows a signalled process can still be visible by PID and
+        # creation time briefly. Observe the same identity as the lease
+        # guard before testing recovery. Never take ownership on timeout.
+        job = self.store.get_kv('solve_job')
+        self.assertEqual(job['worker'], 'W')
+        deadline = time.monotonic() + 5
+        while True:
+            try:
+                if psutil.Process(job['pid']).create_time() != job['process_start']:
+                    break
+            except psutil.NoSuchProcess:
+                break
+            if time.monotonic() >= deadline:
+                self.fail('exited subprocess still owns the recorded process identity')
+            time.sleep(.02)
 
     def test_exhaustion_and_contention(self):
         with patch('tempfile.gettempdir',return_value=str(self.root)), workstation_slot():

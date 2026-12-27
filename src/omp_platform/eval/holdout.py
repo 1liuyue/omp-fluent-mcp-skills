@@ -239,8 +239,11 @@ def assess_holdout(plan_file, plan_sha256, *, ledger_file=None, ledger_sha256=No
     # Do not expose another condition from a shared campaign to an unfinished first round.
     if revealed and (set(counts) != registered or not set(revealed) <= registered):
         raise ValueError("first_round_incomplete_or_unregistered_reveal")
+    # A failed attempt counts in the denominator but provides nothing to score.
+    # Keep its file sealed until a separately pinned attempt actually predicts.
+    predicted = {a.case for a in ledger.attempts if a.predictions is not None}
     refs = {k: _bound(path, plan.cases[k].registration.reference_sha256, Reference)
-            for k, path in revealed.items()}
+            for k, path in revealed.items() if k in predicted}
     first, retests = [], []
     for a in ledger.attempts:
         result = _score(a, plan.cases[a.case], refs.get(a.case))

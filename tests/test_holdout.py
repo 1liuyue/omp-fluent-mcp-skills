@@ -109,6 +109,26 @@ class HoldoutTests(unittest.TestCase):
         self.assertFalse(result["first_round"][1]["points"]["exit"]["within_reported_error"])
         self.assertEqual(result["physical_verdict"], "UNKNOWN")
 
+    def test_failed_cases_remain_sealed_until_a_pinned_prediction_exists(self):
+        failed = [dict(item, predictions=None, failure="mesh_failed") for item in self.attempts]
+        protected = {"low":self.root/"must-stay-sealed", "high":self.refs["high"]}
+        result = self.audit(failed, protected)
+        self.assertEqual(result["first_round_failures"],2)
+        self.assertEqual(result["first_round_fraction"],0.)
+        self.assertEqual(result["compared_experiments"],0)
+        mixed = self.audit([failed[0],self.attempts[1]], protected)
+        self.assertEqual(mixed["first_round_fraction"],.5)
+        retry = dict(failed[0], number=2, receipt_sha256="5"*64)
+        again = self.audit(failed, protected, [retry])
+        self.assertEqual(again["retests"][0]["outcome"],"failed")
+        fixed = dict(self.attempts[0],number=3,receipt_sha256="6"*64)
+        with self.assertRaises(FileNotFoundError):
+            self.audit(failed, protected, [retry,fixed])
+        scored = self.audit(failed,self.refs,[retry,fixed])
+        self.assertEqual(scored["retests"][1]["outcome"],"within_tolerance")
+        self.assertEqual(scored["first_round_fraction"],0.)
+        self.assertEqual(scored["compared_experiments"],0)
+
     def test_sealed_scores_and_duplicate_families(self):
         result = self.audit(self.attempts)
         self.assertIsNone(result["first_round_fraction"])
