@@ -113,6 +113,65 @@ class StaticControls(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, 'above_fill'):
                 static_reference(*args)
 
+    def test_hydrostatic_integral_on_a_shared_face_and_cut_tetrahedra(self):
+        from omp_platform.post.vof import cell_geometry
+        from omp_platform.post.vof_hydrostatics import force_comparison, submerged_fraction, positive_mean
+        from tests.test_vof import two_tetrahedra
+
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / 'pair.h5'
+            two_tetrahedra(path)
+            with h5py.File(path, 'r') as f:
+                mesh = f['meshes/1']
+                _, volumes, owners, others = cell_geometry(mesh)
+                for axis, level, expected in [(2, 0., [0., 1.]), (2, .5, [.875, 1.]),
+                                               (2, -.5, [0., .125]), (0, .5, [.875, .875])]:
+                    actual = submerged_fraction(mesh, volumes, owners, others, axis, level)
+                    np.testing.assert_allclose(actual, expected, atol=1.e-14)
+        depth = np.array([[-1., -1., 1.], [1., 1., -1.], [0., 0., 0.], [1., 0., -1.]])
+        np.testing.assert_allclose(positive_mean(depth), [1/12, 5/12, 0., 1/6])
+        with self.assertRaisesRegex(ValueError, 'invalid_triangle'):
+            positive_mean(np.array([[0., np.nan, 0.]]))
+        primary = np.array([0., 1.])
+        hydro = force_comparison(self.spec, volumes, primary, primary)
+        zero, _ = compile_demo(stationary('zero'))
+        bare = force_comparison(zero, volumes, primary, primary)
+        self.assertEqual(hydro['sum_abs_imbalance_n'], 0.)
+        self.assertAlmostEqual(bare['sum_abs_imbalance_n'], compile_pressure(self.spec)['gradient_pa_m']/6)
+        residual = force_comparison(self.spec, volumes, primary, np.array([.125, .875]))
+        self.assertEqual(residual['cut_cells'], 2)
+        self.assertAlmostEqual(residual['signed_imbalance_n'], 0.)
+        self.assertGreater(residual['sum_abs_imbalance_n'], 0.)
+        with self.assertRaisesRegex(ValueError, 'invalid_static_fill'):
+            force_comparison(self.spec, volumes, primary, np.array([1., np.nan]))
+
+    def test_overlap_requires_bound_role_order_not_group_number(self):
+        from omp_platform.post.vof_overlap import _bound_groups
+        pair = dict(status='ok', counters_unchanged=True,
+                    zone_material_evidence=dict(named_phase_fields_match=True),
+                    active_phase_order=dict(primary='water', secondary='air'),
+                    active_phase_domains=dict(air=dict(domain_id=2, material='air'),
+                                              water=dict(domain_id=3, material='water-liquid')))
+        self.assertEqual(list(_bound_groups(self.spec, pair).items()), [('water', 'phase-3'), ('air', 'phase-2')])
+        pair['active_phase_order'] = dict(primary='air', secondary='water')
+        with self.assertRaisesRegex(ValueError, 'unverified_phase_roles'):
+            _bound_groups(self.spec, pair)
+
+    def test_spatial_overlap_avoids_double_counting_and_reports_empty_selection(self):
+        from omp_platform.post.vof_overlap import spatial_overlap
+        inputs = (np.array([1., 5., 3.]), np.arange(9.).reshape(3, 3), np.ones(3),
+                  np.array([1., 0., 0.]), np.array([.5, .2, 0.]), np.array([.6, 0., .1]))
+        walls = dict(wall=np.array([1, 1, 2]))
+        result = spatial_overlap(*inputs, walls, 2, 3.)
+        self.assertEqual(result['fast_cells'], 1)
+        self.assertEqual(result['fast_cut_cells'], 0)
+        self.assertEqual(result['peak']['cff_cell_id'], 2)
+        self.assertEqual(result['boundary_adjacency']['wall'], dict(cells=2, fast=1, includes_peak=True))
+        self.assertAlmostEqual(result['fast_primary_volume_change_m3'], .2)
+        self.assertIsNone(spatial_overlap(*inputs, walls, 2, 5.)['fast_axis_range_m'])
+        with self.assertRaisesRegex(ValueError, 'boundary_indices'):
+            spatial_overlap(*inputs, dict(wall=np.array([-1])), 2, 3.)
+
     def test_velocity_and_fraction_checks(self):
         with tempfile.TemporaryDirectory() as tmp:
             path = Path(tmp) / 'data.h5'
@@ -121,7 +180,11 @@ class StaticControls(unittest.TestCase):
                     file[f'results/1/phase-1/cells/SV_{name}/1'] = [v, 0.]
                 for group, v in [('a', .4), ('b', .6)]:
                     file[f'results/1/{group}/cells/SV_VOF/1'] = [v, v]
-            self.assertEqual(flow_fields(path, 2, ['a', 'b'])[1]['peak_speed_m_s'], 5.)
+            sample = flow_fields(path, 2, ['a', 'b'])[1]
+            self.assertEqual(sample['peak_speed_m_s'], 5.)
+            self.assertEqual(sample['peak_cff_cell_id'], 1)
+            self.assertEqual(sample['pressure_at_peak_pa'], 8.)
+            self.assertEqual(sample['fractions_at_peak_by_group'], dict(a=.4, b=.6))
             with h5py.File(path, 'a') as f:
                 f['results/1/phase-1/cells/SV_P/1'][1] = np.nan
             with self.assertRaisesRegex(ValueError, 'invalid_field'):

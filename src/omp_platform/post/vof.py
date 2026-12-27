@@ -12,7 +12,7 @@ from .connectivity import _adjacency, _spans, zone_ranges
 from .regional_mesh import neighbours, region_cells
 
 
-def _triangles(points, group, total):
+def _face_fans(points, group, total):
     """Triangulate polygon loops about their vertex means, in bounded blocks."""
     cursor = 0
     for lo, hi, shard in _spans(group, total):
@@ -38,16 +38,21 @@ def _triangles(points, group, total):
             center = np.add.reduceat(a, first, axis=0) / sizes[:, None]
             c = np.repeat(center, sizes, axis=0)
             normal = np.cross(a-c, b-c)
-            det = np.einsum('ij,ij->i', c, normal)
-            volume = np.add.reduceat(det, first)
-            moment = np.add.reduceat((a+b+c)*det[:, None], first, axis=0)
-            area = np.add.reduceat(normal, first, axis=0)
-            yield slice(start, stop), np.column_stack((volume, moment, area, np.linalg.norm(area, axis=1)))
+            yield slice(start, stop), first, a, b, c, normal
         if offset != len(ids):
             raise ValueError('extraneous_polygon_nodes')
         cursor = hi
     if cursor != total:
         raise ValueError('incomplete_face_coverage')
+
+
+def _triangles(points, group, total):
+    for span, first, a, b, c, normal in _face_fans(points, group, total):
+        det = np.einsum('ij,ij->i', c, normal)
+        volume = np.add.reduceat(det, first)
+        moment = np.add.reduceat((a+b+c)*det[:, None], first, axis=0)
+        area = np.add.reduceat(normal, first, axis=0)
+        yield span, np.column_stack((volume, moment, area, np.linalg.norm(area, axis=1)))
 
 
 def referenced_geometry(mesh):
@@ -262,6 +267,9 @@ def preview_mesh(path, spec, *, patch_steps=None):
         extra = {}
         if vof.get('static_initialization'):
             extra['static_reference'] = static_reference(mesh, spec, audit['bbox_m'], centers, volumes)
+            from .vof_hydrostatics import force_comparison, submerged_fraction
+            init = extra['static_reference']
+            geometric = submerged_fraction(mesh, volumes, owners, others, init['axis'], init['level_m'])
     if sha256_file(path) != source['sha256']:
         raise ValueError('vof_mesh_changed_during_preview')
     patch = vof['patch']
@@ -269,6 +277,8 @@ def preview_mesh(path, spec, *, patch_steps=None):
     primary = alpha if patch['phase'] == vof['primary'] else 1. - alpha
 
     replay = replay_patch(compile_patch(spec) if patch_steps is None else patch_steps, spec, centers, primary)
+    if 'static_reference' in extra:
+        extra['static_force_balance'] = force_comparison(spec, volumes, primary, geometric)
 
     def totals(span):
         v, f = volumes[span], primary[span]

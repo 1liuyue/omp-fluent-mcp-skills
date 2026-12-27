@@ -1,0 +1,290 @@
+{
+  "scope": "offline_stationary_force_estimates_and_saved_rotating_endpoint",
+  "qualified": false,
+  "live_solve": false,
+  "live_iterations": 0,
+  "source_sha256": "33a8aeac6ac2a897bc95b3a45fc2e5f0bf9a291d147eded97f7d66508046ab18",
+  "raw_pair_preview_sha256": "5728f91a753d6a890def445afc7eedd9bb450e570563c8b05a4c9e37b41bd734",
+  "raw_overlap_sha256": "d3b0dabfd0d66ca363808eb33d8a2a44de1509afc3bb112e4e22d161ee9ac9c0",
+  "method": "Integrate the prescribed analytic gauge pressure on triangle fans and compare axial traction with the pure-phase centroid Patch body force. No solver momentum residual is evaluated.",
+  "cases": {
+    "zero": {
+      "spec_sha256": "aadaaea264ed2a14dce861d2bb570025adfc18393e09d3d678fe2becc90049a4",
+      "static_reference": {
+        "pressure_mode": "zero",
+        "vent": "tank_top",
+        "vent_faces": 2650,
+        "vent_range_m": [
+          0.28999999165534973,
+          0.28999999165534973
+        ],
+        "axis": 2,
+        "level_m": 0.19,
+        "predicted_range_pa": [
+          0.0,
+          0.0
+        ],
+        "predicted_volume_average_pa": 0.0
+      },
+      "sst_seed": {
+        "reference_velocity_m_s": 2.3876104167282426,
+        "k_m2_s2": 0.02137756313275955,
+        "omega_s_inv": 2127.5257745882936,
+        "target_max_ratio": 10.0
+      },
+      "force_balance": {
+        "scope": "offline_analytic_face_pressure_and_centroid_patch",
+        "live_solve": false,
+        "pressure_mode": "zero",
+        "axis": 2,
+        "cut_fraction_tolerance": 1e-07,
+        "cells": 334344,
+        "cut_cells": 2018,
+        "cut_primary_cells": 1594,
+        "cut_secondary_cells": 424,
+        "geometric_primary_volume_m3": 0.005352357738076608,
+        "patched_primary_volume_m3": 0.005373184799538567,
+        "axial_body_force_n": -52.55149228125124,
+        "axial_pressure_force_n": 0.0,
+        "signed_imbalance_n": -52.55149228125124,
+        "sum_abs_imbalance_n": 52.55149228125124,
+        "cut_sum_abs_imbalance_n": 1.4443629230251291,
+        "uncut_sum_abs_imbalance_n": 51.10712935822612
+      }
+    },
+    "hydrostatic": {
+      "spec_sha256": "fb3681e13ac2d33aef4ea960a41823a113b02d972b0012d4c87364ba52b4d919",
+      "static_reference": {
+        "pressure_mode": "hydrostatic",
+        "vent": "tank_top",
+        "vent_faces": 2650,
+        "vent_range_m": [
+          0.28999999165534973,
+          0.28999999165534973
+        ],
+        "axis": 2,
+        "level_m": 0.19,
+        "predicted_range_pa": [
+          0.0,
+          1855.3930669422048
+        ],
+        "predicted_volume_average_pa": 607.5391913637776
+      },
+      "sst_seed": {
+        "reference_velocity_m_s": 2.3876104167282426,
+        "k_m2_s2": 0.02137756313275955,
+        "omega_s_inv": 2127.5257745882936,
+        "target_max_ratio": 10.0
+      },
+      "force_balance": {
+        "scope": "offline_analytic_face_pressure_and_centroid_patch",
+        "live_solve": false,
+        "pressure_mode": "hydrostatic",
+        "axis": 2,
+        "cut_fraction_tolerance": 1e-07,
+        "cells": 334344,
+        "cut_cells": 2018,
+        "cut_primary_cells": 1594,
+        "cut_secondary_cells": 424,
+        "geometric_primary_volume_m3": 0.005352357738076608,
+        "patched_primary_volume_m3": 0.005373184799538567,
+        "axial_body_force_n": -52.55149228125124,
+        "axial_pressure_force_n": 52.34779685656508,
+        "signed_imbalance_n": -0.20369542468616658,
+        "sum_abs_imbalance_n": 0.23274473318914068,
+        "cut_sum_abs_imbalance_n": 0.23274473318895186,
+        "uncut_sum_abs_imbalance_n": 1.8880342372765215e-13
+      }
+    }
+  },
+  "rotating_history": {
+    "preparation": {
+      "scope": "supplied_initial_pair_only",
+      "qualified": false,
+      "group_mapping_source": "caller",
+      "regions": {
+        "rotor": {
+          "cells": 150920,
+          "phase_volume_m3": {
+            "water": 0.0006331409597255643,
+            "air": 0.0
+          },
+          "max_abs_fraction_error": 0.0
+        },
+        "vessel": {
+          "cells": 183424,
+          "phase_volume_m3": {
+            "water": 0.004740043839813026,
+            "air": 0.0028054627375293014
+          },
+          "max_abs_fraction_error": 0.0
+        }
+      },
+      "case_sha256": "53b92e5fe3a9d4fbebccb7dd6c4dc1c8c73ca32abe20ebb934fc1becf9a4113b",
+      "data_sha256": "e7581250e5b904255c87fe53c7b7e10536015bde489a922b9dabd2ebf4a17a14",
+      "phase_groups": {
+        "water": "phase-2",
+        "air": "phase-3"
+      },
+      "referenced_geometry": {
+        "nodes": 976591,
+        "unused_slots": 36330,
+        "xyz_sha256": "141c7c6051e5ecf1e2613888525bf151dcc37a4e5d9b7cf0898962019ff87c68"
+      },
+      "cells_compared": 334344,
+      "max_abs_fraction_error": 0.0,
+      "max_abs_closure_error": 0.0,
+      "phase_volume_m3": {
+        "water": 0.005373184799538566,
+        "air": 0.0028054627375293014
+      }
+    },
+    "batch": {
+      "scope": "saved_endpoint_with_reconstructed_flat_fill",
+      "live_solve": false,
+      "qualified": false,
+      "cells": 334344,
+      "hashes": {
+        "case": "727e50a38627c7f556b835175c9fc3b21bc8442da0f1b745b5ec197b99d4eaa1",
+        "data": "6acc93d837b749c9ca420b573c9c05a2a31539bcd4f8b15aa8f11296e0b565a0"
+      },
+      "phase_groups": {
+        "water": "phase-2",
+        "air": "phase-3"
+      },
+      "samples": [
+        {
+          "threshold_m_s": 19.307511491644902,
+          "comparison": "strictly_greater_than",
+          "fast_cells": 116914,
+          "fast_axis_range_m": [
+            0.04839417437362255,
+            0.28974424252341546
+          ],
+          "fast_cut_cells": 1953,
+          "cut_cells": 2018,
+          "fast_initial_primary_cells": 63208,
+          "fast_final_secondary_only": 23176,
+          "fast_final_mixed": 65603,
+          "primary_volume_change_m3": 0.0003240031696576332,
+          "fast_primary_volume_change_m3": 0.000284796526739412,
+          "cut_primary_volume_change_m3": -3.891094696792091e-05,
+          "boundary_adjacency": {
+            "wall_tank": {
+              "cells": 14921,
+              "fast": 8576,
+              "includes_peak": true
+            },
+            "shaft_mrf": {
+              "cells": 241,
+              "fast": 64,
+              "includes_peak": false
+            },
+            "shaft_tank": {
+              "cells": 2936,
+              "fast": 2335,
+              "includes_peak": false
+            },
+            "wall_impeller": {
+              "cells": 11728,
+              "fast": 20,
+              "includes_peak": false
+            },
+            "tank_top": {
+              "cells": 2650,
+              "fast": 1726,
+              "includes_peak": false
+            },
+            "mrf-tank": {
+              "cells": 7732,
+              "fast": 1596,
+              "includes_peak": false
+            }
+          },
+          "peak": {
+            "cff_cell_id": 231248,
+            "xyz_m": [
+              -0.08909376452249491,
+              -0.03176458856679142,
+              0.1722807533504292
+            ],
+            "speed_m_s": 8269.655178274606,
+            "initial_primary": 1.0,
+            "final_primary": 0.0017493665038329498,
+            "geometric_primary": 0.9999999999999971,
+            "initially_cut": false
+          }
+        },
+        {
+          "threshold_m_s": 1000.0,
+          "comparison": "strictly_greater_than",
+          "fast_cells": 475,
+          "fast_axis_range_m": [
+            0.15496980171683983,
+            0.18631044655556844
+          ],
+          "fast_cut_cells": 0,
+          "cut_cells": 2018,
+          "fast_initial_primary_cells": 475,
+          "fast_final_secondary_only": 129,
+          "fast_final_mixed": 346,
+          "primary_volume_change_m3": 0.0003240031696576332,
+          "fast_primary_volume_change_m3": -4.653150904979152e-06,
+          "cut_primary_volume_change_m3": -3.891094696792091e-05,
+          "boundary_adjacency": {
+            "wall_tank": {
+              "cells": 14921,
+              "fast": 313,
+              "includes_peak": true
+            },
+            "shaft_mrf": {
+              "cells": 241,
+              "fast": 0,
+              "includes_peak": false
+            },
+            "shaft_tank": {
+              "cells": 2936,
+              "fast": 0,
+              "includes_peak": false
+            },
+            "wall_impeller": {
+              "cells": 11728,
+              "fast": 0,
+              "includes_peak": false
+            },
+            "tank_top": {
+              "cells": 2650,
+              "fast": 0,
+              "includes_peak": false
+            },
+            "mrf-tank": {
+              "cells": 7732,
+              "fast": 0,
+              "includes_peak": false
+            }
+          },
+          "peak": {
+            "cff_cell_id": 231248,
+            "xyz_m": [
+              -0.08909376452249491,
+              -0.03176458856679142,
+              0.1722807533504292
+            ],
+            "speed_m_s": 8269.655178274606,
+            "initial_primary": 1.0,
+            "final_primary": 0.0017493665038329498,
+            "geometric_primary": 0.9999999999999971,
+            "initially_cut": false
+          }
+        }
+      ]
+    }
+  },
+  "different_spec_fields": [
+    "vof.static_initialization.pressure_mode"
+  ],
+  "abs_force_reduction_relative": 0.9955711108650633,
+  "patch_minus_flat_volume_m3": 2.0827061461958958e-05,
+  "peak_location_cff_vs_native_distance_m": 8.90069941607804e-09,
+  "offline_preview_overlap_s": 15.17756700515747
+}

@@ -10,29 +10,42 @@ from .cff_pair import cell_shards, read_cell_field
 from .vof_readback import _phase_field
 
 
+def _mixture_field(dat, count, key):
+    group = dat['results/1/phase-1/cells/' + key]
+    cell_shards(group, count)
+    x = read_cell_field(group)
+    if x.shape != (count,) or not np.isfinite(x).all():
+        raise ValueError('vof_guard_invalid_field:' + key)
+    return x
+
+
+def velocity_magnitude(dat, count):
+    u, v, w = (_mixture_field(dat, count, key) for key in ('SV_U', 'SV_V', 'SV_W'))
+    speed = np.hypot(np.hypot(u, v), w)
+    if not np.isfinite(speed).all():
+        raise ValueError('vof_guard_invalid_solution')
+    return speed
+
+
 def flow_fields(data, count, groups, *, compare=None):
     if len(groups) != 2 or len(set(groups)) != 2:
         raise ValueError('vof_guard_phase_groups')
     with h5py.File(data, 'r') as dat:
-        def read(key):
-            group = dat['results/1/phase-1/cells/' + key]
-            cell_shards(group, count)
-            x = read_cell_field(group)
-            if x.shape != (count,) or not np.isfinite(x).all():
-                raise ValueError('vof_guard_invalid_field:' + key)
-            return x
-        pressure = read('SV_P')
-        speed = np.hypot(np.hypot(read('SV_U'), read('SV_V')), read('SV_W'))
+        pressure = _mixture_field(dat, count, 'SV_P')
+        speed = velocity_magnitude(dat, count)
         phases = [_phase_field(dat, group, count) for group in groups]
     closure = float(np.abs(phases[0] + phases[1] - 1.).max())
-    if closure > 1.e-7 or not np.isfinite(speed).all():
+    if closure > 1.e-7:
         raise ValueError('vof_guard_invalid_solution')
     if compare is not None:
         with h5py.File(compare, 'r') as previous:
             for group, phase in zip(groups, phases, strict=True):
                 if not np.allclose(phase, _phase_field(previous, group, count), rtol=0, atol=1.e-7):
                     raise ValueError('vof_static_fraction_changed')
-    return pressure, dict(cells=count, peak_speed_m_s=float(speed.max()), max_abs_closure_error=closure,
+    peak = int(speed.argmax())
+    return pressure, dict(cells=count, peak_speed_m_s=float(speed[peak]), max_abs_closure_error=closure,
+                          peak_cff_cell_id=peak + 1, pressure_at_peak_pa=float(pressure[peak]),
+                          fractions_at_peak_by_group={k: float(v[peak]) for k, v in zip(groups, phases, strict=True)},
                           pressure_range_pa=[float(pressure.min()), float(pressure.max())])
 
 
