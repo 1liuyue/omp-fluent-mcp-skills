@@ -12,6 +12,7 @@ from omp_platform.physics import operating_scales
 from omp_platform.project import ArtifactView, compute_required_actions
 from omp_platform.project.manager import init_run_at_path, verify_live_project
 from omp_platform.store import RunStore
+from omp_platform.tx.permissions import required_solve_actions
 from omp_platform.tx.simulation_spec import SimulationSpec
 
 from .catalog import TOOL_CATALOG
@@ -339,18 +340,20 @@ def handle_frame_tool(
         if spec.get("schema_version") == 3:
             if spec.get("execution") == "regional_solve" and not server.worker_id:
                 return dict(status="error", error_code="regional_worker_required")
-            for action in compute_required_actions(spec):
-                if action == "deliver":
-                    continue
+            if server.backend.backend_status != "available":
+                return dict(status="unavailable", error_code="live_solver_required")
+        if server.backend.backend_status == "available" and store is not None:
+            actions = set(required_solve_actions(spec, delivery=bool(job)))
+            if spec.get("schema_version") == 3:
+                actions.update(set(compute_required_actions(spec)) - {"deliver"})
+            for action in sorted(actions):
                 denied = server._require_authorized_write(store, required_action=action, tool_name=name)
                 if denied:
                     return denied
-            if server.backend.backend_status != "available":
-                return dict(status="unavailable", error_code="live_solver_required")
             if not server.backend.connected:
                 check_budget(
                     store.run_dir,
-                    spec["resource_limits"],
+                    spec.get("resource_limits", {}),
                     0,
                     admission=True,
                     cell_count=(spec.get("source") or {}).get("cell_count"),

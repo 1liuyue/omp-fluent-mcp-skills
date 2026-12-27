@@ -202,7 +202,7 @@ TOOL_CATALOG: tuple[ToolSpec, ...] = (
         "C",
         False,
         False,
-        "Launch an owned solver in the project run directory using its frozen dimension and core budget.",
+        "Launch an owned solver after validating the run Grant, transaction state and frozen resource budget.",
         parameters=_flat_schema({"run_dir": {"type": "string"}, "mode": {"type": "string", "enum": ["solver"]},
                                  "dimension": {"type": "integer", "enum": [2, 3]}, "cores": {"type": "integer", "minimum": 1}}),
         side_effects=("solver_session_open",),
@@ -317,7 +317,7 @@ TOOL_CATALOG: tuple[ToolSpec, ...] = (
         "W",
         False,
         False,
-        "Save/reload case-data snapshots, interrupt solver, or manage checkpoints under active grant.",
+        "Control solve jobs and checkpoints. Initialization and save_reload return previews for cfd_transaction.",
         ("solve", "all"),
         parameters=_flat_schema(
             {"run_dir": {"type": "string"}, "action": {"type": "string"}},

@@ -29,6 +29,9 @@ Fluent gRPC 位于 SQLite 事务边界之外，**不存在跨进程 ACID**。写
 - `mesh` 层 `{"build_mesh":true}`，由冻结的 v2 `mesh` 决定路线和物理角色，禁止另传面积。独立会话，需 `mesh`、`qualify`；只有质量、回读及文件摘要通过才可用 `solve_spec` 冷启动。
 
 - `mesh` 层 `{"register_boundary_areas":true}`，另传 `boundary_areas`（m²）。写入与事务回执一起提交；切换求解器也需 `mesh` 授权。
+- `solve` 层可单独预览 `{"initialize":"hybrid"}`、`{"initialize":"standard"}` 或 `{"save_reload":true}`。初始化须符合冻结规格，续算禁止重新初始化。`solve_control` 的 `initialize`、`hybrid_initialize`、`standard_initialize` 和 `save_reload` 只返回预览。将返回的 `patch`、`preview_sha256` 连同同一 `run_dir` 和新的 `idempotency_key` 提交给 `cfd_transaction` 才执行。重试同一操作复用原键。
+- 手工快照存入 `solve/snapshots/<tx_id>/`。重载与回读核验通过后，Case、Data 和回执随事务一次登记，保留 `solve/final/` 下的正式终解。手工操作本身不能证明求解完成。
+- 实机 `connect` 在启动前校验 v2 和 v3 的冻结规格、所需 Grant、事务冻结状态和资源预算。离线预览无需启动 Fluent。
 - `solve` 层 `{"recovery":{"symptom":"oscillation","current_residual":0.01,"proposed_changes":{"urf_momentum":0.5}}}`。执行前重新读预算并实际建立检查点；重放同一已提交幂等键不重复扣次。
 - `solve` 层 `{"load_source":true}`。`api_discover(path="simulation_spec")` 导出 v2 项目格式。先登记非空 `.msh.h5` 或 `.cas.h5`，把登记的 `rel_path`、`sha256` 和维度、坐标单位填入 `source`。目前仅载入米制坐标，二维需声明平面厚度，裸 Case 不等于已求解，不接受调用者指定的外部路径。`connect` 使用冻结维度、`mode="solver"`、不超过 `resources.max_cores` 的 `cores`，工作目录固定在 Run 内。
 

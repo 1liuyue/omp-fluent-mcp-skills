@@ -311,39 +311,49 @@ class RunStore(_GrantsMixin, _TransactionsMixin, _ProjectionsMixin):
             ).fetchone()
             return str(row["active_layer"]) if row is not None else "env"
 
-    def register_artifact(self, *, path: Path, role: str, producer: str) -> dict[str, Any]:
+    def _describe_artifact(self, *, path: Path, role: str, producer: str) -> dict[str, Any]:
         resolved = path.resolve()
         if not resolved.is_file():
             raise RunStoreError(f"Artifact file does not exist: {resolved}")
         rel = resolved.relative_to(self.run_dir).as_posix()
         digest = sha256_file(resolved)
         size = resolved.stat().st_size
+        return {"rel_path": rel, "role": role, "sha256": digest, "size_bytes": size, "producer": producer}
+
+    @staticmethod
+    def _record_artifact(conn, artifact: dict[str, Any], now: str) -> None:
+        rel, role, producer = artifact["rel_path"], artifact["role"], artifact["producer"]
+        digest, size = artifact["sha256"], artifact["size_bytes"]
+        conn.execute(
+            """
+            INSERT INTO artifacts (rel_path, role, sha256, size_bytes, producer, pruned, registered_utc)
+            VALUES (?, ?, ?, ?, ?, 0, ?)
+            ON CONFLICT(rel_path) DO UPDATE SET
+                role = excluded.role,
+                sha256 = excluded.sha256,
+                size_bytes = excluded.size_bytes,
+                producer = excluded.producer,
+                pruned = 0,
+                registered_utc = excluded.registered_utc
+            """,
+            (rel, role, digest, size, producer, now),
+        )
+        conn.execute(
+            """
+            INSERT INTO events (utc, phase, action, target, mutating, status, detail_json)
+            VALUES (?, 'deliver', 'register_artifact', ?, 1, 'ok', ?)
+            """,
+            (now, rel, json.dumps({"role": role, "sha256": digest, "size_bytes": size})),
+        )
+
+    def register_artifact(self, *, path: Path, role: str, producer: str) -> dict[str, Any]:
+        artifact = self._describe_artifact(path=path, role=role, producer=producer)
         now = utc_now()
         with self._connect(write=True) as conn:
-            conn.execute(
-                """
-                INSERT INTO artifacts (rel_path, role, sha256, size_bytes, producer, pruned, registered_utc)
-                VALUES (?, ?, ?, ?, ?, 0, ?)
-                ON CONFLICT(rel_path) DO UPDATE SET
-                    role = excluded.role,
-                    sha256 = excluded.sha256,
-                    size_bytes = excluded.size_bytes,
-                    producer = excluded.producer,
-                    pruned = 0,
-                    registered_utc = excluded.registered_utc
-                """,
-                (rel, role, digest, size, producer, now),
-            )
-            conn.execute(
-                """
-                INSERT INTO events (utc, phase, action, target, mutating, status, detail_json)
-                VALUES (?, 'deliver', 'register_artifact', ?, 1, 'ok', ?)
-                """,
-                (now, rel, json.dumps({"role": role, "sha256": digest, "size_bytes": size})),
-            )
+            self._record_artifact(conn, artifact, now)
             conn.execute("UPDATE run_meta SET updated_utc = ?, projection_dirty = 1 WHERE id = 1", (now,))
         self.export_projections()
-        return {"rel_path": rel, "role": role, "sha256": digest, "size_bytes": size, "producer": producer}
+        return artifact
 
     def list_artifacts(self) -> list[dict[str, Any]]:
         with self._connect(write=False) as conn:

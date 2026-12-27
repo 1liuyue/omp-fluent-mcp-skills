@@ -338,11 +338,23 @@ class _TransactionsMixin:
     ) -> dict[str, Any]:
         if status not in {"committed", "rolled_back", "unknown-interrupted"}:
             raise RunStoreError(f"Invalid terminal transaction status: {status!r}")
+        snapshot_artifacts = []
+        if status == "committed" and readback and readback.get("manual_control") == "save_reload":
+            directory = self.run_dir / "solve" / "snapshots" / tx_id
+            for filename, role in (("final.cas.h5", "snapshot_case"), ("final.dat.h5", "snapshot_data"),
+                                   ("reload-receipt.json", "snapshot_reload_receipt")):
+                snapshot_artifacts.append(self._describe_artifact(
+                    path=directory / filename, role=role, producer="cfd_transaction"))
         now = utc_now()
         with self._connect(write=True) as conn:
             tx = conn.execute("SELECT layer, status FROM transactions WHERE tx_id=?", (tx_id,)).fetchone()
             if tx is None or tx["status"] != "pending":
                 raise RunStoreError("Only pending transactions can be finalized")
+            if snapshot_artifacts:
+                if tx["layer"] != "solve":
+                    raise RunStoreError("Snapshot registration requires a committed solve transaction")
+                for artifact in snapshot_artifacts:
+                    self._record_artifact(conn, artifact, now)
             if boundary_areas is not None:
                 if status != "committed" or tx["layer"] != "mesh":
                     raise RunStoreError("Area registration requires a committed mesh transaction")
@@ -404,6 +416,11 @@ class _TransactionsMixin:
                     conn.execute("UPDATE run_kv SET value_json=?,updated_utc=? WHERE key='solve_job'", (json.dumps(job), now))
                 conn.execute(
                     "UPDATE gates SET verdict=?,reason='intermediate_segment',updated_utc=? WHERE gate_id='solve_integrity'",
+                    (Verdict.UNKNOWN.value, now),
+                )
+            elif status == "committed" and readback and readback.get("manual_control"):
+                conn.execute(
+                    "UPDATE gates SET verdict=?,reason='manual_control_only',updated_utc=? WHERE gate_id='solve_integrity'",
                     (Verdict.UNKNOWN.value, now),
                 )
             elif status == "committed" and readback and readback.get("regional_case_reloaded"):
@@ -472,7 +489,11 @@ class _TransactionsMixin:
                 "SELECT COUNT(*) AS cnt FROM transactions WHERE status IN ('pending', 'unknown-interrupted')"
             ).fetchone()
             if remaining is not None and int(remaining["cnt"]) == 0:
-                if resolution == "reconciled" and json.loads(row["request_json"]).get("patch", {}).get("regional_setup"):
+                patch = json.loads(row["request_json"]).get("patch", {})
+                if resolution == "reconciled" and patch.keys() & {"initialize", "save_reload"}:
+                    gate_verdict = Verdict.UNKNOWN.value
+                    gate_reason = "manual_control_only"
+                elif resolution == "reconciled" and patch.get("regional_setup"):
                     gate_verdict = Verdict.UNKNOWN.value
                     gate_reason = "regional_setup_only"
                 elif resolution == "reconciled":
