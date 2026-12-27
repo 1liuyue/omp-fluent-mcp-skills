@@ -179,6 +179,8 @@ class MeasurementSpec(_Strict):
 
     @model_validator(mode="after")
     def validate_measurement(self) -> MeasurementSpec:
+        if self.roles is not None and len(set(self.roles)) != len(self.roles):
+            raise ValueError("measurement.roles must be distinct")
         targets = sum(x is not None for x in (self.entity_group, self.role, self.roles, self.plane))
         if targets != 1:
             raise ValueError("measurement must specify exactly one target: entity_group, role, roles, or plane")

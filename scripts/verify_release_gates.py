@@ -140,6 +140,7 @@ def verify_existing_run(path: Path) -> dict:
     """Replay one explicitly selected, anchored Run without creating or updating it."""
     import sqlite3
     from omp_platform.post.solve_evidence import evidence_check
+    from omp_platform.spec_identity import identity_fields
     from omp_platform.store import RunStore, RunStoreError
 
     row = dict(run=path.as_posix(), verdict="UNKNOWN")
@@ -156,7 +157,7 @@ def verify_existing_run(path: Path) -> dict:
         balance = check.get('balance', {})
         row.update(verdict=check['verdict'], flux=balance.get('overall_verdict'),
                    reason=check.get('reason') or balance.get('reason'),
-                   physical_sha256=anchor['physical_sha256'], snapshot_sha256=anchor['snapshot_file_sha256'],
+                   snapshot_sha256=anchor['snapshot_file_sha256'], **identity_fields(anchor),
                    stages=[{k: s[k] for k in ('stop', 'completed', 'convergence', 'limiter', 'last_checks',
                                                'conservation_scope', 'step_balance_counts') if k in s}
                            for s in check.get('stages', [])])

@@ -5,7 +5,7 @@ import unittest
 from pathlib import Path
 
 from omp_platform.tx.plan_compiler import compile_transaction_plan
-from omp_platform.tx.simulation_spec import normalize_project
+from omp_platform.tx.simulation_spec import normalize_project, physical_intent
 
 
 def _digest(value):
@@ -21,7 +21,8 @@ class DemoReplay(unittest.TestCase):
             with self.subTest(spec=name):
                 raw = json.loads((tests.parent / "demo" / name).read_bytes())
                 spec, physical = normalize_project(raw)
-                self.assertEqual(_digest(physical), expected["physical_sha256"])
+                self.assertEqual(_digest(physical_intent(spec, projection_version=1)), expected["physical_sha256"])
+                self.assertEqual(_digest(physical), expected.get("physical_v2_sha256", expected["physical_sha256"]))
                 solve = spec.get("solution") and spec["source"]["kind"] not in ("step", "cad")
                 patch = {"solve_spec" if solve else "build_mesh": True}
                 plan = compile_transaction_plan(spec, patch, registered_source="input")

@@ -29,6 +29,7 @@ for p in (str(ROOT), str(SRC)):
 
 from demo.pyfluent_cases import prepare_case_project, prepare_live_run
 from omp_platform.project import check_project
+from omp_platform.spec_identity import identity_fields
 
 
 def build_smoke_suite(root: Path, *, mode: str) -> dict[str, Any]:
@@ -62,7 +63,7 @@ def build_smoke_suite(root: Path, *, mode: str) -> dict[str, Any]:
                 "spec": spec_file,
                 "route": checked["route"],
                 "required_actions": checked["required_actions"],
-                "physical_sha256": checked["physical_sha256"],
+                **identity_fields(checked),
             }
 
     return {"schema_version": 2, "suite": "B-mini", "mode": mode, "status": "PASS", "checks": results}

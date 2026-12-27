@@ -5,6 +5,7 @@ from typing import Literal
 
 from pydantic import Field
 
+from ..spec_identity import binding_digest as binding_digest, physical_intent
 from .entities import EntityGroupSpec
 from .expressions import NamedExpression
 from .measurements import MeasurementSpec, ReferenceValuesSpec
@@ -57,14 +58,4 @@ def normalize_project(raw: dict) -> tuple[dict, dict]:
         if raw.keys() & {'materials', 'regions', 'interfaces', 'sources', 'metrics'}:
             raise ValueError('schema_version: regional specifications require an explicit supported version')
         spec = raw
-    physical = {k: v for k, v in spec.items() if k not in {'title', 'project_slug', 'resource_limits', 'bindings', 'mesh'}}
-    if version == 3:
-        physical.pop('region_bindings')
-        physical.pop('mesh_profile', None)
-        physical.pop('execution', None)
-        physical.pop('interface_bindings')
-    if version in (2, 3):
-        physical.pop('figure_style', None)
-        physical.pop('figures', None)
-        physical['source'] = {k: v for k, v in spec['source'].items() if k in ('dimension', 'planar_depth_m')}
-    return spec, physical
+    return spec, physical_intent(spec)

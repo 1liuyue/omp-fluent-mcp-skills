@@ -11,6 +11,7 @@ from typing import Any
 from pydantic import ValidationError
 
 from omp_platform.security import PathSecurityError, atomic_copy_file, atomic_write_text, resolve_confined_path
+from omp_platform.spec_identity import identity_fields
 from omp_platform.store import RunStore, sha256_file
 from omp_platform.tx import freeze_spec_snapshot
 from omp_platform.tx.permissions import compute_required_actions
@@ -461,7 +462,7 @@ def check_project(project_dir: str | Path) -> dict[str, Any]:
     )
     return dict(status='ok', scope='baseline_freeze', **scope, spec_sha256=snapshot['spec_sha256'],
                 convergence_plan=convergence_plan(spec) if spec.get('schema_version') in (2, 3) else [],
-                physical_sha256=snapshot['physical_sha256'], input_manifest_sha256=digest)
+                input_manifest_sha256=digest, **identity_fields(snapshot))
 
 
 def verify_live_project(store: RunStore, integrity: dict[str, Any]) -> None:
@@ -572,7 +573,7 @@ def init_project_run(
         "run_meta": meta,
         "parent_checkpoint_rel": parent_ckpt_used,
         "project_bound": True,
-        "physical_sha256": snap["physical_sha256"],
+        **identity_fields(snap),
         "required_actions": compute_required_actions(snap["spec"]),
         **_regional_scope(snap['spec']),
         "runs_index": str(index_path),
@@ -666,7 +667,7 @@ def prepare_continuation_run(
         "run_dir": str(cont_run_dir),
         "extra_iterations": extra_iterations,
         "required_actions": actions,
-        "physical_sha256": created["physical_sha256"],
+        **identity_fields(created),
         "grant_proposal": proposal,
         "approval_command": proposal["approval_command"] + " --require-tty",
         "host_budget_advisory": advisory,

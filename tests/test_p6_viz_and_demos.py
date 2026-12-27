@@ -131,6 +131,11 @@ class TestP6VizAndDemos(unittest.TestCase):
         summary_path = Path(summary_info["summary_path"])
         self.assertTrue(summary_path.is_file())
         data = json.loads(summary_path.read_text(encoding="utf-8"))
+        for case in data.values():
+            for plan in case.get("plans", {}).values():
+                self.assertEqual(plan["physical_projection_version"], 2)
+                for key in ("physical_sha256", "binding_sha256"):
+                    self.assertRegex(plan[key], r"^[0-9a-f]{64}$")
         self.assertIn("build_mesh", data["07-ahmed-body"]["plans"]["mesh_spec.json"]["compiled_op_types"])
         self.assertIn("spec_dbns_sa_fmg.json", data["08-external-compressible-flow"]["plans"])
         wing = data["08-external-compressible-flow"]["plans"]

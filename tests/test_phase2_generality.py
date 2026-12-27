@@ -11,7 +11,9 @@ from omp_platform.post.solve_evidence import replay_steady_batch, verify_steady_
 from omp_platform.post.trn_parser import stage_result
 from omp_platform.tx import compile_transaction_plan
 from omp_platform.tx.capabilities import capability_qualification_status, list_capabilities
-from omp_platform.tx.simulation_spec import normalize_project
+from omp_platform.tx.entities import resolve_entity_group
+from omp_platform.tx.measurements import MeasurementSpec
+from omp_platform.tx.simulation_spec import binding_digest, normalize_project
 from pyfluent_mcp_compat.operation_qualification import _keys, _regional_keys
 from scripts.verify_release_gates import verify_existing_run
 
@@ -247,3 +249,73 @@ class Qualifications(unittest.TestCase):
                     density_kg_m3={'model': 'piecewise-linear', 'data': table})})
         obs = {'materials.a.density_kg_m3.option': 'piecewise-linear', 'materials.a.density_kg_m3': table}
         self.assertEqual(_regional_keys(spec, obs, {'verdict': 'EVIDENCE-COMPLETE'}), {'density_piecewise_linear'})
+
+
+class PhysicalProjection(unittest.TestCase):
+    def test_rebinding_preserves_intent_not_membership_or_quantity(self):
+        item = raw(7)
+        spec, intent = normalize_project(item)
+        group = next(iter(spec['resolved_entity_groups'].values()))
+        for i, role in enumerate(group['roles']):
+            item['boundaries'][role]['zone'] = f'object_{i}'
+        selector = next(iter(item['entity_groups'].values()))
+        selector['name_pattern'] = 'object_*'
+        moved, physical = normalize_project(item)
+        self.assertEqual(intent, physical)
+        self.assertNotEqual(binding_digest(spec), binding_digest(moved))
+        selector['exclude'] = [group['roles'][0]]
+        self.assertNotEqual(intent, normalize_project(item)[1])
+        selector.pop('exclude')
+        target = next(iter(item['measurements'].values()))
+        target['force_vector'] = [1., 0., 0.]
+        self.assertNotEqual(intent, normalize_project(item)[1])
+
+    def test_periodic_pair_rebinding_keeps_physics_and_changes_binding(self):
+        item = raw(2)
+        spec, intent = normalize_project(item)
+        pair = next(iter(item['periodic_pairs'].values()))
+        pair.update(zone='new_main', shadow_zone='new_shadow')
+        rebound, physical = normalize_project(item)
+        self.assertEqual(intent, physical)
+        self.assertNotEqual(binding_digest(spec), binding_digest(rebound))
+
+    def test_ambiguous_selectors_refused(self):
+        for second in ('one', 'a'):
+            with self.assertRaises(ValueError):
+                resolve_entity_group('g', {'roles': ['a'], 'exclude': ['a']},
+                                     boundaries={'a': {'zone': 'one'}, 'b': {'zone': second}})
+
+
+    def test_selector_syntax_does_not_change_role_membership(self):
+        item = raw(7)
+        spec, intent = normalize_project(item)
+        name, group = next(iter(spec['resolved_entity_groups'].items()))
+        item['entity_groups'][name] = dict(roles=list(reversed(group['roles'])))
+        moved, physical = normalize_project(item)
+        self.assertEqual(intent, physical)
+        self.assertNotEqual(binding_digest(spec), binding_digest(moved))
+        item['entity_groups'][name]['exclude'] = ['missing']
+        with self.assertRaisesRegex(ValueError, 'unbound exclusions'):
+            normalize_project(item)
+
+    def test_measurement_role_order_and_repetition(self):
+        item = raw(1)
+        target = dict(kind='surface', field='temperature_k', reduction='area_average',
+                      roles=['outlet', 'hot_inlet'])
+        item['measurements'] = {'sample': target}
+        spec, physical = normalize_project(item)
+        target['roles'].reverse()
+        reordered, again = normalize_project(item)
+        self.assertEqual(physical, again)
+        self.assertEqual(binding_digest(spec), binding_digest(reordered))
+        with self.assertRaisesRegex(ValueError, 'roles must be distinct'):
+            MeasurementSpec(**dict(target, roles=['outlet', 'outlet']))
+
+    def test_periodic_type_changes_physics_with_unchanged_zones(self):
+        item = raw(2)
+        before, intent = normalize_project(item)
+        pair = next(iter(item['periodic_pairs'].values()))
+        pair['periodic_type'] = 'rotational' if pair.get('periodic_type') != 'rotational' else 'translational'
+        after, updated = normalize_project(item)
+        self.assertNotEqual(intent, updated)
+        self.assertEqual(binding_digest(before), binding_digest(after))

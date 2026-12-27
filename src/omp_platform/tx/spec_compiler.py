@@ -6,6 +6,7 @@ import json
 from pathlib import Path
 from typing import Any
 
+from omp_platform.spec_identity import normalized_identity
 from omp_platform.store.run_store import RunStore, sha256_file
 from omp_platform.utils import utc_now_iso as _utc_now
 from omp_platform.verdicts import MECHANICAL_MAX_VERDICT, Verdict
@@ -114,11 +115,10 @@ def prepare_spec_snapshot(
                 raise ValueError(f"fluid.{field} must be positive and finite")
 
     spec_hash = hashlib.sha256(source).hexdigest()
-    canonical = json.dumps(physical, sort_keys=True, separators=(",", ":"), allow_nan=False)
     snapshot = {
         "schema_version": SPEC_SNAPSHOT_SCHEMA_VERSION,
         "source_name": src.name,
-        "physical_sha256": hashlib.sha256(canonical.encode()).hexdigest(),
+        **normalized_identity(effective, physical),
         "input_manifest_sha256": input_manifest_sha256,
         "spec_sha256": spec_hash,
         "spec": effective,

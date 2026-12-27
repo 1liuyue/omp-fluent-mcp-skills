@@ -11,12 +11,14 @@ Design invariants (v4.2):
 """
 from __future__ import annotations
 
+import hashlib
 import json
 import sqlite3
 from contextlib import contextmanager
 from pathlib import Path
 from typing import Any, Iterator
 
+from ..spec_identity import identity_fields, verify_identity
 from ..verdicts import Verdict
 from ._grants import _GrantsMixin
 from .projections import _ProjectionsMixin
@@ -697,7 +699,12 @@ class RunStore(_GrantsMixin, _TransactionsMixin, _ProjectionsMixin):
                 }
             return {"ok": True, "anchored": False, "spec": None}
 
-        actual_snap_sha = sha256_file(snap_path)
+        try:
+            content = snap_path.read_bytes()
+        except OSError as exc:
+            return {"ok": False, "anchored": anchored, "error_code": "spec_snapshot_invalid",
+                    "reason": f"Failed to read spec-snapshot.json: {exc}", "spec": None}
+        actual_snap_sha = hashlib.sha256(content).hexdigest()
         if expected_snap_sha and actual_snap_sha != expected_snap_sha:
             return {
                 "ok": False,
@@ -710,8 +717,8 @@ class RunStore(_GrantsMixin, _TransactionsMixin, _ProjectionsMixin):
             }
 
         try:
-            snap_data = json.loads(snap_path.read_text(encoding="utf-8"))
-        except (OSError, json.JSONDecodeError) as exc:
+            snap_data = json.loads(content.decode("utf-8"))
+        except (UnicodeDecodeError, json.JSONDecodeError) as exc:
             return {
                 "ok": False,
                 "anchored": anchored,
@@ -740,6 +747,12 @@ class RunStore(_GrantsMixin, _TransactionsMixin, _ProjectionsMixin):
                 "spec": None,
             }
 
+        try:
+            verify_identity(snap_data)
+        except (ValueError, TypeError, LookupError, AttributeError, ArithmeticError):
+            return {"ok": False, "anchored": anchored, "error_code": "spec_snapshot_invalid",
+                    "reason": "Frozen specification identity is inconsistent or unsupported.", "spec": None}
+
         source_spec = snap_data.get("source_spec") or snap_data["spec"]
         return {
             "ok": True,
@@ -748,7 +761,7 @@ class RunStore(_GrantsMixin, _TransactionsMixin, _ProjectionsMixin):
             "snapshot_file_sha256": actual_snap_sha,
             "task_title": source_spec.get("title") if isinstance(source_spec, dict) else None,
             "memory_project_slug": source_spec.get("project_slug") if isinstance(source_spec, dict) else None,
-            "physical_sha256": snap_data.get("physical_sha256"),
+            **identity_fields(snap_data),
             "input_manifest_sha256": snap_data.get("input_manifest_sha256"),
             "spec": snap_data["spec"],
         }

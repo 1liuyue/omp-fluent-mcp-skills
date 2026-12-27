@@ -28,6 +28,7 @@ from omp_platform.security import resolve_confined_path
 from omp_platform.tx.case_spec_ir import is_finite_number
 from omp_platform.project import check_project, init_project, register_input_file
 from omp_platform.store import RunStore, sha256_file
+from omp_platform.spec_identity import identity_fields
 from omp_platform.verdicts import Verdict
 from pyfluent_mcp_compat.server import OmpMcpServer, build_mcp_app
 
@@ -462,7 +463,7 @@ def prepare_live_run(
     return {
         "run_dir": str(run_dir),
         "route": checked["route"],
-        "physical_sha256": checked["physical_sha256"],
+        **identity_fields(checked),
         "preview_sha256": preview["preview_sha256"],
         "compiled_op_types": [op["op_type"] for op in preview["compiled_ops"]],
         "status": proposal["status"],

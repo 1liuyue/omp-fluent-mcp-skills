@@ -7,7 +7,7 @@ import unittest
 from pathlib import Path
 
 from omp_platform.convergence.transient import TransientSample, TransientStatsWindow, compute_time_series_stats
-from omp_platform.tx.simulation_spec import normalize_project
+from omp_platform.tx.simulation_spec import normalize_project, physical_intent
 
 TESTS = Path(__file__).parent
 
@@ -16,8 +16,9 @@ def _load(folder, filename):
     return json.loads((folder / filename).read_bytes())
 
 
-def _physical_sha(raw):
-    _, physical = normalize_project(raw)
+def _physical_sha(raw, summary):
+    spec, _ = normalize_project(raw)
+    physical = physical_intent(spec, projection_version=summary.get("physical_projection_version", 1))
     data = json.dumps(physical, sort_keys=True, separators=(",", ":"), allow_nan=False)
     return hashlib.sha256(data.encode()).hexdigest()
 
@@ -34,7 +35,7 @@ class TransientVerification(unittest.TestCase):
         self._check_artifacts(folder, summary["artifacts_sha256"])
         spec = _load(folder, "spec_light.json")
         spec["source"].update(sha256=summary["mesh_sha256"], cell_count=summary["cell_count"])
-        self.assertEqual(_physical_sha(spec), summary["physical_sha256"])
+        self.assertEqual(_physical_sha(spec, summary), summary["physical_sha256"])
         stage = spec["solution"]["stages"][0]
         monitor = stage["transient_monitor"]
         window = TransientStatsWindow(**{k: monitor[k] for k in (
@@ -71,7 +72,7 @@ class TransientVerification(unittest.TestCase):
         folder = TESTS.parent / "demo" / "aero-compressible-transient" / "09-transient-compressible-nozzle"
         summary = _load(folder, "steady-verification.json")
         raw = _load(folder, summary["spec"])
-        self.assertEqual(_physical_sha(raw), summary["physical_sha256"])
+        self.assertEqual(_physical_sha(raw, summary), summary["physical_sha256"])
         original = _load(folder, "spec_extended.json")
         original["project_slug"] = raw["project_slug"]
         original["solution"]["stages"] = original["solution"]["stages"][:1]
@@ -114,7 +115,7 @@ class TransientVerification(unittest.TestCase):
         folder = TESTS.parent / "demo" / "aero-compressible-transient" / "09-transient-compressible-nozzle"
         summary = _load(folder, "coupled-verification.json")["solve"]
         raw = _load(folder, summary["spec"])
-        self.assertEqual(_physical_sha(raw), summary["physical_sha256"])
+        self.assertEqual(_physical_sha(raw, summary), summary["physical_sha256"])
         original = _load(folder, "spec_extended.json")
         for name in ("source", "materials", "regions", "measurements", "acceptance"):
             self.assertEqual(raw[name], original[name])
@@ -174,7 +175,7 @@ class TransientVerification(unittest.TestCase):
         summary = _load(folder, "live_comparison.json")["solve"]
         self._check_artifacts(folder / "assets", summary["assets_sha256"])
         raw = _load(folder, summary["spec"])
-        self.assertEqual(_physical_sha(raw), summary["physical_sha256"])
+        self.assertEqual(_physical_sha(raw, summary), summary["physical_sha256"])
         spec, _ = normalize_project(raw)
         stage = raw["solution"]["stages"][1]
         law = stage["boundary_updates"]["outlet"]["gauge_pressure"]

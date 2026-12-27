@@ -42,6 +42,7 @@ from omp_platform.physics import audit_yplus, compute_gci
 from omp_platform.post import finite_stats, sample_vector_rows
 from omp_platform.project import check_project, init_project_run, prepare_continuation_run
 from omp_platform.store import RunStore
+from omp_platform.spec_identity import identity_fields, normalized_identity
 from omp_platform.studies.study import create as create_study, prepare as preview_study
 from omp_platform.tx.case_spec_ir import compile_transaction_plan
 from omp_platform.tx.regional_setup import setup_issues
@@ -179,7 +180,7 @@ def _preview_case(project: Path, *, root: Path, patch: dict[str, Any], layer: st
     return {
         "route": checked["route"],
         "required_actions": checked["required_actions"],
-        "physical_sha256": checked["physical_sha256"],
+        **identity_fields(checked),
         "preview_sha256": preview_sha,
         "compiled_op_types": compiled_op_types,
         "host_budget_advisory_present": True,
@@ -198,9 +199,8 @@ def _offline_plans(case_id: str) -> dict[str, Any]:
         plan = compile_transaction_plan(spec, patch, registered_source=spec["source"]["rel_path"])
         if not plan.ops:
             raise ValueError(f"{case_id}/{name}: empty execution plan")
-        canonical = json.dumps(physical, sort_keys=True, separators=(",", ":"), allow_nan=False)
         plans[name] = {"compiled_op_types": [op.op_type for op in plan.ops],
-                       "physical_sha256": hashlib.sha256(canonical.encode()).hexdigest()}
+                       **normalized_identity(spec, physical)}
     return {"category": AERO_CATEGORY, "route": "offline_compile", "plans": plans}
 
 

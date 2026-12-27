@@ -100,6 +100,13 @@ def resolve_entity_group(
     # 2. Explicit zone names
     known_zones = {z for z, _ in candidates.values()}
     zone_to_role = {z: r for r, (z, _) in candidates.items()}
+    if len(zone_to_role) != len(candidates):
+        raise ValueError(f"entity_groups.{group_name}: duplicate zone binding")
+    if any(name in candidates and name in zone_to_role and zone_to_role[name] != name for name in exclude_set):
+        raise ValueError(f"entity_groups.{group_name}: ambiguous role/zone exclusion")
+    unknown_exclusions = exclude_set - candidates.keys() - known_zones - (available_zones or set())
+    if unknown_exclusions:
+        raise ValueError(f"entity_groups.{group_name}: unbound exclusions {sorted(unknown_exclusions)}")
     for zone in spec.zones:
         if available_zones is not None:
             if zone not in available_zones:

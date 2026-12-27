@@ -7,6 +7,7 @@ from pathlib import Path
 
 from omp_platform.post.solve_evidence import evidence_check, verified_solution
 from omp_platform.security import atomic_write_json
+from omp_platform.spec_identity import identity_fields
 from omp_platform.store import RunStore
 from omp_platform.tx.capabilities import extract_spec_capabilities, get_capability
 from omp_platform.verdicts import MECHANICAL_MAX_VERDICT
@@ -315,7 +316,7 @@ def _replay(store, binding, *, delegated=False):
     return dict(run_id=store.get_run_meta(flush_projections=False)["run_id"], tx_id=source["tx_id"],
                 dimension=dim, mode="solver", tested_utc=source["recorded_utc"], live_solve=True, approval_method=method,
                 readback_verified=True, receipt_sha256=source["receipt_sha256"],
-                physical_sha256=anchor["physical_sha256"], case_verdict=check["verdict"],
+                **identity_fields(anchor), case_verdict=check["verdict"],
                 flux_verdict=check["balance"]["overall_verdict"], operations=keys)
 
 
