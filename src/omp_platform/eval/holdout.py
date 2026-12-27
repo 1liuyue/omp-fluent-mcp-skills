@@ -46,6 +46,8 @@ class Target(_Measurement):
     def unit_match(self):
         if Units.get(self.quantity) != self.unit:
             raise ValueError("measurement_unit_mismatch")
+        if self.quantity in ("pressure_drop", "split") and len(self.station_sha256s) < 2:
+            raise ValueError("incomplete_port_measurement")
         return self
 
 
@@ -92,8 +94,9 @@ class Plan(_Strict):
         _unique([s.protocol_sha256 for s in self.sources.values()], "duplicate_source")
         # Shared experimental data may enter through another operating point or a regression fit.
         inputs = set()
+        has_blind = any(case.role == "blind" for case in self.cases.values())
         for case in self.cases.values():
-            if case.role == "blind" and case.input_station_sha256s is None:
+            if has_blind and case.input_station_sha256s is None:
                 raise ValueError("missing_station_partition")
             stations = case.input_station_sha256s or []
             _unique(stations, "duplicate_input_station")

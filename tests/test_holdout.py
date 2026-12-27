@@ -145,6 +145,24 @@ class HoldoutTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "duplicate_measurement_station"):
             self.audit()
 
+    def test_missing_other_case_partition_refuses_reveal_before_opening_files(self):
+        fit = dict(family="duct", role="development", problem_sha256="f"*64)
+        self.plan["cases"]["fit"] = fit
+        with self.assertRaisesRegex(ValueError, "missing_station_partition"):
+            self.audit(self.attempts, {"low": self.root/"never-open"})
+        fit["input_station_sha256s"] = []
+        self.assertEqual(self.audit(self.attempts, self.refs)["compared"], 2)
+
+    def test_one_station_cannot_define_a_pressure_drop_or_discharge_split(self):
+        point = self.plan["cases"]["high"]["registration"]["targets"]["exit"]
+        point["station_sha256s"] = ["a"*64]
+        for quantity, unit in (("pressure_drop", "Pa"), ("split", "1")):
+            point.update(quantity=quantity, unit=unit)
+            with self.assertRaisesRegex(ValueError, "incomplete_port_measurement"):
+                self.audit(self.attempts, {"high": self.root/"never-open"})
+        point.update(quantity="velocity", unit="m/s")
+        self.assertEqual(self.audit()["registered"], 2)
+
     def test_reused_receipt_or_retest_without_original_rejected(self):
         for trial in (dict(self.attempts[0], number=2), dict(self.attempts[0], receipt_sha256="4"*64)):
             with self.assertRaises(ValueError):
