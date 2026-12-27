@@ -78,6 +78,16 @@ def _history_bytes(run, stage, *, transient):
     return total
 
 
+def recheck_disk(run_dir, reference_dir, preflight):
+    """Remeasure both frozen runs inside the execution slot before claiming a queued job."""
+    current = plan_disk(run_dir, reference_dir)
+    volatile = {"fits_normal", "fits_frequent", "free_bytes"}
+    if (not isinstance(preflight, dict) or preflight.keys() != current.keys()
+            or any(preflight[k] != v for k,v in current.items() if k not in volatile)):
+        raise ValueError("stale_storage_plan")
+    return dict(current, preflight_free_bytes=preflight["free_bytes"])
+
+
 def plan_disk(run_dir, reference_dir):
     """No implicit discovery. A forecast is neither a reservation nor a measured peak."""
     run = RunStore(Path(run_dir).resolve(strict=True))

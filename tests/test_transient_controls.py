@@ -178,6 +178,50 @@ class Storage(unittest.TestCase):
                 handle_solve_run(Path("."), prune_obsolete=True)
             worker.assert_not_called()
 
+    def test_preflight_is_remeasured_under_the_same_slot_before_claim(self):
+        from contextlib import contextmanager
+        early = dict(snapshot_sha256="snap", reference_receipt_sha256="pair", fits_frequent=True,
+                     fits_normal=True, free_bytes=1000)
+        late = dict(early, fits_frequent=False, free_bytes=99)
+        events = []
+
+        @contextmanager
+        def lease():
+            events.append("enter")
+            try:
+                yield
+            finally:
+                events.append("exit")
+
+        def measure(run, ref):
+            self.assertEqual(ref, Path("ref"))
+            events.append("measure")
+            return early if len(events)==1 else late
+
+        with (patch("omp_platform.project.disk_plan.plan_disk",side_effect=measure),
+              patch("omp_fluent_mcp.worker.workstation_slot",lease),
+              patch("omp_fluent_mcp.worker.RunStore") as db,
+              patch("omp_fluent_mcp.worker.OmpMcpServer") as server):
+            db.return_value.get_kv.return_value = dict(state="queued")
+            result = handle_solve_run(Path("."),disk_reference=Path("ref"))
+            self.assertEqual(events,["measure","enter","measure","exit"])
+            self.assertEqual(result["state"],"blocked")
+            self.assertEqual(result["disk_plan"]["free_bytes"],99)
+            self.assertEqual(result["disk_plan"]["preflight_free_bytes"],1000)
+            db.return_value.transition_solve_job.assert_not_called()
+            server.assert_not_called()
+
+    def test_storage_plan_rejects_reference_target_and_schedule_drift(self):
+        from omp_platform.project.disk_plan import recheck_disk
+        plan = dict(run_id="r",snapshot_sha256="s",reference_receipt_sha256="d",
+                    frequent_save_bytes=100,free_bytes=200,fits_normal=True,fits_frequent=True)
+        with patch("omp_platform.project.disk_plan.plan_disk",return_value=plan):
+            for field in ("run_id","snapshot_sha256","reference_receipt_sha256","frequent_save_bytes"):
+                with self.assertRaisesRegex(ValueError,"stale_storage_plan"):
+                    recheck_disk(Path("."),Path("ref"),dict(plan,**{field:"changed"}))
+            result = recheck_disk(Path("."),Path("ref"),dict(plan,free_bytes=180))
+            self.assertEqual(result,dict(plan,preflight_free_bytes=180))
+
     def test_post_commit_pruning_cannot_reclassify_or_replay_a_solution(self):
         with (patch("omp_platform.project.cleanup.cleanup_run") as cleanup,
               patch("omp_fluent_mcp.worker.process_job") as worker,

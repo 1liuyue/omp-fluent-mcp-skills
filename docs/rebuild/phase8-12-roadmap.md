@@ -38,6 +38,10 @@
 
 [三档斜置弯道](phase8-bend.md)均已完成四分区实机网格检查。几何体积细网格 GCI 为 0.00335269%。本机 37 份原始网格、核验结果、图件和检查记录封装在 `build/p8/phase8-bend-review.zip`，SHA-256 为 `a7b580029e0e8fcf9cfee243dc7bc18de9f2aa9079bed547c07a61426b027ae6`。Suite A 五项通过，单测 769 项中 768 项通过，重复演示测试 `test_pyfluent_6_case_offline_demo_suite_executes_cleanly` 由九案专项覆盖，关闭跳过开关后单独复跑通过。Suite A 回执 SHA-256 为 `53f410e00275764e4adabc8ec8717001a5eda8ebe26650502e3c0fc6d7b0f62d`。本次补充的局部速度坐标投影只经合成场测试。
 
+### 磁盘核验和终稿复绘
+
+同网格参考逐档重放后，C 三档当时均可覆盖一次单独作业的逐批存盘估计。细档扣除 4.3 GB 保留量后另余约 1.47 GB。详见[二次核验](phase8-iteration-study.md)。[弯道终稿](phase8-bend.md)支持从三档模型和回执直接复绘，逐图核对字体、文字位置、像素和原始数据。全量复审五项通过，780 项测试中 779 项通过，专项重复的 `test_pyfluent_6_case_offline_demo_suite_executes_cleanly` 跳过后单独复跑通过。回执 SHA-256 为 `2a73a258aef4451f10339caa4913ddc142bbd1b1a15d23f300d490680ca2da60`。
+
 ## 第八阶段验收口径
 
 |项目|预登记目标|当前证据与缺口|

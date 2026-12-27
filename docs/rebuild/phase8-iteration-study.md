@@ -40,6 +40,12 @@ omp-fluent doctor --check-license --json
 
 每次启动均需重新检查磁盘、主机内存和槽位。单作业硬限 6 GB RSS、5,400 s，磁盘至少保留 4.3 GB，主机可用物理内存另行监护 3 GB 余量。预估按原始场对与已核验批次转录计算，稳态校验 `sha256`，瞬态校验 `transcript_sha256` 和时间历史摘要。未计外部临时文件、并发写入、重试与压缩率变化。严禁同时预占三份频繁存盘预算。资源超限、计量缺失、发散或非有限值须受控中断，回滚未证实前不得继续。
 
+## 工作站槽内的二次磁盘核验
+
+使用 `omp-fluent solve run RUN --disk-reference REFERENCE` 时，首次预检通过后，工作进程在取得工作站槽、领取作业之前重新校验显式指定的参考 Run 和目标 Run。若终解回执、输入摘要、存盘计划或预留量发生变化，停止领取。若最新余量只够正常存盘而无法覆盖逐批存盘，返回 `insufficient_estimated_disk_space`，保持原作业排队状态。记录 `preflight_free_bytes` 和更新后的 `free_bytes`。没有显式指定参考时仍只应用原资源限制，不扫描历史目录。
+
+2026-12-28 01:51（UTC+8），使用三档各自的同网格参考重新回放。扣除本档频繁存盘和 4.3 GB 保留量，粗、中、细档当时分别约余 6.436、5.240、1.467 GB。每份预算单独计算，不可累加。该检查没有提交作业、创建事务或清理检查点。两次测量均不能保证其他写入不会占用磁盘，求解时继续监护硬限制。
+
 ## 回归
 
 首次复审中途修改了磁盘校验实现，盲测防漂移用例捕获 `implementation_changed`。保留此次失败，未更改防漂移规则。固定代码后重新执行 `python scripts/verify_release_gates.py --suite A --workers 2`，五项通过。744 项单测中 743 项通过，唯一跳过的 `tests.test_p6_viz_and_demos.TestP6VizAndDemos.test_pyfluent_6_case_offline_demo_suite_executes_cleanly` 由演示门禁覆盖，共 9 案。关闭跳过开关后单独复跑该项通过。本机整套复审回执 SHA-256 为 `d4e7261185f623da7848f9d2b66fe1a15187fbcfa09a63cde4e18b2d308d7ce4`。

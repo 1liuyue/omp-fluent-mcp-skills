@@ -154,6 +154,21 @@ class SweepAudit(TestCase):
         self.assertEqual(result["grid_independence"],"UNKNOWN")
         self.assertEqual(result["physical_verdict"],"UNKNOWN")
         self.assertLess(result["levels"][-1]["volume_relative_error"],result["levels"][0]["volume_relative_error"])
+        from scripts.plot_bend_grid import render
+        from omp_platform.viz.audit import audit_figure_manifest
+        folder = self.root/"graphics"
+        figures = render(runs,native,folder)
+        self.assertEqual(len(figures["figures"]),2)
+        self.assertEqual(audit_figure_manifest(folder/"figure_manifest.json")["verdict"],"EVIDENCE-COMPLETE")
+        for figure in figures["figures"]:
+            self.assertEqual(figure["print_qc"]["dpi"],600)
+            self.assertEqual(figure["print_qc"]["width_mm"],85)
+        for target in [folder,self.root/"inputs"/"plots"]:
+            with self.assertRaisesRegex(ValueError,"outside_inputs"):
+                render(runs,native,target)
+        with self.assertRaises(ValueError):
+            render(runs,native[::-1],self.root/"wrong")
+        self.assertFalse((self.root/"wrong").exists())
         for order, receipts in [(runs[::-1],native[::-1]),(runs,native[::-1]),(runs[:2],native)]:
             with self.assertRaises(ValueError):
                 bend_grid_study(order,receipts)

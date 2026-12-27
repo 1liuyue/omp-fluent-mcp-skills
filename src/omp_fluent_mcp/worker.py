@@ -19,12 +19,20 @@ from omp_platform.verdicts import MECHANICAL_MAX_VERDICT
 from pyfluent_mcp_compat.server import OmpMcpServer
 
 
-def process_job(run_dir: Path) -> dict:
+def process_job(run_dir: Path, *, disk_reference=None, disk_preflight=None) -> dict:
     with workstation_slot():
         store = RunStore(run_dir)
         job = store.get_kv('solve_job')
         if not job or job['state'] != 'queued':
             raise RunStoreError('No queued solve; never replay a started job')
+        disk_plan = None
+        if disk_preflight is not None or disk_reference is not None:
+            if disk_reference is None or disk_preflight is None:
+                raise ValueError("missing_storage_reference_or_preflight")
+            from omp_platform.project.disk_plan import recheck_disk
+            disk_plan = recheck_disk(run_dir, disk_reference, disk_preflight)
+            if not disk_plan["fits_frequent"]:
+                return dict(state="blocked", reason="insufficient_estimated_disk_space", disk_plan=disk_plan)
         worker = 'worker-' + secrets.token_hex(12)
         server = OmpMcpServer(session_id=worker, backend_mode='pyfluent', allowed_roots=[store.run_dir.parent.parent])
         server.worker_id = worker
@@ -109,6 +117,8 @@ def process_job(run_dir: Path) -> dict:
             terminal['report'] = report['report_path']
             if 'memory_learning' in report:
                 terminal['memory_learning'] = report['memory_learning']
+        if disk_plan is not None:
+            terminal['disk_plan'] = disk_plan
         return {**terminal, 'memory': recommendations}
 
 

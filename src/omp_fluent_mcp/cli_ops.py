@@ -223,9 +223,8 @@ def handle_solve_run(run_dir: Path, *, disk_reference=None, prune_obsolete=False
         if (not grant or grant["scope"] == "read-only" or "deliver" not in grant["allow_actions"]
                 or grant["grant_id"] != (store.get_kv("solve_job") or {}).get("grant_id")):
             raise CleanupError("permission_denied", "Pruning requires the queued job's active deliver grant.")
-    result = process_job(run)
-    if plan:
-        result["disk_plan"] = plan
+    result = (process_job(run, disk_reference=disk_reference, disk_preflight=plan)
+              if plan is not None else process_job(run))
     if prune_obsolete and result["state"] == "completed" and not result.get("delivery_error"):
         try:
             if store.get_active_grant() != grant:

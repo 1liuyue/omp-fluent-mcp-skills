@@ -43,6 +43,8 @@ foreach ($level in 'coarse','medium','fine') {
     $native += $receipt
 }
 python scripts/assess_internal_flow.py @runs --bend --grid-receipts @native
+if ($LASTEXITCODE) { throw 'Triplet verification failed' }
+python scripts/plot_bend_grid.py @runs --grid-receipts @native --output "$root/submission"
 ~~~
 
 ## 局部速度和实验隔离
@@ -51,9 +53,21 @@ python scripts/assess_internal_flow.py @runs --bend --grid-receipts @native
 
 [公开协议](../../benchmarks/holdouts/humphrey-0512-protocol.json)中的 F-0512 为 40 mm 方截面、90° 弯道的单独工况。资料的两种格式不增加样本数。上游测站作输入时，同站其他分量也须从评分中剔除。拟合等值线上的点不可当成独立重复试验，缺测标记须先遮罩。实验脉动分量、SST 湍动能与 URANS 时间序列的 RMS 分开定义。配对、容差及不确定度仍未补齐，未解封评分值。
 
+## F-0512 资料复查
+
+保管人复核 [LBL-9650 技术报告](https://escholarship.org/content/qt4f08340h/qt4f08340h.pdf?t=p21n5y#page=4)第 4–6 页及 [Humphrey、Whitelaw 与 Yee（1981）](https://doi.org/10.1017/S0022112081001419)第 445–446 页，装置、工况、七个测站与测量方法相符。两个出处对应同一实验。文献补查不改动已锁定的登记和协议，也不纳入任何测点观测值。
+
+- Re 的长度和速度定义有同构型的[层流研究](https://doi.org/10.1017/S0022112077001311)第 509、511 页旁证。水力直径和截面平均速度仍需与湍流工况的物性共同核实。
+- [归档说明](https://www.nasa.gov/wp-content/uploads/2025/11/humphrey-0512.zip)第 5 节将周边扰动器定位在 12∶1 收缩段末端。形状、尺寸和公差仍未知。
+- 1981 年论文第 461 页零流向梯度是截断域的计算条件，不能据此确认实验出口压力、液位或参考面。[Melling 与 Whitelaw（1976）](https://doi.org/10.1017/S0022112076002450)第 290–291 页描述直管装置，不能补充本弯道的出口条件。
+- 1981 年论文第 446 页表 1 的通道误差与原归档第 10 节分开记录。仍缺逐点置信水平、适用范围、空间协方差和数字化误差。不得把误差上限直接作为每个测点的统计标准差。
+- [Taylor 等（1982）](https://electronicsandbooks.com/edt/manual/Magazine/J/Journal%20of%20Fluids%20Engineering/J.Fluids.Engineering.1982.Vol.104.N3.pdf#page=84)第 350–351 页说明更换了上下游直段，入口为发展流。同一弯段尺寸与 Re 不足以转用其温度、压力或误差资料。
+
 ## 图件
 
-本机图件位于 `build/p8/oblique-hex-v1/figures`。两图均为 85 mm 单栏，Arial 8 pt 嵌入，PDF 文字可选，PNG 为 600 dpi，另附 SVG、CSV、灰度样张及哈希清单。点间连线只引导读图，未平滑。初稿中档标注触及线段，已增加相交检查并重排。最终 PDF 渲染、彩色和灰度样张均已目视复核。平台 `figure_audit` 查验两张 PNG 及清单，哈希不一致为零。
+[独立出图脚本](../../scripts/plot_bend_grid.py)直接回读三份冻结模型及其原生检查结果。先在临时目录放置两张图，逐图核验 PDF 和打印尺寸，清单校验通过后才整体移入新的输出目录。三档标注按组合选择位置，检查文字框相交、数据线穿越和图例遮盖。相同偏斜度的回归样本也须正常出图。
+
+本机可复绘终稿位于 `build/p8/oblique-hex-v1/submission`。19 份文件打包为 `build/p8/phase8-bend-figures.zip`，SHA-256 为 `a18e2e13047c5d133fcad358557d223623c41990ada0c8c811046152f7379c72`。两页校样为 `build/p8/phase8-bend-proofs.pdf`。本次终稿取代首轮复审包中的图件，原始网格和各档数值未变。两图均为 85 mm 单栏，Arial 8 pt 嵌入，PDF 文字可选，PNG 为 600 dpi，另附 SVG、CSV、灰度样张及哈希清单。点间连线只引导读图，未平滑。初稿中档标注触及线段，已增加相交检查并重排。最终 PDF 渲染、彩色和灰度样张均已目视复核。平台 `figure_audit` 查验两张 PNG 及清单，哈希不一致为零。
 
 1. `geometry-volume.pdf` 展示各档网格与连续体积的绝对相对偏差。误差取 |V/V连续 − 1| × 100%。
 2. `mesh-skew.pdf` 展示 Fluent 读回的最大等角偏斜度。每个点均取对应网格的最大值，未作面积或体积平均。
