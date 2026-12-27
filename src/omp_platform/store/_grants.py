@@ -154,6 +154,14 @@ class _GrantsMixin:
         return self.qualification_method(job, udf=udf) in {"oob-tty", "oob-hmac-token"}
 
     def qualification_method(self, job: dict, *, udf: bool = False) -> str | None:
+        required = {"solve", "qualify", "udf"} if udf else {"solve", "qualify"}
+        return self._grant_method(job, required)
+
+    def solve_approval_method(self, job: dict) -> str | None:
+        """Historical provenance of a solve only. This cannot confer qualification."""
+        return self._grant_method(job, {"solve"})
+
+    def _grant_method(self, job: dict, required: set[str]) -> str | None:
         """Return recorded provenance for the exact permission interval of a finished job."""
         with self._connect(write=False) as conn:
             row = conn.execute(
@@ -165,5 +173,4 @@ class _GrantsMixin:
                 AND (g.revoked_utc IS NULL OR g.revoked_utc>=?)""",
                 (job["grant_id"], job["created_utc"], job["updated_utc"]),
             ).fetchone()
-        required = {"solve", "qualify", "udf"} if udf else {"solve", "qualify"}
         return row[1] if row is not None and required <= set(json.loads(row[0])) else None

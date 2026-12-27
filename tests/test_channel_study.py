@@ -1,5 +1,6 @@
 """Regression tests for arbitrary two-port wall chains, measured cuts and blind assessment."""
 import copy
+import hashlib
 import json
 import math
 from pathlib import Path
@@ -12,9 +13,14 @@ from unittest.mock import Mock, patch
 import numpy as np
 
 from omp_platform.meshing.channel import Contour, FlowRequest, identify_channel, write_channel_mesh
+from omp_platform.post.channel_study import (
+    _check_lines, _delta, _pressure_readback, convergence_grid, observe_channel, score_channel,
+)
+from omp_platform.store import RunStore
 from omp_platform.tx.measurements import MeasurementSpec
 from omp_platform.tx.simulation_spec import normalize_project
 from pyfluent_mcp_compat.backends.measurements import _configure_field
+from scripts.assess_channel_flow import assess
 from scripts.prepare_channel_flow import prepare, specification
 
 
@@ -163,6 +169,124 @@ class Targets(unittest.TestCase):
             _configure_field(s,'p_up',entry,True)
         s.settings.solution.report_definitions.surface.create.assert_not_called()
 
+    def test_pressure_integral_weights_and_incomplete_face_fields(self):
+        pts = np.array([[x, y] for x in (1., 2.) for y in (0., 1., 4.)])
+        faces = [[0, 1], [2, 1], [3, 4], [5, 4]]
+        zones = dict(upstream=(slice(0, 2), True), downstream=(slice(2, 4), True))
+        values = np.array([8., 4., 2., 0.])
+        result = _pressure_readback(pts, faces, zones, values)
+        self.assertEqual(result, {'p_up': 5., 'p_down': .5})
+        self.assertEqual(_delta(result), 4.5)
+        for bad in [values[:3], np.array([8., 4., np.nan, 0.]), values[:, None]]:
+            with self.assertRaises(ValueError):
+                _pressure_readback(pts, faces, zones, bad)
+
+    def test_verify_reloaded_cut_position_continuity_and_owner(self):
+        geom = identify_channel(*sample())
+        xs = [0.,3.,7.,10.]
+        pts, faces, zones = [], [], {}
+        for i, name in enumerate(('feed','upstream','downstream','discharge')):
+            hi = np.interp(xs[i],geom['knots_m'],geom['upper_m'])
+            lo = np.interp(xs[i],geom['knots_m'],geom['lower_m'])
+            pts.extend([[xs[i],v] for v in (lo,(lo+hi)*.5,hi)])
+            faces.extend([[3*i+1,3*i],[3*i+2,3*i+1]])
+            zones[name] = slice(2*i,2*i+2),i in (1,2)
+        pts = np.asarray(pts)
+        other = np.array([-1,-1,2,3,4,5,-1,-1])
+        def evaluate():
+            return _check_lines(pts,faces,zones,np.arange(8),other,geom,2)
+        self.assertEqual(evaluate()['upstream']['faces'],2)
+        for coord in [(3,0),(3,1)]:
+            pts[coord]+=.1
+            with self.assertRaises(ValueError):
+                evaluate()
+            pts[coord]-=.1
+        other[2]=-1
+        with self.assertRaises(ValueError):
+            evaluate()
+
+
+def triplet():
+    geom=identify_channel(*sample())
+    return [dict(run_id=str(i), mesh_sha256=str(i), cas_sha256=str(i), intent_sha256='common', channel=geom,
+                 grid=dict(nx=20*n,ny=10*n,cell_count=200*n*n,stretch=1.), pressure_drop_pa=v,
+                 iteration_range_pa=1.e-6, inlet_mass_flow_kg_s=1.,outlet_mass_flow_kg_s=1.,
+                 verdict='EVIDENCE-COMPLETE') for i,(n,v) in enumerate(zip((1,2,4),(10.12,10.04,10.01)))]
+
+
+class GridAndReference(unittest.TestCase):
+    def test_pressure_difference_sign_and_missing(self):
+        self.assertEqual(_delta(dict(p_up=1.,p_down=2.)),-1.)
+        for bad in [None, True, float('inf'),float('nan')]:
+            with self.assertRaises(ValueError):
+                _delta(dict(p_up=1.,p_down=bad))
+
+    def test_unsorted_monotonic_triplet(self):
+        out=convergence_grid(triplet()[::-1])
+        self.assertEqual(out['verdict'],'EVIDENCE-COMPLETE')
+        self.assertTrue(1 < out['apparent_order_p'] < 2)
+
+    def test_not_a_valid_gci(self):
+        for edit in [dict(iteration_range_pa=.2),dict(pressure_drop_pa=10.08),
+                     dict(pressure_drop_pa=10.039),dict(pressure_drop_pa=10.04)]:
+            rows=triplet()
+            rows[-1].update(edit)
+            self.assertEqual(convergence_grid(rows)['verdict'],'UNKNOWN')
+        self.assertEqual(convergence_grid(triplet(),limit_pct=.01)['verdict'],'FAIL')
+
+    def test_never_mix_physics_cases_or_duplicate_mesh(self):
+        for edit in [dict(pressure_drop_pa=float('nan')),dict(iteration_range_pa=-.1),
+                     dict(mesh_sha256='1'),dict(intent_sha256='other'),dict(verdict='UNKNOWN')]:
+            rows=triplet()
+            rows[-1].update(edit)
+            with self.assertRaises(ValueError):
+                convergence_grid(rows)
+        rows=triplet()
+        rows[-1]['grid']['nx']+=1
+        with self.assertRaises(ValueError):
+            convergence_grid(rows)
+
+    def test_invalid_grid_dimensions_and_mismatched_registration(self):
+        for update in (dict(ny=0), dict(nx=True), dict(cell_count=800.0), dict(stretch=False)):
+            rows = triplet()
+            rows[1]['grid'].update(update)
+            with self.assertRaises(ValueError):
+                convergence_grid(rows)
+        record = dict(samples={'x': dict(contour='1'*64, request='2'*64, answer='3'*64)},
+                      criteria=dict(mesh=dict(transverse=12, refinements=[1, 2, 4], stretch=1., max_cells=50000)))
+        with tempfile.TemporaryDirectory() as tmp:
+            registration = Path(tmp)/'registration.json'
+            registration.write_bytes(json.dumps(record).encode())
+            pin = hashlib.sha256(registration.read_bytes()).hexdigest()
+            with patch('scripts.assess_channel_flow.observe_channel', side_effect=triplet()):
+                with self.assertRaisesRegex(ValueError, 'registered_channel_grids_mismatch'):
+                    assess(['a','b','c'], registration, 'x', pin, Path(tmp)/'unopened.json')
+
+    def test_pinned_signed_reference_and_mass(self):
+        rows=triplet()
+        data=dict(pressure_drop_pa=10.,mass_flow_kg_s=1.,reference_relative_change=.001,method='independent',
+                  **{k:rows[0]['channel'][k] for k in ('width_m','length_m','inlet_center_m','outlet_center_m')})
+        with tempfile.TemporaryDirectory() as tmp:
+            answer=Path(tmp)/'ref.json'
+            answer.write_bytes(json.dumps(data).encode())
+            pin=hashlib.sha256(answer.read_bytes()).hexdigest()
+            self.assertTrue(score_channel(rows,answer,sha256=pin)['physical_reference_ok'])
+            for edit in [dict(inlet_mass_flow_kg_s=-1.), dict(outlet_mass_flow_kg_s=1.1),dict(pressure_drop_pa=12.)]:
+                wrong=copy.deepcopy(rows)
+                wrong[-1].update(edit)
+                self.assertFalse(score_channel(wrong,answer,sha256=pin)['physical_reference_ok'])
+            answer.write_bytes(b'{}')
+            with self.assertRaisesRegex(ValueError,'answer_changed'):
+                score_channel(rows,answer,sha256=pin)
+
+    def test_missing_run_or_incomplete_evidence_before_unseal(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            with patch.object(Path,'read_bytes',side_effect=AssertionError('early disclosure')):
+                with self.assertRaisesRegex(ValueError,'missing_channel_run'):
+                    observe_channel(tmp,{})
+                with self.assertRaises(ValueError):
+                    score_channel(triplet()[:2],None,sha256='0'*64)
+
 
 class NativeMeshCLI(unittest.TestCase):
     def test_sdk_stdout_cannot_corrupt_json(self):
@@ -181,3 +305,70 @@ class NativeMeshCLI(unittest.TestCase):
         with patch('pyfluent_mcp_compat.universal.native_mesh_check', side_effect=check), redirect_stdout(buf):
             self.assertEqual(dispatch_extended_command(args, print), 0)
         self.assertEqual(json.loads(buf.getvalue())['status'], 'ok')
+
+
+class EvidenceReplay(unittest.TestCase):
+    def test_solve_provenance_does_not_confer_qualification(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            store = RunStore(tmp)
+            store.init_run(decision='solve only')
+            proposal = store.propose_grant(scope='write-approved', allow_actions=['solve'])
+            grant = store.approve_grant_oob(nonce=proposal['challenge_nonce'], grantor='test')
+            store.transition_solve_job('test', 'submit', grant_id=grant['grant_id'], preview_sha256='p')
+            store.transition_solve_job('test', 'claim', worker='worker')
+            tx, _ = store.begin_transaction(idempotency_key='test', layer='solve', preview_sha256='p',
+                                            request={}, worker='worker')
+            store.finalize_transaction(tx_id=tx['tx_id'], status='committed', readback={'final_verified': True})
+            job = store.transition_solve_job('test', 'completed', worker='worker', detail=tx['tx_id'])
+            self.assertEqual(store.solve_approval_method(job), 'oob-cli')
+            self.assertIsNone(store.qualification_method(job))
+            self.assertFalse(store.has_qualification_approval(job))
+            self.assertIsNone(store.solve_approval_method(dict(job, created_utc='2000-01-01T00:00:00Z')))
+
+    def test_published_predictions_and_grades(self):
+        path = Path(__file__).resolve().parents[1]/'docs/rebuild/phase5-fluid-receipt.json'
+        receipt = json.loads(path.read_bytes())
+        registration = receipt['registration']
+        scores = receipt['scores']
+
+        def digest(payload):
+            return hashlib.sha256(json.dumps(payload, indent=2).encode()).hexdigest()
+
+        self.assertEqual(digest(registration), receipt['registered_sha256'])
+        self.assertEqual(digest(scores), receipt['grading_sha256'])
+        self.assertEqual(set(scores), set(registration['samples']))
+        self.assertEqual(len(scores), 2)
+        self.assertFalse(receipt['physical_pass'])
+        self.assertFalse(receipt['qualification_promoted'])
+        predictions = dict(utc=receipt['predictions_utc'], registered_sha256=receipt['registered_sha256'],
+                           implementation_sha256=registration['implementation_sha256'], samples={})
+        with tempfile.TemporaryDirectory() as tmp:
+            for sample, score in scores.items():
+                rows = score['runs']
+                pin = registration['samples'][sample]['answer']
+                answer = Path(tmp)/'answer.json'
+                answer.write_bytes((json.dumps(score['reference'], indent=2)+'\n').encode())
+                self.assertEqual(score['answer_sha256'], pin)
+                self.assertEqual(score['registration_sha256'], receipt['registered_sha256'])
+                predictions['samples'][sample] = dict(sample=sample, registration_sha256=score['registration_sha256'],
+                                                       runs=rows, grid=score['grid'], answer_opened=False, verdict='UNKNOWN')
+                replay = score_channel(rows, answer, sha256=pin)
+                self.assertEqual(replay['verdict'], 'EVIDENCE-COMPLETE')
+                for key, value in replay.items():
+                    if key != 'grid':
+                        self.assertEqual(value, score[key])
+                for key, value in replay['grid'].items():
+                    if type(value) is float:
+                        self.assertAlmostEqual(value, score['grid'][key], places=11)
+                    else:
+                        self.assertEqual(value, score['grid'][key])
+                for row in rows:
+                    self.assertEqual(_delta(row['pressures_pa']), row['pressure_drop_pa'])
+                    self.assertEqual(row['stop'], 'converged')
+                    self.assertEqual(row['approval_method'], 'oob-cli')
+                    self.assertEqual(row['last']['iter'], 90)
+                    self.assertLessEqual(row['mass_error'], registration['criteria']['solver']['mass_balance_relative'])
+                    cff = receipt['cff_readback'][row['run_id']]
+                    self.assertAlmostEqual(cff['upstream_pa'] - cff['downstream_pa'], cff['static_drop_pa'])
+                    self.assertAlmostEqual(abs(cff['static_drop_pa'] - row['pressure_drop_pa']), cff['abs_difference_pa'])
+        self.assertEqual(digest(predictions), receipt['predictions_sha256'])
