@@ -49,6 +49,12 @@ def prepare_spec_snapshot(
         raise ValueError("project.json must contain a non-empty JSON object")
     if mesh_derivation and scan_non_finite(mesh_derivation):
         raise ValueError('mesh_derivation contains non-finite values')
+    if mesh_derivation and 'route_source' in mesh_derivation:
+        origin = mesh_derivation['route_source']
+        if (origin['spec_sha256'] != hashlib.sha256(source).hexdigest()
+                or origin['input_manifest_sha256'] != input_manifest_sha256
+                or origin['step_sha256'] != raw_spec['source']['sha256']):
+            raise ValueError("route_source_changed_before_freeze")
     is_v3_provenance_derivation = (
         raw_spec.get('schema_version') == 3
         and isinstance(mesh_derivation, dict)

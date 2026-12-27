@@ -105,6 +105,10 @@ def audit_network_exterior(path, grid):
     """Check wall neighbours, polygonal port areas and enclosed volume before solving."""
     with path.open(encoding="ascii") as stream:
         xyz, groups, stacks = _exterior(stream, grid)
+    return measure_exterior(xyz, groups, stacks, grid)
+
+
+def measure_exterior(xyz, groups, stacks, grid):
     origin = xyz.mean(axis=0)
     volumes, ports = [], {}
     for name, rings in groups.items():

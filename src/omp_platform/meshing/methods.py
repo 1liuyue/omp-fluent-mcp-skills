@@ -1,13 +1,14 @@
 """Three orthogonal meshing methods registry, selection manifest, and external mesh registration."""
 from __future__ import annotations
 
+import hashlib
 import json
 import math
 from dataclasses import asdict, dataclass
 from pathlib import Path
 from typing import Any
 
-from omp_platform.meshing.h5_audit import audit_mesh_h5, evaluate_mesh_quality
+from omp_platform.meshing.h5_audit import audit_mesh_h5, evaluate_mesh_quality, verify_mesh_check
 from omp_platform.security import (
     PathSecurityError,
     atomic_write_json as _atomic_write_json,
@@ -68,6 +69,9 @@ def select_meshing_method(
     method_id: str,
     mesh_file: str | Path,
     quality_metrics: dict[str, Any],
+    native_receipt: str | Path | None = None,
+    native_sha256: str | None = None,
+    dimension: int = 3,
     profile: str = "internal-steady-rans",
     producer_tool: str | None = None,
     mesh_topology: str = "poly-hexcore",
@@ -80,12 +84,12 @@ def select_meshing_method(
     if method_id not in MESHING_METHODS:
         raise ValueError(f"Unsupported method_id {method_id!r}; expected one of {sorted(MESHING_METHODS)}")
 
-    rdir = Path(run_dir).resolve()
+    rdir = Path(run_dir).resolve(strict=True)
+    if "inputs" in (part.lower() for part in rdir.parts):
+        raise ValueError("read_only_inputs")
     spec = MESHING_METHODS[method_id]
-    method_dir = rdir / spec.output_subdir
-    method_dir.mkdir(parents=True, exist_ok=True)
-
     try:
+        method_dir = resolve_confined_path(rdir / spec.output_subdir, [rdir], must_exist=True)
         safe_mesh = resolve_confined_path(mesh_file, [rdir / "setup" / "mesh"], must_exist=True)
     except PathSecurityError as exc:
         raise ValueError(f"Mesh file must reside inside run_dir/setup/mesh/: {exc}") from exc
@@ -105,6 +109,20 @@ def select_meshing_method(
         raise ValueError('Mesh route or units not confirmed')
     if method_id=='external-mesh-import' and (not producer_tool or not mesh_topology):
         raise ValueError('External mesh provenance required')
+    # The standalone selector is advisory. A selection never grants L2 access.
+    digest = sha256_file(safe_mesh)
+    if native_receipt is None or not native_sha256:
+        return dict(status="rejected", verdict=Verdict.UNKNOWN.value, method_id=method_id,
+                    reason="missing_native_receipt")
+    from ..tx.spec_compiler import _unique_fields
+    receipt = resolve_confined_path(native_receipt, [method_dir], must_exist=True)
+    raw = receipt.read_bytes()
+    if hashlib.sha256(raw).hexdigest() != native_sha256:
+        raise ValueError("native_receipt_hash_mismatch")
+    check = json.loads(raw, object_pairs_hook=_unique_fields)
+    verify_mesh_check(check, digest, dimension=dimension, profile=profile)
+    if check["metrics"] != quality_metrics:
+        raise ValueError("native_metrics_mismatch")
     h5_info: dict[str, Any] | None = None
     if safe_mesh.suffix.lower() == ".h5":
         h5_info = audit_mesh_h5(safe_mesh, declared_unit=coord_unit if coord_unit in {"m", "mm"} else None)
@@ -124,7 +142,10 @@ def select_meshing_method(
         "method_id": method_id,
         "method_spec": asdict(spec),
         "mesh_rel_path": safe_mesh.relative_to(rdir).as_posix(),
-        "mesh_sha256": sha256_file(safe_mesh),
+        "mesh_sha256": digest,
+        "native_receipt": receipt.relative_to(rdir).as_posix(),
+        "native_sha256": native_sha256,
+        "dimension": dimension,
         "producer_tool": producer_tool or method_id,
         "mesh_topology": mesh_topology,
         "coord_unit": coord_unit if coord_unit in {"m", "mm"} else "unknown",
@@ -132,7 +153,9 @@ def select_meshing_method(
         "h5_audit": h5_info,
         "verdict": MECHANICAL_MAX_VERDICT.value,
     }
-    selected_path = rdir / "setup" / "mesh" / "selected.json"
+    selected_path = resolve_confined_path(rdir / "setup" / "mesh" / "selected.json", [rdir])
+    if sha256_file(safe_mesh) != digest or sha256_file(receipt) != native_sha256:
+        raise ValueError("selection_evidence_changed")
     _atomic_write_json(selected_path, selected_payload)
 
     return {

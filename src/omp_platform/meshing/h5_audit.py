@@ -61,6 +61,24 @@ def _is_finite(val: Any) -> bool:
         return False
 
 
+def verify_mesh_check(check, mesh_sha256, *, dimension, profile):
+    """Recompute a native mesh-check gate against the exact mesh bytes."""
+    try:
+        gate = evaluate_mesh_quality(check["metrics"], profile=profile)
+        area = check["native_check"]["minimum_face_area"]
+        volume = check["native_check"]["minimum_volume"]
+        if (type(dimension) is int and dimension in (2, 3) and check["dimension"] == dimension
+                and check["mesh_sha256"] == mesh_sha256 and check["profile"] == profile
+                and check["status"] == "ok" and _is_finite(area) and area > 0
+                and _is_finite(volume) and volume == check["metrics"]["min_cell_volume"]
+                and check["gate"] == gate and check["overall_verdict"] == gate["overall_verdict"]
+                and gate["overall_verdict"] == MECHANICAL_MAX_VERDICT.value):
+            return gate
+    except (AttributeError, KeyError, TypeError):
+        pass
+    raise ValueError("unqualified_native_grid")
+
+
 def evaluate_mesh_quality(
     metrics: dict[str, Any],
     *,

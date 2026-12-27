@@ -11,7 +11,8 @@ import unittest
 from pathlib import Path
 from typing import Any
 
-from omp_platform.meshing import MESHING_METHODS, select_meshing_method
+from omp_platform.meshing import MESHING_METHODS, select_meshing_method, evaluate_mesh_quality
+from omp_platform.store import sha256_file
 from omp_platform.verdicts import Verdict
 from pyfluent_mcp_compat.catalog import CATALOG_BY_NAME
 from pyfluent_mcp_compat.server import OmpMcpServer
@@ -94,9 +95,8 @@ class TestSkillToolExamplesAndMeshing(unittest.TestCase):
             self.assertEqual(rej["status"], "rejected")
             self.assertEqual(rej["verdict"], Verdict.BLOCKED.value)
 
-            # Valid mesh writes setup/mesh/selected.json
-            sel = select_meshing_method(
-                run_dir,
+            # Claimed metrics alone must not qualify a placeholder mesh.
+            options = dict(
                 method_id="external-mesh-import",
                 mesh_file=mesh_file,
                 quality_metrics={"min_cell_volume": 1e-8, "min_orthogonal_quality": 0.35, "max_skewness": 0.65},
@@ -104,6 +104,32 @@ class TestSkillToolExamplesAndMeshing(unittest.TestCase):
                 mesh_topology="structured-hex",
                 coord_unit="m",
             )
+            selected = run_dir / "setup" / "mesh" / "selected.json"
+            self.assertEqual(select_meshing_method(run_dir, **options)["verdict"], Verdict.UNKNOWN.value)
+            self.assertFalse(selected.exists())
+            # Synthetic native receipt to exercise the offline file binding only.
+            metrics = options["quality_metrics"]
+            receipt = mesh_dir / "native.json"
+            check = dict(status="ok", mesh_sha256=sha256_file(mesh_file), profile="internal-steady-rans",
+                         metrics=metrics, dimension=3, gate=evaluate_mesh_quality(metrics),
+                         native_check=dict(minimum_volume=metrics["min_cell_volume"], minimum_face_area=1.e-6),
+                         overall_verdict=Verdict.EVIDENCE_COMPLETE.value)
+            options.update(native_receipt=receipt)
+            for edit in (dict(dimension=2), dict(mesh_sha256="a"*64), dict(status="error"),
+                         dict(gate={}), dict(native_check=dict(minimum_volume=1.e-8)),
+                         dict(native_check=dict(minimum_volume=1.e-8,minimum_face_area=0.))):
+                receipt.write_text(json.dumps(dict(check, **edit)))
+                with self.assertRaisesRegex(ValueError,"unqualified_native_grid"):
+                    select_meshing_method(run_dir, native_sha256=sha256_file(receipt), **options)
+                self.assertFalse(selected.exists())
+            receipt.write_text(json.dumps(check))
+            with self.assertRaisesRegex(ValueError,"native_receipt_hash_mismatch"):
+                select_meshing_method(run_dir, native_sha256="c"*64, **options)
+            with self.assertRaisesRegex(ValueError,"native_metrics_mismatch"):
+                select_meshing_method(run_dir, native_sha256=sha256_file(receipt),
+                                      **dict(options, quality_metrics=dict(metrics, max_skewness=.4)))
+            sel = select_meshing_method(run_dir, native_sha256=sha256_file(receipt), **options)
+            self.assertEqual(sel["selection"]["native_sha256"], sha256_file(receipt))
             self.assertEqual(sel["status"], "selected")
             self.assertEqual(sel["verdict"], Verdict.EVIDENCE_COMPLETE.value)
             self.assertTrue((run_dir / "setup" / "mesh" / "selected.json").is_file())

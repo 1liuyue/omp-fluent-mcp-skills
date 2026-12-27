@@ -1,0 +1,51 @@
+{
+  "role": "regression",
+  "scope": "offline_local_refinement_and_native_inventory",
+  "geometry": {
+    "kind": "cylinder",
+    "origin_mm": [
+      0,
+      0,
+      0
+    ],
+    "axis_mm": [
+      120,
+      0,
+      0
+    ],
+    "radius_mm": 15
+  },
+  "controls": {
+    "min_size_m": 0.0008,
+    "max_size_m": 0.003,
+    "first_height_m": 0.0001,
+    "layers": 5,
+    "growth": 1.2,
+    "max_cells": 100000,
+    "tolerance": 0.01
+  },
+  "local": [
+    {
+      "center_m": [
+        0.06,
+        0,
+        0
+      ],
+      "radius_m": 0.009,
+      "size_m": 0.0012
+    }
+  ],
+  "screen": {
+    "min_ball_edge_ratio": 1.3,
+    "centroid_count_ratio_greater_than": 1,
+    "far_radius_multiple": 3,
+    "max_far_change": 0.1,
+    "geometry_tolerance": 0.01,
+    "paired_geometry_tolerance": 0.002,
+    "minimum_orthogonal_quality": 0.15,
+    "maximum_skewness": 0.9,
+    "requested_cores": 4
+  },
+  "solver": false,
+  "experiment": false
+}

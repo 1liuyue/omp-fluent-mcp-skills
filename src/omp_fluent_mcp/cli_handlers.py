@@ -109,7 +109,7 @@ def dispatch_extended_command(args: Any, emit_json: Callable[..., None]) -> int 
         )
         return 0 if ok_status else 2
 
-    if cmd in ("mesh-build", "mesh-derive", "mesh-compare", "mesh-estimate", "mesh-layers", "mesh-regional", "mesh-planar", "udf-source"):
+    if cmd in ("mesh-build", "mesh-route", "mesh-local-check", "mesh-derive", "mesh-compare", "mesh-estimate", "mesh-layers", "mesh-regional", "mesh-planar", "udf-source"):
         from omp_platform.meshing.feedback import design_boundary_layer
         from omp_platform.meshing.refinement import compare_trials, resource_envelope
         try:
@@ -120,6 +120,13 @@ def dispatch_extended_command(args: Any, emit_json: Callable[..., None]) -> int 
                     if any((args.project, args.recipe, args.out))
                     else compiler_probe()
                 )
+            elif cmd == "mesh-local-check":
+                from omp_platform.post.local_sizing import assess_pair
+                result = assess_pair([args.baseline, args.refined], args.plan, args.plan_sha256)
+            elif cmd == "mesh-route":
+                from omp_platform.meshing.routing import route_step
+                executable = load_config(args.config_path).freecad_exe or shutil.which("freecadcmd")
+                result = route_step(args.run_dir, executable, refinements=args.refinements, new_run=args.new_run)
             elif cmd == "mesh-planar":
                 from omp_platform.meshing.planar import prepare_planar
                 result = prepare_planar(args.recipe, args.project, args.prompt, args.output)

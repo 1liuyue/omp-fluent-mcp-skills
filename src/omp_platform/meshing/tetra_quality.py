@@ -19,7 +19,44 @@ def volume_ratio(points):
     return ratio
 
 
-def improve_core(model, ports, physical, *, target=.16, max_moves=250):
+def _constraints(mesh, cap_normals, physical):
+    # Several non-parallel caps may have the same physical role. Constrain
+    # each connected CAD cap separately. Lock every rim and shared node.
+    locked = set(mesh.getElementsByType(6)[1]) | set(mesh.getElementsByType(7)[1])
+    planes, incident = {}, {}
+    for group in physical.values():
+        for surface in group:
+            nodes = set(mesh.getNodes(2, surface, includeBoundary=True, returnParametricCoord=False)[0])
+            if surface not in cap_normals:
+                locked.update(nodes)
+                continue
+            normal = np.asarray(cap_normals[surface], dtype=float)
+            if (normal.shape != (3,) or not np.isfinite(normal).all()
+                    or abs(np.linalg.norm(normal)-1) > 1.e-8):
+                raise ValueError('invalid_cap_normal')
+            interior = set(mesh.getNodes(2, surface, includeBoundary=False, returnParametricCoord=False)[0])
+            locked.update(nodes - interior)
+            triangles = mesh.getElementsByType(2, surface)[1].reshape(-1,3)
+            if set(triangles.ravel()) != nodes:
+                raise ValueError('incomplete_cap_triangulation')
+            for node in interior:
+                if node in planes:
+                    locked.add(node)
+                planes[node] = normal
+                incident[node] = []
+            for tri in triangles:
+                for node in tri:
+                    if node in interior:
+                        incident[node].append(tri)
+    return locked, planes, {k: np.asarray(v) for k,v in incident.items()}
+
+
+def _signed_area(triangles, normal):
+    edges = triangles[:,1:] - triangles[:,:1]
+    return np.cross(edges[:,0], edges[:,1]) @ normal
+
+
+def improve_core(model, cap_normals, physical, *, target=.16, max_moves=250):
     """Slide free cap nodes in-plane or interior nodes in 3D. Only accept local improvements."""
     mesh = model.mesh
     tags, coords, _ = mesh.getNodes()
@@ -27,15 +64,10 @@ def improve_core(model, ports, physical, *, target=.16, max_moves=250):
     xyz[tags] = coords.reshape(-1, 3)
     _, connectivity = mesh.getElementsByType(4)
     cells = connectivity.reshape(-1, 4)
-    locked = set(mesh.getElementsByType(6)[1])
-    planes = {}
-    for role, face, _ in ports.values():
-        for surface in physical[role]:
-            for node in mesh.getNodes(2, surface, includeBoundary=True, returnParametricCoord=False)[0]:
-                if node not in locked:
-                    planes[node] = np.asarray(face['outward_normal'])
+    locked, planes, incident = _constraints(mesh, cap_normals, physical)
     scores = volume_ratio(xyz[cells])
     before = float(scores.min())
+    bad = int((scores < target).sum())
     if before <= 0:
         raise ValueError('nonpositive_tetrahedron')
     # Connectivity is invariant during relaxation. Build the node stars once,
@@ -62,14 +94,23 @@ def improve_core(model, ports, physical, *, target=.16, max_moves=250):
                 basis = np.eye(3)
                 if node in planes:
                     basis = np.linalg.svd(planes[node][None,:])[2][1:]
+                    triangles = incident[node]
+                    faces = xyz[triangles]
+                    initial_area = _signed_area(faces, planes[node])
 
                 def cost(x):
-                    patch[replace] = origin + (x @ basis)*scale
+                    candidate = origin + (x @ basis)*scale
+                    if node in planes:
+                        faces[triangles==node] = candidate
+                        if not np.all(_signed_area(faces, planes[node])*initial_area > 0):
+                            return 1.
+                    patch[replace] = candidate
                     return -float(volume_ratio(patch).min())
 
                 opt = minimize(cost, np.zeros(len(basis)), method='Powell',
                                bounds=[(-.32,.32)]*len(basis), options=dict(maxiter=6,xtol=1.e-4))
-                if -cost(opt.x) > scores[ring].min()+1.e-6:
+                if (-cost(opt.x) > scores[ring].min()+1.e-6
+                        and np.all(volume_ratio(patch) >= np.minimum(scores[ring],target)-1.e-12)):
                     xyz[node] = patch[replace][0]
                     scores[ring] = volume_ratio(patch)
                     mesh.setNode(int(node), xyz[node], [])
@@ -81,10 +122,16 @@ def improve_core(model, ports, physical, *, target=.16, max_moves=250):
             break
     # Independently recheck the final mesh with the same strict routine as regional meshing.
     from .gmsh_regional import _equivolume_ratio
+    final, observed, _ = mesh.getNodes()
+    if (not np.array_equal(np.sort(tags), np.sort(final))
+            or not np.array_equal(xyz[final], observed.reshape(-1,3))
+            or not np.array_equal(cells, mesh.getElementsByType(4)[1].reshape(-1,4))):
+        raise ValueError('optimized_mesh_readback_mismatch')
     if not np.allclose(scores, _equivolume_ratio(xyz[cells]), rtol=1e-8, atol=1e-12):
         raise ValueError('inconsistent_optimized_core')
     worst = cells[scores.argmin()]
-    return dict(min_before=before, min_after=float(scores.min()), moves=moves,
+    return dict(min_before=before, min_after=float(scores.min()), moves=moves, target=target,
+                below_target_before=bad, below_target_after=int((scores < target).sum()),
                 worst_center_m=xyz[worst].mean(axis=0).tolist(),
                 worst_locked_nodes=sum(int(node in locked) for node in worst),
                 move_limit_reached=moves >= max_moves)

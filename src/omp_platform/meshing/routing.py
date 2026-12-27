@@ -1,0 +1,121 @@
+"""Choose a compatible mesh recipe before a new Run is frozen. Never invoke a mesher."""
+from __future__ import annotations
+
+from importlib.util import find_spec
+import json
+import math
+from pathlib import Path
+
+from .binding import cad_binding, sizing_advice
+from ..project.manager import init_project_run, verify_live_project
+from ..security import resolve_confined_path
+from ..store import RunStore, sha256_file
+from ..tx.spec_compiler import _unique_fields, prepare_spec_snapshot
+from ..tx.spec_fields import MeshRecipe
+from ..verdicts import Verdict
+
+GMSH = "gmsh-hxt-bl-poly"
+FLUENT = "fluent-watertight-polyhexcore"
+
+
+def _constraints(cad, recipe, kinds, *, gmsh_installed, unit):
+    """Mirror each adapter's distinct face lookup, including ambiguous signatures."""
+    reasons = {GMSH: [], FLUENT: []}
+    if not gmsh_installed:
+        reasons[GMSH].append("gmsh_not_installed")
+    if unit != "mm":
+        # The Watertight adapter uses mm when importing CAD and scaling zones.
+        reasons[FLUENT].append("watertight_import_requires_mm")
+    if recipe.get("refinements"):
+        reasons[FLUENT].append("local_ball_requires_gmsh")
+    tol = recipe["tolerance"]
+    faces = [(role,f) for role,group in cad["roles"].items() for f in group]
+    low, high = ([func(f["bbox_m"][end][i] for _,f in faces) for i in range(3)]
+                 for func,end in ((min,0),(max,1)))
+    for ball in recipe.get("refinements", []):
+        center = ball["center_m"]
+        closest = [min(b,max(a,x)) for a,b,x in zip(low, high, center, strict=True)]
+        if math.dist(closest,center) >= ball["radius_m"]:
+            raise ValueError("refinement_outside_domain_bounds")
+    for role, face in faces:
+        if kinds[role] != "wall" and (not face["planar"] or face["loops"] != 1):
+            reasons[GMSH].append("requires_simple_planar_cap:" + role)
+        area = face["area_m2"]
+        for _, other in faces:
+            if face is other:
+                continue
+            if (role != recipe["remaining_wall"] and
+                    math.isclose(area, other["area_m2"], rel_tol=1.e-6) and
+                    math.dist(face["centroid_m"], other["centroid_m"]) < 1.e-7):
+                reasons[GMSH].append("ambiguous_occ_cap:" + role)
+            if (abs(area-other["area_m2"]) <= tol*area and
+                    all(abs(x-y) <= tol*math.sqrt(area) for a,b in zip(face["bbox_m"],other["bbox_m"],strict=True)
+                        for x,y in zip(a,b,strict=True))):
+                reasons[FLUENT].append("ambiguous_watertight_face:" + role)
+    return {k:sorted(set(v)) for k,v in reasons.items()}
+
+
+def _select(cad, spec, additions, *, gmsh_installed):
+    cfg = spec["mesh"]
+    if cfg["method"] not in (GMSH, FLUENT) or cfg.get("workflow_tasks") or cfg.get("workflow_type"):
+        raise ValueError("expected_single_fluid_step_recipe")
+    kinds = {key:value["kind"] for key,value in spec["boundaries"].items()}
+    balls = cfg.get("refinements", []) + additions
+    recipe = MeshRecipe.model_validate(dict(cfg, refinements=balls)).model_dump(exclude_none=True)
+    if any(not cfg["min_size_m"] <= b["size_m"] < cfg["max_size_m"] for b in balls):
+        raise ValueError("local_size_outside_recipe")
+    issues = _constraints(cad, recipe, kinds, gmsh_installed=gmsh_installed, unit=spec["source"]["coord_unit"])
+    order = (cfg["method"], FLUENT if cfg["method"] == GMSH else GMSH)
+    chosen = next((key for key in order if not issues[key]), None)
+    decision = dict(frozen_method=cfg["method"], recommended=chosen, exclusions=issues,
+                    selection_rule="retain_compatible_method_else_unique_fallback",
+                    mesh_qualified=False, physical_verdict=Verdict.UNKNOWN.value)
+    if chosen is None:
+        return dict(decision, status="blocked", reason="no_compatible_mesh_method")
+    recipe["method"] = chosen
+    return dict(decision, status="advisory", recipe=recipe, sizing=sizing_advice(cad, recipe, kinds))
+
+
+def route_step(run_dir, executable, *, refinements=None, new_run=None):
+    """Use only the registered STEP of the explicitly named Run and create no grants."""
+    run = Path(run_dir).resolve(strict=True)
+    if run.parent.name != "runs" or not (run/".evidence/state.db").is_file():
+        raise ValueError("project_run_required")
+    store = RunStore(run)
+    anchor = store.verify_spec_snapshot_integrity()
+    verify_live_project(store, anchor)
+    spec = anchor["spec"]
+    if (spec.get("schema_version") != 2 or spec["source"]["kind"] != "step" or spec.get("study_point")
+            or not spec.get("mesh") or store.has_unresolved_transactions()):
+        raise ValueError("require_resolved_single_fluid_step_run")
+    project = run.parent.parent
+    source = resolve_confined_path(project/spec["source"]["rel_path"], [project/"inputs"], must_exist=True)
+    if sha256_file(source) != spec["source"]["sha256"]:
+        raise ValueError("mesh_source_changed")
+    extras = []
+    if refinements is not None:
+        extras = json.loads(Path(refinements).read_bytes(), object_pairs_hook=_unique_fields)
+        if not isinstance(extras, list) or not extras:
+            raise ValueError("nonempty_local_sizing_list_required")
+    if not executable or not Path(executable).is_file():
+        raise ValueError("freecadcmd_not_found")
+    cad = cad_binding(source, spec, executable)
+    result = _select(cad, spec, extras, gmsh_installed=find_spec("gmsh") is not None)
+    origin = dict(run_id=run.name, snapshot_sha256=anchor["snapshot_file_sha256"], spec_sha256=anchor["spec_sha256"],
+                  input_manifest_sha256=anchor["input_manifest_sha256"], step_sha256=spec["source"]["sha256"])
+    result.update(origin=origin, scope="step_recipe_compatibility", requires_mesh_preview=True)
+    if result["status"] == "blocked":
+        return result
+    derivation = dict(route_source=origin, mesh=result["recipe"], exclusions=result["exclusions"])
+    # Validate against the same compiler used by init_project_run, even in advisory mode.
+    proposed = prepare_spec_snapshot(project/"project.json", input_manifest_sha256=anchor["input_manifest_sha256"],
+                                     mesh_derivation=derivation)
+    if proposed["spec"] != dict(spec, mesh=result["recipe"]) or sha256_file(source) != origin["step_sha256"]:
+        raise ValueError("route_would_change_other_settings")
+    verify_live_project(store, anchor)
+    if new_run is not None:
+        if store.has_unresolved_transactions():
+            raise ValueError("unresolved_source_transaction")
+        result["prepared"] = init_project_run(project, decision="Select compatible STEP mesh recipe",
+                                              run_id=new_run, mesh_derivation=derivation)
+    return result

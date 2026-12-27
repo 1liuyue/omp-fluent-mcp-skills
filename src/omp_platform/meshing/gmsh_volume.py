@@ -61,6 +61,10 @@ def _bind_shell(model, params):
     return ports, walls
 
 
+def transition_width(ball, max_size):
+    return min(ball['radius_m'] / 2, 3 * max(0., max_size - ball['size_m']))
+
+
 def _sizing(gmsh, cfg, ports):
     m = gmsh.model
     fields = []
@@ -98,20 +102,46 @@ def _sizing(gmsh, cfg, ports):
                 if m.getType(1, t) == 'Line']
         m.mesh.field.setNumbers(local, 'CurvesList', seam)
         fields.append(local)
-    if fields:
-        tag = m.mesh.field.add('Min')
-        m.mesh.field.setNumbers(tag, 'FieldsList', fields)
-        m.mesh.field.setAsBackgroundMesh(tag)
     for box in cfg['refinements']:
         tag = m.mesh.field.add('Ball')
         fields.append(tag)
         for key, value in zip(('XCenter', 'YCenter', 'ZCenter', 'Radius', 'VIn', 'VOut'),
                               (*box['center_m'], box['radius_m'], box['size_m'], cfg['max_size_m']), strict=True):
             m.mesh.field.setNumber(tag, key, value)
+        # An abrupt jump at the sphere can leave long, flat tetrahedra.
+        m.mesh.field.setNumber(tag, 'Thickness', transition_width(box, cfg['max_size_m']))
     if fields:
         tag = m.mesh.field.add('Min')
         m.mesh.field.setNumbers(tag, 'FieldsList', fields)
         m.mesh.field.setAsBackgroundMesh(tag)
+    return fields
+
+
+def _size_caps(m, caps, cfg, fields):
+    ids, xyz, _ = m.mesh.getNodes()
+    points = np.empty((int(ids.max()) + 1, 3))
+    points[ids] = xyz.reshape(-1, 3)
+    sizes = []
+    for cap in caps:
+        edges = _edges(m, cap)
+        lines = np.concatenate([m.mesh.getElementsByType(1, e)[1] for e in edges]).reshape(-1, 2)
+        if len(lines) < 3:
+            raise ValueError('missing_cap_rim')
+        step = np.linalg.norm(points[lines[:, 0]] - points[lines[:, 1]], axis=1).mean()
+        size = float(np.clip(step, cfg['min_size_m'], cfg['max_size_m']))
+        sizes.append(size)
+        value = m.mesh.field.add('MathEval')
+        m.mesh.field.setString(value, 'F', str(size))
+        local = m.mesh.field.add('Restrict')
+        m.mesh.field.setNumber(local, 'InField', value)
+        m.mesh.field.setNumbers(local, 'SurfacesList', [cap])
+        m.mesh.field.setNumber(local, 'IncludeBoundary', 0)
+        m.mesh.field.setNumber(local, 'IncludeEmbedded', 0)
+        fields.append(local)
+    tag = m.mesh.field.add('Min')
+    m.mesh.field.setNumbers(tag, 'FieldsList', fields)
+    m.mesh.field.setAsBackgroundMesh(tag)
+    return sizes
 
 
 def _boundary_groups(model, walls, ports, caps):
@@ -120,6 +150,7 @@ def _boundary_groups(model, walls, ports, caps):
         t for tags in walls.values() for t in tags)}
     cap_edges = {t: _edges(model, t) for t in caps}
     groups = defaultdict(list, walls)
+    cap_normals = {}
     for role, face, rim in ports.values():
         band = [t for t, edges in strips.items() if edges & rim]
         inner = set().union(*(strips.pop(t) for t in band)) - rim
@@ -132,6 +163,7 @@ def _boundary_groups(model, walls, ports, caps):
         # The discrete wall normals can move the inner ring axially. Constrain
         # only its topologically identified port, in both exported formats.
         normal = np.asarray(face['outward_normal'])
+        cap_normals[cap] = normal
         for tag in [*band, cap]:
             ids, coords, _ = model.mesh.getNodes(2, tag, includeBoundary=True, returnParametricCoord=False)
             xyz = coords.reshape(-1, 3)
@@ -140,7 +172,7 @@ def _boundary_groups(model, walls, ports, caps):
                 model.mesh.setNode(ids[i], xyz[i] - shift[i] * normal, [])
     if strips or cap_edges:
         raise ValueError('incomplete_exterior_surface_coverage')
-    return groups
+    return groups, cap_normals
 
 
 def volume_block(model, points, physical, elements, interior, *, node_offset=0, cell_offset=0):
@@ -254,7 +286,8 @@ def _write_volume(model, params, path, physical, elements):
         inside = np.linalg.norm(xyz - box['center_m'], axis=1) <= box['radius_m']
         if not inside.any():
             raise ValueError('uncovered_refinement')
-        controls.append(dict(**box, nodes=int(inside.sum())))
+        controls.append(dict(**box, nodes=int(inside.sum()),
+                             transition_m=transition_width(box, params['recipe']['max_size_m'])))
     return dict(components=1, physical_groups={k: sorted(v) for k, v in physical.items()}, refinements=controls)
 
 
@@ -280,7 +313,7 @@ def generate_volume(params, path: Path):
         m.occ.remove(solids)
         m.occ.remove([(2, t) for t in ports])
         m.occ.synchronize()
-        _sizing(gmsh, cfg, ports)
+        fields = _sizing(gmsh, cfg, ports)
         # Unlike occ.offset, geo.extrudeBoundaryLayer takes cumulative distances
         # in model units. Its top faces are the shared boundary of the HXT core.
         offsets = np.cumsum(cfg['first_height_m'] * cfg['growth'] ** np.arange(cfg['layers']))
@@ -291,9 +324,21 @@ def generate_volume(params, path: Path):
         if len(loops) != len(ports):
             raise ValueError('unmatched_opening_loops')
         caps = [m.geo.addPlaneSurface([loop]) for loop in loops]
-        m.geo.addVolume([m.geo.addSurfaceLoop([t for _, t in top] + caps)])
+        core = m.geo.addVolume([m.geo.addSurfaceLoop([t for _, t in top] + caps)])
         m.geo.synchronize()
+        # New lids did not exist when _sizing selected the planar triangulator.
+        checks = {}
+        if not cfg.get('normal_offsets'):
+            for cap in caps:
+                m.mesh.setAlgorithm(2, cap, 8)
+            gmsh.option.setNumber('Mesh.RecombineAll', 0)
+            m.mesh.generate(2)
+            checks['cap_sizes_m'] = _size_caps(m, caps, cfg, fields)
+            # Regenerate the entire conformal shell together with the new lids.
+            m.mesh.clear()
         m.mesh.generate(3)
+        if any(set(m.mesh.getElementTypes(2, cap)) != {2} for cap in caps):
+            raise ValueError('expected_triangular_cap')
         rims = {}
         if 'rim_segments' in cfg:
             for role, _, edges in ports.values():
@@ -310,15 +355,24 @@ def generate_volume(params, path: Path):
             raise ValueError(f"intermediate_mesh_limit:{total}>{8 * cfg['max_cells']}")
         if not counts.get(6) or not counts.get(4):
             raise ValueError('missing_prisms_or_HXT_core')
-        physical = _boundary_groups(m, walls, ports, caps)
-        checks = {}
+        physical, cap_normals = _boundary_groups(m, walls, ports, caps)
         if rims:
             checks['rim_counts'] = rims
         if cfg.get('normal_offsets'):
             from omp_platform.meshing.prism_depth import fit_prism_layers
             fit_prism_layers(m, walls, ports, offsets)
-            from omp_platform.meshing.tetra_quality import improve_core
-            checks['core_quality'] = improve_core(m, ports, physical, max_moves=max(250, counts[4] // 200))
+        from omp_platform.meshing.tetra_quality import improve_core
+        limit = max(250, counts[4] // 200)
+        movable = cap_normals if cfg.get('normal_offsets') else {}
+        checks['core_quality'] = improve_core(m, movable, physical, max_moves=limit)
+        if not movable and checks['core_quality']['below_target_after']:
+            from omp_platform.meshing.tetra_cavity import repair_mesh
+            changes = repair_mesh(m.mesh, core, checks['core_quality'], limit)
+            checks['core_repair'] = changes
+            elements = m.mesh.getElements(3)
+            counts[4] += changes['cell_delta']
+            if sum(counts.values()) > 8 * cfg['max_cells']:
+                raise ValueError('repaired_intermediate_mesh_limit')
         result = _write_volume(m, params, path, physical, elements)
         gmsh.write(str(path.with_suffix('.msh2')))
         return dict(result, **checks, version=gmsh.__version__, layer_offsets_m=offsets.tolist(),

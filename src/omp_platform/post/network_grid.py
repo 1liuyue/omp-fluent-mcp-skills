@@ -5,28 +5,19 @@ import json
 import math
 from pathlib import Path
 
-from ..meshing.h5_audit import evaluate_mesh_quality
+from ..meshing.h5_audit import verify_mesh_check
 from ..meshing.network_exterior import audit_network_exterior
 from ..physics.scales import compute_gci
 from ..project.manager import verify_live_project
 from ..security import resolve_confined_path
 from ..store import RunStore, sha256_file
-from ..tx.case_spec_ir import is_finite_number
 from ..tx.spec_compiler import _unique_fields
-from ..verdicts import MECHANICAL_MAX_VERDICT, Verdict
+from ..verdicts import Verdict
 from .internal_reference import committed
 
 
 def _check_native(check, mesh_sha256):
-    profile = "internal-steady-rans"
-    gate = evaluate_mesh_quality(check["metrics"], profile=profile)
-    area = check["native_check"].get("minimum_face_area")
-    if (check["mesh_sha256"] != mesh_sha256 or check["dimension"] != 3 or check["profile"] != profile
-            or check["status"] != "ok" or not is_finite_number(area) or area <= 0
-            or check["native_check"]["minimum_volume"] != check["metrics"]["min_cell_volume"]
-            or check["gate"] != gate or check["overall_verdict"] != gate["overall_verdict"]
-            or gate["overall_verdict"] != MECHANICAL_MAX_VERDICT.value):
-        raise ValueError("unqualified_native_grid")
+    verify_mesh_check(check, mesh_sha256, dimension=3, profile="internal-steady-rans")
 
 
 def frozen_sst_mesh(run, native):
