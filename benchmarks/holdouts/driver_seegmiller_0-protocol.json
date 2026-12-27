@@ -1,0 +1,57 @@
+{
+  "registration": "candidate",
+  "scope": "public metadata and partition review only",
+  "experimental_reference_sha256": null,
+  "measurement_values_included": false,
+  "source_url": "https://tmbwg.github.io/turbmodels/backstep_val.html",
+  "paper": "https://doi.org/10.2514/3.8890",
+  "configuration": "Zero-degree upper wall. Finite span. Origin at the step edge. y measured from lower downstream wall.",
+  "step_height_m": 0.0127,
+  "nominal_width_in_step_heights": 12,
+  "nominal_inlet_height_in_step_heights": 8,
+  "reported_width_m": 0.151,
+  "reported_inlet_height_m": 0.101,
+  "geometry_note": "Paper p.164 and Fig.1 differ at the stated precision. Resolve actual dimensions before meshing.",
+  "upstream_trip": "Full-span no. 60 sandpaper strip on the step side, starting 1 m upstream.",
+  "public_tables": [
+    {
+      "url": "https://www.grc.nasa.gov/WWW/wind/valid/backstep/backstep01/bstepdata.txt",
+      "sha256": "eb7b86e3683aa0cbf802babef1980562f36a0c7511181a3ada3053c861cb09d5"
+    },
+    {
+      "url": "https://github.com/TMBWG/turbmodels/blob/20a39f549dbff988a6accc421ac84dafc4487695/Bradshaw/d4/bakstp1.dat",
+      "sha256": "6ed42554f99e1ba5b7b22284cdc0f368cf0683382e0e9bcc15728b350205d7e5"
+    },
+    {
+      "url": "https://github.com/TMBWG/turbmodels/blob/20a39f549dbff988a6accc421ac84dafc4487695/Bradshaw/d4/bakstp2.dat",
+      "sha256": "33de6ed00fa208cdfbd09710127854f53be7dae7bf4b0cc14da98a4430a5a58a"
+    },
+    {
+      "url": "https://github.com/TMBWG/turbmodels/blob/20a39f549dbff988a6accc421ac84dafc4487695/Backstep_validation/cf.exp.dat",
+      "sha256": "cd9b6434b7956bc58e859de6af654cd7f891e25303babf1dd8633d6c58f74276"
+    }
+  ],
+  "partition": {
+    "input": "LDV station 1, x/H = -4, and Pitot table 4a are potential inlet constraints. Isolate the entire physical station across all variables. Verify scale factors for each table separately.",
+    "evaluation": "Only downstream, time-averaged signed skin friction on the step side, subject to lateral location and footprint verification.",
+    "exclude": "All upstream points, x/H = 0 without a usable point error, duplicate readings and unverified padding."
+  },
+  "point_audit": {
+    "valid_rows": 20,
+    "upstream_rows": 3,
+    "downstream_rows": 17,
+    "quantity": "skin_friction",
+    "unit": "1",
+    "source_error": "Table 3 gives relative error. Multiply by absolute signed coefficient once. The curated error column is already absolute.",
+    "agreement": "All 20 absolute errors agree after rounding to 0.000001 using decimal half-up."
+  },
+  "gaps": [
+    "geometry_precision_and_outlet",
+    "experimental_inlet_turbulence",
+    "spanwise_boundary",
+    "lateral_location_and_footprint",
+    "station_isolation",
+    "absolute_tolerances",
+    "independent_reference_seal"
+  ]
+}

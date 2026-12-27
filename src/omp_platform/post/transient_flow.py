@@ -12,6 +12,7 @@ from ..convergence.transient_metrics import port_metrics, port_zones, stats_wind
 from ..tx.case_spec_ir import is_finite_number
 from ..verdicts import MECHANICAL_MAX_VERDICT, Verdict
 from .internal_flow import _load
+from .port_fields import check_terminal_ports
 from .solve_evidence import evidence_check
 from .trn_parser import parse_transient_trn
 
@@ -202,6 +203,7 @@ def _observe_loaded(loaded, *, allow_refinement_only=False):
     reloaded, _ = port_metrics(conditions, receipt["fluxes"])
     if any(not math.isclose(last[k], v, rel_tol=1e-7, abs_tol=1e-10) for k, v in reloaded.items()):
         raise ValueError("terminal_port_readback_mismatch")
+    terminal_faces = check_terminal_ports(run, conditions, receipt)
     samples = _sample_stats(stage, cfg, conditions)
     backflow = {z: p["incoming_kg_s"] for z, p in audit["ports"].items()
                 if conditions[z]["kind"] == "pressure-outlet"}
@@ -222,6 +224,7 @@ def _observe_loaded(loaded, *, allow_refinement_only=False):
                                  for k in spec["solution"]["residual_criteria"]},
                   unconverged_steps=summary.get("unconverged_steps", []), terminal_backflow_kg_s=backflow,
                   reversal_batches=sum("reversed_flow" in issue for issue in stage["pathology"]),
+                  terminal_faces=terminal_faces,
                   balance=summary["port_balance"], drift=checks, **samples)
     return identity, observed, cfg, result
 

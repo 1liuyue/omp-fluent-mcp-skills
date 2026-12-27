@@ -48,6 +48,45 @@ class HoldoutTests(unittest.TestCase):
         self.assertFalse(outcome["coverage_met"])
         self.assertIsNone(outcome["first_round_fraction"])
 
+    def test_metadata_revision_is_not_experimental_qualification(self):
+        from math import pi
+
+        base = Path(__file__).resolve().parents[1]/"benchmarks/holdouts"
+        plan = base/"phase8-r4.json"
+        pin = "134e9bbe0a25526d9efaa05fbe03d0bb4b2dce7f86b48dfc8c3078f37466cbf2"
+        raw = json.loads(plan.read_bytes())
+        old = json.loads((base/"phase8-r3.json").read_bytes())
+        protocols = {}
+        for key in ("driver_seegmiller_0", "fda_nozzle"):
+            candidate = raw["sources"][key]
+            data = (base/(key + "-protocol.json")).read_bytes()
+            protocol = protocols[key] = json.loads(data)
+            self.assertEqual(candidate["protocol_sha256"], sha256(data).hexdigest())
+            self.assertEqual(candidate["family"], old["sources"][key]["family"])
+            self.assertEqual(candidate["gaps"], protocol["gaps"])
+            self.assertTrue(set(old["sources"][key]["gaps"]) <= set(candidate["gaps"]))
+            self.assertIn("independent_reference_seal", candidate["gaps"])
+            self.assertIsNone(protocol["experimental_reference_sha256"])
+            self.assertIs(protocol["measurement_values_included"], False)
+            raw["sources"][key] = old["sources"][key]
+        self.assertEqual(raw, old)
+        table = protocols["driver_seegmiller_0"]["point_audit"]
+        self.assertEqual(table["upstream_rows"] + table["downstream_rows"], table["valid_rows"])
+        source = protocols["fda_nozzle"]
+        meta = source["catalogue"]
+        self.assertEqual(len(meta["directions"]) * len(meta["throat_reynolds"]), meta["archive_count"])
+        stations = source["partition"]
+        self.assertTrue(set(stations["input_z_m"]).isdisjoint(stations["candidate_axis_stations_z_m"]))
+        conditions = source["nominal_conditions"]
+        for archive in source["screened_archives"]:
+            re = 4 * conditions["density_kg_m3"] * archive["nominal_flow_m3_s"] / (
+                pi * conditions["throat_diameter_m"] * conditions["dynamic_viscosity_pa_s"])
+            self.assertAlmostEqual(re, archive["throat_reynolds"], delta=.01)
+        outcome = assess_holdout(plan, pin)
+        self.assertEqual(outcome["registered"], 0)
+        self.assertFalse(outcome["coverage_met"])
+        self.assertIsNone(outcome["first_round_fraction"])
+
     def save(self, name, obj):
         data = json.dumps(obj, sort_keys=True).encode()
         path = self.root / name

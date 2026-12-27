@@ -4,7 +4,7 @@
 
 |阶段|工作内容|当前范围|
 |---|---|---|
-|八|三维湍流、网格与时间离散误差、统计收敛、独立实验|正在执行。见[三档网格](phase8-reliability-review.md)、[棱柱层连续性](phase8-prism-review.md)、[实算对照](phase8-control-review.md)、[同核时间步与分流比复查](phase8-time-response.md)、[方差分解与复算时钟](phase8-window-review.md)及[能力和盲测回执](phase8-qualification-receipt.json)|
+|八|三维湍流、网格与时间离散误差、统计收敛、独立实验|正在执行。见[三档网格](phase8-reliability-review.md)、[棱柱层连续性](phase8-prism-review.md)、[实算对照](phase8-control-review.md)、[同核时间步与分流比复查](phase8-time-response.md)、[方差分解与复算时钟](phase8-window-review.md)、[终态端口逐面复算](phase8-face-review.md)及[能力和盲测回执](phase8-qualification-receipt.json)|
 |九|工业几何自动化|[几何回归](phase9-cad-domains.md)已核对 STEP、STP、ASCII IGES、单一封闭内腔和非圆端口。[贯通流道](phase9-passage-receipt.json)覆盖平面封盖与接触实体。[局部加密](phase9-sizing.md)已在直管中间网格核对。多级装配、复杂修复、复杂几何路线和多面体转换仍待验证。原始 CAD 保持只读|
 |十|传热与共轭传热|暂缓。保留流固耦合、温变材料、自然和混合对流、接触热阻、辐射及温度、热流、换热系数与 Nu 独立验收|
 |十一|高级模型逐项资格|[首轮资格审查](phase11-model-review.md)已核对二维与三维各 49 项登记，修复多区不完整回读。可压缩、燃烧和旋转组合仍缺独立实机核验，多相、离散相、非牛顿和动网格待分项建立资格|
@@ -72,14 +72,16 @@
 
 - [后向台阶](https://tmbwg.github.io/turbmodels/backstep_val.html)优先核对 0° 顶壁工况。原表与整理表交叉核验了 20 个底壁有符号摩擦系数测点及逐点误差定义。需锁定有限宽度、侧壁与入口条件。[SSTm 页面](https://tmbwg.github.io/turbmodels/backstep_val_sst.html)给出数值基准设置，不能当成实测入口条件。
 - [弱曲率矩形弯道与直方管](https://tmbwg.github.io/turbmodels/bradshaw.html)分别保留 F-0234 的触发装置、入口与不确定度缺口，以及 F-0111 的壁面方向、入口和误差定义缺口。弱曲率资料不支持直角弯头验收。
-- [FDA 喷嘴](https://github.com/OSEL-DAM/CFD-and-Blood-Damage-Benchmarks/tree/76cdd3423845a398fc75f8121be4130caca4de90/Nozzle)两个方向、各三档雷诺数共六个数据包，同属一个几何族。待核列单位、重复试验身份、入口剖面和不确定度。
+- [FDA 喷嘴数据目录](https://github.com/OSEL-DAM/CFD-and-Blood-Damage-Benchmarks/blob/76cdd3423845a398fc75f8121be4130caca4de90/Nozzle/Data/README.md)列出突扩与扩散两个方向，各有喉部雷诺数 500、2000、3500、5000、6500 五档，共十包，同属一个几何族。原先六包的统计不完整。待核列单位、重复试验身份、入口剖面和不确定度。
 
 - [NASA F-0512 方截面弯道](https://www.nasa.gov/wp-content/uploads/2025/11/humphrey-0512.zip)按[保管人公开的协议](../../benchmarks/holdouts/humphrey-0512-protocol.json)登记为单一装置的单一工况。合成的[斜置矩形弯道](phase8-bend.md)仅供开发回归。独立评分仍缺入口条件、剖面映射、Re 定义与物性、出口条件、不确定度和测站隔离。协议摘要为 `ed4cd47343b6b3a61816284b311aab102b0f457c97081e589d48205117e2d124`。
 
 - [PIROUETTE 七棒束 PIV 数据 V2](https://data.mendeley.com/datasets/tswmf437jy/2)列出三种构型的 STEP、STL 与 Parasolid 流体域和测量工作簿。按[公开候选协议](../../benchmarks/holdouts/pirouette_v3-protocol.json)仅关注 V3 等温内流。多个构型和测量平面不增加独立装置数。[作者论文](https://doi.org/10.1016/j.nucengdes.2024.112938)用于核实实验定义。仍需匹配截面平均速度定义、入口湍流剖面及尺度、近格架可见区域和逐点误差。
 - [PANGAEA 双入口 T 形混合器](https://doi.pangaea.de/10.1594/PANGAEA.982597?format=html)提供入口 PIV、下游时序及流向速度剖面。[公开候选协议](../../benchmarks/holdouts/li_mixer-protocol.json)将入口站与下游站分开，排除 DNS 和标量荧光结果。两个入口汇入同一出口，不能验证分流比。需对照[原研究](https://doi.org/10.1103/9g5s-68c3)核实三维入口条件、出口、坐标、实测行和分量误差。
 
-当前[第三版登记](../../benchmarks/holdouts/phase8-r3.json) SHA-256 为 `49446696bfdc547d949b6bef29e8b9837c0a6ecb4fb0fc8903dabea85a73983a`。两份新增协议只登记公开目录、用途与未决问题，评分文件摘要为空。三档数值演示和公开目录都不计入盲测。七个候选来源中，已冻结陌生算例 0/6，已完成同构型独立实验对照 0/3，首轮通过率为空。
+当前[第四版登记](../../benchmarks/holdouts/phase8-r4.json) SHA-256 为 `134e9bbe0a25526d9efaa05fbe03d0bb4b2dce7f86b48dfc8c3078f37466cbf2`。补充[后向台阶](../../benchmarks/holdouts/driver_seegmiller_0-protocol.json)和[喷嘴](../../benchmarks/holdouts/fda_nozzle-protocol.json)的公开资料摘要、候选工况与分站规则。原始资料摘要标识数据来源，独立评分文件摘要仍为空。两组协议保留全部原有缺口。
+
+[第三版登记](../../benchmarks/holdouts/phase8-r3.json) SHA-256 为 `49446696bfdc547d949b6bef29e8b9837c0a6ecb4fb0fc8903dabea85a73983a`。两份新增协议只登记公开目录、用途与未决问题，评分文件摘要为空。三档数值演示和公开目录都不计入盲测。七个候选来源中，已冻结陌生算例 0/6，已完成同构型独立实验对照 0/3，首轮通过率为空。
 
 [第二版登记](../../benchmarks/holdouts/phase8-r2.json) SHA-256 为 `03d276c930b9706f76cc0fe7e71695676670c0dd94d01e82ece5bcc68ac1dc15`。保留的[首版登记文件](../../benchmarks/holdouts/phase8.json)固定 SHA-256 为 `96456ced96b259d8508a630a6731fde90b7da9954c0bfffd74ad8558bc6a979c`。B、C 的两个已知物理规格仅作回归。后续实测工况须另存新版本，先解决来源缺口，冻结几何、边界、物性、测点、评价时段、单位、容差和失败处理，再提交预测。保管人与实现者分离。
 
@@ -106,7 +108,7 @@
 
 另由独立保管人只读复算两个 ZIP 的 SHA-256，与投递记录相同，CRC 全部通过。`Fig2.zip` 中 9 个 DAT 和 1 个说明文件含入口 PIV、理论对照及不确定度描述，未见逐点不确定度列。`Fig5.zip` 中 6 个 DAT、1 个布局和 1 个说明文件，部分分区明确标为 DNS。未见统一实验来源或逐点不确定度列。其余分区仍需来源逐项识别，不能按排除 DNS 后的剩余数据直接评分。以上仅为保管范围内的结构复查，未向实施端提供测量值。
 
-[原始 PANGAEA 目录](https://doi.pangaea.de/10.1594/PANGAEA.982597?format=html)列出的平均剖面、梯度和时序不能直接混为独立测点。现有第三版登记和候选缺口保持不变，7 个候选几何族、0 个正式封存案例、0 组独立实验对照。没有可报告的首轮成功率。
+[原始 PANGAEA 目录](https://doi.pangaea.de/10.1594/PANGAEA.982597?format=html)列出的平均剖面、梯度和时序不能直接混为独立测点。该次审查保持第三版登记和候选缺口不变，7 个候选几何族、0 个正式封存案例、0 组独立实验对照。没有可报告的首轮成功率。
 
 盲测审核现在只为已提交有效预测的案例打开明确指定的参考文件。首轮仅有失败记录时，即使指定揭盲路径也跳过该文件，失败仍计入首轮分母。后续单独固定的复测若提交完整预测，再校验参考文件并单列结果，禁止回填首轮。测试使用不存在的路径核验读隔离，并覆盖先失败、复测再失败、第三次取得预测的情况。
 
@@ -115,7 +117,7 @@
 ### 复查登记与首轮计数
 
 ~~~text
-python scripts/assess_holdout.py benchmarks/holdouts/phase8-r3.json --plan-sha256 49446696bfdc547d949b6bef29e8b9837c0a6ecb4fb0fc8903dabea85a73983a
+python scripts/assess_holdout.py benchmarks/holdouts/phase8-r4.json --plan-sha256 134e9bbe0a25526d9efaa05fbe03d0bb4b2dce7f86b48dfc8c3078f37466cbf2
 python scripts/assess_holdout.py PLAN --plan-sha256 PLAN_PIN --ledger FIRST --ledger-sha256 FIRST_PIN
 python scripts/assess_holdout.py PLAN --plan-sha256 PLAN_PIN --ledger FIRST --ledger-sha256 FIRST_PIN --reveal CASE RELEASE --retests REPEATS --retest-sha256 REPEATS_PIN
 ~~~
@@ -130,6 +132,8 @@ python scripts/assess_holdout.py PLAN --plan-sha256 PLAN_PIN --ledger FIRST --le
 
 2026-12-28 补充核对了 [Driver 与 Seegmiller 原文](https://doi.org/10.2514/3.8890)第 163–165 页、[NASA 风洞几何](https://www.grc.nasa.gov/WWW/wind/valid/backstep/backstep01/backstep01.html)、[上游 LDV 测站](https://github.com/TMBWG/turbmodels/blob/20a39f549dbff988a6accc421ac84dafc4487695/Bradshaw/d4/bakstp1.dat#L6-L28)及 [Pitot 测站表 4a](https://www.grc.nasa.gov/WWW/wind/valid/backstep/backstep01/bstepdata.txt)。名义跨度为 12H，阶侧有全跨触发带。上游站仅有部分横向位置的剖面，缺近侧壁完整覆盖、第三分量及耗散尺度。两份剖面的坐标原点、单位和归一化速度须分别匹配。二维基准的计算设置无法补齐三维入口实测。保留候选登记的缺口，仍不计入三维独立实验。
 
+复核[原表 3](https://github.com/TMBWG/turbmodels/blob/20a39f549dbff988a6accc421ac84dafc4487695/Bradshaw/d4/bakstp2.dat#L118-L144)和[整理表](https://github.com/TMBWG/turbmodels/blob/20a39f549dbff988a6accc421ac84dafc4487695/Backstep_validation/cf.exp.dat#L1-L23)后，20 个有效点中上游 3 个，下游 17 个。阶缘行缺可用误差，排除。整理表已给绝对误差，20 行都与原表相对误差乘摩阻系数绝对值并舍入至 10⁻⁶ 的结果一致。不能二次换算。正文给出宽 151 mm、高 101 mm，与图中按 H = 12.7 mm 推算的 152.4 mm、101.6 mm 有差异。需确认真实几何、出口和油膜测量的展向位置与覆盖范围。压力孔的位置不能代替摩阻测站位置。
+
 后续盲测须在读取答案前将测站分为建模输入和评分两组。此规则适用于速度、摩擦系数以及由多个测站计算的压降、分流比等量。
 
 1. 由保管人为物理测站分配稳定身份，绑定实验批次、实际工况、测站位置和坐标约定。相同测站的不同变量、文件别名和不同单位沿用同一摘要。使用整个剖面作为入口时应隔离全站。
@@ -139,7 +143,11 @@ python scripts/assess_holdout.py PLAN --plan-sha256 PLAN_PIN --ledger FIRST --le
 
 ### 喷嘴测量定义预审
 
-两种流向的论文数据处理不同。突扩方向需按实验室汇总重复试验，壁压参考位置为 z = 0，见[原始多实验室研究](https://doi.org/10.1115/1.4003440)及[对照方法](https://doi.org/10.1007/s13239-012-0087-5)。[扩散方向研究](https://doi.org/10.1007/s13239-013-0166-2)按 z = −0.048 m 处的入口剖面积分计算截面平均速度并归一化，壁压参考位置为 z = +0.09032 m。论文壁压统计为三组，[公开归档](https://github.com/OSEL-DAM/CFD-and-Blood-Damage-Benchmarks/tree/76cdd3423845a398fc75f8121be4130caca4de90/Nozzle/Data)中每个扩散方向数据包有四个含压力的文件，不能靠文件编号选择三组。仍需核实列单位、是否已经换算、试次与实验室映射、入口湍流和逐点误差。未将归一化轴速直接作为 m/s 登记。
+两种流向的论文数据处理不同。突扩方向需按实验室汇总重复试验，壁压参考位置为 z = 0，见[原始多实验室研究](https://doi.org/10.1115/1.4003440)及[对照方法](https://doi.org/10.1007/s13239-012-0087-5)。[扩散方向研究](https://doi.org/10.1007/s13239-013-0166-2)按 z = −0.048 m 处的入口剖面积分计算截面平均速度并归一化，壁压参考位置为 z = +0.09032 m。论文壁压统计为三组，[公开归档](https://github.com/OSEL-DAM/CFD-and-Blood-Damage-Benchmarks/tree/76cdd3423845a398fc75f8121be4130caca4de90/Nozzle/Data)中，按五档雷诺数升序，含压力记录的文件数在扩散方向分别为 3、4、4、4、4，突扩方向为 4、4、5、4、4。不能靠文件编号选择三组。仍需核实列单位、是否已经换算、试次与实验室映射、入口湍流和逐点误差。未将归一化轴速直接作为 m/s 登记。
+
+突扩方向先核对 500 与 3500 两组，入口站 z = −0.088、−0.064 m 只作输入核查。下游中心线 z = +0.008、+0.032、+0.060 m 是五份记录均有的候选站。不对其余站补点。[2011 年研究](https://doi.org/10.1115/1.4003440)先平均同一实验室的重复试次，再按三间实验室等权汇总。[2017 年研究](https://doi.org/10.1371/journal.pone.0178749)针对其研究工况用五份数据的标准差估计实验不确定度。须在评分前固定统计方法及适用范围，不能将后者自动用于 500，也不能将 500 的流动作为复杂湍流验证。
+
+保管人仅用 [Hariharan 等图 6](https://github.com/OSEL-DAM/CFD-and-Blood-Damage-Benchmarks/blob/76cdd3423845a398fc75f8121be4130caca4de90/Nozzle/Publications/Hariharan_PIV_Analysis_of_Nozzle_2011.pdf#page=8)的 z = −0.064 m 入口站，分别读取两档各 41 个图中标记。按入口截面均速归一并枚举各 120 种配对。500 档最小和次小的整体像素 RMS 为 1.70、3.26，3500 档为 1.47、3.67。两次最优配对一致，推定 Lab-1 三次为 763、243、468，Lab-2 为 297，Lab-3 为 999。此为图像推定，尚无作者编码表确认，不能外推到壁压、反向或其他雷诺数。保留 `replicate_identity` 缺口。仅入口回执 SHA-256 为 `0f1c49606e20606d487904f161d783c15886b2f8be07548ca828cb6628d4dc97`。无下游评分点参与配对。
 
 ## 四项同步机制
 

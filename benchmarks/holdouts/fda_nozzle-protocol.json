@@ -1,0 +1,91 @@
+{
+  "registration": "candidate",
+  "scope": "public metadata and partition review only",
+  "experimental_reference_sha256": null,
+  "measurement_values_included": false,
+  "source_url": "https://github.com/OSEL-DAM/CFD-and-Blood-Damage-Benchmarks/blob/76cdd3423845a398fc75f8121be4130caca4de90/Nozzle/Data/README.md",
+  "papers": [
+    "https://doi.org/10.1115/1.4003440",
+    "https://doi.org/10.1007/s13239-012-0087-5",
+    "https://doi.org/10.1371/journal.pone.0178749"
+  ],
+  "catalogue": {
+    "directions": [
+      "SE",
+      "CD"
+    ],
+    "throat_reynolds": [
+      500,
+      2000,
+      3500,
+      5000,
+      6500
+    ],
+    "archive_count": 10,
+    "archive_template": "{direction}_exp_{throat_reynolds:04d}.zip",
+    "files_with_pressure_by_throat_reynolds": {
+      "SE": [
+        4,
+        4,
+        5,
+        4,
+        4
+      ],
+      "CD": [
+        3,
+        4,
+        4,
+        4,
+        4
+      ]
+    }
+  },
+  "configuration": "Sudden expansion only, z = 0 at the expansion, positive z downstream. Both directions and all Reynolds numbers belong to one geometry family.",
+  "nominal_conditions": {
+    "pipe_diameter_m": 0.012,
+    "throat_diameter_m": 0.004,
+    "throat_length_m": 0.04,
+    "contraction_included_angle_deg": 20,
+    "density_kg_m3": 1056,
+    "dynamic_viscosity_pa_s": 0.0035,
+    "basis": "Nominal Reynolds-matched parameters. Do not assign them to the actual experimental working fluid."
+  },
+  "screened_archives": [
+    {
+      "name": "SE_exp_0500.zip",
+      "sha256": "c33d8d604c072edd0298890274e9b8d625bb39281e2b691c51dac639aaf95d58",
+      "throat_reynolds": 500,
+      "nominal_flow_m3_s": 0.00000520624
+    },
+    {
+      "name": "SE_exp_3500.zip",
+      "sha256": "abb47dacee13beeb811cdf3514d02eb31fb31da0f7d9bf272cad4f7e2c02d3a1",
+      "throat_reynolds": 3500,
+      "nominal_flow_m3_s": 0.0000364437
+    }
+  ],
+  "partition": {
+    "input_z_m": [
+      -0.088,
+      -0.064
+    ],
+    "candidate_axis_stations_z_m": [
+      0.008,
+      0.032,
+      0.06
+    ],
+    "quantity": "axial velocity",
+    "input": "Upstream stations reserved for checking inlet profiles. Never score these stations.",
+    "evaluation": "Restrict to shared downstream measurements with verified units. The 2011 procedure pools repeats within each laboratory before equal weighting. The 2017 uncertainty procedure uses the SD across five datasets for its studied conditions. Choose a method and scope before scoring.",
+    "exclude": "Do not infer laboratory identities from blinded file names. Do not impute missing stations or use wall pressure without a matched tap model and a verified trial list."
+  },
+  "gaps": [
+    "raw_units",
+    "replicate_identity",
+    "inlet_profile",
+    "reported_uncertainty",
+    "pressure_trial_selection",
+    "absolute_tolerances",
+    "independent_reference_seal"
+  ]
+}

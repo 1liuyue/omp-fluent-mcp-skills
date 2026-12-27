@@ -16,7 +16,7 @@ _FACES = {
 }
 _EDGES = {2: ((0, 1), (1, 2), (2, 0)), 3: ((0, 1), (1, 2), (2, 3), (3, 0))}
 _FLUENT_CELL_CODES = {2: 1, 3: 3, 4: 2, 6: 6, 7: 5}
-_CODES = {
+FLUENT_FACE_CODES = {
     'wall': 3,
     'pressure-inlet': 4,
     'pressure-outlet': 5,
@@ -262,7 +262,7 @@ def write_fluent(path, blocks, groups, conditions):
         first = 1
         for zone_id, (name, kind) in enumerate(conditions.items(), 16 + len(blocks)):
             last = first + len(groups[name]) - 1
-            emit(f'(13 ({zone_id:x} {first:x} {last:x} {_CODES[kind]:x} 0) (')
+            emit(f'(13 ({zone_id:x} {first:x} {last:x} {FLUENT_FACE_CODES[kind]:x} 0) (')
             for ring, c0, c1 in groups[name]:
                 emit(' '.join(f'{v:x}' for v in (len(ring), *ring, c0, c1)))
             emit('))')

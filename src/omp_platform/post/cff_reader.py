@@ -168,11 +168,14 @@ def load_cff_fields(
     return {"centroids": centroids, "fields": fields, "n_cells": int(centroids.shape[0])}
 
 
-def read_cff_face_field_merged(dat_path: str | Path, field_name: str = "SV_FLUX") -> dict[str, Any]:
+def read_cff_face_field_merged(dat_path: str | Path, field_name: str = "SV_FLUX", *,
+                               scalar_face_count: int | None = None) -> dict[str, Any]:
     """Read and merge a possibly multi-shard face dataset from Fluent CFF `.dat.h5` (zero license).
 
     Handles the CFF layout where face fields (e.g. `SV_FLUX`, `SV_WALL_YPLUS`) are split into
     multiple datasets `'1'`, `'2'`, ... with optional `minId`/`maxId` attributes.
+    With scalar_face_count, require explicit integer IDs within this mesh and
+    one floating value per stored face. Check required zone coverage at the caller.
     Never converts missing entries or non-finite values to zero.
     """
     h5py = _require_h5py()
@@ -197,6 +200,13 @@ def read_cff_face_field_merged(dat_path: str | Path, field_name: str = "SV_FLUX"
         has_ids = True
         for sk in shard_keys:
             ds = grp[sk]
+            if scalar_face_count is not None:
+                ends = [np.asarray(ds.attrs.get(name)) for name in ("minId", "maxId")]
+                if (ds.ndim != 1 or ds.dtype.kind != "f" or ds.size == 0
+                        or any(v.size != 1 or v.dtype.kind not in "iu" for v in ends)
+                        or not 1 <= int(ends[0].item()) <= int(ends[1].item()) <= scalar_face_count
+                        or ds.size != int(ends[1].item()) - int(ends[0].item()) + 1):
+                    raise ValueError("invalid_scalar_face_shard:" + field_name)
             arr = np.asarray(ds[:], dtype=np.float64)
             min_attr = ds.attrs.get("minId")
             start = int(np.asarray(min_attr).reshape(-1)[0]) - 1 if min_attr is not None else None

@@ -36,10 +36,11 @@ def zone_ranges(mesh):
     zones = {}
     cursor = 0
     for lo, hi, name, neighbour in entries:
-        if not name or name in zones or int(lo) != cursor+1 or hi < lo:
+        lo, hi, neighbour = map(_scalar, (lo, hi, neighbour))
+        if not name or name in zones or lo != cursor+1 or hi < lo:
             raise ValueError('Invalid face zone coverage')
-        zones[name] = (slice(cursor, int(hi)), int(neighbour) != 0)
-        cursor = int(hi)
+        zones[name] = (slice(cursor, hi), neighbour != 0)
+        cursor = hi
     if cursor != _scalar(mesh.attrs['faceCount']):
         raise ValueError('Missing face zone')
     return zones

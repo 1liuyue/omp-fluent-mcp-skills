@@ -1,0 +1,100 @@
+{
+  "min_cases": 6,
+  "min_families": 3,
+  "min_experiments": 3,
+  "sources": {
+    "driver_seegmiller_0": {
+      "family": "backstep",
+      "protocol_sha256": "9a3962ecadea7b53b34b910a86fe430e03d4fdb94b0122859cd0ecf97d4c6600",
+      "gaps": [
+        "geometry_precision_and_outlet",
+        "experimental_inlet_turbulence",
+        "spanwise_boundary",
+        "lateral_location_and_footprint",
+        "station_isolation",
+        "absolute_tolerances",
+        "independent_reference_seal"
+      ]
+    },
+    "hunt_joubert": {
+      "family": "weak_curve",
+      "protocol_sha256": "57e506dd1d753769918b26abd2a34483da1d75a943012be89f84ddecf3fa1c94",
+      "gaps": [
+        "trip_geometry",
+        "inlet_conditions",
+        "reference_uncertainty"
+      ]
+    },
+    "po_lund_gessner": {
+      "family": "square_duct",
+      "protocol_sha256": "19439fc1e7cee61cb29b9ec1ff0b2137472bdf180114a49817546b5570da9630",
+      "gaps": [
+        "wall_orientation",
+        "inlet_conditions",
+        "reported_uncertainty"
+      ]
+    },
+    "fda_nozzle": {
+      "family": "nozzle",
+      "protocol_sha256": "7fede10bc36b80aa0427ef8839a5d614a074cc048a504605c31e455b5aa94c19",
+      "gaps": [
+        "raw_units",
+        "replicate_identity",
+        "inlet_profile",
+        "reported_uncertainty",
+        "pressure_trial_selection",
+        "absolute_tolerances",
+        "independent_reference_seal"
+      ]
+    },
+    "humphrey_0512": {
+      "family": "square_bend",
+      "protocol_sha256": "ed4cd47343b6b3a61816284b311aab102b0f457c97081e589d48205117e2d124",
+      "gaps": [
+        "inlet_turbulence_and_transverse_components",
+        "profile_support_and_mapping",
+        "reynolds_definition_and_properties",
+        "outlet_condition",
+        "uncertainty_and_digitization",
+        "station_isolation"
+      ]
+    },
+    "pirouette_v3": {
+      "family": "spacer_grid",
+      "protocol_sha256": "e2a39f289bd4d2f5175b965bf7c24c143712354f9039a43ac50699aba1e2c7ab",
+      "gaps": [
+        "inlet_turbulence_profile_and_scales",
+        "bulk_velocity_definition",
+        "piv_uncertainty_and_visibility_mask",
+        "station_and_coordinate_map",
+        "absolute_tolerances",
+        "independent_reference_seal"
+      ]
+    },
+    "li_mixer": {
+      "family": "mixing_tee",
+      "protocol_sha256": "b5b01f5a1fb14f31169bbafdee42f5f4288fb5889245fe0cf9b11caa8c8bbbbd",
+      "gaps": [
+        "inlet_3d_profile_and_development",
+        "outlet_condition",
+        "coordinate_and_station_map",
+        "piv_component_uncertainty",
+        "experimental_rows_only",
+        "absolute_tolerances",
+        "independent_reference_seal"
+      ]
+    }
+  },
+  "cases": {
+    "b-tight": {
+      "role": "regression",
+      "family": "branched_network",
+      "problem_sha256": "1878d3b834045fdac7b98410de8f0363d80e8ed64ef152ba77ba33a7aab045ba"
+    },
+    "c-long": {
+      "role": "regression",
+      "family": "branched_network",
+      "problem_sha256": "bfab014dfefe5fa72d313cb62e09642f4a3bf7835f61148738ccb799e2f10065"
+    }
+  }
+}

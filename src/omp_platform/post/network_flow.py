@@ -12,6 +12,7 @@ from ..tx.case_spec_ir import is_finite_number
 from ..verdicts import MECHANICAL_MAX_VERDICT, Verdict
 from .internal_flow import _load
 from .network_grid import _network_level, _study
+from .port_fields import check_terminal_ports
 from .solve_evidence import evidence_check, verify_steady_reload
 
 _COMPLETE = MECHANICAL_MAX_VERDICT.value
@@ -115,6 +116,7 @@ def _observe(level, solved, *, include_series=False, transition=False, bend_grid
     last, window = _window(stage, cfg["monitor"], conditions)
     if any(not math.isclose(values[k], v, rel_tol=1e-7, abs_tol=1e-10) for k,v in last.items()):
         raise ValueError("changed_terminal_port_response")
+    terminal_faces = check_terminal_ports(run, conditions, receipt)
     height = mesh["first_height_m"] if bend_grid is None else bend_grid["first_height_m"]
     wall, = _wall_measurements(run/"solve/final", spec, 1., {}, height,
                                include_samples=include_series).values()
@@ -147,6 +149,7 @@ def _observe(level, solved, *, include_series=False, transition=False, bend_grid
                 cas_sha256=receipt["cas_sha256"], dat_sha256=receipt["dat_sha256"],
                 requested_cores=spec["resource_limits"]["max_cores"], cells=mesh["cells"], blockers=flags,
                 stop=stage["stop"], iterations=stage["completed"], residuals=stage["last"]["values"],
+                terminal_faces=terminal_faces,
                 last_checks=check["stages"][0]["last_checks"], window=window, terminal=values,
                 relative_imbalance=imbalance, y_plus=stats, reversal_warnings=sum(
                     "reversed_flow" in issue for issue in stage["pathology"]),
