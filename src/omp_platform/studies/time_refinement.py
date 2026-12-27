@@ -1,0 +1,55 @@
+"""Materialize a verified transient study proposal in a new sibling, without a grant."""
+from __future__ import annotations
+
+import json
+from pathlib import Path
+import tempfile
+
+from ..post.transient_flow import _identity, time_step_study
+from ..project import init_project, init_project_run, register_input_file, validate_project_slug
+from ..security import atomic_write_text, resolve_confined_path
+from ..store import RunStore, sha256_file
+from ..tx.simulation_spec import normalize_project
+
+
+def prepare_time_level(parent_run, project_slug, *, extend_stride=None):
+    """Use the original common initial pair even when the previous time level converged."""
+    name = validate_project_slug(project_slug)
+    run = Path(parent_run).resolve(strict=True)
+    study = time_step_study([run], extend_stride=extend_stride)
+    parent = study["levels"][0]
+    project = run.parent.parent
+    root = project.parent
+    destination = root / name
+    if destination.exists():
+        raise ValueError("project_exists")
+    anchor = RunStore(run).verify_spec_snapshot_integrity()
+    if not anchor["ok"] or anchor["snapshot_file_sha256"] != parent["snapshot_sha256"]:
+        raise ValueError("parent_snapshot_changed")
+    raw = json.loads((run / "input/spec-snapshot.json").read_bytes())["source_spec"]
+    raw["project_slug"] = name
+    raw["solution"]["stages"] = [study["proposed_stage"]]
+    raw["origin"] = f"Time refinement from {parent['snapshot_sha256']} receipt {parent['receipt_sha256']}"
+    src = anchor["spec"]["source"]
+    with tempfile.TemporaryDirectory(dir=root, prefix=".time-study-") as tmp:
+        target = Path(init_project(tmp, name, title="Transient internal flow")["project_dir"])
+        for key in ("", "data_"):
+            path = resolve_confined_path(project / src[key + "rel_path"], [project / "inputs"], must_exist=True)
+            if sha256_file(path) != src[key + "sha256"]:
+                raise ValueError("parent_initial_field_changed")
+            item = register_input_file(target, path, category="geometry")
+            if item["sha256"] != src[key + "sha256"]:
+                raise ValueError("changed_during_registration")
+            raw["source"][key + "rel_path"] = item["rel_path"]
+        normalized, _ = normalize_project(raw)
+        if _identity(normalized) != _identity_with_proposal(anchor["spec"], study["proposed_stage"]):
+            raise ValueError("time_study_physics_changed")
+        atomic_write_text(target / "project.json", json.dumps(raw, indent=2, allow_nan=False))
+        target.rename(destination)
+    return init_project_run(destination, decision=raw["origin"], run_id=name)
+
+
+def _identity_with_proposal(spec, proposed):
+    solution = dict(spec["solution"], stages=[dict(proposed)])
+    solution["stages"][0].pop("monitor", None)
+    return _identity(dict(spec, solution=solution))

@@ -215,8 +215,15 @@ def _keys(spec, receipt, check):
             verified.add("far_field_flux_audit")
     if check["verdict"] == _COMPLETE and any(s.get("mode") == "transient" for s in receipt["stages"]):
         verified.update(("solve_transient_dual_time", "transient_conservation_audit"))
-        if any(t.get("transition") == "steady_to_transient" and t.get("before") == "steady"
-               and t.get("after") == obs.get("time") for t in methods.get("stage_transitions", [])):
+        changes = list(methods.get("stage_transitions", []))
+        source = spec.get("source") or {}
+        if (source.get("kind") == "case_data" and source.get("data_sha256")
+                and spec["solution"].get("initialization") == "resume"
+                and "steady_to_transient" in source.get("allowed_transitions", [])):
+            changes.extend(methods.get("restart_transitions", []))
+        if obs.get("time") in ("unsteady-1st-order", "unsteady-2nd-order") and any(
+                t.get("transition") == "steady_to_transient" and t.get("before") == "steady"
+                and t.get("after") == obs["time"] for t in changes):
             verified.add("stage_steady_to_transient")
     if spec.get("schema_version") == 3:
         verified.update(_regional_keys(spec, obs, check))
@@ -292,7 +299,24 @@ def _replay(store, binding, *, delegated=False):
             or host["dimension"] != dim or host["mode"] != "solver"
             or any(host.get(k) != v for k, v in binding.items())):
         raise ValueError("different_host_or_solve")
-    setup = [op["params"] for op in req["compiled_ops"] if op["op_type"] == "configure_flow"]
+    ops = req["compiled_ops"]
+    restart = spec["source"].get("kind") == "case_data"
+    expected = "verify_setup" if restart else "configure_flow"
+    if restart:
+        from omp_platform.tx import compute_preview_sha256
+        frozen = spec["source"]
+        payload = dict(req, layer="solve", run_id=store.run_dir.name, spec_sha256=anchor["spec_sha256"])
+        loads = [op["params"] for op in ops if op["op_type"] == "load_case_data"]
+        if (legacy or len(loads) != 1 or not frozen.get("data_sha256")
+                or spec["solution"].get("initialization") != "resume"
+                or any(loads[0].get(k) != frozen[k] for k in ("sha256", "data_sha256", "dimension"))
+                or any(op["op_type"] in ("initialize", "load_mesh", "load_case") for op in ops)
+                or compute_preview_sha256(payload) != tx["preview_sha256"]):
+            raise ValueError("unverified_restart_import")
+    setup = [op["params"] for op in ops if op["op_type"] in ("configure_flow", "verify_setup")]
+    if (not any(op["op_type"] == expected for op in ops)
+            or restart and setup[0].get("allowed_transitions", []) != frozen.get("allowed_transitions", [])):
+        raise ValueError("frozen_setup_mismatch")
     conditions = {spec["bindings"][role]["zone"]: bc for role, bc in spec["boundaries"].items()}
     from omp_platform.tx.execution_plan import attach_reports
     reports = {}

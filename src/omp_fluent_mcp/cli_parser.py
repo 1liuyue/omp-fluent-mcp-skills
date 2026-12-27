@@ -10,6 +10,13 @@ from omp_platform.verdicts import Verdict
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="omp-fluent", description="OMP Fluent unified CLI (v4.2).")
     sub = parser.add_subparsers(dest="command", required=True)
+    next_time = sub.add_parser("prepare-time-step", help="Freeze a refined or extended sibling, without a grant")
+    next_time.add_argument("parent_run", type=Path)
+    next_time.add_argument("project_slug")
+    next_time.add_argument("--extend-stride", type=int, help="Extend sampling in place of halving the step")
+    time_study = sub.add_parser("time-step-study", help="Replay internal-flow transient levels, coarsest first")
+    time_study.add_argument("runs", type=Path, nargs="+")
+    time_study.add_argument("--extend-stride", type=int, help="Propose a longer schedule sampled every N steps")
     study = sub.add_parser('study', help='Freeze, dispatch or rebuild an isolated design matrix')
     study.add_argument('action', choices=['preview', 'create', 'propose', 'approve', 'run', 'report', 'feedback', 'models', 'diagnose',
                                           'plan-experiments', 'compare-sections', 'endurance'])

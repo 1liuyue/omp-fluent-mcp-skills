@@ -1,0 +1,255 @@
+"""Read-only time refinement study for warm-started, constant-density internal flows."""
+from __future__ import annotations
+
+from copy import deepcopy
+from itertools import combinations
+import math
+import statistics
+
+from ..convergence.transient import compute_time_series_stats, time_reached
+from ..convergence.transient_metrics import port_metrics, port_zones
+from ..verdicts import MECHANICAL_MAX_VERDICT, Verdict
+from .internal_flow import _load
+from .solve_evidence import evidence_check
+from .trn_parser import parse_transient_trn
+
+_COMPLETE = MECHANICAL_MAX_VERDICT.value
+_UNKNOWN = Verdict.UNKNOWN.value
+
+
+def _identity(spec):
+    """Hold the pair of initial fields, physics, controls and monitor fixed across levels."""
+    settings = deepcopy(spec)
+    source = settings["source"]
+    if (source["kind"] != "case_data" or not source.get("data_sha256")
+            or settings["solution"]["initialization"] != "resume"
+            or settings["regime"]["compressible"] or settings["physics"]["energy"]
+            or settings.get("udf") or settings.get("study_point")
+            or len(settings["solution"]["stages"]) != 1):
+        raise ValueError("requires_single_isothermal_restart")
+    for key in ("resource_limits", "figures"):
+        settings.pop(key, None)
+    for key in ("rel_path", "data_rel_path"):
+        source.pop(key, None)
+    stage, = settings["solution"]["stages"]
+    monitor = stage.get("transient_monitor") or {}
+    if (monitor.get("port_statistics") != "flow-and-pressure" or stage.get("boundary_updates")
+            or spec["physics"].get("time_mode") != "transient"
+            or spec["physics"].get("transient_formulation") != "second-order-implicit"
+            or stage.get("transient_formulation", "second-order-implicit") != "second-order-implicit"):
+        raise ValueError("requires_second_order_port_statistics")
+    for key in ("time_step_s", "num_time_steps", "iterations", "batch_time_steps"):
+        stage.pop(key, None)
+    monitor.pop("batch_time_steps", None)
+    return settings
+
+
+def _schedule(cfg, *, refine, turnover, stride):
+    """Propose one new immutable run. Never mutate an active transaction or transfer a grant."""
+    stage = deepcopy(cfg)
+    for k in ("batch_time_steps", "iterations"):
+        stage.pop(k, None)
+    tm = stage["transient_monitor"]
+    batch = cfg.get("batch_time_steps") or tm["batch_time_steps"]
+    dt = cfg["time_step_s"]
+    if refine:
+        stage["time_step_s"] = dt / 2
+        stage["num_time_steps"] *= 2
+        tm["batch_time_steps"] = batch * 2
+    else:
+        if type(stride) is not int or stride <= 0:
+            raise ValueError("positive_integer_sample_stride_required")
+        interval = stride * dt
+        burn_in = max(tm.get("burn_in_time_s", 0.), turnover)
+        window = max(tm.get("min_window_s") or 0., 2 * turnover)
+        first = math.ceil(burn_in / interval)
+        count = max(math.ceil(window / interval) + 3, tm["min_samples"], 8)
+        stage["num_time_steps"] = max(first + count, math.ceil(cfg["num_time_steps"] / stride)) * stride
+        tm.update(batch_time_steps=stride, burn_in_time_s=burn_in, min_window_s=window,
+                  min_samples=max(tm["min_samples"], 8))
+    stage["monitor"] = None
+    return stage
+
+
+def _relative(change, scale):
+    if not math.isfinite(change) or not math.isfinite(scale):
+        raise ValueError("nonfinite_statistic")
+    if scale == 0:
+        return None if change != 0 else 0.
+    answer = abs(change) / scale
+    if not math.isfinite(answer):
+        raise ValueError("nonfinite_relative_statistic")
+    return answer
+
+
+def _sample_stats(stage, cfg, conditions):
+    tm = cfg["transient_monitor"]
+    rows = stage["batches"]
+    if stage["flow_time_start_s"] != 0:
+        raise ValueError("requires_common_zero_time_origin")
+    feeds, _ = port_zones(conditions)
+    inventories = []
+    for row in rows:
+        _, balance = port_metrics(conditions, row["fluxes"])
+        if not balance["direction_ok"]:
+            raise ValueError("reversed_or_closed_port")
+        flow = math.fsum(row["fluxes"][z]["mass_flow_kg_s"] for z in feeds)
+        inventories.append(row["inventory"]["mass_kg"] / flow)
+    turnover = max(inventories)
+    active = [r for r in rows if time_reached(r["flow_time_s"], tm["burn_in_time_s"])]
+    if len(active) < 8:
+        raise ValueError("need_eight_active_samples")
+    times = [r["flow_time_s"] for r in active]
+    span = times[-1] - times[0]
+    keys = port_metrics(conditions, active[0]["fluxes"])[0]
+    stats = {}
+    for key in sorted(keys):
+        item = compute_time_series_stats(active, key)
+        stats[key] = dict(mean=item["time_mean"], rms=item["rms_fluctuation"])
+    return dict(turnover_s=turnover, observed_start_s=times[0], observed_span_s=span,
+                spinup_turnovers=times[0] / turnover, observed_turnovers=span / turnover,
+                active_samples=len(times), metrics=stats,
+                sufficient_duration=time_reached(times[0], turnover) and time_reached(span, 2 * turnover))
+
+
+def _observe(path, *, allow_refinement_only=False):
+    run, store, anchor, receipt, source, job, method = _load(path)
+    spec = anchor["spec"]
+    identity = _identity(spec)
+    cfg, = spec["solution"]["stages"]
+    stage, = receipt["stages"]
+    audit = evidence_check(store, spec)
+    if (allow_refinement_only and audit.get("reason") == "transient_statistics_unverified"
+            and audit["verdict"] == _UNKNOWN and audit["balance"]["overall_verdict"] == _COMPLETE):
+        summary, = audit["stages"]
+        if summary.get("unconverged_steps"):
+            # A rejected active step has no usable statistics. Only suggest a smaller
+            # step from the original initial fields, never extend the failed run.
+            return identity, None, cfg, dict(
+                run_id=run.name, snapshot_sha256=anchor["snapshot_file_sha256"],
+                receipt_sha256=source["receipt_sha256"], unconverged_steps=summary["unconverged_steps"])
+    rejected = audit.get("reason") == "transient_inner_convergence_failed"
+    if audit["verdict"] != _COMPLETE and not (rejected and audit["verdict"] == _UNKNOWN
+                                             and audit["balance"]["overall_verdict"] == _COMPLETE):
+        raise ValueError("unverified_transient_run:" + str(audit.get("reason", audit["verdict"])))
+    summary, = audit["stages"]
+    observed = receipt["methods"]["settings_audit"][-1]
+    if (observed["phase"] != "final_reload" or observed["observed_setup"]["time"] != "unsteady-2nd-order"
+            or any(set(issue) - {"reversed_flow"} for issue in stage["pathology"])
+            or (summary["convergence"] != _COMPLETE and not summary.get("unconverged_steps"))):
+        raise ValueError("unverified_transient_controls_or_pathology")
+    conditions = {spec["bindings"][k]["zone"]: v for k, v in spec["boundaries"].items()}
+    rows = stage["batches"]
+    last, _ = port_metrics(conditions, rows[-1]["fluxes"])
+    reloaded, _ = port_metrics(conditions, receipt["fluxes"])
+    if any(not math.isclose(last[k], v, rel_tol=1e-7, abs_tol=1e-10) for k, v in reloaded.items()):
+        raise ValueError("terminal_port_readback_mismatch")
+    samples = _sample_stats(stage, cfg, conditions)
+    backflow = {z: p["incoming_kg_s"] for z, p in audit["ports"].items()
+                if conditions[z]["kind"] == "pressure-outlet"}
+    steps = [step for row in rows for step in parse_transient_trn(
+        run / row["transcript"], max_iter_per_step=cfg["max_iter_per_step"])["steps"]]
+    counts = [step["inner_iterations"] for step in steps]
+    checks = summary["window"]["metrics"]
+    result = dict(run_id=run.name, job_id=job["job_id"], transaction_id=source["tx_id"],
+                  approval_method=method, snapshot_sha256=anchor["snapshot_file_sha256"],
+                  receipt_sha256=source["receipt_sha256"], time_history_sha256=stage["time_history_sha256"],
+                  cas_sha256=receipt["cas_sha256"], dat_sha256=receipt["dat_sha256"],
+                  time_step_s=cfg["time_step_s"], flow_time_end_s=stage["flow_time_end_s"],
+                  samples_s=[row["flow_time_s"] for row in rows],
+                  steps=len(steps), iterations=sum(counts), max_inner=max(counts),
+                  median_inner=statistics.median(counts), single_iteration_steps=counts.count(1),
+                  max_residuals={k: max(s["last_residuals"][k] for s in steps)
+                                 for k in spec["solution"]["residual_criteria"]},
+                  unconverged_steps=summary.get("unconverged_steps", []), terminal_backflow_kg_s=backflow,
+                  reversal_batches=sum("reversed_flow" in issue for issue in stage["pathology"]),
+                  balance=summary["port_balance"], drift=checks, **samples)
+    return identity, observed, cfg, result
+
+
+def _differences(a, b):
+    if a.keys() != b.keys():
+        raise ValueError("inconsistent_port_metrics")
+    deltas = {}
+    for key, x in a.items():
+        y = b[key]
+        scale = max(abs(x["mean"]), abs(y["mean"]))
+        deltas[key] = dict(mean=_relative(y["mean"] - x["mean"], scale),
+                           rms_over_mean=_relative(y["rms"] - x["rms"], scale),
+                           rms_relative=_relative(y["rms"] - x["rms"], max(x["rms"], y["rms"])))
+    return deltas
+
+
+def _compare(levels):
+    identity, observed, cfg, base = levels[0]
+    tm = cfg["transient_monitor"]
+    tolerance = tm["mean_rel_tol"]
+    if tolerance <= 0 or tm["mean_abs_tol"] != 0:
+        raise ValueError("requires_relative_port_tolerance")
+    rows = []
+    for i, (fixed, readback, policy, row) in enumerate(levels):
+        if fixed != identity or readback != observed:
+            raise ValueError("inconsistent_restart_or_controls")
+        if (not math.isclose(row["time_step_s"] * 2**i, base["time_step_s"], rel_tol=1e-12)
+                or row["steps"] != base["steps"] * 2**i):
+            raise ValueError("expected_successive_halving")
+        if (len(row["samples_s"]) != len(base["samples_s"]) or row["active_samples"] != base["active_samples"]
+                or any(not math.isclose(a, b, rel_tol=1e-10) for a, b in zip(
+                    row["samples_s"], base["samples_s"], strict=True))):
+            raise ValueError("misaligned_physical_samples")
+        rows.append(row)
+    comparisons = []
+    for a, b in combinations(rows, 2):
+        delta = _differences(a["metrics"], b["metrics"])
+        changes = [entry[k] for entry in delta.values() for k in ("mean", "rms_over_mean")]
+        worst = None if None in changes else max(changes)
+        comparisons.append(dict(runs=[a["run_id"], b["run_id"]], differences=delta, max_change=worst,
+                                rms_relative_max=max(entry["rms_relative"] for entry in delta.values()),
+                                within_limit=worst is not None and worst <= tolerance))
+    reasons = []
+    if any(row.get("unconverged_steps") for row in rows):
+        reasons.append("unconverged_inner_steps")
+    if len(rows) < 3:
+        reasons.append("need_three_time_steps")
+    if not all(row["sufficient_duration"] for row in rows):
+        reasons.append("insufficient_turnovers")
+    half_rms = [_relative(v["second_half_rms"] - v["first_half_rms"],
+                          max(abs(v["first_half_mean"]), abs(v["second_half_mean"])))
+                for row in rows for v in row["drift"].values()]
+    rms_relative_stable = all(
+        _relative(v["second_half_rms"] - v["first_half_rms"],
+                  max(v["first_half_rms"], v["second_half_rms"])) <= tolerance
+        for row in rows for v in row["drift"].values())
+    if None in half_rms or max(half_rms) > tolerance:
+        reasons.append("fluctuation_drift")
+    if not all(pair["within_limit"] for pair in comparisons):
+        reasons.append("time_step_sensitivity")
+    return dict(levels=rows, comparisons=comparisons, relative_tolerance=tolerance,
+                source_sha256=identity["source"]["sha256"], data_sha256=identity["source"]["data_sha256"],
+                scope="sampled_means_and_rms_normalized_by_mean",
+                rms_relative_verdict=_UNKNOWN if reasons or not rms_relative_stable or any(
+                    p["rms_relative_max"] > tolerance for p in comparisons) else _COMPLETE,
+                observed=observed, blockers=reasons, verdict=_UNKNOWN if reasons else _COMPLETE)
+
+
+def time_step_study(runs, *, extend_stride=None):
+    """Compare signed port flow and pressure-drop means and RMS on coincident clocks."""
+    if not 1 <= len(runs) <= 3:
+        raise ValueError("expected_one_to_three_runs")
+    levels = [_observe(path, allow_refinement_only=len(runs) == 1) for path in runs]
+    if levels[0][1] is None:
+        if extend_stride is not None:
+            raise ValueError("refine_before_extending_unconverged_run")
+        _, _, cfg, rejected = levels[0]
+        return dict(verdict=_UNKNOWN, blockers=["unconverged_inner_steps"], levels=[rejected],
+                    proposed_stage=_schedule(cfg, refine=True, turnover=None, stride=None))
+    result = _compare(levels)
+    if extend_stride is not None and len(runs) != 1:
+        raise ValueError("extend_one_level_at_a_time")
+    if len(runs) < 3:
+        _, _, cfg, latest = levels[-1]
+        if latest["unconverged_steps"] and extend_stride is not None:
+            raise ValueError("refine_before_extending_unconverged_run")
+        result["proposed_stage"] = _schedule(cfg, refine=extend_stride is None,
+                                             turnover=latest["turnover_s"], stride=extend_stride)
+    return result

@@ -286,6 +286,13 @@ def compile_transaction_plan(
                     for stage in cfg['stages'] for obs in (stage.get('monitor') or {}).get('observables', {}).values()
                     for key in ('role', 'reference_role') if key in obs
                     if obs['field'] in ('pressure_pa', 'speed_m_s')})
+                if any((s.get('transient_monitor') or {}).get('port_statistics') for s in cfg['stages']):
+                    from ..convergence.transient_metrics import port_zones
+                    if physics.get('compressible') or not material.get('density_kg_m3') or material.get('density_law', 'constant') != 'constant':
+                        raise ValueError('constant_density_port_statistics_required')
+                    groups = port_zones(settings['conditions'])
+                    extra = {(zone, 'pressure_pa') for group in groups for zone in group}
+                    settings['extra_reports'] = sorted(extra.union(settings['extra_reports']))
             compile_schedule(spec_ir.extras, ops, expected)
         return CompiledTransactionPlan(spec_ir, patch, ops, expected, evaluate_precheck(spec_ir, {}), areas)
     if {"velocity_m_s", "mass_flow_kg_s"} <= patch.keys():

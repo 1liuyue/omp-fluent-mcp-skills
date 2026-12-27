@@ -10,10 +10,10 @@ from typing import Any
 
 from omp_platform.convergence.transient import (
     TransientSample,
-    TransientStatsWindow,
     check_cfl_budget,
     compute_time_series_stats,
 )
+from omp_platform.convergence import transient_metrics
 from omp_platform.post.trn_parser import parse_transient_trn
 from omp_platform.store import sha256_file, utc_now
 
@@ -97,25 +97,6 @@ def _storage_rate(rows, formulation):
     return result
 
 
-def _extract_scalar_metrics(fluxes: dict[str, Any], measurements: dict[str, Any]) -> dict[str, float]:
-    out: dict[str, float] = {}
-    mass_flows = [
-        float(v["mass_flow_kg_s"])
-        for v in fluxes.values()
-        if isinstance(v, dict) and "mass_flow_kg_s" in v and math.isfinite(float(v["mass_flow_kg_s"]))
-    ]
-    if mass_flows:
-        out["net_mass_flow_kg_s"] = math.fsum(mass_flows)
-    for mname, mval in measurements.items():
-        if isinstance(mval, (int, float)) and not isinstance(mval, bool) and math.isfinite(float(mval)):
-            out[mname] = float(mval)
-        elif isinstance(mval, dict) and "value" in mval:
-            val = mval["value"]
-            if isinstance(val, (int, float)) and not isinstance(val, bool) and math.isfinite(float(val)):
-                out[mname] = float(val)
-    return out
-
-
 def run_transient_stage(
     backend: Any,
     session: Any,
@@ -178,17 +159,8 @@ def run_transient_stage(
     history_path = base_dir / "solve" / "time_history.jsonl"
     history_path.parent.mkdir(parents=True, exist_ok=True)
 
-    window: TransientStatsWindow | None = None
-    if tm:
-        min_samples = int(tm.get("min_samples", 4))
-        min_window_s = float(tm.get("min_window_s") or max(dt * max(1, min_samples - 1), dt))
-        window = TransientStatsWindow(
-            burn_in_time_s=float(tm.get("burn_in_time_s", 0.0)),
-            min_window_s=min_window_s,
-            min_samples=min_samples,
-            mean_rel_tol=float(tm.get("mean_rel_tol", 0.01)),
-            mean_abs_tol=float(tm.get("mean_abs_tol", 1e-6)),
-        )
+    window = transient_metrics.stats_window(tm, dt) if tm else None
+    ports = settings["conditions"] if tm.get("port_statistics") else None
 
     sol = session.settings.solution
     start_time = _read_flow_time(session, {})
@@ -274,7 +246,10 @@ def run_transient_stage(
             meas_vals: dict[str, Any] = {}
             if settings.get("measurements"):
                 meas_vals = evaluate_measurements(session, settings["measurements"])
-            scalar_metrics = _extract_scalar_metrics(fluxes, meas_vals)
+            scalar_metrics = transient_metrics.scalar_metrics(
+                fluxes, meas_vals, ports=ports, required=settings.get("measurements"),
+                conditions=settings.get("conditions"),
+            )
 
             completed_steps += chunk
             remaining -= chunk

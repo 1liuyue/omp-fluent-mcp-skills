@@ -8,6 +8,11 @@ from typing import Any
 from omp_platform.verdicts import MECHANICAL_MAX_VERDICT, Verdict
 
 
+def time_reached(actual: float, target: float) -> bool:
+    """Include a physical-time boundary despite roundoff in an accumulated solver clock."""
+    return actual >= target or math.isclose(actual, target, rel_tol=1e-12)
+
+
 def check_cfl_budget(
     *,
     dt_s: float,
@@ -100,7 +105,7 @@ class TransientStatsWindow:
 
     @staticmethod
     def _time_mean(samples: list[TransientSample], key: str) -> float:
-        if len(samples) == 1:
+        if all(s.metrics[key] == samples[0].metrics[key] for s in samples):
             return samples[0].metrics[key]
         total_t = samples[-1].time_s - samples[0].time_s
         if total_t <= 0:
@@ -111,8 +116,14 @@ class TransientStatsWindow:
             area += 0.5 * (s0.metrics[key] + s1.metrics[key]) * dt
         return area / total_t
 
+    @classmethod
+    def _time_rms(cls, samples, key, mean):
+        squared = [TransientSample(s.time_s, s.inner_converged, {key: (s.metrics[key] - mean) ** 2})
+                   for s in samples]
+        return math.sqrt(cls._time_mean(squared, key))
+
     def evaluate(self) -> dict[str, Any]:
-        active = [s for s in self._samples if s.time_s >= self.burn_in_time_s]
+        active = [s for s in self._samples if time_reached(s.time_s, self.burn_in_time_s)]
         if len(active) < self.min_samples:
             return {
                 "verdict": Verdict.UNKNOWN.value,
@@ -121,7 +132,7 @@ class TransientStatsWindow:
                 "required_samples": self.min_samples,
             }
         span = active[-1].time_s - active[0].time_s
-        if span < self.min_window_s:
+        if not time_reached(span, self.min_window_s):
             return {
                 "verdict": Verdict.UNKNOWN.value,
                 "reason": "insufficient_post_burn_in_time_span",
@@ -137,9 +148,18 @@ class TransientStatsWindow:
                 "first_unconverged_time_s": unconverged[0],
             }
 
-        mid = len(active) // 2
-        first_half = active[: mid + 1]
-        second_half = active[mid:]
+        midpoint = active[0].time_s + span / 2
+        mid = next(i for i, sample in enumerate(active) if sample.time_s >= midpoint)
+        if active[mid].time_s == midpoint:
+            first_half, second_half = active[:mid + 1], active[mid:]
+        else:
+            left, right = active[mid - 1], active[mid]
+            weight = (midpoint - left.time_s) / (right.time_s - left.time_s)
+            split = TransientSample(midpoint, True, {
+                k: (1 - weight) * left.metrics[k] + weight * right.metrics[k]
+                for k in left.metrics.keys() & right.metrics.keys()
+            })
+            first_half, second_half = active[:mid] + [split], [split] + active[mid:]
         keys = sorted({k for s in active for k in s.metrics.keys()})
         if not keys:
             return {
@@ -159,12 +179,14 @@ class TransientStatsWindow:
             m2 = self._time_mean(second_half, key)
             drift = abs(m2 - m1)
             tol = max(self.mean_abs_tol, self.mean_rel_tol * max(abs(m1), abs(m2)))
-            ok = drift <= tol
+            ok = all(map(math.isfinite, (m1, m2, drift, tol))) and drift <= tol
             if not ok:
                 all_ok = False
             checks[key] = {
                 "first_half_mean": m1,
                 "second_half_mean": m2,
+                "first_half_rms": self._time_rms(first_half, key, m1),
+                "second_half_rms": self._time_rms(second_half, key, m2),
                 "abs_drift": drift,
                 "tolerance": tol,
                 "ok": ok,
@@ -205,17 +227,17 @@ def compute_time_series_stats(
             t_raw = item.get("time_s", item.get("flow_time_s"))
             metrics = item.get("metrics") if isinstance(item.get("metrics"), dict) else item
         else:
-            continue
-        if t_raw is None or key not in metrics:
-            continue
+            raise ValueError(f"Invalid time series sample for {key}")
+        if not isinstance(metrics, dict) or key not in metrics:
+            raise ValueError(f"Missing time series sample for {key}")
         v_raw = metrics[key]
-        if isinstance(t_raw, bool) or isinstance(v_raw, bool):
-            continue
+        if type(t_raw) not in (float, int) or type(v_raw) not in (float, int):
+            raise ValueError(f"Invalid time series value for {key}")
         t_val = float(t_raw)
         v_val = float(v_raw)
         if not (math.isfinite(t_val) and math.isfinite(v_val)):
             raise ValueError(f"Non-finite time series sample for {key}")
-        if t_val < float(burn_in_time_s):
+        if not time_reached(t_val, burn_in_time_s):
             continue
         if ts and t_val <= ts[-1]:
             raise ValueError("Time series timestamps must be strictly increasing")
@@ -234,8 +256,11 @@ def compute_time_series_stats(
     y_arr = np.asarray(ys, dtype=np.float64)
     span_s = float(t_arr[-1] - t_arr[0])
     if len(t_arr) == 1 or span_s <= 0.0:
-        time_mean = float(y_arr[0])
-        rms_fluct = 0.0
+        return {"key": key, "sample_count": len(ts), "verdict": Verdict.UNKNOWN.value,
+                "reason": "insufficient_time_series_span"}
+    elif np.all(y_arr == y_arr[0]):
+        # A constant report can pick up a spurious RMS through quadrature roundoff.
+        time_mean, rms_fluct = float(y_arr[0]), 0.0
     else:
         time_mean = float(np.trapezoid(y_arr, t_arr) / span_s) if hasattr(np, "trapezoid") else float(np.trapz(y_arr, t_arr) / span_s)
         dev_sq = (y_arr - time_mean) ** 2

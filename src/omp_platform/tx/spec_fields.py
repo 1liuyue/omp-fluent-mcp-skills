@@ -250,6 +250,7 @@ class TransientMonitorSpec(_Strict):
     max_cfl: float | None = Field(default=None, gt=0.0)
     min_cell_size_m: float | None = Field(default=None, gt=0.0)
     characteristic_velocity_m_s: float | None = Field(default=None, gt=0.0)
+    port_statistics: Literal["flow-and-pressure"] | None = None
     fft_measurement: str | None = Field(default=None, min_length=1)
 
     @model_validator(mode='after')
@@ -279,7 +280,7 @@ class StageBoundaryUpdate(_Strict):
         return self
 
 
-RelaxationField = Literal['k', 'omega', 'epsilon', 'turb-viscosity', 'density', 'temperature',
+RelaxationField = Literal['pressure', 'mom', 'k', 'omega', 'epsilon', 'turb-viscosity', 'density', 'temperature',
                           'explicit_pressure', 'explicit_momentum']
 RelaxationFactor = Annotated[float, Field(gt=0, le=1)]
 

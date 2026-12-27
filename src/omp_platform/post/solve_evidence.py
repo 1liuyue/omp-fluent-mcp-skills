@@ -425,17 +425,25 @@ def audit_run_flux(store: RunStore, spec: dict) -> dict:
         return {'overall_verdict': Verdict.UNKNOWN.value, 'reason': str(exc), 'matrix': []}
 
 
-def _replay_transient_batch(transcript, row, cfg, limits=None, previous_step=None):
+def _replay_transient_batch(transcript, row, cfg, limits=None, previous_step=None, *, rejected=None):
     from ..convergence.criteria import validate_step_residuals
     parsed = parse_transient_trn(transcript, max_iter_per_step=cfg['max_iter_per_step'])
-    if (not parsed['all_steps_converged'] or parsed['fatal_signals'] or parsed['divergence_flags']
+    if rejected is not None:
+        if (row['all_inner_converged'] is not parsed['all_steps_converged']
+                or row['unconverged_steps'] != parsed['unconverged_steps']):
+            raise ValueError('transient_convergence_marker_mismatch')
+        rejected.extend(parsed['unconverged_steps'])
+    if ((rejected is None and not parsed['all_steps_converged']) or parsed['fatal_signals'] or parsed['divergence_flags']
             or parsed['non_finite_row_count'] or parsed['time_step_count'] != row['step_count']
             or parsed['residual_row_count'] != row['inner_iterations']
             or parsed['last_coupled_residuals'] != row['last_residuals']):
         raise ValueError('transient_batch_replay_mismatch')
     dt = cfg['time_step_s']
     for step in parsed['steps']:
-        validate_step_residuals(step, limits)
+        if step['converged']:
+            validate_step_residuals(step, limits)
+        elif not step['last_residuals'] or step['last_residuals'].keys() != limits.keys():
+            raise ValueError('missing_transient_residuals')
         if previous_step is not None and step['step_index'] != previous_step + 1:
             raise ValueError('transient_step_index_mismatch')
         previous_step = step['step_index']
@@ -572,6 +580,7 @@ def evidence_check(store, spec):
                     raise ValueError('transient_history_rows_mismatch')
                 elapsed_steps = 0
                 previous_step = None
+                rejected = []
                 for batch_number, row in enumerate(batches, 1):
                     chunk = row['step_count']
                     limit = cfg.get('batch_time_steps') or cfg.get('transient_monitor', {}).get('batch_time_steps') or cfg['num_time_steps']
@@ -579,16 +588,17 @@ def evidence_check(store, spec):
                             or chunk != min(limit, cfg['num_time_steps'] - elapsed_steps) or row['steps_parsed'] != chunk):
                         raise ValueError('transient_step_count_mismatch')
                     elapsed_steps += chunk
+                    if (row.get('total_steps_completed') != elapsed_steps or row.get('time_step_s') != cfg['time_step_s']
+                            or row.get('remaining_steps') != cfg['num_time_steps'] - elapsed_steps):
+                        raise ValueError('transient_history_clock_mismatch')
                     expected_time = stage['flow_time_start_s'] + elapsed_steps * cfg['time_step_s']
                     if not math.isclose(row['flow_time_s'], expected_time, rel_tol=1e-9, abs_tol=cfg['time_step_s'] * 1e-6):
                         raise ValueError('transient_flow_time_mismatch')
-                    if row['all_inner_converged'] is not True or row['unconverged_steps']:
-                        raise ValueError('transient_inner_convergence_failed')
                     transcript = resolve_confined_path(store.run_dir / row['transcript'], [store.run_dir], must_exist=True)
                     if sha256_file(transcript) != row['transcript_sha256']:
                         raise ValueError('transient_batch_transcript_mismatch')
                     previous_step = _replay_transient_batch(
-                        transcript, row, cfg, spec['solution']['residual_criteria'], previous_step)
+                        transcript, row, cfg, spec['solution']['residual_criteria'], previous_step, rejected=rejected)
                 if (stage['completed'] != sum(b['inner_iterations'] for b in batches)
                         or stage['last'] != batches[-1]['last_residuals']
                         or stage['flow_time_end_s'] != batches[-1]['flow_time_s']
@@ -604,19 +614,19 @@ def evidence_check(store, spec):
                         result.update(verdict=Verdict.FAIL.value, reason='transient_step_imbalance')
                     elif Verdict.UNKNOWN.value in verdicts and result['verdict'] == Verdict.EVIDENCE_COMPLETE.value:
                         result.update(verdict=Verdict.UNKNOWN.value, reason='missing_transient_step_evidence')
-                if cfg.get('transient_monitor', {}).get('max_cfl') is not None:
-                    if (stage.get('cfl_check') or {}).get('verdict') != Verdict.EVIDENCE_COMPLETE.value:
-                        raise ValueError('transient_cfl_budget_not_verified')
-                if elapsed_steps != cfg['num_time_steps'] or stage.get('all_steps_converged') is not True:
+                if elapsed_steps != cfg['num_time_steps'] or stage.get('all_steps_converged') is not (not rejected):
                     raise ValueError('incomplete_transient_stage')
-                monitor = cfg.get('transient_monitor') or {}
-                if monitor and (stage.get('stats_window') or {}).get('verdict') != Verdict.EVIDENCE_COMPLETE.value:
-                    raise ValueError('transient_statistics_unverified')
-                if monitor.get('fft_measurement'):
-                    spectrum = stage.get('spectral_stats') or {}
-                    if (spectrum.get('key') != monitor['fft_measurement']
-                            or not is_finite_number(spectrum.get('dominant_freq_hz')) or spectrum['dominant_freq_hz'] <= 0):
-                        raise ValueError('transient_spectrum_unverified')
+                if rejected:
+                    summary['unconverged_steps'] = rejected
+                if cfg.get('transient_monitor'):
+                    from ..convergence.transient_metrics import replay_statistics
+                    summary.update(replay_statistics(spec, cfg, stage))
+                    if not summary.get('port_balance', {}).get('within_limit', True):
+                        result.update(verdict=Verdict.FAIL.value, reason='transient_sample_imbalance')
+                        summary['convergence'] = Verdict.FAIL.value
+                        continue
+                if rejected:
+                    raise ValueError('transient_inner_convergence_failed')
                 summary['convergence'] = Verdict.EVIDENCE_COMPLETE.value
                 continue
             if not cfg.get('monitor') or not batches:
