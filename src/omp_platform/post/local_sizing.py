@@ -4,6 +4,7 @@ from __future__ import annotations
 from collections import defaultdict
 from itertools import combinations
 import hashlib
+import json
 import math
 from pathlib import Path
 
@@ -17,9 +18,11 @@ from ..project.manager import verify_live_project
 from ..security import resolve_confined_path
 from ..store import RunStore, sha256_file
 from ..tx import compute_preview_sha256
+from ..tx.spec_compiler import _unique_fields
 from ..tx.case_spec_ir import is_finite_number
 from ..verdicts import Verdict
 from .internal_reference import committed
+from .local_geometry import branch_masks, passage
 from .network_grid import _check_native
 
 
@@ -98,15 +101,20 @@ def _regions(delta, axis, radius, width, far):
                 downstream=(distance >= far) & downstream)
 
 
-def _measure(xyz, cells, pairs, ball, axis, width, multiple):
+def _measure(xyz, cells, pairs, ball, axis, width, multiple, branches=None):
     args = axis, ball["radius_m"], width, multiple*ball["radius_m"]
     points = xyz[cells]
     ratios = _equivolume_ratio(points)
-    local = _regions(points.mean(axis=1)-ball["center_m"], *args)
+    centers = points.mean(axis=1)
+    local = _regions(centers-ball["center_m"], *args)
     edges = np.sort(cells[:, list(combinations(range(4), 2))], axis=2)
     unique = np.unique(edges.reshape(-1, 2), axis=0)
     lengths = np.linalg.norm(xyz[unique[:, 1]] - xyz[unique[:, 0]], axis=1)
-    midpoint = _regions(xyz[unique].mean(axis=1)-ball["center_m"], *args)
+    edge_centers = xyz[unique].mean(axis=1)
+    midpoint = _regions(edge_centers-ball["center_m"], *args)
+    if branches:
+        local.update(branch_masks(centers, local["far"], branches))
+        midpoint.update(branch_masks(edge_centers, midpoint["far"], branches))
     rms_edge = np.sqrt(np.mean(np.sum(np.diff(xyz[edges], axis=2)**2, axis=3), axis=1)).ravel()
     adjacent = pairs[local["transition"][pairs].any(axis=1)]
     if not len(adjacent):
@@ -129,14 +137,17 @@ def _partition(rows, expected, cores):
     for name, (kind, count) in expected.items():
         row = rows[name]
         parts = row["partitions"]
-        if (row["kind"] != kind or row["count"] != count or len(parts) != cores
+        if (row["kind"] != kind or type(row["count"]) is not int or row["count"] != count
+                or not isinstance(parts, list) or len(parts) != cores
+                or (kind == "fluid" and 0 in parts)
                 or any(type(n) is not int or n < 0 for n in parts) or sum(parts) != count):
             raise ValueError("inconsistent_native_partition")
 
 
-def _mesh(path, params, grid, native, screen, ball, axis, width):
+def _mesh(path, params, grid, native, screen, ball, geometry, width):
     cfg = params["recipe"]
-    if (grid["components"] != 1 or grid["pyramids"] != 0
+    if (type(grid["components"]) is not int or grid["components"] != 1
+            or type(grid["pyramids"]) is not int or grid["pyramids"] != 0
             or any(type(grid[k]) is not int or grid[k] <= 0 for k in ("tets", "prisms"))
             or not np.allclose(grid["layer_offsets_m"],
                                np.cumsum(cfg["first_height_m"] * cfg["growth"]**np.arange(cfg["layers"])),
@@ -159,9 +170,11 @@ def _mesh(path, params, grid, native, screen, ball, axis, width):
     stacks = topology.measure(xyz, grid["layer_offsets_m"])
     exterior = measure_exterior(xyz, groups, stacks, data)
     cells, pairs = topology.core(xyz)
-    stats = _measure(xyz, cells, pairs, ball, axis, width, screen["far_radius_multiple"])
+    stats = _measure(xyz, cells, pairs, ball, geometry.axis, width, screen["far_radius_multiple"],
+                     geometry.branches)
     quality = grid.get("core_repair", grid["core_quality"])
-    if (quality["target"] != .16 or quality["below_target_after"] != 0
+    if (quality["target"] != .16 or type(quality["below_target_after"]) is not int
+            or quality["below_target_after"] != 0
             or stats["minimum_volume_ratio"] < quality["target"]
             or not math.isclose(stats["minimum_volume_ratio"], quality["min_after"], rel_tol=1.e-9)):
         raise ValueError("unresolved_core_quality")
@@ -191,7 +204,7 @@ def _mesh(path, params, grid, native, screen, ball, axis, width):
                 boundary_sha256=surface, prism_face_sha256=prism, metrics=metrics, requested_cores=cores)
 
 
-def _source(run, preview, folder):
+def _source(run, preview, folder, plan_sha256):
     run = Path(run).resolve(strict=True)
     if run.parent.name != "runs" or not (run/".evidence/state.db").is_file():
         raise ValueError("expected_existing_frozen_run")
@@ -213,6 +226,10 @@ def _source(run, preview, folder):
     params = plan["compiled_ops"][0]["params"]
     spec = anchor["spec"]
     project = run.parent.parent
+    manifest = json.loads((project/"inputs/input_manifest.json").read_bytes(), object_pairs_hook=_unique_fields)
+    if not any(item["category"] == "reference" and item["sha256"] == plan_sha256
+               for item in manifest["entries"]):
+        raise ValueError("plan_not_in_frozen_inputs")
     source = resolve_confined_path(project/spec["source"]["rel_path"], [project/"inputs"], must_exist=True)
     if (spec["source"]["kind"] != "step" or params["recipe"] != spec["mesh"]
             or spec["mesh"]["method"] != "gmsh-hxt-bl-poly" or spec["mesh"]["profile"] != "internal-steady-rans"
@@ -231,9 +248,23 @@ def _compare(base, local, screen):
         return [ext["volume_m3"], *(ext["port_areas"][k]["area_m2"] for k in sorted(ext["port_areas"]))]
     paired = max(abs(b/a-1) for a,b in zip(areas(base), areas(local), strict=True))
     a, b = base["regions"], local["regions"]
+    branches = [k for k in a if k.startswith("branch:")]
+    if a.keys() != b.keys() or bool(branches) != ("min_edges_per_branch" in screen):
+        raise ValueError("unmatched_regional_samples")
+    if branches:
+        for regions in (a, b):
+            for sample in ("edges", "centroids"):
+                counts = [regions[k][sample] for k in branches]
+                if (min(counts) < screen["min_" + sample + "_per_branch"]
+                        or sum(counts) != regions["far"][sample]):
+                    raise ValueError("insufficient_branch_samples")
+    if any(not is_finite_number(v["edge_median_m"]) or v["edge_median_m"] <= 0
+           for regions in (a, b) for v in regions.values()):
+        raise ValueError("invalid_regional_measurement")
+    changes = {k:abs(b[k]["edge_median_m"]/a[k]["edge_median_m"]-1)
+               for k in ("far","upstream","downstream",*branches)}
     ratio = a["ball"]["edge_median_m"]/b["ball"]["edge_median_m"]
     density = b["ball"]["centroids"]/a["ball"]["centroids"]
-    changes = {k:abs(b[k]["edge_median_m"]/a[k]["edge_median_m"]-1) for k in ("far","upstream","downstream")}
     if not (paired <= screen["paired_geometry_tolerance"] and ratio >= screen["min_ball_edge_ratio"]
             and density > screen["centroid_count_ratio_greater_than"] and max(changes.values()) <= screen["max_far_change"]):
         raise ValueError("insufficient_or_nonlocal_refinement")
@@ -242,51 +273,35 @@ def _compare(base, local, screen):
 
 
 def assess_pair(inputs, plan_path, plan_sha256):
-    """Check one fixed cylinder and one interior ball against a pinned regression design."""
+    """Check a round passage or branched plenum against a pinned local sizing plan."""
     plan = committed(plan_path, plan_sha256)
     screen = plan["screen"]
     required = {"min_ball_edge_ratio","centroid_count_ratio_greater_than","far_radius_multiple",
                 "max_far_change","geometry_tolerance","paired_geometry_tolerance","minimum_orthogonal_quality",
                 "maximum_skewness","requested_cores"}
+    if plan["geometry"]["kind"] == "round_plenum":
+        samples = {"min_edges_per_branch","min_centroids_per_branch"}
+        if any(type(screen.get(key)) is not int for key in samples):
+            raise ValueError("branch_sample_limits_required")
+        required.update(samples)
     if (screen.keys() != required or not all(k in plan["controls"] for k in (
             "min_size_m","max_size_m","first_height_m","layers","growth","max_cells","tolerance"))):
         raise ValueError("missing_regression_controls")
-    geo = plan["geometry"]
     if (not all(is_finite_number(v) and v > 0 for v in screen.values())
             or type(screen["requested_cores"]) is not int or screen["far_radius_multiple"] <= 1.5
             or screen["min_ball_edge_ratio"] <= 1 or screen["centroid_count_ratio_greater_than"] < 1
-            or screen["max_far_change"] >= 1 or geo["kind"] != "cylinder"
+            or screen["max_far_change"] >= 1 or plan["solver"] is not False or plan["experiment"] is not False
             or len(plan["local"]) != 1 or plan["role"] != "regression"):
         raise ValueError("invalid_regression_plan")
-    axis = np.asarray(geo["axis_mm"], dtype=float)
-    length = float(np.linalg.norm(axis))
-    if axis.shape != (3,) or not math.isfinite(length) or length <= 0:
-        raise ValueError("invalid_axis")
-    axis /= length
-    radius = geo["radius_mm"]/1000
-    if not radius > 0:
-        raise ValueError("invalid_radius")
     ball = plan["local"][0]
     width = transition_width(ball, plan["controls"]["max_size_m"])
-    displacement = np.array(ball["center_m"]) - np.array(geo["origin_mm"])/1000
-    axial = float(displacement @ axis)
-    clearance = min(axial, length/1000-axial, radius-np.linalg.norm(displacement-axial*axis))
-    if not (width > 0 and clearance > ball["radius_m"]+width):
-        raise ValueError("requires_interior_refinement_ball")
+    geometry = passage(plan, width)
     results, controls = [], []
     for (run, preview, folder), balls in zip(inputs, [[], [ball]], strict=True):
-        params, record, settings = _source(run, preview, folder)
+        params, record, settings = _source(run, preview, folder, plan_sha256)
         cfg = params["recipe"]
-        cad = params["cad"]
-        caps = [v[0] for k,v in cad["roles"].items() if k != cfg["remaining_wall"]]
-        points = np.array(geo["origin_mm"])/1000 + np.arange(2)[:, None]*axis*length/1000
-        volume = math.pi*radius**2*length/1000
-        if (len(caps) != 2 or not math.isclose(cad["volume_m3"], volume, rel_tol=1.e-6)
-                or any(not any(math.dist(f["centroid_m"], point) < 1.e-7
-                               and math.isclose(f["area_m2"], math.pi*radius**2, rel_tol=1.e-6)
-                               and np.allclose(f["outward_normal"], direction, atol=1.e-7) for f in caps)
-                       for point, direction in zip(points, (-axis, axis), strict=True))
-                or cfg["refinements"] != balls or any(cfg[k] != v for k,v in plan["controls"].items())):
+        geometry.verify(params)
+        if cfg["refinements"] != balls or any(cfg[k] != v for k,v in plan["controls"].items()):
             raise ValueError("regression_control_mismatch")
         grid = record["generator"]
         if (len(grid["refinements"]) != len(balls) or balls and
@@ -300,9 +315,15 @@ def assess_pair(inputs, plan_path, plan_sha256):
         receipt = sha256_file(folder/"native.json")
         native = committed(folder/"native.json", receipt)
         _check_native(native, digest)
-        row = _mesh(mesh, params, grid, native, screen, ball, axis, width)
+        row = _mesh(mesh, params, grid, native, screen, ball, geometry, width)
         if not sha256_file(mesh) == digest == record["mesh_sha256"]:
             raise ValueError("mesh_digest_mismatch")
+        if sha256_file(folder/"native.json") != receipt:
+            raise ValueError("native_receipt_changed")
+        if geometry.branches or "msh2_sha256" in record:
+            if record.get("msh2_sha256") != sha256_file(folder/"hybrid.msh2"):
+                raise ValueError("msh2_digest_mismatch")
+            row["msh2_sha256"] = record["msh2_sha256"]
         results.append(dict(row, mesh_sha256=digest, native_sha256=receipt,
                             snapshot_sha256=record["snapshot_sha256"], preview_sha256=record["preview_sha256"],
                             generator=grid))

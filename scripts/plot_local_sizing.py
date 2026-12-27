@@ -20,14 +20,29 @@ else:
 REGIONS = {"ball":"Ball", "transition":"Transition", "upstream":"Upstream", "downstream":"Downstream"}
 
 
-def measurements(data, metric):
+def branch_panels(data):
+    """Print every branch once. Short unambiguous aliases also fit long zone names."""
+    names = sorted(k for k in data["baseline"]["regions"] if k.startswith("branch:"))
+    if set(names) != {k for k in data["refined"]["regions"] if k.startswith("branch:")}:
+        raise ValueError("mismatched_plot_branches")
+    if names:
+        labels = [k.split(":", 1)[1] for k in names]
+        if any(len(s) > 8 or not s.isascii() or not s.isalnum() for s in labels):
+            labels = [f"P{i+1}" for i in range(len(names))]
+        pages = math.ceil(len(names)/5)
+        for i in range(pages):
+            a, b = i*len(names)//pages, (i+1)*len(names)//pages
+            yield dict(zip(names[a:b], labels[a:b], strict=True))
+
+
+def measurements(data, metric, regions=REGIONS):
     key, count, scale = {
         "size": ("edge_median_m","edges",1000),
         "quality": ("min_volume_ratio","centroids",1),
     }[metric]
     for case in ("baseline", "refined"):
         row = data[case]
-        for region in REGIONS:
+        for region in regions:
             values = row["regions"][region]
             value = values[key]*scale
             if (type(values[count]) is not int or values[count] <= 0 or type(values[key]) not in (float,int)
@@ -36,24 +51,33 @@ def measurements(data, metric):
             yield case, region, value, values[count], row["mesh_sha256"]
 
 
-def _plot(folder, data, metric, label, unit):
+def _plot(folder, data, metric, label, unit, *, regions=REGIONS, suffix=""):
     from matplotlib import pyplot as plt
     from matplotlib.ticker import MaxNLocator
 
-    rows = list(measurements(data, metric))
-    name = "local-" + metric
+    rows = list(measurements(data, metric, regions))
+    name = "local-" + metric + suffix
     fig, ax = plt.subplots(figsize=(85/25.4,68/25.4), dpi=600)
     try:
         fig.subplots_adjust(left=.29, right=.953, bottom=.204, top=.842)
-        ax.set_yticks(range(len(REGIONS)), REGIONS.values())
-        ax.set_ylim(len(REGIONS)-.48, -.52)
+        ax.set_yticks(range(len(regions)), regions.values())
+        ax.set_ylim(len(regions)-.48, -.52)
         for series, shift, marker, color, face in (("baseline",-.145,"o","#164765","#164765"),
                                                    ("refined",.145,"s","#AF471D","white")):
             values = [value for case, _, value, _, _ in rows if case == series]
-            ax.plot(values,[i+shift for i in range(len(REGIONS))], linestyle="none", label=series.title(),
+            ax.plot(values,[i+shift for i in range(len(regions))], linestyle="none", label=series.title(),
                     marker=marker, ms=5, markerfacecolor=face, markeredgewidth=1, color=color)
-        ax.set_xlim(0,max(r[2] for r in rows)*1.08)
-        ax.xaxis.set_major_locator(MaxNLocator(5,steps=[1,2,2.5,5,10]))
+        values = [row[2] for row in rows]
+        low, high = min(values), max(values)
+        if suffix and high-low > 1.e-5*high:
+            # Paired point estimates, with small branch-to-branch differences.
+            margin = .09*(high-low)
+            ax.set_xlim(max(0.,low-margin),high+margin)
+            ax.xaxis.set_major_locator(MaxNLocator(4,steps=[1,2,2.5,5,10]))
+            ax.ticklabel_format(axis="x", useOffset=False)
+        else:
+            ax.set_xlim(0, high*1.08)
+            ax.xaxis.set_major_locator(MaxNLocator(5,steps=[1,2,2.5,5,10]))
         ax.set_xlabel(label)
         ax.tick_params(direction="in",width=.65,top=True,length=3)
         ax.tick_params(axis="y",length=0,pad=5)
@@ -83,6 +107,11 @@ def render(inputs, plan, digest, output):
         manifest["figures"] = [
             _plot(folder,data,"size","Median edge length (mm)","mm"),
             _plot(folder,data,"quality","Minimum tetrahedral volume ratio","1")]
+        for i, regions in enumerate(branch_panels(data), 1):
+            for metric, label, unit in [("size","Median edge length (mm)","mm"),
+                                        ("quality","Minimum tetrahedral volume ratio","1")]:
+                entry = _plot(folder, data, metric, label, unit, regions=regions, suffix=f"-ports-{i}")
+                manifest["figures"].append(dict(entry, branch_labels=regions))
         path = folder/"figure_manifest.json"
         path.write_text(json.dumps(manifest,indent=2,allow_nan=False),encoding="utf8")
         if audit_figure_manifest(path)["verdict"] != MECHANICAL_MAX_VERDICT.value:

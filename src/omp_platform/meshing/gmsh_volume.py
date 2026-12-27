@@ -68,8 +68,8 @@ def transition_width(ball, max_size):
 def _sizing(gmsh, cfg, ports):
     m = gmsh.model
     fields = []
-    # Inscribed n-gon area ratio (n/2pi)*sin(2pi/n). Spend at most a quarter
-    # of the tolerance budget on rim discretization; use 8-fold symmetry.
+    # Estimate a multiple of eight for the rim. The inscribed polygon retains
+    # (n/2pi)*sin(2pi/n) of the area. Check actual port areas after meshing.
     n_min = math.pi / math.sqrt(0.75 * cfg['tolerance'])
     segments = cfg.get('rim_segments', 8 * math.ceil(n_min / 8))
     circles = {edge for _, _, rim in ports.values() for edge in rim
@@ -117,6 +117,21 @@ def _sizing(gmsh, cfg, ports):
     return fields
 
 
+def _rim_transition(rim, size, maximum):
+    """Grade dense round lids without extending a thin slot across its long axis."""
+    if len(rim) < 8 or maximum <= 1.5*size:
+        return None
+    center = rim.mean(axis=0)
+    radii = np.linalg.norm(rim-center, axis=1)
+    radius = float(radii.max())
+    if not np.isfinite(radii).all():
+        raise ValueError('invalid_cap_rim')
+    if radii.min() <= 0 or radius > 1.05*radii.min():
+        return None
+    return dict(XCenter=center[0], YCenter=center[1], ZCenter=center[2], Radius=radius,
+                VIn=size, VOut=maximum, Thickness=3*(maximum-size))
+
+
 def _size_caps(m, caps, cfg, fields):
     ids, xyz, _ = m.mesh.getNodes()
     points = np.empty((int(ids.max()) + 1, 3))
@@ -138,6 +153,15 @@ def _size_caps(m, caps, cfg, fields):
         m.mesh.field.setNumber(local, 'IncludeBoundary', 0)
         m.mesh.field.setNumber(local, 'IncludeEmbedded', 0)
         fields.append(local)
+        # Continue the size of a dense circular rim into the HXT volume.
+        # Reconstructed lids are discrete surfaces, so use their actual ring
+        # nodes rather than distances to an OCC surface that no longer exists.
+        ramp = _rim_transition(points[np.unique(lines)], size, cfg['max_size_m'])
+        if ramp is not None:
+            local = m.mesh.field.add('Ball')
+            for key, v in ramp.items():
+                m.mesh.field.setNumber(local, key, v)
+            fields.append(local)
     tag = m.mesh.field.add('Min')
     m.mesh.field.setNumbers(tag, 'FieldsList', fields)
     m.mesh.field.setAsBackgroundMesh(tag)

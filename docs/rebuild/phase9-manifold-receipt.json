@@ -1,0 +1,790 @@
+{
+  "status": "compared",
+  "scope": "local_sizing_regression",
+  "physical_verdict": "UNKNOWN",
+  "plan_sha256": "9da3600b00127bba2fdf9b0a78b7c01dba01075df4c33ad8a9948f2552bf7fd1",
+  "step_sha256": "466d47d3646dec1be2ebd7cae9b0cfa885d501b6573fde07fff6d05dae960c58",
+  "baseline": {
+    "regions": {
+      "ball": {
+        "centroids": 1325,
+        "edges": 1522,
+        "edge_median_m": 0.004333929448206885,
+        "min_volume_ratio": 0.17686846284894134
+      },
+      "transition": {
+        "centroids": 1874,
+        "edges": 2164,
+        "edge_median_m": 0.004363426093038654,
+        "min_volume_ratio": 0.17279663091073375
+      },
+      "outside": {
+        "centroids": 24463,
+        "edges": 33503,
+        "edge_median_m": 0.0028217426024564076,
+        "min_volume_ratio": 0.1604702843158341
+      },
+      "far": {
+        "centroids": 13247,
+        "edges": 18060,
+        "edge_median_m": 0.0015816270845423358,
+        "min_volume_ratio": 0.1630989595591635
+      },
+      "upstream": {
+        "centroids": 6597,
+        "edges": 9007,
+        "edge_median_m": 0.0015830507538695318,
+        "min_volume_ratio": 0.16390223078556182
+      },
+      "downstream": {
+        "centroids": 6650,
+        "edges": 9053,
+        "edge_median_m": 0.0015806677277911748,
+        "min_volume_ratio": 0.1630989595591635
+      },
+      "branch:feed0": {
+        "centroids": 3276,
+        "edges": 4479,
+        "edge_median_m": 0.0015752423843426672,
+        "min_volume_ratio": 0.16390223078556182
+      },
+      "branch:feed1": {
+        "centroids": 3321,
+        "edges": 4528,
+        "edge_median_m": 0.0015876373385046503,
+        "min_volume_ratio": 0.18436600874194897
+      },
+      "branch:exit0": {
+        "centroids": 3325,
+        "edges": 4534,
+        "edge_median_m": 0.0015821909946498462,
+        "min_volume_ratio": 0.1630989595591635
+      },
+      "branch:exit1": {
+        "centroids": 3325,
+        "edges": 4519,
+        "edge_median_m": 0.0015793787676887134,
+        "min_volume_ratio": 0.18394759363979707
+      }
+    },
+    "minimum_volume_ratio": 0.1604702843158341,
+    "max_transition_neighbour_rms_edge_ratio": 1.3830801480647033,
+    "cell_count": 54922,
+    "exterior": {
+      "volume_m3": 0.00010916526073092152,
+      "port_areas": {
+        "feed0": {
+          "area_m2": 0.00015330577573942458,
+          "relative_error": 0.0041072647564494025
+        },
+        "feed1": {
+          "area_m2": 0.0001533057757394249,
+          "relative_error": 0.004107264756447293
+        },
+        "exit0": {
+          "area_m2": 0.00015330577573942567,
+          "relative_error": 0.004107264756441298
+        },
+        "exit1": {
+          "area_m2": 0.00015330577573942534,
+          "relative_error": 0.004107264756443407
+        }
+      },
+      "wall_faces": 5452,
+      "prism_columns": {
+        "wall_triangles": 5452,
+        "traced_columns": 5452,
+        "traced_prisms": 27260,
+        "coverage": 1.0,
+        "layers": 5,
+        "first_height_m": {
+          "min": 4.3327002120692016e-05,
+          "p05": 4.9966141064056475e-05,
+          "median": 5.985133387661659e-05,
+          "p95": 5.9961298552191525e-05,
+          "max": 6.000000000005018e-05
+        },
+        "total_depth_m": {
+          "min": 0.00032242221898127116,
+          "p05": 0.0003718280353422161,
+          "median": 0.00044538968617620226,
+          "p95": 0.0004462079993060184,
+          "max": 0.00044649600000006934
+        },
+        "measured_to_nominal": {
+          "min": 0.7221167020110034,
+          "p05": 0.8327308124255941,
+          "median": 0.9975222312769094,
+          "p95": 0.9993744764764927,
+          "max": 1.0000000000012517
+        },
+        "growth": {
+          "min": 1.199999999996934,
+          "p05": 1.1999999999991473,
+          "median": 1.1999999999999988,
+          "p95": 1.2000000000008495,
+          "max": 1.2000000000025617
+        },
+        "definition": "cap_centroid_increment_projected_on_base_wall_normal"
+      }
+    },
+    "max_geometry_error": 0.004914612872724766,
+    "boundary_sha256": {
+      "walls": "d664912b54f0331cee054ae19e5f8393d78b82c23833165b6ac42a282c9923a4",
+      "feed0": "a938c197dd27573b328245b915ad39be6f8b09648c29010d465709952a970342",
+      "feed1": "70fa5aba7224a6c25921cc9ec8e8e8abd49fea527435bfc390ddcda601196222",
+      "exit0": "1c9b00f936a8be5c7dfa9becce5e83a0654cb27b27d6e1ffaa9d38e5193d902d",
+      "exit1": "b1fea5f398027547232ee226c9b14ff823b71d7f63da417b6431eb4afa8f3f5f"
+    },
+    "prism_face_sha256": {
+      "3": "733c132407ef9d150befd68773779893e3185fd7a9602aca14005d6865ae525d",
+      "4": "9286687cf0c2d31df44672118021fd9c2ee771135a56dd0354035f16e6580f83"
+    },
+    "metrics": {
+      "min_orthogonal_quality": 0.1604702843158338,
+      "max_aspect_ratio": 104.318801867071,
+      "max_skewness": 0.805913781141355,
+      "min_cell_volume": 1.892867e-11
+    },
+    "requested_cores": 4,
+    "msh2_sha256": "44fbd0dd8404fd91d95964fbd91024bfe9b336da4d6856f3001b4fda3e143f69",
+    "mesh_sha256": "555b2e99ea218ec4547e994090f19637d0354c75fc8f2363dbe148c1a709cf71",
+    "native_sha256": "b5810e7002fd4679bd124d8835de97e183fae7abe64902f2d0414e5f2933d258",
+    "snapshot_sha256": "19783292a43574b853e2d5646f834fcbebcbafb3c454965eb5e0fd7072b6bf45",
+    "preview_sha256": "ae191cd55dc4a724d345a265c8c5d8597e7171d21724cd8977a52ede4203801a",
+    "generator": {
+      "components": 1,
+      "physical_groups": {
+        "wall": [
+          1,
+          2,
+          3,
+          4,
+          5,
+          6,
+          7
+        ],
+        "feed0": [
+          154,
+          163
+        ],
+        "feed1": [
+          132,
+          162
+        ],
+        "exit0": [
+          80,
+          160
+        ],
+        "exit1": [
+          102,
+          161
+        ]
+      },
+      "refinements": [],
+      "cap_sizes_m": [
+        0.0010284382600484205,
+        0.001028438260048421,
+        0.0010285343403839112,
+        0.0010285430187920153
+      ],
+      "core_quality": {
+        "min_before": 0.1030617193186374,
+        "min_after": 0.16047028431583538,
+        "moves": 12,
+        "target": 0.16,
+        "below_target_before": 16,
+        "below_target_after": 0,
+        "worst_center_m": [
+          6.0331592993545004e-05,
+          0.034240710249866906,
+          0.029078578313192674
+        ],
+        "worst_locked_nodes": 0,
+        "move_limit_reached": false
+      },
+      "version": "5.0.0",
+      "layer_offsets_m": [
+        6e-05,
+        0.000132,
+        0.0002184,
+        0.00032208,
+        0.000446496
+      ],
+      "tets": 27662,
+      "prisms": 27260,
+      "pyramids": 0
+    }
+  },
+  "refined": {
+    "regions": {
+      "ball": {
+        "centroids": 10030,
+        "edges": 11634,
+        "edge_median_m": 0.002169992500392584,
+        "min_volume_ratio": 0.16220631044060024
+      },
+      "transition": {
+        "centroids": 4784,
+        "edges": 5552,
+        "edge_median_m": 0.0029777559202077315,
+        "min_volume_ratio": 0.1607951121968148
+      },
+      "outside": {
+        "centroids": 24552,
+        "edges": 33589,
+        "edge_median_m": 0.002829305659801733,
+        "min_volume_ratio": 0.1630989595591635
+      },
+      "far": {
+        "centroids": 13240,
+        "edges": 18052,
+        "edge_median_m": 0.0015820490925944107,
+        "min_volume_ratio": 0.1630989595591635
+      },
+      "upstream": {
+        "centroids": 6597,
+        "edges": 9007,
+        "edge_median_m": 0.0015830507538695318,
+        "min_volume_ratio": 0.16390223078556182
+      },
+      "downstream": {
+        "centroids": 6643,
+        "edges": 9045,
+        "edge_median_m": 0.001581571748187469,
+        "min_volume_ratio": 0.1630989595591635
+      },
+      "branch:feed0": {
+        "centroids": 3276,
+        "edges": 4479,
+        "edge_median_m": 0.0015752423843426672,
+        "min_volume_ratio": 0.16390223078556182
+      },
+      "branch:feed1": {
+        "centroids": 3321,
+        "edges": 4528,
+        "edge_median_m": 0.0015876373385046503,
+        "min_volume_ratio": 0.18436600874194897
+      },
+      "branch:exit0": {
+        "centroids": 3326,
+        "edges": 4535,
+        "edge_median_m": 0.001582337441533933,
+        "min_volume_ratio": 0.1630989595591635
+      },
+      "branch:exit1": {
+        "centroids": 3317,
+        "edges": 4510,
+        "edge_median_m": 0.0015806847987175812,
+        "min_volume_ratio": 0.18394759363979707
+      }
+    },
+    "minimum_volume_ratio": 0.1607951121968148,
+    "max_transition_neighbour_rms_edge_ratio": 1.7000301622151246,
+    "cell_count": 66626,
+    "exterior": {
+      "volume_m3": 0.00010916526073092168,
+      "port_areas": {
+        "feed0": {
+          "area_m2": 0.00015330577573942458,
+          "relative_error": 0.0041072647564494025
+        },
+        "feed1": {
+          "area_m2": 0.0001533057757394249,
+          "relative_error": 0.004107264756447293
+        },
+        "exit0": {
+          "area_m2": 0.00015330577573942567,
+          "relative_error": 0.004107264756441298
+        },
+        "exit1": {
+          "area_m2": 0.00015330577573942534,
+          "relative_error": 0.004107264756443407
+        }
+      },
+      "wall_faces": 5452,
+      "prism_columns": {
+        "wall_triangles": 5452,
+        "traced_columns": 5452,
+        "traced_prisms": 27260,
+        "coverage": 1.0,
+        "layers": 5,
+        "first_height_m": {
+          "min": 4.3327002120692016e-05,
+          "p05": 4.9966141064056475e-05,
+          "median": 5.985133387661659e-05,
+          "p95": 5.9961298552191525e-05,
+          "max": 6.000000000005018e-05
+        },
+        "total_depth_m": {
+          "min": 0.00032242221898127116,
+          "p05": 0.0003718280353422161,
+          "median": 0.00044538968617620226,
+          "p95": 0.0004462079993060184,
+          "max": 0.00044649600000006934
+        },
+        "measured_to_nominal": {
+          "min": 0.7221167020110034,
+          "p05": 0.8327308124255941,
+          "median": 0.9975222312769094,
+          "p95": 0.9993744764764927,
+          "max": 1.0000000000012517
+        },
+        "growth": {
+          "min": 1.199999999996934,
+          "p05": 1.1999999999991473,
+          "median": 1.1999999999999988,
+          "p95": 1.2000000000008495,
+          "max": 1.2000000000025617
+        },
+        "definition": "cap_centroid_increment_projected_on_base_wall_normal"
+      }
+    },
+    "max_geometry_error": 0.004914612872723212,
+    "boundary_sha256": {
+      "walls": "d664912b54f0331cee054ae19e5f8393d78b82c23833165b6ac42a282c9923a4",
+      "feed0": "a938c197dd27573b328245b915ad39be6f8b09648c29010d465709952a970342",
+      "feed1": "70fa5aba7224a6c25921cc9ec8e8e8abd49fea527435bfc390ddcda601196222",
+      "exit0": "1c9b00f936a8be5c7dfa9becce5e83a0654cb27b27d6e1ffaa9d38e5193d902d",
+      "exit1": "b1fea5f398027547232ee226c9b14ff823b71d7f63da417b6431eb4afa8f3f5f"
+    },
+    "prism_face_sha256": {
+      "3": "733c132407ef9d150befd68773779893e3185fd7a9602aca14005d6865ae525d",
+      "4": "9286687cf0c2d31df44672118021fd9c2ee771135a56dd0354035f16e6580f83"
+    },
+    "metrics": {
+      "min_orthogonal_quality": 0.160795112196815,
+      "max_aspect_ratio": 104.318801867071,
+      "max_skewness": 0.8154970509390588,
+      "min_cell_volume": 1.892867e-11
+    },
+    "requested_cores": 4,
+    "msh2_sha256": "2a7de7e933da90378bc25ab414202d48115b79e7f6e1c16a810f453ffef13a3e",
+    "mesh_sha256": "3c19210f9a067bfd274a94f6d583be1770766b4e6b4ca820561337fe3865cb99",
+    "native_sha256": "7fab45f8533654d71a2229976fc6eee09c9bf6d8e374a23f655355934ac89cbc",
+    "snapshot_sha256": "cb56dc8c17fa847dceb35680fd560fba99d3a580750da5745104dd28531b7a3f",
+    "preview_sha256": "8c6d84a7d02c6e608c1c759641f6079c9cd33e5dae13aa5b2cc0ba47827fb8d7",
+    "generator": {
+      "components": 1,
+      "physical_groups": {
+        "wall": [
+          1,
+          2,
+          3,
+          4,
+          5,
+          6,
+          7
+        ],
+        "feed0": [
+          154,
+          163
+        ],
+        "feed1": [
+          132,
+          162
+        ],
+        "exit0": [
+          80,
+          160
+        ],
+        "exit1": [
+          102,
+          161
+        ]
+      },
+      "refinements": [
+        {
+          "center_m": [
+            0.01,
+            0.02,
+            0.02
+          ],
+          "radius_m": 0.013,
+          "size_m": 0.0015,
+          "nodes": 1621,
+          "transition_m": 0.0045000000000000005
+        }
+      ],
+      "cap_sizes_m": [
+        0.0010284382600484205,
+        0.001028438260048421,
+        0.0010285343403839112,
+        0.0010285430187920153
+      ],
+      "core_quality": {
+        "min_before": 0.0786722755517405,
+        "min_after": 0.1607951121968187,
+        "moves": 20,
+        "target": 0.16,
+        "below_target_before": 27,
+        "below_target_after": 0,
+        "worst_center_m": [
+          0.0007087471687178552,
+          0.024582448133643485,
+          0.009568462750006359
+        ],
+        "worst_locked_nodes": 0,
+        "move_limit_reached": false
+      },
+      "version": "5.0.0",
+      "layer_offsets_m": [
+        6e-05,
+        0.000132,
+        0.0002184,
+        0.00032208,
+        0.000446496
+      ],
+      "tets": 39366,
+      "prisms": 27260,
+      "pyramids": 0
+    }
+  },
+  "comparison": {
+    "max_paired_geometry_change": 1.5543122344752192e-15,
+    "ball_edge_ratio": 1.9972094131306042,
+    "ball_centroid_count_ratio": 7.569811320754717,
+    "far_median_changes": {
+      "far": 0.0002668189336154647,
+      "upstream": 0.0,
+      "downstream": 0.0005719231059126972,
+      "branch:feed0": 0.0,
+      "branch:feed1": 0.0,
+      "branch:exit0": 9.255954848819137e-05,
+      "branch:exit1": 0.0008269270523240113
+    }
+  },
+  "solver": false,
+  "experiment": false,
+  "profile": "internal-steady-rans",
+  "proof": {
+    "audit": "EVIDENCE-COMPLETE",
+    "manifest_sha256": "edd1d6e41c9004aa81f49237af7219aa01a7f298ab5f7cb2f54c635042b17477",
+    "measurements": {
+      "local-size": 8,
+      "local-quality": 8,
+      "local-size-ports-1": 8,
+      "local-quality-ports-1": 8
+    },
+    "review_pdf_sha256": "50edda4fe0c23986f1413778f67b02163cb9d788b286ee95ae2f36a720849995",
+    "paired_sha256": "0e82f533c339d8397605d59a0c718aee88e24403d1c4eef77aaa11eddedf9f6c",
+    "step_sha256": "466d47d3646dec1be2ebd7cae9b0cfa885d501b6573fde07fff6d05dae960c58"
+  },
+  "negative": {
+    "plan_sha256": "9da3600b00127bba2fdf9b0a78b7c01dba01075df4c33ad8a9948f2552bf7fd1",
+    "paired_sha256": "0e82f533c339d8397605d59a0c718aee88e24403d1c4eef77aaa11eddedf9f6c",
+    "paired_repeat": true,
+    "straight_repeat": true,
+    "rejected": {
+      "wrong_pin": "reference_commitment_mismatch",
+      "unregistered_plan": "plan_not_in_frozen_inputs",
+      "swapped_runs": "regression_control_mismatch",
+      "missing_port": "unmatched_zones",
+      "wrong_partition": "inconsistent_native_partition",
+      "mislabelled_port": "inconsistent_native_partition",
+      "missing_quality": "unqualified_native_grid",
+      "poor_quality": "unqualified_native_grid",
+      "wrong_prism_count": "unexpected_mesh_counts",
+      "false_quality": "unresolved_core_quality",
+      "wrong_preview": "unbound_mesh_preview",
+      "missing_msh2": "msh2_digest_mismatch",
+      "hybrid.msh2": "msh2_digest_mismatch",
+      "hybrid.msh": "unqualified_native_grid"
+    }
+  },
+  "offline_rejected": {
+    "baseline-first": {
+      "generator_sha256": "9ad663a9415ddf10b357444d4b97caf5f768838c43c6f68ab8356e93fc52ff2a",
+      "mesh_sha256": "09e1fd697480359c74d6b1ad3bac0a4e76408586435be5b90977c71a7e77dc89",
+      "attempted_native_check": false,
+      "core_quality": {
+        "min_before": 0.02009857086898438,
+        "min_after": 0.02009857086898438,
+        "moves": 7,
+        "target": 0.16,
+        "below_target_before": 782,
+        "below_target_after": 774,
+        "worst_center_m": [
+          0.022372489288261865,
+          0.07038609881470556,
+          0.05307316668156023
+        ],
+        "worst_locked_nodes": 4,
+        "move_limit_reached": false
+      },
+      "core_repair": {
+        "swaps": 27,
+        "inserted": 30,
+        "cell_delta": 178,
+        "min_after": 0.02009857086898438,
+        "below_target_after": 613,
+        "target": 0.16
+      }
+    },
+    "baseline-distance": {
+      "generator_sha256": "8a5cb55cc97b1c1500d5fed1175c6ba5baec9e6e2bd6a43842f3c8357e219ded",
+      "mesh_sha256": "0357b65ce5582053cfa69fc95aeb27023e7649485f6efc53adb7cfffee5e7a04",
+      "attempted_native_check": false,
+      "core_quality": {
+        "min_before": 0.016576837359774846,
+        "min_after": 0.016576837359774846,
+        "moves": 6,
+        "target": 0.16,
+        "below_target_before": 613,
+        "below_target_after": 604,
+        "worst_center_m": [
+          -0.00013517393803790954,
+          -0.018451224703083455,
+          -0.02595675665340068
+        ],
+        "worst_locked_nodes": 3,
+        "move_limit_reached": false
+      },
+      "core_repair": {
+        "swaps": 20,
+        "inserted": 29,
+        "cell_delta": 179,
+        "min_after": 0.01657683735977485,
+        "below_target_after": 465,
+        "target": 0.16
+      }
+    },
+    "local-first": {
+      "generator_sha256": "e8199597dfadbd2f8f7a8896261806a63ba36bd649ef90e6edf1074c03675a3e",
+      "mesh_sha256": "228aca47b27d41e67e13a4d4650c0ae61ad6e7744dc63a74b53131f7cad5710b",
+      "attempted_native_check": false,
+      "core_quality": {
+        "min_before": 0.016576837359774846,
+        "min_after": 0.016576837359774846,
+        "moves": 13,
+        "target": 0.16,
+        "below_target_before": 624,
+        "below_target_after": 604,
+        "worst_center_m": [
+          -0.00013517393803790954,
+          -0.018451224703083455,
+          -0.02595675665340068
+        ],
+        "worst_locked_nodes": 3,
+        "move_limit_reached": false
+      },
+      "core_repair": {
+        "swaps": 22,
+        "inserted": 46,
+        "cell_delta": 295,
+        "min_after": 0.01657683735977485,
+        "below_target_after": 414,
+        "target": 0.16
+      }
+    },
+    "local-distance": {
+      "generator_sha256": "e8199597dfadbd2f8f7a8896261806a63ba36bd649ef90e6edf1074c03675a3e",
+      "mesh_sha256": "228aca47b27d41e67e13a4d4650c0ae61ad6e7744dc63a74b53131f7cad5710b",
+      "attempted_native_check": false,
+      "core_quality": {
+        "min_before": 0.016576837359774846,
+        "min_after": 0.016576837359774846,
+        "moves": 13,
+        "target": 0.16,
+        "below_target_before": 624,
+        "below_target_after": 604,
+        "worst_center_m": [
+          -0.00013517393803790954,
+          -0.018451224703083455,
+          -0.02595675665340068
+        ],
+        "worst_locked_nodes": 3,
+        "move_limit_reached": false
+      },
+      "core_repair": {
+        "swaps": 22,
+        "inserted": 46,
+        "cell_delta": 295,
+        "min_after": 0.01657683735977485,
+        "below_target_after": 414,
+        "target": 0.16
+      }
+    }
+  },
+  "native_inventory": {
+    "baseline": {
+      "bounds_m": [
+        [
+          -0.02326633,
+          -0.02855067,
+          -0.03188401
+        ],
+        [
+          0.04326633,
+          0.07188401,
+          0.06855067
+        ]
+      ],
+      "total_volume_m3": 0.0001091653,
+      "cells": {
+        "passage": {
+          "count": 54922,
+          "partitions": [
+            13650,
+            13814,
+            13733,
+            13725
+          ],
+          "kind": "fluid"
+        }
+      },
+      "faces": {
+        "interior": {
+          "count": 119786,
+          "partitions": [
+            29585,
+            30875,
+            29794,
+            29532
+          ],
+          "kind": "interior"
+        },
+        "walls": {
+          "count": 5452,
+          "partitions": [
+            1327,
+            1323,
+            1458,
+            1344
+          ],
+          "kind": "wall"
+        },
+        "feed0": {
+          "count": 486,
+          "partitions": [
+            0,
+            0,
+            0,
+            486
+          ],
+          "kind": "velocity-inlet"
+        },
+        "feed1": {
+          "count": 486,
+          "partitions": [
+            0,
+            0,
+            0,
+            486
+          ],
+          "kind": "velocity-inlet"
+        },
+        "exit0": {
+          "count": 480,
+          "partitions": [
+            480,
+            0,
+            0,
+            0
+          ],
+          "kind": "pressure-outlet"
+        },
+        "exit1": {
+          "count": 472,
+          "partitions": [
+            472,
+            0,
+            0,
+            0
+          ],
+          "kind": "pressure-outlet"
+        }
+      }
+    },
+    "refined": {
+      "bounds_m": [
+        [
+          -0.02326633,
+          -0.02855067,
+          -0.03188401
+        ],
+        [
+          0.04326633,
+          0.07188401,
+          0.06855067
+        ]
+      ],
+      "total_volume_m3": 0.0001091653,
+      "cells": {
+        "passage": {
+          "count": 66626,
+          "partitions": [
+            16299,
+            17055,
+            16817,
+            16455
+          ],
+          "kind": "fluid"
+        }
+      },
+      "faces": {
+        "interior": {
+          "count": 143194,
+          "partitions": [
+            35602,
+            36665,
+            35411,
+            35516
+          ],
+          "kind": "interior"
+        },
+        "walls": {
+          "count": 5452,
+          "partitions": [
+            1618,
+            926,
+            1224,
+            1684
+          ],
+          "kind": "wall"
+        },
+        "feed0": {
+          "count": 486,
+          "partitions": [
+            486,
+            0,
+            0,
+            0
+          ],
+          "kind": "velocity-inlet"
+        },
+        "feed1": {
+          "count": 486,
+          "partitions": [
+            486,
+            0,
+            0,
+            0
+          ],
+          "kind": "velocity-inlet"
+        },
+        "exit0": {
+          "count": 480,
+          "partitions": [
+            0,
+            0,
+            0,
+            480
+          ],
+          "kind": "pressure-outlet"
+        },
+        "exit1": {
+          "count": 472,
+          "partitions": [
+            0,
+            0,
+            0,
+            472
+          ],
+          "kind": "pressure-outlet"
+        }
+      }
+    }
+  },
+  "suite_a_sha256": "937dbccd8358cd57b01b12e2d70d9d453b4db4f5dc62b3021dc84d753b2975e3"
+}
