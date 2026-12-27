@@ -1,0 +1,26 @@
+{
+  "source_url": "https://doi.pangaea.de/10.1594/PANGAEA.982597?format=html",
+  "doi": "10.1594/PANGAEA.982597",
+  "paper": "https://doi.org/10.1103/9g5s-68c3",
+  "attribution": "Li, Zamani Asl, Baeuerlein, Avila, Xu, Avila (2025), PANGAEA",
+  "configuration": "Water, square inlet channels and one rectangular discharge. Two streams merge. No outlet flow split is observable.",
+  "partition": {
+    "input": "Fig2.zip inlet PIV only. Exclude input stations from evaluation, including other components.",
+    "evaluation": "Downstream PIV only in Fig4.zip and Fig5.zip once operating points and axis conventions are matched.",
+    "exclude": "DNS, scalar fluorescence and derived non-independent records."
+  },
+  "gaps": [
+    "inlet_3d_profile_and_development",
+    "outlet_condition",
+    "coordinate_and_station_map",
+    "piv_component_uncertainty",
+    "experimental_rows_only",
+    "absolute_tolerances",
+    "independent_reference_seal"
+  ],
+  "license": "CC BY 4.0",
+  "scope": "catalogue screening only",
+  "registration": "candidate",
+  "experimental_reference_sha256": null,
+  "measurement_values_included": false
+}

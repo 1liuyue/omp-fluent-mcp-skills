@@ -1,0 +1,25 @@
+{
+  "source_url": "https://data.mendeley.com/datasets/tswmf437jy/2",
+  "doi": "10.17632/tswmf437jy.2",
+  "paper": "https://doi.org/10.1016/j.nucengdes.2024.112938",
+  "attribution": "Orosz, Kacz, Aszódi, Magyar (2023), Mendeley Data, V2",
+  "configuration": "PIROUETTE isothermal PIV, seven rods, V3. Other grid variants and measurement planes share a facility.",
+  "partition": {
+    "geometry": "V3 fluid domain only. Do not substitute another spacer variant.",
+    "input": "Inlet conditions to be verified against the experimental protocol.",
+    "evaluation": "Eligible downstream PIV velocity components only after mapping and pointwise uncertainty checks."
+  },
+  "gaps": [
+    "inlet_turbulence_profile_and_scales",
+    "bulk_velocity_definition",
+    "piv_uncertainty_and_visibility_mask",
+    "station_and_coordinate_map",
+    "absolute_tolerances",
+    "independent_reference_seal"
+  ],
+  "license": "CC BY 4.0",
+  "scope": "catalogue screening only",
+  "registration": "candidate",
+  "experimental_reference_sha256": null,
+  "measurement_values_included": false
+}

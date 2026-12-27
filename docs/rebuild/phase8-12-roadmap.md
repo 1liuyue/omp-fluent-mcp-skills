@@ -46,7 +46,7 @@
 
 |项目|预登记目标|当前证据与缺口|
 |---|---|---|
-|陌生输入|至少 6 案、3 族、3 组同构型独立实验|候选 5 族，冻结 0 案，已对照 0 案、0 族、0 组。首轮比例未定义|
+|陌生输入|至少 6 案、3 族、3 组同构型独立实验|候选 7 族，冻结 0 案，已对照 0 案、0 族、0 组。首轮比例未定义|
 |空间离散|每案至少 3 档，主要工程量变化不超过 2%|B、C 各三档网格和终值均已复查。20 项流动 GCI 均缺少前置证据。须先控制初场、迭代、采样和时间步误差|
 |壁面分辨率|首层厚度、总厚度、增长率、覆盖率及 y⁺ 联合核验|六档导出网格棱柱柱列完整，均已核对壁面 y⁺。C 中档建议保持 14 层，其他五档因未收敛拒绝给出调整方案|
 |稳态与转换|先诊断守恒、局部回流和稳态振荡，再审瞬态接续|B 短窗存在局部回流警告。[三维稳态网格对照](phase8-steady-grid.md)单列迭代稳定性和 y⁺，不能代替瞬态统计|
@@ -64,7 +64,7 @@
 
 ### 候选资料
 
-保管人按原件计算摘要，公开清单只含工况信息。每个实验组有独立的来源编号，测量文件、实验室、重复测点和雷诺数档均不能自动增加独立几何族数量。
+公开清单仅提供实验来源、测量定义和核验状态。协议摘要按公开协议文件计算。评分文件由保管人另行封存。每个实验组有独立的来源编号，测量文件、实验室、重复测点和雷诺数档均不能自动增加独立几何族数量。
 
 - [后向台阶](https://tmbwg.github.io/turbmodels/backstep_val.html)优先核对 0° 顶壁工况。原表与整理表交叉核验了 20 个底壁有符号摩擦系数测点及逐点误差定义。需锁定有限宽度、侧壁与入口条件。[SSTm 页面](https://tmbwg.github.io/turbmodels/backstep_val_sst.html)给出数值基准设置，不能当成实测入口条件。
 - [弱曲率矩形弯道与直方管](https://tmbwg.github.io/turbmodels/bradshaw.html)分别保留 F-0234 的触发装置、入口与不确定度缺口，以及 F-0111 的壁面方向、入口和误差定义缺口。弱曲率资料不支持直角弯头验收。
@@ -72,12 +72,32 @@
 
 - [NASA F-0512 方截面弯道](https://www.nasa.gov/wp-content/uploads/2025/11/humphrey-0512.zip)按[保管人公开的协议](../../benchmarks/holdouts/humphrey-0512-protocol.json)登记为单一装置的单一工况。合成的[斜置矩形弯道](phase8-bend.md)仅供开发回归。独立评分仍缺入口条件、剖面映射、Re 定义与物性、出口条件、不确定度和测站隔离。协议摘要为 `ed4cd47343b6b3a61816284b311aab102b0f457c97081e589d48205117e2d124`。
 
-当前[第二版登记](../../benchmarks/holdouts/phase8-r2.json) SHA-256 为 `03d276c930b9706f76cc0fe7e71695676670c0dd94d01e82ece5bcc68ac1dc15`。保留的[首版登记文件](../../benchmarks/holdouts/phase8.json)固定 SHA-256 为 `96456ced96b259d8508a630a6731fde90b7da9954c0bfffd74ad8558bc6a979c`。B、C 的两个已知物理规格仅作回归。后续实测工况须另存新版本，先解决来源缺口，冻结几何、边界、物性、测点、评价时段、单位、容差和失败处理，再提交预测。保管人与实现者分离。
+- [PIROUETTE 七棒束 PIV 数据 V2](https://data.mendeley.com/datasets/tswmf437jy/2)列出三种构型的 STEP、STL 与 Parasolid 流体域和测量工作簿。按[公开候选协议](../../benchmarks/holdouts/pirouette_v3-protocol.json)仅关注 V3 等温内流。多个构型和测量平面不增加独立装置数。[作者论文](https://doi.org/10.1016/j.nucengdes.2024.112938)用于核实实验定义。仍需匹配截面平均速度定义、入口湍流剖面及尺度、近格架可见区域和逐点误差。
+- [PANGAEA 双入口 T 形混合器](https://doi.pangaea.de/10.1594/PANGAEA.982597?format=html)提供入口 PIV、下游时序及流向速度剖面。[公开候选协议](../../benchmarks/holdouts/li_mixer-protocol.json)将入口站与下游站分开，排除 DNS 和标量荧光结果。两个入口汇入同一出口，不能验证分流比。需对照[原研究](https://doi.org/10.1103/9g5s-68c3)核实三维入口条件、出口、坐标、实测行和分量误差。
+
+当前[第三版登记](../../benchmarks/holdouts/phase8-r3.json) SHA-256 为 `49446696bfdc547d949b6bef29e8b9837c0a6ecb4fb0fc8903dabea85a73983a`。两份新增协议只登记公开目录、用途与未决问题，评分文件摘要为空。三档数值演示和公开目录都不计入盲测。七个候选来源中，已冻结陌生算例 0/6，已完成同构型独立实验对照 0/3，首轮通过率为空。
+
+[第二版登记](../../benchmarks/holdouts/phase8-r2.json) SHA-256 为 `03d276c930b9706f76cc0fe7e71695676670c0dd94d01e82ece5bcc68ac1dc15`。保留的[首版登记文件](../../benchmarks/holdouts/phase8.json)固定 SHA-256 为 `96456ced96b259d8508a630a6731fde90b7da9954c0bfffd74ad8558bc6a979c`。B、C 的两个已知物理规格仅作回归。后续实测工况须另存新版本，先解决来源缺口，冻结几何、边界、物性、测点、评价时段、单位、容差和失败处理，再提交预测。保管人与实现者分离。
+
+第三版的 14 项登记测试通过。额外使用未注册的标识和不存在的参考路径模拟揭盲请求，程序先拒绝未注册标识，未加载参考数据。Suite A 五项通过，789 项单测中 788 项通过，唯一跳过的重复演示测试关闭跳过开关后单独复跑通过。整套回执 SHA-256 为 `3a25c607d692a1e17951fd4fd44e2eddaaf5fcad31c7cd8fcc9a22cec202b0b5`。
+
+### 公开文件清单与隔离
+
+2026-12-28 核验公开元数据。下表单独记录分发包信息，原始文件、测量行、预测和审批凭据均未写入公开登记。下游剖面和时序可能来自同一组试验，不能作为独立重复计数。
+
+|来源|文件|字节|核对范围|
+|---|---|---:|---|
+|[Mendeley V2 文件清单](https://data.mendeley.com/public-api/datasets/tswmf437jy/files?folder_id=root&version=2)|`DATA_PIV_PIROUETTE_VVER-1200_BME_2023.rar`|19,771,464|目录及文件记录的长度一致，发布方 SHA-256 为 `7d0752f07880c398930c53a9d1cfce0793ded90897f2acebb28784f077a63729`|
+|[PANGAEA 入口](https://download.pangaea.de/dataset/982597/files/Fig2.zip)|`Fig2.zip`|7,495,375|HTTP HEAD 200，入口数据限边界准备|
+|[PANGAEA 下游时序](https://download.pangaea.de/dataset/982597/files/Fig4.zip)|`Fig4.zip`|1,579,329,883|HTTP HEAD 200，未下载|
+|[PANGAEA 下游剖面](https://download.pangaea.de/dataset/982597/files/Fig5.zip)|`Fig5.zip`|130,647|HTTP HEAD 200，待核区分实测和计算行|
+
+公开文件大小和整包摘要无法证明逐点不确定度、同构型匹配或独立封存。保管人的独立网络请求超时，尚未独立复算两份小 ZIP 和 RAR 的摘要，也未确认压缩包内结构。主机获取的元数据和保管人审核范围分开记录。
 
 ### 复查登记与首轮计数
 
 ~~~text
-python scripts/assess_holdout.py benchmarks/holdouts/phase8-r2.json --plan-sha256 03d276c930b9706f76cc0fe7e71695676670c0dd94d01e82ece5bcc68ac1dc15
+python scripts/assess_holdout.py benchmarks/holdouts/phase8-r3.json --plan-sha256 49446696bfdc547d949b6bef29e8b9837c0a6ecb4fb0fc8903dabea85a73983a
 python scripts/assess_holdout.py PLAN --plan-sha256 PLAN_PIN --ledger FIRST --ledger-sha256 FIRST_PIN
 python scripts/assess_holdout.py PLAN --plan-sha256 PLAN_PIN --ledger FIRST --ledger-sha256 FIRST_PIN --reveal CASE RELEASE --retests REPEATS --retest-sha256 REPEATS_PIN
 ~~~

@@ -26,6 +26,28 @@ class HoldoutTests(unittest.TestCase):
         self.assertEqual(outcome["registered"],0)
         self.assertIsNone(outcome["first_round_fraction"])
 
+    def test_catalogue_piv_candidates_cannot_count_as_sealed_experiments(self):
+        base = Path(__file__).resolve().parents[1]/"benchmarks/holdouts"
+        plan = base/"phase8-r3.json"
+        pin = "49446696bfdc547d949b6bef29e8b9837c0a6ecb4fb0fc8903dabea85a73983a"
+        raw = json.loads(plan.read_bytes())
+        for key in ("pirouette_v3", "li_mixer"):
+            candidate = raw["sources"].pop(key)
+            data = (base/(key+"-protocol.json")).read_bytes()
+            protocol = json.loads(data)
+            self.assertEqual(candidate["protocol_sha256"], sha256(data).hexdigest())
+            self.assertEqual(candidate["gaps"], protocol["gaps"])
+            self.assertIn("independent_reference_seal", candidate["gaps"])
+            self.assertIsNone(protocol["experimental_reference_sha256"])
+            self.assertIs(protocol["measurement_values_included"], False)
+        self.assertEqual(raw, json.loads((base/"phase8-r2.json").read_bytes()))
+        outcome = assess_holdout(plan, pin)
+        self.assertEqual(outcome["candidate_families"], 7)
+        self.assertEqual(outcome["registered"], 0)
+        self.assertEqual(outcome["compared_experiments"], 0)
+        self.assertFalse(outcome["coverage_met"])
+        self.assertIsNone(outcome["first_round_fraction"])
+
     def save(self, name, obj):
         data = json.dumps(obj, sort_keys=True).encode()
         path = self.root / name
