@@ -11,7 +11,7 @@ from typing import Any, Callable
 from omp_platform.project import ProjectError, init_project_run
 from omp_platform.security import OobAuthError
 from omp_platform.store import RunStore, RunStoreError
-from omp_platform.verdicts import MECHANICAL_MAX_VERDICT
+from omp_platform.verdicts import MECHANICAL_MAX_VERDICT, Verdict
 from pyfluent_mcp_compat.server import OmpMcpServer
 
 from .config import load_config
@@ -195,11 +195,15 @@ def dispatch_extended_command(args: Any, emit_json: Callable[..., None]) -> int 
         return 0 if result["status"] in {"matched", "advisory", "not_applicable"} else 2
 
     if cmd == "mesh-check":
+        from omp_platform.jobs.supervision import workstation_slot
         from pyfluent_mcp_compat.universal import native_mesh_check
         # Some PyFluent releases print startup text. Reserve stdout for the JSON receipt.
-        with redirect_stdout(io.StringIO()):
-            res = native_mesh_check(args.mesh_path, dimension=args.dimension, profile=args.profile,
-                                    processor_count=args.cores)
+        try:
+            with workstation_slot(max_slots=1, reserve_cores=args.cores), redirect_stdout(io.StringIO()):
+                res = native_mesh_check(args.mesh_path, dimension=args.dimension, profile=args.profile,
+                                        processor_count=args.cores, inventory=getattr(args, "inventory", False))
+        except RunStoreError:
+            res = dict(status="blocked", reason="workstation_busy", overall_verdict=Verdict.UNKNOWN.value)
         print(json.dumps(res, ensure_ascii=False, indent=2))
         return 0 if res.get("status") == "ok" and res.get("overall_verdict") == MECHANICAL_MAX_VERDICT.value else 1
 

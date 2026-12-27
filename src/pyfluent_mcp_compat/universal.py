@@ -6,15 +6,58 @@ from __future__ import annotations
 
 import math
 from pathlib import Path
+import re
 import shutil
 import tempfile
+import time
+import warnings
 from typing import Any
 
 from omp_platform.meshing import evaluate_mesh_quality
 from omp_platform.post.trn_parser import parse_fluent_trn
 from omp_platform.store import sha256_file
 from omp_platform.verdicts import Verdict
-from .backends.meshing import capture_mesh_check, quality_reports
+from .backends.meshing import capture_mesh_check, native_bounds, quality_reports
+
+
+def _release_scratch(root):
+    """Windows may retain a transcript handle briefly after the Fluent exit RPC."""
+    if (root.parent.resolve() != Path(tempfile.gettempdir()).resolve()
+            or not root.name.startswith(("omp_mesh_check_", "omp_reopen_"))):
+        raise ValueError("unexpected_scratch_path")
+    for delay in (0., .1, .25, .5, 1., 2., 3.):
+        if delay:
+            time.sleep(delay)
+        try:
+            if root.resolve() != root.parent.resolve()/root.name or root.is_symlink():
+                raise ValueError("redirected_scratch_path")
+            shutil.rmtree(root)
+            return
+        except OSError:
+            if not root.exists():
+                return
+    warnings.warn("Fluent scratch cleanup pending: " + root.name, ResourceWarning, stacklevel=2)
+
+
+def _mesh_inventory(session, transcript):
+    text = transcript.read_text(encoding="ascii", errors="replace")
+    values = re.findall(r"^\s*total volume\s*\(m\^?3\):\s*(\S+)", text, re.I | re.M)
+    if len(values) != 1 or not 0 < float(values[0]) < math.inf:
+        raise ValueError("invalid_native_total_volume")
+    info = session.fields.solution_variable_info.get_zones_info()
+    cells, faces = {}, {}
+    for name in info.zone_names:
+        zone = info[name]
+        counts = [p.count for p in zone.partitions_info]
+        if (not name or name in cells or name in faces or type(zone.is_cell_thread) is not bool
+                or any(type(n) is not int or n < 0 for n in counts) or sum(counts) <= 0):
+            raise ValueError("invalid_native_zone_counts")
+        target = cells if zone.is_cell_thread else faces
+        target[name] = dict(count=sum(counts), partitions=counts, kind=zone.zone_type)
+    if not cells or not faces:
+        raise ValueError("incomplete_native_zones")
+    return dict(bounds_m=native_bounds(text, 3).tolist(), total_volume_m3=float(values[0]),
+                cells=cells, faces=faces)
 
 
 def native_mesh_check(
@@ -24,6 +67,7 @@ def native_mesh_check(
     profile: str = "internal-steady-rans",
     processor_count: int = 1,
     start_timeout: int = 240,
+    inventory: bool = False,
 ) -> dict[str, Any]:
     """Run native Fluent mesh.check() + mesh.quality() + evaluate_mesh_quality() on any .msh/.cas.h5."""
     src = Path(mesh_path).resolve()
@@ -31,6 +75,8 @@ def native_mesh_check(
         raise FileNotFoundError(f"Mesh file not found: {src}")
     if dimension not in (2, 3):
         raise ValueError(f"dimension must be 2 or 3, got {dimension!r}")
+    if inventory and dimension != 3:
+        raise ValueError("inventory_requires_3d")
     if processor_count < 1:
         raise ValueError(f"processor_count must be >= 1, got {processor_count!r}")
     try:
@@ -60,6 +106,13 @@ def native_mesh_check(
             session.settings.file.read_case(file_name=str(src))
             native = capture_mesh_check(session, tmp / "mesh-check.trn")
             metrics = quality_reports(session, tmp)
+            if inventory:
+                try:
+                    native["inventory"] = _mesh_inventory(session, tmp / "mesh-check.trn")
+                except Exception as exc:
+                    return dict(status="blocked", reason="native_inventory_unavailable",
+                                error_type=type(exc).__name__, overall_verdict=Verdict.UNKNOWN.value,
+                                mesh_sha256=original_sha256)
             metrics["min_cell_volume"] = native["minimum_volume"]
             gate = evaluate_mesh_quality(metrics, profile=profile)
             if not src.is_file() or sha256_file(src) != original_sha256:
@@ -70,6 +123,7 @@ def native_mesh_check(
                 "mesh_sha256": original_sha256,
                 "dimension": dimension,
                 "profile": profile,
+                "requested_cores": processor_count,
                 "native_check": native,
                 "metrics": metrics,
                 "gate": gate,
@@ -78,7 +132,7 @@ def native_mesh_check(
         finally:
             session.exit()
     finally:
-        shutil.rmtree(tmp, ignore_errors=True)
+        _release_scratch(tmp)
 
 
 def _fluid_inventory_check(session):
@@ -177,4 +231,4 @@ def cold_reopen_check(
         finally:
             session.exit()
     finally:
-        shutil.rmtree(tmp, ignore_errors=True)
+        _release_scratch(tmp)

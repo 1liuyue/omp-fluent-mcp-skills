@@ -15,6 +15,8 @@ if __name__ == "__main__":
     parser.add_argument("--plan", required=True, type=Path)
     parser.add_argument("--plan-sha256", required=True)
     parser.add_argument("--solution", type=Path)
+    parser.add_argument("--bend", action="store_true", help="Interpret the locked plan in rectangular bend coordinates")
     args = parser.parse_args()
-    result = observe_velocity(args.run, args.native, args.plan, args.plan_sha256, solution=args.solution)
+    result = observe_velocity(args.run, args.native, args.plan, args.plan_sha256, solution=args.solution,
+                              bend=args.bend)
     print(json.dumps(result, indent=2, allow_nan=False))

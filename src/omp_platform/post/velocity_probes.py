@@ -75,9 +75,27 @@ def sample_components(grid, plan):
     return rows
 
 
-def observe_velocity(run, native, plan_file, plan_sha256, *, solution=None):
-    plan = ProbePlan.model_validate(committed(Path(plan_file), plan_sha256))
-    observation = network_seed(run, native, solution)["observation"]
+def observe_velocity(run, native, plan_file, plan_sha256, *, solution=None, bend=False):
+    raw = committed(Path(plan_file), plan_sha256)
+    if bend:
+        from .bend_grid import bend_level
+        from .bend_probes import BendSurvey
+        from .internal_flow import observe_internal_flow
+
+        if solution is not None:
+            raise ValueError("bend_requires_original_run")
+        survey = BendSurvey.model_validate(raw)
+        plan = survey.compile()
+        (_, frame), level = bend_level(run, native)
+        if frame != survey.frame.model_dump():
+            raise ValueError("wrong_bend_frame")
+        observation = observe_internal_flow(run)
+        if (observation["wall_resolved"] is not True or not 0 <= observation["mass_error"] <= .001
+                or any(observation[k] != level[k] for k in ("snapshot_sha256", "mesh_sha256", "cells"))):
+            raise ValueError("unqualified_bend_source")
+    else:
+        plan = ProbePlan.model_validate(raw)
+        observation = network_seed(run, native, solution)["observation"]
     if observation["snapshot_sha256"] != plan.snapshot_sha256:
         raise ValueError("wrong_probe_snapshot")
     if observation["stop"] != "converged" or set(observation["blockers"]) - {"flow_warnings"}:

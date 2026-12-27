@@ -24,6 +24,8 @@ def assess(runs, *, reference=None, reference_sha256=None, prediction_sha256=Non
         score = score_experiment(predictions, answer)
     else:
         trial, = predictions
+        if 'bend' in trial['grid']:
+            raise ValueError('bend_probes_require_a_locked_survey')
         score = dict(recognition=compare_geometry(trial['grid']['geometry'], answer),
                      wall_resolved=trial['wall_resolved'], mass_error=trial['mass_error'])
     return dict(prediction_sha256=digest, reference_sha256=reference_sha256, score=score)
@@ -36,6 +38,7 @@ if __name__ == '__main__':
     parser.add_argument('--reference-sha256')
     parser.add_argument('--prediction-sha256')
     parser.add_argument('--grid-receipts', type=Path, nargs=3, help='Three native mesh-check receipts, coarse to fine')
+    parser.add_argument('--bend', action='store_true', help='Check a three-level rectangular bend with native inventories')
     parser.add_argument('--steady-solutions', type=Path, nargs=3, help='Matching steady runs, coarse to fine')
     parser.add_argument('--seed-receipt', type=Path, help='Inspect a single steady terminal state')
     parser.add_argument('--seed-solution', type=Path, help='Use a distinct completed Run on the exact seed mesh')
@@ -45,6 +48,9 @@ if __name__ == '__main__':
                         help='Request fixed-depth prism advice for a verified seed')
     args = vars(parser.parse_args())
     flows = args.pop('steady_solutions')
+    bend = args.pop('bend')
+    if bend and (flows or not args['grid_receipts']):
+        parser.error('Bend preflight requires --grid-receipts without --steady-solutions')
     if flows and not args['grid_receipts']:
         parser.error('Steady comparisons require --grid-receipts')
     native = args.pop('grid_receipts')
@@ -66,7 +72,10 @@ if __name__ == '__main__':
         from omp_platform.post.network_grid import network_grid_study
         if any(args[k] for k in ('reference', 'reference_sha256', 'prediction_sha256')):
             parser.error('Grid preflight cannot be used to score an experimental reference')
-        if flows:
+        if bend:
+            from omp_platform.post.bend_grid import bend_grid_study
+            result = bend_grid_study(args['runs'], native)
+        elif flows:
             from omp_platform.post.network_flow import network_flow_study
             result = network_flow_study(args['runs'], native, flows)
         else:

@@ -5,7 +5,7 @@
 |阶段|工作内容|当前范围|
 |---|---|---|
 |八|三维湍流、网格与时间离散误差、统计收敛、独立实验|正在执行。见[三档网格](phase8-reliability-review.md)、[棱柱层连续性](phase8-prism-review.md)、[实算对照](phase8-control-review.md)及[能力和盲测回执](phase8-qualification-receipt.json)|
-|九|工业几何自动化|[首轮独立几何回归](phase9-cad-domains.md)已核对 STEP、STP、ASCII IGES、单一封闭内腔、非圆端口与矩形三通。装配、封盖、复杂修复、局部加密和网格路线仍待验证。原始 CAD 保持只读|
+|九|工业几何自动化|[几何回归](phase9-cad-domains.md)已核对 STEP、STP、ASCII IGES、单一封闭内腔和非圆端口。[贯通流道](phase9-passage-receipt.json)覆盖平面封盖与接触实体。多级装配、复杂修复、局部加密和网格路线仍待验证。原始 CAD 保持只读|
 |十|传热与共轭传热|暂缓。保留流固耦合、温变材料、自然和混合对流、接触热阻、辐射及温度、热流、换热系数与 Nu 独立验收|
 |十一|高级模型逐项资格|后续分项核对可压缩、多相、离散相、燃烧、旋转、非牛顿和动网格。已有单项资格不扩展至其他模型组合|
 |十二|自主仿真和科研交付|暂缓整合。目标从自然语言需求、几何与物理理解、方案、网格、求解诊断，贯通网格及时间步验证、独立参考、独立图件和复现报告|
@@ -13,6 +13,8 @@
 ## 2026-12-28 第九阶段几何回归
 
 第八阶段实验和数值验收仍在进行。独立的几何检查有 4 件匹配、5 件按预期拦截。实机回执与草稿的本地复审包 `build/p9/phase9-cad-review.zip` SHA-256 为 `a0427f711dbd1ece3864db73a203f29776e1ae026c9747ac4b099ac925ae0268`。本轮 Suite A 五项通过，749 项单测中 748 项通过。唯一跳过的 `tests.test_p6_viz_and_demos.TestP6VizAndDemos.test_pyfluent_6_case_offline_demo_suite_executes_cleanly` 已由 9 案专项演示覆盖，关闭跳过开关后单独复跑通过。整套回执 SHA-256 为 `151952626f74c834eb21c3a2f0dc054d9fce3cec736a515ba6f3f7acb9bc3883`。
+
+贯通流道复查共 13 件，6 件匹配并通过 STEP 草稿重载，1 件因额外开口待确认，6 件拦截。与首轮有重用输入，不合并计作独立样本。55 份文件已逐项回读，本地 `build/p9/phase9-passage-review.zip` SHA-256 为 `a4383734cb12b9b3d79b0ae4a08bf700f73cc81cedc844ca7b15e2f456f0a1e3`。草稿未晋级。
 
 ## 2026-12-28 第八阶段实算复审
 
@@ -32,11 +34,15 @@
 
 本机代码基线 `070b1ac` 执行 `python scripts/verify_release_gates.py --suite A --workers 2`，五道检查全部通过。734 项测试中 733 项通过，唯一跳过项为 `tests.test_p6_viz_and_demos.TestP6VizAndDemos.test_pyfluent_6_case_offline_demo_suite_executes_cleanly`，由专项门禁执行全部 9 个演示。关闭重复测试跳过开关后又单独运行该项并通过。本机 Suite A 回执 SHA-256 为 `1aef307a07e0ee617c35af95297221ac87eb3cd8ed1b559b3929420f4857971e`。Windows 与 Ubuntu 远端检查均已通过。
 
+## 2026-12-28 第八阶段合成弯道回归
+
+[三档斜置弯道](phase8-bend.md)均已完成四分区实机网格检查。几何体积细网格 GCI 为 0.00335269%。本机 37 份原始网格、核验结果、图件和检查记录封装在 `build/p8/phase8-bend-review.zip`，SHA-256 为 `a7b580029e0e8fcf9cfee243dc7bc18de9f2aa9079bed547c07a61426b027ae6`。Suite A 五项通过，单测 769 项中 768 项通过，重复演示测试 `test_pyfluent_6_case_offline_demo_suite_executes_cleanly` 由九案专项覆盖，关闭跳过开关后单独复跑通过。Suite A 回执 SHA-256 为 `53f410e00275764e4adabc8ec8717001a5eda8ebe26650502e3c0fc6d7b0f62d`。本次补充的局部速度坐标投影只经合成场测试。
+
 ## 第八阶段验收口径
 
 |项目|预登记目标|当前证据与缺口|
 |---|---|---|
-|陌生输入|至少 6 案、3 族、3 组同构型独立实验|候选 4 族，冻结 0 案，已对照 0 案、0 族、0 组。首轮比例未定义|
+|陌生输入|至少 6 案、3 族、3 组同构型独立实验|候选 5 族，冻结 0 案，已对照 0 案、0 族、0 组。首轮比例未定义|
 |空间离散|每案至少 3 档，主要工程量变化不超过 2%|B、C 各三档网格和终值均已复查。20 项流动 GCI 均缺少前置证据。须先控制初场、迭代、采样和时间步误差|
 |壁面分辨率|首层厚度、总厚度、增长率、覆盖率及 y⁺ 联合核验|六档导出网格棱柱柱列完整，均已核对壁面 y⁺。C 中档建议保持 14 层，其他五档因未收敛拒绝给出调整方案|
 |稳态与转换|先诊断守恒、局部回流和稳态振荡，再审瞬态接续|B 短窗存在局部回流警告。[三维稳态网格对照](phase8-steady-grid.md)单列迭代稳定性和 y⁺，不能代替瞬态统计|
@@ -60,12 +66,14 @@
 - [弱曲率矩形弯道与直方管](https://tmbwg.github.io/turbmodels/bradshaw.html)分别保留 F-0234 的触发装置、入口与不确定度缺口，以及 F-0111 的壁面方向、入口和误差定义缺口。弱曲率资料不支持直角弯头验收。
 - [FDA 喷嘴](https://github.com/OSEL-DAM/CFD-and-Blood-Damage-Benchmarks/tree/76cdd3423845a398fc75f8121be4130caca4de90/Nozzle)两个方向、各三档雷诺数共六个数据包，同属一个几何族。待核列单位、重复试验身份、入口剖面和不确定度。
 
-本轮[登记文件](../../benchmarks/holdouts/phase8.json)固定 SHA-256 为 `96456ced96b259d8508a630a6731fde90b7da9954c0bfffd74ad8558bc6a979c`。B、C 的两个已知物理规格仅作回归。后续实测工况须另存新版本，先解决来源缺口，冻结几何、边界、物性、测点、评价时段、单位、容差和失败处理，再提交预测。保管人与实现者分离。
+- [NASA F-0512 方截面弯道](https://www.nasa.gov/wp-content/uploads/2025/11/humphrey-0512.zip)按[保管人公开的协议](../../benchmarks/holdouts/humphrey-0512-protocol.json)登记为单一装置的单一工况。合成的[斜置矩形弯道](phase8-bend.md)仅供开发回归。独立评分仍缺入口条件、剖面映射、Re 定义与物性、出口条件、不确定度和测站隔离。协议摘要为 `ed4cd47343b6b3a61816284b311aab102b0f457c97081e589d48205117e2d124`。
+
+当前[第二版登记](../../benchmarks/holdouts/phase8-r2.json) SHA-256 为 `03d276c930b9706f76cc0fe7e71695676670c0dd94d01e82ece5bcc68ac1dc15`。保留的[首版登记文件](../../benchmarks/holdouts/phase8.json)固定 SHA-256 为 `96456ced96b259d8508a630a6731fde90b7da9954c0bfffd74ad8558bc6a979c`。B、C 的两个已知物理规格仅作回归。后续实测工况须另存新版本，先解决来源缺口，冻结几何、边界、物性、测点、评价时段、单位、容差和失败处理，再提交预测。保管人与实现者分离。
 
 ### 复查登记与首轮计数
 
 ~~~text
-python scripts/assess_holdout.py benchmarks/holdouts/phase8.json --plan-sha256 96456ced96b259d8508a630a6731fde90b7da9954c0bfffd74ad8558bc6a979c
+python scripts/assess_holdout.py benchmarks/holdouts/phase8-r2.json --plan-sha256 03d276c930b9706f76cc0fe7e71695676670c0dd94d01e82ece5bcc68ac1dc15
 python scripts/assess_holdout.py PLAN --plan-sha256 PLAN_PIN --ledger FIRST --ledger-sha256 FIRST_PIN
 python scripts/assess_holdout.py PLAN --plan-sha256 PLAN_PIN --ledger FIRST --ledger-sha256 FIRST_PIN --reveal CASE RELEASE --retests REPEATS --retest-sha256 REPEATS_PIN
 ~~~

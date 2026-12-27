@@ -10,18 +10,19 @@ import numpy as np
 from .prism_columns import PrismColumns
 
 
-def _exterior(stream, grid):
+def read_single_region(stream, grid, expected_types, roles, visitor):
+    """Validate common Fluent ASCII records, then dispatch each face to a topology audit."""
     if stream.readline().strip() != "(2 3)":
         raise ValueError("expected_3d_fluent_mesh")
     counts = []
-    for code in (10, 12, 13):
+    for code, dim in ((10,3), (12,0), (13,0)):
         line = stream.readline().strip()
-        match = re.fullmatch(rf"\({code} \(0 1 ([0-9a-f]+) 0 [03]\)\)", line)
+        match = re.fullmatch(rf"\({code} \(0 1 ([0-9a-f]+) 0 {dim}\)\)", line)
         if not match:
             raise ValueError("invalid_mesh_count")
         counts.append(int(match[1], 16))
     nodes, cells, faces = counts
-    if (cells != grid["cell_count"] or not 3 < nodes <= 6*cells or
+    if (cells != grid["cell_count"] or not 3 < nodes <= (8 if "4" in expected_types else 6)*cells or
             stream.readline().strip() != f"(10 (1 1 {nodes:x} 1 3) ("):
         raise ValueError("unexpected_mesh_counts")
     points = np.loadtxt(stream, max_rows=nodes)
@@ -30,10 +31,10 @@ def _exterior(stream, grid):
     if stream.readline().strip() != f"(12 (10 1 {cells:x} 1 0) (":
         raise ValueError("unexpected_cell_zone")
     types = stream.readline().split()
-    if (len(types) != cells or Counter(types) != Counter({"2":grid["tets"], "6":grid["prisms"]})
+    if (len(types) != cells or Counter(types) != Counter(expected_types)
             or stream.readline().strip() != "))"):
         raise ValueError("unexpected_cell_types")
-    columns = PrismColumns(types)
+    columns = visitor(types)
     boundary = {}
     seen = set()
     total = 0
@@ -43,7 +44,7 @@ def _exterior(stream, grid):
         if not match:
             raise ValueError("invalid_face_zone")
         zone, start, end, kind = (int(x, 16) for x in match.groups())
-        if start != total+1 or not start <= end <= faces or zone in seen or kind not in (2, 3, 5, 10):
+        if start != total+1 or not start <= end <= faces or zone in seen | {16} or kind not in (2, 3, 5, 10):
             raise ValueError("invalid_face_range")
         total = end
         seen.add(zone)
@@ -63,21 +64,40 @@ def _exterior(stream, grid):
         if rings:
             boundary[zone] = (kind, rings)
     names = {}
+    labels = set()
     for line in stream:
         match = re.fullmatch(r"\(45 \((\d+) (\S+) ([^)]*)\)\(\)\)", line.strip())
         if not match:
             raise ValueError("invalid_zone_label")
         zone = int(match[1])
+        if zone in labels:
+            raise ValueError("duplicate_zone_label")
+        labels.add(zone)
+        if zone == 16:
+            if match[2] != "fluid":
+                raise ValueError("unexpected_cell_role")
+        elif zone in seen and zone not in boundary:
+            if match[2] != "interior":
+                raise ValueError("unexpected_interior_role")
+        elif zone not in boundary:
+            raise ValueError("unexpected_zone_label")
         if zone in boundary:
             kind, rings = boundary.pop(zone)
             name = match[3]
-            expected = "wall" if name == "walls" else grid["geometry"]["ports"].get(name, {}).get("kind")
+            expected = "wall" if name == "walls" else roles.get(name)
             if (name in names or match[2] != expected
                     or {3:"wall", 5:"pressure-outlet", 10:"velocity-inlet"}[kind] != match[2]):
                 raise ValueError("unexpected_boundary_role")
             names[name] = rings
-    if boundary or set(names) != {"walls", *grid["geometry"]["ports"]}:
+    if boundary or set(names) != {"walls", *roles} or labels != seen | {16}:
         raise ValueError("incomplete_boundary_coverage")
+    return points, names, columns
+
+
+def _exterior(stream, grid):
+    roles = {name: port["kind"] for name, port in grid["geometry"]["ports"].items()}
+    types = {"2":grid["tets"], "6":grid["prisms"]}
+    points, names, columns = read_single_region(stream, grid, types, roles, PrismColumns)
     return points, names, columns.measure(points, grid["layer_offsets_m"])
 
 

@@ -10,6 +10,22 @@ from omp_platform.eval.holdout import assess_holdout
 
 
 class HoldoutTests(unittest.TestCase):
+    def test_public_bend_protocol_adds_only_a_candidate(self):
+        base = Path(__file__).resolve().parents[1]/"benchmarks/holdouts"
+        plan = base/"phase8-r2.json"
+        pin = "03d276c930b9706f76cc0fe7e71695676670c0dd94d01e82ece5bcc68ac1dc15"
+        raw = json.loads(plan.read_bytes())
+        first = json.loads((base/"phase8.json").read_bytes())
+        candidate = raw["sources"].pop("humphrey_0512")
+        self.assertEqual(raw,first)
+        self.assertTrue(candidate["gaps"])
+        protocol = base/"humphrey-0512-protocol.json"
+        self.assertEqual(candidate["protocol_sha256"],sha256(protocol.read_bytes()).hexdigest())
+        outcome = assess_holdout(plan,pin)
+        self.assertEqual(outcome["candidate_families"],5)
+        self.assertEqual(outcome["registered"],0)
+        self.assertIsNone(outcome["first_round_fraction"])
+
     def save(self, name, obj):
         data = json.dumps(obj, sort_keys=True).encode()
         path = self.root / name

@@ -1,0 +1,364 @@
+{
+  "scope": "mesh_preflight_only",
+  "levels": [
+    {
+      "run_id": "oblique-coarse",
+      "mesh_sha256": "3ccbeb2891ca3178af7a30fc9e65e08df9fc295fc8f9a498bf100f6ef1edcc61",
+      "native_sha256": "74a0295f1b4f154cff47c7b0da28b848dcff7053f824cd8b45cafde7da5d3828",
+      "snapshot_sha256": "2002fdd83d671857f3034cb1295a096d3ebd63af4ab127d54a21764346fb5a6e",
+      "quality": {
+        "min_orthogonal_quality": 0.9997935133840435,
+        "max_aspect_ratio": 3.444249860817483,
+        "max_skewness": 0.01388888901788917,
+        "min_cell_volume": 2.441876e-08
+      },
+      "inventory": {
+        "bounds_m": [
+          [
+            -0.0453923,
+            -0.105,
+            -0.043
+          ],
+          [
+            0.04737389,
+            0.05642563,
+            0.2227795
+          ]
+        ],
+        "total_volume_m3": 0.0003382547,
+        "cells": {
+          "passage": {
+            "count": 7168,
+            "partitions": [
+              1792,
+              1760,
+              1784,
+              1832
+            ],
+            "kind": "fluid"
+          }
+        },
+        "faces": {
+          "interior": {
+            "count": 20032,
+            "partitions": [
+              5040,
+              4964,
+              5009,
+              5019
+            ],
+            "kind": "interior"
+          },
+          "feed": {
+            "count": 128,
+            "partitions": [
+              128,
+              0,
+              0,
+              0
+            ],
+            "kind": "velocity-inlet"
+          },
+          "discharge": {
+            "count": 128,
+            "partitions": [
+              0,
+              0,
+              0,
+              128
+            ],
+            "kind": "pressure-outlet"
+          },
+          "walls": {
+            "count": 2688,
+            "partitions": [
+              672,
+              656,
+              670,
+              690
+            ],
+            "kind": "wall"
+          }
+        }
+      },
+      "cells": 7168,
+      "growth": 1.1,
+      "counts": [
+        16,
+        24,
+        16,
+        8,
+        16
+      ],
+      "first_heights_m": [
+        0.0025856496444731734,
+        0.002098656421795523
+      ],
+      "continuous_volume_m3": 0.00033830058947741765,
+      "volume_relative_error": 0.00013576935314074667,
+      "volume_m3": 0.00033825465862521715,
+      "minimum_volume_m3": 2.4418756038989512e-08,
+      "min_corner_jacobian_m3": 2.4418756038986134e-08,
+      "max_face_closure_m2": 7.990892842627365e-21,
+      "nodes": 8721,
+      "bounds_m": [
+        [
+          -0.0453923048454132,
+          -0.105,
+          -0.043
+        ],
+        [
+          0.047373892302025,
+          0.0564256258422041,
+          0.222779454914684
+        ]
+      ],
+      "h_m": 0.003613670884996432
+    },
+    {
+      "run_id": "oblique-medium",
+      "mesh_sha256": "a562b421dea2038fe97bef17375f5d3f301a584412644882e1c12b8ce24b2378",
+      "native_sha256": "832fb71a0667c1c2a1e13c0d5c64fa6a79475017465bb092ca31dbc7929812c7",
+      "snapshot_sha256": "20f5f047a8713ff8c6ccdc93b798c0667c91a2b5a14fee277987f916ba99f98a",
+      "quality": {
+        "min_orthogonal_quality": 0.9999077107611118,
+        "max_aspect_ratio": 3.508086079363957,
+        "max_skewness": 0.009259259388965735,
+        "min_cell_volume": 7.005991e-09
+      },
+      "inventory": {
+        "bounds_m": [
+          [
+            -0.0453923,
+            -0.105,
+            -0.043
+          ],
+          [
+            0.04738684,
+            0.05642563,
+            0.2227795
+          ]
+        ],
+        "total_volume_m3": 0.0003382802,
+        "cells": {
+          "passage": {
+            "count": 24192,
+            "partitions": [
+              6048,
+              6048,
+              6042,
+              6054
+            ],
+            "kind": "fluid"
+          }
+        },
+        "faces": {
+          "interior": {
+            "count": 69264,
+            "partitions": [
+              17388,
+              17388,
+              17375,
+              17113
+            ],
+            "kind": "interior"
+          },
+          "feed": {
+            "count": 288,
+            "partitions": [
+              288,
+              0,
+              0,
+              0
+            ],
+            "kind": "velocity-inlet"
+          },
+          "discharge": {
+            "count": 288,
+            "partitions": [
+              0,
+              0,
+              0,
+              288
+            ],
+            "kind": "pressure-outlet"
+          },
+          "walls": {
+            "count": 6048,
+            "partitions": [
+              1512,
+              1512,
+              1507,
+              1517
+            ],
+            "kind": "wall"
+          }
+        }
+      },
+      "cells": 24192,
+      "growth": 1.0656022367666107,
+      "counts": [
+        24,
+        36,
+        24,
+        12,
+        24
+      ],
+      "first_heights_m": [
+        0.0016962440017223197,
+        0.0013767655547439785
+      ],
+      "continuous_volume_m3": 0.00033830058947741765,
+      "volume_relative_error": 6.034512600538999e-05,
+      "volume_m3": 0.0003382801746857179,
+      "minimum_volume_m3": 7.005990942036364e-09,
+      "min_corner_jacobian_m3": 7.005990942033555e-09,
+      "max_face_closure_m2": 3.692131018930913e-21,
+      "nodes": 27625,
+      "bounds_m": [
+        [
+          -0.0453923048454132,
+          -0.105,
+          -0.043
+        ],
+        [
+          0.0473868362772806,
+          0.0564256258422041,
+          0.222779454914684
+        ]
+      ],
+      "h_m": 0.002409174498550875
+    },
+    {
+      "run_id": "oblique-fine",
+      "mesh_sha256": "9606415a79dc4c6177dc8cdfe4723db184c9d892300d221f010899cb0dc55d6c",
+      "native_sha256": "c9b90b5d54637836d5d329528bfda392784052a06830bf245465f52ff7b8941d",
+      "snapshot_sha256": "a2e446227c6f02f8c48841309c609afdfb51fa86ee7f28413f1f37315098b06f",
+      "quality": {
+        "min_orthogonal_quality": 0.9999588351130173,
+        "max_aspect_ratio": 3.551473224313301,
+        "max_skewness": 0.006172839636468804,
+        "min_cell_volume": 2.031965e-09
+      },
+      "inventory": {
+        "bounds_m": [
+          [
+            -0.0453923,
+            -0.105,
+            -0.043
+          ],
+          [
+            0.04738684,
+            0.05642563,
+            0.2227795
+          ]
+        ],
+        "total_volume_m3": 0.0003382915,
+        "cells": {
+          "passage": {
+            "count": 81648,
+            "partitions": [
+              20412,
+              20412,
+              20410,
+              20414
+            ],
+            "kind": "fluid"
+          }
+        },
+        "faces": {
+          "interior": {
+            "count": 237492,
+            "partitions": [
+              59559,
+              59525,
+              59535,
+              58873
+            ],
+            "kind": "interior"
+          },
+          "feed": {
+            "count": 648,
+            "partitions": [
+              648,
+              0,
+              0,
+              0
+            ],
+            "kind": "velocity-inlet"
+          },
+          "discharge": {
+            "count": 648,
+            "partitions": [
+              0,
+              0,
+              0,
+              648
+            ],
+            "kind": "pressure-outlet"
+          },
+          "walls": {
+            "count": 13608,
+            "partitions": [
+              3401,
+              3401,
+              3404,
+              3402
+            ],
+            "kind": "wall"
+          }
+        }
+      },
+      "cells": 81648,
+      "growth": 1.0432700717216588,
+      "counts": [
+        36,
+        54,
+        36,
+        18,
+        36
+      ],
+      "first_heights_m": [
+        0.0011188124556343534,
+        0.0009080901389021158
+      ],
+      "continuous_volume_m3": 0.00033830058947741765,
+      "volume_relative_error": 2.6820686400808036e-05,
+      "volume_m3": 0.00033829151602339806,
+      "minimum_volume_m3": 2.0319651164845293e-09,
+      "min_corner_jacobian_m3": 2.031965116483117e-09,
+      "max_face_closure_m2": 1.858170986776069e-21,
+      "nodes": 89281,
+      "bounds_m": [
+        [
+          -0.0453923048454132,
+          -0.105,
+          -0.043
+        ],
+        [
+          0.0473868362772806,
+          0.0564256258422041,
+          0.222779454914684
+        ]
+      ],
+      "h_m": 0.0016061342812998002
+    }
+  ],
+  "ratios": [
+    1.4999622846622627,
+    1.4999832371432833
+  ],
+  "geometry_volume_gci": {
+    "mode": "gci_valid",
+    "verdict": "EVIDENCE-COMPLETE",
+    "apparent_order_p": 1.9999907450535268,
+    "convergence_ratio": 0.4444783974310715,
+    "phi_ext_21": 0.00033830058951985934,
+    "gci_fine_pct": 0.0033526914035422557,
+    "gci_medium_pct": 0.007543611652828404,
+    "asymptotic_ratio": 1.000033526462764
+  },
+  "flow_gci": null,
+  "grid_independence": "UNKNOWN",
+  "physical_verdict": "UNKNOWN"
+}

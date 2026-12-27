@@ -1,0 +1,435 @@
+{
+  "source_url": "https://www.nasa.gov/wp-content/uploads/2025/11/humphrey-0512.zip",
+  "archive": {
+    "sha256": "e0859343afd05325b159a6a944ee20b16b1a786037d5bed6503925835916fbc7",
+    "bytes": 99140,
+    "zip_crc": "verified",
+    "description_sha256": {
+      "humphrey_0512/F00794.dat": "56233cf01c8db890fce7b912179d8b5f90410907c584a1551bb7e073ee747444",
+      "humphrey_0512/F00794.CVT2": "977e997af24dc1c5ba0c6c71ccdc3611552de158d740cba09b533b356cb22257"
+    },
+    "sha256_basis": "原始字节，未转换换行符。网址据下载交接记录，本次仅核对本地归档。"
+  },
+  "experiment": {
+    "case": "F-0512",
+    "investigator": "J. A. C. Humphrey",
+    "institution": "Imperial College of Science and Technology, London",
+    "year": 1974,
+    "description_revision": "1980-11-18",
+    "evidence": "F00794.dat §§1–5, 8, 11",
+    "configuration": "单一竖直平面方截面 90° 弯道湍流水实验。上游直段和弯段为同一装置的不同测区。参考文献中的层流等研究不构成本包的其他工况。",
+    "distinct_configurations": 1,
+    "distinct_operating_conditions": 1,
+    "independent_replicates": "unknown",
+    "file_pairs": 21,
+    "description_pairs": 1,
+    "measurement_pairs": 20,
+    "station_count": 7,
+    "pair_check": "F00794 至 F00814 各组 .dat 使用 LF，.CVT2 使用 CR。逐字节统一换行后每对完全相同。F00794 是说明，余下 20 对按测站与测量通道分列，均不能作独立算例。"
+  },
+  "geometry": {
+    "evidence": "F00794.dat §§5,8",
+    "cross_section_m": [
+      0.04,
+      0.04
+    ],
+    "D_m": 0.04,
+    "upstream_tangent_m": 1.8,
+    "centerline_radius_m": 0.092,
+    "bend_angle_deg": 90,
+    "downstream_tangent_m": 1.2,
+    "wall": "光滑 Perspex，等截面",
+    "plane": "竖直平面"
+  },
+  "operating_conditions": {
+    "evidence": "F00794.dat §§5,7,8",
+    "fluid": "water",
+    "regime": "turbulent",
+    "nominal_bulk_Uref_m_per_s": 0.89,
+    "reported_Re": 40000,
+    "Re_definition": "unknown",
+    "temperature_K": "unknown",
+    "density_kg_per_m3": "unknown",
+    "kinematic_viscosity_m2_per_s": "unknown",
+    "conditioning": "稳流室消旋和消除大尺度不均匀，12:1 收缩段末端沿直段入口周边设置转捩装置。",
+    "flow_monitor": "符合 BS1042 设计的孔板流量计监测截面平均流速。",
+    "outlet_condition": "unknown"
+  },
+  "coordinates": {
+    "evidence": "F00794.dat §§9,11",
+    "flow": "上游直段 → 弯道 → 下游直段。X 从弯道起点量取，沿程增加；弯段位置按自起点递增的角度 theta 解释，§11 中 X 标注为 DEG 的行按角度读取。",
+    "X_unit": "m",
+    "theta_unit": "degree",
+    "Y": "沿横向由小半径壁指向大半径壁，直段自顶部内侧壁起算。",
+    "Z": "从管道跨宽中心面量起。绝对正向与实验室坐标的对应关系 unknown。",
+    "YD": "(r-r_inner)/D，直段为 Y/D，量纲一。",
+    "ZD": "Z/(D/2)，量纲一。",
+    "coverage_definition": "每个归档通道分别列出两个坐标的边界范围，来自前两列按第 11 节还原并核对的极值。范围不代表矩形内连续覆盖。数据主要在负 ZD 半幅，保留近中面微小跨越，不强制截断或镜像。",
+    "encoding": "3E13.6。首两条记录依次为列最大值、最小值，随后按 min+(max-min)*normalized 还原。归一化值 2.0 为缺测，应在还原前屏蔽。"
+  },
+  "stations": [
+    {
+      "X_m": -0.444,
+      "section": "upstream_tangent",
+      "coverage": [
+        {
+          "file_stem": "F00795",
+          "description_line": 156,
+          "YD_range": [
+            0.0191,
+            0.9819
+          ],
+          "ZD_range": [
+            -0.9366,
+            0.0131
+          ]
+        },
+        {
+          "file_stem": "F00796",
+          "description_line": 162,
+          "YD_range": [
+            0.0484,
+            0.9436
+          ],
+          "ZD_range": [
+            -0.9063,
+            0.0015
+          ]
+        }
+      ]
+    },
+    {
+      "X_m": -0.25,
+      "section": "upstream_tangent",
+      "coverage": [
+        {
+          "file_stem": "F00797",
+          "description_line": 169,
+          "YD_range": [
+            0.0635,
+            0.972
+          ],
+          "ZD_range": [
+            -0.929,
+            0.0109
+          ]
+        },
+        {
+          "file_stem": "F00798",
+          "description_line": 175,
+          "YD_range": [
+            0.0498,
+            0.95
+          ],
+          "ZD_range": [
+            -0.8675,
+            0.0093
+          ]
+        }
+      ]
+    },
+    {
+      "X_m": -0.1,
+      "section": "upstream_tangent",
+      "coverage": [
+        {
+          "file_stem": "F00799",
+          "description_line": 182,
+          "YD_range": [
+            0.0364,
+            0.9833
+          ],
+          "ZD_range": [
+            -0.9429,
+            0.0083
+          ]
+        },
+        {
+          "file_stem": "F00800",
+          "description_line": 188,
+          "YD_range": [
+            0.0378,
+            0.9441
+          ],
+          "ZD_range": [
+            -0.8864,
+            0.0023
+          ]
+        }
+      ]
+    },
+    {
+      "theta_deg": 0,
+      "section": "bend",
+      "coverage": [
+        {
+          "file_stem": "F00801",
+          "description_line": 195,
+          "YD_range": [
+            0.0283,
+            0.9771
+          ],
+          "ZD_range": [
+            -0.9725,
+            -0.0012
+          ]
+        },
+        {
+          "file_stem": "F00802",
+          "description_line": 201,
+          "YD_range": [
+            0.0605,
+            0.9682
+          ],
+          "ZD_range": [
+            -0.917,
+            0.0063
+          ]
+        },
+        {
+          "file_stem": "F00803",
+          "description_line": 208,
+          "YD_range": [
+            0.0163,
+            0.966
+          ],
+          "ZD_range": [
+            -0.9537,
+            0.0171
+          ]
+        },
+        {
+          "file_stem": "F00804",
+          "description_line": 214,
+          "YD_range": [
+            0.0468,
+            0.9482
+          ],
+          "ZD_range": [
+            -0.9563,
+            0.01
+          ]
+        },
+        {
+          "file_stem": "F00805",
+          "description_line": 221,
+          "YD_range": [
+            0.0196,
+            0.9707
+          ],
+          "ZD_range": [
+            -0.9362,
+            0.0027
+          ]
+        }
+      ]
+    },
+    {
+      "theta_deg": 45,
+      "section": "bend",
+      "coverage": [
+        {
+          "file_stem": "F00806",
+          "description_line": 228,
+          "YD_range": [
+            0.0302,
+            0.9829
+          ],
+          "ZD_range": [
+            -0.9597,
+            0.0083
+          ]
+        },
+        {
+          "file_stem": "F00807",
+          "description_line": 234,
+          "YD_range": [
+            0.0393,
+            0.9454
+          ],
+          "ZD_range": [
+            -0.8567,
+            -0.0004
+          ]
+        }
+      ]
+    },
+    {
+      "theta_deg": 71,
+      "section": "bend",
+      "coverage": [
+        {
+          "file_stem": "F00808",
+          "description_line": 241,
+          "YD_range": [
+            0.0222,
+            0.9517
+          ],
+          "ZD_range": [
+            -0.9432,
+            0.0189
+          ]
+        },
+        {
+          "file_stem": "F00809",
+          "description_line": 247,
+          "YD_range": [
+            0.0318,
+            0.9534
+          ],
+          "ZD_range": [
+            -0.9255,
+            0.0168
+          ]
+        }
+      ]
+    },
+    {
+      "theta_deg": 90,
+      "section": "bend",
+      "coverage": [
+        {
+          "file_stem": "F00810",
+          "description_line": 254,
+          "YD_range": [
+            0.0334,
+            0.968
+          ],
+          "ZD_range": [
+            -0.9486,
+            0.0186
+          ]
+        },
+        {
+          "file_stem": "F00811",
+          "description_line": 260,
+          "YD_range": [
+            0.0244,
+            0.9429
+          ],
+          "ZD_range": [
+            -0.8891,
+            0.0045
+          ]
+        },
+        {
+          "file_stem": "F00812",
+          "description_line": 267,
+          "YD_range": [
+            0.0187,
+            0.9707
+          ],
+          "ZD_range": [
+            -0.9527,
+            0.0085
+          ]
+        },
+        {
+          "file_stem": "F00813",
+          "description_line": 273,
+          "YD_range": [
+            0.0264,
+            0.9373
+          ],
+          "ZD_range": [
+            -0.9533,
+            0.0113
+          ]
+        },
+        {
+          "file_stem": "F00814",
+          "description_line": 280,
+          "YD_range": [
+            0.0333,
+            0.9512
+          ],
+          "ZD_range": [
+            -0.9526,
+            -0.0026
+          ]
+        }
+      ]
+    }
+  ],
+  "candidate_inlet": {
+    "X_m": -0.444,
+    "files": [
+      "F00795",
+      "F00796"
+    ],
+    "role": "只可作为截断计算域入口候选。如使用，此处所有通道均从独立评价中排除。",
+    "available": "轴向均值及轴向脉动均方根，分属两个不同的坐标集。",
+    "full_3d_inlet_available": false
+  },
+  "method": {
+    "evidence": "F00794.dat §§5,7,9",
+    "instrument": "单通道前向散射激光多普勒测速。相对流向 ±45° 的测量用于推得横向分量及剪切应力。",
+    "probe_diameter_m": 0.00026,
+    "probe_length_m": 0.002,
+    "traverse_calibration_plus_minus_m": 1e-05,
+    "provenance": "两侧数据按对称性合并，经非线性最小二乘曲面拟合、插值生成等值线后数字化。归档为实验派生的等值线坐标，未提供原始独立逐点采样或时间序列。",
+    "units": "速度 m/s，运动学应力 m²/s²。表中通道按 Uref 或 Uref² 无量纲化。"
+  },
+  "uncertainty": {
+    "evidence": "F00794.dat §10, lines 121–131",
+    "basis": "下列仅为原说明按测量通道给出的百分误差定义。每行依次为可能的系统误差范围、主体流区平均随机误差的正负幅度、小区域最大随机误差的正负幅度。",
+    "columns": [
+      "systematic_range_pct",
+      "bulk_average_random_plus_minus_pct",
+      "localized_max_random_plus_minus_pct"
+    ],
+    "by_measurement_channel": {
+      "轴向均值": [
+        [
+          0,
+          2.5
+        ],
+        1,
+        1
+      ],
+      "径向均值": [
+        [
+          0,
+          1.5
+        ],
+        2,
+        2.8
+      ],
+      "轴向脉动均方根": [
+        [
+          0,
+          1.5
+        ],
+        2,
+        3
+      ],
+      "径向脉动均方根": [
+        [
+          0,
+          2
+        ],
+        2.75,
+        5
+      ],
+      "轴向与径向脉动交叉项": [
+        [
+          0,
+          2.5
+        ],
+        5,
+        8
+      ]
+    },
+    "limits": "百分比的具体分母、逐点置信水平、覆盖因子、误差相关性和局部最大误差适用区域均未明确。不得直接解释为逐点标准差、95% 区间或评分阈值。"
+  },
+  "admission": {
+    "status": "blocked",
+    "reasons": [
+      "原入口缺少转捩装置细节、完整来流和湍流条件。截断入口缺少横向均速分量、完整湍流闭合输入与尺度。",
+      "入口坐标为非共点、非全截面数据，须独立确定对称处理、近壁补全、插值、通量一致性和不确定度传播规则。",
+      "需补证 Re 的定义、物性与出口边界或等效条件。",
+      "尚无逐点不确定度、处理和数字化误差的独立量化依据，不能认定拟合等值线点统计独立。",
+      "需事先冻结测站隔离、误差合成和相关性处理方案。当前没有放行任何独立实验组。"
+    ]
+  }
+}

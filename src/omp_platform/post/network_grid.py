@@ -29,7 +29,7 @@ def _check_native(check, mesh_sha256):
         raise ValueError("unqualified_native_grid")
 
 
-def _network_level(run, native):
+def frozen_sst_mesh(run, native):
     run = Path(run).resolve(strict=True)
     store = RunStore(run)
     anchor = store.verify_spec_snapshot_integrity()
@@ -47,18 +47,24 @@ def _network_level(run, native):
     rel = "inputs/reference/discretization.json"
     record = committed(resolve_confined_path(project/rel, [project], must_exist=True), hashes[rel])
     grid = record["grid"]
-    geometry = grid["geometry"]
     mesh = resolve_confined_path(project/src["rel_path"], [project], must_exist=True)
     if (record["mesh_sha256"] != src["sha256"] or hashes[src["rel_path"]] != src["sha256"]
             or sha256_file(mesh) != src["sha256"] or grid["cell_count"] != src["cell_count"]
-            or not any(digest == geometry["step_sha256"] == sha256_file(resolve_confined_path(
-                project/key, [project], must_exist=True)) for key, digest in hashes.items()
-                       if key.startswith("inputs/geometry/"))):
+            or ("geometry" in grid and not any(digest == grid["geometry"]["step_sha256"] == sha256_file(
+                resolve_confined_path(project/key, [project], must_exist=True)) for key, digest in hashes.items()
+                       if key.startswith("inputs/geometry/")))):
         raise ValueError("unbound_mesh_or_geometry")
     digest = sha256_file(native)
     check = committed(native, digest)
     _check_native(check, src["sha256"])
     settings = {k:v for k,v in spec.items() if k not in ("resource_limits", "source", "figures")}
+    return run, anchor, mesh, grid, digest, check, settings
+
+
+def _network_level(run, native):
+    run, anchor, mesh, grid, digest, check, settings = frozen_sst_mesh(run, native)
+    src = anchor["spec"]["source"]
+    geometry = grid["geometry"]
     cfg = grid["config"]
     offsets = grid["layer_offsets_m"]
     if (len(offsets) != cfg["layers"] or cfg["first_height_m"] != grid["first_height_m"]

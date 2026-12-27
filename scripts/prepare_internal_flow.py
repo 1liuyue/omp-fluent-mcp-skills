@@ -1,4 +1,4 @@
-"""Prepare an SI round duct or a connected STEP pipe network. Never launches a solver."""
+"""Prepare an SI round duct, rectangular bend or connected STEP pipe network. Never launches a solver."""
 
 import argparse
 import json
@@ -11,6 +11,8 @@ from pydantic import Field, PositiveFloat
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]/'src'))
 
+from omp_platform.geometry.bend import BendFrame
+from omp_platform.meshing.rectangular_bend import sweep_bend
 from omp_platform.geometry.pipe_ports import PortRequest
 from omp_platform.meshing.internal_flow import register_flow
 from omp_platform.meshing.junction import mesh_junction
@@ -34,6 +36,18 @@ class Duct(_Strict):
     gauge_pressure_pa: float
 
 
+class Bend(_Strict):
+    kind: Literal['bend']
+    frame: BendFrame
+    radial_cells: int = Field(ge=4, le=1024)
+    span_cells: int = Field(ge=4, le=1024)
+    upstream_cells: int = Field(ge=1)
+    arc_cells: int = Field(ge=1)
+    downstream_cells: int = Field(ge=1)
+    speed_m_s: PositiveFloat
+    gauge_pressure_pa: float
+
+
 class Network(_Strict):
     kind: Literal['network']
     ports: PortRequest
@@ -46,7 +60,7 @@ class Network(_Strict):
 
 
 class Controls(_Strict):
-    passage: Duct | Network = Field(discriminator='kind')
+    passage: Duct | Network | Bend = Field(discriminator='kind')
     density_kg_m3: PositiveFloat
     viscosity_pa_s: PositiveFloat
     intensity: float = Field(gt=0, le=1)
@@ -111,6 +125,13 @@ def prepare(config, output, *, step=None, parent=None, prompt=None):
             recipe.update(diameter_m=min(v['diameter_m'] for v in ports.values() if v['kind']=='velocity-inlet'),
                           inlets={k:v['speed_m_s'] for k,v in ports.items() if v['kind']=='velocity-inlet'},
                           outlets={k:v['gauge_pressure_pa'] for k,v in ports.items() if v['kind']=='pressure-outlet'})
+        elif isinstance(passage, Bend):
+            frame = passage.frame
+            grid = sweep_bend(mesh, **sizing, frame=frame,
+                              **passage.model_dump(exclude={'kind','frame','speed_m_s','gauge_pressure_pa'}))
+            diameter = 2*frame.depth_m*frame.width_m/(frame.depth_m+frame.width_m)
+            recipe.update(diameter_m=diameter, inlets=dict(feed=passage.speed_m_s),
+                          outlets=dict(discharge=passage.gauge_pressure_pa))
         else:
             grid = sweep_pipe(mesh, **sizing,
                               **passage.model_dump(exclude={'kind','speed_m_s','gauge_pressure_pa'}))

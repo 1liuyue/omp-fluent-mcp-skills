@@ -52,8 +52,15 @@ def _inspect(mesh, grid):
     if points.shape[1] != 3 or int(np.asarray(mesh.attrs['cellCount']).item()) != grid['cell_count']:
         raise ValueError('unexpected_mesh_dimension_or_size')
     pipe = 'taps_m' in grid
-    counts = ({4: grid['hexahedra'], 6: grid['core_prisms']} if pipe else
-              {2: grid['tets'], 6: grid['prisms'], 5: grid['pyramids']})
+    bend = 'bend' in grid
+    if sum((pipe, bend, 'geometry' in grid)) != 1:
+        raise ValueError('ambiguous_flow_mesh')
+    if bend:
+        counts = {4: grid['hexahedra']}
+    elif pipe:
+        counts = {4: grid['hexahedra'], 6: grid['core_prisms']}
+    else:
+        counts = {2: grid['tets'], 6: grid['prisms'], 5: grid['pyramids']}
     types = np.concatenate([x['cell-types'][:].ravel() for x in mesh['cells/ctype'].values()])
     if dict(zip(*np.unique(types, return_counts=True), strict=True)) != {k:v for k,v in counts.items() if v}:
         raise ValueError('unexpected_final_cell_types')
@@ -62,11 +69,13 @@ def _inspect(mesh, grid):
         cuts = {k: dict(centroid_m=[x,0,0], outward_normal=[-1 if k=='feed' else 1,0,0],
                         area_m2=grid['area_m2']) for k,x in positions.items()}
     else:
-        cuts = grid['geometry']['ports']
+        cuts = grid['ports'] if bend else grid['geometry']['ports']
     areas = zone_face_areas(mesh, list(cuts))
     result = {}
     for name, cap in cuts.items():
         span, adjacent = zones[name]
+        if bend and span.stop-span.start != grid['faces'][name]:
+            raise ValueError('wrong_bend_port_face_count')
         inside = name in grid.get('taps_m', {})
         if inside != adjacent or (owners[span] < 0).any() or ((others[span] >= 0) != inside).any():
             raise ValueError('section_face_ownership')
@@ -85,13 +94,15 @@ def _inspect(mesh, grid):
                 raise ValueError('wrong_port_normal')
             total += np.sign(weights.sum())*(weights @ (delta+np.roll(delta,-1,axis=0)))/3
         offset = float(np.linalg.norm(total)/area)
-        if (abs(area/cap['area_m2']-1) > (1.e-6 if pipe else .05)
+        if (abs(area/cap['area_m2']-1) > (1.e-6 if pipe or bend else .05)
                 or offset > math.sqrt(area)*.01):
             raise ValueError('wrong_pressure_section_or_port_area')
         result[name] = dict(area_m2=area, faces=span.stop-span.start, centroid_error_m=offset,
                             area_relative_error=abs(area/cap['area_m2']-1))
     wall, neighbour = zones['walls']
-    if neighbour or np.any(owners[wall] < 0) or (not pipe and not np.all(types[owners[wall]] == 6)):
+    if bend and wall.stop-wall.start != grid['faces']['walls']:
+        raise ValueError('wrong_bend_wall_face_count')
+    if neighbour or np.any(owners[wall] < 0) or (not pipe and not np.all(types[owners[wall]] == (4 if bend else 6))):
         raise ValueError('missing_prism_wall_coverage')
     return result
 
@@ -154,7 +165,11 @@ def observe_internal_flow(run, *, target_p95=1., remaining_attempts=0, max_cells
     stats = wall['audit']['summary']
     resolved = (feedback['status']=='advisory' and wall['meets_low_re']
                 and stats['median'] <= 1 and stats['p95'] <= target_p95)
-    return dict(run_id=run.name, job_id=job['job_id'], transaction_id=source['tx_id'], approval_method=method,
+    detail = {}
+    if 'bend' in grid:
+        detail = dict(cells=grid['cell_count'], iterations=stage['completed'],
+                      blockers=['flow_warnings'] if stage['pathology'] else [])
+    return dict(**detail, run_id=run.name, job_id=job['job_id'], transaction_id=source['tx_id'], approval_method=method,
                 snapshot_sha256=anchor['snapshot_file_sha256'], mesh_sha256=spec['source']['sha256'],
                 cas_sha256=receipt['cas_sha256'], dat_sha256=receipt['dat_sha256'], receipt_sha256=source['receipt_sha256'],
                 sections=sections, grid=grid, coupling=receipt['methods']['coupling'],

@@ -1,0 +1,56 @@
+{
+  "passage": {
+    "kind": "bend",
+    "frame": {
+      "start_center_m": [
+        0.013,
+        -0.021,
+        0.037
+      ],
+      "initial_tangent": [
+        0.3333333333333333,
+        0.6666666666666666,
+        0.6666666666666666
+      ],
+      "initial_outward": [
+        0.6666666666666666,
+        0.3333333333333333,
+        -0.6666666666666666
+      ],
+      "positive_span": [
+        -0.6666666666666666,
+        0.6666666666666666,
+        -0.3333333333333333
+      ],
+      "center_radius_m": 0.12,
+      "turn_deg": 60.0,
+      "depth_m": 0.024,
+      "width_m": 0.048,
+      "upstream_m": 0.096,
+      "downstream_m": 0.072
+    },
+    "radial_cells": 18,
+    "span_cells": 36,
+    "upstream_cells": 36,
+    "arc_cells": 54,
+    "downstream_cells": 36,
+    "speed_m_s": 2.0,
+    "gauge_pressure_pa": 0.0
+  },
+  "density_kg_m3": 998.0,
+  "viscosity_pa_s": 0.001,
+  "intensity": 0.05,
+  "viscosity_ratio": 10.0,
+  "residual_limit": 0.0001,
+  "iterations": 100,
+  "first_height_m": 0.0011188124556343534,
+  "target_p95": 1.0,
+  "max_refinements": 0,
+  "max_cells": 100000,
+  "resources": {
+    "max_cores": 4,
+    "max_ram_gb": 6.0,
+    "max_wall_seconds": 600,
+    "min_free_disk_gb": 5.0
+  }
+}

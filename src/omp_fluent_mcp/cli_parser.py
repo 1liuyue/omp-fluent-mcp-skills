@@ -376,6 +376,7 @@ def build_parser() -> argparse.ArgumentParser:
     from omp_platform.meshing.h5_audit import MESH_PROFILES
     p_mc.add_argument("--profile", choices=sorted(MESH_PROFILES), default="internal-steady-rans")
     p_mc.add_argument("--cores", type=int, default=1)
+    p_mc.add_argument("--inventory", action="store_true", help="Require native bounds, volume and zone counts in 3D")
 
     p_rc = sub.add_parser("reopen-check", help="Cold-reopen .cas.h5/.dat.h5 in a fresh isolated Fluent process and verify N steps.")
     p_rc.add_argument("cas_path", type=Path)
