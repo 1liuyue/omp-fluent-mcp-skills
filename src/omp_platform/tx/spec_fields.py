@@ -644,6 +644,14 @@ def validate_workflow_tasks(workflow_tasks: list[dict[str, Any]], part_managemen
                 if not isinstance(item, dict):
                     raise ValueError(f'workflow_tasks[{idx}].args_sequence[{s_idx}] must be an object')
                 _check_workflow_arg('args', item, loc=f'workflow_tasks[{idx}].args_sequence[{s_idx}]')
+        if task == 'Import Geometry':
+            # The executor gives args_sequence precedence and calls set_state for each item.
+            states = step.get('args_sequence', [step.get('args', {})])
+            if not states or any(state.get('FileName') != '$SOURCE_PATH' for state in states):
+                raise ValueError(
+                    f'workflow_tasks[{idx}]: Import Geometry requires FileName="$SOURCE_PATH" '
+                    'in each argument state'
+                )
         if 'child_args' in step:
             if not isinstance(step['child_args'], dict):
                 raise ValueError(f'workflow_tasks[{idx}].child_args must be an object')

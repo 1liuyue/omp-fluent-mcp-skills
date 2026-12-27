@@ -1,0 +1,238 @@
+{
+  "schema_version": 2,
+  "project_slug": "wing-mesh-3",
+  "title": "08 官方三维 ONERA M6 机翼四核体网格和 12 层均匀首层验证",
+  "source": {
+    "kind": "cad",
+    "rel_path": "inputs/geometry/wing.pmdb",
+    "sha256": "24ac63c6bf8ff519b749d623b2b6348ba05ed77093bf5084299653a29aabfd64",
+    "dimension": 3,
+    "coord_unit": "mm"
+  },
+  "mesh": {
+    "method": "fluent-watertight-polyhexcore",
+    "profile": "external-aero-bl",
+    "workflow_type": "Watertight Geometry",
+    "max_cells": 800000,
+    "drop_zone_prefixes": [
+      "origin-"
+    ],
+    "workflow_tasks": [
+      {
+        "task": "Import Geometry",
+        "args": {
+          "FileName": "$SOURCE_PATH",
+          "LengthUnit": "mm"
+        }
+      },
+      {
+        "task": "Add Local Sizing",
+        "args": {
+          "AddChild": "yes",
+          "BOIControlName": "wing-facesize",
+          "BOIFaceLabelList": [
+            "wing_bottom",
+            "wing_top"
+          ],
+          "BOISize": 15
+        },
+        "insert_compound_child": true
+      },
+      {
+        "task": "Add Local Sizing",
+        "args": {
+          "AddChild": "yes",
+          "BOIControlName": "wing-edge-facesize",
+          "BOIFaceLabelList": [
+            "wing_edge"
+          ],
+          "BOISize": 4
+        },
+        "insert_compound_child": true
+      },
+      {
+        "task": "Add Local Sizing",
+        "args": {
+          "AddChild": "yes",
+          "BOIControlName": "boi_1",
+          "BOIExecution": "Body Of Influence",
+          "BOIFaceLabelList": [
+            "wing-boi"
+          ],
+          "BOISize": 15
+        },
+        "insert_compound_child": true
+      },
+      {
+        "task": "Generate the Surface Mesh",
+        "args": {
+          "CFDSurfaceMeshControls": {
+            "MaxSize": 1600,
+            "MinSize": 3
+          }
+        }
+      },
+      {
+        "task": "Describe Geometry",
+        "update_child_tasks_before": false,
+        "args": {
+          "SetupType": "The geometry consists of only fluid regions with no voids"
+        },
+        "update_child_tasks": true
+      },
+      {
+        "task": "Update Boundaries"
+      },
+      {
+        "task": "Update Regions"
+      },
+      {
+        "task": "Add Boundary Layers",
+        "add_child": true,
+        "child_name": "smooth-transition_1",
+        "child_args": {
+          "BLControlName": "smooth-transition_1",
+          "NumberOfLayers": 12,
+          "OffsetMethodType": "uniform",
+          "FirstHeight": 0.25,
+          "Rate": 1.2
+        }
+      },
+      {
+        "task": "Generate the Volume Mesh",
+        "use_update_dict": true,
+        "args": {
+          "VolumeFill": "poly-hexcore",
+          "VolumeFillControls": {
+            "HexMaxCellLength": 1024
+          },
+          "VolumeMeshPreferences": {
+            "CheckSelfProximity": "yes",
+            "ShowVolumeMeshPreferences": true
+          }
+        }
+      }
+    ]
+  },
+  "physics": {
+    "time_mode": "steady",
+    "solver": "pressure-based",
+    "turbulence": "sst-k-omega",
+    "energy": true,
+    "compressible": true,
+    "operating_pressure_pa": 80600.0
+  },
+  "materials": {
+    "air": {
+      "name": "air",
+      "density_law": "ideal-gas",
+      "molecular_weight_kg_kmol": 28.966,
+      "viscosity_law": "sutherland",
+      "sutherland": {
+        "option": "three-coefficient-method",
+        "reference_viscosity_pa_s": 1.716e-05,
+        "reference_temperature_k": 273.11,
+        "effective_temperature_k": 110.56
+      },
+      "specific_heat_j_kg_k": 1006.43,
+      "thermal_conductivity_w_m_k": 0.0242
+    }
+  },
+  "regions": {
+    "fluid": "air"
+  },
+  "boundaries": {
+    "farfield": {
+      "kind": "pressure-far-field",
+      "zone": "pressure_farfield",
+      "gauge_pressure": {
+        "value": 0.0,
+        "unit": "Pa",
+        "origin": "official",
+        "confirmed": true
+      },
+      "mach_number": 0.8395,
+      "flow_direction": [
+        0.998574,
+        0.0,
+        0.053382
+      ],
+      "temperature_k": 255.56,
+      "turbulence_intensity": 0.05,
+      "viscosity_ratio": 10.0
+    },
+    "sym": {
+      "kind": "symmetry",
+      "zone": "fluid_symmetry"
+    },
+    "wing_top": {
+      "kind": "wall",
+      "zone": "wing_top",
+      "heat_flux_w_m2": 0.0
+    },
+    "wing_bottom": {
+      "kind": "wall",
+      "zone": "wing_bottom",
+      "heat_flux_w_m2": 0.0
+    },
+    "wing_edge": {
+      "kind": "wall",
+      "zone": "wing_edge",
+      "heat_flux_w_m2": 0.0
+    }
+  },
+  "entity_groups": {
+    "wing_surfaces": {
+      "entity_type": "boundary",
+      "kind": "wall",
+      "name_pattern": "wing_*",
+      "require_nonempty": true
+    }
+  },
+  "reference_values": {
+    "area_m2": 0.7532,
+    "density_kg_m3": 1.0989,
+    "velocity_m_s": 269.0,
+    "length_m": 0.64607
+  },
+  "measurements": {
+    "cd_wing": {
+      "kind": "force",
+      "entity_group": "wing_surfaces",
+      "quantity": "drag_coefficient",
+      "force_vector": [
+        0.998574,
+        0.0,
+        0.053382
+      ]
+    },
+    "cl_wing": {
+      "kind": "force",
+      "entity_group": "wing_surfaces",
+      "quantity": "lift_coefficient",
+      "force_vector": [
+        -0.053382,
+        0.0,
+        0.998574
+      ]
+    }
+  },
+  "characteristic_length": {
+    "value": 0.64607,
+    "unit": "m",
+    "origin": "ONERA M6 mean aerodynamic chord",
+    "confirmed": true
+  },
+  "acceptance": {
+    "mass_balance_rel_tol": 0.001,
+    "energy_balance_abs_tol_w": 50.0
+  },
+  "resources": {
+    "max_cores": 4,
+    "max_ram_gb": 8.0,
+    "max_wall_seconds": 2400,
+    "min_free_disk_gb": 3.0
+  },
+  "confirmed": true,
+  "origin": "Official PyFluent external_compressible_flow ONERA M6 wing L2 Watertight Meshing"
+}

@@ -2,7 +2,7 @@
   "case_id": "08-external-compressible-flow",
   "category": "aero-compressible-transient",
   "official_reference_url": "https://fluent.docs.pyansys.com/version/stable/examples/00-fluent/external_compressible_flow.html",
-  "host_cad_note": "Official wing.scdoc/wing.pmdb uses legacy SpaceClaim 530 (2019 / ACIS 29.0) which returns CAR invalid argument in local Windows Fluent 24.2 SP0 CAD reader; Wave 2 live SP0 verification uses a deterministic Gmsh 28,812-cell 2D NACA 0012 transonic airfoil (AGARD AR-138, M=0.80, alpha=1.25 deg) exercising 100% of Wave 2 compressible far-field, Sutherland, PBNS+SST, DBNS+SA+FMG, and wall Cp(x/c) paths.",
+  "host_cad_note": "The three earlier Watertight Geometry attempts froze an empty FileName. Binding $SOURCE_PATH imported the same wing.pmdb on Windows Fluent 24.2 SP0. This file records only the separate 2D NACA 0012 comparison.",
   "fluent_version": "24.2.0 SP0 (build 10192)",
   "mesh": {
     "generator": "gmsh + omp_platform.meshing.gmsh_volume.write_fluent",

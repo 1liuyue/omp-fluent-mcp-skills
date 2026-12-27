@@ -1,6 +1,7 @@
 """P6 tests for 7 single types, 9 composite templates, ParaView script gen, deterministic figure QC, and offline demos."""
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import subprocess
@@ -132,6 +133,23 @@ class TestP6VizAndDemos(unittest.TestCase):
         data = json.loads(summary_path.read_text(encoding="utf-8"))
         self.assertIn("build_mesh", data["07-ahmed-body"]["plans"]["mesh_spec.json"]["compiled_op_types"])
         self.assertIn("spec_dbns_sa_fmg.json", data["08-external-compressible-flow"]["plans"])
+        wing = data["08-external-compressible-flow"]["plans"]
+        folder = ROOT / "demo/aero-compressible-transient/08-external-compressible-flow"
+        for archive in ("live_3d.json", "live_12l.json"):
+            evidence = json.loads((folder / archive).read_bytes())
+            for phase, op in (("mesh", "build_mesh"), ("initial", "load_case"), ("resume", "load_case_data")):
+                plan = wing[evidence[phase]["spec_file"]]
+                # The source hash pins the full Windows project, including the mesh and concrete bindings.
+                source = (folder / evidence[phase]["spec_file"]).read_text(encoding="utf-8")
+                frozen = source.replace("\n", "\r\n").encode("utf-8")
+                self.assertEqual(hashlib.sha256(frozen).hexdigest(), evidence[phase]["spec_sha256"])
+                self.assertEqual(plan["compiled_op_types"][0], op)
+            resume = json.loads((folder / evidence["resume"]["spec_file"]).read_bytes())
+            self.assertEqual(resume["source"]["sha256"], evidence["initial"]["case_sha256"])
+            self.assertEqual(resume["source"]["data_sha256"], evidence["initial"]["data_sha256"])
+            self.assertFalse(evidence["resume"]["port_check"]["pressure_farfield"]["matches"])
+            proof = evidence["resume"]["farfield_roundoff"]
+            self.assertLessEqual(proof["delta_kg_s"], proof["gross_ulp_kg_s"])
         stages = data["09-transient-compressible-nozzle"]["plans"]["spec.json"]["compiled_op_types"]
         self.assertEqual(stages.count("solve_stage"), 2)
         self.assertEqual(data["01-mixing-elbow"]["route"], "solve")

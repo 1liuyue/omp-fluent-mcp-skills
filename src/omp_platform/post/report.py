@@ -8,7 +8,7 @@ from typing import Any
 
 from ..memory.history import render_history
 from ..security import atomic_write_text
-from ..store import RunStore, verify_event_chain
+from ..store import RunStore, sha256_file, verify_event_chain
 from ..verdicts import MECHANICAL_MAX_VERDICT, Verdict
 from ..viz.audit import audit_report_figure_hashes
 
@@ -112,10 +112,17 @@ def _render_sections(store: RunStore, *, exclude_self_report: bool = False) -> t
             rows.append(f"- `{name}` = {measurement['value']:.9g} {measurement['unit']} "
                         f"({', '.join(measurement['zones'])})")
         for metric in evidence.get('balance', {}).get('matrix', []):
-            basis = metric.get('basis', 'relative')
+            basis = 'absolute W' if metric['metric'] == 'energy_balance_abs_err_w' else metric.get('basis', 'relative')
             rows.append(f"- {metric['metric']} [{basis}]: {metric['observed']} (limit {metric['tolerance']}) — {metric['verdict']}")
         for zone, sample in evidence.get('ports', {}).items():
             rows.append(f"- {zone}: incoming {sample['incoming_kg_s']:.9g}, outgoing {sample['outgoing_kg_s']:.9g} kg/s")
+        if proof := evidence.get('farfield_roundoff'):
+            rows.append(f"- Strict net comparison failed for {proof['zone']}. "
+                        f"Independent check `{proof['basis']}` used {proof['face_count']} faces "
+                        f"and verified zero flux on {proof['other_boundary_faces']} other boundary faces. "
+                        f"Fluent {proof['reported_kg_s']:.12g}, CFF fsum {proof['fsum_kg_s']:.12g}, "
+                        f"absolute difference {proof['delta_kg_s']:.6g} kg/s "
+                        f"(one ULP at gross flow {proof['gross_ulp_kg_s']:.6g} kg/s).")
         for zone, sample in evidence.get('thermal', {}).items():
             rows.append(f"- {zone}: heat into domain {sample['heat_rate_w']:.9g} W; mass-weighted temperature {sample.get('temperature_k', 'N/A')} K")
         if 'regional' in evidence:
@@ -160,7 +167,7 @@ def _wrap_section(name: str, body: str) -> str:
 def build_offline_report(run_dir: str | Path) -> dict[str, Any]:
     """Generate ``result/report.md`` from ``.evidence/state.db`` and register it."""
     store = RunStore(run_dir)
-    overall, ctx, sections = _render_sections(store)
+    overall, ctx, sections = _render_sections(store, exclude_self_report=True)
     meta = ctx["meta"]
 
     halt_note = (
@@ -236,6 +243,13 @@ def check_report_sync(
         if name not in found:
             sync_errors.append({"section": name, "reason": "missing_auto_sync_marker"})
         elif name != "artifacts" and found[name] != expected[name]:
+            # Archived reports before the absolute-energy label fix are hash-pinned.
+            if (name == 'measurements'
+                    and found[name] == expected[name].replace('energy_balance_abs_err_w [absolute W]',
+                                                              'energy_balance_abs_err_w [relative]')
+                    and any(a['rel_path'] == 'result/report.md' and not a['pruned']
+                            and a['sha256'] == sha256_file(rpath) for a in store.list_artifacts())):
+                continue
             sync_errors.append({"section": name, "reason": "content_drift_from_state_db"})
         elif name == "artifacts":
             got_lines = [ln for ln in found[name].splitlines() if "`result/report.md`" not in ln]

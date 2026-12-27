@@ -1,0 +1,713 @@
+{
+  "fluent": "24.2.0 SP0",
+  "build_id": "10192",
+  "trials": [
+    {
+      "run_id": "sp0-wing-solve-4",
+      "processors": 4,
+      "physical_sha256": "766b96c6b5b00458dd6799e01a9e915cfe4516271772efcc833000a36e5069b1",
+      "spec_sha256": "cbec8c9cb593e5da1d0f99ea734ec70bd38286aae6b27ea5ce4b859e8aab1b06",
+      "receipt_sha256": "ba8f94b2e9d6e6177c6c8e3eb5270c733b68efbb2ca05c706c2379aa7307e0a8",
+      "case_sha256": "6432f90b7a8717cf57fbb157e84a06402108ddf4adde1fef8f21df29a24538c6",
+      "data_sha256": "66c74b46a77c766d1b9db169384b06e0e6f6e8d9d439b7a54dfd4df2aa0e198e",
+      "verdict": "UNKNOWN",
+      "reason": "surface_integral_mismatch",
+      "reloaded": true,
+      "iteration": 190,
+      "net_reported": -0.0001562756492319295,
+      "net_fsum": -0.00015627531481558765,
+      "ulp_kg_s": 1.1641532182693481e-10,
+      "absolute_difference_ulp": 2.8726145029067993,
+      "strict_matches": false,
+      "measurements": {
+        "cd_wing": 0.01789200796769518,
+        "cl_wing": 0.2662190203968338
+      },
+      "reload_metrics": {
+        "mass_balance_rel_err": 7.021571017498741e-07,
+        "energy_balance_abs_err_w": 0.4038756175432354
+      },
+      "yplus_verdict": "EVIDENCE-COMPLETE"
+    },
+    {
+      "run_id": "sp0-wing-solve-5",
+      "processors": 4,
+      "physical_sha256": "f783ed4a423719600511801ce133099946dfa70985ce9dbad63ce059129b3396",
+      "spec_sha256": "2ee71e93134ddbd6604cdd124a04fb2cefb55779865824f1b894da1c101734b3",
+      "receipt_sha256": "146aa077ed87670cc5c0cb06977a7b69a7f891345c505155a838e58c800dbdcc",
+      "case_sha256": "0b2688985d4d89bb3926d19674f8b050cc5129ab95663e452e8a7d84678b7961",
+      "data_sha256": "29ae8a703500f152732fbfd2659147c5502da126b3b044991ed9978ad0caf95f",
+      "verdict": "UNKNOWN",
+      "reason": "surface_integral_mismatch",
+      "reloaded": true,
+      "iteration": 270,
+      "net_reported": 1.494680645919289e-08,
+      "net_fsum": 1.5359567034911592e-08,
+      "ulp_kg_s": 1.1641532182693481e-10,
+      "absolute_difference_ulp": 3.5455863475799276,
+      "strict_matches": false,
+      "measurements": {
+        "cd_wing": 0.01789198938816541,
+        "cl_wing": 0.2662190155757105
+      },
+      "reload_metrics": {
+        "mass_balance_rel_err": 6.715701617868491e-11,
+        "energy_balance_abs_err_w": 0.1604181288275868
+      },
+      "yplus_verdict": "EVIDENCE-COMPLETE"
+    },
+    {
+      "run_id": "sp0-wing-solve-6",
+      "processors": 4,
+      "physical_sha256": "20d043a79a1be47597dfa6e1fb10169633359cd31f353da295dc9a7f33045e9f",
+      "spec_sha256": "192aad82957f69c35462ea6ccabaa6a7677d51452405d14e636fad33b3727099",
+      "receipt_sha256": "365f8fcf09bb8699f6e7103f5abb7c781dfc8c245e86d1b7d7908f392a31aa4b",
+      "case_sha256": "4f3010d2ac09eaec7ae2b864f9c57f6e17fda4de3c7382b7101969d415200344",
+      "data_sha256": "ac5ba79aff9fc75e9771bdaae8bc7ce4684ab75046b557152962e903699fab4d",
+      "verdict": "UNKNOWN",
+      "reason": "surface_integral_mismatch",
+      "reloaded": true,
+      "iteration": 270,
+      "net_reported": 3.86338648183937e-05,
+      "net_fsum": 3.8633441778540556e-05,
+      "ulp_kg_s": 1.1641532182693481e-10,
+      "absolute_difference_ulp": 3.633884668292012,
+      "strict_matches": false,
+      "measurements": {
+        "cd_wing": 0.01789199483999677,
+        "cl_wing": 0.2662188804726501
+      },
+      "reload_metrics": {
+        "mass_balance_rel_err": 1.7358457753082414e-07,
+        "energy_balance_abs_err_w": 0.5702722854912281
+      },
+      "yplus_verdict": "EVIDENCE-COMPLETE"
+    },
+    {
+      "run_id": "sp0-wing-solve-7",
+      "processors": 2,
+      "physical_sha256": "20d043a79a1be47597dfa6e1fb10169633359cd31f353da295dc9a7f33045e9f",
+      "spec_sha256": "058ee04b8ab4074b2d210d115418912854a1c429bcc0f0bbfc935ddff18698ea",
+      "receipt_sha256": "1d90d48bc4c21977ae4a7090543a347395b38e631257468b7ffd240fb7cc040a",
+      "case_sha256": "77abbb001d12e80775493f01e59b4406d8cd204234e551a7927df46f32173ddb",
+      "data_sha256": "b801a36797111d94b2a02c0e871c6530c16840875c1b3219f9599d3017542ac1",
+      "verdict": "EVIDENCE-COMPLETE",
+      "reason": null,
+      "reloaded": true,
+      "iteration": 270,
+      "net_reported": 3.894082406041832e-05,
+      "net_fsum": 3.894089776818044e-05,
+      "ulp_kg_s": 1.1641532182693481e-10,
+      "absolute_difference_ulp": 0.6331448554992676,
+      "strict_matches": false,
+      "measurements": {
+        "cd_wing": 0.01789199495000538,
+        "cl_wing": 0.2662188818744538
+      },
+      "reload_metrics": {
+        "mass_balance_rel_err": 1.7496376624509065e-07,
+        "energy_balance_abs_err_w": 0.6384779800573597
+      },
+      "yplus_verdict": "EVIDENCE-COMPLETE"
+    }
+  ],
+  "mesh": {
+    "run_id": "sp0-wing-mesh-3",
+    "spec_file": "mesh_12l.json",
+    "spec_sha256": "0113cb342b18b1feb9172571f1d84aa21a2ee849528cd090aa54203b8086dc7c",
+    "physical_sha256": "5ad255dfad24ef81cb991c00170a91af5288d57f5318ab473e477ab7dfbcf3a4",
+    "input_sha256": "24ac63c6bf8ff519b749d623b2b6348ba05ed77093bf5084299653a29aabfd64",
+    "verdict": "EVIDENCE-COMPLETE",
+    "evidence_source": "committed_mesh",
+    "tx_id": "tx-edf30902",
+    "mesh_sha256": "380e465ea58158898d93060ece9e982a4833b60a3c3ae7e4ed3dd6f88c2f73c6",
+    "native_report_sha256": "418e8d94db52662edff1aa9a08a2bf76dde78f0c7fdf00b07107ad78d00ce353",
+    "native_check_sha256": "4ce65c5b83539365499e10c6fb05dd3ed57fa5858d06c531033b6f85de486fd9",
+    "native_check": {
+      "minimum_volume": 3.625049e-12,
+      "minimum_face_area": 1.920361e-08
+    },
+    "topology": {
+      "cell_zones": [
+        "fluid"
+      ],
+      "boundary_zones": {
+        "pressure_farfield": "pressure-far-field",
+        "fluid_symmetry": "symmetry",
+        "wing_bottom": "wall",
+        "wing_edge": "wall",
+        "wing_top": "wall"
+      }
+    },
+    "native_ranges_sha256": "92f7c7585bcff594f17c1c69024b03feea3a764ff29b1f8a706c5256aad8b055",
+    "quality_gate": {
+      "profile": "external-aero-bl",
+      "overall_verdict": "EVIDENCE-COMPLETE",
+      "missing_metrics": [],
+      "invalid_metrics": [],
+      "checks": [
+        {
+          "metric": "min_cell_volume",
+          "observed": 3.625048676248456e-12,
+          "verdict": "EVIDENCE-COMPLETE",
+          "source": "offline_cff"
+        },
+        {
+          "metric": "min_orthogonal_quality",
+          "observed": 0.1286812944119566,
+          "threshold": 0.05,
+          "verdict": "EVIDENCE-COMPLETE",
+          "source": "fluent_native"
+        },
+        {
+          "metric": "max_skewness",
+          "observed": 0.8713187055880434,
+          "threshold": 0.95,
+          "verdict": "EVIDENCE-COMPLETE",
+          "source": "fluent_native"
+        },
+        {
+          "metric": "max_aspect_ratio",
+          "verdict": "N/A",
+          "source": "fluent_native"
+        }
+      ],
+      "skewness_basis": "max(orthoskew, nonpoly equiangle)"
+    },
+    "cell_count": 458937,
+    "quality": {
+      "min_orthogonal_quality": 0.1286812944119566,
+      "max_aspect_ratio": 94.01604101695426,
+      "max_skewness": 1.305729369379097e-10,
+      "min_cell_volume": 3.625048676248456e-12
+    },
+    "non_positive_cell_count": 0,
+    "components": 1,
+    "zones": {
+      "wing_bottom": 9148,
+      "wing_top": 9181,
+      "wing_edge": 831,
+      "pressure_farfield": 3778,
+      "fluid_symmetry": 4908
+    }
+  },
+  "initial": {
+    "run_id": "sp0-wing-solve-4",
+    "spec_file": "spec_12l.json",
+    "spec_sha256": "cbec8c9cb593e5da1d0f99ea734ec70bd38286aae6b27ea5ce4b859e8aab1b06",
+    "physical_sha256": "766b96c6b5b00458dd6799e01a9e915cfe4516271772efcc833000a36e5069b1",
+    "tx_id": "tx-f686d466",
+    "replay_pin": {
+      "path": "wing3d-live/wing-solve-4/runs/sp0-wing-solve-4",
+      "spec_sha256": "cbec8c9cb593e5da1d0f99ea734ec70bd38286aae6b27ea5ce4b859e8aab1b06",
+      "receipt_sha256": "ba8f94b2e9d6e6177c6c8e3eb5270c733b68efbb2ca05c706c2379aa7307e0a8"
+    },
+    "verdict": "UNKNOWN",
+    "reason": "surface_integral_mismatch",
+    "case_sha256": "6432f90b7a8717cf57fbb157e84a06402108ddf4adde1fef8f21df29a24538c6",
+    "data_sha256": "66c74b46a77c766d1b9db169384b06e0e6f6e8d9d439b7a54dfd4df2aa0e198e",
+    "reloaded": true,
+    "finite_ok": true,
+    "discretization": {
+      "density": "second-order-upwind",
+      "k": "second-order-upwind",
+      "mom": "second-order-upwind",
+      "omega": "second-order-upwind",
+      "pressure": "second-order",
+      "temperature": "second-order-upwind"
+    },
+    "measurements": {
+      "cd_wing": 0.01789200796769518,
+      "cl_wing": 0.2662190203968338
+    },
+    "initial_iteration": 0,
+    "stop": "converged",
+    "last": {
+      "iter": 190,
+      "columns": [
+        "continuity",
+        "x-velocity",
+        "y-velocity",
+        "z-velocity",
+        "energy",
+        "k",
+        "omega"
+      ],
+      "values": {
+        "continuity": 0.00032287,
+        "x-velocity": 1.8093e-10,
+        "y-velocity": 4.8356e-11,
+        "z-velocity": 5.0033e-11,
+        "energy": 3.0533e-10,
+        "k": 2.4923e-06,
+        "omega": 1.9402e-08
+      }
+    },
+    "reload_metrics": {
+      "mass_balance_rel_err": 7.021571017498741e-07,
+      "energy_balance_abs_err_w": 0.4038756175432354
+    },
+    "port_check": {
+      "pressure_farfield": {
+        "incoming_kg_s": 300708.75067840796,
+        "outgoing_kg_s": 300708.7508346832,
+        "net_kg_s": -0.0001562753168400377,
+        "matches": false
+      }
+    },
+    "balance": [
+      {
+        "metric": "mass_balance_rel_err",
+        "observed": 7.021571017498741e-07,
+        "tolerance": 0.001,
+        "verdict": "EVIDENCE-COMPLETE"
+      },
+      {
+        "metric": "energy_balance_abs_err_w",
+        "observed": 0.4038756175432354,
+        "tolerance": 50.0,
+        "verdict": "EVIDENCE-COMPLETE"
+      }
+    ],
+    "samples": [
+      {
+        "iteration": 170,
+        "consecutive": 1,
+        "metrics": {
+          "mass_balance_rel_err": 9.167740687131021e-07,
+          "energy_balance_abs_err_w": 1.158026294478253
+        },
+        "observables": {
+          "farfield_temperature": 255.5602413742953,
+          "measurement:cd_wing": 0.01789203788107414,
+          "measurement:cl_wing": 0.2662187292505495
+        },
+        "reasons": [
+          "collecting_consecutive"
+        ]
+      },
+      {
+        "iteration": 180,
+        "consecutive": 2,
+        "metrics": {
+          "mass_balance_rel_err": 4.698070171231407e-07,
+          "energy_balance_abs_err_w": 2.755444558299413
+        },
+        "observables": {
+          "farfield_temperature": 255.5602413834938,
+          "measurement:cd_wing": 0.01789203032280107,
+          "measurement:cl_wing": 0.2662189861984065
+        },
+        "reasons": [
+          "collecting_consecutive"
+        ]
+      },
+      {
+        "iteration": 190,
+        "consecutive": 3,
+        "metrics": {
+          "mass_balance_rel_err": 7.021571017498741e-07,
+          "energy_balance_abs_err_w": 0.3111223134107637
+        },
+        "observables": {
+          "farfield_temperature": 255.5602413937995,
+          "measurement:cd_wing": 0.01789200796769518,
+          "measurement:cl_wing": 0.2662190203968338
+        },
+        "reasons": [
+          "all_checks_passed"
+        ]
+      }
+    ]
+  },
+  "resume": {
+    "run_id": "sp0-wing-solve-7",
+    "spec_file": "spec_12l_resume.json",
+    "spec_sha256": "058ee04b8ab4074b2d210d115418912854a1c429bcc0f0bbfc935ddff18698ea",
+    "physical_sha256": "20d043a79a1be47597dfa6e1fb10169633359cd31f353da295dc9a7f33045e9f",
+    "tx_id": "tx-234e0925",
+    "replay_pin": {
+      "path": "wing3d-live/wing-solve-7/runs/sp0-wing-solve-7",
+      "spec_sha256": "058ee04b8ab4074b2d210d115418912854a1c429bcc0f0bbfc935ddff18698ea",
+      "receipt_sha256": "1d90d48bc4c21977ae4a7090543a347395b38e631257468b7ffd240fb7cc040a"
+    },
+    "verdict": "EVIDENCE-COMPLETE",
+    "reason": null,
+    "case_sha256": "77abbb001d12e80775493f01e59b4406d8cd204234e551a7927df46f32173ddb",
+    "data_sha256": "b801a36797111d94b2a02c0e871c6530c16840875c1b3219f9599d3017542ac1",
+    "reloaded": true,
+    "finite_ok": true,
+    "discretization": {
+      "density": "second-order-upwind",
+      "k": "second-order-upwind",
+      "mom": "second-order-upwind",
+      "omega": "second-order-upwind",
+      "pressure": "second-order",
+      "temperature": "second-order-upwind"
+    },
+    "measurements": {
+      "cd_wing": 0.01789199495000538,
+      "cl_wing": 0.2662188818744538
+    },
+    "initial_iteration": 190,
+    "stop": "converged",
+    "last": {
+      "iter": 270,
+      "columns": [
+        "continuity",
+        "x-velocity",
+        "y-velocity",
+        "z-velocity",
+        "energy",
+        "k",
+        "omega"
+      ],
+      "values": {
+        "continuity": 1.6987e-05,
+        "x-velocity": 1.8913e-11,
+        "y-velocity": 6.1511e-12,
+        "z-velocity": 5.3543e-12,
+        "energy": 1.5785e-11,
+        "k": 7.4491e-07,
+        "omega": 2.1369e-09
+      }
+    },
+    "reload_metrics": {
+      "mass_balance_rel_err": 1.7496376624509065e-07,
+      "energy_balance_abs_err_w": 0.6384779800573597
+    },
+    "port_check": {
+      "pressure_farfield": {
+        "incoming_kg_s": 300708.7510364616,
+        "outgoing_kg_s": 300708.7509975207,
+        "net_kg_s": 3.8940925151109695e-05,
+        "matches": false
+      }
+    },
+    "balance": [
+      {
+        "metric": "mass_balance_rel_err",
+        "observed": 1.7496376624509065e-07,
+        "tolerance": 0.001,
+        "verdict": "EVIDENCE-COMPLETE"
+      },
+      {
+        "metric": "energy_balance_abs_err_w",
+        "observed": 0.6384779800573597,
+        "tolerance": 50.0,
+        "verdict": "EVIDENCE-COMPLETE"
+      }
+    ],
+    "samples": [
+      {
+        "iteration": 250,
+        "consecutive": 1,
+        "metrics": {
+          "mass_balance_rel_err": 2.3099426803628703e-07,
+          "energy_balance_abs_err_w": 1.924678233894389
+        },
+        "observables": {
+          "farfield_temperature": 255.5602413882562,
+          "measurement:cd_wing": 0.01789199354016867,
+          "measurement:cl_wing": 0.2662189057547907
+        },
+        "reasons": [
+          "collecting_consecutive"
+        ]
+      },
+      {
+        "iteration": 260,
+        "consecutive": 2,
+        "metrics": {
+          "mass_balance_rel_err": 6.753685168951785e-08,
+          "energy_balance_abs_err_w": 0.9684874868845298
+        },
+        "observables": {
+          "farfield_temperature": 255.5602413863274,
+          "measurement:cd_wing": 0.01789199384987957,
+          "measurement:cl_wing": 0.2662188972382009
+        },
+        "reasons": [
+          "collecting_consecutive"
+        ]
+      },
+      {
+        "iteration": 270,
+        "consecutive": 3,
+        "metrics": {
+          "mass_balance_rel_err": 1.7496376624509065e-07,
+          "energy_balance_abs_err_w": 0.7312162333409395
+        },
+        "observables": {
+          "farfield_temperature": 255.5602413851676,
+          "measurement:cd_wing": 0.01789199495000538,
+          "measurement:cl_wing": 0.2662188818744538
+        },
+        "reasons": [
+          "all_checks_passed"
+        ]
+      }
+    ],
+    "delivery": {
+      "verdict": "EVIDENCE-COMPLETE",
+      "reason": null,
+      "gates": {
+        "delivery": "EVIDENCE-COMPLETE",
+        "environment": "EVIDENCE-COMPLETE",
+        "inputs": "EVIDENCE-COMPLETE",
+        "solve_integrity": "EVIDENCE-COMPLETE"
+      },
+      "report_sha256": "ecabbcfd4bebb24a85d5b3908d64e4fdb70d11c9f28c4e8a262dd25fd12030f9"
+    },
+    "farfield_roundoff": {
+      "basis": "machine_precision_only",
+      "zone": "pressure_farfield",
+      "face_count": 3778,
+      "other_boundary_faces": 24068,
+      "gross_kg_s": 601417.5020339823,
+      "fsum_kg_s": 3.894089776818044e-05,
+      "reported_kg_s": 3.894082406041832e-05,
+      "delta_kg_s": 7.370776211601537e-11,
+      "gross_ulp_kg_s": 1.1641532182693481e-10,
+      "cff_mass_balance_rel_err": 1.7496409741906996e-07,
+      "reported_mass_balance_rel_err": 1.7496376624509065e-07
+    },
+    "wall_yplus": {
+      "field": "SV_WALL_YPLUS",
+      "shard_keys": [
+        "1"
+      ],
+      "wall_zone_count": 3,
+      "overall": {
+        "count": 19160,
+        "finite_count": 19160,
+        "nan_count": 0,
+        "inf_count": 0,
+        "min": 7.6204,
+        "p5": 18.4447,
+        "median": 68.6728,
+        "p95": 106.5493,
+        "max": 119.2076,
+        "bands_pct": {
+          "<1": 0.0,
+          "1-5": 0.0,
+          "5-30": 17.37,
+          "30-300": 82.63,
+          ">=300": 0.0
+        }
+      },
+      "zones": {
+        "wing_bottom": {
+          "count": 9148,
+          "finite_count": 9148,
+          "nan_count": 0,
+          "inf_count": 0,
+          "min": 9.3113,
+          "p5": 21.8213,
+          "median": 71.5122,
+          "p95": 104.38,
+          "max": 119.2076,
+          "bands_pct": {
+            "<1": 0.0,
+            "1-5": 0.0,
+            "5-30": 11.23,
+            "30-300": 88.77,
+            ">=300": 0.0
+          }
+        },
+        "wing_top": {
+          "count": 9181,
+          "finite_count": 9181,
+          "nan_count": 0,
+          "inf_count": 0,
+          "min": 7.6204,
+          "p5": 17.8679,
+          "median": 67.3868,
+          "p95": 107.8498,
+          "max": 114.2174,
+          "bands_pct": {
+            "<1": 0.0,
+            "1-5": 0.0,
+            "5-30": 16.1,
+            "30-300": 83.9,
+            ">=300": 0.0
+          }
+        },
+        "wing_edge": {
+          "count": 831,
+          "finite_count": 831,
+          "nan_count": 0,
+          "inf_count": 0,
+          "min": 17.699,
+          "p5": 19.4989,
+          "median": 21.2081,
+          "p95": 24.0165,
+          "max": 35.9518,
+          "bands_pct": {
+            "<1": 0.0,
+            "1-5": 0.0,
+            "5-30": 99.16,
+            "30-300": 0.84,
+            ">=300": 0.0
+          }
+        }
+      }
+    },
+    "yplus_audit": {
+      "status": "ok",
+      "verdict": "EVIDENCE-COMPLETE",
+      "wall_treatment": "yplus_insensitive",
+      "total_count": 19160,
+      "finite_count": 19160,
+      "non_finite_count": 0,
+      "bands": {
+        "resolved_le_1": {
+          "count": 0,
+          "fraction": 0.0
+        },
+        "viscous_sublayer_1_to_5": {
+          "count": 0,
+          "fraction": 0.0
+        },
+        "buffer_5_to_30": {
+          "count": 3329,
+          "fraction": 0.1737473903966597
+        },
+        "log_law_30_to_300": {
+          "count": 15831,
+          "fraction": 0.8262526096033402
+        },
+        "too_coarse_gt_300": {
+          "count": 0,
+          "fraction": 0.0
+        }
+      },
+      "summary": {
+        "min": 7.620365801588039,
+        "median": 68.67284213956661,
+        "p95": 106.54934915491206,
+        "max": 119.20763874738499,
+        "mean": 63.26307799769276
+      }
+    }
+  },
+  "comparison": {
+    "reference_url": "https://www.grc.nasa.gov/www/wind/valid/m6wing/ONERAb114.tec",
+    "reference_sha256": "1e99e2ba5b70c2988c3a12b3daeaf1d31ebeed5a4241f15a77af5f95d49ba0ea",
+    "station_source": "Use Y/b in the raw table, including 0.96 at section 6. Exclude the single zero Z/L point with no unique side.",
+    "nominal_semispan_m": 1.1963,
+    "outermost_wall_y_m": 1.2184739169008476,
+    "q_inf_pa": 39734.423487987944,
+    "sections": {
+      "0.20": {
+        "y_m": 0.23926,
+        "x_le_m": 0.1381311995773414,
+        "chord_m": 0.7354609111282524,
+        "wing_top": {
+          "used": 23,
+          "mae": 0.06431988253059777,
+          "rmse": 0.07325391041481731
+        },
+        "wing_bottom": {
+          "used": 11,
+          "mae": 0.02935411187707989,
+          "rmse": 0.0509121351282263
+        }
+      },
+      "0.44": {
+        "y_m": 0.526372,
+        "x_le_m": 0.3038886501444498,
+        "chord_m": 0.6508221077967784,
+        "wing_top": {
+          "used": 23,
+          "mae": 0.052516870080620455,
+          "rmse": 0.06549935471700725
+        },
+        "wing_bottom": {
+          "used": 11,
+          "mae": 0.02799496786720646,
+          "rmse": 0.05438392538850534
+        }
+      },
+      "0.65": {
+        "y_m": 0.7775949999999999,
+        "x_le_m": 0.4489264065237456,
+        "chord_m": 0.576763163642901,
+        "wing_top": {
+          "used": 23,
+          "mae": 0.04378753372829082,
+          "rmse": 0.06688029080676233
+        },
+        "wing_bottom": {
+          "used": 11,
+          "mae": 0.018971392661251772,
+          "rmse": 0.03567052324816
+        }
+      },
+      "0.80": {
+        "y_m": 0.95704,
+        "x_le_m": 0.5525247962402838,
+        "chord_m": 0.5238639652661935,
+        "wing_top": {
+          "used": 22,
+          "mae": 0.04414999231696328,
+          "rmse": 0.06615973112143965
+        },
+        "wing_bottom": {
+          "used": 11,
+          "mae": 0.01674624196133604,
+          "rmse": 0.029762427028565908
+        }
+      },
+      "0.90": {
+        "y_m": 1.07667,
+        "x_le_m": 0.6215903939583622,
+        "chord_m": 0.4885978395006825,
+        "wing_top": {
+          "used": 31,
+          "mae": 0.05796470043422181,
+          "rmse": 0.13191571558297888
+        },
+        "wing_bottom": {
+          "used": 14,
+          "mae": 0.024200959467145528,
+          "rmse": 0.040320103777818694
+        }
+      },
+      "0.96": {
+        "y_m": 1.148448,
+        "x_le_m": 0.6630297642268774,
+        "chord_m": 0.4674381055543011,
+        "wing_top": {
+          "used": 31,
+          "mae": 0.04356137170747329,
+          "rmse": 0.0760923338110075
+        },
+        "wing_bottom": {
+          "used": 14,
+          "mae": 0.01997722244533631,
+          "rmse": 0.031869541467531896
+        }
+      },
+      "0.99": {
+        "y_m": 1.184337,
+        "x_le_m": 0.6837494338006552,
+        "chord_m": 0.45685827095697096,
+        "wing_top": {
+          "used": 31,
+          "mae": 0.07444295964279905,
+          "rmse": 0.09741950143791783
+        },
+        "wing_bottom": {
+          "used": 14,
+          "mae": 0.03106266854669235,
+          "rmse": 0.05432252126762996
+        }
+      }
+    }
+  },
+  "figure_sha256": {
+    "m6_12l.png": "2979c8b61d18b4cc5485cbdd4db922f6ae820c483fd55a669e0fc2d9730ea246",
+    "m6_12l.pdf": "9ee9f7b92e5a3e541bc00083a70b3c95d0a6c86ef0e9725d3c5687e9eb215545"
+  }
+}

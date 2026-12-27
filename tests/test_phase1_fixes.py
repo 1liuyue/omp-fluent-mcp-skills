@@ -202,6 +202,34 @@ class TestPhase1Fixes(unittest.TestCase):
             ]
         )
 
+    def test_import_geometry_requires_registered_source_before_launch(self) -> None:
+        valid = {"FileName": "$SOURCE_PATH"}
+        for bad in ({}, {"FileName": ""}, {"FileName": "yes"}, {"FileName": None},
+                    {"FileName": ["$SOURCE_PATH"]}):
+            for binding in ({"args": bad}, {"args": valid, "args_sequence": [valid, bad]}):
+                with self.subTest(binding=binding), self.assertRaisesRegex(ValueError, r'FileName="\$SOURCE_PATH"'):
+                    validate_workflow_tasks([{"task": "Import Geometry", **binding}])
+        for binding in ({}, {"args": valid, "args_sequence": []}):
+            with self.assertRaisesRegex(ValueError, "Import Geometry"):
+                validate_workflow_tasks([{"task": "Import Geometry", **binding}])
+        validate_workflow_tasks([{"task": "Import CAD and Part Management", "args": {"FMDFileName": ""}}])
+
+    def test_import_geometry_renders_the_registered_path(self) -> None:
+        from unittest.mock import MagicMock
+        from pyfluent_mcp_compat.backends.meshing import declarative_workflow
+
+        source = str(Path("CAD input") / "part.pmdb")
+        args = {"FileName": "$SOURCE_PATH", "LengthUnit": "mm"}
+        for binding in ({"args": args}, {"args_sequence": [args]}):
+            session = MagicMock()
+            recipe = {"workflow_type": "Watertight Geometry",
+                      "workflow_tasks": [{"task": "Import Geometry", **binding}]}
+            declarative_workflow(session, {"source_path": source, "recipe": recipe}, MagicMock(), MagicMock())
+            task = session.workflow.TaskObject["Import Geometry"]
+            task.Arguments.set_state.assert_called_once_with({"FileName": source, "LengthUnit": "mm"})
+            task.Execute.assert_called_once_with()
+            self.assertEqual(args["FileName"], "$SOURCE_PATH")
+
     def test_v3_build_mesh_saga_guard_and_audit_receipt(self) -> None:
         from omp_platform.meshing.binding import audit_mesh_receipt
         from omp_platform.store import RunStore, sha256_file

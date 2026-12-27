@@ -477,7 +477,7 @@ def _first_order_balances(spec, stage, cfg):
 
 def evidence_check(store, spec):
     from ..viz.audit import audit_figure_manifest
-    from .sections import port_flux_check
+    from .sections import closed_farfield_roundoff, port_flux_check
     if store.has_unresolved_transactions() or (store.get_recovery_state() or {}).get('halted'):
         return {'verdict':Verdict.BLOCKED.value, 'reason':'unresolved_or_halted'}
     report = audit_run_flux(store, spec)
@@ -520,7 +520,10 @@ def evidence_check(store, spec):
                 raise ValueError('missing_inlet_or_outlet_stream')
         closed_loop = bool(spec.get('closed_sections')) and not ports
         if flow and not closed_loop and (not ports or not all(p['matches'] for p in ports.values())):
-            raise ValueError('surface_integral_mismatch')
+            proof = closed_farfield_roundoff(final / 'final.cas.h5', final / 'final.dat.h5', spec, ports, external)
+            if not proof:
+                raise ValueError('surface_integral_mismatch')
+            result['farfield_roundoff'] = proof
         result['stages'] = []
         gated = False
         point = spec.get('study_point', {})

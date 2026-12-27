@@ -82,7 +82,7 @@ flowchart LR
 | 案例 | 输入和求解方法 | SP0 实机证据 |
 | --- | --- | --- |
 | [07 · Ahmed Body](demo/aero-compressible-transient/07-ahmed-body/README.md) | 官方半车 CAD，254,029 个单元，移动地面和车身多壁面测力 | 监控续算至第 350 次，$C_d=0.28520$，$C_l=0.25435$，质量相对误差 `5.04e-10` |
-| [08 · 跨声速外流](demo/aero-compressible-transient/08-external-compressible-flow/README.md) | 本机无法导入官方机翼 CAD，改用二维 NACA 0012，来流 Mach 数 0.8 | PBNS + SST 监控续算的 $C_d=0.02478$，$C_l=0.25511$，质量相对误差 `1.33e-9`。DBNS + SA + FMG 的质量误差为 3.60%，守恒审计 `FAIL` |
+| [08 · 跨声速外流](demo/aero-compressible-transient/08-external-compressible-flow/README.md) | 官方三维 ONERA M6（Mach 0.8395）与二维 NACA 0012（Mach 0.8） | 三维机翼四核建场、双核续算，$C_L=0.266219$、$C_D=0.017892$，见[远场舍入复核和近壁检查](demo/aero-compressible-transient/08-external-compressible-flow/README.md)。二维 PBNS + SST 的 $C_d=0.02478$，$C_l=0.25511$，质量相对误差 `1.33e-9`。DBNS + SA + FMG 的质量误差为 3.60%，守恒审计 `FAIL` |
 | [09 · 瞬态可压缩喷管](demo/aero-compressible-transient/09-transient-compressible-nozzle/README.md) | 官方 `nozzle.dsco`，稳态转正弦背压，附[能量差对照](demo/aero-compressible-transient/09-transient-compressible-nozzle/coupled/pressure-history.png)和[流场](demo/aero-compressible-transient/09-transient-compressible-nozzle/coupled/shock-evolution.png) | 压力基 Coupled 复测 100 步全部收敛，统一焓参考后峰值 3.297 W < 10 W，`EVIDENCE-COMPLETE`。原密度基瞬态有 28 步超限，保留 `FAIL` |
 
 **SP0 整案复核 9/9**，详见[实机复核摘要](demo/monitored-replay.json)。10 份指定运行的整案与守恒均达到 `EVIDENCE-COMPLETE`，其中 03 包含两个设计点。机械验收未签发 `Physical PASS`。07 和 08 原始运行缺少监控记录，保留 `UNKNOWN`，上表列出新的监控续算结果。

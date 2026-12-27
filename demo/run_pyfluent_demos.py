@@ -194,7 +194,7 @@ def _offline_plans(case_id: str) -> dict[str, Any]:
     plans = {}
     for name in AERO_INPUTS[case_id]:
         spec, physical = normalize_project(json.loads((folder / name).read_bytes()))
-        patch = {"build_mesh" if name == "mesh_spec.json" else "solve_spec": True}
+        patch = {"build_mesh" if spec["source"]["kind"] in ("cad", "step") else "solve_spec": True}
         plan = compile_transaction_plan(spec, patch, registered_source=spec["source"]["rel_path"])
         if not plan.ops:
             raise ValueError(f"{case_id}/{name}: empty execution plan")

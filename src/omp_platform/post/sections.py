@@ -199,3 +199,66 @@ def port_flux_check(case, data, ports, *, integral_scale=1.):
         result[zone] = dict(incoming_kg_s=float(faces[faces>0].sum()), outgoing_kg_s=float(-faces[faces<0].sum()),
                             net_kg_s=float(faces.sum()), matches=bool(np.isclose(faces.sum(), sample['mass_flow_kg_s'], rtol=1e-6, atol=1e-12)))
     return result
+
+
+def closed_farfield_roundoff(case, data, spec, ports, fluxes):
+    """Independent check for near cancellation. Never replace the strict net comparison."""
+    physics = spec.get('physics', {})
+    if (len(ports) != 1 or spec.get('schema_version') != 2 or physics.get('time_mode') != 'steady'
+            or physics.get('two_dim_space') == 'axisymmetric' or spec.get('fluid', {}).get('species')
+            or any(s.get('time_step_s') is not None for s in spec['solution']['stages'])):
+        return None
+    zone, = ports
+    kinds = {entry['zone']: spec['boundaries'][role]['kind'] for role, entry in spec['bindings'].items()}
+    if (kinds.get(zone) != 'pressure-far-field' or len(kinds) != len(spec['boundaries'])
+            or any(kind not in {'wall', 'symmetry'} for z, kind in kinds.items() if z != zone)):
+        return None
+    ref = spec.get('reference_values') or {}
+    factors = [ref.get(key) for key in ('density_kg_m3', 'velocity_m_s', 'area_m2')]
+    limit = spec['tolerances'].get('mass_balance_rel_tol')
+    stages = spec['solution']['stages']
+    resolution = (stages[-1].get('monitor') or {}).get('absolute_tol_kg_s') if stages else None
+    if not all(type(x) in (int, float) and math.isfinite(x) and x > 0 for x in [*factors, limit, resolution]):
+        return None
+    reference = math.prod(factors)
+    if not math.isfinite(reference) or reference <= 0:
+        return None
+
+    with h5py.File(case, 'r') as handle:
+        mesh = handle['meshes/1']
+        zones = zone_ranges(mesh)
+        topology = mesh['faces/zoneTopology']
+        types = dict(zip(topology['name'].asstr()[0].split(';'), topology['zoneType'][:], strict=True))
+    expected = {'pressure-far-field': 9, 'wall': 3, 'symmetry': 7}
+    if ({z for z, (_, interior) in zones.items() if not interior} != set(kinds)
+            or any(types[z] != expected[k] for z, k in kinds.items())):
+        return None
+    # The merged reader promotes all shards to binary64. Check the original storage first.
+    with h5py.File(data, 'r') as handle:
+        shards = handle['results/1/phase-1/faces/SV_FLUX']
+        if not all(ds.dtype.kind == 'f' and ds.dtype.itemsize == 8 and ds.ndim == 1
+                   and 'minId' in ds.attrs and 'maxId' in ds.attrs for ds in shards.values()):
+            return None
+    field = read_cff_face_field_merged(data)['values']
+    if len(field) != max(span.stop for span, _ in zones.values()) or not np.isfinite(field).all():
+        return None
+    if any(np.any(field[zones[z][0]] != 0) for z in kinds if z != zone):
+        return None
+    faces = -field[zones[zone][0]]
+    if not (np.any(faces > 0) and np.any(faces < 0)):
+        return None
+    net = math.fsum(faces)
+    gross = math.fsum(abs(faces))
+    reported = fluxes[zone]['mass_flow_kg_s']
+    # One representable spacing at the absolute flux scale, independent of face count.
+    # This certifies agreement to machine precision, not the solver's reduction order.
+    delta = abs(net - reported)
+    if (not math.isfinite(gross) or math.ulp(gross) >= min(resolution, reference * limit)
+            or not (net > 0 and reported > 0 or net < 0 and reported < 0)
+            or max(abs(net), abs(reported)) / reference > limit or delta > math.ulp(gross)):
+        return None
+    return dict(basis='machine_precision_only', zone=zone, face_count=len(faces),
+                other_boundary_faces=sum(zones[z][0].stop - zones[z][0].start for z in kinds if z != zone),
+                gross_kg_s=gross, fsum_kg_s=net, reported_kg_s=reported, delta_kg_s=delta,
+                gross_ulp_kg_s=math.ulp(gross), cff_mass_balance_rel_err=abs(net) / reference,
+                reported_mass_balance_rel_err=abs(reported) / reference)

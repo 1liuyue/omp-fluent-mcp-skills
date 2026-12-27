@@ -144,7 +144,10 @@ PYFLUENT_CASES: dict[str, PyFluentCaseMeta] = {
 AERO_CATEGORY = "aero-compressible-transient"
 AERO_INPUTS = {
     "07-ahmed-body": ("mesh_spec.json", "spec.json"),
-    "08-external-compressible-flow": ("spec.json", "spec_dbns_sa_fmg.json"),
+    "08-external-compressible-flow": (
+        "spec.json", "spec_dbns_sa_fmg.json", "mesh_spec.json", "spec_wing.json", "spec_wing_resume.json",
+        "mesh_12l.json", "spec_12l.json", "spec_12l_resume.json",
+    ),
     "09-transient-compressible-nozzle": (
         "mesh_spec.json", "spec.json", "spec_extended.json", "spec_steady.json", "spec_coupled.json",
     ),

@@ -1,0 +1,171 @@
+{
+  "schema_version": 2,
+  "project_slug": "wing-solve-2",
+  "title": "08 官方三维 ONERA M6 机翼四核运行与重载验收",
+  "source": {
+    "kind": "case",
+    "dimension": 3,
+    "coord_unit": "m",
+    "cell_count": 390474,
+    "rel_path": "inputs/geometry/volume.cas.h5",
+    "sha256": "45c730032ebcb713c813f96600aa2d9d011e563ff812618f62815f8eba7eb947"
+  },
+  "physics": {
+    "time_mode": "steady",
+    "solver": "pressure-based",
+    "turbulence": "sst-k-omega",
+    "energy": true,
+    "compressible": true,
+    "operating_pressure_pa": 80600.0,
+    "viscous_heating": true
+  },
+  "materials": {
+    "air": {
+      "name": "air",
+      "density_law": "ideal-gas",
+      "molecular_weight_kg_kmol": 28.966,
+      "viscosity_law": "sutherland",
+      "sutherland": {
+        "option": "three-coefficient-method",
+        "reference_viscosity_pa_s": 1.716e-05,
+        "reference_temperature_k": 273.11,
+        "effective_temperature_k": 110.56
+      },
+      "specific_heat_j_kg_k": 1006.43,
+      "thermal_conductivity_w_m_k": 0.0242
+    }
+  },
+  "regions": {
+    "fluid": "air"
+  },
+  "boundaries": {
+    "farfield": {
+      "kind": "pressure-far-field",
+      "zone": "pressure_farfield",
+      "gauge_pressure": {
+        "value": 0.0,
+        "unit": "Pa",
+        "origin": "official",
+        "confirmed": true
+      },
+      "mach_number": 0.8395,
+      "flow_direction": [
+        0.998574,
+        0.0,
+        0.053382
+      ],
+      "temperature_k": 255.56,
+      "turbulence_intensity": 0.05,
+      "viscosity_ratio": 10.0
+    },
+    "sym": {
+      "kind": "symmetry",
+      "zone": "fluid_symmetry"
+    },
+    "wing_top": {
+      "kind": "wall",
+      "zone": "wing_top",
+      "heat_flux_w_m2": 0.0
+    },
+    "wing_bottom": {
+      "kind": "wall",
+      "zone": "wing_bottom",
+      "heat_flux_w_m2": 0.0
+    },
+    "wing_edge": {
+      "kind": "wall",
+      "zone": "wing_edge",
+      "heat_flux_w_m2": 0.0
+    }
+  },
+  "entity_groups": {
+    "wing_surfaces": {
+      "entity_type": "boundary",
+      "kind": "wall",
+      "name_pattern": "wing_*",
+      "require_nonempty": true
+    }
+  },
+  "reference_values": {
+    "area_m2": 0.7532,
+    "density_kg_m3": 1.098743967424905,
+    "velocity_m_s": 268.9367820864901,
+    "length_m": 0.64607
+  },
+  "measurements": {
+    "cd_wing": {
+      "kind": "force",
+      "entity_group": "wing_surfaces",
+      "quantity": "drag_coefficient",
+      "force_vector": [
+        0.998574,
+        0.0,
+        0.053382
+      ],
+      "absolute_tol": 0.0001,
+      "relative_tol": 0.001
+    },
+    "cl_wing": {
+      "kind": "force",
+      "entity_group": "wing_surfaces",
+      "quantity": "lift_coefficient",
+      "force_vector": [
+        -0.053382,
+        0.0,
+        0.998574
+      ],
+      "absolute_tol": 0.0001,
+      "relative_tol": 0.001
+    }
+  },
+  "characteristic_length": {
+    "value": 0.64607,
+    "unit": "m",
+    "origin": "ONERA M6 mean aerodynamic chord",
+    "confirmed": true
+  },
+  "acceptance": {
+    "mass_balance_rel_tol": 0.001,
+    "energy_balance_abs_tol_w": 50.0
+  },
+  "resources": {
+    "max_cores": 4,
+    "max_ram_gb": 9.0,
+    "max_wall_seconds": 12600,
+    "min_free_disk_gb": 3.0
+  },
+  "confirmed": true,
+  "origin": "PyFluent Modeling External Compressible Flow, Watertight volume, steady Coupled SST",
+  "solution": {
+    "initialization": "hybrid",
+    "coupling": "Coupled",
+    "pseudo_time_method": "global-time-step",
+    "stages": [
+      {
+        "iterations": 400,
+        "monitor": {
+          "batch_iterations": 10,
+          "window": 2,
+          "min_span_iterations": 50,
+          "consecutive": 3,
+          "absolute_tol_kg_s": 0.001,
+          "relative_tol": 0.001,
+          "max_sample_age_s": 180,
+          "observables": {
+            "farfield_temperature": {
+              "role": "farfield",
+              "field": "temperature_k",
+              "absolute_tol": 0.01,
+              "relative_tol": 0.0
+            }
+          },
+          "measurements": [
+            "cd_wing",
+            "cl_wing"
+          ],
+          "segment_batches": 40
+        }
+      }
+    ]
+  }
+}

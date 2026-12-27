@@ -30,7 +30,7 @@
 | 编号与目录 | 对应 PyFluent 官方页面 | 官方输入与 OMP 路由 | 实机验收状态（Fluent 24.2 SP0） | 核心演示能力 |
 | --- | --- | --- | --- | --- |
 | [**07 · Ahmed Body**](aero-compressible-transient/07-ahmed-body/README.md) | `ahmed_body_workflow` | 官方半车 CAD，v2 | 254,029 个单元，$C_d=0.28520$，$C_l=0.25435$，整案 `EVIDENCE-COMPLETE` | BOI 加密、多壁面选择与测力、移动地面 |
-| [**08 · External Compressible Flow**](aero-compressible-transient/08-external-compressible-flow/README.md) | `external_compressible_flow` | 官方机翼导入失败，改用 NACA 0012 二维网格 | PBNS + SST 的 $C_d=0.02478$，$C_l=0.25511$，整案 `EVIDENCE-COMPLETE`。DBNS + SA + FMG 冷重载成功，质量误差 3.60%，通量审计 `FAIL` | 远场、Sutherland 黏度、壁面压力系数 |
+| [**08 · External Compressible Flow**](aero-compressible-transient/08-external-compressible-flow/README.md) | `external_compressible_flow` | 官方 ONERA M6 机翼与独立的 NACA 0012 二维网格 | 三维 PMDB 导入、458,937 单元、四核建场与双核续算，独立复核远场相消后达到 `EVIDENCE-COMPLETE`。二维 PBNS + SST 的 $C_d=0.02478$，$C_l=0.25511$，整案 `EVIDENCE-COMPLETE`。DBNS + SA + FMG 冷重载成功，质量误差 3.60%，通量审计 `FAIL` | 远场、Sutherland 黏度、壁面压力系数 |
 | [**09 · Transient Compressible Nozzle**](aero-compressible-transient/09-transient-compressible-nozzle/README.md) | `transient_compressible_nozzle_workflow` | 官方 `nozzle.dsco`，v2 | 16,088 个单元。压力基 Coupled 复测 100 步全部收敛，统一焓参考后最大 3.297 W，`EVIDENCE-COMPLETE`。原密度基瞬态峰值 16.055 W，保留 `FAIL` | 独立密度基稳态、正弦背压、喉部和出口时序、四时刻激波诊断、能量差对照 |
 
 07 和 08 的新运行将升阻力系数列入联合收敛监控。原始运行缺少该证据，整案仍为 `UNKNOWN`。各案例中原有的对照图、误差和迭代次数均对应各自的历史运行。
