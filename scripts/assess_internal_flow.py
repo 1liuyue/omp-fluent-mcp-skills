@@ -36,13 +36,33 @@ if __name__ == '__main__':
     parser.add_argument('--reference-sha256')
     parser.add_argument('--prediction-sha256')
     parser.add_argument('--grid-receipts', type=Path, nargs=3, help='Three native mesh-check receipts, coarse to fine')
+    parser.add_argument('--steady-solutions', type=Path, nargs=3, help='Matching steady runs, coarse to fine')
+    parser.add_argument('--seed-receipt', type=Path, help='Inspect a single steady terminal state')
+    parser.add_argument('--seed-solution', type=Path, help='Use a distinct completed Run on the exact seed mesh')
     args = vars(parser.parse_args())
+    flows = args.pop('steady_solutions')
+    if flows and not args['grid_receipts']:
+        parser.error('Steady comparisons require --grid-receipts')
     native = args.pop('grid_receipts')
-    if native:
+    seed = args.pop('seed_receipt')
+    solution = args.pop('seed_solution')
+    if solution and not seed:
+        parser.error('--seed-solution requires --seed-receipt')
+    if seed:
+        if len(args['runs']) != 1 or native or any(args[k] for k in (
+                'reference', 'reference_sha256', 'prediction_sha256')):
+            parser.error('A seed diagnostic requires a single mesh Run without reference data')
+        from omp_platform.post.network_flow import network_seed
+        result = network_seed(args['runs'][0], seed, solution)
+    elif native:
         from omp_platform.post.network_grid import network_grid_study
         if any(args[k] for k in ('reference', 'reference_sha256', 'prediction_sha256')):
             parser.error('Grid preflight cannot be used to score an experimental reference')
-        result = network_grid_study(args['runs'], native)
+        if flows:
+            from omp_platform.post.network_flow import network_flow_study
+            result = network_flow_study(args['runs'], native, flows)
+        else:
+            result = network_grid_study(args['runs'], native)
     else:
         result = assess(**args)
     print(json.dumps(result, indent=2, allow_nan=False))

@@ -82,6 +82,10 @@ def network_grid_study(runs, native):
     if len(runs) != 3 or len(native) != 3:
         raise ValueError("expected_three_network_grids_and_receipts")
     levels = [_network_level(run, Path(path)) for run, path in zip(runs, native, strict=True)]
+    return _study(levels)
+
+
+def _study(levels):
     if any(identity != levels[0][0] for identity, _ in levels):
         raise ValueError("incompatible_network_geometry_or_physics")
     rows = [row for _, row in levels]
