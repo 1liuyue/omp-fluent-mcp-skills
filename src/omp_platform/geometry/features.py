@@ -13,106 +13,7 @@ from ..store import sha256_file
 from ..verdicts import MECHANICAL_MAX_VERDICT
 
 
-# The OCCT reader normalizes imported lengths to mm. Never apply the source scale twice.
-_EXTRACT = '''
-import Part, json, math, os
-shape = Part.read(os.environ['OMP_STEP_INPUT'])
-original = dict(solids=len(shape.Solids), shells=len(shape.Shells), faces=len(shape.Faces),
-                valid=shape.isValid(), sewn=False, cavities=[])
-def reject(reason):
-    print('OMP_FEATURES='+json.dumps(dict(blocked=reason, source=original),allow_nan=False),flush=True)
-    raise SystemExit(0)
-if not original['valid'] or not original['faces']:
-    reject('invalid_or_empty_cad')
-if not shape.Solids and os.environ['OMP_CAD_FORMAT']=='IGES':
-    area = shape.Area
-    shape.sewShape()
-    if (not shape.isValid() or len(shape.Shells)!=1 or not shape.Shells[0].isClosed()
-            or len(shape.Shells[0].Faces)!=original['faces']
-            or not math.isclose(shape.Shells[0].Area,area,rel_tol=1e-8)):
-        reject('iges_requires_closed_surface_set')
-    shape = Part.makeSolid(shape.Shells[0])
-    original['sewn']=True
-if not shape.Solids or sum(len(s.Faces) for s in shape.Solids)!=len(shape.Faces):
-    reject('missing_solid_or_unbound_faces')
-if any(not s.isValid() or not s.isClosed() or not s.Volume>0 for s in shape.Solids):
-    reject('unverified_solid')
-voids=[]
-for i,body in enumerate(shape.Solids,1):
-    outer=body.OuterShell
-    for j,shell in enumerate(body.Shells,1):
-        if not shell.isSame(outer):
-            cavity=Part.makeSolid(shell)
-            if not shell.isClosed() or not cavity.isValid() or not cavity.Volume>0:
-                reject('unverified_inner_shell')
-            voids.append(cavity)
-            original['cavities'].append(dict(body=i,shell=j,volume_m3=cavity.Volume*1e-9))
-if os.environ['OMP_CAD_DOMAIN']=='cavity':
-    if len(shape.Solids)!=1 or len(voids)!=1:
-        reject('expected_unique_cavity_in_single_body')
-    body=shape.Solids[0]
-    enclosing=Part.makeSolid(body.OuterShell)
-    shape=voids[0]
-    if (not enclosing.isValid() or not math.isclose(enclosing.Volume-body.Volume,shape.Volume,rel_tol=1e-8)
-            or not math.isclose(enclosing.common(shape).Volume,shape.Volume,rel_tol=1e-8)
-            or body.common(shape).Volume>1e-9*shape.Volume):
-        reject('unverified_cavity_partition')
-if os.environ.get('OMP_DRAFT_STEP'):
-    if len(shape.Solids)!=1 or len(shape.Solids[0].Shells)!=1:
-        reject('ambiguous_draft_domain')
-    shape.exportStep(os.environ['OMP_DRAFT_STEP'])
-    reread=Part.read(os.environ['OMP_DRAFT_STEP'])
-    if (not reread.isValid() or len(reread.Solids)!=1 or len(reread.Solids[0].Shells)!=1
-            or not reread.Solids[0].isClosed() or len(reread.Faces)!=len(shape.Faces)
-            or not math.isclose(reread.Volume,shape.Volume,rel_tol=1e-8)
-            or not math.isclose(reread.Area,shape.Area,rel_tol=1e-8)
-            or (reread.Solids[0].CenterOfMass-shape.Solids[0].CenterOfMass).Length>1e-7
-            or not math.isclose(reread.common(shape).Volume,shape.Volume,rel_tol=1e-8)):
-        reject('unverified_draft_round_trip')
-    shape=reread
-solids = shape.Solids
-result = dict(source=original, solid_count=len(solids), valid=shape.isValid(), faces=[], separations=[],
-              components=[dict(id=i, shells=len(s.Shells), volume_m3=s.Volume*1e-9)
-                          for i,s in enumerate(solids,1)])
-for i,solid in enumerate(solids,1):
-    for j,face in enumerate(solid.Faces,1):
-        planar = isinstance(face.Surface,Part.Plane)
-        u,v,w,h=face.ParameterRange
-        probe=face.valueAt((u+v)/2,(w+h)/2)
-        if not face.isInside(probe,1e-6,True):
-            nodes,tris=face.tessellate(max(face.BoundBox.DiagonalLength/200,1e-6))
-            a,b,c=max(tris,key=lambda t:(nodes[t[1]]-nodes[t[0]]).cross(nodes[t[2]]-nodes[t[0]]).Length)
-            probe=face.valueAt(*face.Surface.parameter((nodes[a]+nodes[b]+nodes[c])/3))
-        normal=face.normalAt(*face.Surface.parameter(probe))
-        result['faces'].append(dict(id=f'{i}:{j}', area_m2=face.Area*1e-6,
-            centroid_m=[v*1e-3 for v in face.CenterOfMass], planar=planar,
-            surface=type(face.Surface).__name__, probe_m=[v*1e-3 for v in probe],
-            bbox_m=[[getattr(face.BoundBox,k+end)*1e-3 for k in 'XYZ'] for end in ('Min','Max')],
-            connected_solid=i, outward_normal=list(normal) if planar else None, loops=len(face.Wires)))
-        if planar:
-            perimeter=sum(w.Length for w in face.Wires)
-            if not perimeter>0 or not face.Area>0:
-                reject('invalid_planar_section')
-            result['faces'][-1].update(perimeter_m=perimeter*1e-3,
-                hydraulic_diameter_m=4*face.Area/perimeter*1e-3)
-            for k,other in enumerate(solid.Faces[:j-1],1):
-                if not isinstance(other.Surface,Part.Plane) or normal.dot(other.normalAt(0,0))>-.99999999:
-                    continue
-                delta=(other.CenterOfMass-face.CenterOfMass).dot(normal)
-                if abs(delta)<1e-7:
-                    continue
-                shifted=face.copy()
-                shifted.translate(normal*delta)
-                overlap=shifted.common(other)
-                if overlap.Area>1e-10:
-                    result['separations'].append(dict(faces=[f'{i}:{k}',f'{i}:{j}'], distance_m=abs(delta)*1e-3,
-                        overlap_m2=overlap.Area*1e-6,kind='fluid_gap_candidate' if delta<0 else 'thin_wall_candidate'))
-result['min_planar_gap_m']=min((p['distance_m'] for p in result['separations'] if p['kind']=='fluid_gap_candidate'),default=None)
-result['volume_m3']=sum(s.Volume for s in solids)*1e-9
-result['closed']=all(s.isClosed() for s in solids)
-result['extent_m']=[v*1e-3 for v in (shape.BoundBox.XLength,shape.BoundBox.YLength,shape.BoundBox.ZLength)]
-print('OMP_FEATURES='+json.dumps(result,allow_nan=False))
-'''
+_EXTRACT = "import os, runpy; runpy.run_path(os.environ['OMP_CAD_READER'], run_name='__main__')"
 
 
 def match_faces(faces, selectors):
@@ -153,7 +54,9 @@ def match_faces(faces, selectors):
                 alternatives=[] if complete else [f for f in faces if f['id'] in matches])
 
 
-def inspect_fluid(step, executable, selectors, *, cavity=False, draft_project=None):
+def inspect_fluid(step, executable, selectors, *, cavity=False, passage=False, draft_project=None):
+    if cavity and passage:
+        raise ValueError('conflicting_cad_domains')
     step = Path(step).resolve(strict=True)
     suffix = step.suffix.lower()
     if suffix not in ('.step', '.stp', '.igs', '.iges'):
@@ -165,7 +68,8 @@ def inspect_fluid(step, executable, selectors, *, cavity=False, draft_project=No
     if not executable or not Path(executable).is_file():
         return dict(status='unavailable', reason='freecadcmd_not_found', audit=audit)
     env = dict(OMP_STEP_INPUT=str(step), OMP_CAD_FORMAT='IGES' if iges else 'STEP',
-               OMP_CAD_DOMAIN='cavity' if cavity else 'body')
+               OMP_CAD_READER=str(Path(__file__).resolve().with_name('freecad_worker.py')),
+               OMP_CAD_DOMAIN='cavity' if cavity else 'passage' if passage else 'body')
     if draft_project is None:
         return _inspect(executable, selectors, env, audit)
     root = Path(draft_project).resolve(strict=True)
@@ -181,7 +85,7 @@ def inspect_fluid(step, executable, selectors, *, cavity=False, draft_project=No
     with tempfile.TemporaryDirectory(dir=work, prefix='.extract-') as tmp:
         draft = Path(tmp)/'domain.step'
         result = _inspect(executable, selectors, dict(env, OMP_DRAFT_STEP=str(draft)), audit)
-        if result['status'] in ('matched', 'confirmation_required'):
+        if result['status'] == 'matched' or (not passage and result['status'] == 'confirmation_required'):
             if draft.is_symlink() or not draft.is_file() or draft.resolve().parent != Path(tmp).resolve():
                 return dict(status='blocked', reason='missing_geometry_draft', audit=audit)
             record = audit_step_file(draft)
@@ -191,6 +95,26 @@ def inspect_fluid(step, executable, selectors, *, cavity=False, draft_project=No
             result['draft'] = dict(path=str(target), sha256=record['sha256'], length_unit=record['length_unit'],
                                    promoted=False, requires_geometry_signoff=True)
         return result
+
+
+def _passage_faces(geometry):
+    """Verify the worker's geometric partition before allowing any port roles."""
+    source = geometry['source']
+    openings = geometry['openings']
+    ids = openings['face_ids']
+    faces = geometry['faces']
+    if (not isinstance(ids, list) or len(ids) < 2 or len(set(ids)) != len(ids)
+            or len(ids) != source['rim_count'] or source['bounded_regions'] != 1
+            or len({f['id'] for f in faces}) != len(faces)
+            or not math.isclose(geometry['volume_m3'], source['passage_volume_m3'], rel_tol=1e-8)):
+        raise ValueError('inconsistent_passage_topology')
+    ports = [f for f in faces if f['id'] in ids]
+    walls = [f for f in faces if f['id'] not in ids]
+    if (len(ports) != len(ids) or not walls or any(f['planar'] is not True or f['loops'] != 1 for f in ports)
+            or any(type(f['area_m2']) not in (int, float) or not 0 < f['area_m2'] < math.inf for f in faces)
+            or not math.isclose(math.fsum(f['area_m2'] for f in walls), openings['wall_area_m2'], rel_tol=1e-8)):
+        raise ValueError('inconsistent_passage_coverage')
+    return ports
 
 
 def _inspect(executable, selectors, env, audit):
@@ -216,6 +140,17 @@ def _inspect(executable, selectors, env, audit):
         if (original.get('solids') != 1 or len(cavities) != 1
                 or not math.isclose(volume, cavities[0]['volume_m3'], rel_tol=1e-8)):
             return dict(status='blocked', reason='inconsistent_cavity_readback', audit=audit)
-    matched = match_faces(geometry['faces'], selectors)
+    passage = env['OMP_CAD_DOMAIN'] == 'passage'
+    faces = _passage_faces(geometry) if passage else geometry['faces']
+    matched = match_faces(faces, selectors)
+    if passage and len(matched['bindings']) != len(faces):
+        matched.update(status='confirmation_required', reason='all_openings_require_unique_roles',
+                       bindings={}, alternatives=faces)
+    if passage and matched['bindings'] and 'OMP_DRAFT_STEP' in env:
+        # A STEP export may renumber faces. An index alone cannot identify the same physical opening.
+        rules = {role: {k: v for k, v in rule.items() if k != 'id'} for role, rule in selectors.items()}
+        if not all(rules.values()) or match_faces(faces, rules)['bindings'] != matched['bindings']:
+            matched.update(status='confirmation_required', reason='physical_opening_anchors_required',
+                           bindings={}, alternatives=faces)
     return dict(**matched, geometry=geometry, audit=audit, frame='OCCT_global_SI', domain=env['OMP_CAD_DOMAIN'],
                 connected_ports=sorted(matched['bindings']))

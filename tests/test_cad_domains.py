@@ -7,8 +7,10 @@ from types import SimpleNamespace
 from unittest import TestCase
 from unittest.mock import patch
 
+from omp_fluent_mcp.cli_handlers import dispatch_extended_command
+from omp_fluent_mcp.cli_parser import build_parser
 from omp_platform.geometry import audit_iges_file
-from omp_platform.geometry.features import inspect_fluid
+from omp_platform.geometry.features import _passage_faces, inspect_fluid
 from omp_platform.project import init_project
 from omp_platform.store import sha256_file
 
@@ -107,3 +109,84 @@ class DomainDraft(TestCase):
             inspect_fluid(self.source, self.source, {}, draft_project=other)
         blocked = self.read(dict(blocked="iges_requires_closed_surface_set"))
         self.assertEqual(blocked["reason"], "iges_requires_closed_surface_set")
+
+    def passage(self):
+        result = deepcopy(self.geometry)
+        result["source"] = dict(bounded_regions=1, rim_count=2, passage_volume_m3=.001)
+        result["openings"] = dict(face_ids=["1:1", "1:2"], wall_area_m2=.01)
+        result["faces"].append(dict(result["faces"][0], id="1:3"))
+        for face in result["faces"]:
+            face["loops"] = 1
+        return result
+
+    def through(self, data, roles):
+        def worker(*args, env, **kwargs):
+            self.assertEqual(env["OMP_CAD_DOMAIN"], "passage")
+            self.assertEqual(Path(env["OMP_CAD_READER"]).name, "freecad_worker.py")
+            path = Path(env["OMP_DRAFT_STEP"])
+            path.write_bytes(self.source.read_bytes())
+            return SimpleNamespace(stdout=("OMP_FEATURES=" + json.dumps(data)).encode(), returncode=0)
+        with patch("omp_platform.geometry.features.subprocess.run", side_effect=worker):
+            return inspect_fluid(self.source, self.source, roles, passage=True, draft_project=self.project)
+
+    def test_all_caps_accounted_for_and_identical_wall_excluded(self):
+        data = self.passage()
+        roles = dict(feed=dict(normal=[-1., 0., 0.]), discharge=dict(normal=[1., 0., 0.]))
+        for incomplete in ({}, {"feed": roles["feed"]}, dict(roles, discharge=dict(id="1:3")),
+                           dict(roles, discharge=roles["feed"])):
+            result = self.through(data, incomplete)
+            self.assertEqual(result["status"], "confirmation_required")
+            self.assertFalse(result["bindings"])
+            self.assertNotIn("draft", result)
+            self.assertEqual({f["id"] for f in result["alternatives"]}, {"1:1", "1:2"})
+            self.assertEqual(list(self.work.iterdir()), [self.source])
+        report = self.through(data, roles)
+        self.assertEqual(report["bindings"], {"feed": "1:2", "discharge": "1:1"})
+        self.assertEqual(report["domain"], "passage")
+        self.assertFalse(report["draft"]["promoted"])
+
+    def test_unplanned_third_opening_prevents_two_port_draft(self):
+        data = self.passage()
+        data["source"]["rim_count"] = 3
+        data["openings"]["face_ids"].append("1:4")
+        data["faces"].append(dict(data["faces"][0], id="1:4", area_m2=1e-7))
+        result = self.through(data, dict(feed=dict(id="1:1"), outlet=dict(id="1:2")))
+        self.assertEqual(result["reason"], "all_openings_require_unique_roles")
+        self.assertFalse(result["bindings"])
+        self.assertEqual(list(self.work.iterdir()), [self.source])
+
+    def test_draft_rejects_roles_that_depend_on_step_face_numbering(self):
+        for rule in ({}, {"area_m2": .01}):
+            result = self.through(self.passage(), dict(feed=dict(rule, id="1:1"), outlet=dict(rule, id="1:2")))
+            self.assertEqual(result["reason"], "physical_opening_anchors_required")
+            self.assertEqual(result["bindings"], {})
+            self.assertEqual(list(self.work.iterdir()), [self.source])
+
+    def test_duplicate_selector_is_rejected_before_reading_cad(self):
+        request = self.work / "selectors.json"
+        request.write_text('{"feed":{"id":"1:1"},"feed":{"id":"1:2"}}')
+        args = build_parser().parse_args(["geometry-features", str(self.source), "--through-passage",
+                                          "--selectors", str(request)])
+        results = []
+        with patch("omp_platform.geometry.features.subprocess.run") as launch:
+            self.assertEqual(dispatch_extended_command(args, results.append), 2)
+            launch.assert_not_called()
+        self.assertIn("duplicate", results[0]["reason"])
+
+    def test_inconsistent_native_topology_and_areas_fail_closed(self):
+        for section, changes in (("source", dict(bounded_regions=2)), ("source", dict(rim_count=3)),
+                                 ("source", dict(passage_volume_m3=1.)),
+                                 ("openings", dict(face_ids=["1:1", "1:1"])),
+                                 ("openings", dict(face_ids=["1:2", "missing"])),
+                                 ("openings", dict(wall_area_m2=1.))):
+            data = self.passage()
+            data[section].update(changes)
+            with self.assertRaisesRegex(ValueError, "inconsistent_passage"):
+                _passage_faces(data)
+        for change in (dict(loops=2), dict(area_m2=float("inf")), dict(planar=False), dict(id="1:2")):
+            data = self.passage()
+            data["faces"][0].update(change)
+            with self.assertRaisesRegex(ValueError, "inconsistent_passage"):
+                _passage_faces(data)
+        with self.assertRaisesRegex(ValueError, "conflicting_cad_domains"):
+            inspect_fluid(self.source, self.source, {}, cavity=True, passage=True)

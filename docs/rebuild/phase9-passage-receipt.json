@@ -1,0 +1,141 @@
+{
+  "scope": "synthetic_cad_passages",
+  "solver": false,
+  "blind": false,
+  "promoted": false,
+  "items": [
+    {
+      "input": "through.step",
+      "sha256": "3173a562e34d1074152be51f3b76f90b0eb54f9cd2d744ae6a99035796185494",
+      "selectors_sha256": "1ec615fa94e1510f7a66b4f4f2a9720bee5a41e2e1de106cf2aa5c335b11b87b",
+      "status": "matched",
+      "draft_sha256": "c1d8e0a2f16c725237f4d93b961811873b0f8c33d56b56e54514cb4d38b1598c",
+      "expected_mm3": 30000,
+      "measured_m3": 3e-05,
+      "reloaded_m3": 3e-05,
+      "wall_area_m2": 0.006999999999999999,
+      "ports": 2,
+      "original_solids": 1,
+      "internal_rims": 0
+    },
+    {
+      "input": "housing-tee.step",
+      "sha256": "61917923fed66de4df87c597d94857cc72f374bc8845a08929a7be9d878c4aca",
+      "selectors_sha256": "084489928f73267afc1975bde63ede1ce4e742ac437c2abd4e45f19dac70ae56",
+      "status": "matched",
+      "draft_sha256": "cd667d5f190280c329c3e6e25a7d78102ce5d815e462ff701680f2c3f351d193",
+      "expected_mm3": 18000,
+      "measured_m3": 1.8e-05,
+      "reloaded_m3": 1.8e-05,
+      "wall_area_m2": 0.00598,
+      "ports": 3,
+      "original_solids": 1,
+      "internal_rims": 0
+    },
+    {
+      "input": "housing-tilted.step",
+      "sha256": "a7226824c5e278047219426f72a0ad178de70bc8618c84d3add2d5390c107d55",
+      "selectors_sha256": "33dbe75e6058aba146391acc8be35e5eaf74e0079772796e206acc1fa3deea7f",
+      "status": "matched",
+      "draft_sha256": "3fdffe84a516082fbcfa5d23e1248e471c10b5244275aaca9a43071713a7625e",
+      "expected_mm3": 18000,
+      "measured_m3": 1.7999999999998794e-05,
+      "reloaded_m3": 1.7999999999998794e-05,
+      "wall_area_m2": 0.005979999999999874,
+      "ports": 3,
+      "original_solids": 1,
+      "internal_rims": 0
+    },
+    {
+      "input": "housing-annular.step",
+      "sha256": "c5f42aedef38a3d3d312c0dec9f06b0586adad050806ef262c12df76ec9e950d",
+      "selectors_sha256": "5cf7a83f644d7a122b536f31deddd557eb980870517a41e9e4f5737f8f9de10d",
+      "status": "matched",
+      "draft_sha256": "b0a5e0b1328327576b88c81e9d154b4c8114a9ea41f86976ade9d93f911ad570",
+      "expected_mm3": 95331.62907318227,
+      "measured_m3": 9.53316290731823e-05,
+      "reloaded_m3": 9.53316290731823e-05,
+      "wall_area_m2": 0.011215485773315562,
+      "ports": 2,
+      "original_solids": 1,
+      "internal_rims": 0
+    },
+    {
+      "input": "contact.step",
+      "sha256": "da9816a8f9b9496ac96522e0b05d02789479d2e430aefda0bf42d04b3611af8d",
+      "selectors_sha256": "e68ba2c6d75f021ac54a1cd5475f415d68eb7382b0792e82644d9da548a3dc0c",
+      "status": "matched",
+      "draft_sha256": "a50f0702b6ed57ef1aaac90534b711edff82c9ebd09c3155a2c3f86b11ed498c",
+      "expected_mm3": 15000,
+      "measured_m3": 1.5e-05,
+      "reloaded_m3": 1.5e-05,
+      "wall_area_m2": 0.005,
+      "ports": 2,
+      "original_solids": 2,
+      "internal_rims": 0
+    },
+    {
+      "input": "blind-pocket.step",
+      "sha256": "42858084a991c1cca51c5bbd9ed59c86ec318f6e217bbd1563e6b087d6ad0ecf",
+      "selectors_sha256": "44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a",
+      "status": "blocked",
+      "reason": "missing_passage_openings"
+    },
+    {
+      "input": "twin-bore.step",
+      "sha256": "fad23e4179633f30536c08957c4258904630d2b4c221eb701736088aa6645068",
+      "selectors_sha256": "44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a",
+      "status": "blocked",
+      "reason": "ambiguous_or_leaking_passage"
+    },
+    {
+      "input": "extra-pocket.step",
+      "sha256": "f7370f5e2802d42c401cd1e14116d7f243c1a77cfb79ab13bd61aa33a53437fc",
+      "selectors_sha256": "44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a",
+      "status": "blocked",
+      "reason": "ambiguous_or_leaking_passage"
+    },
+    {
+      "input": "unplanned-hole.step",
+      "sha256": "fc3bb57e9717c97a08107d8bd0bdbf7fee1321635965ace092b338f72de2ce6f",
+      "selectors_sha256": "e68ba2c6d75f021ac54a1cd5475f415d68eb7382b0792e82644d9da548a3dc0c",
+      "status": "confirmation_required",
+      "reason": "all_openings_require_unique_roles"
+    },
+    {
+      "input": "gap.step",
+      "sha256": "45ff95c60a75e2b0617486dea0f55d178612f6d64e62e0bf30b7ef22c98b0f6a",
+      "selectors_sha256": "44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a",
+      "status": "blocked",
+      "reason": "unverified_assembly_contact"
+    },
+    {
+      "input": "overlap.step",
+      "sha256": "4e70611cf7e482090b29c314675fd9c70f787d69b059f20fa0208a2a4aafeb7c",
+      "selectors_sha256": "44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a",
+      "status": "blocked",
+      "reason": "overlapping_assembly_parts"
+    },
+    {
+      "input": "closed.step",
+      "sha256": "73466b09421d0b55dd2a5071327647b0824026378d89dc76b9227dbbd3581d14",
+      "selectors_sha256": "44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a",
+      "status": "blocked",
+      "reason": "enclosed_void_in_passage_material"
+    },
+    {
+      "input": "expansion.step",
+      "sha256": "9dd85616223e279720b3fdc3c1b5eb5bc2092453c07c44f75b086fb850242c40",
+      "selectors_sha256": "693f21f3896d42d617a1737b09116a4884af373d6c47f78ddf87b769fd5e49c7",
+      "status": "matched",
+      "draft_sha256": "97d7d902c55b9da96377032f347c4759e5d38ff1c73a285fa52b544bf7af8e1c",
+      "expected_mm3": 26546.457922833753,
+      "measured_m3": 2.6546457922833756e-05,
+      "reloaded_m3": 2.6546457922833756e-05,
+      "wall_area_m2": 0.005714557036879835,
+      "ports": 2,
+      "original_solids": 1,
+      "internal_rims": 1
+    }
+  ]
+}

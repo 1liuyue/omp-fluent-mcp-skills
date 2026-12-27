@@ -175,10 +175,11 @@ def dispatch_extended_command(args: Any, emit_json: Callable[..., None]) -> int 
         from omp_platform.meshing.feedback import wall_feedback
         try:
             if cmd == "geometry-features":
+                from omp_platform.tx.spec_compiler import _unique_fields
                 executable = load_config(args.config_path).freecad_exe or shutil.which("freecadcmd")
-                selectors = json.loads(args.selectors.read_bytes()) if args.selectors else {}
+                selectors = json.loads(args.selectors.read_bytes(), object_pairs_hook=_unique_fields) if args.selectors else {}
                 result = inspect_fluid(args.step, executable, selectors, cavity=args.sealed_cavity,
-                                       draft_project=args.draft_project)
+                                       passage=args.through_passage, draft_project=args.draft_project)
             else:
                 heights = json.loads(args.heights.read_bytes()) if args.heights else {}
                 result = wall_feedback(

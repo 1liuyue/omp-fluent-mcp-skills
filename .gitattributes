@@ -1,6 +1,9 @@
-# Keep CAD STEP geometry byte-identical across Windows and Linux
+# Keep CAD geometry byte-identical across Windows and Linux
 *.step -text
 *.STEP -text
+*.[Ss][Tt][Pp] -text
+*.[Ii][Gg][Ss] -text
+*.[Ii][Gg][Ee][Ss] -text
 
 # Pin LF line endings for source, tests, docs, contracts, memory, skills, schemas, and fixtures
 # so SHA-256 digests and git diff checks remain clean across Windows and Linux checkouts.
