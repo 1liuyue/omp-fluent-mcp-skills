@@ -63,7 +63,9 @@ class PortStatistics(unittest.TestCase):
         proof = replay_statistics(spec, cfg, stage)
         self.assertEqual(proof["port_balance"], dict(within_limit=True, max_relative_imbalance=0., samples=10))
         stats = _sample_stats(stage, cfg, zones)
-        self.assertEqual(len(stats["metrics"]), 8)
+        self.assertEqual(len(stats["metrics"]), 10)
+        self.assertAlmostEqual(stats["metrics"]["split:up"]["mean"], 2/3)
+        self.assertNotIn("split:up", stage["batches"][-1]["metrics"])
         self.assertAlmostEqual(stats["metrics"]["drop_pa:west:down"]["mean"], 14)
         self.assertAlmostEqual(stats["turnover_s"], .25)
         self.assertTrue(stats["sufficient_duration"])
@@ -243,7 +245,8 @@ class Refinement(unittest.TestCase):
         proof = replay_statistics(spec, cfg, stage)
         stats = _sample_stats(stage, cfg, zones)
         return [(_identity(spec), {}, deepcopy(cfg),
-                 dict(run_id=str(n), time_step_s=.1 / n, steps=10 * n, drift=deepcopy(proof["window"]["metrics"]),
+                 dict(run_id=str(n), requested_cores=4, time_step_s=.1 / n, steps=10 * n,
+                      drift=deepcopy(proof["window"]["metrics"]),
                       samples_s=[r["flow_time_s"] for r in stage["batches"]], **deepcopy(stats))) for n in (1, 2, 4)]
 
     def test_three_levels_need_duration_and_fluctuation_stability(self):
@@ -259,6 +262,71 @@ class Refinement(unittest.TestCase):
         for i, level in enumerate(levels):
             level[-1]["metrics"]["mass_flow_kg_s:up"]["rms"] = .03 * i
         self.assertEqual(_compare(levels)["blockers"], ["time_step_sensitivity"])
+
+    def test_missing_same_split_in_every_level_is_not_full_sampling(self):
+        levels = self.levels()
+        for *_, row in levels:
+            del row["sampling"]["split:up"]
+        with self.assertRaisesRegex(ValueError, "inconsistent_fluctuation"):
+            _compare(levels)
+
+    def test_plot_recomputes_response_extremes_and_rejects_changed_pair_and_half(self):
+        from scripts.plot_time_refinement import _maxima
+        levels = self.levels()
+        for i, (*_, row) in enumerate(levels):
+            row["unconverged_steps"] = []
+            for name in row["sampling"]:
+                row["metrics"][name]["rms"] = .01*(i+1)
+                drift = row["split_drift"] if name.startswith("split:") else row["drift"]
+                drift[name].update(first_half_rms=.01, second_half_rms=.02)
+        report = _compare(levels)
+        self.assertAlmostEqual(_maxima(report, halves=False)[-1][2][1][0], 200/3)
+        self.assertAlmostEqual(_maxima(report, halves=True)[0][2][1][0], 50.)
+        report["comparisons"][1]["runs"].reverse()
+        with self.assertRaisesRegex(ValueError, "changed_time_step_pair"):
+            _maxima(report, halves=False)
+        report["levels"][0]["half_rms_relative"]["split:up"] = .3
+        with self.assertRaisesRegex(ValueError, "changed_half_rms"):
+            _maxima(report, halves=True)
+        report["levels"][2]["requested_cores"] = 3
+        with self.assertRaisesRegex(ValueError, "matched_time_levels"):
+            _maxima(report, halves=True)
+
+    def test_a_flat_port_or_zero_scale_cannot_certify_relative_rms(self):
+        levels = self.levels()
+        for _, _, _, row in levels:
+            row["metrics"]["split:up"]["rms"] = math.ulp(1.)
+        result = _compare(levels)
+        self.assertEqual(result["rms_relative_verdict"], "UNKNOWN")
+        self.assertIn("unresolved_rms_scale", result["rms_blockers"])
+        self.assertIn("unresolved_half_rms_scale", result["rms_blockers"])
+        self.assertNotIn("mass_flow_kg_s:west", result["rms_responses"])
+        for pair in result["comparisons"]:
+            self.assertIsNone(pair["rms_relative_max"])
+            self.assertIn("split:up", pair["rms_unresolved"])
+        for *_, row in levels:
+            row["metrics"]["drop_pa:west:up"]["mean"] = 0.
+        self.assertIn("time_step_sensitivity", _compare(levels)["blockers"])
+
+    def test_resolved_responses_need_equal_cores_and_every_split_window(self):
+        levels = self.levels()
+        for *_, row in levels:
+            for name in row["sampling"]:
+                row["metrics"][name]["rms"] = .01
+                drift = row["split_drift"] if name.startswith("split:") else row["drift"]
+                drift[name].update(first_half_rms=.01, second_half_rms=.01)
+        baseline = _compare(levels)
+        self.assertEqual(baseline["rms_relative_verdict"], "EVIDENCE-COMPLETE")
+        self.assertEqual(baseline["long_window_verdict"], "UNKNOWN")
+        levels[0][-1]["requested_cores"] = 1
+        self.assertEqual(_compare(levels)["rms_blockers"], ["different_core_requests"])
+        levels[0][-1]["requested_cores"] = 4
+        split = levels[1][-1]["split_drift"]["split:down"]
+        split.update(second_half_rms=.011, ok=False)
+        self.assertEqual(_compare(levels)["rms_blockers"], ["split_mean_drift", "relative_rms_drift"])
+        del levels[1][-1]["split_drift"]["split:down"]
+        with self.assertRaisesRegex(ValueError, "missing_half"):
+            _compare(levels)
 
     def test_rms_not_certified_by_a_large_mean(self):
         levels = self.levels()

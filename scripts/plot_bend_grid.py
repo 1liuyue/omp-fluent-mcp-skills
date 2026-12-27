@@ -9,13 +9,12 @@ from tempfile import TemporaryDirectory
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]/"src"))
 from omp_platform.post.bend_grid import bend_grid_study
 from omp_platform.viz.audit import audit_figure_manifest
-from omp_platform.viz.publication import inspect_print
 from omp_platform.verdicts import MECHANICAL_MAX_VERDICT
 
 if __package__:
-    from .plot_network_study import finish_figure, setup_plot
+    from .plot_network_study import finish_figure, print_entry, setup_plot
 else:
-    from plot_network_study import finish_figure, setup_plot
+    from plot_network_study import finish_figure, print_entry, setup_plot
 
 
 def _annotate(ax, line, rows):
@@ -78,13 +77,7 @@ def _figure(folder, name, levels, values, ylabel, series, unit):
         checks = finish_figure(folder,name,fig,ax,rows,["level","cells","h_mm",ylabel,"mesh_sha256"])
     finally:
         plt.close(fig)
-    spec = dict(dpi=600,width_mm=85,font_size_pt=8,font_substitutions=[],export=["pdf","png","svg"])
-    qc = inspect_print(folder/(name+".png"),spec)
-    entry = dict(figure_id=name, unit=unit, print_qc=qc, checks=checks)
-    for ext,key in [("pdf","pdf"),("png","image"),("svg","svg")]:
-        entry[key+"_rel_path"] = name+"."+ext
-        entry[key+"_sha256"] = checks["sha256"][name+"."+ext]
-    return entry
+    return print_entry(folder, name, unit, checks)
 
 
 def render(runs, native, output):

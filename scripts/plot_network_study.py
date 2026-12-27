@@ -91,6 +91,18 @@ def finish_figure(out, name, fig, ax, records, headers):
                 (".csv", ".pdf", ".png", ".svg", "-color.png", "-gray.png", "-proof.png")})
 
 
+def print_entry(folder, name, unit, checks):
+    from omp_platform.viz.publication import inspect_print
+
+    spec = dict(dpi=600, width_mm=85, font_size_pt=8, font_substitutions=[], export=["pdf","png","svg"])
+    qc = inspect_print(folder/(name+".png"), spec)
+    entry = dict(figure_id=name, unit=unit, print_qc=qc, checks=checks)
+    for ext, key in [("pdf","pdf"), ("png","image"), ("svg","svg")]:
+        entry[key+"_rel_path"] = name+"."+ext
+        entry[key+"_sha256"] = checks["sha256"][name+"."+ext]
+    return entry
+
+
 def pressure_lines(levels, pressure):
     if not pressure.startswith("drop_pa:") or len(pressure.split(":")) != 3:
         raise ValueError("expected_pressure_drop")

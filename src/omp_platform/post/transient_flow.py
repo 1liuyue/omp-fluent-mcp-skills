@@ -8,7 +8,8 @@ import statistics
 
 from ..convergence.transient import compute_time_series_stats, time_reached
 from ..convergence.sampling import sampling_diagnostics
-from ..convergence.transient_metrics import port_metrics, port_zones
+from ..convergence.transient_metrics import port_metrics, port_zones, stats_window
+from ..tx.case_spec_ir import is_finite_number
 from ..verdicts import MECHANICAL_MAX_VERDICT, Verdict
 from .internal_flow import _load
 from .solve_evidence import evidence_check
@@ -91,11 +92,31 @@ def _relative(change, scale):
     if not math.isfinite(change) or not math.isfinite(scale):
         raise ValueError("nonfinite_statistic")
     if scale == 0:
-        return None if change != 0 else 0.
+        return None
     answer = abs(change) / scale
     if not math.isfinite(answer):
         raise ValueError("nonfinite_relative_statistic")
     return answer
+
+
+def _shares(values, exits):
+    flows = {z: -values["mass_flow_kg_s:" + z] for z in exits}
+    if not flows or not all(is_finite_number(v) and v > 0 for v in flows.values()):
+        raise ValueError("invalid_net_outlet_flow")
+    if len(flows) == 1:
+        return {}
+    total = math.fsum(flows.values())
+    return {"split:" + z: v/total for z, v in flows.items()}
+
+
+def _response_keys(conditions):
+    feeds, exits = port_zones(conditions)
+    keys = {f"drop_pa:{a}:{b}" for a in feeds for b in exits}
+    keys.update("mass_flow_kg_s:" + z for z in exits)
+    keys.update("mass_flow_kg_s:" + z for z in feeds if conditions[z]["kind"] == "pressure-inlet")
+    if len(exits) > 1:
+        keys.update("split:" + z for z in exits)
+    return keys
 
 
 def _sample_stats(stage, cfg, conditions):
@@ -117,19 +138,31 @@ def _sample_stats(stage, cfg, conditions):
         raise ValueError("need_eight_active_samples")
     times = [r["flow_time_s"] for r in active]
     span = times[-1] - times[0]
-    keys = port_metrics(conditions, active[0]["fluxes"])[0]
+    keys = set(port_metrics(conditions, active[0]["fluxes"])[0])
+    split_drift = {}
+    if len(exits) > 1:
+        split_window = stats_window(tm, cfg["time_step_s"])
+        derived = []
+        for row in active:
+            shares = _shares(row["metrics"], exits)
+            split_window.observe(time_s=row["flow_time_s"], inner_converged=row["all_inner_converged"],
+                                 metrics=shares)
+            derived.append(dict(row, metrics={**row["metrics"], **shares}))
+        active = derived
+        split_drift = split_window.evaluate()["metrics"]
+        keys.update(split_drift)
     stats, sampling = {}, {}
     # Exclude prescribed inlet flow rates from the fluctuation test.
-    responses = {f"mass_flow_kg_s:{name}" for name in exits}
+    responses = _response_keys(conditions)
     for key in sorted(keys):
         item = compute_time_series_stats(active, key)
         stats[key] = dict(mean=item["time_mean"], rms=item["rms_fluctuation"])
-        if key in responses or key.startswith("drop_pa:"):
+        if key in responses:
             sampling[key] = sampling_diagnostics(times, [row["metrics"][key] for row in active],
                                                  turnover_s=turnover, tolerance=tm["mean_rel_tol"])
     return dict(turnover_s=turnover, observed_start_s=times[0], observed_span_s=span,
                 spinup_turnovers=times[0] / turnover, observed_turnovers=span / turnover,
-                active_samples=len(times), metrics=stats, sampling=sampling,
+                active_samples=len(times), metrics=stats, sampling=sampling, split_drift=split_drift,
                 sufficient_duration=time_reached(times[0], turnover) and time_reached(span, 2 * turnover))
 
 
@@ -180,6 +213,7 @@ def _observe_loaded(loaded, *, allow_refinement_only=False):
                   approval_method=method, snapshot_sha256=anchor["snapshot_file_sha256"],
                   receipt_sha256=source["receipt_sha256"], time_history_sha256=stage["time_history_sha256"],
                   cas_sha256=receipt["cas_sha256"], dat_sha256=receipt["dat_sha256"],
+                  requested_cores=spec["resource_limits"]["max_cores"],
                   time_step_s=cfg["time_step_s"], flow_time_end_s=stage["flow_time_end_s"],
                   samples_s=[row["flow_time_s"] for row in rows],
                   steps=len(steps), iterations=sum(counts), max_inner=max(counts),
@@ -192,6 +226,14 @@ def _observe_loaded(loaded, *, allow_refinement_only=False):
     return identity, observed, cfg, result
 
 
+def _relative_rms(x, y):
+    if any(not is_finite_number(v["rms"]) or v["rms"] < 0 or not is_finite_number(v["mean"]) for v in (x, y)):
+        raise ValueError("invalid_fluctuation_statistic")
+    if all(v["rms"] <= 32 * math.ulp(v["mean"]) for v in (x, y)):
+        return None
+    return _relative(y["rms"] - x["rms"], max(x["rms"], y["rms"]))
+
+
 def _differences(a, b):
     if a.keys() != b.keys():
         raise ValueError("inconsistent_port_metrics")
@@ -201,7 +243,7 @@ def _differences(a, b):
         scale = max(abs(x["mean"]), abs(y["mean"]))
         deltas[key] = dict(mean=_relative(y["mean"] - x["mean"], scale),
                            rms_over_mean=_relative(y["rms"] - x["rms"], scale),
-                           rms_relative=_relative(y["rms"] - x["rms"], max(x["rms"], y["rms"])))
+                           rms_relative=_relative_rms(x, y))
     return deltas
 
 
@@ -209,7 +251,7 @@ def _compare(levels):
     identity, observed, cfg, base = levels[0]
     tm = cfg["transient_monitor"]
     tolerance = tm["mean_rel_tol"]
-    if tolerance <= 0 or tm["mean_abs_tol"] != 0:
+    if not is_finite_number(tolerance) or not 0 < tolerance < 1 or tm["mean_abs_tol"] != 0:
         raise ValueError("requires_relative_port_tolerance")
     rows = []
     for i, (fixed, readback, policy, row) in enumerate(levels):
@@ -222,14 +264,21 @@ def _compare(levels):
                 or any(not math.isclose(a, b, rel_tol=1e-10) for a, b in zip(
                     row["samples_s"], base["samples_s"], strict=True))):
             raise ValueError("misaligned_physical_samples")
-        rows.append(row)
+        rows.append(row.copy())
+    conditions = {identity["bindings"][k]["zone"]: v for k, v in identity["boundaries"].items()}
+    responses = sorted(_response_keys(conditions))
+    if any(sorted(r["sampling"]) != responses or r["metrics"].keys() != base["metrics"].keys()
+           or not r["sampling"].keys() <= r["metrics"].keys() for r in rows):
+        raise ValueError("inconsistent_fluctuation_responses")
     comparisons = []
     for a, b in combinations(rows, 2):
         delta = _differences(a["metrics"], b["metrics"])
         changes = [entry[k] for entry in delta.values() for k in ("mean", "rms_over_mean")]
         worst = None if None in changes else max(changes)
+        unresolved = [k for k in responses if delta[k]["rms_relative"] is None]
         comparisons.append(dict(runs=[a["run_id"], b["run_id"]], differences=delta, max_change=worst,
-                                rms_relative_max=max(entry["rms_relative"] for entry in delta.values()),
+                                rms_unresolved=unresolved,
+                                rms_relative_max=None if unresolved else max(delta[k]["rms_relative"] for k in responses),
                                 within_limit=worst is not None and worst <= tolerance))
     reasons = []
     if any(row.get("unconverged_steps") for row in rows):
@@ -238,24 +287,42 @@ def _compare(levels):
         reasons.append("need_three_time_steps")
     if not all(row["sufficient_duration"] for row in rows):
         reasons.append("insufficient_turnovers")
+    drifts = [r["drift"] | r["split_drift"] for r in rows]
+    if any(not row["metrics"].keys() <= drift.keys() for row, drift in zip(rows, drifts, strict=True)):
+        raise ValueError("missing_half_window_statistics")
+    if any(v["ok"] is not True for r in rows for v in r["split_drift"].values()):
+        reasons.append("split_mean_drift")
     half_rms = [_relative(v["second_half_rms"] - v["first_half_rms"],
                           max(abs(v["first_half_mean"]), abs(v["second_half_mean"])))
-                for row in rows for v in row["drift"].values()]
-    rms_relative_stable = all(
-        _relative(v["second_half_rms"] - v["first_half_rms"],
-                  max(v["first_half_rms"], v["second_half_rms"])) <= tolerance
-        for row in rows for v in row["drift"].values())
+                for drift in drifts for v in drift.values()]
+    for row, drift in zip(rows, drifts, strict=True):
+        row["half_rms_relative"] = {
+            k: _relative_rms(*(dict(mean=drift[k][half + "_half_mean"], rms=drift[k][half + "_half_rms"])
+                               for half in ("first", "second"))) for k in responses}
     if None in half_rms or max(half_rms) > tolerance:
         reasons.append("fluctuation_drift")
     if not all(pair["within_limit"] for pair in comparisons):
         reasons.append("time_step_sensitivity")
-    rms_ok = not reasons and rms_relative_stable and all(p["rms_relative_max"] <= tolerance for p in comparisons)
-    sampling_ok = all(row["sampling"] and all(s["rms_resolved"] for s in row["sampling"].values())
-                      for row in rows)
+    rms_reasons = reasons.copy()
+    if any(type(r.get("requested_cores")) is not int or r["requested_cores"] < 1 for r in rows):
+        rms_reasons.append("missing_core_requests")
+    elif len({r["requested_cores"] for r in rows}) != 1:
+        rms_reasons.append("different_core_requests")
+    if any(p["rms_unresolved"] for p in comparisons):
+        rms_reasons.append("unresolved_rms_scale")
+    if any(d is None for row in rows for d in row["half_rms_relative"].values()):
+        rms_reasons.append("unresolved_half_rms_scale")
+    if any(d is not None and d > tolerance for row in rows for d in row["half_rms_relative"].values()):
+        rms_reasons.append("relative_rms_drift")
+    if any(p["differences"][k]["rms_relative"] is not None and p["differences"][k]["rms_relative"] > tolerance
+           for p in comparisons for k in responses):
+        rms_reasons.append("relative_rms_sensitivity")
+    rms_ok = not rms_reasons
+    sampling_ok = all(s["rms_resolved"] is True for row in rows for s in row["sampling"].values())
     return dict(levels=rows, comparisons=comparisons, relative_tolerance=tolerance,
                 source_sha256=identity["source"]["sha256"], data_sha256=identity["source"]["data_sha256"],
                 scope="sampled_means_and_rms_normalized_by_mean",
-                rms_relative_verdict=_COMPLETE if rms_ok else _UNKNOWN,
+                rms_responses=responses, rms_blockers=rms_reasons, rms_relative_verdict=_COMPLETE if rms_ok else _UNKNOWN,
                 long_window_verdict=_COMPLETE if rms_ok and sampling_ok else _UNKNOWN,
                 observed=observed, blockers=reasons, verdict=_UNKNOWN if reasons else _COMPLETE)
 

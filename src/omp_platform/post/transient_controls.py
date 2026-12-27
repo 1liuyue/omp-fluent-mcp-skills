@@ -5,12 +5,12 @@ from copy import deepcopy
 from dataclasses import dataclass
 import math
 
-from ..convergence.sampling import sampling_diagnostics
 from ..convergence.transient import compute_time_series_stats, time_reached
+from ..convergence.transient_metrics import port_zones
 from ..tx.case_spec_ir import is_finite_number
 from ..verdicts import Verdict
 from .internal_flow import _load
-from .transient_flow import _differences, _observe_loaded
+from .transient_flow import _differences, _observe_loaded, _shares
 
 
 @dataclass
@@ -24,15 +24,12 @@ class _Control:
     evidence: dict
 
 
-def _responses(batch, keys):
+def _responses(batch, keys, *, exits=None):
     """Split is the instantaneous share of net discharge, then averaged in time."""
-    values = {k: batch["metrics"][k] for k in keys}
-    outlets = {k.split(":", 1)[1]: -v for k, v in values.items() if k.startswith("mass_flow_kg_s:")}
-    if not outlets or not all(math.isfinite(v) and v > 0 for v in outlets.values()):
-        raise ValueError("invalid_net_outlet_flow")
-    if len(outlets) > 1:
-        total = math.fsum(outlets.values())
-        values.update({f"split:{k}": v / total for k, v in outlets.items()})
+    values = {k: batch["metrics"][k] for k in keys if not k.startswith("split:")}
+    if exits is None:
+        exits = [k.split(":", 1)[1] for k in values if k.startswith("mass_flow_kg_s:")]
+    values.update(_shares(values, exits))
     return dict(step=batch["total_steps_completed"], time_s=batch["flow_time_s"], metrics=values)
 
 
@@ -52,14 +49,10 @@ def _read(path):
         raise ValueError("unverified_residual_limits")
     tm = stage["transient_monitor"]
     stride = stage.get("batch_time_steps") or tm["batch_time_steps"]
-    rows = [_responses(r, evidence["sampling"]) for r in receipt["stages"][0]["batches"]
+    _, exits = port_zones({spec["bindings"][k]["zone"]: v for k, v in spec["boundaries"].items()})
+    rows = [_responses(r, evidence["sampling"], exits=exits) for r in receipt["stages"][0]["batches"]
             if time_reached(r["flow_time_s"], tm["burn_in_time_s"])]
     evidence["resource_limits"] = spec["resource_limits"]
-    for key in rows[0]["metrics"]:
-        if key.startswith("split:"):
-            evidence["sampling"][key] = sampling_diagnostics(
-                [r["time_s"] for r in rows], [r["metrics"][key] for r in rows],
-                turnover_s=evidence["turnover_s"], tolerance=tm["mean_rel_tol"])
     return _Control(identity, settings, spec["resource_limits"]["max_cores"], criteria, stride, rows, evidence)
 
 
@@ -129,10 +122,6 @@ def _summary(rows):
 
 def _effect(left, right, tolerance):
     delta = _differences(left["metrics"], right["metrics"])
-    for k, d in delta.items():
-        # Two exactly flat samples carry no relative fluctuation evidence.
-        if all(w["metrics"][k]["rms"] <= 32 * math.ulp(w["metrics"][k]["mean"]) for w in (left, right)):
-            d["rms_relative"] = None
     result = dict(differences=delta)
     for key in ("mean", "rms_relative"):
         known = {k: d[key] for k, d in delta.items() if d[key] is not None}

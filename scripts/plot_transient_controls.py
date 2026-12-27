@@ -48,7 +48,9 @@ def effects(report, key):
                     all(w[name]["rms"] <= 32 * math.ulp(w[name]["mean"]) for w in (left, right))):
                 raise ValueError("unresolved_fluctuation")
             scale = max(abs(a), abs(b))
-            values[name] = abs(b-a)/scale if scale else 0.
+            if not scale:
+                raise ValueError("unresolved_relative_scale")
+            values[name] = abs(b-a)/scale
             if _number(comparison["differences"][name][change]) != values[name]:
                 raise ValueError("changed_port_difference")
         peak = max(values.values())
@@ -60,7 +62,7 @@ def effects(report, key):
     return result, tol*100
 
 
-def _plot(out, name, rows, limit):
+def _plot(out, name, rows, limit, *, xlabel="Maximum relative change (%)", annotate_limit=False):
     from matplotlib import pyplot as plt
     from matplotlib.colors import to_rgb
     from matplotlib.ticker import NullLocator
@@ -83,7 +85,7 @@ def _plot(out, name, rows, limit):
     ticks = [10.**i for i in range(lo, hi+1, math.ceil((hi-lo)/5))]
     ax.set_xticks(ticks, [f"{n:g}" for n in ticks])
     ax.xaxis.set_minor_locator(NullLocator())
-    ax.set_xlabel("Maximum relative change (%)")
+    ax.set_xlabel(xlabel)
     ax.set_yticks(range(len(rows)), labels)
     ax.set_ylim(len(rows)-.5, -.5)
     ax.tick_params(axis="y", length=0, pad=5)
@@ -108,10 +110,41 @@ def _plot(out, name, rows, limit):
     if len(set(markers)) != 2 or max(gray) > .65 or abs(gray[0]-gray[1]) < .12:
         raise ValueError("poor_grayscale_contrast")
     ax.axvline(limit, label=f"{limit:g}% limit", color="#454545", ls="--", lw=.9, zorder=1)
+    if annotate_limit:
+        _label_threshold(ax, limit)
     ax.legend(loc="lower center", bbox_to_anchor=(.33,1.035), ncol=3, frameon=False,
               handletextpad=.34, columnspacing=1.1, borderaxespad=0, handlelength=1.45)
     return finish_figure(out, name, fig, ax, records,
                          ["label", "effect", "statistic", "relative_change_pct", "port_metric", "limit_pct"])
+
+
+def _label_threshold(ax, limit):
+    """Print exact-side labels where a symbol touches the limit at final print size."""
+    from matplotlib.transforms import Bbox
+
+    ax.figure.canvas.draw()
+    renderer = ax.figure.canvas.get_renderer()
+    pt = renderer.points_to_pixels(1.)
+    cutoff = ax.transData.transform((limit, 0))[0]
+    markers = [(x,y,*ax.transData.transform((x,y))) for line in ax.lines if line.get_marker() in ("o","s")
+               for x,y in line.get_xydata()]
+    avoid = [Bbox.from_extents(u-3*pt,v-3*pt,u+3*pt,v+3*pt) for _,_,u,v in markers]
+    for x,y,u,_ in markers:
+        if abs(u-cutoff) > 3.5*pt:
+            continue
+        sign = -1 if x <= limit else 1
+        for dx,dy in ((sign*6,0), (sign*6,-5), (sign*6,5), (-sign*10,0)):
+            label = ax.annotate(f"{x:.4g}%", xy=(x,y), xytext=(dx,dy), textcoords="offset points",
+                                va="center", ha="right" if dx < 0 else "left",
+                                bbox=dict(facecolor="white", edgecolor="none", pad=.15))
+            box = label.get_window_extent(renderer).padded(pt)
+            if (ax.bbox.contains(*box.min) and ax.bbox.contains(*box.max)
+                    and not box.x0 <= cutoff <= box.x1 and not any(box.overlaps(b) for b in avoid)):
+                avoid.append(box)
+                break
+            label.remove()
+        else:
+            raise ValueError("threshold_label_collision")
 
 
 def render(inputs, out):
