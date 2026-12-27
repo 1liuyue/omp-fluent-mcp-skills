@@ -101,11 +101,11 @@ class TolerancesSpec:
 
 @dataclass(frozen=True)
 class OperatingPointSpec:
+    characteristic_length_m: float | None = None
     target_mass_flow_kg_s: float | None = None
     target_heat_load_w: float | None = None
     inlet_boundary: str | None = None
     heated_boundary: str | None = None
-    characteristic_length_m: float | None = None
 
 
 @dataclass(frozen=True)
@@ -195,11 +195,11 @@ class CaseSpecIR:
                 yplus_min=_opt_float(tol_raw.get("yplus_min")),
             ),
             operating_point=OperatingPointSpec(
+                characteristic_length_m=_opt_float(op_raw.get("characteristic_length_m")),
                 target_mass_flow_kg_s=_opt_float(raw_mdot),
                 target_heat_load_w=_opt_float(raw_q),
                 inlet_boundary=inlet_b,
                 heated_boundary=heated_b,
-                characteristic_length_m=_opt_float(op_raw.get("characteristic_length_m")),
             ),
             raw_target_mass_flow=raw_mdot,
             raw_target_heat_load=raw_q,

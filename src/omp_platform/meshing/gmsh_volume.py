@@ -304,9 +304,15 @@ def generate_volume(params, path: Path):
         if not counts.get(6) or not counts.get(4):
             raise ValueError('missing_prisms_or_HXT_core')
         physical = _boundary_groups(m, walls, ports, caps)
+        checks = {}
+        if cfg.get('normal_offsets'):
+            from omp_platform.meshing.prism_depth import fit_prism_layers
+            fit_prism_layers(m, walls, ports, offsets)
+            from omp_platform.meshing.tetra_quality import improve_core
+            checks['core_quality'] = improve_core(m, ports, physical)
         result = _write_volume(m, params, path, physical, elements)
         gmsh.write(str(path.with_suffix('.msh2')))
-        return dict(result, version=gmsh.__version__, layer_offsets_m=offsets.tolist(),
+        return dict(result, **checks, version=gmsh.__version__, layer_offsets_m=offsets.tolist(),
                     tets=counts[4], prisms=counts[6], pyramids=counts.get(7, 0))
     finally:
         gmsh.finalize()

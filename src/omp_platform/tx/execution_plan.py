@@ -24,6 +24,12 @@ def freeze_schedule(solution, equations, turbulence):
     """Freeze solver defaults once, including SP0's first-order turbulence defaults."""
     result = solution.model_dump(exclude_none=True)
     fields = {'k-epsilon-realizable': ('k', 'epsilon'), 'spalart-allmaras': ('nut',)}.get(turbulence)
+    # Preserve existing SST snapshots and their readback checks. A prior explicit
+    # downgrade can leak first order into a later stage through inheritance.
+    if turbulence == 'sst-k-omega' and any(
+            stage.get('discretization', {}).get(key) == 'first-order-upwind'
+            for stage in result['stages'] for key in ('k', 'omega')):
+        fields = ('k', 'omega')
     if fields:
         schemes = result['stages'][-1].setdefault('discretization', {})
         if any(schemes.get(k) == 'first-order-upwind' for k in fields):
