@@ -5,24 +5,18 @@ from hashlib import sha256
 import json
 import math
 from pathlib import Path
-from typing import Annotated, Literal
+from typing import Literal
 
-from pydantic import BaseModel, ConfigDict, Field, model_validator
+from pydantic import Field, model_validator
 
 from ..verdicts import Verdict
+from .instruments import Digest, Instrument, Key, PitotSplit, Positive, _Strict, _unique, definition_sha256
 
 
-Key = Annotated[str, Field(pattern=r"^[a-zA-Z0-9][a-zA-Z0-9._-]{0,95}$")]
-Digest = Annotated[str, Field(pattern=r"^[a-f0-9]{64}$")]
-Positive = Annotated[float, Field(gt=0)]
 Units = {
     "pressure_drop": "Pa", "split": "1", "velocity": "m/s", "skin_friction": "1",
     "pressure_coefficient": "1", "mass_flow": "kg/s",
 }
-
-
-class _Strict(BaseModel):
-    model_config = ConfigDict(strict=True, extra="forbid", allow_inf_nan=False)
 
 
 class _Measurement(_Strict):
@@ -61,6 +55,21 @@ class Registration(_Strict):
     source: Key
     reference_sha256: Digest
     targets: dict[Key, Target] = Field(min_length=1)
+    instrument: Instrument | None = None
+
+    def check_instrument(self, protocol, inputs):
+        if self.instrument is None:
+            return
+        if inputs.intersection(self.instrument.stations()):
+            raise ValueError("input_station_used_for_validation")
+        expected = self.instrument.targets()
+        if expected.keys() != self.targets.keys():
+            raise ValueError("incomplete_instrument_targets")
+        for name, (quantity, stations) in expected.items():
+            point = self.targets[name]
+            if (point.quantity != quantity or point.station_sha256s != stations
+                    or point.definition_sha256 != definition_sha256(self.instrument, name, protocol)):
+                raise ValueError("instrument_definition_mismatch")
 
     @model_validator(mode="after")
     def unique_points(self):
@@ -74,11 +83,6 @@ class Case(_Strict):
     problem_sha256: Digest
     registration: Registration | None = None
     input_station_sha256s: list[Digest] | None = None
-
-
-def _unique(values, reason):
-    if len(values) != len(set(values)):
-        raise ValueError(reason)
 
 
 class Plan(_Strict):
@@ -115,6 +119,7 @@ class Plan(_Strict):
                 raise ValueError("unresolved_reference_conditions")
             if any(inputs.intersection(t.station_sha256s) for t in reg.targets.values()):
                 raise ValueError("input_station_used_for_validation")
+            reg.check_instrument(source.protocol_sha256, inputs)
             refs.append(reg.reference_sha256)
         _unique(refs, "duplicate_reference")
         return self
@@ -126,9 +131,12 @@ class Attempt(_Strict):
     receipt_sha256: Digest
     failure: Key | None = None
     predictions: dict[Key, float] | None = None
+    probe_pressures_pa: dict[Digest, float] | None = None
 
     @model_validator(mode="after")
     def require_result(self):
+        if self.failure is not None and self.probe_pressures_pa is not None:
+            raise ValueError("failed_attempt_with_samples")
         if (self.failure is None) == (self.predictions is None):
             raise ValueError("require_failure_or_predictions")
         return self
@@ -176,6 +184,13 @@ def _check_attempts(plan, ledger):
         if a.predictions is not None:
             if a.predictions.keys() != case.registration.targets.keys():
                 raise ValueError("incomplete_predictions")
+            instrument = case.registration.instrument
+            if instrument is None and a.probe_pressures_pa is not None:
+                raise ValueError("unregistered_instrument")
+            if instrument is not None:
+                reduced = instrument.reduce(a.probe_pressures_pa)
+                if reduced != a.predictions:
+                    raise ValueError("prediction_disagrees_with_probes")
             for key, value in a.predictions.items():
                 if case.registration.targets[key].quantity == "split" and not 0 <= value <= 1:
                     raise ValueError("invalid_discharge_fraction")
@@ -205,6 +220,9 @@ def _score(attempt, case, ref):
         points[name] = dict(absolute_error=error, unit=target.unit,
                             within_tolerance=error <= target.absolute_tolerance,
                             within_reported_error=error <= observed.reported_absolute_error)
+    instrument = case.registration.instrument
+    if isinstance(instrument, PitotSplit):
+        instrument.check_published([o.value for o in ref.observations.values()])
     ok = all(p["within_tolerance"] for p in points.values())
     return dict(**row, outcome="within_tolerance" if ok else "outside_tolerance", points=points)
 

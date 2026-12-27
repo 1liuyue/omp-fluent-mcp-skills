@@ -1,0 +1,146 @@
+{
+  "holdout": {
+    "scope": "experimental_comparison_only",
+    "plan_sha256": "6695d46e0dd9fc6f773177c3d0a080e3c4699b374803c0d5dbba91852ada18a4",
+    "ledger_sha256": null,
+    "retest_sha256": null,
+    "sources": 9,
+    "candidate_families": 9,
+    "roles": {
+      "development": 0,
+      "regression": 2,
+      "blind": 0,
+      "delivery": 0
+    },
+    "registered": 0,
+    "pending": [],
+    "first_round": [],
+    "retests": [],
+    "first_round_failures": 0,
+    "compared": 0,
+    "compared_families": 0,
+    "compared_experiments": 0,
+    "first_round_within_tolerance": 0,
+    "first_round_fraction": null,
+    "coverage_met": false,
+    "first_round_finalized": false,
+    "physical_verdict": "UNKNOWN"
+  },
+  "manufactured": {
+    "scope": "manufactured_pressure_fields_only",
+    "counts_toward_experiment": false,
+    "tests": {
+      "static_ring_ols": {
+        "plan_sha256": "cd3bc8f8fb0a9cb75e07dc54748608a5e83feed3c74535d8300205199ffe8a1d",
+        "ledger_sha256": "fda107d4e10689060b316ec107f663c5c84c390b3e5b54ed371a4c136f11b2c7",
+        "reference_sha256": "1fffd2f374d997b3afdbed7f8e733f126f3ee83f3705aa5b8bb17f1f0268a84b",
+        "synthetic_samples": 10,
+        "reserved_stations": 50,
+        "predictions": {
+          "loss": 14.0
+        },
+        "invalid": {
+          "missing": {
+            "status": "rejected",
+            "error": "ValueError",
+            "physical_verdict": "UNKNOWN"
+          },
+          "tamper": {
+            "status": "rejected",
+            "error": "ValueError",
+            "physical_verdict": "UNKNOWN"
+          },
+          "duplicate_station": {
+            "status": "rejected",
+            "error": "ValidationError",
+            "physical_verdict": "UNKNOWN"
+          },
+          "alias": {
+            "status": "rejected",
+            "error": "ValidationError",
+            "physical_verdict": "UNKNOWN"
+          },
+          "wrong_unit": {
+            "status": "rejected",
+            "error": "ValidationError",
+            "physical_verdict": "UNKNOWN"
+          },
+          "wrong_protocol": {
+            "status": "rejected",
+            "error": "ValidationError",
+            "physical_verdict": "UNKNOWN"
+          },
+          "failed_with_samples": {
+            "status": "rejected",
+            "error": "ValidationError",
+            "physical_verdict": "UNKNOWN"
+          },
+          "bad_hash": {
+            "status": "rejected",
+            "error": "ValueError",
+            "physical_verdict": "UNKNOWN"
+          }
+        }
+      },
+      "pitot_area_split": {
+        "plan_sha256": "afa738015546f0e0e46dbc7015af67063b452af40b0283c47190d49fd8249d41",
+        "ledger_sha256": "6efd2900d664ba53bf025ae959048a5566958217a8ddfff53df8579a2579b36a",
+        "reference_sha256": "193e3dfd6569664f346070da7adef46dc45431979b4141c2e46a9571fb1a721a",
+        "synthetic_samples": 105,
+        "reserved_stations": 110,
+        "predictions": {
+          "out1": 0.17551020408163268,
+          "out2": 0.18775510204081636,
+          "out3": 0.2,
+          "out4": 0.2122448979591837,
+          "out5": 0.22448979591836735
+        },
+        "invalid": {
+          "missing": {
+            "status": "rejected",
+            "error": "ValueError",
+            "physical_verdict": "UNKNOWN"
+          },
+          "tamper": {
+            "status": "rejected",
+            "error": "ValueError",
+            "physical_verdict": "UNKNOWN"
+          },
+          "duplicate_station": {
+            "status": "rejected",
+            "error": "ValidationError",
+            "physical_verdict": "UNKNOWN"
+          },
+          "alias": {
+            "status": "rejected",
+            "error": "ValidationError",
+            "physical_verdict": "UNKNOWN"
+          },
+          "wrong_unit": {
+            "status": "rejected",
+            "error": "ValidationError",
+            "physical_verdict": "UNKNOWN"
+          },
+          "wrong_protocol": {
+            "status": "rejected",
+            "error": "ValidationError",
+            "physical_verdict": "UNKNOWN"
+          },
+          "failed_with_samples": {
+            "status": "rejected",
+            "error": "ValidationError",
+            "physical_verdict": "UNKNOWN"
+          },
+          "bad_hash": {
+            "status": "rejected",
+            "error": "ValueError",
+            "physical_verdict": "UNKNOWN"
+          }
+        }
+      }
+    }
+  },
+  "synthetic_report_sha256": "a937366774effc9df083975b2bbc0583337428f199bc287a2e79108d7c30d6e5",
+  "suite_a_sha256": "7dddd79eccd577e35b919f33079d8ad155e54450a34de17b553df99cf98c5698",
+  "repeated_offline_demo_sha256": "1909e7dc684c3a0b5e9e19a4bfe45064d827aab687f96c019e314ded9bbc0867"
+}

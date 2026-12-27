@@ -1,0 +1,84 @@
+{
+  "registration": "candidate",
+  "scope": "public metadata and partition review only",
+  "experimental_reference_sha256": null,
+  "measurement_values_included": false,
+  "source_url": "https://pp.bme.hu/me/article/view/8518",
+  "doi": "10.3311/PPme.8518",
+  "papers": [
+    "https://doi.org/10.3311/PPme.8518"
+  ],
+  "attribution": "A. Tomor and G. Kristóf (2016), Periodica Polytechnica Mechanical Engineering 60(1), 41–49.",
+  "screened_archives": [
+    {
+      "name": "PPme.8518.pdf",
+      "url": "https://pp.bme.hu/me/article/download/8518/6921/0",
+      "bytes": 1903224,
+      "sha256": "9646cf2b9569238ab2a956e24869b1cdabbe2141e9bb63ef9b0e12c0626a5e1b"
+    }
+  ],
+  "configuration": "One smooth aluminium header with a closed end and five lateral ports discharging into ambient air. Port IDs increase from the supply side towards the end wall. One rig and one geometry family.",
+  "catalogue": {
+    "source_locators": "Figures 2, 6 and 7(b), equations (15) and (16), Tables 2 and 3, pp. 42, 46–47.",
+    "n_conditions": 3,
+    "n_ports": 5,
+    "n_ratios_with_reported_error": 15,
+    "raw_velocity_records_verified": false
+  },
+  "nominal_conditions": {
+    "working_fluid": "air",
+    "temperature_c": 24,
+    "ambient_pressure_pa": 101000,
+    "header_inlet_reynolds": [
+      13200,
+      26000,
+      39200
+    ],
+    "supply_pipe_id_mm": 59.4,
+    "header_id_mm": 20,
+    "port_id_mm": null,
+    "port_length_mm": 12.5,
+    "port_pitch_mm": 60,
+    "contraction_exit_to_first_port_header_diameters": 4.5,
+    "last_port_to_end_wall_mm": null,
+    "geometry_note": "Page 42 prints 10 m for the port bore. The sketch is inconsistent with that unit. No corrected bore or end-wall distance was inferred from the drawing.",
+    "inlet_note": "Blower, smooth PVC supply pipe, orifice plate and contraction. Page 45 describes a numerical precursor. The inlet development and turbulence of the physical rig still require verification."
+  },
+  "partition": {
+    "quantity": "volumetric flow split",
+    "unit": "1",
+    "input": "Only the independent upstream orifice measurement and its inlet Reynolds number from Table 3 may set the flow. Reserve the entire orifice station for inputs, including calibration and derived quantities.",
+    "candidate_port_ids": [
+      1,
+      2,
+      3,
+      4,
+      5
+    ],
+    "evaluation": "Table 2 experimental column only. For each inlet condition, divide the area-weighted Pitot estimate at port i by the sum over all five Pitot planes at that same condition. Include all five planes in every ratio's ordered station list, with the numerator plane first and the other planes in increasing port order. Keep all contributing sample points in the evaluation partition.",
+    "exclude": "No outlet traverse, sum, alias or normalized measurement may tune a boundary or inlet profile. Exclude the discrete and CFD columns, example plots, and orifice-normalized ratios. Ratios within a trial share the denominator.",
+    "denominator_basis": "Section 3 identifies the sum over the branches. Rounding-interval checks on Tables 2 and 3 support that interpretation for all three conditions."
+  },
+  "instrument": {
+    "pitot_diameter_mm": 0.6,
+    "plane_offset_from_port_exit_mm": 3,
+    "points_per_plane": 21,
+    "digital_manometer_accuracy_pa": 2,
+    "method": "Use total pressure relative to ambient and the density in equation (15) to estimate speed. Weight each point by its assigned area in equation (16). Figure 7(b) gives the point labels and cells. The physical sample coordinates, areas, orientation and probe response are not fully specified for matched quadrature.",
+    "integral_replay_verified": false
+  },
+  "uncertainty": {
+    "target": "Use the absolute dimensionless plus/minus entry for each experimental ratio in Table 2. No rescaling by the ratio, orifice uncertainty or instrument accuracy.",
+    "basis": "The authors propagate calibrated manometer precision, estimate spatial sampling and free-jet offset bias using virtual CFD measurements, neglect the equation (15) approximation error and combine error terms in quadrature. Their normal 95% statement concerns the CFD estimate. The coverage of the final ratio and the covariance among branches remain unverified.",
+    "input": "The upstream orifice estimate uses ISO 5167-2:2003, an installation contribution and manometer precision. Keep this uncertainty with the input."
+  },
+  "gaps": [
+    "port_bore_unit_and_end_wall_geometry",
+    "experimental_inlet_profile_and_properties",
+    "pitot_coordinates_areas_and_probe_response",
+    "ratio_uncertainty_coverage_and_dependence",
+    "station_isolation",
+    "absolute_tolerances",
+    "independent_reference_seal"
+  ]
+}

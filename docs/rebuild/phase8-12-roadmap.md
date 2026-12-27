@@ -79,7 +79,9 @@
 - [PIROUETTE 七棒束 PIV 数据 V2](https://data.mendeley.com/datasets/tswmf437jy/2)列出三种构型的 STEP、STL 与 Parasolid 流体域和测量工作簿。按[公开候选协议](../../benchmarks/holdouts/pirouette_v3-protocol.json)仅关注 V3 等温内流。多个构型和测量平面不增加独立装置数。[作者论文](https://doi.org/10.1016/j.nucengdes.2024.112938)用于核实实验定义。仍需匹配截面平均速度定义、入口湍流剖面及尺度、近格架可见区域和逐点误差。
 - [PANGAEA 双入口 T 形混合器](https://doi.pangaea.de/10.1594/PANGAEA.982597?format=html)提供入口 PIV、下游时序及流向速度剖面。[公开候选协议](../../benchmarks/holdouts/li_mixer-protocol.json)将入口站与下游站分开，排除 DNS 和标量荧光结果。两个入口汇入同一出口，不能验证分流比。需对照[原研究](https://doi.org/10.1103/9g5s-68c3)核实三维入口条件、出口、坐标、实测行和分量误差。
 
-当前[第四版登记](../../benchmarks/holdouts/phase8-r4.json) SHA-256 为 `134e9bbe0a25526d9efaa05fbe03d0bb4b2dce7f86b48dfc8c3078f37466cbf2`。补充[后向台阶](../../benchmarks/holdouts/driver_seegmiller_0-protocol.json)和[喷嘴](../../benchmarks/holdouts/fda_nozzle-protocol.json)的公开资料摘要、候选工况与分站规则。原始资料摘要标识数据来源，独立评分文件摘要仍为空。两组协议保留全部原有缺口。
+当前[第五版登记](../../benchmarks/holdouts/phase8-r5.json) SHA-256 为 `6695d46e0dd9fc6f773177c3d0a080e3c4699b374803c0d5dbba91852ada18a4`。已登记 9 个候选来源。新增[五出口分流比及管件压损核验](phase8-instrument-review.md)，覆盖测点、共同分母、测环截距及跨工况隔离。正式封存 0/6，独立实验对照 0/3。两种测量算法仅用合成场核验。
+
+[第四版登记](../../benchmarks/holdouts/phase8-r4.json) SHA-256 为 `134e9bbe0a25526d9efaa05fbe03d0bb4b2dce7f86b48dfc8c3078f37466cbf2`。补充[后向台阶](../../benchmarks/holdouts/driver_seegmiller_0-protocol.json)和[喷嘴](../../benchmarks/holdouts/fda_nozzle-protocol.json)的公开资料摘要、候选工况与分站规则。原始资料摘要标识数据来源，独立评分文件摘要仍为空。两组协议保留全部原有缺口。
 
 [第三版登记](../../benchmarks/holdouts/phase8-r3.json) SHA-256 为 `49446696bfdc547d949b6bef29e8b9837c0a6ecb4fb0fc8903dabea85a73983a`。两份新增协议只登记公开目录、用途与未决问题，评分文件摘要为空。三档数值演示和公开目录都不计入盲测。七个候选来源中，已冻结陌生算例 0/6，已完成同构型独立实验对照 0/3，首轮通过率为空。
 
@@ -117,7 +119,7 @@
 ### 复查登记与首轮计数
 
 ~~~text
-python scripts/assess_holdout.py benchmarks/holdouts/phase8-r4.json --plan-sha256 134e9bbe0a25526d9efaa05fbe03d0bb4b2dce7f86b48dfc8c3078f37466cbf2
+python scripts/assess_holdout.py benchmarks/holdouts/phase8-r5.json --plan-sha256 6695d46e0dd9fc6f773177c3d0a080e3c4699b374803c0d5dbba91852ada18a4
 python scripts/assess_holdout.py PLAN --plan-sha256 PLAN_PIN --ledger FIRST --ledger-sha256 FIRST_PIN
 python scripts/assess_holdout.py PLAN --plan-sha256 PLAN_PIN --ledger FIRST --ledger-sha256 FIRST_PIN --reveal CASE RELEASE --retests REPEATS --retest-sha256 REPEATS_PIN
 ~~~

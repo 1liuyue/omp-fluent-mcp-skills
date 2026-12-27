@@ -1,0 +1,118 @@
+{
+  "registration": "candidate",
+  "scope": "public metadata and partition review only",
+  "experimental_reference_sha256": null,
+  "measurement_values_included": false,
+  "source_url": "https://doi.org/10.6028/NIST.TN.2342",
+  "doi": "10.6028/NIST.TN.2342",
+  "papers": [
+    "https://doi.org/10.6028/NIST.TN.2342"
+  ],
+  "attribution": "L. Lin, N. Milesi Ferretti, G. Glaeser and K. Y. Kim (2025), NIST Technical Note 2342.",
+  "screened_archives": [
+    {
+      "name": "NIST.TN.2342.pdf",
+      "url": "https://nvlpubs.nist.gov/nistpubs/TechnicalNotes/NIST.TN.2342.pdf",
+      "bytes": 1209236,
+      "sha256": "72e6032046551dd94348ca4f4fc270f1a5e75a7a3e09e037230e6690f2c77363"
+    }
+  ],
+  "configuration": "Single-phase water in a closed test loop with interchangeable push-to-connect copper fittings. One facility. Elbow and straight coupling require distinct flow domains. Repeated trials do not establish additional independent sources.",
+  "catalogue": {
+    "source_locators": "Section 2 and Table 1, equations (1)–(5) and (13)–(18), Table 2 and Appendix A, pp. 1–7, 15–17.",
+    "elbow": {
+      "tables": [
+        "A1",
+        "A2"
+      ],
+      "trial_ids": [
+        1,
+        2,
+        3
+      ],
+      "rows_by_trial": [
+        14,
+        14,
+        13
+      ],
+      "input_reynolds_range": [
+        13161,
+        105152
+      ],
+      "paired_rows_checked": 41
+    },
+    "coupling": {
+      "tables": [
+        "A3",
+        "A4"
+      ],
+      "rows": 15,
+      "input_reynolds_range": [
+        7112,
+        99988
+      ],
+      "paired_rows_checked": 15
+    },
+    "crosscheck": "Within each fitting the paired tables agree row by row for both velocity units, Re, pressure loss and its positive expanded uncertainty in Pa. Each pair describes the same observation."
+  },
+  "nominal_conditions": {
+    "working_fluid": "water",
+    "tube_id_mm": 20.11,
+    "upstream_tube_length_m": 1.5,
+    "downstream_tube_length_m": 2.1,
+    "geometry_note": "The stated diameter is the measured bore of the Type L copper tube. The exact internal fitting profile, insertion details and geometric datum require confirmation.",
+    "inlet_note": "Variable-speed pump and upstream flow conditioner. Verify inlet development, material properties, wall condition and the downstream pressure treatment for each selected row."
+  },
+  "partition": {
+    "quantity": "fitting pressure loss",
+    "unit": "Pa",
+    "input": "Reserve the Coriolis metering and temperature stations for boundary and property selection. Extract only required input fields such as mass flow, density, tube diameter and Re through the custodian. Tables A2 and A4 also contain evaluation data and must never be forwarded intact.",
+    "candidate_station_ids": [
+      1,
+      2,
+      3,
+      4,
+      5,
+      6,
+      7,
+      8,
+      9,
+      10
+    ],
+    "upstream_z_m": [
+      -0.4572,
+      -0.2667,
+      -0.0762
+    ],
+    "downstream_z_m": [
+      0.381,
+      0.5715,
+      0.762,
+      0.9525,
+      1.143,
+      1.3335,
+      1.7145
+    ],
+    "evaluation": "Use all ten ring pressures for the same fitting and trial row. Fit separate straight lines of static pressure against the tabulated metric positions. At the fitting datum z = 0 subtract the downstream intercept from the upstream intercept. Bind the ordered upstream and downstream sets to every target. Tables A1 and A3 report the loss in Pa.",
+    "exclude": "Do not use the pressure taps to set any boundary, estimate roughness, or tune a model. Exclude duplicate loss columns, fitted correlations, loss coefficients and equivalent lengths. End-face pressures do not reproduce the regression.",
+    "station_note": "Table 1 and equation (18) identify three upstream and seven downstream measurements. The conclusion on p. 14 instead mentions five downstream. Preserve this discrepancy and verify the intended selection. Use metric coordinates pending confirmation of the nominal-diameter convention."
+  },
+  "instrument": {
+    "taps_per_ring": 4,
+    "tap_diameter_mm": 1.57,
+    "method": "Each piezometer ring joins four evenly spaced wall taps. The apparatus selects among five differential pressure ranges with in-situ calibration. Confirm the ring response, fit weighting and time averaging before comparison."
+  },
+  "uncertainty": {
+    "target": "Use the row-specific expanded uncertainty of the pressure loss in Pa, penultimate column of A1 or A3. Do not substitute the percentage, standard uncertainty, instrument range or coefficient uncertainty.",
+    "basis": "The report combines regression and instrument contributions. A Student t coverage factor based on effective degrees of freedom gives a 95% interval. The engineering tolerance must be registered independently."
+  },
+  "gaps": [
+    "fitting_internal_geometry_and_insertion",
+    "inlet_outlet_properties_and_wall_condition",
+    "pressure_station_datum_and_fit_selection",
+    "time_averaging_and_trial_selection",
+    "station_isolation",
+    "absolute_tolerances",
+    "independent_reference_seal"
+  ]
+}
