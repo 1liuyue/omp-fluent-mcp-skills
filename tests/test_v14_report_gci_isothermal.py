@@ -87,7 +87,8 @@ class ResearchReportAuditTests(unittest.TestCase):
 
 
 class GciSignatureAndRegionFieldTests(unittest.TestCase):
-    def _mock_run_obs(self, *, sources, porous=None, cells=100, h_m=0.4, metric_field='pressure_pa'):
+    def _mock_run_obs(self, *, sources, porous=None, cells=100, h_m=0.4, metric_field='pressure_pa',
+                      metric=None, batches=None, derived=False, zone='inlet', zone_id=3, value=42.5):
         spec = {
             'physics': {'solver': 'coupled', 'energy': True, 'turbulence': 'laminar'},
             'materials': {'water': {'name': 'water'}},
@@ -109,19 +110,25 @@ class GciSignatureAndRegionFieldTests(unittest.TestCase):
             },
             'solution': {'stages': [{'monitor': {'window': 2}}]},
         }
+        if metric is not None:
+            spec['metrics']['p_avg'] = metric
+        spec['bindings'] = {'feed': {'zone': zone, 'zone_id': zone_id}}
+        if derived:
+            spec['engineering'] = {'derived': {'delta': {'expression': 'p_avg * 2', 'unit': 'Pa'}}}
         check = {
             'verdict': MECHANICAL_MAX_VERDICT.value,
             'regional': {
                 'regions': {'fluid': {'volume_m3': h_m ** 2 * cells, 'min_k': 300.0, 'max_k': 310.0, 'volume_average_k': 305.0}},
                 'source_power_w': {'fluid': 10.0},
-                'observables': {'p_avg': 42.5},
+            'observables': {'p_avg': value, 'delta': 2 * value},
             },
         }
         receipt = {
             'pair': {'cell_count': cells},
             'cas_sha256': '1' * 64,
             'dat_sha256': '2' * 64,
-            'stages': [{'batches': [{'observables': {'p_avg': 42.5}}]}],
+            'stages': [{'batches': batches if batches is not None else [
+                {'observables': {'p_avg': value, 'delta': 2 * value}} for _ in range(2)]}],
         }
         source = {'tx_id': 'tx-1', 'receipt_sha256': '3' * 64}
         fake_store = unittest.mock.MagicMock()
@@ -132,7 +139,50 @@ class GciSignatureAndRegionFieldTests(unittest.TestCase):
             with patch('omp_platform.post.study_validation.RunStore', return_value=fake_store), \
                  patch('omp_platform.post.study_validation.evidence_check', return_value=check), \
                  patch('omp_platform.post.study_validation.verified_solution', return_value=(receipt, source)):
-                return _run_observation(Path(tmp), 'p_avg')
+                return _run_observation(Path(tmp), 'delta' if derived else 'p_avg')
+
+    def test_gci_rejects_different_observation_definitions_and_dependencies(self):
+        metric = dict(scope='boundary', role='feed', reference_role='exit',
+                      field='pressure_pa', reduction='area_average')
+        for derived in (False, True):
+            def observe(**kwargs):
+                return self._mock_run_obs(sources={}, derived=derived, **kwargs)
+
+            coarse = observe(metric=metric)
+            fine = observe(metric=metric, cells=1600, h_m=.1, zone_id=13)
+            self.assertEqual(coarse['signature'], fine['signature'])
+            for change in (dict(role='other'), dict(reference_role='another'), dict(scope='interface'),
+                           dict(reduction='mass_weighted_average'), dict(side='b'), dict(zone='renamed')):
+                with self.subTest(change=change, derived=derived):
+                    zone = change.get('zone', 'inlet')
+                    medium = observe(metric=metric if 'zone' in change else metric | change,
+                                     cells=400, h_m=.2, zone=zone)
+                    with patch('omp_platform.post.study_validation._run_observation', side_effect=[coarse, medium, fine]):
+                        with self.assertRaisesRegex(ValueError, 'incompatible_physics_or_metric'):
+                            three_mesh_gci(['r0', 'r1', 'r2'], 'delta' if derived else 'p_avg')
+
+    def test_gci_allows_renumbering_with_matching_observations(self):
+        rows = [self._mock_run_obs(sources={}, zone_id=zone_id, cells=count, h_m=h, value=value)
+                for zone_id, count, h, value in ((3, 100, .4, 12.), (5, 400, .2, 11.), (13, 1600, .1, 10.75))]
+        self.assertTrue(all(row['iteration_ok'] for row in rows))
+        with patch('omp_platform.post.study_validation._run_observation', side_effect=rows):
+            result = three_mesh_gci(['r0', 'r1', 'r2'], 'p_avg')
+        self.assertEqual(result['mode'], 'gci_valid')
+        self.assertTrue(result['meets_limit'])
+
+    def test_missing_or_invalid_iteration_window_cannot_be_zero_scatter(self):
+        valid = dict(observables=dict(p_avg=42.5))
+        for batches in ([], [valid], [valid, {}], [valid, dict(valid, window_reset=True)],
+                        [valid, dict(observables=dict(p_avg=True))], [valid, dict(observables=dict(p_avg=float('nan')))]):
+            row = self._mock_run_obs(sources={}, batches=batches)
+            self.assertIsNone(row['iteration_range'])
+            self.assertFalse(row['iteration_ok'])
+            rows = [dict(row, cells=c, h_m=h, value=v) for c,h,v in (
+                (100,.4,12.), (400,.2,11.), (1600,.1,10.75))]
+            with patch('omp_platform.post.study_validation._run_observation', side_effect=rows):
+                result = three_mesh_gci(['r0', 'r1', 'r2'], 'p_avg')
+                self.assertEqual(result['mode'], 'sensitivity_only')
+                self.assertIsNone(result['meets_limit'])
 
     def test_region_non_temperature_metric_does_not_compare_against_temperature(self):
         obs = self._mock_run_obs(sources={'q': {'region': 'fluid', 'power_density_w_m3': 100.0}})
