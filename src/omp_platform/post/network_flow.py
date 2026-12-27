@@ -52,11 +52,17 @@ def _window(stage, policy, conditions):
     return samples[0], dict(iterations=span, samples=len(rows), ranges=extents)
 
 
-def _check_wall_coverage(mesh, audit):
-    counts = (mesh["wall_faces"], mesh["prism_columns"]["wall_triangles"],
-              mesh["prism_columns"]["traced_columns"], audit["total_count"], audit["finite_count"])
+def _check_wall_samples(audit, *face_counts):
+    counts = (*face_counts, audit["total_count"], audit["finite_count"])
     if (any(type(n) is not int or n <= 0 for n in counts) or len(set(counts)) != 1
-            or audit["non_finite_count"] != 0 or mesh["prism_columns"]["coverage"] != 1.):
+            or type(audit["non_finite_count"]) is not int or audit["non_finite_count"] != 0):
+        raise ValueError("inconsistent_mesh_and_wall_field_coverage")
+
+
+def _check_wall_coverage(mesh, audit):
+    columns = mesh["prism_columns"]
+    _check_wall_samples(audit, mesh["wall_faces"], columns["wall_triangles"], columns["traced_columns"])
+    if not is_finite_number(columns["coverage"]) or columns["coverage"] != 1.:
         raise ValueError("inconsistent_mesh_and_wall_field_coverage")
 
 
@@ -84,7 +90,7 @@ def _verify_terminal(check, stage, iterations, imbalance, tolerance):
     return ready
 
 
-def _observe(level, solved, *, include_series=False, transition=False):
+def _observe(level, solved, *, include_series=False, transition=False, bend_grid=None):
     (settings, _), mesh = level
     run, store, anchor, receipt, source, job, method = _load(solved)
     spec = anchor["spec"]
@@ -109,12 +115,24 @@ def _observe(level, solved, *, include_series=False, transition=False):
     last, window = _window(stage, cfg["monitor"], conditions)
     if any(not math.isclose(values[k], v, rel_tol=1e-7, abs_tol=1e-10) for k,v in last.items()):
         raise ValueError("changed_terminal_port_response")
-    wall, = _wall_measurements(run/"solve/final", spec, 1., {}, mesh["first_height_m"],
+    height = mesh["first_height_m"] if bend_grid is None else bend_grid["first_height_m"]
+    wall, = _wall_measurements(run/"solve/final", spec, 1., {}, height,
                                include_samples=include_series).values()
     stats = wall["audit"]["summary"]
     if not stats or wall["status"] == "blocked":
         raise ValueError("unverified_wall_field")
-    _check_wall_coverage(mesh, wall["audit"])
+    if bend_grid is None:
+        _check_wall_coverage(mesh, wall["audit"])
+    else:
+        import h5py
+        from .internal_flow import _inspect
+
+        if (mesh["snapshot_sha256"] != anchor["snapshot_file_sha256"] or "bend" not in bend_grid
+                or wall["zone"] != "walls" or set(values) != {"drop_pa:feed:discharge","discharge_kg_s:discharge"}):
+            raise ValueError("unmatched_bend_solution")
+        _check_wall_samples(wall["audit"], bend_grid["faces"]["walls"], mesh["inventory"]["faces"]["walls"]["count"])
+        with h5py.File(run/"solve/final/final.cas.h5", "r") as handle:
+            _inspect(handle["meshes/1"], bend_grid)
     flags = []
     if not ready or stage["stop"] != "converged":
         flags.append("steady_iteration_limit")

@@ -39,6 +39,8 @@ if __name__ == '__main__':
     parser.add_argument('--prediction-sha256')
     parser.add_argument('--grid-receipts', type=Path, nargs=3, help='Three native mesh-check receipts, coarse to fine')
     parser.add_argument('--bend', action='store_true', help='Check a three-level rectangular bend with native inventories')
+    parser.add_argument('--bend-survey', nargs=2, action='append', metavar=('FILE', 'SHA256'),
+                        help='Repeat for coarse, medium and fine signed probe plans on the original solved Runs')
     parser.add_argument('--steady-solutions', type=Path, nargs=3, help='Matching steady runs, coarse to fine')
     parser.add_argument('--seed-receipt', type=Path, help='Inspect a single steady terminal state')
     parser.add_argument('--seed-solution', type=Path, help='Use a distinct completed Run on the exact seed mesh')
@@ -49,8 +51,11 @@ if __name__ == '__main__':
     args = vars(parser.parse_args())
     flows = args.pop('steady_solutions')
     bend = args.pop('bend')
-    if bend and (flows or not args['grid_receipts']):
-        parser.error('Bend preflight requires --grid-receipts without --steady-solutions')
+    surveys = args.pop('bend_survey')
+    if bend and not args['grid_receipts']:
+        parser.error('Bend studies require --grid-receipts')
+    if surveys and (not bend or not flows or len(surveys) != 3):
+        parser.error('Supply three --bend-survey pairs with --bend and --steady-solutions')
     if flows and not args['grid_receipts']:
         parser.error('Steady comparisons require --grid-receipts')
     native = args.pop('grid_receipts')
@@ -72,7 +77,15 @@ if __name__ == '__main__':
         from omp_platform.post.network_grid import network_grid_study
         if any(args[k] for k in ('reference', 'reference_sha256', 'prediction_sha256')):
             parser.error('Grid preflight cannot be used to score an experimental reference')
-        if bend:
+        if bend and flows:
+            from omp_platform.post.bend_flow import bend_flow_study
+            try:
+                result = bend_flow_study(args['runs'], native, flows, surveys=surveys)
+            except (ValueError, KeyError, TypeError, OSError, ArithmeticError) as exc:
+                print(json.dumps(dict(status="blocked", reason=str(exc), flow_gci=None,
+                                      grid_independence="UNKNOWN", physical_verdict="UNKNOWN")))
+                raise SystemExit(2) from None
+        elif bend:
             from omp_platform.post.bend_grid import bend_grid_study
             result = bend_grid_study(args['runs'], native)
         elif flows:

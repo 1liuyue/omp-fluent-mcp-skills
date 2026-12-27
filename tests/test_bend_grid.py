@@ -150,6 +150,11 @@ class SweepAudit(TestCase):
             native.append(self.root/f"quality-{n}.json")
             native[-1].write_text(json.dumps(_native(mesh, grid, audit_bend(mesh,grid))))
         result = bend_grid_study(runs,native)
+        from omp_platform.post.bend_flow import bend_flow_study
+        with self.assertRaisesRegex(ValueError, "completed_internal_flow_worker_required"):
+            bend_flow_study(runs, native, runs)
+        with self.assertRaisesRegex(ValueError, "requires_original"):
+            bend_flow_study(runs, native, runs[::-1])
         self.assertIsNone(result["flow_gci"])
         self.assertEqual(result["grid_independence"],"UNKNOWN")
         self.assertEqual(result["physical_verdict"],"UNKNOWN")

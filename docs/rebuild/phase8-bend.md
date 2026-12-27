@@ -63,6 +63,22 @@ python scripts/plot_bend_grid.py @runs --grid-receipts @native --output "$root/s
 - 1981 年论文第 446 页表 1 的通道误差与原归档第 10 节分开记录。仍缺逐点置信水平、适用范围、空间协方差和数字化误差。不得把误差上限直接作为每个测点的统计标准差。
 - [Taylor 等（1982）](https://electronicsandbooks.com/edt/manual/Magazine/J/Journal%20of%20Fluids%20Engineering/J.Fluids.Engineering.1982.Vol.104.N3.pdf#page=84)第 350–351 页说明更换了上下游直段，入口为发展流。同一弯段尺寸与 Re 不足以转用其温度、压力或误差资料。
 
+## 求解后复查
+
+[三档弯道终解检查](../../src/omp_platform/post/bend_flow.py)复用冻结快照、已完成的带外授权作业、已提交事务、终解重载、端口积分和终止窗历史。仅支持原网格 Run 原位求解后的检查。下列位置参数以粗、中、细次序提供。省略 `--steady-solutions` 时只做网格预检。需要带符号局部速度时，按档追加三组 `--bend-survey FILE SHA256`。
+
+~~~text
+python scripts/assess_internal_flow.py R1 R2 R3 --bend --grid-receipts N1 N2 N3 --steady-solutions R1 R2 R3
+~~~
+
+- 重新核验 CFF 六面体、截面几何和壁面归属。壁面面数须与冻结网格、原生清点、y⁺ 的完整及有限样本数一致。y⁺ 中位数和 95 分位数上限为 1，质量不平衡上限取规格限值和 0.1% 的较严者。迭代未收敛、回流、流动警告、请求核数不同都阻断压降 GCI。
+- 在单一指定速度入口、单一压力出口、不可压缩稳态条件下，总流出量受连续性约束。保留流出量及迭代波动用于诊断，独立评估入口到出口的质量加权静压差。每对网格的迭代极差之和不得超过档间差的四分之一。以细网格值为分母计算中细档相对变化。表观阶 1–2，渐近比 0.95–1.05，中细档变化和两级 GCI 均不超过 2% 时才给出压降单项机械通过。查看 `pressure_grid_independence` 和 `quantities`，单一压降不能证明全流场收敛。
+- 测站方案逐档锁定各自的快照，除快照摘要外必须一致，含输入与评分分区、局部方向和留隙。保留有符号速度、单元索引及边界距离。局部速度只有终场，缺少逐点迭代误差证据。仅报告终值和中细档差值，细档为零时相对差保持空值，逐点 GCI 为空。不提供测站文件时 `local_velocity` 为空。
+
+本轮[合成网格回执](phase8-bend-receipt.json)完整回放一致。三个原 Run 均无终解，流动检查按预期返回退出码 2 和 `completed_internal_flow_worker_required`。本地拦截记录为 `build/p8/controls/bend-blocked.json`，SHA-256 为 `20ae608008ba47070c78a2ff84500520075e18f05fcb728d20779cb196fd101d`。仅合成数列覆盖压降正例。弯道流场、局部速度、独立实验精度均未取得新的实机资格。
+
+同一版在 C 管网中档重放原稳态解，660 次迭代收敛、质量不平衡 0.0000104%、壁面 y⁺ 的 95 分位数 0.436，保留 `flow_warnings`。Suite A 五项通过，788 项单测中 787 项通过，唯一跳过的重复演示另行复跑通过。Suite A 回执 SHA-256 为 `7f7dec36ad0a8b01646c40607b7c78806c9e14a8f8f003e90c2db94ff9a7b6d0`。
+
 ## 图件
 
 [独立出图脚本](../../scripts/plot_bend_grid.py)直接回读三份冻结模型及其原生检查结果。先在临时目录放置两张图，逐图核验 PDF 和打印尺寸，清单校验通过后才整体移入新的输出目录。三档标注按组合选择位置，检查文字框相交、数据线穿越和图例遮盖。相同偏斜度的回归样本也须正常出图。

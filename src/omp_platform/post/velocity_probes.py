@@ -96,11 +96,15 @@ def observe_velocity(run, native, plan_file, plan_sha256, *, solution=None, bend
     else:
         plan = ProbePlan.model_validate(raw)
         observation = network_seed(run, native, solution)["observation"]
+    return _read_components(solution or run, observation, plan, plan_sha256)
+
+
+def _read_components(run, observation, plan, plan_sha256):
     if observation["snapshot_sha256"] != plan.snapshot_sha256:
         raise ValueError("wrong_probe_snapshot")
     if observation["stop"] != "converged" or set(observation["blockers"]) - {"flow_warnings"}:
         raise ValueError("unqualified_steady_probe_source")
-    folder = Path(solution or run).resolve(strict=True)/"solve/final"
+    folder = Path(run).resolve(strict=True)/"solve/final"
     case, data = folder/"final.cas.h5", folder/"final.dat.h5"
     grid = cell_grid(case, data)
     if grid.n_cells != observation["cells"]:
