@@ -1,0 +1,56 @@
+{
+  "min_cases": 6,
+  "min_families": 3,
+  "min_experiments": 3,
+  "sources": {
+    "driver_seegmiller_0": {
+      "family": "backstep",
+      "protocol_sha256": "f10752910f85b7dc8f6e52e6ee360c43045a2b420a619c740639f213fb5db4dd",
+      "gaps": [
+        "experimental_inlet_turbulence",
+        "spanwise_boundary",
+        "absolute_tolerances"
+      ]
+    },
+    "hunt_joubert": {
+      "family": "weak_curve",
+      "protocol_sha256": "57e506dd1d753769918b26abd2a34483da1d75a943012be89f84ddecf3fa1c94",
+      "gaps": [
+        "trip_geometry",
+        "inlet_conditions",
+        "reference_uncertainty"
+      ]
+    },
+    "po_lund_gessner": {
+      "family": "square_duct",
+      "protocol_sha256": "19439fc1e7cee61cb29b9ec1ff0b2137472bdf180114a49817546b5570da9630",
+      "gaps": [
+        "wall_orientation",
+        "inlet_conditions",
+        "reported_uncertainty"
+      ]
+    },
+    "fda_nozzle": {
+      "family": "nozzle",
+      "protocol_sha256": "97257a0316f1b13cd113aeb0968195b2a83a67e36b6b08068266a6028458adcf",
+      "gaps": [
+        "raw_units",
+        "replicate_identity",
+        "inlet_profile",
+        "reported_uncertainty"
+      ]
+    }
+  },
+  "cases": {
+    "b-tight": {
+      "role": "regression",
+      "family": "branched_network",
+      "problem_sha256": "1878d3b834045fdac7b98410de8f0363d80e8ed64ef152ba77ba33a7aab045ba"
+    },
+    "c-long": {
+      "role": "regression",
+      "family": "branched_network",
+      "problem_sha256": "bfab014dfefe5fa72d313cb62e09642f4a3bf7835f61148738ccb799e2f10065"
+    }
+  }
+}

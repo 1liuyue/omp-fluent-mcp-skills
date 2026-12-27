@@ -1,0 +1,569 @@
+{
+  "scope": "explicit_v2_operation_readback",
+  "profile_sha256": "854be9e716048c6a8cdd1a014b8edd5e99aa8ddc5a4c4ad8859d5f7ac0fac2a3",
+  "dimension": 3,
+  "published": false,
+  "results": [
+    {
+      "run_id": "p8-b-tight",
+      "tx_id": "tx-66be7807",
+      "dimension": 3,
+      "mode": "solver",
+      "tested_utc": "2026-12-27T14:32:20Z",
+      "live_solve": true,
+      "approval_method": "oob-cli",
+      "readback_verified": true,
+      "receipt_sha256": "802abc3edeb01897599d365f11f5058d073dce85825b7fec2e3c7be0d53a60b4",
+      "physical_sha256": "1878d3b834045fdac7b98410de8f0363d80e8ed64ef152ba77ba33a7aab045ba",
+      "physical_projection_version": 2,
+      "binding_sha256": "46f6c0c750fe89d5bada0dd10855628957255e217193681e03a0d20674ded109",
+      "case_verdict": "EVIDENCE-COMPLETE",
+      "flux_verdict": "EVIDENCE-COMPLETE",
+      "operations": [
+        "boundary_pressure_outlet",
+        "boundary_velocity_inlet",
+        "density_constant",
+        "flux_audit",
+        "solve_transient_dual_time",
+        "solver_pressure_based",
+        "stage_steady_to_transient",
+        "transient_conservation_audit",
+        "turbulence_sst_k_omega",
+        "viscosity_constant",
+        "wall_stationary_no_slip"
+      ]
+    },
+    {
+      "run_id": "p8-c-long",
+      "tx_id": "tx-4a6df69a",
+      "dimension": 3,
+      "mode": "solver",
+      "tested_utc": "2026-12-27T13:10:41Z",
+      "live_solve": true,
+      "approval_method": "oob-cli",
+      "readback_verified": true,
+      "receipt_sha256": "ab62668844e81a359035ccf36346a92d059fb5f56b8810cbb2bdf11cb9245b87",
+      "physical_sha256": "bfab014dfefe5fa72d313cb62e09642f4a3bf7835f61148738ccb799e2f10065",
+      "physical_projection_version": 2,
+      "binding_sha256": "8bf1f3ceff9836979e16424ba92971dc7d2738430945d3bc26e62dd29d3417bc",
+      "case_verdict": "EVIDENCE-COMPLETE",
+      "flux_verdict": "EVIDENCE-COMPLETE",
+      "operations": [
+        "boundary_pressure_outlet",
+        "boundary_velocity_inlet",
+        "density_constant",
+        "flux_audit",
+        "solve_transient_dual_time",
+        "solver_pressure_based",
+        "stage_steady_to_transient",
+        "transient_conservation_audit",
+        "turbulence_sst_k_omega",
+        "viscosity_constant",
+        "wall_stationary_no_slip"
+      ]
+    }
+  ],
+  "matrix": [
+    {
+      "capability_id": "mesh.scale_mm_to_m",
+      "operation": "mesh_scale_mm_to_m",
+      "implemented": true,
+      "tested": "UNKNOWN",
+      "live": "UNKNOWN",
+      "independent_experiment": "UNKNOWN",
+      "receipts": []
+    },
+    {
+      "capability_id": "solver.pressure_based",
+      "operation": "solver_pressure_based",
+      "implemented": true,
+      "tested": "cold_replay",
+      "live": "native_readback",
+      "independent_experiment": "UNKNOWN",
+      "receipts": [
+        "802abc3edeb01897599d365f11f5058d073dce85825b7fec2e3c7be0d53a60b4",
+        "ab62668844e81a359035ccf36346a92d059fb5f56b8810cbb2bdf11cb9245b87"
+      ]
+    },
+    {
+      "capability_id": "solver.conduction",
+      "operation": "regional_conduction",
+      "implemented": false,
+      "tested": "UNKNOWN",
+      "live": "UNKNOWN",
+      "independent_experiment": "UNKNOWN",
+      "receipts": []
+    },
+    {
+      "capability_id": "solver.density_based",
+      "operation": "solver_density_based",
+      "implemented": true,
+      "tested": "UNKNOWN",
+      "live": "UNKNOWN",
+      "independent_experiment": "UNKNOWN",
+      "receipts": []
+    },
+    {
+      "capability_id": "time.steady",
+      "operation": "time_steady",
+      "implemented": true,
+      "tested": "UNKNOWN",
+      "live": "UNKNOWN",
+      "independent_experiment": "UNKNOWN",
+      "receipts": []
+    },
+    {
+      "capability_id": "time.transient",
+      "operation": "solve_transient_dual_time",
+      "implemented": true,
+      "tested": "cold_replay",
+      "live": "native_readback",
+      "independent_experiment": "UNKNOWN",
+      "receipts": [
+        "802abc3edeb01897599d365f11f5058d073dce85825b7fec2e3c7be0d53a60b4",
+        "ab62668844e81a359035ccf36346a92d059fb5f56b8810cbb2bdf11cb9245b87"
+      ]
+    },
+    {
+      "capability_id": "time.multistage_steady_to_transient",
+      "operation": "stage_steady_to_transient",
+      "implemented": true,
+      "tested": "cold_replay",
+      "live": "native_readback",
+      "independent_experiment": "UNKNOWN",
+      "receipts": [
+        "802abc3edeb01897599d365f11f5058d073dce85825b7fec2e3c7be0d53a60b4",
+        "ab62668844e81a359035ccf36346a92d059fb5f56b8810cbb2bdf11cb9245b87"
+      ]
+    },
+    {
+      "capability_id": "turbulence.laminar",
+      "operation": "turbulence_laminar",
+      "implemented": true,
+      "tested": "UNKNOWN",
+      "live": "UNKNOWN",
+      "independent_experiment": "UNKNOWN",
+      "receipts": []
+    },
+    {
+      "capability_id": "turbulence.sst_k_omega",
+      "operation": "turbulence_sst_k_omega",
+      "implemented": true,
+      "tested": "cold_replay",
+      "live": "native_readback",
+      "independent_experiment": "UNKNOWN",
+      "receipts": [
+        "802abc3edeb01897599d365f11f5058d073dce85825b7fec2e3c7be0d53a60b4",
+        "ab62668844e81a359035ccf36346a92d059fb5f56b8810cbb2bdf11cb9245b87"
+      ]
+    },
+    {
+      "capability_id": "turbulence.k_epsilon_realizable",
+      "operation": "turbulence_k_epsilon_realizable",
+      "implemented": true,
+      "tested": "UNKNOWN",
+      "live": "UNKNOWN",
+      "independent_experiment": "UNKNOWN",
+      "receipts": []
+    },
+    {
+      "capability_id": "turbulence.spalart_allmaras",
+      "operation": "turbulence_spalart_allmaras",
+      "implemented": true,
+      "tested": "UNKNOWN",
+      "live": "UNKNOWN",
+      "independent_experiment": "UNKNOWN",
+      "receipts": []
+    },
+    {
+      "capability_id": "thermal.energy",
+      "operation": "thermal_energy",
+      "implemented": true,
+      "tested": "UNKNOWN",
+      "live": "UNKNOWN",
+      "independent_experiment": "UNKNOWN",
+      "receipts": []
+    },
+    {
+      "capability_id": "thermal.viscous_heating",
+      "operation": "energy_viscous_heating",
+      "implemented": true,
+      "tested": "UNKNOWN",
+      "live": "UNKNOWN",
+      "independent_experiment": "UNKNOWN",
+      "receipts": []
+    },
+    {
+      "capability_id": "radiation.p1",
+      "operation": "regional_radiation_p1",
+      "implemented": false,
+      "tested": "UNKNOWN",
+      "live": "UNKNOWN",
+      "independent_experiment": "UNKNOWN",
+      "receipts": []
+    },
+    {
+      "capability_id": "radiation.do",
+      "operation": "regional_radiation_do",
+      "implemented": false,
+      "tested": "UNKNOWN",
+      "live": "UNKNOWN",
+      "independent_experiment": "UNKNOWN",
+      "receipts": []
+    },
+    {
+      "capability_id": "density.constant",
+      "operation": "density_constant",
+      "implemented": true,
+      "tested": "cold_replay",
+      "live": "native_readback",
+      "independent_experiment": "UNKNOWN",
+      "receipts": [
+        "802abc3edeb01897599d365f11f5058d073dce85825b7fec2e3c7be0d53a60b4",
+        "ab62668844e81a359035ccf36346a92d059fb5f56b8810cbb2bdf11cb9245b87"
+      ]
+    },
+    {
+      "capability_id": "density.ideal_gas",
+      "operation": "density_ideal_gas",
+      "implemented": true,
+      "tested": "UNKNOWN",
+      "live": "UNKNOWN",
+      "independent_experiment": "UNKNOWN",
+      "receipts": []
+    },
+    {
+      "capability_id": "density.boussinesq",
+      "operation": "regional_boussinesq",
+      "implemented": false,
+      "tested": "UNKNOWN",
+      "live": "UNKNOWN",
+      "independent_experiment": "UNKNOWN",
+      "receipts": []
+    },
+    {
+      "capability_id": "density.piecewise_linear",
+      "operation": "density_piecewise_linear",
+      "implemented": false,
+      "tested": "UNKNOWN",
+      "live": "UNKNOWN",
+      "independent_experiment": "UNKNOWN",
+      "receipts": []
+    },
+    {
+      "capability_id": "viscosity.constant",
+      "operation": "viscosity_constant",
+      "implemented": true,
+      "tested": "cold_replay",
+      "live": "native_readback",
+      "independent_experiment": "UNKNOWN",
+      "receipts": [
+        "802abc3edeb01897599d365f11f5058d073dce85825b7fec2e3c7be0d53a60b4",
+        "ab62668844e81a359035ccf36346a92d059fb5f56b8810cbb2bdf11cb9245b87"
+      ]
+    },
+    {
+      "capability_id": "viscosity.piecewise_linear",
+      "operation": "viscosity_piecewise_linear",
+      "implemented": false,
+      "tested": "UNKNOWN",
+      "live": "UNKNOWN",
+      "independent_experiment": "UNKNOWN",
+      "receipts": []
+    },
+    {
+      "capability_id": "viscosity.sutherland",
+      "operation": "viscosity_sutherland",
+      "implemented": true,
+      "tested": "UNKNOWN",
+      "live": "UNKNOWN",
+      "independent_experiment": "UNKNOWN",
+      "receipts": []
+    },
+    {
+      "capability_id": "species.transport",
+      "operation": "species_transport",
+      "implemented": true,
+      "tested": "UNKNOWN",
+      "live": "UNKNOWN",
+      "independent_experiment": "UNKNOWN",
+      "receipts": []
+    },
+    {
+      "capability_id": "species.volumetric_reactions",
+      "operation": "species_volumetric_reactions",
+      "implemented": true,
+      "tested": "UNKNOWN",
+      "live": "UNKNOWN",
+      "independent_experiment": "UNKNOWN",
+      "receipts": []
+    },
+    {
+      "capability_id": "boundary.velocity_inlet",
+      "operation": "boundary_velocity_inlet",
+      "implemented": true,
+      "tested": "cold_replay",
+      "live": "native_readback",
+      "independent_experiment": "UNKNOWN",
+      "receipts": [
+        "802abc3edeb01897599d365f11f5058d073dce85825b7fec2e3c7be0d53a60b4",
+        "ab62668844e81a359035ccf36346a92d059fb5f56b8810cbb2bdf11cb9245b87"
+      ]
+    },
+    {
+      "capability_id": "boundary.mass_flow_inlet",
+      "operation": "boundary_mass_flow_inlet",
+      "implemented": true,
+      "tested": "UNKNOWN",
+      "live": "UNKNOWN",
+      "independent_experiment": "UNKNOWN",
+      "receipts": []
+    },
+    {
+      "capability_id": "boundary.pressure_inlet",
+      "operation": "boundary_pressure_inlet",
+      "implemented": true,
+      "tested": "UNKNOWN",
+      "live": "UNKNOWN",
+      "independent_experiment": "UNKNOWN",
+      "receipts": []
+    },
+    {
+      "capability_id": "boundary.pressure_outlet",
+      "operation": "boundary_pressure_outlet",
+      "implemented": true,
+      "tested": "cold_replay",
+      "live": "native_readback",
+      "independent_experiment": "UNKNOWN",
+      "receipts": [
+        "802abc3edeb01897599d365f11f5058d073dce85825b7fec2e3c7be0d53a60b4",
+        "ab62668844e81a359035ccf36346a92d059fb5f56b8810cbb2bdf11cb9245b87"
+      ]
+    },
+    {
+      "capability_id": "boundary.outflow",
+      "operation": "boundary_outflow",
+      "implemented": false,
+      "tested": "UNKNOWN",
+      "live": "UNKNOWN",
+      "independent_experiment": "UNKNOWN",
+      "receipts": []
+    },
+    {
+      "capability_id": "boundary.pressure_far_field",
+      "operation": "boundary_pressure_far_field",
+      "implemented": true,
+      "tested": "UNKNOWN",
+      "live": "UNKNOWN",
+      "independent_experiment": "UNKNOWN",
+      "receipts": []
+    },
+    {
+      "capability_id": "boundary.symmetry",
+      "operation": "boundary_symmetry",
+      "implemented": true,
+      "tested": "UNKNOWN",
+      "live": "UNKNOWN",
+      "independent_experiment": "UNKNOWN",
+      "receipts": []
+    },
+    {
+      "capability_id": "boundary.axis",
+      "operation": "boundary_axis",
+      "implemented": false,
+      "tested": "UNKNOWN",
+      "live": "UNKNOWN",
+      "independent_experiment": "UNKNOWN",
+      "receipts": []
+    },
+    {
+      "capability_id": "boundary.periodic",
+      "operation": "regional_periodic",
+      "implemented": false,
+      "tested": "UNKNOWN",
+      "live": "UNKNOWN",
+      "independent_experiment": "UNKNOWN",
+      "receipts": []
+    },
+    {
+      "capability_id": "wall.stationary_no_slip",
+      "operation": "wall_stationary_no_slip",
+      "implemented": true,
+      "tested": "cold_replay",
+      "live": "native_readback",
+      "independent_experiment": "UNKNOWN",
+      "receipts": [
+        "802abc3edeb01897599d365f11f5058d073dce85825b7fec2e3c7be0d53a60b4",
+        "ab62668844e81a359035ccf36346a92d059fb5f56b8810cbb2bdf11cb9245b87"
+      ]
+    },
+    {
+      "capability_id": "wall.moving",
+      "operation": "wall_moving_momentum",
+      "implemented": true,
+      "tested": "UNKNOWN",
+      "live": "UNKNOWN",
+      "independent_experiment": "UNKNOWN",
+      "receipts": []
+    },
+    {
+      "capability_id": "wall.specified_shear",
+      "operation": "wall_specified_shear",
+      "implemented": true,
+      "tested": "UNKNOWN",
+      "live": "UNKNOWN",
+      "independent_experiment": "UNKNOWN",
+      "receipts": []
+    },
+    {
+      "capability_id": "body_force.gravity",
+      "operation": "regional_gravity",
+      "implemented": false,
+      "tested": "UNKNOWN",
+      "live": "UNKNOWN",
+      "independent_experiment": "UNKNOWN",
+      "receipts": []
+    },
+    {
+      "capability_id": "zone.porous_medium",
+      "operation": "regional_porous",
+      "implemented": false,
+      "tested": "UNKNOWN",
+      "live": "UNKNOWN",
+      "independent_experiment": "UNKNOWN",
+      "receipts": []
+    },
+    {
+      "capability_id": "zone.mrf",
+      "operation": "regional_mrf",
+      "implemented": false,
+      "tested": "UNKNOWN",
+      "live": "UNKNOWN",
+      "independent_experiment": "UNKNOWN",
+      "receipts": []
+    },
+    {
+      "capability_id": "expression.named_expression",
+      "operation": "named_expression_readback",
+      "implemented": true,
+      "tested": "UNKNOWN",
+      "live": "UNKNOWN",
+      "independent_experiment": "UNKNOWN",
+      "receipts": []
+    },
+    {
+      "capability_id": "expression.sinusoidal_bc",
+      "operation": "bc_sinusoidal_expression",
+      "implemented": true,
+      "tested": "UNKNOWN",
+      "live": "UNKNOWN",
+      "independent_experiment": "UNKNOWN",
+      "receipts": []
+    },
+    {
+      "capability_id": "entity.selector_group",
+      "operation": "entity_selector_freeze",
+      "implemented": true,
+      "tested": "UNKNOWN",
+      "live": "UNKNOWN",
+      "independent_experiment": "UNKNOWN",
+      "receipts": []
+    },
+    {
+      "capability_id": "measurement.surface",
+      "operation": "measurement_surface",
+      "implemented": true,
+      "tested": "UNKNOWN",
+      "live": "UNKNOWN",
+      "independent_experiment": "UNKNOWN",
+      "receipts": []
+    },
+    {
+      "capability_id": "measurement.volume",
+      "operation": "measurement_volume",
+      "implemented": true,
+      "tested": "UNKNOWN",
+      "live": "UNKNOWN",
+      "independent_experiment": "UNKNOWN",
+      "receipts": []
+    },
+    {
+      "capability_id": "measurement.force_coefficient",
+      "operation": "measurement_force_coefficient",
+      "implemented": true,
+      "tested": "UNKNOWN",
+      "live": "UNKNOWN",
+      "independent_experiment": "UNKNOWN",
+      "receipts": []
+    },
+    {
+      "capability_id": "conservation.open_inlet_outlet",
+      "operation": "flux_audit",
+      "implemented": true,
+      "tested": "cold_replay",
+      "live": "native_readback",
+      "independent_experiment": "UNKNOWN",
+      "receipts": [
+        "802abc3edeb01897599d365f11f5058d073dce85825b7fec2e3c7be0d53a60b4",
+        "ab62668844e81a359035ccf36346a92d059fb5f56b8810cbb2bdf11cb9245b87"
+      ]
+    },
+    {
+      "capability_id": "conservation.closed_sections",
+      "operation": "closed_section_audit",
+      "implemented": false,
+      "tested": "UNKNOWN",
+      "live": "UNKNOWN",
+      "independent_experiment": "UNKNOWN",
+      "receipts": []
+    },
+    {
+      "capability_id": "conservation.far_field_reference",
+      "operation": "far_field_flux_audit",
+      "implemented": true,
+      "tested": "UNKNOWN",
+      "live": "UNKNOWN",
+      "independent_experiment": "UNKNOWN",
+      "receipts": []
+    },
+    {
+      "capability_id": "conservation.transient_storage",
+      "operation": "transient_conservation_audit",
+      "implemented": true,
+      "tested": "cold_replay",
+      "live": "native_readback",
+      "independent_experiment": "UNKNOWN",
+      "receipts": [
+        "802abc3edeb01897599d365f11f5058d073dce85825b7fec2e3c7be0d53a60b4",
+        "ab62668844e81a359035ccf36346a92d059fb5f56b8810cbb2bdf11cb9245b87"
+      ]
+    }
+  ],
+  "holdout": {
+    "scope": "experimental_comparison_only",
+    "plan_sha256": "96456ced96b259d8508a630a6731fde90b7da9954c0bfffd74ad8558bc6a979c",
+    "ledger_sha256": null,
+    "retest_sha256": null,
+    "sources": 4,
+    "candidate_families": 4,
+    "roles": {
+      "development": 0,
+      "regression": 2,
+      "blind": 0,
+      "delivery": 0
+    },
+    "registered": 0,
+    "pending": [],
+    "first_round": [],
+    "retests": [],
+    "first_round_failures": 0,
+    "compared": 0,
+    "compared_families": 0,
+    "compared_experiments": 0,
+    "first_round_within_tolerance": 0,
+    "first_round_fraction": null,
+    "coverage_met": false,
+    "first_round_finalized": false,
+    "physical_verdict": "UNKNOWN"
+  }
+}

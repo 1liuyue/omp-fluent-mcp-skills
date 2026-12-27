@@ -1,0 +1,131 @@
+"""Custody, inclusion and tolerance rules use synthetic data only."""
+from copy import deepcopy
+from hashlib import sha256
+import json
+from pathlib import Path
+import tempfile
+import unittest
+
+from omp_platform.eval.holdout import assess_holdout
+
+
+class HoldoutTests(unittest.TestCase):
+    def save(self, name, obj):
+        data = json.dumps(obj, sort_keys=True).encode()
+        path = self.root / name
+        path.write_bytes(data)
+        return path, sha256(data).hexdigest()
+
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.root = Path(temp.name)
+        source = dict(family="duct", protocol_sha256="0"*64, gaps=[])
+        self.plan = dict(sources={"lab": source}, cases={}, min_cases=2, min_families=2, min_experiments=2)
+        self.refs, self.attempts = {}, []
+        for i, key in enumerate(("low", "high")):
+            problem = str(i+1)*64
+            point = dict(unit="1", definition_sha256="c"*64)
+            observation = dict(**point, value=.5, reported_absolute_error=.01)
+            target = dict(**point, quantity="split", absolute_tolerance=.05)
+            path, digest = self.save(key, dict(problem_sha256=problem, observations={"exit": observation}))
+            self.refs[key] = path
+            reg = dict(source="lab", reference_sha256=digest, targets={"exit": target})
+            self.plan["cases"][key] = dict(family="duct", problem_sha256=problem, role="blind", registration=reg)
+            self.attempts.append(dict(case=key, number=1, predictions={"exit": .53}, receipt_sha256=str(i+3)*64))
+
+    def audit(self, attempts=None, refs=None, repeats=None):
+        plan, digest = self.save("plan", self.plan)
+        ledger, pin = self.save("ledger", dict(plan_sha256=digest, attempts=attempts or []))
+        retest_file, retest_pin = (self.save("retests", dict(first_ledger_sha256=pin, attempts=repeats))
+                                   if repeats else (None, None))
+        return assess_holdout(plan, digest, ledger_file=ledger, ledger_sha256=pin, revealed=refs,
+                              retest_file=retest_file, retest_sha256=retest_pin)
+
+    def test_known_work_and_candidates_never_become_holdouts(self):
+        self.plan["cases"] = {"old": dict(role="regression", family="duct", problem_sha256="3"*64)}
+        result = self.audit()
+        self.assertEqual(result["candidate_families"], 1)
+        self.assertEqual(result["registered"], 0)
+        self.assertIsNone(result["first_round_fraction"])
+        self.assertFalse(result["first_round_finalized"])
+        self.assertEqual(result["physical_verdict"], "UNKNOWN")
+        with self.assertRaisesRegex(ValueError, "unregistered"):
+            self.audit([dict(self.attempts[0], case="old")])
+
+    def test_failed_attempt_remains_in_denominator_after_repair(self):
+        original, other = self.attempts
+        repaired = dict(original, number=2, receipt_sha256="5"*64)
+        failed = dict(original, predictions=None, failure="mesh_failed")
+        with self.assertRaisesRegex(ValueError, "exclude_retests"):
+            self.audit([failed, other, repaired], self.refs)
+        with self.assertRaisesRegex(ValueError, "require_original_round"):
+            self.audit([failed], None, [repaired])
+        result = self.audit([failed, other], self.refs, [repaired])
+        self.assertEqual(result["first_round_fraction"], .5)
+        self.assertEqual(result["first_round_failures"], 1)
+        self.assertEqual(result["retests"][0]["outcome"], "within_tolerance")
+        self.assertEqual(result["compared"], 1)
+        self.assertFalse(result["coverage_met"])
+        self.assertFalse(result["first_round"][1]["points"]["exit"]["within_reported_error"])
+        self.assertEqual(result["physical_verdict"], "UNKNOWN")
+
+    def test_sealed_scores_and_duplicate_families(self):
+        result = self.audit(self.attempts)
+        self.assertIsNone(result["first_round_fraction"])
+        self.assertEqual(result["compared"], 0)
+        self.attempts[0]["predictions"]["exit"] = .7
+        result = self.audit(self.attempts, self.refs)
+        self.assertEqual(result["first_round_failures"], 1)
+        self.assertEqual(result["compared"], 2)
+        self.assertEqual(result["compared_experiments"], 1)
+        self.assertEqual(result["compared_families"], 1)
+        self.assertFalse(result["coverage_met"])
+
+    def test_do_not_open_references_before_all_predictions_or_failures(self):
+        missing = {"low": self.root/"nonexistent"}
+        with self.assertRaisesRegex(ValueError, "first_round_incomplete"):
+            self.audit(self.attempts[:1], missing)
+        for predictions in ({}, {"exit": None}, {"exit": True}, {"exit": float("nan")}, {"exit": 1.1}):
+            self.attempts[0]["predictions"] = predictions
+            with self.assertRaises(ValueError):
+                self.audit(self.attempts, missing)
+
+    def test_external_hashes_and_identity_are_enforced(self):
+        path, pin = self.save("plan", self.plan)
+        with self.assertRaisesRegex(ValueError, "external_pin"):
+            assess_holdout(path, "f"*64)
+        with self.assertRaisesRegex(ValueError, "external_pin"):
+            self.audit(self.attempts, {"low": self.refs["high"]})
+        with self.assertRaisesRegex(ValueError, "external_pin"):
+            assess_holdout(path, pin, ledger_file=path)
+        self.plan["sources"]["lab"]["gaps"].append("unknown_unit")
+        with self.assertRaisesRegex(ValueError, "unresolved"):
+            self.audit()
+        self.plan["sources"]["lab"]["gaps"].clear()
+        self.plan["cases"]["low"]["problem_sha256"] = "2"*64
+        with self.assertRaisesRegex(ValueError, "duplicate_problem"):
+            self.audit()
+
+    def test_reject_missing_uncertainty_misaligned_point_and_unit(self):
+        original = json.loads(self.refs["low"].read_bytes())
+        for change in (dict(reported_absolute_error=0), dict(reported_absolute_error=None),
+                       dict(value=float("inf")), dict(unit="Pa"), dict(definition_sha256="d"*64)):
+            doc = deepcopy(original)
+            doc["observations"]["exit"].update(change)
+            _, pin = self.save("low", doc)
+            self.plan["cases"]["low"]["registration"]["reference_sha256"] = pin
+            with self.assertRaises(ValueError):
+                self.audit(self.attempts, self.refs)
+
+    def test_reused_receipt_or_retest_without_original_rejected(self):
+        for trial in (dict(self.attempts[0], number=2), dict(self.attempts[0], receipt_sha256="4"*64)):
+            with self.assertRaises(ValueError):
+                self.audit([trial, self.attempts[1]], self.refs)
+
+    def test_duplicate_fields_are_not_last_write_wins(self):
+        data = b'{"cases": {}, "cases": {}}'
+        path = self.root/"invalid"
+        path.write_bytes(data)
+        with self.assertRaisesRegex(ValueError, "duplicate_json_key"):
+            assess_holdout(path, sha256(data).hexdigest())

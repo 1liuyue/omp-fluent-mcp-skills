@@ -33,11 +33,11 @@
 
 ---
 
-三维湍流的实测范围和局限见[三档网格审查](docs/rebuild/phase8-reliability-review.md)和[核数、残差与统计窗对照](docs/rebuild/phase8-control-review.md)。两套管网的脉动统计仍未收敛。
+三维湍流的实测范围和局限见[三档网格审查](docs/rebuild/phase8-reliability-review.md)和[核数、残差与统计窗对照](docs/rebuild/phase8-control-review.md)。两套管网的脉动统计仍未收敛。参见[第八至十二阶段路线和盲测登记](docs/rebuild/phase8-12-roadmap.md)。
 
 ### 通用能力注册表
 
-通过现有的 `api_discover(path="capabilities", dimension=2)` 查询 47 项能力，三维工况改用 `dimension=3`。可用 `capabilities.measurement` 等子路径按类别筛选。v2 与 v3 共用边界设置、测量解析、求解阶段编译与冷重载校验，MCP 工具数仍为 29。
+通过现有的 `api_discover(path="capabilities", dimension=2)` 查询能力注册表，三维工况改用 `dimension=3`。可用 `capabilities.measurement` 等子路径按类别筛选。v2 与 v3 共用边界设置、测量解析、求解阶段编译与冷重载校验，MCP 工具数仍为 29。
 
 - `verified_live` 表示本机、该维度和对应 `qualification_key` 有匹配的实机回执。设置回读与守恒审计各自取证。
 - `declared_offline` 表示已实现，但缺少匹配的本机凭据。`unavailable` 表示当前不可用。
