@@ -7,6 +7,8 @@ import re
 
 import numpy as np
 
+from .prism_columns import PrismColumns
+
 
 def _exterior(stream, grid):
     if stream.readline().strip() != "(2 3)":
@@ -31,7 +33,9 @@ def _exterior(stream, grid):
     if (len(types) != cells or Counter(types) != Counter({"2":grid["tets"], "6":grid["prisms"]})
             or stream.readline().strip() != "))"):
         raise ValueError("unexpected_cell_types")
+    columns = PrismColumns(types)
     boundary = {}
+    seen = set()
     total = 0
     while total < faces:
         match = re.fullmatch(r"\(13 \(([0-9a-f]+) ([0-9a-f]+) ([0-9a-f]+) ([0-9a-f]+) 0\) \(",
@@ -39,19 +43,21 @@ def _exterior(stream, grid):
         if not match:
             raise ValueError("invalid_face_zone")
         zone, start, end, kind = (int(x, 16) for x in match.groups())
-        if start != total+1 or not start <= end <= faces or zone in boundary or kind not in (2, 3, 5, 10):
+        if start != total+1 or not start <= end <= faces or zone in seen or kind not in (2, 3, 5, 10):
             raise ValueError("invalid_face_range")
         total = end
+        seen.add(zone)
         rings = []
         for _ in range(start, end+1):
             line = stream.readline()
-            if kind == 2:
-                continue
             n, *ring, owner, other = (int(x, 16) for x in line.split())
-            if (len(ring) != n or n not in (3, 4) or not 0 < min(ring) <= max(ring) <= nodes
-                    or not 0 < owner <= cells or other or (kind == 3 and types[owner-1] != "6")):
-                raise ValueError("invalid_boundary_face")
-            rings.append(ring)
+            if (len(ring) != n or n not in (3, 4) or len(set(ring)) != n
+                    or not 0 < min(ring) <= max(ring) <= nodes or not 0 < owner <= cells
+                    or not 0 <= other <= cells or owner == other or (kind == 2) != bool(other)):
+                raise ValueError("invalid_mesh_face")
+            columns.face(kind, ring, owner, other)
+            if kind != 2:
+                rings.append(ring)
         if stream.readline().strip() != "))":
             raise ValueError("missing_face_closure")
         if rings:
@@ -72,13 +78,13 @@ def _exterior(stream, grid):
             names[name] = rings
     if boundary or set(names) != {"walls", *grid["geometry"]["ports"]}:
         raise ValueError("incomplete_boundary_coverage")
-    return points, names
+    return points, names, columns.measure(points, grid["layer_offsets_m"])
 
 
 def audit_network_exterior(path, grid):
     """Check wall neighbours, polygonal port areas and enclosed volume before solving."""
     with path.open(encoding="ascii") as stream:
-        xyz, groups = _exterior(stream, grid)
+        xyz, groups, stacks = _exterior(stream, grid)
     origin = xyz.mean(axis=0)
     volumes, ports = [], {}
     for name, rings in groups.items():
@@ -106,4 +112,4 @@ def audit_network_exterior(path, grid):
     volume = math.fsum(volumes)
     if not math.isfinite(volume) or volume <= 0:
         raise ValueError("invalid_discrete_volume")
-    return dict(volume_m3=volume, port_areas=ports, wall_faces=len(groups["walls"]))
+    return dict(volume_m3=volume, port_areas=ports, wall_faces=len(groups["walls"]), prism_columns=stacks)
