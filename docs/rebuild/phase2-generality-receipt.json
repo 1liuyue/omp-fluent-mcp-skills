@@ -1,0 +1,3415 @@
+{
+  "schema_version": 1,
+  "checked_utc": "2026-12-26T16:43:00.077198+00:00",
+  "python": "3.12.10",
+  "head_at_snapshot": "67b99cc9862e33f2475e0d3aead7580fcf1dd0ac",
+  "head_at_receipt": "67b99cc9862e33f2475e0d3aead7580fcf1dd0ac",
+  "snapshot": {
+    "implementation_sha256": "0b5a791cfebf80570931dcc88db29d5da5d7eaca42297177d8b74f9754482a69",
+    "files": 548,
+    "source_files": 159,
+    "test_modules": 69,
+    "reviewed_files_sha256": "6ac6f44a34bf1fda64ab44859afe7526bd58eb352c33ec87baa9948cbb04ad05",
+    "changes_after_snapshot": []
+  },
+  "live_solve_launched_by_review": false,
+  "physical_pass_issued": false,
+  "grants_activated": false,
+  "suite_A": {
+    "status": "PASS",
+    "gates": [
+      {
+        "gate": "git_diff_check",
+        "duration_s": 0.622,
+        "status": "PASS",
+        "returncode": 0
+      },
+      {
+        "gate": "check_all_static_and_unit",
+        "duration_s": 246.369,
+        "status": "PASS",
+        "returncode": 0
+      },
+      {
+        "gate": "pyfluent_demos_offline_governance",
+        "duration_s": 72.687,
+        "status": "PASS",
+        "returncode": 0
+      },
+      {
+        "gate": "pyfluent_live_smoke_preflight",
+        "duration_s": 6.118,
+        "status": "PASS",
+        "returncode": 0
+      },
+      {
+        "gate": "walk_m0_vertical_slice",
+        "duration_s": 10.772,
+        "status": "PASS",
+        "returncode": 0
+      }
+    ],
+    "total": 513,
+    "skipped": 2,
+    "separately_verified": [
+      "test_rejects_windows_junction_or_symlink",
+      "test_pyfluent_6_case_offline_demo_suite_executes_cleanly"
+    ]
+  },
+  "suite_B_probe": {
+    "checked_utc": "2026-12-26T16:38:55Z",
+    "status": "READY_FOR_LICENSED_RUN",
+    "doctor_overall": "OK",
+    "mode": "probe",
+    "live_solve": false
+  },
+  "profile_hashes": {
+    "expected-tools.json": "e869be8452d39100417a4876b04be2b7882e30a0e95efbfa1068dafff75701e2",
+    "profile-lock.json": "854be9e716048c6a8cdd1a014b8edd5e99aa8ddc5a4c4ad8859d5f7ac0fac2a3",
+    "operation-evidence.json": "5e05bd742c0575646d75ff485a916e96142ec709c881fe70abbe5c82c0fd3150"
+  },
+  "operation_evidence_unchanged_since_discovery": true,
+  "capabilities": {
+    "2": {
+      "total": 49,
+      "by_state": {
+        "verified_live": 13,
+        "declared_offline": 34,
+        "unavailable": 2
+      },
+      "by_owner_verdict": {
+        "EVIDENCE-COMPLETE": 5,
+        "FAIL": 2,
+        "UNKNOWN": 6
+      },
+      "claims": [
+        {
+          "capability_id": "mesh.scale_mm_to_m",
+          "qualification_key": "mesh_scale_mm_to_m",
+          "state": "verified_live",
+          "verified_schema_versions": [
+            2
+          ],
+          "qualification_evidence": [
+            {
+              "schema_version": 2,
+              "evidence": "p0-sp0-01",
+              "case_verdict": "EVIDENCE-COMPLETE",
+              "flux_verdict": "EVIDENCE-COMPLETE"
+            }
+          ]
+        },
+        {
+          "capability_id": "solver.pressure_based",
+          "qualification_key": "solver_pressure_based",
+          "state": "declared_offline",
+          "verified_schema_versions": [],
+          "qualification_evidence": []
+        },
+        {
+          "capability_id": "solver.conduction",
+          "qualification_key": "regional_conduction",
+          "state": "declared_offline",
+          "verified_schema_versions": [],
+          "qualification_evidence": []
+        },
+        {
+          "capability_id": "solver.density_based",
+          "qualification_key": "solver_density_based",
+          "state": "verified_live",
+          "verified_schema_versions": [
+            2
+          ],
+          "qualification_evidence": [
+            {
+              "schema_version": 2,
+              "evidence": "dbns-sa-fmg-sp0-v4",
+              "case_verdict": "FAIL",
+              "flux_verdict": "FAIL"
+            }
+          ]
+        },
+        {
+          "capability_id": "time.steady",
+          "qualification_key": "time_steady",
+          "state": "declared_offline",
+          "verified_schema_versions": [],
+          "qualification_evidence": []
+        },
+        {
+          "capability_id": "time.transient",
+          "qualification_key": "solve_transient_dual_time",
+          "state": "verified_live",
+          "verified_schema_versions": [
+            2
+          ],
+          "qualification_evidence": [
+            {
+              "schema_version": 2,
+              "evidence": "w3-light-01",
+              "case_verdict": "EVIDENCE-COMPLETE",
+              "flux_verdict": "EVIDENCE-COMPLETE"
+            }
+          ]
+        },
+        {
+          "capability_id": "time.multistage_steady_to_transient",
+          "qualification_key": "stage_steady_to_transient",
+          "state": "declared_offline",
+          "verified_schema_versions": [],
+          "qualification_evidence": []
+        },
+        {
+          "capability_id": "turbulence.laminar",
+          "qualification_key": "turbulence_laminar",
+          "state": "declared_offline",
+          "verified_schema_versions": [],
+          "qualification_evidence": []
+        },
+        {
+          "capability_id": "turbulence.sst_k_omega",
+          "qualification_key": "turbulence_sst_k_omega",
+          "state": "declared_offline",
+          "verified_schema_versions": [],
+          "qualification_evidence": []
+        },
+        {
+          "capability_id": "turbulence.k_epsilon_realizable",
+          "qualification_key": "turbulence_k_epsilon_realizable",
+          "state": "declared_offline",
+          "verified_schema_versions": [],
+          "qualification_evidence": []
+        },
+        {
+          "capability_id": "turbulence.spalart_allmaras",
+          "qualification_key": "turbulence_spalart_allmaras",
+          "state": "verified_live",
+          "verified_schema_versions": [
+            2
+          ],
+          "qualification_evidence": [
+            {
+              "schema_version": 2,
+              "evidence": "dbns-sa-fmg-sp0-v4",
+              "case_verdict": "FAIL",
+              "flux_verdict": "FAIL"
+            }
+          ]
+        },
+        {
+          "capability_id": "thermal.energy",
+          "qualification_key": "thermal_energy",
+          "state": "declared_offline",
+          "verified_schema_versions": [],
+          "qualification_evidence": []
+        },
+        {
+          "capability_id": "thermal.viscous_heating",
+          "qualification_key": "energy_viscous_heating",
+          "state": "declared_offline",
+          "verified_schema_versions": [],
+          "qualification_evidence": []
+        },
+        {
+          "capability_id": "radiation.p1",
+          "qualification_key": "regional_radiation_p1",
+          "state": "declared_offline",
+          "verified_schema_versions": [],
+          "qualification_evidence": []
+        },
+        {
+          "capability_id": "radiation.do",
+          "qualification_key": "regional_radiation_do",
+          "state": "declared_offline",
+          "verified_schema_versions": [],
+          "qualification_evidence": []
+        },
+        {
+          "capability_id": "density.constant",
+          "qualification_key": "density_constant",
+          "state": "declared_offline",
+          "verified_schema_versions": [],
+          "qualification_evidence": []
+        },
+        {
+          "capability_id": "density.ideal_gas",
+          "qualification_key": "density_ideal_gas",
+          "state": "verified_live",
+          "verified_schema_versions": [
+            2
+          ],
+          "qualification_evidence": [
+            {
+              "schema_version": 2,
+              "evidence": "pbns-sst-sp0",
+              "case_verdict": "UNKNOWN",
+              "flux_verdict": "EVIDENCE-COMPLETE"
+            }
+          ]
+        },
+        {
+          "capability_id": "density.boussinesq",
+          "qualification_key": "regional_boussinesq",
+          "state": "declared_offline",
+          "verified_schema_versions": [],
+          "qualification_evidence": []
+        },
+        {
+          "capability_id": "density.piecewise_linear",
+          "qualification_key": "density_piecewise_linear",
+          "state": "declared_offline",
+          "verified_schema_versions": [],
+          "qualification_evidence": []
+        },
+        {
+          "capability_id": "viscosity.constant",
+          "qualification_key": "viscosity_constant",
+          "state": "declared_offline",
+          "verified_schema_versions": [],
+          "qualification_evidence": []
+        },
+        {
+          "capability_id": "viscosity.piecewise_linear",
+          "qualification_key": "viscosity_piecewise_linear",
+          "state": "declared_offline",
+          "verified_schema_versions": [],
+          "qualification_evidence": []
+        },
+        {
+          "capability_id": "viscosity.sutherland",
+          "qualification_key": "viscosity_sutherland",
+          "state": "verified_live",
+          "verified_schema_versions": [
+            2
+          ],
+          "qualification_evidence": [
+            {
+              "schema_version": 2,
+              "evidence": "pbns-sst-sp0",
+              "case_verdict": "UNKNOWN",
+              "flux_verdict": "EVIDENCE-COMPLETE"
+            }
+          ]
+        },
+        {
+          "capability_id": "species.transport",
+          "qualification_key": "species_transport",
+          "state": "declared_offline",
+          "verified_schema_versions": [],
+          "qualification_evidence": []
+        },
+        {
+          "capability_id": "species.volumetric_reactions",
+          "qualification_key": "species_volumetric_reactions",
+          "state": "declared_offline",
+          "verified_schema_versions": [],
+          "qualification_evidence": []
+        },
+        {
+          "capability_id": "boundary.velocity_inlet",
+          "qualification_key": "boundary_velocity_inlet",
+          "state": "declared_offline",
+          "verified_schema_versions": [],
+          "qualification_evidence": []
+        },
+        {
+          "capability_id": "boundary.mass_flow_inlet",
+          "qualification_key": "boundary_mass_flow_inlet",
+          "state": "declared_offline",
+          "verified_schema_versions": [],
+          "qualification_evidence": []
+        },
+        {
+          "capability_id": "boundary.pressure_inlet",
+          "qualification_key": "boundary_pressure_inlet",
+          "state": "declared_offline",
+          "verified_schema_versions": [],
+          "qualification_evidence": []
+        },
+        {
+          "capability_id": "boundary.pressure_outlet",
+          "qualification_key": "boundary_pressure_outlet",
+          "state": "declared_offline",
+          "verified_schema_versions": [],
+          "qualification_evidence": []
+        },
+        {
+          "capability_id": "boundary.outflow",
+          "qualification_key": "boundary_outflow",
+          "state": "unavailable",
+          "verified_schema_versions": [],
+          "qualification_evidence": []
+        },
+        {
+          "capability_id": "boundary.pressure_far_field",
+          "qualification_key": "boundary_pressure_far_field",
+          "state": "verified_live",
+          "verified_schema_versions": [
+            2
+          ],
+          "qualification_evidence": [
+            {
+              "schema_version": 2,
+              "evidence": "pbns-sst-sp0",
+              "case_verdict": "UNKNOWN",
+              "flux_verdict": "EVIDENCE-COMPLETE"
+            }
+          ]
+        },
+        {
+          "capability_id": "boundary.symmetry",
+          "qualification_key": "boundary_symmetry",
+          "state": "declared_offline",
+          "verified_schema_versions": [],
+          "qualification_evidence": []
+        },
+        {
+          "capability_id": "boundary.axis",
+          "qualification_key": "boundary_axis",
+          "state": "declared_offline",
+          "verified_schema_versions": [],
+          "qualification_evidence": []
+        },
+        {
+          "capability_id": "boundary.periodic",
+          "qualification_key": "regional_periodic",
+          "state": "declared_offline",
+          "verified_schema_versions": [],
+          "qualification_evidence": []
+        },
+        {
+          "capability_id": "wall.stationary_no_slip",
+          "qualification_key": "wall_stationary_no_slip",
+          "state": "declared_offline",
+          "verified_schema_versions": [],
+          "qualification_evidence": []
+        },
+        {
+          "capability_id": "wall.moving",
+          "qualification_key": "wall_moving_momentum",
+          "state": "declared_offline",
+          "verified_schema_versions": [],
+          "qualification_evidence": []
+        },
+        {
+          "capability_id": "wall.specified_shear",
+          "qualification_key": "wall_specified_shear",
+          "state": "declared_offline",
+          "verified_schema_versions": [],
+          "qualification_evidence": []
+        },
+        {
+          "capability_id": "body_force.gravity",
+          "qualification_key": "regional_gravity",
+          "state": "declared_offline",
+          "verified_schema_versions": [],
+          "qualification_evidence": []
+        },
+        {
+          "capability_id": "zone.porous_medium",
+          "qualification_key": "regional_porous",
+          "state": "declared_offline",
+          "verified_schema_versions": [],
+          "qualification_evidence": []
+        },
+        {
+          "capability_id": "zone.mrf",
+          "qualification_key": "regional_mrf",
+          "state": "unavailable",
+          "verified_schema_versions": [],
+          "qualification_evidence": []
+        },
+        {
+          "capability_id": "expression.named_expression",
+          "qualification_key": "named_expression_readback",
+          "state": "declared_offline",
+          "verified_schema_versions": [],
+          "qualification_evidence": []
+        },
+        {
+          "capability_id": "expression.sinusoidal_bc",
+          "qualification_key": "bc_sinusoidal_expression",
+          "state": "declared_offline",
+          "verified_schema_versions": [],
+          "qualification_evidence": []
+        },
+        {
+          "capability_id": "entity.selector_group",
+          "qualification_key": "entity_selector_freeze",
+          "state": "verified_live",
+          "verified_schema_versions": [
+            2
+          ],
+          "qualification_evidence": [
+            {
+              "schema_version": 2,
+              "evidence": "pbns-sst-sp0",
+              "case_verdict": "UNKNOWN",
+              "flux_verdict": "EVIDENCE-COMPLETE"
+            }
+          ]
+        },
+        {
+          "capability_id": "measurement.surface",
+          "qualification_key": "measurement_surface",
+          "state": "declared_offline",
+          "verified_schema_versions": [],
+          "qualification_evidence": []
+        },
+        {
+          "capability_id": "measurement.volume",
+          "qualification_key": "measurement_volume",
+          "state": "verified_live",
+          "verified_schema_versions": [
+            2
+          ],
+          "qualification_evidence": [
+            {
+              "schema_version": 2,
+              "evidence": "p0-sp0-01",
+              "case_verdict": "EVIDENCE-COMPLETE",
+              "flux_verdict": "EVIDENCE-COMPLETE"
+            }
+          ]
+        },
+        {
+          "capability_id": "measurement.force_coefficient",
+          "qualification_key": "measurement_force_coefficient",
+          "state": "verified_live",
+          "verified_schema_versions": [
+            2
+          ],
+          "qualification_evidence": [
+            {
+              "schema_version": 2,
+              "evidence": "pbns-sst-sp0",
+              "case_verdict": "UNKNOWN",
+              "flux_verdict": "EVIDENCE-COMPLETE"
+            }
+          ]
+        },
+        {
+          "capability_id": "conservation.open_inlet_outlet",
+          "qualification_key": "flux_audit",
+          "state": "verified_live",
+          "verified_schema_versions": [
+            2
+          ],
+          "qualification_evidence": [
+            {
+              "schema_version": 2,
+              "evidence": "p0-sp0-01",
+              "case_verdict": "EVIDENCE-COMPLETE",
+              "flux_verdict": "EVIDENCE-COMPLETE"
+            }
+          ]
+        },
+        {
+          "capability_id": "conservation.closed_sections",
+          "qualification_key": "closed_section_audit",
+          "state": "declared_offline",
+          "verified_schema_versions": [],
+          "qualification_evidence": []
+        },
+        {
+          "capability_id": "conservation.far_field_reference",
+          "qualification_key": "far_field_flux_audit",
+          "state": "verified_live",
+          "verified_schema_versions": [
+            2
+          ],
+          "qualification_evidence": [
+            {
+              "schema_version": 2,
+              "evidence": "pbns-sst-sp0",
+              "case_verdict": "UNKNOWN",
+              "flux_verdict": "EVIDENCE-COMPLETE"
+            }
+          ]
+        },
+        {
+          "capability_id": "conservation.transient_storage",
+          "qualification_key": "transient_conservation_audit",
+          "state": "verified_live",
+          "verified_schema_versions": [
+            2
+          ],
+          "qualification_evidence": [
+            {
+              "schema_version": 2,
+              "evidence": "w3-light-01",
+              "case_verdict": "EVIDENCE-COMPLETE",
+              "flux_verdict": "EVIDENCE-COMPLETE"
+            }
+          ]
+        }
+      ]
+    },
+    "3": {
+      "total": 49,
+      "by_state": {
+        "declared_offline": 32,
+        "verified_live": 15,
+        "unavailable": 2
+      },
+      "by_owner_verdict": {
+        "EVIDENCE-COMPLETE": 10,
+        "UNKNOWN": 5
+      },
+      "claims": [
+        {
+          "capability_id": "mesh.scale_mm_to_m",
+          "qualification_key": "mesh_scale_mm_to_m",
+          "state": "declared_offline",
+          "verified_schema_versions": [],
+          "qualification_evidence": []
+        },
+        {
+          "capability_id": "solver.pressure_based",
+          "qualification_key": "solver_pressure_based",
+          "state": "declared_offline",
+          "verified_schema_versions": [],
+          "qualification_evidence": []
+        },
+        {
+          "capability_id": "solver.conduction",
+          "qualification_key": "regional_conduction",
+          "state": "declared_offline",
+          "verified_schema_versions": [],
+          "qualification_evidence": []
+        },
+        {
+          "capability_id": "solver.density_based",
+          "qualification_key": "solver_density_based",
+          "state": "verified_live",
+          "verified_schema_versions": [
+            2
+          ],
+          "qualification_evidence": [
+            {
+              "schema_version": 2,
+              "evidence": "w3-steady-08",
+              "case_verdict": "EVIDENCE-COMPLETE",
+              "flux_verdict": "EVIDENCE-COMPLETE"
+            }
+          ]
+        },
+        {
+          "capability_id": "time.steady",
+          "qualification_key": "time_steady",
+          "state": "declared_offline",
+          "verified_schema_versions": [],
+          "qualification_evidence": []
+        },
+        {
+          "capability_id": "time.transient",
+          "qualification_key": "solve_transient_dual_time",
+          "state": "verified_live",
+          "verified_schema_versions": [
+            2
+          ],
+          "qualification_evidence": [
+            {
+              "schema_version": 2,
+              "evidence": "w3-coupled-09",
+              "case_verdict": "EVIDENCE-COMPLETE",
+              "flux_verdict": "EVIDENCE-COMPLETE"
+            }
+          ]
+        },
+        {
+          "capability_id": "time.multistage_steady_to_transient",
+          "qualification_key": "stage_steady_to_transient",
+          "state": "verified_live",
+          "verified_schema_versions": [
+            2
+          ],
+          "qualification_evidence": [
+            {
+              "schema_version": 2,
+              "evidence": "w3-coupled-09",
+              "case_verdict": "EVIDENCE-COMPLETE",
+              "flux_verdict": "EVIDENCE-COMPLETE"
+            }
+          ]
+        },
+        {
+          "capability_id": "turbulence.laminar",
+          "qualification_key": "turbulence_laminar",
+          "state": "declared_offline",
+          "verified_schema_versions": [],
+          "qualification_evidence": []
+        },
+        {
+          "capability_id": "turbulence.sst_k_omega",
+          "qualification_key": "turbulence_sst_k_omega",
+          "state": "declared_offline",
+          "verified_schema_versions": [],
+          "qualification_evidence": []
+        },
+        {
+          "capability_id": "turbulence.k_epsilon_realizable",
+          "qualification_key": "turbulence_k_epsilon_realizable",
+          "state": "declared_offline",
+          "verified_schema_versions": [],
+          "qualification_evidence": []
+        },
+        {
+          "capability_id": "turbulence.spalart_allmaras",
+          "qualification_key": "turbulence_spalart_allmaras",
+          "state": "declared_offline",
+          "verified_schema_versions": [],
+          "qualification_evidence": []
+        },
+        {
+          "capability_id": "thermal.energy",
+          "qualification_key": "thermal_energy",
+          "state": "declared_offline",
+          "verified_schema_versions": [],
+          "qualification_evidence": []
+        },
+        {
+          "capability_id": "thermal.viscous_heating",
+          "qualification_key": "energy_viscous_heating",
+          "state": "verified_live",
+          "verified_schema_versions": [
+            2
+          ],
+          "qualification_evidence": [
+            {
+              "schema_version": 2,
+              "evidence": "w3-coupled-09",
+              "case_verdict": "EVIDENCE-COMPLETE",
+              "flux_verdict": "EVIDENCE-COMPLETE"
+            }
+          ]
+        },
+        {
+          "capability_id": "radiation.p1",
+          "qualification_key": "regional_radiation_p1",
+          "state": "declared_offline",
+          "verified_schema_versions": [],
+          "qualification_evidence": []
+        },
+        {
+          "capability_id": "radiation.do",
+          "qualification_key": "regional_radiation_do",
+          "state": "declared_offline",
+          "verified_schema_versions": [],
+          "qualification_evidence": []
+        },
+        {
+          "capability_id": "density.constant",
+          "qualification_key": "density_constant",
+          "state": "declared_offline",
+          "verified_schema_versions": [],
+          "qualification_evidence": []
+        },
+        {
+          "capability_id": "density.ideal_gas",
+          "qualification_key": "density_ideal_gas",
+          "state": "verified_live",
+          "verified_schema_versions": [
+            2
+          ],
+          "qualification_evidence": [
+            {
+              "schema_version": 2,
+              "evidence": "w3-coupled-09",
+              "case_verdict": "EVIDENCE-COMPLETE",
+              "flux_verdict": "EVIDENCE-COMPLETE"
+            }
+          ]
+        },
+        {
+          "capability_id": "density.boussinesq",
+          "qualification_key": "regional_boussinesq",
+          "state": "declared_offline",
+          "verified_schema_versions": [],
+          "qualification_evidence": []
+        },
+        {
+          "capability_id": "density.piecewise_linear",
+          "qualification_key": "density_piecewise_linear",
+          "state": "declared_offline",
+          "verified_schema_versions": [],
+          "qualification_evidence": []
+        },
+        {
+          "capability_id": "viscosity.constant",
+          "qualification_key": "viscosity_constant",
+          "state": "declared_offline",
+          "verified_schema_versions": [],
+          "qualification_evidence": []
+        },
+        {
+          "capability_id": "viscosity.piecewise_linear",
+          "qualification_key": "viscosity_piecewise_linear",
+          "state": "declared_offline",
+          "verified_schema_versions": [],
+          "qualification_evidence": []
+        },
+        {
+          "capability_id": "viscosity.sutherland",
+          "qualification_key": "viscosity_sutherland",
+          "state": "declared_offline",
+          "verified_schema_versions": [],
+          "qualification_evidence": []
+        },
+        {
+          "capability_id": "species.transport",
+          "qualification_key": "species_transport",
+          "state": "declared_offline",
+          "verified_schema_versions": [],
+          "qualification_evidence": []
+        },
+        {
+          "capability_id": "species.volumetric_reactions",
+          "qualification_key": "species_volumetric_reactions",
+          "state": "declared_offline",
+          "verified_schema_versions": [],
+          "qualification_evidence": []
+        },
+        {
+          "capability_id": "boundary.velocity_inlet",
+          "qualification_key": "boundary_velocity_inlet",
+          "state": "declared_offline",
+          "verified_schema_versions": [],
+          "qualification_evidence": []
+        },
+        {
+          "capability_id": "boundary.mass_flow_inlet",
+          "qualification_key": "boundary_mass_flow_inlet",
+          "state": "declared_offline",
+          "verified_schema_versions": [],
+          "qualification_evidence": []
+        },
+        {
+          "capability_id": "boundary.pressure_inlet",
+          "qualification_key": "boundary_pressure_inlet",
+          "state": "verified_live",
+          "verified_schema_versions": [
+            2
+          ],
+          "qualification_evidence": [
+            {
+              "schema_version": 2,
+              "evidence": "w3-coupled-09",
+              "case_verdict": "EVIDENCE-COMPLETE",
+              "flux_verdict": "EVIDENCE-COMPLETE"
+            }
+          ]
+        },
+        {
+          "capability_id": "boundary.pressure_outlet",
+          "qualification_key": "boundary_pressure_outlet",
+          "state": "declared_offline",
+          "verified_schema_versions": [],
+          "qualification_evidence": []
+        },
+        {
+          "capability_id": "boundary.outflow",
+          "qualification_key": "boundary_outflow",
+          "state": "unavailable",
+          "verified_schema_versions": [],
+          "qualification_evidence": []
+        },
+        {
+          "capability_id": "boundary.pressure_far_field",
+          "qualification_key": "boundary_pressure_far_field",
+          "state": "declared_offline",
+          "verified_schema_versions": [],
+          "qualification_evidence": []
+        },
+        {
+          "capability_id": "boundary.symmetry",
+          "qualification_key": "boundary_symmetry",
+          "state": "declared_offline",
+          "verified_schema_versions": [],
+          "qualification_evidence": []
+        },
+        {
+          "capability_id": "boundary.axis",
+          "qualification_key": "boundary_axis",
+          "state": "unavailable",
+          "verified_schema_versions": [],
+          "qualification_evidence": []
+        },
+        {
+          "capability_id": "boundary.periodic",
+          "qualification_key": "regional_periodic",
+          "state": "declared_offline",
+          "verified_schema_versions": [],
+          "qualification_evidence": []
+        },
+        {
+          "capability_id": "wall.stationary_no_slip",
+          "qualification_key": "wall_stationary_no_slip",
+          "state": "declared_offline",
+          "verified_schema_versions": [],
+          "qualification_evidence": []
+        },
+        {
+          "capability_id": "wall.moving",
+          "qualification_key": "wall_moving_momentum",
+          "state": "verified_live",
+          "verified_schema_versions": [
+            2
+          ],
+          "qualification_evidence": [
+            {
+              "schema_version": 2,
+              "evidence": "ahmed-l3-solve-sp0",
+              "case_verdict": "UNKNOWN",
+              "flux_verdict": "EVIDENCE-COMPLETE"
+            }
+          ]
+        },
+        {
+          "capability_id": "wall.specified_shear",
+          "qualification_key": "wall_specified_shear",
+          "state": "verified_live",
+          "verified_schema_versions": [
+            2
+          ],
+          "qualification_evidence": [
+            {
+              "schema_version": 2,
+              "evidence": "slip-probe-sp0",
+              "case_verdict": "UNKNOWN",
+              "flux_verdict": "EVIDENCE-COMPLETE"
+            }
+          ]
+        },
+        {
+          "capability_id": "body_force.gravity",
+          "qualification_key": "regional_gravity",
+          "state": "declared_offline",
+          "verified_schema_versions": [],
+          "qualification_evidence": []
+        },
+        {
+          "capability_id": "zone.porous_medium",
+          "qualification_key": "regional_porous",
+          "state": "declared_offline",
+          "verified_schema_versions": [],
+          "qualification_evidence": []
+        },
+        {
+          "capability_id": "zone.mrf",
+          "qualification_key": "regional_mrf",
+          "state": "declared_offline",
+          "verified_schema_versions": [],
+          "qualification_evidence": []
+        },
+        {
+          "capability_id": "expression.named_expression",
+          "qualification_key": "named_expression_readback",
+          "state": "verified_live",
+          "verified_schema_versions": [
+            2
+          ],
+          "qualification_evidence": [
+            {
+              "schema_version": 2,
+              "evidence": "w3-coupled-09",
+              "case_verdict": "EVIDENCE-COMPLETE",
+              "flux_verdict": "EVIDENCE-COMPLETE"
+            }
+          ]
+        },
+        {
+          "capability_id": "expression.sinusoidal_bc",
+          "qualification_key": "bc_sinusoidal_expression",
+          "state": "verified_live",
+          "verified_schema_versions": [
+            2
+          ],
+          "qualification_evidence": [
+            {
+              "schema_version": 2,
+              "evidence": "w3-coupled-09",
+              "case_verdict": "EVIDENCE-COMPLETE",
+              "flux_verdict": "EVIDENCE-COMPLETE"
+            }
+          ]
+        },
+        {
+          "capability_id": "entity.selector_group",
+          "qualification_key": "entity_selector_freeze",
+          "state": "verified_live",
+          "verified_schema_versions": [
+            2
+          ],
+          "qualification_evidence": [
+            {
+              "schema_version": 2,
+              "evidence": "ahmed-l3-solve-sp0",
+              "case_verdict": "UNKNOWN",
+              "flux_verdict": "EVIDENCE-COMPLETE"
+            }
+          ]
+        },
+        {
+          "capability_id": "measurement.surface",
+          "qualification_key": "measurement_surface",
+          "state": "verified_live",
+          "verified_schema_versions": [
+            2
+          ],
+          "qualification_evidence": [
+            {
+              "schema_version": 2,
+              "evidence": "w3-coupled-09",
+              "case_verdict": "EVIDENCE-COMPLETE",
+              "flux_verdict": "EVIDENCE-COMPLETE"
+            }
+          ]
+        },
+        {
+          "capability_id": "measurement.volume",
+          "qualification_key": "measurement_volume",
+          "state": "declared_offline",
+          "verified_schema_versions": [],
+          "qualification_evidence": []
+        },
+        {
+          "capability_id": "measurement.force_coefficient",
+          "qualification_key": "measurement_force_coefficient",
+          "state": "verified_live",
+          "verified_schema_versions": [
+            2
+          ],
+          "qualification_evidence": [
+            {
+              "schema_version": 2,
+              "evidence": "ahmed-l3-solve-sp0",
+              "case_verdict": "UNKNOWN",
+              "flux_verdict": "EVIDENCE-COMPLETE"
+            }
+          ]
+        },
+        {
+          "capability_id": "conservation.open_inlet_outlet",
+          "qualification_key": "flux_audit",
+          "state": "verified_live",
+          "verified_schema_versions": [
+            2
+          ],
+          "qualification_evidence": [
+            {
+              "schema_version": 2,
+              "evidence": "ahmed-l3-solve-sp0",
+              "case_verdict": "UNKNOWN",
+              "flux_verdict": "EVIDENCE-COMPLETE"
+            }
+          ]
+        },
+        {
+          "capability_id": "conservation.closed_sections",
+          "qualification_key": "closed_section_audit",
+          "state": "declared_offline",
+          "verified_schema_versions": [],
+          "qualification_evidence": []
+        },
+        {
+          "capability_id": "conservation.far_field_reference",
+          "qualification_key": "far_field_flux_audit",
+          "state": "declared_offline",
+          "verified_schema_versions": [],
+          "qualification_evidence": []
+        },
+        {
+          "capability_id": "conservation.transient_storage",
+          "qualification_key": "transient_conservation_audit",
+          "state": "verified_live",
+          "verified_schema_versions": [
+            2
+          ],
+          "qualification_evidence": [
+            {
+              "schema_version": 2,
+              "evidence": "w3-coupled-09",
+              "case_verdict": "EVIDENCE-COMPLETE",
+              "flux_verdict": "EVIDENCE-COMPLETE"
+            }
+          ]
+        }
+      ]
+    }
+  },
+  "archive_qualification_candidates": {
+    "published": false,
+    "receipts": 42,
+    "status": {
+      "ValueError:regional_host_changed": 14,
+      "eligible": 12,
+      "ValueError:frozen_setup_mismatch": 2,
+      "ValueError:Require one registered benchmark reference": 6,
+      "ValueError:missing_independent_solve_qualification": 7,
+      "ValueError:delegated_qualification_requires_complete_solver_evidence": 1
+    },
+    "distinct_candidate_keys": {
+      "2": 28,
+      "3": 26
+    }
+  },
+  "demos": [
+    {
+      "demo": 1,
+      "convergence_plan": [
+        {
+          "stage": 0,
+          "mode": "steady",
+          "policy": "joint",
+          "minimum_iterations": 71,
+          "budget": 150,
+          "acceptance_possible": true,
+          "batch_iterations": 10,
+          "span_iterations": 50,
+          "consecutive": 3,
+          "residual_limits": {
+            "continuity": 0.001,
+            "x-velocity": 0.001,
+            "y-velocity": 0.001,
+            "z-velocity": 0.001,
+            "k": 0.001,
+            "omega": 0.001,
+            "energy": 1e-06
+          },
+          "targets": [
+            "temperature:outlet"
+          ]
+        }
+      ],
+      "schema": 2,
+      "operation": "solve_spec",
+      "precheck": "N/A",
+      "actions": [
+        "solve",
+        "deliver"
+      ],
+      "stage_qualifications": [],
+      "capabilities": [
+        "boundary.pressure_outlet",
+        "boundary.symmetry",
+        "boundary.velocity_inlet",
+        "conservation.open_inlet_outlet",
+        "density.constant",
+        "solver.pressure_based",
+        "thermal.energy",
+        "time.steady",
+        "turbulence.sst_k_omega",
+        "viscosity.constant",
+        "wall.stationary_no_slip"
+      ],
+      "measurements": []
+    },
+    {
+      "demo": 2,
+      "convergence_plan": [
+        {
+          "stage": 0,
+          "mode": "steady",
+          "policy": "joint",
+          "minimum_iterations": 201,
+          "budget": 250,
+          "acceptance_possible": true,
+          "batch_iterations": 50,
+          "span_iterations": 100,
+          "consecutive": 2,
+          "residual_limits": {
+            "continuity": 0.001,
+            "x-velocity": 0.001,
+            "y-velocity": 0.001,
+            "z-velocity": 0.001,
+            "energy": 1e-06
+          },
+          "targets": [
+            "avg_pressure_drop",
+            "max_vel_louvers4",
+            "outlet_temp",
+            "tube1_heat_duty",
+            "tube1_peak_temp",
+            "tube2_heat_duty",
+            "tube2_peak_temp"
+          ]
+        }
+      ],
+      "schema": 3,
+      "operation": "solve_spec",
+      "precheck": "EVIDENCE-COMPLETE",
+      "actions": [
+        "solve",
+        "qualify"
+      ],
+      "stage_qualifications": [],
+      "capabilities": [
+        "boundary.periodic",
+        "boundary.pressure_outlet",
+        "boundary.symmetry",
+        "boundary.velocity_inlet",
+        "conservation.open_inlet_outlet",
+        "density.constant",
+        "solver.pressure_based",
+        "thermal.energy",
+        "time.steady",
+        "turbulence.laminar",
+        "viscosity.constant",
+        "wall.stationary_no_slip"
+      ],
+      "measurements": []
+    },
+    {
+      "demo": 3,
+      "convergence_plan": [
+        {
+          "stage": 0,
+          "mode": "steady",
+          "policy": "joint",
+          "minimum_iterations": 71,
+          "budget": 200,
+          "acceptance_possible": true,
+          "batch_iterations": 10,
+          "span_iterations": 50,
+          "consecutive": 3,
+          "residual_limits": {
+            "continuity": 0.001,
+            "x-velocity": 0.001,
+            "y-velocity": 0.001,
+            "z-velocity": 0.001,
+            "k": 0.001,
+            "omega": 0.001,
+            "energy": 1e-06
+          },
+          "targets": [
+            "temperature:outlet"
+          ]
+        }
+      ],
+      "schema": 2,
+      "operation": "solve_spec",
+      "precheck": "N/A",
+      "actions": [
+        "solve",
+        "deliver"
+      ],
+      "stage_qualifications": [],
+      "capabilities": [
+        "boundary.pressure_outlet",
+        "boundary.velocity_inlet",
+        "conservation.open_inlet_outlet",
+        "density.constant",
+        "solver.pressure_based",
+        "thermal.energy",
+        "time.steady",
+        "turbulence.sst_k_omega",
+        "viscosity.constant",
+        "wall.stationary_no_slip"
+      ],
+      "measurements": []
+    },
+    {
+      "demo": 4,
+      "convergence_plan": [
+        {
+          "stage": 0,
+          "mode": "steady",
+          "policy": "joint",
+          "minimum_iterations": 101,
+          "budget": 500,
+          "acceptance_possible": true,
+          "batch_iterations": 20,
+          "span_iterations": 60,
+          "consecutive": 3,
+          "residual_limits": {
+            "continuity": 0.001,
+            "x-velocity": 0.001,
+            "y-velocity": 0.001,
+            "k": 0.001,
+            "epsilon": 0.001,
+            "energy": 1e-06,
+            "ch4": 0.001,
+            "o2": 0.001,
+            "co2": 0.001,
+            "h2o": 0.001
+          },
+          "targets": [
+            "fraction:outlet:ch4",
+            "fraction:outlet:co2",
+            "fraction:outlet:h2o",
+            "fraction:outlet:o2",
+            "temperature:outlet"
+          ]
+        }
+      ],
+      "schema": 2,
+      "operation": "solve_spec",
+      "precheck": "N/A",
+      "actions": [
+        "solve",
+        "qualify"
+      ],
+      "stage_qualifications": [],
+      "capabilities": [
+        "boundary.axis",
+        "boundary.pressure_outlet",
+        "boundary.velocity_inlet",
+        "conservation.open_inlet_outlet",
+        "mesh.scale_mm_to_m",
+        "solver.pressure_based",
+        "species.transport",
+        "species.volumetric_reactions",
+        "thermal.energy",
+        "time.steady",
+        "turbulence.k_epsilon_realizable",
+        "wall.stationary_no_slip"
+      ],
+      "measurements": []
+    },
+    {
+      "demo": 5,
+      "convergence_plan": [
+        {
+          "stage": 0,
+          "mode": "steady",
+          "policy": "joint",
+          "minimum_iterations": 201,
+          "budget": 150,
+          "acceptance_possible": false,
+          "batch_iterations": 50,
+          "span_iterations": 50,
+          "consecutive": 2,
+          "residual_limits": {
+            "continuity": 0.001,
+            "x-velocity": 0.001,
+            "y-velocity": 0.001,
+            "z-velocity": 0.001,
+            "k": 0.001,
+            "epsilon": 0.001,
+            "energy": 1e-06
+          },
+          "targets": [
+            "converter_pressure_drop",
+            "outlet_mass_flow",
+            "outlet_mean_temp",
+            "sub1_mean_speed",
+            "sub2_mean_speed"
+          ],
+          "reason": "insufficient_monitor_budget"
+        }
+      ],
+      "schema": 3,
+      "operation": "solve_spec",
+      "precheck": "EVIDENCE-COMPLETE",
+      "actions": [
+        "solve",
+        "qualify"
+      ],
+      "stage_qualifications": [],
+      "capabilities": [
+        "boundary.pressure_outlet",
+        "boundary.velocity_inlet",
+        "conservation.open_inlet_outlet",
+        "density.constant",
+        "solver.pressure_based",
+        "thermal.energy",
+        "time.steady",
+        "turbulence.k_epsilon_realizable",
+        "viscosity.constant",
+        "wall.stationary_no_slip",
+        "zone.porous_medium"
+      ],
+      "measurements": []
+    },
+    {
+      "demo": 6,
+      "convergence_plan": [
+        {
+          "stage": 0,
+          "mode": "steady",
+          "policy": "joint",
+          "minimum_iterations": 71,
+          "budget": 100,
+          "acceptance_possible": true,
+          "batch_iterations": 10,
+          "span_iterations": 50,
+          "consecutive": 3,
+          "residual_limits": {
+            "continuity": 0.001,
+            "x-velocity": 0.001,
+            "y-velocity": 0.001,
+            "z-velocity": 0.001,
+            "k": 0.001,
+            "omega": 0.001
+          },
+          "targets": [
+            "drop:inlet_1:outlet_1",
+            "drop:inlet_2:outlet_1",
+            "drop:inlet_3:outlet_1"
+          ]
+        }
+      ],
+      "schema": 2,
+      "operation": "build_mesh",
+      "precheck": "N/A",
+      "actions": [
+        "mesh",
+        "qualify",
+        "solve"
+      ],
+      "stage_qualifications": [],
+      "capabilities": [
+        "boundary.pressure_outlet",
+        "boundary.velocity_inlet",
+        "conservation.open_inlet_outlet",
+        "density.constant",
+        "solver.pressure_based",
+        "time.steady",
+        "turbulence.sst_k_omega",
+        "viscosity.constant",
+        "wall.stationary_no_slip"
+      ],
+      "measurements": []
+    },
+    {
+      "demo": 7,
+      "convergence_plan": [
+        {
+          "stage": 0,
+          "mode": "steady",
+          "policy": "joint",
+          "minimum_iterations": 176,
+          "budget": 150,
+          "acceptance_possible": false,
+          "batch_iterations": 25,
+          "span_iterations": 75,
+          "consecutive": 3,
+          "residual_limits": {
+            "continuity": 0.001,
+            "x-velocity": 0.0001,
+            "y-velocity": 0.0001,
+            "z-velocity": 0.0001,
+            "k": 0.001,
+            "epsilon": 0.001
+          },
+          "targets": [
+            "drop:inlet:outlet",
+            "measurement:cd_ahmed"
+          ],
+          "reason": "insufficient_monitor_budget"
+        }
+      ],
+      "schema": 2,
+      "operation": "solve_spec",
+      "precheck": "N/A",
+      "actions": [
+        "solve"
+      ],
+      "stage_qualifications": [],
+      "capabilities": [
+        "boundary.pressure_outlet",
+        "boundary.symmetry",
+        "boundary.velocity_inlet",
+        "conservation.open_inlet_outlet",
+        "density.constant",
+        "entity.selector_group",
+        "measurement.force_coefficient",
+        "solver.pressure_based",
+        "time.steady",
+        "turbulence.k_epsilon_realizable",
+        "viscosity.constant",
+        "wall.moving",
+        "wall.stationary_no_slip"
+      ],
+      "measurements": [
+        "cd_ahmed",
+        "cl_ahmed",
+        "drag_force_n"
+      ]
+    },
+    {
+      "demo": 8,
+      "convergence_plan": [
+        {
+          "stage": 0,
+          "mode": "steady",
+          "policy": "native_only",
+          "acceptance_possible": false,
+          "reason": "missing_monitor"
+        }
+      ],
+      "schema": 2,
+      "operation": "solve_spec",
+      "precheck": "N/A",
+      "actions": [
+        "solve",
+        "qualify"
+      ],
+      "stage_qualifications": [],
+      "capabilities": [
+        "boundary.pressure_far_field",
+        "conservation.far_field_reference",
+        "density.ideal_gas",
+        "entity.selector_group",
+        "measurement.force_coefficient",
+        "solver.pressure_based",
+        "thermal.energy",
+        "time.steady",
+        "turbulence.sst_k_omega",
+        "viscosity.sutherland",
+        "wall.stationary_no_slip"
+      ],
+      "measurements": [
+        "cd_airfoil",
+        "cl_airfoil"
+      ]
+    },
+    {
+      "demo": 9,
+      "convergence_plan": [
+        {
+          "stage": 0,
+          "mode": "steady",
+          "policy": "joint",
+          "minimum_iterations": 71,
+          "budget": 400,
+          "acceptance_possible": true,
+          "batch_iterations": 10,
+          "span_iterations": 50,
+          "consecutive": 3,
+          "residual_limits": {
+            "continuity": 0.001,
+            "x-velocity": 0.001,
+            "y-velocity": 0.001,
+            "z-velocity": 0.001,
+            "k": 0.001,
+            "omega": 0.001,
+            "energy": 1e-06
+          },
+          "targets": [
+            "temperature:outlet"
+          ]
+        },
+        {
+          "stage": 1,
+          "mode": "transient",
+          "policy": "time_steps",
+          "steps": 100,
+          "batch_steps": 1
+        }
+      ],
+      "schema": 2,
+      "operation": "solve_spec",
+      "precheck": "N/A",
+      "actions": [
+        "solve",
+        "qualify"
+      ],
+      "stage_qualifications": [
+        "solve_transient_dual_time",
+        "stage_steady_to_transient"
+      ],
+      "capabilities": [
+        "boundary.pressure_inlet",
+        "boundary.pressure_outlet",
+        "boundary.symmetry",
+        "conservation.open_inlet_outlet",
+        "conservation.transient_storage",
+        "density.ideal_gas",
+        "expression.sinusoidal_bc",
+        "measurement.surface",
+        "solver.density_based",
+        "thermal.energy",
+        "time.multistage_steady_to_transient",
+        "time.steady",
+        "time.transient",
+        "turbulence.sst_k_omega",
+        "viscosity.constant",
+        "wall.stationary_no_slip"
+      ],
+      "measurements": [
+        "outlet_mdot",
+        "outlet_p",
+        "throat_p"
+      ]
+    }
+  ],
+  "transfer": {
+    "independently_held_out": false,
+    "public_matrix": {
+      "scope": "offline_spec",
+      "live_solve": false,
+      "first_attempt": true,
+      "groups": {
+        "0": {
+          "accepted": 3,
+          "correct_rejections": 1,
+          "false_accepts": 0,
+          "errors": 0
+        },
+        "1": {
+          "accepted": 3,
+          "correct_rejections": 1,
+          "false_accepts": 0,
+          "errors": 0
+        },
+        "2": {
+          "accepted": 3,
+          "correct_rejections": 1,
+          "false_accepts": 0,
+          "errors": 0
+        }
+      },
+      "answer_sha256": "8cc231a72d2103831b1880129a894a9e24807ef2c169e9c5087e7d9795db84a5",
+      "passed": true
+    },
+    "public_run": {
+      "code_sha256": "0b5a791cfebf80570931dcc88db29d5da5d7eaca42297177d8b74f9754482a69",
+      "scope": "offline",
+      "live_solve": false,
+      "manifest_sha256": "5a3364070b12965c951ff84226552ff5ec764d4b17b5a009aaad0b5f4672a30c",
+      "first_attempt": true,
+      "results_sha256": "563b779ddad32c8c92ff2ca946bec95f76f6f3102760cd16e8482604315f9259"
+    },
+    "initial_external": {
+      "code_sha256": "de32b3c2dfb13621da16ad29fe9d19359e05db4043a9c51502b4944e95698cac",
+      "scope": "offline",
+      "live_solve": false,
+      "manifest_sha256": "ef3ac9eb7ef22535b14a7b2747d8e2710e29d80b2e1a91c4223c70c9eecc280d",
+      "first_attempt": true,
+      "results_sha256": "cbbbea722418cb0030d9ff972f8d8cb10b24d221a00302a5aaeec7c81c189f02",
+      "files": 48,
+      "outcomes": {
+        "unknown": 47,
+        "fields_valid": 1
+      },
+      "elapsed_s": 67.22
+    },
+    "external_retest": {
+      "code_sha256": "0b5a791cfebf80570931dcc88db29d5da5d7eaca42297177d8b74f9754482a69",
+      "scope": "offline",
+      "live_solve": false,
+      "manifest_sha256": "ef3ac9eb7ef22535b14a7b2747d8e2710e29d80b2e1a91c4223c70c9eecc280d",
+      "first_attempt": false,
+      "retest_of": "725d50ff67d679ae9b84f198abe1fcc0b2b0af6b8a16238efa594c5569c07328",
+      "results_sha256": "e1e8a43fd9cca2cbd5ea103b662677f1719548d5c62e51ebc62464ed72dd0786",
+      "files": 48,
+      "outcomes": {
+        "fields_valid": 34,
+        "partial": 14
+      },
+      "elapsed_s": 44.14,
+      "distinct_inputs": 39,
+      "distinct_outcomes": {
+        "fields_valid": 25,
+        "partial": 14
+      },
+      "dimensions": {
+        "2": 33,
+        "3": 15
+      },
+      "unverified_fields": {
+        "SV_T": 14
+      }
+    },
+    "repeated_external_outcomes_match": true,
+    "parser_sha256": "8b0b3751f61e375746ee0fb6149c7df086ed0337efb0513109f37d5764272ee9"
+  },
+  "prior_cohort": {
+    "count": 28,
+    "overall": {
+      "UNKNOWN": 14,
+      "EVIDENCE-COMPLETE": 11,
+      "FAIL": 3
+    },
+    "flux": {
+      "EVIDENCE-COMPLETE": 23,
+      "UNKNOWN": 2,
+      "FAIL": 3
+    },
+    "non_complete_reasons": {
+      "no_monitored_convergence": 12,
+      "latest_solve_has_no_verified_final": 2,
+      "surface_integral_mismatch": 1,
+      "transient_step_imbalance": 2
+    }
+  },
+  "prior_verdict_changes": [],
+  "fixed_public_representatives": [
+    {
+      "demo": 1,
+      "run": "demo/.runs/pyfluent-live/pyfluent-01-mixing-elbow/runs/pyfluent-807235a060a9",
+      "verdict": "EVIDENCE-COMPLETE"
+    },
+    {
+      "demo": 2,
+      "run": "demo/.runs/pyfluent-live/p3-02-cht-official-l3/runs/cht-official-l3-01",
+      "verdict": "UNKNOWN"
+    },
+    {
+      "demo": 3,
+      "run": "demo/.runs/pyfluent-live/pyfluent-03-static-mixer-base-dp200/runs/pyfluent-ebb4450ef2e9",
+      "verdict": "EVIDENCE-COMPLETE"
+    },
+    {
+      "demo": 4,
+      "run": "demo/.runs/pyfluent-live/p3-04-gascomb-live/runs/p3-gascomb-02",
+      "verdict": "EVIDENCE-COMPLETE"
+    },
+    {
+      "demo": 5,
+      "run": "demo/.runs/pyfluent-live/p3-05-cat-official-l3/runs/cat-official-l3-02",
+      "verdict": "UNKNOWN"
+    },
+    {
+      "demo": 6,
+      "run": "demo/.runs/pyfluent-live/p3-06-exhaust-ftm-l2/runs/p3-ftm-l2-02",
+      "verdict": "UNKNOWN"
+    },
+    {
+      "demo": 7,
+      "run": "demo/.runs/wave1-live/pyfluent-07-ahmed-body-solve-v2/runs/ahmed-l3-solve-sp0",
+      "verdict": "UNKNOWN"
+    },
+    {
+      "demo": 8,
+      "run": "demo/.runs/wave2-live/wave2-naca0012-pbns-sst/runs/pbns-sst-sp0",
+      "verdict": "UNKNOWN"
+    },
+    {
+      "demo": 9,
+      "run": "demo/.runs/w3-live/pyfluent-09-nozzle-coupled-reference/runs/w3-coupled-09",
+      "verdict": "EVIDENCE-COMPLETE"
+    }
+  ],
+  "all_demo_runs": {
+    "count": 89,
+    "overall": {
+      "EVIDENCE-COMPLETE": 26,
+      "UNKNOWN": 59,
+      "FAIL": 3,
+      "BLOCKED": 1
+    },
+    "flux": {
+      "EVIDENCE-COMPLETE": 40,
+      "UNKNOWN": 34,
+      "not_checked": 12,
+      "FAIL": 3
+    },
+    "non_complete_reasons": {
+      "no_committed_solve": 31,
+      "no_monitored_convergence": 14,
+      "no_solve_schedule": 8,
+      "latest_solve_has_no_verified_final": 3,
+      "unanchored_spec": 3,
+      "transient_step_imbalance": 2,
+      "surface_integral_mismatch": 1,
+      "unresolved_or_halted": 1
+    }
+  },
+  "replays": [
+    {
+      "run": "demo/.runs/p0-4tvbtbrw/planar-drag/runs/benchmark-741df6a564cd43e79998fb8fb3f8730c",
+      "verdict": "EVIDENCE-COMPLETE",
+      "flux": "EVIDENCE-COMPLETE",
+      "reason": null,
+      "physical_sha256": "afec088d9d5538709b5b5eb19825301c53c827447c60613cda8db35d8b1bc2b0",
+      "snapshot_sha256": "85a3d751f70da54c027f7af8d6ac9cbbda4de65e0ccd83816c91bf15fd8fa6a8",
+      "stages": [
+        {
+          "stop": "converged",
+          "completed": 72,
+          "convergence": "EVIDENCE-COMPLETE",
+          "last_checks": {
+            "residual_failures": {},
+            "balance_failures": {},
+            "span_iterations": 52,
+            "consecutive": 3,
+            "stability": {},
+            "reasons": [
+              "all_checks_passed"
+            ]
+          }
+        }
+      ],
+      "reload_receipt_sha256": "cba0967dfa5e527d5be009e7310ffeab2b965ed8ed1fdc1656a4a8961120e8b8"
+    },
+    {
+      "run": "demo/.runs/p0-4tvbtbrw/planar-quad/runs/benchmark-52d10de183944ea4b3e3b8b7920d017c",
+      "verdict": "EVIDENCE-COMPLETE",
+      "flux": "EVIDENCE-COMPLETE",
+      "reason": null,
+      "physical_sha256": "aa0555a0d8a69a61e992caa4d62dab94d0af79685792a2cd28b6e5f32e890678",
+      "snapshot_sha256": "08664c1e541ebdd75d92b32db0b959912c9aee840117ff897a243ce627ecbd56",
+      "stages": [
+        {
+          "stop": "converged",
+          "completed": 60,
+          "convergence": "EVIDENCE-COMPLETE",
+          "last_checks": {
+            "residual_failures": {},
+            "balance_failures": {},
+            "span_iterations": 50,
+            "consecutive": 3,
+            "stability": {},
+            "reasons": [
+              "all_checks_passed"
+            ]
+          }
+        }
+      ],
+      "reload_receipt_sha256": "58946e63574545df2b91b795edeef811265d8ae092f126c6e391bc5eebd3c916"
+    },
+    {
+      "run": "demo/.runs/p0-4tvbtbrw/planar-tri/runs/benchmark-03a11d113a064a6a9abd330901b00a0f",
+      "verdict": "EVIDENCE-COMPLETE",
+      "flux": "EVIDENCE-COMPLETE",
+      "reason": null,
+      "physical_sha256": "b168d4def69bcfcb260afe0d32e6eaf0d7f843a0c27fe89adb19066e2e517d68",
+      "snapshot_sha256": "aaba98e48b30f281cb8bf80ff9d989b4b10e2e4c833a70b4f2d37f097e318129",
+      "stages": [
+        {
+          "stop": "converged",
+          "completed": 66,
+          "convergence": "EVIDENCE-COMPLETE",
+          "last_checks": {
+            "residual_failures": {},
+            "balance_failures": {},
+            "span_iterations": 50,
+            "consecutive": 3,
+            "stability": {},
+            "reasons": [
+              "all_checks_passed"
+            ]
+          }
+        }
+      ],
+      "reload_receipt_sha256": "69e17d22b2c8ad8212b136b4099efb0856a7363065a6700427c3a4b3a767bd83"
+    },
+    {
+      "run": "demo/.runs/p0p1-live/p0-scale-volume/runs/p0-sp0-01",
+      "verdict": "EVIDENCE-COMPLETE",
+      "flux": "EVIDENCE-COMPLETE",
+      "reason": null,
+      "physical_sha256": "40c12d21a6f07aaec0dd0788cdb78e53b7c9e57d883a136f4808069c1c98fb8c",
+      "snapshot_sha256": "07076b5e7e47f1502ec360c95d78706ea700ef1c90228d84641715f29ae0e5e8",
+      "stages": [
+        {
+          "stop": "converged",
+          "completed": 360,
+          "convergence": "EVIDENCE-COMPLETE",
+          "last_checks": {
+            "residual_failures": {},
+            "balance_failures": {},
+            "span_iterations": 60,
+            "consecutive": 3,
+            "stability": {},
+            "reasons": [
+              "all_checks_passed"
+            ]
+          }
+        }
+      ],
+      "reload_receipt_sha256": "d4a4fb752b2285e36fced6460e55978cbe23a402b2744e46a3464834a0ace158"
+    },
+    {
+      "run": "demo/.runs/p0p1-live/p1-monitor-07-01/runs/p1-sp0-07-01",
+      "verdict": "UNKNOWN",
+      "flux": "UNKNOWN",
+      "reason": "no_committed_solve",
+      "physical_sha256": "997b88a4b2d2c900915800168dd93a3b84787628ec1c41c1ef164ddcfc6d8d32",
+      "snapshot_sha256": "160323f53ae744d7b638f641ff6a62f29eef875f42b238b54bef1d919e54a140",
+      "stages": []
+    },
+    {
+      "run": "demo/.runs/p0p1-live/p1-monitor-08-01/runs/p1-sp0-08-01",
+      "verdict": "UNKNOWN",
+      "flux": "EVIDENCE-COMPLETE",
+      "reason": "no_monitored_convergence",
+      "physical_sha256": "98c1c7dbbef3b6f3278c1acd0280e67f274f7cdb7d032230913b7ad73b1f0dcb",
+      "snapshot_sha256": "7b01f7e5567f8d4e454b515008b75fb5f3cf251c62ce009bd388f08ec82489f2",
+      "stages": [
+        {
+          "stop": "iteration_limit",
+          "completed": 300,
+          "convergence": "UNKNOWN",
+          "limiter": "iteration_limit",
+          "last_checks": {
+            "residual_failures": {},
+            "balance_failures": {},
+            "span_iterations": 50,
+            "consecutive": 0,
+            "stability": {
+              "mass_flow:farfield": {
+                "drift": 5.0087447549529455e-06,
+                "range": 4.346280061184876e-06,
+                "tolerance": 1.0044719034744862e-06,
+                "stable": false
+              },
+              "target:farfield_temperature": {
+                "drift": 7.236150167955202e-08,
+                "range": 5.578840500675142e-08,
+                "tolerance": 0.01,
+                "stable": true
+              },
+              "target:measurement:cd_airfoil": {
+                "drift": 1.9883713194002173e-07,
+                "range": 4.4647696726199393e-07,
+                "tolerance": 0.00012478156114142496,
+                "stable": true
+              },
+              "target:measurement:cl_airfoil": {
+                "drift": 1.4122526342807973e-06,
+                "range": 1.5105891758016021e-06,
+                "tolerance": 0.0003551293709234343,
+                "stable": true
+              }
+            },
+            "reasons": [
+              "unstable_observables"
+            ]
+          }
+        }
+      ],
+      "reload_receipt_sha256": "530c3d12feff0ae2917acb14275af90790724a2da13658b3320dfefaee255a60"
+    },
+    {
+      "run": "demo/.runs/p0p1-live/p1-monitor-08-02/runs/p1-sp0-08-02",
+      "verdict": "UNKNOWN",
+      "flux": "EVIDENCE-COMPLETE",
+      "reason": "no_monitored_convergence",
+      "physical_sha256": "272ae5e33f836c96e81a06ddef513ddb92116c7871da11764665ef01667f8c83",
+      "snapshot_sha256": "6f1e1842c4d00cab26293fea1353f1b0f6fe39aa0c99ea1d9a1b63ffe7e80d35",
+      "stages": [
+        {
+          "stop": "iteration_limit",
+          "completed": 600,
+          "convergence": "UNKNOWN",
+          "limiter": "iteration_limit",
+          "last_checks": {
+            "residual_failures": {},
+            "balance_failures": {},
+            "span_iterations": 50,
+            "consecutive": 0,
+            "stability": {
+              "mass_flow:farfield": {
+                "drift": 4.426000451770073e-06,
+                "range": 2.2482732488171567e-05,
+                "tolerance": 1.0039405384579064e-06,
+                "stable": false
+              }
+            },
+            "reasons": [
+              "unstable_observables"
+            ]
+          }
+        }
+      ],
+      "reload_receipt_sha256": "3f52293d76a683ca1cef16833dd0ccb1190d706673d690e577682b2112b78fc9"
+    },
+    {
+      "run": "demo/.runs/p1-lid-r665myiy/p1-lid-driven/runs/benchmark-6b88892bf7544860a6830244a1b1e992",
+      "verdict": "EVIDENCE-COMPLETE",
+      "flux": "EVIDENCE-COMPLETE",
+      "reason": null,
+      "physical_sha256": "6d7f13bfe9ae45d76f864fe11e7d8d62788cc3b59faec8be2f37548dd85bc4b1",
+      "snapshot_sha256": "4d187d69cb25f94a54b90bd4bcded876fdc8e1f910d26ef7c7ae6f32c5f08b1c",
+      "stages": [
+        {
+          "stop": "converged",
+          "completed": 341,
+          "convergence": "EVIDENCE-COMPLETE",
+          "last_checks": {
+            "residual_failures": {},
+            "balance_failures": {},
+            "span_iterations": 51,
+            "consecutive": 3,
+            "stability": {},
+            "reasons": [
+              "all_checks_passed"
+            ]
+          }
+        }
+      ],
+      "reload_receipt_sha256": "5a4773ec6e5b1c795ab691031c0f921045ed26ad4a38285655d39824ecf291d7"
+    },
+    {
+      "run": "demo/.runs/p1-qual-6eyqgsfx/p1-stack-coarse/runs/benchmark-555dfd20b28746248fa8d4508d722e0d",
+      "verdict": "EVIDENCE-COMPLETE",
+      "flux": "EVIDENCE-COMPLETE",
+      "reason": null,
+      "physical_sha256": "950e82b717bcb20b2c7cfe070af47f350e25a9bd03bf363b824a919d923e2aea",
+      "snapshot_sha256": "89f373746a6e07d99467f1cc6c5a971f04908359083bf208c5d96bf899e89d4f",
+      "stages": [
+        {
+          "stop": "converged",
+          "completed": 42,
+          "convergence": "EVIDENCE-COMPLETE",
+          "last_checks": {
+            "residual_failures": {},
+            "balance_failures": {},
+            "span_iterations": 32,
+            "consecutive": 3,
+            "stability": {},
+            "reasons": [
+              "all_checks_passed"
+            ]
+          }
+        },
+        {
+          "stop": "converged",
+          "completed": 33,
+          "convergence": "EVIDENCE-COMPLETE",
+          "last_checks": {
+            "residual_failures": {},
+            "balance_failures": {},
+            "span_iterations": 30,
+            "consecutive": 3,
+            "stability": {},
+            "reasons": [
+              "all_checks_passed"
+            ]
+          }
+        }
+      ],
+      "reload_receipt_sha256": "52e0df910f86a6d83672e547c0c371e6379be15640d34c2e359a44139b5d33ce"
+    },
+    {
+      "run": "demo/.runs/p1-qual-6eyqgsfx/p1-stack-fine/runs/benchmark-0909cc8913814152bb6f49da107aa685",
+      "verdict": "EVIDENCE-COMPLETE",
+      "flux": "EVIDENCE-COMPLETE",
+      "reason": null,
+      "physical_sha256": "950e82b717bcb20b2c7cfe070af47f350e25a9bd03bf363b824a919d923e2aea",
+      "snapshot_sha256": "414a1963fecb2e2c21d8c3e1782227a2111ff88899efb11f81df9082139f5562",
+      "stages": [
+        {
+          "stop": "converged",
+          "completed": 48,
+          "convergence": "EVIDENCE-COMPLETE",
+          "last_checks": {
+            "residual_failures": {},
+            "balance_failures": {},
+            "span_iterations": 30,
+            "consecutive": 3,
+            "stability": {},
+            "reasons": [
+              "all_checks_passed"
+            ]
+          }
+        },
+        {
+          "stop": "converged",
+          "completed": 33,
+          "convergence": "EVIDENCE-COMPLETE",
+          "last_checks": {
+            "residual_failures": {},
+            "balance_failures": {},
+            "span_iterations": 30,
+            "consecutive": 3,
+            "stability": {},
+            "reasons": [
+              "all_checks_passed"
+            ]
+          }
+        }
+      ],
+      "reload_receipt_sha256": "c8dab98cee193857e9bec8dc12ff86d6f2950cb401bfda8187de5f32b4ed605a"
+    },
+    {
+      "run": "demo/.runs/p1-qual-6eyqgsfx/p1-stack-medium/runs/benchmark-940fed6b24574b76b3a18b68fe95bfba",
+      "verdict": "EVIDENCE-COMPLETE",
+      "flux": "EVIDENCE-COMPLETE",
+      "reason": null,
+      "physical_sha256": "950e82b717bcb20b2c7cfe070af47f350e25a9bd03bf363b824a919d923e2aea",
+      "snapshot_sha256": "8560784c0daaf1e8ba7698d32a792ff4174c48c3cf4d5aee1a704c69d690034c",
+      "stages": [
+        {
+          "stop": "converged",
+          "completed": 42,
+          "convergence": "EVIDENCE-COMPLETE",
+          "last_checks": {
+            "residual_failures": {},
+            "balance_failures": {},
+            "span_iterations": 32,
+            "consecutive": 3,
+            "stability": {},
+            "reasons": [
+              "all_checks_passed"
+            ]
+          }
+        },
+        {
+          "stop": "converged",
+          "completed": 33,
+          "convergence": "EVIDENCE-COMPLETE",
+          "last_checks": {
+            "residual_failures": {},
+            "balance_failures": {},
+            "span_iterations": 30,
+            "consecutive": 3,
+            "stability": {},
+            "reasons": [
+              "all_checks_passed"
+            ]
+          }
+        }
+      ],
+      "reload_receipt_sha256": "816f89e4ec97a6b086d879b60109aa93213c559392c8c65014fde02cebfef5ee"
+    },
+    {
+      "run": "demo/.runs/p4-bd120e5/previews/p4-heat-default/01-laminar-channel-exact/runs/p4-heat-default",
+      "verdict": "UNKNOWN",
+      "flux": "UNKNOWN",
+      "reason": "no_committed_solve",
+      "physical_sha256": "823a303a8cc740dc7b174a1b8cd8d52347e44a8806fda7c7a778ef69bd4eb050",
+      "snapshot_sha256": "833816020f279d400d3f35917e99744be02b0a43a3375aba96afd580cd9c69f1",
+      "stages": []
+    },
+    {
+      "run": "demo/.runs/p4-bd120e5/previews/p4-heat-ref/01-laminar-channel-exact/runs/p4-heat-ref",
+      "verdict": "UNKNOWN",
+      "flux": "UNKNOWN",
+      "reason": "no_committed_solve",
+      "physical_sha256": "73923bf641ad3ca824a8c2bed279377e0ca7e12fe35308b3c6916b794f482152",
+      "snapshot_sha256": "45d2b81e7988f825a8a8f3589a761c6791903356a14d890694fd3597e623b31d",
+      "stages": []
+    },
+    {
+      "run": "demo/.runs/p4-bd120e5/previews/p4-iso-default/01-laminar-channel-exact/runs/p4-iso-default",
+      "verdict": "UNKNOWN",
+      "flux": "UNKNOWN",
+      "reason": "no_committed_solve",
+      "physical_sha256": "8dd29181c4085be89296e7a73907986c1c9045843f427a59e8d1d9ed21323c9a",
+      "snapshot_sha256": "4ee840fa3f513ea5399f2c78fc024839d5c32d5625107b442a1d32eb3cdd345d",
+      "stages": []
+    },
+    {
+      "run": "demo/.runs/p4-bd120e5/previews/p4-iso-ref/01-laminar-channel-exact/runs/p4-iso-ref",
+      "verdict": "UNKNOWN",
+      "flux": "UNKNOWN",
+      "reason": "no_committed_solve",
+      "physical_sha256": "4fda0f1a07734dad6ca2b198b5eb8470542c98c090a07cded254d6d218038c52",
+      "snapshot_sha256": "99dbe12981f6295676a0703ab52960d57779e4cb5976430c5b2245871813bdb6",
+      "stages": []
+    },
+    {
+      "run": "demo/.runs/p4-bd120e5/previews/p4-mix-default-v2/02-mixing-elbow-species/runs/p4-mix-default-v2",
+      "verdict": "UNKNOWN",
+      "flux": "UNKNOWN",
+      "reason": "no_committed_solve",
+      "physical_sha256": "56b52aa8a331f8788f0b66d64e8d1dc0edc43acdfae4ce9ed565841a584c7c36",
+      "snapshot_sha256": "5be0d8df19577cc28be42ce86c751a28ea183863425e7b75cba26e1675ef80ff",
+      "stages": []
+    },
+    {
+      "run": "demo/.runs/p4-bd120e5/previews/p4-mix-default/02-mixing-elbow-species/runs/p4-mix-default",
+      "verdict": "UNKNOWN",
+      "flux": "UNKNOWN",
+      "reason": "no_committed_solve",
+      "physical_sha256": "df2885a76cabaa6515954d03e6724d70efaced961647fa1c326ff9d9dc2442ca",
+      "snapshot_sha256": "01b25797e27e5023fa5abb5b685ba0499f4ddd7636f19acd40e74fcdddcd29e9",
+      "stages": []
+    },
+    {
+      "run": "demo/.runs/p4-bd120e5/previews/p4-mix-ref-v2/02-mixing-elbow-species/runs/p4-mix-ref-v2",
+      "verdict": "UNKNOWN",
+      "flux": "UNKNOWN",
+      "reason": "no_committed_solve",
+      "physical_sha256": "9bb2c1f44f938b409e4f95eb48322b37e73e1a5d945aeb5616769cba4c815d8d",
+      "snapshot_sha256": "efbda5e780a6ecef847724ed992608cb1624f088eac1726bcb2bafc339dbcd79",
+      "stages": []
+    },
+    {
+      "run": "demo/.runs/p4-bd120e5/previews/p4-mix-ref/02-mixing-elbow-species/runs/p4-mix-ref",
+      "verdict": "UNKNOWN",
+      "flux": "UNKNOWN",
+      "reason": "no_committed_solve",
+      "physical_sha256": "f10119a02ef4b259f28a5d5e9f2d9351a53620f4d703a8c3a24ad714954f12cd",
+      "snapshot_sha256": "4cf9529ce8301d3d249729a07da7b6703bb3d7f3c72069a243c610fe8dc69dcd",
+      "stages": []
+    },
+    {
+      "run": "demo/.runs/pyfluent-live/p3-02-cht-official-l2/runs/cht-official-l2-01",
+      "verdict": "UNKNOWN",
+      "reason": "no_solve_schedule"
+    },
+    {
+      "run": "demo/.runs/pyfluent-live/p3-02-cht-official-l3/runs/cht-official-l3-01",
+      "verdict": "UNKNOWN",
+      "flux": "EVIDENCE-COMPLETE",
+      "reason": "no_monitored_convergence",
+      "physical_sha256": "2f9c45e762e31b364b40b29a36106c2915f40071cc10377bbc603e289d100999",
+      "snapshot_sha256": "34581f94aba5c3b22bb8352d0ed956e843f88e36b019fb39afd721411ef21f99",
+      "stages": [
+        {
+          "stop": "iteration_limit",
+          "completed": 250,
+          "convergence": "UNKNOWN",
+          "limiter": "iteration_limit",
+          "last_checks": {
+            "residual_failures": {},
+            "balance_failures": {},
+            "span_iterations": 150,
+            "consecutive": 1,
+            "stability": {},
+            "reasons": [
+              "collecting_consecutive"
+            ]
+          }
+        }
+      ],
+      "reload_receipt_sha256": "839cace2414bed557f43caec5d82b57ec394672881ccffb8ccc984f160d33540"
+    },
+    {
+      "run": "demo/.runs/pyfluent-live/p3-04-gascomb-live/runs/p3-gascomb-01",
+      "verdict": "UNKNOWN",
+      "flux": "UNKNOWN",
+      "reason": "latest_solve_has_no_verified_final",
+      "physical_sha256": "2a50b71f1c8984ad9771881a108a7b882f5ad9ec23eb37b5d1d341c2b45fd87b",
+      "snapshot_sha256": "9f0d239bfcb7cbfc12e6f69e8073b837d41b04eb80e89e3856202569655b9110",
+      "stages": [],
+      "reload_receipt_sha256": "b162324ace6207d71f95d1b9b6b1c79d64211e4575babeead9d4d95752a6460c"
+    },
+    {
+      "run": "demo/.runs/pyfluent-live/p3-04-gascomb-live/runs/p3-gascomb-02",
+      "verdict": "EVIDENCE-COMPLETE",
+      "flux": "EVIDENCE-COMPLETE",
+      "reason": null,
+      "physical_sha256": "681c31e6a9c7324d5330f797f09686d062cf14c771e8ce300c63ea54c1e0b57a",
+      "snapshot_sha256": "f021e3660d851f35fa55f9f82a70f59b030d6475d570e402af4c4f464d4b68e1",
+      "stages": [
+        {
+          "stop": "converged",
+          "completed": 340,
+          "convergence": "EVIDENCE-COMPLETE",
+          "last_checks": {
+            "residual_failures": {},
+            "balance_failures": {},
+            "span_iterations": 60,
+            "consecutive": 3,
+            "stability": {},
+            "reasons": [
+              "all_checks_passed"
+            ]
+          }
+        }
+      ],
+      "reload_receipt_sha256": "12e2dad56a827a7da48b905731ee4546842ae17a90848baf4e71f4e7e6c28675"
+    },
+    {
+      "run": "demo/.runs/pyfluent-live/p3-05-cat-official-l3/runs/cat-official-l3-01",
+      "verdict": "UNKNOWN",
+      "flux": "UNKNOWN",
+      "reason": "latest_solve_has_no_verified_final",
+      "physical_sha256": "b828bca2eaf51dcd0db4ed404868049b18f93842b1e64d06d96ddfc1f2fd5e98",
+      "snapshot_sha256": "6208deed9219aad6968fb9fccea6365c3ae89bce9bdce311d7a3b7850e42ca57",
+      "stages": []
+    },
+    {
+      "run": "demo/.runs/pyfluent-live/p3-05-cat-official-l3/runs/cat-official-l3-02",
+      "verdict": "UNKNOWN",
+      "flux": "EVIDENCE-COMPLETE",
+      "reason": "no_monitored_convergence",
+      "physical_sha256": "27cc46f078ffa9dd0b93c20889d7a717a03b0d366c7e6c1325cb05456d15804e",
+      "snapshot_sha256": "dc6d2661b2f533583bdf5b7928e526095cbad9e2856b63a57cad18a296a95057",
+      "stages": [
+        {
+          "stop": "iteration_limit",
+          "completed": 150,
+          "convergence": "UNKNOWN",
+          "limiter": "iteration_limit",
+          "last_checks": {
+            "residual_failures": {
+              "continuity": {
+                "value": 0.0055386,
+                "limit": 0.001
+              },
+              "k": {
+                "value": 0.003889,
+                "limit": 0.001
+              },
+              "epsilon": {
+                "value": 0.0069694,
+                "limit": 0.001
+              }
+            },
+            "balance_failures": {},
+            "span_iterations": 100,
+            "consecutive": 0,
+            "reasons": [
+              "residuals",
+              "collecting_window"
+            ]
+          }
+        }
+      ],
+      "reload_receipt_sha256": "bc83dc4462263cab004a99a1b600934f4a77d96650e932e4224be110e1e648b9"
+    },
+    {
+      "run": "demo/.runs/pyfluent-live/p3-06-exhaust-ftm-l2/runs/p3-ftm-l2-01",
+      "verdict": "UNKNOWN",
+      "flux": "UNKNOWN",
+      "reason": "no_committed_solve",
+      "physical_sha256": "992a722f7f9933af76a0ee2848c47d92af418ce3619aaeb1dbcbc7366c88fa7b",
+      "snapshot_sha256": "177871e3ed5452448f63ae2ea7511f52e42cb14f87317b36aea4d19bab2130b6",
+      "stages": []
+    },
+    {
+      "run": "demo/.runs/pyfluent-live/p3-06-exhaust-ftm-l2/runs/p3-ftm-l2-02",
+      "verdict": "UNKNOWN",
+      "flux": "EVIDENCE-COMPLETE",
+      "reason": "no_monitored_convergence",
+      "physical_sha256": "992a722f7f9933af76a0ee2848c47d92af418ce3619aaeb1dbcbc7366c88fa7b",
+      "snapshot_sha256": "12af11c34165dd3bd82300110994898870a88827a3ef6aca055df679a353ab21",
+      "stages": [
+        {
+          "stop": "iteration_limit",
+          "completed": 100,
+          "convergence": "UNKNOWN",
+          "limiter": "iteration_limit",
+          "last_checks": {
+            "residual_failures": {
+              "continuity": {
+                "value": 0.10583,
+                "limit": 0.001
+              },
+              "k": {
+                "value": 0.0025657,
+                "limit": 0.001
+              },
+              "omega": {
+                "value": 0.0015002,
+                "limit": 0.001
+              }
+            },
+            "balance_failures": {},
+            "span_iterations": 50,
+            "consecutive": 0,
+            "stability": {
+              "target:drop:inlet_1:outlet_1": {
+                "drift": 0.28985620871766393,
+                "range": 0.11729023680436867,
+                "tolerance": 0.013857764109526039,
+                "stable": false
+              },
+              "target:drop:inlet_2:outlet_1": {
+                "drift": 0.29397214239875247,
+                "range": 0.11090167254497985,
+                "tolerance": 0.013852889294002992,
+                "stable": false
+              },
+              "target:drop:inlet_3:outlet_1": {
+                "drift": 0.2973934189147496,
+                "range": 0.11662519292801932,
+                "tolerance": 0.013857213757396418,
+                "stable": false
+              }
+            },
+            "reasons": [
+              "residuals",
+              "unstable_observables"
+            ]
+          }
+        }
+      ],
+      "reload_receipt_sha256": "290b8729aee8ff83719762c45dbd7ac9598cbb0405b2c6bafba1e896e2225308"
+    },
+    {
+      "run": "demo/.runs/pyfluent-live/phase3-03-study/runs/static-mixer-dp-base_dp-3f7444773283",
+      "verdict": "UNKNOWN",
+      "flux": "EVIDENCE-COMPLETE",
+      "reason": "no_monitored_convergence",
+      "physical_sha256": "090b8919cc8b15ad5e94c7ccfee3805c43a9c8a3e3fd52af0ce1adc7ed72c0f5",
+      "snapshot_sha256": "623dc698003c1d56e965c008ce24479836b2a4a93a74e4bfce541b5316578c7d",
+      "stages": [
+        {
+          "stop": "iteration_limit",
+          "completed": 80,
+          "convergence": "UNKNOWN",
+          "limiter": "iteration_limit",
+          "last_checks": {
+            "residual_failures": {
+              "continuity": {
+                "value": 0.0040992,
+                "limit": 0.001
+              }
+            },
+            "balance_failures": {},
+            "span_iterations": 30,
+            "consecutive": 0,
+            "stability": {},
+            "reasons": [
+              "residuals"
+            ]
+          }
+        }
+      ],
+      "reload_receipt_sha256": "e476edc8c717d9c112a8ff7a9e1c2624b9d856583a051f3402fdee6bc915f41e"
+    },
+    {
+      "run": "demo/.runs/pyfluent-live/phase3-03-study/runs/static-mixer-dp-dp1_hot-5837c4e238f0",
+      "verdict": "UNKNOWN",
+      "flux": "EVIDENCE-COMPLETE",
+      "reason": "no_monitored_convergence",
+      "physical_sha256": "54a42d52787ba2c5cf28b4641977213281ea544f0912e7c7aa10f59f064d749f",
+      "snapshot_sha256": "7c5d0b48913dd82e1d63e14e68378e30c785194d8f3e2356b0798bb07c60ba7c",
+      "stages": [
+        {
+          "stop": "iteration_limit",
+          "completed": 80,
+          "convergence": "UNKNOWN",
+          "limiter": "iteration_limit",
+          "last_checks": {
+            "residual_failures": {
+              "continuity": {
+                "value": 0.0094606,
+                "limit": 0.001
+              },
+              "energy": {
+                "value": 5.3465e-06,
+                "limit": 1e-06
+              }
+            },
+            "balance_failures": {},
+            "span_iterations": 30,
+            "consecutive": 0,
+            "stability": {},
+            "reasons": [
+              "residuals"
+            ]
+          }
+        }
+      ],
+      "reload_receipt_sha256": "03a591cb4a0ae2cf6c8e2b30ff0648ae99776ff8167d9d16d26a383ecd3973f1"
+    },
+    {
+      "run": "demo/.runs/pyfluent-live/phase3-03-study/runs/static-mixer-dp",
+      "verdict": "UNKNOWN",
+      "flux": "UNKNOWN",
+      "reason": "no_committed_solve",
+      "physical_sha256": "090b8919cc8b15ad5e94c7ccfee3805c43a9c8a3e3fd52af0ce1adc7ed72c0f5",
+      "snapshot_sha256": "b91ab099a5a5bc7a74ba7e97cb0339af80e268475f587e4fecaba24ff35795b2",
+      "stages": []
+    },
+    {
+      "run": "demo/.runs/pyfluent-live/phase3-05-cat-cad-l2/runs/cat-cad-l2-01",
+      "verdict": "UNKNOWN",
+      "reason": "no_solve_schedule"
+    },
+    {
+      "run": "demo/.runs/pyfluent-live/phase3-05-cat-cad-l2/runs/cat-cad-l2-02",
+      "verdict": "UNKNOWN",
+      "reason": "no_solve_schedule"
+    },
+    {
+      "run": "demo/.runs/pyfluent-live/phase3-continue-06-v2/runs/continue-20261225t120512z",
+      "verdict": "UNKNOWN",
+      "flux": "EVIDENCE-COMPLETE",
+      "reason": "no_monitored_convergence",
+      "physical_sha256": "51c7812650048e84e264afffa0a8b5d286c2641585e8033163ede2992e996c2d",
+      "snapshot_sha256": "b584b3e01d5c8dfa2fcc4c32fcee9f3876c395125a9a2f1fc0762533afdb8aed",
+      "stages": [
+        {
+          "stop": "iteration_limit",
+          "completed": 50,
+          "convergence": "UNKNOWN",
+          "limiter": "iteration_limit",
+          "last_checks": {
+            "residual_failures": {
+              "continuity": {
+                "value": 0.078571,
+                "limit": 0.001
+              },
+              "k": {
+                "value": 0.0015303,
+                "limit": 0.001
+              }
+            },
+            "balance_failures": {},
+            "span_iterations": 40,
+            "consecutive": 0,
+            "reasons": [
+              "residuals",
+              "collecting_window"
+            ]
+          }
+        }
+      ],
+      "reload_receipt_sha256": "811877d17b7343abeb0623c5e44bcf3f8b5656331c7f50ea6ebbb0163380ab7c"
+    },
+    {
+      "run": "demo/.runs/pyfluent-live/phase3-continue-06/runs/continue-20261225t113616z",
+      "verdict": "UNKNOWN",
+      "flux": "UNKNOWN",
+      "reason": "no_committed_solve",
+      "physical_sha256": "51c7812650048e84e264afffa0a8b5d286c2641585e8033163ede2992e996c2d",
+      "snapshot_sha256": "c10fa8bf9e87ecda36003665eaef967a481a96bd390dbd8cd4c5c9034029f45f",
+      "stages": []
+    },
+    {
+      "run": "demo/.runs/pyfluent-live/pyfluent-01-mixing-elbow/runs/pyfluent-0f2c40c73b96",
+      "verdict": "UNKNOWN",
+      "flux": "UNKNOWN",
+      "reason": "no_committed_solve",
+      "physical_sha256": "687162c23929c291c231dadf6e4c7f9318cbeefc31bde4c9a8e950577b7564ad",
+      "snapshot_sha256": "84e599120abd1dcb828d2ea9828ab64281e7febbcd961bb582ebbfae7613d44f",
+      "stages": []
+    },
+    {
+      "run": "demo/.runs/pyfluent-live/pyfluent-01-mixing-elbow/runs/pyfluent-807235a060a9",
+      "verdict": "EVIDENCE-COMPLETE",
+      "flux": "EVIDENCE-COMPLETE",
+      "reason": null,
+      "physical_sha256": "687162c23929c291c231dadf6e4c7f9318cbeefc31bde4c9a8e950577b7564ad",
+      "snapshot_sha256": "b88d5a288fb72aa616bdcb70fcf78f10fe85c5b3b53768b25234f8e81f74f489",
+      "stages": [
+        {
+          "stop": "converged",
+          "completed": 120,
+          "convergence": "EVIDENCE-COMPLETE",
+          "last_checks": {
+            "residual_failures": {},
+            "balance_failures": {},
+            "span_iterations": 50,
+            "consecutive": 3,
+            "stability": {},
+            "reasons": [
+              "all_checks_passed"
+            ]
+          }
+        }
+      ],
+      "reload_receipt_sha256": "aca23f190afbeabca5ce88273d27e3d890fd6986ac8a17e4465170e3b52ade20"
+    },
+    {
+      "run": "demo/.runs/pyfluent-live/pyfluent-02-cht-3gb/runs/pyfluent-c11e72904a56",
+      "verdict": "EVIDENCE-COMPLETE",
+      "flux": "EVIDENCE-COMPLETE",
+      "reason": null,
+      "physical_sha256": "b8c7ff1cbd9f1502113e85f88258faeba144c8cb500a3b16367e344faa7fd6fe",
+      "snapshot_sha256": "1be301855a20ddb4d6f31ee5226fe012e73aa778814deb6aef1a3419cb91158a",
+      "stages": [
+        {
+          "stop": "converged",
+          "completed": 100,
+          "convergence": "EVIDENCE-COMPLETE",
+          "last_checks": {
+            "residual_failures": {},
+            "balance_failures": {},
+            "span_iterations": 50,
+            "consecutive": 3,
+            "stability": {},
+            "reasons": [
+              "all_checks_passed"
+            ]
+          }
+        }
+      ],
+      "reload_receipt_sha256": "cf6e964643d40a533e2e73ce64fc177bb024f4197ba61f1ef9b9debee1caa98d"
+    },
+    {
+      "run": "demo/.runs/pyfluent-live/pyfluent-02-conjugate-heat-transfer/runs/pyfluent-1d9c3082ff0b",
+      "verdict": "UNKNOWN",
+      "flux": "UNKNOWN",
+      "reason": "no_committed_solve",
+      "physical_sha256": "b8c7ff1cbd9f1502113e85f88258faeba144c8cb500a3b16367e344faa7fd6fe",
+      "snapshot_sha256": "a340d0a405f450be116b0bd8d2ac35e4c8fc6d66f1c3db40629a7747f247bb2d",
+      "stages": []
+    },
+    {
+      "run": "demo/.runs/pyfluent-live/pyfluent-03-parametric-static-mixer/runs/pyfluent-8e62f107a3d6",
+      "verdict": "UNKNOWN",
+      "flux": "EVIDENCE-COMPLETE",
+      "reason": "no_monitored_convergence",
+      "physical_sha256": "5d9bfc8fdad9f9d32840fc4ad07c7d4fe8773af799908aa9be9505ba45f1e72a",
+      "snapshot_sha256": "561dfaded8493e7c7b6598f8cb9a31992d01ff3beb5e98e1b24ee1a8ea0b502b",
+      "stages": [
+        {
+          "stop": "iteration_limit",
+          "completed": 100,
+          "convergence": "UNKNOWN",
+          "limiter": "iteration_limit",
+          "last_checks": {
+            "residual_failures": {
+              "continuity": {
+                "value": 0.0019997,
+                "limit": 0.001
+              }
+            },
+            "balance_failures": {},
+            "span_iterations": 50,
+            "consecutive": 0,
+            "stability": {},
+            "reasons": [
+              "residuals"
+            ]
+          }
+        }
+      ],
+      "reload_receipt_sha256": "10b7a7c264cdeab9d0e4b023d57966f2a906d70f23b7e5810e5d3cef534bd252"
+    },
+    {
+      "run": "demo/.runs/pyfluent-live/pyfluent-03-parametric-static-mixer/runs/pyfluent-9c0e6b274486",
+      "verdict": "UNKNOWN",
+      "flux": "UNKNOWN",
+      "reason": "no_committed_solve",
+      "physical_sha256": "5d9bfc8fdad9f9d32840fc4ad07c7d4fe8773af799908aa9be9505ba45f1e72a",
+      "snapshot_sha256": "4e3a1bee272e33c601c9f9e557c6ef63f46eced559acb8010cb4d66151d68607",
+      "stages": []
+    },
+    {
+      "run": "demo/.runs/pyfluent-live/pyfluent-03-parametric-static-mixer/runs/pyfluent-9cb049644c15",
+      "verdict": "UNKNOWN",
+      "flux": "UNKNOWN",
+      "reason": "no_committed_solve",
+      "physical_sha256": "5d9bfc8fdad9f9d32840fc4ad07c7d4fe8773af799908aa9be9505ba45f1e72a",
+      "snapshot_sha256": "e64e5e2c5eed8dc8eb081b029203e742e62b73170ce0b8fbe91cf62964999870",
+      "stages": []
+    },
+    {
+      "run": "demo/.runs/pyfluent-live/pyfluent-03-static-mixer-base-dp200/runs/pyfluent-ebb4450ef2e9",
+      "verdict": "EVIDENCE-COMPLETE",
+      "flux": "EVIDENCE-COMPLETE",
+      "reason": null,
+      "physical_sha256": "05f5dda17b882cf4013236c0292d93f6af7daf05cf5c48b00fe1d40182220b39",
+      "snapshot_sha256": "c548cab8b195d74f2d5cd53c8c61a2f0607b79943b878fedc4aa4608dcb7fc3a",
+      "stages": [
+        {
+          "stop": "converged",
+          "completed": 150,
+          "convergence": "EVIDENCE-COMPLETE",
+          "last_checks": {
+            "residual_failures": {},
+            "balance_failures": {},
+            "span_iterations": 50,
+            "consecutive": 3,
+            "stability": {},
+            "reasons": [
+              "all_checks_passed"
+            ]
+          }
+        }
+      ],
+      "reload_receipt_sha256": "af5ce6d7e5926e3d567a5dc13290971189a5c7f8691d7bfd1d28f37de1126893"
+    },
+    {
+      "run": "demo/.runs/pyfluent-live/pyfluent-03-static-mixer-dp1-hot200/runs/pyfluent-a44fd1ba10a3",
+      "verdict": "EVIDENCE-COMPLETE",
+      "flux": "EVIDENCE-COMPLETE",
+      "reason": null,
+      "physical_sha256": "b732e1f4989fb2e59e28957d98b4b3e9d66acb024b860f722008932f619ecb16",
+      "snapshot_sha256": "43457a8001466a19c55bfc5fef9f655fd98eafb836551c92fe5b54465393a37f",
+      "stages": [
+        {
+          "stop": "converged",
+          "completed": 190,
+          "convergence": "EVIDENCE-COMPLETE",
+          "last_checks": {
+            "residual_failures": {},
+            "balance_failures": {},
+            "span_iterations": 50,
+            "consecutive": 3,
+            "stability": {},
+            "reasons": [
+              "all_checks_passed"
+            ]
+          }
+        }
+      ],
+      "reload_receipt_sha256": "0c45d4a133eba701ef0d5bdbf2aa5d9f801634ece0a398b40f9bdc2105441305"
+    },
+    {
+      "run": "demo/.runs/pyfluent-live/pyfluent-04-species-3gb/runs/pyfluent-9a48af65fdac",
+      "verdict": "UNKNOWN",
+      "flux": "UNKNOWN",
+      "reason": "no_committed_solve",
+      "physical_sha256": "b41634e7df2c2a505c8b5e0f50881669af47e4c880c6374b46ca9c25c69e793a",
+      "snapshot_sha256": "2812a2cf2ed7951748c1bc2792e6bb7ffb7f7718a43cafccdeb2c7185be209d1",
+      "stages": []
+    },
+    {
+      "run": "demo/.runs/pyfluent-live/pyfluent-04-species-live/runs/pyfluent-90b75349c624",
+      "verdict": "EVIDENCE-COMPLETE",
+      "flux": "EVIDENCE-COMPLETE",
+      "reason": null,
+      "physical_sha256": "8ad470e191ea45f913c2fc01a6b07e495761f7124780d1d987fa125c6d483295",
+      "snapshot_sha256": "2135abf48897b1c96957c0be9f8a38187e2c7dbde3c2c931dab1d81f9810fa4e",
+      "stages": [
+        {
+          "stop": "converged",
+          "completed": 80,
+          "convergence": "EVIDENCE-COMPLETE",
+          "last_checks": {
+            "residual_failures": {},
+            "balance_failures": {},
+            "span_iterations": 50,
+            "consecutive": 3,
+            "stability": {},
+            "reasons": [
+              "all_checks_passed"
+            ]
+          }
+        }
+      ],
+      "reload_receipt_sha256": "78e68d3eb82255310bdad36f24eda6c33979e9eac5193c2b9d225e8049b9569d"
+    },
+    {
+      "run": "demo/.runs/pyfluent-live/pyfluent-04-species-transport/runs/pyfluent-110fb8e21474",
+      "verdict": "UNKNOWN",
+      "flux": "UNKNOWN",
+      "reason": "no_committed_solve",
+      "physical_sha256": "b41634e7df2c2a505c8b5e0f50881669af47e4c880c6374b46ca9c25c69e793a",
+      "snapshot_sha256": "6279d4869d907761c813d275537e6161afc748f466cbe34e37984d11bd070570",
+      "stages": []
+    },
+    {
+      "run": "demo/.runs/pyfluent-live/pyfluent-05-catalytic-3gb/runs/pyfluent-d115fc3f0e24",
+      "verdict": "UNKNOWN",
+      "flux": "UNKNOWN",
+      "reason": "no_committed_solve",
+      "physical_sha256": "dc9d50de58804eae48070b9841c4c16246f03491e140fc64a6f7391a94bacf36",
+      "snapshot_sha256": "dfa89a153887b236704318df55dfd3ed5343703c8c8f0a9db797cddf4f63ab79",
+      "stages": []
+    },
+    {
+      "run": "demo/.runs/pyfluent-live/pyfluent-05-catalytic-converter/runs/pyfluent-fbfb0106ec6e",
+      "verdict": "UNKNOWN",
+      "flux": "UNKNOWN",
+      "reason": "no_committed_solve",
+      "physical_sha256": "dc9d50de58804eae48070b9841c4c16246f03491e140fc64a6f7391a94bacf36",
+      "snapshot_sha256": "a837182e6e3a98e401b4d3e392f8ab9fa111d8643c5cf959e2cc765980b3812a",
+      "stages": []
+    },
+    {
+      "run": "demo/.runs/pyfluent-live/pyfluent-05-catalytic-live/runs/pyfluent-b8339c29807e",
+      "verdict": "EVIDENCE-COMPLETE",
+      "flux": "EVIDENCE-COMPLETE",
+      "reason": null,
+      "physical_sha256": "e4fe9cc6c28c1a2531a56b5673a88f6b3ed1db02e80bd69316f20e30d01a59c1",
+      "snapshot_sha256": "706a265c7219bfa28a3d91033ed6ad484d4420f73b872fbe84a85ae1a92fed3c",
+      "stages": [
+        {
+          "stop": "converged",
+          "completed": 100,
+          "convergence": "EVIDENCE-COMPLETE",
+          "last_checks": {
+            "residual_failures": {},
+            "balance_failures": {},
+            "span_iterations": 50,
+            "consecutive": 3,
+            "stability": {},
+            "reasons": [
+              "all_checks_passed"
+            ]
+          }
+        }
+      ],
+      "reload_receipt_sha256": "67ffa35570fdde816d946d95c9b46ab6907adc7cf8769b71aabb3fa7e9d0fa88"
+    },
+    {
+      "run": "demo/.runs/pyfluent-live/pyfluent-06-exhaust-ftm-3gb/runs/pyfluent-e87475ec0302",
+      "verdict": "UNKNOWN",
+      "flux": "EVIDENCE-COMPLETE",
+      "reason": "no_monitored_convergence",
+      "physical_sha256": "abf2d85c19577788da6b1bf26d988e8e267b0874dfc4a82cb4c5cdf309dbb0d6",
+      "snapshot_sha256": "15ed4a7e3fc92dd044a0ace83da0fccfb6a853737d8bc18d9e902e51f99f115d",
+      "stages": [
+        {
+          "stop": "iteration_limit",
+          "completed": 200,
+          "convergence": "UNKNOWN",
+          "limiter": "iteration_limit",
+          "last_checks": {
+            "residual_failures": {
+              "continuity": {
+                "value": 0.058265,
+                "limit": 0.001
+              },
+              "k": {
+                "value": 0.0016916,
+                "limit": 0.001
+              }
+            },
+            "balance_failures": {},
+            "span_iterations": 50,
+            "consecutive": 0,
+            "stability": {
+              "target:drop:inlet_1:outlet_1": {
+                "drift": 0.010922205187201328,
+                "range": 0.061445828507610045,
+                "tolerance": 0.014162097216185224,
+                "stable": false
+              },
+              "target:drop:inlet_2:outlet_1": {
+                "drift": 0.0008499449518559743,
+                "range": 0.062288404758279015,
+                "tolerance": 0.014169250081970123,
+                "stable": false
+              },
+              "target:drop:inlet_3:outlet_1": {
+                "drift": 0.002230353414830688,
+                "range": 0.057821849511888956,
+                "tolerance": 0.014161154084893577,
+                "stable": false
+              }
+            },
+            "reasons": [
+              "residuals",
+              "unstable_observables"
+            ]
+          }
+        }
+      ],
+      "reload_receipt_sha256": "c9e3f108985c1971e303c9136fe5c4dd11103049bab8efebf5e460ada0d068dc"
+    },
+    {
+      "run": "demo/.runs/pyfluent-live/pyfluent-06-exhaust-system-ftm/runs/pyfluent-399ec5ba0bfa",
+      "verdict": "UNKNOWN",
+      "flux": "UNKNOWN",
+      "reason": "no_committed_solve",
+      "physical_sha256": "abf2d85c19577788da6b1bf26d988e8e267b0874dfc4a82cb4c5cdf309dbb0d6",
+      "snapshot_sha256": "8cac61eee2b41f1e22acf4f6e4f82b30b61a81057d249c7cd38917554a6e516a",
+      "stages": []
+    },
+    {
+      "run": "demo/.runs/regional-3d-alqgjcis/regional-a/runs/benchmark-8e38f4975a9346569dc17c30a838940b",
+      "verdict": "EVIDENCE-COMPLETE",
+      "flux": "EVIDENCE-COMPLETE",
+      "reason": null,
+      "physical_sha256": "dd2fc0389b6543326d4ef9d725fe3f31f991e7a8b283fae72425eb9343365842",
+      "snapshot_sha256": "cd77252193bd360acc68b3927758f68020837389253b18bd3bd902ff369992af",
+      "stages": [
+        {
+          "stop": "converged",
+          "completed": 62,
+          "convergence": "EVIDENCE-COMPLETE",
+          "last_checks": {
+            "residual_failures": {},
+            "balance_failures": {},
+            "span_iterations": 52,
+            "consecutive": 3,
+            "stability": {},
+            "reasons": [
+              "all_checks_passed"
+            ]
+          }
+        }
+      ],
+      "reload_receipt_sha256": "54980cebcd152ae08c43e219dea5f1999515f2f61476e4997d2855234897f4ba"
+    },
+    {
+      "run": "demo/.runs/regional-3d-alqgjcis/regional-b/runs/benchmark-e4df21505c5f462c8be5cf18f9ddd29e",
+      "verdict": "EVIDENCE-COMPLETE",
+      "flux": "EVIDENCE-COMPLETE",
+      "reason": null,
+      "physical_sha256": "abc89fa9972dadf4b4a3024a2155104c80f7466ea9c2e0f5a200331a40ba6891",
+      "snapshot_sha256": "f26ea3720c1de46d30fda277f65ce24b6512c7b2750473a6e687eab808587d44",
+      "stages": [
+        {
+          "stop": "converged",
+          "completed": 122,
+          "convergence": "EVIDENCE-COMPLETE",
+          "last_checks": {
+            "residual_failures": {},
+            "balance_failures": {},
+            "span_iterations": 52,
+            "consecutive": 3,
+            "stability": {},
+            "reasons": [
+              "all_checks_passed"
+            ]
+          }
+        }
+      ],
+      "reload_receipt_sha256": "89af38d0abf6b34a7097cccc25580518f0f4b6381b76a3561ae082af4f7802d6"
+    },
+    {
+      "run": "demo/.runs/regional-3d-alqgjcis/regional-c/runs/benchmark-e7d76946167840baa563258a433cb0ca",
+      "verdict": "EVIDENCE-COMPLETE",
+      "flux": "EVIDENCE-COMPLETE",
+      "reason": null,
+      "physical_sha256": "ce50968d0f3f893bcb1f8c04842cad8d43e8af5151906fc017fe08edb6811ce4",
+      "snapshot_sha256": "a340926eed3c3e0ea4b0d12d6f01da0502241cfb4d908cb8820bf5b2f8838ca9",
+      "stages": [
+        {
+          "stop": "converged",
+          "completed": 62,
+          "convergence": "EVIDENCE-COMPLETE",
+          "last_checks": {
+            "residual_failures": {},
+            "balance_failures": {},
+            "span_iterations": 52,
+            "consecutive": 3,
+            "stability": {},
+            "reasons": [
+              "all_checks_passed"
+            ]
+          }
+        }
+      ],
+      "reload_receipt_sha256": "3469e7d2d24c830a40192c719ee43ab9706989b211f4e9f63774e106978cba87"
+    },
+    {
+      "run": "demo/.runs/regional-3d-alqgjcis/regional-d/runs/benchmark-bb7eb7fb84794436bc2c6ba180b27146",
+      "verdict": "EVIDENCE-COMPLETE",
+      "flux": "EVIDENCE-COMPLETE",
+      "reason": null,
+      "physical_sha256": "ea61236c037fd12afaf6d79e8af114fec767ecd36ec87cbb35bd3106f5eb0057",
+      "snapshot_sha256": "b46b301e49f6fdb7f38aaa87a5872e40a8940e63dbeb1e89458cbfd71738d6f0",
+      "stages": [
+        {
+          "stop": "converged",
+          "completed": 62,
+          "convergence": "EVIDENCE-COMPLETE",
+          "last_checks": {
+            "residual_failures": {},
+            "balance_failures": {},
+            "span_iterations": 52,
+            "consecutive": 3,
+            "stability": {},
+            "reasons": [
+              "all_checks_passed"
+            ]
+          }
+        }
+      ],
+      "reload_receipt_sha256": "3b8f54bd4323fb5de7f4a712c0bfbfba8ed51bf5a157261806aa976cea9166a6"
+    },
+    {
+      "run": "demo/.runs/regional-3d-alqgjcis/regional-e/runs/benchmark-16d5838166f34639aa09f9e8721ef834",
+      "verdict": "EVIDENCE-COMPLETE",
+      "flux": "EVIDENCE-COMPLETE",
+      "reason": null,
+      "physical_sha256": "0c304ba3f1214d0f3994f05a62b3fb52822d12cde5ddbf1ec96a56ec9d401d34",
+      "snapshot_sha256": "576744ceac39be9b0d945f483a1e669619f555ada40daca90638852af7804ea0",
+      "stages": [
+        {
+          "stop": "converged",
+          "completed": 92,
+          "convergence": "EVIDENCE-COMPLETE",
+          "last_checks": {
+            "residual_failures": {},
+            "balance_failures": {},
+            "span_iterations": 52,
+            "consecutive": 3,
+            "stability": {},
+            "reasons": [
+              "all_checks_passed"
+            ]
+          }
+        }
+      ],
+      "reload_receipt_sha256": "602fbe09ca88aba77c4a60a58c419ddfbabbfb7ee9c16b3ca2481cd0d672c956"
+    },
+    {
+      "run": "demo/.runs/regional-3d-khvifysq/regional-e/runs/benchmark-78d794500415418ca391fdd2a99d0550",
+      "verdict": "EVIDENCE-COMPLETE",
+      "flux": "EVIDENCE-COMPLETE",
+      "reason": null,
+      "physical_sha256": "0c304ba3f1214d0f3994f05a62b3fb52822d12cde5ddbf1ec96a56ec9d401d34",
+      "snapshot_sha256": "d315a981d8ee01eb1e88fcefa15ed764c8f3ebab1c4143205c9119f67e91a9f9",
+      "stages": [
+        {
+          "stop": "converged",
+          "completed": 92,
+          "convergence": "EVIDENCE-COMPLETE",
+          "last_checks": {
+            "residual_failures": {},
+            "balance_failures": {},
+            "span_iterations": 52,
+            "consecutive": 3,
+            "stability": {},
+            "reasons": [
+              "all_checks_passed"
+            ]
+          }
+        }
+      ],
+      "reload_receipt_sha256": "5e184d02636ce0b2718b5a14f241984927597eeb398bbfb27db573e0d63b8783"
+    },
+    {
+      "run": "demo/.runs/regional-step-ccdrdfxe/series-tet-netgen/runs/benchmark-16cd497cbf4943e1b2244b5aec446f5f",
+      "verdict": "EVIDENCE-COMPLETE",
+      "flux": "EVIDENCE-COMPLETE",
+      "reason": null,
+      "physical_sha256": "dd2fc0389b6543326d4ef9d725fe3f31f991e7a8b283fae72425eb9343365842",
+      "snapshot_sha256": "2ab1415b41914068891a5a6e55333e4f92ee8e53ff74882f35c033e84d9b0067",
+      "stages": [
+        {
+          "stop": "converged",
+          "completed": 72,
+          "convergence": "EVIDENCE-COMPLETE",
+          "last_checks": {
+            "residual_failures": {},
+            "balance_failures": {},
+            "span_iterations": 52,
+            "consecutive": 3,
+            "stability": {},
+            "reasons": [
+              "all_checks_passed"
+            ]
+          }
+        }
+      ],
+      "reload_receipt_sha256": "c2f54897edca0dac196e4970655da6f19c0afbebb0621a6f055af4c9f9426715"
+    },
+    {
+      "run": "demo/.runs/regional-step-ccdrdfxe/series-tet/runs/benchmark-9edf6611cb274e2aa342d1d20189cd4c",
+      "verdict": "UNKNOWN",
+      "flux": "UNKNOWN",
+      "reason": "no_committed_solve",
+      "physical_sha256": "dd2fc0389b6543326d4ef9d725fe3f31f991e7a8b283fae72425eb9343365842",
+      "snapshot_sha256": "1f00b38177d8d42a6b4600310da6080447784b0a3e33fd8b7cd47631501e3d18",
+      "stages": []
+    },
+    {
+      "run": "demo/.runs/tier-b/01-laminar-channel-exact",
+      "verdict": "UNKNOWN",
+      "reason": "unanchored_spec"
+    },
+    {
+      "run": "demo/.runs/tier-b/02-mixing-elbow-species",
+      "verdict": "UNKNOWN",
+      "reason": "unanchored_spec"
+    },
+    {
+      "run": "demo/.runs/tier-b/03-figures-suite",
+      "verdict": "UNKNOWN",
+      "reason": "unanchored_spec"
+    },
+    {
+      "run": "demo/.runs/w3-live/cylinder-re100-blind/runs/w3-verify-01",
+      "verdict": "UNKNOWN",
+      "flux": "UNKNOWN",
+      "reason": "no_committed_solve",
+      "physical_sha256": "252441722dbe9bee75017ded267a184dc8cd6549398bdf53363915f659999f97",
+      "snapshot_sha256": "3ea54753ac5b20127d89bc69160e11856d746ace852e038bb06753a115d51bbc",
+      "stages": []
+    },
+    {
+      "run": "demo/.runs/w3-live/cylinder-re100-light/runs/w3-light-01",
+      "verdict": "EVIDENCE-COMPLETE",
+      "flux": "EVIDENCE-COMPLETE",
+      "reason": "transient_conservation_verified",
+      "physical_sha256": "67d38ffb90c8b3acde4bc7e11163d43261600958f926f23b2ea5870e7ae029d1",
+      "snapshot_sha256": "92b8e4df434f387aa94a4d5b18cee3b24e536eb531bd2973783ef7dcc2213851",
+      "stages": [
+        {
+          "stop": "time_steps_completed",
+          "completed": 67043,
+          "convergence": "EVIDENCE-COMPLETE",
+          "conservation_scope": "terminal"
+        }
+      ],
+      "reload_receipt_sha256": "cf6723b628abe0667439d129044f08cec04a71cd8f259f51671a517b2c6803e1"
+    },
+    {
+      "run": "demo/.runs/w3-live/pyfluent-09-nozzle-coupled-reference/runs/w3-coupled-09",
+      "verdict": "EVIDENCE-COMPLETE",
+      "flux": "EVIDENCE-COMPLETE",
+      "reason": "transient_conservation_verified",
+      "physical_sha256": "2aaae15f1dab38239a86580ce7bb43eff9aabb462baea42d89b3ed7b096e7373",
+      "snapshot_sha256": "bf47563dab545c2f8ef059f03f5336d570af2042304f7020850ca18db81dae07",
+      "stages": [
+        {
+          "stop": "converged",
+          "completed": 475,
+          "convergence": "EVIDENCE-COMPLETE",
+          "last_checks": {
+            "residual_failures": {},
+            "balance_failures": {},
+            "span_iterations": 75,
+            "consecutive": 3,
+            "stability": {},
+            "reasons": [
+              "all_checks_passed"
+            ]
+          }
+        },
+        {
+          "stop": "time_steps_completed",
+          "completed": 1919,
+          "convergence": "EVIDENCE-COMPLETE",
+          "conservation_scope": "each_step",
+          "step_balance_counts": {
+            "EVIDENCE-COMPLETE": 100
+          }
+        }
+      ],
+      "reload_receipt_sha256": "3e79dd4f17a8c055e5df0c27274541f522c26d370499ae2c36032602e09c9535"
+    },
+    {
+      "run": "demo/.runs/w3-live/pyfluent-09-nozzle-coupled/runs/w3-coupled-07",
+      "verdict": "UNKNOWN",
+      "flux": "UNKNOWN",
+      "reason": "no_committed_solve",
+      "physical_sha256": "269fd89ebaa5e44ba07f7260eec1b16efdda8d64c04c07bb23cf29efeee2779f",
+      "snapshot_sha256": "d686c4eae1f73074fe19c6d38e79e4f88680457ef447fe6ec75aa3fc47a0952c",
+      "stages": []
+    },
+    {
+      "run": "demo/.runs/w3-live/pyfluent-09-nozzle-energy-sensitivity/runs/w3-sensitivity-05",
+      "verdict": "FAIL",
+      "flux": "FAIL",
+      "reason": "transient_step_imbalance",
+      "physical_sha256": "40e1a4ddde63d80da4cbc34d4e780a21eb40437b72163c9ee0183b1320b55f25",
+      "snapshot_sha256": "45b2835bcd06dbcbd11af2f9e881c54f06f8de88289948858b9f53783a845514",
+      "stages": [
+        {
+          "stop": "time_steps_completed",
+          "completed": 853,
+          "convergence": "EVIDENCE-COMPLETE",
+          "conservation_scope": "each_step",
+          "step_balance_counts": {
+            "EVIDENCE-COMPLETE": 10,
+            "FAIL": 15
+          }
+        }
+      ],
+      "reload_receipt_sha256": "4e9c247961d16045c4523464f0e0c42cea61a6b2f75805a5db097a0256b8d743"
+    },
+    {
+      "run": "demo/.runs/w3-live/pyfluent-09-nozzle-flux-sensitivity/runs/w3-flux-06",
+      "verdict": "UNKNOWN",
+      "flux": "UNKNOWN",
+      "reason": "no_committed_solve",
+      "physical_sha256": "a350a251836ef6dd9d8b9974e1b98141dcdc99f1d6b9a375b4b0c3e0b66add38",
+      "snapshot_sha256": "5a13d406b7cf2cd94d5e19a92ddd951decac555cca7a35e7278fa4f1f1ce5481",
+      "stages": []
+    },
+    {
+      "run": "demo/.runs/w3-live/pyfluent-09-nozzle-steady-qualification/runs/w3-steady-08",
+      "verdict": "EVIDENCE-COMPLETE",
+      "flux": "EVIDENCE-COMPLETE",
+      "reason": null,
+      "physical_sha256": "62e068fa04811b3f76ccdd14712e7cccd5c18f8e17bcdf7d2333faae6a181a1e",
+      "snapshot_sha256": "d8b5745c7a4ace862cde1c3ae5ad553ffac044af68a7cf3f6ed886fc7f835eae",
+      "stages": [
+        {
+          "stop": "converged",
+          "completed": 600,
+          "convergence": "EVIDENCE-COMPLETE",
+          "last_checks": {
+            "residual_failures": {},
+            "balance_failures": {},
+            "span_iterations": 75,
+            "consecutive": 3,
+            "stability": {},
+            "reasons": [
+              "all_checks_passed"
+            ]
+          }
+        }
+      ],
+      "reload_receipt_sha256": "2ce0a36dadc9abe6ec6fc7fda3d84bd7a57e7550b3f475aa287ce09758f44710"
+    },
+    {
+      "run": "demo/.runs/w3-live/pyfluent-09-transient-nozzle-extended/runs/w3-solve-03",
+      "verdict": "UNKNOWN",
+      "flux": "UNKNOWN",
+      "reason": "no_committed_solve",
+      "physical_sha256": "df340a81797aaa43bdc8de6de8010cf14d87205a9783ef20861cbd9b987260be",
+      "snapshot_sha256": "c40daff02358f5ff9041c6c7ec6ada351818de9f76ebe5d6a7c8be4fa45b2307",
+      "stages": []
+    },
+    {
+      "run": "demo/.runs/w3-live/pyfluent-09-transient-nozzle-monitored/runs/w3-solve-04",
+      "verdict": "FAIL",
+      "flux": "FAIL",
+      "reason": "transient_step_imbalance",
+      "physical_sha256": "466114e0a6294161d87dfcbe8f37a5d3861b7aef4f48f7eaa6bca5c249fc2706",
+      "snapshot_sha256": "e6a7e913e19aa325c4eda47de1f6069addd9dc8091a1680c29fc7264102919f2",
+      "stages": [
+        {
+          "stop": "converged",
+          "completed": 600,
+          "convergence": "EVIDENCE-COMPLETE",
+          "last_checks": {
+            "residual_failures": {},
+            "balance_failures": {},
+            "span_iterations": 75,
+            "consecutive": 3,
+            "stability": {},
+            "reasons": [
+              "all_checks_passed"
+            ]
+          }
+        },
+        {
+          "stop": "time_steps_completed",
+          "completed": 2446,
+          "convergence": "EVIDENCE-COMPLETE",
+          "conservation_scope": "each_step",
+          "step_balance_counts": {
+            "EVIDENCE-COMPLETE": 72,
+            "FAIL": 28
+          }
+        }
+      ],
+      "reload_receipt_sha256": "4fe0e3fae1ecfe513d2f2c333125115c82458349d8519269e8ee214ca0ddbb49"
+    },
+    {
+      "run": "demo/.runs/w3-live/pyfluent-09-transient-nozzle-solve/runs/w3-solve-02",
+      "verdict": "UNKNOWN",
+      "flux": "UNKNOWN",
+      "reason": "no_committed_solve",
+      "physical_sha256": "54eedd842e407fddedb62832d86ba0b7f97f2568a4a3d1e19380554d9f5e5b24",
+      "snapshot_sha256": "7db82ce70441196a436babdd06a2c41a8373f7a1c43ed85ccd67119fb8490857",
+      "stages": []
+    },
+    {
+      "run": "demo/.runs/w3-live/pyfluent-09-transient-nozzle/runs/w3-verify-01",
+      "verdict": "UNKNOWN",
+      "flux": "UNKNOWN",
+      "reason": "no_committed_solve",
+      "physical_sha256": "94ab5bbb64d2d3e3dd707c2dbfd56be7f5f0dfee7e120db2da2b51f8b42e71e8",
+      "snapshot_sha256": "2ddb9e737732c00f5218789b1e48efd0e6463fb9220ae9be8536048e905eeccb",
+      "stages": []
+    },
+    {
+      "run": "demo/.runs/wave1-live/pyfluent-07-ahmed-body-mesh-v2/runs/ahmed-l2-mesh-sp0",
+      "verdict": "UNKNOWN",
+      "reason": "no_solve_schedule"
+    },
+    {
+      "run": "demo/.runs/wave1-live/pyfluent-07-ahmed-body-mesh/runs/ahmed-l2-mesh-sp0",
+      "verdict": "UNKNOWN",
+      "reason": "no_solve_schedule"
+    },
+    {
+      "run": "demo/.runs/wave1-live/pyfluent-07-ahmed-body-solve-v2/runs/ahmed-l3-solve-sp0",
+      "verdict": "UNKNOWN",
+      "flux": "EVIDENCE-COMPLETE",
+      "reason": "no_monitored_convergence",
+      "physical_sha256": "5c72e64c2da4246cd2011d240fdde3a55ef918f8f15373d69d83138671087f20",
+      "snapshot_sha256": "6184b2b489fb28a6a4f099883cf1c27cd83cecb0d8779d93ff6789e4b7bc83bd",
+      "stages": [
+        {
+          "stop": "iteration_limit",
+          "completed": 150,
+          "convergence": "UNKNOWN",
+          "limiter": "iteration_limit",
+          "last_checks": {
+            "residual_failures": {
+              "continuity": {
+                "value": 0.0016767,
+                "limit": 0.001
+              }
+            },
+            "balance_failures": {},
+            "span_iterations": 125,
+            "consecutive": 0,
+            "stability": {
+              "target:drop:inlet:outlet": {
+                "drift": 0.42446032354982854,
+                "range": 0.049272927085672436,
+                "tolerance": 0.008898663140381317,
+                "stable": false
+              }
+            },
+            "reasons": [
+              "residuals",
+              "unstable_observables"
+            ]
+          }
+        }
+      ],
+      "reload_receipt_sha256": "6a3a011a32aad74e3a51075c371b27e24e94070510e3136906d1d0f7fe6e7659"
+    },
+    {
+      "run": "demo/.runs/wave1-live/pyfluent-07-ahmed-body-solve/runs/ahmed-l3-solve-sp0",
+      "verdict": "UNKNOWN",
+      "flux": "UNKNOWN",
+      "reason": "latest_solve_has_no_verified_final",
+      "physical_sha256": "a07c3455b7b140b49548dbe152969e4ebb3a5c00eaadd1daf3de4c29fa3c2dd8",
+      "snapshot_sha256": "7ab2cf42c14fa755f0673a44d371eaf4558df5d24b25f1752655702ae9ea3e46",
+      "stages": []
+    },
+    {
+      "run": "demo/.runs/wave1-live/wave1-blind-buoyancy-cavity/runs/wave1-blind-buoyancy-cavity-sp0",
+      "verdict": "UNKNOWN",
+      "flux": "EVIDENCE-COMPLETE",
+      "reason": "no_monitored_convergence",
+      "physical_sha256": "bb327144ea4ac2b691208d3cc5e825313ed9932c51b86cfdf9307c3bff8dc3c9",
+      "snapshot_sha256": "1e79a9ef42f3c21bb93454fbad7cab2804a044ef7ffdf43d11b6f90448e67683",
+      "stages": [
+        {
+          "stop": "iteration_limit",
+          "completed": 400,
+          "convergence": "UNKNOWN",
+          "limiter": "iteration_limit",
+          "last_checks": {
+            "residual_failures": {
+              "continuity": {
+                "value": 0.040126,
+                "limit": 1e-06
+              },
+              "x-velocity": {
+                "value": 5.0164e-05,
+                "limit": 1e-06
+              },
+              "y-velocity": {
+                "value": 3.6214e-05,
+                "limit": 1e-06
+              },
+              "energy": {
+                "value": 7.7359e-07,
+                "limit": 1e-08
+              }
+            },
+            "balance_failures": {},
+            "span_iterations": 100,
+            "consecutive": 0,
+            "stability": {
+              "target:hot_wall_q": {
+                "drift": 0.3371991567497723,
+                "range": 0.34535585167087035,
+                "tolerance": 0.024396103624831484,
+                "stable": false
+              },
+              "target:cold_wall_q": {
+                "drift": 0.337207214530828,
+                "range": 0.34553221863406947,
+                "tolerance": 0.024396670788566763,
+                "stable": false
+              },
+              "target:bulk_speed": {
+                "drift": 0.0007002347859421335,
+                "range": 0.0002324394213452912,
+                "tolerance": 2.5366063715807906e-05,
+                "stable": false
+              }
+            },
+            "reasons": [
+              "residuals",
+              "unstable_observables"
+            ]
+          }
+        }
+      ],
+      "reload_receipt_sha256": "b266dc3c99241efd1c542e84a2b4d451eb3cd9c70fb984a4e31c867d8e828ced"
+    },
+    {
+      "run": "demo/.runs/wave1-live/wave1-blind-lid-cavity/runs/wave1-blind-lid-cavity-sp0",
+      "verdict": "EVIDENCE-COMPLETE",
+      "flux": "EVIDENCE-COMPLETE",
+      "reason": null,
+      "physical_sha256": "1823cbd39f0d6584eddc4e7b5d337c1f52184fa53b926f0aa88a35c28249fa52",
+      "snapshot_sha256": "64ad368ba6e5539c032d37817c4cd5c225daa72881a7c9fbc6131c4ed07da010",
+      "stages": [
+        {
+          "stop": "converged",
+          "completed": 160,
+          "convergence": "EVIDENCE-COMPLETE",
+          "last_checks": {
+            "residual_failures": {},
+            "balance_failures": {},
+            "span_iterations": 100,
+            "consecutive": 3,
+            "stability": {},
+            "reasons": [
+              "all_checks_passed"
+            ]
+          }
+        }
+      ],
+      "reload_receipt_sha256": "8a0bbc468db44bb89cd9ffe24ce5608b0e4cd14487e22a8d1aed1708dafada18"
+    },
+    {
+      "run": "demo/.runs/wave1-live/wave1-sp0-slip-wall-probe/runs/slip-probe-sp0",
+      "verdict": "UNKNOWN",
+      "flux": "EVIDENCE-COMPLETE",
+      "reason": "no_monitored_convergence",
+      "physical_sha256": "12690939c15eb51fcf2c65213875dcd0554d87f0f09bfbd009a196a913d6a320",
+      "snapshot_sha256": "6d2e9e3c13eafe2f718c8da2365c6908a64539ba44a47f271d8c1458ac68e746",
+      "stages": [
+        {
+          "stop": "iteration_limit",
+          "completed": 15,
+          "convergence": "UNKNOWN",
+          "limiter": "missing_monitor"
+        }
+      ],
+      "reload_receipt_sha256": "33346b5007bac8b8ae1c130bf8c77ff09e76059649302454133a465b0c39b52e"
+    },
+    {
+      "run": "demo/.runs/wave2-live/pyfluent-08-transonic-wing-mesh-v2/runs/wing-l2-mesh-sp0",
+      "verdict": "UNKNOWN",
+      "reason": "no_solve_schedule"
+    },
+    {
+      "run": "demo/.runs/wave2-live/pyfluent-08-transonic-wing-mesh-v3/runs/wing-l2-mesh-sp0",
+      "verdict": "UNKNOWN",
+      "reason": "no_solve_schedule"
+    },
+    {
+      "run": "demo/.runs/wave2-live/pyfluent-08-transonic-wing-mesh/runs/wing-l2-mesh-sp0",
+      "verdict": "UNKNOWN",
+      "reason": "no_solve_schedule"
+    },
+    {
+      "run": "demo/.runs/wave2-live/wave2-naca0012-dbns-sa-fmg/runs/dbns-sa-fmg-sp0-v2",
+      "verdict": "UNKNOWN",
+      "flux": "UNKNOWN",
+      "reason": "no_committed_solve",
+      "physical_sha256": "e07c720436faead056a9d7ff0c523ef6d9201e0563c35431f9e72cdfbd12d5cf",
+      "snapshot_sha256": "349ca381532c754c7335f15f1d461878726f7ca50fc17222b0fcc30ad4814e25",
+      "stages": []
+    },
+    {
+      "run": "demo/.runs/wave2-live/wave2-naca0012-dbns-sa-fmg/runs/dbns-sa-fmg-sp0-v3",
+      "verdict": "UNKNOWN",
+      "flux": "UNKNOWN",
+      "reason": "no_committed_solve",
+      "physical_sha256": "447e858e3654f5f6610243958000ef7678912806f327dde98f221ca66254d2e4",
+      "snapshot_sha256": "38e6589220d86a1c0d5baa74b2f974673895d75e044cf5c28a08b3e35e3ed41b",
+      "stages": []
+    },
+    {
+      "run": "demo/.runs/wave2-live/wave2-naca0012-dbns-sa-fmg/runs/dbns-sa-fmg-sp0-v4",
+      "verdict": "FAIL",
+      "flux": "FAIL",
+      "reason": "surface_integral_mismatch",
+      "physical_sha256": "7234628a092f0a706d81e7b3758cee2df3cf028937f0945a6691206f1de2b052",
+      "snapshot_sha256": "e9eafd37f8722bb9a70b684386d8e25d4c9e3ca9e39718b601a70a4e3b7d9289",
+      "stages": [],
+      "reload_receipt_sha256": "4ae9010fe839b1b5e93d40cf88d2c5e5efe5872cda5e9841450721ccb9c9b593"
+    },
+    {
+      "run": "demo/.runs/wave2-live/wave2-naca0012-dbns-sa-fmg/runs/dbns-sa-fmg-sp0",
+      "verdict": "UNKNOWN",
+      "flux": "UNKNOWN",
+      "reason": "no_committed_solve",
+      "physical_sha256": "e07c720436faead056a9d7ff0c523ef6d9201e0563c35431f9e72cdfbd12d5cf",
+      "snapshot_sha256": "8c2d7a510b7780e972276363fd31908e156844c71d4f38a1fe19d106ec7bcf6a",
+      "stages": []
+    },
+    {
+      "run": "demo/.runs/wave2-live/wave2-naca0012-pbns-sst/runs/pbns-sst-sp0",
+      "verdict": "UNKNOWN",
+      "flux": "EVIDENCE-COMPLETE",
+      "reason": "no_monitored_convergence",
+      "physical_sha256": "4ef5bf08d238f492b1a654f0b9d47cf5601e40de9f06cdc9cbccc9c0a02a40fe",
+      "snapshot_sha256": "adeca2b726a4cd28f5d6a86b0dabf71fee9d44f552fc2ae74dc1b45da0992771",
+      "stages": [
+        {
+          "stop": "converged",
+          "completed": 248,
+          "convergence": "UNKNOWN",
+          "limiter": "missing_monitor"
+        }
+      ],
+      "reload_receipt_sha256": "18fa562cc48a2208e5f03ea370ea900031fe708c93da3c31bf4ad411a535f5e2"
+    },
+    {
+      "run": "demo/.runs/p0p1-live/p1-monitor-08-03/runs/p1-sp0-08-03",
+      "verdict": "BLOCKED",
+      "flux": null,
+      "reason": "unresolved_or_halted",
+      "physical_sha256": "08c312f8c36589ad8e8efb89f4ae1bd6e226dcf2bae3f82dcc307a5ab88c308c",
+      "snapshot_sha256": "2aa21c5a3f6c4cebbcd0f6d725b9afc19a4c09cbfdac824a646294575d4ae288",
+      "stages": []
+    }
+  ]
+}
