@@ -13,6 +13,7 @@ from pathlib import Path
 from ..physics.scales import classify_gci_sequence, compute_gci, evaluate_gci_iteration_pairs
 from ..security import atomic_write_text, resolve_confined_path
 from ..store import RunStore, sha256_file
+from ..tx.case_spec_ir import is_finite_number
 from ..tx.engineering import Engineering, FIELDS
 from ..tx.spec_compiler import _unique_fields
 from ..verdicts import MECHANICAL_MAX_VERDICT, Verdict
@@ -32,6 +33,28 @@ def _metric_lookup(contract, name):
     raise ValueError('unfrozen_study_metric:' + name)
 
 
+def _iteration_span(receipt, spec, name, final):
+    """Use one complete, uninterrupted terminal window from the last stage."""
+    size = spec['solution']['stages'][-1]['monitor']['window']
+    stages = receipt.get('stages')
+    if (not isinstance(stages, list) or not stages or not isinstance(stages[-1], dict)
+            or len(stages) != len(spec['solution']['stages'])):
+        return None
+    batches = stages[-1].get('batches')
+    if type(size) is not int or size < 1 or not isinstance(batches, list) or len(batches) < size:
+        return None
+    differences = []
+    for index, batch in enumerate(batches[-size:]):
+        if not isinstance(batch, dict) or batch.get('decision') == 'recover' or (index and batch.get('window_reset')):
+            return None
+        values = batch.get('observables')
+        if not isinstance(values, dict) or not is_finite_number(values.get(name)):
+            return None
+        differences.append(abs(values[name] - final))
+    span = max(differences)
+    return span if is_finite_number(span) else None
+
+
 def _run_observation(run, name):
     store = RunStore(run)
     integrity = store.verify_spec_snapshot_integrity()
@@ -42,7 +65,6 @@ def _run_observation(run, name):
     if check['verdict'] != MECHANICAL_MAX_VERDICT.value:
         raise ValueError('unqualified_run_evidence:' + check.get('reason', check['verdict']))
     receipt, source = verified_solution(store, verify_fields=True)
-    from ..tx.regional_setup import regional_contract
     values = check['regional']['observables']
     field, unit = _metric_lookup(spec, name)
     if name in spec['metrics']:
@@ -66,7 +88,7 @@ def _run_observation(run, name):
             value = values[name]
     else:
         value = values[name]
-    if not math.isfinite(value):
+    if not is_finite_number(value):
         raise ValueError('nonfinite_study_value')
     # Effective representative spacing h proportional to (volume / cells)^(1/d).
     volume_sum = sum(row['volume_m3'] for row in check['regional']['regions'].values())
@@ -74,13 +96,15 @@ def _run_observation(run, name):
     dim = spec['source']['dimension']
     h = (volume_sum / cells) ** (1.0 / dim) if volume_sum > 0 else (1.0 / cells) ** (1.0 / dim)
     tx = next(row for row in store.list_transactions() if row['tx_id'] == source['tx_id'])
-    batches = [batch for stage in receipt['stages'] for batch in stage.get('batches', [])]
-    window = batches[-spec['solution']['stages'][-1]['monitor']['window']:]
-    span = max((abs(b['observables'].get(name, 0) - value) for b in window), default=0.) if window and all(name in b.get('observables', {}) for b in window) else 0.
+    span = _iteration_span(receipt, spec, name, value)
+    # Zone numbers may change after remeshing. Roles and their named targets must agree.
+    zones = {role: binding['zone'] for role, binding in spec.get('bindings', {}).items()}
     signature = dict(dimension=dim, physics=spec['physics'], materials=spec['materials'],
                      regions=spec['regions'], region_bindings=spec['region_bindings'],
                      interfaces=spec['interfaces'], interface_bindings=spec['interface_bindings'],
-                     boundaries=spec['boundaries'], sources=spec.get('sources'),
+                     boundaries=spec['boundaries'], bindings=zones, sources=spec.get('sources'),
+                     metrics=spec['metrics'], periodic_pairs=spec.get('periodic_pairs'),
+                     named_expressions=spec.get('named_expressions'), udf=spec.get('udf'),
                      porous=spec.get('porous'), engineering=spec.get('engineering'),
                      source=dict(dimension=dim, planar_depth_m=spec['source'].get('planar_depth_m')),
                      metric=name, field=field, unit=unit)
@@ -88,7 +112,7 @@ def _run_observation(run, name):
                 tx_id=source['tx_id'], receipt_sha256=source['receipt_sha256'],
                 cas_sha256=receipt['cas_sha256'], dat_sha256=receipt['dat_sha256'],
                 cells=cells, h_m=h, value=value, unit=unit, field=field,
-                iteration_range=span, iteration_ok=True, signature=signature, tx_preview=tx['preview_sha256'])
+                iteration_range=span, iteration_ok=span is not None, signature=signature, tx_preview=tx['preview_sha256'])
 
 
 def three_mesh_gci(runs, metric, *, gci_limit_pct=5.0, min_ratio=1.1, max_iteration_fraction=.25):
@@ -111,6 +135,9 @@ def three_mesh_gci(runs, metric, *, gci_limit_pct=5.0, min_ratio=1.1, max_iterat
                   mode='sensitivity_only', verdict=Verdict.UNKNOWN.value, meets_limit=None)
     if min(r21, r32) < min_ratio:
         return dict(result, reason='insufficient_refinement_ratio')
+    if any(r.get('iteration_ok') is not True or not is_finite_number(r.get('iteration_range'))
+           or r['iteration_range'] < 0 for r in rows):
+        return dict(result, reason='missing_iteration_evidence')
     result['sequence'] = classify_gci_sequence(values[0], values[1], values[2])
     pairs = evaluate_gci_iteration_pairs(
         values, [r['iteration_range'] for r in rows], max_iteration_fraction,

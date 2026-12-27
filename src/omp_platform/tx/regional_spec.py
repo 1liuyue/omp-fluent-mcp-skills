@@ -514,6 +514,8 @@ class RegionalSpec(_Strict):
         if self.engineering:
             self.engineering.compile(targets)
             targets.update({k:v.model_dump(exclude_none=True) for k,v in self.engineering.derived.items()})
+        from ..convergence.criteria import add_measurement_targets
+        add_measurement_targets(targets, self.measurements)
         for stage in schedule['stages']:
             stage['monitor']['observables'] = targets
         return {'solution': schedule}

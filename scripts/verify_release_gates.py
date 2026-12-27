@@ -136,6 +136,37 @@ def run_suite_b() -> dict[str, Any]:
     }
 
 
+def verify_existing_run(path: Path) -> dict:
+    """Replay one explicitly selected, anchored Run without creating or updating it."""
+    import sqlite3
+    from omp_platform.post.solve_evidence import evidence_check
+    from omp_platform.store import RunStore, RunStoreError
+
+    row = dict(run=path.as_posix(), verdict="UNKNOWN")
+    if not (path / '.evidence' / 'state.db').is_file():
+        return dict(row, reason='run_not_found')
+    try:
+        store = RunStore(path)
+        anchor = store.verify_spec_snapshot_integrity()
+        if not anchor['ok'] or not anchor['anchored']:
+            return dict(row, reason=anchor.get('error_code') or 'unanchored_spec')
+        if not (anchor['spec'].get('solution') or {}).get('stages'):
+            return dict(row, reason='no_solve_schedule')
+        check = evidence_check(store, anchor['spec'])
+        balance = check.get('balance', {})
+        row.update(verdict=check['verdict'], flux=balance.get('overall_verdict'),
+                   reason=check.get('reason') or balance.get('reason'),
+                   physical_sha256=anchor['physical_sha256'], snapshot_sha256=anchor['snapshot_file_sha256'],
+                   stages=[{k: s[k] for k in ('stop', 'completed', 'convergence', 'limiter', 'last_checks',
+                                               'conservation_scope', 'step_balance_counts') if k in s}
+                           for s in check.get('stages', [])])
+        if row['verdict'] == 'EVIDENCE-COMPLETE' and not row['stages']:
+            row.update(verdict='UNKNOWN', reason='no_replayed_stages')
+    except (ValueError, TypeError, LookupError, OSError, ArithmeticError, sqlite3.Error, RunStoreError) as exc:
+        row.update(verdict='UNKNOWN', reason=type(exc).__name__)
+    return row
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="Run P8 dual-suite release verification gates.")
     parser.add_argument("--suite", choices=("A", "B", "both"), default="A")
@@ -143,6 +174,10 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--workers", type=int, default=0, help="Parallel unittest workers for Suite A (0 = auto).")
     parser.add_argument("--run-dir", type=Path, action="append", default=[])
     args = parser.parse_args(argv)
+    if args.run_dir and (args.mode != 'verify-existing' or args.suite == 'A'):
+        parser.error('--run-dir requires --suite B or both with --mode verify-existing')
+    if len({p.resolve() for p in args.run_dir}) != len(args.run_dir):
+        parser.error('duplicate --run-dir')
 
     out: dict[str, Any] = {}
     exit_code = 0
@@ -153,6 +188,12 @@ def main(argv: list[str] | None = None) -> int:
     if args.suite in {"B", "both"}:
         if args.mode == "probe":
             out["suite_b"] = {**run_suite_b(), "mode": "probe", "live_solve": False}
+        elif args.run_dir:
+            reports = [verify_existing_run(path) for path in args.run_dir]
+            complete = all(r['verdict'] == 'EVIDENCE-COMPLETE' for r in reports)
+            if not complete:
+                exit_code = 1
+            out["suite_b"] = dict(mode=args.mode, live_solve=False, results=reports, complete=complete)
         else:
             driver = str(ROOT / "demo" / "run_pyfluent_demos.py")
             jobs = [["--prepare", "all"]] if args.mode == "live" else [["--verify-existing"]]

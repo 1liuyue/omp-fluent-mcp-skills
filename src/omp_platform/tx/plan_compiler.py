@@ -178,6 +178,22 @@ def compile_transaction_plan(
                                        {'input_sha256': params['sha256']}, evaluate_precheck(spec_ir, {}), {})
     if spec_ir.extras.get('mesh') and patch.keys() not in ({'solve_spec'}, {'load_source'}):
         raise ValueError('generated mesh areas and physics require a fresh run')
+    if patch.keys() & {"initialize", "save_reload"}:
+        if len(patch) != 1:
+            raise ValueError("manual controls require an exclusive patch")
+        if "initialize" in patch:
+            method = patch["initialize"]
+            frozen = (spec_ir.extras.get("solution") or {}).get("initialization")
+            if (method not in ("hybrid", "standard") or frozen not in (None, method)
+                    or (spec_ir.extras.get("source") or {}).get("kind") == "case_data"):
+                raise ValueError("invalid initialization or conflict with frozen solution")
+            op = PatchOp("initialize", 0, {"method": method})
+        else:
+            if patch["save_reload"] is not True:
+                raise ValueError("save_reload requires true")
+            op = PatchOp("save_verify", 0, {})
+        return CompiledTransactionPlan(spec_ir, dict(patch), [op], {"solution_available": True},
+                                       evaluate_precheck(spec_ir, {}), areas)
     if patch.keys() == {"register_boundary_areas"}:
         if patch["register_boundary_areas"] is not True or not areas:
             raise ValueError("register_boundary_areas requires true and non-empty boundary_areas in m²")

@@ -3,10 +3,9 @@ from __future__ import annotations
 
 from contextlib import contextmanager
 import math
-import re
 from pathlib import Path
 
-from omp_platform.post import parse_fluent_trn
+from omp_platform.post.trn_parser import stage_result
 from .shared_boundaries import choice_node as _choice, same_value as _same, setting_node as _setting
 from .shared_expressions import apply_named_expressions, apply_scalar_or_expression, boundary_value
 from .shared_physics import (
@@ -415,43 +414,6 @@ def run_stage(session, params, output: Path, *, collect=True):
             raise ValueError('Solver produced no solution data')
     if collect:
         return stage_result(output, params['iterations'])
-
-
-def stage_result(output: Path, limit: int):
-    record = parse_fluent_trn(output)
-    last = record['last_coupled_residuals'] or record['last_species_residual']
-    if record['divergence_flags']:
-        raise ValueError('nan_or_inf' if any('non_finite' in str(x) for x in record['divergence_flags']) else 'divergence')
-    if not last:
-        raise ValueError('Missing residual history')
-    # Fluent may print a pre-existing row at restart. Only a decrease in the remaining
-    # iteration counter demonstrates actual work in this stage.
-    row = re.compile(r'^\s*(\d+)\s+.+\s+\d+:\d+:\d+\s+(\d+)\s*$')
-    stop = re.compile(r'^\s*!\s*(\d+)\s+solution is converged')
-    previous = None
-    remaining = limit
-    converged_at = None
-    with output.open(encoding='utf-8', errors='replace') as stream:
-        for line in stream:
-            low = line.lower()
-            if 'negative cell volume' in low or 'negative volume detected' in low:
-                raise ValueError('negative_cell_volume')
-            if 'license lost' in low or 'license connection lost' in low:
-                raise ValueError('license_lost')
-            if match := stop.match(line):
-                converged_at = int(match[1])
-            if match := row.match(line):
-                index, left = map(int, match.groups())
-                if (left < 0 or remaining - left not in (0, 1)
-                        or (previous is not None and index - previous != remaining - left)):
-                    raise ValueError('Inconsistent Fluent iteration progress')
-                previous, remaining = index, left
-    completed = limit - remaining
-    converged = previous is not None and previous == converged_at
-    if previous != last['iter'] or completed <= 0 or (remaining and not converged):
-        raise ValueError('Incomplete iteration history without verified convergence')
-    return {'completed': completed, 'initial_iteration': previous - completed, 'last': last,
-            'stop': 'converged' if converged else 'iteration_limit', 'pathology': record['pathology_warnings']}
 
 
 def surface_fluxes(session, settings):

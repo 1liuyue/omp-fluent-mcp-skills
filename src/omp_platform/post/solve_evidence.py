@@ -445,7 +445,8 @@ def audit_run_flux(store: RunStore, spec: dict) -> dict:
         return {'overall_verdict': Verdict.UNKNOWN.value, 'reason': str(exc), 'matrix': []}
 
 
-def _replay_transient_batch(transcript, row, cfg):
+def _replay_transient_batch(transcript, row, cfg, limits=None, previous_step=None):
+    from ..convergence.criteria import validate_step_residuals
     parsed = parse_transient_trn(transcript, max_iter_per_step=cfg['max_iter_per_step'])
     if (not parsed['all_steps_converged'] or parsed['fatal_signals'] or parsed['divergence_flags']
             or parsed['non_finite_row_count'] or parsed['time_step_count'] != row['step_count']
@@ -453,12 +454,18 @@ def _replay_transient_batch(transcript, row, cfg):
             or parsed['last_coupled_residuals'] != row['last_residuals']):
         raise ValueError('transient_batch_replay_mismatch')
     dt = cfg['time_step_s']
+    for step in parsed['steps']:
+        validate_step_residuals(step, limits)
+        if previous_step is not None and step['step_index'] != previous_step + 1:
+            raise ValueError('transient_step_index_mismatch')
+        previous_step = step['step_index']
     for offset, step in enumerate(reversed(parsed['steps'])):
         if (not 0 < step['inner_iterations'] <= cfg['max_iter_per_step']
                 or not is_finite_number(step['flow_time_s'])
                 or not math.isclose(step['flow_time_s'], row['flow_time_s'] - offset * dt,
                                     rel_tol=1e-5, abs_tol=dt * 1e-5)):
             raise ValueError('transient_time_replay_mismatch')
+    return previous_step
 
 
 def _first_order_balances(spec, stage, cfg):
@@ -473,6 +480,40 @@ def _first_order_balances(spec, stage, cfg):
                 rates[rate] = (current[key] - previous[key]) / dt
         yield transient_conservation_audit(spec, row['fluxes'], time_window_s=dt, **rates)
         previous = current
+
+
+def replay_steady_batch(transcript, row, cfg, *, stage_index, batch_number, completed):
+    """Bind a measured sample to the raw iteration rows, budget and stage that produced it."""
+    from .trn_parser import stage_result
+
+    remaining = cfg['iterations'] - completed
+    requested = min(remaining, cfg['monitor']['batch_iterations'])
+    if (requested <= 0 or row.get('stage') != stage_index or row.get('batch') != batch_number
+            or type(row.get('completed')) is not int or not 0 < row['completed'] <= requested
+            or row.get('remaining') != remaining - row['completed']):
+        raise ValueError('invalid_batch_progress')
+    actual = stage_result(transcript, requested)
+    if any(actual[k] != row.get(k) for k in ('completed', 'initial_iteration', 'last', 'stop')):
+        raise ValueError('steady_transcript_mismatch')
+    return actual['last']
+
+
+def verify_steady_reload(spec, index, stage, fluxes, measurements=None):
+    """Use the same frozen thresholds in live reload verification and offline replay."""
+    from ..jobs.convergence import Convergence
+    cfg = spec['solution']['stages'][index]['monitor']
+    terminal = stage['last']
+    check = Convergence.from_spec(spec, index).sample(
+        terminal['values'], fluxes, 0., iteration=terminal['iter'], measurements=measurements)
+    if not check['balanced']:
+        raise ValueError('reload_balance_mismatch')
+    for name, value in check['observables'].items():
+        before = stage['batches'][-1]['observables'][name]
+        obs = cfg['observables'][name]
+        if abs(value - before) > obs['absolute_tol'] + obs['relative_tol'] * abs(before):
+            raise ValueError('reload_observable_mismatch:' + name)
+    if 'reload_metrics' in stage and stage['reload_metrics'] != check['metrics']:
+        raise ValueError('reload_metrics_mismatch')
 
 
 def evidence_check(store, spec):
@@ -524,12 +565,18 @@ def evidence_check(store, spec):
             if not proof:
                 raise ValueError('surface_integral_mismatch')
             result['farfield_roundoff'] = proof
+        from ..convergence.criteria import convergence_plan
+        plans = convergence_plan(spec)
         result['stages'] = []
         gated = False
         point = spec.get('study_point', {})
         for index, (stage, cfg) in enumerate(zip(receipt['stages'], spec['solution']['stages'], strict=True)):
             result['stages'].append({'completed':stage['completed'], 'stop':stage['stop'], 'last':stage['last']})
             batches = stage.get('batches', [])
+            summary = result['stages'][-1]
+            summary.update(plan=plans[index], convergence=Verdict.UNKNOWN.value)
+            if (stage.get('mode') or 'steady') != plans[index]['mode']:
+                raise ValueError('stage_mode_mismatch')
             if stage.get('mode') == 'transient':
                 if stage.get('stop') != 'time_steps_completed' or not batches:
                     raise ValueError('incomplete_transient_stage')
@@ -546,6 +593,7 @@ def evidence_check(store, spec):
                 if [row for row in history if row['stage'] == index] != batches:
                     raise ValueError('transient_history_rows_mismatch')
                 elapsed_steps = 0
+                previous_step = None
                 for batch_number, row in enumerate(batches, 1):
                     chunk = row['step_count']
                     limit = cfg.get('batch_time_steps') or cfg.get('transient_monitor', {}).get('batch_time_steps') or cfg['num_time_steps']
@@ -561,9 +609,17 @@ def evidence_check(store, spec):
                     transcript = resolve_confined_path(store.run_dir / row['transcript'], [store.run_dir], must_exist=True)
                     if sha256_file(transcript) != row['transcript_sha256']:
                         raise ValueError('transient_batch_transcript_mismatch')
-                    _replay_transient_batch(transcript, row, cfg)
+                    previous_step = _replay_transient_batch(
+                        transcript, row, cfg, spec['solution']['residual_criteria'], previous_step)
+                if (stage['completed'] != sum(b['inner_iterations'] for b in batches)
+                        or stage['last'] != batches[-1]['last_residuals']
+                        or stage['flow_time_end_s'] != batches[-1]['flow_time_s']
+                        or stage['time_step_s'] != cfg['time_step_s']):
+                    raise ValueError('transient_stage_totals_mismatch')
                 formulation = cfg.get('transient_formulation') or spec['physics'].get('transient_formulation')
+                summary['conservation_scope'] = 'terminal' if index == len(plans) - 1 else 'unverified'
                 if formulation == 'first-order-implicit' and all(row['step_count'] == 1 for row in batches):
+                    summary['conservation_scope'] = 'each_step'
                     verdicts = [b['overall_verdict'] for b in _first_order_balances(spec, stage, cfg)]
                     result['stages'][-1]['step_balance_counts'] = {v: verdicts.count(v) for v in sorted(set(verdicts))}
                     if Verdict.FAIL.value in verdicts:
@@ -583,25 +639,26 @@ def evidence_check(store, spec):
                     if (spectrum.get('key') != monitor['fft_measurement']
                             or not is_finite_number(spectrum.get('dominant_freq_hz')) or spectrum['dominant_freq_hz'] <= 0):
                         raise ValueError('transient_spectrum_unverified')
+                summary['convergence'] = Verdict.EVIDENCE_COMPLETE.value
                 continue
-            if stage['stop'] != 'converged' or not cfg.get('monitor') or not batches:
+            if not cfg.get('monitor') or not batches:
+                summary['limiter'] = 'missing_monitor' if not cfg.get('monitor') else 'missing_batches'
                 raise ValueError('no_monitored_convergence')
             from ..jobs.convergence import Convergence
             tracker = Convergence.from_spec(spec, index)
             step = stage['initial_iteration']
             gated = 'iteration_window' in point and stage is receipt['stages'][-1]
             history = []
-            for row in batches:
+            for number, row in enumerate(batches, 1):
                 transcript = resolve_confined_path(store.run_dir / row['transcript'], [store.run_dir], must_exist=True)
                 if sha256_file(transcript) != row['sha256'] or step != row['initial_iteration']:
                     raise ValueError('batch_evidence_mismatch')
+                last = replay_steady_batch(transcript, row, cfg, stage_index=index, batch_number=number,
+                                           completed=step - stage['initial_iteration'])
                 step += row['completed']
                 if row.get('window_reset'):
                     tracker = Convergence.from_spec(spec, index)
-                if type(row['completed']) is not int or row['completed'] <= 0:
-                    raise ValueError('invalid_batch_progress')
-                replay = tracker.sample(row['last']['values'], row['fluxes'], row['age_s'], iteration=step,
-                                        measurements=row.get('measurements'))
+                replay = tracker.sample(last['values'], row['fluxes'], row['age_s'], iteration=step, measurements=row.get('measurements'))
                 if replay['observables'] != row.get('observables', {}):
                     raise ValueError('observable_replay_mismatch')
                 version = cfg['monitor'].get('policy_version')
@@ -631,8 +688,17 @@ def evidence_check(store, spec):
                     raise ValueError('batch_replay_mismatch')
                 if decision == 'recover':
                     tracker = Convergence.from_spec(spec, index)
-            if decision != 'converged' or step != stage['last']['iter'] or step-stage['initial_iteration'] > cfg['iterations']:
+            summary['last_checks'] = {k: replay[k] for k in (
+                'residual_failures', 'balance_failures', 'span_iterations', 'consecutive', 'stability', 'reasons')
+                if k in replay}
+            if stage['last'] != last or stage['completed'] != step - stage['initial_iteration']:
                 raise ValueError('invalid_stage_end')
+            if stage['stop'] != 'converged' or decision != 'converged':
+                summary['limiter'] = stage['stop'] if stage['stop'] != 'converged' else 'unverified_joint_stop'
+                raise ValueError('no_monitored_convergence')
+            if index == len(receipt['stages']) - 1:
+                verify_steady_reload(spec, index, stage, receipt['fluxes'], receipt['methods'].get('measurements'))
+            summary['convergence'] = Verdict.EVIDENCE_COMPLETE.value
         if gated:
             from .study_metrics import measure_window
             from ..studies.study import Study, validate_binding

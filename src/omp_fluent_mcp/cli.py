@@ -130,7 +130,11 @@ def run_walk_m0(run_dir: Path) -> dict[str, object]:
             "preview_sha256": preview["preview_sha256"],
         },
     )
-    saved = srv.call_tool("solve_control", {"run_dir": str(run_dir), "action": "save_reload"})
+    snapshot = srv.call_tool("solve_control", {"run_dir": str(run_dir), "action": "save_reload"})
+    saved = srv.call_tool("cfd_transaction", {
+        "run_dir": str(run_dir), "patch": snapshot["patch"],
+        "preview_sha256": snapshot["preview_sha256"], "idempotency_key": "m0-snapshot-001",
+    })
     disc = srv.call_tool("disconnect", {})
     srv.call_tool("set_workflow_phase", {"run_dir": str(run_dir), "layer": "deliver"})
     report = srv.call_tool("report_build", {"run_dir": str(run_dir)})

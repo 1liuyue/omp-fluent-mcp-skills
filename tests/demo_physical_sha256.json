@@ -1,18 +1,23 @@
 {
   "aero-compressible-transient/07-ahmed-body/mesh_spec.json": {
     "physical_sha256": "65cb1361e78ee2ab0bf71c41429eb6bbb0734e54636d05f776248980001c138f",
+    "physical_v2_sha256": "d22932a28c2c6b442f93d16ad0512d844d0c0b3161df98c13b590762360ee551",
     "plan_sha256": "88bf5f8793b6a907a7253a4101a8ae4b77d19ffe427686d1f0e658b575b74104"
   },
   "aero-compressible-transient/07-ahmed-body/spec.json": {
     "physical_sha256": "5c72e64c2da4246cd2011d240fdde3a55ef918f8f15373d69d83138671087f20",
-    "plan_sha256": "19c7e250cc81c7c9983e480a24814f515c1284da68d1008b57958167032a5573"
+    "physical_v2_sha256": "62f68740d699a9939972591cb44fe5d8d3825655a5108f6df02875bfe7ca3005",
+    "plan_sha256": "19c7e250cc81c7c9983e480a24814f515c1284da68d1008b57958167032a5573",
+    "plan_v2_sha256": "5610a69f2d749b3d2dea901ac7532467e8829726b259a7d046485711137d2697"
   },
   "aero-compressible-transient/08-external-compressible-flow/spec.json": {
     "physical_sha256": "4ef5bf08d238f492b1a654f0b9d47cf5601e40de9f06cdc9cbccc9c0a02a40fe",
+    "physical_v2_sha256": "5afc78005832c2dd0cd77e9e362296e163b5d6d97a55e9186610e085d50e49ab",
     "plan_sha256": "e2f74e2c45d3de749c14512cc0707bf12398a60f8e8345e9da5ff433474f6dbc"
   },
   "aero-compressible-transient/08-external-compressible-flow/spec_dbns_sa_fmg.json": {
     "physical_sha256": "7234628a092f0a706d81e7b3758cee2df3cf028937f0945a6691206f1de2b052",
+    "physical_v2_sha256": "7f69334a8e906c30bc2f0130050f616e2a1f8cd66904f0e799b96e15f8ff3ce1",
     "plan_sha256": "fd70dc09f537e01c8b36f863f85789e364c29283c1addda84f67e5a80319837f"
   },
   "aero-compressible-transient/09-transient-compressible-nozzle/mesh_spec.json": {
@@ -21,6 +26,7 @@
   },
   "aero-compressible-transient/09-transient-compressible-nozzle/spec.json": {
     "physical_sha256": "54eedd842e407fddedb62832d86ba0b7f97f2568a4a3d1e19380554d9f5e5b24",
+    "physical_v2_sha256": "c79127402b888e52a286b78369846ca5e4a6572dbc884b4dd3f508be7d1d3687",
     "plan_sha256": "17cbc67502aa35d77a4707f22f77773709bc1e82eca45c77841e923e0e278e5b"
   },
   "basic-flow-heat-mixing/01-mixing-elbow/spec.json": {
@@ -33,6 +39,7 @@
   },
   "basic-flow-heat-mixing/02-conjugate-heat-transfer/spec.json": {
     "physical_sha256": "2f9c45e762e31b364b40b29a36106c2915f40071cc10377bbc603e289d100999",
+    "physical_v2_sha256": "55561ad9bf2935eda386739303446349e3570c8ee1934a6732ba52d5a95e0e64",
     "plan_sha256": "b52417dec328683d0187cb57f9ef4cda37927385b9a9a7a73f92b8f7b9c5c656"
   },
   "basic-flow-heat-mixing/03-parametric-static-mixer/spec.json": {

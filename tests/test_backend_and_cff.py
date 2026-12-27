@@ -251,8 +251,13 @@ class TestBackendArchitecture(unittest.TestCase):
 
             # save_reload failure must NOT report status=ok or write reload receipt
             sr = srv.call_tool("solve_control", {"run_dir": str(run_a), "action": "save_reload"})
-            self.assertEqual(sr["status"], "error")
-            self.assertEqual(sr["error_code"], "reload_verification_failed")
+            self.assertEqual(sr["status"], "preview")
+            result = srv.call_tool("cfd_transaction", dict(run_dir=str(run_a), patch=sr["patch"],
+                                   preview_sha256=sr["preview_sha256"], idempotency_key="bad-reload"))
+            self.assertEqual(result["status"], "rolled_back")
+            self.assertIn("reload_verification_failed", result["error"])
+            self.assertFalse(list((run_a / "solve" / "snapshots").glob("*/reload-receipt.json")))
+            self.assertFalse(store_a.list_artifacts())
             self.assertFalse((run_a / "solve" / "final" / "reload-receipt.json").exists())
 
             # recover_tx via MCP must require out-of-band CLI even with active grant and fake operator
@@ -488,7 +493,11 @@ class TestBackendArchitecture(unittest.TestCase):
             self.assertTrue(sw_mcp["switched"])
 
             srv.call_tool("set_workflow_phase", {"run_dir": str(run_dir), "layer": "solve"})
-            self.assertEqual(srv.call_tool("solve_control", {"run_dir": str(run_dir), "action": "initialize"})["status"], "ok")
+            init = srv.call_tool("solve_control", {"run_dir": str(run_dir), "action": "initialize"})
+            self.assertEqual(init["status"], "preview")
+            result = srv.call_tool("cfd_transaction", dict(run_dir=str(run_dir), patch=init["patch"],
+                                   preview_sha256=init["preview_sha256"], idempotency_key="initialize"))
+            self.assertEqual(result["status"], "committed", result)
             self.assertEqual(srv.call_tool("solve_control", {"run_dir": str(run_dir), "action": "checkpoint"})["status"], "ok")
             self.assertEqual(srv.call_tool("solve_control", {"run_dir": str(run_dir), "action": "interrupt"})["status"], "ok")
 

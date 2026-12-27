@@ -11,6 +11,8 @@ from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
+from .spec_fields import unit_direction
+
 
 class _Strict(BaseModel):
     model_config = ConfigDict(extra="forbid")
@@ -82,6 +84,8 @@ def validate_measurement_targets(measurements, physics, regions, region_bindings
         if (not isinstance(zones, list) or not zones or not all(isinstance(z, str) and z.strip() for z in zones)
                 or len(set(zones)) != len(zones)):
             raise ValueError(f"measurements.{name}: expected nonempty distinct zones")
+        if entry.get("interior_zone") and (entry["kind"] != "surface" or zones != [entry["interior_zone"]]):
+            raise ValueError(f"measurements.{name}: invalid interior target")
         thermal = entry.get("field") == "temperature_k"
         if thermal and not physics.get("energy"):
             raise ValueError(f"measurements.{name}: temperature requires energy")
@@ -98,6 +102,28 @@ def verify_measurement_values(targets, values):
             raise ValueError(f"measurement_non_finite:{name}")
 
 
+def _matches_coordinates(entry, report):
+    """Recheck the geometric quantities actually used by each report after reload."""
+    def close(a, b):
+        return (type(a) in (float, int) and type(b) in (float, int) and math.isfinite(a) and math.isfinite(b)
+                and math.isclose(a, b, rel_tol=1e-7, abs_tol=1e-12))
+
+    if entry.get("interior_zone") and entry.get("zones") != [entry["interior_zone"]]:
+        return False
+    if plane := entry.get("plane"):
+        method = {"x": "yz-plane", "y": "zx-plane", "z": "xy-plane"}[plane["axis"]]
+        if report.get("method") != method or not close(plane["position_m"], report.get("position_m")):
+            return False
+    if entry["kind"] == "force":
+        keys = ("moment_axis", "moment_center_m") if entry["quantity"] in MOMENT_QUANTITIES else ("force_vector",)
+        for key in keys:
+            desired, observed = entry.get(key), report.get(key)
+            if (not isinstance(desired, list) or not desired or not isinstance(observed, list)
+                    or len(desired) != len(observed) or not all(map(close, desired, observed))):
+                return False
+    return True
+
+
 def verify_measurement_receipt(targets, methods):
     if not targets:
         return
@@ -111,7 +137,8 @@ def verify_measurement_receipt(targets, methods):
         expected, units[name] = measurement_contract(entry)
         report = observed.get(entry["kind"] + "_reports", {}).get(name, {})
         if (not entry.get("zones") or sorted(entry["zones"]) != sorted(report.get("zones", []))
-                or any(report.get(k) != v for k, v in expected.items())):
+                or not _matches_coordinates(entry, report)
+                or any(type(report.get(k)) is not type(v) or report[k] != v for k, v in expected.items())):
             raise ValueError(f"measurement_readback_mismatch:{name}")
     # Legacy surface and force receipts encode units in the verified field and output type.
     if ("measurement_units" in methods or any(v["kind"] == "volume" for v in targets.values())) and (
@@ -131,6 +158,7 @@ class MeasurementSpec(_Strict):
 
     kind: Literal["surface", "volume", "force"]
     plane: PlaneSpec | None = None
+    interior_zone: str | None = Field(default=None, pattern=r"^[a-z][a-z0-9_.-]{0,62}$")
     entity_group: str | None = Field(default=None, min_length=1, max_length=64)
     role: str | None = Field(default=None, min_length=1, max_length=64)
     roles: list[str] | None = Field(default=None, min_length=1, max_length=128)
@@ -179,9 +207,13 @@ class MeasurementSpec(_Strict):
 
     @model_validator(mode="after")
     def validate_measurement(self) -> MeasurementSpec:
-        targets = sum(x is not None for x in (self.entity_group, self.role, self.roles, self.plane))
+        if self.roles is not None and len(set(self.roles)) != len(self.roles):
+            raise ValueError("measurement.roles must be distinct")
+        targets = sum(x is not None for x in (self.entity_group, self.role, self.roles, self.plane, self.interior_zone))
         if targets != 1:
-            raise ValueError("measurement must specify exactly one target: entity_group, role, roles, or plane")
+            raise ValueError("measurement must specify exactly one target: entity_group, role, roles, plane, or interior_zone")
+        if self.interior_zone is not None and self.kind != "surface":
+            raise ValueError("interior_zone requires a surface measurement")
         if self.plane is not None and self.kind != "surface":
             raise ValueError("plane requires a surface measurement")
 
@@ -189,7 +221,7 @@ class MeasurementSpec(_Strict):
         if self.kind in ("surface", "volume"):
             if self.field is None or self.reduction is None:
                 raise ValueError(f"{self.kind} measurement requires both field and reduction")
-            if self.quantity is not None or self.force_vector is not None or self.moment_center_m is not None:
+            if any(v is not None for v in (self.quantity, self.force_vector, self.moment_center_m, self.moment_axis)):
                 raise ValueError(f"{self.kind} measurement forbids force/moment fields")
         else:
             if self.quantity is None:
@@ -197,21 +229,19 @@ class MeasurementSpec(_Strict):
             if self.field is not None or self.reduction is not None:
                 raise ValueError("force measurement forbids surface/volume field or reduction")
             if self.quantity in MOMENT_QUANTITIES:
+                if self.force_vector is not None:
+                    raise ValueError("moment measurement forbids force_vector")
                 if self.moment_center_m is None or self.moment_axis is None:
                     raise ValueError(f"{self.quantity} requires moment_center_m and moment_axis")
                 if not all(math.isfinite(float(x)) for x in self.moment_center_m):
                     raise ValueError("moment_center_m must contain finite numbers")
-                norm = math.sqrt(sum(float(x) * float(x) for x in self.moment_axis))
-                if not math.isfinite(norm) or norm <= 0.0:
-                    raise ValueError("moment_axis must be a finite non-zero vector")
-                self.moment_axis = [float(x) / norm for x in self.moment_axis]
+                self.moment_axis = unit_direction(self.moment_axis, "moment_axis")
             else:
+                if self.moment_center_m is not None or self.moment_axis is not None:
+                    raise ValueError("force measurement forbids moment geometry")
                 if self.force_vector is None:
                     raise ValueError(f"{self.quantity} requires force_vector")
-                norm = math.sqrt(sum(float(x) * float(x) for x in self.force_vector))
-                if not math.isfinite(norm) or norm <= 0.0:
-                    raise ValueError("force_vector must be a finite non-zero vector")
-                self.force_vector = [float(x) / norm for x in self.force_vector]
+                self.force_vector = unit_direction(self.force_vector, "force_vector")
         return self
 
 
@@ -247,6 +277,9 @@ def validate_and_resolve_measurements(
         if spec.moment_center_m is not None and len(spec.moment_center_m) != dimension:
             raise ValueError(f"measurements.{name}.moment_center_m length must match dimension={dimension}")
 
+        if dimension == 2 and spec.moment_axis and any(v != 0.0 for v in spec.moment_axis[:2]):
+            raise ValueError(f"measurements.{name}: planar moment axis must be normal to the xy plane")
+
         # Validate reference_values requirements for dimensionless coefficients
         if spec.quantity in COEFFICIENT_QUANTITIES:
             required_refs = ["area_m2", "density_kg_m3", "velocity_m_s"]
@@ -267,6 +300,13 @@ def validate_and_resolve_measurements(
             target_zones = ["omp_plane_" + name]
             if any(binding.get("zone") in target_zones for binding in (bindings or {}).values()):
                 raise ValueError(f"measurements.{name}: plane collides with a boundary")
+        elif spec.interior_zone is not None:
+            occupied = {(bindings or {}).get(r, {}).get("zone") or bc.get("zone") or r
+                        for r, bc in boundaries.items()}
+            occupied.update((region_bindings or {}).get(r) or r for r in (regions or {}))
+            if spec.interior_zone in occupied:
+                raise ValueError(f"measurements.{name}: interior_zone collides with a boundary or cell zone")
+            target_zones = [spec.interior_zone]
         elif spec.entity_group is not None:
             if spec.entity_group not in groups:
                 raise ValueError(f"measurements.{name}: unknown entity_group {spec.entity_group!r}")

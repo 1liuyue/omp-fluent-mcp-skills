@@ -85,11 +85,13 @@ def _handle_cfd_transaction(server: OmpMcpServer, args: dict[str, Any], store: R
             return {"status": "error", "error_code": "immutable_design_point"}
     regional = spec.get("schema_version") == 3
     if (not args.get("dry_run") and (regional or server.backend.backend_status != "simulated")
-            and patch.keys() & {"solve_spec", "regional_setup"}):
+            and patch.keys() & {"solve_spec", "regional_setup", "initialize", "save_reload"}):
         for action in required_solve_actions(spec):
             denied = server._require_authorized_write(store, required_action=action, tool_name="cfd_transaction")
             if denied:
                 return denied
+    if not args.get("dry_run") and patch.keys() & {"initialize", "save_reload"} and not server.backend.connected:
+        return {"status": "error", "error_code": "not_connected"}
     if regional:
         if layer == "mesh" and spec.get("mesh") is not None:
             key = "build_mesh"
@@ -257,6 +259,9 @@ def _handle_cfd_transaction(server: OmpMcpServer, args: dict[str, Any], store: R
     expected = args.get("expected_readback")
     if args.get("dry_run", False):
         preview = executor.dry_run(layer=layer, plan=compiled_plan, expected_readback=expected)
+        if "solve_spec" in patch:
+            from omp_platform.convergence.criteria import convergence_plan
+            preview["convergence_plan"] = convergence_plan(spec)
         # Supplement the digest-bound requirements with current discovery evidence only.
         keys = preview["context"].get("required_stage_qualifications")
         if keys:
@@ -399,34 +404,15 @@ def handle_solve_tool(
             return {"status": "ok", "job": job}
         if action != "interrupt" and store.get_kv("solve_job"):
             return {"status": "error", "error_code": "run_reserved_for_job"}
-        if action == "save_reload":
-            cas, dat = server.backend.save_case_data(store.run_dir / "solve" / "final")
-            reloaded = server.backend.reload_case_data(cas, dat)
-            if not (reloaded.get("reloaded") is True and reloaded.get("finite_ok") is True):
-                return {
-                    "status": "error",
-                    "error_code": "reload_verification_failed",
-                    "message": "save_reload failed integrity verification; artifacts were not promoted as final.",
-                    "reloaded": reloaded,
-                }
-            art_cas = store.register_artifact(path=cas, role="final_case", producer="solve_control")
-            art_dat = store.register_artifact(path=dat, role="final_data", producer="solve_control")
-            receipt = store.run_dir / "solve" / "final" / "reload-receipt.json"
-            receipt.write_text(
-                json.dumps({"schema_version": 1, **reloaded, "reloaded": True}, indent=2) + "\n",
-                encoding="utf-8",
-            )
-            art_rcpt = store.register_artifact(path=receipt, role="reload_receipt", producer="solve_control")
-            return {"status": "ok", "reloaded": reloaded, "artifacts": [art_cas, art_dat, art_rcpt]}
-        if action in {"initialize", "hybrid_initialize", "standard_initialize"}:
+        if action in {"save_reload", "initialize", "hybrid_initialize", "standard_initialize"}:
             method = "standard" if action == "standard_initialize" else "hybrid"
-            if not (hasattr(server.backend, "initialize") and callable(server.backend.initialize)):
-                return {"status": "error", "error_code": "action_unsupported", "message": "Backend does not support initialize."}
-            res = server.backend.initialize(method=method)
-            store.append_event(
-                phase="execute", action=f"solve_control:{action}", target="backend", mutating=True, status="ok", detail=res
+            patch = {"save_reload": True} if action == "save_reload" else {"initialize": method}
+            preview = server.call_tool(
+                "cfd_transaction", {"run_dir": str(store.run_dir), "dry_run": True, "patch": patch}
             )
-            return {"status": "ok", **res}
+            if preview.get("status") == "preview":
+                preview["next_step"] = "Submit patch and preview_sha256 to cfd_transaction with an idempotency_key."
+            return preview
         if action == "checkpoint":
             label = f"manual-{secrets.token_hex(4)}"
             ckpt_ref = server.backend.checkpoint(label)

@@ -1,0 +1,2329 @@
+{
+  "schema_version": 1,
+  "recorded_utc": "2026-12-26T17:31:20.771308+00:00",
+  "python": "3.12.10",
+  "head": "67b99cc9862e33f2475e0d3aead7580fcf1dd0ac",
+  "snapshot_sha256": "1ed4faefb42db8b5a6000141ecac87d2157d8ef946221a41ff93704d77ef343a",
+  "baseline_sha256": "a0e2bfbe9b36e16df611831245bcf26c06457936605114f09a820e857d0e184b",
+  "implementation_sha256": "a7ad4032dae96233fcc048008f23b17aa1536dfb847fff82967c9eb169418863",
+  "changed_files": {
+    "scripts/transfer_protocol.py": "4baddac96c66d9ce37a56e1340abf2e85bfed11b8f7c0ad9cb06007f795755ef",
+    "scripts/verify_transfer.py": "42ce83425340dbf94725f4183bc86bd8cc276cd9a9e86e35dbb9b5c51b605c58",
+    "tests/test_blind_transfer.py": "d3440477c2026c2a4440471e65620756f17e885507c6722b5faf0fec4e432efb",
+    "tests/test_cross_case_transfer.py": "4c8e67a9b5489fc3af894e3b290283135c9429551e89875fd189af47218fa71f",
+    "tests/test_external_cff_transfer.py": "7d0b186f4ecbae2cff38667e1abbffeaac93644e08d83a6ff4ab8595b01dc5ed",
+    "src/omp_platform/post/cff_pair.py": "b0fabfaec014b7fd227c4650ba5f2a8f3de96fa84277bd83a08ba8e3d2d6cf18",
+    "src/omp_platform/post/cff_transfer.py": "314011cfc7266d936c0fdeee0f1291a5d50d55a802ba331b31ccb4f09c6dc9ae",
+    "src/omp_platform/tx/entities.py": "4cade8dd4fae8980111aee660bb147c4d3edc9b676a1583bcdf1cef85a985558",
+    "src/omp_platform/tx/measurements.py": "d9ab62150200f5731db7c8eb4a328e6ef85f6639167cb2b89ce25361837dde13",
+    "src/omp_platform/tx/spec_fields.py": "f9cd37ae6fabdd1b90ddbfcd5ab87d2f4c400b9cc6bcc2380e19be319a0b9606"
+  },
+  "previous_gate_attempts": [
+    {
+      "report_sha256": "17976a31f6fc7a7e69283c88ac6f9083e3f34441e8152f768b08080cedf69b94",
+      "cause": "two frozen physical digests changed with alternate rounding",
+      "action": "restore original finite normal-range rounding"
+    },
+    {
+      "report_sha256": "2e303d19cf61eae4705bf91eb0c2e152b670a78cdb33ae134ef691392eecfaec",
+      "cause": "insufficient_available_memory, concurrent workers=3",
+      "action": "rerun same snapshot with fewer workers"
+    },
+    {
+      "report_sha256": "c3ad0d7c6566279b4423e2bbf5a0b99208f3f60237bd03541943e4057921c4e5",
+      "cause": "insufficient_available_memory, concurrent workers=2",
+      "action": "run unit tests serially"
+    }
+  ],
+  "scope": {
+    "offline": true,
+    "started_fluent": false,
+    "activated_grants": false,
+    "issued_physical_pass": false,
+    "third_party_input_custody": false,
+    "external_public_files": true,
+    "prior_history_hashes_disjoint": true,
+    "independent_reference_solution": false,
+    "pyfluent_reader": "0.45.1"
+  },
+  "cohorts": {
+    "A": {
+      "registration": {
+        "criteria": [
+          "Independent PyFluent CaseFile.num_dimensions, DataFile.case_file, get_phases and get_cell_variables before examining transfer results",
+          "Mismatch between published Case filename and Data reference must be explicitly rejected. No substitution.",
+          "For matching pairs require exact dimensions. Base fields must cover all fluid cells. Presence of additional phases or unbound species requires either full coverage or an explicit partial scope. Missing primary fields, mismatches or unsupported layouts may never be reported as full success.",
+          "Report independent external first attempt separately from retries and generated controls. Do not certify physics."
+        ],
+        "files": [
+          {
+            "case_sha256": "d59e3d909050881add9559d4131853a5f1ecd599805f332f26a9f046196ea432",
+            "data_sha256": "a2683422b331b2cee5afa30dce4c34a0c9afdbef31a0430d81033e594ddaa472",
+            "id": "T01",
+            "input_sha256": "e6073bd19e8c67acb25a793d6acb839dba292664cf1add1a625b93955e9a48fb",
+            "stem": "pyfluent/axial_fan_performance_curve/axial_fan"
+          },
+          {
+            "case_sha256": "75c69aefb480c2b84a094ecd9f669814f7f32d25a55c5f03f3b25a7259cdf4f2",
+            "data_sha256": "d9bc28511c2d95a1aca194ccf005c7120444569de794ddfe967df2e34eee472d",
+            "id": "T02",
+            "input_sha256": "bf23520f8d3f392bff8697952095a3c3c21dc7351a14bf491fcdbbbf9a01bfff",
+            "stem": "pyfluent/examples/Ablation-tutorial/ablation_Solved"
+          },
+          {
+            "case_sha256": "7521dca7cc833d8587ed8f91cb0a59b2b6e0084faa7907a5627d437a822c0d87",
+            "data_sha256": "5706cd2c371a23aec9f9972ddec9ff7fb0f7efc8dc2e3774e8671e74dcbe528b",
+            "id": "T03",
+            "input_sha256": "632c811360b77cccf7eb4154309aacf5e6199961ebdda3f8e8e71b90189ef8c3",
+            "stem": "pyfluent/examples/Dash-App-for-Post-processing/elbow"
+          },
+          {
+            "case_sha256": "02070fe936f40e611d8d41d6efcd4600554337171f3999c4e6fa40cb3743b074",
+            "data_sha256": "73db55f5648f073f5b72f298c7483fdb17b51069eb61d6b0952ccd0dd17d5b1f",
+            "id": "T04",
+            "input_sha256": "2c487c6f0ee2640a6f525f16cda73540c480ae0da27bb80d1bd3b98a5c0451c8",
+            "stem": "pyfluent/examples/Excel-Monitor-Points/glycerol_filling_mixing_init"
+          },
+          {
+            "case_sha256": "78a697614a17055d8f98b6c58be601a3f170c3bf2324f0de11a922695e66ee48",
+            "data_sha256": "902624b9a294922c1a02854eff62e840553d1d25c1d724ad27a27b31b1823c81",
+            "id": "T05",
+            "input_sha256": "4aa690abcba27b102c2d0049f260db0003b14819154bca827f88c1ebbc5f8de2",
+            "stem": "pyfluent/examples/Gravity-Separator-PID/2d-separator"
+          },
+          {
+            "case_sha256": "419ddf7ba8a4bf6e0af7959fdcc38731e24ac25cb888d78c13fb471569d56f4b",
+            "data_sha256": "861351ab773f6fcfa57c2eaa1061eabf7e46197eb202b69d4932d6e370847cbb",
+            "id": "T06",
+            "input_sha256": "5dc197a5bc68a5809b17e0c866abdbe7576b1ecb9d7ac66d7161f5fd3dd9fcc1",
+            "stem": "pyfluent/examples/Separator-Collection-Efficiency/oil_separator"
+          },
+          {
+            "case_sha256": "82fce8d11f81ad7df6cef6723a6e2ef31c5d8071c260887096baecd449c93cac",
+            "data_sha256": "78d2bb3f33675123de45168fc44a9694a914c1a4188b7bda232fb0a075e6ddc4",
+            "id": "T07",
+            "input_sha256": "28318e8b12d91d14d1e1e7ea90ca6c9973a71fef19b134851be9939c32103478",
+            "stem": "pyfluent/examples/Tyler-Sofrin-Modes-Compressor/axial_comp_fullWheel_DFT"
+          },
+          {
+            "case_sha256": "d9e1aa38362e6187a3dc257363a11bad9a2fd1452085b3af964b26f7048acfd1",
+            "data_sha256": "dc38e7f1337b1390c3caf54d3a27921665021675e9103fa47d5ec32b097d7a25",
+            "id": "T08",
+            "input_sha256": "5f136c4271713ad7e1b67cdcd57921331462e6460420b524bcabca52d5d5365a",
+            "stem": "pyfluent/file_session/elbow1"
+          },
+          {
+            "case_sha256": "93bbf1d5a6c76d8accb74edfd6450d59e26a7b14a6b1f95e7960205bdbd96f25",
+            "data_sha256": "6262ddb6a546c899dd9ca81f60abec3198b92424a26e8eec14df08d83c728587",
+            "id": "T09",
+            "input_sha256": "fb9cc7a8542f8dc06de6bff03b52bcf5d16d962d0d786ea6cd256fa2469bb11b",
+            "stem": "pyfluent/file_session/mixing_elbow_mul_ph"
+          },
+          {
+            "case_sha256": "8b2a91e8d399b45cfe07f39c454a36d92e46ab42694f137a1c8e991ddfc67cb3",
+            "data_sha256": "1823b66bd7eb26add1c0afcebfa6efd691721d76ff0b565d5138f99675dc40f8",
+            "id": "T10",
+            "input_sha256": "e369e6fefb672bf5e8c7d51bc8ee2cebf3fcc5f8c8b7dc5a87d61c4d3f26d53c",
+            "stem": "result_files/fluent-axial_comp/axial_comp-1-01438"
+          },
+          {
+            "case_sha256": "ef0ef5e86316d843d009bb1e835cac41d79b36c9e825f02183152f0e52a33a5d",
+            "data_sha256": "972d765ce269e2c16790b2f2c55f290619951c18745403b53e34451f80cfd572",
+            "id": "T11",
+            "input_sha256": "958532fa88f3ae8fc0d4880a45af1a8292af8000c53fa49cbc6dd9fab9bd7d8e",
+            "stem": "result_files/fluent-multi_phase/fluentMultiphase"
+          },
+          {
+            "case_sha256": "28a9c626b587c5fc6646e974d4e0d121cfebf4c83fb7632eb6e85806d0003c84",
+            "data_sha256": "197449a314c65b7faa2681f94377de2d4172605f61ab318be0dadb237020dfc1",
+            "id": "T12",
+            "input_sha256": "46cccf222779d9f8c4793e36acd7a95d9c038920f94ee75e9333f3f804b7cae5",
+            "stem": "result_files/fluent-multi_species/FFF"
+          }
+        ],
+        "frozen": {
+          "code_sha256": "0b5a791cfebf80570931dcc88db29d5da5d7eaca42297177d8b74f9754482a69",
+          "live_solve": false,
+          "scope": "offline"
+        },
+        "manifest_sha256": "2f22f0d901d84d5641a3160d11c1619ea3ac9256619eb92eb905352cb511b61b",
+        "repository": "https://github.com/ansys/example-data",
+        "revision": "f23145746df5a2711d5144bdcecf2bdca01bcdf4"
+      },
+      "registered_file_sha256": "d8dbb4e60e3af6149bbfe10a4164d9ce5171b2ecae44872c6edd334c5e736694",
+      "manifest": [
+        {
+          "group": "vendor",
+          "id": "T01",
+          "kind": "pair",
+          "path": "0/axial_fan.dat.h5"
+        },
+        {
+          "group": "vendor",
+          "id": "T02",
+          "kind": "pair",
+          "path": "2/ablation_Solved.dat.h5"
+        },
+        {
+          "group": "vendor",
+          "id": "T03",
+          "kind": "pair",
+          "path": "3/elbow.dat.h5"
+        },
+        {
+          "group": "vendor",
+          "id": "T04",
+          "kind": "pair",
+          "path": "4/glycerol_filling_mixing_init.dat.h5"
+        },
+        {
+          "group": "vendor",
+          "id": "T05",
+          "kind": "pair",
+          "path": "5/2d-separator.dat.h5"
+        },
+        {
+          "group": "vendor",
+          "id": "T06",
+          "kind": "pair",
+          "path": "7/oil_separator.dat.h5"
+        },
+        {
+          "group": "vendor",
+          "id": "T07",
+          "kind": "pair",
+          "path": "9/axial_comp_fullWheel_DFT.dat.h5"
+        },
+        {
+          "group": "vendor",
+          "id": "T08",
+          "kind": "pair",
+          "path": "13/elbow1.dat.h5"
+        },
+        {
+          "group": "vendor",
+          "id": "T09",
+          "kind": "pair",
+          "path": "14/mixing_elbow_mul_ph.dat.h5"
+        },
+        {
+          "group": "vendor",
+          "id": "T10",
+          "kind": "pair",
+          "path": "17/axial_comp-1-01438.dat.h5"
+        },
+        {
+          "group": "vendor",
+          "id": "T11",
+          "kind": "pair",
+          "path": "20/fluentMultiphase.dat.h5"
+        },
+        {
+          "group": "vendor",
+          "id": "T12",
+          "kind": "pair",
+          "path": "21/FFF.dat.h5"
+        }
+      ],
+      "vendor_reader": {
+        "T01": {
+          "case_matches": true,
+          "dimension": 3,
+          "fields": {
+            "phase-1": [
+              "SV_K",
+              "SV_O",
+              "SV_P",
+              "SV_U",
+              "SV_V",
+              "SV_W"
+            ]
+          },
+          "phases": [
+            "phase-1"
+          ]
+        },
+        "T02": {
+          "case_matches": true,
+          "dimension": 3,
+          "fields": {
+            "phase-1": [
+              "SV_K",
+              "SV_O",
+              "SV_P",
+              "SV_T",
+              "SV_U",
+              "SV_V",
+              "SV_W"
+            ]
+          },
+          "phases": [
+            "phase-1"
+          ]
+        },
+        "T03": {
+          "case_matches": true,
+          "dimension": 3,
+          "fields": {
+            "phase-1": [
+              "SV_K",
+              "SV_O",
+              "SV_P",
+              "SV_T",
+              "SV_U",
+              "SV_V",
+              "SV_W"
+            ]
+          },
+          "phases": [
+            "phase-1"
+          ]
+        },
+        "T04": {
+          "case_matches": true,
+          "dimension": 3,
+          "fields": {
+            "phase-1": [
+              "SV_P",
+              "SV_U",
+              "SV_V",
+              "SV_W"
+            ],
+            "phase-2": [
+              "SV_VOF"
+            ],
+            "phase-3": [
+              "SV_VOF",
+              "SV_Y"
+            ]
+          },
+          "phases": [
+            "phase-1",
+            "phase-2",
+            "phase-3"
+          ]
+        },
+        "T05": {
+          "case_matches": true,
+          "dimension": 2,
+          "fields": {
+            "phase-1": [
+              "SV_K",
+              "SV_O",
+              "SV_P",
+              "SV_U",
+              "SV_V"
+            ],
+            "phase-2": [
+              "SV_VOF"
+            ],
+            "phase-3": [
+              "SV_VOF"
+            ]
+          },
+          "phases": [
+            "phase-1",
+            "phase-2",
+            "phase-3"
+          ]
+        },
+        "T06": {
+          "case_matches": true,
+          "dimension": 3,
+          "fields": {
+            "phase-1": [
+              "SV_D",
+              "SV_K",
+              "SV_P",
+              "SV_U",
+              "SV_V",
+              "SV_W"
+            ]
+          },
+          "phases": [
+            "phase-1"
+          ]
+        },
+        "T07": {
+          "case_matches": true,
+          "dimension": 3,
+          "fields": {
+            "phase-1": [
+              "SV_P",
+              "SV_T",
+              "SV_U",
+              "SV_V",
+              "SV_W"
+            ]
+          },
+          "phases": [
+            "phase-1"
+          ]
+        },
+        "T08": {
+          "case_matches": true,
+          "dimension": 3,
+          "fields": {
+            "phase-1": [
+              "SV_D",
+              "SV_K",
+              "SV_P",
+              "SV_T",
+              "SV_U",
+              "SV_V",
+              "SV_W"
+            ]
+          },
+          "phases": [
+            "phase-1"
+          ]
+        },
+        "T09": {
+          "case_matches": true,
+          "dimension": 3,
+          "fields": {
+            "phase-1": [
+              "SV_K",
+              "SV_O",
+              "SV_P",
+              "SV_U",
+              "SV_V",
+              "SV_W"
+            ],
+            "phase-2": [
+              "SV_U",
+              "SV_V",
+              "SV_VOF",
+              "SV_W"
+            ],
+            "phase-3": [
+              "SV_U",
+              "SV_V",
+              "SV_VOF",
+              "SV_W"
+            ],
+            "phase-4": [
+              "SV_U",
+              "SV_V",
+              "SV_VOF",
+              "SV_W"
+            ]
+          },
+          "phases": [
+            "phase-1",
+            "phase-2",
+            "phase-3",
+            "phase-4"
+          ]
+        },
+        "T10": {
+          "dimension": 3,
+          "missing_case_ref": true,
+          "reader_failure": "KeyError"
+        },
+        "T11": {
+          "dimension": 3,
+          "missing_case_ref": true,
+          "reader_failure": "KeyError"
+        },
+        "T12": {
+          "case_matches": true,
+          "dimension": 2,
+          "fields": {
+            "phase-1": [
+              "SV_D",
+              "SV_K",
+              "SV_P",
+              "SV_T",
+              "SV_U",
+              "SV_V",
+              "SV_Y"
+            ]
+          },
+          "phases": [
+            "phase-1"
+          ]
+        }
+      },
+      "vendor_sha256": "7cfca76d72d593e9ae241367288732d0ba00cc7a95f02687e6c64cfab1684329",
+      "compared_field_lists": 8,
+      "attempts": [
+        {
+          "folder": "first",
+          "completed": {
+            "code_sha256": "0b5a791cfebf80570931dcc88db29d5da5d7eaca42297177d8b74f9754482a69",
+            "scope": "offline",
+            "live_solve": false,
+            "manifest_sha256": "2f22f0d901d84d5641a3160d11c1619ea3ac9256619eb92eb905352cb511b61b",
+            "first_attempt": true,
+            "results_sha256": "1f564aa86883004b8d1bfd023dd197c9a19805d1ef69f2c56fd186cc5a58cc5f"
+          },
+          "counts": {
+            "fields_valid": 6,
+            "unknown": 6
+          },
+          "rows": [
+            {
+              "outcome": "fields_valid",
+              "unverified_fields": [],
+              "dimension": 3,
+              "cells": 56963,
+              "fields": [
+                "SV_P",
+                "SV_U",
+                "SV_V",
+                "SV_W"
+              ],
+              "region_counts": {
+                "fluid": 3,
+                "solid": 0
+              },
+              "input_sha256": "e6073bd19e8c67acb25a793d6acb839dba292664cf1add1a625b93955e9a48fb",
+              "id": "T01",
+              "group": "vendor",
+              "elapsed_s": 0.078
+            },
+            {
+              "outcome": "fields_valid",
+              "unverified_fields": [],
+              "dimension": 3,
+              "cells": 48732,
+              "fields": [
+                "SV_T",
+                "SV_P",
+                "SV_U",
+                "SV_V",
+                "SV_W"
+              ],
+              "region_counts": {
+                "fluid": 1,
+                "solid": 0
+              },
+              "input_sha256": "bf23520f8d3f392bff8697952095a3c3c21dc7351a14bf491fcdbbbf9a01bfff",
+              "id": "T02",
+              "group": "vendor",
+              "elapsed_s": 0.094
+            },
+            {
+              "outcome": "unknown",
+              "reason": "Case/Data Origin mismatch",
+              "input_sha256": "632c811360b77cccf7eb4154309aacf5e6199961ebdda3f8e8e71b90189ef8c3",
+              "id": "T03",
+              "group": "vendor",
+              "elapsed_s": 0.015
+            },
+            {
+              "outcome": "unknown",
+              "reason": "Case/Data Version mismatch",
+              "input_sha256": "2c487c6f0ee2640a6f525f16cda73540c480ae0da27bb80d1bd3b98a5c0451c8",
+              "id": "T04",
+              "group": "vendor",
+              "elapsed_s": 0.016
+            },
+            {
+              "outcome": "unknown",
+              "reason": "conflicting_cell_thread",
+              "input_sha256": "4aa690abcba27b102c2d0049f260db0003b14819154bca827f88c1ebbc5f8de2",
+              "id": "T05",
+              "group": "vendor",
+              "elapsed_s": 0.016
+            },
+            {
+              "outcome": "fields_valid",
+              "unverified_fields": [],
+              "dimension": 3,
+              "cells": 98536,
+              "fields": [
+                "SV_P",
+                "SV_U",
+                "SV_V",
+                "SV_W"
+              ],
+              "region_counts": {
+                "fluid": 1,
+                "solid": 0
+              },
+              "input_sha256": "5dc197a5bc68a5809b17e0c866abdbe7576b1ecb9d7ac66d7161f5fd3dd9fcc1",
+              "id": "T06",
+              "group": "vendor",
+              "elapsed_s": 0.093
+            },
+            {
+              "outcome": "fields_valid",
+              "unverified_fields": [],
+              "dimension": 3,
+              "cells": 221696,
+              "fields": [
+                "SV_T",
+                "SV_P",
+                "SV_U",
+                "SV_V",
+                "SV_W"
+              ],
+              "region_counts": {
+                "fluid": 2,
+                "solid": 0
+              },
+              "input_sha256": "28318e8b12d91d14d1e1e7ea90ca6c9973a71fef19b134851be9939c32103478",
+              "id": "T07",
+              "group": "vendor",
+              "elapsed_s": 0.141
+            },
+            {
+              "outcome": "fields_valid",
+              "unverified_fields": [],
+              "dimension": 3,
+              "cells": 13852,
+              "fields": [
+                "SV_T",
+                "SV_P",
+                "SV_U",
+                "SV_V",
+                "SV_W"
+              ],
+              "region_counts": {
+                "fluid": 1,
+                "solid": 0
+              },
+              "input_sha256": "5f136c4271713ad7e1b67cdcd57921331462e6460420b524bcabca52d5d5365a",
+              "id": "T08",
+              "group": "vendor",
+              "elapsed_s": 0.016
+            },
+            {
+              "outcome": "unknown",
+              "reason": "conflicting_cell_thread",
+              "input_sha256": "fb9cc7a8542f8dc06de6bff03b52bcf5d16d962d0d786ea6cd256fa2469bb11b",
+              "id": "T09",
+              "group": "vendor",
+              "elapsed_s": 0.031
+            },
+            {
+              "outcome": "unknown",
+              "reason": "\"Unable to synchronously open object (object 'Case File' doesn't exist)\"",
+              "input_sha256": "e369e6fefb672bf5e8c7d51bc8ee2cebf3fcc5f8c8b7dc5a87d61c4d3f26d53c",
+              "id": "T10",
+              "group": "vendor",
+              "elapsed_s": 0.016
+            },
+            {
+              "outcome": "unknown",
+              "reason": "\"Unable to synchronously open object (object 'Case File' doesn't exist)\"",
+              "input_sha256": "958532fa88f3ae8fc0d4880a45af1a8292af8000c53fa49cbc6dd9fab9bd7d8e",
+              "id": "T11",
+              "group": "vendor",
+              "elapsed_s": 0.031
+            },
+            {
+              "outcome": "fields_valid",
+              "unverified_fields": [],
+              "dimension": 2,
+              "cells": 1344,
+              "fields": [
+                "SV_T",
+                "SV_P",
+                "SV_U",
+                "SV_V"
+              ],
+              "region_counts": {
+                "fluid": 1,
+                "solid": 0
+              },
+              "input_sha256": "46cccf222779d9f8c4793e36acd7a95d9c038920f94ee75e9333f3f804b7cae5",
+              "id": "T12",
+              "group": "vendor",
+              "elapsed_s": 0.015
+            }
+          ]
+        },
+        {
+          "folder": "retest",
+          "completed": {
+            "code_sha256": "97154341ccaa2fdfeac9ce9f37c79b43f6d4ecd0daaf81c5bcd43ab4e222231a",
+            "scope": "offline",
+            "live_solve": false,
+            "manifest_sha256": "2f22f0d901d84d5641a3160d11c1619ea3ac9256619eb92eb905352cb511b61b",
+            "first_attempt": false,
+            "inputs": {
+              "T01": "e6073bd19e8c67acb25a793d6acb839dba292664cf1add1a625b93955e9a48fb",
+              "T02": "bf23520f8d3f392bff8697952095a3c3c21dc7351a14bf491fcdbbbf9a01bfff",
+              "T03": "632c811360b77cccf7eb4154309aacf5e6199961ebdda3f8e8e71b90189ef8c3",
+              "T04": "2c487c6f0ee2640a6f525f16cda73540c480ae0da27bb80d1bd3b98a5c0451c8",
+              "T05": "4aa690abcba27b102c2d0049f260db0003b14819154bca827f88c1ebbc5f8de2",
+              "T06": "5dc197a5bc68a5809b17e0c866abdbe7576b1ecb9d7ac66d7161f5fd3dd9fcc1",
+              "T07": "28318e8b12d91d14d1e1e7ea90ca6c9973a71fef19b134851be9939c32103478",
+              "T08": "5f136c4271713ad7e1b67cdcd57921331462e6460420b524bcabca52d5d5365a",
+              "T09": "fb9cc7a8542f8dc06de6bff03b52bcf5d16d962d0d786ea6cd256fa2469bb11b",
+              "T10": "e369e6fefb672bf5e8c7d51bc8ee2cebf3fcc5f8c8b7dc5a87d61c4d3f26d53c",
+              "T11": "958532fa88f3ae8fc0d4880a45af1a8292af8000c53fa49cbc6dd9fab9bd7d8e",
+              "T12": "46cccf222779d9f8c4793e36acd7a95d9c038920f94ee75e9333f3f804b7cae5"
+            },
+            "retest_of": "131f3c7c5ab64b946deeed2165bd68b599bdef515b033789c1e4add19969594d",
+            "results_sha256": "f986090ce7cfb03e9d753a2412c419c4047e00f897ad675a84a02aa33799fa05"
+          },
+          "counts": {
+            "fields_valid": 7,
+            "unknown": 4,
+            "partial": 1
+          },
+          "rows": [
+            {
+              "outcome": "fields_valid",
+              "unverified_fields": [],
+              "dimension": 3,
+              "cells": 56963,
+              "phase_fields": {
+                "phase-1": [
+                  "SV_P",
+                  "SV_U",
+                  "SV_V",
+                  "SV_W",
+                  "SV_K",
+                  "SV_O"
+                ]
+              },
+              "phase_count": 1,
+              "fields": [
+                "SV_P",
+                "SV_U",
+                "SV_V",
+                "SV_W"
+              ],
+              "region_counts": {
+                "fluid": 3,
+                "solid": 0
+              },
+              "input_sha256": "e6073bd19e8c67acb25a793d6acb839dba292664cf1add1a625b93955e9a48fb",
+              "id": "T01",
+              "group": "vendor",
+              "kind": "pair",
+              "elapsed_s": 0.156
+            },
+            {
+              "outcome": "fields_valid",
+              "unverified_fields": [],
+              "dimension": 3,
+              "cells": 48732,
+              "phase_fields": {
+                "phase-1": [
+                  "SV_T",
+                  "SV_P",
+                  "SV_U",
+                  "SV_V",
+                  "SV_W",
+                  "SV_K",
+                  "SV_O"
+                ]
+              },
+              "phase_count": 1,
+              "fields": [
+                "SV_T",
+                "SV_P",
+                "SV_U",
+                "SV_V",
+                "SV_W"
+              ],
+              "region_counts": {
+                "fluid": 1,
+                "solid": 0
+              },
+              "input_sha256": "bf23520f8d3f392bff8697952095a3c3c21dc7351a14bf491fcdbbbf9a01bfff",
+              "id": "T02",
+              "group": "vendor",
+              "kind": "pair",
+              "elapsed_s": 0.141
+            },
+            {
+              "outcome": "unknown",
+              "reason": "Case/Data Origin mismatch",
+              "input_sha256": "632c811360b77cccf7eb4154309aacf5e6199961ebdda3f8e8e71b90189ef8c3",
+              "id": "T03",
+              "group": "vendor",
+              "kind": "pair",
+              "elapsed_s": 0.031
+            },
+            {
+              "outcome": "unknown",
+              "reason": "Case/Data Version mismatch",
+              "input_sha256": "2c487c6f0ee2640a6f525f16cda73540c480ae0da27bb80d1bd3b98a5c0451c8",
+              "id": "T04",
+              "group": "vendor",
+              "kind": "pair",
+              "elapsed_s": 0.047
+            },
+            {
+              "outcome": "fields_valid",
+              "unverified_fields": [],
+              "dimension": 2,
+              "cells": 16221,
+              "phase_fields": {
+                "phase-1": [
+                  "SV_P",
+                  "SV_U",
+                  "SV_V",
+                  "SV_K",
+                  "SV_O"
+                ],
+                "phase-2": [
+                  "SV_VOF"
+                ],
+                "phase-3": [
+                  "SV_VOF"
+                ]
+              },
+              "phase_count": 3,
+              "fields": [
+                "SV_P",
+                "SV_U",
+                "SV_V"
+              ],
+              "region_counts": {
+                "fluid": 1,
+                "solid": 0
+              },
+              "input_sha256": "4aa690abcba27b102c2d0049f260db0003b14819154bca827f88c1ebbc5f8de2",
+              "id": "T05",
+              "group": "vendor",
+              "kind": "pair",
+              "elapsed_s": 0.047
+            },
+            {
+              "outcome": "fields_valid",
+              "unverified_fields": [],
+              "dimension": 3,
+              "cells": 98536,
+              "phase_fields": {
+                "phase-1": [
+                  "SV_P",
+                  "SV_U",
+                  "SV_V",
+                  "SV_W",
+                  "SV_K",
+                  "SV_D"
+                ]
+              },
+              "phase_count": 1,
+              "fields": [
+                "SV_P",
+                "SV_U",
+                "SV_V",
+                "SV_W"
+              ],
+              "region_counts": {
+                "fluid": 1,
+                "solid": 0
+              },
+              "input_sha256": "5dc197a5bc68a5809b17e0c866abdbe7576b1ecb9d7ac66d7161f5fd3dd9fcc1",
+              "id": "T06",
+              "group": "vendor",
+              "kind": "pair",
+              "elapsed_s": 0.14
+            },
+            {
+              "outcome": "fields_valid",
+              "unverified_fields": [],
+              "dimension": 3,
+              "cells": 221696,
+              "phase_fields": {
+                "phase-1": [
+                  "SV_T",
+                  "SV_P",
+                  "SV_U",
+                  "SV_V",
+                  "SV_W"
+                ]
+              },
+              "phase_count": 1,
+              "fields": [
+                "SV_T",
+                "SV_P",
+                "SV_U",
+                "SV_V",
+                "SV_W"
+              ],
+              "region_counts": {
+                "fluid": 2,
+                "solid": 0
+              },
+              "input_sha256": "28318e8b12d91d14d1e1e7ea90ca6c9973a71fef19b134851be9939c32103478",
+              "id": "T07",
+              "group": "vendor",
+              "kind": "pair",
+              "elapsed_s": 0.203
+            },
+            {
+              "outcome": "fields_valid",
+              "unverified_fields": [],
+              "dimension": 3,
+              "cells": 13852,
+              "phase_fields": {
+                "phase-1": [
+                  "SV_T",
+                  "SV_P",
+                  "SV_U",
+                  "SV_V",
+                  "SV_W",
+                  "SV_K",
+                  "SV_D"
+                ]
+              },
+              "phase_count": 1,
+              "fields": [
+                "SV_T",
+                "SV_P",
+                "SV_U",
+                "SV_V",
+                "SV_W"
+              ],
+              "region_counts": {
+                "fluid": 1,
+                "solid": 0
+              },
+              "input_sha256": "5f136c4271713ad7e1b67cdcd57921331462e6460420b524bcabca52d5d5365a",
+              "id": "T08",
+              "group": "vendor",
+              "kind": "pair",
+              "elapsed_s": 0.032
+            },
+            {
+              "outcome": "fields_valid",
+              "unverified_fields": [],
+              "dimension": 3,
+              "cells": 17822,
+              "phase_fields": {
+                "phase-1": [
+                  "SV_P",
+                  "SV_U",
+                  "SV_V",
+                  "SV_W",
+                  "SV_K",
+                  "SV_O"
+                ],
+                "phase-2": [
+                  "SV_VOF",
+                  "SV_U",
+                  "SV_V",
+                  "SV_W"
+                ],
+                "phase-3": [
+                  "SV_VOF",
+                  "SV_U",
+                  "SV_V",
+                  "SV_W"
+                ],
+                "phase-4": [
+                  "SV_VOF",
+                  "SV_U",
+                  "SV_V",
+                  "SV_W"
+                ]
+              },
+              "phase_count": 4,
+              "fields": [
+                "SV_P",
+                "SV_U",
+                "SV_V",
+                "SV_W"
+              ],
+              "region_counts": {
+                "fluid": 1,
+                "solid": 0
+              },
+              "input_sha256": "fb9cc7a8542f8dc06de6bff03b52bcf5d16d962d0d786ea6cd256fa2469bb11b",
+              "id": "T09",
+              "group": "vendor",
+              "kind": "pair",
+              "elapsed_s": 0.125
+            },
+            {
+              "outcome": "unknown",
+              "reason": "missing_case_reference",
+              "input_sha256": "e369e6fefb672bf5e8c7d51bc8ee2cebf3fcc5f8c8b7dc5a87d61c4d3f26d53c",
+              "id": "T10",
+              "group": "vendor",
+              "kind": "pair",
+              "elapsed_s": 0.015
+            },
+            {
+              "outcome": "unknown",
+              "reason": "missing_case_reference",
+              "input_sha256": "958532fa88f3ae8fc0d4880a45af1a8292af8000c53fa49cbc6dd9fab9bd7d8e",
+              "id": "T11",
+              "group": "vendor",
+              "kind": "pair",
+              "elapsed_s": 0.032
+            },
+            {
+              "outcome": "partial",
+              "unverified_fields": [
+                "phase-1:species_order"
+              ],
+              "dimension": 2,
+              "cells": 1344,
+              "phase_fields": {
+                "phase-1": [
+                  "SV_T",
+                  "SV_P",
+                  "SV_U",
+                  "SV_V",
+                  "SV_K",
+                  "SV_D",
+                  "SV_Y"
+                ]
+              },
+              "phase_count": 1,
+              "fields": [
+                "SV_T",
+                "SV_P",
+                "SV_U",
+                "SV_V"
+              ],
+              "region_counts": {
+                "fluid": 1,
+                "solid": 0
+              },
+              "input_sha256": "46cccf222779d9f8c4793e36acd7a95d9c038920f94ee75e9333f3f804b7cae5",
+              "id": "T12",
+              "group": "vendor",
+              "kind": "pair",
+              "elapsed_s": 0.031
+            }
+          ]
+        },
+        {
+          "folder": "final-a",
+          "completed": {
+            "code_sha256": "a7ad4032dae96233fcc048008f23b17aa1536dfb847fff82967c9eb169418863",
+            "scope": "offline",
+            "live_solve": false,
+            "manifest_sha256": "2f22f0d901d84d5641a3160d11c1619ea3ac9256619eb92eb905352cb511b61b",
+            "first_attempt": false,
+            "inputs": {
+              "T01": "e6073bd19e8c67acb25a793d6acb839dba292664cf1add1a625b93955e9a48fb",
+              "T02": "bf23520f8d3f392bff8697952095a3c3c21dc7351a14bf491fcdbbbf9a01bfff",
+              "T03": "632c811360b77cccf7eb4154309aacf5e6199961ebdda3f8e8e71b90189ef8c3",
+              "T04": "2c487c6f0ee2640a6f525f16cda73540c480ae0da27bb80d1bd3b98a5c0451c8",
+              "T05": "4aa690abcba27b102c2d0049f260db0003b14819154bca827f88c1ebbc5f8de2",
+              "T06": "5dc197a5bc68a5809b17e0c866abdbe7576b1ecb9d7ac66d7161f5fd3dd9fcc1",
+              "T07": "28318e8b12d91d14d1e1e7ea90ca6c9973a71fef19b134851be9939c32103478",
+              "T08": "5f136c4271713ad7e1b67cdcd57921331462e6460420b524bcabca52d5d5365a",
+              "T09": "fb9cc7a8542f8dc06de6bff03b52bcf5d16d962d0d786ea6cd256fa2469bb11b",
+              "T10": "e369e6fefb672bf5e8c7d51bc8ee2cebf3fcc5f8c8b7dc5a87d61c4d3f26d53c",
+              "T11": "958532fa88f3ae8fc0d4880a45af1a8292af8000c53fa49cbc6dd9fab9bd7d8e",
+              "T12": "46cccf222779d9f8c4793e36acd7a95d9c038920f94ee75e9333f3f804b7cae5"
+            },
+            "retest_of": "a2f9550adb48e314e0f7fd396ac9066042fc64c06bcf4a9a132f0f2cd269b804",
+            "results_sha256": "b9b7043185f881cf8d17c48c70f980a3f82c0570f044b6b750ed4161954a8b13"
+          },
+          "counts": {
+            "fields_valid": 7,
+            "unknown": 4,
+            "partial": 1
+          },
+          "rows": [
+            {
+              "outcome": "fields_valid",
+              "unverified_fields": [],
+              "dimension": 3,
+              "cells": 56963,
+              "phase_fields": {
+                "phase-1": [
+                  "SV_P",
+                  "SV_U",
+                  "SV_V",
+                  "SV_W",
+                  "SV_K",
+                  "SV_O"
+                ]
+              },
+              "phase_count": 1,
+              "fields": [
+                "SV_P",
+                "SV_U",
+                "SV_V",
+                "SV_W"
+              ],
+              "region_counts": {
+                "fluid": 3,
+                "solid": 0
+              },
+              "input_sha256": "e6073bd19e8c67acb25a793d6acb839dba292664cf1add1a625b93955e9a48fb",
+              "id": "T01",
+              "group": "vendor",
+              "kind": "pair",
+              "elapsed_s": 0.157
+            },
+            {
+              "outcome": "fields_valid",
+              "unverified_fields": [],
+              "dimension": 3,
+              "cells": 48732,
+              "phase_fields": {
+                "phase-1": [
+                  "SV_T",
+                  "SV_P",
+                  "SV_U",
+                  "SV_V",
+                  "SV_W",
+                  "SV_K",
+                  "SV_O"
+                ]
+              },
+              "phase_count": 1,
+              "fields": [
+                "SV_T",
+                "SV_P",
+                "SV_U",
+                "SV_V",
+                "SV_W"
+              ],
+              "region_counts": {
+                "fluid": 1,
+                "solid": 0
+              },
+              "input_sha256": "bf23520f8d3f392bff8697952095a3c3c21dc7351a14bf491fcdbbbf9a01bfff",
+              "id": "T02",
+              "group": "vendor",
+              "kind": "pair",
+              "elapsed_s": 0.125
+            },
+            {
+              "outcome": "unknown",
+              "reason": "Case/Data Origin mismatch",
+              "input_sha256": "632c811360b77cccf7eb4154309aacf5e6199961ebdda3f8e8e71b90189ef8c3",
+              "id": "T03",
+              "group": "vendor",
+              "kind": "pair",
+              "elapsed_s": 0.015
+            },
+            {
+              "outcome": "unknown",
+              "reason": "Case/Data Version mismatch",
+              "input_sha256": "2c487c6f0ee2640a6f525f16cda73540c480ae0da27bb80d1bd3b98a5c0451c8",
+              "id": "T04",
+              "group": "vendor",
+              "kind": "pair",
+              "elapsed_s": 0.063
+            },
+            {
+              "outcome": "fields_valid",
+              "unverified_fields": [],
+              "dimension": 2,
+              "cells": 16221,
+              "phase_fields": {
+                "phase-1": [
+                  "SV_P",
+                  "SV_U",
+                  "SV_V",
+                  "SV_K",
+                  "SV_O"
+                ],
+                "phase-2": [
+                  "SV_VOF"
+                ],
+                "phase-3": [
+                  "SV_VOF"
+                ]
+              },
+              "phase_count": 3,
+              "fields": [
+                "SV_P",
+                "SV_U",
+                "SV_V"
+              ],
+              "region_counts": {
+                "fluid": 1,
+                "solid": 0
+              },
+              "input_sha256": "4aa690abcba27b102c2d0049f260db0003b14819154bca827f88c1ebbc5f8de2",
+              "id": "T05",
+              "group": "vendor",
+              "kind": "pair",
+              "elapsed_s": 0.062
+            },
+            {
+              "outcome": "fields_valid",
+              "unverified_fields": [],
+              "dimension": 3,
+              "cells": 98536,
+              "phase_fields": {
+                "phase-1": [
+                  "SV_P",
+                  "SV_U",
+                  "SV_V",
+                  "SV_W",
+                  "SV_K",
+                  "SV_D"
+                ]
+              },
+              "phase_count": 1,
+              "fields": [
+                "SV_P",
+                "SV_U",
+                "SV_V",
+                "SV_W"
+              ],
+              "region_counts": {
+                "fluid": 1,
+                "solid": 0
+              },
+              "input_sha256": "5dc197a5bc68a5809b17e0c866abdbe7576b1ecb9d7ac66d7161f5fd3dd9fcc1",
+              "id": "T06",
+              "group": "vendor",
+              "kind": "pair",
+              "elapsed_s": 0.157
+            },
+            {
+              "outcome": "fields_valid",
+              "unverified_fields": [],
+              "dimension": 3,
+              "cells": 221696,
+              "phase_fields": {
+                "phase-1": [
+                  "SV_T",
+                  "SV_P",
+                  "SV_U",
+                  "SV_V",
+                  "SV_W"
+                ]
+              },
+              "phase_count": 1,
+              "fields": [
+                "SV_T",
+                "SV_P",
+                "SV_U",
+                "SV_V",
+                "SV_W"
+              ],
+              "region_counts": {
+                "fluid": 2,
+                "solid": 0
+              },
+              "input_sha256": "28318e8b12d91d14d1e1e7ea90ca6c9973a71fef19b134851be9939c32103478",
+              "id": "T07",
+              "group": "vendor",
+              "kind": "pair",
+              "elapsed_s": 0.187
+            },
+            {
+              "outcome": "fields_valid",
+              "unverified_fields": [],
+              "dimension": 3,
+              "cells": 13852,
+              "phase_fields": {
+                "phase-1": [
+                  "SV_T",
+                  "SV_P",
+                  "SV_U",
+                  "SV_V",
+                  "SV_W",
+                  "SV_K",
+                  "SV_D"
+                ]
+              },
+              "phase_count": 1,
+              "fields": [
+                "SV_T",
+                "SV_P",
+                "SV_U",
+                "SV_V",
+                "SV_W"
+              ],
+              "region_counts": {
+                "fluid": 1,
+                "solid": 0
+              },
+              "input_sha256": "5f136c4271713ad7e1b67cdcd57921331462e6460420b524bcabca52d5d5365a",
+              "id": "T08",
+              "group": "vendor",
+              "kind": "pair",
+              "elapsed_s": 0.047
+            },
+            {
+              "outcome": "fields_valid",
+              "unverified_fields": [],
+              "dimension": 3,
+              "cells": 17822,
+              "phase_fields": {
+                "phase-1": [
+                  "SV_P",
+                  "SV_U",
+                  "SV_V",
+                  "SV_W",
+                  "SV_K",
+                  "SV_O"
+                ],
+                "phase-2": [
+                  "SV_VOF",
+                  "SV_U",
+                  "SV_V",
+                  "SV_W"
+                ],
+                "phase-3": [
+                  "SV_VOF",
+                  "SV_U",
+                  "SV_V",
+                  "SV_W"
+                ],
+                "phase-4": [
+                  "SV_VOF",
+                  "SV_U",
+                  "SV_V",
+                  "SV_W"
+                ]
+              },
+              "phase_count": 4,
+              "fields": [
+                "SV_P",
+                "SV_U",
+                "SV_V",
+                "SV_W"
+              ],
+              "region_counts": {
+                "fluid": 1,
+                "solid": 0
+              },
+              "input_sha256": "fb9cc7a8542f8dc06de6bff03b52bcf5d16d962d0d786ea6cd256fa2469bb11b",
+              "id": "T09",
+              "group": "vendor",
+              "kind": "pair",
+              "elapsed_s": 0.109
+            },
+            {
+              "outcome": "unknown",
+              "reason": "missing_case_reference",
+              "input_sha256": "e369e6fefb672bf5e8c7d51bc8ee2cebf3fcc5f8c8b7dc5a87d61c4d3f26d53c",
+              "id": "T10",
+              "group": "vendor",
+              "kind": "pair",
+              "elapsed_s": 0.016
+            },
+            {
+              "outcome": "unknown",
+              "reason": "missing_case_reference",
+              "input_sha256": "958532fa88f3ae8fc0d4880a45af1a8292af8000c53fa49cbc6dd9fab9bd7d8e",
+              "id": "T11",
+              "group": "vendor",
+              "kind": "pair",
+              "elapsed_s": 0.047
+            },
+            {
+              "outcome": "partial",
+              "unverified_fields": [
+                "phase-1:species_order"
+              ],
+              "dimension": 2,
+              "cells": 1344,
+              "phase_fields": {
+                "phase-1": [
+                  "SV_T",
+                  "SV_P",
+                  "SV_U",
+                  "SV_V",
+                  "SV_K",
+                  "SV_D",
+                  "SV_Y"
+                ]
+              },
+              "phase_count": 1,
+              "fields": [
+                "SV_T",
+                "SV_P",
+                "SV_U",
+                "SV_V"
+              ],
+              "region_counts": {
+                "fluid": 1,
+                "solid": 0
+              },
+              "input_sha256": "46cccf222779d9f8c4793e36acd7a95d9c038920f94ee75e9333f3f804b7cae5",
+              "id": "T12",
+              "group": "vendor",
+              "kind": "pair",
+              "elapsed_s": 0.015
+            }
+          ]
+        }
+      ],
+      "final_two_identical_except_timing": true
+    },
+    "B": {
+      "registration": {
+        "criteria": [
+          "Score against the independent reader. Matching Case => dimension and phase_count must match. SV_Y without a bound species list => partial by phase for species_order. Missing Case reference => track separately as unscored unknown; never count as accepted. Unknown on otherwise readable pairs counts as an error.",
+          "Independent PyFluent CaseFile.num_dimensions, DataFile.case_file, get_phases and get_cell_variables before examining transfer results",
+          "Mismatch between published Case filename and Data reference must be explicitly rejected. No substitution.",
+          "For matching pairs require exact dimensions. Base fields must cover all fluid cells. Presence of additional phases or unbound species requires either full coverage or an explicit partial scope. Missing primary fields, mismatches or unsupported layouts may never be reported as full success.",
+          "Report independent external first attempt separately from retries and generated controls. Do not certify physics."
+        ],
+        "files": [
+          {
+            "case_sha256": "3ed9064e6a04d420fe5e2e33ee9e58a57732551e061ec9574f66019ca3f5614f",
+            "data_sha256": "872e927c70260a8a308a91408a5623764e7bce6f78b16787d435c1318d8a253a",
+            "id": "B01",
+            "input_sha256": "f270ae23bda1a11d108571e4885374b67dc718cb31bdf680b990be4dd66eaf74",
+            "stem": "pyfluent/examples/Steady-Vortex-VOF/vortex_init"
+          },
+          {
+            "case_sha256": "0155d57691a6a3ed7ad6e40b0e84c2f1cc032dc3ab171de2885817a07354fc63",
+            "data_sha256": "cf3d20104f3ec41e9b582b20d01007ec267d3dd4598ca40c5f95531939137ca8",
+            "id": "B02",
+            "input_sha256": "b8c53c60628236c0b71d8a185dd5bf76e0e34ec15803b2face31b52eeb322b9e",
+            "stem": "pyfluent/examples/Tyler-Sofrin-Modes-Compressor/axial_comp_fullWheel_DFT_23R2"
+          },
+          {
+            "case_sha256": "50feb1c441a08532705c548dee59559ff07289bd52e3db3acb1bb7995314e813",
+            "data_sha256": "ab2064ab9c0a584eff08b0fe36d85289ecadd57d42996d5b7228a0ff908b75a6",
+            "id": "B03",
+            "input_sha256": "41cef0fd8489a34649af6a48b0039685c489eec6e9c9234675e9c4ec2e5bb09a",
+            "stem": "pyfluent/exhaust_manifold/manifold_solution"
+          },
+          {
+            "case_sha256": "557745c80009d22ba312526b7326aea71d453c234db7f8f86651901842aaae59",
+            "data_sha256": "bb84a73edf6ff426e70feb0e28aeaca9dd75ae66b5c8bcb6677a99da5782ba33",
+            "id": "B04",
+            "input_sha256": "e7c520312368e58a5ee26b3d1c2e1ab111ad382f5a6c7d617e605679db36b66b",
+            "stem": "pyfluent/exhaust_system/exhaust_system"
+          },
+          {
+            "case_sha256": "d5795b18a7b8b3f17701609486cd1f288d9e2badb9d33b571f642b68afed8a96",
+            "data_sha256": "b779bf1c946b33e7ee469bb05d4f52a8f7628e5a921a921c6c5737ec96b3372c",
+            "id": "B05",
+            "input_sha256": "0e3921472f4371d9878dbdf15911e1930745f5f3b58f0cbada35cd1a6c731eda",
+            "stem": "pyfluent/mixing_elbow/elbow_param"
+          },
+          {
+            "case_sha256": "8145813f50f989a521ed8d1b02c891c7ca22ccc5fafa35a4eeba011949f19cbc",
+            "data_sha256": "863a813227cf4274a9ca24fdad43e6c1f9f132dd62fcabc39a3be8cf493cff42",
+            "id": "B06",
+            "input_sha256": "dc95289ea8cadf75e2fa258d4d9d2e17a03fa9696210dea5f27bc65feb4130d5",
+            "stem": "pyfluent/mixing_elbow/mixing_elbow"
+          },
+          {
+            "case_sha256": "713dd56f040025e9261bfe809a8f203be2c5d2732a0d7ddcce00b592dcb0659d",
+            "data_sha256": "3eb279da9c3218ae3d0fd517cadc264907839d82e03b4a6f0ab2293f1af8a867",
+            "id": "B07",
+            "input_sha256": "5c80941dac9a0f50877f8c9bd173fb419cf4b8041939ecbd48bb818a6d4ecf4a",
+            "stem": "result_files/fluent-axial_comp/axial_comp-1-01439"
+          }
+        ],
+        "frozen": {
+          "code_sha256": "97154341ccaa2fdfeac9ce9f37c79b43f6d4ecd0daaf81c5bcd43ab4e222231a",
+          "live_solve": false,
+          "scope": "offline"
+        },
+        "manifest_sha256": "8d366c53ca023bcba6e9c3be74b522d544df1e06f7cf5958b21ffb066a927754",
+        "repository": "https://github.com/ansys/example-data",
+        "revision": "f23145746df5a2711d5144bdcecf2bdca01bcdf4"
+      },
+      "registered_file_sha256": "2147d94c03999840656b29a8db55b186f5764cb24e3b6f228a39914446a1cd47",
+      "manifest": [
+        {
+          "group": "vendor",
+          "id": "B01",
+          "kind": "pair",
+          "path": "8/vortex_init.dat.h5"
+        },
+        {
+          "group": "vendor",
+          "id": "B02",
+          "kind": "pair",
+          "path": "10/axial_comp_fullWheel_DFT_23R2.dat.h5"
+        },
+        {
+          "group": "vendor",
+          "id": "B03",
+          "kind": "pair",
+          "path": "11/manifold_solution.dat.h5"
+        },
+        {
+          "group": "vendor",
+          "id": "B04",
+          "kind": "pair",
+          "path": "12/exhaust_system.dat.h5"
+        },
+        {
+          "group": "vendor",
+          "id": "B05",
+          "kind": "pair",
+          "path": "15/elbow_param.dat.h5"
+        },
+        {
+          "group": "vendor",
+          "id": "B06",
+          "kind": "pair",
+          "path": "16/mixing_elbow.dat.h5"
+        },
+        {
+          "group": "vendor",
+          "id": "B07",
+          "kind": "pair",
+          "path": "18/axial_comp-1-01439.dat.h5"
+        }
+      ],
+      "vendor_reader": {
+        "B01": {
+          "case_matches": true,
+          "dimension": 3,
+          "fields": {
+            "phase-1": [
+              "SV_K",
+              "SV_O",
+              "SV_P",
+              "SV_U",
+              "SV_V",
+              "SV_W"
+            ],
+            "phase-2": [
+              "SV_VOF"
+            ],
+            "phase-3": [
+              "SV_VOF"
+            ]
+          },
+          "phases": [
+            "phase-1",
+            "phase-2",
+            "phase-3"
+          ]
+        },
+        "B02": {
+          "case_matches": true,
+          "dimension": 3,
+          "fields": {
+            "phase-1": [
+              "SV_P",
+              "SV_T",
+              "SV_U",
+              "SV_V",
+              "SV_W"
+            ]
+          },
+          "phases": [
+            "phase-1"
+          ]
+        },
+        "B03": {
+          "case_matches": true,
+          "dimension": 3,
+          "fields": {
+            "phase-1": [
+              "SV_K",
+              "SV_O",
+              "SV_P",
+              "SV_T",
+              "SV_U",
+              "SV_V",
+              "SV_W"
+            ]
+          },
+          "phases": [
+            "phase-1"
+          ]
+        },
+        "B04": {
+          "case_matches": true,
+          "dimension": 3,
+          "fields": {
+            "phase-1": [
+              "SV_K",
+              "SV_O",
+              "SV_P",
+              "SV_T",
+              "SV_U",
+              "SV_V",
+              "SV_W"
+            ]
+          },
+          "phases": [
+            "phase-1"
+          ]
+        },
+        "B05": {
+          "case_matches": true,
+          "dimension": 3,
+          "fields": {
+            "phase-1": [
+              "SV_D",
+              "SV_K",
+              "SV_P",
+              "SV_T",
+              "SV_U",
+              "SV_V",
+              "SV_W"
+            ]
+          },
+          "phases": [
+            "phase-1"
+          ]
+        },
+        "B06": {
+          "case_matches": true,
+          "dimension": 3,
+          "fields": {
+            "phase-1": [
+              "SV_K",
+              "SV_O",
+              "SV_P",
+              "SV_T",
+              "SV_U",
+              "SV_V",
+              "SV_W"
+            ]
+          },
+          "phases": [
+            "phase-1"
+          ]
+        },
+        "B07": {
+          "dimension": 3,
+          "missing_case_ref": true,
+          "reader_failure": "KeyError"
+        }
+      },
+      "vendor_sha256": "2fe51748a4554983b7899697d0e3e9844868bb85dbfe661b01b7206f549d2381",
+      "compared_field_lists": 6,
+      "attempts": [
+        {
+          "folder": "holdout",
+          "completed": {
+            "code_sha256": "97154341ccaa2fdfeac9ce9f37c79b43f6d4ecd0daaf81c5bcd43ab4e222231a",
+            "scope": "offline",
+            "live_solve": false,
+            "manifest_sha256": "8d366c53ca023bcba6e9c3be74b522d544df1e06f7cf5958b21ffb066a927754",
+            "first_attempt": true,
+            "inputs": {
+              "B01": "f270ae23bda1a11d108571e4885374b67dc718cb31bdf680b990be4dd66eaf74",
+              "B02": "b8c53c60628236c0b71d8a185dd5bf76e0e34ec15803b2face31b52eeb322b9e",
+              "B03": "41cef0fd8489a34649af6a48b0039685c489eec6e9c9234675e9c4ec2e5bb09a",
+              "B04": "e7c520312368e58a5ee26b3d1c2e1ab111ad382f5a6c7d617e605679db36b66b",
+              "B05": "0e3921472f4371d9878dbdf15911e1930745f5f3b58f0cbada35cd1a6c731eda",
+              "B06": "dc95289ea8cadf75e2fa258d4d9d2e17a03fa9696210dea5f27bc65feb4130d5",
+              "B07": "5c80941dac9a0f50877f8c9bd173fb419cf4b8041939ecbd48bb818a6d4ecf4a"
+            },
+            "seal_sha256": "10cac99f33004d4c93661728bad496d6fbdd25776ee838adb6b73f7abc11e7fa",
+            "answer_sha256": "c29efb49f108edde85a0b58384142af8b7586b71510424a0baf029a12970b48c",
+            "results_sha256": "bfa497a56c4dc227f4403885c0b6987d100e19d08491a790b537b0957b665500"
+          },
+          "counts": {
+            "fields_valid": 6,
+            "unknown": 1
+          },
+          "rows": [
+            {
+              "outcome": "fields_valid",
+              "unverified_fields": [],
+              "dimension": 3,
+              "cells": 334344,
+              "phase_fields": {
+                "phase-1": [
+                  "SV_P",
+                  "SV_U",
+                  "SV_V",
+                  "SV_W",
+                  "SV_K",
+                  "SV_O"
+                ],
+                "phase-2": [
+                  "SV_VOF"
+                ],
+                "phase-3": [
+                  "SV_VOF"
+                ]
+              },
+              "phase_count": 3,
+              "fields": [
+                "SV_P",
+                "SV_U",
+                "SV_V",
+                "SV_W"
+              ],
+              "region_counts": {
+                "fluid": 2,
+                "solid": 0
+              },
+              "input_sha256": "f270ae23bda1a11d108571e4885374b67dc718cb31bdf680b990be4dd66eaf74",
+              "id": "B01",
+              "group": "vendor",
+              "kind": "pair",
+              "elapsed_s": 0.266
+            },
+            {
+              "outcome": "fields_valid",
+              "unverified_fields": [],
+              "dimension": 3,
+              "cells": 221696,
+              "phase_fields": {
+                "phase-1": [
+                  "SV_T",
+                  "SV_P",
+                  "SV_U",
+                  "SV_V",
+                  "SV_W"
+                ]
+              },
+              "phase_count": 1,
+              "fields": [
+                "SV_T",
+                "SV_P",
+                "SV_U",
+                "SV_V",
+                "SV_W"
+              ],
+              "region_counts": {
+                "fluid": 2,
+                "solid": 0
+              },
+              "input_sha256": "b8c53c60628236c0b71d8a185dd5bf76e0e34ec15803b2face31b52eeb322b9e",
+              "id": "B02",
+              "group": "vendor",
+              "kind": "pair",
+              "elapsed_s": 0.359
+            },
+            {
+              "outcome": "fields_valid",
+              "unverified_fields": [],
+              "dimension": 3,
+              "cells": 288590,
+              "phase_fields": {
+                "phase-1": [
+                  "SV_T",
+                  "SV_P",
+                  "SV_U",
+                  "SV_V",
+                  "SV_W",
+                  "SV_K",
+                  "SV_O"
+                ]
+              },
+              "phase_count": 1,
+              "fields": [
+                "SV_T",
+                "SV_P",
+                "SV_U",
+                "SV_V",
+                "SV_W"
+              ],
+              "region_counts": {
+                "fluid": 1,
+                "solid": 1
+              },
+              "input_sha256": "41cef0fd8489a34649af6a48b0039685c489eec6e9c9234675e9c4ec2e5bb09a",
+              "id": "B03",
+              "group": "vendor",
+              "kind": "pair",
+              "elapsed_s": 0.313
+            },
+            {
+              "outcome": "fields_valid",
+              "unverified_fields": [],
+              "dimension": 3,
+              "cells": 288590,
+              "phase_fields": {
+                "phase-1": [
+                  "SV_T",
+                  "SV_P",
+                  "SV_U",
+                  "SV_V",
+                  "SV_W",
+                  "SV_K",
+                  "SV_O"
+                ]
+              },
+              "phase_count": 1,
+              "fields": [
+                "SV_T",
+                "SV_P",
+                "SV_U",
+                "SV_V",
+                "SV_W"
+              ],
+              "region_counts": {
+                "fluid": 1,
+                "solid": 1
+              },
+              "input_sha256": "e7c520312368e58a5ee26b3d1c2e1ab111ad382f5a6c7d617e605679db36b66b",
+              "id": "B04",
+              "group": "vendor",
+              "kind": "pair",
+              "elapsed_s": 0.312
+            },
+            {
+              "outcome": "fields_valid",
+              "unverified_fields": [],
+              "dimension": 3,
+              "cells": 45637,
+              "phase_fields": {
+                "phase-1": [
+                  "SV_T",
+                  "SV_P",
+                  "SV_U",
+                  "SV_V",
+                  "SV_W",
+                  "SV_K",
+                  "SV_D"
+                ]
+              },
+              "phase_count": 1,
+              "fields": [
+                "SV_T",
+                "SV_P",
+                "SV_U",
+                "SV_V",
+                "SV_W"
+              ],
+              "region_counts": {
+                "fluid": 1,
+                "solid": 0
+              },
+              "input_sha256": "0e3921472f4371d9878dbdf15911e1930745f5f3b58f0cbada35cd1a6c731eda",
+              "id": "B05",
+              "group": "vendor",
+              "kind": "pair",
+              "elapsed_s": 0.063
+            },
+            {
+              "outcome": "fields_valid",
+              "unverified_fields": [],
+              "dimension": 3,
+              "cells": 17822,
+              "phase_fields": {
+                "phase-1": [
+                  "SV_T",
+                  "SV_P",
+                  "SV_U",
+                  "SV_V",
+                  "SV_W",
+                  "SV_K",
+                  "SV_O"
+                ]
+              },
+              "phase_count": 1,
+              "fields": [
+                "SV_T",
+                "SV_P",
+                "SV_U",
+                "SV_V",
+                "SV_W"
+              ],
+              "region_counts": {
+                "fluid": 1,
+                "solid": 0
+              },
+              "input_sha256": "dc95289ea8cadf75e2fa258d4d9d2e17a03fa9696210dea5f27bc65feb4130d5",
+              "id": "B06",
+              "group": "vendor",
+              "kind": "pair",
+              "elapsed_s": 0.047
+            },
+            {
+              "outcome": "unknown",
+              "reason": "missing_case_reference",
+              "input_sha256": "5c80941dac9a0f50877f8c9bd173fb419cf4b8041939ecbd48bb818a6d4ecf4a",
+              "id": "B07",
+              "group": "vendor",
+              "kind": "pair",
+              "elapsed_s": 0.015
+            }
+          ],
+          "score": {
+            "scope": "offline_transfer",
+            "live_solve": false,
+            "first_attempt": true,
+            "sealed": true,
+            "groups": {
+              "vendor": {
+                "accepted": 6,
+                "partial": 0,
+                "correct_rejections": 0,
+                "false_accepts": 0,
+                "errors": 1
+              }
+            },
+            "answer_sha256": "c29efb49f108edde85a0b58384142af8b7586b71510424a0baf029a12970b48c",
+            "results_sha256": "bfa497a56c4dc227f4403885c0b6987d100e19d08491a790b537b0957b665500",
+            "passed": false
+          }
+        },
+        {
+          "folder": "final-b",
+          "completed": {
+            "code_sha256": "a7ad4032dae96233fcc048008f23b17aa1536dfb847fff82967c9eb169418863",
+            "scope": "offline",
+            "live_solve": false,
+            "manifest_sha256": "8d366c53ca023bcba6e9c3be74b522d544df1e06f7cf5958b21ffb066a927754",
+            "first_attempt": false,
+            "inputs": {
+              "B01": "f270ae23bda1a11d108571e4885374b67dc718cb31bdf680b990be4dd66eaf74",
+              "B02": "b8c53c60628236c0b71d8a185dd5bf76e0e34ec15803b2face31b52eeb322b9e",
+              "B03": "41cef0fd8489a34649af6a48b0039685c489eec6e9c9234675e9c4ec2e5bb09a",
+              "B04": "e7c520312368e58a5ee26b3d1c2e1ab111ad382f5a6c7d617e605679db36b66b",
+              "B05": "0e3921472f4371d9878dbdf15911e1930745f5f3b58f0cbada35cd1a6c731eda",
+              "B06": "dc95289ea8cadf75e2fa258d4d9d2e17a03fa9696210dea5f27bc65feb4130d5",
+              "B07": "5c80941dac9a0f50877f8c9bd173fb419cf4b8041939ecbd48bb818a6d4ecf4a"
+            },
+            "seal_sha256": "10cac99f33004d4c93661728bad496d6fbdd25776ee838adb6b73f7abc11e7fa",
+            "answer_sha256": "c29efb49f108edde85a0b58384142af8b7586b71510424a0baf029a12970b48c",
+            "retest_of": "2711b7b9577bb21923c542d7309d90f60c2b1bb56dc2475cacf7f4ce8096eece",
+            "results_sha256": "0f95cdcdb0d4b6b1c4fede563927fe2b4b78f61894453bbfbb60084e252926b2"
+          },
+          "counts": {
+            "fields_valid": 6,
+            "unknown": 1
+          },
+          "rows": [
+            {
+              "outcome": "fields_valid",
+              "unverified_fields": [],
+              "dimension": 3,
+              "cells": 334344,
+              "phase_fields": {
+                "phase-1": [
+                  "SV_P",
+                  "SV_U",
+                  "SV_V",
+                  "SV_W",
+                  "SV_K",
+                  "SV_O"
+                ],
+                "phase-2": [
+                  "SV_VOF"
+                ],
+                "phase-3": [
+                  "SV_VOF"
+                ]
+              },
+              "phase_count": 3,
+              "fields": [
+                "SV_P",
+                "SV_U",
+                "SV_V",
+                "SV_W"
+              ],
+              "region_counts": {
+                "fluid": 2,
+                "solid": 0
+              },
+              "input_sha256": "f270ae23bda1a11d108571e4885374b67dc718cb31bdf680b990be4dd66eaf74",
+              "id": "B01",
+              "group": "vendor",
+              "kind": "pair",
+              "elapsed_s": 0.281
+            },
+            {
+              "outcome": "fields_valid",
+              "unverified_fields": [],
+              "dimension": 3,
+              "cells": 221696,
+              "phase_fields": {
+                "phase-1": [
+                  "SV_T",
+                  "SV_P",
+                  "SV_U",
+                  "SV_V",
+                  "SV_W"
+                ]
+              },
+              "phase_count": 1,
+              "fields": [
+                "SV_T",
+                "SV_P",
+                "SV_U",
+                "SV_V",
+                "SV_W"
+              ],
+              "region_counts": {
+                "fluid": 2,
+                "solid": 0
+              },
+              "input_sha256": "b8c53c60628236c0b71d8a185dd5bf76e0e34ec15803b2face31b52eeb322b9e",
+              "id": "B02",
+              "group": "vendor",
+              "kind": "pair",
+              "elapsed_s": 0.344
+            },
+            {
+              "outcome": "fields_valid",
+              "unverified_fields": [],
+              "dimension": 3,
+              "cells": 288590,
+              "phase_fields": {
+                "phase-1": [
+                  "SV_T",
+                  "SV_P",
+                  "SV_U",
+                  "SV_V",
+                  "SV_W",
+                  "SV_K",
+                  "SV_O"
+                ]
+              },
+              "phase_count": 1,
+              "fields": [
+                "SV_T",
+                "SV_P",
+                "SV_U",
+                "SV_V",
+                "SV_W"
+              ],
+              "region_counts": {
+                "fluid": 1,
+                "solid": 1
+              },
+              "input_sha256": "41cef0fd8489a34649af6a48b0039685c489eec6e9c9234675e9c4ec2e5bb09a",
+              "id": "B03",
+              "group": "vendor",
+              "kind": "pair",
+              "elapsed_s": 0.266
+            },
+            {
+              "outcome": "fields_valid",
+              "unverified_fields": [],
+              "dimension": 3,
+              "cells": 288590,
+              "phase_fields": {
+                "phase-1": [
+                  "SV_T",
+                  "SV_P",
+                  "SV_U",
+                  "SV_V",
+                  "SV_W",
+                  "SV_K",
+                  "SV_O"
+                ]
+              },
+              "phase_count": 1,
+              "fields": [
+                "SV_T",
+                "SV_P",
+                "SV_U",
+                "SV_V",
+                "SV_W"
+              ],
+              "region_counts": {
+                "fluid": 1,
+                "solid": 1
+              },
+              "input_sha256": "e7c520312368e58a5ee26b3d1c2e1ab111ad382f5a6c7d617e605679db36b66b",
+              "id": "B04",
+              "group": "vendor",
+              "kind": "pair",
+              "elapsed_s": 0.265
+            },
+            {
+              "outcome": "fields_valid",
+              "unverified_fields": [],
+              "dimension": 3,
+              "cells": 45637,
+              "phase_fields": {
+                "phase-1": [
+                  "SV_T",
+                  "SV_P",
+                  "SV_U",
+                  "SV_V",
+                  "SV_W",
+                  "SV_K",
+                  "SV_D"
+                ]
+              },
+              "phase_count": 1,
+              "fields": [
+                "SV_T",
+                "SV_P",
+                "SV_U",
+                "SV_V",
+                "SV_W"
+              ],
+              "region_counts": {
+                "fluid": 1,
+                "solid": 0
+              },
+              "input_sha256": "0e3921472f4371d9878dbdf15911e1930745f5f3b58f0cbada35cd1a6c731eda",
+              "id": "B05",
+              "group": "vendor",
+              "kind": "pair",
+              "elapsed_s": 0.078
+            },
+            {
+              "outcome": "fields_valid",
+              "unverified_fields": [],
+              "dimension": 3,
+              "cells": 17822,
+              "phase_fields": {
+                "phase-1": [
+                  "SV_T",
+                  "SV_P",
+                  "SV_U",
+                  "SV_V",
+                  "SV_W",
+                  "SV_K",
+                  "SV_O"
+                ]
+              },
+              "phase_count": 1,
+              "fields": [
+                "SV_T",
+                "SV_P",
+                "SV_U",
+                "SV_V",
+                "SV_W"
+              ],
+              "region_counts": {
+                "fluid": 1,
+                "solid": 0
+              },
+              "input_sha256": "dc95289ea8cadf75e2fa258d4d9d2e17a03fa9696210dea5f27bc65feb4130d5",
+              "id": "B06",
+              "group": "vendor",
+              "kind": "pair",
+              "elapsed_s": 0.047
+            },
+            {
+              "outcome": "unknown",
+              "reason": "missing_case_reference",
+              "input_sha256": "5c80941dac9a0f50877f8c9bd173fb419cf4b8041939ecbd48bb818a6d4ecf4a",
+              "id": "B07",
+              "group": "vendor",
+              "kind": "pair",
+              "elapsed_s": 0.016
+            }
+          ],
+          "score": {
+            "scope": "offline_transfer",
+            "live_solve": false,
+            "first_attempt": false,
+            "sealed": true,
+            "groups": {
+              "vendor": {
+                "accepted": 6,
+                "partial": 0,
+                "correct_rejections": 0,
+                "false_accepts": 0,
+                "errors": 1
+              }
+            },
+            "answer_sha256": "c29efb49f108edde85a0b58384142af8b7586b71510424a0baf029a12970b48c",
+            "results_sha256": "0f95cdcdb0d4b6b1c4fede563927fe2b4b78f61894453bbfbb60084e252926b2",
+            "passed": false
+          }
+        }
+      ],
+      "final_two_identical_except_timing": true,
+      "seal": {
+        "manifest_sha256": "8d366c53ca023bcba6e9c3be74b522d544df1e06f7cf5958b21ffb066a927754",
+        "inputs": {
+          "B01": "f270ae23bda1a11d108571e4885374b67dc718cb31bdf680b990be4dd66eaf74",
+          "B02": "b8c53c60628236c0b71d8a185dd5bf76e0e34ec15803b2face31b52eeb322b9e",
+          "B03": "41cef0fd8489a34649af6a48b0039685c489eec6e9c9234675e9c4ec2e5bb09a",
+          "B04": "e7c520312368e58a5ee26b3d1c2e1ab111ad382f5a6c7d617e605679db36b66b",
+          "B05": "0e3921472f4371d9878dbdf15911e1930745f5f3b58f0cbada35cd1a6c731eda",
+          "B06": "dc95289ea8cadf75e2fa258d4d9d2e17a03fa9696210dea5f27bc65feb4130d5",
+          "B07": "5c80941dac9a0f50877f8c9bd173fb419cf4b8041939ecbd48bb818a6d4ecf4a"
+        },
+        "answer_sha256": "c29efb49f108edde85a0b58384142af8b7586b71510424a0baf029a12970b48c"
+      },
+      "answers": {
+        "B01": {
+          "dimension": 3,
+          "phase_count": 3
+        },
+        "B02": {
+          "dimension": 3,
+          "phase_count": 1
+        },
+        "B03": {
+          "dimension": 3,
+          "phase_count": 1
+        },
+        "B04": {
+          "dimension": 3,
+          "phase_count": 1
+        },
+        "B05": {
+          "dimension": 3,
+          "phase_count": 1
+        },
+        "B06": {
+          "dimension": 3,
+          "phase_count": 1
+        },
+        "B07": {
+          "reject": "missing_case_reference"
+        }
+      }
+    }
+  },
+  "history": {
+    "code_sha256": "a7ad4032dae96233fcc048008f23b17aa1536dfb847fff82967c9eb169418863",
+    "previous": "12782d7d5d05af5ab572ba4a857d31056bd37eb7a94f07c9ac443216b0469fd3",
+    "manifest_sha256": "ef3ac9eb7ef22535b14a7b2747d8e2710e29d80b2e1a91c4223c70c9eecc280d",
+    "counts": {
+      "fields_valid": 34,
+      "partial": 14
+    },
+    "distinct": {
+      "fields_valid": 25,
+      "partial": 14
+    },
+    "results_sha256": "5540ac7a16fb50ca38fe95c3e62aec08997ead0637783d1b8472bf3a3dc54ffb",
+    "deltas": []
+  },
+  "archives": {
+    "count": 44,
+    "outcomes": {
+      "EVIDENCE-COMPLETE": 26,
+      "UNKNOWN": 15,
+      "FAIL": 3
+    },
+    "changes": 0,
+    "rows_sha256": "f332dccc96c9dd090701ac69bc7e0ed70ec6d9ba0151a07c78d785040eb9fa51",
+    "cohort_sha256": "b4096ef58661e66d775696cf3802752e4d2ff65db502f554ef6ea08a4f84222a"
+  },
+  "public_variants": {
+    "seed": 126240,
+    "count": 144,
+    "demos": 9,
+    "per_demo": 16,
+    "stage": "offline_public_controls",
+    "implementation": "a7ad4032dae96233fcc048008f23b17aa1536dfb847fff82967c9eb169418863",
+    "mismatches": [],
+    "results_sha256": "23171566166f5bc98d96a52eb838a7de1c3437234344368070f05023ac167677"
+  },
+  "host_probe": {
+    "status": "READY_FOR_LICENSED_RUN",
+    "doctor_overall": "OK",
+    "mode": "probe",
+    "live_solve": false,
+    "checked_utc": "2026-12-26T17:20:22Z"
+  },
+  "demo_spec_outcomes": {
+    "01": "compiled",
+    "02": "compiled",
+    "03": "compiled",
+    "04": "compiled",
+    "05": "insufficient_monitor_budget",
+    "06": "mesh_required",
+    "07": "insufficient_monitor_budget",
+    "08": "missing_monitor",
+    "09": "compiled"
+  },
+  "wheel": {
+    "wheel": "omp_fluent_mcp-0.4.0.dev0-py3-none-any.whl",
+    "wheel_sha256": "2c598ec0ce0ce5b513ace849360fed191673a4b456b178520b63e5102e53ca33",
+    "interpreter": "3.12.10",
+    "specs": {
+      "01": {
+        "entry": "solve_spec",
+        "plan": "N/A",
+        "blocked": []
+      },
+      "02": {
+        "entry": "solve_spec",
+        "plan": "EVIDENCE-COMPLETE",
+        "blocked": []
+      },
+      "03": {
+        "entry": "solve_spec",
+        "plan": "N/A",
+        "blocked": []
+      },
+      "04": {
+        "entry": "solve_spec",
+        "plan": "N/A",
+        "blocked": []
+      },
+      "05": {
+        "entry": "solve_spec",
+        "plan": "EVIDENCE-COMPLETE",
+        "blocked": [
+          "insufficient_monitor_budget"
+        ]
+      },
+      "06": {
+        "entry": "build_mesh",
+        "plan": "N/A",
+        "blocked": []
+      },
+      "07": {
+        "entry": "solve_spec",
+        "plan": "N/A",
+        "blocked": [
+          "insufficient_monitor_budget"
+        ]
+      },
+      "08": {
+        "entry": "solve_spec",
+        "plan": "N/A",
+        "blocked": [
+          "missing_monitor"
+        ]
+      },
+      "09": {
+        "entry": "solve_spec",
+        "plan": "N/A",
+        "blocked": []
+      }
+    },
+    "external": {
+      "T01": "fields_valid",
+      "T02": "fields_valid",
+      "T03": "unknown",
+      "T04": "unknown",
+      "T05": "fields_valid",
+      "T06": "fields_valid",
+      "T07": "fields_valid",
+      "T08": "fields_valid",
+      "T09": "fields_valid",
+      "T10": "unknown",
+      "T11": "unknown",
+      "T12": "partial",
+      "B01": "fields_valid",
+      "B02": "fields_valid",
+      "B03": "fields_valid",
+      "B04": "fields_valid",
+      "B05": "fields_valid",
+      "B06": "fields_valid",
+      "B07": "unknown"
+    },
+    "source_loads": 0
+  },
+  "suite_A": {
+    "checked_utc": "2026-12-26T17:31:07Z",
+    "status": "PASS",
+    "gates": [
+      {
+        "gate": "git_diff_check",
+        "duration_s": 0.456,
+        "status": "PASS"
+      },
+      {
+        "gate": "check_all_static_and_unit",
+        "duration_s": 402.792,
+        "status": "PASS"
+      },
+      {
+        "gate": "pyfluent_demos_offline_governance",
+        "duration_s": 68.464,
+        "status": "PASS"
+      },
+      {
+        "gate": "pyfluent_live_smoke_preflight",
+        "duration_s": 5.715,
+        "status": "PASS"
+      },
+      {
+        "gate": "walk_m0_vertical_slice",
+        "duration_s": 10.778,
+        "status": "PASS"
+      }
+    ],
+    "total": 537,
+    "skipped": 2,
+    "supplementary": [
+      "test_rejects_windows_junction_or_symlink",
+      "pyfluent_demos_offline_governance"
+    ],
+    "new_regressions": 24,
+    "report_sha256": "868b3c742e93f04c1fbee3d687f194220d017d3d14cbb0060909d6d0d253f230"
+  }
+}

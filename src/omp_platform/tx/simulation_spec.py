@@ -57,6 +57,14 @@ def normalize_project(raw: dict) -> tuple[dict, dict]:
         if raw.keys() & {'materials', 'regions', 'interfaces', 'sources', 'metrics'}:
             raise ValueError('schema_version: regional specifications require an explicit supported version')
         spec = raw
+    return spec, physical_intent(spec)
+
+
+def physical_intent(spec: dict, *, projection_version: int = 2) -> dict:
+    """Project normalized data to physical roles. Version 1 is for archived digests only."""
+    if projection_version not in (1, 2):
+        raise ValueError('unknown physical projection version')
+    version = spec.get('schema_version', 1)
     physical = {k: v for k, v in spec.items() if k not in {'title', 'project_slug', 'resource_limits', 'bindings', 'mesh'}}
     if version == 3:
         physical.pop('region_bindings')
@@ -67,4 +75,38 @@ def normalize_project(raw: dict) -> tuple[dict, dict]:
         physical.pop('figure_style', None)
         physical.pop('figures', None)
         physical['source'] = {k: v for k, v in spec['source'].items() if k in ('dimension', 'planar_depth_m')}
-    return spec, physical
+        if projection_version == 2:
+            # Selection syntax and hashes identify the concrete mesh. Only the
+            # selected role set, type and measured quantities define the intent.
+            if 'periodic_pairs' in spec:
+                physical['periodic_pairs'] = {
+                    key: {k: v for k, v in pair.items() if k not in ('zone', 'shadow_zone')}
+                    for key, pair in spec['periodic_pairs'].items()
+                }
+            if 'resolved_entity_groups' in spec:
+                groups = {}
+                for name, target in spec['resolved_entity_groups'].items():
+                    if len(target['zones']) != len(target['roles']):
+                        raise ValueError(f'entity_groups.{name}: physical role binding incomplete')
+                    groups[name] = dict(entity_type=target['entity_type'], roles=sorted(target['roles']))
+                physical.pop('entity_groups', None)
+                physical['resolved_entity_groups'] = groups
+            if 'measurements' in spec:
+                measurements = {}
+                for name, target in spec['measurements'].items():
+                    item = {k: v for k, v in target.items() if k != 'zones'}
+                    if 'roles' in item:
+                        item['roles'] = sorted(item['roles'])
+                    measurements[name] = item
+                physical['measurements'] = measurements
+    return physical
+
+
+def binding_digest(spec: dict) -> str:
+    """Bind the source, selectors and concrete targets independently of physical equivalence."""
+    import hashlib
+    import json
+    bindings = {k: spec[k] for k in ('source', 'bindings', 'region_bindings', 'interface_bindings', 'periodic_pairs',
+                                     'entity_groups', 'resolved_entity_groups') if k in spec}
+    bindings['targets'] = {k: v['zones'] for k, v in spec.get('measurements', {}).items()}
+    return hashlib.sha256(json.dumps(bindings, sort_keys=True, separators=(',', ':'), allow_nan=False).encode()).hexdigest()

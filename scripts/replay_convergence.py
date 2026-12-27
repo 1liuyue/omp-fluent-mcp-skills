@@ -101,7 +101,7 @@ def compare(run_dir):
             later_failures = 0
             restarts.append(step)
         reset = row['decision'] == 'recover'
-        result = tracker.sample(row['last']['values'], row['fluxes'], row['age_s'], iteration=step)
+        result = tracker.sample(row['last']['values'], row['fluxes'], row['age_s'], iteration=step, measurements=row.get('measurements'))
         episode = recall_diagnosis(store, result['diagnosis'], episode)
         if episode and episode['onset']:
             incidents.append(dict(diagnosis=result['diagnosis'], memory=episode,

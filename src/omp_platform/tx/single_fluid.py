@@ -5,7 +5,7 @@ import math
 import re
 from typing import TYPE_CHECKING
 
-from ..convergence.criteria import equations, suggested_observables
+from ..convergence.criteria import add_measurement_targets, equations, suggested_observables
 from .execution_plan import freeze_schedule, resolve_targets
 from .spec_fields import Mixture, Observable, Stage, boundary_scalars
 
@@ -100,16 +100,15 @@ def _schedule(spec: SimulationSpec, source, fluid, mixture, reacting, axisymmetr
                 name: Observable.model_validate(obs) for name, obs in
                 suggested_observables(spec.boundaries, spec.physics.energy, species, reacting=reacting).items()}
             monitor['observables'] = {name: obs.model_dump(exclude_none=True) for name, obs in targets.items()}
-            selected = stage.monitor.measurements or []
-            if len(set(selected)) != len(selected) or not set(selected) <= spec.measurements.keys():
-                raise ValueError('monitor.measurements requires distinct declared report names')
-            for name in selected:
-                target = spec.measurements[name]
-                key = 'measurement:' + name
-                if key in targets or not (target.absolute_tol or target.relative_tol):
-                    raise ValueError(f'invalid monitored measurement: {name}')
-                monitor['observables'][key] = dict(measurement=name, absolute_tol=target.absolute_tol or 0.,
-                                                   relative_tol=target.relative_tol or 0.)
+            selected = stage.monitor.measurements
+            reports = spec.measurements
+            if selected is not None:
+                if len(set(selected)) != len(selected) or not set(selected) <= reports.keys():
+                    raise ValueError('monitor.measurements requires distinct declared report names')
+                reports = {k: reports[k] for k in selected}
+                if any(not (m.absolute_tol or m.relative_tol) for m in reports.values()):
+                    raise ValueError('invalid monitored measurement')
+            add_measurement_targets(monitor['observables'], reports)
             for name, obs in targets.items():
                 bc = spec.boundaries.get(obs.role)
                 if not name or not bc or bc.kind in ('symmetry', 'axis') or (bc.kind == 'wall' and obs.field != 'heat_rate_w'):

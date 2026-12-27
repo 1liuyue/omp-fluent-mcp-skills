@@ -29,7 +29,8 @@ class M0VerticalSliceTests(unittest.TestCase):
             self.assertEqual(res["transaction"]["status"], "committed")
             self.assertEqual(res["transaction"]["verdict"], Verdict.EVIDENCE_COMPLETE.value)
             self.assertEqual(res["transaction"]["readback"]["velocity_m_s"], 2.5)
-            self.assertTrue(res["save_reload"]["reloaded"]["finite_ok"])
+            self.assertEqual(res["save_reload"]["status"], "committed")
+            self.assertTrue(res["save_reload"]["readback"]["reloaded"]["finite_ok"])
             self.assertEqual(res["report"]["status"], "ok")
 
             # Verify SQLite PRAGMA user_version and projections
@@ -47,9 +48,11 @@ class M0VerticalSliceTests(unittest.TestCase):
             self.assertEqual(run_json["schema_version"], 1)
             self.assertEqual(manifest_json["schema_version"], 1)
             self.assertEqual(run_json["unresolved_transactions"], [])
-            self.assertTrue((run_dir / "solve" / "final" / "final.cas.h5").is_file())
-            self.assertTrue((run_dir / "solve" / "final" / "final.dat.h5").is_file())
-            self.assertTrue((run_dir / "solve" / "final" / "reload-receipt.json").is_file())
+            snapshot = run_dir / "solve" / "snapshots" / res["save_reload"]["tx_id"]
+            self.assertTrue((snapshot / "final.cas.h5").is_file())
+            self.assertTrue((snapshot / "final.dat.h5").is_file())
+            self.assertTrue((snapshot / "reload-receipt.json").is_file())
+            self.assertFalse((run_dir / "solve" / "final" / "final.cas.h5").exists())
             self.assertTrue((run_dir / "result" / "report.md").is_file())
 
             # Events seq strictly monotonic

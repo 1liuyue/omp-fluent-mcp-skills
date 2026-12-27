@@ -3,12 +3,25 @@ from __future__ import annotations
 
 import math
 import re
+import sys
 from decimal import Decimal
 from typing import Annotated, Any, Literal, Self
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from .expressions import ExpressionRef, NamedExpression, SinusoidalLaw, resolve_expression_source
+
+
+def unit_direction(values: list[float], name: str) -> list[float]:
+    """Keep normal-range rounding stable for frozen specs. Rescale extreme vectors."""
+    if not all(map(math.isfinite, values)) or not (scale := max(map(abs, values))):
+        raise ValueError(f"{name} must be a finite non-zero vector")
+    square = sum(x * x for x in values)
+    if not math.isfinite(square) or square < sys.float_info.min:
+        values = [x / scale for x in values]
+        square = sum(x * x for x in values)
+    norm = math.sqrt(square)
+    return [x / norm for x in values]
 
 
 class _Strict(BaseModel):
@@ -482,12 +495,7 @@ class Boundary(_Strict):
         if self.flow_direction is not None and self.angle_of_attack_deg is not None:
             raise ValueError('specify either flow_direction or angle_of_attack_deg, not both')
         if self.flow_direction is not None:
-            if not all(math.isfinite(float(v)) for v in self.flow_direction):
-                raise ValueError('flow_direction must contain finite numbers')
-            norm = math.sqrt(sum(float(v) * float(v) for v in self.flow_direction))
-            if not math.isfinite(norm) or norm <= 0.0:
-                raise ValueError('flow_direction must be a non-zero vector')
-            self.flow_direction = [float(v) / norm for v in self.flow_direction]
+            self.flow_direction = unit_direction(self.flow_direction, 'flow_direction')
         if self.angle_of_attack_deg is not None and not math.isfinite(float(self.angle_of_attack_deg)):
             raise ValueError('angle_of_attack_deg must be finite')
         return self

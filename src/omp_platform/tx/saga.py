@@ -14,11 +14,13 @@ from __future__ import annotations
 import hashlib
 import json
 import math
+from pathlib import Path
 from typing import Any, Protocol
 
 from ..jobs.supervision import SolveGuard
 from .segments import SegmentJournal, transaction_request
 from ..recovery import RecoveryStateMachine
+from ..security import resolve_confined_path
 from ..store import RunStore, sha256_file
 from ..verdicts import MECHANICAL_MAX_VERDICT, Verdict
 from .case_spec_ir import CompiledTransactionPlan, LIVE_PYFLUENT_PATCH_KEYS, is_finite_number
@@ -30,6 +32,9 @@ class SolverBackendProtocol(Protocol):
     def checkpoint(self, label: str) -> str: ...
     def source_checkpoint(self, label: str) -> str: ...
     def apply_plan(self, plan: CompiledTransactionPlan) -> None: ...
+    def initialize(self, method: str) -> dict[str, Any]: ...
+    def save_case_data(self, final_dir: Path) -> tuple[Path, Path]: ...
+    def reload_case_data(self, cas_path: Path, dat_path: Path) -> dict[str, Any]: ...
     def solve_plan(self, plan: CompiledTransactionPlan, authorize_step: Any) -> None: ...
     def readback(self, keys: list[str]) -> dict[str, Any]: ...
     def rollback(self, checkpoint_ref: str) -> dict[str, Any]: ...
@@ -102,7 +107,7 @@ class SagaExecutor:
                 expected.setdefault(key, value)
         meta = self.store.get_run_meta(flush_projections=False)
         context = dict(plan.context)
-        if plan.normalized_patch.keys() & {"solve_spec", "regional_setup"}:
+        if plan.normalized_patch.keys() & {"solve_spec", "regional_setup", "initialize", "save_reload"}:
             from .permissions import required_solve_actions, stage_qualifications
             context.update(required_actions=required_solve_actions(plan.spec_ir.extras),
                            required_stage_qualifications=stage_qualifications(plan.spec_ir.extras))
@@ -166,6 +171,21 @@ class SagaExecutor:
             return {'status':status, 'tx_id':journal.tx_id, 'error':str(exc), 'verdict':Verdict.BLOCKED.value}
         return {'status':'committed', 'duplicate':False, 'tx_id':journal.tx_id, 'readback':observed,
                 'verdict':MECHANICAL_MAX_VERDICT.value}
+
+    def _save_reload(self, tx_id: str) -> tuple[Path, dict[str, Any]]:
+        root = self.store.run_dir
+        directory = root / "solve" / "snapshots" / tx_id
+        if resolve_confined_path(directory, [root], must_exist=False) != directory:
+            raise ValueError("invalid_snapshot_directory")
+        directory.mkdir(parents=True, exist_ok=False)
+        case, data = self.backend.save_case_data(directory)
+        for path, filename in ((case, "final.cas.h5"), (data, "final.dat.h5")):
+            if resolve_confined_path(path, [directory], must_exist=True) != directory / filename:
+                raise ValueError("unexpected_snapshot_path")
+        result = self.backend.reload_case_data(case, data)
+        if result.get("reloaded") is not True or result.get("finite_ok") is not True:
+            raise ValueError("reload_verification_failed")
+        return directory, result
 
     def execute(
         self,
@@ -286,8 +306,16 @@ class SagaExecutor:
                 "error": f"checkpoint failed: {exc}",
             }
 
+        manual = bool(plan.normalized_patch.keys() & {"initialize", "save_reload"})
         try:
-            if regional or "solve_spec" in plan.normalized_patch:
+            if "initialize" in plan.normalized_patch:
+                method = plan.ops[0].params["method"]
+                result = self.backend.initialize(method=method)
+                if result.get("initialized") is not True or result.get("method") != method:
+                    raise ValueError("initialization_failed")
+            elif "save_reload" in plan.normalized_patch:
+                directory, reloaded = self._save_reload(tx_id)
+            elif regional or "solve_spec" in plan.normalized_patch:
                 guard = SolveGuard(
                     self.store,
                     worker,
@@ -310,6 +338,21 @@ class SagaExecutor:
             }
             if mismatches:
                 raise ValueError(f"readback mismatch: {mismatches}")
+            if "initialize" in plan.normalized_patch:
+                observed.update(manual_control="initialize", method=method)
+            elif "save_reload" in plan.normalized_patch:
+                observed.update(manual_control="save_reload", reloaded=reloaded)
+                with (directory / "reload-receipt.json").open("x", encoding="utf-8") as receipt:
+                    json.dump({**reloaded, "schema_version": 1}, receipt, indent=2, allow_nan=False)
+            if manual:
+                try:
+                    self.store.finalize_transaction(tx_id=tx_id, status="committed",
+                                                    checkpoint_ref=checkpoint_ref, readback=observed)
+                except Exception:
+                    # A projection export can fail after SQLite committed. Never undo a committed operation.
+                    if not any(row["tx_id"] == tx_id and row["status"] == "committed"
+                               for row in self.store.list_transactions()):
+                        raise
             if regional:
                 guard()
                 path = self.store.run_dir / 'setup' / 'physics' / tx_id / 'configured.cas.h5'
@@ -339,7 +382,7 @@ class SagaExecutor:
             # Attempt verified rollback
             try:
                 rb_state = self.backend.rollback(checkpoint_ref)
-                if not rb_state.get("verified", False):
+                if rb_state.get("verified") is not True:
                     raise RuntimeError("rollback did not return verified=True")
                 self.store.finalize_transaction(
                     tx_id=tx_id,
@@ -377,12 +420,13 @@ class SagaExecutor:
                                    ("reload-receipt.json", "reload_receipt")):
                 self.store.register_artifact(path=self.store.run_dir / "solve" / "final" / filename,
                                              role=role, producer="cfd_transaction")
-        self.store.finalize_transaction(
-            tx_id=tx_id,
-            status="committed",
-            checkpoint_ref=checkpoint_ref,
-            readback=observed,
-        )
+        if not manual:
+            self.store.finalize_transaction(
+                tx_id=tx_id,
+                status="committed",
+                checkpoint_ref=checkpoint_ref,
+                readback=observed,
+            )
         return {
             "status": "committed",
             "duplicate": False,

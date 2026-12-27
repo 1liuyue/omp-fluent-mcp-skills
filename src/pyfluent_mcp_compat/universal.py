@@ -13,6 +13,7 @@ from typing import Any
 from omp_platform.meshing import evaluate_mesh_quality
 from omp_platform.post.trn_parser import parse_fluent_trn
 from omp_platform.store import sha256_file
+from omp_platform.verdicts import Verdict
 from .backends.meshing import capture_mesh_check, quality_reports
 
 
@@ -37,28 +38,36 @@ def native_mesh_check(
     except ImportError:
         return {"status": "unavailable", "reason": "pyfluent_not_installed", "mesh_path": str(src)}
 
+    original_sha256 = sha256_file(src)
     tmp = Path(tempfile.mkdtemp(prefix="omp_mesh_check_"))
     try:
-        session = pf.launch_fluent(
-            product_version="24.2",
-            dimension=dimension,
-            precision="double",
-            processor_count=processor_count,
-            mode="solver",
-            ui_mode="no_gui",
-            cwd=str(tmp),
-            start_timeout=start_timeout,
-        )
+        try:
+            session = pf.launch_fluent(
+                product_version="24.2",
+                dimension=dimension,
+                precision="double",
+                processor_count=processor_count,
+                mode="solver",
+                ui_mode="no_gui",
+                cwd=str(tmp),
+                start_timeout=start_timeout,
+            )
+        except Exception as exc:
+            # PyFluent embeds its launch command and server-info location in some exceptions.
+            return dict(status="unavailable", reason="fluent_launch_failed", error_type=type(exc).__name__,
+                        overall_verdict=Verdict.UNKNOWN.value, mesh_sha256=original_sha256)
         try:
             session.settings.file.read_case(file_name=str(src))
             native = capture_mesh_check(session, tmp / "mesh-check.trn")
             metrics = quality_reports(session, tmp)
             metrics["min_cell_volume"] = native["minimum_volume"]
             gate = evaluate_mesh_quality(metrics, profile=profile)
+            if not src.is_file() or sha256_file(src) != original_sha256:
+                return dict(status="blocked", reason="mesh_changed_during_check", overall_verdict=Verdict.UNKNOWN.value)
             return {
                 "status": "ok",
                 "mesh_path": str(src),
-                "mesh_sha256": sha256_file(src),
+                "mesh_sha256": original_sha256,
                 "dimension": dimension,
                 "profile": profile,
                 "native_check": native,

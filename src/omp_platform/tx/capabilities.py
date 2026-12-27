@@ -18,6 +18,7 @@ class CapabilitySpec:
     summary: str
     qualification_key: str
     schema_versions: tuple[int, ...] = (2, 3)
+    dimensions: tuple[int, ...] = (2, 3)
     requires: tuple[str, ...] = ()
     conflicts_with: tuple[str, ...] = ()
     required_actions: tuple[str, ...] = ("solve",)
@@ -26,6 +27,7 @@ class CapabilitySpec:
     def to_dict(self) -> dict[str, Any]:
         row = asdict(self)
         row["schema_versions"] = list(self.schema_versions)
+        row["dimensions"] = list(self.dimensions)
         row["requires"] = list(self.requires)
         row["conflicts_with"] = list(self.conflicts_with)
         row["required_actions"] = list(self.required_actions)
@@ -44,7 +46,7 @@ CAPABILITY_REGISTRY: tuple[CapabilitySpec, ...] = (
         capability_id="solver.pressure_based",
         category="solver",
         summary="Pressure-based Navier-Stokes flow solver",
-        qualification_key="configure_flow",
+        qualification_key="solver_pressure_based",
         schema_versions=(2, 3),
     ),
     CapabilitySpec(
@@ -60,7 +62,7 @@ CAPABILITY_REGISTRY: tuple[CapabilitySpec, ...] = (
         category="solver",
         summary="Density-based compressible flow solver (implicit/explicit)",
         qualification_key="solver_density_based",
-        schema_versions=(2, 3),
+        schema_versions=(2,),
         requires=("thermal.energy", "density.ideal_gas"),
         wave_status="implemented",
     ),
@@ -69,7 +71,7 @@ CAPABILITY_REGISTRY: tuple[CapabilitySpec, ...] = (
         capability_id="time.steady",
         category="time",
         summary="Steady-state iterative solver execution",
-        qualification_key="solve_stage",
+        qualification_key="time_steady",
         schema_versions=(2, 3),
     ),
     CapabilitySpec(
@@ -94,21 +96,21 @@ CAPABILITY_REGISTRY: tuple[CapabilitySpec, ...] = (
         capability_id="turbulence.laminar",
         category="turbulence",
         summary="Laminar viscous flow",
-        qualification_key="configure_flow",
+        qualification_key="turbulence_laminar",
         schema_versions=(2, 3),
     ),
     CapabilitySpec(
         capability_id="turbulence.sst_k_omega",
         category="turbulence",
         summary="Menter SST k-omega two-equation RANS turbulence model",
-        qualification_key="configure_flow",
+        qualification_key="turbulence_sst_k_omega",
         schema_versions=(2, 3),
     ),
     CapabilitySpec(
         capability_id="turbulence.k_epsilon_realizable",
         category="turbulence",
         summary="Realizable k-epsilon RANS turbulence model",
-        qualification_key="configure_flow",
+        qualification_key="turbulence_k_epsilon_realizable",
         schema_versions=(2, 3),
     ),
     CapabilitySpec(
@@ -116,7 +118,7 @@ CAPABILITY_REGISTRY: tuple[CapabilitySpec, ...] = (
         category="turbulence",
         summary="Spalart-Allmaras one-equation aerospace RANS model",
         qualification_key="turbulence_spalart_allmaras",
-        schema_versions=(2, 3),
+        schema_versions=(2,),
         wave_status="implemented",
     ),
     # --- Thermal & Radiation ---
@@ -124,7 +126,7 @@ CAPABILITY_REGISTRY: tuple[CapabilitySpec, ...] = (
         capability_id="thermal.energy",
         category="thermal",
         summary="Energy transport equation",
-        qualification_key="configure_flow",
+        qualification_key="thermal_energy",
         schema_versions=(2, 3),
     ),
     CapabilitySpec(
@@ -156,7 +158,7 @@ CAPABILITY_REGISTRY: tuple[CapabilitySpec, ...] = (
         capability_id="density.constant",
         category="density",
         summary="Constant fluid density",
-        qualification_key="configure_flow",
+        qualification_key="density_constant",
         schema_versions=(2, 3),
     ),
     CapabilitySpec(
@@ -179,7 +181,7 @@ CAPABILITY_REGISTRY: tuple[CapabilitySpec, ...] = (
         capability_id="density.piecewise_linear",
         category="density",
         summary="Temperature-dependent piecewise-linear density",
-        qualification_key="regional_setup",
+        qualification_key="density_piecewise_linear",
         schema_versions=(3,),
         requires=("thermal.energy",),
     ),
@@ -187,14 +189,14 @@ CAPABILITY_REGISTRY: tuple[CapabilitySpec, ...] = (
         capability_id="viscosity.constant",
         category="viscosity",
         summary="Constant molecular viscosity",
-        qualification_key="configure_flow",
+        qualification_key="viscosity_constant",
         schema_versions=(2, 3),
     ),
     CapabilitySpec(
         capability_id="viscosity.piecewise_linear",
         category="viscosity",
         summary="Temperature-dependent piecewise-linear viscosity",
-        qualification_key="regional_setup",
+        qualification_key="viscosity_piecewise_linear",
         schema_versions=(3,),
         requires=("thermal.energy",),
     ),
@@ -203,7 +205,7 @@ CAPABILITY_REGISTRY: tuple[CapabilitySpec, ...] = (
         category="viscosity",
         summary="Three-coefficient Sutherland viscosity law for compressible gases",
         qualification_key="viscosity_sutherland",
-        schema_versions=(2, 3),
+        schema_versions=(2,),
         requires=("thermal.energy",),
         wave_status="implemented",
     ),
@@ -212,7 +214,7 @@ CAPABILITY_REGISTRY: tuple[CapabilitySpec, ...] = (
         capability_id="species.transport",
         category="species",
         summary="Multi-species non-reacting mixture transport",
-        qualification_key="verify_species",
+        qualification_key="species_transport",
         schema_versions=(2,),
     ),
     CapabilitySpec(
@@ -228,14 +230,14 @@ CAPABILITY_REGISTRY: tuple[CapabilitySpec, ...] = (
         capability_id="boundary.velocity_inlet",
         category="boundary",
         summary="Normal velocity inlet boundary condition",
-        qualification_key="configure_flow",
+        qualification_key="boundary_velocity_inlet",
         schema_versions=(2, 3),
     ),
     CapabilitySpec(
         capability_id="boundary.mass_flow_inlet",
         category="boundary",
         summary="Normal mass-flow inlet boundary condition",
-        qualification_key="configure_flow",
+        qualification_key="boundary_mass_flow_inlet",
         schema_versions=(2, 3),
     ),
     CapabilitySpec(
@@ -250,7 +252,7 @@ CAPABILITY_REGISTRY: tuple[CapabilitySpec, ...] = (
         capability_id="boundary.pressure_outlet",
         category="boundary",
         summary="Static gauge pressure outlet boundary condition",
-        qualification_key="configure_flow",
+        qualification_key="boundary_pressure_outlet",
         schema_versions=(2, 3),
     ),
     CapabilitySpec(
@@ -267,7 +269,7 @@ CAPABILITY_REGISTRY: tuple[CapabilitySpec, ...] = (
         category="boundary",
         summary="Riemann-invariant compressible far-field boundary (Mach, alpha, T_inf)",
         qualification_key="boundary_pressure_far_field",
-        schema_versions=(2, 3),
+        schema_versions=(2,),
         requires=("density.ideal_gas", "thermal.energy"),
         wave_status="implemented",
     ),
@@ -275,11 +277,12 @@ CAPABILITY_REGISTRY: tuple[CapabilitySpec, ...] = (
         capability_id="boundary.symmetry",
         category="boundary",
         summary="Zero-flux symmetry plane boundary",
-        qualification_key="configure_flow",
+        qualification_key="boundary_symmetry",
         schema_versions=(2, 3),
     ),
     CapabilitySpec(
         capability_id="boundary.axis",
+        dimensions=(2,),
         category="boundary",
         summary="2D axisymmetric centerline boundary",
         qualification_key="boundary_axis",
@@ -296,7 +299,7 @@ CAPABILITY_REGISTRY: tuple[CapabilitySpec, ...] = (
         capability_id="wall.stationary_no_slip",
         category="wall_motion",
         summary="Stationary no-slip solid wall",
-        qualification_key="configure_flow",
+        qualification_key="wall_stationary_no_slip",
         schema_versions=(2, 3),
     ),
     CapabilitySpec(
@@ -330,6 +333,7 @@ CAPABILITY_REGISTRY: tuple[CapabilitySpec, ...] = (
     ),
     CapabilitySpec(
         capability_id="zone.mrf",
+        dimensions=(3,),
         category="zone_model",
         summary="Steady 3D Multiple Reference Frame (MRF) rotating fluid zone",
         qualification_key="regional_mrf",
@@ -401,7 +405,7 @@ CAPABILITY_REGISTRY: tuple[CapabilitySpec, ...] = (
         category="conservation",
         summary="Far-field reference mass-flux (rho_inf * U_inf * A_ref) audit",
         qualification_key="far_field_flux_audit",
-        schema_versions=(2, 3),
+        schema_versions=(2,),
         required_actions=("qualify",),
         wave_status="implemented",
     ),
@@ -503,7 +507,7 @@ def extract_spec_capabilities(spec: dict[str, Any]) -> list[str]:
     materials: list[dict[str, Any]] = []
     if isinstance(spec.get("material_spec"), dict):
         materials.append(spec["material_spec"])
-    elif isinstance(spec.get("fluid"), dict):
+    elif isinstance(spec.get("fluid"), dict) and spec["fluid"]:
         materials.append(spec["fluid"])
     elif isinstance(spec.get("materials"), dict):
         materials.extend(v for v in spec["materials"].values() if isinstance(v, dict))
@@ -564,7 +568,7 @@ def extract_spec_capabilities(spec: dict[str, Any]) -> list[str]:
             vel = bc.get("wall_velocity_m_s")
             if bc.get("wall_motion") == "moving" or (isinstance(vel, list) and any(float(x) != 0.0 for x in vel)):
                 caps.add("wall.moving")
-            else:
+            elif bc.get("shear_condition", "no-slip") == "no-slip":
                 caps.add("wall.stationary_no_slip")
             if bc.get("shear_condition") == "specified-shear":
                 caps.add("wall.specified_shear")
@@ -812,6 +816,8 @@ def capability_qualification_status(
     operation_states: dict[str, dict[str, Any]],
     regional_states: dict[str, dict[str, Any]] | None = None,
     backend_status: str = "available",
+    dimension: int | None = None,
+    mode: str = "solver",
 ) -> list[dict[str, Any]]:
     """Pair each capability with its fine-grained three-state SP0 qualification status.
 
@@ -823,26 +829,29 @@ def capability_qualification_status(
     for cap in capabilities:
         qkey = cap["qualification_key"]
         wave_status = cap.get("wave_status", "implemented")
-        op_row = operation_states.get(qkey)
-        reg_row = reg_map.get(qkey)
-        if wave_status != "implemented" or backend_status == "unavailable":
-            state = "unavailable" if wave_status != "implemented" else "declared_offline"
-            evidence = None
-        elif op_row and op_row.get("state") == "verified_live":
-            state = "verified_live"
-            evidence = op_row.get("evidence")
-        elif reg_row and reg_row.get("state") == "verified_live":
-            state = "verified_live"
-            evidence = reg_row.get("evidence")
-        else:
-            state = "declared_offline"
-            evidence = None
+        supported = (wave_status == "implemented" and mode == "solver"
+                     and (dimension is None or dimension in cap["dimensions"]))
+        matches = []
+        if supported and backend_status == "available":
+            for version, records in ((2, operation_states), (3, reg_map)):
+                record = records.get(qkey) or {}
+                evidence = record.get("evidence")
+                if (version in cap["schema_versions"] and record.get("state") == "verified_live"
+                        and record.get("operation", qkey) == qkey and record.get("mode", mode) == mode
+                        and record.get("dimension", dimension) == dimension
+                        and isinstance(evidence, str) and evidence.strip()):
+                    matches.append(dict(schema_version=version, evidence=evidence,
+                                        case_verdict=record.get("case_verdict"),
+                                        flux_verdict=record.get("flux_verdict")))
+        state = "verified_live" if matches else "declared_offline" if supported else "unavailable"
         rows.append(
             {
                 **cap,
                 "state": state,
                 "verified_live": state == "verified_live",
-                "evidence": evidence,
+                "evidence": matches[0]["evidence"] if matches else None,
+                "verified_schema_versions": [m["schema_version"] for m in matches],
+                "qualification_evidence": matches,
             }
         )
     return rows

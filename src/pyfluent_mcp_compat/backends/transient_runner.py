@@ -240,7 +240,10 @@ def run_transient_stage(
                 raise ValueError("divergence")
             if parsed["time_step_count"] != chunk:
                 raise ValueError("transient_step_count_mismatch")
+            from omp_platform.convergence.criteria import validate_step_residuals
             for step in parsed["steps"]:
+                if "residual_criteria" in settings and step["converged"]:
+                    validate_step_residuals(step, settings["residual_criteria"])
                 if step["flow_time_s"] is None:
                     raise ValueError("incomplete_transient_transcript")
                 if not 0 < step["inner_iterations"] <= max_iter_per_step:

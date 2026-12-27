@@ -321,8 +321,8 @@ class TestWave1UniversalKernel(unittest.TestCase):
         qualified = capability_qualification_status(caps, operation_states=op_states, backend_status="available")
         by_id = {row["capability_id"]: row for row in qualified}
 
-        # Existing configure_flow-backed capability is verified_live
-        self.assertEqual(by_id["boundary.velocity_inlet"]["state"], "verified_live")
+        # A generic setup receipt cannot qualify a specific inlet.
+        self.assertEqual(by_id["boundary.velocity_inlet"]["state"], "declared_offline")
         # New capabilities MUST NOT inherit configure_flow's verified_live status!
         self.assertEqual(by_id["wall.moving"]["state"], "declared_offline")
         self.assertFalse(by_id["wall.moving"]["verified_live"])

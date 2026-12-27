@@ -138,6 +138,7 @@ class FakeFluentBackend:
         if not self.connected:
             raise RuntimeError("not connected")
         self.state["initialized"] = str(method).strip().lower()
+        self.state["solution_available"] = True
         return {"initialized": True, "method": self.state["initialized"]}
 
     def interrupt(self) -> dict[str, Any]:
@@ -152,4 +153,5 @@ class FakeFluentBackend:
         cas_doc = json.loads(cas_path.read_text(encoding="utf-8"))
         dat_doc = json.loads(dat_path.read_text(encoding="utf-8"))
         self.state = copy.deepcopy(cas_doc["state"])
+        self.state["solution_available"] = True
         return {"reloaded": True, "fields": dat_doc["fields"], "finite_ok": True}

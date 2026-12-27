@@ -1,4 +1,5 @@
 """Map signed port samples into the shared convergence window."""
+from omp_platform.convergence.criteria import measured_targets
 from omp_platform.convergence.window import StabilityWindow
 from omp_platform.post.solve_evidence import conservation_metrics
 from omp_platform.tx.case_spec_ir import is_finite_number
@@ -78,13 +79,9 @@ class Convergence:
                 raise ValueError(f'missing_balance_evidence:{name}')
             balances[name] = (value, self.tolerances[key])
         rates = {'mass_flow:' + z: v['mass_flow_kg_s'] for z, v in fluxes.items() if 'mass_flow_kg_s' in v}
-        values = {}
+        values = measured_targets(self.observables, measurements)
         for name, obs in self.observables.items():
             if 'measurement' in obs:
-                value = (measurements or {}).get(obs['measurement'])
-                if not is_finite_number(value):
-                    raise ValueError('invalid_monitored_measurement:' + obs['measurement'])
-                values[name] = value
                 continue
             sample = fluxes[self.roles[obs['role']]]
             value = sample['fractions'][obs['species']] if obs['field'] == 'mass_fraction' else sample[obs['field']]

@@ -23,6 +23,9 @@ from uuid import uuid4
 
 import h5py
 
+from omp_platform.post.cff_pair import species_order, validate_pair
+from omp_platform.security import resolve_confined_path
+from omp_platform.tx.case_spec_ir import is_finite_number
 from omp_platform.project import check_project, init_project, register_input_file
 from omp_platform.store import RunStore, sha256_file
 from omp_platform.verdicts import Verdict
@@ -512,92 +515,102 @@ def submit_live_batch(runs: list[Path]) -> list[dict[str, Any]]:
     return results
 
 
+def _unknown(reason: str) -> dict[str, Any]:
+    return {"verdict": Verdict.UNKNOWN.value, "reason": reason}
+
+
+def _verify_balances(receipt: dict, species: bool) -> dict[str, Any]:
+    mass = receipt.get("mass_balance")
+    if not isinstance(mass, dict) or not mass:
+        return _unknown("missing_mass_balance")
+    if not all(is_finite_number(value) for value in mass.values()):
+        return _unknown("invalid_mass_balance")
+    total_in = math.fsum(value for value in mass.values() if value > 0)
+    net_mass = math.fsum(mass.values())
+    if total_in <= 0 or not any(value < 0 for value in mass.values()):
+        return _unknown("invalid_mass_balance")
+
+    if species:
+        flux_keys = ("mf_air_inlet_kg_s", "mf_fuel_inlet_kg_s", "mf_outlet_kg_s")
+        if not all(key in mass for key in flux_keys):
+            return _unknown("missing_species_flux")
+        air, fuel, outlet = (mass[key] for key in flux_keys)
+        if air <= 0 or fuel <= 0 or outlet >= 0:
+            return _unknown("invalid_species_flux")
+        fractions = receipt.get("species_balance")
+        keys = ("y_air_inlet", "y_fuel_inlet", "y_outlet_massavg")
+        if not isinstance(fractions, dict) or not all(key in fractions for key in keys):
+            return _unknown("missing_species_balance")
+        if not all(is_finite_number(fractions[k]) and 0 <= fractions[k] <= 1 for k in keys):
+            return _unknown("invalid_species_balance")
+        y_air, y_fuel, observed = (fractions[k] for k in keys)
+        expected = math.fsum((air * y_air, fuel * y_fuel)) / -outlet
+        if not math.isfinite(expected):
+            return _unknown("invalid_species_balance")
+
+    if abs(net_mass) / total_in > 0.005:
+        return {"verdict": Verdict.FAIL.value, "reason": "mass_balance_exceeded"}
+    if species and abs(observed - expected) > 0.01:
+        return {"verdict": Verdict.FAIL.value, "reason": "species_balance_mismatch",
+                "expected_y_outlet": round(expected, 6), "observed_y_outlet": observed}
+    return {"verdict": Verdict.EVIDENCE_COMPLETE.value, "reason": "verified"}
+
+
+def _verify_archive(root: Path, case_id: str) -> dict[str, Any]:
+    summary = resolve_confined_path(root / case_id / "summary.json", [root], must_exist=False)
+    if not summary.is_file():
+        return _unknown("missing_summary")
+    receipt = json.loads(summary.read_text(encoding="utf-8"))
+    if not isinstance(receipt, dict) or receipt.get("case_id") != case_id:
+        return _unknown("invalid_summary")
+    artifacts = receipt.get("artifacts")
+    if not isinstance(artifacts, dict):
+        return _unknown("missing_artifact_refs")
+    final = summary.parent / "solve" / "final"
+    paths = {}
+    for kind in ("cas", "dat"):
+        name = artifacts.get(kind + "_h5")
+        if not isinstance(name, str) or not name or Path(name).name != name:
+            return _unknown("missing_artifact_refs")
+        path = resolve_confined_path(final / name, [root], must_exist=False)
+        if path.parent != final or not path.is_file():
+            return _unknown("missing_cff_files")
+        digest = artifacts.get(kind + "_sha256")
+        if not isinstance(digest, str) or not digest:
+            return _unknown("missing_artifact_hash")
+        if digest != sha256_file(path):
+            return {"verdict": Verdict.FAIL.value, "reason": kind + "_hash_mismatch"}
+        paths[kind] = path
+
+    species = case_id == "04-species-transport"
+    contract = {}
+    if species:
+        mixture = receipt.get("mixture", "mixture-template")
+        with h5py.File(paths["cas"], "r") as case:
+            names = species_order(case, mixture)
+        if receipt.get("tracked_species") not in names:
+            return _unknown("unknown_tracked_species")
+        contract["fluid"] = {"name": mixture, "species": names}
+    pair = validate_pair(paths["cas"], paths["dat"], contract)
+    for info in (receipt, receipt.get("mesh_stats", {})):
+        if not isinstance(info, dict):
+            return _unknown("invalid_mesh_stats")
+        if "n_cells" in info and (type(info["n_cells"]) is not int or info["n_cells"] != pair["cell_count"]):
+            return _unknown("cell_count_mismatch")
+    return _verify_balances(receipt, species)
+
+
 def verify_existing_runs(run_root: Path | None = None) -> dict[str, Any]:
-    """Independently re-verify archived PyFluent demo receipts (hashes, mass and species balance)."""
-    root = run_root or LIVE_RUN_ROOT
-    checked: dict[str, dict[str, Any]] = {}
-    verdicts: list[str] = []
-
+    """Independently verify each archived receipt, its CFF pair and physical balances."""
+    root = (run_root or LIVE_RUN_ROOT).resolve()
+    checked = {}
     for case_id in CASE_ORDER:
-        summary_path = root / case_id / "summary.json"
-        if not summary_path.is_file():
-            checked[case_id] = {"verdict": Verdict.UNKNOWN.value, "reason": "missing_summary"}
-            verdicts.append(Verdict.UNKNOWN.value)
-            continue
-        receipt = json.loads(summary_path.read_text(encoding="utf-8"))
-        artifacts = receipt.get("artifacts", {})
-        final_dir = root / case_id / "solve" / "final"
-        cas_name = artifacts.get("cas_h5")
-        dat_name = artifacts.get("dat_h5")
-        if not cas_name or not dat_name:
-            checked[case_id] = {"verdict": Verdict.UNKNOWN.value, "reason": "missing_artifact_refs"}
-            verdicts.append(Verdict.UNKNOWN.value)
-            continue
-        cas_path, dat_path = final_dir / cas_name, final_dir / dat_name
-        if not cas_path.is_file() or not dat_path.is_file():
-            checked[case_id] = {"verdict": Verdict.UNKNOWN.value, "reason": "missing_cff_files"}
-            verdicts.append(Verdict.UNKNOWN.value)
-            continue
-        if artifacts.get("cas_sha256") != sha256_file(cas_path):
-            checked[case_id] = {"verdict": Verdict.FAIL.value, "reason": "cas_hash_mismatch"}
-            verdicts.append(Verdict.FAIL.value)
-            continue
-        if artifacts.get("dat_sha256") != sha256_file(dat_path):
-            checked[case_id] = {"verdict": Verdict.FAIL.value, "reason": "dat_hash_mismatch"}
-            verdicts.append(Verdict.FAIL.value)
-            continue
+        try:
+            checked[case_id] = _verify_archive(root, case_id)
+        except (OSError, ValueError, TypeError, KeyError, IndexError, OverflowError, AttributeError, RuntimeError) as exc:
+            checked[case_id] = {**_unknown("invalid_archive"), "detail": type(exc).__name__}
 
-        mb = receipt.get("mass_balance")
-        if not isinstance(mb, dict) or not mb:
-            checked[case_id] = {"verdict": Verdict.UNKNOWN.value, "reason": "missing_mass_balance"}
-            verdicts.append(Verdict.UNKNOWN.value)
-            continue
-        inflows = [float(v) for v in mb.values() if isinstance(v, (int, float)) and float(v) > 0]
-        total_in = sum(inflows)
-        net_mass = sum(float(v) for v in mb.values() if isinstance(v, (int, float)))
-        if total_in <= 0 or not math.isfinite(net_mass):
-            checked[case_id] = {"verdict": Verdict.UNKNOWN.value, "reason": "invalid_mass_balance"}
-            verdicts.append(Verdict.UNKNOWN.value)
-            continue
-        if abs(net_mass) / total_in > 0.005:
-            checked[case_id] = {"verdict": Verdict.FAIL.value, "reason": "mass_balance_exceeded"}
-            verdicts.append(Verdict.FAIL.value)
-            continue
-
-        if case_id == "04-species-transport":
-            sb = receipt.get("species_balance")
-            required_keys = ("y_air_inlet", "y_fuel_inlet", "y_outlet_massavg")
-            if not isinstance(sb, dict) or any(k not in sb for k in required_keys):
-                checked[case_id] = {"verdict": Verdict.UNKNOWN.value, "reason": "missing_species_balance"}
-                verdicts.append(Verdict.UNKNOWN.value)
-                continue
-            mf_air = float(mb.get("mf_air_inlet_kg_s", 0.0))
-            mf_fuel = float(mb.get("mf_fuel_inlet_kg_s", 0.0))
-            mf_out = abs(float(mb.get("mf_outlet_kg_s", 0.0)))
-            if mf_out <= 0:
-                checked[case_id] = {"verdict": Verdict.UNKNOWN.value, "reason": "invalid_species_outlet_flux"}
-                verdicts.append(Verdict.UNKNOWN.value)
-                continue
-            expected_y = (mf_air * float(sb["y_air_inlet"]) + mf_fuel * float(sb["y_fuel_inlet"])) / mf_out
-            observed_y = float(sb["y_outlet_massavg"])
-            if abs(observed_y - expected_y) > 0.01:
-                checked[case_id] = {
-                    "verdict": Verdict.FAIL.value,
-                    "reason": "species_balance_mismatch",
-                    "expected_y_outlet": round(expected_y, 6),
-                    "observed_y_outlet": observed_y,
-                }
-                verdicts.append(Verdict.FAIL.value)
-                continue
-            with h5py.File(dat_path, "r") as hf:
-                if "results/1/phase-1/cells/SV_Y/1" not in hf:
-                    checked[case_id] = {"verdict": Verdict.UNKNOWN.value, "reason": "missing_sv_y_dataset"}
-                    verdicts.append(Verdict.UNKNOWN.value)
-                    continue
-
-        checked[case_id] = {"verdict": Verdict.EVIDENCE_COMPLETE.value, "reason": "verified"}
-        verdicts.append(Verdict.EVIDENCE_COMPLETE.value)
-
+    verdicts = [row["verdict"] for row in checked.values()]
     if Verdict.FAIL.value in verdicts:
         overall = Verdict.FAIL.value
     elif verdicts and all(v == Verdict.EVIDENCE_COMPLETE.value for v in verdicts):

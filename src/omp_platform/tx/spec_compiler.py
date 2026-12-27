@@ -124,6 +124,8 @@ def prepare_spec_snapshot(
         "spec": effective,
     }
     if raw_spec.get('schema_version') in (2, 3):
+        from .simulation_spec import binding_digest
+        snapshot.update(physical_projection_version=2, binding_sha256=binding_digest(effective))
         snapshot['source_spec'] = raw_spec
     if mesh_derivation:
         snapshot['mesh_derivation'] = mesh_derivation

@@ -7,7 +7,7 @@ import unittest
 from pathlib import Path
 
 from omp_platform.convergence.transient import TransientSample, TransientStatsWindow, compute_time_series_stats
-from omp_platform.tx.simulation_spec import normalize_project
+from omp_platform.tx.simulation_spec import normalize_project, physical_intent
 
 TESTS = Path(__file__).parent
 
@@ -17,7 +17,8 @@ def _load(folder, filename):
 
 
 def _physical_sha(raw):
-    _, physical = normalize_project(raw)
+    spec, _ = normalize_project(raw)
+    physical = physical_intent(spec, projection_version=1)
     data = json.dumps(physical, sort_keys=True, separators=(",", ":"), allow_nan=False)
     return hashlib.sha256(data.encode()).hexdigest()
 
