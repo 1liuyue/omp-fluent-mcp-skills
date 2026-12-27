@@ -14,6 +14,10 @@ from omp_platform.verdicts import MECHANICAL_MAX_VERDICT
 
 _COMPLETE = MECHANICAL_MAX_VERDICT.value
 
+# Historical rows only required the Mach number. Keep them available for re-audit.
+FAR_FIELD_READBACKS = {"boundary_pressure_far_field", "far_field_flux_audit"}
+FAR_FIELD_CONTRACT = "freestream-v2"
+
 # Only measured operations can be added to the profile. A successful setup
 # alone cannot establish flux closure or time integration.
 READBACKS = {
@@ -39,7 +43,7 @@ READBACKS = {
     "density_ideal_gas": "density_law",
     "energy_viscous_heating": "active viscous heating controls at setup, stage checks and final reload",
     "viscosity_sutherland": "viscosity law and coefficients",
-    "boundary_pressure_far_field": "boundary type and Mach number",
+    "boundary_pressure_far_field": "Mach, gauge pressure, direction, temperature and prescribed turbulence",
     "boundary_pressure_inlet": "boundary type and total pressure",
     "wall_moving_momentum": "wall motion and velocity components",
     "wall_specified_shear": "specified shear and stress components",
@@ -67,6 +71,58 @@ def _boundary_matches(bc, field, actual):
     from .backends.shared_expressions import boundary_value
     expected = bc.get(field)
     return _matches(actual, expected) or (isinstance(expected, str) and actual == boundary_value(bc, field))
+
+
+def _far_field_matches(spec, bc, zone, obs):
+    prefix = zone + "."
+    if (obs.get("energy") is not True or obs.get("density_law") != "ideal-gas"
+            or not all(_boundary_matches(bc, field, obs.get(prefix + field))
+                       for field in ("mach_number", "gauge_pressure_pa", "temperature_k"))):
+        return False
+    direction = bc.get("flow_direction")
+    dim = spec["source"]["dimension"]
+    name = prefix + "flow_direction"
+    # PyFluent exposes either a list node or a set of per-axis nodes.
+    axes = {k for k in obs if k.startswith(name + "_")}
+    if axes:
+        if name in obs or axes != {f"{name}_{i}" for i in range(dim)}:
+            return False
+        actual = [obs[f"{name}_{i}"] for i in range(dim)]
+    else:
+        actual = obs.get(name)
+    if not _vector_matches(actual, direction, dim):
+        return False
+    params = ("turbulence_intensity", "viscosity_ratio", "hydraulic_diameter_m")
+    requested = {key for key in params if key in bc}
+    if not requested:
+        return spec["physics"].get("turbulence") == "laminar"
+    method = obs.get(prefix + "turbulence")
+    if not isinstance(method, str) or not all(_matches(obs.get(prefix + k), bc[k]) for k in requested):
+        return False
+    method = method.lower()
+    if requested == {"viscosity_ratio"}:
+        return "intensity" not in method and "viscosity" in method and "ratio" in method
+    scale = "viscosity" if "viscosity_ratio" in requested else "hydraulic"
+    return len(requested) == 2 and "turbulence_intensity" in requested and "intensity" in method and scale in method
+
+
+def _far_field_flux_matches(spec, receipt, check):
+    from omp_platform.tx.far_field import far_field_mass_flux
+
+    ref = check["balance"].get("reference_mass_flux_kg_s")
+    if (type(ref) not in (int, float) or not math.isfinite(ref) or ref <= 0
+            or not math.isclose(ref, far_field_mass_flux(spec), rel_tol=1e-12)):
+        return False
+    for zone, port in check["ports"].items():
+        incoming, outgoing, net = (port.get(k + "_kg_s") for k in ("incoming", "outgoing", "net"))
+        reported = receipt.get("fluxes", {}).get(zone, {}).get("mass_flow_kg_s")
+        if (not all(type(x) in (int, float) and math.isfinite(x) for x in (incoming, outgoing, net, reported))
+                or min(incoming, outgoing) < 0 or not math.isfinite(incoming + outgoing)
+                or not math.isclose(net, reported, rel_tol=1e-6, abs_tol=1e-12)
+                or not math.isclose(net, incoming - outgoing, rel_tol=1e-8,
+                                    abs_tol=max(1e-12, (incoming + outgoing) * 1e-12))):
+            return False
+    return True
 
 
 def _regional_wall_matches(bc, zone, obs):
@@ -146,8 +202,7 @@ def _keys(spec, receipt, check):
         verified.add("viscosity_sutherland")
     boundary_checks = {}
     fields = {"velocity-inlet": "velocity_m_s", "mass-flow-inlet": "mass_flow_kg_s",
-              "pressure-outlet": "gauge_pressure_pa", "pressure-inlet": "total_pressure_pa",
-              "pressure-far-field": "mach_number"}
+              "pressure-outlet": "gauge_pressure_pa", "pressure-inlet": "total_pressure_pa"}
     for role, bc in spec["boundaries"].items():
         zone = spec["bindings"][role]["zone"]
         kind = bc["kind"]
@@ -159,7 +214,9 @@ def _keys(spec, receipt, check):
         elif obs.get(zone + ".kind") != kind:
             raise ValueError("boundary_readback_mismatch")
         key = "boundary_" + kind.replace("-", "_")
-        if kind in fields:
+        if kind == "pressure-far-field":
+            boundary_checks.setdefault(key, []).append(_far_field_matches(spec, bc, zone, obs))
+        elif kind in fields:
             field = fields[kind]
             actual = obs.get(zone + "." + field)
             boundary_checks.setdefault(key, []).append(_boundary_matches(bc, field, actual))
@@ -193,10 +250,13 @@ def _keys(spec, receipt, check):
                         and obs.get(zone + "." + field) == boundary_value(update, field)):
                     verified.add("bc_sinusoidal_expression")
     ports = check.get("ports") or {}
+    expected_ports = [spec["bindings"][role]["zone"] for role, bc in spec["boundaries"].items()
+                      if bc["kind"] in fields or bc["kind"] == "pressure-far-field"]
     if (check["balance"]["overall_verdict"] == _COMPLETE and ports
+            and len(ports) == len(expected_ports) and set(ports) == set(expected_ports)
             and all(p.get("matches") is True for p in ports.values())):
         verified.add("flux_audit")
-        if "boundary_pressure_far_field" in verified:
+        if "boundary_pressure_far_field" in verified and _far_field_flux_matches(spec, receipt, check):
             verified.add("far_field_flux_audit")
     if check["verdict"] == _COMPLETE and any(s.get("mode") == "transient" for s in receipt["stages"]):
         verified.update(("solve_transient_dual_time", "transient_conservation_audit"))
@@ -413,6 +473,8 @@ def qualify_operations(lock: Path, runs: list[Path], *, publish=False, delegated
                     continue
                 row = {k: v for k, v in result.items() if k != "operations"}
                 row["operation"] = key
+                if key in FAR_FIELD_READBACKS:
+                    row["readback_contract"] = FAR_FIELD_CONTRACT
                 previous[result["dimension"], key] = row
         atomic_write_json(lock.with_name("operation-evidence.json"), dict(**binding, operations=list(previous.values())))
     return dict(scope="operation_readback", published=publish, results=results)

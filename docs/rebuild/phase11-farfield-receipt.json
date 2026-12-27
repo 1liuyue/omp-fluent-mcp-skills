@@ -1,0 +1,68 @@
+{
+  "scope": "read_only_profile_comparison",
+  "published": false,
+  "new_solves": 0,
+  "physical_verdict": "UNKNOWN",
+  "dimensions": {
+    "2": {
+      "original_publication_unchanged": true,
+      "previous": {
+        "verified_live": 13,
+        "declared_offline": 34,
+        "unavailable": 2
+      },
+      "current": {
+        "verified_live": 11,
+        "declared_offline": 36,
+        "unavailable": 2
+      },
+      "previous_sha256": "7ae540dd4b7a3c16229dcba8e05e078f82bd2678e0df255f822586761e799aef",
+      "current_sha256": "f46a8aad5129fda23f383afc4b8a0cc1aedcb8fb886e5ec013651c0088f5d898",
+      "changed": {
+        "boundary.pressure_far_field": {
+          "old_state": "verified_live",
+          "state": "declared_offline",
+          "requires": [
+            "density.ideal_gas",
+            "thermal.energy"
+          ],
+          "recheck_required": true
+        },
+        "conservation.far_field_reference": {
+          "old_state": "verified_live",
+          "state": "declared_offline",
+          "requires": [
+            "boundary.pressure_far_field"
+          ],
+          "recheck_required": true
+        }
+      }
+    },
+    "3": {
+      "original_publication_unchanged": true,
+      "previous": {
+        "declared_offline": 32,
+        "verified_live": 15,
+        "unavailable": 2
+      },
+      "current": {
+        "declared_offline": 32,
+        "verified_live": 15,
+        "unavailable": 2
+      },
+      "previous_sha256": "b1b0f1be1b76a50c6a8edecb1bab6f5c6c05bf9d3735365ee6ad1e5f21f4ab3c",
+      "current_sha256": "18b1ba98252606e755c883f5778680850cb48b0cedf91f98dca5657ef5f5e31c",
+      "changed": {
+        "conservation.far_field_reference": {
+          "old_state": "declared_offline",
+          "state": "declared_offline",
+          "requires": [
+            "boundary.pressure_far_field"
+          ],
+          "recheck_required": null
+        }
+      }
+    }
+  },
+  "profile_sha256": "854be9e716048c6a8cdd1a014b8edd5e99aa8ddc5a4c4ad8859d5f7ac0fac2a3"
+}

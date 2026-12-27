@@ -22,8 +22,119 @@ class TestOperationQualification(unittest.TestCase):
         self.receipt = {'methods': {'settings_audit': [self.audit]}}
         self.check = {'verdict': 'FAIL', 'balance': {'overall_verdict': 'FAIL'}, 'ports': {'farfield': {'matches': False}}}
 
+    def _supply_far_field(self):
+        from omp_platform.tx.far_field import far_field_mass_flux
+
+        bc = self.spec["boundaries"]["farfield"]
+        for key in ("temperature_k", "gauge_pressure_pa", "viscosity_ratio", "flow_direction"):
+            self.obs["farfield." + key] = bc[key]
+        self.obs.update({"energy": True, "density_law": "ideal-gas",
+                         "farfield.turbulence": "Turbulent Viscosity Ratio"})
+        self.check["ports"]["farfield"].update(incoming_kg_s=1., outgoing_kg_s=1., net_kg_s=0.)
+        self.receipt["fluxes"] = {"farfield": {"mass_flow_kg_s": 0.}}
+        self.check["balance"]["reference_mass_flux_kg_s"] = far_field_mass_flux(self.spec)
+
+    def test_each_freestream_input_required(self):
+        self._supply_far_field()
+        for key in ("energy", "density_law", "farfield.temperature_k", "farfield.gauge_pressure_pa",
+                    "farfield.viscosity_ratio", "farfield.turbulence", "farfield.flow_direction"):
+            with self.subTest(key=key):
+                value = self.obs.pop(key)
+                self.assertNotIn("boundary_pressure_far_field", _keys(self.spec, self.receipt, self.check))
+                self.obs[key] = value
+        direction = self.obs.pop("farfield.flow_direction")
+        self.obs.update({f"farfield.flow_direction_{i}": v for i, v in enumerate(direction)})
+        self.assertIn("boundary_pressure_far_field", _keys(self.spec, self.receipt, self.check))
+        for changed in ({"farfield.flow_direction": direction}, {"farfield.flow_direction_0": -direction[0]},
+                        {"farfield.flow_direction_2": 0.}, {"farfield.turbulence": "Intensity and Viscosity Ratio"},
+                        {"farfield.gauge_pressure_pa": False}, {"farfield.temperature_k": float("inf")}):
+            audit = dict(self.audit, observed_setup=self.obs | changed)
+            keys = _keys(self.spec, {"methods": {"settings_audit": [audit]}}, self.check)
+            self.assertNotIn("boundary_pressure_far_field", keys)
+
+    def test_reference_and_all_surface_integrals_must_match(self):
+        self._supply_far_field()
+        self.check["balance"]["overall_verdict"] = "EVIDENCE-COMPLETE"
+        port = self.check["ports"]["farfield"]
+        port["matches"] = True
+        good = self.check["balance"]["reference_mass_flux_kg_s"]
+        key = "far_field_flux_audit"
+        self.assertIn(key, _keys(self.spec, self.receipt, self.check))
+        for ref in (None, False, 0., float("nan"), 2 * good):
+            self.check["balance"]["reference_mass_flux_kg_s"] = ref
+            self.assertNotIn(key, _keys(self.spec, self.receipt, self.check))
+        self.check["balance"]["reference_mass_flux_kg_s"] = good
+        for wrong in ({"other": port}, {"other": port, "farfield": port}, {"farfield": {"matches": True}},
+                      {"farfield": dict(port, incoming_kg_s=-1.)}, {"farfield": dict(port, net_kg_s=float("nan"))},
+                      {"farfield": dict(port, outgoing_kg_s=.5)}):
+            self.assertNotIn(key, _keys(self.spec, self.receipt, dict(self.check, ports=wrong)))
+        self.receipt["fluxes"]["farfield"]["mass_flow_kg_s"] = 1.e-5
+        self.assertNotIn(key, _keys(self.spec, self.receipt, self.check))
+
+    def test_split_far_field_needs_both_zones_and_correct_turbulence_method(self):
+        self._supply_far_field()
+        bc = self.spec["boundaries"]["farfield"]
+        self.spec["physics"]["turbulence"] = "sst-k-omega"
+        bc["turbulence_intensity"] = .05
+        self.obs.update({"farfield.turbulence": "Intensity and Viscosity Ratio",
+                         "farfield.turbulence_intensity": .05})
+        self.spec["boundaries"]["second"] = dict(bc)
+        self.spec["bindings"]["second"] = {"zone": "other"}
+        self.obs.update({k.replace("farfield.", "other."): v for k, v in self.obs.items()
+                         if k.startswith("farfield.")})
+        self.check["ports"]["farfield"]["matches"] = True
+        self.check["balance"]["overall_verdict"] = "EVIDENCE-COMPLETE"
+        keys = _keys(self.spec, self.receipt, self.check)
+        self.assertIn("boundary_pressure_far_field", keys)
+        self.assertNotIn("far_field_flux_audit", keys)
+        self.obs["other.turbulence"] = "Intensity and Hydraulic Diameter"
+        self.assertNotIn("boundary_pressure_far_field", _keys(self.spec, self.receipt, self.check))
+
+    def test_only_cold_replay_can_publish_the_new_far_field_contract(self):
+        from pyfluent_mcp_compat.operation_qualification import FAR_FIELD_CONTRACT, qualify_operations
+        profile = dict(profile_sha256="pin", build_id="test", pyfluent_version="test",
+                       operation_evidence={"reason": "binding_matched"}, verdict="EVIDENCE-COMPLETE")
+        result = dict(dimension=2, approval_method="oob-tty",
+                      operations=["boundary_pressure_far_field", "far_field_flux_audit", "solver_density_based"])
+        with tempfile.TemporaryDirectory() as tmp, patch(
+                "pyfluent_mcp_compat.profile._profile_inspection", return_value=(profile, {})), patch(
+                "pyfluent_mcp_compat.operation_qualification._replay", return_value=result):
+            root = Path(tmp)
+            lock = root / "profile-lock.json"
+            out = root / "operation-evidence.json"
+            qualify_operations(lock, [root / "run"])
+            self.assertFalse(out.exists())
+            qualify_operations(lock, [root / "run"], publish=True)
+            rows = json.loads(out.read_bytes())["operations"]
+            self.assertEqual(len(rows), 3)
+            self.assertNotIn("readback_contract", rows[2])
+            self.assertTrue(all(r["readback_contract"] == FAR_FIELD_CONTRACT for r in rows[:2]))
+
+    def test_historical_mach_only_receipt_needs_explicit_replay(self):
+        from pyfluent_mcp_compat.operation_qualification import FAR_FIELD_CONTRACT
+        from omp_platform.tx.capabilities import capability_qualification_status, list_capabilities
+
+        profile = dict(pyfluent_version="test", operation_evidence={"reason": "binding_matched"},
+                       verdict="EVIDENCE-COMPLETE", build_id="test")
+        for op in ("boundary_pressure_far_field", "far_field_flux_audit"):
+            row = dict(operation=op, live_solve=True, readback_verified=True, run_id="legacy", tested_utc="date")
+            with patch("pyfluent_mcp_compat.profile._profile_inspection", return_value=(profile, {(2, op): row})):
+                for new in (False, True):
+                    if new:
+                        row["readback_contract"] = FAR_FIELD_CONTRACT
+                    results = capability_matrix(Path("profile-lock.json"), dimension=2, mode="solver",
+                                                backend_status="available", include_capabilities=True)
+                    operations = {o["operation"]: o for o in results["operations"]}
+                    caps = capability_qualification_status(list_capabilities(), operation_states=operations,
+                                                           dimension=2, mode="solver", backend_status="available")
+                    cap, = [c for c in caps if c["qualification_key"] == op]
+                    self.assertIs(cap["verified_live"], new)
+                    self.assertIs(cap["readback_recheck_required"], not new)
+
     def test_separate_setup_and_conservation(self):
-        expected = ['boundary_pressure_far_field', 'solver_density_based']
+        self.assertEqual(_keys(self.spec, self.receipt, self.check), ["solver_density_based"])
+        self._supply_far_field()
+        expected = ['boundary_pressure_far_field', 'density_ideal_gas', 'solver_density_based', 'thermal_energy']
         self.assertEqual(_keys(self.spec, self.receipt, self.check), expected)
         self.check['balance']['overall_verdict'] = 'EVIDENCE-COMPLETE'
         self.assertEqual(_keys(self.spec, self.receipt, self.check), expected)
@@ -31,7 +142,7 @@ class TestOperationQualification(unittest.TestCase):
         self.check['ports']['farfield']['matches'] = True
         self.assertIn('far_field_flux_audit', _keys(self.spec, self.receipt, self.check))
         self.obs['farfield.mach_number'] = float('nan')
-        self.assertEqual(_keys(self.spec, self.receipt, self.check), ['solver_density_based'])
+        self.assertEqual(_keys(self.spec, self.receipt, self.check), expected[1:])
 
     def test_viscous_heating_must_survive_every_stage_and_reload(self):
         self.spec["physics"].update(solver="pressure-based", viscous_heating=True)

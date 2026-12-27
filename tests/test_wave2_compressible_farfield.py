@@ -369,6 +369,9 @@ class TestWave2CompressibleFarField(unittest.TestCase):
         self.assertEqual(snap_w["solver"], "density-based-implicit")
         snap_r = configure_flow(session, cfg_op.params, write=False)
         self.assertEqual(snap_r["viscosity_law"], "sutherland")
+        from pyfluent_mcp_compat.operation_qualification import _far_field_matches
+        bc, = [v for v in norm["boundaries"].values() if v["kind"] == "pressure-far-field"]
+        self.assertTrue(_far_field_matches(norm, bc, "pressure_farfield", snap_r))
 
         # Numerics for density-based (flux_type + courant_number without p_v_coupling)
         ctrl = numerics(session, num_op.params)

@@ -15,7 +15,7 @@ from omp_platform.store import RunStore, sha256_file
 from omp_platform.tx.case_spec_ir import CANONICAL_TURBULENCE_MODELS
 from omp_platform.utils import utc_now_iso as _utc_now
 from omp_platform.verdicts import MECHANICAL_MAX_VERDICT, Verdict
-from .operation_qualification import READBACKS
+from .operation_qualification import FAR_FIELD_CONTRACT, FAR_FIELD_READBACKS, READBACKS
 
 
 @dataclass(frozen=True)
@@ -385,6 +385,8 @@ def _receipts(lock, check, client):
 
 
 def _verified(row):
+    if row.get("operation") in FAR_FIELD_READBACKS and row.get("readback_contract") != FAR_FIELD_CONTRACT:
+        return False
     return (row.get('live_solve') is True and row.get('readback_verified') is True
             and all(isinstance(row.get(k), str) and row[k].strip() for k in ('tested_utc', 'run_id')))
 
@@ -470,6 +472,8 @@ def capability_matrix(lock: Path, *, dimension: int, mode: str, backend_status: 
                      "state": state, "available": verified, "evidence": row.get("run_id") if verified else None,
                      "last_tested_utc": row.get("tested_utc") if verified else None,
                      "last_tested_version": client if verified else None})
+        if include_capabilities and operation in FAR_FIELD_READBACKS and row:
+            rows[-1]["readback_recheck_required"] = row.get("readback_contract") != FAR_FIELD_CONTRACT
         if include_capabilities and operation in READBACKS and verified:
             rows[-1].update(case_verdict=row.get('case_verdict'), flux_verdict=row.get('flux_verdict'),
                             tx_id=row.get('tx_id'), receipt_sha256=row.get('receipt_sha256'),

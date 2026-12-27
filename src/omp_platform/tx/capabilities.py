@@ -405,6 +405,7 @@ CAPABILITY_REGISTRY: tuple[CapabilitySpec, ...] = (
         category="conservation",
         summary="Far-field reference mass-flux (rho_inf * U_inf * A_ref) audit",
         qualification_key="far_field_flux_audit",
+        requires=("boundary.pressure_far_field",),
         schema_versions=(2,),
         required_actions=("qualify",),
         wave_status="implemented",
@@ -838,6 +839,7 @@ def capability_qualification_status(
                 evidence = record.get("evidence")
                 if (version in cap["schema_versions"] and record.get("state") == "verified_live"
                         and record.get("operation", qkey) == qkey and record.get("mode", mode) == mode
+                        and record.get("readback_recheck_required", False) is False
                         and type(record.get("dimension")) is int and record["dimension"] == dimension
                         and type(record.get("schema_version", version)) is int
                         and record.get("schema_version", version) == version
@@ -857,6 +859,8 @@ def capability_qualification_status(
                 "qualification_evidence": matches,
             }
         )
+        if "readback_recheck_required" in (operation_states.get(qkey) or {}):
+            rows[-1]["readback_recheck_required"] = operation_states[qkey]["readback_recheck_required"]
     _check_prerequisite_evidence(rows)
     return rows
 
