@@ -4,7 +4,7 @@
 
 |阶段|工作内容|当前范围|
 |---|---|---|
-|八|三维湍流、网格与时间离散误差、统计收敛、独立实验|正在执行。见[三档网格](phase8-reliability-review.md)、[棱柱层连续性](phase8-prism-review.md)、[实算对照](phase8-control-review.md)、[同核时间步与分流比复查](phase8-time-response.md)及[能力和盲测回执](phase8-qualification-receipt.json)|
+|八|三维湍流、网格与时间离散误差、统计收敛、独立实验|正在执行。见[三档网格](phase8-reliability-review.md)、[棱柱层连续性](phase8-prism-review.md)、[实算对照](phase8-control-review.md)、[同核时间步与分流比复查](phase8-time-response.md)、[方差分解与复算时钟](phase8-window-review.md)及[能力和盲测回执](phase8-qualification-receipt.json)|
 |九|工业几何自动化|[几何回归](phase9-cad-domains.md)已核对 STEP、STP、ASCII IGES、单一封闭内腔和非圆端口。[贯通流道](phase9-passage-receipt.json)覆盖平面封盖与接触实体。[局部加密](phase9-sizing.md)已在直管中间网格核对。多级装配、复杂修复、复杂几何路线和多面体转换仍待验证。原始 CAD 保持只读|
 |十|传热与共轭传热|暂缓。保留流固耦合、温变材料、自然和混合对流、接触热阻、辐射及温度、热流、换热系数与 Nu 独立验收|
 |十一|高级模型逐项资格|[首轮资格审查](phase11-model-review.md)已核对二维与三维各 49 项登记，修复多区不完整回读。可压缩、燃烧和旋转组合仍缺独立实机核验，多相、离散相、非牛顿和动网格待分项建立资格|

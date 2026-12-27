@@ -13,11 +13,16 @@ def build_parser() -> argparse.ArgumentParser:
     next_time = sub.add_parser("prepare-time-step", help="Freeze a refined or extended sibling, without a grant")
     next_time.add_argument("parent_run", type=Path)
     next_time.add_argument("project_slug")
-    next_time.add_argument("--extend-stride", type=int, help="Extend sampling in place of halving the step")
+    change = next_time.add_mutually_exclusive_group()
+    change.add_argument("--extend-stride", type=int, help="Extend sampling in place of halving the step")
+    change.add_argument("--tighten-residuals", type=float, metavar="FACTOR",
+                        help="Divide all verified residual limits by FACTOR > 1, keeping the clock and fields fixed")
     time_study = sub.add_parser("time-step-study", help="Replay internal-flow transient levels, coarsest first")
     time_study.add_argument("runs", type=Path, nargs="+")
     time_study.add_argument("--require-statistics", action="store_true",
                             help="Require five two-turnover blocks, sampling and relative RMS checks for exit code 0")
+    time_study.add_argument("--common-stride", type=int, metavar="N",
+                            help="Plan five matched blocks at a nested interval of N coarse steps for three runs")
     time_study.add_argument("--extend-stride", type=int, help="Propose a longer schedule sampled every N steps")
     for command in (next_time, time_study):
         command.add_argument("--blocks", type=int, help="With --extend-stride, align N blocks of at least two turnovers each")

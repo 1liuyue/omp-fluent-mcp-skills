@@ -318,7 +318,8 @@ def _compare(levels):
            for p in comparisons for k in responses):
         rms_reasons.append("relative_rms_sensitivity")
     rms_ok = not rms_reasons
-    sampling_ok = all(s["rms_resolved"] is True for row in rows for s in row["sampling"].values())
+    sampling_ok = all(s.get("mean_resolved") is True and s.get("rms_resolved") is True and s.get("blockers") == []
+                      for row in rows for s in row["sampling"].values())
     return dict(levels=rows, comparisons=comparisons, relative_tolerance=tolerance,
                 source_sha256=identity["source"]["sha256"], data_sha256=identity["source"]["data_sha256"],
                 scope="sampled_means_and_rms_normalized_by_mean",
@@ -327,10 +328,53 @@ def _compare(levels):
                 observed=observed, blockers=reasons, verdict=_UNKNOWN if reasons else _COMPLETE)
 
 
-def time_step_study(runs, *, extend_stride=None, blocks=None):
+def _common_window(levels, stride):
+    """Plan on the verified coarse clock. No schedule is submitted or frozen."""
+    if len(levels) != 3 or type(stride) is not int or stride < 1:
+        raise ValueError("common_window_requires_three_levels_and_positive_stride")
+    _, _, cfg, base = levels[0]
+    dt = cfg["time_step_s"]
+    policy = cfg["transient_monitor"]
+    batch = cfg.get("batch_time_steps", policy["batch_time_steps"])
+    if stride > batch or batch % stride:
+        raise ValueError("need_nested_common_sampling")
+    for i, (_, _, stage, row) in enumerate(levels):
+        parent_stride = stage.get("batch_time_steps",stage["transient_monitor"]["batch_time_steps"])
+        if (row["unconverged_steps"] or type(row["requested_cores"]) is not int
+                or row["requested_cores"] <= 0 or row["requested_cores"] != base["requested_cores"]
+                or parent_stride != batch * 2**i or row["steps"] % parent_stride
+                or not math.isclose(dt, stage["time_step_s"] * 2**i, rel_tol=1.e-12)):
+            raise ValueError("ineligible_common_time_controls")
+    turnover = max(row["turnover_s"] for *_,row in levels)
+    burn = max(turnover, policy["burn_in_time_s"])
+    start = math.ceil(burn/(dt*batch))*batch
+    # Each of five blocks and both half-windows must land on both clocks.
+    quantum = 2*batch
+    span = max(10*turnover, policy.get("min_window_s") or 0., (base["steps"]-start)*dt,
+               (policy["min_samples"]-1)*stride*dt, 35*stride*dt)
+    width = math.ceil(span/(5*dt*quantum))*quantum
+    end = start + 5*width
+    schedules = []
+    for i, (_, _, stage, row) in enumerate(levels):
+        proposal = deepcopy(stage)
+        for k in ("iterations","batch_time_steps"):
+            proposal.pop(k, None)
+        proposal.update(num_time_steps=end * 2**i, monitor=None)
+        proposal["transient_monitor"].update(batch_time_steps=stride * 2**i, burn_in_time_s=start*dt,
+                                               min_window_s=5*width*dt, min_samples=1+5*width//stride)
+        schedules.append(dict(run_id=row["run_id"], proposed_stage=proposal,
+                              max_inner_iterations=proposal["num_time_steps"]*stage["max_iter_per_step"]))
+    return dict(scope="clock_proposal_only", source_requested_cores=base["requested_cores"], turnover_s=turnover,
+                interval_s=dt*stride, start_s=start*dt, end_s=end*dt, midpoint_s=(start+5*width//2)*dt,
+                block_boundaries_s=[(start+i*width)*dt for i in range(6)], levels=schedules)
+
+
+def time_step_study(runs, *, extend_stride=None, blocks=None, common_stride=None):
     """Compare signed port flow and pressure-drop means and RMS on coincident clocks."""
     if not 1 <= len(runs) <= 3:
         raise ValueError("expected_one_to_three_runs")
+    if common_stride is not None and (len(runs) != 3 or extend_stride is not None or blocks is not None):
+        raise ValueError("common_stride_requires_only_three_levels")
     if blocks is not None and extend_stride is None:
         raise ValueError("blocks_require_extend_stride")
     levels = [_observe(path, allow_refinement_only=len(runs) == 1) for path in runs]
@@ -341,6 +385,8 @@ def time_step_study(runs, *, extend_stride=None, blocks=None):
         return dict(verdict=_UNKNOWN, blockers=["unconverged_inner_steps"], levels=[rejected],
                     proposed_stage=_schedule(cfg, refine=True, turnover=None, stride=None))
     result = _compare(levels)
+    if common_stride is not None:
+        result["common_window"] = _common_window(levels, common_stride)
     if extend_stride is not None and len(runs) != 1:
         raise ValueError("extend_one_level_at_a_time")
     if len(runs) < 3:

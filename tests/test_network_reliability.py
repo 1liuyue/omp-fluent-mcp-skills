@@ -45,6 +45,49 @@ class Sampling(unittest.TestCase):
                 self.assertIn("rms_stride_sensitivity", result["blockers"])
                 self.assertEqual(result["stride_three"][0]["rms_change"], 1.)
 
+    def test_even_odd_alias_can_hide_from_every_third_sample(self):
+        import numpy as np
+        t = np.arange(1201)
+        y = 10 + (-1.)**t*(1. + .02*np.random.default_rng(314).normal(size=len(t)))
+        data = sampling_diagnostics(t.tolist(), y.tolist(), turnover_s=4., tolerance=.02)
+        self.assertTrue(all(p["rms_change"] < .02 for p in data["stride_three"]))
+        self.assertEqual([p["phase"] for p in data["stride_two"]], [0,1])
+        for p in data["stride_two"]:
+            self.assertGreater(p["rms_change"], .95)
+            self.assertEqual(p["full"]["start_s"], p["sparse"]["start_s"])
+            self.assertEqual(p["full"]["end_s"], p["sparse"]["end_s"])
+        self.assertFalse(data["mean_resolved"])
+        self.assertFalse(data["rms_resolved"])
+        self.assertIn("rms_stride_sensitivity", data["blockers"])
+
+    def test_variance_closes_at_fractional_boundaries_and_tracks_interpolation_loss(self):
+        # 37 intervals, so none of the internal cuts is a sample.
+        t = [i/8 for i in range(38)]
+        y = [3 + (i%7) for i in range(38)]
+        result = sampling_diagnostics(t,y,turnover_s=.1,tolerance=.02)
+        mu = (sum(y)-.5*(y[0]+y[-1]))/(len(t)-1)
+        variance = sum(((a-mu)**2+(b-mu)**2)/2 for a,b in zip(y,y[1:]))/(len(t)-1)
+        for key, count in (("halves",2), ("blocks",5)):
+            proof = result["variance_partition"][key]
+            self.assertEqual(len(proof["parts"]),count)
+            self.assertAlmostEqual(sum(p["weight"]*p["mean"] for p in proof["parts"]),mu)
+            self.assertAlmostEqual(proof["total_variance"],variance)
+            self.assertAlmostEqual(proof["within_variance"]+proof["between_variance"],variance)
+            self.assertGreater(proof["between_fraction"],0.)
+            self.assertGreater(proof["interpolation_deficit_fraction"],0.)
+            self.assertGreater(proof["batch_rms_relative_se"],0.)
+            if key == "blocks":
+                old = sum(p["rms"]**2+(p["mean"]-mu)**2 for p in result["blocks"])/count
+                self.assertAlmostEqual(1-old/variance,proof["interpolation_deficit_fraction"])
+        aligned = sampling_diagnostics(list(range(41)),([0,1]*21)[:41],turnover_s=1.,tolerance=.02)
+        for part in aligned["variance_partition"].values():
+            self.assertEqual(part["interpolation_deficit_fraction"],0.)
+            self.assertEqual(part["between_fraction"],0.)
+        flat = sampling_diagnostics(t,[1.e3]*len(t),turnover_s=.1,tolerance=.02)
+        for part in flat["variance_partition"].values():
+            for key in ("between_fraction","batch_rms_relative_se","interpolation_deficit_fraction"):
+                self.assertIsNone(part[key])
+
     def test_valid_equally_spaced_noise_and_incomplete_measurements(self):
         import numpy as np
         rng = np.random.default_rng(47)

@@ -421,6 +421,89 @@ class Refinement(unittest.TestCase):
                 with self.assertRaisesRegex(ValueError, "parent_snapshot_changed"):
                     prepare_time_level(run, "third")
                 self.assertFalse((root / "third").exists())
+            proof = dict(snapshot_sha256=anchor["snapshot_file_sha256"], receipt_sha256="8"*64)
+            criteria = anchor["spec"]["solution"]["residual_criteria"]
+            with (patch("omp_platform.post.transient_controls._read", return_value=Mock(evidence=proof,criteria=criteria)),
+                  patch("omp_platform.post.transient_controls._validate_clock") as checked):
+                result = prepare_time_level(run,"paired",tighten_residuals=10)
+                checked.assert_called_once()
+                trial = RunStore(Path(result["run_dir"]))
+                expected = deepcopy(anchor["spec"])
+                expected["solution"]["residual_criteria"] = {k:v/10 for k,v in criteria.items()}
+                self.assertEqual(trial.verify_spec_snapshot_integrity()["spec"],expected)
+                self.assertIsNone(trial.get_active_grant())
+                self.assertEqual(trial.list_transactions(),[])
+                self.assertIsNone(trial.get_kv("solve_job"))
+                self.assertEqual(RunStore(run).verify_spec_snapshot_integrity(),anchor)
+                for option in (dict(extend_stride=2),dict(blocks=5)):
+                    with self.assertRaisesRegex(ValueError,"keep_time_controls"):
+                        prepare_time_level(run,"bad",tighten_residuals=10,**option)
+                self.assertFalse((root/"bad").exists())
+
+    def test_tightening_must_change_every_limit_and_remain_positive(self):
+        from omp_platform.studies.time_refinement import _tighter_criteria
+        for factor in (False,1,0,-1,math.nan,math.inf,"2"):
+            with self.assertRaises(ValueError):
+                _tighter_criteria(dict(u=.001),factor)
+        for criteria in ({},dict(u=0),dict(k=math.inf),dict(x=None),dict(u=math.ulp(0.))):
+            with self.assertRaises(ValueError):
+                _tighter_criteria(criteria,10)
+        self.assertEqual(_tighter_criteria({"a":.01,"b":.001},10),{"a":.001,"b":.0001})
+
+    def test_three_time_levels_plan_shared_physical_clock_and_preserve_parent(self):
+        from omp_platform.post.transient_flow import _common_window
+        levels = self.levels()
+        for i, (_, _, stage, row) in enumerate(levels):
+            stage.update(time_step_s=row["time_step_s"], num_time_steps=row["steps"])
+            stage["transient_monitor"]["batch_time_steps"] = 2**i
+            row["unconverged_steps"] = []
+        before = deepcopy(levels)
+        plan = _common_window(levels,1)
+        self.assertEqual(before,levels)
+        self.assertEqual(plan["source_requested_cores"],4)
+        self.assertEqual(len(plan["block_boundaries_s"]),6)
+        self.assertGreaterEqual(plan["start_s"],plan["turnover_s"])
+        self.assertGreaterEqual(plan["end_s"]-plan["start_s"],10*plan["turnover_s"])
+        for i, item in enumerate(plan["levels"]):
+            cfg = item["proposed_stage"]
+            tm = cfg["transient_monitor"]
+            self.assertEqual(tm["batch_time_steps"],2**i)
+            self.assertAlmostEqual(cfg["time_step_s"]*cfg["num_time_steps"],plan["end_s"])
+            self.assertEqual((tm["min_samples"]-1)%10,0)
+            self.assertEqual(cfg["max_iter_per_step"],levels[i][2]["max_iter_per_step"])
+        for bad in (2,False,0,.5):
+            with self.assertRaises(ValueError):
+                _common_window(levels,bad)
+        levels[1][-1]["unconverged_steps"] = [3]
+        with self.assertRaisesRegex(ValueError,"ineligible"):
+            _common_window(levels,1)
+        levels[1][-1]["unconverged_steps"] = []
+        levels[2][-1]["requested_cores"] = 2
+        with self.assertRaisesRegex(ValueError,"ineligible"):
+            _common_window(levels,1)
+
+    def test_plot_uses_original_weighted_variance_and_rejects_mismatched_series(self):
+        from scripts.plot_time_refinement import _variance_rows
+        from omp_platform.convergence.sampling import sampling_diagnostics
+        key = "split:up"
+        report = dict(levels=[],rms_responses=[key])
+        for i in range(3):
+            times = list(range(38))
+            values = [.5+.01*math.sin(t+i) for t in times]
+            proof = sampling_diagnostics(times, values, turnover_s=1., tolerance=.02)
+            metric = compute_time_series_stats([dict(time_s=t, y=v) for t,v in zip(times,values)],"y")
+            report["levels"].append(dict(run_id=str(i), time_step_s=1/2**i, time_history_sha256="a"*64,
+                metrics={key:dict(mean=metric["time_mean"],rms=metric["rms_fluctuation"])}, sampling={key:proof}))
+        rows = _variance_rows(report,key)
+        self.assertEqual(len(rows),15)
+        self.assertAlmostEqual(rows[0][8],rows[0][6]-rows[0][7])
+        with self.assertRaisesRegex(ValueError,"unregistered"):
+            _variance_rows(report,"split:not-found")
+        for edit in (dict(rms=0.),dict(mean=0.),dict(weight=.5),dict(start_s=.1)):
+            trial = deepcopy(report)
+            trial["levels"][1]["sampling"][key]["variance_partition"]["blocks"]["parts"][0].update(edit)
+            with self.assertRaises(ValueError):
+                _variance_rows(trial,key)
 
     def test_extension_and_halving_keep_same_clock_without_mutating_parent(self):
         _, cfg, _, _ = history()
