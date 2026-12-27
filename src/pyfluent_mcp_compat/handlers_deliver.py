@@ -172,7 +172,9 @@ def handle_deliver_tool(
     if name == "cleanup_run":
         if store is None:
             return {"status": "error", "error_code": "run_not_found", "message": "Run not initialized"}
-        dry_run = bool(args.get("dry_run", True))
+        dry_run = args.get("dry_run", True)
+        if type(dry_run) is not bool:
+            return {"status": "error", "error_code": "invalid_cleanup_policy"}
         if not dry_run:
             denied = server._require_authorized_write(
                 store,
@@ -185,7 +187,7 @@ def handle_deliver_tool(
         return cleanup_run(
             store.run_dir,
             dry_run=dry_run,
-            keep_latest_checkpoints=int(args.get("keep_latest_checkpoints", 0)),
+            keep_latest_checkpoints=args.get("keep_latest_checkpoints", 1),
         )
 
     if name == "distill_pitfall":

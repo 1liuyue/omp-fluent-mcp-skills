@@ -41,7 +41,7 @@ def dispatch_extended_command(args: Any, emit_json: Callable[..., None]) -> int 
     if cmd == "prepare-time-step":
         from omp_platform.studies.time_refinement import prepare_time_level
         try:
-            result = prepare_time_level(args.parent_run, args.project_slug, extend_stride=args.extend_stride)
+            result = prepare_time_level(args.parent_run, args.project_slug, extend_stride=args.extend_stride, blocks=args.blocks)
         except (ValueError, KeyError, TypeError, OSError, IndexError, ArithmeticError, RunStoreError, ProjectError) as exc:
             result = {"status": "blocked", "reason": str(exc)}
         emit_json(result)
@@ -50,11 +50,12 @@ def dispatch_extended_command(args: Any, emit_json: Callable[..., None]) -> int 
     if cmd == "time-step-study":
         from omp_platform.post.transient_flow import time_step_study
         try:
-            result = time_step_study(args.runs, extend_stride=args.extend_stride)
+            result = time_step_study(args.runs, extend_stride=args.extend_stride, blocks=args.blocks)
         except (ValueError, KeyError, TypeError, OSError, IndexError, ArithmeticError, RunStoreError, ProjectError) as exc:
             result = {"status": "blocked", "reason": str(exc)}
         emit_json(result)
-        return 0 if result.get("verdict") == MECHANICAL_MAX_VERDICT.value else 2
+        key = "long_window_verdict" if args.require_statistics else "verdict"
+        return 0 if result.get(key) == MECHANICAL_MAX_VERDICT.value else 2
 
     if cmd == "study":
         from .study import command

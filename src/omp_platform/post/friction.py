@@ -47,3 +47,17 @@ def compare_friction(fit, reference, *, relative_tol, reynolds_tol, min_r_square
     return dict(eligible=eligible, relative_error=delta, reynolds_relative_error=mismatch,
                 within_tolerance=eligible and delta <= relative_tol,
                 within_reported_error=eligible and 100*delta <= reference['reported_experimental_error_pct'])
+
+def smooth_pipe_baseline(reynolds):
+    """Prandtl's implicit Darcy relation, an empirical control independent of the solver."""
+    if not is_finite_number(reynolds) or not 1.e4 <= reynolds <= 1.e7:
+        raise ValueError("unsupported_baseline_reynolds")
+    # Solve z = 2 log10(Re / z) - 0.8, z = 1 / sqrt(f).
+    low, high = 1., 20.
+    for _ in range(64):
+        z = (low + high)/2
+        if z + .8 > 2*math.log10(reynolds/z):
+            high = z
+        else:
+            low = z
+    return 1/z**2

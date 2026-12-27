@@ -67,7 +67,7 @@ def _sizing(gmsh, cfg, ports):
     # Inscribed n-gon area ratio (n/2pi)*sin(2pi/n). Spend at most a quarter
     # of the tolerance budget on rim discretization; use 8-fold symmetry.
     n_min = math.pi / math.sqrt(0.75 * cfg['tolerance'])
-    segments = 8 * math.ceil(n_min / 8)
+    segments = cfg.get('rim_segments', 8 * math.ceil(n_min / 8))
     circles = {edge for _, _, rim in ports.values() for edge in rim
                if m.getType(1, edge) == 'Circle' and not m.getBoundary([(1, edge)])}
     gmsh.option.setNumber('Mesh.MeshSizeExtendFromBoundary', 0)
@@ -80,7 +80,7 @@ def _sizing(gmsh, cfg, ports):
         if not port_edges:
             continue
         circumference = m.occ.getMass(1, min(port_edges))
-        if circumference >= segments * cfg['max_size_m']:
+        if 'rim_segments' not in cfg and circumference >= segments * cfg['max_size_m']:
             continue
         for edge in port_edges:
             m.mesh.setTransfiniteCurve(edge, segments + 1)
@@ -294,6 +294,13 @@ def generate_volume(params, path: Path):
         m.geo.addVolume([m.geo.addSurfaceLoop([t for _, t in top] + caps)])
         m.geo.synchronize()
         m.mesh.generate(3)
+        rims = {}
+        if 'rim_segments' in cfg:
+            for role, _, edges in ports.values():
+                count = sum(len(ids) for edge in edges for ids in m.mesh.getElements(1, edge)[1])
+                if count != cfg['rim_segments']:
+                    raise ValueError('rim_segment_count_mismatch')
+                rims[role] = count
         elements = m.mesh.getElements(3)
         counts = {int(k): len(ids) for k, ids in zip(*elements[:2], strict=True)}
         total = sum(counts.values())
@@ -305,11 +312,13 @@ def generate_volume(params, path: Path):
             raise ValueError('missing_prisms_or_HXT_core')
         physical = _boundary_groups(m, walls, ports, caps)
         checks = {}
+        if rims:
+            checks['rim_counts'] = rims
         if cfg.get('normal_offsets'):
             from omp_platform.meshing.prism_depth import fit_prism_layers
             fit_prism_layers(m, walls, ports, offsets)
             from omp_platform.meshing.tetra_quality import improve_core
-            checks['core_quality'] = improve_core(m, ports, physical)
+            checks['core_quality'] = improve_core(m, ports, physical, max_moves=max(250, counts[4] // 200))
         result = _write_volume(m, params, path, physical, elements)
         gmsh.write(str(path.with_suffix('.msh2')))
         return dict(result, **checks, version=gmsh.__version__, layer_offsets_m=offsets.tolist(),

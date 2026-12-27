@@ -42,6 +42,7 @@ class Network(_Strict):
     layers: int = Field(ge=1, le=100)
     growth: float = Field(gt=1, le=2)
     size_ratio: float = Field(gt=.01, le=.5)
+    rim_segments: int | None = Field(default=None, ge=24, le=4096)
 
 
 class Controls(_Strict):
@@ -80,10 +81,12 @@ def _derive(parent, cfg, files):
     return wall['proposed_height_m'], remaining-1, lineage
 
 
-def prepare(config, output, *, step=None, parent=None):
+def prepare(config, output, *, step=None, parent=None, prompt=None):
     output = output.resolve()
     validate_project_slug(output.name)
     files = [(config, 'prompts', sha256_file(config))]
+    if prompt is not None:
+        files.append((prompt, 'prompts', sha256_file(prompt)))
     cfg = Controls.model_validate(json.loads(config.read_bytes(), object_pairs_hook=_unique_fields))
     passage = cfg.passage
     if isinstance(passage, Network) != (step is not None):
@@ -121,5 +124,6 @@ if __name__ == '__main__':
     parser.add_argument('config', type=Path)
     parser.add_argument('output', type=Path)
     parser.add_argument('--step', type=Path)
+    parser.add_argument('--prompt', type=Path, help='Also register the original task description')
     parser.add_argument('--parent', type=Path, help='Existing converged Run for measured y+ adaptation')
     print(json.dumps(prepare(**vars(parser.parse_args())), default=str, indent=2))

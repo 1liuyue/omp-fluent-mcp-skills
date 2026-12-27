@@ -35,4 +35,14 @@ if __name__ == '__main__':
     parser.add_argument('--reference', type=Path)
     parser.add_argument('--reference-sha256')
     parser.add_argument('--prediction-sha256')
-    print(json.dumps(assess(**vars(parser.parse_args())), indent=2, allow_nan=False))
+    parser.add_argument('--grid-receipts', type=Path, nargs=3, help='Three native mesh-check receipts, coarse to fine')
+    args = vars(parser.parse_args())
+    native = args.pop('grid_receipts')
+    if native:
+        from omp_platform.post.network_grid import network_grid_study
+        if any(args[k] for k in ('reference', 'reference_sha256', 'prediction_sha256')):
+            parser.error('Grid preflight cannot be used to score an experimental reference')
+        result = network_grid_study(args['runs'], native)
+    else:
+        result = assess(**args)
+    print(json.dumps(result, indent=2, allow_nan=False))

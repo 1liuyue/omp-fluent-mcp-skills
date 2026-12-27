@@ -260,13 +260,18 @@ def main(argv: Sequence[str] | None = None) -> int:
             print(json.dumps(res, ensure_ascii=False, indent=2))
             return 0
         if args.command == "cleanup-run":
+            if args.apply:
+                grant = RunStore(args.run_dir).get_active_grant()
+                if not grant or grant["scope"] == "read-only" or "deliver" not in grant["allow_actions"]:
+                    raise CleanupError("permission_denied", "An active deliver grant is required for cleanup.")
             res = cleanup_run(
                 args.run_dir,
                 dry_run=not args.apply,
                 keep_latest_checkpoints=args.keep_latest,
+                target_free_gb=args.target_free_gb,
             )
             print(json.dumps(res, ensure_ascii=False, indent=2))
-            return 0
+            return 0 if res["verdict"] == MECHANICAL_MAX_VERDICT.value else 2
         if args.command == "inspect-artifacts":
             view = ArtifactView(args.run_dir)
             out = view.inspect(role=args.role, verify_hashes=args.verify_hashes)

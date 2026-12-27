@@ -127,7 +127,20 @@ class PipeContracts(unittest.TestCase):
             mesh = Path(tmp)/'mesh.msh'
             with self.assertRaisesRegex(ValueError,'clearance'):
                 mesh_junction(mesh, step, req, first_height_m=.001, **controls)
-            result = mesh_junction(mesh, step, req, first_height_m=.00003, **controls)
+            result = mesh_junction(mesh, step, req, first_height_m=.00003, rim_segments=28, **controls)
+            from omp_platform.meshing.network_exterior import audit_network_exterior
+            exterior = audit_network_exterior(mesh, result)
+            self.assertEqual(set(result['rim_counts'].values()), {28})
+            self.assertEqual(exterior['wall_faces']*4, result['prisms'])
+            for port in exterior['port_areas'].values():
+                self.assertAlmostEqual(port['relative_error'], 1 - math.sin(math.pi/14)/(math.pi/14))
+            with self.assertRaisesRegex(ValueError, "mesh_counts"):
+                audit_network_exterior(mesh, dict(result, cell_count=1))
+            from copy import deepcopy
+            wrong = deepcopy(result)
+            wrong["geometry"]["ports"]["feed0"]["kind"] = "pressure-outlet"
+            with self.assertRaisesRegex(ValueError, "boundary_role"):
+                audit_network_exterior(mesh, wrong)
             shape = result['geometry']
             self.assertAlmostEqual(shape['volume_m3'], math.pi*(22**2*60+4*7**2*30)*1e-9)
             np.testing.assert_allclose(shape['ports']['feed0']['outward_normal'], [0.,-1.,0.], atol=1e-8)

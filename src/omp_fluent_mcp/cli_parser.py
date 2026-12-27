@@ -16,7 +16,11 @@ def build_parser() -> argparse.ArgumentParser:
     next_time.add_argument("--extend-stride", type=int, help="Extend sampling in place of halving the step")
     time_study = sub.add_parser("time-step-study", help="Replay internal-flow transient levels, coarsest first")
     time_study.add_argument("runs", type=Path, nargs="+")
+    time_study.add_argument("--require-statistics", action="store_true",
+                            help="Require five two-turnover blocks, sampling and relative RMS checks for exit code 0")
     time_study.add_argument("--extend-stride", type=int, help="Propose a longer schedule sampled every N steps")
+    for command in (next_time, time_study):
+        command.add_argument("--blocks", type=int, help="With --extend-stride, align N blocks of at least two turnovers each")
     study = sub.add_parser('study', help='Freeze, dispatch or rebuild an isolated design matrix')
     study.add_argument('action', choices=['preview', 'create', 'propose', 'approve', 'run', 'report', 'feedback', 'models', 'diagnose',
                                           'plan-experiments', 'compare-sections', 'endurance'])
@@ -162,7 +166,8 @@ def build_parser() -> argparse.ArgumentParser:
     p_cln = sub.add_parser("cleanup-run", help="Clean intermediate solve/checkpoints/ after verifying live solve/final/ SHA-256.")
     p_cln.add_argument("run_dir", type=Path)
     p_cln.add_argument("--apply", action="store_true", help="Actually delete checkpoints (default is dry-run preview).")
-    p_cln.add_argument("--keep-latest", type=int, default=0)
+    p_cln.add_argument("--keep-latest", type=int, default=1)
+    p_cln.add_argument("--target-free-gb", type=float, help="Select only old verified worker sets until the free-space target in GB")
 
     p_art = sub.add_parser("inspect-artifacts", help="Read-only ArtifactView over a run's artifacts, stages, and lineage.")
     p_art.add_argument("run_dir", type=Path)

@@ -12,11 +12,11 @@ from ..store import RunStore, sha256_file
 from ..tx.simulation_spec import normalize_project
 
 
-def prepare_time_level(parent_run, project_slug, *, extend_stride=None):
+def prepare_time_level(parent_run, project_slug, *, extend_stride=None, blocks=None):
     """Use the original common initial pair even when the previous time level converged."""
     name = validate_project_slug(project_slug)
     run = Path(parent_run).resolve(strict=True)
-    study = time_step_study([run], extend_stride=extend_stride)
+    study = time_step_study([run], extend_stride=extend_stride, blocks=blocks)
     parent = study["levels"][0]
     project = run.parent.parent
     root = project.parent

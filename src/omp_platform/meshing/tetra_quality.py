@@ -38,6 +38,12 @@ def improve_core(model, ports, physical, *, target=.16, max_moves=250):
     before = float(scores.min())
     if before <= 0:
         raise ValueError('nonpositive_tetrahedron')
+    # Connectivity is invariant during relaxation. Build the node stars once,
+    # instead of scanning the entire volume for each candidate move.
+    from scipy.sparse import csr_matrix
+    incidence = csr_matrix((np.ones(cells.size, dtype=bool),
+                            (cells.ravel(), np.repeat(np.arange(len(cells)), 4))),
+                           shape=(len(xyz), len(cells)))
     moves = 0
     for _ in range(3):
         changed = False
@@ -47,7 +53,8 @@ def improve_core(model, ports, physical, *, target=.16, max_moves=250):
             for node in cells[index]:
                 if node in locked:
                     continue
-                ring = np.flatnonzero((cells==node).any(axis=1))
+                i = int(node)
+                ring = incidence.indices[incidence.indptr[i]:incidence.indptr[i+1]]
                 patch = xyz[cells[ring]]
                 replace = cells[ring]==node
                 origin = xyz[node].copy()
@@ -76,4 +83,8 @@ def improve_core(model, ports, physical, *, target=.16, max_moves=250):
     from .gmsh_regional import _equivolume_ratio
     if not np.allclose(scores, _equivolume_ratio(xyz[cells]), rtol=1e-8, atol=1e-12):
         raise ValueError('inconsistent_optimized_core')
-    return dict(min_before=before, min_after=float(scores.min()), moves=moves)
+    worst = cells[scores.argmin()]
+    return dict(min_before=before, min_after=float(scores.min()), moves=moves,
+                worst_center_m=xyz[worst].mean(axis=0).tolist(),
+                worst_locked_nodes=sum(int(node in locked) for node in worst),
+                move_limit_reached=moves >= max_moves)

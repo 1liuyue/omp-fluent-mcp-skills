@@ -7,6 +7,7 @@ import math
 import statistics
 
 from ..convergence.transient import compute_time_series_stats, time_reached
+from ..convergence.sampling import sampling_diagnostics
 from ..convergence.transient_metrics import port_metrics, port_zones
 from ..verdicts import MECHANICAL_MAX_VERDICT, Verdict
 from .internal_flow import _load
@@ -44,7 +45,7 @@ def _identity(spec):
     return settings
 
 
-def _schedule(cfg, *, refine, turnover, stride):
+def _schedule(cfg, *, refine, turnover, stride, blocks=None):
     """Propose one new immutable run. Never mutate an active transaction or transfer a grant."""
     stage = deepcopy(cfg)
     for k in ("batch_time_steps", "iterations"):
@@ -52,6 +53,8 @@ def _schedule(cfg, *, refine, turnover, stride):
     tm = stage["transient_monitor"]
     batch = cfg.get("batch_time_steps") or tm["batch_time_steps"]
     dt = cfg["time_step_s"]
+    if blocks is not None and (refine or type(blocks) is not int or blocks < 2):
+        raise ValueError("blocks_require_extension_and_at_least_two_blocks")
     if refine:
         stage["time_step_s"] = dt / 2
         stage["num_time_steps"] *= 2
@@ -63,6 +66,19 @@ def _schedule(cfg, *, refine, turnover, stride):
         burn_in = max(tm.get("burn_in_time_s", 0.), turnover)
         window = max(tm.get("min_window_s") or 0., 2 * turnover)
         first = math.ceil(burn_in / interval)
+        if blocks is not None:
+            # Retain exact endpoints on both the parent and new sampling clocks.
+            common = math.lcm(batch, stride)
+            period = common * dt
+            start = math.ceil(burn_in / period) * common
+            required = max(window, 2 * blocks * turnover, (tm["min_samples"] - 1) * interval,
+                           (cfg["num_time_steps"] - start) * dt, 7 * max(blocks, 5) * interval)
+            width = math.ceil(required / (period * blocks)) * common
+            stage["num_time_steps"] = start + blocks * width
+            tm.update(batch_time_steps=stride, burn_in_time_s=start * dt,
+                      min_window_s=blocks * width * dt, min_samples=1 + blocks * width // stride)
+            stage["monitor"] = None
+            return stage
         count = max(math.ceil(window / interval) + 3, tm["min_samples"], 8)
         stage["num_time_steps"] = max(first + count, math.ceil(cfg["num_time_steps"] / stride)) * stride
         tm.update(batch_time_steps=stride, burn_in_time_s=burn_in, min_window_s=window,
@@ -87,7 +103,7 @@ def _sample_stats(stage, cfg, conditions):
     rows = stage["batches"]
     if stage["flow_time_start_s"] != 0:
         raise ValueError("requires_common_zero_time_origin")
-    feeds, _ = port_zones(conditions)
+    feeds, exits = port_zones(conditions)
     inventories = []
     for row in rows:
         _, balance = port_metrics(conditions, row["fluxes"])
@@ -102,13 +118,18 @@ def _sample_stats(stage, cfg, conditions):
     times = [r["flow_time_s"] for r in active]
     span = times[-1] - times[0]
     keys = port_metrics(conditions, active[0]["fluxes"])[0]
-    stats = {}
+    stats, sampling = {}, {}
+    # Exclude prescribed inlet flow rates from the fluctuation test.
+    responses = {f"mass_flow_kg_s:{name}" for name in exits}
     for key in sorted(keys):
         item = compute_time_series_stats(active, key)
         stats[key] = dict(mean=item["time_mean"], rms=item["rms_fluctuation"])
+        if key in responses or key.startswith("drop_pa:"):
+            sampling[key] = sampling_diagnostics(times, [row["metrics"][key] for row in active],
+                                                 turnover_s=turnover, tolerance=tm["mean_rel_tol"])
     return dict(turnover_s=turnover, observed_start_s=times[0], observed_span_s=span,
                 spinup_turnovers=times[0] / turnover, observed_turnovers=span / turnover,
-                active_samples=len(times), metrics=stats,
+                active_samples=len(times), metrics=stats, sampling=sampling,
                 sufficient_duration=time_reached(times[0], turnover) and time_reached(span, 2 * turnover))
 
 
@@ -224,18 +245,23 @@ def _compare(levels):
         reasons.append("fluctuation_drift")
     if not all(pair["within_limit"] for pair in comparisons):
         reasons.append("time_step_sensitivity")
+    rms_ok = not reasons and rms_relative_stable and all(p["rms_relative_max"] <= tolerance for p in comparisons)
+    sampling_ok = all(row["sampling"] and all(s["rms_resolved"] for s in row["sampling"].values())
+                      for row in rows)
     return dict(levels=rows, comparisons=comparisons, relative_tolerance=tolerance,
                 source_sha256=identity["source"]["sha256"], data_sha256=identity["source"]["data_sha256"],
                 scope="sampled_means_and_rms_normalized_by_mean",
-                rms_relative_verdict=_UNKNOWN if reasons or not rms_relative_stable or any(
-                    p["rms_relative_max"] > tolerance for p in comparisons) else _COMPLETE,
+                rms_relative_verdict=_COMPLETE if rms_ok else _UNKNOWN,
+                long_window_verdict=_COMPLETE if rms_ok and sampling_ok else _UNKNOWN,
                 observed=observed, blockers=reasons, verdict=_UNKNOWN if reasons else _COMPLETE)
 
 
-def time_step_study(runs, *, extend_stride=None):
+def time_step_study(runs, *, extend_stride=None, blocks=None):
     """Compare signed port flow and pressure-drop means and RMS on coincident clocks."""
     if not 1 <= len(runs) <= 3:
         raise ValueError("expected_one_to_three_runs")
+    if blocks is not None and extend_stride is None:
+        raise ValueError("blocks_require_extend_stride")
     levels = [_observe(path, allow_refinement_only=len(runs) == 1) for path in runs]
     if levels[0][1] is None:
         if extend_stride is not None:
@@ -251,5 +277,5 @@ def time_step_study(runs, *, extend_stride=None):
         if latest["unconverged_steps"] and extend_stride is not None:
             raise ValueError("refine_before_extending_unconverged_run")
         result["proposed_stage"] = _schedule(cfg, refine=extend_stride is None,
-                                             turnover=latest["turnover_s"], stride=extend_stride)
+                                             turnover=latest["turnover_s"], stride=extend_stride, blocks=blocks)
     return result

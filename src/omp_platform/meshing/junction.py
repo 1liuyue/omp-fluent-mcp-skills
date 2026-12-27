@@ -8,18 +8,20 @@ from .gmsh_volume import generate_volume
 
 
 def mesh_junction(path, part, request, *, outlet_count, tolerance_m, first_height_m,
-                  layers, size_ratio, growth, max_cells):
+                  layers, size_ratio, growth, max_cells, rim_segments=None):
     return run_occ(part, request, dict(outlet_count=outlet_count, tolerance_m=tolerance_m,
                    first_height_m=first_height_m, layers=layers, size_ratio=size_ratio, growth=growth,
-                   max_cells=max_cells), output=path)
+                   max_cells=max_cells, rim_segments=rim_segments), output=path)
 
 
 def _mesh_junction(path, part, request, *, outlet_count, tolerance_m, first_height_m,
-                   layers, size_ratio, growth, max_cells):
+                   layers, size_ratio, growth, max_cells, rim_segments=None):
     if (type(layers) is not int or not 1 <= layers <= 100 or type(max_cells) is not int or max_cells < 1
             or not math.isfinite(first_height_m) or first_height_m <= 0
             or not 1 < growth <= 2 or not .01 < size_ratio <= .5):
         raise ValueError('invalid_prism_controls')
+    if rim_segments is not None and (type(rim_segments) is not int or not 24 <= rim_segments <= 4096):
+        raise ValueError('invalid_rim_segments')
     audit = _recognize(part, request, outlet_count=outlet_count, tolerance_m=tolerance_m)
     ports = audit['ports']
     d = min(v['diameter_m'] for v in ports.values())
@@ -39,6 +41,10 @@ def _mesh_junction(path, part, request, *, outlet_count, tolerance_m, first_heig
     cfg = dict(remaining_wall='wall', normal_offsets=True, min_size_m=d*size_ratio/4, max_size_m=d*size_ratio,
                tolerance=.04, refinements=[], first_height_m=first_height_m, layers=layers,
                growth=growth, max_cells=max_cells)
+    if rim_segments is not None:
+        if any(math.pi*p['diameter_m']/rim_segments > cfg['max_size_m'] for p in ports.values()):
+            raise ValueError('rim_exceeds_max_size')
+        cfg['rim_segments'] = rim_segments
     kinds = {k: v['kind'] for k, v in ports.items()} | dict(wall='wall')
     params = dict(source_path=str(part), recipe=cfg, kinds=kinds, region='passage',
                   zones={k: k if k != 'wall' else 'walls' for k in kinds},

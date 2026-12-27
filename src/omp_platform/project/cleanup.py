@@ -2,7 +2,9 @@
 from __future__ import annotations
 
 import json
+import math
 from pathlib import Path
+import shutil
 from typing import Any
 
 from omp_platform.security import PathSecurityError, resolve_confined_path
@@ -51,7 +53,9 @@ def _verify_final_artifacts_live(store: RunStore) -> list[dict[str, Any]]:
         rel = str(art["rel_path"]).replace("\\", "/")
         expected_sha = str(art["sha256"])
         try:
-            target = resolve_confined_path(store.run_dir / rel, [store.run_dir / "solve" / "final"], must_exist=True)
+            target = resolve_confined_path(store.run_dir / rel, [store.run_dir], must_exist=True)
+            if not target.is_relative_to(store.run_dir / "solve" / "final"):
+                raise PathSecurityError("Outside final directory")
         except PathSecurityError as exc:
             raise CleanupError("final_artifact_unverified", f"Final artifact missing or unsafe ({rel}): {exc}") from exc
         if not target.is_file():
@@ -79,12 +83,42 @@ def _find_child_checkpoint_hashes(store: RunStore) -> set[str]:
         if not (sibling / ".evidence" / "state.db").is_file():
             continue
         try:
+            resolve_confined_path(sibling / ".evidence/state.db", [runs_root], must_exist=True)
             sib_meta = RunStore(sibling).get_run_meta(flush_projections=False)
-        except Exception:  # noqa: BLE001
-            continue
+        except Exception as exc:
+            raise CleanupError("unverified_lineage", "Cannot establish child checkpoint references") from exc
         if sib_meta.get("parent_run_id") == parent_run_id and sib_meta.get("parent_checkpoint_sha256"):
             protected_hashes.add(str(sib_meta["parent_checkpoint_sha256"]))
     return protected_hashes
+
+
+def _segment_records(store, job):
+    """Only the completed worker's own checkpoint sets qualify for automatic selection."""
+    from ..post.solve_evidence import verified_solution
+    from ..tx.segments import checked_checkpoint
+
+    try:
+        _, source = verified_solution(store, verify_fields=True)
+        if not job or job["detail"] != source["tx_id"]:
+            raise ValueError("wrong_terminal_job")
+        records = {}
+        for tx in store.list_transactions():
+            if tx["status"] == "committed" and tx["idempotency_key"].startswith(job["job_id"] + ":part:"):
+                record = json.loads(tx["readback_json"])
+                records[record["resume_ref"].removeprefix("pyfluent-ckpt-")] = record
+        if records:
+            checked_checkpoint(store.run_dir, records[next(reversed(records))])
+        return records
+    except (KeyError, ValueError, TypeError, OSError) as exc:
+        raise CleanupError("unverified_cleanup_evidence", str(exc)) from exc
+
+
+def _verify_group(store, record):
+    from ..tx.segments import checked_checkpoint
+    try:
+        checked_checkpoint(store.run_dir, record)
+    except (KeyError, ValueError, TypeError, OSError) as exc:
+        raise CleanupError("checkpoint_changed", str(exc)) from exc
 
 
 def cleanup_run(
@@ -93,13 +127,22 @@ def cleanup_run(
     dry_run: bool = True,
     keep_latest_checkpoints: int = 0,
     require_final_artifacts: bool = True,
+    target_free_gb: float | None = None,
 ) -> dict[str, Any]:
     """Clean intermediate files under `solve/checkpoints/` while protecting `solve/final/` and `.evidence/state.db*`.
 
     Default is `dry_run=True` (preview only).
     """
-    if isinstance(keep_latest_checkpoints, bool) or keep_latest_checkpoints < 0:
+    if type(keep_latest_checkpoints) is not int or keep_latest_checkpoints < 0:
         raise CleanupError("invalid_keep_count", "keep_latest_checkpoints must be a non-negative integer.")
+    if type(dry_run) is not bool or require_final_artifacts is not True:
+        raise CleanupError("invalid_cleanup_policy", "Final artifacts and explicit boolean dry_run required.")
+    target = None
+    if target_free_gb is not None:
+        if (type(target_free_gb) not in (int, float) or not 0 < target_free_gb < 1e10):
+            raise CleanupError("invalid_disk_target", "Expected a positive finite disk target in GB.")
+        target = math.ceil(target_free_gb * 1e9)
+        keep_latest_checkpoints = max(1, keep_latest_checkpoints)
 
     store = RunStore(run_dir)
     if not store.db_path.is_file():
@@ -113,13 +156,29 @@ def cleanup_run(
             "Refusing to clean checkpoints while pending or unknown-interrupted transactions exist; resolve first.",
         )
 
-    verified_final: list[dict[str, Any]] = []
-    if require_final_artifacts:
-        verified_final = _verify_final_artifacts_live(store)
+    job = store.get_kv("solve_job")
+    if job is not None and job.get("state") != "completed":
+        raise CleanupError("job_not_completed", "Preserve recovery data until the solve job completes.")
+    verified_final = _verify_final_artifacts_live(store)
+    free = shutil.disk_usage(store.run_dir).free
+    records = {}
+    if target is not None:
+        expected = {"solve/final/" + f for f in ("final.cas.h5", "final.dat.h5", "reload-receipt.json")}
+        if not expected.issubset(a["rel_path"] for a in verified_final):
+            raise CleanupError("incomplete_final_set", "A registered final pair and reload receipt are required.")
+        records = _segment_records(store, job)
+        if not dry_run:
+            grant = store.get_active_grant()
+            if not grant or "deliver" not in grant["allow_actions"] or grant["scope"] == "read-only":
+                raise CleanupError("permission_denied", "Targeted cleanup needs an active deliver grant.")
 
     ckpt_dir = store.run_dir / "solve" / "checkpoints"
     candidates: list[Path] = []
     if ckpt_dir.is_dir():
+        try:
+            resolve_confined_path(ckpt_dir, [store.run_dir], must_exist=True)
+        except PathSecurityError as exc:
+            raise CleanupError("unsafe_checkpoint_root", str(exc)) from exc
         for item in ckpt_dir.rglob("*"):
             if not item.is_file():
                 continue
@@ -127,7 +186,7 @@ def cleanup_run(
             if _is_protected(rel):
                 continue
             try:
-                safe_item = resolve_confined_path(item, [ckpt_dir], must_exist=True)
+                safe_item = resolve_confined_path(item, [store.run_dir], must_exist=True)
             except PathSecurityError:
                 continue
             candidates.append(safe_item)
@@ -145,17 +204,25 @@ def cleanup_run(
         raise CleanupError('invalid_snapshot', 'Cannot establish checkpoint dependencies')
     point = (integrity.get('spec') or {}).get('study_point')
     protected = set()
+    if records:
+        protected.add(next(reversed(records)))
+    for art in store.list_artifacts():
+        path = store.run_dir / art["rel_path"]
+        if path.is_relative_to(ckpt_dir):
+            protected.add(_ckpt_group_key(path))
     if point:
         from ..studies.study import load
         control = RunStore(resolve_confined_path(store.run_dir.parent/point['control'], [store.run_dir.parent]))
         window = load(control)['plan']['iteration_window']
+        measured = set()
         for tx in reversed(store.list_transactions()):
             if tx['status']=='committed' and ':part:' in tx['idempotency_key']:
                 record = json.loads(tx['readback_json'])
                 if record.get('batches'):
-                    protected.add(record['resume_ref'].removeprefix('pyfluent-ckpt-'))
-                    if len(protected) >= window:
+                    measured.add(record['resume_ref'].removeprefix('pyfluent-ckpt-'))
+                    if len(measured) >= window:
                         break
+        protected.update(measured)
     # Group paired checkpoint artifacts (e.g. foo.cas.h5 + foo.dat.h5 + foo.ckpt.json) so keep_latest never splits a set.
     groups: dict[str, list[Path]] = {}
     for p in candidates:
@@ -167,32 +234,57 @@ def cleanup_run(
     )
     child_protected_hashes = _find_child_checkpoint_hashes(store)
     kept: list[Path] = []
-    to_delete: list[Path] = []
+    eligible = []
     for idx, (_gkey, gfiles) in enumerate(ordered_groups):
         referenced_by_child = bool(child_protected_hashes) and any(sha256_file(f) in child_protected_hashes for f in gfiles)
-        if idx < keep_latest_checkpoints or _gkey in protected or referenced_by_child:
+        safe_group = True
+        if target is not None:
+            names = {f.relative_to(ckpt_dir).as_posix() for f in gfiles}
+            safe_group = (names == {_gkey + ext for ext in (".cas.h5", ".dat.h5", ".ckpt.json")}
+                          and _gkey in records and "/" not in _gkey and all(f.stat().st_nlink == 1 for f in gfiles))
+        if idx < keep_latest_checkpoints or _gkey in protected or referenced_by_child or not safe_group:
             kept.extend(gfiles)
         else:
-            to_delete.extend(gfiles)
+            eligible.append(gfiles)
 
-    reclaim_bytes = sum(p.stat().st_size for p in to_delete)
+    selected = []
+    planned = 0
+    for group in reversed(eligible):
+        if target is not None and free + planned >= target:
+            kept.extend(group)
+        else:
+            if target is not None:
+                _verify_group(store, records[_ckpt_group_key(group[0])])
+            selected.append(group)
+            planned += sum(p.stat().st_size for p in group)
+    to_delete = [p for group in selected for p in group]
+
+    reclaim_bytes = planned
     deleted_rel: list[str] = []
     kept_rel = [p.relative_to(store.run_dir).as_posix() for p in kept]
     planned_rel = [p.relative_to(store.run_dir).as_posix() for p in to_delete]
 
+    reclaimed_actual = 0
     if not dry_run and to_delete:
-        reclaimed_actual = 0
         failed_rel: str | None = None
         current_rel = ""
         try:
-            for path in to_delete:
-                current_rel = path.relative_to(store.run_dir).as_posix()
-                # Double-check confinement right before unlink
-                safe = resolve_confined_path(path, [ckpt_dir], must_exist=True)
-                size_i = safe.stat().st_size
-                safe.unlink()
-                deleted_rel.append(current_rel)
-                reclaimed_actual += size_i
+            for group in selected:
+                if target is not None:
+                    if shutil.disk_usage(store.run_dir).free >= target:
+                        break
+                    _verify_group(store, records[_ckpt_group_key(group[0])])
+                    if store.has_unresolved_transactions() or store.get_kv("solve_job") != job:
+                        raise CleanupError("run_changed", "Run changed during cleanup")
+                    if store.get_active_grant() != grant or _find_child_checkpoint_hashes(store) != child_protected_hashes:
+                        raise CleanupError("dependencies_changed", "Grant or checkpoint dependencies changed")
+                for path in group:
+                    current_rel = path.relative_to(store.run_dir).as_posix()
+                    safe = resolve_confined_path(path, [store.run_dir], must_exist=True)
+                    size_i = safe.stat().st_size
+                    safe.unlink()
+                    deleted_rel.append(current_rel)
+                    reclaimed_actual += size_i
         except BaseException as exc:
             failed_rel = f"{current_rel}: {type(exc).__name__}: {exc}"
             raise
@@ -213,14 +305,24 @@ def cleanup_run(
                     },
                 )
 
+    after = shutil.disk_usage(store.run_dir).free if not dry_run else free
+    if not dry_run:
+        kept_rel.extend(rel for rel in planned_rel if rel not in deleted_rel)
     return {
         "status": "preview" if dry_run else "cleaned",
         "dry_run": dry_run,
-        "verdict": MECHANICAL_MAX_VERDICT.value,
+        "verdict": ("UNKNOWN" if target is not None and after + (planned if dry_run else 0) < target
+                    else MECHANICAL_MAX_VERDICT.value),
         "run_dir": str(store.run_dir),
         "verified_final_artifacts": verified_final,
         "planned_delete": planned_rel,
         "deleted": deleted_rel,
         "kept_checkpoints": kept_rel,
         "reclaim_bytes": reclaim_bytes,
+        "deleted_file_bytes": reclaimed_actual,
+        "free_before_bytes": free,
+        "free_after_bytes": after,
+        "target_free_bytes": target,
+        "projected_shortfall_bytes": max(0, target - free - planned) if target is not None else None,
+        "remaining_shortfall_bytes": max(0, target - after) if target is not None else None,
     }

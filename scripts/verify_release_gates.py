@@ -65,11 +65,18 @@ def run_suite_a(*, workers: int = 0) -> dict[str, Any]:
     if workers > 0:
         check_cmd.extend(["--workers", str(workers)])
 
-    with tempfile.TemporaryDirectory(prefix="omp-suite-a-") as tmp:
+    # Windows redirected temp directories can resolve to a different drive,
+    # breaking atomic sibling writes and path confinement in the child gates.
+    temp_root = ROOT / "build" if os.name == "nt" else None
+    if temp_root:
+        temp_root.mkdir(exist_ok=True)
+    with tempfile.TemporaryDirectory(prefix="omp-suite-a-", dir=temp_root) as tmp:
         tmp_path = Path(tmp)
         isolated_cfg = str(tmp_path / "isolated-config.toml")
         walk_dir = tmp_path / "m0-walk"
         env = _env_with_src(isolated_cfg)
+        if temp_root:
+            env.update(TEMP=tmp, TMP=tmp, TMPDIR=tmp)
 
         gate_specs: list[tuple[str, list[str]]] = [
             ("git_diff_check", ["git", "diff", "--check"]),
