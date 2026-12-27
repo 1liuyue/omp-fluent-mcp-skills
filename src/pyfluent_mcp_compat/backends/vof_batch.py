@@ -37,7 +37,7 @@ def _groups(saved):
     return {p: item['group'] for p, item in fields['fields'].items()}
 
 
-def guarded_steps(session, spec, guard, root, reference, groups, log, start):
+def guarded_steps(session, spec, guard, root, reference, groups, log, start, *, wall_monitor=None):
     from omp_platform.post.vof_guard import flow_fields, stopping_reasons
 
     stage = spec['solution']['stages'][0]
@@ -66,7 +66,7 @@ def guarded_steps(session, spec, guard, root, reference, groups, log, start):
             path = root / f'step-{index}.dat.h5'
             guard()
             session.settings.file.write_data(file_name=str(path))
-            _, state = flow_fields(path, reference['cells'], groups)
+            _, state = flow_fields(path, reference['cells'], groups, wall_monitor=wall_monitor)
             reports = monitors(session, spec, guard, write=False)
             drift = {p: sum(r[p] for r in reports['phase_volume_m3'].values()) / initial - 1.
                      for p, initial in reference['phase_volume_m3'].items()}
@@ -119,7 +119,11 @@ def run_batch(session, plan, guard, root, ref, origin, prior):
     _zero(session)
     guard()
     if cfg.get('instability_guard'):
-        progress = guarded_steps(session, spec, guard, root, reference, tuple(_groups(origin).values()), log, start)
+        from omp_platform.post.vof_wall import WallMonitor
+        phase_groups = _groups(origin)
+        monitor = WallMonitor(case0, spec, phase_groups[cfg['primary']])
+        progress = guarded_steps(session, spec, guard, root, reference, tuple(phase_groups.values()), log, start,
+                                 wall_monitor=monitor)
         count = target['iterations'] = len(progress['rows'])
     else:
         run_stage(session, dict(iterations=count), log, collect=False)

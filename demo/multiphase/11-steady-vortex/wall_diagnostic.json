@@ -1,0 +1,1723 @@
+{
+  "scope": "offline_near_wall_replay_of_rotating_pair",
+  "qualified": false,
+  "static_iterations": 0,
+  "live_solve": false,
+  "source_sha256": "33a8aeac6ac2a897bc95b3a45fc2e5f0bf9a291d147eded97f7d66508046ab18",
+  "rotating_spec_sha256": "781eef8c7cd74bf9b9b1cfa121b26ea185c327c3410ba3eba203c1ed13cf8c82",
+  "profile_sha256": "854be9e716048c6a8cdd1a014b8edd5e99aa8ddc5a4c4ad8859d5f7ac0fac2a3",
+  "analysis_spec_sha256": "fb3681e13ac2d33aef4ea960a41823a113b02d972b0012d4c87364ba52b4d919",
+  "raw_replay_sha256": {
+    "preparation": "91ca29abdfebe9b7f2884fe727fe0fae1f9e44511941565c6fc90ba1ee8ac7e5",
+    "batch": "606d094c64af9d5edd17d743668214da638ef76bc213fb8eaf5e474ae7927913"
+  },
+  "method": {
+    "snapshots": "Native rotating preparation and iteration 10. No intervening solution or onset time inferred.",
+    "analysis": "Use the stationary specification for identical phase roles, fill, walls, gravity and guard only. No pressure is imposed during replay.",
+    "depth_edges_m": [
+      0.0,
+      0.01,
+      0.02,
+      0.03,
+      0.04
+    ],
+    "depth_below_level_m": 0.19,
+    "primary": "water",
+    "initial_primary": "Reconstructed pure water at cell center. Depth bins are left closed, right open.",
+    "layers": "First layer touches the named wall. Each successive layer shares a face within the same region. Remaining includes disconnected cells, if any. Do not sum multiple walls in one region.",
+    "thresholds": "Strictly greater than 1000 m/s for descriptive screening. Guard counts speed at or above the configured limit.",
+    "adjustment": "Standardize off-wall cell fractions to the first-layer depth distribution by cell count. The control group contains all slower cells in the first-layer band.",
+    "phase_bins": "trace_primary is 0 < water fraction <= 0.01. other_mixed is 0.01 < water fraction < 1.",
+    "projections": "Cell velocity projected on the summed wall area vector and tangent plane. Axis velocity is the signed z component of that tangential projection. Transverse is its xy magnitude.",
+    "geometry": "Per-cell maximum angle between c1-to-c0 centroid displacement and oriented face area, and largest symmetrized volume ratio over interior face neighbors. Not Fluent quality metrics.",
+    "clusters": "Connected components of the selected cells using shared interior faces. First two includes layers 1 and 2 only.",
+    "pressure": "Maximum absolute static pressure difference to any face neighbor. No wall pressure gradient is inferred.",
+    "flux": "Sum of absolute native wall face fluxes by phase. Per-cell absolute net outflows are separate from solver residuals."
+  },
+  "pairs": {
+    "preparation": {
+      "scope": "single_saved_endpoint",
+      "qualified": false,
+      "live_solve": false,
+      "hashes": {
+        "case": "53b92e5fe3a9d4fbebccb7dd6c4dc1c8c73ca32abe20ebb934fc1becf9a4113b",
+        "data": "e7581250e5b904255c87fe53c7b7e10536015bde489a922b9dabd2ebf4a17a14"
+      },
+      "counters": {
+        "iterations": 0,
+        "flow_time_s": 0
+      },
+      "wall_zone": "wall_tank",
+      "region": "vessel",
+      "phase_groups": {
+        "water": "phase-2",
+        "air": "phase-3"
+      },
+      "depth_interval": "lower_inclusive_upper_exclusive",
+      "threshold_m_s": 1000.0,
+      "fast_components": {
+        "wall": {
+          "cells": 0,
+          "components": 0,
+          "singletons": 0,
+          "largest_cells": null,
+          "top_five": []
+        },
+        "first_two": {
+          "cells": 0,
+          "components": 0,
+          "singletons": 0,
+          "largest_cells": null,
+          "top_five": []
+        },
+        "region": {
+          "cells": 0,
+          "components": 0,
+          "singletons": 0,
+          "largest_cells": null,
+          "top_five": []
+        }
+      },
+      "all_region": {
+        "cells": 183424,
+        "fast": 0,
+        "fraction": 0.0,
+        "fast_volume_fraction": 0.0
+      },
+      "wall": {
+        "cells": 14921,
+        "fast": 0,
+        "fraction": 0.0,
+        "fast_volume_fraction": 0.0
+      },
+      "off_wall": {
+        "cells": 168503,
+        "fast": 0,
+        "fraction": 0.0,
+        "fast_volume_fraction": 0.0
+      },
+      "wall_sum_abs_flux_kg_s": {
+        "water": 0.0,
+        "air": 0.0,
+        "mixture": 0.0
+      },
+      "wall_peak": {
+        "cff_cell_id": 211428,
+        "xyz_m": [
+          -0.09458909868734933,
+          -1.3216349666704742e-06,
+          0.2891029362071881
+        ],
+        "volume_m3": 5.201089122358688e-09,
+        "wall_distance_m": 0.00037701087018165123,
+        "primary_fraction": 0.0,
+        "density_kg_m3": 1.225,
+        "pressure_pa": 0.0,
+        "speed_m_s": 0.0,
+        "turbulent_viscosity_ratio": 0.6878789555636268,
+        "neighbor_pressure_jump_pa": 0.0,
+        "neighbor_fraction_jump": 0.0,
+        "abs_net_outflow_kg_s:water": 0.0,
+        "abs_net_outflow_kg_s:air": 0.0,
+        "abs_net_outflow_kg_s:mixture": 0.0,
+        "max_neighbor_face_angle_deg": 7.925876330875139,
+        "max_neighbor_volume_ratio": 2.003188690650643,
+        "wall_normal_speed_abs_m_s": 0.0,
+        "wall_tangential_speed_m_s": 0.0,
+        "wall_tangential_axis_velocity_m_s": 0.0,
+        "wall_tangential_axis_abs_m_s": 0.0,
+        "wall_tangential_transverse_speed_m_s": 0.0,
+        "volume_over_wall_area_m": 0.0007521873330285476
+      },
+      "initial_primary_depth_comparison": {
+        "wall": {
+          "cells": 1774,
+          "fast": 0,
+          "fraction": 0.0,
+          "fast_volume_fraction": 0.0
+        },
+        "off_wall": {
+          "cells": 20699,
+          "fast": 0,
+          "fraction": 0.0,
+          "fast_volume_fraction": 0.0
+        },
+        "depth_bins": [
+          {
+            "depth_m": [
+              0.0,
+              0.01
+            ],
+            "layers": {
+              "first": {
+                "cells": 435,
+                "fast": 0,
+                "fraction": 0.0,
+                "fast_volume_fraction": 0.0
+              },
+              "second": {
+                "cells": 435,
+                "fast": 0,
+                "fraction": 0.0,
+                "fast_volume_fraction": 0.0
+              },
+              "third": {
+                "cells": 435,
+                "fast": 0,
+                "fraction": 0.0,
+                "fast_volume_fraction": 0.0
+              },
+              "remaining": {
+                "cells": 4406,
+                "fast": 0,
+                "fraction": 0.0,
+                "fast_volume_fraction": 0.0
+              }
+            },
+            "off_wall": {
+              "cells": 5276,
+              "fast": 0,
+              "fraction": 0.0,
+              "fast_volume_fraction": 0.0
+            }
+          },
+          {
+            "depth_m": [
+              0.01,
+              0.02
+            ],
+            "layers": {
+              "first": {
+                "cells": 447,
+                "fast": 0,
+                "fraction": 0.0,
+                "fast_volume_fraction": 0.0
+              },
+              "second": {
+                "cells": 447,
+                "fast": 0,
+                "fraction": 0.0,
+                "fast_volume_fraction": 0.0
+              },
+              "third": {
+                "cells": 447,
+                "fast": 0,
+                "fraction": 0.0,
+                "fast_volume_fraction": 0.0
+              },
+              "remaining": {
+                "cells": 4295,
+                "fast": 0,
+                "fraction": 0.0,
+                "fast_volume_fraction": 0.0
+              }
+            },
+            "off_wall": {
+              "cells": 5189,
+              "fast": 0,
+              "fraction": 0.0,
+              "fast_volume_fraction": 0.0
+            }
+          },
+          {
+            "depth_m": [
+              0.02,
+              0.03
+            ],
+            "layers": {
+              "first": {
+                "cells": 440,
+                "fast": 0,
+                "fraction": 0.0,
+                "fast_volume_fraction": 0.0
+              },
+              "second": {
+                "cells": 440,
+                "fast": 0,
+                "fraction": 0.0,
+                "fast_volume_fraction": 0.0
+              },
+              "third": {
+                "cells": 440,
+                "fast": 0,
+                "fraction": 0.0,
+                "fast_volume_fraction": 0.0
+              },
+              "remaining": {
+                "cells": 4470,
+                "fast": 0,
+                "fraction": 0.0,
+                "fast_volume_fraction": 0.0
+              }
+            },
+            "off_wall": {
+              "cells": 5350,
+              "fast": 0,
+              "fraction": 0.0,
+              "fast_volume_fraction": 0.0
+            }
+          },
+          {
+            "depth_m": [
+              0.03,
+              0.04
+            ],
+            "layers": {
+              "first": {
+                "cells": 452,
+                "fast": 0,
+                "fraction": 0.0,
+                "fast_volume_fraction": 0.0
+              },
+              "second": {
+                "cells": 452,
+                "fast": 0,
+                "fraction": 0.0,
+                "fast_volume_fraction": 0.0
+              },
+              "third": {
+                "cells": 452,
+                "fast": 0,
+                "fraction": 0.0,
+                "fast_volume_fraction": 0.0
+              },
+              "remaining": {
+                "cells": 3980,
+                "fast": 0,
+                "fraction": 0.0,
+                "fast_volume_fraction": 0.0
+              }
+            },
+            "off_wall": {
+              "cells": 4884,
+              "fast": 0,
+              "fraction": 0.0,
+              "fast_volume_fraction": 0.0
+            }
+          }
+        ],
+        "standardized_off_wall_fraction": 0.0,
+        "standardized_rate_ratio": null,
+        "by_endpoint_primary": {
+          "all": {
+            "first": {
+              "cells": 1774,
+              "fast": 0,
+              "fraction": 0.0,
+              "fast_volume_fraction": 0.0
+            },
+            "second": {
+              "cells": 1774,
+              "fast": 0,
+              "fraction": 0.0,
+              "fast_volume_fraction": 0.0
+            },
+            "third": {
+              "cells": 1774,
+              "fast": 0,
+              "fraction": 0.0,
+              "fast_volume_fraction": 0.0
+            },
+            "remaining": {
+              "cells": 17151,
+              "fast": 0,
+              "fraction": 0.0,
+              "fast_volume_fraction": 0.0
+            }
+          },
+          "pure_secondary": {
+            "first": {
+              "cells": 0,
+              "fast": 0,
+              "fraction": null,
+              "fast_volume_fraction": null
+            },
+            "second": {
+              "cells": 0,
+              "fast": 0,
+              "fraction": null,
+              "fast_volume_fraction": null
+            },
+            "third": {
+              "cells": 0,
+              "fast": 0,
+              "fraction": null,
+              "fast_volume_fraction": null
+            },
+            "remaining": {
+              "cells": 0,
+              "fast": 0,
+              "fraction": null,
+              "fast_volume_fraction": null
+            }
+          },
+          "trace_primary": {
+            "first": {
+              "cells": 0,
+              "fast": 0,
+              "fraction": null,
+              "fast_volume_fraction": null
+            },
+            "second": {
+              "cells": 0,
+              "fast": 0,
+              "fraction": null,
+              "fast_volume_fraction": null
+            },
+            "third": {
+              "cells": 0,
+              "fast": 0,
+              "fraction": null,
+              "fast_volume_fraction": null
+            },
+            "remaining": {
+              "cells": 0,
+              "fast": 0,
+              "fraction": null,
+              "fast_volume_fraction": null
+            }
+          },
+          "other_mixed": {
+            "first": {
+              "cells": 0,
+              "fast": 0,
+              "fraction": null,
+              "fast_volume_fraction": null
+            },
+            "second": {
+              "cells": 0,
+              "fast": 0,
+              "fraction": null,
+              "fast_volume_fraction": null
+            },
+            "third": {
+              "cells": 0,
+              "fast": 0,
+              "fraction": null,
+              "fast_volume_fraction": null
+            },
+            "remaining": {
+              "cells": 0,
+              "fast": 0,
+              "fraction": null,
+              "fast_volume_fraction": null
+            }
+          },
+          "pure_primary": {
+            "first": {
+              "cells": 1774,
+              "fast": 0,
+              "fraction": 0.0,
+              "fast_volume_fraction": 0.0
+            },
+            "second": {
+              "cells": 1774,
+              "fast": 0,
+              "fraction": 0.0,
+              "fast_volume_fraction": 0.0
+            },
+            "third": {
+              "cells": 1774,
+              "fast": 0,
+              "fraction": 0.0,
+              "fast_volume_fraction": 0.0
+            },
+            "remaining": {
+              "cells": 17151,
+              "fast": 0,
+              "fraction": 0.0,
+              "fast_volume_fraction": 0.0
+            }
+          }
+        }
+      },
+      "wall_band": {
+        "fast": {
+          "cells": 0,
+          "metrics": {
+            "volume_m3": null,
+            "wall_distance_m": null,
+            "primary_fraction": null,
+            "density_kg_m3": null,
+            "pressure_pa": null,
+            "speed_m_s": null,
+            "turbulent_viscosity_ratio": null,
+            "neighbor_pressure_jump_pa": null,
+            "neighbor_fraction_jump": null,
+            "abs_net_outflow_kg_s:water": null,
+            "abs_net_outflow_kg_s:air": null,
+            "abs_net_outflow_kg_s:mixture": null,
+            "max_neighbor_face_angle_deg": null,
+            "max_neighbor_volume_ratio": null,
+            "wall_normal_speed_abs_m_s": null,
+            "wall_tangential_speed_m_s": null,
+            "wall_tangential_axis_velocity_m_s": null,
+            "wall_tangential_axis_abs_m_s": null,
+            "wall_tangential_transverse_speed_m_s": null,
+            "volume_over_wall_area_m": null
+          }
+        },
+        "control": {
+          "cells": 1774,
+          "metrics": {
+            "volume_m3": {
+              "min": 5.0913252209972215e-09,
+              "median": 1.0402049996357846e-08,
+              "p95": 1.2010319097082192e-08,
+              "max": 1.557377667157264e-08
+            },
+            "wall_distance_m": {
+              "min": 0.0003407716446674141,
+              "median": 0.00037717244638657684,
+              "p95": 0.0003916651640296679,
+              "max": 0.0004067009191420778
+            },
+            "primary_fraction": {
+              "min": 1.0,
+              "median": 1.0,
+              "p95": 1.0,
+              "max": 1.0
+            },
+            "density_kg_m3": {
+              "min": 998.2,
+              "median": 998.2,
+              "p95": 998.2,
+              "max": 998.2
+            },
+            "pressure_pa": {
+              "min": 0.0,
+              "median": 0.0,
+              "p95": 0.0,
+              "max": 0.0
+            },
+            "speed_m_s": {
+              "min": 0.0,
+              "median": 0.0,
+              "p95": 0.0,
+              "max": 0.0
+            },
+            "turbulent_viscosity_ratio": {
+              "min": 9.999999999999996,
+              "median": 9.999999999999996,
+              "p95": 9.999999999999996,
+              "max": 9.999999999999996
+            },
+            "neighbor_pressure_jump_pa": {
+              "min": 0.0,
+              "median": 0.0,
+              "p95": 0.0,
+              "max": 0.0
+            },
+            "neighbor_fraction_jump": {
+              "min": 0.0,
+              "median": 0.0,
+              "p95": 1.0,
+              "max": 1.0
+            },
+            "abs_net_outflow_kg_s:water": {
+              "min": 0.0,
+              "median": 0.0,
+              "p95": 0.0,
+              "max": 0.0
+            },
+            "abs_net_outflow_kg_s:air": {
+              "min": 0.0,
+              "median": 0.0,
+              "p95": 0.0,
+              "max": 0.0
+            },
+            "abs_net_outflow_kg_s:mixture": {
+              "min": 0.0,
+              "median": 0.0,
+              "p95": 0.0,
+              "max": 0.0
+            },
+            "max_neighbor_face_angle_deg": {
+              "min": 0.0035227268655164314,
+              "median": 0.21358175300021737,
+              "p95": 2.053792451816275,
+              "max": 4.686452900084947
+            },
+            "max_neighbor_volume_ratio": {
+              "min": 1.1821702524848827,
+              "median": 1.1848489256067842,
+              "p95": 1.3797914814247274,
+              "max": 1.806611666644395
+            },
+            "wall_normal_speed_abs_m_s": {
+              "min": 0.0,
+              "median": 0.0,
+              "p95": 0.0,
+              "max": 0.0
+            },
+            "wall_tangential_speed_m_s": {
+              "min": 0.0,
+              "median": 0.0,
+              "p95": 0.0,
+              "max": 0.0
+            },
+            "wall_tangential_axis_velocity_m_s": {
+              "min": 0.0,
+              "median": 0.0,
+              "p95": 0.0,
+              "max": 0.0
+            },
+            "wall_tangential_axis_abs_m_s": {
+              "min": 0.0,
+              "median": 0.0,
+              "p95": 0.0,
+              "max": 0.0
+            },
+            "wall_tangential_transverse_speed_m_s": {
+              "min": 0.0,
+              "median": 0.0,
+              "p95": 0.0,
+              "max": 0.0
+            },
+            "volume_over_wall_area_m": {
+              "min": 0.0006796808184705434,
+              "median": 0.0007521904977629834,
+              "p95": 0.0007811452394408644,
+              "max": 0.0008121528744695595
+            }
+          }
+        }
+      },
+      "inventory": {
+        "all_cells": {
+          "primary_gain_m3": 0.0,
+          "primary_loss_m3": -0.0,
+          "net_m3": 0.0
+        },
+        "fast_wall": {
+          "primary_gain_m3": 0.0,
+          "primary_loss_m3": -0.0,
+          "net_m3": 0.0
+        },
+        "fast_region": {
+          "primary_gain_m3": 0.0,
+          "primary_loss_m3": -0.0,
+          "net_m3": 0.0
+        },
+        "wall": {
+          "primary_gain_m3": 0.0,
+          "primary_loss_m3": -0.0,
+          "net_m3": 0.0
+        },
+        "off_wall": {
+          "primary_gain_m3": 0.0,
+          "primary_loss_m3": -0.0,
+          "net_m3": 0.0
+        }
+      },
+      "guard_baseline_replay": {
+        "status": "ok",
+        "limit_m_s": 19.307511491644902,
+        "primary_group": "phase-2",
+        "zones": {
+          "wall_tank": {
+            "first": {
+              "cells": 14921,
+              "at_or_above_limit": 0,
+              "peak": {
+                "cff_cell_id": 211428,
+                "speed_m_s": 0.0,
+                "pressure_pa": 0.0,
+                "primary_fraction": 0.0,
+                "density_kg_m3": 1.225,
+                "neighbor_pressure_jump_pa": 0.0
+              }
+            },
+            "second": {
+              "cells": 14921,
+              "at_or_above_limit": 0,
+              "peak": {
+                "cff_cell_id": 211431,
+                "speed_m_s": 0.0,
+                "pressure_pa": 0.0,
+                "primary_fraction": 0.0,
+                "density_kg_m3": 1.225,
+                "neighbor_pressure_jump_pa": 0.0
+              }
+            },
+            "third": {
+              "cells": 14921,
+              "at_or_above_limit": 0,
+              "peak": {
+                "cff_cell_id": 215583,
+                "speed_m_s": 0.0,
+                "pressure_pa": 0.0,
+                "primary_fraction": 0.0,
+                "density_kg_m3": 1.225,
+                "neighbor_pressure_jump_pa": 0.0
+              }
+            },
+            "remaining": {
+              "cells": 138661,
+              "at_or_above_limit": 0,
+              "peak": {
+                "cff_cell_id": 150921,
+                "speed_m_s": 0.0,
+                "pressure_pa": 0.0,
+                "primary_fraction": 1.0,
+                "density_kg_m3": 998.2,
+                "neighbor_pressure_jump_pa": 0.0
+              }
+            }
+          },
+          "shaft_mrf": {
+            "first": {
+              "cells": 241,
+              "at_or_above_limit": 0,
+              "peak": {
+                "cff_cell_id": 65910,
+                "speed_m_s": 0.12739550800683225,
+                "pressure_pa": 0.0,
+                "primary_fraction": 1.0,
+                "density_kg_m3": 998.2,
+                "neighbor_pressure_jump_pa": 0.0
+              }
+            },
+            "second": {
+              "cells": 261,
+              "at_or_above_limit": 0,
+              "peak": {
+                "cff_cell_id": 143153,
+                "speed_m_s": 0.13733560067057535,
+                "pressure_pa": 0.0,
+                "primary_fraction": 1.0,
+                "density_kg_m3": 998.2,
+                "neighbor_pressure_jump_pa": 0.0
+              }
+            },
+            "third": {
+              "cells": 287,
+              "at_or_above_limit": 0,
+              "peak": {
+                "cff_cell_id": 135600,
+                "speed_m_s": 0.1748806607175128,
+                "pressure_pa": 0.0,
+                "primary_fraction": 1.0,
+                "density_kg_m3": 998.2,
+                "neighbor_pressure_jump_pa": 0.0
+              }
+            },
+            "remaining": {
+              "cells": 150131,
+              "at_or_above_limit": 0,
+              "peak": {
+                "cff_cell_id": 34397,
+                "speed_m_s": 1.651241299904487,
+                "pressure_pa": 0.0,
+                "primary_fraction": 1.0,
+                "density_kg_m3": 998.2,
+                "neighbor_pressure_jump_pa": 0.0
+              }
+            }
+          },
+          "shaft_tank": {
+            "first": {
+              "cells": 2936,
+              "at_or_above_limit": 0,
+              "peak": {
+                "cff_cell_id": 211368,
+                "speed_m_s": 0.0,
+                "pressure_pa": 0.0,
+                "primary_fraction": 0.0,
+                "density_kg_m3": 1.225,
+                "neighbor_pressure_jump_pa": 0.0
+              }
+            },
+            "second": {
+              "cells": 2936,
+              "at_or_above_limit": 0,
+              "peak": {
+                "cff_cell_id": 211371,
+                "speed_m_s": 0.0,
+                "pressure_pa": 0.0,
+                "primary_fraction": 0.0,
+                "density_kg_m3": 1.225,
+                "neighbor_pressure_jump_pa": 0.0
+              }
+            },
+            "third": {
+              "cells": 2936,
+              "at_or_above_limit": 0,
+              "peak": {
+                "cff_cell_id": 215564,
+                "speed_m_s": 0.0,
+                "pressure_pa": 0.0,
+                "primary_fraction": 0.0,
+                "density_kg_m3": 1.225,
+                "neighbor_pressure_jump_pa": 0.0
+              }
+            },
+            "remaining": {
+              "cells": 174616,
+              "at_or_above_limit": 0,
+              "peak": {
+                "cff_cell_id": 150921,
+                "speed_m_s": 0.0,
+                "pressure_pa": 0.0,
+                "primary_fraction": 1.0,
+                "density_kg_m3": 998.2,
+                "neighbor_pressure_jump_pa": 0.0
+              }
+            }
+          },
+          "wall_impeller": {
+            "first": {
+              "cells": 11728,
+              "at_or_above_limit": 0,
+              "peak": {
+                "cff_cell_id": 135480,
+                "speed_m_s": 1.1954101720075578,
+                "pressure_pa": 0.0,
+                "primary_fraction": 1.0,
+                "density_kg_m3": 998.2,
+                "neighbor_pressure_jump_pa": 0.0
+              }
+            },
+            "second": {
+              "cells": 11748,
+              "at_or_above_limit": 0,
+              "peak": {
+                "cff_cell_id": 65877,
+                "speed_m_s": 1.198997139923092,
+                "pressure_pa": 0.0,
+                "primary_fraction": 1.0,
+                "density_kg_m3": 998.2,
+                "neighbor_pressure_jump_pa": 0.0
+              }
+            },
+            "third": {
+              "cells": 11768,
+              "at_or_above_limit": 0,
+              "peak": {
+                "cff_cell_id": 67502,
+                "speed_m_s": 1.2035256929895497,
+                "pressure_pa": 0.0,
+                "primary_fraction": 1.0,
+                "density_kg_m3": 998.2,
+                "neighbor_pressure_jump_pa": 0.0
+              }
+            },
+            "remaining": {
+              "cells": 115676,
+              "at_or_above_limit": 0,
+              "peak": {
+                "cff_cell_id": 34397,
+                "speed_m_s": 1.651241299904487,
+                "pressure_pa": 0.0,
+                "primary_fraction": 1.0,
+                "density_kg_m3": 998.2,
+                "neighbor_pressure_jump_pa": 0.0
+              }
+            }
+          }
+        }
+      }
+    },
+    "batch": {
+      "scope": "single_saved_endpoint",
+      "qualified": false,
+      "live_solve": false,
+      "hashes": {
+        "case": "727e50a38627c7f556b835175c9fc3b21bc8442da0f1b745b5ec197b99d4eaa1",
+        "data": "6acc93d837b749c9ca420b573c9c05a2a31539bcd4f8b15aa8f11296e0b565a0"
+      },
+      "counters": {
+        "iterations": 10,
+        "flow_time_s": 0
+      },
+      "wall_zone": "wall_tank",
+      "region": "vessel",
+      "phase_groups": {
+        "water": "phase-2",
+        "air": "phase-3"
+      },
+      "depth_interval": "lower_inclusive_upper_exclusive",
+      "threshold_m_s": 1000.0,
+      "fast_components": {
+        "wall": {
+          "cells": 313,
+          "components": 6,
+          "singletons": 1,
+          "largest_cells": 135,
+          "top_five": [
+            135,
+            91,
+            46,
+            22,
+            18
+          ]
+        },
+        "first_two": {
+          "cells": 454,
+          "components": 7,
+          "singletons": 2,
+          "largest_cells": 201,
+          "top_five": [
+            201,
+            143,
+            65,
+            23,
+            20
+          ]
+        },
+        "region": {
+          "cells": 475,
+          "components": 7,
+          "singletons": 2,
+          "largest_cells": 220,
+          "top_five": [
+            220,
+            145,
+            65,
+            23,
+            20
+          ]
+        }
+      },
+      "all_region": {
+        "cells": 183424,
+        "fast": 475,
+        "fraction": 0.002589628401953943,
+        "fast_volume_fraction": 0.0007299778205512191
+      },
+      "wall": {
+        "cells": 14921,
+        "fast": 313,
+        "fraction": 0.020977146303867034,
+        "fast_volume_fraction": 0.02227177989170261
+      },
+      "off_wall": {
+        "cells": 168503,
+        "fast": 162,
+        "fraction": 0.0009614072153018048,
+        "fast_volume_fraction": 0.0002955810004842409
+      },
+      "wall_sum_abs_flux_kg_s": {
+        "water": 0.0,
+        "air": 0.0,
+        "mixture": 0.0
+      },
+      "wall_peak": {
+        "cff_cell_id": 231248,
+        "xyz_m": [
+          -0.08909376452249491,
+          -0.03176458856679142,
+          0.1722807533504292
+        ],
+        "volume_m3": 1.0944730332086313e-08,
+        "wall_distance_m": 0.0003833205244538521,
+        "primary_fraction": 0.0017493665038329498,
+        "density_kg_m3": 2.9690746701588555,
+        "pressure_pa": -3892506.2932246476,
+        "speed_m_s": 8269.655178274606,
+        "turbulent_viscosity_ratio": 2053.814668915613,
+        "neighbor_pressure_jump_pa": 34836901.88617123,
+        "neighbor_fraction_jump": 0.06872884866171514,
+        "abs_net_outflow_kg_s:water": 0.0367455898603523,
+        "abs_net_outflow_kg_s:air": 0.0029555379742263813,
+        "abs_net_outflow_kg_s:mixture": 0.03379005188612594,
+        "max_neighbor_face_angle_deg": 0.12814620042358513,
+        "max_neighbor_volume_ratio": 1.1845414227991748,
+        "wall_normal_speed_abs_m_s": 665.2369518150826,
+        "wall_tangential_speed_m_s": 8242.854879561071,
+        "wall_tangential_axis_velocity_m_s": -8185.714330563013,
+        "wall_tangential_axis_abs_m_s": 8185.714330563013,
+        "wall_tangential_transverse_speed_m_s": 968.8846494392841,
+        "volume_over_wall_area_m": 0.0007647845520580588
+      },
+      "initial_primary_depth_comparison": {
+        "wall": {
+          "cells": 1774,
+          "fast": 313,
+          "fraction": 0.17643742953776775,
+          "fast_volume_fraction": 0.17994803368847484
+        },
+        "off_wall": {
+          "cells": 20699,
+          "fast": 162,
+          "fraction": 0.00782646504662061,
+          "fast_volume_fraction": 0.0020060884276546257
+        },
+        "depth_bins": [
+          {
+            "depth_m": [
+              0.0,
+              0.01
+            ],
+            "layers": {
+              "first": {
+                "cells": 435,
+                "fast": 35,
+                "fraction": 0.08045977011494253,
+                "fast_volume_fraction": 0.08097825303646704
+              },
+              "second": {
+                "cells": 435,
+                "fast": 32,
+                "fraction": 0.0735632183908046,
+                "fast_volume_fraction": 0.07411146571890496
+              },
+              "third": {
+                "cells": 435,
+                "fast": 0,
+                "fraction": 0.0,
+                "fast_volume_fraction": 0.0
+              },
+              "remaining": {
+                "cells": 4406,
+                "fast": 0,
+                "fraction": 0.0,
+                "fast_volume_fraction": 0.0
+              }
+            },
+            "off_wall": {
+              "cells": 5276,
+              "fast": 32,
+              "fraction": 0.006065200909780136,
+              "fast_volume_fraction": 0.0012280218847904008
+            }
+          },
+          {
+            "depth_m": [
+              0.01,
+              0.02
+            ],
+            "layers": {
+              "first": {
+                "cells": 447,
+                "fast": 176,
+                "fraction": 0.39373601789709173,
+                "fast_volume_fraction": 0.39839711634368796
+              },
+              "second": {
+                "cells": 447,
+                "fast": 68,
+                "fraction": 0.15212527964205816,
+                "fast_volume_fraction": 0.15399804446576051
+              },
+              "third": {
+                "cells": 447,
+                "fast": 2,
+                "fraction": 0.0044742729306487695,
+                "fast_volume_fraction": 0.004602196898644151
+              },
+              "remaining": {
+                "cells": 4295,
+                "fast": 1,
+                "fraction": 0.00023282887077997672,
+                "fast_volume_fraction": 9.693149352075937e-05
+              }
+            },
+            "off_wall": {
+              "cells": 5189,
+              "fast": 71,
+              "fraction": 0.013682790518404316,
+              "fast_volume_fraction": 0.00413362630060959
+            }
+          },
+          {
+            "depth_m": [
+              0.02,
+              0.03
+            ],
+            "layers": {
+              "first": {
+                "cells": 440,
+                "fast": 89,
+                "fraction": 0.20227272727272727,
+                "fast_volume_fraction": 0.20423163821429868
+              },
+              "second": {
+                "cells": 440,
+                "fast": 39,
+                "fraction": 0.08863636363636364,
+                "fast_volume_fraction": 0.09240880949994969
+              },
+              "third": {
+                "cells": 440,
+                "fast": 14,
+                "fraction": 0.031818181818181815,
+                "fast_volume_fraction": 0.033818426242761095
+              },
+              "remaining": {
+                "cells": 4470,
+                "fast": 4,
+                "fraction": 0.0008948545861297539,
+                "fast_volume_fraction": 0.0003771822572811519
+              }
+            },
+            "off_wall": {
+              "cells": 5350,
+              "fast": 57,
+              "fraction": 0.010654205607476635,
+              "fast_volume_fraction": 0.002557829573426089
+            }
+          },
+          {
+            "depth_m": [
+              0.03,
+              0.04
+            ],
+            "layers": {
+              "first": {
+                "cells": 452,
+                "fast": 13,
+                "fraction": 0.028761061946902654,
+                "fast_volume_fraction": 0.02818463899663376
+              },
+              "second": {
+                "cells": 452,
+                "fast": 2,
+                "fraction": 0.004424778761061947,
+                "fast_volume_fraction": 0.004427345962259856
+              },
+              "third": {
+                "cells": 452,
+                "fast": 0,
+                "fraction": 0.0,
+                "fast_volume_fraction": 0.0
+              },
+              "remaining": {
+                "cells": 3980,
+                "fast": 0,
+                "fraction": 0.0,
+                "fast_volume_fraction": 0.0
+              }
+            },
+            "off_wall": {
+              "cells": 4884,
+              "fast": 2,
+              "fraction": 0.0004095004095004095,
+              "fast_volume_fraction": 0.00011342397524447069
+            }
+          }
+        ],
+        "standardized_off_wall_fraction": 0.007681800681998305,
+        "standardized_rate_ratio": 22.968238417228786,
+        "by_endpoint_primary": {
+          "all": {
+            "first": {
+              "cells": 1774,
+              "fast": 313,
+              "fraction": 0.17643742953776775,
+              "fast_volume_fraction": 0.17994803368847484
+            },
+            "second": {
+              "cells": 1774,
+              "fast": 141,
+              "fraction": 0.0794813979706877,
+              "fast_volume_fraction": 0.08207984350167503
+            },
+            "third": {
+              "cells": 1774,
+              "fast": 16,
+              "fraction": 0.009019165727170236,
+              "fast_volume_fraction": 0.009686552634604047
+            },
+            "remaining": {
+              "cells": 17151,
+              "fast": 5,
+              "fraction": 0.00029152819077604805,
+              "fast_volume_fraction": 0.0001351583479356275
+            }
+          },
+          "pure_secondary": {
+            "first": {
+              "cells": 352,
+              "fast": 93,
+              "fraction": 0.26420454545454547,
+              "fast_volume_fraction": 0.26706857384317934
+            },
+            "second": {
+              "cells": 284,
+              "fast": 36,
+              "fraction": 0.1267605633802817,
+              "fast_volume_fraction": 0.12793148084674374
+            },
+            "third": {
+              "cells": 8,
+              "fast": 0,
+              "fraction": 0.0,
+              "fast_volume_fraction": 0.0
+            },
+            "remaining": {
+              "cells": 2,
+              "fast": 0,
+              "fraction": 0.0,
+              "fast_volume_fraction": 0.0
+            }
+          },
+          "trace_primary": {
+            "first": {
+              "cells": 278,
+              "fast": 109,
+              "fraction": 0.3920863309352518,
+              "fast_volume_fraction": 0.3961044212569077
+            },
+            "second": {
+              "cells": 229,
+              "fast": 37,
+              "fraction": 0.1615720524017467,
+              "fast_volume_fraction": 0.16325104742380742
+            },
+            "third": {
+              "cells": 374,
+              "fast": 0,
+              "fraction": 0.0,
+              "fast_volume_fraction": 0.0
+            },
+            "remaining": {
+              "cells": 853,
+              "fast": 0,
+              "fraction": 0.0,
+              "fast_volume_fraction": 0.0
+            }
+          },
+          "other_mixed": {
+            "first": {
+              "cells": 1144,
+              "fast": 111,
+              "fraction": 0.09702797202797203,
+              "fast_volume_fraction": 0.09902653609436278
+            },
+            "second": {
+              "cells": 1261,
+              "fast": 68,
+              "fraction": 0.05392545598731166,
+              "fast_volume_fraction": 0.05652573243342172
+            },
+            "third": {
+              "cells": 1392,
+              "fast": 16,
+              "fraction": 0.011494252873563218,
+              "fast_volume_fraction": 0.012391205037621164
+            },
+            "remaining": {
+              "cells": 14587,
+              "fast": 5,
+              "fraction": 0.00034277096044423114,
+              "fast_volume_fraction": 0.0001435516681567374
+            }
+          },
+          "pure_primary": {
+            "first": {
+              "cells": 0,
+              "fast": 0,
+              "fraction": null,
+              "fast_volume_fraction": null
+            },
+            "second": {
+              "cells": 0,
+              "fast": 0,
+              "fraction": null,
+              "fast_volume_fraction": null
+            },
+            "third": {
+              "cells": 0,
+              "fast": 0,
+              "fraction": null,
+              "fast_volume_fraction": null
+            },
+            "remaining": {
+              "cells": 1709,
+              "fast": 0,
+              "fraction": 0.0,
+              "fast_volume_fraction": 0.0
+            }
+          }
+        }
+      },
+      "wall_band": {
+        "fast": {
+          "cells": 313,
+          "metrics": {
+            "volume_m3": {
+              "min": 8.4930896433851e-09,
+              "median": 1.0654951518908271e-08,
+              "p95": 1.1416790637587684e-08,
+              "max": 1.298980580016975e-08
+            },
+            "wall_distance_m": {
+              "min": 0.0003595426677885563,
+              "median": 0.0003799245504616757,
+              "p95": 0.00038826339040655145,
+              "max": 0.000393320044769483
+            },
+            "primary_fraction": {
+              "min": 0.0,
+              "median": 0.0017932318216131726,
+              "p95": 0.6302993553544083,
+              "max": 0.8729916715232422
+            },
+            "density_kg_m3": {
+              "min": 1.225,
+              "median": 3.0128072953527933,
+              "p95": 629.6176998044612,
+              "max": 871.5758717168844
+            },
+            "pressure_pa": {
+              "min": -66978448.90651007,
+              "median": -545176.2584305012,
+              "p95": 113481785.04871006,
+              "max": 273343737.9733933
+            },
+            "speed_m_s": {
+              "min": 1001.6193994170857,
+              "median": 1387.359633473835,
+              "p95": 4486.765256167324,
+              "max": 8269.655178274606
+            },
+            "turbulent_viscosity_ratio": {
+              "min": 48.485777257432325,
+              "median": 588.0625401997452,
+              "p95": 10345.334909963209,
+              "max": 17317.889073481136
+            },
+            "neighbor_pressure_jump_pa": {
+              "min": 161145.68406183535,
+              "median": 5187736.165822137,
+              "p95": 88493778.72049132,
+              "max": 237009100.135974
+            },
+            "neighbor_fraction_jump": {
+              "min": 0.0,
+              "median": 0.06438351649582996,
+              "p95": 0.3116635403862279,
+              "max": 0.34030762778742984
+            },
+            "abs_net_outflow_kg_s:water": {
+              "min": 0.0,
+              "median": 0.018479020482879166,
+              "p95": 1.95332525112358,
+              "max": 8.10214886156547
+            },
+            "abs_net_outflow_kg_s:air": {
+              "min": 2.573260546030569e-07,
+              "median": 0.0007143759214320294,
+              "p95": 0.0035312934895147525,
+              "max": 0.008394259881771716
+            },
+            "abs_net_outflow_kg_s:mixture": {
+              "min": 1.545309572031136e-06,
+              "median": 0.01898627906741039,
+              "p95": 1.950951250131913,
+              "max": 8.093754601683695
+            },
+            "max_neighbor_face_angle_deg": {
+              "min": 0.00919408263103932,
+              "median": 0.08246473222896021,
+              "p95": 1.1106540654327999,
+              "max": 2.5342883037032564
+            },
+            "max_neighbor_volume_ratio": {
+              "min": 1.1836684364581544,
+              "median": 1.184647758526017,
+              "p95": 1.185036966088884,
+              "max": 1.4571057146659327
+            },
+            "wall_normal_speed_abs_m_s": {
+              "min": 0.7456502055068057,
+              "median": 79.64107714197138,
+              "p95": 449.13753135227967,
+              "max": 1315.6656684105783
+            },
+            "wall_tangential_speed_m_s": {
+              "min": 786.7178247911218,
+              "median": 1376.9085657757648,
+              "p95": 4479.243377340049,
+              "max": 8242.854879561071
+            },
+            "wall_tangential_axis_velocity_m_s": {
+              "min": -8185.714330563013,
+              "median": -1305.876592974025,
+              "p95": -439.7506440136325,
+              "max": 4881.027756356596
+            },
+            "wall_tangential_axis_abs_m_s": {
+              "min": 282.0216151777249,
+              "median": 1334.9758823685445,
+              "p95": 4466.039891055232,
+              "max": 8185.714330563013
+            },
+            "wall_tangential_transverse_speed_m_s": {
+              "min": 0.9644739177551463,
+              "median": 267.4709684452601,
+              "p95": 1102.8275809920192,
+              "max": 3282.9875886874515
+            },
+            "volume_over_wall_area_m": {
+              "min": 0.0007174015541323049,
+              "median": 0.0007579266456602436,
+              "p95": 0.0007743658519792339,
+              "max": 0.000784608626063717
+            }
+          }
+        },
+        "control": {
+          "cells": 1461,
+          "metrics": {
+            "volume_m3": {
+              "min": 5.0913252209972215e-09,
+              "median": 1.034633317772421e-08,
+              "p95": 1.219689190044379e-08,
+              "max": 1.557377667157264e-08
+            },
+            "wall_distance_m": {
+              "min": 0.0003407716446674141,
+              "median": 0.0003764197498117646,
+              "p95": 0.00039220276572343537,
+              "max": 0.0004067009191420778
+            },
+            "primary_fraction": {
+              "min": 0.0,
+              "median": 0.6197421083745169,
+              "p95": 0.9967144044124189,
+              "max": 0.9999253166084162
+            },
+            "density_kg_m3": {
+              "min": 1.225,
+              "median": 619.0923884966841,
+              "p95": 994.9243433390714,
+              "max": 998.1255425256758
+            },
+            "pressure_pa": {
+              "min": -28004356.78537464,
+              "median": 294109.60127200093,
+              "p95": 35366961.55907485,
+              "max": 117847234.61282378
+            },
+            "speed_m_s": {
+              "min": 5.049652499203685,
+              "median": 257.377557608218,
+              "p95": 858.7017733465347,
+              "max": 999.3848286916569
+            },
+            "turbulent_viscosity_ratio": {
+              "min": 4.850219292091372,
+              "median": 348.6540969770809,
+              "p95": 5391.987941099191,
+              "max": 11808.166163415586
+            },
+            "neighbor_pressure_jump_pa": {
+              "min": 3185.459498017648,
+              "median": 727088.3341529056,
+              "p95": 24706606.29376404,
+              "max": 85530636.02418992
+            },
+            "neighbor_fraction_jump": {
+              "min": 0.0,
+              "median": 0.0776689748168845,
+              "p95": 0.41489448839521004,
+              "max": 0.7835198606361832
+            },
+            "abs_net_outflow_kg_s:water": {
+              "min": 0.0,
+              "median": 0.007834902031604057,
+              "p95": 0.7590384826029616,
+              "max": 1.9703696040813956
+            },
+            "abs_net_outflow_kg_s:air": {
+              "min": 1.7872188060903505e-09,
+              "median": 7.127170140250192e-05,
+              "p95": 0.0009367342916421654,
+              "max": 0.002550625837153185
+            },
+            "abs_net_outflow_kg_s:mixture": {
+              "min": 2.842266570990404e-07,
+              "median": 0.00781983926103394,
+              "p95": 0.7598029033830423,
+              "max": 1.971242421645616
+            },
+            "max_neighbor_face_angle_deg": {
+              "min": 0.0035227268655164314,
+              "median": 0.32131031958252027,
+              "p95": 2.238638194327057,
+              "max": 4.686452900084947
+            },
+            "max_neighbor_volume_ratio": {
+              "min": 1.1821702524848827,
+              "median": 1.1848950172015653,
+              "p95": 1.4205838431559137,
+              "max": 1.806611666644395
+            },
+            "wall_normal_speed_abs_m_s": {
+              "min": 0.00036368682058540713,
+              "median": 3.7181189901590734,
+              "p95": 49.14371244962071,
+              "max": 260.8555483196369
+            },
+            "wall_tangential_speed_m_s": {
+              "min": 4.581090385792256,
+              "median": 256.2133004620699,
+              "p95": 858.7016934288494,
+              "max": 998.8163022598495
+            },
+            "wall_tangential_axis_velocity_m_s": {
+              "min": -984.6275233683122,
+              "median": -233.096625728491,
+              "p95": 51.04404068988237,
+              "max": 720.9234444472629
+            },
+            "wall_tangential_axis_abs_m_s": {
+              "min": 1.0468741280985379,
+              "median": 236.87474568287348,
+              "p95": 822.8980560687897,
+              "max": 984.6275233683122
+            },
+            "wall_tangential_transverse_speed_m_s": {
+              "min": 0.02113229755411881,
+              "median": 39.571833377911496,
+              "p95": 252.3899448504882,
+              "max": 776.9851616096585
+            },
+            "volume_over_wall_area_m": {
+              "min": 0.0006796808184705434,
+              "median": 0.0007507305395906289,
+              "p95": 0.0007822282686925655,
+              "max": 0.0008121528744695595
+            }
+          }
+        }
+      },
+      "inventory": {
+        "all_cells": {
+          "primary_gain_m3": 0.0005157824989908111,
+          "primary_loss_m3": 0.00019177932933317796,
+          "net_m3": 0.0003240031696576332
+        },
+        "fast_wall": {
+          "primary_gain_m3": 0.0,
+          "primary_loss_m3": 2.9384214298232036e-06,
+          "net_m3": -2.9384214298232036e-06
+        },
+        "fast_region": {
+          "primary_gain_m3": 0.0,
+          "primary_loss_m3": 4.653150904979152e-06,
+          "net_m3": -4.653150904979152e-06
+        },
+        "wall": {
+          "primary_gain_m3": 1.86578299163899e-07,
+          "primary_loss_m3": 1.067205379111672e-05,
+          "net_m3": -1.048547549195282e-05
+        },
+        "off_wall": {
+          "primary_gain_m3": 0.0005155959206916474,
+          "primary_loss_m3": 0.00018110727554206124,
+          "net_m3": 0.00033448864514958607
+        }
+      },
+      "guard_baseline_replay": {
+        "status": "ok",
+        "limit_m_s": 19.307511491644902,
+        "primary_group": "phase-2",
+        "zones": {
+          "wall_tank": {
+            "first": {
+              "cells": 14921,
+              "at_or_above_limit": 8576,
+              "peak": {
+                "cff_cell_id": 231248,
+                "speed_m_s": 8269.655178274606,
+                "pressure_pa": -3892506.2932246476,
+                "primary_fraction": 0.0017493665038329498,
+                "density_kg_m3": 2.9690746701588555,
+                "neighbor_pressure_jump_pa": 34836901.88617123
+              }
+            },
+            "second": {
+              "cells": 14921,
+              "at_or_above_limit": 8615,
+              "peak": {
+                "cff_cell_id": 314877,
+                "speed_m_s": 3701.9619872047165,
+                "pressure_pa": 51047962.836417876,
+                "primary_fraction": 0.40901988034588155,
+                "density_kg_m3": 409.00759520783527,
+                "neighbor_pressure_jump_pa": 138565598.1877961
+              }
+            },
+            "third": {
+              "cells": 14921,
+              "at_or_above_limit": 8604,
+              "peak": {
+                "cff_cell_id": 323109,
+                "speed_m_s": 3163.198918762779,
+                "pressure_pa": -29234035.738995533,
+                "primary_fraction": 0.5843437957973425,
+                "density_kg_m3": 583.8011558150556,
+                "neighbor_pressure_jump_pa": 83397543.59368773
+              }
+            },
+            "remaining": {
+              "cells": 138661,
+              "at_or_above_limit": 88303,
+              "peak": {
+                "cff_cell_id": 290840,
+                "speed_m_s": 2594.4782893858956,
+                "pressure_pa": -68143538.07268372,
+                "primary_fraction": 0.7085735868738546,
+                "density_kg_m3": 707.6551517735613,
+                "neighbor_pressure_jump_pa": 72900793.05240934
+              }
+            }
+          },
+          "shaft_mrf": {
+            "first": {
+              "cells": 241,
+              "at_or_above_limit": 64,
+              "peak": {
+                "cff_cell_id": 73138,
+                "speed_m_s": 23.497470370454575,
+                "pressure_pa": 4795844.221980002,
+                "primary_fraction": 1.0,
+                "density_kg_m3": 998.2,
+                "neighbor_pressure_jump_pa": 111332.372528309
+              }
+            },
+            "second": {
+              "cells": 261,
+              "at_or_above_limit": 63,
+              "peak": {
+                "cff_cell_id": 69361,
+                "speed_m_s": 23.273630658736806,
+                "pressure_pa": 4811866.4147099145,
+                "primary_fraction": 1.0,
+                "density_kg_m3": 998.2,
+                "neighbor_pressure_jump_pa": 106148.00116753206
+              }
+            },
+            "third": {
+              "cells": 287,
+              "at_or_above_limit": 61,
+              "peak": {
+                "cff_cell_id": 70205,
+                "speed_m_s": 22.82974952357148,
+                "pressure_pa": 4827591.319153245,
+                "primary_fraction": 1.0,
+                "density_kg_m3": 998.2,
+                "neighbor_pressure_jump_pa": 101044.38174454588
+              }
+            },
+            "remaining": {
+              "cells": 150131,
+              "at_or_above_limit": 2628,
+              "peak": {
+                "cff_cell_id": 118803,
+                "speed_m_s": 33.9962731194604,
+                "pressure_pa": 5661259.854938964,
+                "primary_fraction": 1.0,
+                "density_kg_m3": 998.2,
+                "neighbor_pressure_jump_pa": 78664.75449036155
+              }
+            }
+          },
+          "shaft_tank": {
+            "first": {
+              "cells": 2936,
+              "at_or_above_limit": 2335,
+              "peak": {
+                "cff_cell_id": 218307,
+                "speed_m_s": 305.69661380055254,
+                "pressure_pa": 79214.77474082125,
+                "primary_fraction": 6.870426970939647e-05,
+                "density_kg_m3": 1.2934964392935255,
+                "neighbor_pressure_jump_pa": 10913.920821606443
+              }
+            },
+            "second": {
+              "cells": 2936,
+              "at_or_above_limit": 2373,
+              "peak": {
+                "cff_cell_id": 230309,
+                "speed_m_s": 331.62585257854755,
+                "pressure_pa": 36625.14895909129,
+                "primary_fraction": 2.5295187812135467e-06,
+                "density_kg_m3": 1.2275218669869004,
+                "neighbor_pressure_jump_pa": 5285.998836701074
+              }
+            },
+            "third": {
+              "cells": 2936,
+              "at_or_above_limit": 2382,
+              "peak": {
+                "cff_cell_id": 233545,
+                "speed_m_s": 305.96379299975075,
+                "pressure_pa": 56604.990099103234,
+                "primary_fraction": 9.741560590148524e-05,
+                "density_kg_m3": 1.3221209236936333,
+                "neighbor_pressure_jump_pa": 8939.737014488972
+              }
+            },
+            "remaining": {
+              "cells": 174616,
+              "at_or_above_limit": 107008,
+              "peak": {
+                "cff_cell_id": 231248,
+                "speed_m_s": 8269.655178274606,
+                "pressure_pa": -3892506.2932246476,
+                "primary_fraction": 0.0017493665038329498,
+                "density_kg_m3": 2.9690746701588555,
+                "neighbor_pressure_jump_pa": 34836901.88617123
+              }
+            }
+          },
+          "wall_impeller": {
+            "first": {
+              "cells": 11728,
+              "at_or_above_limit": 20,
+              "peak": {
+                "cff_cell_id": 150089,
+                "speed_m_s": 21.804060420281214,
+                "pressure_pa": 5049784.039934623,
+                "primary_fraction": 1.0,
+                "density_kg_m3": 998.2,
+                "neighbor_pressure_jump_pa": 113236.16189927794
+              }
+            },
+            "second": {
+              "cells": 11748,
+              "at_or_above_limit": 20,
+              "peak": {
+                "cff_cell_id": 150614,
+                "speed_m_s": 20.79941094220864,
+                "pressure_pa": 5053193.9603847675,
+                "primary_fraction": 1.0,
+                "density_kg_m3": 998.2,
+                "neighbor_pressure_jump_pa": 88367.1197382994
+              }
+            },
+            "third": {
+              "cells": 11768,
+              "at_or_above_limit": 23,
+              "peak": {
+                "cff_cell_id": 141165,
+                "speed_m_s": 20.646627178114166,
+                "pressure_pa": 4820215.275234495,
+                "primary_fraction": 1.0,
+                "density_kg_m3": 998.2,
+                "neighbor_pressure_jump_pa": 94775.52916000225
+              }
+            },
+            "remaining": {
+              "cells": 115676,
+              "at_or_above_limit": 2753,
+              "peak": {
+                "cff_cell_id": 118803,
+                "speed_m_s": 33.9962731194604,
+                "pressure_pa": 5661259.854938964,
+                "primary_fraction": 1.0,
+                "density_kg_m3": 998.2,
+                "neighbor_pressure_jump_pa": 78664.75449036155
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+}

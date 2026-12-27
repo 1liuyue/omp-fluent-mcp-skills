@@ -27,13 +27,16 @@ def velocity_magnitude(dat, count):
     return speed
 
 
-def flow_fields(data, count, groups, *, compare=None):
+def flow_fields(data, count, groups, *, compare=None, wall_monitor=None):
     if len(groups) != 2 or len(set(groups)) != 2:
         raise ValueError('vof_guard_phase_groups')
     with h5py.File(data, 'r') as dat:
         pressure = _mixture_field(dat, count, 'SV_P')
         speed = velocity_magnitude(dat, count)
         phases = [_phase_field(dat, group, count) for group in groups]
+        extra = {}
+        if wall_monitor is not None:
+            extra['wall_layers'] = wall_monitor(dat, speed, pressure, dict(zip(groups, phases, strict=True)))
     closure = float(np.abs(phases[0] + phases[1] - 1.).max())
     if closure > 1.e-7:
         raise ValueError('vof_guard_invalid_solution')
@@ -43,7 +46,7 @@ def flow_fields(data, count, groups, *, compare=None):
                 if not np.allclose(phase, _phase_field(previous, group, count), rtol=0, atol=1.e-7):
                     raise ValueError('vof_static_fraction_changed')
     peak = int(speed.argmax())
-    return pressure, dict(cells=count, peak_speed_m_s=float(speed[peak]), max_abs_closure_error=closure,
+    return pressure, dict(**extra, cells=count, peak_speed_m_s=float(speed[peak]), max_abs_closure_error=closure,
                           peak_cff_cell_id=peak + 1, pressure_at_peak_pa=float(pressure[peak]),
                           fractions_at_peak_by_group={k: float(v[peak]) for k, v in zip(groups, phases, strict=True)},
                           pressure_range_pa=[float(pressure.min()), float(pressure.max())])

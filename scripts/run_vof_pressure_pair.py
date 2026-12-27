@@ -146,9 +146,79 @@ def run_stage(runs, checks, stage):
         return {mode: f.result() for mode, f in futures.items()}
 
 
-def run_pair(runs, execute=False):
+def solver_occupancy():
+    """Count processes without reading any launch arguments or touching other sessions."""
+    import psutil
+    count = 0
+    for process in psutil.process_iter(['name']):
+        name = (process.info.get('name') or '').casefold().removesuffix('.exe')
+        if name == 'fluent' or name.startswith(('fl_mpi', 'fl_smp')):
+            count += 1
+    return count
+
+
+def request_missing(runs, checks):
+    """Propose only. Out-of-band token verification and activation remain in the host CLI."""
+    requests = {}
+    for mode, path in runs.items():
+        if checks[mode]['approved']:
+            continue
+        server = OmpMcpServer(allowed_roots=[path.parent.parent])
+        phase = server.call_tool('set_workflow_phase', dict(run_dir=str(path), layer='frame'))
+        if phase.get('status') != 'ok':
+            raise RuntimeError('proposal_frame_unavailable')
+        result = server.call_tool('grant_manage', dict(run_dir=str(path), action='propose',
+                                  scope='write-approved', allow_actions=['solve', 'qualify']))
+        if result.get('status') != 'pending-human':
+            raise RuntimeError('grant_proposal_failed')
+        requests[mode] = result['grant_id']
+    return requests
+
+
+def wait_for_pair(runs, seconds, *, propose=False, notify=None):
+    """Only wait for external approval and machine availability. Never retry a submitted stage."""
+    if type(seconds) is not int or not 1 <= seconds <= 3600:
+        raise ValueError('wait_seconds_out_of_range')
+    deadline = time.monotonic() + seconds
+    checks = inspect_pair(runs)
+    pinned = {k: v['spec_sha256'] for k, v in checks.items()}
+    requests = {}
+    if propose and not any(x['transactions'] for x in checks.values()):
+        requests = request_missing(runs, checks)
+    while True:
+        reasons = blockers(checks)
+        if {k: v['spec_sha256'] for k, v in checks.items()} != pinned:
+            reasons.append('changed_pair')
+        processes = solver_occupancy()
+        if processes:
+            reasons.append('workstation_busy')
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            reasons.append('wait_expired')
+        if not reasons:
+            if notify:
+                notify(dict(status='admitting', checks=checks, blockers=[], requests=requests))
+            return run_pair(runs, execute=True, expected=pinned)
+        terminal = any(r in reasons for r in ('nonempty_run_requires_review', 'changed_pair', 'wait_expired'))
+        state = dict(status='blocked' if terminal else 'waiting', requests=requests, blockers=reasons,
+                     checks=checks, solver_processes=processes, qualified=False,
+                     remaining_s=max(0, round(remaining)), checked_epoch_s=time.time())
+        if notify:
+            notify(state)
+        if terminal:
+            return state
+        time.sleep(min(45., remaining))
+        checks = inspect_pair(runs)
+
+
+def run_pair(runs, execute=False, *, expected=None):
     checks = inspect_pair(runs)
     reasons = blockers(checks)
+    if expected is not None:
+        if expected != {k: v['spec_sha256'] for k, v in checks.items()}:
+            reasons.append('changed_pair')
+        if solver_occupancy():
+            reasons.append('workstation_busy')
     result = dict(status='blocked' if reasons else 'ready', checks=checks, blockers=reasons, stages=[],
                   qualified=False)
     if not execute or reasons:
@@ -168,9 +238,17 @@ def main():
     for mode in MODES:
         parser.add_argument(mode, type=Path)
     parser.add_argument('--execute', action='store_true', help='Run one guarded batch on each fresh, approved Run')
+    parser.add_argument('--wait-seconds', type=int, help='Wait up to one hour for both approvals and an idle host')
+    parser.add_argument('--propose', action='store_true', help='Request missing grants without approving them')
     args = parser.parse_args()
+    if (args.wait_seconds is not None and not args.execute) or (args.propose and args.wait_seconds is None):
+        parser.error('Waiting requires --execute. --propose also requires --wait-seconds.')
     runs = {mode: getattr(args, mode).resolve(strict=True) for mode in MODES}
-    result = run_pair(runs, args.execute)
+    if args.wait_seconds is not None:
+        result = wait_for_pair(runs, args.wait_seconds, propose=args.propose,
+                               notify=lambda state: print(json.dumps(state, allow_nan=False), file=sys.stderr, flush=True))
+    else:
+        result = run_pair(runs, args.execute)
     print(json.dumps(result, indent=2, allow_nan=False))
     return 2 if result['status'] == 'blocked' else 0
 
