@@ -1,6 +1,7 @@
 """Streaming STEP geometry audit (units, entities, non-ASCII detection) and safe copy cleaner."""
 from __future__ import annotations
 
+import hashlib
 import os
 import re
 import tempfile
@@ -17,20 +18,68 @@ _ENTITY_TOKENS = (
     "OPEN_SHELL",
     "ADVANCED_FACE",
 )
+_ENTITY = re.compile(r"\b(" + "|".join(_ENTITY_TOKENS) + r")\s*\(")
+_SPECIAL = re.compile(r"/\*|\*/|'|;")
+
+
+class _Records:
+    """Read complete Part 21 statements, ignoring literals and comments across physical lines."""
+
+    def __init__(self):
+        self.parts = []
+        self.comment = self.quoted = False
+        self.literal = ""
+
+    def _append(self, text):
+        if self.quoted:
+            # Only exact conversion-unit names can affect the audit.
+            self.literal = (self.literal + text)[:16]
+        elif not self.comment:
+            self.parts.append(text)
+
+    def feed(self, line):
+        start = 0
+        for token in _SPECIAL.finditer(line):
+            self._append(line[start:token.start()])
+            start = token.end()
+            mark = token.group()
+            if self.comment:
+                if mark == "*/":
+                    self.comment = False
+            elif mark == "'":
+                if self.quoted:
+                    value = self.literal.upper()
+                    self.parts.append("'" + (value if value in ("INCH", "FOOT") else "") + "'")
+                    self.literal = ""
+                self.quoted = not self.quoted
+            elif self.quoted:
+                self._append(mark)
+            elif mark == "/*":
+                self.comment = True
+                self.parts.append(" ")
+            elif mark == ";":
+                yield "".join(self.parts).strip().upper()
+                self.parts.clear()
+            else:
+                self.parts.append(mark)
+        self._append(line[start:])
+
+    def incomplete(self):
+        return self.comment or self.quoted or bool("".join(self.parts).strip())
 
 
 def _detect_units(text_chunk: str) -> list[str]:
     upper = text_chunk.upper()
     found: list[str] = []
-    if re.search(r"SI_UNIT\s*\(\s*\.MILLI\.\s*,\s*\.METRE\.\s*\)", upper):
+    if re.search(r"\bSI_UNIT\s*\(\s*\.MILLI\.\s*,\s*\.METRE\.\s*\)", upper):
         found.append("mm")
-    if re.search(r"SI_UNIT\s*\(\s*\.CENTI\.\s*,\s*\.METRE\.\s*\)", upper):
+    if re.search(r"\bSI_UNIT\s*\(\s*\.CENTI\.\s*,\s*\.METRE\.\s*\)", upper):
         found.append("cm")
-    if re.search(r"SI_UNIT\s*\(\s*\$\s*,\s*\.METRE\.\s*\)", upper):
+    if re.search(r"\bSI_UNIT\s*\(\s*\$\s*,\s*\.METRE\.\s*\)", upper):
         found.append("m")
-    if "CONVERSION_BASED_UNIT" in upper and "INCH" in upper:
+    if re.search(r"\bCONVERSION_BASED_UNIT\s*\(\s*'INCH'\s*,", upper):
         found.append("inch")
-    if "CONVERSION_BASED_UNIT" in upper and "FOOT" in upper:
+    if re.search(r"\bCONVERSION_BASED_UNIT\s*\(\s*'FOOT'\s*,", upper):
         found.append("ft")
     return found
 
@@ -46,7 +95,7 @@ def audit_step_file(step_path: str | Path, *, max_non_ascii_samples: int = 10) -
     if not path.is_file():
         raise FileNotFoundError(f"STEP file not found: {path}")
 
-    digest = sha256_file(path)
+    parsed = hashlib.sha256()
     file_size = path.stat().st_size
     has_iso_header = False
     detected_units: list[str] = []
@@ -54,11 +103,11 @@ def audit_step_file(step_path: str | Path, *, max_non_ascii_samples: int = 10) -
     non_ascii_lines: list[dict[str, Any]] = []
     non_ascii_total = 0
 
-    prev_tail = ""
+    records = _Records()
+    first = True
     with path.open("rb") as stream:
         for line_no, raw_line in enumerate(stream, start=1):
-            if line_no <= 5 and b"ISO-10303-21" in raw_line:
-                has_iso_header = True
+            parsed.update(raw_line)
             has_non_ascii = any(b >= 128 for b in raw_line)
             if has_non_ascii:
                 non_ascii_total += 1
@@ -70,15 +119,22 @@ def audit_step_file(step_path: str | Path, *, max_non_ascii_samples: int = 10) -
                         }
                     )
 
-            ascii_line = raw_line.decode("latin-1")
-            for unit in _detect_units(prev_tail + " " + ascii_line):
-                if unit not in detected_units:
-                    detected_units.append(unit)
-            prev_tail = ascii_line[-120:]
-            upper = ascii_line.upper()
-            for tok in _ENTITY_TOKENS:
-                if tok in upper:
-                    entity_counts[tok] += upper.count(tok)
+            for record in records.feed(raw_line.decode("latin-1")):
+                if first:
+                    has_iso_header = record == "ISO-10303-21"
+                    first = False
+                if not re.match(r"^#\d+\s*=", record):
+                    continue
+                if "UNIT" in record:
+                    for unit in _detect_units(record):
+                        if unit not in detected_units:
+                            detected_units.append(unit)
+                for match in _ENTITY.finditer(record):
+                    entity_counts[match[1]] += 1
+
+    digest = parsed.hexdigest()
+    if path.stat().st_size != file_size or sha256_file(path) != digest:
+        raise ValueError("step_changed_during_audit")
 
     if len(detected_units) > 1:
         detected_unit = "mixed"
@@ -112,12 +168,18 @@ def audit_step_file(step_path: str | Path, *, max_non_ascii_samples: int = 10) -
     elif non_ascii_total > 0:
         verdict = Verdict.FAIL
         reason = "non_ascii_characters_detected"
+    elif records.incomplete():
+        verdict = Verdict.FAIL
+        reason = "incomplete_step_record"
     elif len(detected_units) > 1:
         verdict = Verdict.FAIL
         reason = "mixed_length_units_detected"
     elif open_shell_only:
         verdict = Verdict.BLOCKED
         reason = "open_shell_only_no_solid_body"
+    elif detected_unit == "unknown":
+        verdict = Verdict.UNKNOWN
+        reason = "unconfirmed_length_unit"
     else:
         verdict = MECHANICAL_MAX_VERDICT
         reason = "ok"
@@ -144,6 +206,8 @@ def clean_step_non_ascii(src_path: str | Path, dst_path: str | Path) -> dict[str
     dst = Path(dst_path).resolve()
     if src == dst:
         raise ValueError("clean_step_non_ascii refuses to overwrite source STEP in-place")
+    if any(part.casefold() == "inputs" for part in dst.parts):
+        raise ValueError("immutable_inputs")
     if not src.is_file():
         raise FileNotFoundError(f"Source STEP not found: {src}")
 
