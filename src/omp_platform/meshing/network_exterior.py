@@ -1,7 +1,7 @@
 """Audit the SI exterior of the platform's own single-region Fluent ASCII meshes."""
 from __future__ import annotations
 
-from collections import Counter
+from collections import Counter, defaultdict
 import math
 import re
 
@@ -94,18 +94,119 @@ def read_single_region(stream, grid, expected_types, roles, visitor):
     return points, names, columns
 
 
-def _exterior(stream, grid):
+class NetworkTopology(PrismColumns):
+    def __init__(self, types):
+        super().__init__(types)
+        self.triangles = np.zeros((len(types)+1, 4, 3), dtype=np.int64)
+        self.interfaces = []
+        self.prism_faces = defaultdict(list)
+        self.interior = 0
+
+    def face(self, kind, nodes, owner, other):
+        super().face(kind, nodes, owner, other)
+        if kind == 2:
+            self.interior += 1
+            if not self.prisms[owner] and not self.prisms[other]:
+                self.interfaces.append((owner, other))
+        if self.prisms[owner] or self.prisms[other]:
+            self.prism_faces[len(nodes)].append(nodes)
+
+    def _add(self, cell, other, nodes):
+        super()._add(cell, other, nodes)
+        if not self.prisms[cell]:
+            slot = self.counts[cell]
+            if slot >= 4:
+                raise ValueError("extra_tetrahedron_face")
+            self.triangles[cell, slot] = nodes
+            self.counts[cell] += 1
+
+    def core(self, xyz):
+        ids = np.flatnonzero(~self.prisms[1:]) + 1
+        faces = self.triangles[ids] - 1
+        # Each node must appear three times and each face must omit a different vertex.
+        rows = np.sort(faces.reshape(-1, 12), axis=1).reshape(-1, 4, 3)
+        vertices = rows[:, :, 0]
+        missing = vertices.sum(axis=1)[:, None] - faces.sum(axis=2)
+        if (not len(ids) or np.any(faces < 0) or not np.all(rows == vertices[:, :, None])
+                or np.any(np.diff(vertices, axis=1) <= 0) or not np.array_equal(np.sort(missing), vertices)
+                or np.any(missing[:, :, None] == faces)):
+            raise ValueError("incomplete_tetrahedron")
+        a, b, c = np.moveaxis(xyz[faces], 2, 0)
+        det = np.einsum("ijk,ijk->ij", np.cross(b-a, c-a), xyz[missing]-a)
+        if not np.all(np.isfinite(det) & (det > 0)):
+            raise ValueError("inverted_tetrahedron_face")
+        cells = np.column_stack((faces[:, 0], missing[:, 0]))
+        pairs = np.searchsorted(ids, np.asarray(self.interfaces, dtype=int).reshape(-1, 2))
+        return cells, pairs
+
+
+def _core_minimum(xyz, cells, grid):
+    """Screen the actual exported coordinates without rounding the acceptance comparison."""
+    from .gmsh_regional import _equivolume_ratio
+
+    quality = grid.get("core_repair",grid["core_quality"])
+    if not len(cells) or len(cells) != grid["tets"] or quality["target"] != .16:
+        raise ValueError("invalid_core_screen")
+    minimum = min(float(_equivolume_ratio(xyz[cells[i:i+16384]]).min()) for i in range(0,len(cells),16384))
+    if (minimum < .16 or type(quality["below_target_after"]) is not int or quality["below_target_after"] != 0
+            or not math.isclose(minimum,quality["min_after"],rel_tol=1.e-9)):
+        raise ValueError("unresolved_core_quality")
+    return minimum
+
+
+def _exterior(stream, grid, require_core):
     roles = {name: port["kind"] for name, port in grid["geometry"]["ports"].items()}
     types = {"2":grid["tets"], "6":grid["prisms"]}
-    points, names, columns = read_single_region(stream, grid, types, roles, PrismColumns)
-    return points, names, columns.measure(points, grid["layer_offsets_m"])
+    visitor = NetworkTopology if require_core else PrismColumns
+    points, names, columns = read_single_region(stream, grid, types, roles, visitor)
+    stacks = columns.measure(points, grid["layer_offsets_m"])
+    return points, names, stacks, columns
 
 
-def audit_network_exterior(path, grid):
+def check_partitions(rows, expected, cores):
+    if type(cores) is not int or cores < 1 or not isinstance(rows,dict) or rows.keys() != expected.keys():
+        raise ValueError("unmatched_zones")
+    for name, (kind, count) in expected.items():
+        row = rows[name]
+        parts = row["partitions"]
+        if (row["kind"] != kind or type(row["count"]) is not int or row["count"] != count
+                or not isinstance(parts, list) or len(parts) != cores
+                or (kind == "fluid" and 0 in parts)
+                or any(type(n) is not int or n < 0 for n in parts) or sum(parts) != count):
+            raise ValueError("inconsistent_native_partition")
+
+
+def check_inventory(inventory, cores, xyz, groups, grid, volume):
+    """Cross-check native zone inventories against an independently read mixed mesh."""
+    check_partitions(inventory["cells"],{"passage":("fluid",grid["cell_count"])},cores)
+    roles = {name:p["kind"] for name,p in grid["geometry"]["ports"].items()}
+    roles["walls"] = "wall"
+    expected = {k:(roles[k],len(rows)) for k,rows in groups.items()}
+    remaining = 4*grid["tets"]+5*grid["prisms"]-sum(len(rows) for rows in groups.values())
+    if remaining < 0 or remaining%2:
+        raise ValueError("invalid_internal_face_count")
+    expected["interior"] = ("interior",remaining//2)
+    check_partitions(inventory["faces"],expected,cores)
+    bounds = np.asarray(inventory["bounds_m"])
+    total = inventory["total_volume_m3"]
+    if (bounds.shape != (2,3) or bounds.dtype.kind not in "iuf"
+            or not np.allclose(bounds,[xyz.min(axis=0),xyz.max(axis=0)],rtol=1.e-6,atol=1.e-10)
+            or type(total) not in (float,int) or not math.isclose(total,volume,rel_tol=1.e-6)):
+        raise ValueError("inconsistent_native_extent_or_volume")
+
+
+def audit_network_exterior(path, grid, *, native=None, require_core=False):
     """Check wall neighbours, polygonal port areas and enclosed volume before solving."""
     with path.open(encoding="ascii") as stream:
-        xyz, groups, stacks = _exterior(stream, grid)
-    return measure_exterior(xyz, groups, stacks, grid)
+        xyz, groups, stacks, topology = _exterior(stream, grid, require_core)
+    result = measure_exterior(xyz, groups, stacks, grid)
+    if require_core:
+        cells,_ = topology.core(xyz)
+        result["minimum_core_volume_ratio"] = _core_minimum(xyz,cells,grid)
+    if native is not None and "inventory" in native["native_check"]:
+        check_inventory(native["native_check"]["inventory"],native["requested_cores"],
+                        xyz,groups,grid,result["volume_m3"])
+    return result
 
 
 def measure_exterior(xyz, groups, stacks, grid):

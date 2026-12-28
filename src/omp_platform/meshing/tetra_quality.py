@@ -56,6 +56,44 @@ def _signed_area(triangles, normal):
     return np.cross(edges[:,0], edges[:,1]) @ normal
 
 
+def _safe_move(quality, current, target, dimensions):
+    """Maximize the worst local quality while retaining every neighbour's required floor."""
+    floor = np.minimum(current, target)
+    worst = current.min()
+    bounds = [(-.32,.32)]*dimensions
+
+    def acceptable(x):
+        if not np.isfinite(x).all() or (np.abs(x) > .32).any():
+            return False
+        trial = quality(x)
+        return (np.isfinite(trial).all() and trial.min() > worst+1.e-6
+                and np.all(trial >= floor-1.e-12))
+
+    opt = minimize(lambda x: -quality(x).min(), np.zeros(dimensions), method='Powell',
+                   bounds=bounds, options=dict(maxiter=6,xtol=1.e-4))
+    if acceptable(opt.x):
+        return opt.x
+
+    # A maximin move can reduce a different, already marginal tetrahedron.
+    # Include the floor during the search. A neighbour may stay exactly
+    # on its original floor, especially with a tangential displacement.
+    def margins(z):
+        trial = quality(z[:-1])
+        return np.concatenate((trial-floor, trial-z[-1]))
+
+    result = minimize(lambda z: -z[-1], np.r_[np.zeros(dimensions),worst], method='SLSQP',
+                      bounds=[*bounds,(worst,target)], constraints=dict(type='ineq',fun=margins),
+                      options=dict(maxiter=24,ftol=1.e-11))
+    delta = result.x[:-1]
+    # Always verify actual geometry, including for a solver that reports
+    # success at a slightly infeasible point. Try shorter steps on the same ray.
+    if np.isfinite(delta).all():
+        for fraction in (1., .999999, .95, .75, .5, .25):
+            if acceptable(fraction*delta):
+                return fraction*delta
+    return None
+
+
 def improve_core(model, cap_normals, physical, *, target=.16, max_moves=250):
     """Slide free cap nodes in-plane or interior nodes in 3D. Only accept local improvements."""
     mesh = model.mesh
@@ -98,21 +136,19 @@ def improve_core(model, cap_normals, physical, *, target=.16, max_moves=250):
                     faces = xyz[triangles]
                     initial_area = _signed_area(faces, planes[node])
 
-                def cost(x):
+                def quality(x):
                     candidate = origin + (x @ basis)*scale
                     if node in planes:
                         faces[triangles==node] = candidate
                         if not np.all(_signed_area(faces, planes[node])*initial_area > 0):
-                            return 1.
+                            return np.zeros(len(ring))
                     patch[replace] = candidate
-                    return -float(volume_ratio(patch).min())
+                    return volume_ratio(patch)
 
-                opt = minimize(cost, np.zeros(len(basis)), method='Powell',
-                               bounds=[(-.32,.32)]*len(basis), options=dict(maxiter=6,xtol=1.e-4))
-                if (-cost(opt.x) > scores[ring].min()+1.e-6
-                        and np.all(volume_ratio(patch) >= np.minimum(scores[ring],target)-1.e-12)):
+                move = _safe_move(quality, scores[ring], target, len(basis))
+                if move is not None:
+                    scores[ring] = quality(move)
                     xyz[node] = patch[replace][0]
-                    scores[ring] = volume_ratio(patch)
                     mesh.setNode(int(node), xyz[node], [])
                     moves += 1
                     changed = True

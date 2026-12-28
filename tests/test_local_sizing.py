@@ -2,12 +2,13 @@
 from copy import deepcopy
 from pathlib import Path
 from unittest import TestCase
+from unittest.mock import patch
 
 import numpy as np
 
 from omp_platform.meshing.gmsh_volume import transition_width, _FACES
-from omp_platform.meshing.tetra_cavity import _shell, _valid, repair
-from omp_platform.meshing.tetra_quality import _constraints, volume_ratio
+from omp_platform.meshing.tetra_cavity import _insert, _shell, _valid, repair, search_target
+from omp_platform.meshing.tetra_quality import _constraints, _safe_move, volume_ratio
 from omp_platform.post.local_sizing import (
     _Topology, _compare, _fingerprint, _measure, _partition, assess_pair,
 )
@@ -21,6 +22,71 @@ def bipyramid(n):
 
 
 class CoreRepair(TestCase):
+    def test_constrained_move_recovers_improvement_after_unbounded_maximin_harms_neighbour(self):
+        # Moving straight along x improves the minimum but degrades cell 2.
+        # Combining x and y admits a safe improvement instead.
+        def quality(delta):
+            x,y = delta
+            return np.array([.06+x, .14-x+.2*y, .24-y])
+        base = quality((0,0))
+        delta = _safe_move(quality,base,.16,2)
+        self.assertIsNotNone(delta)
+        self.assertGreater(quality(delta)[0],.072)
+        self.assertTrue(np.all(quality(delta) >= np.minimum(base,.16)-1.e-12))
+        self.assertEqual(quality((0,0))[1],.14)
+
+    def test_unchanged_weak_neighbour_can_stay_on_its_exact_floor(self):
+        def quality(delta):
+            return np.array([.05+.5*delta[0],.19-.3*delta[0],.15])
+        move = _safe_move(quality,quality([0.]),.16,2)
+        self.assertIsNotNone(move)
+        self.assertAlmostEqual(move[0],.1,places=5)
+        self.assertGreaterEqual(quality(move)[1],.16-1.e-12)
+        self.assertEqual(quality(move)[2],.15)
+
+    def test_impossible_move_cannot_trade_one_weak_cell_for_another(self):
+        def quality(delta):
+            return np.array([.05+delta[0], .14-delta[0]])
+        self.assertIsNone(_safe_move(quality,quality([0.]),.16,2))
+        self.assertIsNone(_safe_move(lambda x: np.zeros(2),quality([0.]),.16,3))
+
+    def test_interior_translation_keeps_faces_and_increases_minimum(self):
+        xyz, cells = bipyramid(4)
+        a = xyz[cells[0]]
+        p = a.mean(axis=0)
+        p += .9*(a[0]-p)
+        patch = np.repeat(a[None,:,:],4,axis=0)
+        def quality(delta):
+            patch[np.arange(4),np.arange(4)] = p + delta
+            return volume_ratio(patch)
+        base = quality(np.zeros(3))
+        proposal = _safe_move(quality,base,.16,3)
+        self.assertIsNotNone(proposal)
+        self.assertTrue(np.all(quality(proposal) >= np.minimum(base,.16)-1.e-12))
+        self.assertGreater(quality(proposal).min(),base.min()+1.e-6)
+
+    def test_network_inventory_checks_each_zone_bounds_volume_and_partitions(self):
+        from omp_platform.meshing.network_exterior import check_inventory
+        xyz = np.array([[0.,0.,0.],[1.,1.,1.]])
+        grid = dict(geometry=dict(ports=dict(inlet=dict(kind="velocity-inlet"))),
+                    cell_count=3,tets=2,prisms=1)
+        groups = dict(walls=[1,2,3,4,5,6,7],inlet=[8,9])
+        def row(kind,n):
+            return dict(kind=kind,count=n,partitions=[1,n-1])
+        inventory = dict(cells=dict(passage=row("fluid",3)),bounds_m=xyz.tolist(),total_volume_m3=.9,
+                         faces=dict(walls=row("wall",7),inlet=row("velocity-inlet",2),interior=row("interior",2)))
+        check_inventory(inventory,2,xyz,groups,grid,.9)
+        for edit in (lambda d:d.update(bounds_m=[0,1]),lambda d:d.update(total_volume_m3=1.),
+                     lambda d:d["cells"]["passage"].update(partitions=[0,3]),
+                     lambda d:d["faces"]["walls"].update(kind="pressure-outlet"),
+                     lambda d:d["faces"]["interior"].update(count=4,partitions=[1,3])):
+            altered = deepcopy(inventory)
+            edit(altered)
+            with self.assertRaises(ValueError):
+                check_inventory(altered,2,xyz,groups,grid,.9)
+        with self.assertRaises(ValueError):
+            check_inventory(inventory,True,xyz,groups,grid,.9)
+
     def test_closed_edge_swaps_keep_oriented_boundary_and_open_edges_are_untouched(self):
         for n in (3,4):
             xyz, cells = bipyramid(n)
@@ -40,6 +106,54 @@ class CoreRepair(TestCase):
         xyz, cells = bipyramid(3)
         for initial, budget in ((cells[:2],1),(cells,0)):
             self.assertTrue(np.array_equal(repair(xyz,initial,.16,budget)[1],initial))
+
+    def test_exported_ratio_controls_even_if_in_memory_value_was_above_limit(self):
+        from omp_platform.meshing.network_exterior import _core_minimum
+        xyz = np.vstack([np.zeros(3),np.eye(3)])
+        cells = np.array([[0,1,2,3]])
+        grid = dict(tets=1,core_quality=dict(target=.16,min_after=.1600000000000001,below_target_after=0))
+        with patch("omp_platform.meshing.gmsh_regional._equivolume_ratio",
+                   return_value=np.array([np.nextafter(.16,0.)])):
+            with self.assertRaisesRegex(ValueError,"unresolved_core_quality"):
+                _core_minimum(xyz,cells,grid)
+        grid["core_repair"] = dict(grid["core_quality"],min_after=volume_ratio(xyz[cells])[0])
+        self.assertGreater(_core_minimum(xyz,cells,grid),.16)
+        grid["core_repair"]["below_target_after"] = False
+        with self.assertRaisesRegex(ValueError,"unresolved_core_quality"):
+            _core_minimum(xyz,cells,grid)
+
+    def test_cavity_expands_at_most_three_times_and_never_past_128_cells(self):
+        # Exercise the expansion policy separately from orientation and
+        # volume checks, which are covered on the physical cavities below.
+        vertices,cells = bipyramid(5)
+        cells = np.tile(cells,(27,1))
+        def attempt(initial,needed):
+            ring = set(range(initial))
+            visited = []
+            def shell(subset):
+                visited.append(len(subset))
+                return {(1,2,3):(1,2,3)}
+            def scores(points):
+                return np.array([.2 if visited[-1] >= needed else .05])
+            def neighbours(face):
+                return {visited[-1]}
+            with patch("omp_platform.meshing.tetra_cavity._shell",side_effect=shell), \
+                 patch("omp_platform.meshing.tetra_cavity.volume_ratio",side_effect=scores), \
+                 patch("omp_platform.meshing.tetra_cavity.minimize") as solver:
+                solver.return_value.success = False
+                result = _insert(vertices,cells,ring,(0,1),neighbours,.16)
+            return visited,result
+        seen,solved = attempt(125,128)
+        self.assertEqual(seen,[125,126,127,128])
+        self.assertEqual(len(solved[0]),128)
+        self.assertEqual(attempt(1,5),([1,2,3,4],None))
+        self.assertEqual(attempt(127,129),([127,128],None))
+
+    def test_export_margin_does_not_redefine_quality_target(self):
+        record = dict(target=.16,min_after=.16000000000000004,below_target_after=0)
+        self.assertLess(record["min_after"],search_target(record))
+        self.assertEqual(record["target"],.16)
+        self.assertLessEqual(search_target(record),.160000002)
 
     def test_one_interior_point_requires_growth_budget_and_preserves_shell(self):
         xyz, cells = bipyramid(5)

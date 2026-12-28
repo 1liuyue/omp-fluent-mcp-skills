@@ -1,7 +1,6 @@
 """Paired local-sizing screen on the exported SI mesh, independent of Gmsh numbering."""
 from __future__ import annotations
 
-from collections import defaultdict
 from itertools import combinations
 import hashlib
 import json
@@ -12,8 +11,8 @@ import numpy as np
 
 from ..meshing.gmsh_volume import transition_width
 from ..meshing.gmsh_regional import _equivolume_ratio
-from ..meshing.network_exterior import measure_exterior, read_single_region
-from ..meshing.prism_columns import PrismColumns
+from ..meshing.network_exterior import check_partitions as _partition, measure_exterior, read_single_region
+from ..meshing.network_exterior import NetworkTopology as _Topology
 from ..project.manager import verify_live_project
 from ..security import resolve_confined_path
 from ..store import RunStore, sha256_file
@@ -24,52 +23,6 @@ from ..verdicts import Verdict
 from .internal_reference import committed
 from .local_geometry import branch_masks, passage
 from .network_grid import _check_native
-
-
-class _Topology(PrismColumns):
-    def __init__(self, types):
-        super().__init__(types)
-        self.triangles = np.zeros((len(types)+1, 4, 3), dtype=np.int64)
-        self.interfaces = []
-        self.prism_faces = defaultdict(list)
-        self.interior = 0
-
-    def face(self, kind, nodes, owner, other):
-        super().face(kind, nodes, owner, other)
-        if kind == 2:
-            self.interior += 1
-            if not self.prisms[owner] and not self.prisms[other]:
-                self.interfaces.append((owner, other))
-        if self.prisms[owner] or self.prisms[other]:
-            self.prism_faces[len(nodes)].append(nodes)
-
-    def _add(self, cell, other, nodes):
-        super()._add(cell, other, nodes)
-        if not self.prisms[cell]:
-            slot = self.counts[cell]
-            if slot >= 4:
-                raise ValueError("extra_tetrahedron_face")
-            self.triangles[cell, slot] = nodes
-            self.counts[cell] += 1
-
-    def core(self, xyz):
-        ids = np.flatnonzero(~self.prisms[1:]) + 1
-        faces = self.triangles[ids] - 1
-        # Each node must appear three times and each face must omit a different vertex.
-        rows = np.sort(faces.reshape(-1, 12), axis=1).reshape(-1, 4, 3)
-        vertices = rows[:, :, 0]
-        missing = vertices.sum(axis=1)[:, None] - faces.sum(axis=2)
-        if (not len(ids) or np.any(faces < 0) or not np.all(rows == vertices[:, :, None])
-                or np.any(np.diff(vertices, axis=1) <= 0) or not np.array_equal(np.sort(missing), vertices)
-                or np.any(missing[:, :, None] == faces)):
-            raise ValueError("incomplete_tetrahedron")
-        a, b, c = np.moveaxis(xyz[faces], 2, 0)
-        det = np.einsum("ijk,ijk->ij", np.cross(b-a, c-a), xyz[missing]-a)
-        if not np.all(np.isfinite(det) & (det > 0)):
-            raise ValueError("inverted_tetrahedron_face")
-        cells = np.column_stack((faces[:, 0], missing[:, 0]))
-        pairs = np.searchsorted(ids, np.asarray(self.interfaces, dtype=int).reshape(-1, 2))
-        return cells, pairs
 
 
 def _fingerprint(points, rings):
@@ -129,19 +82,6 @@ def _measure(xyz, cells, pairs, ball, axis, width, multiple, branches=None):
                            edge_median_m=float(np.median(segment)), min_volume_ratio=float(ratios[mask].min()))
     return dict(regions=report, minimum_volume_ratio=float(ratios.min()),
                 max_transition_neighbour_rms_edge_ratio=float((jump.max(axis=1)/jump.min(axis=1)).max()))
-
-
-def _partition(rows, expected, cores):
-    if rows.keys() != expected.keys():
-        raise ValueError("unmatched_zones")
-    for name, (kind, count) in expected.items():
-        row = rows[name]
-        parts = row["partitions"]
-        if (row["kind"] != kind or type(row["count"]) is not int or row["count"] != count
-                or not isinstance(parts, list) or len(parts) != cores
-                or (kind == "fluid" and 0 in parts)
-                or any(type(n) is not int or n < 0 for n in parts) or sum(parts) != count):
-            raise ValueError("inconsistent_native_partition")
 
 
 def _mesh(path, params, grid, native, screen, ball, geometry, width):

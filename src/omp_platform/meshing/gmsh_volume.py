@@ -389,12 +389,17 @@ def generate_volume(params, path: Path):
         limit = max(250, counts[4] // 200)
         movable = cap_normals if cfg.get('normal_offsets') else {}
         checks['core_quality'] = improve_core(m, movable, physical, max_moves=limit)
-        if not movable and checks['core_quality']['below_target_after']:
-            from omp_platform.meshing.tetra_cavity import repair_mesh
+        from omp_platform.meshing.tetra_cavity import repair_mesh, search_target
+        if checks['core_quality']['min_after'] < search_target(checks['core_quality']):
             changes = repair_mesh(m.mesh, core, checks['core_quality'], limit)
             checks['core_repair'] = changes
+            previous = {int(k): conn for k, conn in zip(elements[0],elements[2],strict=True) if k != 4}
             elements = m.mesh.getElements(3)
             counts[4] += changes['cell_delta']
+            actual = {int(k):len(ids) for k,ids in zip(*elements[:2],strict=True)}
+            if (actual != counts or any(not np.array_equal(previous[int(k)],conn)
+                                        for k,conn in zip(elements[0],elements[2],strict=True) if k != 4)):
+                raise ValueError('repaired_cell_count_or_prism_mismatch')
             if sum(counts.values()) > 8 * cfg['max_cells']:
                 raise ValueError('repaired_intermediate_mesh_limit')
         result = _write_volume(m, params, path, physical, elements)

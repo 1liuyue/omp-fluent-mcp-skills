@@ -52,7 +52,7 @@ def frozen_sst_mesh(run, native):
     return run, anchor, mesh, grid, digest, check, settings
 
 
-def _network_level(run, native):
+def _network_level(run, native, *, require_core=False):
     run, anchor, mesh, grid, digest, check, settings = frozen_sst_mesh(run, native)
     src = anchor["spec"]["source"]
     geometry = grid["geometry"]
@@ -63,7 +63,8 @@ def _network_level(run, native):
                        for i, offset in enumerate(offsets, 1))
             or grid["rim_counts"] != dict.fromkeys(geometry["ports"], cfg["rim_segments"])):
         raise ValueError("inconsistent_prism_or_rim_record")
-    exterior = audit_network_exterior(mesh, grid)
+    exterior = audit_network_exterior(mesh, grid, native=check,
+                                      require_core=require_core or "search_target" in grid.get("core_repair",{}))
     return (settings, geometry), dict(
         run_id=run.name, mesh_sha256=src["sha256"], native_sha256=digest,
         snapshot_sha256=anchor["snapshot_file_sha256"], quality=check["metrics"],

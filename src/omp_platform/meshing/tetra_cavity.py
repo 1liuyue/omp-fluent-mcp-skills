@@ -74,7 +74,9 @@ def _fan(xyz, faces, point):
 def _insert(xyz, cells, star, edge, neighbours, target):
     origin = xyz[list(edge)].mean(axis=0)
     scale = np.linalg.norm(xyz[edge[1]] - xyz[edge[0]])
-    for depth in range(3):
+    # Preserve the two-expansion candidate. A third shell can free
+    # an insertion point that the original narrow star could not fit.
+    for depth in range(4):
         shell = _shell(cells[sorted(star)])
         faces = np.asarray(list(shell.values()))
         scores = volume_ratio(_fan(xyz, faces, origin))
@@ -83,13 +85,15 @@ def _insert(xyz, cells, star, edge, neighbours, target):
         grow = set()
         for face in faces[scores < target]:
             grow.update(neighbours(face) - star)
-        if depth == 2 or not grow or len(star | grow) > 128:
+        can_grow = depth < 3 and bool(grow) and len(star | grow) <= 128
+        if depth >= 2 or not can_grow:
             def cost(delta):
                 return -volume_ratio(_fan(xyz, faces, origin + scale*delta)).min()
             opt = minimize(cost, np.zeros(3), method="Powell", bounds=[(-.3,.3)]*3,
                            options=dict(maxiter=6, xtol=1.e-4))
             if opt.success and -opt.fun >= target:
                 return star, faces, origin + scale*opt.x
+        if not can_grow:
             break
         star = star | grow
     return None
@@ -163,6 +167,11 @@ def repair(xyz, cells, target, limit):
     return xyz, cells, dict(swaps=swaps, inserted=additions)
 
 
+def search_target(quality):
+    """Protect strict downstream thresholds against the ASCII coordinate round trip."""
+    return quality["target"] + 1.e-9
+
+
 def repair_mesh(mesh, core, quality, limit):
     """Rebuild only the pure tetrahedral region and verify Gmsh readback."""
     tags, points, _ = mesh.getNodes()
@@ -173,7 +182,8 @@ def repair_mesh(mesh, core, quality, limit):
     if set(types) != {4} or not np.array_equal(nodes, mesh.getElementsByType(4)[1]):
         raise ValueError("expected_single_tetrahedral_core")
     target = quality["target"]
-    updated, cells, report = repair(xyz, nodes.reshape(-1, 4), target, limit)
+    threshold = search_target(quality)
+    updated, cells, report = repair(xyz, nodes.reshape(-1, 4), threshold, limit)
     if report["swaps"] or report["inserted"]:
         mesh.removeElements(3, core)
         if len(updated) > len(xyz):
@@ -186,5 +196,5 @@ def repair_mesh(mesh, core, quality, limit):
             raise ValueError("cavity_readback_mismatch")
     from .gmsh_regional import _equivolume_ratio
     scores = _equivolume_ratio(updated[cells])
-    return dict(**report, cell_delta=len(cells)-len(nodes)//4, min_after=float(scores.min()),
+    return dict(**report, search_target=threshold, cell_delta=len(cells)-len(nodes)//4, min_after=float(scores.min()),
                 below_target_after=int((scores < target).sum()), target=target)
