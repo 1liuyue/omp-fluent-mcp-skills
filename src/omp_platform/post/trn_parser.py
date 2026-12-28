@@ -227,13 +227,17 @@ _TIME_STEP_ONLY_RE = re.compile(r"^\s*(?:Updating solution at time level|Time st
 _CONVERGED_ITER_RE = re.compile(r"^\s*!\s*(\d+)\s+solution is converged", re.IGNORECASE)
 
 
-def parse_transient_trn(trn_path: str | Path, *, max_iter_per_step: int | None = None) -> dict[str, Any]:
+def parse_transient_trn(
+    trn_path: str | Path, *, max_iter_per_step: int | None = None,
+    previous_residuals: dict[str, Any] | None = None,
+) -> dict[str, Any]:
     """Dedicated parser for Fluent `dual_time_iterate` transcripts.
 
     Extracts per-time-step physical flow time (`Flow time = ...`), time-step index,
     inner iteration count, inner-iteration convergence flag, final residuals per step,
     and fatal/divergence/non-finite/pathology signals without assuming steady-state
-    monotonic remaining-iteration counters.
+    monotonic remaining-iteration counters. Supply the preceding batch's verified
+    terminal row within a stage to check the first echo and iteration number.
     """
     path = Path(trn_path).resolve()
     if not path.is_file():
@@ -404,14 +408,15 @@ def parse_transient_trn(trn_path: str | Path, *, max_iter_per_step: int | None =
                             start = cur_step is None or not cur_step["inner_iterations"] or (
                                 time_at_end and cur_step["flow_time_s"] is not None
                             )
-                            duplicate = last_coupled_residuals and iter_no == last_coupled_residuals["iter"]
+                            previous = last_coupled_residuals or previous_residuals
+                            duplicate = previous is not None and iter_no == previous["iter"]
                             full_budget = (
                                 max_iter_per_step is not None and toks[-1].isdigit()
                                 and int(toks[-1]) == max_iter_per_step
                             )
                             if start and (full_budget or (max_iter_per_step is None and duplicate)):
-                                if pending_echo is not None or (last_coupled_residuals is not None and (
-                                        not duplicate or vals != last_coupled_residuals["values"])):
+                                if pending_echo is not None or (previous is not None and (
+                                        not duplicate or vals != previous["values"])):
                                     evidence_errors.add("inconsistent_iteration_echo")
                                 pending_echo = iter_no
                                 repeated_rows += 1
@@ -422,7 +427,10 @@ def parse_transient_trn(trn_path: str | Path, *, max_iter_per_step: int | None =
                                 done = 0 if start else cur_step["inner_iterations"]
                                 if done >= max_iter_per_step or int(toks[-1]) != max_iter_per_step - done - 1:
                                     evidence_errors.add("iteration_budget_mismatch")
-                                prior = pending_echo if start else cur_step["last_iter"]
+                            # A transcript can omit the echo. The iteration counter
+                            # still advances from the last real row across steps and batches.
+                            if max_iter_per_step is not None or previous_residuals is not None:
+                                prior = previous["iter"] if previous is not None else pending_echo
                                 if prior is not None and iter_no != prior + 1:
                                     evidence_errors.add("iteration_sequence_mismatch")
                             pending_echo = None

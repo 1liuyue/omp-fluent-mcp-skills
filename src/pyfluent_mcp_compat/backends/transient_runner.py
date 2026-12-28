@@ -199,7 +199,9 @@ def run_transient_stage(
                     raise ValueError("Solver produced no transient solution data")
             elapsed_s = time.monotonic() - start_mono
 
-            parsed = parse_transient_trn(transcript, max_iter_per_step=max_iter_per_step)
+            parsed = parse_transient_trn(
+                transcript, max_iter_per_step=max_iter_per_step, previous_residuals=last_residuals,
+            )
             if parsed["fatal_signals"]:
                 if "negative_cell_volume" in parsed["fatal_signals"]:
                     raise ValueError("negative_cell_volume")

@@ -159,6 +159,7 @@ class _FakeSession:
         self._dt = 0.001
         self._transcript_path: Path | None = None
         self._step_counter = 0
+        self._iteration_counter = 0
 
         po = type(
             "PO",
@@ -185,8 +186,9 @@ class _FakeSession:
                 self._flow_time += dt
                 lines.append(f"Flow time = {self._flow_time:.8e}s, time step = {self._step_counter}\n")
                 for inner in range(1, min(4, max_iter_per_step) + 1):
-                    lines.append(f"  {self._step_counter * 10 + inner}  1.0e-05  2.0e-06  3.0e-06  1.0e-07  0:00:01  {max_iter_per_step - inner}\n")
-                lines.append(f"! {self._step_counter * 10 + min(4, max_iter_per_step)} solution is converged\n")
+                    self._iteration_counter += 1
+                    lines.append(f"  {self._iteration_counter}  1.0e-05  2.0e-06  3.0e-06  1.0e-07  0:00:01  {max_iter_per_step - inner}\n")
+                lines.append(f"! {self._iteration_counter} solution is converged\n")
             if self._transcript_path is not None:
                 self._transcript_path.write_text("".join(lines), encoding="utf-8")
 

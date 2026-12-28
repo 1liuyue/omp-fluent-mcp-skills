@@ -430,11 +430,16 @@ def _check_warnings(expected, recorded):
         raise ValueError('transcript_warning_mismatch')
 
 
-def _replay_transient_batch(transcript, row, cfg, limits=None, previous_step=None, *, rejected=None, warnings=None):
+def _replay_transient_batch(transcript, row, cfg, limits=None, previous_step=None, *,
+                            previous_residuals=None, rejected=None, warnings=None):
     from ..convergence.criteria import validate_step_residuals
-    parsed = parse_transient_trn(transcript, max_iter_per_step=cfg['max_iter_per_step'])
+    parsed = parse_transient_trn(transcript, max_iter_per_step=cfg['max_iter_per_step'],
+                                 previous_residuals=previous_residuals)
     if parsed['iteration_evidence_errors']:
         raise ValueError('invalid_transient_iteration_evidence:' + parsed['iteration_evidence_errors'][0])
+    if 'repeated_initial_rows' in row and (type(row['repeated_initial_rows']) is not int
+                                           or row['repeated_initial_rows'] != parsed['repeated_initial_rows']):
+        raise ValueError('transient_iteration_echo_count_mismatch')
     if warnings is not None and parsed['pathology_warnings']:
         warnings.append(parsed['pathology_warnings'])
     if rejected is not None:
@@ -590,6 +595,7 @@ def evidence_check(store, spec):
                     raise ValueError('transient_history_rows_mismatch')
                 elapsed_steps = 0
                 previous_step = None
+                previous_residuals = None
                 rejected = []
                 warnings = []
                 for batch_number, row in enumerate(batches, 1):
@@ -610,7 +616,8 @@ def evidence_check(store, spec):
                         raise ValueError('transient_batch_transcript_mismatch')
                     previous_step = _replay_transient_batch(
                         transcript, row, cfg, spec['solution']['residual_criteria'], previous_step,
-                        rejected=rejected, warnings=warnings)
+                        previous_residuals=previous_residuals, rejected=rejected, warnings=warnings)
+                    previous_residuals = row['last_residuals']
                 _check_warnings(warnings, stage.get('pathology'))
                 if (stage['completed'] != sum(b['inner_iterations'] for b in batches)
                         or stage['last'] != batches[-1]['last_residuals']
