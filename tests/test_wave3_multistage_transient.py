@@ -631,6 +631,18 @@ class TestWave3MultistageTransient(unittest.TestCase):
                     run_transient_stage(_FakeBackend(), truncated, one, settings, 0, guard, {}, [], run_dir=incomplete)
                 self.assertFalse((incomplete / "solve/time_history.jsonl").exists())
 
+                def close_missing_iterations():
+                    path = truncated._transcript_path
+                    close_truncated()
+                    with path.open("a", encoding="utf-8") as stream:
+                        stream.write("! 1 solution is converged\nFlow time = 0.02s, time step = 2\n")
+
+                truncated.settings.file.stop_transcript = close_missing_iterations
+                missing = tmp_path / "missing-iterations"
+                with self.assertRaisesRegex(ValueError, "invalid_transient_iteration_evidence:iteration_budget"):
+                    run_transient_stage(_FakeBackend(), truncated, one, settings, 0, guard, {}, [], run_dir=missing)
+                self.assertFalse((missing / "solve/time_history.jsonl").exists())
+
     def test_transient_conservation_audit_honest_unknown_and_closure(self) -> None:
         spec, _ = normalize_project(_base_v2_nozzle_spec())
         fluxes = {

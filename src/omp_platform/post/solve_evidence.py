@@ -433,6 +433,8 @@ def _check_warnings(expected, recorded):
 def _replay_transient_batch(transcript, row, cfg, limits=None, previous_step=None, *, rejected=None, warnings=None):
     from ..convergence.criteria import validate_step_residuals
     parsed = parse_transient_trn(transcript, max_iter_per_step=cfg['max_iter_per_step'])
+    if parsed['iteration_evidence_errors']:
+        raise ValueError('invalid_transient_iteration_evidence:' + parsed['iteration_evidence_errors'][0])
     if warnings is not None and parsed['pathology_warnings']:
         warnings.append(parsed['pathology_warnings'])
     if rejected is not None:

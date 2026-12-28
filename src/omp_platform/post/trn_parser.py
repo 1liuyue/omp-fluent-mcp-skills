@@ -292,6 +292,8 @@ def parse_transient_trn(trn_path: str | Path, *, max_iter_per_step: int | None =
     time_at_end = False
     repeated_rows = 0
     marker_iter: int | None = None
+    pending_echo: int | None = None
+    evidence_errors: set[str] = set()
     with path.open("rb") as fh:
         for raw_bytes in fh:
             line = _decode_trn_line(raw_bytes).rstrip("\r\n")
@@ -318,6 +320,9 @@ def parse_transient_trn(trn_path: str | Path, *, max_iter_per_step: int | None =
 
             m_ft = _FLOW_TIME_RE.search(line)
             if m_ft:
+                if pending_echo is not None:
+                    evidence_errors.add("echo_without_new_iteration")
+                    pending_echo = None
                 marker_iter = None
                 ft = float(m_ft.group(1))
                 st_no = int(m_ft.group(2)) if m_ft.group(2) else None
@@ -335,6 +340,9 @@ def parse_transient_trn(trn_path: str | Path, *, max_iter_per_step: int | None =
 
             m_ts = _TIME_STEP_ONLY_RE.match(line)
             if m_ts:
+                if pending_echo is not None:
+                    evidence_errors.add("echo_without_new_iteration")
+                    pending_echo = None
                 marker_iter = None
                 st_no = int(m_ts.group(1))
                 _start_new_step(step_idx=st_no, flow_time_s=None)
@@ -351,11 +359,23 @@ def parse_transient_trn(trn_path: str | Path, *, max_iter_per_step: int | None =
             mh = _HEADER_RE.match(line)
             if mh:
                 current_cols = mh.group(1).split()
+                if len(set(current_cols)) != len(current_cols):
+                    evidence_errors.add("duplicate_residual_column")
                 continue
 
             if current_cols:
                 toks = line.strip().split()
-                if len(toks) >= len(current_cols) + 1 and toks[0].isdigit():
+                timer = len(toks) >= 2 and re.fullmatch(r"\d+:\d+:\d+", toks[-2])
+                if toks and (toks[0].isdigit() or timer and toks[-1].isdigit()):
+                    # SP0 also emits a countdown between physical steps.
+                    if re.fullmatch(r"\d+ more time steps?\.?", line.strip(), re.IGNORECASE):
+                        continue
+                    if (not toks[0].isdigit() or len(toks) < len(current_cols) + 1
+                            or max_iter_per_step is not None and (
+                                len(toks) != len(current_cols) + 3 or not toks[-1].isdigit() or not timer)):
+                        evidence_errors.add("incomplete_iteration_row")
+                        marker_iter = None
+                        continue
                     row_tokens = toks[1 : 1 + len(current_cols)]
                     if all(_NUM_RE.match(t) or _NON_FINITE_RE.match(t) for t in row_tokens):
                         iter_no = int(toks[0])
@@ -389,10 +409,23 @@ def parse_transient_trn(trn_path: str | Path, *, max_iter_per_step: int | None =
                                 max_iter_per_step is not None and toks[-1].isdigit()
                                 and int(toks[-1]) == max_iter_per_step
                             )
-                            if start and ((duplicate and vals == last_coupled_residuals["values"])
-                                          or (last_coupled_residuals is None and full_budget)):
+                            if start and (full_budget or (max_iter_per_step is None and duplicate)):
+                                if pending_echo is not None or (last_coupled_residuals is not None and (
+                                        not duplicate or vals != last_coupled_residuals["values"])):
+                                    evidence_errors.add("inconsistent_iteration_echo")
+                                pending_echo = iter_no
                                 repeated_rows += 1
                                 continue
+                            # In a monitored run each real iteration consumes one unit of
+                            # the per-step budget. Missing report rows cannot count as a fast stop.
+                            if max_iter_per_step is not None:
+                                done = 0 if start else cur_step["inner_iterations"]
+                                if done >= max_iter_per_step or int(toks[-1]) != max_iter_per_step - done - 1:
+                                    evidence_errors.add("iteration_budget_mismatch")
+                                prior = pending_echo if start else cur_step["last_iter"]
+                                if prior is not None and iter_no != prior + 1:
+                                    evidence_errors.add("iteration_sequence_mismatch")
+                            pending_echo = None
                             residual_row_count += 1
                             record = {"iter": iter_no, "columns": list(current_cols), "values": vals}
                             last_coupled_residuals = record
@@ -405,7 +438,12 @@ def parse_transient_trn(trn_path: str | Path, *, max_iter_per_step: int | None =
                             marker_iter = iter_no
                             st["last_iter"] = iter_no
                             st["last_residuals"] = vals
+                    else:
+                        marker_iter = None
+                        evidence_errors.add("invalid_residual_row")
 
+    if pending_echo is not None:
+        evidence_errors.add("echo_without_new_iteration")
     # Drop any trailing placeholder step that recorded neither iterations nor flow_time
     steps = [s for s in steps if s["inner_iterations"] > 0 or s["flow_time_s"] is not None]
     flow_times = [s["flow_time_s"] for s in steps if s["flow_time_s"] is not None]
@@ -422,7 +460,10 @@ def parse_transient_trn(trn_path: str | Path, *, max_iter_per_step: int | None =
         "flow_time_start_s": flow_times[0] if flow_times else None,
         "flow_time_end_s": flow_times[-1] if flow_times else None,
         "steps": steps,
-        "all_steps_converged": bool(steps) and not unconverged_steps,
+        "iteration_evidence_errors": sorted(evidence_errors),
+        "all_steps_converged": bool(steps) and not (
+            unconverged_steps or evidence_errors or divergence_flags or fatal_signals or non_finite_row_count
+        ),
         "unconverged_steps": unconverged_steps,
         "last_coupled_residuals": last_coupled_residuals,
         "divergence_flags": divergence_flags,

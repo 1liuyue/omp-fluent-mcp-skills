@@ -252,6 +252,51 @@ class TransientVerification(unittest.TestCase):
                             limits={"continuity": 1e-5, "energy": 1e-6},
                         )
 
+    def test_damaged_rows_cannot_certify_an_early_inner_stop(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp)/"bad.trn"
+            head = "iter continuity energy time/iter\n"
+            row = " 18 1e-5 1e-5 0:00:01 1\n! 18 solution is converged\n"
+            echo = " 17 1e-5 1e-5 0:00:01 2\n"
+            end = "Flow time = 0.01s, time step = 1\n"
+            for bad, reason in (
+                (row+" 19 1e-5 BAD 0:00:01 0\n", "invalid_residual_row"),
+                (row+" 19 1e-5\n", "incomplete_iteration_row"),
+                (row+" ??? 1e-5 1e-5 0:00:01 0\n", "incomplete_iteration_row"),
+                (row.replace("01 1", "01 0"), "iteration_budget_mismatch"),
+                (row+" 19 1e-5 1e-5 0:00:01 1\n! 19 solution is converged\n", "iteration_budget_mismatch"),
+                (row+" 21 1e-5 1e-5 0:00:01 0\n! 21 solution is converged\n", "iteration_sequence_mismatch"),
+                (echo.replace("17", "15")+row, "iteration_sequence_mismatch"),
+                (echo+echo+row, "inconsistent_iteration_echo"),
+                (echo, "echo_without_new_iteration"),
+                (head.replace("energy", "continuity")+row, "duplicate_residual_column"),
+            ):
+                path.write_text(head+bad+end)
+                parsed = parse_transient_trn(path, max_iter_per_step=2)
+                with self.subTest(reason=reason, bad=bad):
+                    self.assertIn(reason, parsed["iteration_evidence_errors"])
+                    self.assertFalse(parsed["all_steps_converged"])
+                    self.assertFalse(parsed["divergence_flags"])
+                    with self.assertRaisesRegex(ValueError, "invalid_transient_iteration_evidence"):
+                        _replay_transient_batch(path, {}, {"max_iter_per_step": 2}, rejected=[])
+
+    def test_sp0_echo_must_match_previous_row_and_countdown_is_not_an_iteration(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp)/"echo.trn"
+            first = ("iter continuity energy time/iter\n"
+                     " 18 1e-5 1e-5 0:00:01 1\n! 18 solution is converged\n"
+                     "Flow time = 0.01s, time step = 1\n1 more time step\n")
+            last = (" 19 1e-5 1e-5 0:00:01 1\n! 19 solution is converged\n"
+                    "Flow time = 0.02s, time step = 2\n")
+            for value in ("1e-5", "1e-3"):
+                path.write_text(first+f" 18 {value} 1e-5 0:00:01 2\n! 18 solution is converged\n"+last)
+                parsed = parse_transient_trn(path, max_iter_per_step=2)
+                self.assertEqual(parsed["all_steps_converged"], value == "1e-5")
+                self.assertEqual(parsed["residual_row_count"], 2)
+                self.assertEqual(parsed["repeated_initial_rows"], 1)
+                self.assertEqual(parsed["iteration_evidence_errors"],
+                                 [] if value == "1e-5" else ["inconsistent_iteration_echo"])
+
     def test_storage_cannot_be_inferred_from_boundary_flux(self):
         settings = {"regions": ["gas"], "physics": {"energy": True}}
         values = iter([2., 10., 3., 14., 5., 22.])
