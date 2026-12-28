@@ -17,7 +17,7 @@ import math
 from pathlib import Path
 from typing import Any, Protocol
 
-from ..jobs.supervision import SolveGuard
+from ..jobs.supervision import MemoryBudgetExceeded, SolveGuard
 from .segments import SegmentJournal, transaction_request
 from ..recovery import RecoveryStateMachine
 from ..security import resolve_confined_path
@@ -69,6 +69,12 @@ def compute_preview_sha256(payload: dict[str, Any]) -> str:
         separators=(",", ":"),
     )
     return hashlib.sha256(canonical.encode("utf-8")).hexdigest()
+
+
+def _failure_evidence(exc):
+    if isinstance(exc, MemoryBudgetExceeded):
+        return {"memory_budget": exc.memory_budget}
+    return {}
 
 
 class SagaExecutor:
@@ -159,7 +165,7 @@ class SagaExecutor:
             status = 'blocked'
             if journal.tx_id:
                 status = 'unknown-interrupted'
-                error = {'stage': 'segment', 'detail': str(exc)}
+                error = {'stage': 'segment', 'detail': str(exc), **_failure_evidence(exc)}
                 if journal.before and not isinstance(exc, SystemError):
                     try:
                         if self.backend.rollback(journal.before).get('verified') is True:
@@ -388,7 +394,8 @@ class SagaExecutor:
                     tx_id=tx_id,
                     status="rolled_back",
                     checkpoint_ref=checkpoint_ref,
-                    error={"stage": "apply_or_readback", "detail": f"{type(apply_exc).__name__}: {apply_exc}"},
+                    error={"stage": "apply_or_readback", "detail": f"{type(apply_exc).__name__}: {apply_exc}",
+                           **_failure_evidence(apply_exc)},
                 )
                 return {
                     "status": "rolled_back",
@@ -405,6 +412,7 @@ class SagaExecutor:
                         "stage": "rollback_unverified",
                         "apply_error": f"{type(apply_exc).__name__}: {apply_exc}",
                         "rollback_error": f"{type(rb_exc).__name__}: {rb_exc}",
+                        **_failure_evidence(apply_exc),
                     },
                 )
                 return {

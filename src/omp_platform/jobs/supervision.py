@@ -4,6 +4,7 @@ from __future__ import annotations
 import json
 import math
 import os
+from collections import deque
 from contextlib import contextmanager
 from pathlib import Path
 import shutil
@@ -146,7 +147,15 @@ def host_budget_advisory(root: str | Path, limits: dict, *, cell_count: int | No
     }
 
 
-def check_budget(root, limits, elapsed, *, admission=False, cell_count: int | None = None):
+class MemoryBudgetExceeded(RunStoreError):
+    """Preserve the RSS reading that tripped the limit and any recent samples."""
+
+    def __init__(self, message, limit_bytes, samples):
+        super().__init__(message)
+        self.memory_budget = dict(limit_bytes=limit_bytes, samples=list(samples))
+
+
+def check_budget(root, limits, elapsed, *, admission=False, cell_count: int | None = None, memory_history=None):
     if elapsed >= limits.get('max_wall_seconds', float('inf')):
         raise RunStoreError('wall_time_exhausted')
     free = shutil.disk_usage(root).free
@@ -161,10 +170,16 @@ def check_budget(root, limits, elapsed, *, admission=False, cell_count: int | No
             floor_gb = estimate_admission_ram_gb(limits, cell_count=cell_count)
             if floor_gb is not None and effective_avail < floor_gb * 1e9:
                 raise RunStoreError('insufficient_available_memory')
-        rss = worker_memory(root, psutil.Process())["rss_bytes"]
+        reading = dict(worker_memory(root, psutil.Process()), elapsed_s=elapsed)
+        if memory_history is not None:
+            memory_history.append(reading)
+        rss = reading["rss_bytes"]
         if rss > cap * 1e9:
             hint = ' (Fluent 24.2 SP0 baseline RSS is ~1.5-1.6 GB/core; consider max_ram_gb >= 3.0)' if 1.0 <= cap < 2.5 else ''
-            raise RunStoreError(f'memory_budget_exceeded: sampled_rss_bytes={rss}, limit_bytes={int(cap * 1e9)}{hint}')
+            limit = int(cap * 1e9)
+            raise MemoryBudgetExceeded(
+                f'memory_budget_exceeded: sampled_rss_bytes={rss}, limit_bytes={limit}{hint}',
+                limit, memory_history or [reading])
     return rss, free
 
 
@@ -226,6 +241,7 @@ class SolveGuard:
         self.started = time.monotonic()
         self.journal = None
         self.peak_rss = self.min_free = None
+        self._memory_history = deque(maxlen=4)
 
     def resources(self):
         return dict(elapsed_s=time.monotonic()-self.started, peak_sampled_rss_bytes=self.peak_rss,
@@ -255,7 +271,13 @@ class SolveGuard:
                 from ..tx.permissions import required_solve_actions
                 if not set(required_solve_actions(spec, delivery=bool(self.worker))).issubset(active['allow_actions']):
                     raise RunStoreError('permission_denied: required grant actions changed')
-            rss, free = check_budget(self.store.run_dir, self.limits, time.monotonic() - self.started)
+            try:
+                rss, free = check_budget(self.store.run_dir, self.limits, time.monotonic() - self.started,
+                                         memory_history=self._memory_history)
+            except MemoryBudgetExceeded as exc:
+                trigger = exc.memory_budget["samples"][-1]["rss_bytes"]
+                self.peak_rss = max(self.peak_rss or trigger, trigger)
+                raise
             if rss is not None:
                 self.peak_rss = max(self.peak_rss or rss, rss)
             self.min_free = min(free, self.min_free) if self.min_free is not None else free
