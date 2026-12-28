@@ -7,6 +7,7 @@ from omp_platform.project.disk_plan import plan_disk
 from omp_platform.security import resolve_confined_path
 from omp_platform.store import RunStore, sha256_file
 from omp_platform.studies.workflow import _snapshot, digest, match_seed, prepare
+from omp_platform.studies.workflow_timing import time_advisory
 from omp_platform.tx.permissions import required_solve_actions
 from omp_platform.verdicts import MECHANICAL_MAX_VERDICT, Verdict
 
@@ -118,6 +119,10 @@ def schedule(args):
     ref = resolve_confined_path(target,[root],must_exist=True)
     anchor = _snapshot(run)
     spec = anchor["spec"]
+    if stage == "transient":
+        index = group.clocks.index(run)
+        result["time_advisory"] = (time_advisory(group.clocks[index-1], spec) if index else
+                                   dict(status="unavailable", reason="first_time_level"))
     budget = host_budget_advisory(run,spec["resource_limits"],cell_count=spec["source"]["cell_count"])
     disk = plan_disk(run,ref)
     if disk["snapshot_sha256"] != group.sources[run]:
