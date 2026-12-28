@@ -1,12 +1,36 @@
 """Mesh intent, CAD correspondence and immutable, transaction-owned solver input."""
 import json
 import math
+import re
+
+import numpy as np
+
 from .methods import MESHING_METHODS
 from .quality import native_gate, native_mesh_check
 from ..verdicts import MECHANICAL_MAX_VERDICT, Verdict
 from ..geometry.features import inspect_fluid
 from ..security import resolve_confined_path
 from ..store import sha256_file
+
+
+def native_quality_readings(text, ranges):
+    """Cross-check rounded Fluent transcript readings against full-precision field ranges."""
+    metrics = {}
+    for label, key in [('Minimum Orthogonal Quality', 'min_orthogonal_quality'),
+                       ('Maximum Aspect Ratio', 'max_aspect_ratio')]:
+        match = re.search(label + r'\s*=\s*([\d.eE+-]+)', text)
+        if not match:
+            raise ValueError('missing_native_quality:' + key)
+        metrics[key] = float(match[1])
+    orthogonal = ranges['orthogonal-quality'][0]
+    aspect = ranges['aspect-ratio'][1]
+    if (not np.isclose(orthogonal, metrics['min_orthogonal_quality'], rtol=1.e-5)
+            or not np.isclose(aspect, metrics['max_aspect_ratio'], rtol=1.e-5)):
+        raise ValueError(f'inconsistent_quality_ranges:{ranges}')
+    low, high = ranges['cell-equiangle-skew']
+    if not 0 <= low <= high <= 1:
+        raise ValueError('invalid_native_skewness')
+    return dict(min_orthogonal_quality=orthogonal, max_aspect_ratio=aspect, max_skewness=high)
 
 
 def prior_budget_failure(store, snapshot_sha256, profile_sha256):
@@ -47,10 +71,18 @@ def sizing_advice(cad, recipe, kinds):
     return result
 
 
+def cad_selectors(recipe):
+    return {f'{role}:{i}': rule for role,rules in recipe['selectors'].items() for i,rule in enumerate(rules)}
+
+
 def cad_binding(path, spec, executable):
+    result = inspect_fluid(path, executable, cad_selectors(spec['mesh']))
+    return bind_step_features(result, spec)
+
+
+def bind_step_features(result, spec):
+    """Build the same CAD groups and layer clearances for live and replayed features."""
     recipe = spec['mesh']
-    selectors = {f'{role}:{i}': rule for role,rules in recipe['selectors'].items() for i,rule in enumerate(rules)}
-    result = inspect_fluid(path, executable, selectors)
     if result['status'] != 'matched':
         raise ValueError(f"{result['status']}:{result.get('reason',result.get('candidates'))}")
     if result['audit']['length_unit'] != spec['source']['coord_unit']:

@@ -100,6 +100,8 @@ def build_parser() -> argparse.ArgumentParser:
     route.add_argument('--config-path', type=Path)
     route.add_argument('--refinements', type=Path, help='Additional SI sizing balls as a JSON list')
     route.add_argument('--new-run', help='Freeze the compatible recipe without activating a grant')
+    route.add_argument('--review-features', type=Path, help='Review registered STEP features offline using frozen mesh evidence')
+    route.add_argument('--evidence-run', type=Path, help='An explicit second Run in the same project for offline review')
     local = sub.add_parser('mesh-local-check', help='Audit paired local sizing in a round duct or multiport plenum')
     local.add_argument('--plan', type=Path, required=True)
     local.add_argument('--plan-sha256', required=True)

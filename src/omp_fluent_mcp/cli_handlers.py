@@ -138,6 +138,18 @@ def dispatch_extended_command(args: Any, emit_json: Callable[..., None]) -> int 
         )
         return 0 if ok_status else 2
 
+    if cmd == "mesh-route" and (args.review_features is not None or args.evidence_run is not None):
+        from omp_platform.geometry.mesh_route_review import review_mesh_routes
+        if args.review_features is None:
+            result = {"status": "blocked", "reason": "review_features_required"}
+        elif args.new_run is not None or args.config_path is not None:
+            result = {"status": "blocked", "reason": "offline_review_incompatible_options"}
+        else:
+            result = review_mesh_routes(args.run_dir, args.review_features, evidence_run=args.evidence_run,
+                                        refinements=args.refinements)
+        emit_json(dict(result, mesh_qualified=False, physical_verdict=Verdict.UNKNOWN.value))
+        return 0 if result["status"] == "advisory" else 2
+
     if cmd in ("mesh-build", "mesh-route", "mesh-local-check", "mesh-derive", "mesh-compare", "mesh-estimate", "mesh-layers", "mesh-regional", "mesh-planar", "udf-source"):
         from omp_platform.meshing.feedback import design_boundary_layer
         from omp_platform.meshing.refinement import compare_trials, resource_envelope

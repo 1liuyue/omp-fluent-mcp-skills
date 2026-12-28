@@ -10,7 +10,7 @@ _MESH_LAUNCH_CWD_LOCK = Lock()
 import numpy as np
 
 from omp_platform.meshing.quality import measured_mesh_quality, native_mesh_check
-from omp_platform.meshing.binding import check_binding
+from omp_platform.meshing.binding import check_binding, native_quality_readings
 
 
 def watertight(session, params, guard, log):
@@ -204,27 +204,12 @@ def quality_reports(session, root):
             session.settings.mesh.quality()
         finally:
             _set_mesh_check_verbosity(session, 0)
-    text=path.read_bytes().decode('ascii',errors='replace')
-    metrics = {}
-    for label,key in [('Minimum Orthogonal Quality','min_orthogonal_quality'),('Maximum Aspect Ratio','max_aspect_ratio')]:
-        match=re.search(label+r'\s*=\s*([\d.eE+-]+)',text)
-        if not match:
-            raise ValueError('missing_native_quality:'+key)
-        metrics[key]=float(match[1])
+    text = path.read_bytes().decode('ascii', errors='replace')
     fields = session.fields.field_data.scalar_fields
     ranges = {name:list(map(float,fields.range(name,node_value=False)))
               for name in ('orthogonal-quality','cell-equiangle-skew','aspect-ratio')}
     (root/'ranges.json').write_text(json.dumps(ranges,allow_nan=False),encoding='utf-8')
-    if (not np.isclose(ranges['orthogonal-quality'][0],metrics['min_orthogonal_quality'],rtol=1.e-5)
-            or not np.isclose(ranges['aspect-ratio'][1],metrics['max_aspect_ratio'],rtol=1.e-5)):
-        raise ValueError(f'inconsistent_quality_ranges:{ranges}')
-    low,high = ranges['cell-equiangle-skew']
-    if not 0 <= low <= high <= 1:
-        raise ValueError('invalid_native_skewness')
-    metrics['max_skewness']=high
-    metrics['min_orthogonal_quality']=ranges['orthogonal-quality'][0]
-    metrics['max_aspect_ratio']=ranges['aspect-ratio'][1]
-    return metrics
+    return native_quality_readings(text, ranges)
 
 
 def _subst_source_path(value, source_path: str):

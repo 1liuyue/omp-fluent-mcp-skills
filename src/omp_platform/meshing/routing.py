@@ -18,11 +18,9 @@ GMSH = "gmsh-hxt-bl-poly"
 FLUENT = "fluent-watertight-polyhexcore"
 
 
-def _constraints(cad, recipe, kinds, *, gmsh_installed, unit):
+def _constraints(cad, recipe, kinds, *, unit):
     """Mirror each adapter's distinct face lookup, including ambiguous signatures."""
     reasons = {GMSH: [], FLUENT: []}
-    if not gmsh_installed:
-        reasons[GMSH].append("gmsh_not_installed")
     if unit != "mm":
         # The Watertight adapter uses mm when importing CAD and scaling zones.
         reasons[FLUENT].append("watertight_import_requires_mm")
@@ -55,7 +53,8 @@ def _constraints(cad, recipe, kinds, *, gmsh_installed, unit):
     return {k:sorted(set(v)) for k,v in reasons.items()}
 
 
-def _select(cad, spec, additions, *, gmsh_installed):
+def step_compatibility(cad, spec, additions):
+    """Check geometric and sizing compatibility independently of runtime availability."""
     cfg = spec["mesh"]
     if cfg["method"] not in (GMSH, FLUENT) or cfg.get("workflow_tasks") or cfg.get("workflow_type"):
         raise ValueError("expected_single_fluid_step_recipe")
@@ -64,7 +63,15 @@ def _select(cad, spec, additions, *, gmsh_installed):
     recipe = MeshRecipe.model_validate(dict(cfg, refinements=balls)).model_dump(exclude_none=True)
     if any(not cfg["min_size_m"] <= b["size_m"] < cfg["max_size_m"] for b in balls):
         raise ValueError("local_size_outside_recipe")
-    issues = _constraints(cad, recipe, kinds, gmsh_installed=gmsh_installed, unit=spec["source"]["coord_unit"])
+    issues = _constraints(cad, recipe, kinds, unit=spec["source"]["coord_unit"])
+    return recipe, issues, kinds
+
+
+def _select(cad, spec, additions, *, gmsh_installed):
+    recipe, issues, kinds = step_compatibility(cad, spec, additions)
+    cfg = spec["mesh"]
+    if not gmsh_installed:
+        issues[GMSH] = sorted([*issues[GMSH], "gmsh_not_installed"])
     order = (cfg["method"], FLUENT if cfg["method"] == GMSH else GMSH)
     chosen = next((key for key in order if not issues[key]), None)
     decision = dict(frozen_method=cfg["method"], recommended=chosen, exclusions=issues,
@@ -76,10 +83,12 @@ def _select(cad, spec, additions, *, gmsh_installed):
     return dict(decision, status="advisory", recipe=recipe, sizing=sizing_advice(cad, recipe, kinds))
 
 
-def route_step(run_dir, executable, *, refinements=None, new_run=None):
-    """Use only the registered STEP of the explicitly named Run and create no grants."""
-    run = Path(run_dir).resolve(strict=True)
-    if run.parent.name != "runs" or not (run/".evidence/state.db").is_file():
+def frozen_step(run_dir):
+    """Resolve a single frozen STEP without probing or launching external software."""
+    requested = Path(run_dir).absolute()
+    run = resolve_confined_path(requested, [requested.parent.parent], must_exist=True)
+    if (run.parent.name != "runs" or not resolve_confined_path(run/".evidence/state.db", [run]).is_file()
+            or not resolve_confined_path(run/"input/spec-snapshot.json", [run]).is_file()):
         raise ValueError("project_run_required")
     store = RunStore(run)
     anchor = store.verify_spec_snapshot_integrity()
@@ -92,6 +101,15 @@ def route_step(run_dir, executable, *, refinements=None, new_run=None):
     source = resolve_confined_path(project/spec["source"]["rel_path"], [project/"inputs"], must_exist=True)
     if sha256_file(source) != spec["source"]["sha256"]:
         raise ValueError("mesh_source_changed")
+    return store, anchor, source
+
+
+def route_step(run_dir, executable, *, refinements=None, new_run=None):
+    """Use only the registered STEP of the explicitly named Run and create no grants."""
+    store, anchor, source = frozen_step(run_dir)
+    spec = anchor["spec"]
+    run = store.run_dir
+    project = run.parent.parent
     extras = []
     if refinements is not None:
         extras = json.loads(Path(refinements).read_bytes(), object_pairs_hook=_unique_fields)
