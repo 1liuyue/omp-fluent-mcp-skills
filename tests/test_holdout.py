@@ -233,6 +233,18 @@ class HoldoutTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "input_station_used"):
             self.audit(self.attempts, missing)
 
+    def test_input_only_stations_excluded_even_without_an_associated_case(self):
+        source = dict(family="side", protocol_sha256="7"*64, gaps=["unresolved"],
+                      excluded_input_station_sha256s=["a"*64])
+        self.plan["sources"]["upstream"] = source
+        with self.assertRaisesRegex(ValueError, "input_station_used"):
+            self.audit()
+        source["excluded_input_station_sha256s"] = ["9"*64]*2
+        with self.assertRaisesRegex(ValueError, "duplicate_source_input_station"):
+            self.audit()
+        source["excluded_input_station_sha256s"] = ["9"*64]
+        self.assertEqual(self.audit()["registered"], 2)
+
     def test_missing_or_duplicate_target_stations_refuse_registration(self):
         point = self.plan["cases"]["high"]["registration"]["targets"]["exit"]
         del point["station_sha256s"]

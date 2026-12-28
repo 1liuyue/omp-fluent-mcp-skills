@@ -49,6 +49,7 @@ class Source(_Strict):
     family: Key
     protocol_sha256: Digest
     gaps: list[Key]
+    excluded_input_station_sha256s: list[Digest] = Field(default_factory=list)
 
 
 class Registration(_Strict):
@@ -98,6 +99,9 @@ class Plan(_Strict):
         _unique([s.protocol_sha256 for s in self.sources.values()], "duplicate_source")
         # Shared experimental data may enter through another operating point or a regression fit.
         inputs = set()
+        for source in self.sources.values():
+            _unique(source.excluded_input_station_sha256s, "duplicate_source_input_station")
+            inputs.update(source.excluded_input_station_sha256s)
         has_blind = any(case.role == "blind" for case in self.cases.values())
         for case in self.cases.values():
             if has_blind and case.input_station_sha256s is None:

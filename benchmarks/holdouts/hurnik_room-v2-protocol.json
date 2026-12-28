@@ -1,0 +1,104 @@
+{
+  "registration": "candidate",
+  "scope": "Input survey layout and protocol metadata only. No raw measurements or validation responses.",
+  "experimental_reference_sha256": null,
+  "measurement_values_included": false,
+  "source_url": "https://pmc.ncbi.nlm.nih.gov/articles/PMC4589826/",
+  "doi": "10.1016/j.dib.2015.07.035",
+  "protocol_url": "https://doi.org/10.1016/j.buildenv.2015.07.004",
+  "attribution": "Hurnik et al. (2015), Data in Brief 5, 213–217.",
+  "configuration": "Isothermal air supplied through a rectangular sidewall port in a room. The dataset is reported at prototype scale.",
+  "condition": "isothermal",
+  "isothermal_confirmed": true,
+  "nominal_conditions": {
+    "prototype_room_m": [
+      6,
+      6,
+      3
+    ],
+    "opening_m": [
+      0.144,
+      0.096
+    ],
+    "supply_height_m": 2.35,
+    "inlet_velocity_m_s": 5.16,
+    "inlet_reynolds": 45300,
+    "model_to_prototype_length_ratio": 0.2
+  },
+  "partition": {
+    "candidate_inputs": [
+      "mmc1.xlsx"
+    ],
+    "input_method": "Prototype SI data. Audit the Pitot traverse and the four maps on the near-inlet LDA survey only. Do not rescale. Exclude both entire sections including all components and derived values from scoring.",
+    "response": "Use only a preregistered axial mean LDA component in the two orthogonal planes. Account for residence time weighting and finite detector volume.",
+    "excluded": "Do not use other sheets for this audit. Withhold all response cells in the separate results workbook. Exclude any overlapping or derived input station.",
+    "quantity": "velocity",
+    "unit": "m/s"
+  },
+  "gaps": [
+    "precise_exhaust_geometry_and_condition",
+    "air_properties_and_turbulence_mapping",
+    "local_vertical_origin_and_detector_support",
+    "response_time_weighting_and_uncertainty",
+    "station_isolation",
+    "absolute_tolerances",
+    "independent_reference_seal"
+  ],
+  "input_source_url": "https://pmc-oa-opendata.s3.amazonaws.com/PMC4589826.1/mmc1.xlsx",
+  "inlet_survey": {
+    "workbook_sha256": "5c994a7ba60f5e7c0b3bd2072deaa2c74d88c7513bf2ed2c14e38ff2bbac2c66",
+    "traverse": {
+      "sheet": "Pitot tube",
+      "x_m": 0.0125,
+      "z_start_m": -0.06875,
+      "y_start_m": 0.04375,
+      "dz_m": 0.0125,
+      "dy_m": -0.0125,
+      "rows": 8,
+      "columns": 12,
+      "width_m": 0.144,
+      "height_m": 0.096,
+      "first_row": 6,
+      "first_column": 2,
+      "average_cell": "H6"
+    },
+    "velocity_map": {
+      "sheet": "LDA 1.1De",
+      "x_m": 0.145,
+      "z_start_m": -0.105,
+      "y_start_m": -0.092,
+      "dz_m": 0.01,
+      "dy_m": 0.01,
+      "rows": 19,
+      "columns": 22,
+      "first_rows": [
+        9,
+        32,
+        55,
+        78
+      ],
+      "first_column": 4,
+      "speed_core": [
+        6,
+        13,
+        5,
+        17
+      ],
+      "fluctuation_core": [
+        7,
+        12,
+        7,
+        15
+      ],
+      "summary_cells": [
+        "J3",
+        "J4",
+        "J5",
+        "M4",
+        "M5"
+      ]
+    }
+  },
+  "coordinates": "Local traverse y-prime and map y as tabulated. No mapping to absolute room height is authorized.",
+  "instrument_notes": "Traverse uses equal shares of the remaining area on all edges. Core intensity assumes equal transverse variances. Use for input diagnostics only."
+}
