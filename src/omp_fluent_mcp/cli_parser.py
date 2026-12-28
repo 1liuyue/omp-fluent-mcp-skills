@@ -10,6 +10,21 @@ from omp_platform.verdicts import Verdict
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="omp-fluent", description="OMP Fluent unified CLI (v4.2).")
     sub = parser.add_subparsers(dest="command", required=True)
+    workflow = sub.add_parser("workflow", help="Plan, replay or regenerate a three-dimensional network review")
+    workflow.add_argument("action", choices=["plan", "replay", "verify"])
+    workflow.add_argument("request", type=Path, help="Explicit mesh, solution and time-level paths under --root")
+    workflow.add_argument("--root", type=Path, required=True)
+    workflow.add_argument("--request-sha256", required=True)
+    workflow.add_argument("--plan-sha256", help="Required for replay and verify")
+    workflow.add_argument("--output", type=Path, help="Review directory below --root and outside the source projects")
+    workflow.add_argument("--manifest-sha256", help="Required for independent regeneration")
+    workflow.add_argument("--require-numerical", action="store_true",
+                          help="Exit 2 unless steady grid, time step, relative RMS and sampling checks all hold")
+    workflow.add_argument("--require-experiment", action="store_true",
+                          help="Exit 2 unless this registered first prediction is within engineering tolerance")
+    workflow.add_argument("--ledger", type=Path, help="Externally sealed first round, only for explicit release")
+    workflow.add_argument("--ledger-sha256")
+    workflow.add_argument("--release", type=Path, help="Explicit independent release for this trial only")
     next_time = sub.add_parser("prepare-time-step", help="Freeze a refined or extended sibling, without a grant")
     next_time.add_argument("parent_run", type=Path)
     next_time.add_argument("project_slug")

@@ -24,6 +24,26 @@ def dispatch_extended_command(args: Any, emit_json: Callable[..., None]) -> int 
     """
     cmd = args.command
 
+    if cmd == "workflow":
+        from omp_platform.studies.workflow_bundle import workflow
+        try:
+            if args.action == "plan" and (args.require_numerical or args.require_experiment):
+                raise ValueError("cannot_score_a_plan")
+            result = workflow(**{k:v for k,v in vars(args).items()
+                                 if k not in ("command","require_numerical","require_experiment")})
+        except (ValueError, TypeError, KeyError, IndexError, ArithmeticError, OSError, ImportError,
+                RunStoreError, ProjectError) as exc:
+            # Neither the source task nor a rejected observation belongs in a CLI error.
+            reason = str(exc) if type(exc) is ValueError and str(exc).isidentifier() else type(exc).__name__
+            emit_json(dict(status="blocked", reason=reason, physical_verdict=Verdict.UNKNOWN.value))
+            return 2
+        if args.require_numerical or args.require_experiment:
+            result["requirements_met"] = (
+                (not args.require_numerical or result["summary"]["numerical_evidence_complete"] is True)
+                and (not args.require_experiment or result["experiment"] == "within_tolerance"))
+        emit_json(result)
+        return 0 if result.get("requirements_met",True) else 2
+
     if cmd == "continue":
         from omp_platform.project import prepare_continuation_run
         try:

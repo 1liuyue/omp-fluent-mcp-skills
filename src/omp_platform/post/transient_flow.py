@@ -120,7 +120,7 @@ def _response_keys(conditions):
     return keys
 
 
-def _sample_stats(stage, cfg, conditions):
+def _sample_stats(stage, cfg, conditions, *, include_window=False):
     tm = cfg["transient_monitor"]
     rows = stage["batches"]
     if stage["flow_time_start_s"] != 0:
@@ -161,17 +161,22 @@ def _sample_stats(stage, cfg, conditions):
         if key in responses:
             sampling[key] = sampling_diagnostics(times, [row["metrics"][key] for row in active],
                                                  turnover_s=turnover, tolerance=tm["mean_rel_tol"])
-    return dict(turnover_s=turnover, observed_start_s=times[0], observed_span_s=span,
-                spinup_turnovers=times[0] / turnover, observed_turnovers=span / turnover,
-                active_samples=len(times), metrics=stats, sampling=sampling, split_drift=split_drift,
-                sufficient_duration=time_reached(times[0], turnover) and time_reached(span, 2 * turnover))
+    result = dict(turnover_s=turnover, observed_start_s=times[0], observed_span_s=span,
+                  spinup_turnovers=times[0] / turnover, observed_turnovers=span / turnover,
+                  active_samples=len(times), metrics=stats, sampling=sampling, split_drift=split_drift,
+                  sufficient_duration=time_reached(times[0], turnover) and time_reached(span, 2 * turnover))
+    if include_window:
+        result["window_samples"] = [dict(time_s=row["flow_time_s"],
+                                         metrics={k:row["metrics"][k] for k in stats}) for row in active]
+    return result
 
 
-def _observe(path, *, allow_refinement_only=False):
-    return _observe_loaded(_load(path), allow_refinement_only=allow_refinement_only)
+def _observe(path, *, allow_refinement_only=False, include_window=False):
+    return _observe_loaded(_load(path), allow_refinement_only=allow_refinement_only,
+                           include_window=include_window)
 
 
-def _observe_loaded(loaded, *, allow_refinement_only=False):
+def _observe_loaded(loaded, *, allow_refinement_only=False, include_window=False):
     run, store, anchor, receipt, source, job, method = loaded
     spec = anchor["spec"]
     identity = _identity(spec)
@@ -204,7 +209,7 @@ def _observe_loaded(loaded, *, allow_refinement_only=False):
     if any(not math.isclose(last[k], v, rel_tol=1e-7, abs_tol=1e-10) for k, v in reloaded.items()):
         raise ValueError("terminal_port_readback_mismatch")
     terminal_faces = check_terminal_ports(run, conditions, receipt)
-    samples = _sample_stats(stage, cfg, conditions)
+    samples = _sample_stats(stage, cfg, conditions, include_window=include_window)
     backflow = {z: p["incoming_kg_s"] for z, p in audit["ports"].items()
                 if conditions[z]["kind"] == "pressure-outlet"}
     steps = [step for row in rows for step in parse_transient_trn(
@@ -372,7 +377,7 @@ def _common_window(levels, stride):
                 block_boundaries_s=[(start+i*width)*dt for i in range(6)], levels=schedules)
 
 
-def time_step_study(runs, *, extend_stride=None, blocks=None, common_stride=None):
+def time_step_study(runs, *, extend_stride=None, blocks=None, common_stride=None, include_window=False):
     """Compare signed port flow and pressure-drop means and RMS on coincident clocks."""
     if not 1 <= len(runs) <= 3:
         raise ValueError("expected_one_to_three_runs")
@@ -380,7 +385,8 @@ def time_step_study(runs, *, extend_stride=None, blocks=None, common_stride=None
         raise ValueError("common_stride_requires_only_three_levels")
     if blocks is not None and extend_stride is None:
         raise ValueError("blocks_require_extend_stride")
-    levels = [_observe(path, allow_refinement_only=len(runs) == 1) for path in runs]
+    levels = [_observe(path, allow_refinement_only=len(runs) == 1, include_window=include_window)
+              for path in runs]
     if levels[0][1] is None:
         if extend_stride is not None:
             raise ValueError("refine_before_extending_unconverged_run")
