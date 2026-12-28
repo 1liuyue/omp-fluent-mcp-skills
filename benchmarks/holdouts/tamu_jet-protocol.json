@@ -1,0 +1,34 @@
+{
+  "registration": "candidate",
+  "scope": "Public metadata only. No scoring data provided to the solver.",
+  "experimental_reference_sha256": null,
+  "measurement_values_included": false,
+  "source_url": "https://cht.tamu.edu/research/vv-benchmark-problem-2-single-jet-computational-fluid-dynamics-cfd-numeric-model-validation/",
+  "protocol_url": "https://event.asme.org/Events/media/library/resources/v-v/VV-Benchmrk-No-2-Description-Updated-9-9-19.pdf#page=7",
+  "attribution": "Texas A&M University, ASME V&V 30 Benchmark Problem 2. Geometry in Fig. 3 and inlet conditions in Table 1.",
+  "configuration": "Central water jet with annular discharge. Nominal axial symmetry limits generalization to asymmetric networks.",
+  "condition": "Set 4",
+  "isothermal_confirmed": true,
+  "nominal_conditions": {
+    "inlet_mass_flow_kg_s": 0.158,
+    "inlet_reynolds": 10622,
+    "table_average_inlet_temperature_c": 19.74,
+    "jet_diameter_mm": 19.05
+  },
+  "partition": {
+    "input_method": "Only independent upstream conditions. Confirm profile, turbulence and nozzle development.",
+    "response": "PIV in the near-inlet and near-wall windows. Deduplicate any physical overlap before station selection.",
+    "excluded": "Keep all plotted flow fields and measured velocity components with the custodian. Do not use the near-inlet response to infer a boundary condition.",
+    "quantity": "velocity",
+    "unit": "m/s"
+  },
+  "gaps": [
+    "plenum_crown_and_annular_exit_geometry",
+    "inlet_profile_turbulence_and_outlet",
+    "properties_and_reynolds_definition",
+    "piv_window_mapping_and_uncertainty",
+    "station_isolation",
+    "absolute_tolerances",
+    "independent_reference_seal"
+  ]
+}

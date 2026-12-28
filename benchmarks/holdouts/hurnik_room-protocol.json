@@ -1,0 +1,47 @@
+{
+  "registration": "candidate",
+  "scope": "Public metadata only. No scoring data provided to the solver.",
+  "experimental_reference_sha256": null,
+  "measurement_values_included": false,
+  "source_url": "https://pmc.ncbi.nlm.nih.gov/articles/PMC4589826/",
+  "doi": "10.1016/j.dib.2015.07.035",
+  "protocol_url": "https://doi.org/10.1016/j.buildenv.2015.07.004",
+  "attribution": "Hurnik et al. (2015), Data in Brief 5, 213–217.",
+  "configuration": "Isothermal air supplied through a rectangular sidewall port in a room. The dataset is reported at prototype scale.",
+  "condition": "isothermal",
+  "isothermal_confirmed": true,
+  "nominal_conditions": {
+    "prototype_room_m": [
+      6,
+      6,
+      3
+    ],
+    "opening_m": [
+      0.144,
+      0.096
+    ],
+    "supply_height_m": 2.35,
+    "inlet_velocity_m_s": 5.16,
+    "inlet_reynolds": 45300,
+    "model_to_prototype_length_ratio": 0.2
+  },
+  "partition": {
+    "candidate_inputs": [
+      "Inlet_boundary_cond.xlsx"
+    ],
+    "input_method": "Verify workbook scale and coordinates before use. Do not apply an additional model-to-prototype conversion. Upstream profile data and any derived stations are input-only.",
+    "response": "Use only a preregistered axial mean LDA component in the two orthogonal planes. Account for residence time weighting and finite detector volume.",
+    "excluded": "Custodian retains the complete LDA&LVTA_results.xlsx. Exclude overlapping and derived inlet points from scoring. Later CFD choices do not establish measured boundaries.",
+    "quantity": "velocity",
+    "unit": "m/s"
+  },
+  "gaps": [
+    "precise_exhaust_geometry_and_condition",
+    "air_properties_and_turbulence_mapping",
+    "prototype_coordinates_and_measuring_volume",
+    "response_time_weighting_and_uncertainty",
+    "station_isolation",
+    "absolute_tolerances",
+    "independent_reference_seal"
+  ]
+}

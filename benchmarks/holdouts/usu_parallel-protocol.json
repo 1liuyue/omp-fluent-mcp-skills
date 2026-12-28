@@ -1,0 +1,41 @@
+{
+  "registration": "candidate",
+  "scope": "Public metadata only. No scoring data provided to the solver.",
+  "experimental_reference_sha256": null,
+  "measurement_values_included": false,
+  "source_url": "https://digitalcommons.usu.edu/all_datasets/126/",
+  "doi": "10.26078/cad3-j806",
+  "attribution": "Austin W. Parker and Barton L. Smith, Utah State University (2020).",
+  "configuration": "Three parallel channels feeding an upper plenum. Consider only an independently confirmed unheated run.",
+  "condition": "dP37_CCC",
+  "isothermal_confirmed": false,
+  "geometry_catalogue": [
+    "P2P_AsBuilt.STEP",
+    "P2P_AsBuilt.STL",
+    "P2P_AsBuilt.x_t",
+    "P2P_AsBuilt_Measured.txt",
+    "P2P_AsBuilt_Complete.txt"
+  ],
+  "partition": {
+    "candidate_inputs": [
+      "dP37_CCC_Ambient_Conditions.xlsx",
+      "dP37_CCC_Inflow_Velocity.xlsx"
+    ],
+    "input_method": "Stereo PIV on the channel inflow. Check the coordinate transform, wall gaps and measured support before interpolation.",
+    "response": "Two-component mixing-region PIV. Keep all ten dP37_CCC_SRQ_Velocity files with the custodian as one condition.",
+    "response_file_count": 10,
+    "excluded": "No mixing-region values, pressure losses or temperature records in calibration. Independently verify the thermal regime before admission.",
+    "quantity": "velocity",
+    "unit": "m/s"
+  },
+  "gaps": [
+    "isothermal_condition_confirmation",
+    "as_built_fluid_domain_and_outlet",
+    "archive_format_and_input_units",
+    "inlet_mapping_and_turbulence_scales",
+    "piv_response_support_and_uncertainty",
+    "station_isolation",
+    "absolute_tolerances",
+    "independent_reference_seal"
+  ]
+}

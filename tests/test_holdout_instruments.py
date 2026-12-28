@@ -72,6 +72,30 @@ class Instruments(unittest.TestCase):
         self.assertIsNone(summary["first_round_fraction"])
         self.assertFalse(summary["coverage_met"])
 
+    def test_velocity_candidates_cannot_count_as_independent_experiments(self):
+        path = BASE/"phase8-r6.json"
+        plan = json.loads(path.read_bytes())
+        names = ["usu_parallel","tamu_jet","hurnik_room"]
+        for name in names:
+            p = read(name)
+            record = plan["sources"].pop(name)
+            self.assertEqual(p["registration"],"candidate")
+            self.assertIs(p["measurement_values_included"],False)
+            self.assertIsNone(p["experimental_reference_sha256"])
+            self.assertEqual(p["partition"]["quantity"],"velocity")
+            self.assertEqual(record["protocol_sha256"],sha256((BASE/(name+"-protocol.json")).read_bytes()).hexdigest())
+            self.assertEqual(record["gaps"],p["gaps"])
+            self.assertTrue({"station_isolation","absolute_tolerances","independent_reference_seal"} <= set(p["gaps"]))
+        self.assertEqual(plan,json.loads((BASE/"phase8-r5.json").read_bytes()))
+        self.assertFalse(read("usu_parallel")["isothermal_confirmed"])
+        self.assertEqual(read("usu_parallel")["partition"]["response_file_count"],10)
+        self.assertEqual(read("hurnik_room")["nominal_conditions"]["model_to_prototype_length_ratio"],.2)
+        summary = assess_holdout(path,"406f4347b10d9c7bef0a1b160dc019edef5505ed71980f08c262b3b6c88a49f0")
+        self.assertEqual((summary["sources"],summary["candidate_families"]),(12,12))
+        self.assertEqual((summary["registered"],summary["compared_experiments"]),(0,0))
+        self.assertIsNone(summary["first_round_fraction"])
+        self.assertFalse(summary["coverage_met"])
+
     def test_ring_loss_extrapolates_to_datum_with_distinct_gradients(self):
         meter, fields = rings()
         self.assertEqual(len(fields),10)
