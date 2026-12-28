@@ -27,10 +27,17 @@ def dispatch_extended_command(args: Any, emit_json: Callable[..., None]) -> int 
     if cmd == "workflow":
         from omp_platform.studies.workflow_bundle import workflow
         try:
-            if args.action == "plan" and (args.require_numerical or args.require_experiment):
+            if args.action not in ("replay","verify") and (args.require_numerical or args.require_experiment):
                 raise ValueError("cannot_score_a_plan")
-            result = workflow(**{k:v for k,v in vars(args).items()
-                                 if k not in ("command","require_numerical","require_experiment")})
+            if args.action in ("schedule","advance"):
+                from .network_queue import schedule
+                result = schedule(args)
+            else:
+                if args.run_id is not None or args.disk_reference is not None:
+                    raise ValueError("unexpected_schedule_arguments")
+                result = workflow(**{k:v for k,v in vars(args).items()
+                                     if k not in ("command","require_numerical","require_experiment",
+                                                  "run_id","disk_reference")})
         except (ValueError, TypeError, KeyError, IndexError, ArithmeticError, OSError, ImportError,
                 RunStoreError, ProjectError) as exc:
             # Neither the source task nor a rejected observation belongs in a CLI error.

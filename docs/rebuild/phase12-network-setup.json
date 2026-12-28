@@ -1,0 +1,322 @@
+{
+  "scope": "workflow_network_preparation",
+  "solver_jobs_submitted": 0,
+  "flow_independence": "UNKNOWN",
+  "physical_verdict": "UNKNOWN",
+  "blind_first_round": 0,
+  "independent_experiments": 0,
+  "runtime": {
+    "profile": "profile_lock_consistent",
+    "probe": "ok",
+    "license_probe": "PROBE_PASS",
+    "detail": {
+      "status": "PROBE_PASS",
+      "stage": "completed",
+      "product_version": "24.2.0",
+      "cores": 1,
+      "elapsed_s": 35.26,
+      "cleanup": "released"
+    }
+  },
+  "suite_a_sha256": "4f5fc0ed2eb7690aee9042fee5735374258a5d9450f1f14b99c851c882e8c11f",
+  "demo_sha256": "a97199ed815b8e2030c817f7b2388f7697344e3fd4d0252fa0cbc0a6611c0191",
+  "native_proof_sha256": "bbc704532c536f24da0487069841cdcd9977468055d8b94554e5b6821c0acdeb",
+  "cases": {
+    "b": {
+      "design": {
+        "sha256": "44ee897273e576ca9052254296dad2396f335f1d9ecd4cb79f12986d8b8f4f9d",
+        "interpretation": "archived_controls",
+        "request_sha256": "4308ec4f08334fd698440e5ae0cd66d5984b4cbef305c2ac31a88fce89b22950",
+        "controls_sha256": [
+          "9f9d9367607aa0d1aea289c5b1edb7f0b8d6c482ef038e795bc1e1ac304609cc",
+          "b5e6a3e30a82b84880fc9cc115510a0bad2f3f130bb96ce7fbf68493317ee4da",
+          "e1158e5aee3b059764659bb6a338431bf2614143b412e2e6c2362a410bd5f08d"
+        ]
+      },
+      "prompt_sha256": "42dc0f79e64ce8f1eb7ff410bc9cf361a034c7c2148a8a66f737de3834940bf3",
+      "step_sha256": "d63c7d5856a91b1f0e8913e66d7b5a1aeb6ba399596dfe1a20c69497920307d2",
+      "stage": "steady",
+      "plan_sha256": "96ab6b0190650bd720ad5cb85609209c9b8bc50797c06fd71e51c7bd6a35c2d7",
+      "campaign_sha256": "3ca37e68f2a9d1685e3a147a2900940b66e8627e947b090a5f3a8cbadb2b6f58",
+      "schedule_sha256": "f93ea762dee9c1097d0c43c0de7d2836549d617d26a90fafa1bdaf0ec9ca83a5",
+      "next_run": "b-v4-coarse",
+      "blockers": [
+        "independent_grant_required"
+      ],
+      "disk_plan": {
+        "run_id": "b-v4-coarse",
+        "reference_id": "junction-b4",
+        "snapshot_sha256": "e1ca12c30b24a12671ed732f548f69dd9e91acd16fd6c190d135e775b81ec0b1",
+        "reference_receipt_sha256": "ed96a9c3c13270a998c2847d87483a4bd840d58e884d4b02e6b4dab38c368012",
+        "scope": "estimated_additional_run_files",
+        "batches": 80,
+        "estimated_pair_bytes": 9599341,
+        "estimated_other_bytes": 731163,
+        "normal_checkpoints": 9,
+        "frequent_checkpoints": 81,
+        "estimated_bytes": 96724573,
+        "frequent_save_bytes": 787877125,
+        "free_bytes": 10960166912,
+        "reserve_bytes": 4300000000,
+        "fits_normal": true,
+        "fits_frequent": true,
+        "exclusions": [
+          "external_solver_scratch",
+          "other_writers",
+          "retries",
+          "compression_variation"
+        ]
+      },
+      "ratios": [
+        1.3815372449595884,
+        1.380792194395686
+      ],
+      "initial_plan": "unqualified_native_grid",
+      "levels": [
+        {
+          "level": "coarse",
+          "initial": 0.06966733697250538,
+          "initial_native_sha256": "0a79de81e3dc3e6b0c11f0fddaa6f35c50b5bd4fdfa5d191e33498a7d4e25946",
+          "mesh_sha256": "2bb67d3de77f8d64243fa967af29f82b26cf5983e30f95bf001368f9ed085e93",
+          "volume_cells": 68430,
+          "native_sha256": "5cc6f30d83edaf2d12e12de1a0f5b03a69d25a42069075e1588c3d88fd9de4fd",
+          "metrics": {
+            "min_orthogonal_quality": 0.1540884145435289,
+            "max_aspect_ratio": 632.2896910023645,
+            "max_skewness": 0.8072427192790044,
+            "min_cell_volume": 2.305333e-11
+          },
+          "partitions": [
+            17132,
+            17409,
+            16961,
+            16928
+          ],
+          "minimum_on_disk": 0.16175316849200017,
+          "verdict": "EVIDENCE-COMPLETE"
+        },
+        {
+          "level": "medium",
+          "initial": 0.06606216929349051,
+          "initial_native_sha256": "37066a056cc249722cca0d7cf1e65b7ae1289a4728d155794a5cacbf091ba2fa",
+          "mesh_sha256": "ae28c6283bc5af5d97f783c6a97cfdbb05a82ba7df5091ddf93bc83364c6dfc1",
+          "volume_cells": 181168,
+          "native_sha256": "08ed32c1446acb32d92c0b40ebfa4f27824dbb46f67ed15234e3fe159784be65",
+          "metrics": {
+            "min_orthogonal_quality": 0.1600000000068198,
+            "max_aspect_ratio": 674.8819000224489,
+            "max_skewness": 0.8415542071777691,
+            "min_cell_volume": 6.96523e-12
+          },
+          "partitions": [
+            45700,
+            45117,
+            44957,
+            45394
+          ],
+          "minimum_on_disk": 0.1600000000068203,
+          "verdict": "EVIDENCE-COMPLETE"
+        },
+        {
+          "level": "fine",
+          "initial": 0.08083724435231154,
+          "initial_native_sha256": "5b3eb4991f40794b39bd8df7634e3300d997cfcfeff113db5e21f182a9eaaf60",
+          "mesh_sha256": "a0c37b52da9c66a45f6ce36802ef4415bc7200ac70a71c7571ef34063c62c124",
+          "volume_cells": 477880,
+          "native_sha256": "7709bacb3bf08f8f1614316b747e3363f22bae18ff31e70a25c28d192389084d",
+          "metrics": {
+            "min_orthogonal_quality": 0.1600000000001213,
+            "max_aspect_ratio": 704.5013698555827,
+            "max_skewness": 0.8638009645981632,
+            "min_cell_volume": 2.736788e-12
+          },
+          "partitions": [
+            119930,
+            119282,
+            118604,
+            120064
+          ],
+          "minimum_on_disk": 0.16000000000012232,
+          "verdict": "EVIDENCE-COMPLETE"
+        }
+      ],
+      "figure_sha256": {
+        "orthogonal-quality.csv": "5b219d4d91f86085ac0a4247c368ac4e229af10cf72115eb9ae67bd2d8a1444f",
+        "orthogonal-quality.pdf": "6d296fa65e0fc7208f8e86756abb3b9be4a5eaa3ef419ff6f498d993f26788a3",
+        "orthogonal-quality.png": "ac9f142886b8a2994c888cac739557d86a6e85d5626873bfb5c7dc2547afed36",
+        "orthogonal-quality.svg": "639aecb537e2316981aa139e74f9ef3d9b4bafddacc70c8d52348cf0d02d0e13",
+        "orthogonal-quality-color.png": "3090c6b285d85cf01497f12e3b6e939120ccb8a97e992dec3d51b1cb37a2fd43",
+        "orthogonal-quality-gray.png": "461ef8c36780f561aca4a7921e93901c0c39d0da5d592808b87bdf53a392a2ce",
+        "orthogonal-quality-proof.png": "239af91b84b73ccccfcbbc1d7796198ceaa409bf9f912b74308203c9f104c6b3"
+      },
+      "print_checks": {
+        "width_mm": 85.0,
+        "png_pixels": [
+          2007,
+          1606
+        ],
+        "dpi": 600.0,
+        "pdf_fonts": [
+          "CVVHKL+ArialMT"
+        ],
+        "font_sizes_pt": [
+          8.0
+        ],
+        "font_substitutions": [],
+        "formats": [
+          "pdf",
+          "png",
+          "svg"
+        ]
+      }
+    },
+    "c": {
+      "design": {
+        "sha256": "598de9a21f1d7990a48db99f209da57015d96b96e3776f6c577591d79d3eb458",
+        "interpretation": "archived_controls",
+        "request_sha256": "1d2ecfd748523e8034c5eca4895d788188adaaf5b9672c7368bafbe96fdafd46",
+        "controls_sha256": [
+          "bb47a43e5ef00ca3bb85341d358b5af54f75099b05848061058cc218e450568e",
+          "b703bcb1397124cc9fc7a35bb436aa3d13ccaceb38e39cb21f102177609b6ab9",
+          "5614f257c7ce92fcf86f13c291a014d99d9675be37af324c95df3e491c9f3204"
+        ]
+      },
+      "prompt_sha256": "42dc0f79e64ce8f1eb7ff410bc9cf361a034c7c2148a8a66f737de3834940bf3",
+      "step_sha256": "d1dd172daab8aa14e23f80af2695f46d0dffb50d5c37b0d9eeff9c8fa15fb6df",
+      "stage": "steady",
+      "plan_sha256": "a7e0fd1826276fd7ee2b4df675af483baeb860d625bb378f91858925df3393d1",
+      "campaign_sha256": "c9bc5f7182412ac08aef25db68f5beaac3804243802d072382dc157473251d83",
+      "schedule_sha256": "0fb869e59801a8ba32f4561046a88333c89941625890dc449ea5bd4fb9dfe577",
+      "next_run": "c-v4-coarse",
+      "blockers": [
+        "independent_grant_required"
+      ],
+      "disk_plan": {
+        "run_id": "c-v4-coarse",
+        "reference_id": "junction-c0",
+        "snapshot_sha256": "4094add951c574e2ce3ad1038fd017f408da30494bb5e826090899dca3cf5012",
+        "reference_receipt_sha256": "a5b7638e9269b4ecb89a8b190bac41df28c939f89824a5f383a0dc11305bcda8",
+        "scope": "estimated_additional_run_files",
+        "batches": 80,
+        "estimated_pair_bytes": 5587998,
+        "estimated_other_bytes": 524934,
+        "normal_checkpoints": 9,
+        "frequent_checkpoints": 81,
+        "estimated_bytes": 56404914,
+        "frequent_save_bytes": 458740770,
+        "free_bytes": 10967609344,
+        "reserve_bytes": 4300000000,
+        "fits_normal": true,
+        "fits_frequent": true,
+        "exclusions": [
+          "external_solver_scratch",
+          "other_writers",
+          "retries",
+          "compression_variation"
+        ]
+      },
+      "ratios": [
+        1.3655855568433755,
+        1.432844896207016
+      ],
+      "initial_plan": "unqualified_native_grid",
+      "levels": [
+        {
+          "level": "coarse",
+          "initial": 0.0967161082627016,
+          "initial_native_sha256": "ab4bd7f77d653dc5c9eb63d9fd4a4f4bf673ecff321ec7cc444445ab1e398c08",
+          "mesh_sha256": "08b1892c48047f6a6f5da8ca414e5f38becab75953a25149b33dd1bb0e78be1a",
+          "volume_cells": 36811,
+          "native_sha256": "737c12959705bc2d9c9b5736d301e9e459ed4399c34252eb3c133946e509fcc1",
+          "metrics": {
+            "min_orthogonal_quality": 0.1625030373061676,
+            "max_aspect_ratio": 355.7896128268538,
+            "max_skewness": 0.8171054890504637,
+            "min_cell_volume": 7.378966e-11
+          },
+          "partitions": [
+            9219,
+            9197,
+            9182,
+            9213
+          ],
+          "minimum_on_disk": 0.16250303730616733,
+          "verdict": "EVIDENCE-COMPLETE"
+        },
+        {
+          "level": "medium",
+          "initial": 0.07209385365426402,
+          "initial_native_sha256": "0dccdc112a5f08a0a3ee00b43f12cd5c8f295469f12abde47e6bcdb318d52adb",
+          "mesh_sha256": "5c855081377576ad2eaece5a66bb5bcce079d9e478acefaffded42d623834641",
+          "volume_cells": 94322,
+          "native_sha256": "f8c739f5339cb3cbd7c1db730a31514a27608e4f20c8b6853e1708712ca518d2",
+          "metrics": {
+            "min_orthogonal_quality": 0.1608673287863089,
+            "max_aspect_ratio": 378.871678927173,
+            "max_skewness": 0.8382529482570579,
+            "min_cell_volume": 2.348587e-11
+          },
+          "partitions": [
+            23634,
+            23606,
+            23438,
+            23644
+          ],
+          "minimum_on_disk": 0.16086732878630938,
+          "verdict": "EVIDENCE-COMPLETE"
+        },
+        {
+          "level": "fine",
+          "initial": 0.04883498953555332,
+          "initial_native_sha256": "7f4782d41ff6852b01335533ebdb94eb8f0c9717f2df27a71efd55f510d142bd",
+          "mesh_sha256": "43e147130c4c9e669b5b54e11881837bf31bd4271404fe92e9e45b3366dd5800",
+          "volume_cells": 278474,
+          "native_sha256": "825ffccbf7a624006e5a18aa73ce461aeef265f010816abde0cbc312ecdbbe7e",
+          "metrics": {
+            "min_orthogonal_quality": 0.1602065648187532,
+            "max_aspect_ratio": 388.3094429312476,
+            "max_skewness": 0.8494144784563956,
+            "min_cell_volume": 8.14197e-12
+          },
+          "partitions": [
+            69651,
+            69664,
+            69631,
+            69528
+          ],
+          "minimum_on_disk": 0.16020656481875228,
+          "verdict": "EVIDENCE-COMPLETE"
+        }
+      ],
+      "figure_sha256": {
+        "orthogonal-quality.csv": "52e845c8e7fff5d43ec080715fdda0871637c36b3def732bf3f31983b22661c8",
+        "orthogonal-quality.pdf": "667a532432099f5c9bc6a35e2a677511aa431ddff66723c6870f167144669fa0",
+        "orthogonal-quality.png": "ea2e90af86b0153107aa6a2bc75b946030f367e5e4719488ba28cb8f1f1ff379",
+        "orthogonal-quality.svg": "0a1d85038dd66922ca43cc44ff35f06653b93db195f7aaa5f82f0c8c5f3b8539",
+        "orthogonal-quality-color.png": "65f8ae122b8f6c46e60aafbeb593d3c33e0d7e08b6db916e6023a14ca8059c0d",
+        "orthogonal-quality-gray.png": "b78ceb5f199b4ed4fb03a3ffcb227fdcefb4c3f56f807bda719de9de93764038",
+        "orthogonal-quality-proof.png": "0fe7e44bfdc8925d83ad6d7c1130e319da2225a6a70ff0828dba20991cbb478e"
+      },
+      "print_checks": {
+        "width_mm": 85.0,
+        "png_pixels": [
+          2007,
+          1606
+        ],
+        "dpi": 600.0,
+        "pdf_fonts": [
+          "CVVHKL+ArialMT"
+        ],
+        "font_sizes_pt": [
+          8.0
+        ],
+        "font_substitutions": [],
+        "formats": [
+          "pdf",
+          "png",
+          "svg"
+        ]
+      }
+    }
+  }
+}

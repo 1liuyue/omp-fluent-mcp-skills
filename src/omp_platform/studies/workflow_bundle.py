@@ -95,6 +95,13 @@ def _verify(folder, pin, plan_pin):
 def workflow(action, request, *, root, request_sha256, plan_sha256=None, output=None,
              manifest_sha256=None, ledger=None, ledger_sha256=None, release=None):
     root = Path(root).resolve(strict=True)
+    if action in ("design","build"):
+        from .network_build import network_setup
+        if any(x is not None for x in (manifest_sha256,ledger,ledger_sha256,release)):
+            raise ValueError("unexpected_network_setup_arguments")
+        if output is not None:
+            output = _destination(root,output,(),verify=False)
+        return network_setup(action,request,root,request_sha256,output=output,plan_sha256=plan_sha256)
     if action == "plan" and any(x is not None for x in (output,plan_sha256,manifest_sha256,ledger,
                                                         ledger_sha256,release)):
         raise ValueError("unexpected_plan_arguments")

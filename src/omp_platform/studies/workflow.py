@@ -32,6 +32,12 @@ class Grid(_Strict):
     steady: str
 
 
+class DesignPin(_Strict):
+    path: str
+    sha256: Digest
+    snapshots: list[Digest] = Field(min_length=3,max_length=3)
+
+
 class Campaign(_Strict):
     version: Literal[1]
     role: Literal["development", "regression", "blind", "delivery"]
@@ -39,6 +45,7 @@ class Campaign(_Strict):
     grids: list[Grid] = Field(min_length=3, max_length=3)
     time_steps: list[str] = Field(max_length=3)
     trial: Trial | None = None
+    design: DesignPin | None = None
 
 
 def canonical(data):
@@ -166,7 +173,8 @@ def prepare(root, request, pin):
     anchors = {p:_snapshot(p) for p in dict.fromkeys(meshes+steady+clocks)}
     for run in meshes:
         _prompt(run, campaign.prompt_sha256)
-    levels = [_network_level(m,n) for m,n in zip(meshes,native,strict=True)]
+    levels = [_network_level(m,n,require_core=campaign.design is not None)
+              for m,n in zip(meshes,native,strict=True)]
     grid = _study(levels)
     for (_,row), flow in zip(levels, steady, strict=True):
         spec = anchors[flow]["spec"]
@@ -201,6 +209,21 @@ def prepare(root, request, pin):
                 checks=["native_mesh","steady_convergence","y_plus","flow_gci","restart","time_step",
                         "relative_rms","long_window","experiment","figures","review"],
                 missing_time_levels=3-len(clocks), trial=trial)
+    evidence_files = {p:row["native_sha256"] for p,(_,row) in zip(native,levels,strict=True)}
+    if campaign.design is not None:
+        link = campaign.design
+        source = path(link.path)
+        design = committed(source,link.sha256)
+        controls = [digest(v) for v in design["controls"]]
+        if (design["scope"] != "steady_network_design_v1" or design["role"] != campaign.role
+                or design["prompt_sha256"] != campaign.prompt_sha256 or design["geometry"] != geometry
+                or design["controls_sha256"] != controls or len(controls) != 3
+                or link.snapshots != [anchors[p]["snapshot_file_sha256"] for p in meshes]):
+            raise ValueError("network_design_mismatch")
+        for mesh, control in zip(meshes,controls,strict=True):
+            _prompt(mesh,control)
+        plan["design"] = dict(sha256=link.sha256,interpretation=design["interpretation"],
+                              request_sha256=design["request_sha256"], controls_sha256=controls)
+        evidence_files[source] = link.sha256
     return Prepared(plan, levels, steady, clocks,
-                    {p:a["snapshot_file_sha256"] for p,a in anchors.items()},
-                    {p:row["native_sha256"] for p,(_,row) in zip(native,levels,strict=True)})
+                    {p:a["snapshot_file_sha256"] for p,a in anchors.items()},evidence_files)

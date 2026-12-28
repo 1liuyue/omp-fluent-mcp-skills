@@ -33,7 +33,7 @@
 
 ---
 
-三维湍流的实测范围和局限见[三档网格审查](docs/rebuild/phase8-reliability-review.md)和[核数、残差与统计窗对照](docs/rebuild/phase8-control-review.md)。两套管网的脉动统计仍未收敛。参见[第八至十二阶段路线和盲测登记](docs/rebuild/phase8-12-roadmap.md)。
+三维湍流的实测范围和局限见[三档网格审查](docs/rebuild/phase8-reliability-review.md)和[核数、残差与统计窗对照](docs/rebuild/phase8-control-review.md)。两套管网的脉动统计仍未收敛。参见[第八至十二阶段路线和盲测登记](docs/rebuild/phase8-12-roadmap.md)。`omp-fluent workflow` 支持[受限中文工况、三维管网建网与调度](docs/rebuild/phase12-network-setup.md)和[归档结果复审](docs/rebuild/phase12-network-review.md)。
 
 ### 通用能力注册表
 
