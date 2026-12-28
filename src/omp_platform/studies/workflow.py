@@ -108,6 +108,9 @@ def _stride(stage):
 def _clock(specs, steady):
     if not specs:
         return None
+    cores = [(spec.get("resource_limits") or {}).get("max_cores") for spec in specs]
+    if any(type(n) is not int or n < 1 for n in cores) or len(set(cores)) != 1:
+        raise ValueError("shared_transient_core_request_required")
     identity = _identity(specs[0])
     initial = specs[0]["solution"]["stages"][0]
     for index, spec in enumerate(specs):

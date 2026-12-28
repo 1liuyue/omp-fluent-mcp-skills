@@ -96,6 +96,46 @@ class WarmStart(TestCase):
             self.prepare()
 
 
+    def test_core_reduction_preserves_clock_pair_and_other_budgets_across_all_levels(self):
+        initial = self.prepare()
+        first = self.destination
+        self.destination = self.root/"smaller"
+        self.raw["max_cores"] = 2
+        reduced = self.prepare()
+        self.assertEqual(initial["seed_max_cores"], 4)
+        self.assertEqual(initial["seed_max_cores"], reduced["seed_max_cores"])
+        self.assertEqual(initial["clock"], reduced["clock"])
+        self.assertEqual(initial["initial"], reduced["initial"])
+        self.assertNotEqual(initial["request_sha256"], reduced["request_sha256"])
+        self.assertEqual(reduced["transient_limits"], dict(self.steady["resource_limits"], max_cores=2))
+        def levels(folder):
+            return [_snapshot(self.root/name) for name in json.loads((folder/"campaign.json").read_bytes())["time_steps"]]
+        for a, b in zip(levels(first), levels(self.destination), strict=True):
+            self.assertEqual(a["spec"]["resource_limits"]["max_cores"], 4)
+            self.assertEqual(b["spec"], dict(a["spec"], resource_limits=reduced["transient_limits"]))
+            self.assertNotEqual(a["snapshot_file_sha256"], b["snapshot_file_sha256"])
+        self.assertEqual(_snapshot(self.source)["spec"], self.steady)
+
+    def test_restart_budget_cannot_relax_the_source_limits(self):
+        for changes in (dict(max_cores=True), dict(max_cores=2.5), dict(max_cores=0),
+                        dict(max_cores=5), dict(max_ram_gb=8), dict(max_wall_seconds=3600)):
+            self.raw.update(changes)
+            with self.subTest(changes=changes), self.assertRaises(ValueError):
+                self.prepare()
+            self.assertFalse(self.destination.exists())
+            for k in changes:
+                del self.raw[k]
+
+    def test_unexpected_resource_change_does_not_publish_the_new_index(self):
+        freeze = restart._freeze
+        def altered(*args):
+            run, anchor = freeze(*args)
+            anchor["spec"]["resource_limits"]["max_ram_gb"] += 1
+            return run, anchor
+        with patch.object(restart, "_freeze", side_effect=altered), self.assertRaisesRegex(ValueError, "limits_changed"):
+            self.prepare()
+        self.assertFalse((self.destination/"campaign.json").exists())
+
     def test_seed_rejection_and_explicit_diagnostic_class(self):
         self.row.update(stop="iteration_limit",blockers=["steady_iteration_limit"])
         with self.assertRaisesRegex(ValueError,"not_converged"):

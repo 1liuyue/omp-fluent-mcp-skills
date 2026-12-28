@@ -318,8 +318,14 @@ class Refinement(unittest.TestCase):
         baseline = _compare(levels)
         self.assertEqual(baseline["rms_relative_verdict"], "EVIDENCE-COMPLETE")
         self.assertEqual(baseline["long_window_verdict"], "UNKNOWN")
-        levels[0][-1]["requested_cores"] = 1
-        self.assertEqual(_compare(levels)["rms_blockers"], ["different_core_requests"])
+        for cores, reason in [(1, "different_core_requests"), (None, "missing_core_requests"),
+                              (True, "missing_core_requests"), (0, "missing_core_requests")]:
+            levels[0][-1]["requested_cores"] = cores
+            report = _compare(levels)
+            self.assertEqual(report["blockers"], [reason])
+            self.assertEqual(report["rms_blockers"], [reason])
+            for key in ("verdict", "rms_relative_verdict", "long_window_verdict"):
+                self.assertEqual(report[key], "UNKNOWN")
         levels[0][-1]["requested_cores"] = 4
         split = levels[1][-1]["split_drift"]["split:down"]
         split.update(second_half_rms=.011, ok=False)

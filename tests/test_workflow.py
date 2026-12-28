@@ -15,6 +15,7 @@ from omp_platform.studies.workflow_trial import Trial, bind_trial, experiment
 def restart(index):
     return dict(source=dict(kind="case_data",dimension=3,coord_unit="m",sha256="a"*64,
                             data_sha256="b"*64,cell_count=123,allowed_transitions=["steady_to_transient"]),
+                resource_limits=dict(max_cores=4),
                 regime=dict(compressible=False),physics=dict(energy=False,time_mode="transient",
                 turbulence="sst-k-omega",transient_formulation="second-order-implicit"),
                 fluid=dict(density=1.), boundaries=dict(p=dict(kind="pressure-outlet")),
@@ -64,6 +65,20 @@ class CampaignTests(Workspace):
             spec["solution"]["stages"][0]["transient_monitor"]["mean_rel_tol"] = .03
         with self.assertRaisesRegex(ValueError,"time_levels"):
             _clock(levels,steady)
+
+    def test_time_levels_may_share_a_lower_core_limit_but_cannot_mix_partitions(self):
+        steady = restart(0)
+        levels = [restart(i) for i in range(3)]
+        for level in levels:
+            level["resource_limits"]["max_cores"] = 3
+        self.assertEqual(_clock(levels, steady)["cells"], 123)
+        for limits in ({}, {"max_cores": 4}, {"max_cores": 3.0}, {"max_cores": True}, None):
+            bad = deepcopy(levels)
+            bad[1]["resource_limits"] = limits
+            with self.subTest(limits=limits), self.assertRaisesRegex(ValueError, "shared_transient_core"):
+                _clock(bad, steady)
+        with self.assertRaisesRegex(ValueError, "shared_transient_core"):
+            _clock([dict(s, resource_limits={}) for s in levels], steady)
 
     def test_both_fields_and_count_must_match_one_seed(self):
         seed = _clock([restart(0)],restart(0))

@@ -38,6 +38,7 @@ class Restart(_Strict):
     receipt_sha256: Digest
     mode: Literal["converged", "diagnostic", "startup_reversal"]
     clock: Clock
+    max_cores: int | None = Field(default=None, gt=0)
 
 
 def _stages(clock, steady, mesh):
@@ -180,7 +181,14 @@ def restart(root, request, request_pin, plan_pin, output):
     original = committed(source/"input/spec-snapshot.json", seed["snapshot_sha256"])["source_spec"]
     steady = _snapshot(source)["spec"]
     stages, timing = _stages(cfg.clock, steady, parent.levels[i][1])
-    minimum = steady["resource_limits"]["min_free_disk_gb"]
+    # A change in partition count belongs to a fresh, pinned family of three runs.
+    limits = steady["resource_limits"].copy()
+    if cfg.max_cores is not None:
+        if cfg.max_cores > limits["max_cores"]:
+            raise ValueError("restart_exceeds_seed_core_limit")
+        limits["max_cores"] = cfg.max_cores
+        original = dict(original, resources={**original["resources"], "max_cores": cfg.max_cores})
+    minimum = limits["min_free_disk_gb"]
     _space(folder.parent,minimum,pair,3)
     campaign = committed(path,cfg.campaign.sha256)
     origin = f"{cfg.mode} restart from {source.name} receipt {cfg.receipt_sha256} request {request_pin}"
@@ -189,6 +197,8 @@ def restart(root, request, request_pin, plan_pin, output):
     for n,(name,stage) in enumerate(zip(names, stages, strict=True)):
         _space(folder,minimum,pair,3-n)
         child,anchor = _freeze(folder,name,original,stage,pair,origin)
+        if anchor["spec"]["resource_limits"] != limits:
+            raise ValueError("restart_resource_limits_changed")
         campaign["time_steps"].append(child.relative_to(root).as_posix())
         children[child] = anchor
     start = _clock([a["spec"] for a in children.values()],steady)
@@ -207,7 +217,8 @@ def restart(root, request, request_pin, plan_pin, output):
     report = dict(mode=cfg.mode, request_sha256=request_pin, parent_plan_sha256=plan_pin,
                   seed_run_id=source.name, receipt_sha256=cfg.receipt_sha256,
                   transition_review=seed["transition_review"], seed_blockers=seed["blockers"],
-                  initial=start, clock=timing,
+                  initial=start, clock=timing, seed_max_cores=steady["resource_limits"]["max_cores"],
+                  transient_limits=limits,
                   snapshots=snapshots, campaign_sha256=digest(campaign),
                   required_actions=required_solve_actions(anchor["spec"],delivery=True))
     _save(folder/"restart.json",report)

@@ -311,11 +311,11 @@ def _compare(levels):
         reasons.append("fluctuation_drift")
     if not all(pair["within_limit"] for pair in comparisons):
         reasons.append("time_step_sensitivity")
-    rms_reasons = reasons.copy()
     if any(type(r.get("requested_cores")) is not int or r["requested_cores"] < 1 for r in rows):
-        rms_reasons.append("missing_core_requests")
+        reasons.append("missing_core_requests")
     elif len({r["requested_cores"] for r in rows}) != 1:
-        rms_reasons.append("different_core_requests")
+        reasons.append("different_core_requests")
+    rms_reasons = reasons.copy()
     if any(p["rms_unresolved"] for p in comparisons):
         rms_reasons.append("unresolved_rms_scale")
     if any(d is None for row in rows for d in row["half_rms_relative"].values()):
