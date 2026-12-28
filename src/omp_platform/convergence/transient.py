@@ -148,18 +148,7 @@ class TransientStatsWindow:
                 "first_unconverged_time_s": unconverged[0],
             }
 
-        midpoint = active[0].time_s + span / 2
-        mid = next(i for i, sample in enumerate(active) if sample.time_s >= midpoint)
-        if active[mid].time_s == midpoint:
-            first_half, second_half = active[:mid + 1], active[mid:]
-        else:
-            left, right = active[mid - 1], active[mid]
-            weight = (midpoint - left.time_s) / (right.time_s - left.time_s)
-            split = TransientSample(midpoint, True, {
-                k: (1 - weight) * left.metrics[k] + weight * right.metrics[k]
-                for k in left.metrics.keys() & right.metrics.keys()
-            })
-            first_half, second_half = active[:mid] + [split], [split] + active[mid:]
+        halves = self._split(active, span)
         keys = sorted({k for s in active for k in s.metrics.keys()})
         if not keys:
             return {
@@ -175,22 +164,15 @@ class TransientStatsWindow:
                 checks[key] = {"ok": False, "reason": "missing_metric_in_window"}
                 all_ok = False
                 continue
-            m1 = self._time_mean(first_half, key)
-            m2 = self._time_mean(second_half, key)
-            drift = abs(m2 - m1)
+            stats = self._describe_halves(halves, key)
+            m1, m2, drift = stats["first_half_mean"], stats["second_half_mean"], stats["abs_drift"]
             tol = max(self.mean_abs_tol, self.mean_rel_tol * max(abs(m1), abs(m2)))
-            ok = all(map(math.isfinite, (m1, m2, drift, tol))) and drift <= tol
+            if not math.isfinite(tol):
+                raise ValueError("nonfinite_half_window_tolerance")
+            ok = drift <= tol
             if not ok:
                 all_ok = False
-            checks[key] = {
-                "first_half_mean": m1,
-                "second_half_mean": m2,
-                "first_half_rms": self._time_rms(first_half, key, m1),
-                "second_half_rms": self._time_rms(second_half, key, m2),
-                "abs_drift": drift,
-                "tolerance": tol,
-                "ok": ok,
-            }
+            checks[key] = dict(stats, tolerance=tol, ok=ok)
         return {
             "verdict": MECHANICAL_MAX_VERDICT.value if all_ok else Verdict.UNKNOWN.value,
             "reason": "statistically_stationary" if all_ok else "transient_drift_exceeds_tolerance",
@@ -198,6 +180,47 @@ class TransientStatsWindow:
             "active_samples": len(active),
             "metrics": checks,
         }
+
+    @staticmethod
+    def _split(active, span):
+        midpoint = active[0].time_s + span / 2
+        mid = next(i for i, sample in enumerate(active) if sample.time_s >= midpoint)
+        if active[mid].time_s == midpoint:
+            first_half, second_half = active[:mid + 1], active[mid:]
+        else:
+            left, right = active[mid - 1], active[mid]
+            weight = (midpoint - left.time_s) / (right.time_s - left.time_s)
+            split = TransientSample(midpoint, True, {
+                k: (1 - weight) * left.metrics[k] + weight * right.metrics[k]
+                for k in left.metrics.keys() & right.metrics.keys()
+            })
+            first_half, second_half = active[:mid] + [split], [split] + active[mid:]
+        return first_half, second_half
+
+    @classmethod
+    def _describe_halves(cls, halves, key):
+        first, second = halves
+        m1, m2 = cls._time_mean(first, key), cls._time_mean(second, key)
+        stats = dict(first_half_mean=m1, second_half_mean=m2, abs_drift=abs(m2 - m1),
+                     first_half_rms=cls._time_rms(first, key, m1),
+                     second_half_rms=cls._time_rms(second, key, m2))
+        if not all(map(math.isfinite, stats.values())):
+            raise ValueError("nonfinite_half_window_statistic")
+        return stats
+
+    def partial_metrics(self):
+        """Describe observed halves before the planned window fills, without issuing a decision."""
+        active = [s for s in self._samples if time_reached(s.time_s, self.burn_in_time_s)]
+        if len(active) < 4 or any(not s.inner_converged for s in active):
+            return None
+        span = active[-1].time_s - active[0].time_s
+        if len(active) >= self.min_samples and time_reached(span, self.min_window_s):
+            return None
+        keys = active[0].metrics.keys()
+        if not keys or any(s.metrics.keys() != keys for s in active):
+            return None
+        halves = self._split(active, span)
+        return {key: self._describe_halves(halves, key) for key in sorted(keys)}
 
 
 def compute_time_series_stats(

@@ -46,6 +46,93 @@ class Progress(TestCase):
         self.assertEqual(view["window_reason"], "half_window_mean_drift_within_tolerance")
         self.assertEqual(view["half_windows"]["net_mass_flow_kg_s"]["first_half_rms"], 0.)
 
+    def test_partial_trends_have_no_verdict_or_tolerance_and_leave_acceptance_unchanged(self):
+        self.stage["transient_monitor"]["min_samples"] = 6
+        rows = deepcopy(self.rows)
+        for row in rows:
+            value = 10*row["flow_time_s"]-4
+            row["metrics"]["net_mass_flow_kg_s"] = row["fluxes"]["inlet"]["mass_flow_kg_s"] = value
+        self.assertIsNone(_progress(self.spec, rows[:4])["partial_half_windows"])
+        progress = _progress(self.spec, rows[:5])
+        self.assertEqual(progress["window_reason"], "insufficient_post_burn_in_samples")
+        self.assertIsNone(progress["half_windows"])
+        self.assertFalse(progress["statistical_early_stop"])
+        partial = progress["partial_half_windows"]["net_mass_flow_kg_s"]
+        self.assertEqual(set(partial), {"first_half_mean","second_half_mean",
+                                       "first_half_rms","second_half_rms","abs_drift"})
+        self.assertAlmostEqual(partial["first_half_mean"], 1.5)
+        self.assertAlmostEqual(partial["second_half_mean"], 4.5)
+        self.assertAlmostEqual(partial["abs_drift"], 3.)
+        self.assertAlmostEqual(partial["first_half_rms"], 1.25**.5)
+        self.assertAlmostEqual(partial["second_half_rms"], 1.25**.5)
+        final = _progress(self.spec, rows)
+        self.assertIsNone(final["partial_half_windows"])
+        self.assertIsNotNone(final["half_windows"])
+        self.stage["transient_monitor"].update(min_samples=4, min_window_s=.85)
+        self.assertEqual(_progress(self.spec, rows[:5])["partial_half_windows"], progress["partial_half_windows"])
+        rows[2].update(all_inner_converged=False, unconverged_steps=[5])
+        self.assertIsNone(_progress(self.spec, rows[:5])["partial_half_windows"])
+
+    def test_nonfinite_derived_rms_never_qualifies_stable_means(self):
+        from omp_platform.convergence.transient import TransientStatsWindow
+        for size in (7, 8):
+            window = TransientStatsWindow(burn_in_time_s=0., min_window_s=6., min_samples=size)
+            for t, value in enumerate([1., -1., 0., 1., 0., -1., 1.]):
+                window.observe(time_s=t, inner_converged=True, metrics={"v": value*1e154})
+            with self.assertRaisesRegex(ValueError, "nonfinite_half_window_statistic"):
+                window.evaluate() if size == 7 else window.partial_metrics()
+
+    def test_single_iteration_step_bounds_cover_all_compatible_splits(self):
+        from itertools import product
+        for cap in range(1, 6):
+            self.stage["max_iter_per_step"] = cap
+            for chunk in range(1, 6):
+                self.stage["batch_time_steps"] = chunk
+                counts = {}
+                for choice in product(range(1, cap+1), repeat=chunk):
+                    counts.setdefault(sum(choice), []).append(choice.count(1))
+                for total, singles in counts.items():
+                    row = dict(self.rows[0], step_count=chunk, steps_parsed=chunk, total_steps_completed=chunk,
+                               remaining_steps=13-chunk, flow_time_s=chunk*.1, inner_iterations=total)
+                    out = _progress(self.spec, [row])
+                    self.assertEqual(out["single_iteration_steps"], dict(minimum=min(singles), maximum=max(singles)))
+                    self.assertEqual(out["mean_iterations_per_step"], total/chunk)
+
+    def test_live_correlations_match_the_full_diagnostic_only_on_observed_uniform_data(self):
+        from omp_platform.convergence.sampling import sampling_diagnostics
+        self.stage.update(num_time_steps=24)
+        self.stage["transient_monitor"].update(min_samples=11, min_window_s=2.)
+        rows = []
+        key = "net_mass_flow_kg_s"
+        for i in range(1, 12):
+            v = float(i*i)
+            rows.append(dict(self.rows[0], batch=i, total_steps_completed=2*i, remaining_steps=24-2*i,
+                             flow_time_s=i/5, metrics={key:v}, fluxes={"inlet": dict(mass_flow_kg_s=v)}))
+        for n in (1, 6, 8):
+            self.assertIsNone(_progress(self.spec, rows[:n])["correlations"])
+        for n in (9, 11):
+            result = _progress(self.spec, rows[:n])["correlations"][key]
+            active = rows[1:n]
+            check = sampling_diagnostics([r["flow_time_s"] for r in active],
+                                         [r["metrics"][key] for r in active], turnover_s=.1, tolerance=.02)
+            for name in ("mean_correlation", "squared_deviation_correlation"):
+                self.assertEqual(result[name], check[name])
+                self.assertGreaterEqual(result[name]["effective_samples"], 1.)
+                self.assertLess(result[name]["effective_samples"], len(active))
+        rows[2].update(all_inner_converged=False, unconverged_steps=[6])
+        self.assertIsNone(_progress(self.spec, rows)["correlations"])
+        for row in rows:
+            row.update(all_inner_converged=True, unconverged_steps=[])
+            row["metrics"][key] = row["fluxes"]["inlet"]["mass_flow_kg_s"] = 1.
+        flat = _progress(self.spec, rows)["correlations"][key]
+        self.assertEqual(flat, dict(mean_correlation=None, squared_deviation_correlation=None))
+        self.stage.update(num_time_steps=21)
+        rows[-1].update(decision="time_steps_completed", step_count=1, steps_parsed=1,
+                        total_steps_completed=21, remaining_steps=0, flow_time_s=2.1)
+        for row in rows[:-1]:
+            row["remaining_steps"] -= 3
+        self.assertIsNone(_progress(self.spec, rows)["correlations"])
+
     def test_invalid_or_missing_samples_never_count(self):
         for changes in [dict(total_steps_completed=True), dict(flow_time_s=.61), dict(time_step_s=True),
                         dict(batch=1), dict(steps_parsed=1), dict(inner_iterations=21), dict(step_count=0),

@@ -33,6 +33,30 @@ def _correlation(values, interval):
                 standard_error=float(values.std(ddof=1) / math.sqrt(count)))
 
 
+def _correlations(y, interval, mean):
+    corr = _correlation(y, interval)
+    power = _correlation((y - mean)**2, interval) if corr else None
+    if any(not math.isfinite(v) for row in (corr, power) if row for v in row.values()):
+        raise ValueError("nonfinite_correlation")
+    return corr, power
+
+
+def observed_correlations(rows):
+    """Use validated post-burn-in records only. Never fill gaps or assign confidence to a flat signal."""
+    if len(rows) < 8 or any(row["all_inner_converged"] is not True for row in rows):
+        return None
+    t = np.asarray([r["flow_time_s"] for r in rows], dtype=float)
+    interval = float(t[-1] - t[0])/(len(t)-1)
+    if interval <= 0 or not math.isfinite(interval) or not np.allclose(np.diff(t), interval, rtol=1e-8, atol=0.):
+        return None
+    metrics = {}
+    for key in sorted(rows[0]["metrics"]):
+        y = np.asarray([r["metrics"][key] for r in rows], dtype=float)
+        corr, power = _correlations(y, interval, _stats(t, y)["mean"])
+        metrics[key] = dict(mean_correlation=corr, squared_deviation_correlation=power)
+    return metrics
+
+
 def _stats(t, y):
     # Trapezoids on physical time, identical to the verified port study.
     series = [dict(time_s=float(x), y=float(v)) for x, v in zip(t, y, strict=True)]
@@ -126,9 +150,7 @@ def sampling_diagnostics(times, values, *, turnover_s, tolerance, blocks=5):
     if interval <= 0 or not np.isfinite(interval) or not np.allclose(np.diff(t), interval, rtol=1e-8, atol=0.):
         return dict(blockers=["nonuniform_sampling"], mean_resolved=False, rms_resolved=False)
     full = _stats(t, y)
-    corr = _correlation(y, interval)
-    squared = (y - full["mean"])**2
-    power = _correlation(squared, interval) if corr else None
+    corr, power = _correlations(y, interval, full["mean"])
     rms_se = power["standard_error"]/(2*full["rms"]) if power and full["rms"] else None
     common = []
     if not time_reached(span, 2*blocks*turnover_s):

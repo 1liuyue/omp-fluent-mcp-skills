@@ -3,6 +3,7 @@ import hashlib
 import json
 import math
 
+from ..convergence.sampling import observed_correlations
 from ..convergence.transient import time_reached
 from ..convergence.transient_metrics import scalar_metrics, stats_window
 from ..security import resolve_confined_path
@@ -21,6 +22,7 @@ def _progress(spec, rows):
     conditions = {spec["bindings"][r]["zone"]: bc for r, bc in spec["boundaries"].items()}
     ports = conditions if tm.get("port_statistics") else None
     steps = inner = active = batches = unconverged = 0
+    single_min = single_max = 0
     start = first = None
     for row in rows:
         if type(row["stage"]) is not int or not 0 <= row["stage"] <= index:
@@ -51,6 +53,11 @@ def _progress(spec, rows):
         if start < -dt*1e-6 or not math.isclose(t, start + steps*dt, rel_tol=1e-9, abs_tol=dt*1e-6):
             raise ValueError("inconsistent_flow_time")
         inner += n
+        # One iteration per step is compulsory. Additional iterations can be
+        # spread across steps or concentrated up to the per-step cap.
+        extra = n - chunk
+        single_min += max(0, chunk - extra)
+        single_max += chunk - ((extra + cap - 2) // (cap - 1) if cap > 1 else 0)
         unconverged += len(row["unconverged_steps"])
         if window:
             values = scalar_metrics(row["fluxes"], row["measurements"], ports=ports,
@@ -66,6 +73,8 @@ def _progress(spec, rows):
     info = dict(stage=index, batches=batches, completed_steps=steps, planned_steps=total,
                 remaining_steps=total-steps, actual_inner_iterations=inner, max_iter_per_step=cap,
                 max_inner_iterations=cap*total, batch_steps=stride, flow_time_s=t,
+                mean_iterations_per_step=inner/steps,
+                single_iteration_steps=dict(minimum=single_min, maximum=single_max),
                 unconverged_steps=unconverged, statistical_early_stop=False, rms_convergence_assessed=False)
     if window:
         span = t - first if first is not None else None
@@ -76,7 +85,9 @@ def _progress(spec, rows):
         info.update(burn_in_time_s=window.burn_in_time_s, active_samples=active,
                     required_samples=window.min_samples, missing_samples=max(0, window.min_samples-active),
                     observed_span_s=span, required_span_s=window.min_window_s,
-                    window_reason=reason, half_windows=result.get("metrics"))
+                    window_reason=reason, half_windows=result.get("metrics"),
+                    correlations=observed_correlations(rows[-active:]) if active else None,
+                    partial_half_windows=window.partial_metrics() if "metrics" not in result else None)
     return info
 
 
