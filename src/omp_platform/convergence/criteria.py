@@ -123,9 +123,17 @@ def convergence_plan(spec):
         mode = cfg.get("time_mode") or spec.get("physics", {}).get("time_mode", "steady")
         row = dict(stage=index, mode=mode)
         if mode == "transient":
-            row.update(policy="time_steps", steps=cfg.get("num_time_steps"),
-                       batch_steps=cfg.get("batch_time_steps") or (cfg.get("transient_monitor") or {}).get(
-                           "batch_time_steps") or cfg.get("num_time_steps"))
+            tm = cfg.get("transient_monitor") or {}
+            total, cap = cfg.get("num_time_steps"), cfg.get("max_iter_per_step")
+            row.update(policy="time_steps", steps=total, time_step_s=cfg.get("time_step_s"),
+                       batch_steps=cfg.get("batch_time_steps") or tm.get("batch_time_steps") or total,
+                       max_iter_per_step=cap, max_inner_iterations=total*cap if total and cap else None,
+                       statistical_early_stop=False)
+            if tm:
+                from .transient_metrics import stats_window
+                window = stats_window(tm, cfg["time_step_s"])
+                row.update(burn_in_time_s=window.burn_in_time_s, required_window_s=window.min_window_s,
+                           required_samples=window.min_samples)
         elif not (monitor := cfg.get("monitor")):
             row.update(policy="native_only", acceptance_possible=False, reason="missing_monitor")
         else:
@@ -141,5 +149,9 @@ def convergence_plan(spec):
                        residual_limits=monitor["residual_limits"], targets=sorted(monitor.get("observables", {})))
             if cfg["iterations"] < minimum:
                 row["reason"] = "insufficient_monitor_budget"
+            else:
+                # Minimum feasible budget can end with a short batch. A longer run checks at full cadence.
+                stop = min(cfg["iterations"], (first + monitor["consecutive"] - 1) * batch)
+                row.update(earliest_scheduled_stop=stop, confirmation_span_iterations=max(0, stop - first * batch))
         result.append(row)
     return result

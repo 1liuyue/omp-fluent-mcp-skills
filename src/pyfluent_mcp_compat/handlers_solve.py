@@ -1,15 +1,16 @@
 """Extracted L3 (solve/transaction/recovery) tool handlers for OmpMcpServer."""
 from __future__ import annotations
 
-import json
 import secrets
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
+from omp_platform.convergence.criteria import convergence_plan
 from omp_platform.convergence.diagnostics import monitor_diagnosis
 from omp_platform.jobs.supervision import host_budget_advisory
 from omp_platform.memory.incidents import frozen_step, incident_advice
 from omp_platform.post.solve_evidence import terminal_observation
+from omp_platform.post.transient_progress import transient_summary
 from omp_platform.tx.permissions import required_solve_actions
 from omp_platform.project.manager import verify_live_project
 from omp_platform.recovery import RecoveryStateMachine
@@ -260,7 +261,6 @@ def _handle_cfd_transaction(server: OmpMcpServer, args: dict[str, Any], store: R
     if args.get("dry_run", False):
         preview = executor.dry_run(layer=layer, plan=compiled_plan, expected_readback=expected)
         if "solve_spec" in patch:
-            from omp_platform.convergence.criteria import convergence_plan
             preview["convergence_plan"] = convergence_plan(spec)
         # Supplement the digest-bound requirements with current discovery evidence only.
         keys = preview["context"].get("required_stage_qualifications")
@@ -322,27 +322,6 @@ def handle_solve_tool(
         else:
             last_batch = batches[-1] if (batches and stages[-1].get("mode") != "transient") else None
             diagnosis = dict(monitor_diagnosis(last_batch), source="last_committed")
-        transient_summary = None
-        if store is not None:
-            th_path = store.run_dir / "solve" / "time_history.jsonl"
-            if th_path.is_file():
-                rows: list[dict[str, Any]] = []
-                with th_path.open("r", encoding="utf-8") as fh:
-                    for raw_line in fh:
-                        line = raw_line.strip()
-                        if line:
-                            rows.append(json.loads(line))
-                tr_stage = next((s for s in reversed(stages) if s.get("mode") == "transient"), None)
-                transient_summary = {
-                    "time_history_rel_path": "solve/time_history.jsonl",
-                    "time_history_sha256": sha256_file(th_path),
-                    "sample_count": len(rows),
-                    "latest": rows[-1] if rows else None,
-                    "tail": rows[-5:],
-                    "cfl_check": tr_stage.get("cfl_check") if tr_stage else None,
-                    "stats_window": tr_stage.get("stats_window") if tr_stage else None,
-                    "spectral_stats": tr_stage.get("spectral_stats") if tr_stage else None,
-                }
         out = {
             "last_committed": observation,
             "solve_job": job,
@@ -351,8 +330,14 @@ def handle_solve_tool(
             "connected": server.backend.connected,
             "state": server.backend.read_state() if server.backend.connected else None,
         }
-        if transient_summary is not None:
-            out["transient"] = transient_summary
+        if store:
+            frozen = store.verify_spec_snapshot_integrity()
+            spec = frozen.get("spec") if frozen["ok"] and frozen.get("anchored") else None
+            if spec and spec.get("solution"):
+                out["convergence_plan"] = convergence_plan(spec)
+            transient = transient_summary(store, job, stages, spec)
+            if transient is not None:
+                out["transient"] = transient
         return out
 
     if name == "solve_control":

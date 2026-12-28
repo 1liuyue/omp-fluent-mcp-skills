@@ -12,8 +12,8 @@
 |监测和停止|[2024 R2 §36.15](https://ansyshelp.ansys.com/public/Views/Secured/corp/v242/en/flu_ug/flu_ug_sec_solve_monitor.html)及 [PyFluent equations](https://fluent.docs.pyansys.com/version/stable/api/solver/_autosummary/settings/equations_1_item.html)区分监测、是否参与残差早停、绝对限值。|平台在受监测稳态段临时关闭各指定方程的 `check_convergence`，保持 `monitor`，自行判断是否继续。项目按[冻结设置](../../src/pyfluent_mcp_compat/backends/steady.py)核验全局缩放、未归一化和绝对限值。六方程均采用 0.001，未推广到能量方程、局部缩放或其他模型。|
 |逐迭代数据|[PyFluent Using monitors](https://fluent.docs.pyansys.com/version/stable/user_guide/monitors.html)示例在一次 `iterate(iter_count=10)` 中通过 `register_callback` 逐步接收数据，处理重复行。|现有在线联合判定通过批末读取和事务 Worker 发布，未部署逐步回调。离线逐步复核校验重叠行后排重。回调收到一行数据也不能替代边界通量、事务与终解回读。|
 |报告定义|[2024 R2 §36.16](https://ansyshelp.ansys.com/public/Views/Secured/corp/v242/en/flu_ug/flu_ug_convergence_conditions.html)及 [PyFluent convergence_conditions](https://fluent.docs.pyansys.com/version/stable/api/solver/_autosummary/settings/convergence_conditions.html)支持指定检查时机、全部或任一条件。原生报告按当前值与若干既往值的最大相对偏差判定。|[平台窗口](../../src/omp_platform/convergence/window.py)比较前后半窗均值偏移、极差及各自容差。连续三次达标后结束。项目未把它作为原生条件写回 Fluent，也未按该公式宣称原生报告收敛。|
-|残差历程|[2024 R2 §36.21](https://ansyshelp.ansys.com/public/Views/Secured/corp/v242/en/flu_ug/flu_ug_sec_solve_conv_stab.html)和[2025 R2 §37.22](https://ansyshelp.ansys.com/public/Views/Secured/corp/v252/en/flu_ug/flu_ug_sec_solve_conv_stab.html)建议结合积分量，检查残差持续下降或保持低位，举例观察 50 步或更多。全局缩放的连续性残差还受早期迭代影响。|平台的最短 50 步跨度用于工程量稳定性。当前三次批末通过仅覆盖两个批间隔。不得将其解释成连续 50 次残差低于阈值。监测通过仍需结合残差趋势和独立网格验收。|
-|瞬态|[2024 R2 §36.13](https://ansyshelp.ansys.com/public/Views/Secured/corp/v242/en/flu_ug/flu_ug_sec_solve_calc_time.html)与 [PyFluent dual_time_iterate](https://fluent.docs.pyansys.com/version/stable/api/solver/_autosummary/settings/dual_time_iterate.html)区分物理步数和每步内迭代上限。达到判据可提前推进物理时间。|[瞬态路径](../../src/pyfluent_mcp_compat/backends/transient_runner.py)保留原生内迭代停止。每步上限 50 并不要求执行 50 次。手册提及的 5 至 10 次是调节时间步的经验指导。若绝大多数物理步仅迭代一次，应复核阈值敏感性和时间分辨率。单步停止不能判定整窗均值、RMS 和自相关通过。|
+|残差历程|[2024 R2 §36.21](https://ansyshelp.ansys.com/public/Views/Secured/corp/v242/en/flu_ug/flu_ug_sec_solve_conv_stab.html)、[2025 R2 §37.22](https://ansyshelp.ansys.com/public/Views/Secured/corp/v252/en/flu_ug/flu_ug_sec_solve_conv_stab.html)和[2026 R1 §37.23](https://ansyshelp.ansys.com/public/Views/Secured/corp/v261/en/flu_ug/flu_ug_sec_solve_conv_stab.html)建议结合积分量，检查残差持续下降或保持低位，举例观察 50 步或更多。全局缩放的连续性残差还受早期迭代影响。|平台的最短 50 步跨度用于工程量稳定性。当前三次批末通过仅覆盖两个批间隔。不得将其解释成连续 50 次残差低于阈值。监测通过仍需结合残差趋势和独立网格验收。|
+|瞬态|[2024 R2 §36.13](https://ansyshelp.ansys.com/public/Views/Secured/corp/v242/en/flu_ug/flu_ug_sec_solve_calc_time.html)、[2026 R1 §37.13](https://ansyshelp.ansys.com/public/Views/Secured/corp/v261/en/flu_ug/flu_ug_sec_solve_calc_time.html)与 [PyFluent dual_time_iterate](https://fluent.docs.pyansys.com/version/stable/api/solver/_autosummary/settings/dual_time_iterate.html)区分物理步数和每步内迭代上限。达到判据可提前推进物理时间。|[瞬态路径](../../src/pyfluent_mcp_compat/backends/transient_runner.py)保留原生内迭代停止。每步上限 50 并不要求执行 50 次。手册提及的 5 至 10 次是调节时间步的经验指导。若绝大多数物理步仅迭代一次，应复核阈值敏感性和时间分辨率。单步停止不能判定整窗均值、RMS 和自相关通过。|
 
 ## 六档实测
 
@@ -55,3 +55,13 @@
 核实台账、历史文件和全部 86 份转录的哈希与步序。到 0.516 s 共 172 个物理步，其中 171 步迭代一次，1 步迭代四次，合计 175 次。末次残差相对各自限值的最大比值介于 0.37759 和 0.85663。若将六项限值收紧十倍，这 172 个原始末状态无一满足，实际收紧后需要多少迭代仍须另测。
 
 最后一批记录的采样内存峰值为 4,486,873,088 字节。下一次预算检查采得 6,342,848,512 字节，超过 6,000,000,000 字节上限，事务已回滚。既有记录不能定位到具体进程。预热后仅有 33/526 点，覆盖 0.192/3.15 s。没有终解，不用于判定统计收敛或时间步无关性。
+
+## 运行中如何查进度
+
+`solve_monitor` 接受当前 Run 的 `run_dir`，查询不触发求解。新字段从冻结设置和最近的批次记录计算。另对 1,596 组不同批长、窗口宽度、连续次数、跨度和预算的合成样本逐批回放，最早停止位置和连续确认跨度均与预览相符。求解进行期间，监测数据随 Worker 发布的批次更新。尚未接入 PyFluent 逐迭代流式回调。
+
+- `convergence_plan` 同时出现在方案预览和监测结果中。稳态的 `minimum_iterations` 是最小可行预算，`earliest_scheduled_stop` 是当前批次安排中一切顺利时的首个可停位置，`confirmation_span_iterations` 是该位置所需连续达标的首末间隔。工程量超限、恢复重置或另设的研究条件会推迟停止。瞬态分列物理步数、单步及总内迭代上限和统计窗要求。
+- `transient.progress` 按阶段累计物理步、实际内迭代、未收敛步数、预热后的有效采样时刻、还缺的点数和已覆盖时间。样本和跨度充足时可查看 `half_windows` 的前后半窗均值、脉动 RMS 及均值漂移。单档均值检查不验收 RMS，始终标注 `rms_convergence_assessed=false` 和 `advisory_only=true`。不据此缩短三档之间预定的共同物理时窗。
+- `transaction_status` 与 `job_state` 分开显示。对 `rolled_back` 仅解释历史工作量，`remaining_steps` 不能用作续算起点。读取时对同一份历史文件字节计算哈希和解析，在一个数据库快照中检查当前任务、事务、各批发布记录及最新样本。文件写入中或记录不一致时不报告可用进度。正式验收另验转录、终解和跨档结果。
+
+在已回滚的样本上回放，得到 172 步、175 次内迭代、缺 493 点，事务状态为 `rolled_back`。另对第七阶段 C 的三个已完成时间档分别回放 54 批。物理步数依次为 324、648、1,296，实际内迭代依次为 329、649、1,296。原终解统计未包含半窗 RMS。对每档 8 个响应的前后半窗独立作时间插值和梯形积分，48 个半窗的均值和脉动 RMS 与本次回放相符（相对容差 1e-11，绝对容差 1e-13）。恒定入口流量旧回执的均值漂移为 5.55e-17 kg/s，当前恒值积分路径返回 0，同一入口的半窗均值和容差也有浮点舍入差异，其余原有指标相符。旧回执没有改写。
