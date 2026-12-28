@@ -49,6 +49,8 @@ omp-fluent workflow plan ROOT/time/campaign.json --root ROOT --request-sha256 NE
 
 `workflow schedule` 与 `workflow advance` 可显式增加 `--prune-obsolete-segments`。前者只预检，后者在求解完成后调用已有的检查点治理。作业绑定的 Grant 须额外包含 `deliver`。仅清理该 Run 已验证、无依赖的旧分段，保护终解、最新恢复点、续算引用、研究测量和瞬态时刻场。未指定时不清理。若求解已完成但清理回执缺失或失败，命令保留 `completed_one`，同时报告 `retention.status=unconfirmed`、`requirements_met=false` 和退出码 2。禁止据此重提交同一求解。
 
+独立的定额清理可先运行 `omp-fluent cleanup-run RUN --target-free-gb GB --keep-latest N` 预演。目标为磁盘空闲总量，单位为十进制 GB。核验模式同时保留无批次的初始化分段和台账中最后 N 个恢复点，至少保留一个。文件修改时间只会增加保留范围。若经验证的可回收量不足以达到目标，`--apply` 在删除前返回 `insufficient_reclaimable_space`。预演不改变授权，实施前须重新核验 Run、依赖、磁盘和当前的 `deliver` 权限。预估不含并发写入。
+
 ## 归档工况联调
 
 采用已揭盲的旧版 C 中档 94,316 单元，使用 `startup_reversal`。首批存在回流记录，后续无同类警告，第 660 步达到稳态联合停止。两段长窗复查覆盖 450 至 550 及 560 至 660 步。联合停止只由最后 640、650、660 步连续达标确定，不能外推到整个长窗。终态两出口逆流均为零。网格级警告保留。此项与新网格四核实算分开登记。

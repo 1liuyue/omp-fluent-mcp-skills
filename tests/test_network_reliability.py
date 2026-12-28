@@ -238,6 +238,34 @@ class DiskTargets(unittest.TestCase):
                 self.assertEqual(result["deleted"], plan["planned_delete"])
             self.assertEqual(len(list(self.folder.iterdir())),9)
 
+    def test_preserve_setup_and_recorded_tail_after_restored_timestamps(self):
+        setup = dict(segment=0,batches=[],last_iteration=None)
+        records = dict(old=setup,mid=dict(segment=1),latest=dict(segment=2))
+        with (patch("omp_platform.project.cleanup._segment_records",return_value=records),
+              patch("omp_platform.tx.segments.checked_checkpoint")):
+            result = cleanup_run(self.run_dir,obsolete_segments=True,keep_latest_checkpoints=2)
+            self.assertFalse(result["planned_delete"])
+            only_mid = cleanup_run(self.run_dir,obsolete_segments=True,keep_latest_checkpoints=1)
+            self.assertEqual(len(only_mid["planned_delete"]),3)
+            self.assertTrue(all("/mid." in f for f in only_mid["planned_delete"]))
+            for file in self.folder.glob("mid.*"):
+                os.utime(file,(900,900))
+            self.assertFalse(cleanup_run(self.run_dir,obsolete_segments=True,
+                                         keep_latest_checkpoints=2)["planned_delete"])
+
+    def test_unachievable_free_space_target_does_not_destroy_available_fields(self):
+        grant = dict(scope="write-approved",allow_actions=["deliver"])
+        with (patch("omp_platform.project.cleanup.shutil.disk_usage",return_value=SimpleNamespace(free=100)),
+              patch("omp_platform.project.cleanup._segment_records",return_value={"old":{},"mid":{},"latest":{}}),
+              patch.object(RunStore,"get_active_grant",return_value=grant),
+              patch("omp_platform.tx.segments.checked_checkpoint")):
+            preview = cleanup_run(self.run_dir,target_free_gb=1.)
+            self.assertEqual(preview["verdict"],"UNKNOWN")
+            self.assertGreater(preview["reclaim_bytes"],0)
+            with self.assertRaisesRegex(CleanupError,"cannot meet"):
+                cleanup_run(self.run_dir,target_free_gb=1.,dry_run=False)
+        self.assertEqual(len(list(self.folder.iterdir())),12)
+
     def test_reject_unverified_and_unfinished_work(self):
         for bad in (0, -1, False, math.inf, math.nan):
             with self.assertRaises(CleanupError):

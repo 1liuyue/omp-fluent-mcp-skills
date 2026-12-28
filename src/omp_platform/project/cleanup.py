@@ -210,7 +210,12 @@ def cleanup_run(
     point = (integrity.get('spec') or {}).get('study_point')
     protected = set()
     if records:
-        protected.add(next(reversed(records)))
+        # Preserve the recorded tail even when later copies or restored timestamps
+        # make unrelated files appear newer than the actual restart points.
+        protected.update(list(records)[-keep_latest_checkpoints:])
+        for key, part in records.items():
+            if part.get("segment") == 0 and part.get("batches") == [] and part.get("last_iteration") is None:
+                protected.add(key)
     for art in store.list_artifacts():
         path = store.run_dir / art["rel_path"]
         if path.is_relative_to(ckpt_dir):
@@ -262,6 +267,8 @@ def cleanup_run(
                 _verify_group(store, records[_ckpt_group_key(group[0])])
             selected.append(group)
             planned += sum(p.stat().st_size for p in group)
+    if not dry_run and target is not None and free + planned < target:
+        raise CleanupError("insufficient_reclaimable_space", "Verified checkpoints cannot meet the disk target.")
     to_delete = [p for group in selected for p in group]
 
     reclaim_bytes = planned
