@@ -2,6 +2,8 @@
 from __future__ import annotations
 
 import json
+import subprocess
+import sys
 import tempfile
 import unittest
 from pathlib import Path
@@ -19,10 +21,26 @@ DEP_GRAPH_PATH = ROOT / "docs" / "architecture" / "tool-dependency-graph.json"
 
 
 class TestP4Mcp29ToolsAndProfile(unittest.TestCase):
+    def test_tool_discovery_exits_cleanly_without_solver_or_field_reader(self):
+        script = """
+import sys
+from scripts.check_tool_surface import main
+if main([]) != 0:
+    raise SystemExit(2)
+for module in ('pyfluent_mcp_compat.backends', 'h5py', 'numpy', 'ansys.fluent.core'):
+    if module in sys.modules:
+        raise RuntimeError(module)
+"""
+        check = subprocess.run([sys.executable,"-B","-c",script],cwd=ROOT,
+                               capture_output=True,text=True,timeout=90)
+        self.assertEqual(check.returncode,0,check.stderr)
+        self.assertEqual(json.loads(check.stdout)["tool_count"],29)
+
     def test_29_tools_surface_pure_annotations_and_blackbox_parity(self) -> None:
         self.assertEqual(len(TOOL_CATALOG), 29)
         srv = OmpMcpServer(backend_mode="fake")
         listed = srv.list_tools()
+        self.assertEqual(listed, OmpMcpServer.list_tools())
         self.assertEqual(len(listed), 29)
 
         expected = json.loads(EXPECTED_TOOLS_PATH.read_text(encoding="utf-8"))

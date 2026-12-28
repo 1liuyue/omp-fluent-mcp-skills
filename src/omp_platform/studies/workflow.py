@@ -62,6 +62,13 @@ def _snapshot(run):
     store = RunStore(run)
     anchor = store.verify_spec_snapshot_integrity()
     verify_live_project(store, anchor)
+    src = anchor["spec"]["source"]
+    if src["kind"] == "case_data":
+        project = run.parent.parent
+        for key in ("", "data_"):
+            path = resolve_confined_path(project/src[key+"rel_path"], [project/"inputs"], must_exist=True)
+            if sha256_file(path) != src[key+"sha256"]:
+                raise ValueError("workflow_initial_field_changed")
     if store.has_unresolved_transactions():
         raise ValueError("unresolved_workflow_transaction")
     return anchor
@@ -94,6 +101,10 @@ def _invariants(spec):
     return data
 
 
+def _stride(stage):
+    return stage.get("batch_time_steps") or stage["transient_monitor"]["batch_time_steps"]
+
+
 def _clock(specs, steady):
     if not specs:
         return None
@@ -108,6 +119,8 @@ def _clock(specs, steady):
             raise ValueError("unmatched_steady_to_transient_physics")
         if (not math.isclose(stage["time_step_s"] * 2**index, initial["time_step_s"], rel_tol=1.e-12)
                 or stage["num_time_steps"] != initial["num_time_steps"] * 2**index
+                or _stride(stage) != _stride(initial) * 2**index
+                or stage["transient_monitor"]["mean_abs_tol"] != 0
                 or not 0 < stage["transient_monitor"]["mean_rel_tol"] <= .02):
             raise ValueError("invalid_workflow_time_levels")
     src = specs[0]["source"]

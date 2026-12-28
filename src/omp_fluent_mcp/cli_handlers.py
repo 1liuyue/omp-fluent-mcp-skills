@@ -8,7 +8,7 @@ import shutil
 import sys
 from typing import Any, Callable
 
-from omp_platform.project import ProjectError, init_project_run
+from omp_platform.project import CleanupError, ProjectError, init_project_run
 from omp_platform.security import OobAuthError
 from omp_platform.store import RunStore, RunStoreError
 from omp_platform.verdicts import MECHANICAL_MAX_VERDICT, Verdict
@@ -33,13 +33,13 @@ def dispatch_extended_command(args: Any, emit_json: Callable[..., None]) -> int 
                 from .network_queue import schedule
                 result = schedule(args)
             else:
-                if args.run_id is not None or args.disk_reference is not None:
+                if args.run_id is not None or args.disk_reference is not None or args.prune_obsolete_segments:
                     raise ValueError("unexpected_schedule_arguments")
                 result = workflow(**{k:v for k,v in vars(args).items()
                                      if k not in ("command","require_numerical","require_experiment",
-                                                  "run_id","disk_reference")})
+                                                  "run_id","disk_reference","prune_obsolete_segments")})
         except (ValueError, TypeError, KeyError, IndexError, ArithmeticError, OSError, ImportError,
-                RunStoreError, ProjectError) as exc:
+                RunStoreError, ProjectError, CleanupError) as exc:
             # Neither the source task nor a rejected observation belongs in a CLI error.
             reason = str(exc) if type(exc) is ValueError and str(exc).isidentifier() else type(exc).__name__
             emit_json(dict(status="blocked", reason=reason, physical_verdict=Verdict.UNKNOWN.value))

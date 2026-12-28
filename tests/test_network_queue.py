@@ -77,6 +77,35 @@ class NetworkQueueTests(unittest.TestCase):
                     self.assertEqual(submit.call_count,int(original is None))
                     worker.assert_called_once_with(Path("r"),disk_reference=Path("ref"))
 
+    def test_pruning_requires_explicit_delivery_and_separate_receipt(self):
+        self.assertEqual(_blockers(dict(physics={},solution={}),None,active(),dict(fits_frequent=True),
+                                    dict(would_pass_admission=True),prune=True),["independent_grant_required"])
+        store = MagicMock(run_dir=Path("r"))
+        with self.assertRaisesRegex(ValueError,"requires_delivery"):
+            _advance(store,None,Path("ref"),active(),prune=True)
+        grant = dict(active(),allow_actions=["solve","deliver"])
+        store.get_active_grant.return_value = grant
+        store.get_kv.return_value = queued()
+        done = dict(queued(),state="completed",detail="tx")
+        valid = dict(status="cleaned",dry_run=False,verdict="EVIDENCE-COMPLETE",
+                     deleted=["a","b","c"],deleted_file_bytes=705)
+        for outcome,confirmed in ((dict(done,cleanup=valid),True),
+                                  (dict(done,cleanup=dict(valid,dry_run=True)),False),
+                                  (dict(done,cleanup=dict(valid,deleted_file_bytes=None)),False),
+                                  (dict(done,cleanup_error="dependencies_changed"),False),(done,False)):
+            with self.subTest(outcome=outcome), \
+                 patch("omp_fluent_mcp.network_queue.handle_solve_submit") as submit, \
+                 patch("omp_fluent_mcp.network_queue.handle_solve_run",return_value=outcome) as worker, \
+                 patch("omp_fluent_mcp.network_queue._load",return_value=(done,"oob-cli")):
+                result = _advance(store,queued(),Path("ref"),grant,prune=True)
+                submit.assert_not_called()
+                worker.assert_called_once_with(Path("r"),disk_reference=Path("ref"),prune_obsolete=True)
+                self.assertEqual(result["state"],"completed")
+                if confirmed:
+                    self.assertEqual(result["retention"],dict(status="cleaned",removed_files=3,reclaimed_bytes=705))
+                else:
+                    self.assertEqual(result["retention"]["status"],"unconfirmed")
+
     def test_changed_job_or_grant_stops_before_worker(self):
         store = MagicMock(run_dir=Path("r"))
         store.get_kv.return_value = queued()

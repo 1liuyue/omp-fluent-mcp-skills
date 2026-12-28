@@ -9,30 +9,30 @@ import sqlite3
 import sys
 import threading
 from pathlib import Path
-from typing import Any, Sequence
+from typing import TYPE_CHECKING, Any, Sequence
 
 from omp_platform.memory import MemoryError, resolve_default_memory_root
 from omp_platform.memory.context import open_memory
 from omp_platform.memory.history import summary_receipt
 from omp_platform.memory.incidents import incident_advice
 from omp_platform.memory.orchestrator import STAGES, recommend
-from omp_platform.project import CleanupError, ProjectError
-from omp_platform.project.manager import verify_live_project
 from omp_platform.security import PathSecurityError, resolve_confined_path
 from omp_platform.store import RunStore, RunStoreError
-from omp_platform.tx import SagaError
 from omp_platform.verdicts import Verdict
 
-from .backends import (
-    BackendUnavailableError,
-    FluentBackendProtocol,
-    create_backend,
-    resolve_backend_mode,
-)
 from .catalog import TOOL_CATALOG
 from .layers import check_layer_access
-from .profile import DEFAULT_PROFILE, capability_matrix
 from .skills_ext import build_skills_extensions
+
+if TYPE_CHECKING:
+    from .backends import FluentBackendProtocol
+
+
+def create_backend(*args, **kwargs):
+    """Resolve the native backend only for a session, keeping tool discovery independent."""
+    from .backends import create_backend as backend_factory
+    return backend_factory(*args, **kwargs)
+
 
 class OmpMcpServer:
     """Session-isolated, stable-surface 29-tool MCP dispatcher."""
@@ -53,6 +53,7 @@ class OmpMcpServer:
             self.backend: FluentBackendProtocol = backend
             self.backend_mode = "injected"
         else:
+            from .backends import resolve_backend_mode
             self.backend_mode = resolve_backend_mode(backend_mode)
             self.backend = create_backend(self.backend_mode, work_dir=resolved_work_dir)
         self.allowed_roots = list(allowed_roots) if allowed_roots is not None else None
@@ -63,7 +64,8 @@ class OmpMcpServer:
         self.worker_id: str | None = None
         self.progress_lease: Any = None
 
-    def list_tools(self) -> list[dict[str, Any]]:
+    @staticmethod
+    def list_tools() -> list[dict[str, Any]]:
         """Return the stable 29-tool catalog with pure MCP ToolAnnotations."""
         return [
             {
@@ -129,6 +131,11 @@ class OmpMcpServer:
             return self._call_tool_locked(name, arguments)
 
     def _call_tool_locked(self, name: str, arguments: dict[str, Any] | None = None) -> dict[str, Any]:
+        from omp_platform.project import CleanupError, ProjectError
+        from omp_platform.project.manager import verify_live_project
+        from omp_platform.tx import SagaError
+        from .backends import BackendUnavailableError
+
         args = dict(arguments or {})
         run_dir = args.get("run_dir")
         if run_dir is not None and self.allowed_roots is not None:
@@ -287,6 +294,7 @@ class OmpMcpServer:
                     if evidence["verdict"] != Verdict.EVIDENCE_COMPLETE.value:
                         return {"status": "error", "error_code": "insufficient_evidence", **evidence}
                     if gate == "environment":
+                        from .profile import DEFAULT_PROFILE, capability_matrix
                         current = capability_matrix(
                             DEFAULT_PROFILE,
                             dimension=frozen["source"]["dimension"],

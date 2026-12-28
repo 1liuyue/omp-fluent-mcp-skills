@@ -95,6 +95,11 @@ def _verify(folder, pin, plan_pin):
 def workflow(action, request, *, root, request_sha256, plan_sha256=None, output=None,
              manifest_sha256=None, ledger=None, ledger_sha256=None, release=None):
     root = Path(root).resolve(strict=True)
+    if action == "restart":
+        from .network_restart import restart
+        if any(x is not None for x in (manifest_sha256,ledger,ledger_sha256,release)):
+            raise ValueError("unexpected_restart_arguments")
+        return restart(root, request, request_sha256, plan_sha256, output)
     if action in ("design","build"):
         from .network_build import network_setup
         if any(x is not None for x in (manifest_sha256,ledger,ledger_sha256,release)):

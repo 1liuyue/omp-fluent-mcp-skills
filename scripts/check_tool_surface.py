@@ -114,7 +114,7 @@ def main(argv: list[str] | None = None) -> int:
                 violations.append({"rule": "T6_derived_drift", "detail": f"{label} drifted from catalog.py; run --sync"})
 
     # 3. 4th-party black-box check: OmpMcpServer.list_tools() === expected-tools.json
-    srv_tools = OmpMcpServer().list_tools()
+    srv_tools = OmpMcpServer.list_tools()
     srv_pairs = [(t["name"], t["annotations"]) for t in srv_tools]
     exp_pairs = [(t["name"], t["annotations"]) for t in expected_tools["tools"]]
     if srv_pairs != exp_pairs:

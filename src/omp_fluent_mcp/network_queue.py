@@ -8,7 +8,7 @@ from omp_platform.security import resolve_confined_path
 from omp_platform.store import RunStore, sha256_file
 from omp_platform.studies.workflow import _snapshot, digest, match_seed, prepare
 from omp_platform.tx.permissions import required_solve_actions
-from omp_platform.verdicts import Verdict
+from omp_platform.verdicts import MECHANICAL_MAX_VERDICT, Verdict
 
 from .cli_ops import handle_solve_run, handle_solve_submit
 
@@ -33,13 +33,20 @@ def _next(group):
     return None,None,None
 
 
-def _blockers(spec, job, grant, disk, host):
+def _required(spec, prune):
+    actions = required_solve_actions(spec,delivery=True)
+    if prune and "deliver" not in actions:
+        actions.append("deliver")
+    return actions
+
+
+def _blockers(spec, job, grant, disk, host, *, prune=False):
     issues = []
     if not disk["fits_frequent"]:
         issues.append("insufficient_estimated_disk_space")
     if not host["would_pass_admission"]:
         issues.append("worker_budget_unavailable")
-    actions = required_solve_actions(spec,delivery=True)
+    actions = _required(spec,prune)
     if (not grant or grant["scope"] not in ("write-approved","full-delegation")
             or grant.get("approval_method") not in ("oob-cli","oob-hmac-token","oob-tty")
             or not set(actions).issubset(grant["allow_actions"])
@@ -48,8 +55,10 @@ def _blockers(spec, job, grant, disk, host):
     return issues
 
 
-def _advance(store, job, reference, grant):
+def _advance(store, job, reference, grant, *, prune=False):
     path = store.run_dir
+    if prune and "deliver" not in grant["allow_actions"]:
+        raise ValueError("pruning_requires_delivery")
     if store.get_kv("solve_job") != job or store.get_active_grant() != grant:
         raise ValueError("workflow_job_or_grant_changed")
     if job is None:
@@ -61,13 +70,26 @@ def _advance(store, job, reference, grant):
     if (not current or current["state"] != "queued" or current["job_id"] != job["job_id"]
             or current["grant_id"] != grant["grant_id"] or store.get_active_grant() != grant):
         raise ValueError("workflow_queue_changed")
-    outcome = handle_solve_run(path,disk_reference=reference)
+    options = {"prune_obsolete": True} if prune else {}
+    outcome = handle_solve_run(path,disk_reference=reference,**options)
     if outcome.get("state") != "completed":
         raise ValueError("solve_did_not_complete")
     *_, verified, _ = _load(path)
     if verified["job_id"] != job["job_id"]:
         raise ValueError("workflow_terminal_job_mismatch")
-    return dict(job_id=job["job_id"],state="completed",transaction_id=verified["detail"])
+    result = dict(job_id=job["job_id"],state="completed",transaction_id=verified["detail"])
+    if prune:
+        cleanup = outcome.get("cleanup") or {}
+        removed = cleanup.get("deleted")
+        size = cleanup.get("deleted_file_bytes")
+        if (cleanup.get("status") == "cleaned" and cleanup.get("dry_run") is False
+                and cleanup.get("verdict") == MECHANICAL_MAX_VERDICT.value and not outcome.get("cleanup_error")
+                and isinstance(removed,list) and type(size) is int and size >= 0):
+            result["retention"] = dict(status="cleaned", removed_files=len(removed), reclaimed_bytes=size)
+        else:
+            result["retention"] = dict(status="unconfirmed",
+                                       reason=outcome.get("cleanup_error") or "missing_cleanup_receipt")
+    return result
 
 
 def schedule(args):
@@ -101,15 +123,20 @@ def schedule(args):
     if disk["snapshot_sha256"] != group.sources[run]:
         raise ValueError("disk_plan_for_different_run")
     grant = store.get_active_grant()
-    reasons = _blockers(spec,job,grant,disk,budget)
+    prune = args.prune_obsolete_segments
+    reasons = _blockers(spec,job,grant,disk,budget,prune=prune)
     group.recheck()
     if sha256_file(args.request) != args.request_sha256:
         raise ValueError("workflow_request_changed")
     result.update(stage=stage,run_id=run.name,requested_cores=spec["resource_limits"]["max_cores"],
                   disk_plan=disk,host=budget,blockers=reasons,
-                  required_actions=required_solve_actions(spec,delivery=True),queued=job is not None)
+                  required_actions=_required(spec,prune),queued=job is not None,
+                  prune_obsolete_segments=prune)
     if reasons:
         return dict(result,status="blocked",requirements_met=False)
     if args.action == "schedule":
         return dict(result,status="ready")
-    return dict(result,status="completed_one",outcome=_advance(store,job,ref,grant))
+    outcome = _advance(store,job,ref,grant,prune=prune)
+    if prune and outcome["retention"]["status"] != "cleaned":
+        result["requirements_met"] = False
+    return dict(result,status="completed_one",outcome=outcome)

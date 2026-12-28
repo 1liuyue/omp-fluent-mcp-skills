@@ -20,7 +20,8 @@ def restart(index):
                 fluid=dict(density=1.), boundaries=dict(p=dict(kind="pressure-outlet")),
                 solution=dict(initialization="resume",stages=[dict(time_step_s=.025/2**index,
                     num_time_steps=30*2**index,discretization={},equations=["continuity"],
-                    transient_monitor=dict(mean_rel_tol=.02,port_statistics="flow-and-pressure"))]))
+                    transient_monitor=dict(mean_rel_tol=.02, mean_abs_tol=0.,batch_time_steps=2**index,
+                                           port_statistics="flow-and-pressure"))]))
 
 
 class Workspace(unittest.TestCase):
@@ -50,6 +51,8 @@ class CampaignTests(Workspace):
                      lambda x:x["physics"].update(turbulence="other"),
                      lambda x:x["solution"]["stages"][0].update(equations=[]),
                      lambda x:x["solution"]["stages"][0].update(num_time_steps=30),
+                     lambda x:x["solution"]["stages"][0].update(batch_time_steps=2),
+                     lambda x:x["solution"]["stages"][0]["transient_monitor"].update(batch_time_steps=1),
                      lambda x:x["source"].update(allowed_transitions=[]),
                      lambda x:x["source"].update(coord_unit="mm"),
                      lambda x:x["source"].update(data_sha256="d"*64)):
