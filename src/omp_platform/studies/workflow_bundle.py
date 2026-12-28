@@ -69,24 +69,32 @@ def _write_windows(folder, clock):
                     raise ValueError("exported_sampling_diagnostics_changed")
 
 
-def _write(folder, prepared, evidence, reference):
+def _write(folder, prepared, evidence, reference, *, steady=False):
     folder.mkdir()
     plan = prepared.plan
     for name, obj in (("plan",plan),("evidence",evidence),("experiment",reference)):
         (folder/(name+".json")).write_bytes(canonical(obj))
-    _write_windows(folder,evidence["transient"])
-    plots = figures(folder/"figures",plan,evidence)
-    (folder/"review.md").write_bytes(markdown(plan,evidence,reference,plots).encode())
-    manifest = dict(version=1, scope="offline_numerical_review", plan_sha256=digest(plan),
+    if steady:
+        from ..post import steady_review
+        plots = steady_review.figures(folder/"figures",plan,evidence)
+        report = steady_review.markdown(plan,evidence,plots)
+    else:
+        _write_windows(folder,evidence["transient"])
+        plots = figures(folder/"figures",plan,evidence)
+        report = markdown(plan,evidence,reference,plots)
+    (folder/"review.md").write_bytes(report.encode())
+    scope = "steady_network_review" if steady else "offline_numerical_review"
+    manifest = dict(version=1, scope=scope, plan_sha256=digest(plan),
                     files=_files(folder), physical_verdict=Verdict.UNKNOWN.value)
     (folder/"manifest.json").write_bytes(canonical(manifest))
     return manifest
 
 
-def _verify(folder, pin, plan_pin):
+def _verify(folder, pin, plan_pin, *, steady=False):
     path = resolve_confined_path(folder/"manifest.json",[folder],must_exist=True)
     data = committed(path,pin)
-    if (data["scope"] != "offline_numerical_review" or data["plan_sha256"] != plan_pin
+    scope = "steady_network_review" if steady else "offline_numerical_review"
+    if (data["scope"] != scope or data["plan_sha256"] != plan_pin
             or data["files"] != _files(folder)):
         raise ValueError("review_artifacts_changed")
     return data
@@ -110,9 +118,13 @@ def workflow(action, request, *, root, request_sha256, plan_sha256=None, output=
     if action == "plan" and any(x is not None for x in (output,plan_sha256,manifest_sha256,ledger,
                                                         ledger_sha256,release)):
         raise ValueError("unexpected_plan_arguments")
-    if action not in ("plan","replay","verify"):
+    steady = action in ("steady","verify-steady")
+    verify = action in ("verify","verify-steady")
+    if steady and any(x is not None for x in (ledger,ledger_sha256,release)):
+        raise ValueError("no_experimental_release_for_steady_review")
+    if not steady and action not in ("plan","replay","verify"):
         raise ValueError("unknown_workflow_action")
-    if action != "plan" and (not output or not plan_sha256 or (action == "verify") != bool(manifest_sha256)):
+    if action != "plan" and (not output or not plan_sha256 or verify != bool(manifest_sha256)):
         raise ValueError("output_and_external_commitments_required")
     prepared = prepare(root,request,request_sha256)
     pin = digest(prepared.plan)
@@ -121,21 +133,26 @@ def workflow(action, request, *, root, request_sha256, plan_sha256=None, output=
         return dict(status="planned", plan_sha256=pin, plan=prepared.plan, physical_verdict=Verdict.UNKNOWN.value)
     if pin != plan_sha256:
         raise ValueError("workflow_plan_changed")
-    verify = action == "verify"
     dest = _destination(root,output,{run.parent.parent for run in prepared.sources},verify=verify)
     if verify:
-        _verify(dest,manifest_sha256,pin)
-    result = replay(prepared)
-    prepared.recheck(result)
-    reference = experiment(prepared.plan,result,root,digest,ledger=ledger,ledger_pin=ledger_sha256,release=release)
+        _verify(dest,manifest_sha256,pin,steady=steady)
+    if steady:
+        from ..post.steady_review import replay_steady
+        result = replay_steady(prepared)
+        prepared.recheck(result)
+        reference = dict(status="not_compared",compared=False)
+    else:
+        result = replay(prepared)
+        prepared.recheck(result)
+        reference = experiment(prepared.plan,result,root,digest,ledger=ledger,ledger_pin=ledger_sha256,release=release)
     with TemporaryDirectory(dir=dest.parent,prefix=".review-") as tmp:
         draft = Path(tmp)/"review"
-        manifest = _write(draft,prepared,result,reference)
+        manifest = _write(draft,prepared,result,reference,steady=steady)
         prepared.recheck(result)
         if sha256_file(request) != request_sha256:
             raise ValueError("workflow_request_changed")
         if verify:
-            if digest(manifest) != manifest_sha256 or manifest != _verify(dest,manifest_sha256,pin):
+            if digest(manifest) != manifest_sha256 or manifest != _verify(dest,manifest_sha256,pin,steady=steady):
                 raise ValueError("review_regeneration_mismatch")
         else:
             if dest.exists():

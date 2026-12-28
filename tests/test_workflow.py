@@ -114,7 +114,7 @@ class CampaignTests(Workspace):
         from omp_fluent_mcp.cli_handlers import dispatch_extended_command
         from unittest.mock import patch
         for mode in ("--require-numerical","--require-experiment"):
-            for action in ("plan","verify"):
+            for action in ("plan","steady","verify-steady","verify"):
                 args = build_parser().parse_args(["workflow",action,"index.json","--root",str(self.root),
                                                    "--request-sha256","e"*64,mode])
                 output = []
@@ -123,7 +123,7 @@ class CampaignTests(Workspace):
                                                summary=dict(numerical_evidence_complete=False))
                     rc = dispatch_extended_command(args,output.append)
                     self.assertEqual(rc,2)
-                    if action == "plan":
+                    if action != "verify":
                         runner.assert_not_called()
                         self.assertEqual(output[0]["reason"],"cannot_score_a_plan")
                     else:

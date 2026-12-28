@@ -56,7 +56,7 @@ STEP 为单一流体实体，长度单位为 mm。
 4. `omp-fluent workflow plan ROOT/trial/campaign.json --root ROOT --request-sha256 CAMPAIGN_PIN`。计划核对设计、三份输入与快照、几何和数值规则、原生质量、导出四面体等体积比、棱柱与表面误差。成功后获得新的 `PLAN_PIN`，和第二步的设计摘要分开保存。
 5. `omp-fluent workflow schedule CAMPAIGN --root ROOT --request-sha256 CAMPAIGN_PIN --plan-sha256 PLAN_PIN --disk-reference RELATIVE_RUN`。仅读取下一档，参考 Run 必须明确指定、已完成且物理和文件类型适于空间估算。首次使用新类别且没有参考时，需先走已有的单 Run 流程取得实际用量。检查频繁保存情形、RAM、磁盘余量和独立激活的权限。调度结果记录所需动作，缺少权限返回退出码 2。空间预测不包含外部求解器暂存、重试或其他写入者，不等同于预留。
 6. 只有完成带外授权并核准计划后，才可将上一步的 `schedule` 改为 `advance`，另加 `--run-id ID`。一次仅处理计划中的下一个 Run。复用现有的求解提交、预览、工作站槽、磁盘复核和事务 Worker，已排队的同一作业不会再次提交。挂起、未知中断、授权或任务变化及需恢复的作业均须先处理。完成时复核终解。该入口不重试失败作业，不清理文件，不签发物理通过。自动清理仍由已有的受控求解和交付权限管理。
-7. 初次三档索引的 `time_steps` 为空。稳态结果须单独诊断并明确选择可用终解。用 [`workflow restart`](phase12-network-restart.md) 生成同一初值的一组二阶瞬态项目及**新**索引，保留原设计和原索引。已有瞬态可用 `prepare-time-step` 进一步细化。进入瞬态前核对初始场和单元数。按[三维内流复审](phase12-network-review.md)执行 `plan`、`replay`、`verify` 和独立实验门禁。
+7. 初次三档索引的 `time_steps` 为空。用 [`workflow steady`](phase12-steady-review.md) 诊断三档稳态结果并明确选择可用终解。用 [`workflow restart`](phase12-network-restart.md) 生成同一初值的一组二阶瞬态项目及**新**索引，保留原设计和原索引。已有瞬态可用 `prepare-time-step` 进一步细化。进入瞬态前核对初始场和单元数。按[三维内流复审](phase12-network-review.md)执行 `plan`、`replay`、`verify` 和独立实验门禁。
 
 `complete_for_plan` 只说明当前索引列出的 Run 已有核验过的终解。时间步、统计、网格与实验是否合格仍须查验复审报告。启动新求解依赖有效的带外 Grant，`Physical PASS` 留给带外人审。
 

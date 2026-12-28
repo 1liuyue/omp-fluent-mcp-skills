@@ -11,7 +11,8 @@ def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="omp-fluent", description="OMP Fluent unified CLI (v4.2).")
     sub = parser.add_subparsers(dest="command", required=True)
     workflow = sub.add_parser("workflow", help="Design, mesh and review a three-dimensional network")
-    workflow.add_argument("action", choices=["design", "build", "restart", "plan", "schedule", "advance", "replay", "verify"])
+    workflow.add_argument("action", choices=["design", "build", "restart", "plan", "schedule", "advance",
+                                              "steady", "verify-steady", "replay", "verify"])
     workflow.add_argument("request", type=Path, help="Design, restart or campaign index with explicit paths under --root")
     workflow.add_argument("--root", type=Path, required=True)
     workflow.add_argument("--request-sha256", required=True)
