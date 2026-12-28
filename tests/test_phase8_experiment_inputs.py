@@ -11,7 +11,7 @@ from omp_platform.eval.instruments import RingLoss, definition_sha256
 
 BASE = Path(__file__).resolve().parents[1] / "benchmarks/holdouts"
 PLAN = BASE / "phase8-r8.json"
-PIN = "b4289f9e9cb4f376c2979d09d36af6a00f6daf5533912b165f887f4b372f4510"
+PIN = "f7b24cd85ee436f46e72e7e096e23605a0e2d6ce08b70a99d3c0298a5fac5b11"
 PROTOCOL = BASE / "tamu_jet-v2-protocol.json"
 
 
@@ -23,7 +23,7 @@ class ExperimentInputs(unittest.TestCase):
     def test_only_tamu_protocol_changes_and_no_experiment_is_released(self):
         prior = (BASE / "phase8-r7.json").read_bytes()
         self.assertEqual(sha256(prior).hexdigest(),
-                         "59d5948e536b9028eec2b10ef2c86aac0f8acd04e44ed5f16ebdd1b96890c109")
+                         "30936aab36534d3f8bbd508a93f3cf03be601e26df71af341e82f6349514d21b")
         before, after = json.loads(prior), json.loads(PLAN.read_bytes())
         old, new = (p["sources"].pop("tamu_jet") for p in (before, after))
         self.assertEqual(before, after)
@@ -42,7 +42,7 @@ class ExperimentInputs(unittest.TestCase):
                         <= set(new["gaps"]))
         summary = assess_holdout(PLAN, PIN)
         self.assertEqual((summary["sources"], summary["registered"], summary["compared_experiments"]),
-                         (12, 0, 0))
+                         (11, 0, 0))
         self.assertIsNone(summary["first_round_fraction"])
         self.assertFalse(summary["coverage_met"])
         self.assertEqual(summary["physical_verdict"], "UNKNOWN")

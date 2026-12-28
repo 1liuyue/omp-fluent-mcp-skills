@@ -1,7 +1,7 @@
 {
   "scope": "network_mesh_repair_v4",
   "physical_verdict": "UNKNOWN",
-  "initial_native_failures": 6,
+  "initial_native_failures": 3,
   "solver_launched": false,
   "independent_holdouts": 0,
   "groups": {
@@ -119,125 +119,6 @@
           "6ab4cb97e54c33978d003908cac7e5e28c96fd0dcb5149473786d7d2e50631c6",
           "e35ad7534a385f0b24afb763e192c0ce5755d9098c1a9b0ef75e052427198b42",
           "445442b9d164b03d06333a287c975a2d7fee742546a0f9570edca7987c0a589e"
-        ],
-        "column_coverage": 1.0,
-        "boundaries_and_prisms_match": true
-      }
-    },
-    "c": {
-      "coarse": {
-        "cells": 36811,
-        "prisms": 29920,
-        "original_cells": 36805,
-        "minimum_before": 0.09251039070297416,
-        "first_round_native": {
-          "min_orthogonal_quality": 0.0967161082627016,
-          "max_aspect_ratio": 355.789612827169,
-          "max_skewness": 0.8171054890504637,
-          "min_cell_volume": 7.378966e-11
-        },
-        "first_round_native_sha256": "ab4bd7f77d653dc5c9eb63d9fd4a4f4bf673ecff321ec7cc444445ab1e398c08",
-        "relaxation": 0.14507660578070627,
-        "first_cavity_pass": 0.16625133073031761,
-        "final_core_ratio": 0.16250303730616733,
-        "final_repair": {
-          "swaps": 0,
-          "inserted": 1,
-          "search_target": 0.160000001,
-          "cell_delta": 6,
-          "min_after": 0.16250303730613894,
-          "below_target_after": 0,
-          "target": 0.16
-        },
-        "max_volume_change": 7.771561172376096e-16,
-        "meshes": [
-          "f27a165ba052081c451dd7546bd597c26f030737c23bec8c38ee909040f69978",
-          "75dd8e478912f9afc960977d2bdad24202066376762310300844f68d8bb799b2",
-          "a1e62e6e92d72a79fab0f1a723f7c7d6543aedf3d33036c030a2111a9de2fb65",
-          "08b1892c48047f6a6f5da8ca414e5f38becab75953a25149b33dd1bb0e78be1a"
-        ],
-        "export_audits": [
-          "9f50326a0077e4223819c26a56de4e75d020875b40535ab296ef2743754fff07",
-          "fae5206cda7a577401d8c7f1a990afc154629b95b0f1ba82caadfcb740c67ee0",
-          "0a2a329c6689e7867a78c615c1c17d621ee78855b1e0b72afc771602d98f9531"
-        ],
-        "column_coverage": 1.0,
-        "boundaries_and_prisms_match": true
-      },
-      "medium": {
-        "cells": 94322,
-        "prisms": 77812,
-        "original_cells": 94316,
-        "minimum_before": 0.0720938536543734,
-        "first_round_native": {
-          "min_orthogonal_quality": 0.07209385365426402,
-          "max_aspect_ratio": 378.871678927173,
-          "max_skewness": 0.8033464095153605,
-          "min_cell_volume": 2.348587e-11
-        },
-        "first_round_native_sha256": "0dccdc112a5f08a0a3ee00b43f12cd5c8f295469f12abde47e6bcdb318d52adb",
-        "relaxation": 0.1177157198177146,
-        "first_cavity_pass": 0.15999999999991094,
-        "final_core_ratio": 0.16086732878630938,
-        "final_repair": {
-          "swaps": 2,
-          "inserted": 1,
-          "search_target": 0.160000001,
-          "cell_delta": 6,
-          "min_after": 0.16086732878624832,
-          "below_target_after": 0,
-          "target": 0.16
-        },
-        "max_volume_change": 1.1102230246251565e-15,
-        "meshes": [
-          "e0169acbd2b76111bf397d774c63c4f78714c31e7885cd226109bbc04a39d924",
-          "5e9862d601b701ca5e9ce7f785741e812171fe6fabc3ead4ade3d8be5c632976",
-          "38030bd9d0ecae57649ddb07c741f998f1e307e250123e00005890dbc9630c4d",
-          "5c855081377576ad2eaece5a66bb5bcce079d9e478acefaffded42d623834641"
-        ],
-        "export_audits": [
-          "daceb1fb6472c5065dab87755df16b991de1a43cce87a9d8e3446707b65d610d",
-          "ea29dce653cd92944122aa36aaf13f279c1bbf42f19173457039b56326296cb7",
-          "abf019a0e4b16af464f594416fadc400d4ca5c3608abb4ddf6f6a6a4c232f8ff"
-        ],
-        "column_coverage": 1.0,
-        "boundaries_and_prisms_match": true
-      },
-      "fine": {
-        "cells": 278474,
-        "prisms": 230360,
-        "original_cells": 278432,
-        "minimum_before": 0.048834989535587126,
-        "first_round_native": {
-          "min_orthogonal_quality": 0.04883498953555332,
-          "max_aspect_ratio": 388.3094429312476,
-          "max_skewness": 0.8494144784563956,
-          "min_cell_volume": 8.14197e-12
-        },
-        "first_round_native_sha256": "7f4782d41ff6852b01335533ebdb94eb8f0c9717f2df27a71efd55f510d142bd",
-        "relaxation": 0.0721099122701091,
-        "first_cavity_pass": 0.0721099122701091,
-        "final_core_ratio": 0.16020656481875228,
-        "final_repair": {
-          "swaps": 7,
-          "inserted": 8,
-          "search_target": 0.160000001,
-          "cell_delta": 42,
-          "min_after": 0.1602065648187758,
-          "below_target_after": 0,
-          "target": 0.16
-        },
-        "max_volume_change": 1.4432899320127035e-15,
-        "meshes": [
-          "0783a981674918f46cde9d74372f1ef198faa31284253bfce8a64bc6bc187863",
-          "09f5cd2de810bcad31e16b176d7b9a1fcaae5240c036abdcfd49dc0ddf3c6b67",
-          "36f718a236497889c8e49030c6b0ef4286756b3ae531fc0db6f0678b44ce7600",
-          "43e147130c4c9e669b5b54e11881837bf31bd4271404fe92e9e45b3366dd5800"
-        ],
-        "export_audits": [
-          "460afa0568c8624de07d4829ceaea78cca612cc4d25e244f9ad2bbbbb8a0687a",
-          "356e8942e434a84eb857c1a11e0809c8046f30d92188cac8dad89290da3130b3",
-          "23cdcb61f68e6fee68cbf7a9b7201488cc183c92a77746c14cd06cf5e36841a7"
         ],
         "column_coverage": 1.0,
         "boundaries_and_prisms_match": true

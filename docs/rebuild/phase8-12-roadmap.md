@@ -4,11 +4,11 @@
 
 |阶段|工作内容|当前范围|
 |---|---|---|
-|八|三维湍流、网格与时间离散误差、统计收敛、独立实验|正在执行。见[四核长窗复算](phase8-long-window.md)、[四核新网格六档实算](phase8-steady-v4.md)、[三档网格](phase8-reliability-review.md)、[棱柱层连续性](phase8-prism-review.md)、[实算对照](phase8-control-review.md)、[同核时间步与分流比复查](phase8-time-response.md)、[方差分解与复算时钟](phase8-window-review.md)、[终态端口逐面复算](phase8-face-review.md)及[能力和盲测回执](phase8-qualification-receipt.json)|
-|九|工业几何自动化|[几何回归](phase9-cad-domains.md)已核对 STEP、STP、ASCII IGES、单一封闭内腔和非圆端口。[多腔选点](phase9-cad-domains.md#多腔与分离实体的指定位置提取)复核了同一实体的两腔和分离实体的等体积腔，5 件草稿回读通过，11 件如期拒绝。[贯通流道](phase9-passage-receipt.json)覆盖平面封盖与接触实体。[直管](phase9-sizing.md)与[双入双出歧管](phase9-manifold.md)已核对转换前的局部加密和四核分区。[管网核心修复](phase9-core-repair.md)对照了六档导出网格，复查了四面体质量和棱柱连接。[网格路线复审](phase9-route-review.md)已支持离线核对同项目的网格事务、原生质量报告及首层深度。多级装配、复杂修复、复杂几何路线和多面体转换仍待验证。原始 CAD 保持只读|
+|八|三维湍流、网格与时间离散误差、统计收敛、独立实验|正在执行。见[四核新网格三档实算](phase8-steady-v4.md)、[三档网格](phase8-reliability-review.md)、[棱柱层连续性](phase8-prism-review.md)、[实算对照](phase8-control-review.md)、[同核时间步与分流比复查](phase8-time-response.md)、[方差分解与复算时钟](phase8-window-review.md)、[终态端口逐面复算](phase8-face-review.md)及[能力和盲测回执](phase8-qualification-receipt.json)|
+|九|工业几何自动化|[几何回归](phase9-cad-domains.md)已核对 STEP、STP、ASCII IGES、单一封闭内腔和非圆端口。[多腔选点](phase9-cad-domains.md#多腔与分离实体的指定位置提取)复核了同一实体的两腔和分离实体的等体积腔，5 件草稿回读通过，11 件如期拒绝。[贯通流道](phase9-passage-receipt.json)覆盖平面封盖与接触实体。[直管](phase9-sizing.md)与[双入双出歧管](phase9-manifold.md)已核对转换前的局部加密和四核分区。[管网核心修复](phase9-core-repair.md)对照了管网 B 三档导出网格，复查了四面体质量和棱柱连接。[网格路线复审](phase9-route-review.md)已支持离线核对同项目的网格事务、原生质量报告及首层深度。多级装配、复杂修复、复杂几何路线和多面体转换仍待验证。原始 CAD 保持只读|
 |十|传热与共轭传热|暂缓。保留流固耦合、温变材料、自然和混合对流、接触热阻、辐射及温度、热流、换热系数与 Nu 独立验收|
 |十一|高级模型逐项资格|暂缓，保留已有结果。[首轮资格审查](phase11-model-review.md)核对二维与三维各 49 项登记，修复多区不完整回读。[远场二次复核](phase11-farfield-review.md)将二维两项历史操作标为待复核，现有二维 11 项、三维 15 项可确认单项实机回读。可压缩、燃烧和旋转组合仍缺独立实机核验，多相、离散相、非牛顿和动网格待分项建立资格|
-|十二|自主仿真和科研交付|正在整合。[三维内流复审](phase12-network-review.md)已串联冻结需求与工况、三档网格、稳态与瞬态证据、独立参考隔离、独立图件和复现核查。[受限中文需求和三档建网](phase12-network-setup.md)已接入设计及受控调度。两组新网格的原生质量检查通过。[实时进度查询](phase12-network-progress.md)支持核对运行中的已发布批次和资源余量。已完成[归档终解到三档瞬态项目](phase12-network-restart.md)的联调。[新网格稳态](phase8-steady-v4.md)已完成六档受控调度与终解重算。长窗验证和正式交付分开记录|
+|十二|自主仿真和科研交付|正在整合。[三维内流复审](phase12-network-review.md)已串联冻结需求与工况、三档网格、稳态与瞬态证据、独立参考隔离、独立图件和复现核查。[受限中文需求和三档建网](phase12-network-setup.md)已接入设计及受控调度。管网 B 三档新网格的原生质量检查通过。[实时进度查询](phase12-network-progress.md)支持核对运行中的已发布批次和资源余量。[瞬态重启说明](phase12-network-restart.md)列出三档项目的生成条件。[新网格稳态](phase8-steady-v4.md)已完成三档受控调度与终解重算。长窗验证和正式交付分开记录|
 
 ## 2026-12-28 第九阶段几何回归
 
@@ -22,40 +22,40 @@
 
 ## 2026-12-28 第八阶段实算复审
 
-**第八阶段仍未验收。** [冻结预览](phase8-reliability-receipt.json)中的 10 个作业全部有终态，[作业回执](phase8-queue-receipt.json)中 9 个完成，B 长窗在第 268 批因合计内存超过 6 GB 中断并确认回滚。49 笔事务中 48 笔提交、1 笔回滚，无未决事务，求解槽已释放。B 长窗中断前的记录不参与统计评分。五个完整瞬态作业的[配对分析](phase8-control-review.md)及四个稳态作业的[三档对照](phase8-steady-grid.md)分别保留。粗档复用已有的两个同网格归档。
+**第八阶段仍未验收。** 当前[冻结预览](phase8-reliability-receipt.json)和[作业回执](phase8-queue-receipt.json)覆盖 8 项作业。7 项完成，B 长窗在第 268 批因内存超限中断并回滚。28 笔事务中 27 笔提交、1 笔回滚。已回滚的时间序列不计入统计评分。五个完整瞬态作业的[配对分析](phase8-control-review.md)及 B 的[三档稳态对照](phase8-steady-grid.md)分别保留，稳态粗档复用同网格归档。
 
-|量|B|C|
-|---|---:|---:|
-|满足稳态联合停止的档数|0/3|1/3，仅中档|
-|中细档压降终值最大相对差|12.014%|6.707%|
-|中细档分流比终值最大相对差|24.444%|0.0320%|
-|收紧内迭代残差阈值时 RMS 最大相对差|46.43%|22.92%|
-|有充分证据的流动 GCI|0/12|0/8|
+|量|B|
+|---|---:|
+|满足稳态联合停止的档数|0/3|
+|中细档压降终值最大相对差|12.014%|
+|中细档分流比终值最大相对差|24.444%|
+|收紧内迭代残差阈值时 RMS 最大相对差|46.43%|
+|有充分证据的流动 GCI|0/12|
 
-各端口终值的相对差只作诊断。粗档与中细档请求核数不同，且部分稳态场未收敛。已完成的 C 中档局部速度取值回归采用求解后选点，未计作盲测。六档近壁层、端口和终解均已从原始文件回放。新增四个稳态作业均使用单槽四核，外部合计采样 1,480 次，最高 RSS 4.495 GB，最低磁盘可用量 11.740 GB。未清除历史失败、恢复点或其他会话文件。
+B 各端口终值的相对差只作诊断。粗档与中细档请求核数不同，且稳态场未收敛。三档近壁层、端口和终解均已从原始文件回放。
 
-后续[稳态长窗复核与同核复算准备](phase8-iteration-study.md)已核对 B 的回流、守恒和出口稳定性，单独诊断 C 的连续性残差。C 三档新 Run 已在相同四核配置下冻结并预览，尚无新解。B 长窗须用新的资源估计和独立 Run。新的实验组须先补齐原始工况和误差定义，封存输入站与评分站。未对现有作业追加授权、修改锁定阈值或签发物理通过。
+[稳态长窗复核](phase8-iteration-study.md)核对了 B 的回流、守恒和出口稳定性。新实验须补齐工况和误差定义，并分别封存输入站与评分站。
 
 本机代码基线 `070b1ac` 执行 `python scripts/verify_release_gates.py --suite A --workers 2`，五道检查全部通过。734 项测试中 733 项通过，唯一跳过项为 `tests.test_p6_viz_and_demos.TestP6VizAndDemos.test_pyfluent_6_case_offline_demo_suite_executes_cleanly`，由专项门禁执行全部 9 个演示。关闭重复测试跳过开关后又单独运行该项并通过。本机 Suite A 回执 SHA-256 为 `1aef307a07e0ee617c35af95297221ac87eb3cd8ed1b559b3929420f4857971e`。Windows 与 Ubuntu 远端检查均已通过。
 
 ## 2026-12-28 第八阶段合成弯道回归
 
-[三档斜置弯道](phase8-bend.md)均已完成四分区实机网格检查。几何体积细网格 GCI 为 0.00335269%。本机 37 份原始网格、核验结果、图件和检查记录封装在 `build/p8/phase8-bend-review.zip`，SHA-256 为 `a7b580029e0e8fcf9cfee243dc7bc18de9f2aa9079bed547c07a61426b027ae6`。Suite A 五项通过，单测 769 项中 768 项通过，重复演示测试 `test_pyfluent_6_case_offline_demo_suite_executes_cleanly` 由九案专项覆盖，关闭跳过开关后单独复跑通过。Suite A 回执 SHA-256 为 `53f410e00275764e4adabc8ec8717001a5eda8ebe26650502e3c0fc6d7b0f62d`。本次补充的局部速度坐标投影只经合成场测试。
+[三档斜置弯道](phase8-bend.md)均已完成四分区实机网格检查。几何体积细网格 GCI 为 0.00335269%。本机 34 份核验结果、图件和检查记录封装在 `build/p8/phase8-bend-review.zip`，SHA-256 为 `9510751459c8eb32bcb744b7d848dec27526daab9ea1263b59ee77e1e350f1c1`。Suite A 五项通过，单测 769 项中 768 项通过，重复演示测试 `test_pyfluent_6_case_offline_demo_suite_executes_cleanly` 由九案专项覆盖，关闭跳过开关后单独复跑通过。Suite A 回执 SHA-256 为 `53f410e00275764e4adabc8ec8717001a5eda8ebe26650502e3c0fc6d7b0f62d`。本次补充的局部速度坐标投影只经合成场测试。
 
-### 磁盘核验和终稿复绘
+### 弯道终稿复绘
 
-同网格参考逐档重放后，C 三档当时均可覆盖一次单独作业的逐批存盘估计。细档扣除 4.3 GB 保留量后另余约 1.47 GB。详见[二次核验](phase8-iteration-study.md)。[弯道终稿](phase8-bend.md)支持从三档模型和回执直接复绘，逐图核对字体、文字位置、像素和原始数据。全量复审五项通过，780 项测试中 779 项通过，专项重复的 `test_pyfluent_6_case_offline_demo_suite_executes_cleanly` 跳过后单独复跑通过。回执 SHA-256 为 `2a73a258aef4451f10339caa4913ddc142bbd1b1a15d23f300d490680ca2da60`。
+[弯道终稿](phase8-bend.md)支持从三档模型和回执直接复绘，逐图核对字体、文字位置、像素和原始数据。全量复审五项通过，780 项测试中 779 项通过，专项重复的 `test_pyfluent_6_case_offline_demo_suite_executes_cleanly` 跳过后单独复跑通过。回执 SHA-256 为 `2a73a258aef4451f10339caa4913ddc142bbd1b1a15d23f300d490680ca2da60`。
 
 ## 第八阶段验收口径
 
 |项目|预登记目标|当前证据与缺口|
 |---|---|---|
-|陌生输入|至少 6 案、3 族、3 组同构型独立实验|候选 7 族，冻结 0 案，已对照 0 案、0 族、0 组。首轮比例未定义|
-|空间离散|每案至少 3 档，主要工程量变化不超过 2%|B、C 各三档网格和终值均已复查。20 项流动 GCI 均缺少前置证据。须先控制初场、迭代、采样和时间步误差|
-|壁面分辨率|首层厚度、总厚度、增长率、覆盖率及 y⁺ 联合核验|六档导出网格棱柱柱列完整，均已核对壁面 y⁺。C 中档建议保持 14 层，其他五档因未收敛拒绝给出调整方案|
+|陌生输入|至少 6 案、3 族、3 组同构型独立实验|候选 11 族，冻结 0 案，已对照 0 案、0 族、0 组。首轮比例未定义|
+|空间离散|每案至少 3 档，主要工程量变化不超过 2%|B 三档网格和终值均已复查。12 项流动 GCI 均缺少前置证据。须先控制初场、迭代、采样和时间步误差|
+|壁面分辨率|首层厚度、总厚度、增长率、覆盖率及 y⁺ 联合核验|B 三档导出网格棱柱柱列完整，均已核对壁面 y⁺。因未收敛，暂无法给出调整方案|
 |稳态与转换|先诊断守恒、局部回流和稳态振荡，再审瞬态接续|B 短窗存在局部回流警告。[三维稳态网格对照](phase8-steady-grid.md)单列迭代稳定性和 y⁺，不能代替瞬态统计|
 |时间离散与统计|适用时至少 3 档步长，时间均值与脉动 RMS 变化均不超过 2%|两案已有三档归档。收紧残差后脉动差超限。C 单档长窗的分块与相关性误差均未通过|
-|守恒|适用的定密度稳态工况质量不平衡不超过 0.1%|C 中档 0.0000104%，B 中档 0.117926% 超限。瞬态按输运、控制体储量及逐时回读另审|
+|守恒|适用的定密度稳态工况质量不平衡不超过 0.1%|B 中档 0.117926% 超限。瞬态按输运、控制体储量及逐时回读另审|
 |多核一致性|固定物理量和单档时间步，分别审均值及 RMS|B 请求核数对照在目标内，C 的 RMS 超限。单槽串行，按余量复核资源。详见[内存复核与 B 长窗回滚](phase8-worker-memory.md)|
 |实验与交付|按实验不确定度确定物理容差。成功算例逐一交付独立投稿图件|压降、分流比、局部速度分别登记位置、单位和定义。有符号摩阻系数另列。通用 2% 数值门槛不能代替实验容差|
 |回归与数据质量|全量回归，说明每项跳过。缺失数据误判通过为 0|缺少量、误差、单位、摘要或测点身份时拒绝评分。已发现问题保留首轮结果并另记复测|
@@ -64,7 +64,7 @@
 
 2026-12-28 复现了 STEP 文本检查的三类误判。原先缺少长度单位时仍可通过文本检查，产品名称或注释可能被当成单位和闭壳声明，注释或结尾标记也可能被当成文件头。修复后按声明读取跨行记录，跳过注释和标签，仅在转换单位声明中识别英寸和英尺名称。未确认单位返回 `UNKNOWN`，未结束记录拒绝通过。解析流的摘要须与复读一致，清理副本不得写入 `inputs`。
 
-按各自锁定的输入清单回放 B、C 六个网格 Run 的 STEP 文件，均与原摘要相符，声明单位均为 mm。每份均有一个实体和一个闭壳声明。B 有 13 项 `ADVANCED_FACE`，C 有 11 项。此项仅核验文本声明，不能代替几何内核的闭合、拓扑及尺度检查。
+按锁定清单回放 B 三档网格的 STEP 文件，摘要均与原值相符，单位声明均为 mm。每份均有一个实体、一个闭壳声明和 13 项 `ADVANCED_FACE`。此项仅核验文本声明，几何内核仍需检查闭合、拓扑及尺度。
 
 ### 候选资料
 
@@ -79,9 +79,9 @@
 - [PIROUETTE 七棒束 PIV 数据 V2](https://data.mendeley.com/datasets/tswmf437jy/2)列出三种构型的 STEP、STL 与 Parasolid 流体域和测量工作簿。按[公开候选协议](../../benchmarks/holdouts/pirouette_v3-protocol.json)仅关注 V3 等温内流。多个构型和测量平面不增加独立装置数。[作者论文](https://doi.org/10.1016/j.nucengdes.2024.112938)用于核实实验定义。仍需匹配截面平均速度定义、入口湍流剖面及尺度、近格架可见区域和逐点误差。
 - [PANGAEA 双入口 T 形混合器](https://doi.pangaea.de/10.1594/PANGAEA.982597?format=html)提供入口 PIV、下游时序及流向速度剖面。[公开候选协议](../../benchmarks/holdouts/li_mixer-protocol.json)将入口站与下游站分开，排除 DNS 和标量荧光结果。两个入口汇入同一出口，不能验证分流比。需对照[原研究](https://doi.org/10.1103/9g5s-68c3)核实三维入口条件、出口、坐标、实测行和分量误差。
 
-当前[第八版登记](../../benchmarks/holdouts/phase8-r8.json) SHA-256 为 `b4289f9e9cb4f376c2979d09d36af6a00f6daf5533912b165f887f4b372f4510`。已登记 12 个候选来源。[三组局部速度实验](phase8-velocity-candidates.md)已补核部分入口数据。[单射流实验输入](phase8-experiment-inputs.md)已排除喷口截面、上游流量计及入口温度，环隙宽度仍有 0.01 mm 的图纸差异。仍无独立封存或评分。未启用传热及其他暂缓阶段。
+当前[第八版登记](../../benchmarks/holdouts/phase8-r8.json) SHA-256 为 `f7b24cd85ee436f46e72e7e096e23605a0e2d6ce08b70a99d3c0298a5fac5b11`。已登记 11 个候选来源。[三组局部速度实验](phase8-velocity-candidates.md)已补核部分入口数据。[单射流实验输入](phase8-experiment-inputs.md)已排除喷口截面、上游流量计及入口温度，环隙宽度仍有 0.01 mm 的图纸差异。仍无独立封存或评分。未启用传热及其他暂缓阶段。
 
-[第五版登记](../../benchmarks/holdouts/phase8-r5.json) SHA-256 为 `6695d46e0dd9fc6f773177c3d0a080e3c4699b374803c0d5dbba91852ada18a4`。已登记 9 个候选来源。新增[五出口分流比及管件压损核验](phase8-instrument-review.md)，覆盖测点、共同分母、测环截距及跨工况隔离。正式封存 0/6，独立实验对照 0/3。两种测量算法仅用合成场核验。
+[第五版登记](../../benchmarks/holdouts/phase8-r5.json) SHA-256 为 `9eeb35a10223ebbc42804d4fcc80b2271463265b3fd991659402337855baa5d6`。已登记 8 个候选来源。新增[管件压损与测站核验](phase8-instrument-review.md)，覆盖测点、共同分母、测环截距及跨工况隔离。正式封存 0/6，独立实验对照 0/3。两种测量算法仅用合成场核验。
 
 [第四版登记](../../benchmarks/holdouts/phase8-r4.json) SHA-256 为 `134e9bbe0a25526d9efaa05fbe03d0bb4b2dce7f86b48dfc8c3078f37466cbf2`。补充[后向台阶](../../benchmarks/holdouts/driver_seegmiller_0-protocol.json)和[喷嘴](../../benchmarks/holdouts/fda_nozzle-protocol.json)的公开资料摘要、候选工况与分站规则。原始资料摘要标识数据来源，独立评分文件摘要仍为空。两组协议保留全部原有缺口。
 
@@ -121,7 +121,7 @@
 ### 复查登记与首轮计数
 
 ~~~text
-python scripts/assess_holdout.py benchmarks/holdouts/phase8-r8.json --plan-sha256 b4289f9e9cb4f376c2979d09d36af6a00f6daf5533912b165f887f4b372f4510
+python scripts/assess_holdout.py benchmarks/holdouts/phase8-r8.json --plan-sha256 f7b24cd85ee436f46e72e7e096e23605a0e2d6ce08b70a99d3c0298a5fac5b11
 python scripts/assess_holdout.py PLAN --plan-sha256 PLAN_PIN --ledger FIRST --ledger-sha256 FIRST_PIN
 python scripts/assess_holdout.py PLAN --plan-sha256 PLAN_PIN --ledger FIRST --ledger-sha256 FIRST_PIN --reveal CASE RELEASE --retests REPEATS --retest-sha256 REPEATS_PIN
 ~~~

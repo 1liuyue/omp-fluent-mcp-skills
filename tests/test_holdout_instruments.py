@@ -23,12 +23,10 @@ def read(key):
     return json.loads((BASE/(key+"-protocol.json")).read_bytes())
 
 
-def pitot():
-    protocol = read("tomor")
-    n = protocol["instrument"]["points_per_plane"]
+def pitot(n=7):
     planes, pressures = [], {}
     # Unequal quadrature weights and nonuniform, manufactured speed profiles.
-    for i in protocol["partition"]["candidate_port_ids"]:
+    for i in range(1,5):
         name = f"out{i}"
         plane = dict(station_sha256=digest(name),center_m=[i,0,0],normal=[1,0,0],
                      area_m2=1.,target=name,points=[])
@@ -53,21 +51,19 @@ def rings():
 
 
 class Instruments(unittest.TestCase):
-    def test_metadata_only_adds_two_unqualified_sources(self):
+    def test_metadata_only_adds_one_unqualified_source(self):
         path = BASE/"phase8-r5.json"
         plan = json.loads(path.read_bytes())
-        for name in ("tomor","nist"):
-            p = read(name)
-            reg = plan["sources"].pop(name)
-            self.assertEqual(reg["protocol_sha256"],sha256((BASE/(name+"-protocol.json")).read_bytes()).hexdigest())
-            self.assertIs(p["measurement_values_included"],False)
-            self.assertIsNone(p["experimental_reference_sha256"])
-            self.assertEqual(reg["gaps"],p["gaps"])
-            self.assertIn("independent_reference_seal",reg["gaps"])
+        p = read("nist")
+        reg = plan["sources"].pop("nist")
+        self.assertEqual(reg["protocol_sha256"],sha256((BASE/"nist-protocol.json").read_bytes()).hexdigest())
+        self.assertIs(p["measurement_values_included"],False)
+        self.assertIsNone(p["experimental_reference_sha256"])
+        self.assertEqual(reg["gaps"],p["gaps"])
+        self.assertIn("independent_reference_seal",reg["gaps"])
         self.assertEqual(plan,json.loads((BASE/"phase8-r4.json").read_bytes()))
-        self.assertIsNone(read("tomor")["nominal_conditions"]["port_id_mm"])
-        summary = assess_holdout(path,"6695d46e0dd9fc6f773177c3d0a080e3c4699b374803c0d5dbba91852ada18a4")
-        self.assertEqual((summary["sources"],summary["candidate_families"]),(9,9))
+        summary = assess_holdout(path,"9eeb35a10223ebbc42804d4fcc80b2271463265b3fd991659402337855baa5d6")
+        self.assertEqual((summary["sources"],summary["candidate_families"]),(8,8))
         self.assertEqual((summary["registered"],summary["compared_experiments"]),(0,0))
         self.assertIsNone(summary["first_round_fraction"])
         self.assertFalse(summary["coverage_met"])
@@ -90,8 +86,8 @@ class Instruments(unittest.TestCase):
         self.assertFalse(read("usu_parallel")["isothermal_confirmed"])
         self.assertEqual(read("usu_parallel")["partition"]["response_file_count"],10)
         self.assertEqual(read("hurnik_room")["nominal_conditions"]["model_to_prototype_length_ratio"],.2)
-        summary = assess_holdout(path,"406f4347b10d9c7bef0a1b160dc019edef5505ed71980f08c262b3b6c88a49f0")
-        self.assertEqual((summary["sources"],summary["candidate_families"]),(12,12))
+        summary = assess_holdout(path,"5590a9b0197ba00a8bad64452a781c8f0a9f50fc49fd96ddd876f09db31d504d")
+        self.assertEqual((summary["sources"],summary["candidate_families"]),(11,11))
         self.assertEqual((summary["registered"],summary["compared_experiments"]),(0,0))
         self.assertIsNone(summary["first_round_fraction"])
         self.assertFalse(summary["coverage_met"])
@@ -113,22 +109,26 @@ class Instruments(unittest.TestCase):
                 RingLoss(**dict(data,rings=changed))
 
     def test_all_points_and_all_ports_contribute_to_each_split(self):
-        meter, fields = pitot()
-        self.assertEqual(len(fields),105)
-        rates = meter.reduce(fields)
-        # Weighted mean speed = i + 2(n-1)/3 for weights proportional to j+1.
-        for i in range(1,6):
-            self.assertAlmostEqual(rates[f"out{i}"],(i+40/3)/(15+5*40/3))
-        self.assertAlmostEqual(sum(rates.values()),1.)
-        self.assertEqual(meter.targets()["out3"][1],[digest(f"out{i}") for i in (3,1,2,4,5)])
-        shifted = meter.reduce(dict(fields, **{digest("out5-10"):0.}))
-        self.assertTrue(all(shifted[key] != value for key,value in rates.items()))
-        meter.check_published([.2,.2,.2,.2,.199])
-        with self.assertRaisesRegex(ValueError,"inconsistent_published"):
-            meter.check_published([.2,.2,.2,.2,.197])
-        for bad in ({k:0. for k in fields},dict(fields, **{digest("out1-0"):-1.})):
-            with self.assertRaises(ValueError):
-                meter.reduce(bad)
+        for n in (4,7):
+            with self.subTest(points=n):
+                meter, fields = pitot(n)
+                self.assertEqual(len(fields),4*n)
+                rates = meter.reduce(fields)
+                # Weighted mean speed = i + 2(n-1)/3 for weights proportional to j+1.
+                flows = [i + 2*(n-1)/3 for i in range(1,5)]
+                for i,flow in enumerate(flows,1):
+                    self.assertAlmostEqual(rates[f"out{i}"],flow/sum(flows))
+                self.assertAlmostEqual(sum(rates.values()),1.)
+                for sid in fields:
+                    shifted = meter.reduce({**fields,sid:0.})
+                    self.assertTrue(all(shifted[key] != value for key,value in rates.items()))
+                self.assertEqual(meter.targets()["out3"][1],[digest(f"out{i}") for i in (3,1,2,4)])
+                meter.check_published([.25,.25,.25,.249])
+                with self.assertRaisesRegex(ValueError,"inconsistent_published"):
+                    meter.check_published([.25,.25,.25,.247])
+                for bad in ({k:0. for k in fields},dict(fields, **{digest("out1-0"):-1.})):
+                    with self.assertRaises(ValueError):
+                        meter.reduce(bad)
 
     def test_geometry_alias_and_quadrature_validation(self):
         meter, _ = pitot()
@@ -216,6 +216,12 @@ class Instruments(unittest.TestCase):
         with self.assertRaisesRegex(ValueError,"input_station"):
             self.audit(plan,attempt)
         plan["cases"].pop("other")
+        for station in (meter.planes[-1].station_sha256, meter.planes[-1].points[-1].station_sha256):
+            plan["sources"]["other"] = dict(family="synthetic",protocol_sha256=digest("other"),
+                                            gaps=[],excluded_input_station_sha256s=[station])
+            with self.assertRaisesRegex(ValueError,"input_station_used_for_validation"):
+                self.audit(plan,attempt)
+        plan["sources"].pop("other")
         for edit in (lambda r:r["targets"]["out2"]["station_sha256s"].reverse(),
                      lambda r:r["instrument"].update(density_kg_m3=1.1),
                      lambda r:r["targets"].pop("out3")):
@@ -243,7 +249,7 @@ class Instruments(unittest.TestCase):
         with self.assertRaisesRegex(ValueError,"unrepresentable_discharge"):
             meter.reduce(dict(fields, **{digest("out1-0"):1.e-290}))
         with self.assertRaisesRegex(ValueError,"published_increment"):
-            meter.check_published([.2,.2,.2,.2001,.1999])
+            meter.check_published([.25,.25,.2501,.2499])
 
     def test_impossible_published_sum_is_rejected_even_with_loose_tolerance(self):
         plan,attempt,reference = self.fixture(*pitot())

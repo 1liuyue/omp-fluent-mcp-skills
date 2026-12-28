@@ -22,15 +22,15 @@
   },
   "summary": {
     "steady": {
-      "runs": 6,
-      "ports": 27,
-      "faces": 18472,
+      "runs": 3,
+      "ports": 15,
+      "faces": 10174,
       "reversed_faces": 5,
       "reversing_ports": 2,
-      "drops": 30,
-      "shares": 15,
+      "drops": 18,
+      "shares": 9,
       "max_pressure_error_pa": 5.115907697472721e-13,
-      "max_mass_error_kg_s": 6.661338147750939e-16,
+      "max_mass_error_kg_s": 5.551115123125783e-16,
       "max_drop_error_pa": 5.115907697472721e-13,
       "max_split_error": 3.885780586188048e-16
     },
@@ -48,15 +48,15 @@
       "max_split_error": 5.551115123125783e-16
     },
     "total": {
-      "runs": 16,
-      "ports": 71,
-      "faces": 32036,
+      "runs": 13,
+      "ports": 59,
+      "faces": 23738,
       "reversed_faces": 25,
       "reversing_ports": 10,
-      "drops": 78,
-      "shares": 39,
+      "drops": 66,
+      "shares": 33,
       "max_pressure_error_pa": 5.115907697472721e-13,
-      "max_mass_error_kg_s": 6.661338147750939e-16,
+      "max_mass_error_kg_s": 5.551115123125783e-16,
       "max_drop_error_pa": 5.115907697472721e-13,
       "max_split_error": 5.551115123125783e-16
     }
@@ -68,8 +68,7 @@
     "cLong-v2.json": "93df3af8f960f61c284e500a465418513d10055be99b47cb9d282e5897e87b91",
     "cParallel-v2.json": "3381cba0d97ad928dd1463c59f8c27ced9620c3695b40a6f612e37e0b1d68328",
     "cTight-v2.json": "880477b8844ed1b04520a428529262442d7f21d00bf6c345580bd3ab8149a116",
-    "steady-b-v2.json": "ef63cee48166e5f01336a18a9a9197e216675948345e8d8608c6f889504b0af0",
-    "steady-c-v2.json": "83ad5d96ac2f40d451689217955837ee37052c25d976c6dbcab541ca09513333"
+    "steady-b-v2.json": "ef63cee48166e5f01336a18a9a9197e216675948345e8d8608c6f889504b0af0"
   },
   "runs": [
     {
@@ -374,66 +373,6 @@
         "max_mass_error_kg_s": 5.551115123125783e-16,
         "max_drop_error_pa": 1.1368683772161603e-13,
         "max_split_error": 3.885780586188048e-16
-      },
-      "reversals": {}
-    },
-    {
-      "run_id": "junction-c0",
-      "cas_sha256": "dae1c2993bb6bcf1d85e696b7a4918afd163a68f35774d6a8e6bf7b1ee8f29b0",
-      "dat_sha256": "97a254367511b9d0ff0b30c26631905dde81450013f792a2ddd2e9b9a7a81377",
-      "receipt_sha256": "a5b7638e9269b4ecb89a8b190bac41df28c939f89824a5f383a0dc11305bcda8",
-      "summary": {
-        "runs": 1,
-        "ports": 4,
-        "faces": 1234,
-        "reversed_faces": 0,
-        "reversing_ports": 0,
-        "drops": 4,
-        "shares": 2,
-        "max_pressure_error_pa": 1.5631940186722204e-13,
-        "max_mass_error_kg_s": 2.220446049250313e-16,
-        "max_drop_error_pa": 1.5631940186722204e-13,
-        "max_split_error": 2.220446049250313e-16
-      },
-      "reversals": {}
-    },
-    {
-      "run_id": "grid-c1-repair",
-      "cas_sha256": "61b297af140048dab38789bacf904546c039553e233fd0ee50f4cbc28b3c0324",
-      "dat_sha256": "d6cf0344b9429de9827b97947b3744af1154d92c37354b10f28c5d0a3722da97",
-      "receipt_sha256": "1ea31f224b181baf72992272e883c64499c92181854ea8b315ef61110840a34f",
-      "summary": {
-        "runs": 1,
-        "ports": 4,
-        "faces": 2332,
-        "reversed_faces": 0,
-        "reversing_ports": 0,
-        "drops": 4,
-        "shares": 2,
-        "max_pressure_error_pa": 4.263256414560601e-14,
-        "max_mass_error_kg_s": 2.7755575615628914e-16,
-        "max_drop_error_pa": 4.263256414560601e-14,
-        "max_split_error": 3.3306690738754696e-16
-      },
-      "reversals": {}
-    },
-    {
-      "run_id": "grid-c2-repair",
-      "cas_sha256": "bd59068293d55bd346e5e869520543f2b65e30121842316442c8e481275e3c1f",
-      "dat_sha256": "32196dd5b0e85558983775b8f2c9f8aedeb4c85e6bd169fe3514380550386fff",
-      "receipt_sha256": "285dee3fbf782403d2381d317bdf4cef679756352aa4f86501845752708448c7",
-      "summary": {
-        "runs": 1,
-        "ports": 4,
-        "faces": 4732,
-        "reversed_faces": 0,
-        "reversing_ports": 0,
-        "drops": 4,
-        "shares": 2,
-        "max_pressure_error_pa": 2.2737367544323206e-13,
-        "max_mass_error_kg_s": 6.661338147750939e-16,
-        "max_drop_error_pa": 2.2737367544323206e-13,
-        "max_split_error": 2.220446049250313e-16
       },
       "reversals": {}
     }

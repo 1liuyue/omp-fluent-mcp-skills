@@ -12,7 +12,7 @@ from omp_platform.eval.inlet_survey import _address, audit_inlet, station_id
 
 
 BASE = Path(__file__).resolve().parents[1]/"benchmarks/holdouts"
-PIN = "59d5948e536b9028eec2b10ef2c86aac0f8acd04e44ed5f16ebdd1b96890c109"
+PIN = "30936aab36534d3f8bbd508a93f3cf03be601e26df71af341e82f6349514d21b"
 
 
 def sheet(values):

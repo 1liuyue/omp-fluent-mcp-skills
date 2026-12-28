@@ -1,6 +1,6 @@
 # 第八阶段 · 三组局部速度实验元数据筛查
 
-[第六版登记](../../benchmarks/holdouts/phase8-r6.json)的 SHA-256 为 `406f4347b10d9c7bef0a1b160dc019edef5505ed71980f08c262b3b6c88a49f0`。在第五版的 9 个来源外增加 3 个候选。保留全部原始工况、缺口和门槛。以下只列可以用来确定工况或测量方式的公开信息。此次没有读取评分站的观测值、下载评分表、指定实验验收容差或提交首轮预测。
+[第六版登记](../../benchmarks/holdouts/phase8-r6.json)的 SHA-256 为 `5590a9b0197ba00a8bad64452a781c8f0a9f50fc49fd96ddd876f09db31d504d`。在第五版的 8 个来源外增加 3 个候选。保留全部原始工况、缺口和门槛。以下只列可以用来确定工况或测量方式的公开信息。此次没有读取评分站的观测值、下载评分表、指定实验验收容差或提交首轮预测。
 
 |来源|可用于规划的信息|封存前需要核实的内容|
 |---|---|---|
@@ -24,7 +24,7 @@
 
 ```powershell
 python scripts/audit_inlet_survey.py benchmarks/holdouts/phase8-r7.json `
-  --plan-sha256 59d5948e536b9028eec2b10ef2c86aac0f8acd04e44ed5f16ebdd1b96890c109 `
+  --plan-sha256 30936aab36534d3f8bbd508a93f3cf03be601e26df71af341e82f6349514d21b `
   --source hurnik_room --protocol benchmarks/holdouts/hurnik_room-v2-protocol.json `
   --workbook mmc1.xlsx
 ```
@@ -38,4 +38,4 @@ python scripts/audit_inlet_survey.py benchmarks/holdouts/phase8-r7.json `
 
 [测站隔离](../../src/omp_platform/eval/holdout.py)在所有算例申报的输入站之外，合并每个来源的 `excluded_input_station_sha256s`。即使来源尚未关联算例，任何计分目标或仪器也不得复用这份清单中的身份。当前两站的身份按来源键与原型 x 坐标生成，整个截面及派生量共用同一标识。别名、另一工况和测量体积是否重叠仍须保管人核查。该方法只适用于每个来源键绑定单一工况与坐标系的登记。
 
-登记来源仍为 12 组。正式盲测 0/6，独立实验对照 0/3，首轮通过率未定义。复算成功仅表明输入数据与指定处理方法相符，物理结论维持 `UNKNOWN`。
+登记来源仍为 11 组。正式盲测 0/6，独立实验对照 0/3，首轮通过率未定义。复算成功仅表明输入数据与指定处理方法相符，物理结论维持 `UNKNOWN`。

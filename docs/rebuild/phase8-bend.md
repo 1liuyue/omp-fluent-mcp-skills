@@ -77,7 +77,7 @@ python scripts/assess_internal_flow.py R1 R2 R3 --bend --grid-receipts N1 N2 N3 
 
 本轮[合成网格回执](phase8-bend-receipt.json)完整回放一致。三个原 Run 均无终解，流动检查按预期返回退出码 2 和 `completed_internal_flow_worker_required`。本地拦截记录为 `build/p8/controls/bend-blocked.json`，SHA-256 为 `20ae608008ba47070c78a2ff84500520075e18f05fcb728d20779cb196fd101d`。仅合成数列覆盖压降正例。弯道流场、局部速度、独立实验精度均未取得新的实机资格。
 
-同一版在 C 管网中档重放原稳态解，660 次迭代收敛、质量不平衡 0.0000104%、壁面 y⁺ 的 95 分位数 0.436，保留 `flow_warnings`。Suite A 五项通过，788 项单测中 787 项通过，唯一跳过的重复演示另行复跑通过。Suite A 回执 SHA-256 为 `7f7dec36ad0a8b01646c40607b7c78806c9e14a8f8f003e90c2db94ff9a7b6d0`。
+Suite A 五项通过，788 项单测中 787 项通过，唯一跳过的重复演示另行复跑通过。Suite A 回执 SHA-256 为 `7f7dec36ad0a8b01646c40607b7c78806c9e14a8f8f003e90c2db94ff9a7b6d0`。
 
 ## 图件
 

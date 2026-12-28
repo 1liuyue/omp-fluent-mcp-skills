@@ -1,6 +1,6 @@
 # 第八阶段 · TAMU 单射流实验输入复核
 
-[第八版登记](../../benchmarks/holdouts/phase8-r8.json)仅更新 `tamu_jet` 的第 4 组等温水实验。另 11 个来源、两个回归算例及覆盖门槛沿用[第七版](../../benchmarks/holdouts/phase8-r7.json)。本次核对补齐了雷诺数定义、喷口坐标和部分几何标注。环隙尺寸仍有出入，入口湍流和测量不确定度尚未核实，**该组仍为候选**。
+[第八版登记](../../benchmarks/holdouts/phase8-r8.json)仅更新 `tamu_jet` 的第 4 组等温水实验。另 10 个来源、两个回归算例及覆盖门槛沿用[第七版](../../benchmarks/holdouts/phase8-r7.json)。本次核对补齐了雷诺数定义、喷口坐标和部分几何标注。环隙尺寸仍有出入，入口湍流和测量不确定度尚未核实，**该组仍为候选**。
 
 ## 来源与摘要
 
@@ -10,8 +10,8 @@
 |---|---|
 |[ASME 协议，2,114,931 字节](https://event.asme.org/Events/media/library/resources/v-v/VV-Benchmrk-No-2-Description-Updated-9-9-19.pdf#page=4)|`87f018ac3b8635c46ad6b62dea0c7de3c1792cfd8e8fb45830af9eb852c92e5c`|
 |[TAMU 输入协议第二版](../../benchmarks/holdouts/tamu_jet-v2-protocol.json)|`3ce5eeeb4cbf6ae91b97f4b64994d4006083fdc519f676006f7ba82404b757ca`|
-|第七版登记|`59d5948e536b9028eec2b10ef2c86aac0f8acd04e44ed5f16ebdd1b96890c109`|
-|第八版登记|`b4289f9e9cb4f376c2979d09d36af6a00f6daf5533912b165f887f4b372f4510`|
+|第七版登记|`30936aab36534d3f8bbd508a93f3cf03be601e26df71af341e82f6349514d21b`|
+|第八版登记|`f7b24cd85ee436f46e72e7e096e23605a0e2d6ce08b70a99d3c0298a5fac5b11`|
 
 ## 可以复核的实验输入
 
@@ -42,8 +42,8 @@
 在仓库的 Python 环境中执行以下命令。第一个命令核对登记摘要与状态。第二个命令还核对协议摘要、图纸尺寸差、输入复算和测站排除。模拟计分只用合成来源，测试直接计分与经仪器取压孔间接复用两种情形。外部 PDF 摘要需由保管人对原文件另行核验。
 
 ```powershell
-python scripts/assess_holdout.py benchmarks/holdouts/phase8-r8.json --plan-sha256 b4289f9e9cb4f376c2979d09d36af6a00f6daf5533912b165f887f4b372f4510
+python scripts/assess_holdout.py benchmarks/holdouts/phase8-r8.json --plan-sha256 f7b24cd85ee436f46e72e7e096e23605a0e2d6ce08b70a99d3c0298a5fac5b11
 python -m unittest discover -s tests -p "test_phase8_experiment_inputs.py" -v
 ```
 
-复查结果为 12 个候选来源，正式盲测 0/6，独立实验对照 0/3，首轮通过率未定义，物理结论为 `UNKNOWN`。本次未打开评分工作簿、未提交预测，也未签发物理裁决。
+复查结果为 11 个候选来源，正式盲测 0/6，独立实验对照 0/3，首轮通过率未定义，物理结论为 `UNKNOWN`。本次未打开评分工作簿、未提交预测，也未签发物理裁决。

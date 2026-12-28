@@ -84,19 +84,6 @@
         "independent_reference_seal"
       ]
     },
-    "tomor": {
-      "family": "dividing_manifold",
-      "protocol_sha256": "0601f1e276f28d5438d6e16e252b3f97f33f48b6fdbcc5d3d5ede680cfc24799",
-      "gaps": [
-        "port_bore_unit_and_end_wall_geometry",
-        "experimental_inlet_profile_and_properties",
-        "pitot_coordinates_areas_and_probe_response",
-        "ratio_uncertainty_coverage_and_dependence",
-        "station_isolation",
-        "absolute_tolerances",
-        "independent_reference_seal"
-      ]
-    },
     "nist": {
       "family": "pipe_fitting",
       "protocol_sha256": "c78d17938aa88b2a422e8b977cd17a5dfcc41c0297f5eb0b03b7e335ddadf30a",

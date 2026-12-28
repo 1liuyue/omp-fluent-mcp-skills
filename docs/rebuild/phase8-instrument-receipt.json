@@ -1,11 +1,11 @@
 {
   "holdout": {
     "scope": "experimental_comparison_only",
-    "plan_sha256": "6695d46e0dd9fc6f773177c3d0a080e3c4699b374803c0d5dbba91852ada18a4",
+    "plan_sha256": "9eeb35a10223ebbc42804d4fcc80b2271463265b3fd991659402337855baa5d6",
     "ledger_sha256": null,
     "retest_sha256": null,
-    "sources": 9,
-    "candidate_families": 9,
+    "sources": 8,
+    "candidate_families": 8,
     "roles": {
       "development": 0,
       "regression": 2,

@@ -31,38 +31,6 @@
     "min_free_disk_bytes": 11739693056,
     "min_free_ram_bytes": 4060196864
   },
-  "grid-c1-repair": {
-    "snapshot_sha256": "19f75168ca4011eb3adceaf9f96eed84c11e16948eef13903add4994c225d88a",
-    "job_id": "job-caca29556a27f7dc2d62",
-    "state": "completed",
-    "tx_count": 10,
-    "last_tx_status": "committed",
-    "unresolved": false,
-    "batches": 66,
-    "receipt_sha256": "1ea31f224b181baf72992272e883c64499c92181854ea8b315ef61110840a34f",
-    "stop": "converged",
-    "external_samples": 209,
-    "four_rank_samples": 202,
-    "external_peak_rss_bytes": 4495446016,
-    "min_free_disk_bytes": 13037182976,
-    "min_free_ram_bytes": 2933420032
-  },
-  "grid-c2-repair": {
-    "snapshot_sha256": "1bcd55dc82a02ccf7556acb80a1d363bec6a1f0f824ca3d71be23b751154763c",
-    "job_id": "job-f8e262069bca54f52041",
-    "state": "completed",
-    "tx_count": 11,
-    "last_tx_status": "committed",
-    "unresolved": false,
-    "batches": 80,
-    "receipt_sha256": "285dee3fbf782403d2381d317bdf4cef679756352aa4f86501845752708448c7",
-    "stop": "iteration_limit",
-    "external_samples": 385,
-    "four_rank_samples": 381,
-    "external_peak_rss_bytes": 3225931776,
-    "min_free_disk_bytes": 12388954112,
-    "min_free_ram_bytes": 4779974656
-  },
   "p8-b-cores": {
     "snapshot_sha256": "5f81907310e071d22303d54070b7efe6196f643a11119f739fb8cca0eb0652c5",
     "job_id": "job-f6b7e1fb4549f7924fa9",
