@@ -4,11 +4,11 @@
 
 |阶段|工作内容|当前范围|
 |---|---|---|
-|八|三维湍流、网格与时间离散误差、统计收敛、独立实验|正在执行。见[三档网格](phase8-reliability-review.md)、[棱柱层连续性](phase8-prism-review.md)、[实算对照](phase8-control-review.md)、[同核时间步与分流比复查](phase8-time-response.md)、[方差分解与复算时钟](phase8-window-review.md)、[终态端口逐面复算](phase8-face-review.md)及[能力和盲测回执](phase8-qualification-receipt.json)|
+|八|三维湍流、网格与时间离散误差、统计收敛、独立实验|正在执行。见[四核新网格六档实算](phase8-steady-v4.md)、[三档网格](phase8-reliability-review.md)、[棱柱层连续性](phase8-prism-review.md)、[实算对照](phase8-control-review.md)、[同核时间步与分流比复查](phase8-time-response.md)、[方差分解与复算时钟](phase8-window-review.md)、[终态端口逐面复算](phase8-face-review.md)及[能力和盲测回执](phase8-qualification-receipt.json)|
 |九|工业几何自动化|[几何回归](phase9-cad-domains.md)已核对 STEP、STP、ASCII IGES、单一封闭内腔和非圆端口。[多腔选点](phase9-cad-domains.md#多腔与分离实体的指定位置提取)复核了同一实体的两腔和分离实体的等体积腔，5 件草稿回读通过，11 件如期拒绝。[贯通流道](phase9-passage-receipt.json)覆盖平面封盖与接触实体。[直管](phase9-sizing.md)与[双入双出歧管](phase9-manifold.md)已核对转换前的局部加密和四核分区。[管网核心修复](phase9-core-repair.md)对照了六档导出网格，复查了四面体质量和棱柱连接。多级装配、复杂修复、复杂几何路线和多面体转换仍待验证。原始 CAD 保持只读|
 |十|传热与共轭传热|暂缓。保留流固耦合、温变材料、自然和混合对流、接触热阻、辐射及温度、热流、换热系数与 Nu 独立验收|
 |十一|高级模型逐项资格|暂缓，保留已有结果。[首轮资格审查](phase11-model-review.md)核对二维与三维各 49 项登记，修复多区不完整回读。[远场二次复核](phase11-farfield-review.md)将二维两项历史操作标为待复核，现有二维 11 项、三维 15 项可确认单项实机回读。可压缩、燃烧和旋转组合仍缺独立实机核验，多相、离散相、非牛顿和动网格待分项建立资格|
-|十二|自主仿真和科研交付|正在整合。[三维内流复审](phase12-network-review.md)已串联冻结需求与工况、三档网格、稳态与瞬态证据、独立参考隔离、独立图件和复现核查。[受限中文需求和三档建网](phase12-network-setup.md)已接入设计及受控调度。两组新网格的原生质量检查通过。已完成[归档终解到三档瞬态项目](phase12-network-restart.md)的联调。新网格实算、长窗验证和正式交付分开记录|
+|十二|自主仿真和科研交付|正在整合。[三维内流复审](phase12-network-review.md)已串联冻结需求与工况、三档网格、稳态与瞬态证据、独立参考隔离、独立图件和复现核查。[受限中文需求和三档建网](phase12-network-setup.md)已接入设计及受控调度。两组新网格的原生质量检查通过。已完成[归档终解到三档瞬态项目](phase12-network-restart.md)的联调。[新网格稳态](phase8-steady-v4.md)已完成六档受控调度与终解重算。长窗验证和正式交付分开记录|
 
 ## 2026-12-28 第九阶段几何回归
 
@@ -157,7 +157,7 @@ python scripts/assess_holdout.py PLAN --plan-sha256 PLAN_PIN --ledger FIRST --le
 
 - **磁盘**。求解前按已验证参考预测常规和高频保存两种用量。自动清理仅限持有对应权限且无依赖的完整旧稳态分段。详见[实算复审](phase8-control-review.md)。
 - **生命周期**。使用上述登记文件分开开发、回归、盲测及正式交付。失败样本与复测均可追溯。
-- **图件**。单栏图复核逐点数据、字体嵌入、物理尺寸、分辨率、文字碰撞和灰度符号，留存 PDF 校样。两幅点图没有连续色标，云图仍须另外核对色标范围和单位。
+- **图件**。各图独立导出，复核逐点数据、字体嵌入、物理尺寸、分辨率、文字碰撞和灰度符号。复审结论另存 Markdown 和数据文件。后续不再生成多图拼页或附带复审说明的汇总 PDF。点图没有连续色标，云图仍须另外核对色标范围和单位。
 - **资格**。按维度和实际操作分列实现、离线测试、实机回读及实验验证。回放命令为 `python scripts/assess_qualifications.py --dimension 3 --delegated RUN1 RUN2`。只接受显式提交的已完成 v2 Run，默认排除委托方式，命令不发布 Profile。
 
 本轮以 B 收紧与 C 长窗为输入。注册表共 49 行，36 行在三维 v2 声明实现，13 行不在该范围。11 行通过原生解的冷回放并有实机读回。测试列只记录这次冷回放，未纳入的单测能力保留 `UNKNOWN`。实机列的稳态转瞬态指继承稳态场的实际转换，不能推至所有多阶段边界组合。独立实验列全部为 `UNKNOWN`。任何单项设置的验证均不代表整案预测可靠。
