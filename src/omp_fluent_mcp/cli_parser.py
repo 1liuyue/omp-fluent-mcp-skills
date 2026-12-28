@@ -11,11 +11,11 @@ def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="omp-fluent", description="OMP Fluent unified CLI (v4.2).")
     sub = parser.add_subparsers(dest="command", required=True)
     workflow = sub.add_parser("workflow", help="Design, mesh and review a three-dimensional network")
-    workflow.add_argument("action", choices=["design", "build", "restart", "plan", "schedule", "advance",
+    workflow.add_argument("action", choices=["design", "build", "restart", "plan", "schedule", "advance", "progress",
                                               "steady", "verify-steady", "replay", "verify"])
-    workflow.add_argument("request", type=Path, help="Design, restart or campaign index with explicit paths under --root")
+    workflow.add_argument("request", type=Path, help="Explicit Run directory for progress, otherwise an index under --root")
     workflow.add_argument("--root", type=Path, required=True)
-    workflow.add_argument("--request-sha256", required=True)
+    workflow.add_argument("--request-sha256", required=True, help="Frozen spec-snapshot.json digest for progress, otherwise the index digest")
     workflow.add_argument("--plan-sha256", help="Design pin for build or campaign plan pin for scheduling, restart and review")
     workflow.add_argument("--output", type=Path, help="Project family or review directory below --root and outside the source projects")
     workflow.add_argument("--run-id", help="Advance only this exact next authorized run")

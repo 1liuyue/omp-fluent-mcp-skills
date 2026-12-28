@@ -25,14 +25,23 @@ def dispatch_extended_command(args: Any, emit_json: Callable[..., None]) -> int 
     cmd = args.command
 
     if cmd == "workflow":
-        from omp_platform.studies.workflow_bundle import workflow
         try:
+            if args.action == "progress":
+                from .network_progress import progress
+                if (args.prune_obsolete_segments or args.require_numerical or args.require_experiment or
+                        any(x is not None for x in (args.plan_sha256, args.output, args.run_id, args.disk_reference,
+                                                    args.manifest_sha256, args.ledger, args.ledger_sha256, args.release))):
+                    raise ValueError("unexpected_progress_arguments")
+                result = progress(args)
+                emit_json(dict(result, advisory_only=True, physical_verdict=Verdict.UNKNOWN.value))
+                return 0 if result.get("status") == "ok" else 2
             if args.action not in ("replay","verify") and (args.require_numerical or args.require_experiment):
                 raise ValueError("cannot_score_a_plan")
             if args.action in ("schedule","advance"):
                 from .network_queue import schedule
                 result = schedule(args)
             else:
+                from omp_platform.studies.workflow_bundle import workflow
                 if args.run_id is not None or args.disk_reference is not None or args.prune_obsolete_segments:
                     raise ValueError("unexpected_schedule_arguments")
                 result = workflow(**{k:v for k,v in vars(args).items()
@@ -42,7 +51,10 @@ def dispatch_extended_command(args: Any, emit_json: Callable[..., None]) -> int 
                 RunStoreError, ProjectError, CleanupError) as exc:
             # Neither the source task nor a rejected observation belongs in a CLI error.
             reason = str(exc) if type(exc) is ValueError and str(exc).isidentifier() else type(exc).__name__
-            emit_json(dict(status="blocked", reason=reason, physical_verdict=Verdict.UNKNOWN.value))
+            result = dict(status="blocked", reason=reason, physical_verdict=Verdict.UNKNOWN.value)
+            if args.action == "progress":
+                result["advisory_only"] = True
+            emit_json(result)
             return 2
         if args.require_numerical or args.require_experiment:
             result["requirements_met"] = (
