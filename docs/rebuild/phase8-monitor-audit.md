@@ -1,0 +1,57 @@
+# 稳态联合早停与瞬态内迭代的官方文档核对
+
+2026-12-28。实机为 Fluent 2024 R2 SP0。本机安装 `ansys-fluent-core 0.45.1`，用包内 `ansys/fluent/core/generated/v242/solver/settings.py` 核对可用对象和名称。在线 PyFluent 稳定版的生成 API 此次显示 v261。在线文档可用于核对概念和调用方式，24.2 的接口路径和状态仍须以本机为准。
+
+## 判断
+
+**联合检查方向合理。每 10 步一次、窗口跨 50 步、连续 3 批和质量不平衡 0.1% 均为这次项目配置。** 800 是最大稳态迭代数。平台在各批结束时检查残差、守恒和流量、压降稳定性，仅凭残差无法断定工程量已经稳定。该策略和 Fluent 原生报告收敛条件的采样频率与计算公式有差异，不能互称等价。
+
+|核查项|官方说明|项目实现与局限|
+|---|---|---|
+|稳态频率|[2024 R2 §36.12](https://ansyshelp.ansys.com/public/Views/Secured/corp/v242/en/flu_ug/flu_ug_sec_solve_calc.html)和[2025 R2 §37.12](https://ansyshelp.ansys.com/public/Views/Secured/corp/v252/en/flu_ug/flu_ug_sec_solve_calc.html)说明残差报告间隔默认是 1，影响残差检查频率。报告定义另行判断。|[分批执行](../../src/pyfluent_mcp_compat/backends/monitored.py)每次向 `iterate` 传入剩余预算和批长的较小值。本次批长 10，日志保留逐迭代残差，端口量在批末采样。每批迭代数和 Fluent 的 Reporting Interval 是两个独立参数。|
+|监测和停止|[2024 R2 §36.15](https://ansyshelp.ansys.com/public/Views/Secured/corp/v242/en/flu_ug/flu_ug_sec_solve_monitor.html)及 [PyFluent equations](https://fluent.docs.pyansys.com/version/stable/api/solver/_autosummary/settings/equations_1_item.html)区分监测、是否参与残差早停、绝对限值。|平台在受监测稳态段临时关闭各指定方程的 `check_convergence`，保持 `monitor`，自行判断是否继续。项目按[冻结设置](../../src/pyfluent_mcp_compat/backends/steady.py)核验全局缩放、未归一化和绝对限值。六方程均采用 0.001，未推广到能量方程、局部缩放或其他模型。|
+|逐迭代数据|[PyFluent Using monitors](https://fluent.docs.pyansys.com/version/stable/user_guide/monitors.html)示例在一次 `iterate(iter_count=10)` 中通过 `register_callback` 逐步接收数据，处理重复行。|现有在线联合判定通过批末读取和事务 Worker 发布，未部署逐步回调。离线逐步复核校验重叠行后排重。回调收到一行数据也不能替代边界通量、事务与终解回读。|
+|报告定义|[2024 R2 §36.16](https://ansyshelp.ansys.com/public/Views/Secured/corp/v242/en/flu_ug/flu_ug_convergence_conditions.html)及 [PyFluent convergence_conditions](https://fluent.docs.pyansys.com/version/stable/api/solver/_autosummary/settings/convergence_conditions.html)支持指定检查时机、全部或任一条件。原生报告按当前值与若干既往值的最大相对偏差判定。|[平台窗口](../../src/omp_platform/convergence/window.py)比较前后半窗均值偏移、极差及各自容差。连续三次达标后结束。项目未把它作为原生条件写回 Fluent，也未按该公式宣称原生报告收敛。|
+|残差历程|[2024 R2 §36.21](https://ansyshelp.ansys.com/public/Views/Secured/corp/v242/en/flu_ug/flu_ug_sec_solve_conv_stab.html)和[2025 R2 §37.22](https://ansyshelp.ansys.com/public/Views/Secured/corp/v252/en/flu_ug/flu_ug_sec_solve_conv_stab.html)建议结合积分量，检查残差持续下降或保持低位，举例观察 50 步或更多。全局缩放的连续性残差还受早期迭代影响。|平台的最短 50 步跨度用于工程量稳定性。当前三次批末通过仅覆盖两个批间隔。不得将其解释成连续 50 次残差低于阈值。监测通过仍需结合残差趋势和独立网格验收。|
+|瞬态|[2024 R2 §36.13](https://ansyshelp.ansys.com/public/Views/Secured/corp/v242/en/flu_ug/flu_ug_sec_solve_calc_time.html)与 [PyFluent dual_time_iterate](https://fluent.docs.pyansys.com/version/stable/api/solver/_autosummary/settings/dual_time_iterate.html)区分物理步数和每步内迭代上限。达到判据可提前推进物理时间。|[瞬态路径](../../src/pyfluent_mcp_compat/backends/transient_runner.py)保留原生内迭代停止。每步上限 50 并不要求执行 50 次。手册提及的 5 至 10 次是调节时间步的经验指导。若绝大多数物理步仅迭代一次，应复核阈值敏感性和时间分辨率。单步停止不能判定整窗均值、RMS 和自相关通过。|
+
+## 六档实测
+
+由[逐步回执](phase8-iteration-trace.json)和[终解复审](phase8-steady-v4.md)对照。每个转录文件绑定台账中的 SHA-256，逐批剔除内容相同的起始记录，检查迭代连续性和六个残差列。453 个批次中扣除 447 行重叠值，得到 4,530 次实际迭代。
+
+- C 中档第 504 步首次六项同时达标，连续至 530 步。平台在 510、520、530 做联合判断。与第一次仅残差达标相比相差 26 步，缺少 504 步的完整工程量，不能据此判定这 26 步可省。最后 50 步中 23 步超限，最大残差比前十步均值 1.16213，后十步 0.94982。按原项目判据保留联合停止，不能据此认证物理收敛。
+- 其余五档没有同时满足六项限值的迭代。C 细档批末最低比为 1.8153，逐步最低比为 1.8135。末 50 步首、末各十步均值分别为 2.04895 和 2.81375，简单增加步数缺少依据。
+- 各档设置审计在建模后、阶段开始、阶段结束和终解重载时均读到六项检查开启。历史中途切换没有即时回读证据。复核 121 组存留检查点，六组初始化和六组末段保存的 `residuals/settings` 中各方程对应布尔位与六个终解一致，109 组中间保存则为相反值。这与源码的切换顺序相符。内部字段是交叉证据，不能替代现场 API 回读。B 粗档原先已清理的 8 组不作推断。
+
+## 修复范围
+
+先读取所有相关方程的监测和检查状态。临时关闭后立即逐个复核，设置过程中发生异常时尝试恢复所有已触及的方程。恢复后再次回读。包含周期保存、异常保存和收尾的受监测稳态分段在写检查点前恢复开关，下一段在事务启动后才重新切换。每次切换在 `methods.steady_residual_switches` 保存阶段、批次及核实的状态。保留原有迭代预算、联合条件及独立瞬态路径。未改旧检查点或终解。
+
+## 修复后四核实机复核
+
+[核查记录与原件哈希](phase8-monitor-audit.json)列出历史存档计数和新试验的四个事务。新试验继承 C 粗档的 36,811 单元网格与判据。仅将迭代上限改为 20 并将分段保存间隔改为 1 批，以覆盖一次中途保存。初始化检查点没有迭代号，记录为 `null`。
+
+- 两批各 10 步，按批次记录到 `suppress@0 → restore@1 → suppress@1 → restore@2`。第 10 步首批有 4 条压力出口回流警告，触发异常保存。第 20 步达到迭代上限。两个分段回执与终解的切换记录相符。纯周期保存分支由自动测试覆盖。
+- 三对 CAS/DAT 均通过 `checked_checkpoint`，终解另经 `verified_solution(..., verify_fields=True)` 和重载回读。四份 CAS 的相应开关位均为开启。建模后、阶段开始、阶段结束和终解重载均读到六方程的 `monitor=true`、`check_convergence=true`、`absolute_criteria=0.001`。本次仅检验开关和保存行为，不计为收敛、网格无关性或盲测通过。
+- 双故障测试覆盖求解或部分写入先失败、恢复又失败的路径。保留主异常供事务判定硬停或崩溃，通过异常链保留清理失败原因。这项补丁在实机试验后加入，故障注入仅用离线测试。
+- 本机最终 Suite A 五项通过。911 项中直接通过 910 项。仅重复的 `test_pyfluent_6_case_offline_demo_suite_executes_cleanly` 因已有独立演示门禁而在单测中跳过，解除跳过开关后单独复跑通过。
+
+## 缩短判断间隔的影响
+
+[监测配置](../../src/omp_platform/tx/spec_fields.py)允许 `batch_iterations=1`。用 C 粗档的设置和恒定、完全平衡的合成通量测试了[窗口控制器](../../src/omp_platform/convergence/window.py)。保持最小跨度 50 步，迭代预算 800，假设残差自始至终为限值的一半。以下为离线判定边界，不是流场预测。
+
+|每批步数|连续通过次数|第一、最后一次通过间隔|最早可停步数|
+|---:|---:|---:|---:|
+|10|3|20|80|
+|1|3|2|53|
+|1|21|20|71|
+
+原设置在第 60 步首次有 6 个点覆盖 50 步，随后需在 70、80 步再通过。若总预算恰好 71 步，最后 1 步也算一批，因此[最小可行预算](../../src/omp_platform/convergence/criteria.py)显示 71。逐步检查时，直接沿用 3 次会缩短连续验证的时间。21 次仅保持原先首末间隔，窗口内采样密度、极差和采样开销都会变化。未改冻结条件。
+
+## 瞬态时钟和失败样本
+
+[历史核查记录](phase8-monitor-audit.json)中的 `partial_transient` 来自另一份旧中档 C 网格（94,316 单元）。这是已回滚的长窗诊断试验。按时间步 0.003 s，每 2 步记录端口量，预热 0.324 s，分析窗 3.15 s。合计 1,158 物理步。每步最多 50 次内迭代，57,900 是理论上限。当前实现按预定物理时间取样供多档比较，整窗统计在阶段结束时计算。
+
+核实台账、历史文件和全部 86 份转录的哈希与步序。到 0.516 s 共 172 个物理步，其中 171 步迭代一次，1 步迭代四次，合计 175 次。末次残差相对各自限值的最大比值介于 0.37759 和 0.85663。若将六项限值收紧十倍，这 172 个原始末状态无一满足，实际收紧后需要多少迭代仍须另测。
+
+最后一批记录的采样内存峰值为 4,486,873,088 字节。下一次预算检查采得 6,342,848,512 字节，超过 6,000,000,000 字节上限，事务已回滚。既有记录不能定位到具体进程。预热后仅有 33/526 点，覆盖 0.192/3.15 s。没有终解，不用于判定统计收敛或时间步无关性。

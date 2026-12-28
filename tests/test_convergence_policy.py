@@ -224,15 +224,48 @@ class MeasuredWindow(unittest.TestCase):
         self.tracker = Convergence.from_spec(self.spec, 0)
         self.assertIn('collecting_window', self.observe(57)['reasons'])
 
-    def run_batches(self, budget):
+    def run_batches(self, budget, *, periodic=False, interrupt=False):
         plan = compile_transaction_plan(self.spec, {'solve_spec': True}, registered_source='mesh')
         settings = plan.ops[1].params
         params = dict(plan.ops[-2].params, iterations=budget)
         guard = Mock(journal=None, tx_id='trial')
         guard.store.verify_spec_snapshot_integrity.return_value = {'spec': self.spec}
         step = 0
+        session = Mock()
+        switches = {}
+        self.methods = {}
+        self.checkpoints = []
+        for name in self.residuals:
+            eq = Mock()
+            eq.monitor.get_state.return_value = True
+            node = eq.check_convergence
+            node.get_state.return_value = True
+            node.set_state.side_effect = lambda value, flag=node: setattr(flag.get_state, 'return_value', value)
+            switches[name] = eq
+        session.settings.solution.monitor.residual.equations = switches
+        self.switches = switches
+        if periodic:
+            journal = guard.journal = Mock(resume=None, before='root', tx_id=None)
+            params['monitor']['segment_batches'] = 2
+
+            def begin(options):
+                journal.tx_id = 'segment'
+
+            def commit(state, *, verify_end, **kwargs):
+                self.assertTrue(all(eq.check_convergence.get_state() is True for eq in switches.values()))
+                self.checkpoints.append(state['last_iteration'])
+                verify_end()
+                journal.tx_id = None
+
+            journal.begin.side_effect = begin
+            journal.commit.side_effect = commit
 
         def iterate(session, params, path, collect):
+            self.assertTrue(all(eq.check_convergence.get_state() is False for eq in switches.values()))
+            if isinstance(interrupt, BaseException):
+                raise interrupt
+            if interrupt:
+                raise RuntimeError('solver interrupted')
             path.write_text('offline batch')
 
         def read(path, count):
@@ -248,7 +281,35 @@ class MeasuredWindow(unittest.TestCase):
               patch.object(monitored, 'verify_settings')):
             guard.store.run_dir = Path(tmp)
             (Path(tmp) / 'solve').mkdir()
-            return monitored.monitored_stage(Mock(), Mock(), params, settings, 0, guard, {}, [])
+            return monitored.monitored_stage(Mock(), session, params, settings, 0, guard, self.methods, [])
+
+    def test_periodic_checkpoint_and_final_save_use_restored_flags(self):
+        stage = self.run_batches(300, periodic=True)
+        self.assertEqual(stage['completed'], 65)
+        self.assertEqual(self.checkpoints, [10, 20, 30, 40, 50, 60, 65])
+        events = self.methods['steady_residual_switches']
+        self.assertEqual([v['action'] for v in events], ['suppress', 'restore'] * 7)
+        self.assertEqual([v['after_batch'] for v in events[1::2]], [2, 4, 6, 8, 10, 12, 13])
+        for entry in events:
+            self.assertEqual(entry['check_convergence'],
+                             {k: entry['action'] == 'restore' for k in self.residuals})
+
+    def test_solver_exception_restores_all_native_checks(self):
+        with self.assertRaisesRegex(RuntimeError, 'solver interrupted'):
+            self.run_batches(300, interrupt=True)
+        self.assertTrue(all(eq.check_convergence.get_state() is True for eq in self.switches.values()))
+        self.assertEqual(self.methods['steady_residual_switches'][-1]['action'], 'restore')
+
+    def test_failed_cleanup_does_not_hide_hard_stop_or_crash(self):
+        for first in (ValueError('nan_or_inf'), RuntimeError('license_lost'), SystemError('crash')):
+            with self.subTest(reason=str(first)), patch.object(
+                    monitored, '_restore_fluent_early_stop', side_effect=RuntimeError('restore failed')):
+                with self.assertRaises(type(first)) as caught:
+                    self.run_batches(300, periodic=True, interrupt=first)
+                self.assertIs(caught.exception, first)
+                self.assertEqual(str(caught.exception.__cause__), 'restore failed')
+                self.assertFalse(self.checkpoints)
+                self.assertEqual([s['action'] for s in self.methods['steady_residual_switches']], ['suppress'])
 
     def test_worker_ends_at_first_joint_pass_and_publishes_replayable_evidence(self):
         stage = self.run_batches(300)

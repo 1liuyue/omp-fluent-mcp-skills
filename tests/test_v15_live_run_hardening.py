@@ -27,6 +27,7 @@ class _FakeSetting:
 class _FakeEqNode:
     def __init__(self, check_conv: bool) -> None:
         self.check_convergence = _FakeSetting(check_conv)
+        self.monitor = _FakeSetting(True)
 
 
 class V15LiveRunHardeningTests(unittest.TestCase):
@@ -50,6 +51,64 @@ class V15LiveRunHardeningTests(unittest.TestCase):
         self.assertTrue(eqs['x-velocity'].check_convergence.get_state())
         # Previously False equation must stay False.
         self.assertFalse(eqs['energy'].check_convergence.get_state())
+
+    def test_all_native_flags_are_preflighted_before_any_mutation(self):
+        session = MagicMock()
+        eqs = {'a': _FakeEqNode(True), 'b': _FakeEqNode(True)}
+        session.settings.solution.monitor.residual.equations = eqs
+        with patch.object(eqs['a'].check_convergence, 'set_state') as setter:
+            with self.assertRaises(KeyError):
+                _suppress_fluent_early_stop(session, ['a', 'missing'])
+            eqs['b'].monitor.set_state(False)
+            with self.assertRaisesRegex(ValueError, 'unmonitored_equation'):
+                _suppress_fluent_early_stop(session, eqs)
+            eqs['b'].monitor.set_state(True)
+            for invalid in (None, 0, 1, 'false'):
+                eqs['b'].check_convergence.set_state(invalid)
+                with self.assertRaisesRegex(ValueError, 'unknown_residual_check'):
+                    _suppress_fluent_early_stop(session, eqs)
+            setter.assert_not_called()
+
+    def test_partial_suppression_and_failed_setter_are_compensated(self):
+        session = MagicMock()
+        eqs = {'a': _FakeEqNode(True), 'b': _FakeEqNode(True), 'c': _FakeEqNode(False)}
+        session.settings.solution.monitor.residual.equations = eqs
+        b = eqs['b'].check_convergence
+        update = b.set_state
+
+        def interrupted(value):
+            update(value)
+            if value is False:
+                raise RuntimeError('connection lost after mutation')
+
+        for setter, reason in [(interrupted, 'connection lost'), (lambda value: None, 'suppression_unverified')]:
+            with patch.object(b, 'set_state', side_effect=setter):
+                with self.assertRaisesRegex((RuntimeError, ValueError), reason):
+                    _suppress_fluent_early_stop(session, eqs)
+            self.assertEqual([v.check_convergence.get_state() for v in eqs.values()], [True, True, False])
+
+    def test_partial_write_preserves_first_error_if_compensation_also_fails(self):
+        session = MagicMock()
+        eq = _FakeEqNode(True)
+        session.settings.solution.monitor.residual.equations = {'a': eq}
+        with patch.object(eq.check_convergence, 'set_state', side_effect=[
+                ValueError('license_lost'), RuntimeError('disconnected')]) as setter:
+            with self.assertRaisesRegex(ValueError, '^license_lost$') as caught:
+                _suppress_fluent_early_stop(session, ['a'])
+        self.assertEqual([c.args[0] for c in setter.call_args_list], [False, True])
+        self.assertEqual(str(caught.exception.__cause__), 'native_residual_restore_failed')
+
+    def test_restore_readback_and_remaining_equations_after_failure(self):
+        session = MagicMock()
+        eqs = {'a': _FakeEqNode(False), 'b': _FakeEqNode(False)}
+        session.settings.solution.monitor.residual.equations = eqs
+        with patch.object(eqs['a'].check_convergence, 'set_state', side_effect=KeyError('lost')):
+            with self.assertRaisesRegex(RuntimeError, 'restore_failed'):
+                _restore_fluent_early_stop(session, ['a', 'b'])
+        self.assertIs(eqs['b'].check_convergence.get_state(), True)
+        with patch.object(eqs['a'].check_convergence, 'set_state', return_value=None):
+            with self.assertRaisesRegex(ValueError, 'restore_unverified'):
+                _restore_fluent_early_stop(session, ['a', 'b'])
 
     def test_set_mesh_check_verbosity_prefers_settings_api(self):
         class _VerbosityNode:

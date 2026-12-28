@@ -72,40 +72,65 @@ def _sample(guard, policy, collect):
                 time.sleep(.1)
 
 
-def _suppress_fluent_early_stop(session, equation_names) -> list[str]:
-    """Disable Fluent's internal check_convergence during platform-monitored batches.
-
-    Returns the list of equation names whose check_convergence was flipped True -> False
-    so they can be restored cleanly before settings_audit / stage end / recovery.
-    """
-    try:
-        eqs = session.settings.solution.monitor.residual.equations
-    except AttributeError:
-        return []
-    suppressed: list[str] = []
-    for name in equation_names:
-        try:
-            node = eqs[name]
-            if node.check_convergence.get_state() is True:
-                node.check_convergence.set_state(False)
-                suppressed.append(name)
-        except (AttributeError, KeyError, TypeError):
-            continue
-    return suppressed
+def _residual_switches(session, names):
+    """Read the live solver flags, distinguishing a disabled check from a disabled monitor."""
+    equations = session.settings.solution.monitor.residual.equations
+    flags = {}
+    for name in names:
+        eq = equations[name]
+        if eq.monitor.get_state() is not True:
+            raise ValueError('unmonitored_equation:' + name)
+        flag = eq.check_convergence.get_state()
+        if type(flag) is not bool:
+            raise ValueError('unknown_residual_check:' + name)
+        flags[name] = flag
+    return flags
 
 
 def _restore_fluent_early_stop(session, suppressed: list[str]) -> None:
+    """Try every affected equation, even if another setter fails."""
     if not suppressed:
         return
-    try:
-        eqs = session.settings.solution.monitor.residual.equations
-    except AttributeError:
-        return
+    eqs = session.settings.solution.monitor.residual.equations
+    failure = None
     for name in suppressed:
         try:
             eqs[name].check_convergence.set_state(True)
-        except (AttributeError, KeyError, TypeError):
-            continue
+        except Exception as exc:
+            if failure is None:
+                failure = exc
+    if failure is not None:
+        raise RuntimeError('native_residual_restore_failed') from failure
+    if not all(_residual_switches(session, suppressed).values()):
+        raise ValueError('native_residual_restore_unverified')
+
+
+def _restore_on_error(primary, restore, *args):
+    # The transaction manager classifies the original exception for hard stops and crashes.
+    try:
+        restore(*args)
+    except Exception as cleanup:
+        raise primary from cleanup
+
+
+def _suppress_fluent_early_stop(session, equation_names) -> list[str]:
+    """Select only the checks that were enabled. Roll back even a setter that raises after writing."""
+    before = _residual_switches(session, equation_names)
+    if not before:
+        raise ValueError('missing_monitored_equations')
+    eqs = session.settings.solution.monitor.residual.equations
+    changed = []
+    try:
+        for name, enabled in before.items():
+            if enabled:
+                changed.append(name)
+                eqs[name].check_convergence.set_state(False)
+        if any(_residual_switches(session, before).values()):
+            raise ValueError('native_residual_suppression_unverified')
+    except BaseException as exc:
+        _restore_on_error(exc, _restore_fluent_early_stop, session, changed)
+        raise
+    return changed
 
 
 def monitored_stage(backend, session, params, settings, index, guard, methods, stages):
@@ -161,26 +186,32 @@ def _batches(backend, session, params, settings, index, guard, methods, stages, 
     trial = None
     episode = None
     segment_start = len(history)
-    suppressed: list[str] = []
+    suppressed: list[str] | None = None
+    audit = methods.setdefault('steady_residual_switches', [])
 
     def restore_early_stop():
         nonlocal suppressed
-        if suppressed:
+        if suppressed is not None:
             _restore_fluent_early_stop(session, suppressed)
-            suppressed = []
+            audit.append(dict(stage=index, after_batch=len(history), action='restore',
+                              check_convergence={name: True for name in suppressed}))
+            suppressed = None
 
     def verify_end():
         if not left or history[-1]['decision']=='converged':
             restore_early_stop()
             verify_settings(session, settings, methods, f'stage_{index}_end', final=index==len(spec['solution']['stages'])-1)
 
-    suppressed = _suppress_fluent_early_stop(session, policy['residual_limits'])
     try:
         while left and (not history or history[-1]['decision'] != 'converged'):
             guard()
             if journal and not journal.tx_id:
                 journal.begin({'iterate_stage':index, 'remaining':left, 'first_batch':len(history)+1})
                 checkpoint = journal.before
+            if suppressed is None:
+                suppressed = _suppress_fluent_early_stop(session, policy['residual_limits'])
+                audit.append(dict(stage=index, after_batch=len(history), action='suppress',
+                                  check_convergence={name: False for name in policy['residual_limits']}))
             directory = store.run_dir / 'solve' / guard.tx_id
             directory.mkdir(exist_ok=True)
             count = min(left, policy['batch_iterations'])
@@ -249,12 +280,13 @@ def _batches(backend, session, params, settings, index, guard, methods, stages, 
             if not trial and reason:
                 reports.close()
                 sample = None
+            # A checkpoint is also a restart input. Persist the normal flags, including at periodic saves.
+            if (journal and not trial and reason) or recover:
+                restore_early_stop()
             if not journal and not trial:
                 verify_end()
             if journal and not trial and reason:
                 row['checkpoint_reason'] = reason
-                if not left or history[-1]['decision'] == 'converged':
-                    restore_early_stop()
                 journal.commit(dict(stage=index, methods=methods, stages=stages, batches=history[segment_start:],
                                     last_iteration=row['last']['iter']), restartable=not recover,
                                objective_history=history if gated and not recover else None, verify_end=verify_end)
@@ -287,11 +319,13 @@ def _batches(backend, session, params, settings, index, guard, methods, stages, 
                 if journal:
                     journal.commit(dict(stage=index, methods=methods, stages=stages, batches=[],
                                         last_iteration=row['last']['iter']), restartable=False)
-                suppressed = _suppress_fluent_early_stop(session, policy['residual_limits'])
                 trial = dict(before=row['current_ratio'], ref=checkpoint, ratios=[])
                 controller = Convergence(policy, settings)
                 episode = None
-    finally:
+    except BaseException as exc:
+        _restore_on_error(exc, restore_early_stop)
+        raise
+    else:
         restore_early_stop()
     return {'completed':params['iterations']-left, 'initial_iteration':history[0]['initial_iteration'],
             'last':history[-1]['last'], 'batches':history,
