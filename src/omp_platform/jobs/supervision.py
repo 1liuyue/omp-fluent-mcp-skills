@@ -107,39 +107,56 @@ def workstation_slot(*, max_slots: int | None = None, reserve_ram_gb: float | No
     raise RunStoreError('workstation_busy')
 
 
-def estimate_admission_ram_gb(limits: dict, *, cell_count: int | None = None) -> float | None:
-    """Compute realistic startup memory floor capped by max_ram_gb while keeping runtime RSS hard limit."""
+def _admission_bytes(limits: dict, cell_count: int | None) -> int:
     cap = limits.get('max_ram_gb')
-    if cap is None:
-        return None
-    cap_f = float(cap)
     cores = max(1, int(limits.get('max_cores', 1)))
-    cells_m = max(0.0, float(cell_count) / 1_000_000.0) if cell_count else 0.0
     # Fluent 24.2 SP0 baseline RSS is ~0.9-1.0 GB/core + ~1.2 GB/M cells, minimum 2.2 GB admission floor when cap >= 2.2.
-    estimated = max(2.2, 0.95 * cores + 1.2 * cells_m)
-    return round(min(cap_f, estimated), 3)
+    estimated = max(2_200_000_000, 950_000_000 * cores + 1200 * max(0, cell_count or 0))
+    return estimated if cap is None else min(math.ceil(float(cap) * 1e9), estimated)
+
+
+def estimate_admission_ram_gb(limits: dict, *, cell_count: int | None = None) -> float:
+    """Compute the startup estimate capped by max_ram_gb, independently of the host reserve."""
+    return _admission_bytes(limits, cell_count) / 1e9
+
+
+def _host_reserve_bytes() -> int:
+    raw = os.environ.get('OMP_FLUENT_MIN_AVAILABLE_RAM_GB', '1')
+    try:
+        gb = float(raw)
+        if not math.isfinite(gb) or gb < 1:
+            raise ValueError
+        return math.ceil(gb * 1e9)
+    except (ValueError, OverflowError) as exc:
+        raise RunStoreError('invalid_min_available_ram_gb') from exc
+
+
+def _admission_memory(limits, cell_count):
+    available = psutil.virtual_memory().available
+    reserve = _host_reserve_bytes()
+    other = reserved_workstation_resources(exclude_pid=os.getpid())['reserved_ram_gb']
+    required = _admission_bytes(limits, cell_count)
+    effective = available - reserve - math.ceil(other * 1e9)
+    return dict(available_ram_gb=available / 1e9, other_reserved_ram_gb=other,
+                min_available_ram_gb=reserve / 1e9, effective_available_ram_gb=max(0, effective) / 1e9,
+                admission_floor_gb=required / 1e9, admission_shortfall_bytes=max(0, required - effective))
 
 
 def host_budget_advisory(root: str | Path, limits: dict, *, cell_count: int | None = None) -> dict:
     """Read-only host RAM/disk advisory surfaced during dry-run and grant proposal before approval."""
-    free_disk_gb = round(shutil.disk_usage(root).free / 1e9, 3)
+    free = shutil.disk_usage(root).free
+    free_disk_gb = free / 1e9
     min_disk_gb = float(limits.get('min_free_disk_gb') or 0.0)
-    other_reserved = reserved_workstation_resources(exclude_pid=os.getpid())['reserved_ram_gb']
-    avail_ram_gb = round(psutil.virtual_memory().available / 1e9, 3)
-    effective_avail_gb = round(max(0.0, avail_ram_gb - other_reserved), 3)
+    memory = _admission_memory(limits, cell_count)
     cap_ram_gb = float(limits['max_ram_gb']) if limits.get('max_ram_gb') is not None else None
-    admission_floor_gb = estimate_admission_ram_gb(limits, cell_count=cell_count)
     warnings: list[str] = []
-    if min_disk_gb > 0 and free_disk_gb < min_disk_gb:
+    if free < min_disk_gb * 1e9:
         warnings.append(f'free_disk_gb={free_disk_gb} < min_free_disk_gb={min_disk_gb}')
-    if admission_floor_gb is not None and effective_avail_gb < admission_floor_gb:
-        warnings.append(f'effective_available_ram_gb={effective_avail_gb} < admission_floor_gb={admission_floor_gb}')
+    if memory['admission_shortfall_bytes']:
+        warnings.append(f"insufficient_available_memory: shortfall_bytes={memory['admission_shortfall_bytes']}")
     return {
-        'available_ram_gb': avail_ram_gb,
-        'other_reserved_ram_gb': round(other_reserved, 3),
-        'effective_available_ram_gb': effective_avail_gb,
+        **memory,
         'max_ram_gb': cap_ram_gb,
-        'admission_floor_gb': admission_floor_gb,
         'free_disk_gb': free_disk_gb,
         'min_free_disk_gb': min_disk_gb,
         'would_pass_admission': not warnings,
@@ -162,14 +179,16 @@ def check_budget(root, limits, elapsed, *, admission=False, cell_count: int | No
     rss = None
     if free < limits.get('min_free_disk_gb', 0) * 1e9:
         raise RunStoreError('insufficient_disk')
+    if admission:
+        if _admission_memory(limits, cell_count)['admission_shortfall_bytes']:
+            raise RunStoreError('insufficient_available_memory')
+    else:
+        # Live system availability already reflects other running workers.
+        available, reserve = psutil.virtual_memory().available, _host_reserve_bytes()
+        if available < reserve:
+            raise RunStoreError(f'host_memory_reserve_breached: available_bytes={available}, reserve_bytes={reserve}')
     cap = limits.get('max_ram_gb')
     if cap is not None:
-        if admission:
-            other_reserved = reserved_workstation_resources(exclude_pid=os.getpid())['reserved_ram_gb']
-            effective_avail = psutil.virtual_memory().available - other_reserved * 1e9
-            floor_gb = estimate_admission_ram_gb(limits, cell_count=cell_count)
-            if floor_gb is not None and effective_avail < floor_gb * 1e9:
-                raise RunStoreError('insufficient_available_memory')
         reading = dict(worker_memory(root, psutil.Process()), elapsed_s=elapsed)
         if memory_history is not None:
             memory_history.append(reading)
