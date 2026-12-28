@@ -1,0 +1,295 @@
+{
+  "scope": "synthetic CAD regression",
+  "gmsh": "5.0.0",
+  "matched": 5,
+  "blocked": 11,
+  "geometry_promoted": false,
+  "fluent_solution": false,
+  "blind_count": 0,
+  "results": [
+    {
+      "case": "left",
+      "file": "double.step",
+      "source_sha256": "6473be164d08f7b6940871a5c37be2ede068c18db5bbfa93260a85537e9ff92b",
+      "point_m": [
+        0.015,
+        0.01,
+        0.012
+      ],
+      "expected_volume_mm3": 750,
+      "status": "matched",
+      "selection": {
+        "point_m": [
+          0.015,
+          0.01,
+          0.012
+        ],
+        "body": 1,
+        "shell": 2,
+        "clearance_m": 0.002,
+        "tolerance_m": 1e-10,
+        "source_clearance_m": 0.002,
+        "source_tolerance_m": 1e-10
+      },
+      "draft_sha256": "e3064442d8be9c0972826068c0d38ff990b841b3e46dd63f79e13ee97ab3bfe6",
+      "gmsh_volume_mm3": 750.0,
+      "gmsh_centroid_mm": [
+        17.5,
+        10.0,
+        12.5
+      ]
+    },
+    {
+      "case": "right",
+      "file": "double.step",
+      "source_sha256": "6473be164d08f7b6940871a5c37be2ede068c18db5bbfa93260a85537e9ff92b",
+      "point_m": [
+        0.048,
+        0.009,
+        0.012
+      ],
+      "expected_volume_mm3": 1000,
+      "status": "matched",
+      "selection": {
+        "point_m": [
+          0.048,
+          0.009,
+          0.012
+        ],
+        "body": 1,
+        "shell": 3,
+        "clearance_m": 0.002,
+        "tolerance_m": 1e-10,
+        "source_clearance_m": 0.002,
+        "source_tolerance_m": 1e-10
+      },
+      "draft_sha256": "10cca0bac949209706149143197d504bc4dd04e319560e3006516b9dc27f672e",
+      "gmsh_volume_mm3": 999.9999999999998,
+      "gmsh_centroid_mm": [
+        45.0,
+        10.0,
+        12.5
+      ]
+    },
+    {
+      "case": "host-1",
+      "file": "twins.step",
+      "source_sha256": "28cd01a6ec431b8630e5f1835238a4b6b98f741bdbc376b896515d22bccfc57a",
+      "point_m": [
+        0.04,
+        0.02,
+        0.021
+      ],
+      "expected_volume_mm3": 21000,
+      "status": "matched",
+      "selection": {
+        "point_m": [
+          0.04,
+          0.02,
+          0.021
+        ],
+        "body": 1,
+        "shell": 2,
+        "clearance_m": 0.006,
+        "tolerance_m": 1e-10,
+        "source_clearance_m": 0.006,
+        "source_tolerance_m": 1e-10
+      },
+      "draft_sha256": "542333dc3a458860cdc625b9961cdd4a7d60651f32c5bffcf66c04165824626b",
+      "gmsh_volume_mm3": 21000.0,
+      "gmsh_centroid_mm": [
+        40.00000000000001,
+        20.000000000000007,
+        19.5
+      ]
+    },
+    {
+      "case": "host-2",
+      "file": "twins.step",
+      "source_sha256": "28cd01a6ec431b8630e5f1835238a4b6b98f741bdbc376b896515d22bccfc57a",
+      "point_m": [
+        0.165,
+        0.02,
+        0.021
+      ],
+      "expected_volume_mm3": 21000,
+      "status": "matched",
+      "selection": {
+        "point_m": [
+          0.165,
+          0.02,
+          0.021
+        ],
+        "body": 2,
+        "shell": 2,
+        "clearance_m": 0.006,
+        "tolerance_m": 1e-10,
+        "source_clearance_m": 0.006,
+        "source_tolerance_m": 1e-10
+      },
+      "draft_sha256": "95beff3e865310c480321ce81d02cbe4c24232e0b9532181eef513a0b2a2e27a",
+      "gmsh_volume_mm3": 21000.0,
+      "gmsh_centroid_mm": [
+        165.0,
+        20.000000000000007,
+        19.5
+      ]
+    },
+    {
+      "case": "unique",
+      "file": "closed.step",
+      "source_sha256": "73466b09421d0b55dd2a5071327647b0824026378d89dc76b9227dbbd3581d14",
+      "point_m": null,
+      "expected_volume_mm3": 21000,
+      "status": "matched",
+      "selection": null,
+      "draft_sha256": "f7d4c4da6aa0f9f72020315baa9be25c24d58b6da519cc102b433fbdf8e93b0e",
+      "gmsh_volume_mm3": 21000.0,
+      "gmsh_centroid_mm": [
+        40.00000000000001,
+        20.000000000000007,
+        19.5
+      ]
+    },
+    {
+      "case": "default",
+      "file": "double.step",
+      "source_sha256": "6473be164d08f7b6940871a5c37be2ede068c18db5bbfa93260a85537e9ff92b",
+      "point_m": null,
+      "expected_volume_mm3": null,
+      "status": "blocked",
+      "reason": "expected_unique_cavity_in_single_body"
+    },
+    {
+      "case": "edge",
+      "file": "double.step",
+      "source_sha256": "6473be164d08f7b6940871a5c37be2ede068c18db5bbfa93260a85537e9ff92b",
+      "point_m": [
+        0.01,
+        0.01,
+        0.012
+      ],
+      "expected_volume_mm3": null,
+      "status": "blocked",
+      "reason": "expected_one_cavity_at_point"
+    },
+    {
+      "case": "near",
+      "file": "double.step",
+      "source_sha256": "6473be164d08f7b6940871a5c37be2ede068c18db5bbfa93260a85537e9ff92b",
+      "point_m": [
+        0.010000000001,
+        0.01,
+        0.012
+      ],
+      "expected_volume_mm3": null,
+      "status": "blocked",
+      "reason": "expected_one_cavity_at_point"
+    },
+    {
+      "case": "bulk",
+      "file": "double.step",
+      "source_sha256": "6473be164d08f7b6940871a5c37be2ede068c18db5bbfa93260a85537e9ff92b",
+      "point_m": [
+        0.03,
+        0.01,
+        0.012
+      ],
+      "expected_volume_mm3": null,
+      "status": "blocked",
+      "reason": "expected_one_cavity_at_point"
+    },
+    {
+      "case": "outside",
+      "file": "double.step",
+      "source_sha256": "6473be164d08f7b6940871a5c37be2ede068c18db5bbfa93260a85537e9ff92b",
+      "point_m": [
+        -0.03,
+        0.01,
+        0.012
+      ],
+      "expected_volume_mm3": null,
+      "status": "blocked",
+      "reason": "expected_one_cavity_at_point"
+    },
+    {
+      "case": "wrong-unit",
+      "file": "double.step",
+      "source_sha256": "6473be164d08f7b6940871a5c37be2ede068c18db5bbfa93260a85537e9ff92b",
+      "point_m": [
+        15.0,
+        10.0,
+        12.0
+      ],
+      "expected_volume_mm3": null,
+      "status": "blocked",
+      "reason": "expected_one_cavity_at_point"
+    },
+    {
+      "case": "insert",
+      "file": "inclusion.step",
+      "source_sha256": "718839a2fb3b10031f859f499668122e3cac01b2d5ccc1c8c0897ddb21cc4a15",
+      "point_m": [
+        0.04,
+        0.02,
+        0.021
+      ],
+      "expected_volume_mm3": null,
+      "status": "blocked",
+      "reason": "interacting_cavity_hosts"
+    },
+    {
+      "case": "open",
+      "file": "through.step",
+      "source_sha256": "3173a562e34d1074152be51f3b76f90b0eb54f9cd2d744ae6a99035796185494",
+      "point_m": [
+        0.04,
+        0.02,
+        0.021
+      ],
+      "expected_volume_mm3": null,
+      "status": "blocked",
+      "reason": "expected_one_cavity_at_point"
+    },
+    {
+      "case": "solid",
+      "file": "multiple.step",
+      "source_sha256": "784ca28b9393120fca63b3de3b241529e0b8aec649fa449130d939900018c8bc",
+      "point_m": [
+        0.04,
+        0.02,
+        0.021
+      ],
+      "expected_volume_mm3": null,
+      "status": "blocked",
+      "reason": "expected_one_cavity_at_point"
+    },
+    {
+      "case": "touching",
+      "file": "abutting.step",
+      "source_sha256": "c79cdea9a8d447693e38c2f93619dec40ea417260527758e2d6e516539fafdbe",
+      "point_m": [
+        0.04,
+        0.02,
+        0.021
+      ],
+      "expected_volume_mm3": null,
+      "status": "blocked",
+      "reason": "interacting_cavity_hosts"
+    },
+    {
+      "case": "overlap",
+      "file": "intersection.step",
+      "source_sha256": "6cc2502ab131c040f0a908e83b835c4dabbc831b52dd796ab2601330c50173d2",
+      "point_m": [
+        0.04,
+        0.02,
+        0.021
+      ],
+      "expected_volume_mm3": null,
+      "status": "blocked",
+      "reason": "interacting_cavity_hosts"
+    }
+  ],
+  "local_review_sha256": "4c566d5957dbd5ca9a410a54f4e1ccc3e1ee58207ad80c76515537519b84439e"
+}

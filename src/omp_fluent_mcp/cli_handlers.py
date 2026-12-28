@@ -215,7 +215,8 @@ def dispatch_extended_command(args: Any, emit_json: Callable[..., None]) -> int 
                 executable = load_config(args.config_path).freecad_exe or shutil.which("freecadcmd")
                 selectors = json.loads(args.selectors.read_bytes(), object_pairs_hook=_unique_fields) if args.selectors else {}
                 result = inspect_fluid(args.step, executable, selectors, cavity=args.sealed_cavity,
-                                       passage=args.through_passage, draft_project=args.draft_project)
+                                       passage=args.through_passage, draft_project=args.draft_project,
+                                       cavity_point_m=args.cavity_point_m)
             else:
                 heights = json.loads(args.heights.read_bytes()) if args.heights else {}
                 result = wall_feedback(

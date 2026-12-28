@@ -1,9 +1,11 @@
 """Inspect a CAD domain without changing the source. Optionally stage a separate STEP draft."""
+import hashlib
 import json
 import math
 import os
 from pathlib import Path
 import subprocess
+import sys
 import tempfile
 
 from .iges_audit import audit_iges_file
@@ -54,9 +56,22 @@ def match_faces(faces, selectors):
                 alternatives=[] if complete else [f for f in faces if f['id'] in matches])
 
 
-def inspect_fluid(step, executable, selectors, *, cavity=False, passage=False, draft_project=None):
+def _point(point):
+    # The worker converts metres to millimetres before invoking OCCT.
+    if (not isinstance(point, (list, tuple)) or len(point) != 3 or
+            any(type(v) not in (int, float) or not abs(v) < sys.float_info.max / 1000 for v in point)):
+        raise ValueError('invalid_cavity_point_m')
+    return [float(v) if v else 0.0 for v in point]
+
+
+def inspect_fluid(step, executable, selectors, *, cavity=False, passage=False, draft_project=None,
+                  cavity_point_m=None):
     if cavity and passage:
         raise ValueError('conflicting_cad_domains')
+    if cavity_point_m is not None:
+        if not cavity:
+            raise ValueError('cavity_point_requires_sealed_cavity')
+        cavity_point_m = _point(cavity_point_m)
     step = Path(step).resolve(strict=True)
     suffix = step.suffix.lower()
     if suffix not in ('.step', '.stp', '.igs', '.iges'):
@@ -70,6 +85,11 @@ def inspect_fluid(step, executable, selectors, *, cavity=False, passage=False, d
     env = dict(OMP_STEP_INPUT=str(step), OMP_CAD_FORMAT='IGES' if iges else 'STEP',
                OMP_CAD_READER=str(Path(__file__).resolve().with_name('freecad_worker.py')),
                OMP_CAD_DOMAIN='cavity' if cavity else 'passage' if passage else 'body')
+    tag = ''
+    if cavity_point_m is not None:
+        encoded = json.dumps(cavity_point_m, allow_nan=False, separators=(',', ':'))
+        env['OMP_CAVITY_POINT_M'] = encoded
+        tag = '-' + hashlib.sha256(encoded.encode('ascii')).hexdigest()[:16]
     if draft_project is None:
         return _inspect(executable, selectors, env, audit)
     root = Path(draft_project).resolve(strict=True)
@@ -79,7 +99,7 @@ def inspect_fluid(step, executable, selectors, *, cavity=False, passage=False, d
             or step.parent not in (root/'inputs/geometry', work)
             or json.loads((root/'project.json').read_bytes()).get('project_slug') != root.name):
         raise ValueError('draft_requires_same_project_geometry')
-    target = work / (env['OMP_CAD_DOMAIN'] + '-' + audit['sha256'][:16] + '.step')
+    target = work / (env['OMP_CAD_DOMAIN'] + '-' + audit['sha256'][:16] + tag + '.step')
     if target.exists() or target.is_symlink():
         raise ValueError('geometry_draft_exists')
     with tempfile.TemporaryDirectory(dir=work, prefix='.extract-') as tmp:
@@ -95,6 +115,55 @@ def inspect_fluid(step, executable, selectors, *, cavity=False, passage=False, d
             result['draft'] = dict(path=str(target), sha256=record['sha256'], length_unit=record['length_unit'],
                                    promoted=False, requires_geometry_signoff=True)
         return result
+
+
+def _verified_cavity(source, volume, point, draft):
+    """Cross-check the selected host/shell even for equally sized voids."""
+    if not isinstance(source, dict) or source.get('valid') is not True:
+        return False
+    n, entries, count = source.get('solids'), source.get('cavities'), source.get('shells')
+    if (type(n) is not int or n < 1 or not isinstance(entries, list) or not entries
+            or type(count) is not int or count != n + len(entries)):
+        return False
+    shells = {}
+    hits = []
+    for entry in entries:
+        if not isinstance(entry, dict):
+            return False
+        host, shell, size = entry.get('body'), entry.get('shell'), entry.get('volume_m3')
+        if (type(host) is not int or not 1 <= host <= n or type(shell) is not int
+                or shell < 1 or shell in shells.setdefault(host, set())
+                or type(size) not in (float, int) or not 0 < size < math.inf):
+            return False
+        shells[host].add(shell)
+        if point is not None:
+            if type(entry.get('contains_point')) is not bool:
+                return False
+            if entry['contains_point']:
+                hits.append(entry)
+    if any(max(local) > len(local) + 1 for local in shells.values()):
+        return False
+    if point is None:
+        if n != 1 or len(entries) != 1 or 'selection' in source or 'requested_point_m' in source:
+            return False
+        selected = entries[0]
+    else:
+        selection = source.get('selection')
+        if (not isinstance(selection, dict) or len(hits) != 1
+                or any(type(selection.get(k)) is not int or selection[k] != hits[0][k] for k in ('body', 'shell'))):
+            return False
+        try:
+            if _point(selection.get('point_m')) != point:
+                return False
+        except ValueError:
+            return False
+        for prefix in (('', 'source_') if draft else ('',)):
+            gap, tol = selection.get(prefix + 'clearance_m'), selection.get(prefix + 'tolerance_m')
+            if (type(gap) not in (float, int) or type(tol) not in (float, int)
+                    or not 1e-10 <= tol < gap < math.inf):
+                return False
+        selected = hits[0]
+    return math.isclose(volume, selected['volume_m3'], rel_tol=1e-8)
 
 
 def _passage_faces(geometry):
@@ -127,6 +196,14 @@ def _inspect(executable, selectors, env, audit):
     if proc.returncode or len(messages)!=1 or sha256_file(Path(env['OMP_STEP_INPUT'])) != audit['sha256']:
         return dict(status='blocked', reason='unverified_geometry_read', audit=audit)
     geometry = json.loads(messages[0])
+    point = None
+    if 'OMP_CAVITY_POINT_M' in env:
+        try:
+            point = _point(geometry['source']['requested_point_m'])
+        except (TypeError, ValueError, KeyError):
+            point = None
+        if point != json.loads(env['OMP_CAVITY_POINT_M']):
+            return dict(status='blocked', reason='inconsistent_cavity_readback', audit=audit)
     if 'blocked' in geometry:
         return dict(status='blocked', reason=geometry['blocked'], geometry=geometry, audit=audit)
     volume = geometry.get('volume_m3')
@@ -135,10 +212,7 @@ def _inspect(executable, selectors, env, audit):
             or type(volume) not in (int, float) or not 0 < volume < math.inf or not geometry.get('faces')):
         return dict(status='blocked', reason='expected_one_closed_fluid_solid', geometry=geometry, audit=audit)
     if env['OMP_CAD_DOMAIN'] == 'cavity':
-        original = geometry.get('source') or {}
-        cavities = original.get('cavities') or []
-        if (original.get('solids') != 1 or len(cavities) != 1
-                or not math.isclose(volume, cavities[0]['volume_m3'], rel_tol=1e-8)):
+        if not _verified_cavity(geometry.get('source'), volume, point, 'OMP_DRAFT_STEP' in env):
             return dict(status='blocked', reason='inconsistent_cavity_readback', audit=audit)
     passage = env['OMP_CAD_DOMAIN'] == 'passage'
     faces = _passage_faces(geometry) if passage else geometry['faces']

@@ -128,6 +128,65 @@ def _identify_caps(fluid, body, caps, reject):
     return dict(face_ids=openings, wall_area_m2=wall_area * 1e-6)
 
 
+def _cavity(shape, voids, source, reject):
+    """A point can select a cavity, but cannot excuse an insert or a bad volume partition."""
+    import FreeCAD as App
+    import Part
+
+    point = os.environ.get("OMP_CAVITY_POINT_M")
+    if point is None and (len(shape.Solids) != 1 or len(voids) != 1):
+        reject("expected_unique_cavity_in_single_body")
+    envelopes = []
+    for i, body in enumerate(shape.Solids, 1):
+        enclosing = Part.makeSolid(body.OuterShell)
+        if not enclosing.isValid() or not enclosing.isClosed() or not enclosing.Volume > 0:
+            reject("unverified_outer_shell")
+        if any(enclosing.common(s).Volume != 0 or not enclosing.distToShape(s)[0] > 1e-7 for s in envelopes):
+            reject("interacting_cavity_hosts")
+        envelopes.append(enclosing)
+        local = [s for s, entry in zip(voids, source["cavities"]) if entry["body"] == i]
+        if not math.isclose(enclosing.Volume - body.Volume, math.fsum(s.Volume for s in local), rel_tol=1e-8):
+            reject("unverified_cavity_partition")
+        for j, region in enumerate(local):
+            if (
+                not math.isclose(enclosing.common(region).Volume, region.Volume, rel_tol=1e-8)
+                or not 0 <= body.common(region).Volume <= 1e-9 * region.Volume
+                or not enclosing.OuterShell.distToShape(region.OuterShell)[0] > 1e-7
+                or any(s.common(region).Volume != 0 or not s.distToShape(region)[0] > 1e-7 for s in local[:j])
+            ):
+                reject("unverified_cavity_partition")
+    if point is None:
+        return voids[0]
+    coords = source["requested_point_m"]
+    probe = App.Vector(*(v * 1000 for v in coords))
+    for region, entry in zip(voids, source["cavities"]):
+        entry["contains_point"] = region.isInside(probe, 1e-7, False)
+    hits = [i for i, entry in enumerate(source["cavities"]) if entry["contains_point"]]
+    if len(hits) != 1:
+        reject("expected_one_cavity_at_point")
+    index = hits[0]
+    selected = source["cavities"][index]
+    source["selection"] = dict(point_m=coords, body=selected["body"], shell=selected["shell"])
+    _confirm_point(voids[index], source["selection"], reject)
+    return voids[index]
+
+
+def _confirm_point(solid, selection, reject):
+    import FreeCAD as App
+    import Part
+
+    probe = App.Vector(*(v * 1000 for v in selection["point_m"]))
+    # Recheck against the actual returned shape, including a reimported draft.
+    clearance = solid.OuterShell.distToShape(Part.Vertex(probe))[0]
+    native_tolerance = solid.getTolerance(1)
+    if not 0 < native_tolerance < math.inf:
+        reject("unverified_cavity_tolerance")
+    tolerance = max(1e-7, native_tolerance)
+    if not solid.isInside(probe, tolerance, False) or not tolerance < clearance < math.inf:
+        reject("unverified_cavity_clearance")
+    selection.update(clearance_m=clearance * 1e-3, tolerance_m=tolerance * 1e-3)
+
+
 def main():
     import Part
 
@@ -140,6 +199,9 @@ def main():
         sewn=False,
         cavities=[],
     )
+
+    if os.environ.get("OMP_CAVITY_POINT_M"):
+        original["requested_point_m"] = json.loads(os.environ["OMP_CAVITY_POINT_M"])
 
     def reject(reason):
         print(
@@ -180,18 +242,7 @@ def main():
     if passage:
         shape, material, caps = _passage(shape, original, reject)
     elif os.environ["OMP_CAD_DOMAIN"] == "cavity":
-        if len(shape.Solids) != 1 or len(voids) != 1:
-            reject("expected_unique_cavity_in_single_body")
-        body = shape.Solids[0]
-        enclosing = Part.makeSolid(body.OuterShell)
-        shape = voids[0]
-        if (
-            not enclosing.isValid()
-            or not math.isclose(enclosing.Volume - body.Volume, shape.Volume, rel_tol=1e-8)
-            or not math.isclose(enclosing.common(shape).Volume, shape.Volume, rel_tol=1e-8)
-            or body.common(shape).Volume > 1e-9 * shape.Volume
-        ):
-            reject("unverified_cavity_partition")
+        shape = _cavity(shape, voids, original, reject)
     if os.environ.get("OMP_DRAFT_STEP"):
         if len(shape.Solids) != 1 or len(shape.Solids[0].Shells) != 1:
             reject("ambiguous_draft_domain")
@@ -211,6 +262,11 @@ def main():
             reject("unverified_draft_round_trip")
         shape = reread
     solids = shape.Solids
+    if "selection" in original and os.environ.get("OMP_DRAFT_STEP"):
+        selection = original["selection"]
+        selection["source_clearance_m"] = selection["clearance_m"]
+        selection["source_tolerance_m"] = selection["tolerance_m"]
+        _confirm_point(solids[0], selection, reject)
     result = dict(
         source=original,
         solid_count=len(solids),

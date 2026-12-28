@@ -64,13 +64,16 @@ class DomainDraft(TestCase):
         self.source.write_text("ISO-10303-21;\n#1=(LENGTH_UNIT()NAMED_UNIT(*)SI_UNIT(.MILLI.,.METRE.));\n"
                                "#2=MANIFOLD_SOLID_BREP('solid',#3);\nEND-ISO-10303-21;\n", encoding="ascii")
         self.geometry = dict(valid=True, closed=True, solid_count=1, volume_m3=.001,
-                             source=dict(solids=1, cavities=[dict(volume_m3=.001)]),
+                             source=dict(valid=True, solids=1, shells=2,
+                                         cavities=[dict(body=1, shell=2, volume_m3=.001)]),
                              faces=[dict(id="1:1", planar=True, area_m2=.01, outward_normal=[1.,0.,0.]),
                                     dict(id="1:2", planar=True, area_m2=.01, outward_normal=[-1.,0.,0.])])
 
-    def read(self, geometry, *, draft=False):
+    def read(self, geometry, *, draft=False, point=None):
         def worker(*args, env, **kwargs):
             self.assertEqual(env["OMP_CAD_DOMAIN"], "cavity")
+            if point is not None:
+                self.assertEqual(json.loads(env["OMP_CAVITY_POINT_M"]), list(point))
             if draft:
                 path = Path(env["OMP_DRAFT_STEP"])
                 self.assertEqual(path.parent.parent, self.work)
@@ -79,7 +82,7 @@ class DomainDraft(TestCase):
             return SimpleNamespace(stdout=output.encode(), returncode=0)
         with patch("omp_platform.geometry.features.subprocess.run", side_effect=worker):
             return inspect_fluid(self.source, self.source, {"entry": {"area_m2": .01}}, cavity=True,
-                                 draft_project=self.project if draft else None)
+                                 draft_project=self.project if draft else None, cavity_point_m=point)
 
     def test_ambiguous_end_faces_do_not_bind_or_promote_draft(self):
         initial = sha256_file(self.source)
@@ -102,6 +105,104 @@ class DomainDraft(TestCase):
             geometry.update(change)
             self.assertEqual(self.read(geometry, draft=True)["status"], "blocked")
             self.assertEqual(list(self.work.iterdir()), [self.source])
+
+    def cavities(self):
+        data = deepcopy(self.geometry)
+        data["source"] = dict(
+            valid=True, solids=2, shells=4, requested_point_m=[.1, 0., -.1],
+            cavities=[dict(body=i, shell=2, volume_m3=.001, contains_point=i == 2)
+                                           for i in (1, 2)],
+            selection=dict(point_m=[.1, 0., -.1], body=2, shell=2, clearance_m=.01, tolerance_m=1e-10,
+                           source_clearance_m=.01, source_tolerance_m=2e-10))
+        return data
+
+    def test_equal_size_cavities_use_explicit_si_point_and_do_not_collide(self):
+        data = self.cavities()
+        report = self.read(data, draft=True, point=(.1, 0, -.1))
+        self.assertFalse(report["draft"]["promoted"])
+        with self.assertRaisesRegex(ValueError, "geometry_draft_exists"):
+            self.read(data, draft=True, point=(.1, -0., -.1))
+        source = data["source"]
+        source["requested_point_m"] = [.2, 0., -.1]
+        source["selection"].update(body=1, point_m=source["requested_point_m"])
+        for item in source["cavities"]:
+            item["contains_point"] = item["body"] == 1
+        other = self.read(data, draft=True, point=[.2, 0, -.1])
+        self.assertNotEqual(report["draft"]["path"], other["draft"]["path"])
+        self.assertFalse(list((self.project / "inputs/geometry").iterdir()))
+
+    def test_cavity_selection_rejects_invalid_coordinates_before_native_read(self):
+        with patch("omp_platform.geometry.features.subprocess.run") as worker:
+            for point in ([], [0, 0], [0, 0, 0, 0], [False, 1, 1], "123", [0, "0", 0],
+                          [float("nan"), 0, 0], [float("inf"), 0, 0], [1e308, 1, 2]):
+                with self.assertRaisesRegex(ValueError, "invalid_cavity_point"):
+                    inspect_fluid(self.source, self.source, {}, cavity=True, cavity_point_m=point)
+            for option in ([], ["--through-passage"]):
+                args = build_parser().parse_args(["geometry-features", str(self.source), *option,
+                                                  "--cavity-point-m", "0", "-1", "1"])
+                results = []
+                self.assertEqual(dispatch_extended_command(args, results.append), 2)
+                self.assertEqual(results[0]["reason"], "cavity_point_requires_sealed_cavity")
+            worker.assert_not_called()
+
+    def test_missing_ambiguous_or_mismatched_selection_cannot_publish_a_draft(self):
+        point = [.1, 0, -.1]
+        for part, delta in [
+            ("source", dict(selection=None)), ("source", dict(shells=3)), ("source", dict(valid=False)),
+            ("source", dict(cavities=[None, None])), ("selection", dict(point_m=[100, 0, -100])),
+            ("selection", dict(point_m=[.1, False, -.1])), ("selection", dict(body=1)),
+            ("selection", dict(shell=1)), ("selection", dict(clearance_m=1e-10)),
+            ("selection", dict(clearance_m=float("nan"))), ("selection", dict(tolerance_m=0)),
+            (0, dict(shell=3)), ("source", dict(requested_point_m=[.1, 0., 1.])),
+            ("selection", dict(source_tolerance_m=.01)), ("selection", dict(source_clearance_m=None)),
+            (0, dict(contains_point=True)), (1, dict(contains_point=False)), (0, dict(body=2)),
+            (1, dict(contains_point=1)), (1, dict(volume_m3=.002)), (0, dict(volume_m3=False)),
+        ]:
+            data = self.cavities()
+            src = data["source"]
+            target = src if part == "source" else src[part] if isinstance(part, str) else src["cavities"][part]
+            target.update(delta)
+            with self.subTest(part=part, delta=delta):
+                self.assertEqual(self.read(data, draft=True, point=point)["reason"], "inconsistent_cavity_readback")
+        self.assertEqual(self.read(self.cavities(), draft=True)["status"], "blocked")
+        self.assertEqual(self.read(self.geometry, draft=True, point=point)["status"], "blocked")
+        self.assertEqual(list(self.work.iterdir()), [self.source])
+
+    def test_native_rejection_is_bound_to_the_requested_point(self):
+        point = [1, 2, 3]
+        result = dict(blocked="expected_one_cavity_at_point", source=dict(requested_point_m=point))
+        self.assertEqual(self.read(result, point=point)["reason"], result["blocked"])
+        for request in ([1, 3, 2], None, [True, 2, 3]):
+            result["source"]["requested_point_m"] = request
+            self.assertEqual(self.read(result, point=point)["reason"], "inconsistent_cavity_readback")
+
+    def test_native_point_requires_positive_finite_clearance_beyond_each_shapes_tolerance(self):
+        from omp_platform.geometry.freecad_worker import _confirm_point
+        selection = dict(point_m=[.001, .002, .003])
+        standins = dict(FreeCAD=SimpleNamespace(Vector=lambda *args: args), Part=SimpleNamespace(Vertex=tuple))
+        solid = SimpleNamespace(OuterShell=SimpleNamespace(distToShape=lambda point: (1e-5,)),
+                                isInside=lambda point, tol, boundary: point == (1., 2., 3.) and not boundary)
+
+        def reject(reason):
+            raise ValueError(reason)
+
+        with patch.dict("sys.modules", standins):
+            for tol in (float("nan"), float("inf"), -1., 0., 1e-5, 1e-4):
+                solid.getTolerance = lambda mode: tol
+                with self.assertRaisesRegex(ValueError, "unverified_cavity"):
+                    _confirm_point(solid, selection, reject)
+            solid.getTolerance = lambda mode: 1e-6
+            _confirm_point(solid, selection, reject)
+            self.assertAlmostEqual(selection["clearance_m"], 1e-8, places=14)
+            self.assertAlmostEqual(selection["tolerance_m"], 1e-9, places=14)
+
+    def test_default_cavity_requires_a_valid_single_host_and_one_inner_shell(self):
+        for change in (dict(valid=False), dict(shells=3), dict(requested_point_m=[1, 2, 3]),
+                       dict(cavities=[dict(volume_m3=.001, body=2, shell=2)])):
+            data = deepcopy(self.geometry)
+            data["source"].update(change)
+            self.assertEqual(self.read(data, draft=True)["status"], "blocked")
+        self.assertEqual(list(self.work.iterdir()), [self.source])
 
     def test_reject_cross_project_and_disallow_read_failure(self):
         other = init_project(self.project.parent, "separate")["project_dir"]
