@@ -1,0 +1,74 @@
+{
+  "registration": "candidate",
+  "scope": "Public apparatus, method and input metadata only. No validation fields or data archive.",
+  "experimental_reference_sha256": null,
+  "measurement_values_included": false,
+  "source_url": "https://cht.tamu.edu/research/vv-benchmark-problem-2-single-jet-computational-fluid-dynamics-cfd-numeric-model-validation/",
+  "protocol_url": "https://event.asme.org/Events/media/library/resources/v-v/VV-Benchmrk-No-2-Description-Updated-9-9-19.pdf#page=7",
+  "attribution": "Texas A&M University, ASME V&V 30 Benchmark Problem 2, isothermal single jet.",
+  "screened_archives": [
+    {
+      "name": "VV-Benchmrk-No-2-Description-Updated-9-9-19.pdf",
+      "url": "https://event.asme.org/Events/media/library/resources/v-v/VV-Benchmrk-No-2-Description-Updated-9-9-19.pdf",
+      "bytes": 2114931,
+      "sha256": "87f018ac3b8635c46ad6b62dea0c7de3c1792cfd8e8fb45830af9eb852c92e5c",
+      "locators": "Section II.1 p. 4 and Fig. 2 caption only p. 5, section II.2 and Fig. 3 p. 6, section III Table 1 p. 7. Withhold Fig. 2 imagery and all flow visualizations."
+    }
+  ],
+  "configuration": "Closed water loop with 25 channels and only central C1 open. Cast acrylic upper plenum with downward annular discharge. Dimensions refer to the 1:16 test facility. Nominal axial symmetry limits generalization to asymmetric networks.",
+  "condition": "Set 4",
+  "isothermal_confirmed": true,
+  "nominal_conditions": {
+    "inlet_mass_flow_kg_s": 0.158,
+    "inlet_reynolds": 10622,
+    "table_average_inlet_temperature_c": 19.74,
+    "jet_diameter_mm": 19.05
+  },
+  "inlet": {
+    "reynolds_definition": "Re = Vavg Dj / nu. Vavg is bulk speed at the upper plenum inlet. Use water kinematic viscosity at the tabulated mean inlet temperature, shared across sets.",
+    "flow_control": "Variable-frequency centrifugal pump, monitored by a flowmeter. The stated steady-state criterion is stable flow rate.",
+    "limits": "The rounded inputs do not fix independent water properties, a velocity distribution, turbulence scales or an outlet pressure."
+  },
+  "geometry": {
+    "crown_height_above_jet_exit_mm": 196.85,
+    "annular_exit_inner_diameter_mm": 370.1,
+    "annular_exit_outer_diameter_mm": 408.18,
+    "annotated_radial_gap_mm": 19.05,
+    "limits": "Retain the gap label and the diameters separately. Verify the crown profile, junction, outlet length and machining dimensions before building the domain."
+  },
+  "piv": {
+    "origin": "Center of C1 jet exit, at the upper plenum inlet.",
+    "x_direction": "horizontal_transverse",
+    "y_direction": "vertical_axial",
+    "area_1_near_inlet": {
+      "width_mm": 100,
+      "height_mm": 170
+    },
+    "area_2_near_crown": {
+      "width_mm": 120,
+      "height_mm": 115
+    },
+    "limits": "Field dimensions do not establish footprint, sampling coordinates, time weighting, overlap masks or component-wise measurement uncertainty."
+  },
+  "partition": {
+    "excluded_input_station_keys": [
+      "tamu_jet/y_m/0x0.0p+0",
+      "tamu_jet/supply_flowmeter",
+      "tamu_jet/inlet_temperature"
+    ],
+    "input_method": "Reserve the complete y = 0 jet exit section, loop flowmeter and shared inlet temperature record, including aliases and all derived values. Instrument coordinates remain unverified.",
+    "response": "Keep both PIV fields with the custodian. Exclude all input intersections and deduplicate overlapping measurement volumes between the fields before any selection.",
+    "excluded": "No plotted fields, measured velocity components or near-inlet PIV may be used to infer inlet conditions.",
+    "quantity": "velocity",
+    "unit": "m/s"
+  },
+  "gaps": [
+    "crown_profile_annular_gap_discrepancy_and_outlet_length",
+    "inlet_profile_turbulence_and_outlet",
+    "water_properties_and_input_uncertainty",
+    "piv_window_mapping_and_uncertainty",
+    "station_isolation",
+    "absolute_tolerances",
+    "independent_reference_seal"
+  ]
+}

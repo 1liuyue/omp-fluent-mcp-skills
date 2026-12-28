@@ -18,6 +18,7 @@ skills/**/*.md text eol=lf
 skills/**/*.json text eol=lf
 .omp/skills/**/*.md text eol=lf
 docs/architecture/*.json text eol=lf
+docs/rebuild/*.json text eol=lf
 **/expected-tools.json text eol=lf
 demo/**/*.json text eol=lf
 demo/**/*.csv text eol=lf

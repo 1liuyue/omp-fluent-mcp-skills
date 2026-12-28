@@ -4,7 +4,7 @@
 
 |阶段|工作内容|当前范围|
 |---|---|---|
-|八|三维湍流、网格与时间离散误差、统计收敛、独立实验|正在执行。见[四核新网格六档实算](phase8-steady-v4.md)、[三档网格](phase8-reliability-review.md)、[棱柱层连续性](phase8-prism-review.md)、[实算对照](phase8-control-review.md)、[同核时间步与分流比复查](phase8-time-response.md)、[方差分解与复算时钟](phase8-window-review.md)、[终态端口逐面复算](phase8-face-review.md)及[能力和盲测回执](phase8-qualification-receipt.json)|
+|八|三维湍流、网格与时间离散误差、统计收敛、独立实验|正在执行。见[四核长窗复算](phase8-long-window.md)、[四核新网格六档实算](phase8-steady-v4.md)、[三档网格](phase8-reliability-review.md)、[棱柱层连续性](phase8-prism-review.md)、[实算对照](phase8-control-review.md)、[同核时间步与分流比复查](phase8-time-response.md)、[方差分解与复算时钟](phase8-window-review.md)、[终态端口逐面复算](phase8-face-review.md)及[能力和盲测回执](phase8-qualification-receipt.json)|
 |九|工业几何自动化|[几何回归](phase9-cad-domains.md)已核对 STEP、STP、ASCII IGES、单一封闭内腔和非圆端口。[多腔选点](phase9-cad-domains.md#多腔与分离实体的指定位置提取)复核了同一实体的两腔和分离实体的等体积腔，5 件草稿回读通过，11 件如期拒绝。[贯通流道](phase9-passage-receipt.json)覆盖平面封盖与接触实体。[直管](phase9-sizing.md)与[双入双出歧管](phase9-manifold.md)已核对转换前的局部加密和四核分区。[管网核心修复](phase9-core-repair.md)对照了六档导出网格，复查了四面体质量和棱柱连接。多级装配、复杂修复、复杂几何路线和多面体转换仍待验证。原始 CAD 保持只读|
 |十|传热与共轭传热|暂缓。保留流固耦合、温变材料、自然和混合对流、接触热阻、辐射及温度、热流、换热系数与 Nu 独立验收|
 |十一|高级模型逐项资格|暂缓，保留已有结果。[首轮资格审查](phase11-model-review.md)核对二维与三维各 49 项登记，修复多区不完整回读。[远场二次复核](phase11-farfield-review.md)将二维两项历史操作标为待复核，现有二维 11 项、三维 15 项可确认单项实机回读。可压缩、燃烧和旋转组合仍缺独立实机核验，多相、离散相、非牛顿和动网格待分项建立资格|
@@ -79,7 +79,7 @@
 - [PIROUETTE 七棒束 PIV 数据 V2](https://data.mendeley.com/datasets/tswmf437jy/2)列出三种构型的 STEP、STL 与 Parasolid 流体域和测量工作簿。按[公开候选协议](../../benchmarks/holdouts/pirouette_v3-protocol.json)仅关注 V3 等温内流。多个构型和测量平面不增加独立装置数。[作者论文](https://doi.org/10.1016/j.nucengdes.2024.112938)用于核实实验定义。仍需匹配截面平均速度定义、入口湍流剖面及尺度、近格架可见区域和逐点误差。
 - [PANGAEA 双入口 T 形混合器](https://doi.pangaea.de/10.1594/PANGAEA.982597?format=html)提供入口 PIV、下游时序及流向速度剖面。[公开候选协议](../../benchmarks/holdouts/li_mixer-protocol.json)将入口站与下游站分开，排除 DNS 和标量荧光结果。两个入口汇入同一出口，不能验证分流比。需对照[原研究](https://doi.org/10.1103/9g5s-68c3)核实三维入口条件、出口、坐标、实测行和分量误差。
 
-当前[第六版登记](../../benchmarks/holdouts/phase8-r6.json) SHA-256 为 `406f4347b10d9c7bef0a1b160dc019edef5505ed71980f08c262b3b6c88a49f0`。已登记 12 个候选来源。[三组局部速度实验](phase8-velocity-candidates.md)仅核验公开元数据，仍无独立封存或评分。未启用传热及其他暂缓阶段。
+当前[第八版登记](../../benchmarks/holdouts/phase8-r8.json) SHA-256 为 `b4289f9e9cb4f376c2979d09d36af6a00f6daf5533912b165f887f4b372f4510`。已登记 12 个候选来源。[三组局部速度实验](phase8-velocity-candidates.md)已补核部分入口数据。[单射流实验输入](phase8-experiment-inputs.md)已排除喷口截面、上游流量计及入口温度，环隙宽度仍有 0.01 mm 的图纸差异。仍无独立封存或评分。未启用传热及其他暂缓阶段。
 
 [第五版登记](../../benchmarks/holdouts/phase8-r5.json) SHA-256 为 `6695d46e0dd9fc6f773177c3d0a080e3c4699b374803c0d5dbba91852ada18a4`。已登记 9 个候选来源。新增[五出口分流比及管件压损核验](phase8-instrument-review.md)，覆盖测点、共同分母、测环截距及跨工况隔离。正式封存 0/6，独立实验对照 0/3。两种测量算法仅用合成场核验。
 
@@ -121,7 +121,7 @@
 ### 复查登记与首轮计数
 
 ~~~text
-python scripts/assess_holdout.py benchmarks/holdouts/phase8-r6.json --plan-sha256 406f4347b10d9c7bef0a1b160dc019edef5505ed71980f08c262b3b6c88a49f0
+python scripts/assess_holdout.py benchmarks/holdouts/phase8-r8.json --plan-sha256 b4289f9e9cb4f376c2979d09d36af6a00f6daf5533912b165f887f4b372f4510
 python scripts/assess_holdout.py PLAN --plan-sha256 PLAN_PIN --ledger FIRST --ledger-sha256 FIRST_PIN
 python scripts/assess_holdout.py PLAN --plan-sha256 PLAN_PIN --ledger FIRST --ledger-sha256 FIRST_PIN --reveal CASE RELEASE --retests REPEATS --retest-sha256 REPEATS_PIN
 ~~~
