@@ -279,6 +279,53 @@ class DiskTargets(unittest.TestCase):
                 cleanup_run(self.run_dir)
         self.assertEqual(len(list(self.folder.iterdir())),12)
 
+    def test_recovery_target_outside_tail_is_kept_and_halt_preserves_all(self):
+        self.store.save_recovery_state({"best_checkpoint_ref": "pyfluent-ckpt-old"})
+        records = {k: {} for k in ("old", "mid", "latest")}
+        with (patch("omp_platform.project.cleanup._segment_records", return_value=records),
+              patch("omp_platform.tx.segments.checked_checkpoint")):
+            preview = cleanup_run(self.run_dir, obsolete_segments=True)
+            self.assertEqual(len(preview["planned_delete"]), 3)
+            self.assertTrue(all("/mid." in f for f in preview["planned_delete"]))
+        self.assertEqual(sum("/old." in f for f in cleanup_run(self.run_dir)["kept_checkpoints"]), 3)
+        self.store.save_recovery_state({"halted": True})
+        with self.assertRaisesRegex(CleanupError, "halted"):
+            cleanup_run(self.run_dir, dry_run=False)
+        self.store.save_recovery_state({"best_checkpoint_ref": "pyfluent-ckpt-../old"})
+        with self.assertRaisesRegex(CleanupError, "Ambiguous"):
+            cleanup_run(self.run_dir, dry_run=False)
+        self.assertEqual(len(list(self.folder.iterdir())), 12)
+
+    def test_unreadable_recovery_extension_cannot_release_a_rollback_target(self):
+        self.store.save_recovery_state({"best_checkpoint_ref": "pyfluent-ckpt-old"})
+        for raw in ("{", "[]", "null", "{}", '{"best_checkpoint_ref":"pyfluent-ckpt-old","best_checkpoint_ref":null}', None):
+            with self.store._connect(write=True) as db:
+                if raw is None:
+                    db.execute("DELETE FROM run_kv WHERE key='recovery_state_ext'")
+                else:
+                    db.execute("UPDATE run_kv SET value_json=? WHERE key='recovery_state_ext'", (raw,))
+            with self.subTest(raw=raw), self.assertRaisesRegex(CleanupError, "recovery checkpoint"):
+                cleanup_run(self.run_dir, dry_run=False)
+        self.assertEqual(len(list(self.folder.iterdir())), 12)
+
+    def test_new_rollback_target_or_artifact_after_preview_blocks_the_first_unlink(self):
+        def register_during_scan(store):
+            store.register_artifact(path=self.folder/"old.dat.h5", role="measurement", producer="test")
+            return set()
+
+        def update_during_scan(store):
+            store.save_recovery_state({"best_checkpoint_ref": "pyfluent-ckpt-old"})
+            return set()
+
+        with patch("omp_platform.project.cleanup._find_child_checkpoint_hashes", side_effect=update_during_scan):
+            with self.assertRaisesRegex(CleanupError, "dependencies changed"):
+                cleanup_run(self.run_dir, dry_run=False)
+        self.store.save_recovery_state({"best_checkpoint_ref": None})
+        with patch("omp_platform.project.cleanup._find_child_checkpoint_hashes", side_effect=register_during_scan):
+            with self.assertRaisesRegex(CleanupError, "dependencies changed"):
+                cleanup_run(self.run_dir, dry_run=False)
+        self.assertEqual(len(list(self.folder.iterdir())), 12)
+
     def test_obsolete_selection_preserves_latest_registered_and_foreign(self):
         records = {k: {} for k in ("old", "mid", "latest")}
         self.store.register_artifact(path=self.folder/"mid.dat.h5", role="measurement", producer="test")

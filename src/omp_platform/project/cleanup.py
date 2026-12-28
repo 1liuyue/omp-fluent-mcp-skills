@@ -5,6 +5,7 @@ import json
 import math
 from pathlib import Path
 import shutil
+import sqlite3
 from typing import Any
 
 from omp_platform.security import PathSecurityError, resolve_confined_path
@@ -92,6 +93,34 @@ def _find_child_checkpoint_hashes(store: RunStore) -> set[str]:
     return protected_hashes
 
 
+def _recovery_label(store: RunStore) -> str | None:
+    """A recovery rollback can depend on a segment outside the retained tail."""
+    from ..tx.spec_compiler import _unique_fields
+
+    # RunStore tolerates missing legacy extensions for display. Deletion needs
+    # the explicit rollback reference, including an explicitly recorded null.
+    try:
+        with store._connect(write=False) as db:
+            row = db.execute("SELECT r.halted, k.value_json FROM recovery_state AS r "
+                             "LEFT JOIN run_kv AS k ON k.key='recovery_state_ext' WHERE r.id=1").fetchone()
+        if row is None:
+            return None
+        if row["halted"] != 0:
+            raise CleanupError("recovery_halted", "Preserve checkpoints while recovery is halted.")
+        ref = json.loads(row["value_json"], object_pairs_hook=_unique_fields)["best_checkpoint_ref"]
+    except (ValueError, KeyError, TypeError, sqlite3.Error) as exc:
+        raise CleanupError("unverified_recovery_reference", "Cannot establish the recovery checkpoint.") from exc
+    if ref is None:
+        return None
+    prefix = "pyfluent-ckpt-"
+    if not isinstance(ref, str) or not ref.startswith(prefix):
+        raise CleanupError("unverified_recovery_reference", "Unknown recovery checkpoint reference.")
+    label = ref.removeprefix(prefix)
+    if not label or any(not (c.isalnum() or c in "-_") for c in label):
+        raise CleanupError("unverified_recovery_reference", "Ambiguous recovery checkpoint label.")
+    return label
+
+
 def _segment_records(store, job):
     """Only the completed worker's own checkpoint sets qualify for automatic selection."""
     from ..post.solve_evidence import verified_solution
@@ -164,6 +193,7 @@ def cleanup_run(
     job = store.get_kv("solve_job")
     if job is not None and job.get("state") != "completed":
         raise CleanupError("job_not_completed", "Preserve recovery data until the solve job completes.")
+    recovery_label = _recovery_label(store)
     verified_final = _verify_final_artifacts_live(store)
     free = shutil.disk_usage(store.run_dir).free
     records = {}
@@ -209,6 +239,8 @@ def cleanup_run(
         raise CleanupError('invalid_snapshot', 'Cannot establish checkpoint dependencies')
     point = (integrity.get('spec') or {}).get('study_point')
     protected = set()
+    if recovery_label is not None:
+        protected.add(recovery_label)
     if records:
         # Preserve the recorded tail even when later copies or restored timestamps
         # make unrelated files appear newer than the actual restart points.
@@ -216,7 +248,8 @@ def cleanup_run(
         for key, part in records.items():
             if part.get("segment") == 0 and part.get("batches") == [] and part.get("last_iteration") is None:
                 protected.add(key)
-    for art in store.list_artifacts():
+    registered = store.list_artifacts()
+    for art in registered:
         path = store.run_dir / art["rel_path"]
         if path.is_relative_to(ckpt_dir):
             protected.add(_ckpt_group_key(path))
@@ -286,10 +319,13 @@ def cleanup_run(
                     if target is not None and shutil.disk_usage(store.run_dir).free >= target:
                         break
                     _verify_group(store, records[_ckpt_group_key(group[0])])
-                    if store.has_unresolved_transactions() or store.get_kv("solve_job") != job:
-                        raise CleanupError("run_changed", "Run changed during cleanup")
-                    if store.get_active_grant() != grant or _find_child_checkpoint_hashes(store) != child_protected_hashes:
-                        raise CleanupError("dependencies_changed", "Grant or checkpoint dependencies changed")
+                    if store.get_active_grant() != grant:
+                        raise CleanupError("dependencies_changed", "Grant changed during cleanup.")
+                if store.has_unresolved_transactions() or store.get_kv("solve_job") != job:
+                    raise CleanupError("run_changed", "Run changed during cleanup.")
+                if (_recovery_label(store) != recovery_label or store.list_artifacts() != registered
+                        or _find_child_checkpoint_hashes(store) != child_protected_hashes):
+                    raise CleanupError("dependencies_changed", "Checkpoint dependencies changed during cleanup.")
                 for path in group:
                     current_rel = path.relative_to(store.run_dir).as_posix()
                     safe = resolve_confined_path(path, [store.run_dir], must_exist=True)
