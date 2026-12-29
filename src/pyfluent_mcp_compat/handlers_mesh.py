@@ -6,7 +6,7 @@ from typing import TYPE_CHECKING, Any
 from omp_platform.geometry import audit_step_file, clean_step_non_ascii
 from omp_platform.meshing import audit_mesh_h5, evaluate_mesh_quality
 from omp_platform.project.manager import verify_live_project
-from omp_platform.store import RunStore, RunStoreError
+from omp_platform.store import RunStore, RunStoreError, sha256_file
 from omp_platform.store._publication import Publication
 from omp_platform.store._publish_files import destination
 from omp_platform.verdicts import MECHANICAL_MAX_VERDICT, Verdict
@@ -17,6 +17,7 @@ if TYPE_CHECKING:
 MESH_TOOL_NAMES: frozenset[str] = frozenset(
     {
         "geometry_audit",
+        "udf_audit",
         "geometry_prepare",
         "mesh_audit",
         "switch_to_solver",
@@ -31,6 +32,15 @@ def handle_mesh_tool(
     store: RunStore | None,
 ) -> dict[str, Any]:
     """Dispatch L2 geometry and meshing tools."""
+    if name == "udf_audit":
+        source = server._confine(args["source_path"], must_exist=True)
+        if not source.is_file():
+            return dict(status="error", error_code="invalid_udf_source")
+        if source.suffix.lower() not in {".c", ".h"}:
+            return dict(status="error", error_code="binary_udf_forbidden")
+        return dict(status="ok", source_sha256=sha256_file(source), verdict=Verdict.UNKNOWN.value,
+                    audit_stage="contract_placeholder_pending_d2", ast_sandbox_ready=False)
+
     if name == "geometry_audit":
         safe_step = server._confine(args["step_path"], must_exist=True)
         return {"status": "ok", **audit_step_file(safe_step)}

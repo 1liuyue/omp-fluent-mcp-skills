@@ -29,7 +29,7 @@
 
 ## 如何在日常对话中调用 Skill？
 
-1. **按需发现**：按[安装指南](../getting-started/02-connect-ai-client.md)连接 `omp-fluent`。支持 Skills 的客户端可发现四个入口，再按任务加载引用；是否自动选用取决于客户端。普通客户端仍可调用相同的 28 个工具并读取公开资源。仓库以 `skills/` 为正文来源，`.agents/skills.json` 只做索引。
+1. **按需发现**：按[安装指南](../getting-started/02-connect-ai-client.md)连接 `omp-fluent`。支持 Skills 的客户端可发现四个入口，再按任务加载引用；是否自动选用取决于客户端。普通客户端仍可调用相同的 31 个工具并读取公开资源。仓库以 `skills/` 为正文来源，`.agents/skills.json` 只做索引。
 2. **显式点名（更稳妥）**：在提问开头加一句即可锁定目标技能，例如：
    - *“请使用 `fluent-sim-flow` 帮我规划这次弯管压降仿真……”*
    - *“请使用 `fluent-data-offline` 只读复核这组第三方 Case/Data……”*
@@ -44,7 +44,7 @@
 
 仓库在 `.omp/skills/` 下另设 2 个内部维护技能，不向普通用户日常任务暴露：
 
-- [`verify-pyfluent-compat`](../../.omp/skills/verify-pyfluent-compat/SKILL.md)：校验 28 工具 MCP 表面四方一致、L0–L5 纯注解隔离与 Fluent 24.2 SP0 Profile 锁定。
+- [`verify-pyfluent-compat`](../../.omp/skills/verify-pyfluent-compat/SKILL.md)：校验 31 工具 MCP 表面四方一致、L0–L5 纯注解隔离与 Fluent 24.2 SP0 Profile 锁定。
 - [`verify-recovery-safety`](../../.omp/skills/verify-recovery-safety/SKILL.md)：离线回归恢复状态机的硬边界、单变量、预算和经验提取。
 
 </details>

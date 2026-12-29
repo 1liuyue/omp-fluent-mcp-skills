@@ -48,7 +48,7 @@ class StdioContract(unittest.TestCase):
     def test_list_matches_all_catalog_schemas_annotations_and_descriptions(self):
         async def inspect(root, client):
             listed = (await client.list_tools()).tools
-            self.assertEqual(len(listed), 28)
+            self.assertEqual(len(listed), 31)
             expected = {tool['name']: tool for tool in OmpMcpServer.list_tools()}
             self.assertEqual({tool.name for tool in listed}, set(expected))
             for tool in listed:
@@ -205,7 +205,7 @@ class StdioContract(unittest.TestCase):
             self.assertTrue((root / '.omp-fluent-workstation' / 'omp-fluent-execution.lock').is_file())
         self.exercise(check)
 
-    def test_all_28_real_calls_preview_commit_and_second_session(self):
+    def test_all_31_real_calls_preview_commit_and_second_session(self):
         async def exercise(root, client):
             called = set()
             store = RunStore(root / 'simulation')
@@ -228,9 +228,14 @@ class StdioContract(unittest.TestCase):
             self.assertEqual(env['backend_status'], 'simulated')
             self.assertEqual((await call('create_run', dict(run, decision='offline protocol')))['status'], 'ok')
             await phase('frame')
+            await call('case_discover', dict(input_path=str(step)))
+            await call('spec_compose', dict(run, input_path=str(step)))
+            header = root / 'sample.h'
+            header.write_text('/* source */', encoding='ascii')
+            await call('udf_audit', dict(source_path=str(header)))
             before = facts(store)
             self.assertEqual((await call('memory_query', dict(run, mode='history')))['mode'], 'history')
-            self.assertEqual((await call('api_discover'))['count'], 28)
+            self.assertEqual((await call('api_discover'))['count'], 31)
             scales = await call('physics_check', dict(velocity_m_s=2, length_m=1, density_kg_m3=1, viscosity_pa_s=0.01))
             self.assertAlmostEqual(scales['scales']['reynolds'], 200)
             self.assertEqual((await call('geometry_audit', geometry))['verdict'], 'FAIL')

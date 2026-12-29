@@ -664,8 +664,8 @@ async def _replay_memory_async(root: Path) -> dict[str, Any]:
             run_dirs[label] = run
             observed: dict[str, list[str]] = {}
             probe = await call("env_probe")
-            if probe["backend_connected"] or probe["tool_count"] != 28:
-                raise ValueError("Expected the offline 28-tool surface")
+            if probe["backend_connected"] or probe["tool_count"] != 31:
+                raise ValueError("Expected the offline 31-tool surface")
             start = await call("create_run", run_dir=str(run), decision="离线检索演练")
             for number, layer in enumerate(("env", "frame", "mesh", "solve", "post", "deliver")):
                 response = (probe, start)[number] if number < 2 else await call("set_workflow_phase", run_dir=str(run), layer=layer)

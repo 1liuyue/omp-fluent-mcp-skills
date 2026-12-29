@@ -105,7 +105,7 @@ async def _wire_violations(expected):
 
 
 def main(argv: list[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(description="Sync or check the 28-tool MCP surface contract.")
+    parser = argparse.ArgumentParser(description="Sync or check the 31-tool MCP surface contract.")
     parser.add_argument("--sync", action="store_true", help="Regenerate expected-tools.json and tool-dependency-graph.json.")
     args = parser.parse_args(argv)
 
@@ -131,9 +131,9 @@ def main(argv: list[str] | None = None) -> int:
 
     violations: list[dict[str, str]] = []
 
-    # 1. Exactly 28 flat, 100% annotation-pure tools
-    if len(TOOL_CATALOG) != 28:
-        violations.append({"rule": "T1_tool_count", "detail": f"Expected 28 tools, got {len(TOOL_CATALOG)}"})
+    # 1. Exactly 31 flat, 100% annotation-pure tools
+    if len(TOOL_CATALOG) != 31:
+        violations.append({"rule": "T1_tool_count", "detail": f"Expected 31 tools, got {len(TOOL_CATALOG)}"})
 
     seen_names: set[str] = set()
     for spec in TOOL_CATALOG:

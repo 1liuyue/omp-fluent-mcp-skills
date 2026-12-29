@@ -29,7 +29,8 @@
 ## 3. 统一命名与分层 MCP
 
 - **对外命名**：PyPI 包 `omp-fluent-mcp` · MCP 配置键与 CLI `omp-fluent` · MCP stdio 入口 `omp-pyfluent-mcp`。
-- **L0–L5 稳定 28 工具面**：所有 `[R]` 只读工具跨层随时可用；所有 `[W]/[A]/[D]` 写/门禁/清理操作按 `(session_id, run_id)` 当前层（越层返回 `layer_blocked`）、未决事务冻结状态与显式急停/只读锁校验。
+- **L0–L5 稳定 31 工具面**：所有 `[R]` 只读工具跨层随时可用；所有 `[W]/[A]/[D]` 写/门禁/清理操作按 `(session_id, run_id)` 当前层（越层返回 `layer_blocked`）、未决事务冻结状态与显式急停/只读锁校验。
+- **离线自省**：用 `case_discover` 查输入，`spec_compose` 只登记 v4 草稿，`udf_audit` 仅核对源码哈希并拒绝二进制，不能据此加载。
 - **单一核心发行**：无 `standard/strict` 或 `core/offline/full` 产品模式分叉；外部软件（Fluent 24.2 SP0、DPF、Workbench、Gmsh、FreeCAD、ParaView `pvpython`）由 `CapabilityProbe` 探测，缺失诚实报 `unavailable`。
 
 ## 4. 存储与自检门禁

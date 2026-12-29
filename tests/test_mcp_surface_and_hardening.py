@@ -1,4 +1,4 @@
-"""Tests for the 28-tool layered MCP surface, tool annotations, approve_gate bounds, and v242-sp0 profile."""
+"""Tests for the 31-tool layered MCP surface, tool annotations, approve_gate bounds, and v242-sp0 profile."""
 from __future__ import annotations
 
 import json
@@ -34,23 +34,23 @@ for module in ('pyfluent_mcp_compat.backends', 'h5py', 'numpy', 'ansys.fluent.co
         check = subprocess.run([sys.executable,"-B","-c",script],cwd=ROOT,
                                capture_output=True,text=True,timeout=90)
         self.assertEqual(check.returncode,0,check.stderr)
-        self.assertEqual(json.loads(check.stdout)["tool_count"],28)
+        self.assertEqual(json.loads(check.stdout)["tool_count"],31)
 
-    def test_28_tools_surface_pure_annotations_and_blackbox_parity(self) -> None:
-        self.assertEqual(len(TOOL_CATALOG), 28)
+    def test_31_tools_surface_pure_annotations_and_blackbox_parity(self) -> None:
+        self.assertEqual(len(TOOL_CATALOG), 31)
         srv = OmpMcpServer(backend_mode="fake")
         listed = srv.list_tools()
         self.assertEqual(listed, OmpMcpServer.list_tools())
-        self.assertEqual(len(listed), 28)
+        self.assertEqual(len(listed), 31)
 
         expected = json.loads(EXPECTED_TOOLS_PATH.read_text(encoding="utf-8"))
-        self.assertEqual(expected["tool_count"], 28)
+        self.assertEqual(expected["tool_count"], 31)
         self.assertEqual(
             [(t["name"], t["annotations"]) for t in listed],
             [(t["name"], t["annotations"]) for t in expected["tools"]],
         )
         dep_graph = json.loads(DEP_GRAPH_PATH.read_text(encoding="utf-8"))
-        self.assertEqual(dep_graph["tool_count"], 28)
+        self.assertEqual(dep_graph["tool_count"], 31)
         recovery = next(item for item in dep_graph['nodes'] if item['name'] == 'recover_tx')
         self.assertEqual(recovery['side_effects'], ['sqlite_write'])
 
@@ -75,7 +75,7 @@ for module in ('pyfluent_mcp_compat.backends', 'h5py', 'numpy', 'ansys.fluent.co
 
             # L0 read-only tools work before any run exists
             probe = srv.call_tool("env_probe", {})
-            self.assertEqual(probe["tool_count"], 28)
+            self.assertEqual(probe["tool_count"], 31)
             mem_l1 = srv.call_tool("memory_query", {"mode": "l1", "stage": "L2", "query": "y+"})
             self.assertEqual(mem_l1["status"], "ok")
             self.assertGreaterEqual(len(mem_l1["items"]), 1)
@@ -253,7 +253,7 @@ for module in ('pyfluent_mcp_compat.backends', 'h5py', 'numpy', 'ansys.fluent.co
                 f"{exc}"
             )
 
-        # 2. Building MCPServer with 29 tools emits zero deprecation warnings
+        # 2. Building MCPServer with 31 tools emits zero deprecation warnings
         srv = OmpMcpServer(backend_mode="fake")
         with warnings.catch_warnings(record=True) as caught:
             warnings.simplefilter("always")
@@ -262,10 +262,10 @@ for module in ('pyfluent_mcp_compat.backends', 'h5py', 'numpy', 'ansys.fluent.co
         self.assertEqual(dep_warnings, [], f"Unexpected deprecation warnings: {[str(w.message) for w in dep_warnings]}")
 
         async def _verify_protocol() -> None:
-            # 3. Legacy client (no SkillsClientExtension) lists & calls 28 tools normally
+            # 3. Legacy client (no SkillsClientExtension) lists & calls 31 tools normally
             async with Client(app) as legacy_client:
                 listed = await legacy_client.list_tools()
-                self.assertEqual(len(listed.tools), 28)
+                self.assertEqual(len(listed.tools), 31)
                 by_name = {t.name: t for t in listed.tools}
                 self.assertEqual(set(by_name.keys()), {s.name for s in TOOL_CATALOG})
                 for spec in TOOL_CATALOG:
@@ -282,7 +282,7 @@ for module in ('pyfluent_mcp_compat.backends', 'h5py', 'numpy', 'ansys.fluent.co
                 call_res = await legacy_client.call_tool("env_probe", {})
                 self.assertFalse(call_res.is_error)
                 payload = json.loads(call_res.content[0].text)
-                self.assertEqual(payload["tool_count"], 28)
+                self.assertEqual(payload["tool_count"], 31)
 
             # 4. Skills-enabled client lists 4 skills with SHA-256 digests and reads SKILL.md & references
             async with Client(app, extensions=[SkillsClientExtension()]) as skills_client:

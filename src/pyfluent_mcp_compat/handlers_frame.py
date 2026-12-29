@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 from contextlib import ExitStack
+import json
 import math
 import sys
 from typing import TYPE_CHECKING, Any
@@ -15,8 +16,10 @@ from omp_platform.memory.orchestrator import STAGES, recommend
 from omp_platform.physics import operating_scales
 from omp_platform.project import ArtifactView, compute_required_actions
 from omp_platform.project.manager import init_run_at_path, verify_live_project
-from omp_platform.security import resolve_confined_path
-from omp_platform.store import RunStore, grant_allows
+from omp_platform.security import atomic_write_json, resolve_confined_path
+from omp_platform.store import RunStore, grant_allows, sha256_file
+from omp_platform.store._coordination import execution_fence
+from omp_platform.store._publish_files import destination, publication_lock
 from omp_platform.store._external import external_scope
 from omp_platform.tx.permissions import required_solve_actions
 from omp_platform.tx.simulation_spec import SimulationSpec
@@ -35,6 +38,8 @@ FRAME_TOOL_NAMES: frozenset[str] = frozenset(
         "create_run",
         "run_status",
         "case_inspect",
+        "case_discover",
+        "spec_compose",
         "api_discover",
         "physics_check",
         "set_workflow_phase",
@@ -42,6 +47,36 @@ FRAME_TOOL_NAMES: frozenset[str] = frozenset(
         "disconnect",
     }
 )
+
+
+def _compose(server, store, args, manifest):
+    from omp_platform.discover import compose_case_graph_spec
+
+    rel = "setup/spec-draft.json"
+    with publication_lock(store), execution_fence():
+        if denied := server._require_authorized_write(store, tool_name="spec_compose"):
+            return denied
+        integrity = store.verify_spec_snapshot_integrity()
+        if error := server._snapshot_error(store, integrity):
+            return error
+        store.require_task_not_stopped(integrity)
+        path = destination(store.run_dir, rel)
+        base = args.get("base_spec")
+        if path.exists():
+            prior = next((a for a in store.list_artifacts() if a["rel_path"] == rel), None)
+            if not prior or prior["producer"] != "spec_compose" or sha256_file(path) != prior["sha256"]:
+                return dict(status="error", error_code="draft_integrity_error")
+            if base is None and manifest is None:
+                base = json.loads(path.read_text(encoding="utf-8"))
+        patch = args.get("patch", {})
+        if manifest is None and "declared_unit" in args:
+            if not isinstance(patch.get("source", {}), dict):
+                return dict(status="error", error_code="invalid_patch")
+            patch = dict(patch, source={**patch.get("source", {}), "coord_unit": args["declared_unit"]})
+        result = compose_case_graph_spec(manifest, base_spec=base, patch=patch, compile=args.get("compile", False))
+        atomic_write_json(path, result["draft"])
+        artifact = store.register_artifact(path=path, role="spec_draft", producer="spec_compose")
+    return dict(status="ok", artifact=artifact, **result)
 
 
 def handle_frame_tool(
@@ -140,6 +175,21 @@ def handle_frame_tool(
         return {"status": "error", "error_code": "invalid_mode", "message": f"Unsupported mode: {mode}"}
 
     # --- L1: frame ---
+    if name in {"case_discover", "spec_compose"}:
+        from omp_platform.discover import discover_case_input
+
+        if name == "spec_compose":
+            if denied := server._require_authorized_write(store, tool_name=name):
+                return denied
+        manifest = None
+        if "input_path" in args:
+            path = server._confine(args["input_path"], must_exist=True)
+            data = server._confine(args["data_path"], must_exist=True) if "data_path" in args else None
+            manifest = discover_case_input(path, declared_unit=args.get("declared_unit"), data_path=data)
+        if name == "case_discover":
+            return dict(status="ok", **manifest.model_dump(mode="json"))
+        return _compose(server, store, args, manifest)
+
     if name == "create_run":
         target = server._confine(args["run_dir"])
         if target.parent.name != "runs" and target.is_dir():
@@ -193,6 +243,9 @@ def handle_frame_tool(
 
     if name == "api_discover":
         q = str(args.get("query", "")).strip().lower()
+        if args.get("path") in {"case_graph_spec", "case_graph_v4"}:
+            from omp_platform.ir import CaseGraphSpec
+            return dict(status="ok", source=args["path"], schema=CaseGraphSpec.model_json_schema())
         if args.get("path") == "simulation_spec":
             return {"status": "ok", "source": "simulation_spec", "schema": SimulationSpec.model_json_schema()}
         if args.get("path") == "simulation_spec.v3":

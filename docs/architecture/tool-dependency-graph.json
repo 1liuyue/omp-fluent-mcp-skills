@@ -1,7 +1,7 @@
 {
   "schema_version": 1,
   "source": "src/pyfluent_mcp_compat/catalog.py",
-  "tool_count": 28,
+  "tool_count": 31,
   "nodes": [
     {
       "name": "env_probe",
@@ -16,6 +16,25 @@
       "access": "R",
       "depends_on": [],
       "side_effects": []
+    },
+    {
+      "name": "case_discover",
+      "layer": "frame",
+      "access": "R",
+      "depends_on": [],
+      "side_effects": []
+    },
+    {
+      "name": "spec_compose",
+      "layer": "frame",
+      "access": "W",
+      "depends_on": [
+        "create_run"
+      ],
+      "side_effects": [
+        "filesystem_write",
+        "artifact_register"
+      ]
     },
     {
       "name": "run_status",
@@ -85,6 +104,13 @@
       "side_effects": [
         "solver_session_close"
       ]
+    },
+    {
+      "name": "udf_audit",
+      "layer": "mesh",
+      "access": "R",
+      "depends_on": [],
+      "side_effects": []
     },
     {
       "name": "geometry_audit",

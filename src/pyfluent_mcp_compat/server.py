@@ -1,4 +1,4 @@
-"""28-tool layered, stable-surface MCP server with official `mcp` SDK stdio binding."""
+"""31-tool layered, stable-surface MCP server with official `mcp` SDK stdio binding."""
 from __future__ import annotations
 
 from copy import deepcopy
@@ -88,7 +88,7 @@ def _explain(result):
 
 
 class OmpMcpServer:
-    """Session-isolated, stable-surface 28-tool MCP dispatcher."""
+    """Session-isolated, stable-surface 31-tool MCP dispatcher."""
 
     def __init__(
         self,
@@ -148,7 +148,7 @@ class OmpMcpServer:
             return render(*args, **kwargs)
     @staticmethod
     def list_tools() -> list[dict[str, Any]]:
-        """Return the stable 28-tool catalog with pure MCP ToolAnnotations."""
+        """Return the stable 31-tool catalog with pure MCP ToolAnnotations."""
         return [
             {
                 "name": spec.name,
@@ -456,7 +456,7 @@ def build_mcp_app(
     skills_root: str | Path | None = None,
     allowed_roots: Sequence[str | Path] | None = None,
 ) -> Any:
-    """Bind all 28 pure-annotation tools and server-delivered Skills onto official ``mcp`` v2 MCPServer."""
+    """Bind all 31 pure-annotation tools and server-delivered Skills onto official ``mcp`` v2 MCPServer."""
     from contextlib import asynccontextmanager
     from functools import partial
     import json

@@ -10,7 +10,7 @@
 ## 两条硬铁律
 
 1. **纯注解**：`R` 为 `readOnlyHint=true`，不得写业务；`C/W/A/D` 分别是会话控制、写入、授权/裁决、清理，均为 `false`。只有 `D` 的 `destructiveHint=true`。注解描述整个工具，写工具中的预览、兼容拒绝分支不降低其风险等级。
-2. **扁平参数**：28 个名称，无 `kwargs` 外壳。顶层对象不接收额外键；不得用显式 `null` 表示省略，不把字符串转数字、布尔转整数或小数转整数，拒绝非有限值。路径、标识符及必填说明不可为空白；允许空的检索文本。枚举区分大小写。嵌套固定记录也拒绝多余字段；命名数值映射、`expected_readback` 等开放键另按领域约束验证。参数不跨 action/mode 借用。省略字段才使用默认值；无关分支的默认值不要由客户端预填。
+2. **扁平参数**：31 个名称，无 `kwargs` 外壳。顶层对象不接收额外键；不得用显式 `null` 表示省略，不把字符串转数字、布尔转整数或小数转整数，拒绝非有限值。路径、标识符及必填说明不可为空白；允许空的检索文本。枚举区分大小写。嵌套固定记录也拒绝多余字段；命名数值映射、`expected_readback` 等开放键另按领域约束验证。参数不跨 action/mode 借用。省略字段才使用默认值；无关分支的默认值不要由客户端预填。
 
 依赖图的 `depends_on` 不是每次调用必须执行的脚本。`solve_control` 与 `cfd_transaction` 的共同前提是已有 Run。预览不需要连接，`submit` 要求空闲后端，连接由认领成功的 Worker 建立。直接修改已连接求解器时才需对应会话。所有任务在机械安全护栏内默认全自主执行，无需人工激活 Grant。
 
@@ -34,7 +34,7 @@
 
 `mesh/solve/deliver` 指当前 Run 有效写区间中的同名动作。冻结执行依计划还需 `qualify/recover/udf` 等；提案、声明支持、模拟结果均不证明有资格。表中 † 仅保留未冻结、从未激活过 Grant 的独立离线兼容行为，不用于实算。锚点缺失或失配、权限收窄、撤销后均不能借此降级成独立写入。显式传 `run_dir` 不存在时，不能退回当前连接或另建 Run。
 
-## 28 项调用契约
+## 31 项调用契约
 
 `r` 是 `run_dir`，`!` 表必填，`=` 表省略时的默认值。未标类型为字符串，`b/i/n` 分别指布尔、整数、有限数；`[]` 表数组，`{}` 表对象。下表解释业务条件、可观察结果和安全后续；机械字段以 [catalog.py](../../src/pyfluent_mcp_compat/catalog.py) 和运行时 Schema 为准。
 
@@ -44,13 +44,16 @@
 |`memory_query` 0/R|`mode=l0`；可选 `r, project_dir`。`l1` 可带 `stage,query,ranking=hybrid`（或 lexical/vector）、`top_k:i≥0=5`；`l2` 要 `card_id!`；`pitfalls` 可带 `error_text,code_snippet,solver_type,turbulence,error_code,top_k:i≥0=2`；`history` 仅 `r!`|返回卡、建议或本 Run 历史；不扩大指令范围。|
 |`run_status` 1/R|`r!`|层、任务、Grant、Job、事务和 summary；先看阻断/退出记录。|
 |`case_inspect` 1/R|`r!, verify_hashes:b=false`|档案视图；验收前用 true 看当前来源、完整性与 full。|
-|`api_discover` 1/R|`query,path,mode=solver`（或 meshing）、`capabilities:b=false,dimension:i=2/3`（当前会话，否则 3）|检索设置、规格或查主机回执。不能传 `verified`。|
+|`case_discover` 1/R|`input_path!,declared_unit,data_path`|离线读取 CAD、网格或算例，返回拓扑和缺项。单位选 m/mm/in/unknown。仅 .cas.h5 可配 .dat.h5，登记配对文件哈希不证明场数据兼容。|
+|`spec_compose` 1/W|`r!,input_path,declared_unit,base_spec:{},patch:{},compile:b=false`|从输入生成骨架，或用 base_spec，省略两者时续写登记的 `setup/spec-draft.json`。递归合并对象，数组整体替换。检查 `missing_facts` 和 `precheck_errors`，仅显式确认并通过预检才返回 `compiled` 摘要。不会替换冻结快照。|
+|`api_discover` 1/R|`query,path,mode=solver`（或 meshing）、`capabilities:b=false,dimension:i=2/3`（当前会话，否则 3）|检索设置、规格或查主机回执。`case_graph_spec` 和 `case_graph_v4` 均返回 v4 Schema。不能传 `verified`。|
 |`physics_check` 1/R|正数 `velocity_m_s!,length_m!,density_kg_m3!,viscosity_pa_s!,area_m2,target_yplus=1,speed_of_sound_m_s=343,gravity_m_s2=9.81,specific_heat_j_kg_k,thermal_conductivity_w_m_k`；`delta_density_kg_m3:n` 可有符号|给出 SI 量级；检查单位，非实测或签核。|
 |`create_run` 1/W|`r!,decision!,run_id,parent_run_id,parent_checkpoint_sha256`；分支限项目 Run|建立台账与目录，不发执行权；项目拒绝沿用 `check-project` 结果。|
 |`set_workflow_phase` 1/C|`r!,layer!`，取上述六层或 all|设置本会话层；检查返回层和推荐。|
 |`connect` 1/C|实机会话 `r!`，`mode=solver,dimension:i` 2/3（按已有配置、源或 3）、`cores:i≥1`（已有值或 1）|实机校验冻结绑定、停机围栏、只读锁、所有者和预算。只连接本 Run；无 Run 的模拟连接不授予执行权。|
 |`disconnect` 1/C|无参数|只关自有会话；实机检查退出凭据。关闭 stdio 时亦清理自有会话。|
 |`geometry_audit` 2/R|`step_path!`|读 STEP 诊断；不晋级几何。|
+|`udf_audit` 2/R|`source_path!`|仅对 .c/.h 计算 SHA-256，裁决 UNKNOWN。拒绝预编译库。D2 前不做 AST 审计，不授权加载。|
 |`geometry_prepare` 2/W|`r!,step_path!,output_name`（默认源名加 `_ascii`）|mesh †；生成并登记副本，不能改输入。|
 |`mesh_audit` 2/R|`r` 单独复核；`profile=low_re_feedback` 仅配 `r!`。另可带 `h5_path,declared_unit`（仅 HDF5，m/mm/unknown）、已注册 `profile`、数值 `min_cell_volume,min_orthogonal_quality,max_skewness,max_aspect_ratio`、`boundary_areas:{名称:正数}`|复核冻结交接或探索性诊断（指标默认 internal-steady-rans）；不落面积，不凭外报数值放行。|
 |`switch_to_solver` 2/W|`r!`|mesh、已绑定会话且无 Job；以实际返回模式为准，不能证实不登记切换。|

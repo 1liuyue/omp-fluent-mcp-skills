@@ -30,6 +30,7 @@
 - **任务预算 / 尝试**：同一任务的显式资源上限由根 Run 记账。预留不是实耗；以尝试标识去重，累计执行秒与活动墙钟秒分别计算。未取证不等于零。
 - **上界扣账（`bounded`）**：外部进程已证退出、准确耗时仍未知时，依据原尝试的同机同启动周期单调计时区间保守扣减预算。`budget_debit` 用于限额，`used` 不补测；既不是退款，也不代表授予执行权。
 - **Workflow Layer (`L0–L5`)**：按仿真流程划分的 6 层接口面（`L0 env`、`L1 frame`、`L2 mesh`、`L3 solve`、`L4 post`、`L5 deliver`），按 `(session_id, run_id)` 隔离；只读 `[R]` 跨层自由，写/删 `[W]/[A]/[D]` 严格按层门禁。
+- **TopologyManifest**：31 个 MCP 工具中，`case_discover` 返回此离线清单，`spec_compose` 据此生成 CaseGraph v4 草稿并列出待确认项。`udf_audit` 只提供源码哈希，审计裁决保持 UNKNOWN。
 - **Skill / Agent**：Skill 是操作规程，Agent 根据当前任务做判断。Planner 只建议，Runner 或受控应用冻结和执行，Reviewer 独立只读。三者都不能绕过 Python 机械安全护栏或客观证据门禁。
 - **Canonical Memory Source**：仓库根 `memory/` 的 `omp-public/*` 正文是公共规范源。发行包携带 `_bundled_memory/` 副本，不含私有层和候选目录。L0 目录、L1 摘要、L2 正文是检索深度，不是执行层。
 - **Runtime Memory Overlay**：`user/*` 和明确项目的 `project/<slug>/*` 分层生效。显式 `overrides` 指定上游，版化覆盖还要匹配当前生效的 `base_version` 并说明 `rationale`。未版化旧卡之间保留显式覆盖。`revision` 绑定实际正文和元数据；召回、采纳声明和操作回读分别取证。

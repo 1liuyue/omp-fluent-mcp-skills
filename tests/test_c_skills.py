@@ -61,7 +61,7 @@ class TestSkillsStdio(unittest.TestCase):
             read_timeout_seconds=15,
         ) as client:
             tools = await client.list_tools()
-            self.assertEqual(len(tools.tools), 28)
+            self.assertEqual(len(tools.tools), 31)
             self.assertCountEqual((tool.name for tool in tools.tools), CATALOG_BY_NAME)
             resources = await client.list_resources()
             self.assertIsNone(resources.next_cursor)

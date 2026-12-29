@@ -58,11 +58,7 @@ def _active_doc_files() -> list[Path]:
 def check_docs_drift() -> dict[str, object]:
     tool_count = len(TOOL_CATALOG)
     stale_count_re = re.compile(
-        r"(?:"
-        r"(?<!\d)29\s*(?:个工具|工具|项调用契约|[- ]tool\b|tools\b)"
-        r"|mapped-to-29-flat-tools"
-        r"|stable-29-tool-annotation-pure-surface"
-        r")",
+        r"(?<!\d)(28|29)\s*(?:个\s*(?:专业)?工具|工具|项调用契约|[- ]?(?:flat-)?tools?\b)",
         re.IGNORECASE,
     )
     violations: list[dict[str, object]] = []
@@ -75,7 +71,7 @@ def check_docs_drift() -> dict[str, object]:
             for rule, pat in RETIRED_PATTERNS:
                 if pat.search(line):
                     violations.append({"rule": rule, "file": rel, "line": lineno, "excerpt": line.strip()[:120]})
-            if tool_count != 29 and stale_count_re.search(line):
+            if any(int(match[1]) != tool_count for match in stale_count_re.finditer(line)):
                 violations.append(
                     {
                         "rule": "stale_tool_count",

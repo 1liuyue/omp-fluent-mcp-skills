@@ -5,10 +5,16 @@
   "axes": {
     "official_support": "unsupported-below-sp05",
     "runtime_compatibility": "host-probed-via-profile-lock",
-    "api_parity": "mapped-to-28-flat-tools",
-    "mcp_parity": "stable-28-tool-annotation-pure-surface"
+    "api_parity": "mapped-to-31-flat-tools",
+    "mcp_parity": "stable-31-tool-annotation-pure-surface"
   },
   "capabilities": [
+    {
+      "domain": "offline_intake",
+      "official_pyfluent": "No live solver operations",
+      "omp_mcp_tools": ["case_discover", "spec_compose", "udf_audit"],
+      "v242_sp0_notes": "Offline discovery and CaseGraph v4 draft precheck. UDF source hashes only, AST sandbox pending D2."
+    },
     {
       "domain": "session_lifecycle",
       "official_pyfluent": "launch_fluent / exit / switch_to_solver",

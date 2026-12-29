@@ -20,7 +20,7 @@ from pyfluent_mcp_compat.server import OmpMcpServer
 
 class TestWave2AutonomousExecution(unittest.TestCase):
     def test_autonomous_mcp_end_to_end_without_grant_or_oob(self) -> None:
-        self.assertEqual(len(TOOL_CATALOG), 28)
+        self.assertEqual(len(TOOL_CATALOG), 31)
         self.assertNotIn("grant_manage", {s.name for s in TOOL_CATALOG})
 
         with tempfile.TemporaryDirectory() as tmp:

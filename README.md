@@ -37,7 +37,9 @@
 
 ### 通用能力注册表
 
-通过现有的 `api_discover(path="capabilities", dimension=2)` 查询能力注册表，三维工况改用 `dimension=3`。可用 `capabilities.measurement` 等子路径按类别筛选。v2 与 v3 共用边界设置、测量解析、求解阶段编译与冷重载校验，MCP 工具面稳定为 28 工具。
+通过现有的 `api_discover(path="capabilities", dimension=2)` 查询能力注册表，三维工况改用 `dimension=3`。可用 `capabilities.measurement` 等子路径按类别筛选。v2 与 v3 共用边界设置、测量解析、求解阶段编译与冷重载校验，MCP 工具面稳定为 31 工具。
+
+陌生输入先用 `case_discover` 离线列出区域、边界和缺项。通过 `api_discover(path="case_graph_spec")` 查看 v4 Schema，在已有 Run 的 frame 层用 `spec_compose` 分次补全草稿。只有 `ready_to_compile=true` 才满足预检条件。`udf_audit` 当前只计算源码哈希并拒绝二进制，AST 沙箱留待 D2。
 
 - `verified_live` 表示本机、该维度和对应 `qualification_key` 有匹配的实机回执。设置回读与守恒审计各自取证。
 - `declared_offline` 表示已实现，但缺少匹配的本机凭据。`unavailable` 表示当前不可用。
@@ -50,13 +52,13 @@
 flowchart LR
     U["用户自然语言需求"] --> S["Skills 技能编排"]
     S <--> M["工程记忆 · 条件化选读"]
-    S --> T["L0–L5 分层 MCP · 28 工具"]
+    S --> T["L0–L5 分层 MCP · 31 工具"]
     T --> G["机械安全护栏 · SQLite Saga"]
     G --> W["隔离 Worker / 离线引擎"]
     W --> D["多证据验收 · 图件与报告交付"]
 ```
 
-- **[L0–L5 纯注解 MCP 工具面（28 工具）](docs/architecture/tool-surface-contract.md)**：只读可跨层，写入按会话与 Run 检查层、未决事务冻结与急停/只读锁，层级不是固定调用序列。只传当前操作需要的参数，不传多余字段或 `null`。越层看 `layer_blocked`、受锁或急停看 `permission_denied` / `task_stopped`。
+- **[L0–L5 纯注解 MCP 工具面（31 工具）](docs/architecture/tool-surface-contract.md)**：只读可跨层，写入按会话与 Run 检查层、未决事务冻结与急停/只读锁，层级不是固定调用序列。只传当前操作需要的参数，不传多余字段或 `null`。越层看 `layer_blocked`、受锁或急停看 `permission_denied` / `task_stopped`。
 - **冻结规格与 Saga 事务防断电**：`.evidence/state.db` 为唯一写入真源；任何状态变更遵循 `pending → checkpoint → apply → readback → verify → committed`，异常中断自动落入 `unknown-interrupted` 并冻结写入，保护最后可信检查点。
 - **默认自主执行**：给出仿真任务后，AI 在冻结规格和资源预算内直接划网格、做原生检查、启动求解、监控、按计划恢复并交付，无需预先开通会话或逐步批准。只读、仅规划和仅划网格的请求不扩展为求解。实算会使用本机许可和算力，详见[执行与监控](docs/usage/02-approval-and-solve.md)。
 - **续算和停止**：同一任务可有多个 Run。重冻、换 Worker 和检查点续算不重置停止或总预算。用 `run_status.task` 查看指令、停止请求和资源余额；`omp-fluent stop-task <run_dir> --scope task --reason "用户叫停"` 阻止新的派生工作，不代表在途计算已经退出。详见[任务谱系与预算](docs/architecture/storage-and-saga.md#一个任务跨多个-run)。
@@ -152,6 +154,6 @@ python -m venv .venv
 
 ## 六、延伸技术参考
 
-- **架构与安全**：[MCP 28 工具契约](docs/architecture/tool-surface-contract.md) · [存储与 Saga 事务](docs/architecture/storage-and-saga.md) · [威胁模型与安全边界](docs/architecture/threat-model.md) · [静态守门员说明](docs/architecture/guardrails.md)
+- **架构与安全**：[MCP 31 工具契约](docs/architecture/tool-surface-contract.md) · [存储与 Saga 事务](docs/architecture/storage-and-saga.md) · [威胁模型与安全边界](docs/architecture/threat-model.md) · [静态守门员说明](docs/architecture/guardrails.md)
 - **建模与独立审查**：[FreeCAD 流体域建模与双签核](docs/ai/freecad-geometry.md) · [多模型异构独立审查](docs/ai/multi-model-review.md) · [烟囱流场与示踪剂通用实验方案](docs/references/stack-flow-measurement-experiment-plan.md)
 - **项目与社区**：[术语表](GLOSSARY.md) · [更新日志](CHANGELOG.md) · [贡献指南](CONTRIBUTING.md) · [安全反馈](SECURITY.md) · [学术引用](CITATION.cff)

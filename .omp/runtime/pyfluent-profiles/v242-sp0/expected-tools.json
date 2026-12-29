@@ -1,7 +1,7 @@
 {
   "schema_version": 1,
   "source": "src/pyfluent_mcp_compat/catalog.py",
-  "tool_count": 28,
+  "tool_count": 31,
   "tools": [
     {
       "name": "env_probe",
@@ -116,6 +116,97 @@
           }
         },
         "required": [],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "case_discover",
+      "layer": "frame",
+      "access": "R",
+      "allowed_layers": [
+        "all"
+      ],
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false
+      },
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "input_path": {
+            "type": "string",
+            "pattern": "\\S",
+            "minLength": 1
+          },
+          "declared_unit": {
+            "type": "string",
+            "enum": [
+              "m",
+              "mm",
+              "in",
+              "unknown"
+            ]
+          },
+          "data_path": {
+            "type": "string",
+            "pattern": "\\S",
+            "minLength": 1
+          }
+        },
+        "required": [
+          "input_path"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "spec_compose",
+      "layer": "frame",
+      "access": "W",
+      "allowed_layers": [
+        "frame",
+        "all"
+      ],
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false
+      },
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "run_dir": {
+            "type": "string",
+            "pattern": "\\S",
+            "minLength": 1
+          },
+          "input_path": {
+            "type": "string",
+            "pattern": "\\S",
+            "minLength": 1
+          },
+          "declared_unit": {
+            "type": "string",
+            "enum": [
+              "m",
+              "mm",
+              "in",
+              "unknown"
+            ]
+          },
+          "base_spec": {
+            "type": "object"
+          },
+          "patch": {
+            "type": "object"
+          },
+          "compile": {
+            "type": "boolean",
+            "default": false
+          }
+        },
+        "required": [
+          "run_dir"
+        ],
         "additionalProperties": false
       }
     },
@@ -435,6 +526,32 @@
         "type": "object",
         "properties": {},
         "required": [],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "udf_audit",
+      "layer": "mesh",
+      "access": "R",
+      "allowed_layers": [
+        "all"
+      ],
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false
+      },
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "source_path": {
+            "type": "string",
+            "pattern": "\\S",
+            "minLength": 1
+          }
+        },
+        "required": [
+          "source_path"
+        ],
         "additionalProperties": false
       }
     },

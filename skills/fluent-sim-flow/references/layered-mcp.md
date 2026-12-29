@@ -4,6 +4,8 @@
 
 ## 只读与干跑
 
+31 个工具中，`case_discover(input_path=p)` 只读返回拓扑与缺项。网格单位未知时保留 `bbox_raw`。`udf_audit(source_path=p)` 只读计算源码哈希并拒绝二进制，UNKNOWN 不可用于放行。允许写入时，在 frame 层调用 `spec_compose(run_dir=r, input_path=p)`，再用 `patch` 补齐草稿。查看 `precheck_errors`，明确确认后才请求编译摘要。
+
 - 严格只读或仅方案：用 `[R]`、`omp-fluent check-project <project_dir>`、已有回执和适用的研究预览。不建 Run、不切层、不启动外部检查。
 - 仅预览现有 Run：网格用 `omp-fluent mesh-build <run_dir>`；事务预览需已在正确层，例如 `cfd_transaction(run_dir=r, patch={"solve_spec": true}, dry_run=true)`。这是 `[W]` 的干跑分支，不连接、不预留、不登记面积。若同时限定只读，不为预览写阶段；缺 CAD 绑定、已有权限或操作资格等前提，列明阻断和可核对的静态计划即止。干跑不同于会消耗资源的[受控试算](v242-sp0-compat.md)。
 - 以 `tools/list` 为准。`[R]` 跨层；`[C]` 不受层阻断，但 `connect` 会启动实机，`disconnect()` 仅关自有会话。`set_workflow_phase` 是写操作，可能记录推荐；只在确需切换且任务允许时用。不为重复确认、查状态或单次减险而切层。`session_id` 不是参数；`all` 不授全权。事务层与 `patch_scope` 须符合 `mesh` 或 `solve` 域。

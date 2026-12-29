@@ -1,4 +1,4 @@
-"""Single source of truth for the 28 flat, 100% annotation-pure MCP tools (v4.3)."""
+"""Single source of truth for the 31 flat, 100% annotation-pure MCP tools (v4.3)."""
 from __future__ import annotations
 
 from copy import deepcopy
@@ -64,6 +64,7 @@ def _flat_schema(props: dict[str, dict[str, Any]], required: tuple[str, ...] = (
     }
 
 
+_UNIT = {"type": "string", "enum": ["m", "mm", "in", "unknown"]}
 _NUMBER = {'type': 'number'}
 _AREAS = {'type': 'object', 'propertyNames': {'pattern': r'\S'},
           'additionalProperties': {'type': 'number', 'exclusiveMinimum': 0}}
@@ -128,7 +129,26 @@ TOOL_CATALOG: tuple[ToolSpec, ...] = (
             'history': (('run_dir',), ()),
         },
     ),
-    # --- L1: frame (8 tools) ---
+    # --- L1: frame (10 tools) ---
+    ToolSpec(
+        "case_discover", "frame", "R", True, False,
+        "Inspect offline CAD, mesh or case topology. Supply data_path only with a case.",
+        parameters=_flat_schema({
+            "input_path": {"type": "string"}, "declared_unit": _UNIT, "data_path": {"type": "string"},
+        }, ("input_path",)),
+    ),
+    ToolSpec(
+        "spec_compose", "frame", "W", False, False,
+        "Merge a CaseGraph v4 draft and register setup/spec-draft.json. Compile only after explicit confirmation.",
+        allowed_layers=("frame", "all"),
+        parameters=_flat_schema({
+            "run_dir": {"type": "string"}, "input_path": {"type": "string"}, "declared_unit": _UNIT,
+            "base_spec": {"type": "object"}, "patch": {"type": "object"},
+            "compile": {"type": "boolean", "default": False},
+        }, ("run_dir",)),
+        depends_on=("create_run",),
+        side_effects=("filesystem_write", "artifact_register"),
+    ),
     ToolSpec(
         "run_status",
         "frame",
@@ -153,7 +173,7 @@ TOOL_CATALOG: tuple[ToolSpec, ...] = (
         "R",
         True,
         False,
-        "Search MCP catalog or inspect host SP0 receipts (capabilities=true); path=simulation_spec returns v2 schema.",
+        "Search MCP catalog or inspect SP0 receipts. Use path=simulation_spec for v2 or case_graph_spec for v4.",
         parameters=_flat_schema({"query": {"type": "string"}, "path": {"type": "string"},
                                  "mode": {"type": "string", "enum": ["solver", "meshing"], "default": "solver"},
                                  "capabilities": {"type": "boolean", "default": False},
@@ -237,7 +257,12 @@ TOOL_CATALOG: tuple[ToolSpec, ...] = (
         depends_on=("connect",),
         side_effects=("solver_session_close",),
     ),
-    # --- L2: mesh (4 tools) ---
+    # --- L2: mesh (5 tools) ---
+    ToolSpec(
+        "udf_audit", "mesh", "R", True, False,
+        "Hash .c/.h sources and reject precompiled binaries. AST audit pending D2. Never authorizes loading.",
+        parameters=_flat_schema({"source_path": {"type": "string"}}, ("source_path",)),
+    ),
     ToolSpec(
         "geometry_audit",
         "mesh",
