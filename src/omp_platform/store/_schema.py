@@ -5,7 +5,7 @@ from pathlib import Path
 
 from ..utils import sha256_file, utc_now_z as utc_now
 
-SCHEMA_USER_VERSION = 3
+SCHEMA_USER_VERSION = 4
 PROJECTION_SCHEMA_VERSION = 1
 FINAL_SOLUTION_FILES = {
     "final_case": "solve/final/final.cas.h5",
@@ -14,7 +14,43 @@ FINAL_SOLUTION_FILES = {
 }
 _SYNC_FOLDER_MARKERS = ("onedrive", "dropbox", "google drive", "icloud", "nutstore")
 
-_DDL = """
+MUTATION_TIERS = ("tier1_only", "tier2_extended", "tier3_udf")
+_TIER_CHECK = f"CHECK (mutation_tier IN {MUTATION_TIERS})"
+_V4_META = {
+    "ir_schema_version": "INTEGER",
+    "mutation_tier": f"TEXT {_TIER_CHECK}",
+    "host_fingerprint": "TEXT",
+}
+_V4_TABLES = (
+    f"""CREATE TABLE IF NOT EXISTS micro_qualifications (
+        qual_id TEXT PRIMARY KEY NOT NULL,
+        host_fingerprint TEXT NOT NULL,
+        cache_key TEXT NOT NULL,
+        topology_template TEXT NOT NULL,
+        mutation_tier TEXT NOT NULL {_TIER_CHECK},
+        status TEXT NOT NULL,
+        receipt_sha256 TEXT NOT NULL,
+        receipt_json TEXT NOT NULL,
+        verified_utc TEXT NOT NULL,
+        UNIQUE(host_fingerprint, cache_key)
+    )""",
+    """CREATE TABLE IF NOT EXISTS study_nodes (
+        node_id TEXT PRIMARY KEY NOT NULL,
+        study_id TEXT NOT NULL,
+        parent_node_id TEXT,
+        run_id TEXT NOT NULL,
+        ir_patch_json TEXT NOT NULL,
+        ir_patch_sha256 TEXT NOT NULL,
+        warmstart_mode TEXT NOT NULL,
+        warmstart_audit_json TEXT NOT NULL,
+        status TEXT NOT NULL,
+        created_utc TEXT NOT NULL,
+        updated_utc TEXT NOT NULL,
+        CHECK (parent_node_id <> node_id)
+    )""",
+)
+
+_DDL = f"""
 CREATE TABLE IF NOT EXISTS run_meta (
     id INTEGER PRIMARY KEY CHECK (id = 1),
     run_id TEXT NOT NULL,
@@ -28,7 +64,8 @@ CREATE TABLE IF NOT EXISTS run_meta (
     spec_sha256 TEXT,
     journal_mode TEXT NOT NULL,
     journal_warning TEXT,
-    projection_dirty INTEGER NOT NULL DEFAULT 1
+    projection_dirty INTEGER NOT NULL DEFAULT 1,
+    {", ".join(f"{name} {kind}" for name, kind in _V4_META.items())}
 );
 
 CREATE TABLE IF NOT EXISTS events (
@@ -119,7 +156,7 @@ CREATE TABLE IF NOT EXISTS run_kv (
     value_json TEXT NOT NULL,
     updated_utc TEXT NOT NULL
 );
-"""
+""" + ";\n".join(_V4_TABLES) + ";"
 
 _MIGRATION_V2_DDL = """
 CREATE TABLE IF NOT EXISTS recovery_state (

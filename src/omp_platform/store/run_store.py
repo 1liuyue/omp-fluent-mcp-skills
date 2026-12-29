@@ -14,6 +14,7 @@ from __future__ import annotations
 import hashlib
 import json
 import math
+import re
 import sqlite3
 from contextlib import contextmanager
 from pathlib import Path
@@ -32,6 +33,9 @@ from ._schema import (
     RunStoreError,
     _DDL,
     _MIGRATION_V2_DDL,
+    MUTATION_TIERS,
+    _V4_META,
+    _V4_TABLES,
     _SYNC_FOLDER_MARKERS,
     _check_storage_path,
     sha256_file,
@@ -39,6 +43,19 @@ from ._schema import (
 )
 from ._transactions import _TransactionsMixin, transaction_outcome
 from ._usage import _UsageMixin
+
+
+def _validate_host_tier(host_fingerprint: str, mutation_tier: str) -> None:
+    if mutation_tier not in MUTATION_TIERS:
+        raise RunStoreError("invalid_mutation_tier")
+    if not isinstance(host_fingerprint, str) or not re.fullmatch("[0-9a-f]{64}", host_fingerprint):
+        raise RunStoreError("invalid_host_fingerprint")
+
+
+def _evidence_json(value: dict | list) -> str:
+    if not isinstance(value, (dict, list)):
+        raise RunStoreError("invalid_evidence_json")
+    return json.dumps(value, sort_keys=True, separators=(",", ":"), allow_nan=False)
 
 
 class RunStore(_GrantsMixin, _TransactionsMixin, _UsageMixin, _ProjectionsMixin):
@@ -88,11 +105,21 @@ class RunStore(_GrantsMixin, _TransactionsMixin, _UsageMixin, _ProjectionsMixin)
         row = conn.execute("PRAGMA user_version").fetchone()
         ver = int(row[0]) if row is not None else 0
         if ver < 2:
-            conn.executescript(_MIGRATION_V2_DDL)
+            # executescript would implicitly commit the migration before the first write.
+            for statement in _MIGRATION_V2_DDL.split(";"):
+                if statement.strip():
+                    conn.execute(statement)
         if ver < 3:
             cols = {str(r[1]) for r in conn.execute("PRAGMA table_info(grants)").fetchall()}
             if "approval_method" not in cols:
                 conn.execute("ALTER TABLE grants ADD COLUMN approval_method TEXT")
+        if ver < 4:
+            columns = {r[1] for r in conn.execute("PRAGMA table_info(run_meta)")}
+            for name, kind in _V4_META.items():
+                if name not in columns:
+                    conn.execute(f"ALTER TABLE run_meta ADD COLUMN {name} {kind}")
+            for statement in _V4_TABLES:
+                conn.execute(statement)
         if ver < SCHEMA_USER_VERSION:
             conn.execute(f"PRAGMA user_version = {SCHEMA_USER_VERSION}")
 
@@ -121,8 +148,8 @@ class RunStore(_GrantsMixin, _TransactionsMixin, _UsageMixin, _ProjectionsMixin)
             conn.execute("PRAGMA synchronous = FULL")
             conn.execute("PRAGMA foreign_keys = ON")
             if write:
-                self._ensure_schema_upgraded(conn)
                 conn.execute("BEGIN IMMEDIATE")
+                self._ensure_schema_upgraded(conn)
             yield conn
             if write:
                 conn.execute("COMMIT")
@@ -176,9 +203,8 @@ class RunStore(_GrantsMixin, _TransactionsMixin, _UsageMixin, _ProjectionsMixin)
             conn.execute("PRAGMA busy_timeout = 5000")
             conn.execute(f"PRAGMA journal_mode = {self._desired_journal}")
             conn.execute("PRAGMA synchronous = FULL")
+            conn.executescript("BEGIN IMMEDIATE;\n" + _DDL)
             conn.execute(f"PRAGMA user_version = {SCHEMA_USER_VERSION}")
-            conn.executescript(_DDL)
-            conn.execute("BEGIN IMMEDIATE")
             conn.execute(
                 """
                 INSERT INTO run_meta (
@@ -266,6 +292,86 @@ class RunStore(_GrantsMixin, _TransactionsMixin, _UsageMixin, _ProjectionsMixin)
             self.export_projections()
             return self.get_run_meta()
         return data
+
+    def set_v4_metadata(self, *, ir_schema_version: int, mutation_tier: str, host_fingerprint: str) -> dict:
+        _validate_host_tier(host_fingerprint, mutation_tier)
+        if type(ir_schema_version) is not int or ir_schema_version != 4:
+            raise RunStoreError("invalid_ir_schema_version")
+        with self._connect(write=True) as conn:
+            old = self._read_view(conn).get_run_meta()
+            prior = old["mutation_tier"]
+            if prior is not None and MUTATION_TIERS.index(prior) > MUTATION_TIERS.index(mutation_tier):
+                raise RunStoreError("mutation_tier_downgrade")
+            if old["host_fingerprint"] not in (None, host_fingerprint):
+                raise RunStoreError("host_fingerprint_mismatch")
+            conn.execute(
+                """UPDATE run_meta SET ir_schema_version=?, mutation_tier=?, host_fingerprint=?,
+                   updated_utc=?, projection_dirty=1 WHERE id=1""",
+                (ir_schema_version, mutation_tier, host_fingerprint, utc_now()),
+            )
+        self._project_committed()
+        return self.get_run_meta()
+
+    def record_micro_qualification(self, *, qual_id: str, host_fingerprint: str, cache_key: str,
+                                   topology_template: str, mutation_tier: str, status: str,
+                                   receipt: dict, verified_utc: str | None = None) -> dict:
+        _validate_host_tier(host_fingerprint, mutation_tier)
+        raw = _evidence_json(receipt)
+        digest = hashlib.sha256(raw.encode()).hexdigest()
+        with self._connect(write=True) as conn:
+            conn.execute(
+                """INSERT INTO micro_qualifications
+                   (qual_id, host_fingerprint, cache_key, topology_template, mutation_tier, status,
+                    receipt_sha256, receipt_json, verified_utc) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+                (qual_id, host_fingerprint, cache_key, topology_template, mutation_tier, status,
+                 digest, raw, verified_utc or utc_now()),
+            )
+            return dict(conn.execute("SELECT * FROM micro_qualifications WHERE qual_id=?", (qual_id,)).fetchone())
+
+    def list_micro_qualifications(self, *, host_fingerprint: str | None = None) -> list[dict]:
+        with self._connect() as conn:
+            if not self._table_exists(conn, "micro_qualifications"):
+                return []
+            rows = conn.execute(
+                """SELECT * FROM micro_qualifications WHERE ? IS NULL OR host_fingerprint=?
+                   ORDER BY verified_utc, qual_id""", (host_fingerprint, host_fingerprint),
+            )
+            return [dict(row) for row in rows]
+
+    def upsert_study_node(self, *, node_id: str, study_id: str, run_id: str, ir_patch: dict | list,
+                          warmstart_mode: str, warmstart_audit: dict, status: str,
+                          parent_node_id: str | None = None) -> dict:
+        """A node's identity and patch are immutable. Only progress and its audit may change."""
+        patch = _evidence_json(ir_patch)
+        digest = hashlib.sha256(patch.encode()).hexdigest()
+        now = utc_now()
+        with self._connect(write=True) as conn:
+            cursor = conn.execute(
+                """INSERT INTO study_nodes
+                   (node_id, study_id, parent_node_id, run_id, ir_patch_json, ir_patch_sha256,
+                    warmstart_mode, warmstart_audit_json, status, created_utc, updated_utc)
+                   VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                   ON CONFLICT(node_id) DO UPDATE SET
+                     warmstart_mode=excluded.warmstart_mode, warmstart_audit_json=excluded.warmstart_audit_json,
+                     status=excluded.status, updated_utc=excluded.updated_utc
+                   WHERE study_id=excluded.study_id AND run_id=excluded.run_id
+                     AND parent_node_id IS excluded.parent_node_id AND ir_patch_sha256=excluded.ir_patch_sha256""",
+                (node_id, study_id, parent_node_id, run_id, patch, digest, warmstart_mode,
+                 _evidence_json(warmstart_audit), status, now, now),
+            )
+            if cursor.rowcount != 1:
+                raise RunStoreError("study_node_lineage_conflict")
+            return dict(conn.execute("SELECT * FROM study_nodes WHERE node_id=?", (node_id,)).fetchone())
+
+    def list_study_nodes(self, *, study_id: str | None = None) -> list[dict]:
+        with self._connect() as conn:
+            if not self._table_exists(conn, "study_nodes"):
+                return []
+            rows = conn.execute(
+                "SELECT * FROM study_nodes WHERE ? IS NULL OR study_id=? ORDER BY created_utc, node_id",
+                (study_id, study_id),
+            )
+            return [dict(row) for row in rows]
 
     def append_event(
         self,

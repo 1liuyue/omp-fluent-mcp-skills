@@ -67,12 +67,12 @@ class OptimizationRoadmapTests(unittest.TestCase):
 
     def test_multi_version_fluent_profile_registry(self) -> None:
         self.assertIn(("24.2.0", 0), SUPPORTED_FLUENT_PROFILES)
-        self.assertIn(("25.1.0", 0), SUPPORTED_FLUENT_PROFILES)
+        self.assertNotIn(("25.1.0", 0), SUPPORTED_FLUENT_PROFILES)
         sp0 = resolve_fluent_profile("24.2.0", 0)
         self.assertEqual(sp0.official_support, "unsupported-below-sp05")
-        v251 = resolve_fluent_profile("25.1.0", 0)
-        self.assertEqual(v251.official_support, "supported")
-        self.assertEqual(v251.env_var, "AWP_ROOT251")
+        sp5 = resolve_fluent_profile("24.2.0", 5)
+        self.assertEqual(sp5.official_support, "supported")
+        self.assertEqual(sp5.env_var, "AWP_ROOT242")
         with self.assertRaisesRegex(ValueError, "unsupported_fluent_version"):
             resolve_fluent_profile("23.1.0", 0)
 
@@ -80,13 +80,13 @@ class OptimizationRoadmapTests(unittest.TestCase):
             root = Path(tmp)
             tools = root / "expected-tools.json"
             tools.write_text('{"tools": ["a"]}\n', encoding="utf-8")
-            gen = generate_profile(root, expected_tools_path=tools, build_id="20251", product_version="25.1.0", service_pack=0)
-            self.assertEqual(gen["profile"]["profile_id"], "fluent-251-sp0-host")
+            gen = generate_profile(root, expected_tools_path=tools, build_id="test", product_version="24.2.0", service_pack=5)
+            self.assertEqual(gen["profile"]["profile_id"], "fluent-242-sp05-host")
             self.assertEqual(gen["profile"]["compatibility"]["official_support"], "supported")
             res = verify_profile(gen["lock_path"], expected_tools_path=tools)
             self.assertEqual(res["verdict"], "EVIDENCE-COMPLETE")
-            self.assertEqual(res["product_version"], "25.1.0")
-            self.assertEqual(res["service_pack"], 0)
+            self.assertEqual(res["product_version"], "24.2.0")
+            self.assertEqual(res["service_pack"], 5)
 
     def test_thermal_balance_fluid_continuity_closure(self) -> None:
         contract = {

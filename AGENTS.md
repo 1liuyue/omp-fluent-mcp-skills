@@ -35,6 +35,6 @@
 
 ## 4. 存储与自检门禁
 
-- **运行台账**：`.evidence/state.db`（SQLite `SCHEMA_USER_VERSION = 3`，本地用 `WAL`，同步盘告警降级 `DELETE`）是唯一写入真源，持久记录事务日志、门禁裁决、`recovery_state`、`run_kv`（边界参考面积与冻结规格哈希）；根目录 `run.json`、`manifest.json`、`README.md` 与 `.evidence/events.jsonl` 为只读投影。
+- **运行台账**：`.evidence/state.db`（SQLite `SCHEMA_USER_VERSION = 4`，本地用 `WAL`，同步盘告警降级 `DELETE`）是唯一写入真源，持久记录事务日志、门禁裁决、`recovery_state`、`run_kv`（边界参考面积与冻结规格哈希）；根目录 `run.json`、`manifest.json`、`README.md` 与 `.evidence/events.jsonl` 为只读投影。
 - **记忆体系**：仓库根 `memory/`（Markdown + YAML Frontmatter，`omp-public/*`）为规范源，构建 wheel 自动打入包内（排除 `candidates/*.md`）；`user/*` 与 `project/<slug>/*` 叠加层通过显式 `overrides` 定制。
 - **静态与发布门禁**：日常开发快速回归用 `python scripts/test_affected.py --direct`（或 `python scripts/sync_contracts.py` 一键同步工具面与文档校验）；提交前执行 `python scripts/verify_release_gates.py --suite A`（覆盖 `git diff --check`、7 项静态护栏含文档漂移检查、全量单元测试、离线演示与 M0 纵向冒烟），或快速执行 `python scripts/check_all.py --group static` 与 `git diff --check`。

@@ -1,20 +1,26 @@
-"""Fluent 24.2 SP0 runtime profile generator, verifier, and honest 4-axis compatibility status."""
+"""Fluent 24.2 runtime profile generator, verifier, and honest 4-axis compatibility status."""
 from __future__ import annotations
 
 import hashlib
 import importlib.metadata
 import json
 import os
+import shutil
 import sys
+import tempfile
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-from omp_platform.security import atomic_write_json as _atomic_write_json
+from omp_platform.security import atomic_write_json as _atomic_write_json, resolve_confined_path
 from omp_platform.store import RunStore, sha256_file
+from omp_platform.store._coordination import try_lock
 from omp_platform.tx.case_spec_ir import CANONICAL_TURBULENCE_MODELS
 from omp_platform.utils import utc_now_iso as _utc_now
 from omp_platform.verdicts import MECHANICAL_MAX_VERDICT, Verdict
+from .catalog import TOOL_CATALOG
+from .fluent242.api_tree import introspect_api_tree_v2, load_api_tree_v2, save_api_tree_v2
+from .fluent242.quirks import Fluent242QuirkResolver, VersionQuirkPlugin, compute_host_fingerprint, root_digest
 from .operation_qualification import FAR_FIELD_CONTRACT, FAR_FIELD_READBACKS, READBACKS
 
 
@@ -44,32 +50,24 @@ SUPPORTED_FLUENT_PROFILES: dict[tuple[str, int], FluentProfileSpec] = {
         env_var="AWP_ROOT242",
         official_support="supported",
     ),
-    ("25.1.0", 0): FluentProfileSpec(
-        product_version="25.1.0",
-        service_pack=0,
-        profile_id="fluent-251-sp0-host",
-        env_var="AWP_ROOT251",
-        official_support="supported",
-    ),
-    ("25.2.0", 0): FluentProfileSpec(
-        product_version="25.2.0",
-        service_pack=0,
-        profile_id="fluent-252-sp0-host",
-        env_var="AWP_ROOT252",
-        official_support="supported",
-    ),
 }
 
 
-def resolve_fluent_profile(product_version: str = "24.2.0", service_pack: int = 0) -> FluentProfileSpec:
-    """Resolve a declared Fluent (product_version, service_pack) pair against the supported registry."""
-    if isinstance(service_pack, bool) or not isinstance(service_pack, int):
-        raise ValueError(f"unsupported_fluent_version:{product_version}:sp{service_pack}")
-    key = (str(product_version).strip(), service_pack)
-    spec = SUPPORTED_FLUENT_PROFILES.get(key)
-    if spec is None:
-        raise ValueError(f"unsupported_fluent_version:{key[0]}:sp{key[1]}")
-    return spec
+def resolve_fluent_profile(product_version: str = "24.2.0", service_pack: int = 0, *,
+                           plugins: dict[str, VersionQuirkPlugin] | None = None) -> FluentProfileSpec:
+    version = str(product_version).strip()
+    if type(service_pack) is int and service_pack >= 0:
+        if version == "24.2.0":
+            if (version, service_pack) in SUPPORTED_FLUENT_PROFILES:
+                return SUPPORTED_FLUENT_PROFILES[version, service_pack]
+            support = "supported" if service_pack >= 5 else "unsupported-below-sp05"
+            return FluentProfileSpec(version, service_pack, f"fluent-242-sp{service_pack:02d}-host",
+                                     "AWP_ROOT242", support)
+        if plugins and version in plugins:
+            spec = plugins[version].resolve_profile(version, service_pack)
+            if isinstance(spec, FluentProfileSpec) and (spec.product_version, spec.service_pack) == (version, service_pack):
+                return spec
+    raise ValueError(f"unsupported_fluent_version:{version}:sp{service_pack}")
 
 
 def _detect_pyfluent_version() -> str:
@@ -79,12 +77,7 @@ def _detect_pyfluent_version() -> str:
         return "unavailable"
 
 
-def _hash_string(text: str) -> str:
-    return hashlib.sha256(text.encode("utf-8")).hexdigest()
-
-
-def generate_profile(
-    output_dir: str | Path,
+def _profile_payload(
     *,
     ansys_root: str | Path | None = None,
     expected_tools_path: str | Path | None = None,
@@ -92,23 +85,21 @@ def generate_profile(
     product_version: str = "24.2.0",
     service_pack: int = 0,
 ) -> dict[str, Any]:
-    """Generate a host-local `profile-lock.json` for a registered Fluent version with honest 4-axis reporting."""
-    out_dir = Path(output_dir).resolve()
-    out_dir.mkdir(parents=True, exist_ok=True)
-
     spec = resolve_fluent_profile(product_version, service_pack)
     root_str = str(ansys_root) if ansys_root else os.environ.get(spec.env_var)
     root_exists = bool(root_str and Path(root_str).is_dir())
-    root_digest = _hash_string(str(Path(root_str).resolve()).lower()) if root_exists and root_str else "unavailable"
-
     pyfluent_ver = _detect_pyfluent_version()
+    fingerprint = compute_host_fingerprint(ansys_root=root_str, product_version=spec.product_version,
+                                           service_pack=service_pack, build_id=build_id,
+                                           pyfluent_version=pyfluent_ver)
     expected_tools_sha = "unavailable"
     if expected_tools_path and Path(expected_tools_path).is_file():
         expected_tools_sha = sha256_file(expected_tools_path)
 
     runtime_compat = "host-detected-unprobed" if (root_exists and pyfluent_ver != "unavailable") else "offline-only"
 
-    lock_payload: dict[str, Any] = {
+    return {
+        "host_fingerprint": fingerprint,
         "schema_version": 1,
         "profile_id": spec.profile_id,
         "generated_utc": _utc_now(),
@@ -117,7 +108,7 @@ def generate_profile(
             "service_pack": spec.service_pack,
             "build_id": build_id or "unknown",
             "ansys_root_present": root_exists,
-            "ansys_root_sha256": root_digest,
+            "ansys_root_sha256": root_digest(root_str),
         },
         "client": {
             "python": sys.version.split()[0],
@@ -127,14 +118,25 @@ def generate_profile(
             "official_support": spec.official_support,
             "runtime_compatibility": runtime_compat,
             "api_parity": "verified-offline-surface" if expected_tools_sha != "unavailable" else "unknown",
-            "mcp_parity": "28-flat-pure-tools",
+            "mcp_parity": f"{len(TOOL_CATALOG)}-flat-pure-tools",
         },
         "digests": {
             "expected_tools_sha256": expected_tools_sha,
         },
     }
 
-    lock_path = out_dir / "profile-lock.json"
+
+def generate_profile(output_dir: str | Path, *, ansys_root: str | Path | None = None,
+                     expected_tools_path: str | Path | None = None, build_id: str | None = None,
+                     product_version: str = "24.2.0", service_pack: int = 0) -> dict[str, Any]:
+    payload = _profile_payload(ansys_root=ansys_root, expected_tools_path=expected_tools_path,
+                               build_id=build_id, product_version=product_version, service_pack=service_pack)
+    out_dir = Path(output_dir).resolve()
+    out_dir.mkdir(parents=True, exist_ok=True)
+    return _write_lock(resolve_confined_path("profile-lock.json", [out_dir]), payload)
+
+
+def _write_lock(lock_path, lock_payload):
     # The raw file digest binds every live receipt. A timestamp alone must not rotate it.
     if lock_path.is_file():
         try:
@@ -150,6 +152,68 @@ def generate_profile(
         "lock_path": str(lock_path),
         "profile": lock_payload,
     }
+
+
+PROFILES_ROOT = Path(".omp/runtime/profiles")
+
+
+def generate_host_profile_bundle(profiles_root: str | Path = PROFILES_ROOT, *, solver=None,
+                                 reference=None, **profile_options) -> dict[str, Any]:
+    """Publish a complete new directory, or refresh a bundle with the digest lock last."""
+    payload = _profile_payload(**profile_options)
+    fingerprint = payload["host_fingerprint"]
+    root = Path(profiles_root).absolute()
+    root.mkdir(parents=True, exist_ok=True)
+    dest = resolve_confined_path(fingerprint, [root])
+    lock = dest / "profile-lock.json"
+    tree = introspect_api_tree_v2(solver, host_fingerprint=fingerprint,
+                                  service_pack=payload["source"]["service_pack"])
+    mutex = resolve_confined_path(f".{fingerprint}.lock", [root])
+    with mutex.open("a+b") as stream, tempfile.TemporaryDirectory(dir=root) as temp:
+        if not try_lock(stream):
+            raise RuntimeError("profile_generation_busy")
+        stage = Path(temp) / "bundle"
+        stage.mkdir()
+        tree_name, quirks_name = "api_tree.v2.json", "quirks-detected.json"
+        if solver is None and lock.exists():
+            # Offline regeneration must never erase measured evidence.
+            tree = load_api_tree_v2(dest / tree_name)
+            if tree.host_fingerprint != fingerprint:
+                raise ValueError("api_tree_profile_mismatch")
+        quirks = Fluent242QuirkResolver().resolve(tree, reference=reference)
+        save_api_tree_v2(stage / tree_name, tree)
+        _atomic_write_json(stage / quirks_name, quirks)
+        payload["digests"].update(api_tree_sha256=sha256_file(stage / tree_name),
+                                  quirks_sha256=sha256_file(stage / quirks_name))
+        if not dest.exists():
+            result = _write_lock(stage / lock.name, payload)
+            stage.rename(dest)
+        else:
+            for name in (tree_name, quirks_name, lock.name):
+                resolve_confined_path(name, [dest])
+            # Readers accept only a digest-matched set. Compensate partial refreshes
+            # without replacing other host files (e.g. qualification receipts).
+            installed = []
+            try:
+                for name in (tree_name, quirks_name):
+                    target = dest / name
+                    backup = stage / (name + ".old")
+                    if target.exists():
+                        if sha256_file(target) == sha256_file(stage / name):
+                            continue
+                        shutil.copyfile(target, backup)
+                    os.replace(stage / name, target)
+                    installed.append((target, backup))
+                result = _write_lock(lock, payload)
+            except BaseException:
+                for target, backup in reversed(installed):
+                    if backup.exists():
+                        os.replace(backup, target)
+                    else:
+                        target.unlink(missing_ok=True)
+                raise
+    return dict(result, lock_path=str(lock), host_fingerprint=fingerprint, api_tree_path=str(dest / tree_name),
+                quirks_path=str(dest / quirks_name), api_tree_status=quirks["status"])
 
 
 def _verify_lock(
@@ -201,7 +265,10 @@ def _verify_lock(
         pv = source.get("product_version")
         sp = source.get("service_pack")
         if isinstance(pv, str) and isinstance(sp, int) and not isinstance(sp, bool):
-            profile_spec = SUPPORTED_FLUENT_PROFILES.get((pv, sp))
+            try:
+                profile_spec = resolve_fluent_profile(pv, sp)
+            except ValueError:
+                pass
     if profile_spec is None or data.get("profile_id") != profile_spec.profile_id:
         drift_reasons.append("unsupported_host_profile")
     elif client.get("ansys-fluent-core") != client_version:
@@ -214,9 +281,14 @@ def _verify_lock(
         if locked_sha != live_sha:
             drift_reasons.append(f"expected_tools_sha256_drift:locked={locked_sha}:live={live_sha}")
 
+    for filename, key in (("api_tree.v2.json", "api_tree_sha256"), ("quirks-detected.json", "quirks_sha256")):
+        if key in data["digests"]:
+            member = resolve_confined_path(filename, [path.parent])
+            if not member.is_file() or sha256_file(member) != data["digests"][key]:
+                drift_reasons.append(key + "_drift")
     if drift_reasons:
         categories: list[str] = []
-        if any(r.startswith("expected_tools") for r in drift_reasons):
+        if any(r.startswith(("expected_tools", "api_tree", "quirks")) for r in drift_reasons):
             categories.append("tool_surface_contract")
         if any(r in {"unsupported_host_profile", "pyfluent_version_drift"} for r in drift_reasons):
             categories.append("solver_environment")
@@ -257,6 +329,7 @@ def profile_status(lock_path: str | Path) -> dict[str, Any]:
         "exists": True,
         "valid": isinstance(data, dict),
         "lock_path": str(path),
+        "host_fingerprint": data.get("host_fingerprint") if isinstance(data, dict) else None,
         "profile_id": data.get("profile_id") if isinstance(data, dict) else None,
         "generated_utc": data.get("generated_utc") if isinstance(data, dict) else None,
         "compatibility": data.get("compatibility") if isinstance(data, dict) else None,
@@ -293,11 +366,10 @@ def _receipts(lock, check, client):
     if check['verdict'] != MECHANICAL_MAX_VERDICT.value:
         return check['reason'], {}
     source = check['source']
-    profile_spec = SUPPORTED_FLUENT_PROFILES.get((source.get('product_version'), source.get('service_pack')))
-    env_var = profile_spec.env_var if profile_spec is not None else 'AWP_ROOT242'
-    host = os.environ.get(env_var)
+    profile_spec = resolve_fluent_profile(source['product_version'], source['service_pack'])
+    host = os.environ.get(profile_spec.env_var)
     if (not host or not Path(host).is_dir() or not source.get('ansys_root_present')
-            or source.get('ansys_root_sha256') != _hash_string(str(Path(host).resolve()).lower())):
+            or source.get('ansys_root_sha256') != root_digest(host)):
         return 'host_unavailable_or_changed', {}
     build = source.get('build_id')
     if not build or build == 'unknown' or client == 'unavailable':

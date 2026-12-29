@@ -4,6 +4,7 @@ from __future__ import annotations
 from contextlib import ExitStack
 import json
 import math
+import re
 import sys
 from typing import TYPE_CHECKING, Any
 
@@ -26,7 +27,8 @@ from omp_platform.tx.simulation_spec import SimulationSpec
 
 from .catalog import TOOL_CATALOG
 from .layers import validate_layer_name
-from .profile import DEFAULT_PROFILE, capability_matrix, profile_status
+from .fluent242.api_tree import load_api_tree_v2
+from .profile import DEFAULT_PROFILE, PROFILES_ROOT, capability_matrix, profile_status
 
 if TYPE_CHECKING:
     from .server import OmpMcpServer
@@ -79,6 +81,22 @@ def _compose(server, store, args, manifest):
     return dict(status="ok", artifact=artifact, **result)
 
 
+def _host_tree(server, fingerprint=None, lock=None):
+    if not fingerprint:
+        fingerprint = profile_status(server._confine(DEFAULT_PROFILE)).get("host_fingerprint")
+    if not isinstance(fingerprint, str) or not re.fullmatch("[0-9a-f]{64}", fingerprint):
+        return None
+    if lock is None or not server._confine(lock.with_name("api_tree.v2.json")).is_file():
+        lock = server._confine(PROFILES_ROOT / fingerprint / "profile-lock.json")
+    if not lock.is_file():
+        return None
+    try:
+        tree = load_api_tree_v2(server._confine(lock.with_name("api_tree.v2.json")))
+    except (OSError, ValueError, KeyError, TypeError):
+        return None
+    return tree if tree.host_fingerprint == fingerprint and tree.nodes else None
+
+
 def handle_frame_tool(
     server: OmpMcpServer,
     name: str,
@@ -89,7 +107,7 @@ def handle_frame_tool(
     # --- L0: env ---
     if name == "env_probe":
         lock_arg = args.get("profile_lock_path")
-        safe_lock = server._confine(lock_arg, must_exist=False) if lock_arg else None
+        safe_lock = server._confine(lock_arg or DEFAULT_PROFILE, must_exist=False)
         config = None
         if "config_path" in args:
             from omp_fluent_mcp.config import load_config
@@ -104,7 +122,9 @@ def handle_frame_tool(
                     config["error_code"] = "invalid_config"
                 else:
                     config.update(valid=True, schema_version=settings.schema_version)
-        prof = profile_status(safe_lock) if safe_lock is not None else None
+        prof = profile_status(safe_lock)
+        fingerprint = prof.get("host_fingerprint")
+        tree = _host_tree(server, fingerprint, safe_lock) if fingerprint else None
         return {
             "status": "ok",
             "session_id": server.session_id,
@@ -114,7 +134,9 @@ def handle_frame_tool(
             "backend_status": getattr(server.backend, "backend_status", "unknown"),
             "backend_mode": server.backend_mode,
             "tool_count": len(TOOL_CATALOG),
-            "profile": prof,
+            "profile": prof if lock_arg or prof["exists"] else None,
+            "host_fingerprint": fingerprint,
+            "api_tree_v2": {"available": tree is not None, "node_count": len(tree.nodes) if tree else None},
             "config": config,
             "memory": server._recommend("env"),
         }
@@ -243,6 +265,15 @@ def handle_frame_tool(
 
     if name == "api_discover":
         q = str(args.get("query", "")).strip().lower()
+        path = args.get("path") or ""
+        if path == "api_tree.v2" or path.startswith("api_tree.v2."):
+            tree = _host_tree(server, path.removeprefix("api_tree.v2").lstrip("."))
+            if tree is None:
+                return dict(status="unavailable", reason="api_tree_required_for_tier2")
+            matches = [k for k in tree.nodes if q in k.lower()]
+            return dict(status="ok", source="api_tree.v2", host_fingerprint=tree.host_fingerprint,
+                        service_pack=tree.service_pack, count=len(matches), nodes={k: tree.nodes[k].model_dump() for k in matches[:100]},
+                        truncated=len(matches) > 100)
         if args.get("path") in {"case_graph_spec", "case_graph_v4"}:
             from omp_platform.ir import CaseGraphSpec
             return dict(status="ok", source=args["path"], schema=CaseGraphSpec.model_json_schema())
@@ -258,7 +289,6 @@ def handle_frame_tool(
                 opt_in_routes=["regional_setup", "regional_solve"],
                 schema=RegionalSpec.model_json_schema(),
             )
-        path = args.get("path") or ""
         def regional_evidence(matrix):
             bound = server._bound_run_dir
             if bound is None:

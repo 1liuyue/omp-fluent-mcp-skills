@@ -30,7 +30,9 @@ from omp_platform.store import RunStore, RunStoreError
 from omp_platform.utils import probe_module_status as _probe_module
 from omp_platform.verdicts import MECHANICAL_MAX_VERDICT, Verdict
 from pyfluent_mcp_compat.backends import FakeFluentBackend
-from pyfluent_mcp_compat.profile import generate_profile, profile_status, verify_profile
+from pyfluent_mcp_compat.profile import (
+    DEFAULT_PROFILE, PROFILES_ROOT, generate_host_profile_bundle, generate_profile, profile_status, verify_profile,
+)
 from pyfluent_mcp_compat.server import OmpMcpServer
 
 from . import __version__
@@ -159,7 +161,7 @@ def _emit_json(payload: object, *, stream: object | None = None) -> None:
         print(json.dumps(payload, ensure_ascii=True, indent=2, allow_nan=False), file=target)  # type: ignore[arg-type]
 
 
-def main(argv: Sequence[str] | None = None) -> int:
+def main(argv: Sequence[str] | None = None, *, profile_solver=None) -> int:
     if hasattr(sys.stdout, "reconfigure"):
         try:
             sys.stdout.reconfigure(encoding="utf-8", errors="replace")
@@ -375,14 +377,20 @@ def main(argv: Sequence[str] | None = None) -> int:
                 return 0
         if args.command == "profile":
             if args.prof_cmd == "generate":
-                res = generate_profile(
-                    args.out_dir,
+                options = dict(
                     ansys_root=args.ansys_root,
                     expected_tools_path=args.expected_tools,
                     build_id=args.build_id,
                     product_version=args.product_version,
                     service_pack=args.service_pack,
                 )
+                default = args.out_dir == DEFAULT_PROFILE.parent
+                res = generate_host_profile_bundle(PROFILES_ROOT if default else args.out_dir,
+                                                   solver=profile_solver, **options)
+                # Keep existing SP0 consumers working. Never replace their lock with a different SP.
+                if not default or args.service_pack == 0:
+                    legacy = generate_profile(args.out_dir, **options)
+                    res["legacy_lock_path"] = legacy["lock_path"]
                 print(json.dumps(res, ensure_ascii=False, indent=2))
                 return 0
             if args.prof_cmd == 'qualify':
