@@ -112,6 +112,10 @@ def _flow(s: CaseGraphSpec) -> None:
     fluid = any(r.kind == "fluid" for r in s.topology.regions.values())
     if fluid != (flow.solver != "none") or (not fluid and flow.compressible):
         raise ValueError("flow solver incompatible with regions")
+    if flow.solver in ("density-based-implicit", "density-based-explicit") and not flow.compressible:
+        raise ValueError(f"{flow.solver} requires flow.compressible=True")
+    if flow.compressible and not s.physics.thermal.enabled:
+        raise ValueError("compressible flow requires thermal.enabled=True")
     for region in s.topology.regions.values():
         if region.porous and region.kind != "fluid":
             raise ValueError("porous region must be fluid")
