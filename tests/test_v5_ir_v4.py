@@ -43,6 +43,38 @@ INVENTORY = {"in": "velocity-inlet", "out": "pressure-outlet"}
 OP = dict(path="solution.controls.expert_factor", value=.8)
 
 
+class FlowCompatibility(unittest.TestCase):
+    density_solvers = ("density-based-implicit", "density-based-explicit")
+
+    def test_density_solver_requires_compressibility(self):
+        g = graph()
+        g["physics"]["thermal"]["enabled"] = True
+        for solver in self.density_solvers:
+            g["physics"]["flow"].update(solver=solver, compressible=False)
+            with self.subTest(solver=solver), self.assertRaisesRegex(ValueError, "compressible=True"):
+                compile_case_graph(g)
+
+    def test_compressible_flow_requires_energy(self):
+        g = graph()
+        g["materials"]["gas"]["properties"]["density"] = dict(kind="ideal-gas")
+        g["physics"]["thermal"]["enabled"] = False
+        for solver in ("pressure-based", *self.density_solvers):
+            g["physics"]["flow"].update(solver=solver, compressible=True)
+            with self.subTest(solver=solver), self.assertRaisesRegex(ValueError, r"thermal\.enabled=True"):
+                compile_case_graph(g)
+
+    def test_compressible_density_solver_conserves_mass_and_energy(self):
+        g = graph()
+        g["materials"]["gas"]["properties"]["density"] = dict(kind="ideal-gas")
+        g["physics"]["thermal"]["enabled"] = True
+        for solver in self.density_solvers:
+            with self.subTest(solver=solver):
+                g["physics"]["flow"].update(solver=solver, compressible=True)
+                result = compile_case_graph(g)
+                self.assertEqual(result["spec"]["physics"]["flow"]["solver"], solver)
+                self.assertEqual(set(result["conservation_clauses"]), {"mass", "energy"})
+
+
 class UniversalGraphs(unittest.TestCase):
     def test_u1_isothermal_reproducible(self):
         g = graph()
