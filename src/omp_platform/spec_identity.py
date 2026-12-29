@@ -12,11 +12,47 @@ def canonical_digest(value: dict) -> str:
     return hashlib.sha256(payload.encode()).hexdigest()
 
 
+def _graph_projections(spec: dict) -> tuple[dict, dict]:
+    """Separate v4 role semantics from selectors, input files and mesh names."""
+    top = spec['topology']
+    physical = {k: v for k, v in spec.items() if k not in {
+        'title', 'project_slug', 'figures', 'resources', 'origin', 'confirmed',
+        'mesh_intent', 'observations', 'acceptance', 'resolved_entity_groups',
+    }}
+    physical['source'] = {k: v for k, v in spec['source'].items() if k in (
+        'dimension', 'two_dim_space', 'planar_depth_m', 'reference_depth_m', 'integral_scale',
+    )}
+    bindings = {k: spec[k] for k in ('source', 'mesh_intent', 'resolved_entity_groups') if k in spec}
+    bindings['entity_groups'] = top.get('entity_groups', {})
+    physical['topology'] = {k: v for k, v in top.items() if k != 'entity_groups'}
+    for name, fields in (
+        ('regions', ('zone',)), ('interfaces', ('zones',)),
+        ('periodic_pairs', ('zone', 'shadow_zone')),
+        ('boundaries', ('zone',)), ('expanded_boundaries', ('zone',)),
+    ):
+        is_boundary = name in ('boundaries', 'expanded_boundaries')
+        items = (spec if is_boundary else top).get(name, {})
+        bindings[name] = {role: {k: item[k] for k in fields if k in item} for role, item in items.items()}
+        target = physical if is_boundary else physical['topology']
+        # Generated roles contain concrete zone names. Their templates already
+        # carry the physical intent, so project their values as a multiset.
+        values = {role: {k: v for k, v in item.items() if k not in fields} for role, item in items.items()}
+        if name == 'expanded_boundaries':
+            generated = [values.pop(role) for role in items if role.startswith('@default:')]
+            physical['default_instances'] = sorted(generated, key=canonical_digest)
+        target[name] = values
+    return physical, bindings
+
+
 def physical_intent(spec: dict, *, projection_version: int = PHYSICAL_PROJECTION_VERSION) -> dict:
     """Project normalized data to physical roles. Version 1 is for archived digests only."""
     if type(projection_version) is not int or projection_version not in (1, 2):
         raise ValueError('unknown physical projection version')
     version = spec.get('schema_version', 1)
+    if version == 4:
+        if projection_version != 2:
+            raise ValueError('v4 requires versioned mesh bindings')
+        return _graph_projections(spec)[0]
     physical = {k: v for k, v in spec.items() if k not in {'title', 'project_slug', 'resource_limits', 'bindings', 'mesh'}}
     if version == 3:
         physical.pop('region_bindings')
@@ -58,6 +94,8 @@ def physical_intent(spec: dict, *, projection_version: int = PHYSICAL_PROJECTION
 
 def binding_digest(spec: dict) -> str:
     """Bind the source, selectors and concrete targets independently of physical equivalence."""
+    if spec.get('schema_version') == 4:
+        return canonical_digest(_graph_projections(spec)[1])
     bindings = {k: spec[k] for k in ('source', 'bindings', 'region_bindings', 'interface_bindings',
                                      'entity_groups', 'resolved_entity_groups') if k in spec}
     if 'periodic_pairs' in spec:
@@ -72,7 +110,7 @@ def binding_digest(spec: dict) -> str:
 def normalized_identity(spec: dict, physical: dict) -> dict:
     """Record the projection used to compare this normalized specification."""
     result = dict(physical_sha256=canonical_digest(physical))
-    if spec.get('schema_version') in (2, 3):
+    if spec.get('schema_version') in (2, 3, 4):
         result.update(physical_projection_version=PHYSICAL_PROJECTION_VERSION,
                       binding_sha256=binding_digest(spec))
     return result
@@ -96,7 +134,7 @@ def verify_identity(snapshot: dict) -> None:
         if legacy and spec.get('schema_version', 1) == 1:
             return  # Original unversioned project format predates the two projections.
     elif version == 2:
-        if spec.get('schema_version') not in (2, 3) or snapshot.get('binding_sha256') != binding_digest(spec):
+        if spec.get('schema_version') not in (2, 3, 4) or snapshot.get('binding_sha256') != binding_digest(spec):
             raise ValueError('binding digest mismatch')
 
     physical = physical_intent(spec, projection_version=version)
