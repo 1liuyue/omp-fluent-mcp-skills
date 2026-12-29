@@ -7,3 +7,4 @@ from .quirks import (
     Fluent242QuirkResolver, VersionQuirkPlugin, compute_host_fingerprint, detect_cross_sp_host_change,
 )
 from .tier2_apply import Tier2Backend, Tier2Error, apply_tier2_with_guards, verify_tier2_cold_reload
+from .adapter import Fluent242Adapter

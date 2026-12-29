@@ -10,6 +10,7 @@ from omp_platform.jobs.supervision import host_budget_advisory
 from omp_platform.memory.incidents import frozen_step, incident_advice
 from omp_platform.post.solve_evidence import terminal_observation
 from omp_platform.post.transient_progress import transient_summary
+from omp_platform.post.trn_parser import stage_result
 from omp_platform.tx.binding import BindingError, prepare_execution
 from omp_platform.tx.permissions import required_solve_actions
 from omp_platform.recovery import RecoveryStateMachine
@@ -18,7 +19,6 @@ from omp_platform.store import RunStore, RunStoreError, sha256_file
 from omp_platform.tx import SagaError, SagaExecutor, compile_transaction_plan
 from omp_platform.verdicts import Verdict
 
-from .backends.steady import stage_result
 from .profile import DEFAULT_PROFILE, capability_matrix
 
 if TYPE_CHECKING:
@@ -97,6 +97,21 @@ def _handle_cfd_transaction(server: OmpMcpServer, args: dict[str, Any], store: R
     areas = args.get('boundary_areas')
     if args.get('simulate_crash_after_apply') and server.backend.backend_status != 'simulated':
         return {'status': 'error', 'error_code': 'fault_injection_forbidden'}
+    anchor = store.verify_spec_snapshot_integrity()
+    if (anchor.get("spec") or {}).get("schema_version") == 4:
+        if error := server._snapshot_error(store, anchor):
+            return error
+        from .fluent242 import Fluent242Adapter
+        if expected or areas or args.get("simulate_crash_after_apply") or server.worker_id:
+            raise BindingError("unsupported_route")
+        if not args.get("dry_run"):
+            if denied := server._require_authorized_write(store, required_action="solve", tool_name="cfd_transaction"):
+                return denied
+            if not args.get("preview_sha256") or not args.get("idempotency_key"):
+                raise BindingError("missing_preview_or_idempotency_key")
+        return Fluent242Adapter(server.backend, store, api_tree=getattr(server.backend, "api_tree", None)).transaction(
+            patch, preview_sha256=None if args.get("dry_run") else args["preview_sha256"],
+            idempotency_key=args.get("idempotency_key"), progress_lease=server.progress_lease)
     if args.get('dry_run'):
         return preview_transaction(server, store, layer, patch, expected=expected, areas=areas)
     binding = _prepare(server, store, layer, patch, areas)
