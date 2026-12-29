@@ -265,7 +265,7 @@ class TestWave0Fixes(unittest.TestCase):
             "06-exhaust-system-ftm",
         ]
         for slug in v2_demos:
-            spec_path = demo_root / slug / "spec.json"
+            spec_path = demo_root / slug / "legacy_spec.json"
             if not spec_path.exists():
                 continue
             raw = json.loads(spec_path.read_text(encoding="utf-8"))

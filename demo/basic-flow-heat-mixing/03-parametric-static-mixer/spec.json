@@ -1,109 +1,174 @@
 {
-  "schema_version": 2,
+  "schema_version": 4,
   "project_slug": "pyfluent-03-parametric-static-mixer",
   "title": "PyFluent 03 — Parametric Static Mixer Study Workflow",
   "source": {
-    "kind": "mesh",
-    "rel_path": "inputs/geometry/static_mixer.msh",
-    "sha256": "0000000000000000000000000000000000000000000000000000000000000000",
+    "kind": "case",
+    "rel_path": "inputs/geometry/Static_Mixer_main.cas.h5",
     "dimension": 3,
-    "coord_unit": "m"
-  },
-  "physics": {
-    "time_mode": "steady",
-    "solver": "pressure-based",
-    "turbulence": "sst-k-omega",
-    "energy": true,
-    "operating_pressure_pa": 101325.0
+    "coord_unit": "m",
+    "sha256": "0000000000000000000000000000000000000000000000000000000000000000"
   },
   "materials": {
     "air": {
-      "name": "air",
-      "density_kg_m3": 1.225,
-      "viscosity_pa_s": 1.7894e-05,
-      "specific_heat_j_kg_k": 1006.43,
-      "thermal_conductivity_w_m_k": 0.0242
+      "kind": "fluid",
+      "properties": {
+        "density_kg_m3": {
+          "kind": "constant",
+          "value": 1.225
+        },
+        "viscosity_pa_s": {
+          "kind": "constant",
+          "value": 1.7894e-05
+        },
+        "specific_heat_j_kg_k": {
+          "kind": "constant",
+          "value": 1006.43
+        },
+        "thermal_conductivity_w_m_k": {
+          "kind": "constant",
+          "value": 0.0242
+        }
+      }
     }
   },
-  "regions": {
-    "fluid": "air"
+  "topology": {
+    "regions": {
+      "fluid": {
+        "zone": "fluid",
+        "kind": "fluid",
+        "material": "air"
+      }
+    }
+  },
+  "physics": {
+    "flow": {
+      "solver": "pressure-based",
+      "time_mode": "steady",
+      "compressible": false,
+      "operating_pressure_pa": 101325.0
+    },
+    "thermal": {
+      "enabled": true
+    },
+    "turbulence": "sst-k-omega"
   },
   "boundaries": {
     "inlet1": {
       "kind": "velocity-inlet",
       "zone": "inlet1",
-      "velocity_m_s": 0.5,
-      "temperature_k": 300.0,
-      "turbulence_intensity": 0.05,
-      "viscosity_ratio": 10.0
+      "values": {
+        "velocity_m_s": 0.5,
+        "temperature_k": 300.0,
+        "turbulence_intensity": 0.05,
+        "viscosity_ratio": 10.0
+      },
+      "direction": "normal-scalar"
     },
     "inlet2": {
       "kind": "velocity-inlet",
       "zone": "inlet2",
-      "velocity_m_s": 1.0,
-      "temperature_k": 350.0,
-      "turbulence_intensity": 0.05,
-      "viscosity_ratio": 10.0
+      "values": {
+        "velocity_m_s": 1.0,
+        "temperature_k": 350.0,
+        "turbulence_intensity": 0.05,
+        "viscosity_ratio": 10.0
+      },
+      "direction": "normal-scalar"
     },
     "outlet": {
       "kind": "pressure-outlet",
       "zone": "outlet",
-      "gauge_pressure": {
-        "value": 0.0,
-        "unit": "Pa",
-        "origin": "PyFluent parametric_static_mixer_1",
-        "confirmed": true
-      },
-      "temperature_k": 325.0,
-      "turbulence_intensity": 0.05,
-      "viscosity_ratio": 10.0
+      "values": {
+        "temperature_k": 325.0,
+        "turbulence_intensity": 0.05,
+        "viscosity_ratio": 10.0,
+        "gauge_pressure_pa": 0.0
+      }
     },
     "wall": {
       "kind": "wall",
       "zone": "wall",
-      "heat_flux_w_m2": 0.0
+      "values": {
+        "heat_flux_w_m2": 0.0
+      }
     }
   },
-  "characteristic_length": {
-    "value": 0.002,
-    "unit": "m",
-    "origin": "PyFluent Static_Mixer_main.cas.h5 inlet pipe diameter (~2 mm)",
-    "confirmed": true
-  },
-  "solution": {
-    "initialization": "hybrid",
-    "coupling": "SIMPLE",
+  "execution": {
     "stages": [
       {
         "iterations": 200,
-        "monitor": {
-          "batch_iterations": 10,
-          "window": 2,
-          "min_span_iterations": 50,
-          "consecutive": 3,
-          "absolute_tol_kg_s": 1e-06,
-          "relative_tol": 0.001,
-          "max_sample_age_s": 60
+        "residual_targets": {
+          "continuity": 1e-06,
+          "energy": 1e-09
         }
       }
-    ]
+    ],
+    "initialization": "hybrid",
+    "coupling": "SIMPLE"
   },
-  "figures": [
-    "geometry_locator_sections",
-    "boundary_layer_yplus_panel"
-  ],
+  "observations": {
+    "outlet_temp_area_avg_k": {
+      "target": {
+        "kind": "boundary",
+        "role": "outlet"
+      },
+      "field": {
+        "kind": "standard",
+        "name": "temperature"
+      },
+      "reduction": "area-average"
+    },
+    "outlet_vel_area_avg_m_s": {
+      "target": {
+        "kind": "boundary",
+        "role": "outlet"
+      },
+      "field": {
+        "kind": "standard",
+        "name": "velocity-magnitude"
+      },
+      "reduction": "area-average"
+    },
+    "outlet_temp_mass_avg_k": {
+      "target": {
+        "kind": "boundary",
+        "role": "outlet"
+      },
+      "field": {
+        "kind": "standard",
+        "name": "temperature"
+      },
+      "reduction": "mass-average"
+    }
+  },
   "acceptance": {
-    "mass_balance_rel_tol": 0.001,
-    "energy_balance_rel_tol": 0.005,
-    "energy_balance_abs_tol_w": 0.5,
+    "relative_tolerances": {
+      "mass": 0.001,
+      "energy": 0.005
+    },
+    "conservation_tolerances": {
+      "energy": 0.5
+    },
     "energy_reference_w": 1000.0
   },
+  "characteristic_length": {
+    "value": 0.002,
+    "unit": "m"
+  },
   "resources": {
-    "max_cores": 2,
-    "max_ram_gb": 4.0,
-    "max_wall_seconds": 300,
-    "min_free_disk_gb": 2.0
+    "cores": 2,
+    "memory_gb": 4.0,
+    "wall_time_s": 300
   },
   "confirmed": true,
-  "origin": "Migrated from official PyFluent example parametric_static_mixer_1"
+  "origin": "Migrated from official PyFluent example parametric_static_mixer_1",
+  "figures": [
+    {
+      "macro": "geometry_locator_sections"
+    },
+    {
+      "macro": "boundary_layer_yplus_panel"
+    }
+  ]
 }

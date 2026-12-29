@@ -1,0 +1,179 @@
+{
+  "schema_version": 2,
+  "project_slug": "pyfluent-07-ahmed-body",
+  "title": "PyFluent 07 — Official Ahmed Body 20-deg External Aerodynamics (L3 Solve)",
+  "source": {
+    "kind": "case",
+    "rel_path": "inputs/geometry/ahmed_body_l2.cas.h5",
+    "sha256": "0000000000000000000000000000000000000000000000000000000000000000",
+    "dimension": 3,
+    "coord_unit": "m"
+  },
+  "physics": {
+    "time_mode": "steady",
+    "solver": "pressure-based",
+    "turbulence": "k-epsilon-realizable",
+    "energy": false,
+    "operating_pressure_pa": 101325.0
+  },
+  "materials": {
+    "air": {
+      "name": "air",
+      "density_kg_m3": 1.225,
+      "viscosity_pa_s": 1.7894e-05
+    }
+  },
+  "regions": {
+    "component1-solid1": "air"
+  },
+  "boundaries": {
+    "inlet": {
+      "kind": "velocity-inlet",
+      "zone": "inlet",
+      "velocity_m_s": 30.0,
+      "turbulence_intensity": 0.05,
+      "viscosity_ratio": 5.0
+    },
+    "outlet": {
+      "kind": "pressure-outlet",
+      "zone": "outlet",
+      "gauge_pressure": {
+        "value": 0.0,
+        "unit": "Pa",
+        "origin": "official",
+        "confirmed": true
+      },
+      "turbulence_intensity": 0.05,
+      "viscosity_ratio": 5.0
+    },
+    "sym_center": {
+      "kind": "symmetry",
+      "zone": "symmetry_centerplane"
+    },
+    "sym_top": {
+      "kind": "symmetry",
+      "zone": "symmetry_top"
+    },
+    "sym_side": {
+      "kind": "symmetry",
+      "zone": "symmetry_x_pos"
+    },
+    "ground": {
+      "kind": "wall",
+      "zone": "wall_ground",
+      "wall_motion": "moving",
+      "wall_velocity_m_s": [
+        0.0,
+        0.0,
+        -30.0
+      ]
+    },
+    "mount": {
+      "kind": "wall",
+      "zone": "wall_mount"
+    },
+    "body_front": {
+      "kind": "wall",
+      "zone": "wall_ahmed_body_front"
+    },
+    "body_main": {
+      "kind": "wall",
+      "zone": "wall_ahmed_body_main"
+    },
+    "body_rear": {
+      "kind": "wall",
+      "zone": "wall_ahmed_body_rear"
+    }
+  },
+  "entity_groups": {
+    "ahmed_body": {
+      "entity_type": "boundary",
+      "kind": "wall",
+      "name_pattern": "wall_ahmed_body_*",
+      "require_nonempty": true
+    }
+  },
+  "reference_values": {
+    "area_m2": 0.05601601,
+    "density_kg_m3": 1.225,
+    "velocity_m_s": 30.0,
+    "length_m": 1.044
+  },
+  "measurements": {
+    "cd_ahmed": {
+      "kind": "force",
+      "entity_group": "ahmed_body",
+      "quantity": "drag_coefficient",
+      "force_vector": [
+        0.0,
+        0.0,
+        -1.0
+      ],
+      "absolute_tol": 0.0001,
+      "relative_tol": 0.001
+    },
+    "cl_ahmed": {
+      "kind": "force",
+      "entity_group": "ahmed_body",
+      "quantity": "lift_coefficient",
+      "force_vector": [
+        0.0,
+        1.0,
+        0.0
+      ]
+    },
+    "drag_force_n": {
+      "kind": "force",
+      "entity_group": "ahmed_body",
+      "quantity": "drag",
+      "force_vector": [
+        0.0,
+        0.0,
+        -1.0
+      ]
+    }
+  },
+  "characteristic_length": {
+    "value": 1.044,
+    "unit": "m",
+    "origin": "Ahmed body length",
+    "confirmed": true
+  },
+  "solution": {
+    "initialization": "hybrid",
+    "coupling": "Coupled",
+    "stages": [
+      {
+        "iterations": 150,
+        "monitor": {
+          "batch_iterations": 25,
+          "window": 3,
+          "min_span_iterations": 75,
+          "consecutive": 3,
+          "absolute_tol_kg_s": 0.0001,
+          "relative_tol": 0.001,
+          "max_sample_age_s": 120,
+          "residual_limits": {
+            "continuity": 0.001,
+            "x-velocity": 0.0001,
+            "y-velocity": 0.0001,
+            "z-velocity": 0.0001,
+            "k": 0.001,
+            "epsilon": 0.001
+          }
+        }
+      }
+    ]
+  },
+  "acceptance": {
+    "mass_balance_rel_tol": 0.001
+  },
+  "resources": {
+    "max_cores": 2,
+    "max_ram_gb": 4.0,
+    "max_wall_seconds": 900,
+    "min_free_disk_gb": 2.0
+  },
+  "confirmed": true,
+  "origin": "Wave 1 SP0 live verification: Official Ahmed Body 20-deg half-model external aerodynamics"
+}

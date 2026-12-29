@@ -267,6 +267,19 @@ class BoundaryTemplate(StrictModel):
 
 class BoundarySpec(BoundaryTemplate):
     zone: Name
+    convert_from_kind: Literal["symmetry"] | None = None
+    mass_fractions: dict[Name, float] | None = None
+
+    @model_validator(mode="after")
+    def validate_boundary(self) -> Self:
+        if self.convert_from_kind and self.kind != "axis":
+            raise ValueError("only symmetry to axis is supported")
+        if self.mass_fractions is not None and (
+            not all(0 <= x <= 1 for x in self.mass_fractions.values())
+            or not math.isclose(sum(self.mass_fractions.values()), 1.)
+        ):
+            raise ValueError("invalid species fractions")
+        return self
 
 
 class BoundaryDefaultsSpec(StrictModel):
@@ -304,6 +317,12 @@ class ExecutionStage(StrictModel):
 
 
 class ExecutionSpec(StrictModel):
+    discretization: dict[Name, Literal["second-order", "second-order-upwind"]] = {}
+    coupling: Literal["SIMPLE", "Coupled"] | None = None
+    initialization: Literal["standard", "hybrid"] = "hybrid"
+    transient_order: Literal[1, 2] = 2
+    steady_pressure: dict[Name, NamedExpressionRef] = {}
+    pseudo_time_method: Literal["off"] | None = None
     stages: list[ExecutionStage] = Field(min_length=1)
     recovery: Literal["stop", "checkpoint-retry"] = "stop"
 
@@ -318,6 +337,8 @@ class ReferenceValuesSpec(StrictModel):
 
 
 class AcceptanceSpec(StrictModel):
+    relative_tolerances: dict[Name, NonNegativeFloat] = {}
+    energy_reference_w: PositiveFloat | None = None
     conservation_tolerances: dict[Name, NonNegativeFloat] = {}
     observation_tolerances: dict[Name, NonNegativeFloat] = {}
 

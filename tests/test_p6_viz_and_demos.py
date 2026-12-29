@@ -155,8 +155,9 @@ class TestP6VizAndDemos(unittest.TestCase):
             self.assertFalse(evidence["resume"]["port_check"]["pressure_farfield"]["matches"])
             proof = evidence["resume"]["farfield_roundoff"]
             self.assertLessEqual(proof["delta_kg_s"], proof["gross_ulp_kg_s"])
-        stages = data["09-transient-compressible-nozzle"]["plans"]["spec.json"]["compiled_op_types"]
-        self.assertEqual(stages.count("solve_stage"), 2)
+        stages = data["09-transient-compressible-nozzle"]["plans"]["spec.json"]["stages"]
+        self.assertEqual(len(stages), 2)
+        self.assertEqual(stages[1]["steps"], 100)
         self.assertEqual(data["01-mixing-elbow"]["route"], "solve")
         self.assertEqual(data["01-mixing-elbow"]["figure_qc"]["all_white_check"]["verdict"], Verdict.FAIL.value)
         self.assertEqual(data["01-mixing-elbow"]["figure_qc"]["colorbar_clip_check"]["verdict"], Verdict.FAIL.value)

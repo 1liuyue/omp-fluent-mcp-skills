@@ -1,134 +1,165 @@
 {
-  "schema_version": 2,
+  "schema_version": 4,
   "project_slug": "pyfluent-08-external-compressible-pbns",
   "title": "Wave 2 SP0 — NACA 0012 Transonic (M=0.80, alpha=1.25 deg, PBNS Coupled + SST + Sutherland)",
   "source": {
-    "kind": "mesh",
-    "rel_path": "inputs/geometry/naca0012_2d.msh",
-    "sha256": "0000000000000000000000000000000000000000000000000000000000000000",
+    "kind": "case",
+    "rel_path": "inputs/geometry/naca0012_2d.cas.h5",
     "dimension": 2,
     "coord_unit": "m",
-    "planar_depth": {
-      "value": 1.0,
-      "unit": "m",
-      "origin": "unit span 2D",
-      "confirmed": true
-    }
-  },
-  "physics": {
-    "time_mode": "steady",
-    "solver": "pressure-based",
-    "turbulence": "sst-k-omega",
-    "energy": true,
-    "compressible": true,
-    "operating_pressure_pa": 101325.0
+    "sha256": "0000000000000000000000000000000000000000000000000000000000000000",
+    "two_dim_space": "planar",
+    "planar_depth_m": 1.0,
+    "reference_depth_m": 1.0
   },
   "materials": {
     "air": {
-      "name": "air",
-      "density_law": "ideal-gas",
-      "molecular_weight_kg_kmol": 28.966,
-      "viscosity_law": "sutherland",
-      "sutherland": {
-        "option": "three-coefficient-method",
-        "reference_viscosity_pa_s": 1.716e-05,
-        "reference_temperature_k": 273.11,
-        "effective_temperature_k": 110.56
-      },
-      "specific_heat_j_kg_k": 1006.43,
-      "thermal_conductivity_w_m_k": 0.0242
+      "kind": "fluid",
+      "properties": {
+        "specific_heat_j_kg_k": {
+          "kind": "constant",
+          "value": 1006.43
+        },
+        "thermal_conductivity_w_m_k": {
+          "kind": "constant",
+          "value": 0.0242
+        },
+        "density": {
+          "kind": "ideal-gas",
+          "molecular_weight_kg_kmol": 28.966
+        },
+        "viscosity": {
+          "kind": "sutherland",
+          "reference_viscosity_pa_s": 1.716e-05,
+          "reference_temperature_k": 273.11,
+          "sutherland_temperature_k": 110.56
+        }
+      }
     }
   },
-  "regions": {
-    "fluid": "air"
+  "topology": {
+    "regions": {
+      "fluid": {
+        "zone": "fluid",
+        "kind": "fluid",
+        "material": "air"
+      }
+    },
+    "entity_groups": {
+      "airfoil": {
+        "pattern": "airfoil_*",
+        "zone_type": "wall"
+      }
+    }
+  },
+  "physics": {
+    "flow": {
+      "solver": "pressure-based",
+      "time_mode": "steady",
+      "compressible": true,
+      "operating_pressure_pa": 101325.0
+    },
+    "thermal": {
+      "enabled": true
+    },
+    "turbulence": "sst-k-omega"
   },
   "boundaries": {
     "farfield": {
       "kind": "pressure-far-field",
       "zone": "farfield",
-      "gauge_pressure": {
-        "value": 0.0,
-        "unit": "Pa",
-        "origin": "AGARD AR-138",
-        "confirmed": true
-      },
-      "mach_number": 0.8,
-      "angle_of_attack_deg": 1.25,
-      "temperature_k": 288.15,
-      "viscosity_ratio": 5.0,
-      "turbulence_intensity": 0.01
+      "values": {
+        "mach_number": 0.8,
+        "temperature_k": 288.15,
+        "viscosity_ratio": 5.0,
+        "turbulence_intensity": 0.01,
+        "flow_direction": [
+          0.9997620270799091,
+          0.02181488503456112
+        ],
+        "gauge_pressure_pa": 0.0
+      }
     },
     "airfoil_upper": {
       "kind": "wall",
       "zone": "airfoil_upper",
-      "heat_flux_w_m2": 0.0
+      "values": {
+        "heat_flux_w_m2": 0.0
+      }
     },
     "airfoil_lower": {
       "kind": "wall",
       "zone": "airfoil_lower",
-      "heat_flux_w_m2": 0.0
-    }
-  },
-  "entity_groups": {
-    "airfoil": {
-      "entity_type": "boundary",
-      "kind": "wall",
-      "name_pattern": "airfoil_*",
-      "require_nonempty": true
+      "values": {
+        "heat_flux_w_m2": 0.0
+      }
     }
   },
   "reference_values": {
     "area_m2": 1.0,
     "density_kg_m3": 1.225,
     "velocity_m_s": 272.235,
-    "length_m": 1.0,
-    "depth_m": 1.0
+    "length_m": 1.0
   },
-  "measurements": {
+  "execution": {
+    "stages": [
+      {
+        "iterations": 300
+      }
+    ],
+    "initialization": "hybrid",
+    "coupling": "Coupled"
+  },
+  "observations": {
     "cd_airfoil": {
-      "kind": "force",
-      "entity_group": "airfoil",
-      "quantity": "drag_coefficient",
-      "force_vector": [
+      "target": {
+        "kind": "entity_group",
+        "role": "airfoil"
+      },
+      "field": {
+        "kind": "standard",
+        "name": "drag_coefficient"
+      },
+      "reduction": "force-coefficient",
+      "direction": [
         0.999762,
-        0.021815
+        0.021815,
+        0
       ]
     },
     "cl_airfoil": {
-      "kind": "force",
-      "entity_group": "airfoil",
-      "quantity": "lift_coefficient",
-      "force_vector": [
+      "target": {
+        "kind": "entity_group",
+        "role": "airfoil"
+      },
+      "field": {
+        "kind": "standard",
+        "name": "lift_coefficient"
+      },
+      "reduction": "force-coefficient",
+      "direction": [
         -0.021815,
-        0.999762
+        0.999762,
+        0
       ]
+    }
+  },
+  "acceptance": {
+    "relative_tolerances": {
+      "mass": 0.01
+    },
+    "conservation_tolerances": {
+      "energy": 5000.0
     }
   },
   "characteristic_length": {
     "value": 1.0,
-    "unit": "m",
-    "origin": "unit chord",
-    "confirmed": true
-  },
-  "solution": {
-    "initialization": "hybrid",
-    "coupling": "Coupled",
-    "stages": [
-      {
-        "iterations": 300,
-        "monitor": null
-      }
-    ]
-  },
-  "acceptance": {
-    "mass_balance_rel_tol": 0.01,
-    "energy_balance_abs_tol_w": 5000.0
+    "unit": "m"
   },
   "resources": {
-    "max_cores": 2,
-    "max_ram_gb": 4.0,
-    "max_wall_seconds": 360,
-    "min_free_disk_gb": 1.0
+    "cores": 2,
+    "memory_gb": 4.0,
+    "wall_time_s": 360
   },
   "confirmed": true,
   "origin": "Wave 2 SP0 live transonic compressible benchmark (AGARD AR-138 NACA 0012)"

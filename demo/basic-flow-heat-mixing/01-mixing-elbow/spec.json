@@ -1,62 +1,90 @@
 {
-  "schema_version": 2,
+  "schema_version": 4,
   "project_slug": "pyfluent-01-mixing-elbow",
   "title": "PyFluent 01 — Mixing Elbow Turbulent Heat Transfer (Settings API)",
   "source": {
     "kind": "mesh",
-    "rel_path": "inputs/geometry/mixing_elbow.msh",
-    "sha256": "0000000000000000000000000000000000000000000000000000000000000000",
+    "rel_path": "inputs/geometry/mixing_elbow.msh.h5",
     "dimension": 3,
-    "coord_unit": "m"
-  },
-  "physics": {
-    "time_mode": "steady",
-    "solver": "pressure-based",
-    "turbulence": "sst-k-omega",
-    "energy": true,
-    "operating_pressure_pa": 101325.0
+    "coord_unit": "m",
+    "sha256": "0000000000000000000000000000000000000000000000000000000000000000"
   },
   "materials": {
     "water": {
-      "name": "water-liquid",
-      "density_kg_m3": 998.2,
-      "viscosity_pa_s": 0.001003,
-      "specific_heat_j_kg_k": 4182.0,
-      "thermal_conductivity_w_m_k": 0.6
+      "kind": "fluid",
+      "properties": {
+        "density_kg_m3": {
+          "kind": "constant",
+          "value": 998.2
+        },
+        "viscosity_pa_s": {
+          "kind": "constant",
+          "value": 0.001003
+        },
+        "specific_heat_j_kg_k": {
+          "kind": "constant",
+          "value": 4182.0
+        },
+        "thermal_conductivity_w_m_k": {
+          "kind": "constant",
+          "value": 0.6
+        }
+      }
     }
   },
-  "regions": {
-    "elbow-fluid": "water"
+  "topology": {
+    "regions": {
+      "elbow-fluid": {
+        "zone": "elbow-fluid",
+        "kind": "fluid",
+        "material": "water"
+      }
+    }
+  },
+  "physics": {
+    "flow": {
+      "solver": "pressure-based",
+      "time_mode": "steady",
+      "compressible": false,
+      "operating_pressure_pa": 101325.0
+    },
+    "thermal": {
+      "enabled": true
+    },
+    "turbulence": "sst-k-omega"
   },
   "boundaries": {
     "cold_inlet": {
       "kind": "velocity-inlet",
       "zone": "cold-inlet",
-      "velocity_m_s": 0.4,
-      "temperature_k": 293.15,
-      "turbulence_intensity": 0.05,
-      "viscosity_ratio": 10.0
+      "values": {
+        "velocity_m_s": 0.4,
+        "temperature_k": 293.15,
+        "turbulence_intensity": 0.05,
+        "viscosity_ratio": 10.0
+      },
+      "direction": "normal-scalar"
     },
     "hot_inlet": {
       "kind": "velocity-inlet",
       "zone": "hot-inlet",
-      "velocity_m_s": 1.2,
-      "temperature_k": 313.15,
-      "turbulence_intensity": 0.05,
-      "viscosity_ratio": 10.0
+      "values": {
+        "velocity_m_s": 1.2,
+        "temperature_k": 313.15,
+        "turbulence_intensity": 0.05,
+        "viscosity_ratio": 10.0
+      },
+      "direction": "normal-scalar"
     },
     "outlet": {
       "kind": "pressure-outlet",
       "zone": "outlet",
-      "gauge_pressure": {
-        "value": 0.0,
-        "unit": "Pa",
-        "origin": "PyFluent mixing_elbow_settings_api",
-        "confirmed": true
-      },
-      "temperature_k": 300.0,
-      "turbulence_intensity": 0.05,
-      "viscosity_ratio": 4.0
+      "values": {
+        "temperature_k": 300.0,
+        "turbulence_intensity": 0.05,
+        "viscosity_ratio": 4.0,
+        "gauge_pressure_pa": 0.0
+      }
     },
     "symmetry": {
       "kind": "symmetry",
@@ -65,54 +93,82 @@
     "wall_elbow": {
       "kind": "wall",
       "zone": "wall-elbow",
-      "heat_flux_w_m2": 0.0
+      "values": {
+        "heat_flux_w_m2": 0.0
+      }
     },
     "wall_inlet": {
       "kind": "wall",
       "zone": "wall-inlet",
-      "heat_flux_w_m2": 0.0
+      "values": {
+        "heat_flux_w_m2": 0.0
+      }
     }
   },
-  "characteristic_length": {
-    "value": 0.1016,
-    "unit": "m",
-    "origin": "PyFluent mixing_elbow 4-inch cold-inlet hydraulic diameter",
-    "confirmed": true
-  },
-  "solution": {
-    "initialization": "hybrid",
-    "coupling": "SIMPLE",
+  "execution": {
     "stages": [
       {
         "iterations": 150,
-        "monitor": {
-          "batch_iterations": 10,
-          "window": 2,
-          "min_span_iterations": 50,
-          "consecutive": 3,
-          "absolute_tol_kg_s": 1e-06,
-          "relative_tol": 0.001,
-          "max_sample_age_s": 60
+        "residual_targets": {
+          "continuity": 1e-06,
+          "energy": 1e-09
         }
       }
-    ]
+    ],
+    "initialization": "hybrid",
+    "coupling": "SIMPLE"
   },
-  "figures": [
-    "geometry_locator_sections",
-    "boundary_layer_yplus_panel"
-  ],
+  "observations": {
+    "symmetry_velocity_max_m_s": {
+      "target": {
+        "kind": "boundary",
+        "role": "symmetry"
+      },
+      "field": {
+        "kind": "standard",
+        "name": "velocity-magnitude"
+      },
+      "reduction": "max"
+    },
+    "outlet_temp_mass_avg_k": {
+      "target": {
+        "kind": "boundary",
+        "role": "outlet"
+      },
+      "field": {
+        "kind": "standard",
+        "name": "temperature"
+      },
+      "reduction": "mass-average"
+    }
+  },
   "acceptance": {
-    "mass_balance_rel_tol": 0.001,
-    "energy_balance_rel_tol": 0.005,
-    "energy_balance_abs_tol_w": 1.0,
+    "relative_tolerances": {
+      "mass": 0.001,
+      "energy": 0.005
+    },
+    "conservation_tolerances": {
+      "energy": 1.0
+    },
     "energy_reference_w": 5000.0
   },
+  "characteristic_length": {
+    "value": 0.1016,
+    "unit": "m"
+  },
   "resources": {
-    "max_cores": 2,
-    "max_ram_gb": 4.0,
-    "max_wall_seconds": 600,
-    "min_free_disk_gb": 2.0
+    "cores": 2,
+    "memory_gb": 4.0,
+    "wall_time_s": 600
   },
   "confirmed": true,
-  "origin": "Migrated from official PyFluent example mixing_elbow_settings_api"
+  "origin": "Migrated from official PyFluent example mixing_elbow_settings_api",
+  "figures": [
+    {
+      "macro": "geometry_locator_sections"
+    },
+    {
+      "macro": "boundary_layer_yplus_panel"
+    }
+  ]
 }

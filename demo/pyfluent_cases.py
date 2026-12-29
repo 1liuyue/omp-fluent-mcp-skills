@@ -182,13 +182,60 @@ MEMORY_PARAPHRASES = (
 
 
 def case_dir(case_id: str) -> Path:
+    if case_id in AERO_INPUTS:
+        return CATEGORY_ROOT.parent / AERO_CATEGORY / case_id
     if case_id not in PYFLUENT_CASES:
         raise ValueError(f"Unknown PyFluent demo case_id: {case_id!r}")
     return CATEGORY_ROOT / case_id
 
 
 def load_case_spec(case_id: str, *, spec_filename: str = "spec.json") -> dict[str, Any]:
-    return json.loads((case_dir(case_id) / spec_filename).read_text(encoding="utf-8"))
+    path = resolve_confined_path(spec_filename, [case_dir(case_id)], must_exist=True)
+    return json.loads(path.read_bytes())
+
+
+def graph_variants(case_id: str, filename: str = "spec.json"):
+    """Use only the two design points published with the official benchmark."""
+    spec = load_case_spec(case_id, spec_filename=filename)
+    if spec["source"]["sha256"] != "0" * 64:
+        raise ValueError("public input must be unbound")
+    folder = case_dir(case_id)
+    if not (folder / "study_plan.json").exists():
+        yield "default", spec
+        return
+    plan = load_case_spec(case_id, spec_filename="study_plan.json")
+    points = {p["name"]: p for p in plan["points"]}
+    reference = load_case_spec(case_id, spec_filename="reference.json")
+    for name in reference["official_benchmark"]["design_points"]:
+        variant = deepcopy(spec)
+        for key, var in plan["variables"].items():
+            value = points[name]["values"][key]
+            if not var["minimum"] <= value <= var["maximum"]:
+                raise ValueError("design point outside study bounds")
+            variant["boundaries"][var["role"]]["values"][var["field"]] = value
+        yield name, variant
+
+
+def compile_demo_graph(case_id, raw, *, source_path=None):
+    """Compile public inventory offline. Re-discover default walls from live CFF."""
+    from omp_platform.ir import compile_case_graph
+    from pyfluent_mcp_compat.fluent242.adapter import inventory
+
+    zones = inventory(dict(raw, expanded_boundaries=raw["boundaries"], topology={
+        "interfaces": {}, "periodic_pairs": {}, **raw["topology"]}))
+    if raw.get("boundary_defaults"):
+        if source_path is None:
+            walls = load_case_spec(case_id, spec_filename="wall_zones.json")["wall"]
+            if not walls or len(set(walls)) != len(walls) or set(walls) & zones.keys():
+                raise ValueError("ambiguous default wall inventory")
+        else:
+            from omp_platform.post.connectivity import zone_table
+            with h5py.File(source_path, "r") as case:
+                faces = zone_table(case["meshes/1"], "faces", ("id", "zoneType", "shadowZoneId"))
+            walls = [name for name, row in faces.items() if row["zoneType"] == 3 and not row["shadowZoneId"]]
+        for name in walls:
+            zones.setdefault(name, "wall")
+    return compile_case_graph(raw, discovered_zones=zones)
 
 
 def _block(axes, active, classify, interior, node_offset, cell_offset):
@@ -365,9 +412,12 @@ def prepare_case_project(
     slug: str | None = None,
     official_file: Path | None = None,
     prompt_text: str | None = None,
-    spec_filename: str = "spec.json",
+    spec_filename: str = "legacy_spec.json",
 ) -> Path:
-    """Create a normalized, input-registered OMP project for one of the 6 official PyFluent demos."""
+    """Prepare a legacy MCP project for compatibility checks and L2 workflows.
+
+    The v4 solve path binds registered inputs through regress_v5_demos.py.
+    """
     spec = load_case_spec(case_id, spec_filename=spec_filename)
     if variant:
         spec = _apply_variant(spec)
@@ -405,7 +455,7 @@ def prepare_case_project(
     else:
         src_name = Path(spec["source"]["rel_path"]).name
         src_path = root / f"{project_slug}-{src_name}"
-        if case_id in ("01-mixing-elbow", "03-parametric-static-mixer") and spec_filename == "spec.json":
+        if case_id in ("01-mixing-elbow", "03-parametric-static-mixer") and spec_filename == "legacy_spec.json":
             cells = _single_fluid_mesh(src_path, spec)
             registered = register_input_file(project, src_path, category="geometry", target_name=src_name)
             spec["source"]["cell_count"] = cells
@@ -726,3 +776,64 @@ def run_memory_recall_demo() -> dict[str, Any]:
         root = Path(tmp).resolve()
         with patch.dict(os.environ, OMP_FLUENT_CONFIG=str(root / "isolated-user" / "config.toml")):
             return asyncio.run(_replay_memory_async(root))
+
+
+def benchmark_values(case_id, point):
+    """Reference source, value and absolute regression bound, in observation units.
+
+    The published figures and historical comparisons supply values, not
+    universal pass thresholds. Bounds here are local regression checks and
+    never replace a graph's independent conservation tolerances.
+    """
+    live = load_case_spec(case_id, spec_filename="live_comparison.json")
+    if case_id == "01-mixing-elbow":
+        data = live["comparison"]
+        return {
+            "symmetry_velocity_max_m_s": ("official", data["symmetry_velocity_max_m_s"]["official_benchmark"], .005),
+            "outlet_temp_mass_avg_k": ("analytic", data["outlet_temp_mass_avg_k"]["analytic_adiabatic_mix_k"], .001),
+        }
+    if case_id == "03-parametric-static-mixer":
+        data = live["design_points"][point]
+        velocity = data["outlet_vel_area_avg_m_s"]["official_benchmark"]
+        return {
+            "outlet_temp_area_avg_k": ("official", data["outlet_temp_area_avg_k"]["official_benchmark"], .05),
+            "outlet_temp_mass_avg_k": ("analytic", data["outlet_temp_mass_avg_k"]["analytic_adiabatic_mix_k"], .04),
+            "outlet_vel_area_avg_m_s": ("official", velocity, .0036 * velocity),
+        }
+    if case_id == "02-conjugate-heat-transfer":
+        data = live["official_cad_l2_to_l3"]["observables"]
+        return {"avg_pressure_drop": ("archive", data["avg_pressure_drop_pa"], .5),
+                "outlet_temp": ("archive", data["outlet_temp_k"], .1),
+                "tube1_heat_duty": ("archive", data["tube1_heat_duty_w"], .01),
+                "tube2_heat_duty": ("archive", data["tube2_heat_duty_w"], .01)}
+    if case_id == "04-species-transport":
+        data = live["official_combustion_live"]["official_benchmark_comparison"]
+        return {"peak_flame_temperature_k": ("official", data["official_peak_flame_temperature_k"], 5.),
+                "outlet_mass_weighted_temperature_k": ("official", data["official_outlet_temperature_k"], 7.)}
+    if case_id == "05-catalytic-converter":
+        data = live["official_cad_l2_to_l3"]["observables"]
+        pressure = data["converter_pressure_drop_pa"]
+        return {"converter_pressure_drop": ("archive", pressure, pressure * .005),
+                "outlet_mass_flow": ("archive", data["outlet_mass_flow_kg_s"], .0001),
+                **{key: ("archive", data[key + "_m_s"], data[key + "_m_s"] * .005)
+                   for key in ("sub1_mean_speed", "sub2_mean_speed")}}
+    if case_id == "06-exhaust-system-ftm":
+        data = load_case_spec(case_id, spec_filename="reference.json")["official_benchmark"]
+        peak = data["x_038_velocity_max_m_s"]
+        return {"x_038_velocity_max_m_s": ("official", peak, .0033 * peak)}
+    if case_id == "07-ahmed-body":
+        data = live["l3_solve"]["measurements"]
+        return {"cd_ahmed": ("archive", data["cd_ahmed"], .0001),
+                "cl_ahmed": ("archive", data["cl_ahmed"], .001)}
+    if case_id == "08-external-compressible-flow":
+        data = live["pbns_sst_sutherland"]
+        return {key: ("archive", data[key], .001 * data[key]) for key in ("cd_airfoil", "cl_airfoil")}
+    if case_id == "09-transient-compressible-nozzle":
+        import csv
+
+        with (case_dir(case_id) / "coupled/time-history.csv").open(encoding="utf-8") as stream:
+            final = list(csv.DictReader(stream))[-1]
+        return {"throat_p": ("archive", float(final["throat_pa"]), 1.),
+                "outlet_p": ("analytic", float(final["command_pa"]), 1e-6),
+                "outlet_mdot": ("archive", float(final["outlet_kg_s"]), .0001)}
+    raise ValueError("missing benchmark")

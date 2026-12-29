@@ -1,0 +1,25 @@
+{
+  "wall": [
+    "interface-1-fluid-high-tet-non-overlapping",
+    "interface-1-fluid-low-tet-non-overlapping",
+    "interface-1-high-sweep-non-overlapping",
+    "interface-1-low-sweep-non-overlapping",
+    "interface-1-solid-tet-1-non-overlapping",
+    "interface-1-solid-tet-3-non-overlapping",
+    "interface-2-fluid-high-tet-non-overlapping",
+    "interface-2-fluid-low-tet-non-overlapping",
+    "interface-2-high-sweep-non-overlapping",
+    "interface-2-low-sweep-non-overlapping",
+    "interface-3-fluid-high-tet-non-overlapping",
+    "interface-3-fluid-low-tet-non-overlapping",
+    "interface-3-high-sweep-non-overlapping",
+    "interface-3-low-sweep-non-overlapping",
+    "interface-3-solid-sweep-non-overlapping",
+    "interface-4-fluid-high-tet-non-overlapping",
+    "interface-4-fluid-low-tet-non-overlapping",
+    "interface-4-high-sweep-non-overlapping",
+    "interface-4-low-sweep-non-overlapping",
+    "wall-solid-tube-1",
+    "wall-solid-tube-2"
+  ]
+}

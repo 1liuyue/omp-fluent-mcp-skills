@@ -1,0 +1,109 @@
+{
+  "schema_version": 2,
+  "project_slug": "pyfluent-03-parametric-static-mixer",
+  "title": "PyFluent 03 — Parametric Static Mixer Study Workflow",
+  "source": {
+    "kind": "mesh",
+    "rel_path": "inputs/geometry/static_mixer.msh",
+    "sha256": "0000000000000000000000000000000000000000000000000000000000000000",
+    "dimension": 3,
+    "coord_unit": "m"
+  },
+  "physics": {
+    "time_mode": "steady",
+    "solver": "pressure-based",
+    "turbulence": "sst-k-omega",
+    "energy": true,
+    "operating_pressure_pa": 101325.0
+  },
+  "materials": {
+    "air": {
+      "name": "air",
+      "density_kg_m3": 1.225,
+      "viscosity_pa_s": 1.7894e-05,
+      "specific_heat_j_kg_k": 1006.43,
+      "thermal_conductivity_w_m_k": 0.0242
+    }
+  },
+  "regions": {
+    "fluid": "air"
+  },
+  "boundaries": {
+    "inlet1": {
+      "kind": "velocity-inlet",
+      "zone": "inlet1",
+      "velocity_m_s": 0.5,
+      "temperature_k": 300.0,
+      "turbulence_intensity": 0.05,
+      "viscosity_ratio": 10.0
+    },
+    "inlet2": {
+      "kind": "velocity-inlet",
+      "zone": "inlet2",
+      "velocity_m_s": 1.0,
+      "temperature_k": 350.0,
+      "turbulence_intensity": 0.05,
+      "viscosity_ratio": 10.0
+    },
+    "outlet": {
+      "kind": "pressure-outlet",
+      "zone": "outlet",
+      "gauge_pressure": {
+        "value": 0.0,
+        "unit": "Pa",
+        "origin": "PyFluent parametric_static_mixer_1",
+        "confirmed": true
+      },
+      "temperature_k": 325.0,
+      "turbulence_intensity": 0.05,
+      "viscosity_ratio": 10.0
+    },
+    "wall": {
+      "kind": "wall",
+      "zone": "wall",
+      "heat_flux_w_m2": 0.0
+    }
+  },
+  "characteristic_length": {
+    "value": 0.002,
+    "unit": "m",
+    "origin": "PyFluent Static_Mixer_main.cas.h5 inlet pipe diameter (~2 mm)",
+    "confirmed": true
+  },
+  "solution": {
+    "initialization": "hybrid",
+    "coupling": "SIMPLE",
+    "stages": [
+      {
+        "iterations": 200,
+        "monitor": {
+          "batch_iterations": 10,
+          "window": 2,
+          "min_span_iterations": 50,
+          "consecutive": 3,
+          "absolute_tol_kg_s": 1e-06,
+          "relative_tol": 0.001,
+          "max_sample_age_s": 60
+        }
+      }
+    ]
+  },
+  "figures": [
+    "geometry_locator_sections",
+    "boundary_layer_yplus_panel"
+  ],
+  "acceptance": {
+    "mass_balance_rel_tol": 0.001,
+    "energy_balance_rel_tol": 0.005,
+    "energy_balance_abs_tol_w": 0.5,
+    "energy_reference_w": 1000.0
+  },
+  "resources": {
+    "max_cores": 2,
+    "max_ram_gb": 4.0,
+    "max_wall_seconds": 300,
+    "min_free_disk_gb": 2.0
+  },
+  "confirmed": true,
+  "origin": "Migrated from official PyFluent example parametric_static_mixer_1"
+}

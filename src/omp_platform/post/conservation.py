@@ -2,7 +2,7 @@
 
 Evidence is keyed by clause. Each row has fluxes (role -> rate), optional
 sources (source name -> integrated rate), storage and mesh_flux (ALE correction).
-Rates are for the reference depth. Tolerances are absolute in physical SI units.
+Rates are for the reference depth. Absolute tolerances use physical SI units. Relative limits are additional constraints.
 Interface rows are keyed by contact role with two signed rates, a and b.
 Species, element and interphase rows are keyed by constituent or transfer pair.
 """
@@ -67,12 +67,35 @@ def _residuals(name, evidence, spec):
             raise ValueError("missing_transfer")
         return {f"{a}:{b}": math.fsum(_terms(evidence[f"{a}:{b}"], {a, b})) for a, b in pairs}
     if name in ("species-mass", "element-balance"):
+        chemistry = spec["physics"]["species"]
+        expected = (set(chemistry.get("components", [])) if name == "species-mass" else
+                    {atom for row in chemistry.get("element_mass_fractions", {}).values() for atom in row})
+        if expected and evidence.keys() != expected:
+            raise ValueError("missing_constituent")
         return {k: _balance(name, v, spec) for k, v in evidence.items()}
     if name == "radiative-heat-balance":
         if set(evidence) != {"fluxes", "sources"}:
             raise ValueError("incomplete_radiation")
         return {name: math.fsum(_terms(evidence["fluxes"]) + _terms(evidence["sources"]))}
     return {name: _balance(name, evidence, spec)}
+
+
+def _reference(name, key, evidence, spec):
+    if name == "interface-heat-balance":
+        return max(map(abs, _terms(evidence[key])))
+    row = evidence[key] if name in ("species-mass", "element-balance") else evidence
+    rates = _terms(row["fluxes"])
+    if name.startswith("energy"):
+        configured = spec["acceptance"].get("energy_reference_w")
+        if configured is not None:
+            return _number(configured)
+        if spec["physics"]["species"]["reactions"] != "off":
+            return math.fsum(map(abs, rates)) / 2
+        raise ValueError("missing_energy_reference")
+    if any(b["kind"] == "pressure-far-field" for b in spec["expanded_boundaries"].values()):
+        ref = spec["reference_values"]
+        return math.prod(_number(ref[k]) for k in ("density_kg_m3", "velocity_m_s", "area_m2"))
+    return math.fsum(v for v in rates if v > 0)
 
 
 def audit_v4_conservation(compiled_snapshot: dict, observed_balances: dict) -> dict:
@@ -91,11 +114,24 @@ def audit_v4_conservation(compiled_snapshot: dict, observed_balances: dict) -> d
             residuals = {k: _number(v * _number(scale)) for k, v in raw.items()}
             worst = max(map(abs, residuals.values()))
             checks[name] = dict(residuals=residuals, absolute_error=worst)
-            if name not in tolerances:
+            relative = spec["acceptance"].get("relative_tolerances", {})
+            if name not in tolerances and name not in relative:
                 checks[name].update(verdict=Verdict.UNKNOWN.value, reason="missing_tolerance")
                 continue
-            tol = _number(tolerances[name])
-            checks[name].update(tolerance=tol, verdict=(MECHANICAL_MAX_VERDICT if worst <= tol else Verdict.FAIL).value)
+            passed = True
+            if name in tolerances:
+                tol = _number(tolerances[name])
+                checks[name].update(tolerance=tol)
+                passed = worst <= tol
+            if name in relative:
+                references = {k: _number(_reference(name, k, evidence, spec)) for k in raw}
+                if min(references.values()) <= 0:
+                    raise ValueError("missing_positive_reference")
+                error = max(_number(abs(v) / references[k]) for k, v in raw.items())
+                limit = _number(relative[name])
+                checks[name].update(relative_error=error, relative_tolerance=limit, references=references)
+                passed = passed and error <= limit
+            checks[name]["verdict"] = (MECHANICAL_MAX_VERDICT if passed else Verdict.FAIL).value
         except (KeyError, TypeError, ValueError, ArithmeticError):
             checks[name] = dict(verdict=Verdict.UNKNOWN.value, reason="missing_or_invalid_evidence_or_tolerance")
     verdicts = {row["verdict"] for row in checks.values()}

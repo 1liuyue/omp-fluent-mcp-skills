@@ -1,0 +1,25 @@
+{
+  "wall": [
+    "honeycomb-solid1-recessed_cushioningmat-solid1",
+    "honeycomb-solid1-siderings-72-solid1",
+    "honeycomb-solid1-siderings-73-solid1",
+    "honeycomb_af0-solid1-recessed_cushioningmat_af0-solid1",
+    "honeycomb_af0-solid1-siderings-solid1",
+    "honeycomb_af0-solid1-siderings_af0-solid1",
+    "pipe_connetions_cc-71-solid1",
+    "pipe_connetions_cc-solid1",
+    "quadribbed_body_bottom_af0-solid",
+    "quadribbed_body_bottom_af0-solid:1:6275",
+    "quadribbed_body_bottom_af0-solid:1:6276",
+    "quadribbed_body_top_af1-solid",
+    "quadribbed_body_top_af1-solid:1:6273",
+    "quadribbed_body_top_af1-solid:1:6274",
+    "sensing_element-65-solid",
+    "sensor_innertube-67-solid",
+    "sensor_protectiontube-66-solid1",
+    "siderings-72-solid1",
+    "siderings-73-solid1",
+    "siderings-solid1",
+    "siderings_af0-solid1"
+  ]
+}

@@ -1,73 +1,92 @@
 {
-  "schema_version": 2,
+  "schema_version": 4,
   "project_slug": "pyfluent-09-nozzle-coupled-reference",
   "title": "稳态喷管建场与正弦背压传播",
   "source": {
     "kind": "case",
     "rel_path": "inputs/geometry/volume.cas.h5",
-    "sha256": "77004b45cc600f3d06468a82253afe7875dbe1a690605587d9e27d5b667857ee",
     "dimension": 3,
     "coord_unit": "m",
-    "cell_count": 16088
-  },
-  "physics": {
-    "time_mode": "steady",
-    "solver": "pressure-based",
-    "turbulence": "sst-k-omega",
-    "energy": true,
-    "compressible": true,
-    "operating_pressure_pa": 0.0,
-    "viscous_heating": true
+    "sha256": "0000000000000000000000000000000000000000000000000000000000000000"
   },
   "materials": {
     "air": {
-      "name": "air",
-      "density_law": "ideal-gas",
-      "molecular_weight_kg_kmol": 28.966,
-      "viscosity_pa_s": 1.7894e-05,
-      "specific_heat_j_kg_k": 1006.43,
-      "thermal_conductivity_w_m_k": 0.0242
+      "kind": "fluid",
+      "properties": {
+        "viscosity_pa_s": {
+          "kind": "constant",
+          "value": 1.7894e-05
+        },
+        "specific_heat_j_kg_k": {
+          "kind": "constant",
+          "value": 1006.43
+        },
+        "thermal_conductivity_w_m_k": {
+          "kind": "constant",
+          "value": 0.0242
+        },
+        "density": {
+          "kind": "ideal-gas",
+          "molecular_weight_kg_kmol": 28.966
+        }
+      }
     }
   },
-  "regions": {
-    "solid": "air"
+  "topology": {
+    "regions": {
+      "solid": {
+        "zone": "solid",
+        "kind": "fluid",
+        "material": "air"
+      }
+    }
+  },
+  "physics": {
+    "flow": {
+      "solver": "pressure-based",
+      "time_mode": "transient",
+      "compressible": true,
+      "operating_pressure_pa": 0.0
+    },
+    "thermal": {
+      "enabled": true,
+      "viscous_heating": true
+    },
+    "turbulence": "sst-k-omega"
   },
   "boundaries": {
     "inlet": {
       "kind": "pressure-inlet",
       "zone": "inlet",
-      "total_pressure": {
-        "value": 91192.5,
-        "unit": "Pa",
-        "confirmed": true,
-        "origin": "PyFluent"
-      },
-      "supersonic_initial_gauge_pressure": {
-        "value": 74666.3925,
-        "unit": "Pa",
-        "confirmed": true,
-        "origin": "PyFluent"
-      },
-      "temperature_k": 300.0,
-      "turbulence_intensity": 0.015,
-      "viscosity_ratio": 10.0
+      "values": {
+        "supersonic_initial_gauge_pressure": 74666.3925,
+        "temperature_k": 300.0,
+        "turbulence_intensity": 0.015,
+        "viscosity_ratio": 10.0,
+        "total_pressure_pa": 91192.5
+      }
     },
     "outlet": {
       "kind": "pressure-outlet",
       "zone": "outlet",
-      "gauge_pressure": {
-        "type": "expression",
-        "expression": "steadybackpressure",
-        "unit": "Pa"
-      },
-      "temperature_k": 300.0,
-      "turbulence_intensity": 0.015,
-      "viscosity_ratio": 10.0
+      "values": {
+        "temperature_k": 300.0,
+        "turbulence_intensity": 0.015,
+        "viscosity_ratio": 10.0,
+        "gauge_pressure_pa": {
+          "kind": "sinusoidal",
+          "offset": 74676.525,
+          "amplitude": 12159.0,
+          "frequency_hz": 350.1408748021698
+        }
+      }
     },
     "wall": {
       "kind": "wall",
       "zone": "walls",
-      "heat_flux_w_m2": 0.0
+      "values": {
+        "heat_flux_w_m2": 0.0
+      }
     },
     "symmetry": {
       "kind": "symmetry",
@@ -76,93 +95,123 @@
     "throat_wall": {
       "kind": "wall",
       "zone": "solid:1",
-      "heat_flux_w_m2": 0.0
+      "values": {
+        "heat_flux_w_m2": 0.0
+      }
     }
   },
-  "solution": {
-    "initialization": "hybrid",
+  "named_expressions": {
+    "steadybackpressure": {
+      "expression": "74666.3925 [Pa]",
+      "unit": "Pa"
+    }
+  },
+  "execution": {
     "stages": [
       {
-        "time_mode": "steady",
         "iterations": 1600,
-        "monitor": {
-          "batch_iterations": 25
+        "residual_targets": {
+          "continuity": 5e-05,
+          "energy": 1e-06,
+          "x-velocity": 0.001,
+          "y-velocity": 0.001,
+          "z-velocity": 0.001,
+          "k": 0.001,
+          "omega": 0.001
         }
       },
       {
-        "time_mode": "transient",
-        "transient_formulation": "first-order-implicit",
-        "inherit_solution": true,
+        "iterations": 100,
+        "steps": 100,
         "time_step_s": 2.85596e-05,
-        "num_time_steps": 100,
-        "max_iter_per_step": 100,
-        "batch_time_steps": 1,
-        "monitor": null,
-        "boundary_updates": {
-          "outlet": {
-            "gauge_pressure": {
-              "type": "sinusoidal",
-              "mean": 74676.525,
-              "amplitude": 12159.0,
-              "frequency_hz": 350.1408748021698,
-              "unit": "Pa"
-            }
-          }
+        "residual_targets": {
+          "continuity": 5e-05,
+          "energy": 1e-06,
+          "x-velocity": 0.001,
+          "y-velocity": 0.001,
+          "z-velocity": 0.001,
+          "k": 0.001,
+          "omega": 0.001
         }
       }
     ],
+    "initialization": "hybrid",
     "coupling": "Coupled",
-    "pseudo_time_method": "off",
-    "residual_criteria": {
-      "continuity": 5e-05,
-      "energy": 1e-06
-    }
+    "transient_order": 1,
+    "steady_pressure": {
+      "outlet": {
+        "kind": "expression",
+        "name": "steadybackpressure"
+      }
+    },
+    "pseudo_time_method": "off"
   },
-  "measurements": {
+  "observations": {
     "throat_p": {
-      "kind": "surface",
-      "plane": {
-        "axis": "x",
-        "position_m": 0.15
+      "target": {
+        "kind": "plane",
+        "origin_m": [
+          0.15,
+          0,
+          0
+        ],
+        "normal": [
+          1,
+          0,
+          0
+        ]
       },
-      "field": "pressure_pa",
-      "reduction": "area_average"
+      "field": {
+        "kind": "standard",
+        "name": "pressure"
+      },
+      "reduction": "area-average",
+      "temporal": "time-series"
     },
     "outlet_p": {
-      "kind": "surface",
-      "role": "outlet",
-      "field": "pressure_pa",
-      "reduction": "area_average"
+      "target": {
+        "kind": "boundary",
+        "role": "outlet"
+      },
+      "field": {
+        "kind": "standard",
+        "name": "pressure"
+      },
+      "reduction": "area-average",
+      "temporal": "time-series"
     },
     "outlet_mdot": {
-      "kind": "surface",
-      "role": "outlet",
-      "field": "mass_flow_kg_s",
-      "reduction": "integral"
+      "target": {
+        "kind": "boundary",
+        "role": "outlet"
+      },
+      "field": {
+        "kind": "standard",
+        "name": "mass_flow_kg_s"
+      },
+      "reduction": "flux",
+      "temporal": "time-series"
+    }
+  },
+  "acceptance": {
+    "relative_tolerances": {
+      "mass": 0.005,
+      "mass-storage": 0.005
+    },
+    "conservation_tolerances": {
+      "energy": 10.0,
+      "energy-storage": 10.0
     }
   },
   "characteristic_length": {
     "value": 0.2,
-    "unit": "m",
-    "confirmed": true,
-    "origin": "PyFluent"
-  },
-  "acceptance": {
-    "mass_balance_rel_tol": 0.005,
-    "energy_balance_abs_tol_w": 10.0
+    "unit": "m"
   },
   "resources": {
-    "max_cores": 2,
-    "max_ram_gb": 16.0,
-    "max_wall_seconds": 10800,
-    "min_free_disk_gb": 8.0
+    "cores": 2,
+    "memory_gb": 16.0,
+    "wall_time_s": 10800
   },
   "confirmed": true,
-  "origin": "PyFluent transient_compressible_nozzle_workflow.py, fixed mesh, SST and 300 K reference conditions",
-  "named_expressions": {
-    "steadybackpressure": {
-      "definition": "74666.3925 [Pa]",
-      "unit": "Pa"
-    }
-  }
+  "origin": "PyFluent transient_compressible_nozzle_workflow.py, fixed mesh, SST and 300 K reference conditions"
 }

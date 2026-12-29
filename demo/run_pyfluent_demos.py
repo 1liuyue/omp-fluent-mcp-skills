@@ -31,6 +31,8 @@ from demo.pyfluent_cases import (
     OFFLINE_RUN_ROOT,
     PYFLUENT_CASES,
     case_dir,
+    graph_variants,
+    compile_demo_graph,
     download_official_input,
     prepare_case_project,
     prepare_live_run,
@@ -226,7 +228,14 @@ def _offline_plans(case_id: str) -> dict[str, Any]:
     folder = ROOT / "demo" / AERO_CATEGORY / case_id
     plans = {}
     for name in AERO_INPUTS[case_id]:
-        spec, physical = normalize_project(json.loads((folder / name).read_bytes()))
+        raw = json.loads((folder / name).read_bytes())
+        if raw["schema_version"] == 4:
+            graph = compile_demo_graph(case_id, raw)
+            plans[name] = {**{k: graph[k] for k in ("physical_projection_version", "physical_sha256",
+                                                     "binding_sha256")}, "compiled_op_types": graph["plan"],
+                           "stages": graph["spec"]["execution"]["stages"]}
+            continue
+        spec, physical = normalize_project(raw)
         patch = {"build_mesh" if spec["source"]["kind"] in ("cad", "step") else "solve_spec": True}
         plan = compile_transaction_plan(spec, patch, registered_source=spec["source"]["rel_path"])
         if not plan.ops:
@@ -238,7 +247,7 @@ def _offline_plans(case_id: str) -> dict[str, Any]:
 
 
 def run_all_offline() -> dict[str, Any]:
-    """Run the six basic workflows and compile the three aerodynamic demos without Fluent."""
+    """Compile all public v4 graphs alongside the original offline MCP and asset checks."""
     OFFLINE_RUN_ROOT.mkdir(parents=True, exist_ok=True)
     results: dict[str, Any] = {}
     mem = MemoryStore(ROOT / "memory")
@@ -408,6 +417,10 @@ def run_all_offline() -> dict[str, Any]:
         }
 
     results.update({case_id: _offline_plans(case_id) for case_id in AERO_INPUTS})
+    for case_id, result in results.items():
+        result["case_graphs"] = {
+            name: compile_demo_graph(case_id, raw) for name, raw in graph_variants(case_id)
+        }
     summary_path = OFFLINE_RUN_ROOT / "offline_summary.json"
     summary_path.write_text(json.dumps(results, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
     return {
@@ -435,7 +448,7 @@ def main(argv: list[str] | None = None) -> int:
         "--stage",
         choices=("solve", "mesh"),
         default="solve",
-        help="With --prepare, select 'mesh' for L2 CAD meshing (mesh_spec.json on 02/05) or 'solve' (default spec.json).",
+        help="With --prepare, select 'mesh' for L2 CAD meshing (mesh_spec.json on 02/05) or 'solve' (legacy MCP project).",
     )
     args = parser.parse_args(argv)
 
@@ -446,8 +459,8 @@ def main(argv: list[str] | None = None) -> int:
                 "category": m.category,
                 "title": m.title,
                 "upstream_slug": m.upstream_slug,
-                "spec_version": m.spec_version,
-                "expected_route": m.expected_route,
+                "spec_version": 4,
+                "expected_route": "case_graph",
                 "has_mesh_spec": m.has_mesh_spec,
                 "official_url": m.official_url,
             }
@@ -477,7 +490,7 @@ def main(argv: list[str] | None = None) -> int:
         prepared = []
         for cid in targets:
             meta = PYFLUENT_CASES[cid]
-            spec_filename = "mesh_spec.json" if (args.stage == "mesh" and meta.has_mesh_spec) else "spec.json"
+            spec_filename = "mesh_spec.json" if (args.stage == "mesh" and meta.has_mesh_spec) else "legacy_spec.json"
             cache_dir = DOWNLOAD_CACHE_ROOT / cid
             official_file = None
             for cand_name in (meta.download_filename_windows, meta.download_filename_other):

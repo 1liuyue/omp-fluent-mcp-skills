@@ -59,7 +59,7 @@ class LiveDemoReplay(unittest.TestCase):
         from omp_platform.post.solve_evidence import conservation_metrics
         from omp_platform.tx.case_spec_ir import compile_transaction_plan
 
-        path = replay_live.INDEX.parent / "aero-compressible-transient/08-external-compressible-flow/spec.json"
+        path = replay_live.INDEX.parent / "aero-compressible-transient/08-external-compressible-flow/legacy_spec.json"
         raw = json.loads(path.read_bytes())
         raw["solution"]["stages"][0]["monitor"] = {"observables": {
             "temperature": dict(role="farfield", field="temperature_k", absolute_tol=.01, relative_tol=0.)}}
@@ -87,7 +87,7 @@ class LiveDemoReplay(unittest.TestCase):
                 self.assertEqual(sample["metrics"], metrics)
 
     def test_turbulence_relaxation_is_scoped_to_the_active_equations(self):
-        path = replay_live.INDEX.parent / "aero-compressible-transient/08-external-compressible-flow/spec.json"
+        path = replay_live.INDEX.parent / "aero-compressible-transient/08-external-compressible-flow/legacy_spec.json"
         raw = json.loads(path.read_bytes())
         stage = raw["solution"]["stages"][0]
         stage.update(monitor={}, relaxation={"k": .4})
@@ -106,7 +106,7 @@ class LiveDemoReplay(unittest.TestCase):
         raw["solution"]["coupling"] = "SIMPLE"
         with self.assertRaisesRegex(ValueError, "active monitored"):
             normalize_project(raw)
-        raw = json.loads((replay_live.INDEX.parent / "aero-compressible-transient/07-ahmed-body/spec.json").read_bytes())
+        raw = json.loads((replay_live.INDEX.parent / "aero-compressible-transient/07-ahmed-body/legacy_spec.json").read_bytes())
         raw["solution"]["pseudo_time_method"] = "off"
         for key in ("density", "temperature", "omega"):
             raw["solution"]["stages"][0]["relaxation"] = {key: .5}
@@ -139,7 +139,7 @@ class LiveDemoReplay(unittest.TestCase):
             apply_stage(session, args, guard=RecordingControl())
 
     def test_regional_relaxation_respects_model_and_coupling(self):
-        path = replay_live.INDEX.parent / "basic-flow-heat-mixing/05-catalytic-converter/spec.json"
+        path = replay_live.INDEX.parent / "basic-flow-heat-mixing/05-catalytic-converter/legacy_spec.json"
         raw = json.loads(path.read_bytes())
         solution = raw["solution"]
         stage = solution["stages"][0]
@@ -159,7 +159,7 @@ class LiveDemoReplay(unittest.TestCase):
 
     def test_regional_resume_verifies_pair_and_omits_reinitialization(self):
         from omp_platform.tx.case_spec_ir import compile_transaction_plan
-        path = replay_live.INDEX.parent / "basic-flow-heat-mixing/05-catalytic-converter/spec.json"
+        path = replay_live.INDEX.parent / "basic-flow-heat-mixing/05-catalytic-converter/legacy_spec.json"
         raw = json.loads(path.read_bytes())
         raw["solution"]["initialization"] = "resume"
         with self.assertRaises(ValueError):
@@ -248,7 +248,7 @@ class LiveDemoReplay(unittest.TestCase):
         self.assertEqual(replay_live.aggregate(["UNKNOWN", "FAIL"]), "FAIL")
 
     def test_selected_force_must_be_finite_and_stable(self):
-        path = replay_live.INDEX.parent / "aero-compressible-transient/07-ahmed-body/spec.json"
+        path = replay_live.INDEX.parent / "aero-compressible-transient/07-ahmed-body/legacy_spec.json"
         raw = json.loads(path.read_bytes())
         monitor = raw["solution"]["stages"][0]["monitor"]
         for invalid in (["absent"], ["cd_ahmed", "cd_ahmed"], ["cl_ahmed"]):
@@ -285,7 +285,7 @@ class DemoReplay(unittest.TestCase):
         baseline = json.loads((tests_dir / "demo_physical_sha256.json").read_bytes())
         for name, expected in baseline.items():
             with self.subTest(spec=name):
-                raw = json.loads((tests_dir.parent / "demo" / name).read_bytes())
+                raw = json.loads((tests_dir.parent / "demo" / name.replace("/spec.json", "/legacy_spec.json")).read_bytes())
                 spec, physical = normalize_project(raw)
                 self.assertEqual(_digest(physical_intent(spec, projection_version=1)), expected["physical_sha256"])
                 self.assertEqual(_digest(physical), expected.get("physical_v2_sha256", expected["physical_sha256"]))

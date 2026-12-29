@@ -120,7 +120,7 @@ class TransientVerification(unittest.TestCase):
         self.assertEqual(_checkpoint_batches(11, 5), {1, 2})
 
     def test_official_pressure_and_frozen_surfaces(self):
-        raw = json.loads((NOZZLE / "spec.json").read_bytes())
+        raw = json.loads((NOZZLE / "legacy_spec.json").read_bytes())
         spec, _ = normalize_project(raw)
         cad, _ = normalize_project(json.loads((NOZZLE / "mesh_spec.json").read_bytes()))
         mesh = compile_transaction_plan(cad, {"build_mesh": True}, registered_source=cad["source"]["rel_path"])

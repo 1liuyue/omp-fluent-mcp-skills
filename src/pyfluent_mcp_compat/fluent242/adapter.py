@@ -5,6 +5,7 @@ from copy import deepcopy
 from dataclasses import dataclass
 import json
 import math
+import re
 from pathlib import Path
 from tempfile import mkdtemp
 from types import MappingProxyType
@@ -20,6 +21,32 @@ from omp_platform.verdicts import MECHANICAL_MAX_VERDICT
 
 from .api_tree import current_tree, validate_ops
 from .tier2_apply import apply_tier2_with_guards, verify_tier2_cold_reload
+
+
+def periodic_modes(threads):
+    """Read SP0's persisted periodic type on both sides of pre-existing pairs."""
+    modes = {}
+    for text in threads:
+        for block in re.split(r"(?m)^\s*\(39\s+", text)[1:]:
+            match = re.match(r'\((\d+)\s+periodic\s+("[^"\r\n]+"|[^\s()"]+)\s+1\)', block)
+            if not match:
+                continue
+            key = int(match[1])
+            flags = re.findall(r"\(angular\?\s+\.\s+(#[tf])\)", block)
+            if key in modes or len(flags) != 1:
+                raise ValueError("ambiguous_periodic_mode")
+            modes[key] = (match[2].strip('"'), "rotational" if flags[0] == "#t" else "translational")
+    return modes
+
+
+def empty_nci_walls(faces):
+    """SP0 lists non-overlapping walls even for fully covered interface sides.
+
+    A real uncovered patch has its own CFF face zone. Preserve every such
+    zone, including those with only a single face.
+    """
+    return {name + "-non-overlapping" for name, row in faces.items()
+            if row["zoneType"] == 24} - faces.keys()
 
 
 def inventory(spec):
@@ -164,7 +191,8 @@ class Fluent242Adapter:
                 raise BindingError("missing_execution")
             stages = spec["execution"]["stages"]
             for index, stage in enumerate(stages, 1):
-                transient = spec["physics"]["flow"]["time_mode"] == "transient"
+                transient = spec["physics"]["flow"]["time_mode"] == "transient" and not (
+                    index == 1 and spec["execution"]["steady_pressure"])
                 if any((key in stage) != transient for key in ("steps", "time_step_s")):
                     raise BindingError("invalid_stage")
                 ops.append(PatchOp("solve_stage", index, {"stage": stage}))
@@ -218,7 +246,7 @@ class Fluent242Adapter:
         source = self.spec["source"]
         self.receipt = self.driver.load_graph(self.spec, self.paths, check)
         if self.receipt["zones"] != inventory(self.spec):
-            raise ValueError("zone_inventory_mismatch")
+            raise ValueError(f"zone_inventory_mismatch:{self.receipt['zones'].items() ^ inventory(self.spec).items()}")
         factor = {"m": 1., "mm": .001, "in": .0254}[source["coord_unit"]]
         for key in ("bbox_raw", "bbox_m"):
             lo, hi = self.receipt[key]
@@ -238,6 +266,14 @@ class Fluent242Adapter:
         driver = self.driver
         spec = self.spec
         settings = driver.settings_for(spec)
+        if spec["execution"]["steady_pressure"]:
+            if spec["native_settings_ops"] or spec["source"]["kind"] == "case_data":
+                raise ValueError("unsupported_staged_transition")
+            initial = deepcopy(spec)
+            initial["physics"]["flow"]["time_mode"] = "steady"
+            for role, ref in spec["execution"]["steady_pressure"].items():
+                initial["expanded_boundaries"][role]["values"]["gauge_pressure_pa"] = ref
+            settings = driver.settings_for(initial)
         if spec["native_settings_ops"]:
             evidence = apply_tier2_with_guards(_TierChannel(driver), settings, spec["native_settings_ops"], self.tree,
                                                store=self.store)
@@ -245,13 +281,22 @@ class Fluent242Adapter:
             driver.apply_tier1(settings)
             evidence = dict(tier1_readback=_verify(driver, settings))
         if spec["source"]["kind"] != "case_data":
-            initialized = self.backend.initialize(method="hybrid", check=control)
+            initialized = self.backend.initialize(method=spec["execution"]["initialization"], check=control)
             if initialized.get("initialized") is not True:
                 raise ValueError("initialization_failed")
         stages = []
         for index, stage in enumerate(spec["execution"]["stages"]):
             control.configure(index)
+            if index == 1 and spec["execution"]["steady_pressure"]:
+                settings = driver.settings_for(spec)
+                driver.apply_tier1(settings)
+                evidence["transient_readback"] = _verify(driver, settings)
             stages.append(driver.advance(stage, control))
+        for stage in stages:
+            for sample in stage.get("samples", []):
+                sample["audit"] = audit_v4_conservation(self.graph, sample["balances"])
+                if sample["audit"]["overall_verdict"] != MECHANICAL_MAX_VERDICT.value:
+                    raise ValueError("transient_balance_failed:" + str(sample))
         directory = control.final_directory()
         control()
         cas, dat = self.backend.save_case_data(directory)
@@ -278,9 +323,17 @@ class Fluent242Adapter:
 
 def _verify(driver, settings):
     actual = {k: driver.read(k) for k in settings}
+    if isinstance(driver, _Native):
+        components = driver.spec["physics"]["species"]["components"]
+        if components:
+            from ..backends.shared_physics import _mixture_species_names
+            setup = driver.session.settings.setup
+            mixture = setup.materials.mixture[setup.models.species.model.material.get_state()]
+            if _mixture_species_names(mixture) != components:
+                raise ValueError("mixture_species_order_mismatch")
     from .tier2_apply import _same
     if not _same(settings, actual):
-        raise ValueError("tier1_readback_mismatch")
+        raise ValueError("tier1_readback_mismatch:" + ",".join(k for k in settings if not _same(settings[k], actual[k])))
     return actual
 
 
@@ -311,6 +364,7 @@ class _Native:
 
         self.spec, self.paths, self.check = spec, paths, check
         self.series = {}
+        self.planes = {}
         src = spec["source"]
         path = paths[src["rel_path"]]
         dimension = src["dimension"]
@@ -336,8 +390,23 @@ class _Native:
             scale = {"mm": .001, "in": .0254}[src["coord_unit"]]
             self.session.settings.mesh.scale(**{a + "_scale": scale for a in "xyz"[:dimension]})
         scaled = bounds("after")
+        for bc in spec["expanded_boundaries"].values():
+            if bc.get("convert_from_kind") == "symmetry":
+                group = self.session.settings.setup.boundary_conditions
+                zone = bc["zone"]
+                if zone not in group.symmetry.get_object_names():
+                    raise ValueError("expected_symmetry")
+                prior = set(group.axis.get_object_names())
+                check()
+                group.set_zone_type(zone_list=[zone], new_type="axis")
+                added, = set(group.axis.get_object_names()) - prior
+                if added != zone:
+                    check()
+                    group.axis[added].rename(zone)
         top = spec["topology"]
         self.contacts = {}
+        self.empty_walls = set()
+        self.periodic = {}
         if top["interfaces"] or top["periodic_pairs"] or len(top["regions"]) > 1:
             if top["mesh_interfaces_mode"] == "explicit" and src["kind"] == "mesh":
                 for role, face in top["interfaces"].items():
@@ -348,7 +417,8 @@ class _Native:
                     self.session.settings.setup.mesh_interfaces.create_manually(
                         name=role, zone_list_1=[a], zone_list_2=[b])
             self.check_topology("loaded")
-        return dict(bbox_raw=raw, bbox_m=scaled, zones=self.zones(), contacts=self.contacts)
+        return dict(bbox_raw=raw, bbox_m=scaled, zones=self.zones(), contacts=self.contacts,
+                    periodic=self.periodic.copy())
 
     def check_topology(self, label):
         import h5py
@@ -363,11 +433,15 @@ class _Native:
             mesh = case["meshes/1"]
             cells = zone_table(mesh, "cells", ("id", "zoneType"))
             faces = zone_table(mesh, "faces", ("id", "zoneType", "c0", "c1", "shadowZoneId"))
+            self.empty_walls = empty_nci_walls(faces)
             ids = {role: cells[r["zone"]]["id"] for role, r in top["regions"].items()}
             by_id = {row["id"]: name for name, row in faces.items()}
             spans = zone_ranges(mesh)
             contacts = []
+            prepaired = {}
             self.internal = set()
+            if top["periodic_pairs"]:
+                modes = periodic_modes(case["settings/Thread Variables"].asstr()[:])
             for pair in top["periodic_pairs"].values():
                 a, b = pair["zone"], pair["shadow_zone"]
                 if b not in faces:
@@ -377,11 +451,25 @@ class _Native:
                         or {left["zoneType"], right["zoneType"]} != {8, 12}
                         or left["c0"] != right["c0"] or left["c0"] not in ids.values()):
                     raise ValueError("invalid_periodic_shadow")
+                for name in (a, b):
+                    # CFF may normalize a shadow's mesh name but retain its thread label.
+                    thread, mode = modes[faces[name]["id"]]
+                    aliases = {a} if name == a else {b, pair["shadow_zone"], a + "-shadow"}
+                    if thread not in aliases or mode != pair["kind"]:
+                        raise ValueError("periodic_type_mismatch:" + name)
+                    self.periodic[name] = mode
             for role, face in top["interfaces"].items():
                 a, *other = face["zones"]
                 owner, peer = (ids[k] for k in face["regions"])
                 if face["kind"] == "thermal-contact":
                     b = other[0] if other else by_id[faces[a]["shadowZoneId"]]
+                    if not face["conformal"] and top["mesh_interfaces_mode"] == "prepaired-nci":
+                        from omp_platform.post.connectivity import check_contact_pair
+                        check_contact_pair(faces, a, b, owner, peer, nonconformal=True)
+                        if spans[a][0].stop - spans[a][0].start != spans[b][0].stop - spans[b][0].start:
+                            raise ValueError("contact_face_count_mismatch")
+                        prepaired[role] = dict(a=a, b=b, connection="nonconformal")
+                        continue
                     contacts.append(Contact(role, a, b, owner, peer,
                                             "conformal" if face["conformal"] else "nonconformal"))
                 elif face["conformal"]:
@@ -391,9 +479,13 @@ class _Native:
                         faces[z]["zoneType"] != 24 or faces[z]["c0"] != i
                         for z, i in zip(face["zones"], (owner, peer), strict=True)):
                     raise ValueError("invalid_nci")
+            previous = self.contacts
             self.contacts, _ = resolve_contacts(mesh, faces, spans, contacts,
-                self.spec["source"].get("reference_depth_m", 1.), expected=self.contacts or None,
+                self.spec["source"].get("reference_depth_m", 1.), expected={k: v for k, v in previous.items() if k not in prepaired} or None,
                 allow_extra_nci=top["mesh_interfaces_mode"] == "prepaired-nci")
+            self.contacts.update(prepaired)
+            if previous and previous != self.contacts:
+                raise ValueError("contact_reload_mismatch")
             self.internal = {c[side] for c in self.contacts.values() for side in ("a", "b")}
             for bc in self.spec["expanded_boundaries"].values():
                 if bc.get("region") and faces[bc["zone"]]["c0"] != ids[bc["region"]]:
@@ -411,6 +503,9 @@ class _Native:
                 zones.update(dict.fromkeys(group.get_object_names(), kind))
         for name in getattr(self, "internal", ()):
             zones.pop(name, None)
+        for name in self.empty_walls:
+            if zones.get(name) == "wall":
+                del zones[name]
         top = self.spec["topology"]
         for face in top["interfaces"].values():
             zones.update(dict.fromkeys(face["zones"], "interface"))
@@ -458,6 +553,15 @@ class _Native:
                 raise ValueError("inactive_native_setting")
             return {"active": False}
         state = node.get_state()
+        if path in self.addresses and path.endswith(".turbulence_specification"):
+            for token in ("hydraulic", "viscosity"):
+                if "intensity" in state.lower() and token in state.lower():
+                    return token
+        if path == "solution.methods.discretization_scheme" and path in self.addresses:
+            keys = self.spec["execution"]["discretization"]
+            if not keys.keys() <= state.keys():
+                raise ValueError("unavailable_discretization_field")
+            return {k: state[k] for k in keys}
         if path == "solution.controls.equations" and path in self.addresses and "temperature" in state:
             return {k: v for k, v in state.items() if v or k == "temperature"}
         return state
@@ -479,6 +583,8 @@ class _Native:
             value = {k: k == "temperature" for k in node.get_state()}
             if "temperature" not in value:
                 raise ValueError("missing_temperature_equation")
+        if path in self.addresses and path.endswith(".turbulence_specification"):
+            value, = [v for v in node.allowed_values() if "intensity" in v.lower() and value in v.lower()]
         node.set_state(value)
 
     def apply_tier1(self, frozen):
@@ -488,7 +594,7 @@ class _Native:
                 self.session.settings.file.read_profile(file_name=str(path))
         for mat in self.spec["materials"].values():
             for law in mat["properties"].values():
-                if law["kind"] == "fluent-database":
+                if law["kind"] == "fluent-database" and mat["kind"] != "mixture":
                     group = getattr(self.session.settings.setup.materials, mat["kind"])
                     if law["name"] not in group.get_object_names():
                         self.check()
@@ -497,8 +603,15 @@ class _Native:
                     if law["name"] not in group.get_object_names():
                         raise ValueError("database_material_unverified")
         for key, value in frozen.items():
-            if self.read(key) != value:
-                self.write(key, value)
+            try:
+                if self.read(key) != value:
+                    self.write(key, value)
+            except Exception as exc:
+                raise ValueError(f"tier1_setting_failed:{key}:{type(exc).__name__}") from exc
+
+        if self.spec["physics"]["thermal"]["viscous_heating"]:
+            from ..backends.shared_physics import energy_options
+            energy_options(self.session.settings.setup.models, guard=self.check)
 
     def rollback_graph(self):
         # Reload the measured input checkpoint. The outer Saga separately restores
@@ -512,12 +625,17 @@ class _Native:
 
         calc = self.session.settings.solution.run_calculation
         control()
-        for name, tolerance in stage.get("residual_targets", {}).items():
-            eq = self.session.settings.solution.monitor.residual.equations[name]
-            control()
-            eq.absolute_criteria.set_state(tolerance)
-            if eq.absolute_criteria.get_state() != tolerance:
-                raise ValueError("residual_target_mismatch")
+        if stage.get("residual_targets"):
+            from ..backends.shared_boundaries import setting_node
+            from ..backends.steady import _apply_residual_criteria
+
+            # Imported cases may disable all convergence checks. Activate the
+            # criterion before touching its dependent equation selectors.
+            solution = self.session.settings.solution
+            criterion = solution.monitor.residual.options.criterion_type
+            if criterion.get_state() == "none":
+                setting_node(criterion, "absolute", control, "residual criterion")
+            _apply_residual_criteria(solution, stage["residual_targets"], control)
         if "steps" in stage:
             dt, count = stage["time_step_s"], stage["steps"]
             before = self.session.rp_vars("flow-time")
@@ -527,6 +645,8 @@ class _Native:
                 raise ValueError("time_step_mismatch")
             control()
             temporal = {k: v for k, v in self.spec["observations"].items() if v.get("temporal") or "monitor_tol" in v}
+            if self.spec["execution"]["transient_order"] == 1:
+                return self.first_order_steps(stage, temporal, control, before)
             for _ in range(count if temporal else 1):
                 control()
                 calc.dual_time_iterate(time_step_count=1 if temporal else count, max_iter_per_step=stage["iterations"])
@@ -547,6 +667,53 @@ class _Native:
             self.session.settings.file.stop_transcript()
         return stage_result(log, stage["iterations"])
 
+    def first_order_steps(self, stage, temporal, control, start):
+        from secrets import token_hex
+        from ..backends.steady import iteration_transcript
+        from ..backends.transient_runner import _inventory
+        from omp_platform.post.trn_parser import parse_transient_trn
+        from omp_platform.convergence.criteria import validate_step_residuals
+
+        flow = self.spec["topology"]["regions"].values()
+        if any(r["kind"] != "fluid" or r.get("motion") for r in flow):
+            raise ValueError("fixed_fluid_inventory_required")
+        settings = dict(regions=[r["zone"] for r in flow],
+                        physics=dict(energy=self.spec["physics"]["thermal"]["enabled"]))
+        dt, maximum = stage["time_step_s"], stage["iterations"]
+        calc = self.session.settings.solution.run_calculation
+        initial = previous = _inventory(self.session, settings)
+        last = None
+        samples = []
+        for i in range(stage["steps"]):
+            control()
+            log = self.directory / (token_hex(6) + ".trn")
+            with iteration_transcript(self.session, log, guard=control):
+                control()
+                calc.dual_time_iterate(time_step_count=1, max_iter_per_step=maximum)
+            parsed = parse_transient_trn(log, max_iter_per_step=maximum, previous_residuals=last)
+            if (parsed["fatal_signals"] or parsed["divergence_flags"] or parsed["iteration_evidence_errors"]
+                    or parsed["non_finite_row_count"] or not parsed["all_steps_converged"]):
+                raise ValueError("invalid_transient_step:" + str(i + 1))
+            step, = parsed["steps"]
+            last = parsed["last_coupled_residuals"]
+            validate_step_residuals(step, stage["residual_targets"])
+            now = self.session.rp_vars("flow-time")
+            if (not math.isclose(now, start + dt * (i + 1), rel_tol=1e-9)
+                    or not math.isclose(step["flow_time_s"], now, rel_tol=1e-5)):
+                raise ValueError("elapsed_time_mismatch")
+            current = _inventory(self.session, settings)
+            self.storage = {}
+            for clause, field in (("mass", "mass_kg"), ("energy", "energy_j")):
+                if clause == "mass" or settings["physics"]["energy"]:
+                    self.storage[clause] = (current[field] - previous[field]) / dt
+            previous = current
+            for name, obs in temporal.items():
+                self.series.setdefault(name, []).append(dict(time_s=now, value=self.observe(obs, control)))
+            balances = self.boundary_rates(control)
+            samples.append(dict(time_s=now, inventory=current, balances=balances, iterations=step["inner_iterations"]))
+        return dict(mode="transient", steps=len(samples), flow_time_s=now, initial_inventory=initial, samples=samples,
+                    completed=sum(s["iterations"] for s in samples))
+
     def reopen(self, cas, dat, control):
         from omp_platform.post.cff_pair import validate_pair
 
@@ -563,11 +730,15 @@ class _Native:
             raise ValueError("cold_session_mismatch")
         control()
         self.session.settings.file.read_case_data(file_name=str(cas))
+        if self.spec["physics"]["thermal"]["viscous_heating"]:
+            from ..backends.shared_physics import energy_options
+            energy_options(self.session.settings.setup.models, guard=None)
         if hasattr(self, "internal"):
             self.check_topology("reopened")
         if self.session.application_runtime.is_solution_data_available() is not True or self.zones() != inventory(self.spec):
             raise ValueError("cold_solution_unverified")
-        return dict(reloaded=True, finite_ok=True, pair=pair, prior_exited=exit_result["exited"])
+        return dict(reloaded=True, finite_ok=True, pair=pair, prior_exited=exit_result["exited"],
+                    periodic=self.periodic.copy())
 
     def report(self, group, kind, zones, control, field=None):
         from secrets import token_hex
@@ -595,11 +766,12 @@ class _Native:
             control.check_owner()
             collection.delete(name)
 
-    def sample(self, graph, control):
-        spec = graph["spec"]
-        balances, observations = {}, {}
+    def boundary_rates(self, control):
+        spec = self.spec
+        balances = {}
         for clause in ("mass", "energy"):
-            if clause not in graph["conservation_clauses"]:
+            if (clause == "energy" and not spec["physics"]["thermal"]["enabled"]
+                    or clause == "mass" and spec["physics"]["flow"]["solver"] == "none"):
                 continue
             rates = {}
             for role, bc in spec["expanded_boundaries"].items():
@@ -610,6 +782,38 @@ class _Native:
                 group, kind = ("surface", "surface-massflowrate") if clause == "mass" else ("flux", "flux-heattransfer")
                 rates[role] = self.report(group, kind, [bc["zone"]], control)
             balances[clause] = dict(fluxes=rates)
+            if hasattr(self, "storage"):
+                balances[clause]["storage"] = self.storage[clause]
+                balances[clause + "-storage"] = deepcopy(balances[clause])
+        return balances
+
+    def sample(self, graph, control):
+        spec = graph["spec"]
+        balances, observations = self.boundary_rates(control), {}
+        chemistry = spec["physics"]["species"]
+        if chemistry["components"]:
+            component_rates = {}
+            for role, rate in balances["mass"]["fluxes"].items():
+                zone = spec["expanded_boundaries"][role]["zone"]
+                y = {name: self.report("surface", "surface-massavg", [zone], control, name)
+                     for name in chemistry["components"]}
+                if min(y.values()) < 0 or max(y.values()) > 1 or abs(math.fsum(y.values()) - 1.) > 1e-6:
+                    raise ValueError("invalid_species_readback")
+                component_rates[role] = {name: rate * fraction for name, fraction in y.items()}
+            balances["species_fluxes"] = component_rates
+            if "element-balance" in graph["conservation_clauses"]:
+                composition = chemistry["element_mass_fractions"]
+                balances["element-balance"] = {
+                    element: dict(fluxes={role: math.fsum(values[name] * fraction[element]
+                                                          for name, fraction in composition.items() if element in fraction)
+                                          for role, values in component_rates.items()})
+                    for element in sorted({atom for fractions in composition.values() for atom in fractions})
+                }
+            else:
+                balances["species-mass"] = {
+                    name: dict(fluxes={role: values[name] for role, values in component_rates.items()})
+                    for name in chemistry["components"]
+                }
         if self.contacts:
             balances["interface-heat-balance"] = {
                 role: {side: self.report("flux", "flux-heattransfer", [pair[side]], control) for side in ("a", "b")}
@@ -635,7 +839,28 @@ class _Native:
             if isinstance(a, dict):
                 return {k: v - (b[k] if isinstance(b, dict) else b) for k, v in a.items()}
             return a - b
-        role = target["role"]
+        if target["kind"] == "plane":
+            from secrets import token_hex
+            from ..backends.shared_boundaries import choice_node, setting_node
+
+            index, = [i for i, v in enumerate(target["normal"]) if v != 0]
+            axis = "xyz"[index]
+            position = target["origin_m"][index]
+            key = (axis, position)
+            planes = self.session.settings.results.surfaces.plane_surface
+            if key not in self.planes:
+                control()
+                name = "omp_plane_" + token_hex(6)
+                planes.create(name)
+                self.planes[key] = name
+                guard = control
+            else:
+                guard = None
+            plane = planes[self.planes[key]]
+            choice_node(plane.method, ("yz-plane", "zx-plane", "xy-plane")[index], guard, "plane.method")
+            setting_node(getattr(plane, axis), position, guard, "plane.position")
+            zones = [self.planes[key]]
+        role = target.get("role")
         volume = target["kind"] == "region"
         if volume:
             zones = [spec["topology"]["regions"][role]["zone"]]
@@ -644,8 +869,33 @@ class _Native:
         elif target["kind"] == "interface":
             zones = ([self.contacts[role]["a"]] if role in self.contacts else
                      spec["topology"]["interfaces"][role]["zones"])
-        else:
+        elif target["kind"] == "boundary":
             zones = [spec["expanded_boundaries"][role]["zone"]]
+        elif target["kind"] != "plane":
+            raise ValueError("unsupported_observation_target")
+        if obs["reduction"] == "force-coefficient":
+            from secrets import token_hex
+            from ..backends.measurements import configure_force_measurement, compute_reports
+
+            quantity = obs["field"]["name"]
+            if quantity not in ("drag_coefficient", "lift_coefficient"):
+                raise ValueError("unsupported_force_quantity")
+            dim = spec["source"]["dimension"]
+            if any(obs["direction"][dim:]):
+                raise ValueError("out_of_plane_force")
+
+            def force(selected):
+                name = "omp_force_" + token_hex(6)
+                entry = dict(quantity=quantity, zones=selected, force_vector=obs["direction"][:dim])
+                meta = configure_force_measurement(self.session, name, entry, guard=control)
+                try:
+                    control()
+                    return compute_reports(self.session, [name])[name]
+                finally:
+                    control.check_owner()
+                    getattr(self.session.settings.solution.report_definitions, meta["group"]).delete(name)
+
+            return {z: force([z]) for z in zones} if obs["per_zone"] else force(zones)
         group = "volume" if volume else "surface"
         reduction = obs["reduction"]
         kind = {"area-average": "areaavg", "volume-average": "average", "mass-average": "massavg",
@@ -707,16 +957,27 @@ def tier1_settings(spec):
             yield models + ("species", "reactions", "enable_wall_surface"), True
         if sp["enabled"] and sp["reactions"] != "off":
             yield models + ("species", "reactions", "enable_volumetric_reactions"), True
+            for mat in spec["materials"].values():
+                if mat["kind"] == "mixture":
+                    for law in mat["properties"].values():
+                        if law["kind"] == "fluent-database":
+                            yield models + ("species", "model", "material"), law["name"]
             yield models + ("species", "turb_chem_interaction_model"), sp["reactions"]
-    yield solver + ("time",), "steady" if flow["time_mode"] == "steady" else "unsteady-2nd-order"
+    execution = spec.get("execution", {})
+    unsteady = "unsteady-1st-order" if execution.get("transient_order") == 1 else "unsteady-2nd-order"
+    yield solver + ("time",), "steady" if flow["time_mode"] == "steady" else unsteady
+    if execution.get("pseudo_time_method") and flow["time_mode"] == "steady":
+        yield ("solution", "methods", "p_v_coupling", "flow_scheme"), execution["coupling"]
+        yield ("solution", "methods", "pseudo_time_method", "formulation", "coupled_solver"), "off"
+    if coupling := spec.get("execution", {}).get("coupling"):
+        yield ("solution", "methods", "p_v_coupling", "flow_scheme"), coupling
     src = spec["source"]
     if src["dimension"] == 2:
         yield solver + ("two_dim_space",), src["two_dim_space"]
         if src["two_dim_space"] == "planar":
             yield ("setup", "reference_values", "depth"), src["reference_depth_m"]
     yield models + ("energy", "enabled"), physics["thermal"]["enabled"]
-    if physics["thermal"]["viscous_heating"]:
-        yield models + ("energy", "viscous_dissipation"), True
+
     if physics["radiation"] != "off":
         yield models + ("radiation", "model"), {"do": "discrete-ordinates"}.get(
             physics["radiation"], physics["radiation"])
@@ -725,6 +986,10 @@ def tier1_settings(spec):
     for name, expr in spec["named_expressions"].items():
         yield ("setup", "named_expressions", (name,), "definition"), expr["expression"]
     for name, mat in spec["materials"].items():
+        if mat["kind"] == "mixture":
+            names = {law["name"] for law in mat["properties"].values() if law["kind"] == "fluent-database"}
+            if names:
+                name, = names
         root = ("setup", "materials", mat["kind"], (name,))
         for key, law in mat["properties"].items():
             if law["kind"] == "fluent-database":
@@ -767,7 +1032,7 @@ def tier1_settings(spec):
         cell = ("setup", "cell_zone_conditions", region["kind"], (region["zone"],))
         material = spec["materials"][region["material"]]
         database = {p["name"] for p in material["properties"].values() if p["kind"] == "fluent-database"}
-        if database and (len(database) != 1 or len(material["properties"]) != 1):
+        if database and (len(database) != 1 or (len(material["properties"]) != 1 and material["kind"] != "mixture")):
             raise ValueError("ambiguous_database_material")
         name = next(iter(database), region["material"])
         if material["kind"] == "mixture":
@@ -813,9 +1078,10 @@ def tier1_settings(spec):
                 field = "xyz"[axis] + "-momentum"
             terms.setdefault(cell + ("terms", (field,)), []).append(dict(option="value", value=scalar(value, field)))
     yield from terms.items()
+    if execution.get("discretization"):
+        yield ("solution", "methods", "discretization_scheme"), execution["discretization"]
     for pair in spec["topology"]["periodic_pairs"].values():
         node = ("setup", "boundary_conditions", "periodic", (pair["zone"],), "periodic")
-        yield node + ("rotationally_periodic",), pair["kind"] == "rotational"
         for field, attr in (("translation_m", "shift_component"), ("angle_deg", "per_angle"),
                             ("axis", "axis_direction"), ("origin_m", "axis_origin")):
             if field in pair:
@@ -823,6 +1089,10 @@ def tier1_settings(spec):
     for bc in spec["expanded_boundaries"].values():
         node = ("setup", "boundary_conditions", bc["kind"].replace("-", "_"), (bc["zone"],))
         yield from boundary_settings(node, bc, physics["thermal"]["enabled"])
+        if "mass_fractions" in bc:
+            fractions = "backflow_species_mass_fraction" if bc["kind"] == "pressure-outlet" else "species_mass_fraction"
+            for component in physics["species"]["components"][:-1]:
+                yield node + ("species", fractions, (component,), "value"), bc["mass_fractions"][component]
 
 
 def scalar(value, field):
@@ -878,8 +1148,18 @@ def boundary_settings(node, bc, thermal):
         "viscosity_ratio": "turbulent_viscosity_ratio", "hydraulic_diameter_m": "hydraulic_diameter",
         "permeability_m2": "alpha", "thickness_m": "dm", "inertial_resistance_m": "c2",
         "pressure_jump_pa": "pressure_jump"}
+    if "turbulence_intensity" in bc["values"]:
+        method = "hydraulic" if "hydraulic_diameter_m" in bc["values"] else "viscosity"
+        yield node + ("turbulence", "turbulence_specification"), method
     for key, value in bc["values"].items():
         field = fields.get(key, key)
+        if field == "wall_velocity_m_s" and kind == "wall":
+            yield node + ("momentum", "wall_motion"), "Moving Wall"
+            yield node + ("momentum", "components"), True
+            field = "velocity_components"
+        if field == "supersonic_initial_gauge_pressure":
+            yield node + ("momentum", "supersonic_or_initial_gauge_pressure", "value"), value
+            continue
         if field == "velocity" and vector:
             field = "velocity_components"
         if field in ("temperature", "heat_flux", "heat_transfer_coeff", "free_stream_temp"):
@@ -894,7 +1174,8 @@ def boundary_settings(node, bc, thermal):
         elif field in ("velocity_components", "flow_direction", "flowrate_frac"):
             path = ("momentum", field)
         elif field in ("turbulent_intensity", "turbulent_viscosity_ratio", "hydraulic_diameter"):
-            path = ("turbulence", field)
+            prefix = "backflow_" if kind == "pressure-outlet" else ""
+            path = ("turbulence", prefix + field)
         elif field in ("alpha", "dm", "c2"):
             path = ("porous_jump", field)
         elif field == "pressure_jump":

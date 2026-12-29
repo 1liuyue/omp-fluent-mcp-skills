@@ -9,7 +9,7 @@ from omp_platform.tx.simulation_spec import normalize_project
 from omp_platform.tx.spec_compiler import prepare_spec_snapshot
 
 
-def normalized(example, file='spec.json', **changes):
+def normalized(example, file='legacy_spec.json', **changes):
     path = Path(__file__).parents[1] / 'demo' / 'basic-flow-heat-mixing' / example / file
     return normalize_project(dict(json.loads(path.read_bytes()), **changes))[0]
 

@@ -221,6 +221,18 @@ def precheck_case_graph(spec: CaseGraphSpec, *, discovered_zones: dict[str, str]
     if spec.mesh_intent:
         for op in spec.mesh_intent.native_meshing_ops:
             guard_tier2_path(op.path)
+    for bc in spec.boundaries.values():
+        if bc.mass_fractions is not None and (not spec.physics.species.enabled
+                or set(bc.mass_fractions) != set(spec.physics.species.components)):
+            raise ValueError("species boundary mismatch")
+    if spec.execution and spec.execution.steady_pressure:
+        if (spec.physics.flow.time_mode != "transient" or spec.execution.stages[0].steps is not None
+                or not all(stage.steps for stage in spec.execution.stages[1:]) or len(spec.execution.stages) < 2):
+            raise ValueError("invalid steady initialization stage")
+        for role, ref in spec.execution.steady_pressure.items():
+            if (role not in spec.boundaries or spec.boundaries[role].kind != "pressure-outlet"
+                    or ref.name not in spec.named_expressions):
+                raise ValueError("invalid steady pressure")
     _regions(spec)
     PHYSICS_REGISTRY.validate(spec)
     boundaries, groups, shadows = _resolve(spec, discovered_zones)

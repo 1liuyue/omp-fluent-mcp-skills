@@ -9,6 +9,8 @@ _CORE = frozenset({
     "setup.mesh_interfaces", "setup.named_expressions", "setup.reference_values",
     "setup.periodic_conditions", "setup.dynamic_mesh", "solution.initialization",
     "solution.monitor", "solution.report_definitions", "solution.calculation_activity",
+    "solution.methods.p_v_coupling.flow_scheme", "solution.methods.discretization_scheme",
+    "solution.methods.pseudo_time_method.formulation.coupled_solver",
 })
 _BLOCKED = ("file", "parallel", "solution.run_calculation", "results.graphics.picture")
 _SENSITIVE = re.compile("tui|scheme|command|file_name|directory|udf")

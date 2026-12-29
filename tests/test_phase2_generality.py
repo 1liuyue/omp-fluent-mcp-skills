@@ -24,7 +24,7 @@ from scripts.verify_transfer import freeze, inspect_spec, run, score
 
 
 def raw(number):
-    path = next((Path(__file__).parents[1] / 'demo').glob(f'*/{number:02d}-*/spec.json'))
+    path = next((Path(__file__).parents[1] / 'demo').glob(f'*/{number:02d}-*/legacy_spec.json'))
     return json.loads(path.read_bytes())
 
 

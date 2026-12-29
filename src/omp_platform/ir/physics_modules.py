@@ -1,6 +1,7 @@
 """Physics declarations, compatibility rules and conservation obligations."""
 from __future__ import annotations
 
+import math
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Literal
@@ -40,6 +41,8 @@ class MultiphaseSpec(StrictModel):
 
 
 class SpeciesSpec(StrictModel):
+    components: list[Name] = []
+    element_mass_fractions: dict[Name, dict[Name, PositiveFloat]] = {}
     enabled: bool = False
     reactions: Literal["off", "eddy-dissipation", "finite-rate-eddy-dissipation", "finite-rate", "edc"] = "off"
     chemkin_ref: FileRef | None = None
@@ -203,6 +206,11 @@ def _phases(s: CaseGraphSpec) -> Iterable[str]:
 
 def _species(s: CaseGraphSpec) -> None:
     sp = s.physics.species
+    if sp.components and (not sp.enabled or len(set(sp.components)) != len(sp.components)):
+        raise ValueError("invalid species components")
+    if sp.element_mass_fractions and (sp.element_mass_fractions.keys() != set(sp.components)
+            or any(not math.isclose(math.fsum(row.values()), 1.) for row in sp.element_mass_fractions.values())):
+        raise ValueError("invalid element fractions")
     if sp.enabled and s.physics.flow.solver == "none":
         raise ValueError("species requires flow")
     if not sp.enabled and (sp.reactions != "off" or sp.surface_reactions or sp.chemkin_ref

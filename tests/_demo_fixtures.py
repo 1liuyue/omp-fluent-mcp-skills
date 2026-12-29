@@ -402,7 +402,7 @@ def mesh_sensitivity_plan() -> dict[str, Any]:
 def load_synthetic_spec(case_id: str) -> dict[str, Any]:
     if case_id in _SYNTHETIC_SPECS:
         return deepcopy(_SYNTHETIC_SPECS[case_id])
-    return load_case_spec(case_id)
+    return load_case_spec(case_id, spec_filename="legacy_spec.json")
 
 
 def _apply_variant(case_id: str, spec: dict[str, Any]) -> dict[str, Any]:
