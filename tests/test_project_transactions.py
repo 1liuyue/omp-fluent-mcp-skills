@@ -91,8 +91,6 @@ class TestProjectTransactions(unittest.TestCase):
     def test_equivalent_aliases_required_readback_and_area_binding(self):
         self.prepare()
         store = RunStore(self.run)
-        grant = store.propose_grant(scope='write-approved', allow_actions=['solve'])
-        store.approve_grant_oob(nonce=grant['challenge_nonce'], grantor='test')
         self.server.call_tool('connect', self.args)
         patch = {'turbulence_model': 'k-omega-sst', 'boundary': 'port-17', 'velocity_m_s': 2}
         areas = {'port-17': .2}

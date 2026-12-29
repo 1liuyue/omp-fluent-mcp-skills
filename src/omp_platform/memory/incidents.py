@@ -23,7 +23,12 @@ def incident_advice(store: RunStore | None, symptom: str, *, stage: str = "L3", 
                     signals: tuple[str, ...] = ()) -> dict:
     """Look up a diagnostic without recording the error, matching regex or card body."""
     base = dict(stage=stage, advisory_only=True)
+    route = 'review'
     try:
+        pending = store.has_unresolved_transactions() if store and not in_worker else ()
+        if pending:
+            route = ('reconcile_out_of_band' if any(tx['status'] == 'unknown-interrupted' for tx in pending)
+                     else 'monitor_pending')
         scope = open_memory(root or resolve_default_memory_root(), run=store, allowed_roots=allowed_roots)
         stop = (symptom in HARD_BOUNDARY_REASONS or error_code in HARD_BOUNDARY_REASONS
                 or bool(store and (store.get_recovery_state() or {}).get("halted")))
@@ -39,15 +44,14 @@ def incident_advice(store: RunStore | None, symptom: str, *, stage: str = "L3", 
             items.extend(rule for rule in rules if not any(i["id"] == rule["id"] for i in items))
         if symptom in {"negative_cell_volume", "mesh_topology_corrupt"}:
             items.extend(scope.cards.recall_l1(stage="L2", tags=["orthogonal-quality"], top_k=1))
-        if store and not in_worker and store.has_unresolved_transactions():
-            route = "reconcile_out_of_band"
-        elif stop:
-            route = "halt"
-        else:
-            route = "check_frozen_policy" if stage == "L3" and symptom == "stagnation" and len(signals) <= 1 else "review"
+        if not pending:
+            if stop:
+                route = "halt"
+            elif stage == "L3" and symptom == "stagnation" and len(signals) <= 1:
+                route = "check_frozen_policy"
         return dict(**base, status="ok", items=items, next_step=route)
     except (OSError, ValueError, RuntimeError, TypeError, KeyError, sqlite3.Error) as exc:
-        return dict(**base, status="unavailable", items=[], next_step="review",
+        return dict(**base, status="unavailable", items=[], next_step=route,
                     error_code=getattr(exc, "code", "memory_context_unavailable"))
 
 

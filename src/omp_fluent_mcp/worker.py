@@ -1,4 +1,4 @@
-"""Run an approved job or watch explicitly selected local project roots, serially."""
+"""Run a task-bound job or watch explicitly selected local project roots, serially."""
 from __future__ import annotations
 
 import argparse
@@ -10,18 +10,71 @@ import subprocess
 import sys
 import time
 
-import psutil
-
 from omp_platform.jobs import BatchSubprocessRunner
-from omp_platform.jobs.supervision import check_budget, renewing, workstation_slot
-from omp_platform.store import RunStore, RunStoreError
+from omp_platform.jobs.supervision import check_budget, renewing, slot_requirements, workstation_slot
+from omp_platform.post.assessment import assess_run
+from omp_platform.post.outcomes import project_result, wire_result
+from omp_platform.store import RunStore, RunStoreError, grant_allows
+from omp_platform.store._coordination import same_process
+from omp_platform.tx.permissions import needs_task_report, required_solve_actions
 from omp_platform.verdicts import MECHANICAL_MAX_VERDICT
 from pyfluent_mcp_compat.server import OmpMcpServer
 
+from .advancement import AdvanceBusy, advancing
+
+
+def _deliver(store, terminal, spec, call):
+    """L5 cannot undo a commit. Keep reporting even if an image or evidence check failed."""
+    planned = spec.get('figures') or []
+    delivery = terminal['delivery'] = dict(status='incomplete', planned_figures=planned, rendered_figures=[])
+    for template in planned:
+        try:
+            result = call('figure_render', figure_id=template, template=template)
+            if result.get('image_rendered') is not True:
+                raise RunStoreError('image_not_rendered')
+            delivery['rendered_figures'].append(template)
+        except (RunStoreError, ValueError, OSError) as exc:
+            terminal['delivery_error'] = str(exc)
+            break
+    try:
+        report = call('report_build')
+        terminal['report'] = report['report_path']
+        if 'memory_learning' in report:
+            terminal['memory_learning'] = report['memory_learning']
+    except (RunStoreError, ValueError, OSError) as exc:
+        terminal.setdefault('delivery_error', str(exc))
+        delivery['report_error'] = str(exc)
+    current = assess_run(store, scope='solve', depth='full')
+    if current['delivery']['state'] != 'complete':
+        errors = current['delivery']['reason_codes']
+        terminal.setdefault('delivery_error', errors[0] if errors else 'incomplete_delivery')
+    if 'delivery_error' not in terminal:
+        delivery['status'] = 'complete'
+    for gate in ('environment', 'inputs', 'solve_integrity', 'delivery'):
+        if gate == 'delivery' and 'delivery_error' in terminal:
+            continue
+        try:
+            call('approve_gate', gate_id=gate, verdict=MECHANICAL_MAX_VERDICT.value,
+                 reason=f'{gate}: checked against current frozen evidence')
+        except RunStoreError as exc:
+            terminal.setdefault('evidence_error', str(exc))
+
+
+def _attempt(store, terminal, status):
+    reasons = []
+    for error in (terminal.get('delivery_error'), terminal.get('delivery', {}).get('report_error')):
+        if error and error not in reasons:
+            reasons.append(error if error.isidentifier() else 'delivery_failed')
+    store.append_event(phase='deliver', action='delivery_attempt', target=terminal['job_id'], mutating=True,
+                       status=status, detail=dict(tx_id=terminal['detail'], reason_codes=reasons,
+                                                  rendered=terminal.get('delivery', {}).get('rendered_figures', []),
+                                                  report_registered='report' in terminal))
+
 
 def process_job(run_dir: Path, *, disk_reference=None, disk_preflight=None) -> dict:
-    with workstation_slot():
-        store = RunStore(run_dir)
+    store = RunStore(run_dir)
+    frozen = store.verify_spec_snapshot_integrity()
+    with workstation_slot(**slot_requirements(frozen.get('spec') or {})) as slot:
         job = store.get_kv('solve_job')
         if not job or job['state'] != 'queued':
             raise RunStoreError('No queued solve; never replay a started job')
@@ -32,18 +85,25 @@ def process_job(run_dir: Path, *, disk_reference=None, disk_preflight=None) -> d
             from omp_platform.project.disk_plan import recheck_disk
             disk_plan = recheck_disk(run_dir, disk_reference, disk_preflight)
             if not disk_plan["fits_frequent"]:
-                return dict(state="blocked", reason="insufficient_estimated_disk_space", disk_plan=disk_plan)
+                return project_result('solve run', dict(state="blocked", reason="insufficient_estimated_disk_space",
+                                                        disk_plan=disk_plan), store=store, scope='solve')
         worker = 'worker-' + secrets.token_hex(12)
         server = OmpMcpServer(session_id=worker, backend_mode='pyfluent', allowed_roots=[store.run_dir.parent.parent])
         server.worker_id = worker
+        server.worker_slot = slot
         job_id = job['job_id']
         store.transition_solve_job(job_id, 'claim', worker=worker)
         outcome, detail = 'blocked', 'worker_interrupted'
+        meter = None
 
         def call(name, **kwargs):
-            result = server.call_tool(name, {'run_dir': str(store.run_dir), **kwargs})
+            try:
+                result = server.call_tool(name, {'run_dir': str(store.run_dir), **kwargs})
+            except OSError as exc:
+                raise RunStoreError(type(exc).__name__) from exc
             if result['status'] not in ('ok', 'preview', 'committed', 'rendered'):
-                raise RunStoreError(result.get('error') or result.get('message') or result.get('error_code', result['status']))
+                raise RunStoreError(result.get('error_code') or result.get('error') or result.get('reason')
+                                    or result.get('message') or result['status'])
             return result
 
         recommendations = {}
@@ -66,25 +126,29 @@ def process_job(run_dir: Path, *, disk_reference=None, disk_preflight=None) -> d
                 preview = call('cfd_transaction', dry_run=True, patch=request)
                 if preview['preview_sha256'] != job['preview_sha256']:
                     raise RunStoreError('stale_job_preview')
-                from omp_platform.tx.permissions import required_solve_actions
                 integrity = store.verify_spec_snapshot_integrity()
                 if not integrity['ok'] or not integrity.get('anchored') or not integrity.get('spec'):
                     raise RunStoreError('invalid_worker_spec')
                 spec = integrity['spec']
                 grant = store.get_active_grant()
-                if (not grant or grant['grant_id'] != job['grant_id'] or grant['scope'] == 'read-only'
-                        or not set(required_solve_actions(spec, delivery=True)).issubset(grant['allow_actions'])
-                        or ('udf' in spec and grant.get('approval_method') not in {'oob-tty', 'oob-hmac-token'})):
+                if not grant_allows(grant, required_solve_actions(spec, delivery=True), grant_id=job['grant_id']):
                     raise RunStoreError('permission_denied')
                 check_budget(
                     run_dir,
                     spec['resource_limits'],
-                    0,
+                    store.native_check_usage(task=True)['wall_seconds'],
                     admission=True,
                     cell_count=(spec.get('source') or {}).get('cell_count'),
                 )
-                cores = max(1, int(spec.get('resource_limits', {}).get('max_cores', 1)))
+                limits = spec['resource_limits']
+                cores = max(1, int(limits.get('max_cores', 1)))
+                operation = 'resume' if job.get('resume_tx') else 'retry' if job.get('generation') else 'solve'
+                remaining = limits['max_wall_seconds'] - store.native_check_usage(task=True)['wall_seconds']
+                meter = store.reserve_execution(operation, cores, remaining, flexible=True).start()
+                server.execution_meter = meter
+                store.verify_execution_owner(worker, running=True)
                 call('connect', cores=cores, mode='solver')
+                meter.check()
                 _ping()
                 result = call('cfd_transaction', patch=request, idempotency_key=job_id, preview_sha256=job['preview_sha256'])
                 _ping()
@@ -92,34 +156,43 @@ def process_job(run_dir: Path, *, disk_reference=None, disk_preflight=None) -> d
             except RunStoreError as exc:
                 detail = str(exc)
             finally:
-                if server.backend.connected and server.call_tool('disconnect').get('exited') is not True:
-                    outcome, detail = 'unknown-interrupted', 'session_exit_not_verified'
+                clean = not server.backend.connected or server.call_tool('disconnect').get('exited') is True
                 if store.has_unresolved_transactions():
                     outcome = 'unknown-interrupted'
+                if meter is not None:
+                    clean = clean and not meter.external_pending
+                    try:
+                        meter.finish(outcome, verified_end=clean)
+                    except RunStoreError as exc:
+                        # Bad timing is durably recorded by finish(). It cannot undo a committed solve.
+                        if str(exc) != 'invalid_resource_clock':
+                            raise
+                    server.execution_meter = None
                 terminal = store.transition_solve_job(job_id, outcome, worker=worker, detail=detail)
+                error = store.solve_cleanup_error(terminal)
+                if isinstance(error, str) and error:
+                    terminal['cleanup_error'] = error
         if outcome == 'completed':
-            enter('post')
-        grant = store.get_active_grant()
-        if (outcome == 'completed' and grant and grant['grant_id']==job['grant_id'] and 'deliver' in grant['allow_actions']
-                and (spec.get('figures') or any(stage.get('monitor') for stage in spec['solution']['stages']))):
-            enter('deliver')
-            for template in spec.get('figures', []):
-                result = call('figure_render', figure_id=template, template=template)
-                if not result.get('image_rendered'):
-                    raise RunStoreError('image_not_rendered')
-            for gate in ('environment','inputs','delivery'):
-                result = server.call_tool('approve_gate', {'run_dir':str(store.run_dir), 'gate_id':gate,
-                    'verdict':MECHANICAL_MAX_VERDICT.value,'reason':'Frozen inputs, host and solve evidence rechecked'})
-                if result['status'] != 'ok':
-                    terminal['delivery_error'] = result['error_code']
-                    break
-            report = call('report_build')
-            terminal['report'] = report['report_path']
-            if 'memory_learning' in report:
-                terminal['memory_learning'] = report['memory_learning']
+            try:
+                enter('post')
+                if 'deliver' in grant['allow_actions'] and needs_task_report(spec):
+                    if not grant_allows(store.get_active_grant(), grant_id=job['grant_id']):
+                        raise RunStoreError('delivery_grant_changed')
+                    _attempt(store, terminal, 'started')
+                    enter('deliver')
+                    _deliver(store, terminal, spec, call)
+            except (RunStoreError, OSError, ValueError) as exc:
+                terminal['delivery_error'] = str(exc) if isinstance(exc, RunStoreError) else type(exc).__name__
+            if needs_task_report(spec) and not store.has_unresolved_transactions():
+                _attempt(store, terminal, 'failed' if 'delivery_error' in terminal else 'complete')
         if disk_plan is not None:
             terminal['disk_plan'] = disk_plan
-        return {**terminal, 'memory': recommendations}
+        terminal['memory'] = recommendations
+        if outcome != 'completed':
+            return project_result('solve run', terminal, assessment=dict(
+                assessment_version=1, scope='solve', purpose='operation', verification_depth='summary',
+                execution=dict(state=outcome, job_id=job_id, job_state=outcome)))
+        return project_result('solve run', terminal, store=store, scope='solve', depth='full')
 
 
 def dispatch(root: Path) -> int:
@@ -135,19 +208,34 @@ def dispatch(root: Path) -> int:
         if not job:
             continue
         if job['state'] == 'queued':
-            limits = (store.verify_spec_snapshot_integrity().get('spec') or {}).get('resource_limits', {})
             try:
-                failed += int(BatchSubprocessRunner.run_worker(run, limits.get('max_wall_seconds', 86400) + 120) != 0)
-            except subprocess.TimeoutExpired:
+                with advancing(run):
+                    # Discovery predates the launch lock. Never dispatch a different queue or claimed Job.
+                    if store.get_kv('solve_job') != job:
+                        continue
+                    anchor = store.verify_spec_snapshot_integrity()
+                    if (not grant_allows(store.get_active_grant(), grant_id=job['grant_id'])
+                            or not anchor['ok']
+                            or store.has_unresolved_transactions() or (store.get_recovery_state() or {}).get('halted')):
+                        failed += 1
+                        continue
+                    limits = (anchor.get('spec') or {}).get('resource_limits', {})
+                    store.require_task_not_stopped(anchor)
+                    store.check_execution_start()
+                    failed += int(BatchSubprocessRunner.run_worker(run, limits.get('max_wall_seconds', 86400) + 120) != 0)
+            except AdvanceBusy:
+                continue
+            except (RunStoreError, OSError, subprocess.TimeoutExpired):
                 failed += 1
             job = store.get_kv('solve_job')
         if job.get('worker') and job['state'] in ('running', 'paused', 'interrupting'):
-            if job['lease_until'] <= time.time() or not psutil.pid_exists(job['pid']):
-                try:
-                    print(store.transition_solve_job(job['job_id'], 'reconcile'), flush=True)
-                except RunStoreError as exc:
-                    print(str(exc), file=sys.stderr)
-                failed += 1
+            try:
+                if job['lease_until'] > time.time() and same_process(job):
+                    continue
+                print(store.transition_solve_job(job['job_id'], 'reconcile'), flush=True)
+            except RunStoreError as exc:
+                print(str(exc), file=sys.stderr)
+            failed += 1
     return failed
 
 
@@ -167,10 +255,11 @@ def main() -> int:
                 time.sleep(3)
         result = process_job(args.run_dir)
     except (RunStoreError, ValueError, OSError) as exc:
-        print(json.dumps({'state': 'blocked', 'reason': str(exc)}))
+        result = project_result('solve run', dict(state='blocked', reason=str(exc)))
+        print(json.dumps(wire_result(result), allow_nan=False))
         return 2
-    print(json.dumps(result))
-    return int(result['state'] != 'completed' or 'delivery_error' in result)
+    print(json.dumps(wire_result(result), allow_nan=False))
+    return 0 if result['command_outcome']['met'] else 2
 
 
 if __name__ == '__main__':

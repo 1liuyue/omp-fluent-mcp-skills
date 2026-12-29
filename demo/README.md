@@ -2,7 +2,7 @@
 
 [首页](../README.md) · [安装指南](../docs/getting-started/README.md) · [使用指南](../docs/usage/README.md) · [通用 Prompt 库](../docs/prompts/README.md) · [记忆库](../memory/README.md) · [Skills 技能](../docs/skills/README.md)
 
-本目录按 Ansys PyFluent 官方示例分类体系组织，完整复用 **OMP Fluent L0–L5 分层 MCP、`CaseSpecIR` 冻结规格、带外授权审批、多证据收敛审计与 600 dpi 科研图件质检**。所有运行产物严格隔离在 `demo/.runs/`（`.gitignore`），绝不写入 `projects/`。
+本目录按 Ansys PyFluent 官方示例分类体系组织，完整复用 **OMP Fluent L0–L5 分层 MCP、`CaseSpecIR` 冻结规格、按任务自动准入、多证据收敛审计与 600 dpi 科研图件质检**。所有运行产物严格隔离在 `demo/.runs/`（`.gitignore`），绝不写入 `projects/`。
 
 > **想直接让 AI 带你跑通这些官方案例？** 请查看 [**PyFluent Demo 专属提示词库 →**](prompts/README.md)。
 
@@ -82,8 +82,11 @@ $py = '.\.venv\Scripts\python.exe'
 # 3. 通过 ansys.fluent.core.examples.download_file 拉取官方真实几何/网格/算例文件（可选，需联网与 PyFluent）
 & $py demo/run_pyfluent_demos.py --download 01-mixing-elbow
 
-# 4. 为实机 Fluent 24.2 SP0 准备冻结 Run 并生成待人工带外授权命令（绝不自授权；02/05 可加 --stage mesh 准备 L2 建网）
+# 4. 只冻结和预览，不开算（02/05 可加 --stage mesh 准备 L2 建网）
 & $py demo/run_pyfluent_demos.py --prepare 01-mixing-elbow
+
+# 请求实算时，AI 核对 source_origin 是 official_downloaded 后按 Run 路线执行：
+# 网格用 mesh-build 预览并提交；求解用 solve submit 排队并启动 Worker，无需手动批准。
 
 # 5. 复核 demo/.runs/ 内指定的实机台账。可用 --archive-root 指定本机归档根目录
 & $py demo/run_pyfluent_demos.py --verify-existing

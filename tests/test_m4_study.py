@@ -75,7 +75,7 @@ class StudyContracts(unittest.TestCase):
                 definition=load(control)
                 low=materialize(control,definition['points']['low'])
                 self.assertEqual(checked(low)['boundaries'][feed]['velocity_m_s'],.1)
-                self.assertIsNone(low.get_active_grant())
+                self.assertFalse(low.has_activated_grant())
                 with self.assertRaisesRegex(ValueError,'verified cold parent'):
                     materialize(control,definition['points']['high'])
                 summary=report(control,definition)

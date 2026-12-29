@@ -1,8 +1,11 @@
-"""Single source of truth for the 29 flat, 100% annotation-pure MCP tools (v4.2)."""
+"""Single source of truth for the 28 flat, 100% annotation-pure MCP tools (v4.3)."""
 from __future__ import annotations
 
+from copy import deepcopy
 from dataclasses import dataclass, field
 from typing import Any
+
+from omp_platform.verdicts import Verdict
 
 VALID_LAYERS: tuple[str, ...] = ("env", "frame", "mesh", "solve", "post", "deliver", "all")
 
@@ -31,6 +34,8 @@ class ToolSpec:
     parameters: dict[str, Any] = field(default_factory=dict)
     depends_on: tuple[str, ...] = ()
     side_effects: tuple[str, ...] = ()
+    # Selector value -> (additionally required fields, allowed options). No union-shaped SDK inputs.
+    variants: dict[str, tuple[tuple[str, ...], tuple[str, ...]]] = field(default_factory=dict)
 
     def to_expected_entry(self) -> dict[str, Any]:
         return {
@@ -42,17 +47,42 @@ class ToolSpec:
                 "readOnlyHint": self.read_only_hint,
                 "destructiveHint": self.destructive_hint,
             },
-            "parameters": self.parameters,
+            "parameters": deepcopy(self.parameters),
         }
 
 
 def _flat_schema(props: dict[str, dict[str, Any]], required: tuple[str, ...] = ()) -> dict[str, Any]:
+    for key, prop in props.items():
+        if prop.get('type') == 'string' and 'enum' not in prop and key not in {'query', 'code_snippet', 'error_text'}:
+            prop.setdefault('pattern', r'\S')
+            prop.setdefault('minLength', 1)
     return {
         "type": "object",
         "properties": props,
         "required": list(required),
         "additionalProperties": False,
     }
+
+
+_NUMBER = {'type': 'number'}
+_AREAS = {'type': 'object', 'propertyNames': {'pattern': r'\S'},
+          'additionalProperties': {'type': 'number', 'exclusiveMinimum': 0}}
+_FACTOR = {'type': 'number', 'exclusiveMinimum': 0, 'maximum': 1}
+_ADJUSTMENT = dict(_flat_schema({'urf_pressure': _FACTOR, 'urf_momentum': _FACTOR}), minProperties=1, maxProperties=1)
+_PATCH = dict(_flat_schema({
+    **{key: {'type': 'boolean', 'const': True} for key in (
+        'load_source', 'solve_spec', 'build_mesh', 'regional_setup', 'save_reload', 'register_boundary_areas')},
+    'initialize': {'type': 'string', 'enum': ['hybrid', 'standard']},
+    'iterations': {'type': 'integer', 'minimum': 1},
+    'boundary': {'type': 'string'}, 'thermal_boundary': {'type': 'string'},
+    'velocity_m_s': _NUMBER, 'mass_flow_kg_s': _NUMBER, 'heat_flux_w_m2': _NUMBER,
+    'turbulence_model': {'type': 'string'}, 'energy_enabled': {'type': 'boolean'},
+    'recovery': _flat_schema({
+        'symptom': {'type': 'string'}, 'current_residual': _NUMBER,
+        'proposed_changes': _ADJUSTMENT, 'proposed_action': {'type': 'string'},
+    }, ('symptom', 'current_residual', 'proposed_changes')),
+}), minProperties=1)
+_MEMORY_SCOPE = ('run_dir', 'project_dir')
 
 
 TOOL_CATALOG: tuple[ToolSpec, ...] = (
@@ -63,7 +93,7 @@ TOOL_CATALOG: tuple[ToolSpec, ...] = (
         "R",
         True,
         False,
-        "Probe host capabilities, doctor summary, v242-sp0 profile status, and current session_id.",
+        "Inspect this session and optional local config/profile files. Does not launch or check out a license.",
         parameters=_flat_schema({"config_path": {"type": "string"}, "profile_lock_path": {"type": "string"}}),
     ),
     ToolSpec(
@@ -72,11 +102,11 @@ TOOL_CATALOG: tuple[ToolSpec, ...] = (
         "R",
         True,
         False,
-        "Search scoped memory, read a card with revision or inspect run history. l1 supports hybrid, lexical and vector.",
+        "Read scoped memory: l1 search (top_k=5), l2 requires card_id, pitfalls (top_k=2), history requires run_dir.",
         parameters=_flat_schema(
             {
-                "mode": {"type": "string", "enum": ["l0", "l1", "l2", "pitfalls", "history"]},
-                "ranking": {"type": "string", "enum": ["hybrid", "lexical", "vector"]},
+                "mode": {"type": "string", "enum": ["l0", "l1", "l2", "pitfalls", "history"], "default": "l0"},
+                "ranking": {"type": "string", "enum": ["hybrid", "lexical", "vector"], "default": "hybrid"},
                 "run_dir": {"type": "string"},
                 "project_dir": {"type": "string"},
                 "card_id": {"type": "string"},
@@ -87,18 +117,25 @@ TOOL_CATALOG: tuple[ToolSpec, ...] = (
                 "solver_type": {"type": "string"},
                 "turbulence": {"type": "string"},
                 "error_code": {"type": "string"},
-                "top_k": {"type": "integer"},
+                "top_k": {"type": "integer", "minimum": 0},
             }
         ),
+        variants={
+            'l0': ((), _MEMORY_SCOPE),
+            'l1': ((), _MEMORY_SCOPE + ('stage', 'query', 'ranking', 'top_k')),
+            'l2': (('card_id',), _MEMORY_SCOPE),
+            'pitfalls': ((), _MEMORY_SCOPE + ('error_text', 'code_snippet', 'solver_type', 'turbulence', 'error_code', 'top_k')),
+            'history': (('run_dir',), ()),
+        },
     ),
-    # --- L1: frame (9 tools) ---
+    # --- L1: frame (8 tools) ---
     ToolSpec(
         "run_status",
         "frame",
         "R",
         True,
         False,
-        "Read run metadata, health summary, gates, artifacts, and transaction state.",
+        "Read run facts, effective task scope, stop requests, budget, recorded gates and a summary assessment; no full evidence replay.",
         parameters=_flat_schema({"run_dir": {"type": "string"}}, ("run_dir",)),
     ),
     ToolSpec(
@@ -107,8 +144,8 @@ TOOL_CATALOG: tuple[ToolSpec, ...] = (
         "R",
         True,
         False,
-        "Read-only offline inspection of case/data metadata, stage summary, and artifact hashes.",
-        parameters=_flat_schema({"run_dir": {"type": "string"}, "verify_hashes": {"type": "boolean"}}, ("run_dir",)),
+        "Inspect offline metadata and a summary assessment. Set verify_hashes=true for full current evidence replay.",
+        parameters=_flat_schema({"run_dir": {"type": "string"}, "verify_hashes": {"type": "boolean", "default": False}}, ("run_dir",)),
     ),
     ToolSpec(
         "api_discover",
@@ -117,8 +154,10 @@ TOOL_CATALOG: tuple[ToolSpec, ...] = (
         True,
         False,
         "Search MCP catalog or inspect host SP0 receipts (capabilities=true); path=simulation_spec returns v2 schema.",
-        parameters=_flat_schema({"query": {"type": "string"}, "path": {"type": "string"}, "mode": {"type": "string"},
-                                 "capabilities": {"type": "boolean"}, "dimension": {"type": "integer", "enum": [2, 3]}}),
+        parameters=_flat_schema({"query": {"type": "string"}, "path": {"type": "string"},
+                                 "mode": {"type": "string", "enum": ["solver", "meshing"], "default": "solver"},
+                                 "capabilities": {"type": "boolean", "default": False},
+                                 "dimension": {"type": "integer", "enum": [2, 3]}}),
     ),
     ToolSpec(
         "physics_check",
@@ -129,17 +168,17 @@ TOOL_CATALOG: tuple[ToolSpec, ...] = (
         "Compute operating-point dimensionless scales (Re, Ma, y+ first-layer height, turbulence inlet estimates).",
         parameters=_flat_schema(
             {
-                "velocity_m_s": {"type": "number"},
-                "length_m": {"type": "number"},
-                "density_kg_m3": {"type": "number"},
-                "viscosity_pa_s": {"type": "number"},
-                "area_m2": {"type": "number"},
-                "target_yplus": {"type": "number"},
-                "speed_of_sound_m_s": {"type": "number"},
+                "velocity_m_s": {"type": "number", "exclusiveMinimum": 0},
+                "length_m": {"type": "number", "exclusiveMinimum": 0},
+                "density_kg_m3": {"type": "number", "exclusiveMinimum": 0},
+                "viscosity_pa_s": {"type": "number", "exclusiveMinimum": 0},
+                "area_m2": {"type": "number", "exclusiveMinimum": 0},
+                "target_yplus": {"type": "number", "exclusiveMinimum": 0, "default": 1.0},
+                "speed_of_sound_m_s": {"type": "number", "exclusiveMinimum": 0, "default": 343.0},
                 "delta_density_kg_m3": {"type": "number"},
-                "gravity_m_s2": {"type": "number"},
-                "specific_heat_j_kg_k": {"type": "number"},
-                "thermal_conductivity_w_m_k": {"type": "number"},
+                "gravity_m_s2": {"type": "number", "exclusiveMinimum": 0, "default": 9.81},
+                "specific_heat_j_kg_k": {"type": "number", "exclusiveMinimum": 0},
+                "thermal_conductivity_w_m_k": {"type": "number", "exclusiveMinimum": 0},
             },
             ("velocity_m_s", "length_m", "density_kg_m3", "viscosity_pa_s"),
         ),
@@ -171,30 +210,10 @@ TOOL_CATALOG: tuple[ToolSpec, ...] = (
         False,
         False,
         "Set active workflow layer for the current (session_id, run_id) and return advisory memory summaries.",
-        parameters=_flat_schema({"run_dir": {"type": "string"}, "layer": {"type": "string"}}, ("run_dir", "layer")),
+        parameters=_flat_schema({"run_dir": {"type": "string"}, "layer": {"type": "string", "enum": list(VALID_LAYERS)}},
+                                ("run_dir", "layer")),
         depends_on=("create_run",),
         side_effects=("session_layer_update",),
-    ),
-    ToolSpec(
-        "grant_manage",
-        "frame",
-        "A",
-        False,
-        False,
-        "Propose a pending Permission Grant (emitting challenge_nonce) or revoke an active grant. Cannot self-approve.",
-        ("frame", "all"),
-        parameters=_flat_schema(
-            {
-                "run_dir": {"type": "string"},
-                "action": {"type": "string", "enum": ["propose", "revoke"]},
-                "scope": {"type": "string"},
-                "allow_actions": {"type": "array", "items": {"type": "string"}},
-                "reason": {"type": "string"},
-            },
-            ("run_dir", "action"),
-        ),
-        depends_on=("create_run",),
-        side_effects=("grant_state_write",),
     ),
     ToolSpec(
         "connect",
@@ -202,8 +221,8 @@ TOOL_CATALOG: tuple[ToolSpec, ...] = (
         "C",
         False,
         False,
-        "Launch an owned solver after validating the run Grant, transaction state and frozen resource budget.",
-        parameters=_flat_schema({"run_dir": {"type": "string"}, "mode": {"type": "string", "enum": ["solver"]},
+        "Open an owned solver for run_dir after resource, input, and stop checks.",
+        parameters=_flat_schema({"run_dir": {"type": "string"}, "mode": {"type": "string", "enum": ["solver"], "default": "solver"},
                                  "dimension": {"type": "integer", "enum": [2, 3]}, "cores": {"type": "integer", "minimum": 1}}),
         side_effects=("solver_session_open",),
     ),
@@ -213,7 +232,7 @@ TOOL_CATALOG: tuple[ToolSpec, ...] = (
         "C",
         False,
         False,
-        "Disconnect the owned solver backend session cleanly.",
+        "Close only this session. For live runs, connected=false alone does not prove exit; check exited.",
         parameters=_flat_schema({}),
         depends_on=("connect",),
         side_effects=("solver_session_close",),
@@ -249,18 +268,18 @@ TOOL_CATALOG: tuple[ToolSpec, ...] = (
         "R",
         True,
         False,
-        "Read-only HDF5 mesh audit (bbox_raw + coord_unit) and physics-parameterized MeshProfile quality check.",
+        "Inspect HDF5 or supplied quality metrics. Only a verified Run handoff qualifies. low_re_feedback takes run_dir only.",
         parameters=_flat_schema(
             {
                 "run_dir": {"type": "string"},
                 "h5_path": {"type": "string"},
-                "declared_unit": {"type": "string"},
-                "profile": {"type": "string"},
+                "declared_unit": {"type": "string", "enum": ["m", "mm", "unknown"]},
+                "profile": {"type": "string", "description": "Registered MeshProfile or low_re_feedback."},
                 "min_cell_volume": {"type": "number"},
                 "min_orthogonal_quality": {"type": "number"},
                 "max_skewness": {"type": "number"},
                 "max_aspect_ratio": {"type": "number"},
-                "boundary_areas": {"type": "object"},
+                "boundary_areas": _AREAS,
             }
         ),
     ),
@@ -283,23 +302,23 @@ TOOL_CATALOG: tuple[ToolSpec, ...] = (
         "W",
         False,
         False,
-        "Preview or commit one Saga: mesh register_boundary_areas, solve load_source, recovery, or solver settings.",
+        "Preview with dry_run=true (no connect). Commit requires the same binding, preview_sha256 and idempotency_key.",
         ("mesh", "solve", "all"),
         parameters=_flat_schema(
             {
                 "run_dir": {"type": "string"},
-                "dry_run": {"type": "boolean"},
+                "dry_run": {"type": "boolean", "default": False},
                 "idempotency_key": {"type": "string"},
                 "preview_sha256": {"type": "string"},
-                "patch_scope": {"type": "string"},
-                "patch": {"type": "object"},
+                "patch_scope": {"type": "string", "enum": ["mesh", "solve"]},
+                "patch": _PATCH,
                 "expected_readback": {"type": "object"},
-                "boundary_areas": {"type": "object"},
-                "simulate_crash_after_apply": {"type": "boolean"},
+                "boundary_areas": _AREAS,
+                "simulate_crash_after_apply": {"type": "boolean", "default": False, "description": "Simulated backend only."},
             },
             ("run_dir", "patch"),
         ),
-        depends_on=("create_run", "grant_manage", "connect"),
+        depends_on=("create_run",),
         side_effects=("solver_state_write", "sqlite_write"),
     ),
     ToolSpec(
@@ -308,7 +327,7 @@ TOOL_CATALOG: tuple[ToolSpec, ...] = (
         "R",
         True,
         False,
-        "Read worker and committed evidence. Check diagnosis.source, state, signals, evidence and memory IDs.",
+        "Read worker diagnosis, signals, evidence and memory IDs. Execution summary only, not numerical acceptance.",
         parameters=_flat_schema({"run_dir": {"type": "string"}}),
     ),
     ToolSpec(
@@ -317,13 +336,15 @@ TOOL_CATALOG: tuple[ToolSpec, ...] = (
         "W",
         False,
         False,
-        "Control solve jobs and checkpoints. Initialization and save_reload return previews for cfd_transaction.",
+        "Submit/retry on an idle live backend. Pause/resume target a Job. Interrupt stops owned work only. Initialization and save_reload preview cfd_transaction; checkpoint requires a connection.",
         ("solve", "all"),
         parameters=_flat_schema(
-            {"run_dir": {"type": "string"}, "action": {"type": "string"}},
+            {"run_dir": {"type": "string"}, "action": {"type": "string", "enum": [
+                "submit", "retry", "pause", "resume", "interrupt", "initialize", "hybrid_initialize",
+                "standard_initialize", "save_reload", "checkpoint"]}},
             ("run_dir", "action"),
         ),
-        depends_on=("create_run", "grant_manage", "connect"),
+        depends_on=("create_run",),
         side_effects=("solver_control", "artifact_register"),
     ),
     ToolSpec(
@@ -340,7 +361,7 @@ TOOL_CATALOG: tuple[ToolSpec, ...] = (
                 "symptom": {"type": "string"},
                 "stage_index": {"type": "integer", "minimum": 0},
                 "current_residual": {"type": "number"},
-                "proposed_changes": {"type": "object"},
+                "proposed_changes": {"type": "object", "additionalProperties": _NUMBER},
                 "proposed_action": {"type": "string"},
                 "has_valid_checkpoint": {"type": "boolean"},
             },
@@ -353,7 +374,7 @@ TOOL_CATALOG: tuple[ToolSpec, ...] = (
         "W",
         False,
         False,
-        "Out-of-band CLI guard: clearing unknown-interrupted Saga writes requires running 'omp-fluent recover-tx' outside MCP.",
+        "Reconcile an unknown-interrupted or dead-owner pending transaction after inspecting run_status; refuses live owners.",
         ("solve", "all"),
         parameters=_flat_schema(
             {
@@ -376,7 +397,8 @@ TOOL_CATALOG: tuple[ToolSpec, ...] = (
         False,
         "Memory-safe vector row sampling and chunked finite statistics over offline or extracted field arrays.",
         parameters=_flat_schema(
-            {"values": {"type": "array"}, "sample_limit": {"type": "integer"}},
+            {"values": {"type": "array", "items": {"type": ["number", "array"], "items": _NUMBER, "minItems": 1}},
+             "sample_limit": {"type": "integer", "minimum": 0, "default": 5}},
             ("values",),
         ),
     ),
@@ -386,10 +408,10 @@ TOOL_CATALOG: tuple[ToolSpec, ...] = (
         "R",
         True,
         False,
-        "Reconcile post-solve mass/energy conservation and wall y+ against frozen project specification.",
+        "Audit applicable Run evidence. Non-empty observed_metrics are exploratory, never a controlled receipt.",
         parameters=_flat_schema(
-            {"run_dir": {"type": "string"}, "observed_metrics": {"type": "object"}},
-            ("run_dir", "observed_metrics"),
+            {"run_dir": {"type": "string"}, "observed_metrics": {"type": "object", "additionalProperties": _NUMBER}},
+            ("run_dir",),
         ),
     ),
     ToolSpec(
@@ -398,22 +420,29 @@ TOOL_CATALOG: tuple[ToolSpec, ...] = (
         "R",
         True,
         False,
-        "Audit wall y+ bands, strict GCI (1 <= p <= 2), or field-measurement coverage (F1a-F1d).",
+        "yplus: yplus_values. gci: phi_coarse, phi_medium, phi_fine, r21, r32. field_coverage: planned_ids, observed_records.",
         parameters=_flat_schema(
             {
                 "mode": {"type": "string", "enum": ["yplus", "gci", "field_coverage"]},
-                "yplus_values": {"type": "array"},
-                "wall_treatment": {"type": "string"},
+                "yplus_values": {"type": "array", "items": _NUMBER},
+                "wall_treatment": {"type": "string", "enum": ["low_re", "wall_function", "yplus_insensitive"],
+                                   "default": "low_re"},
                 "phi_coarse": {"type": "number"},
                 "phi_medium": {"type": "number"},
                 "phi_fine": {"type": "number"},
                 "r21": {"type": "number"},
                 "r32": {"type": "number"},
-                "planned_ids": {"type": "array"},
-                "observed_records": {"type": "array"},
+                "planned_ids": {"type": "array", "items": {"type": "string", "pattern": r"\S"}},
+                "observed_records": {"type": "array", "items": _flat_schema(
+                    {"id": {"type": "string"}, "simulated": _NUMBER, "field": _NUMBER}, ("id", "simulated", "field"))},
             },
             ("mode",),
         ),
+        variants={
+            'yplus': (('yplus_values',), ('wall_treatment',)),
+            'gci': (('phi_coarse', 'phi_medium', 'phi_fine', 'r21', 'r32'), ()),
+            'field_coverage': (('planned_ids', 'observed_records'), ()),
+        },
     ),
     # --- L5: deliver (6 tools) ---
     ToolSpec(
@@ -427,9 +456,9 @@ TOOL_CATALOG: tuple[ToolSpec, ...] = (
         parameters=_flat_schema(
             {
                 "run_dir": {"type": "string"},
-                "figure_id": {"type": "string"},
-                "backend": {"type": "string", "enum": ["auto", "pyvista", "paraview"]},
-                "template": {"type": "string"},
+                "figure_id": {"type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$"},
+                "backend": {"type": "string", "enum": ["auto", "pyvista", "paraview"], "default": "auto"},
+                "template": {"type": "string", "default": "contour_2d", "description": "Registered single or composite template."},
                 "preset": {"type": "string", "enum": ["thesis-cn", "sci-double-col", "sci-single-col", "slide-16x9"]},
             },
             ("run_dir", "figure_id"),
@@ -443,7 +472,7 @@ TOOL_CATALOG: tuple[ToolSpec, ...] = (
         "R",
         True,
         False,
-        "Verify manifest file hashes or check one raster image for pixel content. Layout checks run during export.",
+        "Pass exactly one manifest_path (verify hashes) or figure_path (audit raster pixels).",
         parameters=_flat_schema({"figure_path": {"type": "string"}, "manifest_path": {"type": "string"}}),
     ),
     ToolSpec(
@@ -452,7 +481,7 @@ TOOL_CATALOG: tuple[ToolSpec, ...] = (
         "W",
         False,
         False,
-        "Build the evidence report. Optionally declare scoped card decisions with revision from memory_query l2.",
+        "Build a diagnostic report; check assessment.delivery separately. Optional card decisions need memory_query l2 revisions.",
         ("deliver", "all"),
         parameters=_flat_schema({
             "run_dir": {"type": "string"},
@@ -471,13 +500,16 @@ TOOL_CATALOG: tuple[ToolSpec, ...] = (
         "A",
         False,
         False,
-        "Advance a mechanical gate up to EVIDENCE-COMPLETE only; Physical PASS requires out-of-band CLI sign-off.",
+        "Record an evidence-backed gate verdict verified against current inputs, solve integrity, and delivery evidence.",
         ("deliver", "all"),
         parameters=_flat_schema(
             {
                 "run_dir": {"type": "string"},
-                "gate_id": {"type": "string"},
-                "verdict": {"type": "string"},
+                "gate_id": {"type": "string", "enum": ["environment", "inputs", "solve_integrity", "delivery"]},
+                "verdict": {"type": "string", "enum": [
+                    Verdict.PASS.value, Verdict.EVIDENCE_COMPLETE.value, Verdict.UNKNOWN.value,
+                    Verdict.NOT_APPLICABLE.value, Verdict.FAIL.value, Verdict.FAIL_ACCEPTED.value,
+                    Verdict.BLOCKED.value]},
                 "reason": {"type": "string"},
             },
             ("run_dir", "gate_id", "verdict", "reason"),
@@ -496,8 +528,8 @@ TOOL_CATALOG: tuple[ToolSpec, ...] = (
         parameters=_flat_schema(
             {
                 "run_dir": {"type": "string"},
-                "dry_run": {"type": "boolean"},
-                "keep_latest_checkpoints": {"type": "integer"},
+                "dry_run": {"type": "boolean", "default": True},
+                "keep_latest_checkpoints": {"type": "integer", "minimum": 0, "default": 1},
             },
             ("run_dir",),
         ),

@@ -59,6 +59,7 @@ def _run_cmd(name: str, cmd: list[str], *, env: dict[str, str]) -> dict[str, Any
 
 def run_suite_a(*, workers: int = 0) -> dict[str, Any]:
     """Gate Suite A: PyFluent Demo Open-Source Release Gate (hermetic, parallel, zero Fluent / zero license)."""
+    from scripts.check_all import offline_env
     started = time.perf_counter()
     py = sys.executable
     check_cmd = [py, "scripts/check_all.py", "--group", "all", "--skip-demo-subtest"]
@@ -86,8 +87,13 @@ def run_suite_a(*, workers: int = 0) -> dict[str, Any]:
             ("walk_m0_vertical_slice", [py, "-m", "omp_fluent_mcp.cli", "walk-m0", str(walk_dir)]),
         ]
         # Execute independent Suite A gates concurrently while preserving deterministic report order.
+        def run(spec):
+            name, command = spec
+            with tempfile.TemporaryDirectory(dir=tmp_path, prefix='account-') as home:
+                return _run_cmd(name, command, env=offline_env(env, Path(home)))
+
         with ThreadPoolExecutor(max_workers=len(gate_specs)) as pool:
-            gates = list(pool.map(lambda spec: _run_cmd(spec[0], spec[1], env=env), gate_specs))
+            gates = list(pool.map(run, gate_specs))
 
     overall = "PASS" if all(g["status"] == "PASS" for g in gates) else "FAIL"
     return {

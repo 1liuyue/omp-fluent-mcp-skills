@@ -388,6 +388,31 @@ _SCALARS = {
 }
 
 
+def check_absolute_pressures(physics, condition, path, *, always_check_gauge: bool = False) -> None:
+    compressible = bool(getattr(physics, 'compressible', False))
+    fields = ('gauge_pressure_pa', 'total_pressure_pa', 'supersonic_initial_gauge_pressure_pa') if compressible else (
+        ('gauge_pressure_pa',) if always_check_gauge else ()
+    )
+    if not fields:
+        return
+    operating = getattr(physics, 'operating_pressure_pa', None)
+    if operating is None:
+        return
+    for field in fields:
+        if field not in condition:
+            continue
+        value = condition[field]
+        if isinstance(value, str):
+            law = (condition.get('expressions') or {}).get(field) or {}
+            if law.get('type') != 'sinusoidal':
+                # Arbitrary Fluent expressions have no statically known bounds.
+                continue
+            value = law['mean_si'] - law['amplitude_si']
+        absolute = operating + value
+        if not math.isfinite(absolute) or absolute <= 0:
+            raise ValueError(f'{path}.{field}: expected positive finite absolute pressure')
+
+
 def boundary_scalars(values, path, named_expressions, *, update_kind=None, energy=None):
     result, expressions = {}, {}
     for field, (target, unit, kinds) in _SCALARS.items():

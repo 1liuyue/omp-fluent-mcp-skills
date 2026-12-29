@@ -28,6 +28,7 @@ build/
 .omp/runtime/pyfluent-profiles/v242-sp0/api_tree/
 .omp/runtime/pyfluent-profiles/v242-sp0/v242/
 .omp/runtime/pyfluent-profiles/v242-sp0/receipts/
+.omp/runtime/maintenance/
 
 # Real user projects (only projects/_template/ is tracked)
 projects/*

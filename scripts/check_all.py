@@ -18,11 +18,33 @@ ROOT = Path(__file__).resolve().parents[1]
 
 # Empirical runtime weights (seconds) for LPT bucket packing of unittest modules.
 _HEAVY_TEST_WEIGHTS: dict[str, float] = {
+    "test_execution_closure": 95.0,
+    "test_execution_races": 75.0,
+    "test_pub_checkpoints": 65.0,
+    "test_e_workstation": 55.0,
+    "test_pub_reports": 45.0,
+    "test_usage_bounds": 45.0,
+    "test_e_transactions": 40.0,
+    "test_e_bounded": 40.0,
+    "test_b6_advance": 40.0,
+    "test_member_publication": 35.0,
+    "test_cad_domains": 35.0,
+    "test_e_control": 35.0,
+    "test_e_recovery": 35.0,
+    "test_e_windows": 35.0,
+    "test_pub_import": 30.0,
+    "test_pub_projections": 30.0,
+    "test_d_runtime_traces": 30.0,
+    "test_c_protocol": 30.0,
+    "test_skill_tool_examples": 28.0,
     "test_p6_viz_and_demos": 28.0,
     "test_memory_recall": 26.0,
+    "test_d_distribution": 25.0,
+    "test_pub_core": 22.0,
     "test_regional_meshing": 21.0,
-    "test_p4_mcp_29_tools": 17.0,
+    "test_mcp_surface_and_hardening": 18.0,
     "test_publication": 16.0,
+    "test_c_skills": 15.0,
     "test_memory_feedback": 12.5,
     "test_m0_vertical_slice": 11.5,
     "test_p0_p2_refactors": 9.0,
@@ -41,10 +63,26 @@ def _static_steps(py: str) -> list[tuple[str, list[str]]]:
         ("architecture", [py, "scripts/check_architecture.py"]),
         ("memory", [py, "scripts/check_memory.py"]),
         ("tool-surface", [py, "scripts/check_tool_surface.py"]),
+        ("docs-drift", [py, "scripts/check_docs_drift.py"]),
         ("skills", [py, "scripts/check_skills.py"]),
         ("markdown-links", [py, "scripts/check_markdown_links.py"]),
         ("compileall", [py, "-m", "compileall", "-q", "src", "scripts", "tests"]),
     ]
+
+
+def _auto_workers() -> int:
+    cpu_cap = min(4, os.cpu_count() or 1)
+    try:
+        import psutil
+
+        avail_gb = psutil.virtual_memory().available / 1e9
+        if avail_gb < 4.5:
+            return min(cpu_cap, 2)
+        if avail_gb < 6.0:
+            return min(cpu_cap, 3)
+    except Exception:  # noqa: BLE001
+        pass
+    return cpu_cap
 
 
 def _make_env(isolated_config: str | None, *, skip_demo_subtest: bool = False) -> dict[str, str]:
@@ -58,6 +96,15 @@ def _make_env(isolated_config: str | None, *, skip_demo_subtest: bool = False) -
     if skip_demo_subtest:
         env["OMP_SKIP_DEMO_SUBTEST"] = "1"
     return env
+
+
+def offline_env(env: dict[str, str], account: Path) -> dict[str, str]:
+    """Give each offline process group a test-only account, shared by its children."""
+    bootstrap = ROOT / 'tests' / '_offline'
+    if not (bootstrap / 'sitecustomize.py').is_file():
+        raise RuntimeError('missing offline workstation fixture')
+    path = os.pathsep.join((str(bootstrap), str(ROOT), env['PYTHONPATH']))
+    return dict(env, PYTHONPATH=path, OMP_OFFLINE_TEST_ACCOUNT=str(account.resolve(strict=True)))
 
 
 def _run_step(name: str, command: list[str], env: dict[str, str]) -> dict[str, Any]:
@@ -93,12 +140,16 @@ def _partition_test_modules(workers: int) -> list[list[str]]:
 def _run_unit_tests(py: str, env: dict[str, str], workers: int) -> dict[str, Any]:
     started = time.perf_counter()
     buckets = _partition_test_modules(workers)
+    def run(name, args):
+        with tempfile.TemporaryDirectory(prefix='omp-unit-') as home:
+            return _run_step(name, [py, '-m', 'unittest', *args], offline_env(env, Path(home)))
+
     if len(buckets) <= 1:
-        return _run_step("unit-tests", [py, "-m", "unittest", "discover", "-s", "tests", "-p", "test_*.py"], env)
+        return run('unit-tests', ['discover', '-s', 'tests', '-p', 'test_*.py'])
 
     def _run_bucket(idx_and_mods: tuple[int, list[str]]) -> dict[str, Any]:
         idx, mods = idx_and_mods
-        return _run_step(f"unit-bucket-{idx}", [py, "-m", "unittest", *mods], env)
+        return run(f'unit-bucket-{idx}', mods)
 
     with ThreadPoolExecutor(max_workers=len(buckets)) as pool:
         bucket_results = list(pool.map(_run_bucket, enumerate(buckets, 1)))
@@ -151,7 +202,7 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
 
     py = sys.executable
-    workers = args.workers if args.workers > 0 else min(4, os.cpu_count() or 1)
+    workers = args.workers if args.workers > 0 else _auto_workers()
     started_all = time.perf_counter()
     results: list[dict[str, Any]] = []
 

@@ -1,63 +1,53 @@
 ---
 name: fluent-sim-flow
-description: 通用 Ansys Fluent 24.2 SP0 仿真全流程编排：按 L0-L5 分层 MCP、按需记忆召回、3 种正交网格、冻结物理规格、Saga 事务与多证据收敛完成可复现 CFD 仿真。
+description: Fluent 仿真计划、执行与中断处置。用于冻结、FreeCAD 草稿及双签、网格交接、预览、启动依赖与 SP0 资格、作业控制、未决事务、退出对账、续算、研究编排和补报告。只问能否重试也用此规程，不擅自执行。复核已有结果或导入用 fluent-data-offline；制图审图和许可故障另选专技。
 ---
 
 # fluent-sim-flow
 
 ## When to use
 
-- 从自然语言、STEP 或已有 Case/Data 规划仿真、续算、网格敏感性与参数研究。自动实算覆盖稳态压力基单流体工况（`CaseSpecIR v2`），以及带 `qualify` 与 `udf` 带外授权（`oob-tty`/`oob-hmac-token`）的多区域共轭传热/导热与确定性编译 UDF 工况（`schema_version == 3`）。
-- 需要严格执行 `inputs/` 不可变、冻结 `project.json`、带外 `Permission Grant` 与证据留痕的正式仿真任务。
-- **跨项目隔离与通用底座复用**：新建仿真任务除非用户显式指明参考历史项目路径，严禁扫描或读取 `projects/` 下其他已有算例；即便物理模型超出 `CaseSpecIR` 暂需自定义脚本，也必须优先复用零授权只读工具（`env_probe`、`memory_query`、`api_discover`、`mesh_audit`、`omp-fluent mesh-check`、`omp-fluent reopen-check`）并经 `omp-fluent ingest-run` 纳入 `RunStore` 取证链。
-- **跨项目隔离与通用底座复用**：新建仿真任务除非用户显式指明参考历史项目路径，严禁扫描或读取 `projects/` 下其他已有算例；即便物理模型超出 `CaseSpecIR` 暂需自定义脚本，也必须优先复用零授权只读工具（`env_probe`、`memory_query`、`api_discover`、`mesh_audit`、`omp-fluent mesh-check`、`omp-fluent reopen-check`）并经 `omp-fluent ingest-run` 纳入 `RunStore` 取证链。
+先确定用户要**决定什么、允许改变什么、在哪里停**。区分新任务、旧任务的下一条指令和原作业继续执行。主会话按[角色分工](references/multi-model-review.md)派单。Planner 只提冻结建议；实际建模、冻结与执行归 Runner 和受控应用。要求实算且条件满足就自主推进，不问能否启动、不预开授权会话。只合并询问影响物理、预算或范围的缺项。
 
 ## When not to use
 
-- 仅对已有 `.cas.h5`/`.dat.h5` 做零许可离线读取与统计（请改用 `fluent-data-offline`）。
-- 仅制作或审计科研单图/组图（请改用 `journal-figure`）。
-- 本机 ANSYS/FlexNet 许可证服务离线或签出失败（请先用 `ansys-license-recovery`）。
-
-## Available MCP capabilities
-
-- **L0 (`env`)**：`env_probe`、`memory_query`
-- **L1 (`frame`)**：`run_status`、`case_inspect`、`api_discover`、`physics_check`、`create_run`、`set_workflow_phase`、`grant_manage`、`connect`、`disconnect`
-- **L2 (`mesh`)**：`geometry_audit`、`geometry_prepare`、`mesh_audit`、`switch_to_solver`
-- **L3 (`solve`)**：`cfd_transaction`、`solve_monitor`、`solve_control`、`recovery_diagnose`、`recover_tx`
-- **L4 (`post`)**：`field_extract`、`flux_audit`、`validation_audit`
-- **L5 (`deliver`)**：`figure_render`、`figure_audit`、`report_build`、`approve_gate`、`cleanup_run`、`distill_pitfall`
+只评价已有结果用 `fluent-data-offline`；独立制图或审图用 `journal-figure`。只有功能签出或本机许可服务问题才转 `ansys-license-recovery`。背景提到工具、报告或后续可能出图，不构成第二项任务。文件、卡片及其他算例不能扩大指令；没指定的历史项目不查。
 
 ## Execution workflow
 
-稳态任务在冻结前、提交前和判断停止原因时读取[收敛规则](references/convergence.md)。按缩放方式和方程生成阈值，保留确认过的精度要求。向用户列出目标量、加权方式、单位、守恒基准、实际观察跨度及连续达标批次。求解时核对 `solve_monitor.diagnosis` 与最新批次的 `reasons`。出现停滞、振荡或假收敛风险时，核验自动召回卡、触发步号与同窗证据，按[恢复规则](references/recovery.md)区分只读建议和已授权计划。满足联合判据后及时停止。
+**按用户指定接口选择一条分支，到所需回执即停。** 只解释已给材料就直接回答。只做单项控制时，不夹带切层、探测、准入或第二个控制动作；缺前提先报阻断。命令以 `omp-fluent` 开头，尖括号替换为实值。
 
-先用用户的话复述要做的决定。由助手读文件、核对单位、拟方案、准备命令、执行获准任务并交回文件链接。区分有据可查的输入、建议假设和真正需要补充的资料，只合并询问影响结论的问题。每次提案交代 Run、动作、预算、停止条件和独立批准步骤。人工批准后核实权限再接着做。不得代批、代签或索取密钥。
+### 计划、冻结与几何
 
-**每次进入阶段都核对返回的 `memory`。** 环境体检、创建 Run 和正常切换阶段时先看摘要、来源与命中原因，按[记忆使用规则](references/memory-flywheel.md)选读最相关的 1–2 张。冻结后统一用本次 `run_dir`，禁止沿用上一工况的建议。只读工作按阶段查询，不为获取记忆而切层。默认用本机混合检索，正文的 `revision` 与取舍理由一并保留。建议不能代替证据、授权或改变冻结规格。
+- 只规划：核实输入、介质、模型、边界、测量和资源。按需用 `env_probe()`、`physics_check`、[物理规格](references/physics.md)。已有项目可 `omp-fluent check-project <项目>`。到建议为止，不创建 Run、不切层、不准入。运行依赖或 DLL 故障先用 `env_probe`；不是许可故障。
+- 明确要求冻结：用 `init-project --prompt-file` 或 `register-input` 登记原题、澄清与来源；原件及 `inputs/` 不可改。已登记则不重复写。静态检查通过后执行 `omp-fluent init-run --project-dir <项目> --decision "<本轮决策>"`。只冻结时以此回执的 `run_dir`、`project_bound` 与摘要为终点，不做结果验收。已有冻结 Run 则沿用。
+- [几何审查](references/geometry.md)与[建模](references/freecad-modeling.md)分开。草稿只写项目 `work/geometry/`；尺寸核验和 AI、人工双签均齐，才可由受控 `promote-geometry` 晋级。仅草稿不晋级。
 
-1. **L0 环境与记忆预检**。调用 `env_probe()` 确认能力并核对 L0 建议。用 `api_discover(capabilities=true)` 区分声明与实测，只认 `verified_live` 并核对证据 Run ID。冻结前用任务原话和介质、内外流条件调用 `memory_query(mode="l1", stage="L1", query=...)`。已有项目时传 `project_dir`。立项标题和决策应写明当前工况及要回答的问题。
-2. **L1 立项与量级核算**：调用 `physics_check(...)` 计算 $Re$、$Ma$、首层高度 $h_0$；立项时必须将用户原始任务 Prompt 与澄清结论经 `omp-fluent register-input <project_dir> --category prompts --file ...`（或 `init-project --prompt-file`）归档至 `inputs/prompts/<YYYYMMDD-HHmm>-prompt.md` 并写入 `inputs/input_manifest.json`（源几何同理经 `register-input` 登记）；冻结前先按 `journal-figure` 核实报告所需的物理量、测面、保存窗口和可用模板，写入支持的 `figures`。对需要的原始数据与额外后处理单独列计划。调用 `create_run(...)` 初始化 `runs/<run_id>` 并冻结 `spec-snapshot.json`（哈希同步锚定至 `state.db`）；需要写操作时先 `grant_manage(action="propose", scope="write-approved", allow_actions=[...])` 生成 3600s 有效期的 `challenge_nonce`，请人工在带外 CLI 执行 `omp-fluent grant approve`（高安全环境可启用 `--approval-token` 或 `--require-tty`）。
-3. **L2 几何与网格**。用 `geometry_audit` 核查 STEP，按 [网格指南](references/meshing.md) 选型和校验尺度，用 `mesh_audit` 只读检查质量。要登记面积，切换到 `mesh` 层，使用 `cfd_transaction(patch={"register_boundary_areas": True}, boundary_areas=areas_m2, ...)` 预览，取得 `mesh` 授权后提交。求解端不得覆盖已登记面积。新网格转入求解前读取 `omp-public/contracts/mesh-to-solve` 正文，逐项比对实测值与工况限值，缺证或未达标就暂缓求解。
-4. **L3 设置与求解**：在 `solve` 层先预览。受控 v2 后台求解用 `cfd_transaction(dry_run=True, patch={"solve_spec": True}, ...)`，核对 `compiled_ops` 和授权后只提交一次 `solve_control(action="submit", run_dir=...)`。确认已排队，由助手启动同环境的 Worker。不要再手动连接或提交求解事务。直接事务路径只在明确使用该路径时按相同参数、预览摘要和幂等键提交。用 `solve_monitor()` 监控，离线用 `parse_fluent_trn(...)` 复核；异常时检查 `memory.next_step` 并用 `recovery_diagnose` 只读推演。自动调参只由 Worker 按冻结的单变量计划和 `solve`、`recover` 权限执行，按 [恢复规则](references/recovery.md) 处理。
-5. **L4 守恒与验证**：调用 `flux_audit(...)`（同样执行 `spec-snapshot.json` fail-closed 完整性校验）与 `validation_audit(...)` 核验质量/能量守恒、$y^+$ 分布与 GCI（$1 \le p \le 2$）；离线读取 CFF 多片面场与壁面 `y+` 必须使用 `read_cff_face_field_merged(...)` 与 `extract_wall_yplus_stats(...)`，严禁仅读单片或把缺失/`NaN` 记为 `0`。
-6. **L5 图件与交付**：核对 `deliver` 授权并切到交付层，先看 Worker 已生成的文件。按 `journal-figure` 核对实际图片、稿件尺寸、嵌入字体、色标、图注和清单。仅有配方时不得报告成图。有实际取舍时在 `report_build` 中传入 `memory_decisions`，核验 `memory_learning` 候选状态。生成报告后运行 `omp-fluent build-report <run_dir> --check` 校验自动同步标记（含 Recovery State 与图件 SHA-256 前缀），按证据机械推进 `approve_gate(..., verdict="EVIDENCE-COMPLETE")`，按需 `cleanup_run(dry_run=True)` 预览清理中间检查点（真实清理需 Grant 包含 `"deliver"`），最后交人工带外签发 `Physical PASS`。
+### 分清调用路径
 
-## Specialist references (on-demand)
+- 只预览：`omp-fluent mesh-build <Run>` 默认就是预览。MCP 在对应层用 `cfd_transaction(run_dir=..., patch=..., dry_run=True)`。不连接、不申请实算、不启动 Worker 或补办外部准备；缺依据报缺项。核对 `compiled_ops`、必检回读、主机能力和绑定。依据变化重新预览，不用旧摘要重编历史 Job。
+- **CLI 与 MCP 实写均全自主执行**：在冻结规格的资源、路径、不可变输入与急停硬护栏内直接执行，无需人工授权或激活 Grant。执行前用 `run_status(run_dir=...)` 核对当前层、急停状态、预算、外部占位与 Job 绑定。层已对就不重复切；只读跨层，不为查卡切层。详见[分层与预览](references/layered-mcp.md)。
+- 查本机能力用 `api_discover(capabilities=True)`，按冻结模式与维度核对[主机资格](references/v242-sp0-compat.md)。只有编写或查规格才用 `path="simulation_spec"`（v2）或 `"simulation_spec.v3"`（v3）。区域设置预览用 `patch={"regional_setup": True}`，不代表求解。声明、试算和 `verified_live` 不等同。`profile verify` 报 `tool_surface_contract` 漂移就停用旧 SP0 资格，不重写锁、不修许可；许可只看功能签出 `PROBE_PASS`。编译 UDF 纳入冻结规格哈希校验，可在任务范围内直接执行。
+- `mesh-check`、`reopen-check`、`doctor --check-license` 会启动 Fluent、占用许可和资源，重开默认还会迭代。仅在任务包含必要原生检查时使用，归属原 Run 加 `--run-dir <Run>`，查 `resource_usage`。零许可检查不调用。
 
-- [geometry.md](references/geometry.md) · [meshing.md](references/meshing.md) · [physics.md](references/physics.md) · [convergence.md](references/convergence.md) · [recovery.md](references/recovery.md)
-- [validation.md](references/validation.md) · [parametric.md](references/parametric.md) · [report.md](references/report.md) · [optimization.md](references/optimization.md)
-- [multi-model-review.md](references/multi-model-review.md) · [freecad-modeling.md](references/freecad-modeling.md) · [memory-flywheel.md](references/memory-flywheel.md) · [v242-sp0-compat.md](references/v242-sp0-compat.md) · [layered-mcp.md](references/layered-mcp.md)
+### 网格、作业和研究
+
+1. 实际建网才可对缺少 CAD 绑定的 STEP 先做 `mesh-build <Run> --prepare-cad`。预览后，仅网格用 `omp-fluent mesh-build <Run> --task-scope mesh --preview-sha256 <摘要> --key <幂等键>`。按[网格交接](references/meshing.md)查 `mesh_audit(run_dir=...)` 和选中事务、质量与来源。仅划网格验收后停；后续新指令再核验这套网格。
+2. 后端空闲且无冲突 Job 才入队。CLI 用 `omp-fluent solve submit <Run>`。走 MCP 时在 solve 层先预览 `patch={"solve_spec": True}`，再 `solve_control(action="submit", run_dir=...)`。二选一，不先 `connect`，不另行提交直接求解事务。**只排队就停**。已有 `queued` 且要求执行：查状态后仅一次 `omp-fluent solve run <Run>` 让 Worker 认领。运行中只看 `solve_monitor`。不把计划、排队或恢复请求当成完成。
+3. 在线暂停与恢复分别用 `solve_control` 的 `pause`、`resume`，核对所有者。无新观测只报请求待确认，即使已有执行权；监看用 `solve_monitor`。已完成 v2 要追加迭代，先 `case_inspect(run_dir=..., verify_hashes=True)` 核实受控终解，`omp-fluent continue <Run> --extra-iterations <次数>` 只准备派生 Run。不得重置原停止或预算。
+4. [多点研究](references/parametric.md)和[修订](references/optimization.md)按冻结成员及顺序推进。`study run` 逐点准入；`workflow schedule` 只读。`campaign_advance_required` 回到原计划，只有明确执行且 `admission` 允许时才按摘要和唯一目标 `advance`。`independent_grant_required` 不等于等待用户授权。分开报全组分母、选中、完成、可比和达标。
 
 ## Failure handling
 
-- 越层写入返回 `layer_blocked` 时，先检查当前阶段是否满足前置门禁，再显式 `set_workflow_phase`；越权返回 `permission_denied` 时，检查当前 Grant 的 `allow_actions` 是否涵盖目标操作（`mesh`/`solve`/`deliver`）。
-- 遇 `spec_precheck_blocked` 时，按返回 `repairs` 修正物理参数、补传 `boundary_areas` 或核实边界单位，绝不绕过冻结规格；遇 `spec_snapshot_tampered` 或 `spec_snapshot_missing` 时，立即中止并人工核查 `input/spec-snapshot.json` 是否被意外改动或删除。
-- 事务落入 `unknown-interrupted` 时，系统自动冻结所有写工具（`cfd_transaction`、`switch_to_solver`、`cleanup_run(dry_run=False)` 与除 `interrupt` 外的 `solve_control`），此时仅允许必要时执行 `solve_control(action="interrupt")` 紧急停算，并提示人工核查后在带外 CLI 执行 `omp-fluent recover-tx`。
+- 暂停不等于撤销。要求停止指定范围用 `omp-fluent stop-task <Run> --scope <point|study|task> --reason "<原因>"`。仅要求中断自有在途工作时，在 solve 层只发一次 `solve_control(action="interrupt", run_dir=...)`，撤销后仍可减险。只报停止请求，核实退出前不宣称已停。
+- `pending` 观察原所有者（活跃进程占用期间拒绝强制接管）；`unknown-interrupted` 冻结写入，保留现场，允许必要减险，核实证据后通过 MCP `recover_tx` 或 CLI `omp-fluent recover-tx` 对账解冻。失联、租约到期、断开不证明退出。`external_holds` 未证，不接管或重连；实算处置可按原尝试 `omp-fluent reconcile-execution <Run> --attempt <尝试号>`。不退款、不复活已急停任务。
+- 撤销、硬停、超限、身份或摘要冲突均报原始原因码，禁止改键、换 Run 或扩权重试。按[恢复](references/recovery.md)区分只读诊断与 Worker 的计划内单变量动作。按[记忆](references/memory-flywheel.md)查同一作用域；事故用 `memory_query(mode="pitfalls", run_dir=..., error_text=...)`，不传其他模式的字段。
 
 ## Completion criteria
 
-- `inputs/` 哈希未改动（含 `inputs/prompts/` 原始任务 Prompt 与源几何均已登记于 `inputs/input_manifest.json`），`solve/final/` 产物已在 `state.db` 登记且通过实时校验。
-- 仅在全部适用证据齐全时将门禁推进至 `EVIDENCE-COMPLETE`；任何缺失证据诚实记为 `UNKNOWN`，不适用项记为 `N/A`。
+按本次承诺核对 `command_outcome`。`run_status` 只给摘要；完整评价用 `case_inspect(verify_hashes=True, run_dir=...)`。分别报执行、事务、[数值](references/convergence.md)、[证据](references/validation.md)、交付及签核。只对适用项下结论，证据充分也可能证明失败。
+
+先看 Worker 已发布什么。终解已提交不因后处理失败重算；有监测即使无计划图也查报告。仅补报告时核实来源与状态，直接执行 `omp-fluent build-report <Run>`、`omp-fluent build-report <Run> --check` 或 MCP L5 `report_build`。按[交付](references/report.md)核实计划图、同步及缺项。门禁裁决（含 `EVIDENCE-COMPLETE` / `PASS`）严格受客观证据校验，证据不足时按实报告诊断，不伪造通过。
 
 ## Example tool calls
 

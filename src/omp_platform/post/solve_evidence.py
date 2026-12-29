@@ -5,7 +5,7 @@ import json
 import math
 
 from omp_platform.security import resolve_confined_path
-from omp_platform.store import RunStore, sha256_file
+from omp_platform.store import FINAL_SOLUTION_FILES, RunStore, sha256_file
 from omp_platform.tx import reconcile_post_solve
 from omp_platform.tx.far_field import far_field_mass_flux
 from omp_platform.tx.case_spec_ir import is_finite_number
@@ -14,24 +14,43 @@ from .trn_parser import parse_transient_trn
 
 
 def verified_solution(store: RunStore, *, verify_fields: bool) -> tuple[dict, dict]:
+    from .facts import RunFacts
     if store.has_unresolved_transactions():
         raise ValueError('unresolved_transaction')
-    txs = [tx for tx in store.list_transactions() if tx['status'] == 'committed' and tx['layer'] == 'solve']
+    txs = []
+    for tx in store.list_transactions():
+        if tx['layer'] != 'solve' or tx['outcome'] == 'rollback_verified':
+            continue
+        if tx['outcome'] != 'committed':
+            raise ValueError(tx['outcome'])
+        txs.append(tx)
     if not txs:
         raise ValueError('no_committed_solve')
     tx = txs[-1]
     readback = json.loads(tx['readback_json'] or '{}')
-    if readback.get('final_verified') is not True:
+    if (readback.get('final_verified') is not True
+            or json.loads(tx['request_json']).get('patch') != {'solve_spec': True}):
         raise ValueError('latest_solve_has_no_verified_final')
-    records = {a['role']: a for a in store.list_artifacts() if not a['pruned']}
-    required = ['reload_receipt']
-    if verify_fields:
-        required.extend(['final_case', 'final_data'])
-    for role in required:
-        row = records[role]
-        path = resolve_confined_path(store.run_dir / row['rel_path'], [store.run_dir], must_exist=True)
-        if row['producer'] != 'cfd_transaction' or sha256_file(path) != row['sha256']:
+    records = {}
+    hashes = readback.get('final_artifacts')
+    for row in store.list_artifacts():
+        role = row['role']
+        if role not in FINAL_SOLUTION_FILES:
+            continue
+        if (role in records or row['pruned'] or row['rel_path'] != FINAL_SOLUTION_FILES[role]
+                or row['producer'] != 'cfd_transaction' or
+                (hashes is not None and (not isinstance(hashes, dict) or hashes.get(role) != row['sha256']))):
             raise ValueError(f'changed_or_unbound:{role}')
+        path = resolve_confined_path(store.run_dir / row['rel_path'], [store.run_dir], must_exist=True)
+        if path.stat().st_size != row['size_bytes']:
+            raise ValueError(f'changed_or_unbound:{role}')
+        if verify_fields or role == 'reload_receipt':
+            observed = store.file_digest(path, sha256_file) if isinstance(store, RunFacts) else sha256_file(path)
+            if observed != row['sha256']:
+                raise ValueError(f'changed_or_unbound:{role}')
+        records[role] = row
+    if records.keys() != FINAL_SOLUTION_FILES.keys():
+        raise ValueError('incomplete_solution_artifacts')
     receipt = json.loads((store.run_dir / records['reload_receipt']['rel_path']).read_bytes())
     if not all(receipt.get(k) is True for k in ('finite_ok', 'reloaded', 'final_verified')):
         raise ValueError('incomplete_reload')
@@ -41,6 +60,19 @@ def verified_solution(store: RunStore, *, verify_fields: bool) -> tuple[dict, di
     integrity = store.verify_spec_snapshot_integrity()
     if not integrity['ok'] or not integrity.get('anchored') or not integrity.get('spec'):
         raise ValueError('invalid_specification')
+    from ..store._publication import verified_group
+    group = verified_group(store, 'solution', tx_id=tx['tx_id'])
+    if not group and ('publication_version' in readback or 'publication_origin' in receipt):
+        raise ValueError('publication_binding_invalid')
+    from ..tx.binding import verify_recorded_preview
+    if verify_recorded_preview(store, tx, json.loads(tx['request_json']), integrity):
+        if not group or readback.get('publication_version') != 1:
+            raise ValueError('unbound_terminal_preview')
+    if group:
+        if receipt.get('publication_origin') != {k: group[k] for k in ('tx_id', 'run_id', 'snapshot_sha256')}:
+            raise ValueError('solution_origin_mismatch')
+        if group['dependencies']['source_sha256'] != readback.get('source_sha256'):
+            raise ValueError('solution_input_mismatch')
     from ..tx.measurements import verify_measurement_receipt, verify_measurement_values
     targets = integrity['spec'].get('measurements')
     if targets:
@@ -69,15 +101,22 @@ def verified_solution(store: RunStore, *, verify_fields: bool) -> tuple[dict, di
     if parts:
         committed = []
         previous = None
+        restored = False
         for part in parts:
             state = json.loads(part['readback_json'])
+            restore = json.loads(part['request_json']).get('operation') == 'restore'
             if (part['preview_sha256'] != tx['preview_sha256'] or
-                    (previous and part['checkpoint_ref'] != previous and
-                     json.loads(part['request_json'])['operation'] != 'restore')):
+                    (previous and part['checkpoint_ref'] != previous and not restore)):
                 raise ValueError('segment_chain_mismatch')
+            # Restore and configure can both commit without producing a batch.
+            # The first resumed sample in the same stage must start a new window.
+            restored = restored or restore
             for row in state['batches']:
                 if row['tx_id'] != part['tx_id']:
                     raise ValueError('segment_owner_mismatch')
+                if restored and committed and row['stage'] == committed[-1]['stage'] and row.get('window_reset') is not True:
+                    raise ValueError('inconsistent_resume_window')
+                restored = False
                 committed.append(row)
             previous = state['resume_ref']
         if (tx['checkpoint_ref'] != previous or not committed or
@@ -454,10 +493,7 @@ def _replay_transient_batch(transcript, row, cfg, limits=None, previous_step=Non
         raise ValueError('transient_batch_replay_mismatch')
     dt = cfg['time_step_s']
     for step in parsed['steps']:
-        if step['converged']:
-            validate_step_residuals(step, limits)
-        elif not step['last_residuals'] or step['last_residuals'].keys() != limits.keys():
-            raise ValueError('missing_transient_residuals')
+        validate_step_residuals(step, limits)
         if previous_step is not None and step['step_index'] != previous_step + 1:
             raise ValueError('transient_step_index_mismatch')
         previous_step = step['step_index']
@@ -517,14 +553,19 @@ def verify_steady_reload(controller, stage, fluxes, measurements=None):
     return check['metrics']
 
 
-def evidence_check(store, spec):
-    from ..viz.audit import audit_figure_manifest
+def evidence_check(store, spec, *, include_figures=True):
+    """Default is the strict historical composite. Numerical replay excludes only publication."""
+    from ..convergence.transient_metrics import StatisticsUnverified
+    from .facts import RunFacts
+    from .delivery import verify_figure_bundle
     from .sections import closed_farfield_roundoff, port_flux_check
     if store.has_unresolved_transactions() or (store.get_recovery_state() or {}).get('halted'):
         return {'verdict':Verdict.BLOCKED.value, 'reason':'unresolved_or_halted'}
     report = audit_run_flux(store, spec)
     result = {'verdict':report['overall_verdict'], 'balance':report, 'figures':[]}
     if not report.get('source'):
+        if report.get('reason'):
+            result['reason'] = report['reason']
         return result
     try:
         receipt, source = verified_solution(store, verify_fields=False)
@@ -587,6 +628,8 @@ def evidence_check(store, spec):
                 th_sha = stage.get('time_history_sha256')
                 if not th_rel or not th_sha:
                     raise ValueError('missing_transient_time_history')
+                if isinstance(store, RunFacts):
+                    store.watch(th_rel)
                 th_path = resolve_confined_path(store.run_dir / th_rel, [store.run_dir], must_exist=True)
                 if sha256_file(th_path) != th_sha:
                     raise ValueError('transient_time_history_sha_mismatch')
@@ -611,6 +654,8 @@ def evidence_check(store, spec):
                     expected_time = stage['flow_time_start_s'] + elapsed_steps * cfg['time_step_s']
                     if not math.isclose(row['flow_time_s'], expected_time, rel_tol=1e-9, abs_tol=cfg['time_step_s'] * 1e-6):
                         raise ValueError('transient_flow_time_mismatch')
+                    if isinstance(store, RunFacts):
+                        store.watch(row['transcript'])
                     transcript = resolve_confined_path(store.run_dir / row['transcript'], [store.run_dir], must_exist=True)
                     if sha256_file(transcript) != row['transcript_sha256']:
                         raise ValueError('transient_batch_transcript_mismatch')
@@ -658,6 +703,8 @@ def evidence_check(store, spec):
             gated = 'iteration_window' in point and stage is receipt['stages'][-1]
             history = []
             for number, row in enumerate(batches, 1):
+                if isinstance(store, RunFacts):
+                    store.watch(row['transcript'])
                 transcript = resolve_confined_path(store.run_dir / row['transcript'], [store.run_dir], must_exist=True)
                 if sha256_file(transcript) != row['sha256'] or step != row['initial_iteration']:
                     raise ValueError('batch_evidence_mismatch')
@@ -704,6 +751,9 @@ def evidence_check(store, spec):
                 raise ValueError('invalid_stage_end')
             if stage['stop'] != 'converged' or decision != 'converged':
                 summary['limiter'] = stage['stop'] if stage['stop'] != 'converged' else 'unverified_joint_stop'
+                if not include_figures:
+                    summary['verified_limit'] = (stage['stop'] == 'iteration_limit' and decision != 'converged'
+                                                 and stage['completed'] == cfg['iterations'])
                 raise ValueError('no_monitored_convergence')
             if index == len(receipt['stages']) - 1:
                 verify_steady_reload(Convergence.from_spec(spec, index), stage, receipt['fluxes'],
@@ -715,23 +765,16 @@ def evidence_check(store, spec):
             _, definition = validate_binding(store, point)
             measured = measure_window(store, spec, Study.model_validate(definition['plan']), receipt, None)
             if not all(obj['iteration_ok'] for obj in measured['objectives'].values()):
+                if not include_figures and measured.get('window_reason'):
+                    result['missing_observation'] = True
                 raise ValueError('objective_stability_not_verified')
-        if spec.get('figures'):
-            path = store.run_dir / 'result/figures/figure_manifest.json'
-            artifacts = {a['rel_path']:a['sha256'] for a in store.list_artifacts() if not a['pruned']}
-            if (artifacts.get('result/figures/figure_manifest.json') != sha256_file(path)
-                    or audit_figure_manifest(path)['verdict'] != 'EVIDENCE-COMPLETE'):
-                raise ValueError('manifest_integrity')
-            for fig in json.loads(path.read_bytes())['figures']:
-                if (fig.get('qc_verdict') != 'EVIDENCE-COMPLETE' or not fig.get('image_sha256') or not fig.get('pdf_sha256')
-                        or fig.get('solution_sha256') != receipt['dat_sha256'] or fig.get('case_sha256') != receipt['cas_sha256']):
-                    raise ValueError('missing_or_stale_image')
-                for key in ('image','pdf','recipe'):
-                    if artifacts.get('result/figures/' + fig[key+'_rel_path']) != fig[key+'_sha256']:
-                        raise ValueError('unregistered_figure_artifact')
-                result['figures'].append(fig)
-            if set(spec['figures']) - {f['template'] for f in result['figures']}:
-                raise ValueError('missing_figure')
-    except (ValueError, KeyError, TypeError, OSError, IndexError) as exc:
+        if include_figures and spec.get('figures'):
+            result['figures'] = verify_figure_bundle(store, spec['figures'], receipt)
+    except (ValueError, KeyError, TypeError, OSError, IndexError, OverflowError) as exc:
+        if not include_figures:
+            if isinstance(exc, StatisticsUnverified):
+                result['statistics_observation'] = exc.observation
+            elif isinstance(exc, (FileNotFoundError, KeyError)):
+                result['missing_observation'] = True
         result.update(reason=str(exc), verdict=Verdict.FAIL.value if result['verdict']==Verdict.FAIL.value else Verdict.UNKNOWN.value)
     return result

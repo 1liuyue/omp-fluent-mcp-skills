@@ -22,8 +22,6 @@ _CLEARABLE_FIELDS = frozenset(
         "gmsh_python",
         "pvpython",
         "freecad_exe",
-        "require_tty",
-        "require_hmac_ttl",
     }
 )
 
@@ -40,8 +38,6 @@ class OmpFluentConfig:
     gmsh_python: str | None = None
     pvpython: str | None = None
     freecad_exe: str | None = None
-    require_tty: bool | None = None
-    require_hmac_ttl: bool | None = None
 
 
 def default_config_path() -> Path:
@@ -63,11 +59,6 @@ def _validate_config_field(key: str, val: Any, *, source: str) -> None:
         if isinstance(val, bool) or not isinstance(val, int) or val < 1:
             raise ValueError(
                 f"Invalid config field 'schema_version' in {source}: expected positive int, got {val!r}"
-            )
-    elif key in {"require_tty", "require_hmac_ttl"}:
-        if val is not None and not isinstance(val, bool):
-            raise ValueError(
-                f"Invalid config field {key!r} in {source}: expected bool, got {type(val).__name__}"
             )
     elif val is not None and not isinstance(val, str):
         raise ValueError(

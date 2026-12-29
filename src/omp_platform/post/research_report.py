@@ -144,9 +144,7 @@ def build_research_report(run, spec_path, out_dir, *, deliver_grant_check=True, 
     run = Path(run).resolve(strict=True)
     store = RunStore(run)
     if deliver_grant_check:
-        grant = store.get_active_grant()
-        if (not grant or grant['scope'] == 'read-only' or 'deliver' not in grant['allow_actions']
-                or store.has_unresolved_transactions()):
+        if not store.allows_write('deliver') or store.has_unresolved_transactions():
             raise ValueError('deliver_grant_required')
     build_offline_report(run)
     sync = check_report_sync(run)
@@ -168,7 +166,7 @@ def build_research_report(run, spec_path, out_dir, *, deliver_grant_check=True, 
     if audit['verdict'] != MECHANICAL_MAX_VERDICT.value:
         raise ValueError('report_cross_content_mismatch:' + json.dumps(checks[:3], ensure_ascii=False))
     title = cfg.get('title', '数值仿真算例分析报告')
-    disclaimer = ('机械证据一致性审计通过；裁决上限为 `EVIDENCE-COMPLETE`，不代表人工 `Physical PASS`。\n\n'
+    disclaimer = ('机械证据一致性审计通过；离线报告审计上限为 `EVIDENCE-COMPLETE`，完整 `Physical PASS` 需通过客观门禁校验签发。\n\n'
                   + '\n'.join(f'- {k}: `{dataset["entries"][k]["value"]:.6g}` {dataset["entries"][k]["unit"]}' for k in sorted(cfg.get('summary_metrics', dataset['entries']))[:24] if k in dataset['entries']))
     markdown = f'# {title}\n\n> {disclaimer}\n\n' + rendered + '\n\n## 证据溯源\n\n' + f'- Run：`{dataset["run_id"]}`\n- 规格哈希：`{dataset["spec_sha256"]}`\n- 终解回执哈希：`{dataset["receipt_sha256"]}`\n'
     md_path = target_dir / 'research-report.md'
@@ -283,25 +281,50 @@ def verify_artifact_bundle(out_dir, expected_formats=()):
     folder = Path(out_dir).resolve(strict=True)
     manifest_path = folder / 'research-manifest.json'
     manifest = json.loads(manifest_path.read_bytes(), object_pairs_hook=_unique_fields)
+    if not isinstance(manifest, dict) or not isinstance(manifest.get('files'), dict):
+        raise ValueError('invalid_research_manifest')
+    files, formats = manifest['files'], manifest.get('formats')
+    if not isinstance(formats, list) or any(fmt not in ('docx', 'pdf') for fmt in formats):
+        raise ValueError('invalid_research_formats')
     errors = []
-    for name, digest in manifest['files'].items():
-        path = resolve_confined_path(folder / name, [folder], must_exist=True)
-        if sha256_file(path) != digest:
-            errors.append(name + ':sha256_mismatch')
+    if 'audit' in manifest:
+        audit = manifest['audit']
+        if (not isinstance(audit, dict) or audit.get('verdict') != MECHANICAL_MAX_VERDICT.value
+                or audit.get('errors', []) != []):
+            errors.append('content_audit_failed')
     for fmt in expected_formats:
-        if fmt not in manifest['formats']:
+        if fmt not in formats:
             errors.append(fmt + ':not_generated')
+    for fmt in ('md', *formats):
+        name = 'research-report.' + fmt
+        if name not in files:
+            errors.append(name + ':missing_registration')
+    for name, digest in files.items():
+        path = resolve_confined_path(folder / name, [folder], must_exist=False)
+        if not path.is_file():
+            errors.append(name + ':missing_file')
+        elif sha256_file(path) != digest:
+            errors.append(name + ':sha256_mismatch')
+        elif name == 'research-report.md' and not path.read_text(encoding='utf-8').strip():
+            errors.append(name + ':empty_report')
     docx_path = folder / 'research-report.docx'
-    if docx_path.is_file():
+    if docx_path.name in files and docx_path.is_file():
         try:
             with zipfile.ZipFile(docx_path) as zf:
-                ET.fromstring(zf.read('word/document.xml'))
+                document = ET.fromstring(zf.read('word/document.xml'))
+                ns = '{http://schemas.openxmlformats.org/wordprocessingml/2006/main}'
+                if document.tag != ns + 'document' or not any(
+                        (part.text or '').strip() for part in document.findall(f'{ns}body//{ns}t')):
+                    errors.append('docx:invalid_or_empty_document')
         except (KeyError, zipfile.BadZipFile, ET.ParseError) as exc:
             errors.append('docx:openxml_invalid:' + str(exc))
     pdf_path = folder / 'research-report.pdf'
-    if pdf_path.is_file():
+    if pdf_path.name in files and pdf_path.is_file():
         import pymupdf
-        with pymupdf.open(str(pdf_path)) as pdf:
-            if len(pdf) < 1 or not ''.join(page.get_text() for page in pdf).strip():
-                errors.append('pdf:empty_or_nonextractable_text')
-    return dict(verdict=Verdict.FAIL.value if errors else MECHANICAL_MAX_VERDICT.value, errors=errors, files=manifest['files'])
+        try:
+            with pymupdf.open(str(pdf_path)) as pdf:
+                if len(pdf) < 1 or not ''.join(page.get_text() for page in pdf).strip():
+                    errors.append('pdf:empty_or_nonextractable_text')
+        except (pymupdf.FileDataError, RuntimeError):
+            errors.append('pdf:invalid_document')
+    return dict(verdict=Verdict.FAIL.value if errors else MECHANICAL_MAX_VERDICT.value, errors=errors, files=files)

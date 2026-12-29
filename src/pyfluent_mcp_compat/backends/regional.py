@@ -13,7 +13,16 @@ from omp_platform.store import sha256_file
 from .shared_setup import _verify_cells, configure_settings as _settings
 
 
-_FACE_TYPES = {'wall': 3, 'symmetry': 7, 'velocity-inlet': 10, 'pressure-inlet': 4, 'pressure-outlet': 5, 'mass-flow-inlet': 20}
+_FACE_TYPES = {
+    'wall': 3,
+    'pressure-inlet': 4,
+    'pressure-outlet': 5,
+    'symmetry': 7,
+    'pressure-far-field': 9,
+    'velocity-inlet': 10,
+    'mass-flow-inlet': 20,
+    'axis': 37,
+}
 
 
 def _topology(path, source, settings, *, initial=False):
@@ -45,7 +54,10 @@ def _bind_mesh(mesh, cells, faces, spans, count, settings, depth, initial):
     used = set()
     for name, bc in settings['faces'].items():
         face = faces[name]
-        if (face['zoneType'] != _FACE_TYPES[bc['kind']] or face['c0'] != cells[bc['owner']]['id']
+        allowed_types = {_FACE_TYPES[bc['kind']]}
+        if initial and bc['kind'] == 'axis' and bc.get('convert_from_kind') == 'symmetry':
+            allowed_types.add(_FACE_TYPES['symmetry'])
+        if (face['zoneType'] not in allowed_types or face['c0'] != cells[bc['owner']]['id']
                 or face['c1'] or face['shadowZoneId'] or bc['zone_id'] not in (None, face['id'])):
             raise ValueError('regional_boundary_mismatch:' + name)
         used.add(name)
@@ -109,7 +121,7 @@ def _bind_mesh(mesh, cells, faces, spans, count, settings, depth, initial):
 
 
 def setup_case(session, plan, run, guard, native_check):
-    source = plan.spec_ir.extras['source']
+    source = plan.spec_ir.source
     restart = source['kind'] == 'case_data'
     base_settings = plan.ops[1].params
     root = resolve_confined_path(run/'setup'/'physics'/guard.tx_id, [run])
@@ -122,14 +134,14 @@ def setup_case(session, plan, run, guard, native_check):
         from .meshing import quality_reports
         from omp_platform.meshing import evaluate_mesh_quality
         from omp_platform.verdicts import MECHANICAL_MAX_VERDICT
-        metrics = quality_reports(session, root)
+        metrics = quality_reports(session, root, guard=guard)
         metrics['min_cell_volume'] = native_check['minimum_volume']
         gate = evaluate_mesh_quality(metrics, profile=profile)
         if gate['overall_verdict'] != MECHANICAL_MAX_VERDICT.value:
             raise ValueError(f'regional_mesh_quality_failed:{metrics}')
         evidence['regional_mesh_quality'] = dict(metrics=metrics, gate=gate,
             native_report_sha256=sha256_file(root/'native-quality.trn'), native_ranges_sha256=sha256_file(root/'ranges.json'))
-        guard()
+    guard()
     session.settings.file.write_case(file_name=str(before))
     nonconformal = [(n, c) for n, c in sorted(base_settings['interfaces'].items())
                     if c['kind'] == 'thermal-contact' and c['connection'] == 'nonconformal']
@@ -139,6 +151,7 @@ def setup_case(session, plan, run, guard, native_check):
         for _, c in nonconformal:
             if (base_settings['cells'][c['owner']]['kind'] == 'solid'
                     and base_settings['cells'][c['neighbour']]['kind'] == 'solid'):
+                guard()
                 mesh_interfaces.enforce_coupled_wall_between_solids.set_state(True)
                 if mesh_interfaces.enforce_coupled_wall_between_solids.get_state() is not True:
                     raise ValueError('enforce_coupled_wall_between_solids_failed')
@@ -150,7 +163,10 @@ def setup_case(session, plan, run, guard, native_check):
         for mi_name in mi.get_object_names():
             obj = mi[mi_name]
             if 'coupled' in obj.child_names and obj.coupled.is_active() and obj.coupled.get_state() is False:
+                guard()
                 obj.coupled.set_state(True)
+                if obj.coupled.get_state() is not True:
+                    raise ValueError('regional_coupled_wall_unverified:' + mi_name)
         guard()
         session.settings.file.write_case(file_name=str(paired))
         topology, interface_walls, _ = _topology(paired, source, base_settings)
@@ -174,13 +190,13 @@ def setup_case(session, plan, run, guard, native_check):
     reloaded_topology, _, _ = _topology(configured, source, settings)
     if reloaded_topology != topology:
         raise ValueError('regional_topology_changed')
-    guard()
     if 'udf' in settings:
         from omp_platform.tx.udf import verify_library
         verify_library(run, plan.spec_ir.extras, evidence['udf_build'])
+    guard()
     if restart:
         session.settings.file.read_case_data(file_name=str(configured))
-        if not session.application_runtime.is_solution_data_available():
+        if session.application_runtime.is_solution_data_available() is not True:
             raise ValueError('missing_regional_restart_solution')
     else:
         session.settings.file.read_case(file_name=str(configured))

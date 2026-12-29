@@ -10,8 +10,8 @@ from typing import Any, Sequence
 
 import numpy as np
 
-from omp_platform.security import atomic_write_text
-from omp_platform.store import sha256_file
+from omp_platform.security import atomic_write_text, resolve_confined_path
+from omp_platform.store import RunStore, sha256_file
 from omp_platform.utils import probe_module as _probe_module, utc_now_iso as _utc_now
 from omp_platform.verdicts import MECHANICAL_MAX_VERDICT, Verdict
 
@@ -73,109 +73,6 @@ def build_paraview_batch_script(
     )
 
 
-def execute_paraview_batch_render(
-    *,
-    run_dir: str | Path,
-    figure_id: str,
-    case_path: str | Path,
-    field_name: str,
-    colormap: str = "Viridis",
-    scalar_range: tuple[float, float] | None = None,
-    resolution: tuple[int, int] = (1920, 1080),
-    pvpython: str | Path | None = None,
-    timeout_s: float = 180.0,
-    exploratory: bool = False,
-) -> dict[str, Any]:
-    """Execute ParaView `pvpython --force-offscreen-rendering` via minimal-env subprocess with hash receipt."""
-    import subprocess
-    from omp_platform.security import build_minimal_env
-
-    if not _FIGURE_ID_RE.match(figure_id) or ".." in figure_id:
-        raise ValueError(f"Invalid figure_id: {figure_id!r}")
-    pv_bin = str(pvpython) if pvpython else None
-    if not pv_bin:
-        try:
-            from omp_fluent_mcp.config import load_config
-
-            pv_bin = load_config().pvpython
-        except Exception:  # noqa: BLE001
-            pv_bin = None
-    if not pv_bin:
-        pv_bin = shutil.which("pvpython")
-    if not pv_bin or not (Path(pv_bin).is_file() or shutil.which(pv_bin)):
-        return {
-            "status": "unavailable",
-            "reason": "paraview_unavailable",
-            "figure_id": figure_id,
-            "verdict": Verdict.UNKNOWN.value,
-        }
-
-    resolved_pv = str(Path(pv_bin).resolve()) if Path(pv_bin).is_file() else str(shutil.which(pv_bin))
-    case_p = Path(case_path).resolve()
-    if not case_p.is_file():
-        raise FileNotFoundError(f"Case file not found for ParaView render: {case_p}")
-
-    out_dir = Path(run_dir).resolve() / ("work/exploratory_figures" if exploratory else "result/figures")
-    out_dir.mkdir(parents=True, exist_ok=True)
-    script_path = out_dir / f"{figure_id}.pv.py"
-    output_png = out_dir / f"{figure_id}.png"
-    # Remove any stale image before rendering so a silent failure can never masquerade as success.
-    if output_png.exists():
-        output_png.unlink()
-    script_text = build_paraview_batch_script(
-        case_path=str(case_p),
-        output_png=str(output_png),
-        field_name=field_name,
-        colormap=colormap,
-        scalar_range=scalar_range,
-        resolution=resolution,
-    )
-    _atomic_write_text(script_path, script_text)
-    try:
-        proc = subprocess.run(
-            [resolved_pv, "--force-offscreen-rendering", str(script_path)],
-            shell=False,
-            stdin=subprocess.DEVNULL,
-            capture_output=True,
-            text=True,
-            encoding="utf-8",
-            errors="replace",
-            env=build_minimal_env(),
-            cwd=str(out_dir),
-            timeout=timeout_s,
-            check=False,
-        )
-    except subprocess.TimeoutExpired:
-        return {
-            "status": "failed",
-            "reason": "paraview_render_timeout",
-            "script_path": str(script_path),
-            "figure_id": figure_id,
-            "verdict": Verdict.FAIL.value,
-        }
-    if proc.returncode != 0 or not output_png.is_file() or output_png.stat().st_size <= 0:
-        return {
-            "status": "failed",
-            "reason": "paraview_render_failed",
-            "returncode": proc.returncode,
-            "stderr_tail": proc.stderr[-1000:],
-            "script_path": str(script_path),
-            "figure_id": figure_id,
-            "verdict": Verdict.FAIL.value,
-        }
-    return {
-        "status": "rendered",
-        "backend": "paraview",
-        "exploratory": exploratory,
-        "delivery_eligible": not exploratory,
-        "figure_id": figure_id,
-        "script_path": str(script_path),
-        "image_path": str(output_png),
-        "image_sha256": sha256_file(output_png),
-        "verdict": MECHANICAL_MAX_VERDICT.value,
-    }
-
-
 _atomic_write_text = atomic_write_text
 
 
@@ -195,7 +92,7 @@ def prepare_figure_recipe(
     field_display: str | None = None,
 ) -> tuple[dict[str, Any], dict[str, str]]:
     """Build a recipe in memory so a failed print check cannot replace an existing figure."""
-    if not _FIGURE_ID_RE.match(figure_id) or ".." in figure_id:
+    if not _FIGURE_ID_RE.fullmatch(figure_id) or ".." in figure_id:
         raise ValueError(f"Invalid figure_id: {figure_id!r}")
     if backend not in {"auto", "pyvista", "paraview"}:
         raise ValueError(f"Unsupported backend: {backend!r}")
@@ -258,7 +155,8 @@ def render_exploratory_figure_contract(run_dir: str | Path, **options: Any) -> d
     recipe_obj["delivery_eligible"] = False
     figure_id = recipe_obj["figure_id"]
     chosen = recipe_obj["resolved_backend"]
-    fig_dir = Path(run_dir).resolve() / "work" / "exploratory_figures"
+    root = Path(run_dir).resolve()
+    fig_dir = resolve_confined_path(root / "work" / "exploratory_figures", [root])
     fig_dir.mkdir(parents=True, exist_ok=True)
     recipe_path = fig_dir / f"{figure_id}.recipe.json"
     _atomic_write_text(recipe_path, json.dumps(recipe_obj, indent=2, ensure_ascii=False) + "\n")
@@ -276,59 +174,35 @@ def render_exploratory_figure_contract(run_dir: str | Path, **options: Any) -> d
 
 
 def render_figure_contract(run_dir: str | Path, **options: Any) -> dict[str, Any]:
-    """Record a recipe-only request. No image has been rendered at this point."""
-    recipe_obj, avail = prepare_figure_recipe(**options)
-    figure_id = recipe_obj["figure_id"]
-    chosen = recipe_obj["resolved_backend"]
-    fig_dir = Path(run_dir).resolve() / "result" / "figures"
-    fig_dir.mkdir(parents=True, exist_ok=True)
-    recipe_path = fig_dir / f"{figure_id}.recipe.json"
-    _atomic_write_text(recipe_path, json.dumps(recipe_obj, indent=2, ensure_ascii=False) + "\n")
-    recipe_sha256 = sha256_file(recipe_path)
+    """Record a diagnostic recipe. A recipe is never a delivered solution figure."""
+    from contextlib import nullcontext
+    from .publication import DIRECTORY, MANIFEST, _prior_entries, diagnostic_grant, stage_entry, stage_manifest
+    from .render_worker import _manifest_write_lock
 
-    # Always update figure_manifest.json with recipe provenance
-    manifest_path = fig_dir / "figure_manifest.json"
-    if manifest_path.is_file():
-        manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+    store = RunStore(run_dir)
+    grant = diagnostic_grant(store)
+    manifest = resolve_confined_path(store.run_dir / MANIFEST, [store.run_dir])
+    if store.db_path.is_file():
+        from ..store._publication import Publication
+        publication = Publication(store, 'figures', 'figure_render', grant_id=grant,
+                                  dependencies={'diagnostic': True})
+        lock = nullcontext()
     else:
-        manifest = {"schema_version": 1, "figures": []}
-
-    entry = {
-        "figure_id": figure_id,
-        "template": recipe_obj["template"],
-        "source_field": recipe_obj["source_field"],
-        "unit": recipe_obj["unit"],
-        "renderer": chosen,
-        "data_sha256": recipe_obj["data_sha256"],
-        "recipe_rel_path": recipe_path.name,
-        "recipe_sha256": recipe_sha256,
-        "image_rel_path": None,
-        "image_sha256": None,
-        "shared_colorbar_range": recipe_obj["shared_colorbar_range"],
-    }
-    manifest["figures"] = [f for f in manifest.get("figures", []) if f.get("figure_id") != figure_id]
-    manifest["figures"].append(entry)
-    _atomic_write_text(manifest_path, json.dumps(manifest, indent=2, ensure_ascii=False) + "\n")
-
+        publication = nullcontext()
+        lock = _manifest_write_lock(manifest)
+    with publication as pub:
+        recipe, avail = prepare_figure_recipe(**options)
+        chosen = recipe["resolved_backend"]
+        with lock:
+            previous = _prior_entries(store)
+            if any(e['figure_id'] == recipe['figure_id'] and e.get('image_sha256') for e in previous[0]):
+                raise ValueError('use_new_figure_id')
+            entry = stage_entry(store, pub, recipe, producer='figure_render')
+            stage_manifest(store, pub, [entry], previous=previous)
+            artifacts = pub.commit() if pub is not None else []
+    result = dict(image_rendered=False, delivery_eligible=False, available_backends=avail,
+                  recipe_path=str(store.run_dir / DIRECTORY / entry['recipe_rel_path']),
+                  manifest_path=str(manifest), entry=entry, artifacts=artifacts)
     if chosen == "unavailable":
-        return {
-            "status": "unavailable",
-            "verdict": Verdict.UNKNOWN.value,
-            "reason": "no_render_backend_installed",
-            "image_rendered": False,
-            "available_backends": avail,
-            "recipe_path": str(recipe_path),
-            "manifest_path": str(manifest_path),
-            "entry": entry,
-        }
-
-    return {
-        "status": "recipe_ready",
-        "verdict": MECHANICAL_MAX_VERDICT.value,
-        "renderer": chosen,
-        "image_rendered": False,
-        "available_backends": avail,
-        "recipe_path": str(recipe_path),
-        "manifest_path": str(manifest_path),
-        "entry": entry,
-    }
+        return dict(result, status='unavailable', verdict=Verdict.UNKNOWN.value, reason='no_render_backend_installed')
+    return dict(result, status='recipe_ready', verdict=MECHANICAL_MAX_VERDICT.value, renderer=chosen)

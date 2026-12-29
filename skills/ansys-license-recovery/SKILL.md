@@ -1,37 +1,31 @@
 ---
 name: ansys-license-recovery
-description: 恢复本机 Windows ANSYS/FlexNet 本地许可使 Fluent 成功签出；仅以功能签出探针 PROBE_PASS 为准，不设 HashMismatch 阻断门禁。
+description: 诊断本机 Windows ANSYS/FlexNet 许可服务或 Fluent 功能签出失败，按请求最小恢复或只解释签出回执。许可就绪只认 PROBE_PASS。不能因 SP0 Profile 漂移、缺 DLL、单纯离线检查或软件许可证文字而触发修复。
 ---
 
 # ansys-license-recovery
 
 ## When to use
 
-- Fluent 启动或 `connect` 失败并出现 `ansyslmd` 退出、`-95`、`Invalid host`、服务在线但无法签出功能许可等症状。
+本机功能签出失败、`ansyslmd` 退出、FlexNet `-95`、`Invalid host` 或要求解释许可探针。由主会话先分清只解释、只查状态、验证签出和修复。
 
 ## When not to use
 
-- 仅执行离线几何/网格/后处理审计（无需许可，请使用 `fluent-data-offline`）。
-- Fluent 启动失败属于系统 DLL 加载错误（如 Windows `WinError 623`）或缺失可执行文件（应先排查系统环境而非修改许可服务）。
-
-## Available MCP capabilities
-
-- `env_probe` `[R]`、`solve_monitor` `[R]`、`memory_query` `[R]`
+缺可执行文件、DLL 异常（如 `WinError 623`）、`profile verify` 或 `tool_surface_contract` 漂移属于环境或资格问题，用 `fluent-sim-flow`。不得据此改许可服务。纯离线数据工作不探测签出。
 
 ## Execution workflow
 
-1. **只读端点发现**：检查环境变量 `ANSYSLMD_LICENSE_FILE`、本机 FlexNet 服务状态与 `lmutil lmstat` 输出（绝不把原始口令或敏感主机端点写入仓库或公开日志）。
-2. **区分故障根因**：核对是服务未启动、`ansyslmd` 进程退出、端口被占用还是主机名解析异常。
-3. **最小可逆恢复**：仅对已确认异常的本地许可服务执行最小重启或配置核对，不改动无关系统组件。
-4. **有超时功能签出探针**：运行带超时的 Fluent 功能签出探针；**以功能签出通过 `PROBE_PASS` 作为唯一许可就绪判据**。
+1. 只解释已有回执就停止在解释。需查本机才用 `env_probe()`、本机服务状态与 `lmutil lmstat` 定位服务、厂商守护进程、端口或名称解析问题。脱敏后记录，不输出原始端点、环境变量值或口令。
+2. 明确要求修复且已定位本机故障，才做可逆的最小修复。只读、不准启动或不准动服务时守住相应边界。不动远端、无关进程、许可文件或授权内容。
+3. 需要功能验证且任务允许才做一次有界 `omp-fluent doctor --check-license`；归属已有 Run 时加 `--run-dir <Run>`。这会启动 Fluent、签出并占用资源，不是零许可命令。普通 `doctor` 和服务在线都不能证明签出。
 
 ## Failure handling
 
-- **严禁设置 `HashMismatch` 阻断门禁**：如实留存原始诊断记录（不伪报完整性通过），但只要功能签出 `PROBE_PASS` 即判定许可就绪；若探针超时或签出失败，明确输出失败阶段与原始错误码并停止盲目重试。
+签出失败、探针超时、退出未证分别报阶段、错误码和限制，不盲重试。缺实际探针就报就绪未证。`HashMismatch` 留原记录，不伪造通过，不作许可阻断门禁。
 
 ## Completion criteria
 
-- 本机 Fluent 功能签出探针返回 `PROBE_PASS`，且无敏感许可端点泄漏到仓库文件。
+仅 `license_probe.status=PROBE_PASS` 说明此次许可就绪；不证明主机资格、终解、物理或资源结算。即使许可通过，Profile 失配也不能沿用旧 SP0 资格；反之亦然。未要求仿真就不启动后续求解。
 
 ## Example tool calls
 

@@ -13,7 +13,8 @@ from omp_platform.tx import compile_transaction_plan
 from omp_platform.verdicts import Verdict
 from pyfluent_mcp_compat.backends import FakeFluentBackend
 from pyfluent_mcp_compat.backends.pyfluent_backend import PyFluentBackend
-from pyfluent_mcp_compat.profile import _OPERATIONS
+from tests._host_receipts import host_matrix
+from tests.workstation import isolated_workstation
 from pyfluent_mcp_compat.server import OmpMcpServer
 from tests._demo_fixtures import prepare_synthetic_project
 
@@ -23,6 +24,7 @@ class LiveAdmission(unittest.TestCase):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
         root = Path(tmp.name)
+        self.enterContext(isolated_workstation(root))
         project = prepare_synthetic_project(root, "01-mixing-elbow")
         self.args = {"run_dir": init_project_run(project, decision="admission")["run_dir"]}
         self.store = RunStore(self.args["run_dir"])
@@ -30,29 +32,15 @@ class LiveAdmission(unittest.TestCase):
         self.srv = OmpMcpServer(backend=PyFluentBackend(launcher=self.launch), allowed_roots=[root])
         self.addCleanup(self.srv.call_tool, "disconnect")
         self.budget = self.enterContext(patch("pyfluent_mcp_compat.handlers_frame.check_budget"))
+        self.enterContext(patch("psutil.virtual_memory", return_value=Mock(available=40 * 10**9)))
 
-    def grant(self, actions, scope="write-approved"):
-        prop = self.store.propose_grant(scope=scope, allow_actions=actions)
-        self.store.approve_grant_oob(nonce=prop["challenge_nonce"], grantor="fixture")
+    def test_stopped_task_never_launches(self):
+        self.store.revoke_active_grant(reason="emergency stop", stop_scope="task")
+        result = self.srv.call_tool("connect", self.args)
+        self.assertEqual(result.get("error_code"), "task_stopped", result)
+        self.launch.assert_not_called()
 
-    def test_missing_revoked_or_wrong_grants_never_launch(self):
-        def denied():
-            result = self.srv.call_tool("connect", self.args)
-            self.assertEqual(result.get("error_code"), "permission_denied", result)
-            self.launch.assert_not_called()
-        denied()
-        self.grant(["mesh"])
-        denied()
-        self.store.revoke_active_grant()
-        self.grant(["solve"], scope="read-only")
-        denied()
-        self.store.revoke_active_grant()
-        self.grant(["solve"])
-        self.store.revoke_active_grant()
-        denied()
-
-    def test_freeze_even_with_active_grant(self):
-        self.grant(["solve"])
+    def test_freeze_blocks_connect_during_unresolved_transaction(self):
         tx, _ = self.store.begin_transaction(idempotency_key="test", layer="mesh",
                                              preview_sha256="preview", request={})
         for status in ("pending", "unknown-interrupted"):
@@ -63,7 +51,6 @@ class LiveAdmission(unittest.TestCase):
             self.launch.assert_not_called()
 
     def test_failed_budget_check_prevents_launch(self):
-        self.grant(["solve"])
         self.budget.side_effect = RunStoreError("insufficient_available_memory")
         result = self.srv.call_tool("connect", self.args)
         self.assertEqual(result["status"], "error", result)
@@ -71,15 +58,15 @@ class LiveAdmission(unittest.TestCase):
         self.launch.assert_not_called()
 
     def test_authorized_control_checks_budget_and_requires_explicit_commit(self):
-        self.grant(["solve"])
         self.assertEqual(self.srv.call_tool("connect", self.args)["status"], "ok")
         self.budget.assert_called_once()
         self.launch.assert_called_once()
         self.srv.call_tool("set_workflow_phase", dict(self.args, layer="solve"))
-        matrix = dict(dimension=3, profile_status="matched_receipts", operations=[
-            dict(operation=k, state="verified_live", available=True, values=values)
-            for k, (_, _, values) in _OPERATIONS.items()])
+        matrix = host_matrix()
         session = self.launch.return_value
+        session.application_runtime.get_build_info.return_value.build_id = matrix['build_id']
+        session.get_fluent_version.return_value.value = matrix['product_version']
+        session.health_check.is_serving = True
         init = session.settings.solution.initialization.hybrid_initialize
         session.application_runtime.is_solution_data_available.return_value = True
         with patch("pyfluent_mcp_compat.handlers_solve.capability_matrix", return_value=matrix), \
@@ -102,8 +89,6 @@ class ManualControls(unittest.TestCase):
         self.root = Path(tmp.name)
         self.store = RunStore(self.root)
         self.store.init_run(decision="manual control")
-        prop = self.store.propose_grant(scope="write-approved", allow_actions=["solve"])
-        self.store.approve_grant_oob(nonce=prop["challenge_nonce"], grantor="fixture")
         self.backend = FakeFluentBackend()
         self.server = OmpMcpServer(backend=self.backend, allowed_roots=[self.root])
         self.call("connect")
@@ -169,10 +154,11 @@ class ManualControls(unittest.TestCase):
         receipt = final / "reload-receipt.json"
         receipt.write_text(json.dumps(dict(cas_sha256=sha256_file(case), dat_sha256=sha256_file(data),
                                            finite_ok=True, reloaded=True, final_verified=True, stages=[{}])))
-        for path, role in ((case, "final_case"), (data, "final_data"), (receipt, "reload_receipt")):
-            self.store.register_artifact(path=path, role=role, producer="cfd_transaction")
+        from tests._assessment_run import stage_solution
         tx, _ = self.store.begin_transaction(idempotency_key="prior", layer="solve", preview_sha256="prior",
+                                             grant_id=self.store.get_active_grant()['grant_id'],
                                              request={"patch": {"solve_spec": True}})
+        stage_solution(self.store, tx['tx_id'])
         self.store.finalize_transaction(tx_id=tx["tx_id"], status="committed",
                                         readback=dict(source_sha256="source", final_verified=True, stages_verified=1))
         old = verified_solution(self.store, verify_fields=True)

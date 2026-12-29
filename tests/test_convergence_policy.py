@@ -2,6 +2,7 @@
 from copy import deepcopy
 from contextlib import nullcontext
 import json
+import os
 from pathlib import Path
 import tempfile
 import unittest
@@ -9,11 +10,14 @@ from unittest.mock import Mock, patch
 
 from tests._demo_fixtures import prepare_synthetic_project as prepare_case_project
 from omp_platform.jobs.convergence import Convergence
-from omp_platform.memory.incidents import recall_diagnosis
 from omp_platform.tx import compile_transaction_plan, reconcile_post_solve
+from omp_platform.tx.execution import solve_control
+from omp_platform.tx.segments import SegmentJournal
 from omp_platform.tx.simulation_spec import normalize_project
 from pyfluent_mcp_compat.backends import monitored
 from pyfluent_mcp_compat.backends.steady import verify_residual_basis, verify_residual_criteria
+from tests.test_b5_monitoring import monitor_guard
+from tests.test_b5_stages import RecordingControl
 
 
 def case_spec(case_id: str) -> dict:
@@ -225,11 +229,16 @@ class MeasuredWindow(unittest.TestCase):
         self.assertIn('collecting_window', self.observe(57)['reasons'])
 
     def run_batches(self, budget, *, periodic=False, interrupt=False):
-        plan = compile_transaction_plan(self.spec, {'solve_spec': True}, registered_source='mesh')
+        from tests.test_pub_checkpoints import CheckpointWriter
+
+        spec = deepcopy(self.spec)
+        stage = spec['solution']['stages'][0]
+        stage['iterations'] = budget
+        if periodic:
+            stage['monitor']['segment_batches'] = 2
+        plan = compile_transaction_plan(spec, {'solve_spec': True}, registered_source='mesh')
         settings = plan.ops[1].params
-        params = dict(plan.ops[-2].params, iterations=budget)
-        guard = Mock(journal=None, tx_id='trial')
-        guard.store.verify_spec_snapshot_integrity.return_value = {'spec': self.spec}
+        params = plan.ops[-2].params
         step = 0
         session = Mock()
         switches = {}
@@ -244,23 +253,17 @@ class MeasuredWindow(unittest.TestCase):
             switches[name] = eq
         session.settings.solution.monitor.residual.equations = switches
         self.switches = switches
-        if periodic:
-            journal = guard.journal = Mock(resume=None, before='root', tx_id=None)
-            params['monitor']['segment_batches'] = 2
 
-            def begin(options):
-                journal.tx_id = 'segment'
-
-            def commit(state, *, verify_end, **kwargs):
+        class Writer(CheckpointWriter):
+            def checkpoint(writer, label):
                 self.assertTrue(all(eq.check_convergence.get_state() is True for eq in switches.values()))
-                self.checkpoints.append(state['last_iteration'])
-                verify_end()
-                journal.tx_id = None
+                if step:
+                    self.checkpoints.append(step)
+                writer.iteration = step or None
+                return super().checkpoint(label)
 
-            journal.begin.side_effect = begin
-            journal.commit.side_effect = commit
-
-        def iterate(session, params, path, collect):
+        def iterate(session, params, path, collect, *, guard):
+            guard()
             self.assertTrue(all(eq.check_convergence.get_state() is False for eq in switches.values()))
             if isinstance(interrupt, BaseException):
                 raise interrupt
@@ -274,14 +277,27 @@ class MeasuredWindow(unittest.TestCase):
             return dict(initial_iteration=step-5, completed=5, stop='converged', pathology={},
                         last=dict(iter=step, values=self.residuals))
 
+        def verify(session, settings, methods, phase, *, final):
+            self.assertTrue(final)
+            self.assertEqual(phase, 'stage_0_end')
+            self.assertTrue(all(eq.check_convergence.get_state() is True for eq in switches.values()))
+
         with (tempfile.TemporaryDirectory() as tmp,
+              patch.dict(os.environ, OMP_FLUENT_CONFIG=str(Path(tmp) / 'user/config.toml')),
               patch.object(monitored, 'run_stage', side_effect=iterate),
               patch.object(monitored, 'stage_result', side_effect=read),
               patch.object(monitored, 'surface_reports', return_value=nullcontext(lambda: self.fluxes)),
-              patch.object(monitored, 'verify_settings')):
-            guard.store.run_dir = Path(tmp)
-            (Path(tmp) / 'solve').mkdir()
-            return monitored.monitored_stage(Mock(), session, params, settings, 0, guard, self.methods, [])
+              patch.object(monitored, 'verify_settings', side_effect=verify)):
+            guard = monitor_guard(Path(tmp), spec, segmented=periodic)
+            writer = Writer(guard.store.run_dir)
+            preview = dict(preview_sha256='P', context={}, snapshot_sha256=guard.store.get_kv('spec_snapshot_sha256'))
+            journal = SegmentJournal(guard, writer, preview, 'J') if periodic else None
+            control = solve_control(plan, writer, guard, preview, journal)
+            control.configure(0)
+            control.configured(0, self.methods, [])
+            result = monitored.monitored_stage(session, settings, 0, control, self.methods, [])
+            self.recovery_state = guard.store.get_recovery_state()
+            return result
 
     def test_periodic_checkpoint_and_final_save_use_restored_flags(self):
         stage = self.run_batches(300, periodic=True)
@@ -324,11 +340,9 @@ class MeasuredWindow(unittest.TestCase):
 
     def test_worker_recalls_without_a_recovery_plan_or_repeated_advice(self):
         self.residuals['continuity'] = .02
-        with (patch.object(monitored, 'recall_diagnosis',
-                           side_effect=lambda _, d, prev, **kw: recall_diagnosis(None, d, prev, **kw)),
-              patch.object(monitored, '_adjust') as adjust):
-            stage = self.run_batches(75)
-        adjust.assert_not_called()
+        stage = self.run_batches(75)
+        self.assertIsNone(self.recovery_state)
+        self.assertNotIn('recoveries', self.methods)
         receipts = [r['diagnostic_memory'] for r in stage['batches'] if 'diagnostic_memory' in r]
         self.assertEqual([r['iteration'] for r in receipts if r['onset']], [55])
         self.assertIn('residual-stagnation-diagnosis', receipts[-1]['recommended_ids'][0])
@@ -430,10 +444,10 @@ class MeasuredWindow(unittest.TestCase):
             )))
 
         params = {'residual_scaling': 'global', 'normalize_residuals': False, 'residual_criteria': {'continuity': 1e-4}}
-        out = numerics(_make_session('none'), params)
+        out = numerics(_make_session('none'), params, guard=RecordingControl())
         self.assertEqual(out['residual_basis']['criterion'], 'absolute')
         self.assertTrue(out['residual_criteria']['continuity']['monitor'])
         self.assertTrue(out['residual_criteria']['continuity']['check_convergence'])
         self.assertEqual(out['residual_criteria']['continuity']['absolute_criteria'], 1e-4)
         with self.assertRaisesRegex(ValueError, 'residual criterion'):
-            numerics(_make_session('relative'), params)
+            numerics(_make_session('relative'), params, guard=RecordingControl())

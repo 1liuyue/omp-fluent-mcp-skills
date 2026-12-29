@@ -6,9 +6,47 @@ so future upstream SDK changes require updating only one file.
 from __future__ import annotations
 
 import importlib.resources
+import re
+import stat
 import sys
 from pathlib import Path
 from typing import Any
+
+from omp_platform.security import PathSecurityError, resolve_confined_path
+
+PUBLIC_SKILLS = frozenset({"ansys-license-recovery", "fluent-data-offline", "fluent-sim-flow", "journal-figure"})
+_REFERENCE = re.compile(rb"\]\((references/[a-z0-9][a-z0-9-]*\.md)(?:#[^\s)]+)?\)")
+
+
+def _read_resource(root: Path, relative: str) -> bytes | None:
+    try:
+        # Include the skills root itself in the check for links and junctions.
+        path = resolve_confined_path(root / relative, [root.parent], must_exist=True)
+        info = path.stat()
+        if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1:
+            raise PathSecurityError("Not an unaliased regular file")
+        return path.read_bytes()
+    except (OSError, PathSecurityError) as exc:
+        print(f"[omp-fluent] WARNING: skipping skill resource {relative} ({type(exc).__name__})", file=sys.stderr)
+        return None
+
+
+def public_skill_files(root: Path) -> dict[str, bytes]:
+    """Publish only the entry points and their direct, skill-local Markdown references."""
+    root = root.absolute()
+    files = {}
+    for name in sorted(PUBLIC_SKILLS):
+        entry = f"{name}/SKILL.md"
+        document = _read_resource(root, entry)
+        if document is None:
+            continue
+        files[entry] = document
+        for link in sorted(set(_REFERENCE.findall(document))):
+            relative = f"{name}/{link.decode('ascii')}"
+            content = _read_resource(root, relative)
+            if content is not None:
+                files[relative] = content
+    return files
 
 
 def resolve_default_skills_root(
@@ -28,10 +66,12 @@ def resolve_default_skills_root(
         except (ModuleNotFoundError, TypeError, ValueError):
             pass
 
-    repo_candidate = repo_root if repo_root is not None else Path(__file__).resolve().parents[2] / "skills"
-    if repo_candidate.is_dir():
-        return repo_candidate
-    return None
+    if repo_root is None:
+        source = Path(__file__).resolve().parents[1]
+        if source.name != "src" or not (source.parent / "pyproject.toml").is_file():
+            return None
+        repo_root = source.parent / "skills"
+    return repo_root if repo_root.is_dir() else None
 
 
 def build_skills_extensions(skills_root: str | Path | None = None) -> list[Any]:
@@ -40,7 +80,7 @@ def build_skills_extensions(skills_root: str | Path | None = None) -> list[Any]:
     Logs a warning to ``stderr`` and returns an empty list if no skills directory can be resolved
     so operators can diagnose missing skills while the server still starts cleanly.
     """
-    resolved = Path(skills_root).resolve() if skills_root is not None else resolve_default_skills_root()
+    resolved = Path(skills_root) if skills_root is not None else resolve_default_skills_root()
     if resolved is None or not resolved.is_dir():
         print(
             f"[omp-fluent] WARNING: skills directory not found ({resolved}); "
@@ -51,4 +91,7 @@ def build_skills_extensions(skills_root: str | Path | None = None) -> list[Any]:
 
     from mcp.extensions.skills.server import Skills  # type: ignore[import-not-found]
 
-    return [Skills(resolved)]
+    # Passing a directory lets the SDK recursively expose unrelated files even
+    # to legacy clients via resources/list and resources/read.
+    files = public_skill_files(resolved)
+    return [Skills(files)] if files else []

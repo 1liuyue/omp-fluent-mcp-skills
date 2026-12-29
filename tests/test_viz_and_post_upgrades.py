@@ -269,7 +269,7 @@ class TestVizAndPostUpgrades(unittest.TestCase):
             self.assertEqual(cli_main(["build-report", str(run_dir), "--check"]), 0)
 
             # Mutate a gate in state.db without rebuilding report -> stale detected.
-            store.set_gate(gate_id="mesh_quality", verdict=Verdict.EVIDENCE_COMPLETE, reason="updated")
+            store.set_gate(gate_id="inputs", verdict=Verdict.EVIDENCE_COMPLETE, reason="updated")
             stale = check_report_sync(run_dir)
             self.assertEqual(stale["status"], "stale")
             self.assertTrue(any(e["section"] == "gates" for e in stale["sync_errors"]))
@@ -280,8 +280,12 @@ class TestVizAndPostUpgrades(unittest.TestCase):
             missing = check_report_sync(run_dir)
             self.assertEqual(missing["status"], "stale")
             self.assertTrue(any(e["reason"] == "missing_auto_sync_marker" for e in missing["sync_errors"]))
+            with self.assertRaisesRegex(ValueError, 'report_modified_or_unregistered'):
+                build_offline_report(run_dir)
+            self.assertEqual(report_path.read_text(encoding='utf-8'), '# manual report without markers\n')
+            report_path.rename(run_dir / 'result' / 'manual.md')
 
-            # With figure_manifest.json: matching hashes must pass, mismatched must fail.
+            # Matching figure hashes do not authenticate a post-publication report edit.
             fig_dir = run_dir / "result" / "figures"
             fig_dir.mkdir(parents=True, exist_ok=True)
             png = fig_dir / "fig1.png"
@@ -298,7 +302,7 @@ class TestVizAndPostUpgrades(unittest.TestCase):
                 encoding="utf-8",
             )
             with_fig_ok = check_report_sync(run_dir, manifest_path=manifest)
-            self.assertEqual(with_fig_ok["status"], "ok")
+            self.assertEqual(with_fig_ok["status"], "stale")
             self.assertEqual(with_fig_ok["figure_hash_audit"]["verdict"], "EVIDENCE-COMPLETE")
 
             report_path.write_text(

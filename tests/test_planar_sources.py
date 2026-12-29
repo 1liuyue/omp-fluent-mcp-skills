@@ -60,17 +60,6 @@ class ControlledSources(unittest.TestCase):
             with self.assertRaises(ValueError):
                 source_definition(spec,law)
 
-    def test_udf_requires_strong_explicit_approval(self):
-        with TemporaryDirectory() as tmp:
-            store = RunStore(Path(tmp)/'run')
-            store.init_run(decision='Check independent source permissions')
-            for method, actions in [('oob-cli',['solve','qualify','udf']), ('oob-tty',['solve','qualify'])]:
-                grant = store.propose_grant(scope='write-approved',allow_actions=actions)
-                store.approve_grant_oob(nonce=grant['challenge_nonce'],grantor='test',approval_method=method)
-                result = OmpMcpServer._require_authorized_write(store,required_action='udf',tool_name='connect')
-                self.assertEqual(result['error_code'],'permission_denied')
-                store.revoke_active_grant()
-
     def test_replay_rejects_library_drift_and_missing_reopened_hook(self):
         raw, cfg, _ = inputs('quad')
         spec = normalized(raw)

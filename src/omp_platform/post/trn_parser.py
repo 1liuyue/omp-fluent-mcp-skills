@@ -29,10 +29,13 @@ _FATAL_PATTERNS: tuple[tuple[str, str], ...] = (
     ("divergence_detected", "divergence detected"),
     ("amg_divergence", "amg solver: divergence"),
     ("negative_cell_volume", "negative cell volume"),
+    ("negative_cell_volume", "negative volume detected"),
     ("cortex_fatal_signal", "cortex received a fatal signal"),
     ("mpi_host_node_error", "error: host_to_node"),
     ("license_lost", "flexnet licensing error"),
     ("license_lost", "license checkout failed"),
+    ("license_lost", "license lost"),
+    ("license_lost", "license connection lost"),
 )
 
 
@@ -308,12 +311,6 @@ def parse_transient_trn(
                 if f_needle in low:
                     fatal_signals[f_key] = fatal_signals.get(f_key, 0) + 1
                     matched_fatal = True
-            if "negative volume detected" in low:
-                fatal_signals["negative_cell_volume"] = fatal_signals.get("negative_cell_volume", 0) + 1
-                matched_fatal = True
-            if "license lost" in low or "license connection lost" in low:
-                fatal_signals["license_lost"] = fatal_signals.get("license_lost", 0) + 1
-                matched_fatal = True
             if matched_fatal:
                 divergence_flags.append(line.strip()[:120])
 
@@ -403,6 +400,8 @@ def parse_transient_trn(
                                 )
                                 non_finite_flag_count += 1
                         else:
+                            if any(value < 0 for value in vals.values()):
+                                evidence_errors.add("negative_residual")
                             # SP0 echoes the previous final row at the next step's
                             # full iteration budget, also at a transcript boundary.
                             start = cur_step is None or not cur_step["inner_iterations"] or (
@@ -482,10 +481,19 @@ def parse_transient_trn(
 
 
 def stage_result(output: Path, limit: int):
-    record = parse_fluent_trn(output)
+    def validate(row):
+        if any(value < 0 for value in row['values'].values()):
+            raise ValueError('nan_or_inf')
+        if len(row['columns']) != len(row['values']):
+            raise ValueError('Duplicate iteration residual column')
+
+    record = parse_fluent_trn(output, on_residual=validate)
     last = record['last_coupled_residuals'] or record['last_species_residual']
+    for reason in ('negative_cell_volume', 'license_lost'):
+        if reason in record['fatal_signals']:
+            raise ValueError(reason)
     if record['divergence_flags']:
-        raise ValueError('nan_or_inf' if any('non_finite' in str(x) for x in record['divergence_flags']) else 'divergence')
+        raise ValueError('nan_or_inf' if record['non_finite_row_count'] else 'divergence')
     if not last:
         raise ValueError('Missing residual history')
     # Fluent may print a pre-existing row at restart. Only a decrease in the remaining
@@ -495,21 +503,20 @@ def stage_result(output: Path, limit: int):
     previous = None
     remaining = limit
     converged_at = None
+    rows = 0
     with output.open(encoding='utf-8', errors='replace') as stream:
         for line in stream:
-            low = line.lower()
-            if 'negative cell volume' in low or 'negative volume detected' in low:
-                raise ValueError('negative_cell_volume')
-            if 'license lost' in low or 'license connection lost' in low:
-                raise ValueError('license_lost')
             if match := stop.match(line):
                 converged_at = int(match[1])
             if match := row.match(line):
                 index, left = map(int, match.groups())
-                if (left < 0 or remaining - left not in (0, 1)
-                        or (previous is not None and index - previous != remaining - left)):
+                if (remaining - left not in (0, 1)
+                        or previous is not None and (index != previous + 1 or left != remaining - 1)):
                     raise ValueError('Inconsistent Fluent iteration progress')
+                rows += 1
                 previous, remaining = index, left
+    if rows != record['residual_row_count']:
+        raise ValueError('Incomplete iteration residual rows')
     completed = limit - remaining
     converged = previous is not None and previous == converged_at
     if previous != last['iter'] or completed <= 0 or (remaining and not converged):

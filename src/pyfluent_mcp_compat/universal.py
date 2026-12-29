@@ -17,6 +17,7 @@ from omp_platform.meshing import evaluate_mesh_quality
 from omp_platform.post.trn_parser import parse_fluent_trn
 from omp_platform.store import sha256_file
 from omp_platform.verdicts import Verdict
+from .backends.lifecycle import SessionLifetime
 from .backends.meshing import capture_mesh_check, native_bounds, quality_reports
 
 
@@ -37,6 +38,30 @@ def _release_scratch(root):
             if not root.exists():
                 return
     warnings.warn("Fluent scratch cleanup pending: " + root.name, ResourceWarning, stacklevel=2)
+
+
+def _run_solver(launch, check, tmp, dimension, processor_count, start_timeout, **options):
+    life = SessionLifetime()
+    try:
+        session = life.launch(launch, product_version="24.2", dimension=dimension, precision="double",
+                              processor_count=processor_count, mode="solver", ui_mode="no_gui",
+                              cwd=str(tmp), start_timeout=start_timeout, **options)
+    except Exception as exc:
+        # The SDK may include credentials, commands or server-info paths in diagnostics.
+        return dict(status="unavailable", reason="fluent_launch_failed", error_type=type(exc).__name__,
+                    overall_verdict=Verdict.UNKNOWN.value)
+    try:
+        result = check(session)
+    except Exception as exc:
+        result = dict(status="blocked", reason="native_check_failed", error_type=type(exc).__name__,
+                      overall_verdict=Verdict.UNKNOWN.value)
+    finally:
+        closure = life.close(session, wait=15)
+    if not closure["exited"] or not closure["exit_acknowledged"]:
+        return dict(status="blocked", overall_verdict=Verdict.UNKNOWN.value,
+                    reason="external_exit_unverified" if not closure["exited"] else "exit_not_acknowledged",
+                    process_state=closure["process_state"])
+    return result
 
 
 def _mesh_inventory(session, transcript):
@@ -87,22 +112,7 @@ def native_mesh_check(
     original_sha256 = sha256_file(src)
     tmp = Path(tempfile.mkdtemp(prefix="omp_mesh_check_"))
     try:
-        try:
-            session = pf.launch_fluent(
-                product_version="24.2",
-                dimension=dimension,
-                precision="double",
-                processor_count=processor_count,
-                mode="solver",
-                ui_mode="no_gui",
-                cwd=str(tmp),
-                start_timeout=start_timeout,
-            )
-        except Exception as exc:
-            # PyFluent embeds its launch command and server-info location in some exceptions.
-            return dict(status="unavailable", reason="fluent_launch_failed", error_type=type(exc).__name__,
-                        overall_verdict=Verdict.UNKNOWN.value, mesh_sha256=original_sha256)
-        try:
+        def check(session):
             session.settings.file.read_case(file_name=str(src))
             native = capture_mesh_check(session, tmp / "mesh-check.trn")
             metrics = quality_reports(session, tmp)
@@ -129,8 +139,11 @@ def native_mesh_check(
                 "gate": gate,
                 "overall_verdict": gate["overall_verdict"],
             }
-        finally:
-            session.exit()
+
+        result = _run_solver(pf.launch_fluent, check, tmp, dimension, processor_count, start_timeout)
+        if result.get("reason") == "fluent_launch_failed":
+            result["mesh_sha256"] = original_sha256
+        return result
     finally:
         _release_scratch(tmp)
 
@@ -186,18 +199,8 @@ def cold_reopen_check(
         shutil.copy2(cas, cas_copy)
         shutil.copy2(dat, dat_copy)
         trn_path = tmp / "reopen.trn"
-        session = pf.launch_fluent(
-            product_version="24.2",
-            dimension=dimension,
-            precision="double",
-            processor_count=processor_count,
-            mode="solver",
-            ui_mode="no_gui",
-            start_transcript=not inventory_only,
-            cwd=str(tmp),
-            start_timeout=start_timeout,
-        )
-        try:
+
+        def check(session):
             session.settings.file.read_case_data(file_name=str(cas_copy))
             if inventory_only:
                 return {
@@ -228,7 +231,8 @@ def cold_reopen_check(
                     "fatal_signals": parsed["fatal_signals"],
                 },
             }
-        finally:
-            session.exit()
+
+        return _run_solver(pf.launch_fluent, check, tmp, dimension, processor_count, start_timeout,
+                           start_transcript=not inventory_only)
     finally:
         _release_scratch(tmp)

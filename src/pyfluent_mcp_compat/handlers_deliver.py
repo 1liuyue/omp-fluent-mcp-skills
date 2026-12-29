@@ -12,9 +12,11 @@ from omp_platform.memory.learning import learn_on_delivery
 from omp_platform.post import build_offline_report
 from omp_platform.project import cleanup_run
 from omp_platform.security import resolve_confined_path
-from omp_platform.store import RunStore, sha256_file
+from omp_platform.store import RunStore, RunStoreError, sha256_file
 from omp_platform.verdicts import Verdict
 from omp_platform.viz import audit_figure_manifest, check_image_content, render_figure_contract
+
+from .profile import DEFAULT_PROFILE, capability_matrix
 
 if TYPE_CHECKING:
     from .server import OmpMcpServer
@@ -31,6 +33,20 @@ DELIVER_TOOL_NAMES: frozenset[str] = frozenset(
 )
 
 
+def _standalone_quarantine(server: OmpMcpServer, folder: Path) -> bool:
+    """A custom quarantine must not borrow a Run or project namespace."""
+    if folder.name.casefold() != "candidates" or any(
+            part.casefold() in {"input", "inputs", ".evidence"} for part in folder.parts):
+        return False
+    roots = tuple(Path(root).resolve() for root in server.allowed_roots or ())
+    for parent in folder.parents:
+        if roots and not any(parent.is_relative_to(root) for root in roots):
+            break
+        if (parent / ".evidence/state.db").is_file() or (parent / "project.json").is_file():
+            return False
+    return True
+
+
 def handle_deliver_tool(
     server: OmpMcpServer,
     name: str,
@@ -41,40 +57,37 @@ def handle_deliver_tool(
     if name == "figure_render":
         if store is None:
             return {"status": "error", "error_code": "run_not_found", "message": "Run not initialized"}
-        fig_id = str(args["figure_id"])
-        backend = str(args.get("backend", "auto")).strip().lower()
-        template = str(args.get("template") or "contour_2d")
-        preset = str(args.get("preset") or "thesis-cn")
+        fig_id = args["figure_id"]
+        backend = args.get("backend", "auto").strip().lower()
+        template = args.get("template", "contour_2d")
+        preset = args.get("preset", "thesis-cn")
         if fig_id.startswith("explore-"):
             from omp_platform.viz.renderer import render_exploratory_figure_contract
 
-            return render_exploratory_figure_contract(
+            store.require_external_clear(continuing=True)
+            recipe = server._render(store, render_exploratory_figure_contract,
                 store.run_dir,
                 figure_id=fig_id,
                 template=template,
                 backend=backend,
                 preset=preset,
             )
-        res = render_figure_contract(
+            return dict(recipe, image_rendered=False)
+        # Planned controlled templates have already been dispatched to render_solution.
+        if store.get_kv('spec_snapshot_sha256'):
+            return dict(status='unavailable', reason='unplanned_template_or_backend', image_rendered=False)
+        return server._render(store, render_figure_contract,
             store.run_dir,
             figure_id=fig_id,
             template=template,
             backend=backend,
             preset=preset,
         )
-        registered: list[dict[str, Any]] = []
-        for key, role in (("recipe_path", "figure_recipe"), ("manifest_path", "figure_manifest"), ("image_path", "figure_image")):
-            p_str = res.get(key)
-            if p_str and Path(p_str).is_file():
-                registered.append(store.register_artifact(path=Path(p_str), role=role, producer="figure_render"))
-        if registered:
-            res["artifacts"] = registered
-        return res
 
     if name == "figure_audit":
         if args.get("manifest_path"):
             safe_m = server._confine(args["manifest_path"], must_exist=True)
-            return {"status": "ok", **audit_figure_manifest(safe_m)}
+            return {"status": "ok", **audit_figure_manifest(safe_m, allowed_roots=server.allowed_roots)}
         fig_path = server._confine(args["figure_path"], must_exist=True) if args.get("figure_path") else None
         if fig_path is None or not fig_path.is_file():
             return {"status": "ok", "verdict": Verdict.UNKNOWN.value, "reason": "figure_missing"}
@@ -92,7 +105,7 @@ def handle_deliver_tool(
         try:
             import numpy as np
             from PIL import Image  # type: ignore[import-not-found]
-        except Exception:
+        except ImportError:
             return {
                 "status": "ok",
                 "verdict": Verdict.UNKNOWN.value,
@@ -127,12 +140,13 @@ def handle_deliver_tool(
     if name == "report_build":
         if store is None:
             return {"status": "error", "error_code": "run_not_found", "message": "Run not initialized"}
+        grant = store.get_active_grant()
         decisions = args.get("memory_decisions", [])
         learning: dict[str, Any] = dict(status="ineligible", items=[])
+        if decisions and not grant:
+            return {"status": "error", "error_code": "permission_denied",
+                    "message": "Recording memory decisions requires an active deliver Grant."}
         if decisions or store.get_kv("spec_snapshot_sha256"):
-            denied = server._require_authorized_write(store, required_action="deliver", tool_name=name)
-            if denied:
-                return denied
             try:
                 scope = open_memory(server.memory_root, run=store, allowed_roots=server.allowed_roots)
             except (OSError, ValueError, RuntimeError) as exc:
@@ -141,40 +155,39 @@ def handle_deliver_tool(
                 learning = dict(status="unavailable", items=[])
             else:
                 if decisions:
-                    store.record_memory_decisions(validate_decisions(scope.cards, decisions))
+                    validated = validate_decisions(scope.cards, decisions)
+                    store.require_current_grant(grant["grant_id"], ["deliver"])
+                    store.record_memory_decisions(validated)
                 try:
                     learning = learn_on_delivery(store, scope)
                 except (OSError, ValueError, RuntimeError, KeyError, IndexError, TypeError, sqlite3.Error) as exc:
                     learning = dict(status="unavailable", items=[], error_code=getattr(exc, "code", "invalid_evidence"))
-        return dict(build_offline_report(store.run_dir), memory_learning=learning)
+        return dict(build_offline_report(store.run_dir, grant_id=grant['grant_id'] if grant else None),
+                    memory_learning=learning)
 
     if name == "approve_gate":
         if store is None:
             return {"status": "error", "error_code": "run_not_found", "message": "Run not initialized"}
-        requested = str(args["verdict"]).strip()
-        if requested in {Verdict.PASS.value, Verdict.FAIL_ACCEPTED.value}:
-            return {
-                "status": "error",
-                "error_code": "self_approval_forbidden",
-                "message": (
-                    f"MCP cannot issue human sign-off verdict {requested!r}; "
-                    "mechanical max is EVIDENCE-COMPLETE. Use out-of-band CLI sign-off."
-                ),
-            }
+        requested = args["verdict"].strip()
         verdict_enum = Verdict(requested)
-        res = store.set_gate(
-            gate_id=str(args["gate_id"]),
-            verdict=verdict_enum,
-            reason=str(args.get("reason", "mcp_mechanical_update")),
-        )
+        gate_id = args["gate_id"]
+        current = None
+        if (gate_id == 'environment' and verdict_enum == Verdict.EVIDENCE_COMPLETE) or verdict_enum == Verdict.PASS:
+            spec = store.verify_spec_snapshot_integrity().get('spec') or {}
+            if spec.get('source'):
+                current = capability_matrix(DEFAULT_PROFILE, dimension=spec['source']['dimension'],
+                                            mode='solver', backend_status=server.backend.backend_status)
+        try:
+            res = store.set_gate(gate_id=gate_id, verdict=verdict_enum, current_profile=current,
+                                 reason=args["reason"])
+        except RunStoreError as exc:
+            return dict(status='error', error_code=str(exc) if str(exc).isidentifier() else 'gate_blocked')
         return {"status": "ok", "gate": res}
 
     if name == "cleanup_run":
         if store is None:
             return {"status": "error", "error_code": "run_not_found", "message": "Run not initialized"}
         dry_run = args.get("dry_run", True)
-        if type(dry_run) is not bool:
-            return {"status": "error", "error_code": "invalid_cleanup_policy"}
         if not dry_run:
             denied = server._require_authorized_write(
                 store,
@@ -184,6 +197,12 @@ def handle_deliver_tool(
             )
             if denied is not None:
                 return denied
+        integrity = store.verify_spec_snapshot_integrity()
+        if error := server._snapshot_error(store, integrity):
+            return error
+        if not dry_run:
+            store.require_task_not_stopped(integrity)
+            store.require_external_clear()
         return cleanup_run(
             store.run_dir,
             dry_run=dry_run,
@@ -193,8 +212,6 @@ def handle_deliver_tool(
     if name == "distill_pitfall":
         if store is None:
             return {"status": "error", "error_code": "run_not_found", "message": "Run not initialized"}
-        if store.has_unresolved_transactions():
-            return {"status": "error", "error_code": "writes_frozen_interrupted"}
         project_bound = store.run_dir.parent.name == "runs" and store.get_kv("spec_snapshot_sha256")
         if project_bound:
             scope = open_memory(server.memory_root, run=store, allowed_roots=server.allowed_roots)
@@ -204,18 +221,13 @@ def handle_deliver_tool(
             default_cand = resolve_confined_path(project / "memory/candidates", [project])
         else:
             default_cand = resolve_confined_path(server.memory_root / "candidates", [server.memory_root])
-        if args.get("candidates_dir"):
-            cand_dir = server._confine(args["candidates_dir"], must_exist=False)
-            parts = {p.lower() for p in cand_dir.parts}
-            if ("inputs" in parts or cand_dir.name.lower() != "candidates"
-                    or (project_bound and cand_dir != default_cand)):
-                return {
-                    "status": "error",
-                    "error_code": "path_security_error",
-                    "message": "distill_pitfall may only write inside a quarantine 'candidates/' directory.",
-                }
-        else:
-            cand_dir = default_cand
+        cand_dir = server._confine(args.get("candidates_dir", default_cand))
+        if not (cand_dir == default_cand if project_bound else _standalone_quarantine(server, cand_dir)):
+            return {
+                "status": "error",
+                "error_code": "path_security_error",
+                "next_step": "Use the Run's project quarantine or a standalone candidates/ outside project and Run data.",
+            }
         res = distill_candidate(
             candidates_dir=cand_dir,
             title=str(args["title"]),

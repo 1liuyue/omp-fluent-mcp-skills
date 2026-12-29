@@ -66,7 +66,7 @@
 - **可压缩理想气体 + 三系数 Sutherland 黏度律**：`density_law: "ideal-gas"` + `viscosity_law: "sutherland"`（$\mu_0 = 1.716\times 10^{-5}\ \mathrm{Pa\cdot s}, T_0 = 273.11\ \mathrm{K}, S = 110.56\ \mathrm{K}$）。
 - **单外包 `pressure-far-field` 远场边界与远场守恒审计**：支持 `mach_number` + `angle_of_attack_deg` 自动转单位方向向量；远场质量守恒按自由来流参考通量 $\rho_\infty U_\infty A_{\mathrm{ref}}$ 归一化，彻底消除单远场边界误判。
 - **双求解器与双湍流路线**：同一平台内核零源码修改支持 `pressure-based + Coupled + sst-k-omega` 与 `density-based-implicit + Roe-FDS + Courant=5.0 + spalart-allmaras + fmg`（自动钉死 `nut` 二阶迎风并路由 SP0 `turbulent_viscosity_ratio_profile.value`）。
-- **通用壁面 $C_p(x/c)$ 提取**：通过 [aerodynamics.py](../../../src/omp_platform/post/aerodynamics.py) 直接从原始 CFF `SV_P` 提取上下翼面压力系数与激波位置。
+- **通用壁面 $C_p(x/c)$ 提取**：通过 `aerodynamics.py` 直接从原始 CFF `SV_P` 提取上下翼面压力系数与激波位置。
 
 ## Ansys Fluent 24.2 SP0 实机验收结果（$M_\infty = 0.80, \alpha = 1.25^\circ$）
 

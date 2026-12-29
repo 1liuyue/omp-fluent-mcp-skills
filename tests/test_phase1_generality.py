@@ -18,7 +18,7 @@ from omp_platform.tx.simulation_spec import normalize_project
 from pyfluent_mcp_compat.backends.measurements import configure_measurements, evaluate_measurements
 from pyfluent_mcp_compat.backends.meshing import checked_mesh_import
 from pyfluent_mcp_compat.backends.pyfluent_backend import PyFluentBackend
-from pyfluent_mcp_compat.profile import _OPERATIONS
+from tests._host_receipts import host_matrix
 from pyfluent_mcp_compat.server import OmpMcpServer
 from tests._demo_fixtures import prepare_synthetic_project
 from tests.test_regional_spec import conduction
@@ -149,6 +149,10 @@ class Generality(unittest.TestCase):
     def test_bounds_from_native_reports_before_and_after_scaling(self):
         mesh = Mock()
         session = SimpleNamespace(settings=SimpleNamespace(mesh=mesh))
+        checks = []
+
+        def check():
+            checks.append(mesh.scale.call_count)
         with tempfile.TemporaryDirectory() as tmp:
             path = Path(tmp) / "native.trn"
             for dimension in (2, 3):
@@ -162,21 +166,23 @@ class Generality(unittest.TestCase):
                 with patch("pyfluent_mcp_compat.backends.meshing.capture_mesh_check", side_effect=capture):
                     applied = .001
                     mesh.reset_mock()
-                    native, result = checked_mesh_import(session, dimension, .001, path)
+                    checks.clear()
+                    native, result = checked_mesh_import(session, dimension, .001, path, check)
+                    self.assertEqual(checks, [0, 0, 1])  # before native check, scale, second native check
                     self.assertTrue(native["ok"])
                     self.assertEqual(result["bbox_raw"][0], [-25.] * dimension)
                     self.assertEqual(result["bbox_m"][1], [.3] * dimension)
                     mesh.scale.assert_called_once_with(**{f"{axis}_scale": .001 for axis in "xyz"[:dimension]})
                     applied = 1.
                     with self.assertRaisesRegex(ValueError, "scale_readback"):
-                        checked_mesh_import(session, dimension, .001, path)
+                        checked_mesh_import(session, dimension, .001, path, check)
                     mesh.reset_mock()
-                    self.assertIsNone(checked_mesh_import(session, dimension, None, path)[1])
+                    self.assertIsNone(checked_mesh_import(session, dimension, None, path, check)[1])
                     mesh.scale.assert_not_called()
             with patch("pyfluent_mcp_compat.backends.meshing.capture_mesh_check",
                        side_effect=lambda _, file: file.write_text("Done.")):
                 with self.assertRaisesRegex(ValueError, "incomplete_native"):
-                    checked_mesh_import(session, 3, .001, path)
+                    checked_mesh_import(session, 3, .001, path, check)
                 mesh.scale.assert_not_called()
 
     def test_invalid_conversion_does_not_reach_preview(self):
@@ -246,8 +252,9 @@ class Generality(unittest.TestCase):
         raw = conduction()
         raw["measurements"] = {"solid_t": dict(kind="volume", role="body", field="temperature_k", reduction="max")}
         targets = normalize_project(raw)[0]["measurements"]
-        observed = configure_measurements(session, targets, write=True)
-        self.assertEqual(observed, configure_measurements(session, targets, write=False))
+        from tests.test_b5_stages import RecordingControl
+        observed = configure_measurements(session, targets, guard=RecordingControl())
+        self.assertEqual(observed, configure_measurements(session, targets, guard=None))
         self.assertEqual(groups["solid_t"].cell_zones.get_state(), ["cell-1"])
         self.assertEqual(groups["solid_t"].report_type.get_state(), "volume-max")
         methods = dict(measurements={"solid_t": 310.}, measurement_units={"solid_t": "K"},
@@ -260,7 +267,7 @@ class Generality(unittest.TestCase):
                 verify_measurement_receipt(targets, dict(methods, **changes))
         groups["solid_t"].cell_zones.set_state(["other"])
         with self.assertRaisesRegex(ValueError, "zones"):
-            configure_measurements(session, targets, write=False)
+            configure_measurements(session, targets, guard=None)
         raw["measurements"]["solid_t"]["field"] = "pressure_pa"
         with self.assertRaisesRegex(ValueError, "measurement"):
             normalize_project(raw)
@@ -323,9 +330,7 @@ class Generality(unittest.TestCase):
         self.assertEqual([c.args[0] for c in server.call_tool.call_args_list], ["set_workflow_phase", "cfd_transaction"])
 
     def test_grant_enforced_before_queue_and_transaction_even_with_generic_operations_verified(self):
-        matrix = dict(profile_status="matched_receipts", dimension=3, operations=[
-            dict(operation=k, state="verified_live", available=True, values=values)
-            for k, (_, _, values) in _OPERATIONS.items()])
+        matrix = host_matrix()
         backend = PyFluentBackend(launcher=Mock(side_effect=AssertionError("unexpected launch")))
         with tempfile.TemporaryDirectory() as tmp, patch(
                 "pyfluent_mcp_compat.server.create_backend", return_value=backend), patch(
@@ -346,7 +351,7 @@ class Generality(unittest.TestCase):
             server.call_tool("set_workflow_phase", dict(args, layer="solve"))
             request = dict(args, patch={"solve_spec": True})
             unavailable = dict(matrix, profile_status="profile_lock_missing", operations=[
-                dict(op, state="declared_offline", available=False) for op in matrix["operations"]])
+                dict(op, state="declared_offline", available=False, evidence=None) for op in matrix["operations"]])
             with patch("pyfluent_mcp_compat.handlers_solve.capability_matrix", return_value=unavailable):
                 result = server.call_tool("cfd_transaction", dict(request, dry_run=True))
                 self.assertEqual(result.get("error_code"), "operation_not_verified", result)
@@ -356,31 +361,9 @@ class Generality(unittest.TestCase):
             self.assertEqual(set(preview["stage_qualifications"]), {"stage_steady_to_transient", "solve_transient_dual_time"})
             self.assertEqual(set(preview["stage_qualifications"].values()), {"declared_offline"})
 
-            def activate(actions):
-                proposal = store.propose_grant(scope="write-approved", allow_actions=actions)
-                return store.approve_grant_oob(nonce=proposal["challenge_nonce"], grantor="test")
-
-            grant = activate(["solve", "deliver"])
-            denied = server.call_tool("cfd_transaction", dict(request, idempotency_key="test",
-                                      preview_sha256=preview["preview_sha256"]))
-            self.assertEqual(denied.get("error_code"), "permission_denied", denied)
-            for action in ("submit", "retry"):
-                denied = server.call_tool("solve_control", dict(args, action=action))
-                self.assertEqual(denied.get("error_code"), "permission_denied", denied)
-            plan = compile_solve(store.verify_spec_snapshot_integrity()["spec"])
-            executor = SagaExecutor(store, backend)
-            digest = executor.dry_run(layer="solve", plan=plan)["preview_sha256"]
-            with self.assertRaisesRegex(SagaError, "qualify"):
-                executor.execute(idempotency_key="test", layer="solve", plan=plan, preview_sha256=digest)
-            with self.assertRaisesRegex(RunStoreError, "grant"):
-                store.transition_solve_job("job", "submit", grant_id=grant["grant_id"], preview_sha256=digest)
-            self.assertIsNone(store.get_kv("solve_job"))
-            self.assertFalse(store.list_transactions())
-            store.revoke_active_grant(reason="test")
-            activate(required)
             queued = server.call_tool("solve_control", dict(args, action="submit"))
             self.assertEqual(queued["status"], "ok", queued)
             self.assertEqual(queued["job"]["preview_sha256"], preview["preview_sha256"])
             store.revoke_active_grant(reason="changed")
-            with self.assertRaisesRegex(RunStoreError, "grant"):
+            with self.assertRaisesRegex(RunStoreError, "task_stopped|grant"):
                 store.transition_solve_job(queued["job"]["job_id"], "claim", worker="test")

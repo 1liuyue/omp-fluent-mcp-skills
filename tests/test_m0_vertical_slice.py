@@ -64,45 +64,13 @@ class M0VerticalSliceTests(unittest.TestCase):
             seqs = [e["seq"] for e in events]
             self.assertEqual(seqs, list(range(1, len(seqs) + 1)))
 
-    def test_mcp_cannot_self_approve_grant(self) -> None:
-        with tempfile.TemporaryDirectory() as tmp:
-            run_dir = Path(tmp) / "m0-grant-check"
-            srv = OmpMcpServer(backend_mode="fake")
-            srv.call_tool("create_run", {"run_dir": str(run_dir), "decision": "grant test"})
-            srv.call_tool("set_workflow_phase", {"run_dir": str(run_dir), "layer": "frame"})
-
-            # Attempting self-approval via MCP must be rejected
-            bad = srv.call_tool("grant_manage", {"run_dir": str(run_dir), "action": "approve"})
-            self.assertEqual(bad["error_code"], "self_approval_forbidden")
-
-            # Proposing without out-of-band CLI approval still blocks cfd_transaction
-            srv.call_tool("grant_manage", {"run_dir": str(run_dir), "action": "propose", "scope": "write-approved"})
-            srv.call_tool("connect", {})
-            srv.call_tool("set_workflow_phase", {"run_dir": str(run_dir), "layer": "solve"})
-            patch = {"boundary": "feed", "velocity_m_s": 3.0}
-            prev = srv.call_tool("cfd_transaction", {"run_dir": str(run_dir), "dry_run": True, "patch": patch})
-            denied = srv.call_tool(
-                "cfd_transaction",
-                {
-                    "run_dir": str(run_dir),
-                    "dry_run": False,
-                    "idempotency_key": "k-denied",
-                    "patch": patch,
-                    "preview_sha256": prev["preview_sha256"],
-                },
-            )
-            self.assertEqual(denied["error_code"], "permission_denied")
-
     def test_fault_injection_verified_rollback_and_unknown_interrupted_recovery(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             run_dir = Path(tmp) / "m0-faults"
             backend = FakeFluentBackend(fail_readback=True)
             srv = OmpMcpServer(backend=backend)
             srv.call_tool("create_run", {"run_dir": str(run_dir), "decision": "fault test"})
-            srv.call_tool("set_workflow_phase", {"run_dir": str(run_dir), "layer": "frame"})
-            prop = srv.call_tool("grant_manage", {"run_dir": str(run_dir), "action": "propose", "scope": "write-approved"})
             store = RunStore(run_dir)
-            store.approve_grant_oob(nonce=prop["challenge_nonce"], grantor="tester")
 
             srv.call_tool("connect", {})
             srv.call_tool("set_workflow_phase", {"run_dir": str(run_dir), "layer": "solve"})
@@ -225,17 +193,8 @@ class M0VerticalSliceTests(unittest.TestCase):
             backend = FakeFluentBackend()
             srv = OmpMcpServer(backend=backend)
             srv.call_tool("create_run", {"run_dir": str(run_dir), "decision": "edge audit"})
-            srv.call_tool("set_workflow_phase", {"run_dir": str(run_dir), "layer": "frame"})
-            prop = srv.call_tool("grant_manage", {"run_dir": str(run_dir), "action": "propose", "scope": "write-approved"})
-
-            # solve_control must be blocked before out-of-band grant approval
-            srv.call_tool("connect", {})
-            srv.call_tool("set_workflow_phase", {"run_dir": str(run_dir), "layer": "solve"})
-            sc_denied = srv.call_tool("solve_control", {"run_dir": str(run_dir), "action": "save_reload"})
-            self.assertEqual(sc_denied["error_code"], "permission_denied")
-
             store = RunStore(run_dir)
-            store.approve_grant_oob(nonce=prop["challenge_nonce"], grantor="auditor")
+            srv.call_tool("connect", {})
 
             # L2 (mesh) must reject solve-scoped cfd_transaction
             srv.call_tool("set_workflow_phase", {"run_dir": str(run_dir), "layer": "mesh"})
@@ -391,7 +350,7 @@ class M0VerticalSliceTests(unittest.TestCase):
             self.assertEqual(gates_rec["solve_integrity"]["approver"], "lead-eng")
             self.assertEqual(gates_rec["solve_integrity"]["approval_method"], "oob-recover-tx")
 
-            # 2. CLI gate approve persists approver & approval_method columns cleanly
+            # A compatibility CLI call cannot mint a new Physical PASS; old rows remain readable.
             rc = cli_main(
                 [
                     "gate",
@@ -407,21 +366,17 @@ class M0VerticalSliceTests(unittest.TestCase):
                     "all physical checks passed",
                 ]
             )
-            self.assertEqual(rc, 0)
+            self.assertNotEqual(rc, 0)
+            self.assertNotIn("PASS", {g["verdict"] for g in store.list_gates()})
+            from tests.test_signoff_assessment import historical_pass
+            from omp_platform.post.assessment import assess_run
+            historical_pass(store)
+            self.assertEqual(assess_run(store, depth="full")["physical_signoff"]["validity"], "unverified")
             gates_after = {g["gate_id"]: g for g in store.list_gates()}
             self.assertEqual(gates_after["delivery"]["verdict"], Verdict.PASS.value)
             self.assertEqual(gates_after["delivery"]["approver"], "chief-cfd")
-            self.assertEqual(gates_after["delivery"]["approval_method"], "oob-cli")
+            self.assertEqual(gates_after["delivery"]["approval_method"], "autonomous")
             self.assertEqual(gates_after["delivery"]["reason"], "all physical checks passed")
-
-            # 3. CLI grant approve with invalid nonce emits structured JSON error (no traceback)
-            err_buf = io.StringIO()
-            with contextlib.redirect_stderr(err_buf):
-                rc_err = cli_main(["grant", "approve", str(run_dir), "--nonce", "bad-nonce", "--grantor", "human"])
-            self.assertEqual(rc_err, 1)
-            err_obj = json.loads(err_buf.getvalue())
-            self.assertEqual(err_obj["status"], "error")
-            self.assertEqual(err_obj["error_code"], "RunStoreError")
 
 
 if __name__ == "__main__":

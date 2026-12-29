@@ -1,11 +1,11 @@
 """Live flow model, chemistry and boundary settings for the common setup path."""
 from __future__ import annotations
 
-from .shared_boundaries import apply_wall_momentum, choice_node as _choice, same_value as _same
+from .shared_boundaries import apply_wall_momentum, choice_node as _choice, same_value as _same, write_guard
 from .shared_expressions import apply_scalar_or_expression, boundary_value
 
 
-def energy_options(models, *, write):
+def energy_options(models, *, guard):
     """Verify pressure-based total energy terms after ideal-gas material binding."""
     def heating_nodes():
         for parent, name in ((models.viscous.options, 'viscous_heating'),
@@ -15,9 +15,10 @@ def energy_options(models, *, write):
                 if node.is_active():
                     yield name, node
 
-    if write:
+    if guard is not None:
         for _, node in heating_nodes():
             if node.get_state() is not True and not node.is_read_only():
+                guard()
                 node.set_state(True)
     result = {name: node.get_state() for name, node in heating_nodes()}
     if not result or any(value is not True for value in result.values()):
@@ -31,7 +32,7 @@ def energy_options(models, *, write):
     return result
 
 
-def inlet_mode(momentum, kind, zone, *, write):
+def inlet_mode(momentum, kind, zone, *, write, guard=None):
     """Only the absolute, boundary-normal scalar modes have a v2 contract."""
     if kind == 'velocity-inlet':
         selectors = {'velocity_specification_method': 'Magnitude, Normal to Boundary'}
@@ -40,7 +41,8 @@ def inlet_mode(momentum, kind, zone, *, write):
     else:
         raise ValueError(f'{zone}: not a supported inlet')
     selectors['reference_frame'] = 'Absolute'
-    return {key: _choice(getattr(momentum, key), label, write, zone + '.' + key)
+    guard = write_guard(write, guard)
+    return {key: _choice(getattr(momentum, key), label, guard, zone + '.' + key)
             for key, label in selectors.items()}
 
 
@@ -55,7 +57,7 @@ def _mixture_species_names(mixture) -> list[str]:
     raise ValueError('unavailable_mixture_species_list')
 
 
-def _ensure_species_mixture(session, setup, name: str, species: list[str], *, energy_enabled: bool) -> None:
+def _ensure_species_mixture(session, setup, name: str, species: list[str], *, energy_enabled: bool, guard) -> None:
     """Configure non-reacting mixture species via verified PF-SPECIES-VOLUMETRIC-CAR TUI recipe when needed."""
     mixtures = setup.materials.mixture
     existing = set(mixtures.get_object_names()) if hasattr(mixtures, 'get_object_names') else set()
@@ -75,9 +77,12 @@ def _ensure_species_mixture(session, setup, name: str, species: list[str], *, en
     if name != base:
         # Creating a distinct mixture name adds a final "Overwrite <base>? [no]" prompt in Fluent TUI.
         args.append('no')
+    guard()
     tui.define.materials.change_create(*args)
     # TUI mixture creation auto-enables energy in Fluent 24.2 SP0; restore declared state immediately.
+    guard()
     setup.models.energy.enabled.set_state(bool(energy_enabled))
+    _same('energy', bool(energy_enabled), setup.models.energy.enabled.get_state())
     actual = list(mixtures[name].species.volumetric.get_state())
     _same('species order', list(species), actual)
 
@@ -116,23 +121,23 @@ def _flow_models(setup, physics, species, observe, *, mixture_material: str | No
         observe(setup.models.species.turb_chem_interaction_model, reactions, 'turb_chem_interaction')
 
 
-def _flow_boundaries(setup, physics, conditions, species, write, observe, snapshot, *, dimension: int = 3, cells=None, guard=None):
+def _flow_boundaries(setup, physics, conditions, species, observe, snapshot, *, dimension: int = 3, cells=None, guard):
     groups = {}
-    if write:
+    if guard is not None:
         for zone, condition in conditions.items():
             if condition['kind'] == 'axis' and condition.get('convert_from_kind') == 'symmetry':
                 sym_names = set(setup.boundary_conditions.symmetry.get_object_names())
                 if zone in sym_names:
                     before_axis = set(setup.boundary_conditions.axis.get_object_names())
+                    guard()
                     setup.boundary_conditions.set_zone_type(zone_list=[zone], new_type='axis')
                     after_axis = set(setup.boundary_conditions.axis.get_object_names())
                     if zone not in after_axis:
                         added = sorted(after_axis - before_axis)
                         if len(added) == 1:
+                            guard()
                             setup.boundary_conditions.axis[added[0]].rename(zone)
     for zone, condition in conditions.items():
-        if guard:
-            guard()
         kind = condition['kind']
         if kind not in groups:
             group = getattr(setup.boundary_conditions, kind.replace('-', '_'))
@@ -148,18 +153,18 @@ def _flow_boundaries(setup, physics, conditions, species, write, observe, snapsh
         if kind == 'wall':
             owner = condition.get('owner')
             if owner is None or cells[owner]['kind'] == 'fluid':
-                apply_wall_momentum(bc, zone, condition, dimension=dimension, write=write, observed=snapshot)
+                apply_wall_momentum(bc, zone, condition, dimension=dimension, guard=guard, observed=snapshot)
             thermal_key = zone + ('.thermal_condition' if owner is None else '.thermal')
             if 'heat_flux_w_m2' in condition:
-                snapshot[thermal_key] = _choice(bc.thermal.thermal_condition, 'heat flux', write, zone)
+                snapshot[thermal_key] = _choice(bc.thermal.thermal_condition, 'heat flux', guard, zone)
                 snapshot[zone + '.heat_flux_w_m2'] = apply_scalar_or_expression(
                     bc.thermal.heat_flux.value, boundary_value(condition, 'heat_flux_w_m2'),
-                    write=write, key=zone + '.heat_flux_w_m2')
+                    guard=guard, key=zone + '.heat_flux_w_m2')
             elif 'temperature_k' in condition:
-                snapshot[thermal_key] = _choice(bc.thermal.thermal_condition, 'temperature', write, zone)
+                snapshot[thermal_key] = _choice(bc.thermal.thermal_condition, 'temperature', guard, zone)
                 observe(bc.thermal.temperature.value, condition['temperature_k'], zone + '.temperature_k')
             elif 'heat_transfer_coefficient_w_m2_k' in condition:
-                snapshot[thermal_key] = _choice(bc.thermal.thermal_condition, 'convection', write, zone)
+                snapshot[thermal_key] = _choice(bc.thermal.thermal_condition, 'convection', guard, zone)
                 for attr, key in (('heat_transfer_coeff', 'heat_transfer_coefficient_w_m2_k'),
                                   ('free_stream_temp', 'ambient_temperature_k')):
                     observe(getattr(bc.thermal, attr).value, condition[key], zone + '.' + key)
@@ -169,19 +174,21 @@ def _flow_boundaries(setup, physics, conditions, species, write, observe, snapsh
         if kind == 'pressure-far-field':
             snapshot[zone + '.gauge_pressure_pa'] = apply_scalar_or_expression(
                 bc.momentum.gauge_pressure.value, boundary_value(condition, 'gauge_pressure_pa'),
-                write=write, key=zone + '.gauge_pressure_pa'
+                guard=guard, key=zone + '.gauge_pressure_pa'
             )
             observe(bc.momentum.mach_number.value, condition['mach_number'], zone + '.mach_number')
             fdir = condition['flow_direction']
             dir_node = bc.momentum.flow_direction
             if hasattr(dir_node, 'get_size'):
-                if write and dir_node.get_size() != len(fdir):
+                if guard is not None and dir_node.get_size() != len(fdir):
+                    guard()
                     dir_node.resize(size=len(fdir))
                 _same(zone + '.flow_direction_count', len(fdir), dir_node.get_size())
                 for axis, comp in enumerate(fdir):
                     observe(dir_node[axis].value, float(comp), f'{zone}.flow_direction_{axis}')
             else:
-                if write:
+                if guard is not None:
+                    guard()
                     dir_node.set_state([float(c) for c in fdir])
                 actual_dir = dir_node.get_state()
                 if not isinstance(actual_dir, (list, tuple)) or len(actual_dir) != len(fdir):
@@ -224,7 +231,7 @@ def _flow_boundaries(setup, physics, conditions, species, write, observe, snapsh
             continue
         outlet = kind == 'pressure-outlet'
         if kind in ('velocity-inlet', 'mass-flow-inlet'):
-            snapshot[zone + '.selectors'] = inlet_mode(bc.momentum, kind, zone, write=write)
+            snapshot[zone + '.selectors'] = inlet_mode(bc.momentum, kind, zone, write=guard is not None, guard=guard)
         if physics['energy']:
             temperature = {'velocity-inlet': 'temperature', 'mass-flow-inlet': 'total_temperature',
                            'pressure-inlet': 'total_temperature',
@@ -236,7 +243,7 @@ def _flow_boundaries(setup, physics, conditions, species, write, observe, snapsh
                        'pressure-outlet': ('gauge_pressure_pa', 'gauge_pressure')}[kind]
         if field in ('velocity_m_s', 'total_pressure_pa', 'gauge_pressure_pa'):
             snapshot[zone + '.' + field] = apply_scalar_or_expression(
-                getattr(bc.momentum, attr).value, boundary_value(condition, field), write=write, key=zone + '.' + field
+                getattr(bc.momentum, attr).value, boundary_value(condition, field), guard=guard, key=zone + '.' + field
             )
         else:
             observe(getattr(bc.momentum, attr).value, condition[field], zone + '.' + field)

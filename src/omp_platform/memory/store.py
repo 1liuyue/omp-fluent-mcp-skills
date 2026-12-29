@@ -5,6 +5,8 @@ import importlib.resources
 import hashlib
 import json
 import re
+import stat
+from collections.abc import Iterator
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Sequence
@@ -17,23 +19,22 @@ from .vectors import vector_hits
 
 
 def resolve_default_memory_root() -> Path:
-    """Resolve canonical memory root: repo `memory/` in dev, falling back to wheel `_bundled_memory/`."""
-    repo_candidate = Path(__file__).resolve().parents[3] / "memory"
-    if repo_candidate.is_dir():
-        return repo_candidate
-    try:
-        bundled = Path(str(importlib.resources.files("omp_fluent_mcp").joinpath("_bundled_memory")))
-        if bundled.is_dir():
-            return bundled
-    except (ModuleNotFoundError, TypeError, ValueError):
-        pass
-    return repo_candidate
+    """Never interpret an unrelated memory/ adjacent to site-packages as public cards."""
+    source = Path(__file__).resolve().parents[2]
+    if source.name == "src" and (source.parent / "pyproject.toml").is_file():
+        return source.parent / "memory"
+    return Path(str(importlib.resources.files("omp_fluent_mcp").joinpath("_bundled_memory")))
 
 _REQUIRED_FIELDS = ("id", "kind", "title", "stage", "tags", "summary", "applies_to")
 _ALLOWED_KINDS = frozenset(
     {"concept", "preset", "selector", "heuristic", "recipe", "contract", "pitfall", "candidate"}
 )
 _ALLOWED_STAGES = frozenset({"L0", "L1", "L2", "L3", "L4", "L5", "all"})
+_CARD_ID = re.compile(r"(omp-public|user|project/[a-z0-9][a-z0-9_-]{1,62}|candidate)(?:/[A-Za-z0-9_-]+)+")
+_PROFILE_TAG = re.compile(r"v[0-9]{3}-sp[0-9]+|fluent-[0-9]{3}-sp[0-9]+-host")
+# Vocabulary of the released knowledge base, not host detection or operation qualification.
+DEFAULT_APPLICABILITY = ("v242-sp0",)
+_PROFILE_TAGS = frozenset((*DEFAULT_APPLICABILITY, "fluent-242-sp0-host", "all"))
 
 
 class MemoryError(ValueError):
@@ -70,6 +71,9 @@ class MemoryCard:
     turbulence: str | None = None
     error_code: str | None = None
     extra: dict[str, Any] = field(default_factory=dict)
+    version: int | str | None = None
+    base_version: int | str | None = None
+    rationale: str | None = None
 
     def to_l0(self) -> dict[str, Any]:
         return {
@@ -99,6 +103,11 @@ class MemoryCard:
             "error_code": self.error_code,
             "body": self.body,
         }
+        # Existing declarations bind the exact L2 digest, including the absence of version fields.
+        if self.version is not None:
+            full["version"] = self.version
+        if self.base_version is not None:
+            full.update(base_version=self.base_version, rationale=self.rationale)
         payload = json.dumps(full, ensure_ascii=False, sort_keys=True).encode()
         return dict(full, revision=hashlib.sha256(payload).hexdigest())
 
@@ -111,6 +120,58 @@ def _as_str_tuple(val: Any, field_name: str) -> tuple[str, ...]:
     if isinstance(val, (list, tuple)):
         return tuple(str(x).strip() for x in val if str(x).strip())
     raise MemoryError("invalid_field_type", f"Field {field_name!r} must be a string or list of strings.")
+
+
+def _version(meta: dict, key: str) -> int | str | None:
+    if key not in meta:
+        return None
+    value = meta[key]
+    if type(value) is int and value > 0:
+        return value
+    if isinstance(value, str) and value.strip():
+        return value.strip()
+    raise MemoryError("invalid_version", f"{key} must be a positive integer or nonempty version label.")
+
+
+def _override(meta: dict, card_id: str) -> tuple[str | None, int | str | None, str | None]:
+    target = meta.get("overrides")
+    anchor = meta
+    if isinstance(target, dict):
+        if set(target) != {"target", "base_version", "rationale"} or "base_version" in meta or "rationale" in meta:
+            raise MemoryError("invalid_override", f"Ambiguous or incomplete override on {card_id!r}.")
+        anchor = target
+        target = anchor["target"]
+    if target is not None and (not isinstance(target, str) or not _CARD_ID.fullmatch(target.strip())):
+        raise MemoryError("invalid_override", f"Invalid override target on {card_id!r}.")
+    base = _version(anchor, "base_version")
+    rationale = anchor.get("rationale")
+    if "rationale" in anchor and (not isinstance(rationale, str) or not rationale.strip()):
+        raise MemoryError("invalid_override", f"Expected a nonempty rationale on {card_id!r}.")
+    if base is not None and (target is None or not rationale):
+        raise MemoryError("invalid_override", f"A base version needs a target and rationale on {card_id!r}.")
+    if target is not None and "version" in meta and base is None:
+        raise MemoryError("invalid_override", f"Missing base version on {card_id!r}.")
+    return target.strip() if target else None, base, rationale.strip() if rationale else None
+
+
+def _check_override(card: MemoryCard, upstream: MemoryCard) -> None:
+    if (card.version is None and card.base_version is None
+            and upstream.version is None and upstream.base_version is None):
+        return  # Legacy, explicitly named, unversioned pair.
+    if upstream.version is None or card.base_version != upstream.version:
+        raise MemoryError("override_version_mismatch", f"{card.id!r} must pin the version of {upstream.id!r}.")
+
+
+def _applies_to_profile(card: MemoryCard) -> bool:
+    """Only explicit Fluent selectors restrict the profile; other tags (e.g. windows) are orthogonal."""
+    restricted = False
+    for token in card.applies_to:
+        tag = token.casefold()
+        if tag in _PROFILE_TAGS:
+            return True
+        if _PROFILE_TAG.fullmatch(tag):
+            restricted = True
+    return not restricted
 
 
 def parse_memory_card(path: str | Path, *, layer: str = "canonical") -> MemoryCard:
@@ -135,7 +196,11 @@ def parse_memory_card(path: str | Path, *, layer: str = "canonical") -> MemoryCa
             raise MemoryError("missing_required_field", f"Card {p.name} missing required field {req!r}.")
 
     card_id = str(raw_meta["id"]).strip()
+    namespace = _CARD_ID.fullmatch(card_id)
+    if not namespace or raw_meta.get("namespace", namespace[1]) != namespace[1]:
+        raise MemoryError("invalid_namespace", f"Invalid memory namespace or card ID: {card_id!r}")
     kind = str(raw_meta["kind"]).strip().lower()
+    target, base_version, rationale = _override(raw_meta, card_id)
     if "aliases" in raw_meta:
         aliases = raw_meta["aliases"]
         if (not isinstance(aliases, list)
@@ -163,6 +228,9 @@ def parse_memory_card(path: str | Path, *, layer: str = "canonical") -> MemoryCa
         "summary",
         "applies_to",
         "overrides",
+        "version",
+        "base_version",
+        "rationale",
         "severity",
         "symptom_patterns",
         "code_patterns",
@@ -187,7 +255,10 @@ def parse_memory_card(path: str | Path, *, layer: str = "canonical") -> MemoryCa
         aliases=_as_str_tuple(raw_meta.get("aliases"), "aliases"),
         medium=raw_meta.get("medium"),
         flow_domain=raw_meta.get("flow_domain"),
-        overrides=str(raw_meta["overrides"]).strip() if raw_meta.get("overrides") else None,
+        overrides=target,
+        version=_version(raw_meta, "version"),
+        base_version=base_version,
+        rationale=rationale,
         severity=str(raw_meta["severity"]).strip() if raw_meta.get("severity") else None,
         symptom_patterns=_as_str_tuple(raw_meta.get("symptom_patterns"), "symptom_patterns"),
         code_patterns=_as_str_tuple(raw_meta.get("code_patterns"), "code_patterns"),
@@ -199,18 +270,26 @@ def parse_memory_card(path: str | Path, *, layer: str = "canonical") -> MemoryCa
     )
 
 
-def _iter_card_files(root: Path, *, include_candidates: bool = False) -> list[Path]:
-    if not root.is_dir():
-        return []
-    files: list[Path] = []
-    for md in sorted(root.rglob("*.md")):
-        if md.name.lower() == "readme.md":
+def _card_root(path: str | Path) -> Path:
+    root = Path(path).absolute()
+    return resolve_confined_path(root, [root.parent])
+
+
+def _iter_card_files(root: Path) -> Iterator[Path]:
+    if root.name.casefold() == "candidates" or not root.is_dir():
+        return
+    for path in sorted(root.iterdir()):
+        if path.name.casefold() in ("candidates", "readme.md"):
             continue
-        rel_parts = md.relative_to(root).parts
-        if not include_candidates and "candidates" in {p.lower() for p in rel_parts}:
-            continue
-        files.append(md)
-    return files
+        info = path.stat(follow_symlinks=False)
+        if stat.S_ISLNK(info.st_mode) or getattr(info, "st_file_attributes", 0) & stat.FILE_ATTRIBUTE_REPARSE_POINT:
+            raise MemoryError("invalid_memory_path", "Linked memory entries are not allowed.")
+        if stat.S_ISDIR(info.st_mode):
+            yield from _iter_card_files(path)
+        elif path.suffix.casefold() == ".md":
+            if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1:
+                raise MemoryError("invalid_memory_path", "Memory cards must be unaliased regular files.")
+            yield path
 
 
 class MemoryStore:
@@ -224,97 +303,69 @@ class MemoryStore:
         project_overlay: str | Path | None = None,
         project_slug: str | None = None,
     ) -> None:
-        self.canonical_root = Path(canonical_root).resolve()
-        self.user_overlay = Path(user_overlay).resolve() if user_overlay else None
-        self.project_overlay = Path(project_overlay).resolve() if project_overlay else None
+        if (project_overlay is None) != (project_slug is None):
+            raise MemoryError("invalid_memory_scope", "Specify a project overlay and its slug together.")
+        if project_slug is not None:
+            from ..project.manager import validate_project_slug
+            project_slug = validate_project_slug(project_slug)
+        self.canonical_root = _card_root(canonical_root)
+        self.user_overlay = _card_root(user_overlay) if user_overlay is not None else None
+        self.project_overlay = _card_root(project_overlay) if project_overlay is not None else None
         self.project_slug = project_slug
-        self._cards: dict[str, MemoryCard] = {}
         self._effective_by_target: dict[str, MemoryCard] = {}
         self.reload()
 
     def reload(self) -> None:
         """Scan canonical and overlay directories dynamically (no committed index.json)."""
-        cards: dict[str, MemoryCard] = {}
         effective: dict[str, MemoryCard] = {}
-
-        # 1. Canonical layer (omp-public/*)
-        for md in _iter_card_files(self.canonical_root, include_candidates=False):
-            card = parse_memory_card(md, layer="canonical")
-            if card.kind == "candidate":
-                continue
-            if not card.id.startswith("omp-public/"):
-                raise MemoryError(
-                    "invalid_namespace",
-                    f"Canonical card {card.id!r} must use 'omp-public/' namespace.",
-                )
-            if card.id in cards:
-                raise MemoryError("duplicate_card_id", f"Duplicate canonical card id: {card.id!r}")
-            cards[card.id] = card
-            effective[card.id] = card
-
-        # 2. Optional user overlay (user/*)
-        if self.user_overlay is not None:
-            self._load_overlay(
-                root=self.user_overlay,
-                layer="user",
-                expected_prefix="user/",
-                cards=cards,
-                effective=effective,
-            )
-
-        # 3. Optional project overlay (project/<slug>/*)
-        if self.project_overlay is not None:
-            prefix = f"project/{self.project_slug}/" if self.project_slug else "project/"
-            self._load_overlay(
-                root=self.project_overlay,
-                layer="project",
-                expected_prefix=prefix,
-                cards=cards,
-                effective=effective,
-            )
-
-        self._cards = cards
+        for root, layer, prefix in (
+            (self.canonical_root, "canonical", "omp-public/"),
+            (self.user_overlay, "user", "user/"),
+            (self.project_overlay, "project", f"project/{self.project_slug}/"),
+        ):
+            if root is not None:
+                self._load_layer(root, layer, prefix, effective)
         self._effective_by_target = effective
 
     @staticmethod
-    def _load_overlay(
-        *,
+    def _load_layer(
         root: Path,
         layer: str,
         expected_prefix: str,
-        cards: dict[str, MemoryCard],
         effective: dict[str, MemoryCard],
     ) -> None:
-        seen_in_layer: set[str] = set()
-        upstream = dict(effective)
-        overridden: set[str] = set()
-        for md in _iter_card_files(root, include_candidates=False):
-            card = parse_memory_card(resolve_confined_path(md, [root], must_exist=True), layer=layer)
-            if card.kind == "candidate":
+        # Resolve all overrides against the previous layer, never against a sibling.
+        additions: dict[str, MemoryCard] = {}
+        replacements: dict[str, MemoryCard] = {}
+        for md in _iter_card_files(root):
+            if layer != "canonical":
+                md = resolve_confined_path(md, [root], must_exist=True)
+            card = parse_memory_card(md, layer=layer)
+            if card.kind == "candidate" or card.extra.get("quarantined"):
                 continue
             if not card.id.startswith(expected_prefix):
-                raise MemoryError(
-                    "invalid_namespace",
-                    f"{layer} overlay card {card.id!r} must start with {expected_prefix!r}.",
-                )
-            if card.id in seen_in_layer or card.id in cards:
-                raise MemoryError("duplicate_card_id", f"Duplicate card id {card.id!r} in {layer} overlay.")
-            seen_in_layer.add(card.id)
-            cards[card.id] = card
+                raise MemoryError("invalid_namespace", f"{layer} card {card.id!r} must start with {expected_prefix!r}.")
+            if not _applies_to_profile(card):
+                continue
+            if card.id in additions:
+                raise MemoryError("duplicate_card_id", f"Duplicate card id {card.id!r} in {layer} layer.")
+            additions[card.id] = card
             if card.overrides:
-                if card.overrides not in upstream:
+                upstream = effective.get(card.overrides)
+                if upstream is None:
                     raise MemoryError(
                         "dangling_override",
                         f"Card {card.id!r} declares overrides={card.overrides!r}, which does not exist upstream.",
                     )
-                target = upstream[card.overrides].id
-                if target in overridden:
-                    raise MemoryError("duplicate_override", f"Conflicting {layer} overrides of {target!r}.")
-                overridden.add(target)
-                for key, current in list(effective.items()):
-                    if current.id == target:
-                        effective[key] = card
-            effective[card.id] = card
+                if upstream.id in replacements:
+                    raise MemoryError("duplicate_override", f"Conflicting {layer} overrides of {upstream.id!r}.")
+                _check_override(card, upstream)
+                replacements[upstream.id] = card
+        if replacements:
+            for key, current in effective.items():
+                if current.id in replacements:
+                    effective[key] = replacements[current.id]
+        effective.update(additions)
 
     def build_l0_index(self) -> list[dict[str, Any]]:
         """Return compact L0 catalog of all effective cards (overlays applied)."""
@@ -422,8 +473,6 @@ class MemoryStore:
         """Read full L2 card body (resolving explicit overrides if an overlay supersedes `card_id`)."""
         if card_id in self._effective_by_target:
             return self._effective_by_target[card_id].to_l2()
-        if card_id in self._cards:
-            return self._cards[card_id].to_l2()
         raise MemoryError("card_not_found", f"Memory card not found: {card_id!r}")
 
     def recall_pitfalls(

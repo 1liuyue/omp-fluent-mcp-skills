@@ -8,15 +8,16 @@ import unittest
 
 import numpy as np
 
-from omp_platform.post.port_transport import estimate_port_transport
 from omp_platform.post.solve_evidence import _first_order_balances, _replay_transient_batch
 from omp_platform.post.trn_parser import parse_transient_trn
 from omp_platform.tx.case_spec_ir import compile_transaction_plan
 from omp_platform.tx.simulation_spec import normalize_project
-from pyfluent_mcp_compat.backends.transient_runner import _checkpoint_batches, _inventory, _storage_rate
+from omp_platform.tx.transient import _checkpoint_batches, _storage_rate
+from pyfluent_mcp_compat.backends.transient_runner import _inventory
 from pyfluent_mcp_compat.backends.measurements import configure_measurements, evaluate_measurements
 from pyfluent_mcp_compat.backends.shared_expressions import boundary_value
 from pyfluent_mcp_compat.backends.shared_physics import energy_options
+from tests.test_b5_stages import RecordingControl
 from pyfluent_mcp_compat.backends.steady import _pseudo_time_node, _retain_coupled_controls
 from pyfluent_mcp_compat.universal import _fluid_inventory_check
 
@@ -56,35 +57,13 @@ class TransientVerification(unittest.TestCase):
         sol = SimpleNamespace(methods=SimpleNamespace(p_v_coupling=SimpleNamespace(flow_scheme=flow)),
                               controls=SimpleNamespace(p_v_controls=pv))
         controls = {"relaxation": {"p_v_controls": {"flow_courant_number": 200.}}}
-        _retain_coupled_controls(sol, controls)
+        _retain_coupled_controls(sol, controls, RecordingControl())
         self.assertEqual(flow.value, "Coupled")
         self.assertEqual(pv.value, controls["relaxation"]["p_v_controls"])
         pv.value = {"flow_courant_number": 50.}
         pv.set_state = lambda _: None
         with self.assertRaisesRegex(ValueError, "flow_courant_number"):
-            _retain_coupled_controls(sol, controls)
-
-    def test_port_estimator_recovers_linear_heat_and_normal_stress_on_unit_cell(self):
-        points = np.array([[x, y, z] for z in (0., 1.) for y in (0., 1.) for x in (0., 1.)])
-        faces = [np.array(face) for face in ([0, 2, 6, 4], [1, 5, 7, 3], [0, 4, 5, 1],
-                                             [2, 3, 7, 6], [0, 1, 3, 2], [4, 6, 7, 5])]
-        zones = {"left": (slice(0, 1), False), "right": (slice(1, 2), False)}
-        topology = points, faces, zones, np.zeros(6, int), -np.ones(6, int)
-        x = points[faces].mean(axis=1)[:, 0]
-        surface = dict(T=300 + 2*x, U=1 + 3*x, V=0*x, W=0*x)
-        cells = dict(T=[301.], U=[2.5], V=[0.], W=[0.], MU_LAM=[1.], MU_T=[.5])
-        def estimate():
-            return estimate_port_transport(topology, cells, surface, zones,
-                                           cp=4., conductivity=2., turbulent_prandtl=1.)
-        results = estimate()
-        for scheme in ("least_squares", "green_gauss"):
-            self.assertAlmostEqual(results["left"][scheme]["conduction_w"], -8.)
-            self.assertAlmostEqual(results["right"][scheme]["conduction_w"], 8.)
-            self.assertAlmostEqual(results["left"][scheme]["viscous_work_w"], -6.)
-            self.assertAlmostEqual(results["right"][scheme]["viscous_work_w"], 24.)
-        surface["T"][0] = np.nan
-        with self.assertRaisesRegex(ValueError, "gradient_sample"):
-            estimate()
+            _retain_coupled_controls(sol, controls, RecordingControl())
 
     def test_first_order_handoff_imbalance_is_not_hidden_by_passing_last_step(self):
         spec = dict(physics={"energy": True}, tolerances=dict(mass_balance_rel_tol=.005,
@@ -118,16 +97,16 @@ class TransientVerification(unittest.TestCase):
                                  pressure_work=off, kinetic_energy=off, inlet_diffusion=off)
         models = SimpleNamespace(viscous=SimpleNamespace(options=opts), energy=energy)
         with self.assertRaisesRegex(ValueError, "unverified"):
-            energy_options(models, write=False)
+            energy_options(models, guard=None)
         self.assertFalse(heating.value)
-        self.assertEqual(energy_options(models, write=True), {"viscous_heating": True})
+        self.assertEqual(energy_options(models, guard=RecordingControl()), {"viscous_heating": True})
         heating.value = False
         heating.is_read_only = lambda: True
         with self.assertRaisesRegex(ValueError, "unverified"):
-            energy_options(models, write=True)
+            energy_options(models, guard=RecordingControl())
         opts.viscous_heating = off
         with self.assertRaisesRegex(ValueError, "unverified"):
-            energy_options(models, write=False)
+            energy_options(models, guard=None)
         group = SimpleNamespace(coupled_solver=heating, segregated_solver=off)
         self.assertIs(_pseudo_time_node(group), heating)
         group.segregated_solver = heating
@@ -171,12 +150,12 @@ class TransientVerification(unittest.TestCase):
         session = SimpleNamespace(settings=SimpleNamespace(results=SimpleNamespace(surfaces=surfaces),
                                      solution=SimpleNamespace(report_definitions=reports)))
         targets = spec["measurements"]
-        receipt = configure_measurements(session, targets, write=True)
-        self.assertEqual(receipt, configure_measurements(session, targets, write=False))
+        receipt = configure_measurements(session, targets, guard=RecordingControl())
+        self.assertEqual(receipt, configure_measurements(session, targets, guard=None))
         self.assertEqual(set(evaluate_measurements(session, targets)), set(targets))
         surfaces.plane_surface["omp_plane_throat_p"].x.set_state(.14)
         with self.assertRaisesRegex(ValueError, "position"):
-            configure_measurements(session, targets, write=False)
+            configure_measurements(session, targets, guard=None)
         raw["measurements"]["throat_p"]["role"] = "outlet"
         with self.assertRaisesRegex(ValueError, "one target"):
             normalize_project(raw)

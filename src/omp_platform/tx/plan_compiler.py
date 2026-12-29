@@ -1,10 +1,7 @@
 """Deterministic PatchOp and transaction-plan compiler for CaseSpecIR."""
 from __future__ import annotations
 
-from copy import deepcopy
 from typing import Any
-
-from omp_platform.verdicts import Verdict
 
 from .capabilities import assess_physical_wellposedness
 from .ir_types import (
@@ -124,12 +121,16 @@ def compile_patch_ops(patch: dict[str, Any]) -> list[PatchOp]:
 
 def check_execution_route(spec: CaseSpecIR, *, solve: bool, generated_mesh: bool = False) -> None:
     """Check declared intent before freeze and the actual solver source at preview."""
-    if spec.extras.get('schema_version') == 3:
+    if spec.schema_version == 3:
         raise UnsupportedRoute([regional_execution_issue()])
+    _check_route(spec.extras, solve, generated_mesh)
+
+
+def _check_route(intent: dict, solve: bool, generated_mesh: bool = False) -> None:
     issues = []
     # A mesh recipe consumes CAD or an external mesh, not the eventual solver input.
     if not generated_mesh:
-        source = spec.extras['source']
+        source = intent['source']
         if source['coord_unit'] != 'm' and not source.get('scale_factor'):
             issues.append(dict(field='source.coord_unit', code='solver_requires_si',
                                message='solver import currently requires SI mesh coordinates or explicit scale_factor; no implicit scaling'))
@@ -137,9 +138,9 @@ def check_execution_route(spec: CaseSpecIR, *, solve: bool, generated_mesh: bool
             issues.append(dict(field='source.kind', code='unsupported_solver_source',
                                message='expected mesh, case or case_data'))
     if solve:
-        if not spec.extras.get('solution'):
+        if not intent.get('solution'):
             raise ValueError('solve_spec requires a frozen solution schedule')
-        wp = assess_physical_wellposedness(spec.extras)
+        wp = assess_physical_wellposedness(intent)
         issues.extend(wp['issues'])
     if issues:
         raise UnsupportedRoute(issues)
@@ -157,11 +158,14 @@ def compile_transaction_plan(
     spec_ir = CaseSpecIR.from_raw(spec)
     if not isinstance(patch, dict):
         raise ValueError("patch must be an object")
-    if spec_ir.extras.get('schema_version') in (2, 3):
-        validate_coordinate_scaling(spec_ir.extras.get('source', {}), spec_ir.extras.get('mesh'))
-    if spec_ir.extras.get('schema_version') == 3:
+    if registered_source is not None and not isinstance(registered_source, str):
+        raise ValueError("registered_source must be a path string")
+    if spec_ir.schema_version == 3:
         from .regional_setup import compile_setup
         return compile_setup(spec_ir, patch, registered_source, boundary_areas)
+    intent = spec_ir.extras
+    if spec_ir.schema_version == 2:
+        validate_coordinate_scaling(intent.get('source', {}), intent.get('mesh'))
     if boundary_areas is not None and not isinstance(boundary_areas, dict):
         raise ValueError("boundary_areas must be an object")
     areas = {}
@@ -170,36 +174,35 @@ def compile_transaction_plan(
             raise ValueError(f"boundary_areas.{name} requires a positive finite area in m²")
         areas[name] = float(value)
     if patch.keys() == {'build_mesh'}:
-        if patch['build_mesh'] is not True or not registered_source or not spec_ir.extras.get('mesh') or areas:
+        if patch['build_mesh'] is not True or not registered_source or not intent.get('mesh') or areas:
             raise ValueError('build_mesh requires the frozen recipe and registered input only')
-        cfg = spec_ir.extras
-        params = dict(recipe=cfg['mesh'], source_path=registered_source, sha256=cfg['source']['sha256'],
-                      zones={r: b['zone'] for r, b in cfg['bindings'].items()},
-                      kinds={r: b['kind'] for r, b in cfg['boundaries'].items()}, region=next(iter(cfg['regions'])))
+        params = dict(recipe=intent['mesh'], source_path=registered_source, sha256=intent['source']['sha256'],
+                      zones={r: b['zone'] for r, b in intent['bindings'].items()},
+                      kinds={r: b['kind'] for r, b in intent['boundaries'].items()}, region=min(intent['regions']))
         return CompiledTransactionPlan(spec_ir, patch, [PatchOp('build_mesh', 0, params)],
                                        {'input_sha256': params['sha256']}, evaluate_precheck(spec_ir, {}), {})
-    if spec_ir.extras.get('mesh') and patch.keys() not in ({'solve_spec'}, {'load_source'}):
+    if intent.get('mesh') and patch.keys() not in ({'solve_spec'}, {'load_source'}):
         raise ValueError('generated mesh areas and physics require a fresh run')
     if patch.keys() & {"initialize", "save_reload"}:
         if len(patch) != 1:
             raise ValueError("manual controls require an exclusive patch")
         if "initialize" in patch:
             method = patch["initialize"]
-            frozen = (spec_ir.extras.get("solution") or {}).get("initialization")
+            frozen = (intent.get("solution") or {}).get("initialization")
             if (method not in ("hybrid", "standard") or frozen not in (None, method)
-                    or (spec_ir.extras.get("source") or {}).get("kind") == "case_data"):
+                    or (intent.get("source") or {}).get("kind") == "case_data"):
                 raise ValueError("invalid initialization or conflict with frozen solution")
             op = PatchOp("initialize", 0, {"method": method})
         else:
             if patch["save_reload"] is not True:
                 raise ValueError("save_reload requires true")
             op = PatchOp("save_verify", 0, {})
-        return CompiledTransactionPlan(spec_ir, dict(patch), [op], {"solution_available": True},
+        return CompiledTransactionPlan(spec_ir, patch, [op], {"solution_available": True},
                                        evaluate_precheck(spec_ir, {}), areas)
     if patch.keys() == {"register_boundary_areas"}:
         if patch["register_boundary_areas"] is not True or not areas:
             raise ValueError("register_boundary_areas requires true and non-empty boundary_areas in m²")
-        bindings = spec_ir.extras.get("bindings")
+        bindings = intent.get("bindings")
         if bindings and areas.keys() - {b["zone"] for b in bindings.values()}:
             raise ValueError("boundary_areas includes a zone outside the frozen bindings")
         op = PatchOp("register_boundary_areas", 0, {"boundary_areas": areas})
@@ -220,45 +223,43 @@ def compile_transaction_plan(
         if key not in {"urf_momentum", "urf_pressure"} or not is_finite_number(value) or not 0 < value <= 1:
             raise ValueError("recovery permits one momentum or pressure relaxation factor in (0, 1]")
         op = PatchOp("set_relaxation", 15, {"name": key, "value": float(value)})
-        return CompiledTransactionPlan(spec_ir, patch, [op], dict(changes), evaluate_precheck(spec_ir, {}), areas)
+        return CompiledTransactionPlan(spec_ir, patch, [op], changes, evaluate_precheck(spec_ir, {}), areas)
     if patch.keys() in ({"load_source"}, {"solve_spec"}):
-        source = spec_ir.extras.get("source")
+        source = intent.get("source")
         if next(iter(patch.values())) is not True or not registered_source or not isinstance(source, dict):
             raise ValueError("load_source requires true and a verified registered project source")
-        check_execution_route(spec_ir, solve='solve_spec' in patch)
+        _check_route(intent, solve='solve_spec' in patch)
         kind = source["kind"]
-        op = PatchOp(f"load_{kind}", 0, {"source_path": registered_source, "sha256": source["sha256"],
-                                         "dimension": source["dimension"]})
-        zones = {v["zone"]: spec_ir.extras["boundaries"][role]["kind"] for role, v in spec_ir.extras["bindings"].items()}
+        load = {"source_path": registered_source, "sha256": source["sha256"], "dimension": source["dimension"]}
+        boundaries, bindings = intent["boundaries"], intent["bindings"]
+        zones = {v["zone"]: boundaries[role]["kind"] for role, v in bindings.items()}
         pre_convert = {
-            v["zone"]: spec_ir.extras["boundaries"][role]["convert_from_kind"]
-            for role, v in spec_ir.extras["bindings"].items()
-            if kind != "case_data" and spec_ir.extras["boundaries"][role].get("convert_from_kind")
+            v["zone"]: boundaries[role]["convert_from_kind"]
+            for role, v in bindings.items()
+            if kind != "case_data" and boundaries[role].get("convert_from_kind")
         }
         if source.get('scale_factor') not in (None, 1.):
-            op.params['scale_factor'] = source['scale_factor']
+            load['scale_factor'] = source['scale_factor']
         if pre_convert:
-            op.params["pre_convert_zones"] = pre_convert
-        expected = {"source_sha256": source["sha256"], "cell_zones": sorted(spec_ir.extras["regions"]),
+            load["pre_convert_zones"] = pre_convert
+        expected = {"source_sha256": source["sha256"], "cell_zones": sorted(intent["regions"]),
                     "boundary_zones": zones}
         if kind == "case_data":
-            op.params["data_sha256"] = source["data_sha256"]
+            load["data_sha256"] = source["data_sha256"]
             expected.update(data_sha256=source["data_sha256"], solution_available=True)
-        ops = [op]
+        ops = [PatchOp(f"load_{kind}", 0, load)]
         if "solve_spec" in patch:
-            cfg = spec_ir.extras["solution"]
-            physics = spec_ir.extras['physics']
-            material = spec_ir.extras['material_spec']
-            settings = {'physics': physics, 'material': material, 'regions': sorted(spec_ir.extras['regions']),
+            cfg = intent["solution"]
+            physics = intent['physics']
+            material = intent['material_spec']
+            settings = {'physics': physics, 'material': material, 'regions': expected['cell_zones'],
                         'dimension': source['dimension'],
-                        # Stage updates mutate the active settings, never the frozen spec.
-                        'conditions': {spec_ir.extras['bindings'][role]['zone']: deepcopy(bc)
-                                       for role, bc in sorted(spec_ir.extras['boundaries'].items())}}
-            if 'scale_factor' in op.params:
-                settings['scale_factor'] = op.params['scale_factor']
+                        'conditions': {bindings[role]['zone']: bc for role, bc in boundaries.items()}}
+            if 'scale_factor' in load:
+                settings['scale_factor'] = load['scale_factor']
             if source.get('allowed_transitions'):
-                settings['allowed_transitions'] = list(source['allowed_transitions'])
-            attach_reports(settings, spec_ir.extras)
+                settings['allowed_transitions'] = source['allowed_transitions']
+            attach_reports(settings, intent)
             if source['dimension'] == 2 and physics.get('two_dim_space') != 'axisymmetric':
                 settings['planar'] = dict(physical_depth_m=source['planar_depth_m'],
                                           reference_depth_m=source.get('reference_depth_m', 1.),
@@ -268,11 +269,8 @@ def compile_transaction_plan(
             if 'residual_scaling' in cfg:
                 settings['residual_basis'] = dict(scaling=cfg['residual_scaling'], normalize=cfg['normalize_residuals'])
                 settings['residual_criteria'] = cfg['residual_criteria']
-            ops.append(PatchOp('verify_setup' if kind == 'case_data' else 'configure_flow', 10, settings))
-            if 'species' in material:
-                ops.append(PatchOp('verify_species', 15, {'species': material['species']}))
             if any(s.get('monitor') or s.get('transient_monitor') for s in cfg['stages']):
-                settings['tolerances'] = spec_ir.extras['balance_limits']
+                settings['tolerances'] = intent['balance_limits']
                 if 'pressure-far-field' in zones.values():
                     # Keep the initial audit scale separate from mutable BCs and Fluent report settings.
                     settings['balance_reference_values'] = far_field_reference({
@@ -281,7 +279,7 @@ def compile_transaction_plan(
                         'operating_point': {'characteristic_length_m': spec_ir.operating_point.characteristic_length_m},
                     })
                 settings['residual_criteria'] = cfg['residual_criteria']
-                settings['roles'] = {role: binding['zone'] for role, binding in spec_ir.extras['bindings'].items()}
+                settings['roles'] = {role: binding['zone'] for role, binding in bindings.items()}
                 settings['extra_reports'] = sorted({(settings['roles'][obs[key]], obs['field'])
                     for stage in cfg['stages'] for obs in (stage.get('monitor') or {}).get('observables', {}).values()
                     for key in ('role', 'reference_role') if key in obs
@@ -293,11 +291,14 @@ def compile_transaction_plan(
                     groups = port_zones(settings['conditions'])
                     extra = {(zone, 'pressure_pa') for group in groups for zone in group}
                     settings['extra_reports'] = sorted(extra.union(settings['extra_reports']))
-            compile_schedule(spec_ir.extras, ops, expected)
+            ops.append(PatchOp('verify_setup' if kind == 'case_data' else 'configure_flow', 10, settings))
+            if 'species' in material:
+                ops.append(PatchOp('verify_species', 15, {'species': material['species']}))
+            compile_schedule(intent, ops, expected)
         return CompiledTransactionPlan(spec_ir, patch, ops, expected, evaluate_precheck(spec_ir, {}), areas)
     if {"velocity_m_s", "mass_flow_kg_s"} <= patch.keys():
         conflict = evaluate_precheck(spec_ir, patch, boundary_areas=areas, strict_missing_areas=strict_missing_areas)
-        return CompiledTransactionPlan(spec_ir, dict(patch), [], {}, conflict, areas)
+        return CompiledTransactionPlan(spec_ir, patch, (), {}, conflict, areas)
     ops = compile_patch_ops(patch)
     normalized = dict(patch)
     for key in ("boundary", "thermal_boundary"):
@@ -308,20 +309,18 @@ def compile_transaction_plan(
             normalized["turbulence_model"] = op.params["model"]
         elif op.boundary is not None:
             normalized.update(op.params)
-    if spec_ir.extras.get("schema_version") == 2:
-        physics = spec_ir.extras["physics"]
+    if spec_ir.schema_version == 2:
+        physics = intent["physics"]
         required = {"turbulence_model": physics["turbulence"], "energy_enabled": physics["energy"]}
         for key, value in required.items():
             if key in normalized and normalized[key] != value:
                 raise ValueError(f"{key} conflicts with frozen physics")
-        roles = {b["zone"]: role for role, b in spec_ir.extras["bindings"].items()}
+        roles = {b["zone"]: role for role, b in intent["bindings"].items()}
         for op in ops:
             if op.boundary is None:
                 continue
             role = roles.get(op.boundary)
-            if role is None or any(spec_ir.extras["boundaries"][role].get(k) != v for k, v in op.params.items()):
+            if role is None or any(intent["boundaries"][role].get(k) != v for k, v in op.params.items()):
                 raise ValueError(f"boundary {op.boundary} conflicts with frozen role or condition")
     precheck = evaluate_precheck(spec_ir, normalized, boundary_areas=areas, strict_missing_areas=strict_missing_areas)
-    if precheck["overall_verdict"] == Verdict.BLOCKED.value:
-        ops = []
-    return CompiledTransactionPlan(spec_ir, normalized, ops, dict(normalized), precheck, areas)
+    return CompiledTransactionPlan(spec_ir, normalized, ops, normalized, precheck, areas)

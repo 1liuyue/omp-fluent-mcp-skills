@@ -12,7 +12,7 @@ tags:
 - cff
 - sp0
 - multi-region
-summary: In Fluent 24.2 SP0, Solver read_case() canonicalizes periodic shadow zone names (zoneType=8) to '<primary>-shadow' while preserving face zone ID and bidirectional shadowZoneId; additionally, CFF faces/c1 omits all zones with shadowZoneId != 0 (periodic/shadow and coupled walls).
+summary: Fluent 24.2 SP0 的 read_case() 将周期影子区（zoneType=8）改名为 <primary>-shadow，保留面区 ID 与双向 shadowZoneId。CFF 的 faces/c1 省略 shadowZoneId 非零的周期区和耦合壁。
 applies_to:
 - all
 severity: major

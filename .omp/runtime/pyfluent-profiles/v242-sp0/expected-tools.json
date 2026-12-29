@@ -1,7 +1,7 @@
 {
   "schema_version": 1,
   "source": "src/pyfluent_mcp_compat/catalog.py",
-  "tool_count": 29,
+  "tool_count": 28,
   "tools": [
     {
       "name": "env_probe",
@@ -18,10 +18,14 @@
         "type": "object",
         "properties": {
           "config_path": {
-            "type": "string"
+            "type": "string",
+            "pattern": "\\S",
+            "minLength": 1
           },
           "profile_lock_path": {
-            "type": "string"
+            "type": "string",
+            "pattern": "\\S",
+            "minLength": 1
           }
         },
         "required": [],
@@ -50,7 +54,8 @@
               "l2",
               "pitfalls",
               "history"
-            ]
+            ],
+            "default": "l0"
           },
           "ranking": {
             "type": "string",
@@ -58,19 +63,28 @@
               "hybrid",
               "lexical",
               "vector"
-            ]
+            ],
+            "default": "hybrid"
           },
           "run_dir": {
-            "type": "string"
+            "type": "string",
+            "pattern": "\\S",
+            "minLength": 1
           },
           "project_dir": {
-            "type": "string"
+            "type": "string",
+            "pattern": "\\S",
+            "minLength": 1
           },
           "card_id": {
-            "type": "string"
+            "type": "string",
+            "pattern": "\\S",
+            "minLength": 1
           },
           "stage": {
-            "type": "string"
+            "type": "string",
+            "pattern": "\\S",
+            "minLength": 1
           },
           "query": {
             "type": "string"
@@ -82,16 +96,23 @@
             "type": "string"
           },
           "solver_type": {
-            "type": "string"
+            "type": "string",
+            "pattern": "\\S",
+            "minLength": 1
           },
           "turbulence": {
-            "type": "string"
+            "type": "string",
+            "pattern": "\\S",
+            "minLength": 1
           },
           "error_code": {
-            "type": "string"
+            "type": "string",
+            "pattern": "\\S",
+            "minLength": 1
           },
           "top_k": {
-            "type": "integer"
+            "type": "integer",
+            "minimum": 0
           }
         },
         "required": [],
@@ -113,7 +134,9 @@
         "type": "object",
         "properties": {
           "run_dir": {
-            "type": "string"
+            "type": "string",
+            "pattern": "\\S",
+            "minLength": 1
           }
         },
         "required": [
@@ -137,10 +160,13 @@
         "type": "object",
         "properties": {
           "run_dir": {
-            "type": "string"
+            "type": "string",
+            "pattern": "\\S",
+            "minLength": 1
           },
           "verify_hashes": {
-            "type": "boolean"
+            "type": "boolean",
+            "default": false
           }
         },
         "required": [
@@ -167,13 +193,21 @@
             "type": "string"
           },
           "path": {
-            "type": "string"
+            "type": "string",
+            "pattern": "\\S",
+            "minLength": 1
           },
           "mode": {
-            "type": "string"
+            "type": "string",
+            "enum": [
+              "solver",
+              "meshing"
+            ],
+            "default": "solver"
           },
           "capabilities": {
-            "type": "boolean"
+            "type": "boolean",
+            "default": false
           },
           "dimension": {
             "type": "integer",
@@ -202,37 +236,50 @@
         "type": "object",
         "properties": {
           "velocity_m_s": {
-            "type": "number"
+            "type": "number",
+            "exclusiveMinimum": 0
           },
           "length_m": {
-            "type": "number"
+            "type": "number",
+            "exclusiveMinimum": 0
           },
           "density_kg_m3": {
-            "type": "number"
+            "type": "number",
+            "exclusiveMinimum": 0
           },
           "viscosity_pa_s": {
-            "type": "number"
+            "type": "number",
+            "exclusiveMinimum": 0
           },
           "area_m2": {
-            "type": "number"
+            "type": "number",
+            "exclusiveMinimum": 0
           },
           "target_yplus": {
-            "type": "number"
+            "type": "number",
+            "exclusiveMinimum": 0,
+            "default": 1.0
           },
           "speed_of_sound_m_s": {
-            "type": "number"
+            "type": "number",
+            "exclusiveMinimum": 0,
+            "default": 343.0
           },
           "delta_density_kg_m3": {
             "type": "number"
           },
           "gravity_m_s2": {
-            "type": "number"
+            "type": "number",
+            "exclusiveMinimum": 0,
+            "default": 9.81
           },
           "specific_heat_j_kg_k": {
-            "type": "number"
+            "type": "number",
+            "exclusiveMinimum": 0
           },
           "thermal_conductivity_w_m_k": {
-            "type": "number"
+            "type": "number",
+            "exclusiveMinimum": 0
           }
         },
         "required": [
@@ -260,19 +307,29 @@
         "type": "object",
         "properties": {
           "run_dir": {
-            "type": "string"
+            "type": "string",
+            "pattern": "\\S",
+            "minLength": 1
           },
           "decision": {
-            "type": "string"
+            "type": "string",
+            "pattern": "\\S",
+            "minLength": 1
           },
           "run_id": {
-            "type": "string"
+            "type": "string",
+            "pattern": "\\S",
+            "minLength": 1
           },
           "parent_run_id": {
-            "type": "string"
+            "type": "string",
+            "pattern": "\\S",
+            "minLength": 1
           },
           "parent_checkpoint_sha256": {
-            "type": "string"
+            "type": "string",
+            "pattern": "\\S",
+            "minLength": 1
           }
         },
         "required": [
@@ -297,60 +354,26 @@
         "type": "object",
         "properties": {
           "run_dir": {
-            "type": "string"
+            "type": "string",
+            "pattern": "\\S",
+            "minLength": 1
           },
           "layer": {
-            "type": "string"
+            "type": "string",
+            "enum": [
+              "env",
+              "frame",
+              "mesh",
+              "solve",
+              "post",
+              "deliver",
+              "all"
+            ]
           }
         },
         "required": [
           "run_dir",
           "layer"
-        ],
-        "additionalProperties": false
-      }
-    },
-    {
-      "name": "grant_manage",
-      "layer": "frame",
-      "access": "A",
-      "allowed_layers": [
-        "frame",
-        "all"
-      ],
-      "annotations": {
-        "readOnlyHint": false,
-        "destructiveHint": false
-      },
-      "parameters": {
-        "type": "object",
-        "properties": {
-          "run_dir": {
-            "type": "string"
-          },
-          "action": {
-            "type": "string",
-            "enum": [
-              "propose",
-              "revoke"
-            ]
-          },
-          "scope": {
-            "type": "string"
-          },
-          "allow_actions": {
-            "type": "array",
-            "items": {
-              "type": "string"
-            }
-          },
-          "reason": {
-            "type": "string"
-          }
-        },
-        "required": [
-          "run_dir",
-          "action"
         ],
         "additionalProperties": false
       }
@@ -370,13 +393,16 @@
         "type": "object",
         "properties": {
           "run_dir": {
-            "type": "string"
+            "type": "string",
+            "pattern": "\\S",
+            "minLength": 1
           },
           "mode": {
             "type": "string",
             "enum": [
               "solver"
-            ]
+            ],
+            "default": "solver"
           },
           "dimension": {
             "type": "integer",
@@ -427,7 +453,9 @@
         "type": "object",
         "properties": {
           "step_path": {
-            "type": "string"
+            "type": "string",
+            "pattern": "\\S",
+            "minLength": 1
           }
         },
         "required": [
@@ -452,13 +480,19 @@
         "type": "object",
         "properties": {
           "run_dir": {
-            "type": "string"
+            "type": "string",
+            "pattern": "\\S",
+            "minLength": 1
           },
           "step_path": {
-            "type": "string"
+            "type": "string",
+            "pattern": "\\S",
+            "minLength": 1
           },
           "output_name": {
-            "type": "string"
+            "type": "string",
+            "pattern": "\\S",
+            "minLength": 1
           }
         },
         "required": [
@@ -483,16 +517,28 @@
         "type": "object",
         "properties": {
           "run_dir": {
-            "type": "string"
+            "type": "string",
+            "pattern": "\\S",
+            "minLength": 1
           },
           "h5_path": {
-            "type": "string"
+            "type": "string",
+            "pattern": "\\S",
+            "minLength": 1
           },
           "declared_unit": {
-            "type": "string"
+            "type": "string",
+            "enum": [
+              "m",
+              "mm",
+              "unknown"
+            ]
           },
           "profile": {
-            "type": "string"
+            "type": "string",
+            "description": "Registered MeshProfile or low_re_feedback.",
+            "pattern": "\\S",
+            "minLength": 1
           },
           "min_cell_volume": {
             "type": "number"
@@ -507,7 +553,14 @@
             "type": "number"
           },
           "boundary_areas": {
-            "type": "object"
+            "type": "object",
+            "propertyNames": {
+              "pattern": "\\S"
+            },
+            "additionalProperties": {
+              "type": "number",
+              "exclusiveMinimum": 0
+            }
           }
         },
         "required": [],
@@ -530,7 +583,9 @@
         "type": "object",
         "properties": {
           "run_dir": {
-            "type": "string"
+            "type": "string",
+            "pattern": "\\S",
+            "minLength": 1
           }
         },
         "required": [
@@ -556,31 +611,161 @@
         "type": "object",
         "properties": {
           "run_dir": {
-            "type": "string"
+            "type": "string",
+            "pattern": "\\S",
+            "minLength": 1
           },
           "dry_run": {
-            "type": "boolean"
+            "type": "boolean",
+            "default": false
           },
           "idempotency_key": {
-            "type": "string"
+            "type": "string",
+            "pattern": "\\S",
+            "minLength": 1
           },
           "preview_sha256": {
-            "type": "string"
+            "type": "string",
+            "pattern": "\\S",
+            "minLength": 1
           },
           "patch_scope": {
-            "type": "string"
+            "type": "string",
+            "enum": [
+              "mesh",
+              "solve"
+            ]
           },
           "patch": {
-            "type": "object"
+            "type": "object",
+            "properties": {
+              "load_source": {
+                "type": "boolean",
+                "const": true
+              },
+              "solve_spec": {
+                "type": "boolean",
+                "const": true
+              },
+              "build_mesh": {
+                "type": "boolean",
+                "const": true
+              },
+              "regional_setup": {
+                "type": "boolean",
+                "const": true
+              },
+              "save_reload": {
+                "type": "boolean",
+                "const": true
+              },
+              "register_boundary_areas": {
+                "type": "boolean",
+                "const": true
+              },
+              "initialize": {
+                "type": "string",
+                "enum": [
+                  "hybrid",
+                  "standard"
+                ]
+              },
+              "iterations": {
+                "type": "integer",
+                "minimum": 1
+              },
+              "boundary": {
+                "type": "string",
+                "pattern": "\\S",
+                "minLength": 1
+              },
+              "thermal_boundary": {
+                "type": "string",
+                "pattern": "\\S",
+                "minLength": 1
+              },
+              "velocity_m_s": {
+                "type": "number"
+              },
+              "mass_flow_kg_s": {
+                "type": "number"
+              },
+              "heat_flux_w_m2": {
+                "type": "number"
+              },
+              "turbulence_model": {
+                "type": "string",
+                "pattern": "\\S",
+                "minLength": 1
+              },
+              "energy_enabled": {
+                "type": "boolean"
+              },
+              "recovery": {
+                "type": "object",
+                "properties": {
+                  "symptom": {
+                    "type": "string",
+                    "pattern": "\\S",
+                    "minLength": 1
+                  },
+                  "current_residual": {
+                    "type": "number"
+                  },
+                  "proposed_changes": {
+                    "type": "object",
+                    "properties": {
+                      "urf_pressure": {
+                        "type": "number",
+                        "exclusiveMinimum": 0,
+                        "maximum": 1
+                      },
+                      "urf_momentum": {
+                        "type": "number",
+                        "exclusiveMinimum": 0,
+                        "maximum": 1
+                      }
+                    },
+                    "required": [],
+                    "additionalProperties": false,
+                    "minProperties": 1,
+                    "maxProperties": 1
+                  },
+                  "proposed_action": {
+                    "type": "string",
+                    "pattern": "\\S",
+                    "minLength": 1
+                  }
+                },
+                "required": [
+                  "symptom",
+                  "current_residual",
+                  "proposed_changes"
+                ],
+                "additionalProperties": false
+              }
+            },
+            "required": [],
+            "additionalProperties": false,
+            "minProperties": 1
           },
           "expected_readback": {
             "type": "object"
           },
           "boundary_areas": {
-            "type": "object"
+            "type": "object",
+            "propertyNames": {
+              "pattern": "\\S"
+            },
+            "additionalProperties": {
+              "type": "number",
+              "exclusiveMinimum": 0
+            }
           },
           "simulate_crash_after_apply": {
-            "type": "boolean"
+            "type": "boolean",
+            "default": false,
+            "description": "Simulated backend only."
           }
         },
         "required": [
@@ -605,7 +790,9 @@
         "type": "object",
         "properties": {
           "run_dir": {
-            "type": "string"
+            "type": "string",
+            "pattern": "\\S",
+            "minLength": 1
           }
         },
         "required": [],
@@ -628,10 +815,24 @@
         "type": "object",
         "properties": {
           "run_dir": {
-            "type": "string"
+            "type": "string",
+            "pattern": "\\S",
+            "minLength": 1
           },
           "action": {
-            "type": "string"
+            "type": "string",
+            "enum": [
+              "submit",
+              "retry",
+              "pause",
+              "resume",
+              "interrupt",
+              "initialize",
+              "hybrid_initialize",
+              "standard_initialize",
+              "save_reload",
+              "checkpoint"
+            ]
           }
         },
         "required": [
@@ -656,10 +857,14 @@
         "type": "object",
         "properties": {
           "run_dir": {
-            "type": "string"
+            "type": "string",
+            "pattern": "\\S",
+            "minLength": 1
           },
           "symptom": {
-            "type": "string"
+            "type": "string",
+            "pattern": "\\S",
+            "minLength": 1
           },
           "stage_index": {
             "type": "integer",
@@ -669,10 +874,15 @@
             "type": "number"
           },
           "proposed_changes": {
-            "type": "object"
+            "type": "object",
+            "additionalProperties": {
+              "type": "number"
+            }
           },
           "proposed_action": {
-            "type": "string"
+            "type": "string",
+            "pattern": "\\S",
+            "minLength": 1
           },
           "has_valid_checkpoint": {
             "type": "boolean"
@@ -700,10 +910,14 @@
         "type": "object",
         "properties": {
           "run_dir": {
-            "type": "string"
+            "type": "string",
+            "pattern": "\\S",
+            "minLength": 1
           },
           "tx_id": {
-            "type": "string"
+            "type": "string",
+            "pattern": "\\S",
+            "minLength": 1
           },
           "resolution": {
             "type": "string",
@@ -714,7 +928,9 @@
             ]
           },
           "operator": {
-            "type": "string"
+            "type": "string",
+            "pattern": "\\S",
+            "minLength": 1
           }
         },
         "required": [
@@ -741,10 +957,22 @@
         "type": "object",
         "properties": {
           "values": {
-            "type": "array"
+            "type": "array",
+            "items": {
+              "type": [
+                "number",
+                "array"
+              ],
+              "items": {
+                "type": "number"
+              },
+              "minItems": 1
+            }
           },
           "sample_limit": {
-            "type": "integer"
+            "type": "integer",
+            "minimum": 0,
+            "default": 5
           }
         },
         "required": [
@@ -768,15 +996,19 @@
         "type": "object",
         "properties": {
           "run_dir": {
-            "type": "string"
+            "type": "string",
+            "pattern": "\\S",
+            "minLength": 1
           },
           "observed_metrics": {
-            "type": "object"
+            "type": "object",
+            "additionalProperties": {
+              "type": "number"
+            }
           }
         },
         "required": [
-          "run_dir",
-          "observed_metrics"
+          "run_dir"
         ],
         "additionalProperties": false
       }
@@ -804,10 +1036,19 @@
             ]
           },
           "yplus_values": {
-            "type": "array"
+            "type": "array",
+            "items": {
+              "type": "number"
+            }
           },
           "wall_treatment": {
-            "type": "string"
+            "type": "string",
+            "enum": [
+              "low_re",
+              "wall_function",
+              "yplus_insensitive"
+            ],
+            "default": "low_re"
           },
           "phi_coarse": {
             "type": "number"
@@ -825,10 +1066,36 @@
             "type": "number"
           },
           "planned_ids": {
-            "type": "array"
+            "type": "array",
+            "items": {
+              "type": "string",
+              "pattern": "\\S"
+            }
           },
           "observed_records": {
-            "type": "array"
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "id": {
+                  "type": "string",
+                  "pattern": "\\S",
+                  "minLength": 1
+                },
+                "simulated": {
+                  "type": "number"
+                },
+                "field": {
+                  "type": "number"
+                }
+              },
+              "required": [
+                "id",
+                "simulated",
+                "field"
+              ],
+              "additionalProperties": false
+            }
           }
         },
         "required": [
@@ -853,10 +1120,14 @@
         "type": "object",
         "properties": {
           "run_dir": {
-            "type": "string"
+            "type": "string",
+            "pattern": "\\S",
+            "minLength": 1
           },
           "figure_id": {
-            "type": "string"
+            "type": "string",
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$",
+            "minLength": 1
           },
           "backend": {
             "type": "string",
@@ -864,10 +1135,15 @@
               "auto",
               "pyvista",
               "paraview"
-            ]
+            ],
+            "default": "auto"
           },
           "template": {
-            "type": "string"
+            "type": "string",
+            "default": "contour_2d",
+            "description": "Registered single or composite template.",
+            "pattern": "\\S",
+            "minLength": 1
           },
           "preset": {
             "type": "string",
@@ -901,10 +1177,14 @@
         "type": "object",
         "properties": {
           "figure_path": {
-            "type": "string"
+            "type": "string",
+            "pattern": "\\S",
+            "minLength": 1
           },
           "manifest_path": {
-            "type": "string"
+            "type": "string",
+            "pattern": "\\S",
+            "minLength": 1
           }
         },
         "required": [],
@@ -927,7 +1207,9 @@
         "type": "object",
         "properties": {
           "run_dir": {
-            "type": "string"
+            "type": "string",
+            "pattern": "\\S",
+            "minLength": 1
           },
           "memory_decisions": {
             "type": "array",
@@ -936,13 +1218,19 @@
               "type": "object",
               "properties": {
                 "stage": {
-                  "type": "string"
+                  "type": "string",
+                  "pattern": "\\S",
+                  "minLength": 1
                 },
                 "card_id": {
-                  "type": "string"
+                  "type": "string",
+                  "pattern": "\\S",
+                  "minLength": 1
                 },
                 "revision": {
-                  "type": "string"
+                  "type": "string",
+                  "pattern": "\\S",
+                  "minLength": 1
                 },
                 "decision": {
                   "type": "string",
@@ -953,7 +1241,9 @@
                 },
                 "reason": {
                   "type": "string",
-                  "maxLength": 180
+                  "maxLength": 180,
+                  "pattern": "\\S",
+                  "minLength": 1
                 }
               },
               "required": [
@@ -989,16 +1279,35 @@
         "type": "object",
         "properties": {
           "run_dir": {
-            "type": "string"
+            "type": "string",
+            "pattern": "\\S",
+            "minLength": 1
           },
           "gate_id": {
-            "type": "string"
+            "type": "string",
+            "enum": [
+              "environment",
+              "inputs",
+              "solve_integrity",
+              "delivery"
+            ]
           },
           "verdict": {
-            "type": "string"
+            "type": "string",
+            "enum": [
+              "PASS",
+              "EVIDENCE-COMPLETE",
+              "UNKNOWN",
+              "N/A",
+              "FAIL",
+              "FAIL-ACCEPTED",
+              "BLOCKED"
+            ]
           },
           "reason": {
-            "type": "string"
+            "type": "string",
+            "pattern": "\\S",
+            "minLength": 1
           }
         },
         "required": [
@@ -1026,13 +1335,18 @@
         "type": "object",
         "properties": {
           "run_dir": {
-            "type": "string"
+            "type": "string",
+            "pattern": "\\S",
+            "minLength": 1
           },
           "dry_run": {
-            "type": "boolean"
+            "type": "boolean",
+            "default": true
           },
           "keep_latest_checkpoints": {
-            "type": "integer"
+            "type": "integer",
+            "minimum": 0,
+            "default": 1
           }
         },
         "required": [
@@ -1057,34 +1371,54 @@
         "type": "object",
         "properties": {
           "run_dir": {
-            "type": "string"
+            "type": "string",
+            "pattern": "\\S",
+            "minLength": 1
           },
           "candidates_dir": {
-            "type": "string"
+            "type": "string",
+            "pattern": "\\S",
+            "minLength": 1
           },
           "title": {
-            "type": "string"
+            "type": "string",
+            "pattern": "\\S",
+            "minLength": 1
           },
           "solver_type": {
-            "type": "string"
+            "type": "string",
+            "pattern": "\\S",
+            "minLength": 1
           },
           "turbulence": {
-            "type": "string"
+            "type": "string",
+            "pattern": "\\S",
+            "minLength": 1
           },
           "error_code": {
-            "type": "string"
+            "type": "string",
+            "pattern": "\\S",
+            "minLength": 1
           },
           "symptom_pattern": {
-            "type": "string"
+            "type": "string",
+            "pattern": "\\S",
+            "minLength": 1
           },
           "minimal_fix": {
-            "type": "string"
+            "type": "string",
+            "pattern": "\\S",
+            "minLength": 1
           },
           "verified_result": {
-            "type": "string"
+            "type": "string",
+            "pattern": "\\S",
+            "minLength": 1
           },
           "evidence_ref": {
-            "type": "string"
+            "type": "string",
+            "pattern": "\\S",
+            "minLength": 1
           }
         },
         "required": [

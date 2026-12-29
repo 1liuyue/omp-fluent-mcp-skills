@@ -26,9 +26,9 @@ omp-fluent workflow progress "<project>/runs/<run_id>" --root "<workspace>" --re
 
 退出码 0、`status=ok` 仅表示查询取得一致观测，且所列采样没有触发资源限值。退出码 2、`status=blocked` 时查看 `reason`。资源越限会保留读数并列出 `resources.issues`。读数缺失、租约过期、进程身份不符、快照或事务绑定失败时不补零。遇到 `worker_changed_retry` 或 `inconsistent_transient_history_retry`，可在下次发布后重查。持续不一致时应检查作业台账和历史文件。
 
-[实现](../../src/omp_fluent_mcp/network_progress.py)适用于单阶段、三维 SI、不可压等温 SST 工作流的稳态分段作业和二阶隐式瞬态重启作业。沿用 `solve_monitor` 的判据、诊断和瞬态历史核对逻辑。命令核对冻结快照、作业租约、领取事件、事务及已发布样本，不扫描其他 Run，不连接 Fluent，不申请授权，不刷新投影。查询不会重新散列项目全部原始输入、复核原始求解日志或重放完整研究。输出始终保留 `advisory_only=true` 和 `physical_verdict=UNKNOWN`。正式审查仍按工作流回放和独立复核执行。
+`实现`适用于单阶段、三维 SI、不可压等温 SST 工作流的稳态分段作业和二阶隐式瞬态重启作业。沿用 `solve_monitor` 的判据、诊断和瞬态历史核对逻辑。命令核对冻结快照、作业租约、领取事件、事务及已发布样本，不扫描其他 Run，不连接 Fluent，不申请授权，不刷新投影。查询不会重新散列项目全部原始输入、复核原始求解日志或重放完整研究。输出始终保留 `advisory_only=true` 和 `physical_verdict=UNKNOWN`。正式审查仍按工作流回放和独立复核执行。
 
-[合成测试](../../tests/test_workflow_progress.py)使用临时 RunStore，覆盖只读文件校验、瞬态历史不完整、稳态分段重试、缺测补采、恢复调参、运行期资源下限、并发回滚、租约、路径与快照漂移。
+`合成测试`使用临时 RunStore，覆盖只读文件校验、瞬态历史不完整、稳态分段重试、缺测补采、恢复调参、运行期资源下限、并发回滚、租约、路径与快照漂移。
 
 ## 稳态回放对照
 

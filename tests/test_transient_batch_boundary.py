@@ -1,13 +1,12 @@
 """Transient iteration continuity across physical steps and transcript boundaries."""
-from contextlib import nullcontext
 from pathlib import Path
 import tempfile
 import unittest
-from unittest.mock import Mock, patch
+from unittest.mock import MagicMock
 
 from omp_platform.post.solve_evidence import _replay_transient_batch
 from omp_platform.post.trn_parser import parse_transient_trn
-from pyfluent_mcp_compat.backends import transient_runner
+from tests.test_b5_stages import RecordingControl, run_transient_stage
 
 
 HEADER = "iter continuity energy time/iter\n"
@@ -75,17 +74,24 @@ class TransientBatchBoundaryTests(unittest.TestCase):
         ):
             run = self.path.parent / reason
             rows = iter((step(40, 1), second))
-            guard = Mock(tx_id="tx-test", journal=True)
-            session = Mock()
+            guard = RecordingControl()
+            session = MagicMock()
+            session.application_runtime.is_solution_data_available.return_value = True
+            session.settings.solution.run_calculation.transient_controls.time_step_size.get_state.return_value = .1
             session.rp_vars.side_effect = [0., .1, .2]
             session.settings.file.start_transcript.side_effect = lambda file_name: Path(file_name).write_text(
                 HEADER + next(rows), encoding="utf-8")
-            reports = nullcontext(lambda: {"inlet": {"mass_flow_kg_s": 1.}})
+            reports = session.settings.solution.report_definitions
+            report = reports.surface.create.return_value
+            report.report_type.get_state.return_value = "surface-massflowrate"
+            report.surface_names.get_state.return_value = ["inlet"]
+            reports.compute.return_value = [{"omp_surface_0": [1.]}]
+            settings = dict(physics={"energy": False}, material={}, residual_criteria=LIMITS,
+                            conditions={"inlet": {"kind": "pressure-inlet"}})
             with (self.subTest(reason=reason),
-                  patch.object(transient_runner, "surface_reports", return_value=reports),
                   self.assertRaisesRegex(ValueError, "invalid_transient_iteration_evidence:" + reason)):
-                transient_runner.run_transient_stage(
-                    Mock(), session, dict(CFG, num_time_steps=2, batch_time_steps=1),
-                    {"physics": {}, "residual_criteria": LIMITS}, 0, guard, {}, [], run_dir=run)
-            guard.publish.assert_called_once()
+                run_transient_stage(
+                    None, session, dict(CFG, num_time_steps=2, batch_time_steps=1),
+                    settings, 0, guard, {}, [], run_dir=run)
+            self.assertEqual([sample["flow_time_s"] for sample in guard.published], [.1])
             self.assertEqual(len((run / "solve/time_history.jsonl").read_text().splitlines()), 1)

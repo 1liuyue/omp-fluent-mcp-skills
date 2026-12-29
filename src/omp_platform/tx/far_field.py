@@ -15,10 +15,22 @@ def _positive(value, field):
     return float(value)
 
 
+def _far_field_fluid(spec: dict, bc: dict) -> dict:
+    if 'fluid' in spec and isinstance(spec['fluid'], dict):
+        return spec['fluid']
+    region_role = bc.get('region')
+    regions = spec.get('regions') or {}
+    materials = spec.get('materials') or {}
+    if region_role in regions and isinstance(regions[region_role], dict):
+        mat_role = regions[region_role].get('material')
+        if mat_role in materials and isinstance(materials[mat_role], dict):
+            return materials[mat_role]
+    raise ValueError('far_field_reference: unable to resolve fluid material for pressure-far-field boundary')
+
+
 def far_field_reference(spec: dict) -> dict[str, float]:
     """Resolve rho, U and A once from the initial SI inputs, independent of net flow."""
     ref = spec.get('reference_values') or {}
-    fluid = spec['fluid']
     physics = spec['physics']
     if 'area_m2' in ref:
         area = _positive(ref['area_m2'], 'reference_values.area_m2')
@@ -35,18 +47,19 @@ def far_field_reference(spec: dict) -> dict[str, float]:
     rho = _positive(ref['density_kg_m3'], 'reference_values.density_kg_m3') if 'density_kg_m3' in ref else None
     speed = _positive(ref['velocity_m_s'], 'reference_values.velocity_m_s') if 'velocity_m_s' in ref else None
     if rho is None or speed is None:
-        if fluid.get('density_law') != 'ideal-gas':
-            raise ValueError('far_field_reference: require ideal-gas or explicit reference_values')
-        gas_r = _GAS_CONSTANT / _positive(fluid.get('molecular_weight_kg_kmol'), 'fluid.molecular_weight_kg_kmol')
-        if speed is None:
-            cp = _positive(fluid.get('specific_heat_j_kg_k'), 'fluid.specific_heat_j_kg_k')
-            if cp <= gas_r:
-                raise ValueError('far_field_reference: specific_heat_j_kg_k must exceed the specific gas constant')
-            gamma = cp / (cp - gas_r)
         scales = set()
         for bc in spec['boundaries'].values():
             if bc['kind'] != 'pressure-far-field':
                 continue
+            fluid = _far_field_fluid(spec, bc)
+            if fluid.get('density_law') != 'ideal-gas':
+                raise ValueError('far_field_reference: require ideal-gas or explicit reference_values')
+            gas_r = _GAS_CONSTANT / _positive(fluid.get('molecular_weight_kg_kmol'), 'fluid.molecular_weight_kg_kmol')
+            if speed is None:
+                cp = _positive(fluid.get('specific_heat_j_kg_k'), 'fluid.specific_heat_j_kg_k')
+                if cp <= gas_r:
+                    raise ValueError('far_field_reference: specific_heat_j_kg_k must exceed the specific gas constant')
+                gamma = cp / (cp - gas_r)
             rt = _positive(gas_r * _positive(bc.get('temperature_k'), 'temperature_k'), 'R*T')
             density, velocity = rho, speed
             if density is None:

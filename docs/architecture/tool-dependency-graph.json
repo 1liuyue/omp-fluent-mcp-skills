@@ -1,7 +1,7 @@
 {
   "schema_version": 1,
   "source": "src/pyfluent_mcp_compat/catalog.py",
-  "tool_count": 29,
+  "tool_count": 28,
   "nodes": [
     {
       "name": "env_probe",
@@ -64,17 +64,6 @@
       ],
       "side_effects": [
         "session_layer_update"
-      ]
-    },
-    {
-      "name": "grant_manage",
-      "layer": "frame",
-      "access": "A",
-      "depends_on": [
-        "create_run"
-      ],
-      "side_effects": [
-        "grant_state_write"
       ]
     },
     {
@@ -141,9 +130,7 @@
       "layer": "solve",
       "access": "W",
       "depends_on": [
-        "create_run",
-        "grant_manage",
-        "connect"
+        "create_run"
       ],
       "side_effects": [
         "solver_state_write",
@@ -162,9 +149,7 @@
       "layer": "solve",
       "access": "W",
       "depends_on": [
-        "create_run",
-        "grant_manage",
-        "connect"
+        "create_run"
       ],
       "side_effects": [
         "solver_control",

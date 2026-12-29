@@ -10,7 +10,7 @@ from typing import Any
 
 from omp_platform.tx.expressions import SinusoidalLaw, validate_fluent_expression
 
-from .shared_boundaries import same_value
+from .shared_boundaries import WriteGuard, same_value
 
 
 def _normalize_expr_text(value: Any) -> str:
@@ -21,8 +21,7 @@ def apply_named_expressions(
     session: Any,
     named_expressions: dict[str, Any] | None,
     *,
-    write: bool,
-    guard: Any = None,
+    guard: WriteGuard,
     observed: dict[str, Any] | None = None,
 ) -> dict[str, str]:
     """Create/write and strictly read back Fluent native Named Expressions."""
@@ -33,13 +32,13 @@ def apply_named_expressions(
     existing = set(ne.get_object_names())
     result: dict[str, str] = {}
     for expr_name, expr_cfg in sorted(named_expressions.items()):
-        if guard is not None:
-            guard()
         defn = expr_cfg['definition'] if isinstance(expr_cfg, dict) else str(expr_cfg)
-        if write:
+        if guard is not None:
             if expr_name not in existing:
+                guard()
                 ne.create(expr_name)
                 existing.add(expr_name)
+            guard()
             ne[expr_name].definition.set_state(defn)
         elif expr_name not in existing:
             raise ValueError(f'named_expression.{expr_name}: missing in Fluent session')
@@ -80,19 +79,17 @@ def apply_scalar_or_expression(
     node: Any,
     expected: float | int | str,
     *,
-    write: bool,
+    guard: WriteGuard,
     key: str,
 ) -> float | str:
     """Write and read back a Fluent boundary value node that accepts either a scalar float or an expression string."""
-    if isinstance(expected, str):
-        if write:
-            node.set_state(expected)
-        actual = node.get_state()
-        if not isinstance(actual, str) or _normalize_expr_text(actual) != _normalize_expr_text(expected):
-            raise ValueError(f'{key}: expected expression {expected!r}, observed {actual!r}')
-        return actual
-    if write:
+    if guard is not None:
+        guard()
         node.set_state(expected)
     actual = node.get_state()
-    same_value(key, expected, actual)
+    if isinstance(expected, str):
+        if not isinstance(actual, str) or _normalize_expr_text(actual) != _normalize_expr_text(expected):
+            raise ValueError(f'{key}: expected expression {expected!r}, observed {actual!r}')
+    else:
+        same_value(key, expected, actual)
     return actual

@@ -1,6 +1,6 @@
 # 03 · 结果验收、异常恢复、多工况扩展与论文出图
 
-[← 上一步：批准、求解与监控](02-approval-and-solve.md) · [返回使用指南总览](README.md) · [前往通用 Prompt 库 →](../prompts/README.md)
+[← 上一步：自主执行与监控](02-approval-and-solve.md) · [返回使用指南总览](README.md) · [前往通用 Prompt 库 →](../prompts/README.md)
 
 算完了不等于就能直接写进报告或论文。这一步教你如何用自然语言让 AI 完成**独立复算验收、异常中断诊断、多工况/三网格扩展**以及**规范化科研与报告插图制作**。
 
@@ -16,7 +16,33 @@
 4. 只读核对记忆使用记录，将推荐、明确采纳、未采纳和待审核的候选分开列示。检查自动同步报告并核验全部图件哈希；如果缺少某项证据就诚实标为“无法判断”，不要替我签发最终物理通过（Physical PASS）。
 ```
 
-> **记住三个区分**：计算跑完了（`completed`）≠ 机械证据齐全（`EVIDENCE-COMPLETE`）≠ 工程结论可靠（`Physical PASS`）。最后一步物理签核永远由你把关。
+### 怎样阅读结果
+
+`status=ok` 和 `command_outcome.met=true` 只回答命令本身。先看 `assessment.scope`、`purpose`、`verification_depth`。快速状态 `summary` 不等于 `full`；用 `omp-fluent inspect-artifacts <run_dir> --verify-hashes` 或 `case_inspect(run_dir=..., verify_hashes=true)` 做完整复核。
+
+| 字段 | 要确认的问题 |
+|---|---|
+| `execution`、`transaction_integrity` | 作业是否完成，终态事务能否匹配？外部导入成功不证明有受控执行历史。 |
+| `numerical`、`evidence` | 冻结判据是否满足？`rejected` 与 `complete` 可同时成立，例如完整回放证实达到上限仍未联合收敛。缺少必要监测记录则无法判断；观测矛盾要另查 `invalid`。 |
+| `delivery` | 报告是否登记、字节是否一致、内容是否同步、计划图件是否齐全且通过质量检查？`build-report --check` 核对报告同步；`research-report --verify` 核对导出清单、文件和所要求的格式，两者都不是物理验证。 |
+| `physical_signoff` | `eligible` 只是机械资格。只有 `signed` 且 `validity=current` 才能按绑定范围引用当前人工通过。`stale` 表示依据已变，`invalid` 表示核验矛盾，`unverified` 表示当前未证。历史记录不删除。 |
+
+只需补办交付时，在原任务范围内补齐计划图件，再运行 `omp-fluent build-report <run_dir>` 和 `omp-fluent build-report <run_dir> --check`，最后完整复核。不要重算已可靠提交的终解。网格质量达标不等于网格无关；操作资格、数值验收都不能代替独立实验。
+
+### 文件已生成，下一步怎么判断？
+
+- 看 `final_integrity.controlled` 与 `provenance`，而非仅看大小或哈希。当前可复核的受控终解才可按适用条件续算；`ingest-run` 导入的文件可做有出处的离线分析，缺少受控历史时不能声称操作资格或签核。仅登记或来源冲突的文件先隔离诊断。
+- `omp-fluent audit-run <run_dir>` 只读检查。仅投影缺失、内容不符或落后，执行 `omp-fluent rebuild-projections <run_dir>`；若返回 `superseded`，待本次提交结束后重建。不能拿投影修复原文件。
+- `publication_pending` 表示有中断的文件安装。需要恢复时用 `omp-fluent recover-publication <run_dir>`，核对 `restored` 和 `unresolved` 后重新审计。发生文件替换冲突、缺失备份时保留现场核查。事务未决仍须单独对账，不能据此重发外部请求。
+- 报告内容有人工改动或未登记时先另存并移开原件，核对补充内容，再重新生成。若是旧图、错误来源或缺少计划产物，先补图再更新报告；单个 PNG 不代表整套交付。
+- 清理先用 `cleanup_run(dry_run=true)` 看 `reasons`。只有任务明确包含清理且有合法交付区间才实际执行。中断后再次预览，重验通过才能完成退役；不要手工删除未知文件。
+
+### 客观门禁签核（`approve_gate` / `omp-fluent gate approve`）
+
+MCP 工具 `approve_gate` 与 CLI `omp-fluent gate approve` 均按当前冻结快照、输入完整性、事务完整性、客观证据与 SP0 Profile 漂移严格校验 `EVIDENCE-COMPLETE` / `PASS` / `FAIL-ACCEPTED`，不依赖人工带外令牌或交互审批。
+
+- 签发 `PASS` 要求全部适用机械证据条件与主机 Profile 核验满足；输入、快照、产物或 Profile 任一变动即阻断或标记 `stale` / `unverified`。
+- 若该 Run 已施加 `omp-fluent lock-readonly` 只读锁、已触发 `stop-task` 急停或存在未决事务，写入门禁一律阻断。
 
 ---
 
@@ -27,10 +53,16 @@
 ```text
 我的计算【Run 编号或路径】出现异常/中断（现象：【简要描述，例如残差振荡 / 断电退出 / 长时间步数不动】）。
 请先做只读诊断，绝不覆盖历史检查点，也不要私自放宽收敛标准：
-1. 查清当前是仍在排队、正常暂停可恢复（resumable）、落入写冻结状态（unknown-interrupted），还是触碰了负体积/NaN 等硬停机边界。
+1. 查清当前是排队、在线暂停（paused）、原 Worker 退出且对账后可从检查点接管（resumable）、待核销（unknown-interrupted），还是触碰了负体积/NaN 等硬边界。租约超时不证明进程已退出，核对任务停止记录和预算，不启动第二份求解。
 2. 请给出停滞、振荡或假收敛风险的首个触发步号、召回卡片和同窗实测值。残差很低时核查守恒和目标漂移。若仅为停滞，核对冻结恢复计划、有效检查点、授权与可用预算。振荡、持续增长或假收敛风险先只读排查。
-3. 如果是可恢复中断或需要追加迭代，请说明最安全的续算路线与所需新增预算，等我确认后再操作。
+3. 已对账且预算足够时直接按计划恢复；需追加迭代时保留父解，在任务范围内派生续算 Run。不能安全恢复时列出阻塞原因和所需资源。
 ```
+
+`omp-fluent reconcile-execution <run_dir> --attempt <attempt_id>` 用于失联后的本机退出核验，使用原启动 Run 和 `run_status.task.external_holds` 中的尝试号。只读诊断时不执行本命令。仍活跃时仅请求停止自有工作；身份不明时保留占用，不能通过强制参数确认。没有可信 PID 时，只有存在可核验的同机启动周期变化等可靠证据才能解除。Worker 调度器对账的是原作业，`recover-tx` 处理未决事务，均不能取代外部退出核验。对账后重查停止、执行区间、检查点及可证明余额。已提交终解不会因清理失败而作废。
+
+`observed_tree_gone` 仅证明已观测的进程树不再占用容量，不能倒推出最后一个进程的退出时刻。若回执仍为 `usage: unproven`，有限预算任务遇到 `task_usage_unproven` 必须停止。探针外层计时不是未观测尾段的结算凭证，不能改用无绑定探针或新 Run 绕过。
+
+已完成退出核验、且原尝试具备启动前和退出核验后的同一系统单调时钟见证时，可在**原启动 Run** 运行 `omp-fluent settle-usage <run_dir> --attempt <attempt_id>`。它无需也不接受手填秒数，不是 MCP 工具。返回 `usage: bounded` 表示按上界扣账，不是精确计时，也不是准入成功。重读 `run_status.task.budget` 及原停止点；预算不足或仍有其他缺证时不得启动。旧记录返回 `usage_start_clock_missing` 或 `usage_exit_clock_missing` 时，不能事后补造见证。跨启动仅能核实退出，不能据此结算曾用时间。
 
 ---
 
@@ -43,7 +75,7 @@
 先只做离线预算与设计矩阵预览（study preview），不要创建控制 Run 也不要启动 Fluent：
 1. 列出每个候选计算点的参数、网格尺度或工况设置、预估核秒和总磁盘占用。
 2. 明确说明剔除无效输入点的规则，以及哪些指标必须等实算后才能判定。
-3. 等我确认矩阵和预算后，再逐点发起独立授权；最终报告必须保留所有失败点和未收敛点，绝不隐藏异常样本。
+3. 核对矩阵与预算后按冻结计划逐点执行；最终报告必须保留所有失败点和未收敛点，绝不隐藏异常样本。
 ```
 
 ---

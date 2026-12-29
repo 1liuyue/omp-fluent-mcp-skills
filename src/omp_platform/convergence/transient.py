@@ -242,13 +242,18 @@ def compute_time_series_stats(
 
     ts: list[float] = []
     ys: list[float] = []
+    previous_time = None
+    unconverged = 0
     for item in samples:
         if isinstance(item, TransientSample):
             t_raw = item.time_s
             metrics = item.metrics
+            converged = item.inner_converged
         elif isinstance(item, dict):
             t_raw = item.get("time_s", item.get("flow_time_s"))
             metrics = item.get("metrics") if isinstance(item.get("metrics"), dict) else item
+            # Standalone signal data need not carry a solver convergence flag.
+            converged = item.get("all_inner_converged", item.get("inner_converged", True))
         else:
             raise ValueError(f"Invalid time series sample for {key}")
         if not isinstance(metrics, dict) or key not in metrics:
@@ -260,12 +265,22 @@ def compute_time_series_stats(
         v_val = float(v_raw)
         if not (math.isfinite(t_val) and math.isfinite(v_val)):
             raise ValueError(f"Non-finite time series sample for {key}")
+        if previous_time is not None and t_val <= previous_time:
+            raise ValueError("Time series timestamps must be strictly increasing")
+        previous_time = t_val
+        if not isinstance(converged, bool):
+            raise ValueError("inner_converged must be a bool")
         if not time_reached(t_val, burn_in_time_s):
             continue
-        if ts and t_val <= ts[-1]:
-            raise ValueError("Time series timestamps must be strictly increasing")
+        if not converged:
+            unconverged += 1
+            continue
         ts.append(t_val)
         ys.append(v_val)
+
+    if unconverged:
+        return dict(key=key, verdict=Verdict.FAIL.value, reason="unconverged_inner_time_steps",
+                    unconverged_count=unconverged)
 
     if not ts:
         return {

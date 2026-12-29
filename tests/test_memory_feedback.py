@@ -5,15 +5,16 @@ import os
 from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
-from unittest.mock import Mock, patch
+from unittest.mock import patch
 
 from tests._demo_fixtures import prepare_synthetic_project as prepare_case_project
+from omp_platform.jobs.supervision import SolveGuard
 from omp_platform.memory import MemoryError, promote_candidate
 from omp_platform.memory.learning import rollback_pairs, trial_observations
 from omp_platform.post import check_report_sync
 from omp_platform.store import RunStore
+from omp_platform.tx.monitoring import _adjust
 from pyfluent_mcp_compat.server import OmpMcpServer
-from pyfluent_mcp_compat.backends.monitored import _adjust
 
 
 class FeedbackTests(unittest.TestCase):
@@ -32,10 +33,7 @@ class FeedbackTests(unittest.TestCase):
         return self.server.call_tool(name, dict(run_dir=str(self.run), **args))
 
     def offline_actions(self):
-        # Isolated fake backend and test-only grant view. No activation or grant is written.
-        self.assertEqual(self.server.backend.backend_status, "simulated")
-        self.enterContext(patch.object(RunStore, 'get_active_grant', return_value=dict(
-            grant_id="test-only", scope="write-approved", allow_actions=["solve", "recover", "deliver"])))
+        self.assertEqual(self.server.backend.backend_status, 'simulated')
 
     def test_revision_bound_decisions_and_report_sync(self):
         self.call("set_workflow_phase", layer="post")
@@ -47,7 +45,6 @@ class FeedbackTests(unittest.TestCase):
         self.call("set_workflow_phase", layer="deliver")
         use = dict(stage="L4", card_id=card["id"], revision=card["revision"],
                    decision="adopted", reason="用于选取截面浓度均匀性指标")
-        self.assertEqual(self.call("report_build", memory_decisions=[use])["error_code"], "permission_denied")
         self.offline_actions()
         for change, code in [({"revision": "stale"}, "stale_memory_card"), ({"stage": "L2"}, "invalid_memory_stage"),
                              ({"reason": "password=abcdefghijk"}, "unsanitized_content"),
@@ -154,12 +151,16 @@ class FeedbackTests(unittest.TestCase):
                        dict(symptom="use urf_pressure=0.9"), dict(current_residual=-1.)):
             result = self.call("recovery_diagnose", **{**args, **change})
             self.assertNotIn("frozen_worker_step", result["memory"])
-        self.assertIsNone(self.store.get_active_grant())
+        self.assertFalse(self.store.has_activated_grant())
         self.assertIsNone(self.store.get_recovery_state())
         self.assertEqual(self.store.list_transactions(), [])
         self.assertEqual(self.store.memory_history(), unchanged)
         self.offline_actions()
-        guard = Mock(store=self.store, grant=self.store.get_active_grant(), journal=None, tx_id="test")
+        grant = self.store.get_active_grant()
+        tx, _ = self.store.begin_transaction(idempotency_key="adjust", layer="solve", preview_sha256="P",
+                                              request={"patch": {"solve_spec": True}}, grant_id=grant["grant_id"],
+                                              required_actions=["solve", "recover"])
+        guard = SolveGuard(self.store, None, grant, {}, tx["tx_id"])
         backend = self.server.backend
         backend.connect()
         backend.state["urf_pressure"] = .3
@@ -168,18 +169,34 @@ class FeedbackTests(unittest.TestCase):
         self.assertIsNone(self.store.get_recovery_state())
         ref = _adjust(backend, guard, .1, monitor, stage_index=0)
         self.assertEqual(backend.readback(["urf_pressure"]), {"urf_pressure":.25})
-        self.assertTrue(backend.rollback(ref)["verified"])
+        self.assertTrue(backend.rollback(ref, check=lambda: guard.check_owner())["verified"])
         self.assertEqual(backend.readback(["urf_pressure"]), {"urf_pressure":.3})
 
     def test_measured_trial_requires_window_replay(self):
         step = dict(urf_momentum=.6)
         cfg = dict(solution=dict(stages=[dict(monitor=dict(window=2,recovery=[step]))]))
         source = dict(tx_id="tx-b", receipt_sha256="hash")
-        txs = [dict(tx_id="tx-a", layer="solve", status="committed", checkpoint_ref="cp")]
+        adjustment = dict(stage=0,batch=1,change=step,tx_id="tx-a",checkpoint="cp")
         rows = [dict(decision="recover", current_ratio=2.), dict(residual_ratio=1.8),
                 dict(residual_ratio=1.2, trial_ratio_before=2., trial_ratio_after=1.5)]
-        receipt = dict(methods=dict(recoveries=[dict(stage=0,batch=1,change=step,tx_id="tx-a",checkpoint="cp")],
-                                    reloaded_recovery=step), stages=[dict(batches=rows)])
+        for batch, row in enumerate(rows, 1):
+            row.update(stage=0, batch=batch, tx_id="tx-c" if batch == 1 else "tx-d")
+        txs = []
+        for number, (tx_id, checkpoint, resume, operation, batches) in enumerate([
+            ("tx-c", "initial", "cp", dict(iterate_stage=0), rows[:1]),
+            ("tx-a", "cp", "adjusted", dict(recovery_stage=0, before=2.), []),
+            ("tx-d", "adjusted", "final", dict(iterate_stage=0), rows[1:]),
+        ]):
+            txs.append(dict(tx_id=tx_id, layer="solve", status="committed", resolution=None, checkpoint_ref=checkpoint,
+                            idempotency_key=f"job:part:{number}", preview_sha256="preview",
+                            request_json=json.dumps(dict(segment=number, operation=operation, checkpoint=checkpoint,
+                                                         snapshot_sha256="snapshot")),
+                            readback_json=json.dumps(dict(segment=number, stage=0, batches=batches, resume_ref=resume,
+                                                          methods=dict(recoveries=[adjustment] if number else [])))))
+        txs.append(dict(tx_id="tx-b", layer="solve", status="committed", resolution=None, checkpoint_ref="final",
+                        idempotency_key="job", preview_sha256="preview",
+                        request_json=json.dumps(dict(patch=dict(solve_spec=True), snapshot_sha256="snapshot"))))
+        receipt = dict(methods=dict(recoveries=[adjustment], reloaded_recovery=step), stages=[dict(batches=rows)])
         def inspect():
             return list(trial_observations(receipt, source, cfg, txs))
         self.assertEqual(inspect()[0]["kind"], "stagnation")

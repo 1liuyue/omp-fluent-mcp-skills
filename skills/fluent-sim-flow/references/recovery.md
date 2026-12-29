@@ -1,16 +1,27 @@
-# 发散诊断与有界单变量恢复（`references/recovery.md`）
+# 先分清数值异常、失联、暂停和追加计算
 
-1. **先读证据再决策**：调用 `solve_monitor()`、`memory_query(mode="pitfalls", error_text=...)` 与只读的 `recovery_diagnose(...)`。只有确定调整时，才把 `symptom`、`current_residual` 和 `proposed_changes` 放入 `cfd_transaction` 的 `patch.recovery`，按求解事务预览、授权并提交。仅支持 `urf_pressure` 或 `urf_momentum`。检查点由执行器建立，扣减预算后即使回滚也计一次尝试。
-2. **硬边界立即停机**：遇 `negative_cell_volume`、`nan_or_inf`、负残差、`license_lost`、`mesh_topology_corrupt` 或 `physics_assumption_change`，禁止自动试错。
-3. **单变量与预算约束**：每次恢复仅允许调整 **1 个** 数值参数，且必须存在有效检查点；若残差恶化或预算耗尽立即停机。
-4. **严禁作弊恢复**：禁止通过放宽残差或守恒容差换取“通过”。
+只读诊断先取 `run_status(run_dir=r)`、`solve_monitor(run_dir=r)` 和 `recovery_diagnose(run_dir=r, symptom=s)`。保留 Run、Job、事务、尝试号、最后实际步号和停止原因。只读任务到诊断和可行下一步为止，不写入、不重跑。
 
-## 先分辨信号
+## 数值异常
 
-新冻结的监控策略 v3 仅在主导方程也停滞、无其他信号、原最大残差比条件满足时才考虑冻结计划。诊断可在无恢复权限时运行。`oscillation`、`false_convergence` 或 `divergence` 先只读复核，检查采样、缩放、边界、守恒和监控量。禁止改称停滞来触发调参。趋势提示不能覆盖硬停机原因。旧快照按其版本复核。
+- `negative_cell_volume`、`nan_or_inf`、负残差、`license_lost`、`mesh_topology_corrupt`、`physics_assumption_change` 或已 `halted`：立即停止试错，保留最后可信检查点。不能借重启、换 Run、改物理或放宽守恒和验收条件继续。
+- 对照[同窗证据](convergence.md)、`diagnosis.memory` 的首次触发步号和脱敏报错。`oscillation`、`false_convergence`、`divergence` 或并发信号先复核边界、缩放、采样与守恒，不能改称停滞。`action=review_only`、`persisted=false` 均不是已调参。
+- **仅核对冻结停滞步骤**：确认有有效检查点后，调用 `recovery_diagnose(run_dir=r, symptom="stagnation", stage_index=i, current_residual=ratio, has_valid_checkpoint=true)`。`i` 是从零开始的求解阶段，不是工作流层；`ratio` 取触发批次的实测残差比，省略 `proposed_changes`。核对 `memory.next_step`、`memory.frozen_worker_step`、`remaining_attempts` 和冻结 `monitor.recovery`。缺证、无计划或无余额不猜控制值；诊断本身不耗次。
+- Worker 按原策略判断是否触发，核对所有权、`solve` 与 `recover`、同耦合下已实测的同参数和值、有效检查点和完整试验窗口预算。每次只改 `urf_pressure` 或 `urf_momentum` 一项；AI 不重复提交恢复补丁。记录的尝试回滚后也计入。查 `methods.recoveries`、回读和 `trial_ratio_before` / `trial_ratio_after`；窗口不足、未改善、授权失效或预算耗尽停止。回读相符不证明收敛，补偿未证实按中断处理。
 
-## 停滞时的自动恢复
+## 中断：分别确认事务、作业与外部退出
 
-1. 收到异常后结合阶段摘要和原始监测记录定位问题。检查冻结的求解阶段序号 `stage_index`，从 0 开始计数，与 L0–L5 工作流分开。只有确认有效检查点时才传 `has_valid_checkpoint=true`。用 `symptom="stagnation"`、当前实测残差比和该序号只读检查下一项 `memory.frozen_worker_step`。
-2. 确认该阶段的 `monitor.recovery`、步数预算、实机已验证的松弛参数、授权范围和会话归属。诊断返回的计划仅供核对。已由 Worker 执行的任务禁止重复提交调整。缺数据或无计划时先汇报，不能从相似案例推断控制值。
-3. Worker 按冻结策略判定停滞，在检查点后执行单项调整并回读。试验窗口不足、残差比未改善或权限失效时停止。回滚未核实按中断处理。禁止改变物理模型、边界或放宽验收要求。
+| 观察 | 安全下一步 |
+| --- | --- |
+| `pending` / `monitor_pending` | 监控原所有者，不抢占、不换键。`paused` 在线暂停仍由原 Worker 续租，任务允许继续时用 `solve_control(run_dir=r, action="resume")`，不创建第二个 Job |
+| `unknown-interrupted` / `reconcile_out_of_band` | 冻结执行写入。可读、请求中断自有工作和断开自有连接。确认无活跃所有者及外部求解进程且未加 `read-only` 锁后，经 MCP `recover_tx` 或 CLI `omp-fluent recover-tx <run_dir> --tx <tx_id> --resolution <处置> --operator <name>` 对账；急停/中断后仍可对账。核销不是机器补偿、提交或自动重试资格 |
+| 失联、`lost_worker_lease`、`external_exit_unverified` | 停止新工作，查 `task.external_holds`。租约过期、心跳消失、`connected=false` 均不证实退出。执行范围内按原 Run 用 `omp-fluent reconcile-execution <run_dir> --attempt <attempt_id>` 核退出；身份不明保留占用。退出不解冻事务、不恢复预算、不取消停止 |
+| `job_reconciliation_required`、`resumable` 或 `blocked` | 由原调度路径对账 Job。终态已提交只核对和补交付；旧主与进程退出已证、检查点配对及绑定有效，才按原 Job `resume`。`retry` 仅在平台判定可重试且实机后端空闲时用，保留原指令、Grant、预览和用量。研究成员走[原计划](parametric.md) |
+
+用户叫停不是暂停：按原指令选择 `point`、`study` 或 `task`，例如停止整个任务用 `omp-fluent stop-task <run_dir> --scope task --reason "用户叫停整个任务"`。`stop.state=requested` 只证明已记录；在途调用到安全边界后再核实退出。`solve_control(run_dir=r, action="interrupt")` 只对已有 Job 或自有连接减险，不恢复写权限。停止、撤销或用量未证不得自动重提。
+
+## 已有终解还要增加迭代
+
+先 `case_inspect(run_dir=r, verify_hashes=true)`，核 `final_integrity` 的来源、受控性、终解对与重载回执，以及任务余额。对已完成的受控 v2 稳态 Run，任务明确追加时才用 `omp-fluent continue <run_dir> --extra-iterations <正整数>`。核 `source_run_dir`、`checkpoint_origin`、新 `run_dir`、`required_actions`；这是新项目和 Run，不是原地加步或已经求解。复核末阶段计划、重新准入排队，沿用任务用量，不继承 Grant。
+
+配对重启要求登记同目录同名主干的 Case/Data，核双哈希、内部引用、维度、网格、场覆盖和组分顺序；`source.kind=case_data` 配 `solution.initialization=resume`，不得重新初始化。`external_files` 不能冒充受控父解，`registration_only`、来源矛盾或 `invalid` 不作受控续算依据。v3 不套用 `continue`：只在区域预检允许的 `regional_solve` 配对重启中保持设置，不带 UDF 或转换。时间步研究不是追加稳态迭代。

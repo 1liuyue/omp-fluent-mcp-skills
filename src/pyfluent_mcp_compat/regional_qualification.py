@@ -60,7 +60,7 @@ def thermal_scope(spec, topology):
     for bc in spec['boundaries'].values():
         kind = bc['kind']
         if kind == 'wall':
-            kind = next(k for k in ('temperature_k','heat_flux_w_m2','ambient_temperature_k') if k in bc)
+            kind = next((k for k in ('temperature_k', 'heat_flux_w_m2', 'ambient_temperature_k') if k in bc), 'wall')
             if kind == 'heat_flux_w_m2' and not bc[kind]:
                 kind = 'adiabatic'
         ports[bc['region']].append(kind)
@@ -114,6 +114,25 @@ def thermal_scope(spec, topology):
         scope['native_mrf_regions'] = rotating
     if spec.get('named_expressions'):
         scope['named_expressions'] = sorted(spec['named_expressions'])
+    physics = spec.get('physics') or {}
+    if physics.get('time_mode') == 'transient' or any(
+        st.get('time_mode') == 'transient' for st in (spec.get('solution') or {}).get('stages', ())
+    ):
+        scope['time_mode'] = 'transient'
+    if physics.get('compressible'):
+        scope['compressible'] = True
+    if physics.get('viscous_heating'):
+        scope['viscous_heating'] = True
+    if physics.get('two_dim_space') == 'axisymmetric':
+        scope['two_dim_space'] = 'axisymmetric'
+    if physics.get('enhanced_wall'):
+        scope['enhanced_wall'] = True
+    if physics.get('reactions') not in (None, 'off'):
+        scope['reactions'] = physics['reactions']
+    if any(m.get('species') for m in spec.get('materials', {}).values()):
+        scope['species'] = True
+    if any(m.get('viscosity_law') == 'sutherland' for m in spec.get('materials', {}).values()):
+        scope['viscosity_sutherland'] = True
     return scope
 
 
@@ -159,7 +178,7 @@ def _replay(run, host, *, claims=None):
     if not integrity['ok'] or integrity['spec'] != spec:
         raise ValueError('regional_snapshot_changed')
     job = store.get_kv('solve_job')
-    if not job or job['state'] != 'completed' or not store.has_qualification_approval(job, udf='udf' in spec):
+    if not job or job['state'] != 'completed' or not store.qualification_method(job):
         raise ValueError('completed_independently_approved_job_required')
     run_id = store.get_run_meta(flush_projections=False)['run_id']
     txs = [t for t in store.list_transactions() if t['status'] == 'committed' and t['layer'] == 'solve']

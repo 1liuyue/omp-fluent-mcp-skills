@@ -21,10 +21,22 @@ def normalize(text: str) -> str:
     return unicodedata.normalize("NFKC", text).casefold().strip()
 
 
+_CJK_STOP_PHRASES = frozenset(
+    {
+        "引起的", "造成的", "导致的", "产生的", "出现的", "存在的", "对应的",
+        "相关的", "需要的", "使用的", "采用的", "包含的", "给出的", "得到的",
+    }
+)
+
+
 def _phrases(text: str) -> set[str]:
     # Three consecutive Han characters let an unsegmented question match a longer sentence.
-    return {part[i:i+3] for part in re.findall(r"[\u3400-\u9fff]{3,}", text)
-            for i in range(len(part)-2)}
+    return {
+        gram
+        for part in re.findall(r"[\u3400-\u9fff]{3,}", text)
+        for i in range(len(part) - 2)
+        if (gram := part[i : i + 3]) not in _CJK_STOP_PHRASES
+    }
 
 
 def _contains(text: str, term: str) -> bool:

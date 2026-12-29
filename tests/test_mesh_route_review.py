@@ -9,11 +9,12 @@ from unittest.mock import patch
 from omp_platform.geometry.features import match_faces
 from omp_platform.geometry.mesh_route_review import review_mesh_routes
 from omp_platform.geometry.step_audit import audit_step_file
-from omp_platform.meshing.binding import bind_step_features, cad_selectors
+from omp_platform.meshing.binding import bind_step_features, cad_selectors, sizing_advice
 from omp_platform.meshing.quality import native_mesh_check
 from omp_platform.meshing.routing import FLUENT, GMSH
 from omp_platform.project import init_project, init_project_run, register_input_file
 from omp_platform.store import RunStore, sha256_file
+from omp_platform.store._publication import Publication
 from omp_platform.tx import compile_transaction_plan, compute_preview_sha256
 from tests.test_step_routing import geometry, source_case
 
@@ -33,22 +34,36 @@ def _features(step, recipe):
 
 def _mesh_transaction(run, features, *, depth=.0001, backend="pyfluent-24.2.0", prisms=40,
                       components=1, nodes=3, missing=None, metric=.5, report_oq=.5, range_oq=.5,
-                      native_oq=.5, cff_min=.0001, build_mesh=True):
+                      native_oq=.5, cff_min=.0001, build_mesh=True, version=None, corrupt=None,
+                      publish=True, launched_cores=1):
     store = RunStore(run)
     anchor = store.verify_spec_snapshot_integrity()
     spec = anchor["spec"]
     source = run.parent.parent / spec["source"]["rel_path"]
     method = spec["mesh"]["method"]
     plan = compile_transaction_plan(spec, {"build_mesh": True}, registered_source=str(source))
-    params = plan.ops[0].params
-    params["cad"] = bind_step_features(features, spec)
+    cad = bind_step_features(features, spec)
+    plan = plan.bind_mesh(cad, sizing_advice(cad, spec["mesh"], plan.ops[0].params["kinds"]))
+    op = plan.ops[0].to_dict()
+    params = op["params"]
     host = dict(product_version="24.2.0", profile_sha256="f"*64, build_id="fixture", pyfluent_version="test")
-    request = dict(context=dict(host=host), backend=backend, compiled_ops=[plan.ops[0].to_dict()],
+    context = dict(host=host)
+    if version is not None:
+        context.update(preview_version=version, inputs_sha256=anchor["input_manifest_sha256"],
+                       required_actions=["mesh", "qualify"], session=dict(mode="meshing", dimension=3, cores=1))
+    request = dict(context=context, backend=backend, compiled_ops=[op],
                    patch=plan.normalized_patch, boundary_areas={}, expected_readback=plan.expected_readback,
                    snapshot_sha256=anchor["snapshot_file_sha256"])
+    if corrupt:
+        request = deepcopy(request)
+        corrupt(request)
     preview = dict(request, layer="mesh", run_id=run.name, spec_sha256=anchor["spec_sha256"])
     request["patch"] = {"build_mesh": build_mesh}
+    grant_id = None
+    if version is not None and publish:
+        grant_id = store.get_active_grant()["grant_id"]
     tx, _ = store.begin_transaction(layer="mesh", idempotency_key="fixture", request=request,
+                                    grant_id=grant_id, required_actions=["mesh", "qualify"],
                                     preview_sha256=compute_preview_sha256(preview))
     folder = run / "setup/mesh" / method / tx["tx_id"]
     folder.mkdir(parents=True)
@@ -84,6 +99,23 @@ def _mesh_transaction(run, features, *, depth=.0001, backend="pyfluent-24.2.0", 
     elif missing and missing != "mesh_binding":
         del receipt[missing]
     selected = folder / "selected.json"
+    if version is not None:
+        receipt["signature"]["cores"] = launched_cores
+    if grant_id is not None:
+        dependencies = dict(snapshot_sha256=anchor["snapshot_file_sha256"], input_sha256=spec["source"]["sha256"])
+        with Publication(store, "mesh", "cfd_transaction", tx_id=tx["tx_id"], grant_id=grant_id,
+                         dependencies=dependencies) as group:
+            with store.reserve_execution("mesh", 4, 60) as meter:
+                (folder / "quality.json").write_text(json.dumps(quality, allow_nan=False))
+            receipt["attempt_id"] = meter.receipt["attempt_id"]
+            selected.write_text(json.dumps(receipt, allow_nan=False))
+            for path, role in ((volume, "selected_mesh"), (selected, "mesh_binding"),
+                               (folder / "quality.json", "mesh_quality"), (report, "native_mesh_quality"),
+                               (ranges, "native_mesh_ranges"), (check, "native_mesh_check")):
+                group.add(path.relative_to(run).as_posix(), role, path=path)
+            store.finalize_transaction(tx_id=tx["tx_id"], status="committed", readback=receipt,
+                                       boundary_areas=areas, publication=group)
+        return folder
     selected.write_text(json.dumps(receipt, allow_nan=False, indent=2))
     if missing != "mesh_binding":
         store.register_artifact(path=selected, role="mesh_binding", producer="cfd_transaction")
@@ -128,7 +160,7 @@ class TestMeshRouteReview(TestCase):
         self.assertEqual(review["routes"][GMSH]["history"]["verdict"], "UNKNOWN")
         self.assertEqual(before, sha256_file(run / ".evidence/state.db"))
         self.assertEqual(RunStore(run).list_transactions(), [])
-        self.assertIsNone(RunStore(run).get_active_grant())
+        self.assertFalse(RunStore(run).has_activated_grant())
 
     def test_verified_fallback_and_preference_without_assuming_prism_coverage(self):
         base, other = self.freeze(), self.freeze("alternative", method=GMSH)
@@ -213,6 +245,45 @@ class TestMeshRouteReview(TestCase):
                 self.assertEqual(result["status"], "blocked", result)
                 self.assertIsNone(result["recommended"])
 
+    def test_preview_protocol_replays_recorded_version_without_rewriting_history(self):
+        for name, version in (("legacy", None), ("current", 2)):
+            with self.subTest(name=name):
+                run = self.freeze(name)
+                _mesh_transaction(run, self.data, version=version)
+                store = RunStore(run)
+                before = store.list_transactions()
+                result = review_mesh_routes(run, self.path)
+                self.assertEqual(result["recommended"], FLUENT, result)
+                self.assertEqual(store.list_transactions(), before)
+
+    def test_current_protocol_requires_published_selection_and_actual_launch_match(self):
+        for name, changes in (("loose", dict(publish=False)), ("cores", dict(launched_cores=4))):
+            with self.subTest(name=name):
+                run = self.freeze(name)
+                _mesh_transaction(run, self.data, version=2, **changes)
+                review = review_mesh_routes(run, self.path)
+                self.assertEqual(review["status"], "blocked", review)
+                self.assertIsNone(review["recommended"])
+
+    def test_rehashed_context_and_cad_must_match_independent_evidence(self):
+        cases = (
+            ("future", 3, None),
+            ("old-host", None, lambda r: r["context"]["host"].update(build_id="different")),
+            ("old-cad", None, lambda r: r["compiled_ops"][0]["params"]["cad"].update(volume_m3=2.)),
+            ("old-order", None, lambda r: r["compiled_ops"][0].update(order=False)),
+            ("missing-action", 2, lambda r: r["context"].update(required_actions=["mesh"])),
+            ("inputs", 2, lambda r: r["context"].update(inputs_sha256="b"*64)),
+            ("session", 2, lambda r: r["context"]["session"].update(cores=4)),
+            ("downgrade", 2, lambda r: r["context"].pop("preview_version")),
+        )
+        for name, version, corrupt in cases:
+            with self.subTest(name=name):
+                run = self.freeze(name)
+                _mesh_transaction(run, self.data, version=version, corrupt=corrupt)
+                result = review_mesh_routes(run, self.path)
+                self.assertIsNone(result["recommended"])
+                self.assertEqual(result["routes"][FLUENT]["history"]["reason"], "unbound_mesh_transaction")
+
     def test_incomplete_generator_receipt_remains_unknown(self):
         run = self.freeze(method=GMSH)
         _mesh_transaction(run, self.data, missing="before_conversion")
@@ -292,3 +363,42 @@ class TestMeshRouteReview(TestCase):
         self.assertIn("native_quality_changed", result["routes"][FLUENT]["history"]["reason"])
         RunStore(run).begin_transaction(layer="mesh", idempotency_key="pending", preview_sha256="test", request={})
         self.assertEqual(review_mesh_routes(run, self.path)["reason"], "require_resolved_single_fluid_step_run")
+
+
+class MeshReviewCli(TestCase):
+    def setUp(self):
+        from omp_fluent_mcp.cli_parser import build_parser
+        self.parser = build_parser()
+        self.review = self.enterContext(patch("omp_platform.geometry.mesh_route_review.review_mesh_routes"))
+        self.enterContext(patch("omp_fluent_mcp.cli_handlers.load_config", side_effect=AssertionError))
+        self.enterContext(patch("omp_platform.meshing.routing.route_step", side_effect=AssertionError))
+
+    def execute(self, *argv):
+        from omp_fluent_mcp.cli_handlers import dispatch_extended_command
+        args = self.parser.parse_args(["mesh-route", "target", *argv])
+        out = []
+        code = dispatch_extended_command(args, out.append)
+        result, = out
+        self.assertIs(result["mesh_qualified"], False)
+        self.assertEqual(result["physical_verdict"], "UNKNOWN")
+        return code, result
+
+    def test_offline_only_and_no_guessing_inputs(self):
+        for options, expected in [
+            (["--evidence-run", "aux"], "review_features_required"),
+            (["--review-features", "features", "--new-run", "new"], "offline_review_incompatible_options"),
+            (["--config-path", "config", "--review-features", "features"], "offline_review_incompatible_options"),
+        ]:
+            with self.subTest(options=options):
+                code, result = self.execute(*options)
+                self.assertEqual((code, result["status"], result["reason"]), (2, "blocked", expected))
+        self.review.assert_not_called()
+
+    def test_only_advisory_returns_zero(self):
+        for status in ("advisory", "blocked", "confirmation_required", "unknown"):
+            with self.subTest(status=status):
+                self.review.return_value = dict(status=status)
+                code, result = self.execute("--review-features", "features", "--evidence-run", "aux", "--refinements", "local")
+                self.assertEqual(code, 0 if status == "advisory" else 2)
+                self.assertEqual(result["status"], status)
+                self.review.assert_called_with(Path("target"), Path("features"), evidence_run=Path("aux"), refinements=Path("local"))

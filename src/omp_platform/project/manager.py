@@ -2,17 +2,23 @@
 from __future__ import annotations
 
 import json
+import os
 import re
+import sqlite3
+import tempfile
+import time
 from contextlib import contextmanager
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any
+from typing import Any, Callable
 
 from pydantic import ValidationError
 
 from omp_platform.security import PathSecurityError, atomic_copy_file, atomic_write_text, resolve_confined_path
 from omp_platform.spec_identity import identity_fields
-from omp_platform.store import RunStore, sha256_file
+from omp_platform.store import FINAL_SOLUTION_FILES, RunStore, RunStoreError, sha256_file
+from omp_platform.store._coordination import execution_fence
+from omp_platform.store._lineage import bind_task, pending_member, publish_member
 from omp_platform.tx import freeze_spec_snapshot
 from omp_platform.tx.permissions import compute_required_actions
 from omp_platform.convergence.criteria import convergence_plan
@@ -207,7 +213,7 @@ def register_input_file(
     return entry
 
 
-def verify_inputs_integrity(project_dir: str | Path) -> dict[str, Any]:
+def verify_inputs_integrity(project_dir: str | Path, *, observe: Callable[[Path], None] | None = None) -> dict[str, Any]:
     """Verify live SHA-256 hashes of every file registered in `inputs/input_manifest.json`."""
     proj = Path(project_dir).resolve()
     manifest = _load_input_manifest(proj)
@@ -228,6 +234,8 @@ def verify_inputs_integrity(project_dir: str | Path) -> dict[str, Any]:
         if not target.is_file():
             missing.append(rel)
             continue
+        if observe:
+            observe(target)
         actual = sha256_file(target)
         if actual != expected:
             mismatches.append(
@@ -351,27 +359,78 @@ def promote_geometry(
     }
 
 
-def _resolve_parent_checkpoint(parent_dir: Path, parent_checkpoint_rel: str | None) -> tuple[str, str]:
-    if parent_checkpoint_rel:
-        try:
-            ckpt = resolve_confined_path(parent_dir / parent_checkpoint_rel, [parent_dir], must_exist=True)
-        except PathSecurityError as exc:
-            raise ProjectError("invalid_parent_checkpoint", str(exc)) from exc
-        if not ckpt.is_file():
-            raise ProjectError("invalid_parent_checkpoint", f"Parent checkpoint is not a file: {ckpt}")
-        return ckpt.relative_to(parent_dir).as_posix(), sha256_file(ckpt)
+def _parent_state(parent):
+    anchor = parent.verify_spec_snapshot_integrity()
+    if not anchor['ok'] or parent.has_unresolved_transactions() or (parent.get_recovery_state() or {}).get('halted'):
+        raise ValueError('parent_checkpoint_unavailable')
+    parent.require_task_not_stopped(anchor)
+    parent.require_external_clear()
+    job = parent.get_kv('solve_job')
+    if job and job['state'] not in ('completed', 'resumable'):
+        raise ValueError('parent_job_active')
+    return job, parent.list_transactions(), parent.list_artifacts()
 
-    # Never accidentally select a newer JSON receipt as the restart data.
-    for subdir in (parent_dir / "solve" / "final", parent_dir / "solve" / "checkpoints"):
-        candidates = [p for p in subdir.glob("*.dat.h5") if p.is_file()]
-        if candidates:
-            chosen = max(candidates, key=lambda p: (p.stat().st_mtime, p.name))
-            return _resolve_parent_checkpoint(parent_dir, chosen.relative_to(parent_dir).as_posix())
 
-    raise ProjectError(
-        "parent_checkpoint_missing",
-        f"No checkpoint or final artifact found in parent run {parent_dir.name}; pass parent_checkpoint_rel explicitly.",
-    )
+def _resolve_parent_checkpoint(parent, requested):
+    """Hash outside the birth fence; return file and ledger pins for enrollment."""
+    from ..post.solve_evidence import verified_solution
+    from ..tx.segments import CHECKPOINT_SUFFIXES, checkpoint_files, checkpoint_pin, segment_records
+
+    root = parent.run_dir
+    final = FINAL_SOLUTION_FILES['final_data']
+    try:
+        with parent.read_snapshot() as view:
+            state = _parent_state(view)
+            job, transactions, artifacts = state
+            if requested:
+                path = resolve_confined_path(root / requested, [root], must_exist=True)
+                rel = path.relative_to(root).as_posix()
+            elif (root / final).is_file() or not job:
+                rel = final
+            else:
+                rel = None
+            if rel != final:
+                if not job:
+                    raise ValueError('unverified_parent_segment')
+                records = segment_records(view, job, transactions)
+                if rel is None:
+                    label = next((k for k in reversed(records) if records[k]['restartable']), None)
+                    if label is None:
+                        raise ValueError('no_restartable_segment')
+                    rel = f'solve/checkpoints/{label}.dat.h5'
+                label = Path(rel).name.removesuffix('.dat.h5')
+                if (rel != f'solve/checkpoints/{label}.dat.h5' or label not in records
+                        or not records[label]['restartable']):
+                    raise ValueError('unverified_parent_segment')
+                paths = [f'solve/checkpoints/{label}{suffix}' for suffix in CHECKPOINT_SUFFIXES]
+            else:
+                paths = FINAL_SOLUTION_FILES.values() if job or transactions else [rel]
+        pins = {p: checkpoint_pin(root, p) for p in paths}
+        if rel != final:
+            digest = checkpoint_files(root, records[label])[Path(rel).name]
+        elif job or transactions:
+            digest = verified_solution(parent, verify_fields=True)[0]['dat_sha256']
+        else:
+            digest = sha256_file(root / rel)
+            if not any(a['rel_path'] == rel and a['sha256'] == digest and not a['pruned'] for a in artifacts):
+                raise ValueError('unregistered_parent_checkpoint')
+        return rel, digest, (pins, state)
+    except (KeyError, TypeError, IndexError, ValueError, OSError, RunStoreError) as exc:
+        raise ProjectError('invalid_parent_checkpoint', str(exc)) from exc
+
+
+def _recheck_parent(parent, rel, proof):
+    from ..tx.segments import checkpoint_pin, require_retained_file
+
+    pins, state = proof
+    try:
+        with parent.read_snapshot() as view, view._connect() as conn:
+            require_retained_file(conn, rel)
+            if (state != _parent_state(view)
+                    or any(checkpoint_pin(parent.run_dir, path) != pin for path, pin in pins.items())):
+                raise ValueError('parent_checkpoint_changed')
+    except (KeyError, TypeError, ValueError, OSError, RunStoreError) as exc:
+        raise ProjectError('parent_checkpoint_mismatch', str(exc)) from exc
 
 
 def init_run_at_path(
@@ -393,12 +452,14 @@ def init_run_at_path(
     return {"status": "ok", "run_dir": str(target), "run_meta": meta, "project_bound": False}
 
 
-def _manifest_digest(project: Path) -> str:
+def _manifest_digest(project: Path, *, observe=None) -> str:
     path = resolve_confined_path(project / "inputs" / "input_manifest.json", [project])
     if not path.is_file():
         raise ProjectError("input_manifest_missing", "Project input manifest is missing")
+    if observe:
+        observe(path)
     digest = sha256_file(path)
-    if verify_inputs_integrity(project)["verdict"] == Verdict.FAIL.value or sha256_file(path) != digest:
+    if verify_inputs_integrity(project, observe=observe)["verdict"] == Verdict.FAIL.value or sha256_file(path) != digest:
         raise ProjectError("input_drift", "Registered input or manifest changed; verify project inputs")
     return digest
 
@@ -465,7 +526,7 @@ def check_project(project_dir: str | Path) -> dict[str, Any]:
                 input_manifest_sha256=digest, **identity_fields(snapshot))
 
 
-def verify_live_project(store: RunStore, integrity: dict[str, Any]) -> None:
+def verify_live_project(store: RunStore, integrity: dict[str, Any], *, observe: Callable[[Path], None] | None = None) -> None:
     """Live writes require a project-bound, intact snapshot, even after a restart."""
     root = store.run_dir.parent.parent
     if not integrity["ok"]:
@@ -481,9 +542,11 @@ def verify_live_project(store: RunStore, integrity: dict[str, Any]) -> None:
         if issues:
             raise ProjectError('unsupported_route', issues[0]['message'], issues=issues)
     source = resolve_confined_path(root / "project.json", [root])
+    if observe:
+        observe(source)
     if not source.is_file() or sha256_file(source) != integrity["spec_sha256"]:
         raise ProjectError("spec_drift", "Project specification changed; create a new run")
-    if _manifest_digest(root) != integrity["input_manifest_sha256"]:
+    if _manifest_digest(root, observe=observe) != integrity["input_manifest_sha256"]:
         raise ProjectError("input_drift", "Input manifest changed; create a new run")
 
 
@@ -501,8 +564,18 @@ def init_project_run(
     flow_axis: list[float] | None = None,
     study_point: dict | None = None,
     mesh_derivation: dict[str, Any] | None = None,
+    task_parent: Path | None = None,
+    relationship: str | None = None,
+    independent_source: dict | None = None,
+    task_budget: dict | None = None,
+    study_core_seconds: int | None = None,
+    study_definition: dict | None = None,
+    published_run: Path | None = None,
 ) -> dict[str, Any]:
     """Initialize a staged run inside `project_dir/runs/<run_id>` with frozen spec snapshot and optional Run DAG lineage."""
+    if task_budget is not None:
+        from omp_platform.store._usage import validate_budget
+        validate_budget(task_budget)
     proj = Path(project_dir).resolve()
     runs_root = resolve_confined_path(proj / "runs", [proj])
 
@@ -511,8 +584,6 @@ def init_project_run(
         raise ProjectError("invalid_run_id", f"Invalid run_id: {rid!r}")
 
     run_dir = resolve_confined_path(runs_root / rid, [proj])
-    if run_dir.exists() and (not run_dir.is_dir() or any(run_dir.iterdir())):
-        raise ProjectError("run_exists", f"Project run directory must be empty: {run_dir}")
     with _project_diagnostics():
         project_json, manifest_digest = _project_inputs(proj)
     if not from_parent and (parent_checkpoint_rel or parent_checkpoint_sha256):
@@ -531,9 +602,11 @@ def init_project_run(
             raise ProjectError("invalid_parent_run", str(exc)) from exc
         if not (parent_dir / ".evidence" / "state.db").is_file():
             raise ProjectError("parent_run_not_initialized", f"Parent run has no state.db: {parent_dir}")
-        parent_meta = RunStore(parent_dir).get_run_meta()
-        parent_run_id = str(parent_meta["run_id"])
-        parent_ckpt_used, parent_ckpt_sha256 = _resolve_parent_checkpoint(parent_dir, parent_checkpoint_rel)
+        parent = RunStore(parent_dir)
+        parent_run_id = str(parent.get_run_meta(flush_projections=False)["run_id"])
+        if parent_run_id != from_parent:
+            raise ProjectError('invalid_parent_run', 'Parent Run identity mismatch')
+        parent_ckpt_used, parent_ckpt_sha256, proof = _resolve_parent_checkpoint(parent, parent_checkpoint_rel)
         if parent_checkpoint_sha256 is not None and parent_checkpoint_sha256 != parent_ckpt_sha256:
             raise ProjectError("parent_checkpoint_mismatch", "Parent checkpoint does not match requested SHA-256")
 
@@ -544,7 +617,6 @@ def init_project_run(
         from ..meshing.refinement import feedback_plan
         if not from_parent or parent_ckpt_used != 'solve/final/final.dat.h5':
             raise ProjectError('verified_parent_required','Remesh requires registered final data')
-        parent = RunStore(parent_dir)
         verify_live_project(parent,parent.verify_spec_snapshot_integrity())
         derivation = feedback_plan(parent,refinement_field,method=mesh_method,axis=flow_axis)
         if derivation['data_sha256'] != parent_ckpt_sha256:
@@ -553,19 +625,82 @@ def init_project_run(
     if study_point and (derivation or study_point.get('parent_id') != parent_run_id or
                         study_point.get('data_sha256') != parent_ckpt_sha256):
         raise ProjectError('study_parent_mismatch', 'Design point and parent evidence disagree')
-    with _project_diagnostics():
-        snap = freeze_spec_snapshot(project_json, run_dir, input_manifest_sha256=manifest_digest,
-                                    mesh_derivation=derivation, study_point=study_point)
-    store = RunStore(run_dir)
-    meta = store.init_run(
-        decision=decision,
-        run_id=rid,
-        parent_run_id=parent_run_id,
-        parent_checkpoint_sha256=parent_ckpt_sha256,
-        spec_sha256=snap["spec_sha256"],
-        snapshot_file_sha256=snap["snapshot_file_sha256"],
-    )
-    index_path = rebuild_runs_index(proj)
+    if study_point:
+        control_id = study_point["control"]
+        if not _RUN_ID_RE.fullmatch(control_id) or ".." in control_id:
+            raise ProjectError("invalid_study_control", "Invalid control ID")
+        task_parent, relationship = runs_root / control_id, "design_point"
+    elif from_parent:
+        task_parent, relationship = parent_dir, "remesh" if remesh or derivation else "checkpoint"
+    with execution_fence():
+        dependency = None
+        if from_parent:
+            _recheck_parent(parent, parent_ckpt_used, proof)
+            dependency = dict(run_id=parent_run_id, rel_path=parent_ckpt_used, sha256=parent_ckpt_sha256)
+        store = RunStore(run_dir)
+        options = dict(input_manifest_sha256=manifest_digest, mesh_derivation=derivation, study_point=study_point)
+        if run_dir.exists() and (not run_dir.is_dir() or any(run_dir.iterdir())):
+            # Rename committed but the root publication did not. Never replace
+            # existing bytes or accept another request as a retry.
+            lineage = pending_member(store)
+            if (not lineage or published_run or independent_source or
+                    lineage['relationship'] != (relationship or 'refreeze') or
+                    task_parent and str(task_parent) != lineage['parent_dir'] or
+                    task_budget and task_budget != lineage['budget'] or
+                    study_definition is not None and store.get_kv('study') != study_definition or
+                    relationship == 'study' and study_core_seconds != lineage['study_core_seconds']):
+                raise ProjectError('run_exists', f'Project run directory must be empty: {run_dir}')
+            meta = store.get_run_meta(flush_projections=False)
+            if (meta['decision'] != decision or meta['parent_run_id'] != parent_run_id or
+                    meta['parent_checkpoint_sha256'] != parent_ckpt_sha256 or
+                    lineage.get('checkpoint_dependency', dependency) != dependency or
+                    not store.verify_spec_snapshot_integrity()['ok']):
+                raise ProjectError('run_exists', 'Cannot resume a different or damaged Run')
+            with _project_diagnostics():
+                snap = prepare_spec_snapshot(project_json, **options)
+            frozen = json.loads((run_dir / 'input/spec-snapshot.json').read_bytes())
+            frozen.pop('frozen_at_utc')
+            if frozen != snap:
+                raise ProjectError('run_exists', 'Frozen specification changed before publication')
+        else:
+            # A killed creator can leave a partial SQLite schema, even before
+            # BEGIN. Keep it outside runs/ and never expose it as a legacy Run.
+            runs_root.mkdir(exist_ok=True)
+            with tempfile.TemporaryDirectory(dir=proj, prefix='.freeze-') as tmp:
+                stage = Path(tmp) / rid
+                with _project_diagnostics():
+                    snap = freeze_spec_snapshot(project_json, stage, **options)
+                lineage = bind_task(store, snap, parent=task_parent, relationship=relationship,
+                                    independent_source=independent_source, budget=task_budget,
+                                    published_run=published_run, study_core_seconds=study_core_seconds,
+                                    checkpoint_dependency=dependency)
+                staged = RunStore(stage)
+                meta = staged.init_run(
+                    decision=decision, run_id=rid, parent_run_id=parent_run_id,
+                    parent_checkpoint_sha256=parent_ckpt_sha256, spec_sha256=snap['spec_sha256'],
+                    snapshot_file_sha256=snap['snapshot_file_sha256'], lineage=lineage,
+                )
+                if study_definition is not None:
+                    staged.bind_study(study_definition)
+                if run_dir.exists():
+                    run_dir.rmdir()  # Only an empty directory is eligible.
+                for attempt in range(8):
+                    try:
+                        stage.rename(run_dir)
+                        break
+                    except PermissionError as exc:
+                        if os.name != "nt" or getattr(exc, "winerror", None) != 5 or run_dir.exists() or attempt == 7:
+                            raise
+                        time.sleep(0.02 * (attempt + 1))
+        if not published_run:
+            publish_member(store, lineage)
+
+    # Index construction is not part of Run birth. A projection failure
+    # cannot turn an already published member into a failed/retryable create.
+    try:
+        index = {'runs_index': str(rebuild_runs_index(proj))}
+    except (OSError, sqlite3.Error, ProjectError, RunStoreError, ValueError) as exc:
+        index = {'runs_index': None, 'index_error': str(exc)}
 
     return {
         "status": "ok",
@@ -573,10 +708,11 @@ def init_project_run(
         "run_meta": meta,
         "parent_checkpoint_rel": parent_ckpt_used,
         "project_bound": True,
+        "task_id": lineage["task_id"] if lineage else None,
         **identity_fields(snap),
         "required_actions": compute_required_actions(snap["spec"]),
         **_regional_scope(snap['spec']),
-        "runs_index": str(index_path),
+        **index,
     }
 
 
@@ -604,8 +740,24 @@ def prepare_continuation_run(
         raise ProjectError("continuation_unsupported", "In-place continuation currently supports schema_version 2 solves only")
     if not raw_spec.get("solution"):
         raise ProjectError("continuation_unsupported", "Source run has no solution schedule to continue")
-    final_cas = src_run / "solve" / "final" / "final.cas.h5"
-    final_dat = src_run / "solve" / "final" / "final.dat.h5"
+    src_store.require_task_not_stopped(integrity)
+    src_store.require_external_clear()
+    if src_store.has_unresolved_transactions() or (src_store.get_recovery_state() or {}).get("halted"):
+        raise ProjectError("unresolved_or_halted", "Source run is interrupted or halted")
+    job = src_store.get_kv("solve_job")
+    controlled = bool(job or src_store.list_transactions())
+    if controlled:
+        from omp_platform.post.solve_evidence import verified_solution
+
+        if job and job["state"] != "completed":
+            raise ProjectError("unfinished_source_job", "Source job is not complete")
+        verify_live_project(src_store, integrity)
+        try:
+            receipt, _ = verified_solution(src_store, verify_fields=True)
+        except (OSError, KeyError, TypeError, ValueError) as exc:
+            raise ProjectError("invalid_final_checkpoint", str(exc)) from exc
+    final_cas = resolve_confined_path(src_run / "solve" / "final" / "final.cas.h5", [src_run])
+    final_dat = resolve_confined_path(src_run / "solve" / "final" / "final.dat.h5", [src_run])
     if not final_cas.is_file() or not final_dat.is_file():
         raise ProjectError("missing_final_checkpoint", "Source run requires both solve/final/final.cas.h5 and final.dat.h5")
 
@@ -622,6 +774,8 @@ def prepare_continuation_run(
     # Preserve original case/data basenames so CFF settings/Case File matches case.name in validate_pair().
     cas_entry = register_input_file(proj_dir, final_cas, category="geometry", target_name=final_cas.name)
     dat_entry = register_input_file(proj_dir, final_dat, category="geometry", target_name=final_dat.name)
+    if controlled and (receipt["cas_sha256"] != cas_entry["sha256"] or receipt["dat_sha256"] != dat_entry["sha256"]):
+        raise ProjectError("invalid_final_checkpoint", "Source pair changed during continuation")
 
     from copy import deepcopy
     cont_spec = deepcopy(raw_spec)
@@ -649,11 +803,9 @@ def prepare_continuation_run(
     (proj_dir / "project.json").write_text(json.dumps(cont_spec, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
 
     note = decision or f"Continue {src_run.name} for +{extra_iterations} iterations"
-    created = init_project_run(proj_dir, decision=note, run_id=f"continue-{tag.lower()}")
+    created = init_project_run(proj_dir, decision=note, run_id=f"continue-{tag.lower()}",
+                               task_parent=src_run, relationship="continuation")
     cont_run_dir = Path(created["run_dir"])
-    cont_store = RunStore(cont_run_dir)
-    actions = created["required_actions"]
-    proposal = cont_store.propose_grant(scope="write-approved", allow_actions=actions, proposed_by="cli:continue")
     from omp_platform.jobs.supervision import host_budget_advisory
     advisory = host_budget_advisory(
         cont_run_dir,
@@ -663,48 +815,21 @@ def prepare_continuation_run(
     return {
         "status": "ok",
         "source_run_dir": str(src_run),
+        "checkpoint_origin": "cfd_transaction" if controlled else "external_files",
         "continuation_project_dir": str(proj_dir),
         "run_dir": str(cont_run_dir),
         "extra_iterations": extra_iterations,
-        "required_actions": actions,
+        "required_actions": created["required_actions"],
         **identity_fields(created),
-        "grant_proposal": proposal,
-        "approval_command": proposal["approval_command"] + " --require-tty",
         "host_budget_advisory": advisory,
     }
 
 
 def rebuild_runs_index(project_dir: str | Path) -> Path:
     """Rebuild the read-only `runs/INDEX.md` projection from each run's SQLite `state.db`."""
-    proj = Path(project_dir).resolve()
-    runs_root = proj / "runs"
-    runs_root.mkdir(parents=True, exist_ok=True)
+    from omp_platform.store.projections import _publish_index
 
-    rows: list[dict[str, Any]] = []
-    for child in sorted(runs_root.iterdir()):
-        if not child.is_dir():
-            continue
-        db_file = child / ".evidence" / "state.db"
-        if not db_file.is_file():
-            continue
-        meta = RunStore(child).get_run_meta()
-        rows.append(meta)
-
-    lines = [
-        "# Runs Index (Read-Only Projection)",
-        "",
-        "| run_id | parent_run_id | status | phase | decision | created_utc |",
-        "| --- | --- | --- | --- | --- | --- |",
-    ]
-    for r in rows:
-        parent = r.get("parent_run_id") or "-"
-        decision = str(r.get("decision", "")).replace("|", "\\|")
-        lines.append(
-            f"| `{r['run_id']}` | `{parent}` | `{r['status']}` | `{r['phase']}` | {decision} | `{r['created_utc']}` |"
-        )
-    if not rows:
-        lines.append("| _(none)_ | - | - | - | - | - |")
-
-    index_path = runs_root / "INDEX.md"
-    _atomic_write_text(index_path, "\n".join(lines) + "\n")
+    index_path = _publish_index(Path(project_dir).resolve())
+    if index_path is None:
+        raise ProjectError("projection_basis_changed", "Run index changed during rebuild")
     return index_path

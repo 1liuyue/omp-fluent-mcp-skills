@@ -77,6 +77,16 @@ def scalar_metrics(fluxes, measurements, *, ports=None, required=None, condition
     return out
 
 
+class StatisticsUnverified(ValueError):
+    """Keep the legacy error code and the independently recomputed window diagnosis."""
+
+    def __init__(self, stats, recorded):
+        super().__init__('transient_statistics_unverified')
+        recorded = recorded or {}
+        self.observation = dict(stats, recorded_verdict=recorded.get('verdict'),
+                                record_mismatch=any(k in recorded and recorded[k] != v for k, v in stats.items()))
+
+
 def replay_statistics(spec, cfg, stage):
     """Rebuild statistics from native reports rather than trusting cached scalar summaries."""
     from .transient import check_cfl_budget, compute_time_series_stats
@@ -114,7 +124,7 @@ def replay_statistics(spec, cfg, stage):
     stats = window.evaluate()
     complete = MECHANICAL_MAX_VERDICT.value
     if stats["verdict"] != complete or (stage.get("stats_window") or {}).get("verdict") != complete:
-        raise ValueError("transient_statistics_unverified")
+        raise StatisticsUnverified(stats, stage.get("stats_window"))
     if tm.get("max_cfl") is not None:
         cfl = check_cfl_budget(dt_s=dt, velocity_m_s=tm["characteristic_velocity_m_s"],
                                min_cell_size_m=tm["min_cell_size_m"], max_cfl=tm["max_cfl"])

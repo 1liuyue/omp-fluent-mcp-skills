@@ -2,16 +2,16 @@
 
 [← 上一个：fluent-sim-flow](fluent-sim-flow.md) · [返回 Skills 技能中心](README.md) · [下一个：journal-figure →](journal-figure.md)
 
-`fluent-data-offline` 是专为**不装 Fluent、不消耗实时许可**的场景设计的纯只读审计技能。无论你是想复核外包/供应商交来的 `.cas.h5`/`.dat.h5`，还是在出差笔记本上离线检查历史算例，都可以放心地把文件交给它。
+`fluent-data-offline` 默认只读、无需 Fluent 许可。适合查原始文件、旧 Run 的停止与验收依据、历史签核和记忆取舍。只核对记忆历史时用 `memory_query(mode="history", run_dir=...)`，不为获取建议切层。方法问题按需查[工程记忆](../memory/how-to-use-memory.md)。
 
-有计算记录时，AI 按每个目录分别只读查询 L4 的守恒与加权规则。只有原始文件时，AI 按问题检索[工程记忆](../memory/how-to-use-memory.md)，保留缺失证据的标记。
+明确要求**登记**外部文件是单独的写入请求：用 `omp-fluent ingest-run <新Run> --cas <Case>`，可加 `--dat <Data>`、`--trn <日志>`。核对导入来源，不把文件登记当作受控求解。只要求审查时不导入。
 
 ---
 
 ## 一、核心能力与安全承诺
 
-- **绝对只读、零许可**：严禁调用 `connect`、`cfd_transaction` 或 `solve_control`，绝不启动 Fluent，也不改动任何源文件（全程校验 SHA-256）。
-- **四大硬核离线能力**：
+- **离线审查**：不启动 Fluent，不改动源文件。完整复核用 `case_inspect(verify_hashes=True, run_dir=...)`，快速状态不重验大文件。
+- **离线能力**：
   1. **运行台账与血缘巡检**：核对历史 Run 目录各阶段产物、DAG 血缘关系与终解文件实时 SHA-256。
   2. **几何与网格离线体检**：排查 STEP 文件非 ASCII 命名隐患；读取 HDF5 网格原始包围盒（单位未确认一律标为 `coord_unit=unknown`，绝不瞎猜）。
   3. **HDF5 / CFF 与 Windows 日志防坑读取**：内置专用解析器规避常见坑——强制合并多片面场（绝不只读单片）、用专用 `h5py` 读取二维组分 `SV_Y`（绕开 VTK 错位 Bug）、流式解析 Windows GBK 编码 `.trn` 日志、孤立单元质心诚实返回 `NaN`（绝不填 `0`）。

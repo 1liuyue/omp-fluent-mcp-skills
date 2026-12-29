@@ -25,18 +25,18 @@ def _pseudo_time_node(formulation):
     return active[0]
 
 
-def _set_courant(sol, params):
+def _set_courant(sol, params, guard):
     """Use the active solver's control after the pseudo-time mode has been selected."""
     if params.get('coupling') == 'Coupled':
         group = sol.controls.p_v_controls
         if not group.is_active() or 'flow_courant_number' not in group.get_state():
             raise ValueError('inactive_coupled_flow_courant_number')
-        _setting(group.flow_courant_number, float(params['courant_number']), True, 'flow_courant_number')
+        _setting(group.flow_courant_number, float(params['courant_number']), guard, 'flow_courant_number')
     else:
-        _setting(sol.controls.courant_number, float(params['courant_number']), True, 'courant_number')
+        _setting(sol.controls.courant_number, float(params['courant_number']), guard, 'courant_number')
 
 
-def _coupled_amg(sol, target, *, write):
+def _coupled_amg(sol, target, *, guard):
     """Tighten the inner linear solve without changing the outer residual criteria."""
     mg = sol.controls.advanced.multi_grid.mg_controls
     state = mg.get_state()
@@ -44,13 +44,13 @@ def _coupled_amg(sol, target, *, write):
     if len(names) != 1:
         raise ValueError(f'unavailable_coupled_amg_termination:{sorted(state)}')
     key, = names
-    if write and target > state[key]['termination_criteria']:
+    if guard is not None and target > state[key]['termination_criteria']:
         raise ValueError('cannot_loosen_coupled_amg_termination')
-    value = _setting(mg[key].termination_criteria, target, write, 'coupled_amg_termination')
+    value = _setting(mg[key].termination_criteria, target, guard, 'coupled_amg_termination')
     return dict(equation=key, value=value)
 
 
-def numerics(session, params):
+def numerics(session, params, *, guard):
     sol = session.settings.solution
     basis = None
     if 'residual_scaling' in params:
@@ -59,36 +59,36 @@ def numerics(session, params):
         # However, an imported case with convergence checks disabled ('none') may enable 'absolute'.
         opts = sol.monitor.residual.options
         if opts.criterion_type.get_state() == 'none':
-            _setting(opts.criterion_type, 'absolute', True, 'residual criterion')
+            _setting(opts.criterion_type, 'absolute', guard, 'residual criterion')
         verify_residual_basis(opts.get_state(), basis)
     if 'coupling' in params:
-        _setting(sol.methods.p_v_coupling.flow_scheme, params['coupling'], True, 'coupling')
+        _setting(sol.methods.p_v_coupling.flow_scheme, params['coupling'], guard, 'coupling')
     if 'flux_type' in params:
         ft_parent = sol.methods.flux_type.dbns_cases
         ft_node = getattr(ft_parent, 'flux_type', ft_parent)
-        _choice(ft_node, params['flux_type'], True, 'flux_type')
+        _choice(ft_node, params['flux_type'], guard, 'flux_type')
     if 'pseudo_time_method' in params:
         ptm = _pseudo_time_node(sol.methods.pseudo_time_method.formulation)
-        _choice(ptm, params['pseudo_time_method'], True, 'pseudo_time_method')
+        _choice(ptm, params['pseudo_time_method'], guard, 'pseudo_time_method')
     if 'courant_number' in params:
-        _set_courant(sol, params)
+        _set_courant(sol, params, guard)
     if 'coupled_amg_termination' in params:
-        _coupled_amg(sol, params['coupled_amg_termination'], write=True)
-    _apply_residual_criteria(sol, params['residual_criteria'])
+        _coupled_amg(sol, params['coupled_amg_termination'], guard=guard)
+    _apply_residual_criteria(sol, params['residual_criteria'], guard)
     controls = read_controls(session, basis)
     if 'coupled_amg_termination' in params:
-        controls['coupled_amg_termination'] = _coupled_amg(sol, params['coupled_amg_termination'], write=False)
+        controls['coupled_amg_termination'] = _coupled_amg(sol, params['coupled_amg_termination'], guard=None)
     if 'flux_type' in params:
-        controls['flux_type'] = _choice(ft_node, params['flux_type'], False, 'flux_type')
+        controls['flux_type'] = _choice(ft_node, params['flux_type'], None, 'flux_type')
     return controls
 
 
-def _apply_residual_criteria(sol, criteria):
+def _apply_residual_criteria(sol, criteria, guard):
     for name, criterion in criteria.items():
         eq = sol.monitor.residual.equations[name]
-        _setting(eq.monitor, True, True, f'{name}.monitor')
-        _setting(eq.check_convergence, True, True, f'{name}.check_convergence')
-        _setting(eq.absolute_criteria, criterion, True, name)
+        _setting(eq.monitor, True, guard, f'{name}.monitor')
+        _setting(eq.check_convergence, True, guard, f'{name}.check_convergence')
+        _setting(eq.absolute_criteria, criterion, guard, name)
 
 
 def verify_residual_basis(options, expected):
@@ -141,10 +141,10 @@ def verify_settings(session, settings, methods, phase, *, params=None, final=Fal
     observed = read_controls(session, settings.get('residual_basis'))
     if 'coupled_amg_termination' in methods:
         observed['coupled_amg_termination'] = _coupled_amg(
-            session.settings.solution, methods['coupled_amg_termination']['value'], write=False)
+            session.settings.solution, methods['coupled_amg_termination']['value'], guard=None)
     if 'flux_type' in methods:
         group = session.settings.solution.methods.flux_type.dbns_cases
-        observed['flux_type'] = _choice(getattr(group, 'flux_type', group), methods['flux_type'], False, 'flux_type')
+        observed['flux_type'] = _choice(getattr(group, 'flux_type', group), methods['flux_type'], None, 'flux_type')
     if 'residual_basis' in settings:
         verify_residual_criteria(observed['residual_criteria'], settings['residual_criteria'])
     species = settings.get('material', {}).get('species')
@@ -231,7 +231,7 @@ _BC_UPDATE_NODES: dict[tuple[str, str], tuple[str, str]] = {
 }
 
 
-def apply_boundary_updates(session, boundary_updates: dict, *, write: bool = True, settings: dict | None = None) -> list[dict]:
+def apply_boundary_updates(session, boundary_updates: dict, *, guard, settings: dict | None = None) -> list[dict]:
     """Apply allowlisted scalar/expression boundary updates and return exact before/after receipts."""
     setup = session.settings.setup
     transitions: list[dict] = []
@@ -248,7 +248,7 @@ def apply_boundary_updates(session, boundary_updates: dict, *, write: bool = Tru
             section, attr = mapping
             node = getattr(getattr(bc, section), attr).value
             before = node.get_state()
-            after = apply_scalar_or_expression(node, boundary_value(upd, field), write=write, key=f'{zone}.{field}')
+            after = apply_scalar_or_expression(node, boundary_value(upd, field), guard=guard, key=f'{zone}.{field}')
             transitions.append(
                 {
                     'transition': 'bc_expression_update' if isinstance(upd[field], str) else 'bc_scalar_update',
@@ -266,7 +266,7 @@ def apply_boundary_updates(session, boundary_updates: dict, *, write: bool = Tru
     return transitions
 
 
-def apply_restart_transitions(session, settings: dict, methods: dict | None = None) -> list[dict]:
+def apply_restart_transitions(session, settings: dict, methods: dict | None = None, *, guard) -> list[dict]:
     """Apply explicitly allowlisted case_data restart transitions before read-only verify_setup."""
     allowed = set(settings.get('allowed_transitions') or ())
     if not allowed:
@@ -282,13 +282,14 @@ def apply_restart_transitions(session, settings: dict, methods: dict | None = No
         if before != target:
             if before != 'steady' or not target.startswith('unsteady-'):
                 raise ValueError(f'invalid_steady_to_transient_transition:{before}->{target}')
+            guard()
             setup.general.solver.time.set_state(target)
             after = setup.general.solver.time.get_state()
             _same('restart.time_mode', target, after)
             transitions.append({'transition': 'steady_to_transient', 'before': before, 'after': after})
     if 'bc_expression_update' in allowed:
         if settings.get('named_expressions'):
-            apply_named_expressions(session, settings['named_expressions'], write=True)
+            apply_named_expressions(session, settings['named_expressions'], guard=guard)
         updates: dict[str, dict] = {}
         for zone, cond in settings.get('conditions', {}).items():
             expr_fields = cond.get('expressions') or {}
@@ -301,15 +302,15 @@ def apply_restart_transitions(session, settings: dict, methods: dict | None = No
             if len(entry) > 1:
                 updates[zone] = entry
         if updates:
-            transitions.extend(apply_boundary_updates(session, updates, write=True, settings=None))
+            transitions.extend(apply_boundary_updates(session, updates, guard=guard))
     if methods is not None and transitions:
         methods.setdefault('restart_transitions', []).extend(transitions)
     return transitions
 
 
-def _retain_coupled_controls(sol, controls):
+def _retain_coupled_controls(sol, controls, guard):
     """Keep the audited pressure-based coupling through a time-mode change."""
-    _setting(sol.methods.p_v_coupling.flow_scheme, 'Coupled', True, 'coupling')
+    _setting(sol.methods.p_v_coupling.flow_scheme, 'Coupled', guard, 'coupling')
     relaxation = controls['relaxation']
     for group, keys in (('p_v_controls', ('flow_courant_number', 'explicit_pressure_under_relaxation',
                                          'explicit_momentum_under_relaxation')),
@@ -321,13 +322,14 @@ def _retain_coupled_controls(sol, controls):
         current = node.get_state()
         changes = {k: expected[k] for k in keys if k in expected and k in current and current[k] != expected[k]}
         if changes:
+            guard()
             node.set_state(changes)
             observed = node.get_state()
             for key, value in changes.items():
                 _same(group + '.' + key, value, observed.get(key))
 
 
-def apply_stage(session, params, *, settings=None, methods=None):
+def apply_stage(session, params, *, guard, settings=None, methods=None):
     sol = session.settings.solution
     stage_transitions: list[dict] = []
     if params.get('time_mode'):
@@ -339,14 +341,15 @@ def apply_stage(session, params, *, settings=None, methods=None):
         time_node = session.settings.setup.general.solver.time
         before = time_node.get_state()
         if before != target_fluent:
+            guard()
             time_node.set_state(target_fluent)
             after = time_node.get_state()
             _same('stage.time_mode', target_fluent, after)
             if before == 'steady' and target_mode == 'transient' and methods and methods.get('coupling') == 'Coupled':
-                _retain_coupled_controls(sol, methods['settings_audit'][-1]['controls'])
+                _retain_coupled_controls(sol, methods['settings_audit'][-1]['controls'], guard)
             # SP0 can reset equation thresholds when the time formulation changes.
             if settings is not None and 'residual_criteria' in settings:
-                _apply_residual_criteria(sol, settings['residual_criteria'])
+                _apply_residual_criteria(sol, settings['residual_criteria'], guard)
             stage_transitions.append(
                 {
                     'transition': 'steady_to_transient' if before == 'steady' and target_mode == 'transient' else 'time_mode_switch',
@@ -361,13 +364,14 @@ def apply_stage(session, params, *, settings=None, methods=None):
             elif target_mode == 'transient':
                 settings['physics'].setdefault('transient_formulation', 'second-order-implicit')
     if params.get('boundary_updates'):
-        stage_transitions.extend(apply_boundary_updates(session, params['boundary_updates'], write=True, settings=settings))
+        stage_transitions.extend(apply_boundary_updates(session, params['boundary_updates'], guard=guard, settings=settings))
     if methods is not None and stage_transitions:
         methods.setdefault('stage_transitions', []).extend(stage_transitions)
     for name, changes in _stage_relaxation(params).items():
         group = getattr(sol.controls, name)
         if not group.is_active() or not changes.keys() <= group.get_state().keys():
             raise ValueError('unavailable_stage_relaxation')
+        guard()
         group.set_state(changes)
         readback = group.get_state()
         for key, value in changes.items():
@@ -380,6 +384,7 @@ def apply_stage(session, params, *, settings=None, methods=None):
             if missing:
                 raise ValueError(f'unknown_{key}_keys:{missing}:available={sorted(current)}')
             if any(current.get(name) != value for name, value in values.items()):
+                guard()
                 group.set_state(values)
             observed = group.get_state()
             for name, value in values.items():
@@ -387,46 +392,67 @@ def apply_stage(session, params, *, settings=None, methods=None):
 
 
 @contextmanager
-def iteration_transcript(session, output: Path):
+def iteration_transcript(session, output: Path, *, guard):
     """Close the solver-owned file before reading the last row of a batch."""
     # Only the new iteration window, without connection details or launch banner.
     if output.exists():
         raise ValueError('Refusing to overwrite existing transcript')
+    guard()
     session.settings.file.start_transcript(file_name=str(output))
     try:
         yield
     finally:
+        guard.check_owner()
         session.settings.file.stop_transcript()
 
 
-def run_stage(session, params, output: Path, *, collect=True):
-    sol = session.settings.solution
-    with iteration_transcript(session, output):
+def dual_time_batch(calculation, dt, steps, max_iter, guard):
+    node = calculation.transient_controls.time_step_size
+    guard()
+    node.set_state(dt)
+    actual = node.get_state()
+    _same('time_step_size', dt, actual)
+    guard()
+    calculation.dual_time_iterate(time_step_count=steps, max_iter_per_step=max_iter)
+    return actual
+
+
+def run_stage(session, params, output: Path, *, guard, collect=True):
+    calc = session.settings.solution.run_calculation
+    with iteration_transcript(session, output, guard=guard):
         if params.get('time_step_s') is not None and params.get('num_time_steps') is not None:
-            sol.run_calculation.transient_controls.time_step_size.set_state(float(params['time_step_s']))
-            sol.run_calculation.dual_time_iterate(
-                time_step_count=int(params['num_time_steps']),
-                max_iter_per_step=int(params.get('max_iter_per_step', 20)),
-            )
+            dual_time_batch(calc, float(params['time_step_s']), int(params['num_time_steps']),
+                            int(params.get('max_iter_per_step', 20)), guard)
         else:
-            sol.run_calculation.iterate(iter_count=params['iterations'])
-        if not session.application_runtime.is_solution_data_available():
-            raise ValueError('Solver produced no solution data')
+            guard()
+            calc.iterate(iter_count=params['iterations'])
+    if session.application_runtime.is_solution_data_available() is not True:
+        raise ValueError('Solver produced no solution data')
     if collect:
         return stage_result(output, params['iterations'])
 
 
-def surface_fluxes(session, settings):
-    with surface_reports(session, settings) as sample:
+def surface_fluxes(session, settings, *, guard):
+    with surface_reports(session, settings, guard=guard) as sample:
         return sample()
 
 
+def report_values(reports, names):
+    values = {}
+    for row in reports.compute(report_defs=names):
+        for name, value in row.items():
+            if name in values:
+                raise ValueError('duplicate_surface_sample:' + name)
+            values[name] = value
+    return values
+
+
 @contextmanager
-def surface_reports(session, settings):
+def surface_reports(session, settings, *, guard):
     """Reuse native definitions inside one Saga segment. Remove before any case export."""
     if 'regional' in settings:
         from .regional_reports import regional_reports
-        with regional_reports(session, settings['regional']) as sample:
+        with regional_reports(session, settings['regional'], guard=guard) as sample:
             yield sample
         return
     reports = session.settings.solution.report_definitions
@@ -442,10 +468,11 @@ def surface_reports(session, settings):
                 key = f'omp_heat_{len(mapping)}'
                 if key in reports.flux.get_object_names():
                     raise ValueError(f'Existing report conflict: {key}')
+                guard()
                 report = reports.flux.create(key)
                 created.append((reports.flux, key))
-                _setting(report.report_type, 'flux-heattransfer', True, zone + '.report_type')
-                report.boundaries.set_state([zone])
+                _setting(report.report_type, 'flux-heattransfer', guard, zone + '.report_type')
+                _setting(report.boundaries, [zone], guard, zone + '.boundaries')
                 mapping[key] = (zone, 'heat_rate_w', None)
             if bc['kind'] == 'wall':
                 continue
@@ -460,24 +487,25 @@ def surface_reports(session, settings):
                 key = f'omp_surface_{len(mapping)}'
                 if key in reports.surface.get_object_names():
                     raise ValueError(f'Existing report conflict: {key}')
+                guard()
                 report = reports.surface.create(key)
                 created.append((reports.surface, key))
-                report.report_type.set_state('surface-massavg' if field else 'surface-massflowrate')
+                kind = 'surface-massavg' if field else 'surface-massflowrate'
+                _setting(report.report_type, kind, guard, zone + '.report_type')
                 if field:
-                    report.field.set_state(field)
-                report.surface_names.set_state([zone])
+                    _setting(report.field, field, guard, zone + '.field')
+                _setting(report.surface_names, [zone], guard, zone + '.surface_names')
                 mapping[key] = (zone, label, field)
         names = list(mapping)
 
         def sample():
-            values = {}
-            for row in reports.compute(report_defs=names):
-                values.update(row)
+            values = report_values(reports, names)
             result = {}
             for key, (zone, label, field) in mapping.items():
-                if key not in values or not len(values[key]) or values[key][0] is None:
+                raw = values.get(key)
+                if not isinstance(raw, (list, tuple)) or not raw or type(raw[0]) not in (float, int):
                     raise LookupError('missing_surface_sample')
-                value = float(values[key][0])
+                value = float(raw[0])
                 if label in ('mass_flow_kg_s', 'heat_rate_w'):
                     value *= scale
                 if not math.isfinite(value):
@@ -492,4 +520,5 @@ def surface_reports(session, settings):
         yield sample
     finally:
         for group, key in reversed(created):
+            guard.check_owner()
             del group[key]

@@ -13,16 +13,23 @@ from .step_audit import audit_step_file
 from ..meshing.binding import (
     audit_mesh_receipt, bind_step_features, cad_selectors, check_binding, native_quality_readings,
 )
+from ..meshing.execution import mesh_cores
 from ..meshing.routing import GMSH, frozen_step, step_compatibility
-from ..post.internal_reference import committed
 from ..project.manager import ProjectError, verify_live_project
 from ..security import PathSecurityError, resolve_confined_path
 from ..spec_identity import canonical_digest
 from ..store import RunStoreError
-from ..tx import compile_transaction_plan, compute_preview_sha256
+from ..tx import compute_preview_sha256
 from ..tx.case_spec_ir import is_finite_number, scan_non_finite
 from ..tx.spec_compiler import _unique_fields
 from ..verdicts import MECHANICAL_MAX_VERDICT, Verdict
+
+
+def committed(path: Path, expected_sha256: str):
+    raw = path.read_bytes()
+    if hashlib.sha256(raw).hexdigest() != expected_sha256:
+        raise ValueError("reference_commitment_mismatch")
+    return json.loads(raw, object_pairs_hook=_unique_fields)
 
 
 def _reason(error):
@@ -44,6 +51,7 @@ def _reason(error):
         "native_mesh_check_mismatch", "mesh_topology_corrupt", "cell_budget_exceeded", "unbound_mesh_transaction",
         "controlled_poly_volume_required", "first_layer_not_verified", "gmsh_prism_conversion_unverified",
         "invalid_mesh_readback", "mesh_boundary_mismatch", "gmsh_sizing_unverified",
+        "incomplete_mesh_publication",
         "native_quality_mismatch", "invalid_native_quality_ranges", "inconsistent_quality_ranges",
         "missing_native_quality", "mesh_binding_not_registered", "mesh_binding_readback_mismatch",
     }:
@@ -203,19 +211,32 @@ def _history(store, anchor, source, cad):
     request = json.loads(row["request_json"], object_pairs_hook=_unique_fields)
     receipt = json.loads(row["readback_json"], object_pairs_hook=_unique_fields)
     host = receipt["host"]
-    plan = compile_transaction_plan(spec, {"build_mesh": True}, registered_source=str(source))
-    params = plan.ops[0].params
-    params["cad"] = cad
-    expected = dict(patch=plan.normalized_patch, compiled_ops=[plan.ops[0].to_dict()],
-                    boundary_areas=plan.boundary_areas, expected_readback=plan.expected_readback,
-                    context=dict(host=host), backend="pyfluent-" + host["product_version"],
+    if (not isinstance(host, dict) or host.keys() != {"product_version", "build_id", "pyfluent_version", "profile_sha256"}
+            or any(not isinstance(value, str) or value.strip() in ("", "unknown") for value in host.values())
+            or not re.fullmatch("[a-f0-9]{64}", host["profile_sha256"])):
+        raise ValueError("unbound_mesh_transaction")
+
+    # Replay the stored protocol, not today's compiler or today's machine. Both
+    # versions record the same single STEP operation; only v2 binds a session.
+    context = dict(host=host)
+    if "preview_version" in request["context"]:
+        cores = mesh_cores(spec)
+        if (not receipt.get("attempt_id") or type(receipt["signature"].get("cores")) is not int
+                or receipt["signature"]["cores"] != cores):
+            raise ValueError("unbound_mesh_transaction")
+        context.update(preview_version=2, inputs_sha256=anchor["input_manifest_sha256"],
+                       required_actions=["mesh", "qualify"],
+                       session=dict(mode="meshing", dimension=3, cores=cores))
+    params = dict(recipe=spec["mesh"], source_path=str(source), sha256=spec["source"]["sha256"], cad=cad,
+                  zones={r: b["zone"] for r, b in spec["bindings"].items()},
+                  kinds={r: b["kind"] for r, b in spec["boundaries"].items()}, region=next(iter(spec["regions"])))
+    expected = dict(patch={"build_mesh": True}, compiled_ops=[dict(op_type="build_mesh", order=0, params=params)],
+                    boundary_areas={}, expected_readback=dict(input_sha256=params["sha256"]),
+                    context=context, backend="pyfluent-" + host["product_version"],
                     snapshot_sha256=anchor["snapshot_file_sha256"])
-    preview = dict(expected, layer="mesh", run_id=store.run_dir.name, spec_sha256=anchor["spec_sha256"])
+    preview = dict(request, layer="mesh", run_id=store.run_dir.name, spec_sha256=anchor["spec_sha256"])
     if (canonical_digest(request) != canonical_digest(expected)
             or row["preview_sha256"] != compute_preview_sha256(preview)
-            or any(not isinstance(host[k], str) or host[k] in ("", "unknown")
-                   for k in ("product_version", "build_id", "pyfluent_version"))
-            or not re.fullmatch("[a-f0-9]{64}", host["profile_sha256"])
             or receipt["signature"]["profile_sha256"] != host["profile_sha256"]
             or receipt["mesh_sha256"] != audit["mesh_sha256"] or scan_non_finite(receipt)):
         raise ValueError("unbound_mesh_transaction")

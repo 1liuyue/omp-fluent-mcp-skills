@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import json
+import os
 import subprocess
 import sys
 import tempfile
@@ -27,39 +28,39 @@ class TestPhase2CliAndMemory(unittest.TestCase):
         hits_dead = [item["id"] for item in mem.recall_pitfalls(error_text="Missing or extraneous adjacency origin- zoneType 40", top_k=3)]
         self.assertIn("omp-public/pitfalls/PF-SP0-FTM-DEAD-ZONES-AND-UNITS", hits_dead)
 
-    def test_cli_grant_propose_and_solve_submit_blocked_without_approval(self) -> None:
+    def test_cli_stop_task_blocks_solve_submit(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp).resolve()
             proj = prepare_case_project(root, "01-mixing-elbow")
             created = init_project_run(proj, decision="Phase 2 CLI test", run_id="cli-test-01")
             run_dir = Path(created["run_dir"])
 
-            # 1. omp-fluent grant propose
+            env = {**os.environ, "OMP_FLUENT_ALLOWED_ROOTS": str(root)}
+            # 1. Emergency stop via omp-fluent stop-task
             p1 = subprocess.run(
-                [sys.executable, "-m", "omp_fluent_mcp.cli", "grant", "propose", str(run_dir)],
+                [sys.executable, "-m", "omp_fluent_mcp.cli", "stop-task", str(run_dir), "--scope", "task", "--reason", "cli_test_stop"],
                 cwd=REPO,
+                env=env,
                 capture_output=True,
                 text=True,
                 check=False,
             )
             self.assertEqual(p1.returncode, 0, p1.stderr)
-            prop = json.loads(p1.stdout)
-            self.assertEqual(prop["status"], "pending-human")
-            self.assertIn("solve", prop["required_actions"])
-            self.assertIn("--require-tty", prop["approval_command_tty"])
-            self.assertIn("host_budget_advisory", prop)
+            stopped = json.loads(p1.stdout)
+            self.assertEqual(stopped["status"], "revoked")
 
-            # 2. omp-fluent solve submit BEFORE grant approval must be denied
+            # 2. omp-fluent solve submit AFTER stop-task must be denied
             p2 = subprocess.run(
                 [sys.executable, "-m", "omp_fluent_mcp.cli", "solve", "submit", str(run_dir), "--backend", "fake"],
                 cwd=REPO,
+                env=env,
                 capture_output=True,
                 text=True,
                 check=False,
             )
             self.assertNotEqual(p2.returncode, 0)
-            denied = json.loads(p2.stdout)
-            self.assertEqual(denied["error_code"], "permission_denied")
+            denied = json.loads(p2.stdout or p2.stderr)
+            self.assertIn(denied.get("error_code"), {"task_stopped", "permission_denied", "RunStoreError"})
 
     def test_full_official_demo_recipes_validate_offline(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:

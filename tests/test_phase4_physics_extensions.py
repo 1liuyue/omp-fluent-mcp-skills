@@ -99,7 +99,8 @@ class TestPhase4PhysicsExtensions(unittest.TestCase):
                     )
                 ),
             )
-            run_stage(session, norm["solution"]["stages"][0], trn, collect=False)
+            from tests.test_b5_stages import RecordingControl
+            run_stage(session, norm["solution"]["stages"][0], trn, guard=RecordingControl(), collect=False)
         self.assertEqual(dt_node.get_state(), 0.005)
         self.assertEqual(calls, [{"time_step_count": 40, "max_iter_per_step": 15}])
 

@@ -7,35 +7,30 @@ import os
 import shutil
 import threading
 import time
-from contextlib import contextmanager
+from contextlib import ExitStack, contextmanager, nullcontext
 from pathlib import Path
+from tempfile import TemporaryDirectory
 from typing import Any, Callable, Iterator
 
 import numpy as np
 
 from omp_platform.jobs import BatchSubprocessRunner, JobExecutionError
-from omp_platform.security import PathSecurityError, atomic_write_text, resolve_confined_path
+from omp_platform.security import PathSecurityError, atomic_copy_file, atomic_write_text, resolve_confined_path
 from omp_platform.store import RunStore, sha256_file
-from omp_platform.utils import utc_now_iso as _utc_now
-from omp_platform.verdicts import MECHANICAL_MAX_VERDICT, Verdict
+from omp_platform.verdicts import Verdict
 
 from .audit import audit_figure_manifest, check_image_content
-from .renderer import build_paraview_batch_script
+from .publication import DIRECTORY, MANIFEST, _prior_entries, diagnostic_grant, rendered, stage_entry, stage_manifest
+from .renderer import _FIGURE_ID_RE, build_paraview_batch_script
 
 
 _INPROC_MANIFEST_LOCK = threading.RLock()
 
 
 @contextmanager
-def _manifest_write_lock(run_root: Path, manifest_path: Path, *, timeout_s: float = 10.0) -> Iterator[None]:
-    """Serialize read-modify-write updates to figure_manifest.json across threads and processes."""
+def _manifest_write_lock(manifest_path: Path, *, timeout_s: float = 10.0) -> Iterator[None]:
+    """Standalone exports do not have state.db or a Run publication lock."""
     with _INPROC_MANIFEST_LOCK:
-        store = RunStore(run_root)
-        if store.db_path.is_file():
-            with store._connect(write=True):
-                yield
-            return
-
         manifest_path.parent.mkdir(parents=True, exist_ok=True)
         lock_path = manifest_path.parent / ".figure_manifest.lock"
         deadline = time.monotonic() + timeout_s
@@ -91,29 +86,88 @@ def execute_render_worker(
     roi_box: tuple[int, int, int, int] | None = None,
     uniform_field_expected: bool = False,
 ) -> dict[str, Any]:
-    """Execute or finalize a rendered figure, enforce deterministic QC, update manifest, and register in state.db."""
-    run_root = Path(run_dir).resolve()
-    fig_dir = run_root / "result" / "figures"
-    manifest_path = fig_dir / "figure_manifest.json"
-    recipe_path = resolve_confined_path(fig_dir / f"{figure_id}.recipe.json", [fig_dir], must_exist=False)
-
+    """Render an offline diagnostic, never promote caller-supplied bytes into a controlled solution."""
+    if not _FIGURE_ID_RE.fullmatch(figure_id) or '..' in figure_id:
+        raise ValueError('invalid_figure_id')
+    store = RunStore(run_dir)
+    grant = diagnostic_grant(store)
+    managed = store.db_path.is_file()
+    manifest = resolve_confined_path(store.run_dir / MANIFEST, [store.run_dir])
+    recipe_path = resolve_confined_path(manifest.parent / f'{figure_id}.recipe.json', [store.run_dir])
     if not recipe_path.is_file():
-        return {
-            "status": "error",
-            "verdict": Verdict.UNKNOWN.value,
-            "reason": "recipe_not_found",
-            "figure_id": figure_id,
-        }
+        return dict(status='error', verdict=Verdict.UNKNOWN.value, reason='recipe_not_found', figure_id=figure_id)
 
-    recipe = json.loads(recipe_path.read_text(encoding="utf-8"))
-    single_dir = fig_dir / "single"
-    single_dir.mkdir(parents=True, exist_ok=True)
-    target_png = resolve_confined_path(single_dir / f"{figure_id}.png", [fig_dir], must_exist=False)
+    def version():
+        previous = _prior_entries(store)
+        selected = next((row for row in previous[0] if row['figure_id'] == figure_id), None)
+        if (not selected or selected['recipe_rel_path'] != recipe_path.name
+                or sha256_file(recipe_path) != selected['recipe_sha256']):
+            raise ValueError('figure_recipe_mismatch')
+        return selected, previous
 
+    def begin():
+        from ..store._publication import Publication
+        return Publication(store, 'figures', 'render_worker', grant_id=grant, dependencies={'diagnostic': True})
+
+    with ExitStack() as stack:
+        with _INPROC_MANIFEST_LOCK:
+            pub = stack.enter_context(begin()) if managed else None
+            original, before = version()
+            recipe = json.loads(recipe_path.read_bytes())
+        if recipe.get('figure_id') != figure_id or recipe.get('run_id', store.run_dir.name) != store.run_dir.name:
+            raise ValueError('figure_recipe_mismatch')
+        # Only unowned diagnostic requests may merge disjoint IDs at completion.
+        # An authorized subprocess pins its interval and previous publication before launch.
+        stage = pub.stage if pub else Path(stack.enter_context(TemporaryDirectory()))
+        directory = stage / DIRECTORY
+        target = directory / 'single' / f'{figure_id}.png'
+        target.parent.mkdir(parents=True, exist_ok=True)
+        case_sha = None
+        if image_path is None and render_callable is None and case_path is not None:
+            if managed:
+                case_path = resolve_confined_path(case_path, [store.run_dir], must_exist=True)
+            case_sha = sha256_file(Path(case_path))
+        outcome = _draw(figure_id, recipe, directory, target, case_path, pvpython, image_path, render_callable,
+                        timeout_s, roi_box, uniform_field_expected, manifest.parent)
+        if 'status' in outcome:
+            return outcome
+
+        if case_sha and sha256_file(Path(case_path)) != case_sha:
+            raise ValueError('figure_basis_changed')
+        pinned_grant = bool(grant and grant != 'autonomous')
+        lock = (_manifest_write_lock(manifest) if not managed else
+                _INPROC_MANIFEST_LOCK if not pinned_grant else nullcontext())
+        with lock:
+            selected, current = version()
+            if managed != store.db_path.is_file() or selected != original:
+                raise ValueError('figure_basis_changed')
+            if managed and not pinned_grant and before[0] != current[0]:
+                if diagnostic_grant(store) != grant:
+                    raise ValueError('execution_interval_changed')
+                pub = stack.enter_context(begin())
+                selected, current = version()
+                if selected != original:
+                    raise ValueError('figure_basis_changed')
+            recipe = json.loads(recipe_path.read_bytes())
+            recipe['diagnostic_source'] = 'supplied_image' if image_path is not None else 'callback'
+            if case_sha:
+                recipe['diagnostic_source'] = dict(kind='paraview', case_sha256=case_sha)
+            entry = stage_entry(store, pub, recipe, producer='figure_render', png=outcome['png'], qc=outcome['qc'])
+            stage_manifest(store, pub, [entry], previous=current)
+            artifacts = pub.commit() if pub else []
+            result = rendered(store, entry, recipe, outcome['qc'])
+            result.update(artifacts=artifacts, job=outcome['job'], delivery_eligible=False,
+                          manifest_audit=audit_figure_manifest(manifest))
+            return result
+
+
+def _draw(figure_id, recipe, fig_dir, target_png, case_path, pvpython, image_path, render_callable,
+          timeout_s, roi_box, uniform_field_expected, original_dir):
     job_record: dict[str, Any] | None = None
     if image_path is not None:
         try:
-            target_png = resolve_confined_path(Path(image_path), [fig_dir], must_exist=True)
+            supplied = resolve_confined_path(Path(image_path), [original_dir], must_exist=True)
+            atomic_copy_file(supplied, target_png)
         except (PathSecurityError, FileNotFoundError) as exc:
             return {
                 "status": "error",
@@ -196,7 +250,8 @@ def execute_render_worker(
             "figure_id": figure_id,
         }
 
-    # Deterministic pixel QC before promoting to figure_manifest.json
+    # Inspect only the private output, including when a subprocess produced it.
+    target_png = resolve_confined_path(target_png, [fig_dir], must_exist=True)
     rgb = _load_rgb_array(target_png)
     if rgb is None:
         qc_res: dict[str, Any] = {
@@ -215,94 +270,11 @@ def execute_render_worker(
                 "verdict": Verdict.FAIL.value,
                 "reason": qc_res["reason"],
                 "figure_id": figure_id,
-                "image_path": str(target_png),
                 "qc": qc_res,
                 "job": job_record,
             }
 
-    image_sha = sha256_file(target_png)
-    pdf = target_png.with_suffix('.pdf')
-    has_pdf = 'solution_sha256' in recipe and pdf.is_file()
-    svg = target_png.with_suffix('.svg')
-    has_svg = 'svg' in recipe.get('print_qc', {}).get('formats', []) and svg.is_file()
-    rel_img = target_png.relative_to(fig_dir).as_posix()
-    recipe_sha = sha256_file(recipe_path)
-
-    with _manifest_write_lock(run_root, manifest_path):
-        if manifest_path.is_file():
-            manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
-        else:
-            manifest = {"schema_version": 1, "figures": []}
-
-        existing = next((f for f in manifest.get("figures", []) if f.get("figure_id") == figure_id), None)
-        updated_entry = dict(existing) if isinstance(existing, dict) else {"figure_id": figure_id}
-        if 'print_qc' in recipe:
-            updated_entry = {k: recipe[k] for k in ('template', 'source_field', 'unit', 'data_sha256',
-                                                    'shared_colorbar_range', 'preset', 'field_display') if k in recipe}
-            updated_entry['renderer'] = recipe['resolved_backend']
-        updated_entry.update(
-            {
-                "figure_id": figure_id,
-                "recipe_rel_path": recipe_path.name,
-                "recipe_sha256": recipe_sha,
-                "image_rel_path": rel_img,
-                "image_sha256": image_sha,
-                "qc_verdict": qc_res["verdict"],
-                "rendered_utc": _utc_now(),
-            }
-        )
-        if has_pdf:
-            updated_entry.update(pdf_rel_path=pdf.relative_to(fig_dir).as_posix(), pdf_sha256=sha256_file(pdf),
-                                 solution_sha256=recipe['solution_sha256'], case_sha256=recipe['case_sha256'])
-        if has_svg:
-            updated_entry.update(svg_rel_path=svg.relative_to(fig_dir).as_posix(), svg_sha256=sha256_file(svg))
-        manifest["figures"] = [f for f in manifest.get("figures", []) if f.get("figure_id") != figure_id]
-        manifest["figures"].append(updated_entry)
-        _atomic_write_text(manifest_path, json.dumps(manifest, indent=2, ensure_ascii=False) + "\n")
-        manifest_audit = audit_figure_manifest(manifest_path)
-
-    if manifest_audit["verdict"] == Verdict.FAIL.value:
-        return {
-            "status": "audit_failed",
-            "verdict": Verdict.FAIL.value,
-            "reason": "manifest_post_update_audit_failed",
-            "figure_id": figure_id,
-            "manifest_audit": manifest_audit,
-        }
-
-    registered: list[dict[str, Any]] = []
-    store = RunStore(run_root)
-    if store.db_path.is_file():
-        registered.append(store.register_artifact(path=target_png, role="figure_image", producer="render_worker"))
-        if has_pdf:
-            registered.append(store.register_artifact(path=pdf, role='figure_pdf', producer='render_worker'))
-        if has_svg:
-            registered.append(store.register_artifact(path=svg, role='figure_svg', producer='render_worker'))
-        registered.append(store.register_artifact(path=manifest_path, role="figure_manifest", producer="render_worker"))
-
-    final_verdict = (
-        MECHANICAL_MAX_VERDICT.value
-        if qc_res["verdict"] == MECHANICAL_MAX_VERDICT.value
-        else Verdict.UNKNOWN.value
-    )
-    return {
-        "status": "rendered",
-        "verdict": final_verdict,
-        "image_rendered": True,
-        "figure_id": figure_id,
-        "image_path": str(target_png),
-        "image_sha256": image_sha,
-        "pdf_path": str(pdf) if has_pdf else None,
-        "svg_path": str(svg) if has_svg else None,
-        "recipe_path": str(recipe_path),
-        "print_qc": recipe.get("print_qc"),
-        "field_display": recipe.get("field_display"),
-        "manifest_path": str(manifest_path),
-        "qc": qc_res,
-        "manifest_audit": manifest_audit,
-        "artifacts": registered,
-        "job": job_record,
-    }
+    return dict(png=target_png, qc=qc_res, job=job_record)
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -312,6 +284,10 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
 
     payload = json.loads(Path(args.job).read_text(encoding="utf-8"))
+    output = Path(args.out).resolve()
+    root = Path(payload['run_dir']).resolve()
+    if output.is_relative_to(root) and not output.is_relative_to(root / 'work'):
+        raise ValueError('render_job_output_must_be_private')
     res = execute_render_worker(
         payload["run_dir"],
         figure_id=str(payload["figure_id"]),

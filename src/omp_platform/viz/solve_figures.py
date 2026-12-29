@@ -42,18 +42,41 @@ def _outline(grid, camera):
 
 
 def render_solution(store, figure_id, template, preset, **overrides):
+    from ..post.facts import read_assessment_facts
+    from ..store._publication import Publication
+
+    grant = store.get_active_grant()
+    if not grant:
+        raise ValueError('delivery_grant_required')
+    store.verify_execution_interval(grant['grant_id'], ['deliver'])
+    with Publication(store, 'figures', 'figure_render', grant_id=grant['grant_id']) as publication:
+        facts = read_assessment_facts(store, depth='full')
+        if template not in (facts.spec.get('figures') or []):
+            raise ValueError('unplanned_template_or_backend')
+        receipt, source = verified_solution(facts, verify_fields=True)
+        publication.dependencies = dict(tx_id=source['tx_id'], receipt_sha256=source['receipt_sha256'],
+                                        case_sha256=receipt['cas_sha256'], solution_sha256=receipt['dat_sha256'])
+
+        def guard():
+            if facts.changed_dependencies(store) & {'numerical', 'inputs'}:
+                raise ValueError('basis_changed')
+
+        publication.guard = guard
+        return _render_solution(store, publication, facts.spec, receipt, source,
+                                figure_id, template, preset, **overrides)
+
+
+def _render_solution(store, publication, spec, receipt, source, figure_id, template, preset, **overrides):
     try:
         import pyvista
         import matplotlib
         import pymupdf
     except ImportError as exc:
         return {'status':'unavailable', 'reason':str(exc), 'verdict':Verdict.UNKNOWN.value}
-    receipt, source = verified_solution(store, verify_fields=True)
     root = store.run_dir / 'solve/final'
     case, data = root / 'final.cas.h5', root / 'final.dat.h5'
-    spec = store.verify_spec_snapshot_integrity()['spec']
     if template == 'convergence_dashboard':
-        return _render_convergence_dashboard(store, figure_id, preset, spec, receipt, source, **overrides)
+        return _render_convergence_dashboard(store, publication, figure_id, preset, spec, receipt, source, **overrides)
     panels, positions, measures, planes = [], [], [], []
     edges = None
     camera = [28, -65]
@@ -114,10 +137,10 @@ def render_solution(store, figure_id, template, preset, **overrides):
                   vtk=pyvista.vtk_version_info[:3])
     with print_style(preset, recipe['preset_spec']) as style:
         recipe['preset_spec'] = style
-        return _draw_solution(store, recipe, points, panels, planes, positions, edges)
+        return _draw_solution(store, recipe, points, panels, planes, positions, edges, publication=publication)
 
 
-def _draw_solution(store, recipe, points, panels, planes, positions, edges):
+def _draw_solution(store, recipe, points, panels, planes, positions, edges, *, publication=None):
     from matplotlib.figure import Figure
     from mpl_toolkits.mplot3d.art3d import Line3DCollection, Poly3DCollection
 
@@ -295,7 +318,7 @@ def _draw_solution(store, recipe, points, panels, planes, positions, edges):
     bar = fig.colorbar(artist, cax=fig.add_subplot(gs[bar_row, :]), orientation='horizontal')
     bar.set_ticks(ticks, labels=labels)
     bar.set_label('Wall y⁺ (1)' if walls else f'{recipe["source_field"].capitalize()} ({recipe["unit"]})')
-    return publish(store, fig, recipe, producer='figure_render', field_axes=axes)
+    return publish(store, fig, recipe, producer='figure_render', field_axes=axes, publication=publication)
 
 
 def _diagnostic_rows(spec, obs, audit):
@@ -335,7 +358,7 @@ def _diagnostic_rows(spec, obs, audit):
     return residuals, temperatures, balances
 
 
-def _render_convergence_dashboard(store, figure_id, preset, spec, receipt, source, **overrides):
+def _render_convergence_dashboard(store, publication, figure_id, preset, spec, receipt, source, **overrides):
     """Plot the terminal diagnostics of a regional solve without mixing units or hiding failed rows."""
     from matplotlib.figure import Figure
 
@@ -394,4 +417,4 @@ def _render_convergence_dashboard(store, figure_id, preset, spec, receipt, sourc
             ax.set_title(titles[index])
             ax.grid(axis='y', alpha=.6)
             ax.set_axisbelow(True)
-        return publish(store, fig, recipe, producer='figure_render')
+        return publish(store, fig, recipe, producer='figure_render', publication=publication)

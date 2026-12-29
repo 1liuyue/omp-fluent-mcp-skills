@@ -4,10 +4,11 @@ from __future__ import annotations
 import copy
 import json
 from pathlib import Path
-from typing import Any
+from typing import Any, Callable
 
-from omp_platform.store import sha256_file
-from omp_platform.tx.case_spec_ir import CompiledTransactionPlan
+from omp_platform.tx.case_spec_ir import CompiledTransactionPlan, is_finite_number, scan_non_finite
+from omp_platform.tx.execution import SolveControl
+from omp_platform.utils import sha256_file
 
 
 class FakeFluentBackend:
@@ -22,11 +23,12 @@ class FakeFluentBackend:
         fail_rollback: bool = False,
     ) -> None:
         self.connected = False
-        self.state: dict[str, Any] = copy.deepcopy(
-            initial_state
+        self._initial_state = (
+            copy.deepcopy(initial_state)
             if initial_state is not None
             else {"velocity_m_s": 1.0, "turbulence_model": "sst-k-omega", "iterations": 0}
         )
+        self.state: dict[str, Any] = copy.deepcopy(self._initial_state)
         self._checkpoints: dict[str, dict[str, Any]] = {}
         self.fail_apply = fail_apply
         self.fail_readback = fail_readback
@@ -46,8 +48,14 @@ class FakeFluentBackend:
         self.connected = True
         return {"connected": True, "backend": "fake-fluent-m0", "version": "24.2-sp0-sim"}
 
+    def execution_identity(self) -> dict[str, Any]:
+        raise ValueError('live_solver_unavailable')
+
     def disconnect(self) -> dict[str, Any]:
-        self.connected = False
+        if self.connected:
+            self._checkpoints.clear()
+            self.state = copy.deepcopy(self._initial_state)
+            self.connected = False
         return {"connected": False}
 
     def read_state(self) -> dict[str, Any]:
@@ -62,19 +70,22 @@ class FakeFluentBackend:
         self._checkpoints[ref] = copy.deepcopy(self.state)
         return ref
 
-    def source_checkpoint(self, label: str) -> str:
+    def source_checkpoint(self, label: str, *, check: Callable[[], None]) -> str:
+        check()
         return self.checkpoint(label)
 
-    def solve_plan(self, plan: CompiledTransactionPlan, authorize_step: Any) -> None:
+    def solve_plan(self, plan: CompiledTransactionPlan, control: SolveControl) -> dict:
         raise ValueError('A simulated backend cannot produce a verified steady-flow solution')
 
-    def apply_plan(self, plan: CompiledTransactionPlan) -> None:
+    def apply_plan(self, plan: CompiledTransactionPlan, check: Callable[[], None]) -> None:
         if not self.connected:
             raise RuntimeError("not connected")
         if self.fail_apply:
             raise RuntimeError("injected apply failure")
         op = plan.ops[0]
         if op.op_type in {"load_mesh", "load_case", "load_case_data"}:
+            if len(plan.ops) != 1:
+                raise ValueError('A solution schedule requires solve_plan')
             import h5py
 
             path = Path(op.params["source_path"])
@@ -87,17 +98,33 @@ class FakeFluentBackend:
                 names = faces["name"].asstr()[0].split(";")
                 kinds = {3: "wall", 5: "pressure-outlet", 7: "symmetry", 10: "velocity-inlet", 20: "mass-flow-inlet"}
                 zones = {name: kinds[int(t)] for name, t in zip(names, faces["zoneType"], strict=True) if int(t) != 2}
-            self.state = {"source_sha256": sha256_file(path), "cell_zones": sorted(cells),
-                          "boundary_zones": zones, "source_kind": op.op_type.removeprefix("load_")}
+            state = {"source_sha256": sha256_file(path), "cell_zones": sorted(cells),
+                     "boundary_zones": zones, "source_kind": op.op_type.removeprefix("load_")}
             if op.op_type == 'load_case_data':
                 from omp_platform.post.cff_pair import validate_pair
                 data = path.with_name(path.name[:-7] + '.dat.h5')
                 validate_pair(path, data, {**plan.spec_ir.extras, 'fluid': plan.spec_ir.extras['material_spec']})
-                self.state.update(data_sha256=sha256_file(data), solution_available=True)
-        elif op.op_type == "set_relaxation":
-            self.state[op.params["name"]] = op.params["value"]
-        else:
-            self.state.update(plan.normalized_patch)
+                state.update(data_sha256=sha256_file(data), solution_available=True)
+            check()
+            self.state = state
+            return
+        for op in plan.ops:
+            params = op.params
+            if op.op_type == "set_relaxation":
+                update = {params["name"]: params["value"]}
+            elif op.op_type == "setup_energy":
+                update = {"energy_enabled": params["enabled"]}
+            elif op.op_type == "setup_turbulence":
+                update = {"turbulence_model": params["model"]}
+            elif op.op_type in {"set_velocity_inlet", "set_mass_flow_inlet", "set_wall_heat_flux"}:
+                thermal = op.op_type == "set_wall_heat_flux" and "thermal_boundary" in plan.normalized_patch
+                update = {**params, "thermal_boundary" if thermal else "boundary": op.boundary}
+            elif op.op_type == "run_iterations":
+                update = params
+            else:
+                raise ValueError(f"Unsupported operation: {op.op_type}")
+            check()
+            self.state.update(update)
 
     def readback(self, keys: list[str]) -> dict[str, Any]:
         if not self.connected:
@@ -106,11 +133,12 @@ class FakeFluentBackend:
             return {k: "__corrupted__" for k in keys}
         return {k: self.state.get(k) for k in keys}
 
-    def rollback(self, checkpoint_ref: str) -> dict[str, Any]:
-        if self.fail_rollback:
-            raise RuntimeError("injected rollback failure")
+    def rollback(self, checkpoint_ref: str, *, check: Callable[[], None]) -> dict[str, Any]:
         if checkpoint_ref not in self._checkpoints:
             return {"verified": False, "error": f"missing checkpoint {checkpoint_ref}"}
+        check()
+        if self.fail_rollback:
+            raise RuntimeError("injected rollback failure")
         self.state = copy.deepcopy(self._checkpoints[checkpoint_ref])
         return {"verified": True, "checkpoint_ref": checkpoint_ref}
 
@@ -134,9 +162,10 @@ class FakeFluentBackend:
         self.state["mode"] = "solver"
         return {"mode": "solver", "switched": True}
 
-    def initialize(self, method: str = "hybrid") -> dict[str, Any]:
+    def initialize(self, method: str = "hybrid", *, check: Callable[[], None]) -> dict[str, Any]:
         if not self.connected:
             raise RuntimeError("not connected")
+        check()
         self.state["initialized"] = str(method).strip().lower()
         self.state["solution_available"] = True
         return {"initialized": True, "method": self.state["initialized"]}
@@ -147,11 +176,18 @@ class FakeFluentBackend:
         self.state["interrupted"] = True
         return {"interrupted": True}
 
-    def reload_case_data(self, cas_path: Path, dat_path: Path) -> dict[str, Any]:
+    def reload_case_data(self, cas_path: Path, dat_path: Path, *, check: Callable[[], None]) -> dict[str, Any]:
         if not self.connected:
             raise RuntimeError("not connected")
         cas_doc = json.loads(cas_path.read_text(encoding="utf-8"))
         dat_doc = json.loads(dat_path.read_text(encoding="utf-8"))
-        self.state = copy.deepcopy(cas_doc["state"])
+        state = cas_doc["state"]
+        measured = dat_doc["fields"].get("velocity_mean")
+        if (cas_doc.get('kind') != 'fake-cas' or dat_doc.get('kind') != 'fake-dat'
+                or not is_finite_number(measured) or not is_finite_number(state.get('velocity_m_s'))
+                or measured != state['velocity_m_s'] or scan_non_finite(state)):
+            return {"reloaded": False, "finite_ok": False, "error": "invalid_simulated_pair"}
+        check()
+        self.state = state
         self.state["solution_available"] = True
         return {"reloaded": True, "fields": dat_doc["fields"], "finite_ok": True}

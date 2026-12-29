@@ -11,9 +11,12 @@ from unittest.mock import patch
 import numpy as np
 
 from omp_platform.post import load_cff_fields, read_cff_sv_y, reconstruct_cff_cell_centroids
-from omp_platform.project import CleanupError, cleanup_run
+from omp_platform.project import CleanupError, cleanup_run, init_project_run
 from omp_platform.store import RunStore
 from omp_platform.tx import SagaExecutor, compile_transaction_plan
+from omp_platform.tx.binding import prepare_execution
+from tests._demo_fixtures import prepare_synthetic_project
+from tests._host_receipts import host_matrix
 from pyfluent_mcp_compat.backends import (
     BackendUnavailableError,
     FakeFluentBackend,
@@ -89,7 +92,10 @@ class _MockFluentSession:
         self.settings = _MockSettingsApi()
         self.exited = False
         from types import SimpleNamespace
-        self.application_runtime = SimpleNamespace(is_solution_data_available=lambda: True)
+        self.application_runtime = SimpleNamespace(is_solution_data_available=lambda: True,
+                                                   get_build_info=lambda: SimpleNamespace(build_id='isolated-SP0'))
+        self.health_check = SimpleNamespace(is_serving=True)
+        self.get_fluent_version = lambda: SimpleNamespace(value='24.2.0')
 
     def exit(self) -> None:
         self.exited = True
@@ -100,6 +106,10 @@ class TestBackendArchitecture(unittest.TestCase):
         self.assertIsInstance(FakeFluentBackend(), FluentBackendProtocol)
         self.assertIsInstance(UnavailableFluentBackend(), FluentBackendProtocol)
         self.assertIsInstance(PyFluentBackend(), FluentBackendProtocol)
+        with self.assertRaises(BackendUnavailableError):
+            UnavailableFluentBackend().execution_identity()
+        with self.assertRaisesRegex(ValueError, 'live_solver_unavailable'):
+            FakeFluentBackend().execution_identity()
 
     def test_no_silent_fallback_to_fake_backend(self) -> None:
         with patch("pyfluent_mcp_compat.backends.factory._has_pyfluent", return_value=False):
@@ -157,7 +167,8 @@ class TestBackendArchitecture(unittest.TestCase):
                 compile_transaction_plan({}, {"inlet_velocity_m_s": 2.5})
             self.assertIn("unsupported_patch_keys", str(bad_ctx.exception))
 
-            bk.apply_plan(compile_transaction_plan({}, {"iterations": 5, "turbulence_model": "sst-k-omega"}))
+            bk.apply_plan(compile_transaction_plan({}, {"iterations": 5, "turbulence_model": "sst-k-omega"}),
+                          lambda: self.assertTrue(bk.connected))
             self.assertEqual(mock_sess.settings.iter_calls, [5])
             self.assertEqual(mock_sess.settings.setup.models.viscous.model.value, "k-omega")
             self.assertEqual(mock_sess.settings.setup.models.viscous.k_omega_model.value, "sst")
@@ -165,16 +176,15 @@ class TestBackendArchitecture(unittest.TestCase):
             self.assertEqual(bk.readback(["turbulence_model"]), {"turbulence_model": "sst-k-omega"})
             self.assertEqual(bk.readback(["iterations"]), {"iterations": None})
 
-            rb = bk.rollback(ckpt)
+            rb = bk.rollback(ckpt, check=lambda: self.assertTrue(bk.connected))
             self.assertTrue(rb["verified"])
             self.assertEqual(len(mock_sess.settings.file.read), 1)
-            # _shadow_state is restored to pre-patch state after successful rollback
-            self.assertNotIn("iterations", bk._shadow_state)
+            self.assertIsNone(bk.read_state().get("iterations"))
 
             # Corrupt checkpoint file triggers hash mismatch and verified=False
             ckpt_cas = Path(rb["cas_path"])
             ckpt_cas.write_bytes(b"corrupted")
-            rb_bad = bk.rollback(ckpt)
+            rb_bad = bk.rollback(ckpt, check=lambda: self.assertTrue(bk.connected))
             self.assertFalse(rb_bad["verified"])
             self.assertIn("hash mismatch", rb_bad["error"])
 
@@ -190,7 +200,7 @@ class TestBackendArchitecture(unittest.TestCase):
 
             cas, dat = bk.save_case_data(work_dir / "solve" / "final")
             self.assertTrue(cas.is_file() and dat.is_file())
-            rl = bk.reload_case_data(cas, dat)
+            rl = bk.reload_case_data(cas, dat, check=lambda: self.assertTrue(bk.connected))
             self.assertFalse(rl['reloaded'] or rl['finite_ok'])  # nonempty files are not proof of a CFF pair
 
             disc = bk.disconnect()
@@ -209,16 +219,19 @@ class TestBackendArchitecture(unittest.TestCase):
         mock_sess.settings.setup.models.viscous.model.set_state = stubborn_set_state  # type: ignore[method-assign]
 
         with tempfile.TemporaryDirectory() as tmp:
-            run_dir = Path(tmp) / "run_saga"
+            project = prepare_synthetic_project(Path(tmp), "04-species-transport")
+            run = init_project_run(project, decision="Saga auto-rollback verification")
+            run_dir = Path(run["run_dir"])
             store = RunStore(run_dir)
-            store.init_run(decision="Saga auto-rollback verification")
-            proposed = store.propose_grant(scope="write-approved", allow_actions=["solve"])
-            store.approve_grant_oob(nonce=str(proposed["challenge_nonce"]), grantor="human")
 
-            bk = PyFluentBackend(dimension=2, work_dir=run_dir, launcher=lambda **_: mock_sess)
+            bk = PyFluentBackend(dimension=3, processor_count=1, work_dir=run_dir, launcher=lambda **_: mock_sess)
             bk.connect()
-            saga = SagaExecutor(store, bk)
-            plan = compile_transaction_plan({}, {"turbulence_model": "sst-k-omega"})
+            self.addCleanup(bk.disconnect)
+            bound = prepare_execution(store, layer='solve', patch={"turbulence_model": "sst-k-omega"},
+                                      backend=bk, probe=host_matrix,
+                                      session=lambda: dict(mode='solver', dimension=3, cores=1))
+            saga = SagaExecutor(store, bk, binding=bound)
+            plan = bound.plan
             preview = saga.dry_run(layer="solve", plan=plan)
             res = saga.execute(
                 idempotency_key="tx-mismatch-001",
@@ -226,8 +239,10 @@ class TestBackendArchitecture(unittest.TestCase):
                 plan=plan,
                 preview_sha256=preview["preview_sha256"],
             )
-            self.assertEqual(res["status"], "rolled_back")
-            self.assertNotIn("turbulence_model", bk._shadow_state)
+            self.assertEqual(res["status"], "rolled_back", res)
+            self.assertIn("readback mismatch", res["error"])
+            self.assertEqual(len(mock_sess.settings.file.read), 1)
+            self.assertEqual(bk.read_state()["turbulence_model"], "laminar")
 
     def test_server_round2_security_guards(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
@@ -235,12 +250,11 @@ class TestBackendArchitecture(unittest.TestCase):
             run_b = Path(tmp) / "run_b"
             store_a = RunStore(run_a)
             store_a.init_run(decision="Round 2 guard checks")
-            prop = store_a.propose_grant(scope="write-approved", allow_actions=["solve"])
-            store_a.approve_grant_oob(nonce=str(prop["challenge_nonce"]), grantor="human")
             store_a.set_session_layer("s-r2", "solve")
 
             class _FailingReloadBackend(FakeFluentBackend):
-                def reload_case_data(self, cas_path: Path, dat_path: Path) -> dict[str, Any]:
+                def reload_case_data(self, cas_path: Path, dat_path: Path, *, check) -> dict[str, Any]:
+                    check()
                     return {"reloaded": False, "finite_ok": False, "error": "corrupt_file"}
 
             srv = OmpMcpServer(session_id="s-r2", backend=_FailingReloadBackend())
@@ -260,14 +274,17 @@ class TestBackendArchitecture(unittest.TestCase):
             self.assertFalse(store_a.list_artifacts())
             self.assertFalse((run_a / "solve" / "final" / "reload-receipt.json").exists())
 
-            # recover_tx via MCP must require out-of-band CLI even with active grant and fake operator
+            # recover_tx via MCP rejects unknown tx_id cleanly
             rec = srv.call_tool(
                 "recover_tx",
                 {"run_dir": str(run_a), "tx_id": "tx-1", "resolution": "mark-aborted", "operator": "alice"},
             )
-            self.assertEqual(rec["error_code"], "oob_cli_required")
+            self.assertEqual(rec["error_code"], "recover_tx_rejected")
 
             srv.call_tool("disconnect", {})
+            self.assertEqual(srv.call_tool("connect", {"run_dir": str(run_b)})["error_code"], "run_not_found")
+            self.assertFalse(run_b.exists())
+            RunStore(run_b).init_run(decision="independent second session")
             self.assertEqual(srv.call_tool("connect", {"run_dir": str(run_b)})["status"], "ok")
 
     def test_round3_cleanup_pairing_pending_and_saga_float_tol(self) -> None:
@@ -300,13 +317,14 @@ class TestBackendArchitecture(unittest.TestCase):
                 cleanup_run(run_dir, dry_run=False, keep_latest_checkpoints=1)
             self.assertEqual(ctx.exception.code, "run_interrupted")
 
-            # Mark resolved, then keep_latest_checkpoints=1 must keep c2.cas.h5, c2.dat.h5, and c2.ckpt.json together
+            # Neither group is a committed segment. Even coherent timestamps are not ownership.
             txs = store.list_transactions()
             store.finalize_transaction(tx_id=str(txs[0]["tx_id"]), status="committed")
             res = cleanup_run(run_dir, dry_run=False, keep_latest_checkpoints=1)
             self.assertTrue(c2_cas.exists() and c2_dat.exists() and c2_meta.exists())
-            self.assertFalse(c1_cas.exists() or c1_dat.exists() or c1_meta.exists())
-            self.assertEqual(len(res["kept_checkpoints"]), 3)
+            self.assertTrue(c1_cas.exists() and c1_dat.exists() and c1_meta.exists())
+            self.assertEqual(len(res["kept_checkpoints"]), 6)
+            self.assertFalse(res["deleted"])
 
             # PyFluentBackend checkpoint writes into <work_dir>/solve/checkpoints/
             bk = PyFluentBackend(dimension=2, work_dir=run_dir, launcher=lambda **_: _MockFluentSession())
@@ -347,7 +365,8 @@ class TestBackendArchitecture(unittest.TestCase):
             bk.connect()
 
             # 1. Turbulence model must be applied BEFORE solver iteration
-            bk.apply_plan(compile_transaction_plan({}, {"iterations": 5, "turbulence_model": "sst-k-omega"}))
+            bk.apply_plan(compile_transaction_plan({}, {"iterations": 5, "turbulence_model": "sst-k-omega"}),
+                          lambda: self.assertTrue(bk.connected))
             self.assertEqual(order, ["model:k-omega", "iterate:5"])
 
             # 2. HDF5 .dat.h5 with finite data passes with hdf5_verified
@@ -367,14 +386,20 @@ class TestBackendArchitecture(unittest.TestCase):
                 hf['settings/Case File'] = [b'ok.cas.h5']
                 for field in ('SV_P', 'SV_U', 'SV_V', 'SV_W'):
                     hf[f'results/1/phase-1/cells/{field}/1'] = [1., 2.5, 3.]
-            res_ok = bk.reload_case_data(cas, dat_ok)
+            def revoked():
+                raise PermissionError('revoked')
+
+            with self.assertRaisesRegex(PermissionError, 'revoked'):
+                bk.reload_case_data(cas, dat_ok, check=revoked)
+            self.assertEqual(mock_sess.settings.file.read, [])
+            res_ok = bk.reload_case_data(cas, dat_ok, check=lambda: self.assertTrue(bk.connected))
             self.assertTrue(res_ok["reloaded"] and res_ok["finite_ok"])
             self.assertEqual(res_ok["finite_check"], "hdf5_verified")
 
             # 3. HDF5 .dat.h5 containing NaN MUST fail finite_ok honestly
             with h5py.File(dat_ok, 'r+') as hf:
                 hf['results/1/phase-1/cells/SV_U/1'][1] = float('nan')
-            res_nan = bk.reload_case_data(cas, dat_ok)
+            res_nan = bk.reload_case_data(cas, dat_ok, check=lambda: self.assertTrue(bk.connected))
             self.assertFalse(res_nan['reloaded'] or res_nan['finite_ok'])
             self.assertIn('SV_U', res_nan['error'])
             self.assertEqual(bk._session.settings.file.read, [str(cas)])
@@ -382,7 +407,7 @@ class TestBackendArchitecture(unittest.TestCase):
             # 4. Empty case/data file is rejected
             empty_dat = root / "empty.dat.h5"
             empty_dat.write_bytes(b"")
-            res_empty = bk.reload_case_data(cas, empty_dat)
+            res_empty = bk.reload_case_data(cas, empty_dat, check=lambda: self.assertTrue(bk.connected))
             self.assertFalse(res_empty["reloaded"] or res_empty["finite_ok"])
             bk.disconnect()
 
@@ -406,11 +431,16 @@ class TestBackendArchitecture(unittest.TestCase):
         # Extend mock session with energy, k-epsilon, BCs, initialization, interrupt, switch_to_solver
         mock_sess.settings.setup.models.energy = SimpleNamespace(enabled=_Val(False))
         mock_sess.settings.setup.models.viscous.k_epsilon_model = _Val("standard")
+        class _Zones(dict):
+            def get_object_names(self):
+                return list(self)
+
         mock_sess.settings.setup.boundary_conditions = SimpleNamespace(
-            velocity_inlet={'inlet': SimpleNamespace(momentum=SimpleNamespace(velocity=SimpleNamespace(value=_Val(1.0)),
-                            velocity_specification_method=_Val('Magnitude, Normal to Boundary'), reference_frame=_Val('Absolute')))},
-            mass_flow_inlet={"m_in": SimpleNamespace(momentum=SimpleNamespace(mass_flow_rate=SimpleNamespace(value=_Val(0.5))))},
-            wall={"heated_wall": SimpleNamespace(thermal=SimpleNamespace(heat_flux=SimpleNamespace(value=_Val(0.0))))},
+            velocity_inlet=_Zones(inlet=SimpleNamespace(momentum=SimpleNamespace(velocity=SimpleNamespace(value=_Val(1.0)),
+                            velocity_specification_method=_Val('Magnitude, Normal to Boundary'), reference_frame=_Val('Absolute')))),
+            mass_flow_inlet=_Zones(m_in=SimpleNamespace(momentum=SimpleNamespace(mass_flow_rate=SimpleNamespace(value=_Val(0.5))))),
+            wall=_Zones(heated_wall=SimpleNamespace(thermal=SimpleNamespace(
+                heat_flux=SimpleNamespace(value=_Val(0.0)), thermal_condition=_Val("heat flux")))),
         )
         init_calls: list[str] = []
         interrupt_calls: list[bool] = []
@@ -433,11 +463,17 @@ class TestBackendArchitecture(unittest.TestCase):
 
             bk2 = PyFluentBackend(dimension=3, work_dir=root, launcher=lambda **_: mock_sess)
             bk2.connect()
-            rb = bk2.rollback(ref)
+            def lost_owner():
+                raise PermissionError('wrong owner')
+
+            with self.assertRaisesRegex(PermissionError, 'wrong owner'):
+                bk2.rollback(ref, check=lost_owner)
+            self.assertEqual(mock_sess.settings.file.read, [])
+            rb = bk2.rollback(ref, check=lambda: self.assertTrue(bk2.connected))
             self.assertTrue(rb["verified"])
             data = root / 'solve' / 'checkpoints' / 'restart-safe.dat.h5'
             data.write_bytes(b'nonempty but corrupted checkpoint')
-            broken = bk2.rollback(ref)
+            broken = bk2.rollback(ref, check=lambda: self.assertTrue(bk2.connected))
             self.assertFalse(broken['verified'])
             self.assertIn('hash mismatch', broken['error'])
 
@@ -452,7 +488,7 @@ class TestBackendArchitecture(unittest.TestCase):
                     "thermal_boundary": "heated_wall",
                     "heat_flux_w_m2": 1200.0,
                 }
-            ))
+            ), lambda: self.assertTrue(bk2.connected))
             obs = bk2.readback(["energy_enabled", "turbulence_model", "velocity_m_s", "heat_flux_w_m2"])
             self.assertEqual(obs["energy_enabled"], True)
             self.assertEqual(obs["turbulence_model"], "k-epsilon-realizable")
@@ -462,7 +498,8 @@ class TestBackendArchitecture(unittest.TestCase):
             momentum = mock_sess.settings.setup.boundary_conditions.velocity_inlet['inlet'].momentum
             momentum.velocity_specification_method.set_state('Components')
             with self.assertRaisesRegex(ValueError, 'selector'):
-                bk2.apply_plan(compile_transaction_plan({}, {'boundary': 'inlet', 'velocity_m_s': 5.}))
+                bk2.apply_plan(compile_transaction_plan({}, {'boundary': 'inlet', 'velocity_m_s': 5.}),
+                               lambda: self.assertTrue(bk2.connected))
             self.assertEqual(momentum.velocity.value.get_state(), 4.25)
             self.assertIsNone(bk2.readback(['velocity_m_s'])['velocity_m_s'])
 
@@ -473,7 +510,7 @@ class TestBackendArchitecture(unittest.TestCase):
             # 3. switch_to_solver, initialize, interrupt on PyFluentBackend
             sw = bk2.switch_to_solver()
             self.assertTrue(sw["switched"] and len(switched_flag) == 1)
-            self.assertTrue(bk2.initialize("hybrid")["initialized"])
+            self.assertTrue(bk2.initialize("hybrid", check=lambda: self.assertTrue(bk2.connected))["initialized"])
             self.assertTrue(bk2.interrupt()["interrupted"])
             self.assertEqual(init_calls, ["hybrid"])
             self.assertEqual(interrupt_calls, [True])
@@ -484,8 +521,6 @@ class TestBackendArchitecture(unittest.TestCase):
             srv = OmpMcpServer(allowed_roots=[root], backend_mode="fake")
             srv.call_tool("create_run", {"run_dir": str(run_dir), "decision": "p3 wiring"})
             store = RunStore(run_dir)
-            prop = store.propose_grant(scope="write-approved", allow_actions=["mesh", "solve", "deliver"])
-            store.approve_grant_oob(nonce=str(prop["challenge_nonce"]), grantor="human")
             srv.call_tool("connect", {"run_dir": str(run_dir)})
             srv.call_tool("set_workflow_phase", {"run_dir": str(run_dir), "layer": "mesh"})
             sw_mcp = srv.call_tool("switch_to_solver", {"run_dir": str(run_dir)})
@@ -499,14 +534,19 @@ class TestBackendArchitecture(unittest.TestCase):
                                    preview_sha256=init["preview_sha256"], idempotency_key="initialize"))
             self.assertEqual(result["status"], "committed", result)
             self.assertEqual(srv.call_tool("solve_control", {"run_dir": str(run_dir), "action": "checkpoint"})["status"], "ok")
-            self.assertEqual(srv.call_tool("solve_control", {"run_dir": str(run_dir), "action": "interrupt"})["status"], "ok")
-
             srv.call_tool("set_workflow_phase", {"run_dir": str(run_dir), "layer": "deliver"})
             fr = srv.call_tool("figure_render", {"run_dir": str(run_dir), "figure_id": "fig_p3"})
             self.assertFalse(fr["image_rendered"])
             roles = {a["role"] for a in store.list_artifacts()}
             self.assertIn("figure_recipe", roles)
             self.assertIn("figure_manifest", roles)
+
+            srv.call_tool('set_workflow_phase', {'run_dir': str(run_dir), 'layer': 'solve'})
+            self.assertEqual(srv.call_tool("solve_control", {"run_dir": str(run_dir), "action": "interrupt"})["status"], "ok")
+            srv.call_tool('set_workflow_phase', {'run_dir': str(run_dir), 'layer': 'deliver'})
+            denied = srv.call_tool('figure_render', {'run_dir': str(run_dir), 'figure_id': 'late'})
+            self.assertIn(denied['error_code'], ('task_stopped', 'permission_denied'))
+            self.assertEqual(roles, {a['role'] for a in store.list_artifacts()})
 
 
 class TestCffHdf5Reader(unittest.TestCase):

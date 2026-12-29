@@ -1,21 +1,24 @@
 """Local worker ownership. The OS lock serializes solver launches, SQLite fences the Run."""
 from __future__ import annotations
 
-import json
 import math
 import os
 from collections import deque
 from contextlib import contextmanager
 from pathlib import Path
 import shutil
-import tempfile
 import threading
 import time
 
 import psutil
 
-from omp_platform.store import RunStoreError
+from omp_platform.store import RunStoreError, grant_allows
+from omp_platform.security.paths import file_stamp
+from omp_platform.store._external import external_scope, release_slot, slot_path, write_slot
+from omp_platform.store._coordination import execution_fence, try_lock, workstation_file, workstation_root
+from omp_platform.verdicts import Verdict
 
+from ._reservations import reservations, totals
 from .process_memory import worker_memory
 
 
@@ -37,74 +40,73 @@ def _resolve_max_slots(max_slots: int | None) -> int:
 
 
 def reserved_workstation_resources(*, exclude_pid: int | None = None) -> dict[str, float]:
-    """Sum RAM and cores reserved by other live workstation slots to prevent TOCTOU oversubscription."""
-    tmp = Path(tempfile.gettempdir())
-    total_ram_gb = 0.0
-    total_cores = 0.0
-    for meta_file in tmp.glob('omp-fluent-worker-slot-*.meta.json'):
-        try:
-            data = json.loads(meta_file.read_text(encoding='utf-8'))
-            pid = int(data.get('pid', -1))
-        except (OSError, ValueError, TypeError):
-            continue
-        if pid <= 0 or not psutil.pid_exists(pid):
-            try:
-                meta_file.unlink(missing_ok=True)
-            except OSError:
-                pass
-            continue
-        if exclude_pid is not None and pid == exclude_pid:
-            continue
-        ram = data.get('reserved_ram_gb')
-        cores = data.get('reserved_cores')
-        if isinstance(ram, (int, float)) and not isinstance(ram, bool) and math.isfinite(float(ram)) and float(ram) > 0:
-            total_ram_gb += float(ram)
-        if isinstance(cores, (int, float)) and not isinstance(cores, bool) and math.isfinite(float(cores)) and float(cores) > 0:
-            total_cores += float(cores)
-    return {'reserved_ram_gb': total_ram_gb, 'reserved_cores': total_cores}
+    """A read never deletes stale metadata. Acquisition replaces a dead owner's slot under the fence."""
+    return totals(reservations(exclude_pid=exclude_pid))
+
+
+def slot_requirements(spec, *, cores=None):
+    limits = spec.get('resource_limits') or {}
+    count = cores or limits.get('max_cores', 1)
+    cells = (spec.get('source') or {}).get('cell_count')
+    return dict(reserve_cores=count, reserve_ram_gb=estimate_admission_ram_gb(
+        dict(limits, max_cores=count), cell_count=cells))
 
 
 @contextmanager
 def workstation_slot(*, max_slots: int | None = None, reserve_ram_gb: float | None = None, reserve_cores: int | None = None):
-    """Acquire one of `max_slots` OS-locked workstation execution slots (default 1, configurable via OMP_FLUENT_MAX_SLOTS)."""
+    """One OS lock for the execution, one short critical section for aggregate capacity."""
     slots = _resolve_max_slots(max_slots)
-    tmp = Path(tempfile.gettempdir())
-    for slot_id in range(slots):
-        lock_name = 'omp-fluent-worker.lock' if slot_id == 0 else f'omp-fluent-worker-slot-{slot_id}.lock'
-        stream = (tmp / lock_name).open('a+b')
-        stream.seek(0)
-        try:
-            if os.name == 'nt':
-                import msvcrt
-                msvcrt.locking(stream.fileno(), msvcrt.LK_NBLCK, 1)
-            else:
-                import fcntl
-                fcntl.flock(stream, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        except OSError:
+    ram = 0. if reserve_ram_gb is None else reserve_ram_gb
+    cores = 0 if reserve_cores is None else reserve_cores
+    if type(cores) is not int or cores < 0 or type(ram) not in (float, int) or not 0 <= ram < math.inf:
+        raise RunStoreError('invalid_workstation_reservation')
+    with execution_fence():
+        claims = reservations(acquire=True)
+        occupied = {row['slot_id'] for row in claims}
+        # A different client's configuration must not expand an existing lease.
+        capacity = min((row.get('max_slots', 1) for row in claims), default=slots)
+        capacity = min(slots, capacity)
+        if len(claims) >= capacity:
+            raise RunStoreError('workstation_busy')
+        for slot_id in range(capacity):
+            if slot_id in occupied:
+                continue
+            metadata = slot_path(slot_id)
+            name = 'omp-fluent-worker.lock' if slot_id == 0 else f'omp-fluent-worker-slot-{slot_id}.lock'
+            stream = workstation_file(workstation_root() / name, lock=True, create=True)
+            if try_lock(stream):
+                break
             stream.close()
-            continue
-        meta_path = tmp / f'omp-fluent-worker-slot-{slot_id}.meta.json'
-        if reserve_ram_gb is not None or reserve_cores is not None:
-            meta_payload = {
-                'slot_id': slot_id,
-                'pid': os.getpid(),
-                'reserved_ram_gb': float(reserve_ram_gb) if reserve_ram_gb is not None else 0.0,
-                'reserved_cores': int(reserve_cores) if reserve_cores is not None else 0,
-            }
-            try:
-                meta_path.write_text(json.dumps(meta_payload), encoding='utf-8')
-            except OSError:
-                pass
+        else:
+            raise RunStoreError('workstation_busy')
         try:
-            yield slot_id
-        finally:
-            try:
-                meta_path.unlink(missing_ok=True)
-            except OSError:
-                pass
+            reserved = totals(claims)
+            available = psutil.cpu_count()
+            if cores and (not available or reserved['reserved_cores'] + cores > available):
+                raise RunStoreError('core_budget_exceeded')
+            if ram and ((reserved['reserved_ram_gb'] + ram) * 1e9 + _host_reserve_bytes()
+                        > psutil.virtual_memory().available):
+                raise RunStoreError('insufficient_available_memory')
+            write_slot(metadata, dict(slot_id=slot_id, max_slots=slots, pid=os.getpid(), process_start=psutil.Process().create_time(),
+                                      reserved_cores=cores, reserved_ram_gb=ram))
+        except BaseException:
             stream.close()
-        return
-    raise RunStoreError('workstation_busy')
+            raise
+    try:
+        yield slot_id
+    finally:
+        try:
+            with stream, execution_fence():
+                try:
+                    release_slot(metadata)
+                finally:
+                    stream.close()  # Release the OS slot before the capacity fence.
+        except RunStoreError:
+            # Never leave ghost slot metadata in a long-lived process if the fence timed out.
+            try:
+                release_slot(metadata)
+            finally:
+                stream.close()
 
 
 def _admission_bytes(limits: dict, cell_count: int | None) -> int:
@@ -202,6 +204,84 @@ def check_budget(root, limits, elapsed, *, admission=False, cell_count: int | No
     return rss, free
 
 
+def verify_launch_inputs(store, anchor):
+    """Hash once at preflight. Under the launch fence check only the observed file identities."""
+    from omp_platform.project.manager import verify_live_project
+
+    observed = {}
+    verify_live_project(store, anchor, observe=lambda path: observed.setdefault(path, file_stamp(path)))
+
+    def recheck():
+        if any(file_stamp(path) != stamp for path, stamp in observed.items()):
+            raise RunStoreError('input_drift')
+
+    return recheck
+
+
+def run_native_check(operation, cores, invoke, *, store=None):
+    """One metered standalone invocation. Never wrap a transaction's internal checks."""
+    usage = dict(operation=operation, source="run" if store else "standalone",
+                 run_id=store.run_dir.name if store else None, requested_cores=cores,
+                 charged=False, wall_seconds=None, core_seconds=None,
+                 peak_sampled_rss_bytes=None, peak_memory_available=False)
+
+    def blocked(reason):
+        if operation == "doctor":
+            return dict(status=Verdict.UNKNOWN.value, stage=reason)
+        return dict(status="blocked", reason=reason, overall_verdict=Verdict.UNKNOWN.value)
+
+    try:
+        if cores < 1:
+            raise RunStoreError("invalid_core_count")
+        remaining = None
+        meter = None
+        reservation = dict(reserve_cores=cores, reserve_ram_gb=estimate_admission_ram_gb({'max_cores': cores}))
+        recheck = None
+        if store:
+            anchor = store.verify_spec_snapshot_integrity()
+            recheck = verify_launch_inputs(store, anchor)
+            store.require_task_not_stopped(anchor)
+            if store.has_unresolved_transactions() or (store.get_recovery_state() or {}).get('halted'):
+                raise RunStoreError('unresolved_or_halted')
+            limits = anchor['spec']['resource_limits']
+            if cores > limits['max_cores']:
+                raise RunStoreError('core_budget_exceeded')
+            reservation = slot_requirements(anchor['spec'], cores=cores)
+            usage['snapshot_sha256'] = anchor['snapshot_file_sha256']
+        with workstation_slot(**reservation) as slot:
+            if store:
+                previous = store.native_check_usage(task=True)['wall_seconds']
+                check_budget(store.run_dir, limits, previous, admission=True)
+                meter = store.reserve_execution(operation, cores, limits['max_wall_seconds'] - previous, flexible=True)
+                meter.start()
+                remaining = meter.seconds
+            result = blocked('native_check_aborted')
+            start = time.perf_counter()
+            try:
+                with external_scope(slot, meter, recheck=recheck):
+                    result = invoke(remaining)
+            except (OSError, RuntimeError, ValueError) as exc:
+                # Launch exceptions can contain server-info credentials.
+                result = dict(blocked('native_check_failed'), error_type=type(exc).__name__)
+            finally:
+                elapsed = time.perf_counter() - start
+                if meter:
+                    if meter.external_pending:
+                        result = dict(result, cleanup_error='session_exit_not_verified')
+                    settled = meter.finish(result['status'])
+                    elapsed = settled['execution_seconds']
+                    usage.update(attempt_id=settled['attempt_id'], task_id=settled['task_id'])
+                usage.update(charged=True, wall_seconds=elapsed, core_seconds=cores * elapsed)
+            if remaining is not None and elapsed >= remaining:
+                result = blocked('wall_time_exhausted')
+            if store:
+                store.append_event(phase='env', action='native_check', target=operation,
+                                   mutating=False, status=result['status'], detail=usage)
+    except RunStoreError as exc:
+        result = blocked(str(exc))
+    return dict(result, resource_usage=usage, evidence_kind="independent_native_check")
+
+
 class ProgressLease:
     """Thread-safe progress tracker preventing split-brain lease renewal when the main solver thread hangs."""
 
@@ -253,12 +333,14 @@ def renewing(store, worker, *, interval_s: float = 5.0, stall_timeout_s: float |
 
 
 class SolveGuard:
-    def __init__(self, store, worker, grant, limits, tx_id, *, progress_lease: ProgressLease | None = None):
+    def __init__(self, store, worker, grant, limits, tx_id, *, progress_lease: ProgressLease | None = None,
+                 recheck=None, actions=()):
         self.store, self.worker, self.grant = store, worker, grant
         self.limits, self.tx_id = limits, tx_id
         self.progress_lease = progress_lease
         self.started = time.monotonic()
-        self.journal = None
+        self.native_seconds = store.native_check_usage(task=True)["wall_seconds"] if limits.get("max_wall_seconds") else 0
+        self.recheck, self.actions = recheck, frozenset(actions)
         self.peak_rss = self.min_free = None
         self._memory_history = deque(maxlen=4)
 
@@ -275,36 +357,56 @@ class SolveGuard:
             self.store.transition_solve_job(job['job_id'], 'pause')
         self()
 
+    def check_owner(self):
+        if self.worker:
+            self.store.verify_execution_owner(self.worker)
+        self.store.require_external_clear(continuing=True)
+
     def __call__(self):
         while True:
+            if self.worker:
+                job_now = self.store.verify_execution_owner(self.worker)
+                if job_now['state'] not in ('running', 'paused'):
+                    with self.store._connect(write=False) as conn:
+                        if not conn.execute("SELECT 1 FROM events WHERE action = 'revoke_grant' LIMIT 1").fetchone():
+                            raise RunStoreError('operator_interrupt')
             active = self.store.get_active_grant()
-            if (not active or active['grant_id'] != self.grant['grant_id'] or 'solve' not in active['allow_actions']
-                    or active['scope'] == 'read-only'):
+            if not grant_allows(active, self.actions | {'solve'}, grant_id=self.grant['grant_id']):
                 raise RunStoreError('permission_denied: grant revoked or changed')
             if (self.store.get_recovery_state() or {}).get('halted'):
                 raise RunStoreError('recovery_halted')
             integrity = self.store.verify_spec_snapshot_integrity()
             if not integrity['ok']:
                 raise RunStoreError('invalid_spec_snapshot')
+            meter = self.store.execution_meter
+            if meter is not None:
+                meter.check()
+            if integrity.get('anchored'):
+                self.store.require_task_not_stopped(integrity)
             if spec := integrity.get('spec'):
                 from ..tx.permissions import required_solve_actions
                 if not set(required_solve_actions(spec, delivery=bool(self.worker))).issubset(active['allow_actions']):
                     raise RunStoreError('permission_denied: required grant actions changed')
             try:
-                rss, free = check_budget(self.store.run_dir, self.limits, time.monotonic() - self.started,
+                rss, free = check_budget(self.store.run_dir, self.limits, self.native_seconds + time.monotonic() - self.started,
                                          memory_history=self._memory_history)
             except MemoryBudgetExceeded as exc:
-                trigger = exc.memory_budget["samples"][-1]["rss_bytes"]
+                trigger = exc.memory_budget['samples'][-1]['rss_bytes']
                 self.peak_rss = max(self.peak_rss or trigger, trigger)
+                if meter is not None:
+                    meter.sample(trigger)
                 raise
+            if meter is not None:
+                meter.sample(rss)
             if rss is not None:
                 self.peak_rss = max(self.peak_rss or rss, rss)
             self.min_free = min(free, self.min_free) if self.min_free is not None else free
+            if self.recheck is not None:
+                self.recheck()
+            self.store.require_external_clear(continuing=True)
             if not self.worker:
                 return
-            job = self.store.get_kv('solve_job')
-            if job.get('worker') != self.worker or job['lease_until'] <= time.time():
-                raise RunStoreError('lost_worker_lease')
+            job = self.store.verify_execution_owner(self.worker)
             if job['state'] == 'running':
                 if self.progress_lease is not None:
                     self.progress_lease.mark_progress()

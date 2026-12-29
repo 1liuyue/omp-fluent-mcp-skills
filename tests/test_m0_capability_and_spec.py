@@ -78,6 +78,8 @@ class TestM0Capability(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             server = OmpMcpServer(backend_mode="fake", allowed_roots=[tmp])
             res = server.call_tool("api_discover", {"capabilities": True, "verified": True})
+            self.assertEqual(res['error_code'], 'invalid_arguments')
+            res = server.call_tool('api_discover', {'capabilities': True})
             self.assertEqual(res["source"], "host_profile_receipts")
             self.assertTrue(all(not row["available"] for row in res["operations"]))
 
@@ -273,10 +275,7 @@ class TestControlledLoad(unittest.TestCase):
                 preview = server.call_tool('cfd_transaction', {**tx, 'dry_run': True})
                 self.assertEqual(preview['compiled_ops'][0]['op_type'], f'load_{kind}')
                 tx.update(preview_sha256=preview['preview_sha256'], idempotency_key='load')
-                self.assertEqual(server.call_tool('cfd_transaction', tx)['error_code'], 'permission_denied')
                 store = RunStore(run)
-                grant = store.propose_grant(scope='write-approved', allow_actions=['solve'])
-                store.approve_grant_oob(nonce=grant['challenge_nonce'], grantor='test')
                 loaded = server.call_tool('cfd_transaction', tx)
                 self.assertEqual(loaded['status'], 'committed', loaded)
                 self.assertEqual(loaded['readback']['boundary_zones'][name], 'velocity-inlet')

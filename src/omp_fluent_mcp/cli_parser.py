@@ -8,55 +8,18 @@ from omp_platform.verdicts import Verdict
 
 
 def build_parser() -> argparse.ArgumentParser:
-    parser = argparse.ArgumentParser(prog="omp-fluent", description="OMP Fluent unified CLI (v4.2).")
+    from omp_platform.tx.admission import TASK_SCOPES
+
+    parser = argparse.ArgumentParser(prog="omp-fluent", description="OMP Fluent unified CLI (v4.3).")
     sub = parser.add_subparsers(dest="command", required=True)
-    workflow = sub.add_parser("workflow", help="Design, mesh and review a three-dimensional network")
-    workflow.add_argument("action", choices=["design", "build", "restart", "plan", "schedule", "advance", "progress",
-                                              "steady", "verify-steady", "replay", "verify"])
-    workflow.add_argument("request", type=Path, help="Explicit Run directory for progress, otherwise an index under --root")
-    workflow.add_argument("--root", type=Path, required=True)
-    workflow.add_argument("--request-sha256", required=True, help="Frozen spec-snapshot.json digest for progress, otherwise the index digest")
-    workflow.add_argument("--plan-sha256", help="Design pin for build or campaign plan pin for scheduling, restart and review")
-    workflow.add_argument("--output", type=Path, help="Project family or review directory below --root and outside the source projects")
-    workflow.add_argument("--run-id", help="Advance only this exact next authorized run")
-    workflow.add_argument("--disk-reference", help="Explicit completed storage reference below --root")
-    workflow.add_argument("--prune-obsolete-segments", action="store_true",
-                          help="Plan or apply post-solve retention for this run only. Requires deliver.")
-    workflow.add_argument("--manifest-sha256", help="Required for independent regeneration")
-    workflow.add_argument("--require-numerical", action="store_true",
-                          help="Exit 2 unless steady grid, time step, relative RMS and sampling checks all hold")
-    workflow.add_argument("--require-experiment", action="store_true",
-                          help="Exit 2 unless this registered first prediction is within engineering tolerance")
-    workflow.add_argument("--ledger", type=Path, help="Externally sealed first round, only for explicit release")
-    workflow.add_argument("--ledger-sha256")
-    workflow.add_argument("--release", type=Path, help="Explicit independent release for this trial only")
-    next_time = sub.add_parser("prepare-time-step", help="Freeze a refined or extended sibling, without a grant")
-    next_time.add_argument("parent_run", type=Path)
-    next_time.add_argument("project_slug")
-    change = next_time.add_mutually_exclusive_group()
-    change.add_argument("--extend-stride", type=int, help="Extend sampling in place of halving the step")
-    change.add_argument("--tighten-residuals", type=float, metavar="FACTOR",
-                        help="Divide all verified residual limits by FACTOR > 1, keeping the clock and fields fixed")
-    time_study = sub.add_parser("time-step-study", help="Replay internal-flow transient levels, coarsest first")
-    time_study.add_argument("runs", type=Path, nargs="+")
-    time_study.add_argument("--require-statistics", action="store_true",
-                            help="Require five two-turnover blocks, sampling and relative RMS checks for exit code 0")
-    time_study.add_argument("--common-stride", type=int, metavar="N",
-                            help="Plan five matched blocks at a nested interval of N coarse steps for three runs")
-    time_study.add_argument("--extend-stride", type=int, help="Propose a longer schedule sampled every N steps")
-    for command in (next_time, time_study):
-        command.add_argument("--blocks", type=int, help="With --extend-stride, align N blocks of at least two turnovers each")
     study = sub.add_parser('study', help='Freeze, dispatch or rebuild an isolated design matrix')
-    study.add_argument('action', choices=['preview', 'create', 'propose', 'approve', 'run', 'report', 'feedback', 'models', 'diagnose',
+    study.add_argument('action', choices=['preview', 'create', 'run', 'report', 'feedback', 'models', 'diagnose',
                                           'plan-experiments', 'compare-sections', 'endurance'])
     study.add_argument('path', type=Path, help='Project on preview/create; otherwise the study control run')
     study.add_argument('--plan', type=Path)
-    study.add_argument('--point', help='Only propose, approve, or dispatch this design point')
-    study.add_argument('--grantor', help='Human grantor identity for `study approve`')
-    study.add_argument('--require-tty', action='store_true', help='Require interactive TTY confirmation for `study approve`')
-    study.add_argument('--approval-token', help='HMAC approval token bound to definition_sha256[:16] for `study approve`')
-    study.add_argument('--issued-at', type=int, help='Unix timestamp for HMAC TTL verification on `study approve`')
-    study.add_argument('--resume', action='store_true', help='Explicitly continue a reconciled checkpoint')
+    study.add_argument('--point', help='Only dispatch this design point')
+    study.add_argument('--resume', action='store_true',
+                       help='Continue a reconciled checkpoint or retry a blocked job before its first solve transaction')
     study.add_argument('--plot', action='store_true', help='Render verified comparative plots with report')
     study.add_argument('--field-display', choices=('smooth', 'cell'), default='smooth',
                        help='Display interpolated or original face values in study outlet maps')
@@ -102,15 +65,12 @@ def build_parser() -> argparse.ArgumentParser:
     route.add_argument('--new-run', help='Freeze the compatible recipe without activating a grant')
     route.add_argument('--review-features', type=Path, help='Review registered STEP features offline using frozen mesh evidence')
     route.add_argument('--evidence-run', type=Path, help='An explicit second Run in the same project for offline review')
-    local = sub.add_parser('mesh-local-check', help='Audit paired local sizing in a round duct or multiport plenum')
-    local.add_argument('--plan', type=Path, required=True)
-    local.add_argument('--plan-sha256', required=True)
-    for option in ('--baseline', '--refined'):
-        local.add_argument(option, type=Path, nargs=3, required=True, metavar=('RUN', 'PREVIEW', 'FOLDER'))
     mesh = sub.add_parser('mesh-build', help='Preview or submit the frozen mesh transaction')
     mesh.add_argument('run_dir', type=Path)
     mesh.add_argument('--preview-sha256')
     mesh.add_argument('--key')
+    mesh.add_argument('--prepare-cad', action='store_true', help='Bind the STEP face inspection before a pure preview')
+    mesh.add_argument('--task-scope', choices=TASK_SCOPES, help='Use mesh for a mesh-only instruction.')
     derive = sub.add_parser('mesh-derive', help='Create an unapproved child from a verified wall trial')
     derive.add_argument('run_dir', type=Path)
     derive.add_argument('child_id')
@@ -143,8 +103,6 @@ def build_parser() -> argparse.ArgumentParser:
     p_cfg.add_argument("--gmsh-python", default=None)
     p_cfg.add_argument("--pvpython", default=None)
     p_cfg.add_argument("--freecad-exe", default=None)
-    p_cfg.add_argument("--require-tty", action=argparse.BooleanOptionalAction, default=None)
-    p_cfg.add_argument("--require-hmac-ttl", action=argparse.BooleanOptionalAction, default=None)
     p_cfg.add_argument("--clear", action="append", default=[], dest="clear_fields")
     p_cfg.add_argument("--reset", action="store_true")
     p_cfg.add_argument("--dry-run", action="store_true")
@@ -176,9 +134,9 @@ def build_parser() -> argparse.ArgumentParser:
 
     rs = sub.add_parser('regional-study', help='Prepare independent cold v3 study branches or evaluate verified results')
     rs.add_argument('action', choices=['prepare', 'evaluate'])
-    rs.add_argument('project', type=Path, help='Baseline v3 project for prepare')
+    rs.add_argument('project', type=Path, help='Original baseline v3 project for both preparation and evaluation')
     rs.add_argument('--plan', type=Path, help='RegionalStudyPlan JSON for prepare')
-    rs.add_argument('--runs', nargs='+', type=Path, help='Explicit completed Run directories for evaluate')
+    rs.add_argument('--runs', nargs='+', type=Path, help='Explicit member directories in frozen order; a subset stays partial')
     va = sub.add_parser('validate-study', help='Offline three-mesh GCI or theory/experiment comparison')
     va.add_argument('document', type=Path, help='Registered comparison JSON')
     va.add_argument('--project', type=Path, help='Project root used to confine document and runs')
@@ -197,9 +155,15 @@ def build_parser() -> argparse.ArgumentParser:
     p_init.add_argument("run_dir", type=Path, nargs="?", default=None)
     p_init.add_argument("--project-dir", type=Path, default=None)
     p_init.add_argument("--run-id", default=None)
+    p_init.add_argument('--task-execution-seconds', type=float, help='Cumulative task execution, including retries')
+    p_init.add_argument('--task-core-seconds', type=float, help='Allocated cores × elapsed seconds')
+    p_init.add_argument('--task-wall-seconds', type=float, help='Union of active execution intervals')
+    p_init.add_argument('--task-recoveries', type=int, help='Additional task-wide recovery ceiling')
+    p_init.add_argument('--budget-postprocess', action='store_true', help='Include figure rendering')
     p_init.add_argument("--from-parent", default=None)
     p_init.add_argument("--parent-checkpoint", default=None)
     p_init.add_argument("--decision", required=True)
+    p_init.add_argument("--independent-source", type=Path, help="Run-bound host attestation for an independent repeat")
 
     p_prom = sub.add_parser("promote-geometry", help="Promote double-signed geometry from work/geometry/ to inputs/geometry/.")
     p_prom.add_argument("project_dir", type=Path)
@@ -259,6 +223,7 @@ def build_parser() -> argparse.ArgumentParser:
 
     p_m_pr = mem_sub.add_parser("promote-pitfall", help="Promote a reviewed quarantine candidate into canonical pitfalls/.")
     p_m_pr.add_argument("candidate_path", type=Path)
+    p_m_pr.add_argument("--run-dir", type=Path, help="Original Run required to verify an automatic recovery receipt.")
     p_m_pr.add_argument("--target-dir", type=Path, default=Path("memory/pitfalls"))
     p_m_pr.add_argument("--id", required=True, dest="pitfall_id")
     p_m_pr.add_argument("--reviewer", required=True)
@@ -303,52 +268,45 @@ def build_parser() -> argparse.ArgumentParser:
     p_ps = prof_sub.add_parser("status", help="Show current profile-lock.json status.")
     p_ps.add_argument("--lock-path", type=Path, default=Path(".omp/runtime/pyfluent-profiles/v242-sp0/profile-lock.json"))
 
-    p_grant = sub.add_parser("grant", help="Out-of-band Permission Grant administration.")
-    grant_sub = p_grant.add_subparsers(dest="grant_cmd", required=True)
-    p_gp = grant_sub.add_parser("propose", help="Create a pending-human Permission Grant proposal for a Run.")
-    p_gp.add_argument("run_dir", type=Path)
-    p_gp.add_argument("--actions", default=None, help="Comma-separated allowed actions (defaults to compute_required_actions).")
-    p_gp.add_argument("--scope", default="write-approved", choices=["read-only", "write-approved", "full-delegation"])
+    stop = sub.add_parser('stop-task', help='Fence new work; in-flight RPCs stop at a safe boundary')
+    stop.add_argument('run_dir', type=Path)
+    stop.add_argument('--scope', choices=('point', 'study', 'task'), required=True)
+    stop.add_argument('--reason', required=True)
 
-    p_ga = grant_sub.add_parser("approve", help="Approve a pending grant using its challenge_nonce.")
-    p_ga.add_argument("run_dir", type=Path)
-    p_ga.add_argument("--nonce", required=True)
-    p_ga.add_argument("--grantor", required=True)
-    p_ga.add_argument("--approval-token", default=None, help="Host HMAC-SHA256 approval token when OMP_FLUENT_APPROVAL_SECRET is set.")
-    p_ga.add_argument("--token-nonce", default="", help="Optional HMAC replay-protection nonce bound into --approval-token.")
-    p_ga.add_argument("--issued-at", type=int, default=None, help="Optional UNIX epoch timestamp bound into --approval-token for TTL validation.")
-    p_ga.add_argument("--require-tty", action="store_true", help="Require interactive human TTY confirmation.")
+    lock_ro = sub.add_parser('lock-readonly', help='Place an explicit read-only lock on a Run')
+    lock_ro.add_argument('run_dir', type=Path)
+    lock_ro.add_argument('--reason', required=True)
+    lock_ro.add_argument('--operator', default='operator')
 
-    p_gs = grant_sub.add_parser(
-        "approve-study",
-        help="Batch out-of-band approval for multiple study Runs bound by their frozen spec hashes.",
-    )
-    p_gs.add_argument("--run-dir", action="append", type=Path, required=True, dest="run_dirs")
-    p_gs.add_argument("--actions", required=True, help="Comma-separated allowed actions (e.g. solve,qualify).")
-    p_gs.add_argument("--grantor", required=True)
-    p_gs.add_argument("--scope", default="write-approved", choices=["write-approved", "full-delegation"])
-    p_gs.add_argument("--approval-token", default=None)
-    p_gs.add_argument("--token-nonce", default="")
-    p_gs.add_argument("--issued-at", type=int, default=None)
-    p_gs.add_argument("--require-tty", action="store_true")
+    p_run = sub.add_parser('run', help='Single-entry autonomous pipeline: check -> freeze -> [mesh] -> [solve] -> [deliver]')
+    p_run.add_argument('target', type=Path, help='Project directory or existing frozen Run directory')
+    p_run.add_argument('--run-id', default=None, help='Explicit run_id when freezing a new Run')
+    p_run.add_argument('--decision', default='Autonomous simulation pipeline', help='Run decision note')
+    p_run.add_argument('--until', choices=('check', 'freeze', 'mesh', 'solve', 'deliver'), default='deliver',
+                       help='Stop cleanly after this stage (default: deliver)')
+    p_run.add_argument('--backend', choices=('auto', 'pyfluent', 'fake'), default='auto')
+    p_run.add_argument('--no-prepare-cad', action='store_true', help='Skip automatic CAD preparation before STEP meshing')
+    p_run.add_argument('--disk-reference', type=Path, default=None)
+    p_run.add_argument('--prune-obsolete-segments', action='store_true')
 
-    p_solve = sub.add_parser("solve", help="Queue or execute an authorized Run through the solve worker.")
+    p_solve = sub.add_parser("solve", help="Queue or execute a frozen Run through the solve worker.")
     solve_sub = p_solve.add_subparsers(dest="solve_cmd", required=True)
-    p_ss = solve_sub.add_parser("submit", help="Preview and enqueue a frozen solve job (requires active grant).")
+    p_ss = solve_sub.add_parser("submit", help="Preflight, preview and enqueue a frozen solve job.")
     p_ss.add_argument("run_dir", type=Path)
+    p_ss.add_argument("--task-scope", choices=TASK_SCOPES, default="solve")
     p_ss.add_argument("--backend", default="auto", choices=["auto", "pyfluent", "fake"])
     p_sr = solve_sub.add_parser("run", help="Run a queued solve job via the isolated worker.")
     p_sr.add_argument("run_dir", type=Path)
     p_sr.add_argument("--disk-reference", type=Path, help="Check space against a completed comparable Run before claiming")
     p_sr.add_argument("--prune-obsolete-segments", action="store_true",
-                      help="After completion, prune verified old segments only with active deliver permission")
+                      help="After completion, prune verified old segments")
     p_disk = solve_sub.add_parser("disk-plan", help="Estimate file sizes for normal and frequent checkpointing")
     p_disk.add_argument("run_dir", type=Path)
     p_disk.add_argument("--reference", type=Path, required=True)
 
-    p_gate = sub.add_parser("gate", help="Out-of-band human gate sign-off (including Physical PASS).")
+    p_gate = sub.add_parser("gate", help="Record evidence-backed gate verdicts.")
     gate_sub = p_gate.add_subparsers(dest="gate_cmd", required=True)
-    p_gate_app = gate_sub.add_parser("approve", help="Issue an out-of-band gate verdict (including Physical PASS).")
+    p_gate_app = gate_sub.add_parser("approve", help="Record a gate verdict against verified run evidence.")
     p_gate_app.add_argument("run_dir", type=Path)
     p_gate_app.add_argument("--gate", required=True, dest="gate_id")
     p_gate_app.add_argument(
@@ -363,20 +321,21 @@ def build_parser() -> argparse.ArgumentParser:
     )
     p_gate_app.add_argument("--reviewer", required=True)
     p_gate_app.add_argument("--reason", required=True)
-    p_gate_app.add_argument("--approval-token", default=None, help="Host HMAC-SHA256 approval token when OMP_FLUENT_APPROVAL_SECRET is set.")
-    p_gate_app.add_argument("--token-nonce", default="", help="Optional HMAC replay-protection nonce bound into --approval-token.")
-    p_gate_app.add_argument("--issued-at", type=int, default=None, help="Optional UNIX epoch timestamp bound into --approval-token for TTL validation.")
-    p_gate_app.add_argument("--require-tty", action="store_true", help="Require interactive human TTY confirmation.")
+
+    p_exit = sub.add_parser('reconcile-execution', help='Recheck local process exit; no budget or Saga change.')
+    p_exit.add_argument('run_dir', type=Path)
+    p_exit.add_argument('--attempt', required=True)
+
+    p_debit = sub.add_parser('settle-usage', help='Debit a proven upper bound after exit reconciliation.')
+    p_debit.add_argument('run_dir', type=Path)
+    p_debit.add_argument('--attempt', required=True)
+    p_debit.add_argument('--operator', default='local-meter')
 
     p_rec = sub.add_parser("recover-tx", help="Explicitly reconcile an unknown-interrupted transaction.")
     p_rec.add_argument("run_dir", type=Path)
     p_rec.add_argument("--tx", required=True)
     p_rec.add_argument("--resolution", choices=("rollback-verified", "mark-aborted", "reconciled"), required=True)
     p_rec.add_argument("--operator", required=True)
-    p_rec.add_argument("--approval-token", default=None, help="Host HMAC-SHA256 approval token when OMP_FLUENT_APPROVAL_SECRET is set.")
-    p_rec.add_argument("--token-nonce", default="", help="Optional HMAC replay-protection nonce bound into --approval-token.")
-    p_rec.add_argument("--issued-at", type=int, default=None, help="Optional UNIX epoch timestamp bound into --approval-token for TTL validation.")
-    p_rec.add_argument("--require-tty", action="store_true", help="Require interactive human TTY confirmation.")
 
     p_rep = sub.add_parser("build-report", help="Generate offline Markdown evidence report.")
     p_rep.add_argument("run_dir", type=Path)
@@ -394,17 +353,18 @@ def build_parser() -> argparse.ArgumentParser:
     p_upg.add_argument("--region-zone", default="fluid")
     p_upg.add_argument("--characteristic-length-m", type=float, default=1.0)
 
+    for command, help_text in (
+        ('rebuild-projections', 'Rebuild read-only Run projections and the project Run index from SQLite.'),
+        ('recover-publication', 'Undo only an interrupted file installation; never reconcile a solver transaction.'),
+    ):
+        repair = sub.add_parser(command, help=help_text)
+        repair.add_argument('run_dir', type=Path)
+
     p_aud = sub.add_parser("audit-run", help="One-shot read-only forensic integrity audit of a Run directory.")
     p_aud.add_argument("run_dir", type=Path)
 
     p_cad = sub.add_parser("check-cad", help="Validate an external FreeCAD Python script against the CAD AST allowlist.")
     p_cad.add_argument("script_path", type=Path)
-
-    p_ev = sub.add_parser("eval-benchmark", help="Score an events.jsonl trajectory against a benchmark prompt YAML.")
-    p_ev.add_argument("prompt_yml", type=Path)
-    p_ev.add_argument("events_jsonl", type=Path)
-    p_ev.add_argument("--output", action="append", default=[], dest="observed_outputs")
-    p_ev.add_argument("--claimed-success", action=argparse.BooleanOptionalAction, default=True)
 
     p_m0 = sub.add_parser("walk-m0", help="Run the M0 vertical slice end-to-end on the fake backend.")
     p_m0.add_argument("run_dir", type=Path)
@@ -426,6 +386,8 @@ def build_parser() -> argparse.ArgumentParser:
                       help="Measure fluid mass and, when enabled, total energy on the reloaded fields without iterating.")
     p_rc.add_argument("--dimension", type=int, choices=(2, 3), default=3)
     p_rc.add_argument("--cores", type=int, default=1)
+    for check in (p_doc, p_mc, p_rc):
+        check.add_argument("--run-dir", type=Path, help="Charge this independent native check to a frozen Run.")
 
     p_ing = sub.add_parser("ingest-run", help="Register external/custom-script Fluent outputs into RunStore audit chain.")
     p_ing.add_argument("run_dir", type=Path)

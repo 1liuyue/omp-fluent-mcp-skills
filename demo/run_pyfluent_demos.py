@@ -197,19 +197,18 @@ def _preview_case(project: Path, *, root: Path, patch: dict[str, Any], layer: st
         compiled_op_types = [op["op_type"] for op in preview["compiled_ops"]]
         preview_sha = preview["preview_sha256"]
     server.call_tool("set_workflow_phase", {**args, "layer": "frame"})
-    proposal = server.call_tool("grant_manage", {**args, "action": "propose", "scope": "write-approved"})
-    if proposal.get("status") != "pending-human":
-        raise RuntimeError(f"Grant proposal must remain pending-human: {proposal}")
-    if set(proposal["allow_actions"]) != set(checked["required_actions"]):
+    status = server.call_tool("run_status", args)
+    if status.get("status") != "ok" or status.get("task", {}).get("mode") != "autonomous":
+        raise RuntimeError(f"Run must expose autonomous execution mode: {status}")
+    active_grant = status.get("active_grant") or {}
+    if active_grant.get("grant_id") != "autonomous" or not set(checked["required_actions"]).issubset(active_grant.get("allow_actions", [])):
         raise RuntimeError(
-            f"Proposed actions mismatch required_actions for {project.name}: "
-            f"{proposal['allow_actions']} vs {checked['required_actions']}"
+            f"Autonomous execution scope missing required_actions for {project.name}: "
+            f"{active_grant.get('allow_actions')} vs {checked['required_actions']}"
         )
-    if "host_budget_advisory" not in proposal:
-        raise RuntimeError(f"Grant proposal must include host_budget_advisory: {project.name}")
     store = RunStore(run["run_dir"])
-    if store.get_active_grant() is not None or store.list_transactions():
-        raise RuntimeError(f"Offline preview must not mutate grants or transactions: {project.name}")
+    if store.list_transactions():
+        raise RuntimeError(f"Offline preview must not mutate transactions: {project.name}")
     return {
         "route": checked["route"],
         "required_actions": checked["required_actions"],
@@ -304,7 +303,7 @@ def run_all_offline() -> dict[str, Any]:
             ),
         }
 
-        # 03 — Parametric Static Mixer: v2 freeze + explicit DP + Sobol + matrix-level OOB study approve
+        # 03 — Parametric Static Mixer: v2 freeze + explicit DP + Sobol + autonomous study creation
         p03 = prepare_case_project(tmp_root, "03-parametric-static-mixer")
         c03_tx = _preview_case(p03, root=tmp_root, patch={"solve_spec": True})
         study_plan = json.loads((case_dir("03-parametric-static-mixer") / "study_plan.json").read_text(encoding="utf-8"))
@@ -312,30 +311,12 @@ def run_all_offline() -> dict[str, Any]:
         dp_preview = preview_study(p03, study_plan)
         sobol_preview = preview_study(p03, sampling_plan)
         created_study = create_study(p03, study_plan)
-        from omp_fluent_mcp.study import command as study_command
-        batch_approved = study_command(
-            SimpleNamespace(
-                action="approve",
-                path=Path(created_study["control"]),
-                plan=None,
-                point=None,
-                grantor="suite-a-operator",
-                require_tty=False,
-                approval_token=None,
-                issued_at=None,
-                resume=False,
-                plot=False,
-                field_display="smooth",
-                compare_control=None,
-            )
-        )
-        if batch_approved.get("status") != "ok" or len(batch_approved["points"]) != len(dp_preview["points"]):
-            raise RuntimeError(f"Matrix-level study approve failed: {batch_approved}")
+        if created_study.get("status") != "ok" or not Path(created_study["control"]).is_dir():
+            raise RuntimeError(f"Study creation failed: {created_study}")
         results["03-parametric-static-mixer"] = {
             **c03_tx,
             "archived_live": _audit_archived_demo_artifacts("03-parametric-static-mixer"),
             "explicit_dp_count": len(dp_preview["points"]),
-            "study_batch_approved_points": len(batch_approved["points"]),
             "sobol_selected_count": len(sobol_preview["points"]),
             "sobol_rejected_count": len(sobol_preview["sampling_audit"]["rejected"]),
             "gci_valid": compute_gci(327.94, 326.5, 325.765306, 1.4, 1.4),
@@ -409,7 +390,6 @@ def run_all_offline() -> dict[str, Any]:
             "continuation_ready": {
                 "extra_iterations": cont06["extra_iterations"],
                 "required_actions": cont06["required_actions"],
-                "pending_human": cont06["grant_proposal"]["status"] == "pending-human",
             },
             "step_audit": {
                 "raw_verdict": raw_audit["verdict"],
@@ -447,7 +427,7 @@ def main(argv: list[str] | None = None) -> int:
     group.add_argument("--offline", action="store_true", help="Run zero-license offline verification for all nine cases (default).")
     group.add_argument("--list", action="store_true", help="List both PyFluent demo categories.")
     group.add_argument("--download", metavar="CASE|all", help="Download official PyFluent inputs via ansys.fluent.core.examples.")
-    group.add_argument("--prepare", metavar="CASE|all", help="Prepare live Run proposals requiring out-of-band human approval.")
+    group.add_argument("--prepare", metavar="CASE|all", help="Freeze and preview Runs without starting Fluent.")
     group.add_argument("--verify-existing", action="store_true", help="Replay the nine pinned demo cases from RunStore.")
     parser.add_argument("--archive-root", type=Path, default=LIVE_RUN_ROOT.parent,
                         help="Local RunStore archive for --verify-existing (default demo/.runs).")
@@ -518,7 +498,7 @@ def main(argv: list[str] | None = None) -> int:
                     **run_info,
                 }
             )
-        print(json.dumps({"status": "pending-human", "runs": prepared}, indent=2, ensure_ascii=False))
+        print(json.dumps({"status": "prepared", "runs": prepared}, indent=2, ensure_ascii=False))
         return 0
 
     if args.verify_existing:

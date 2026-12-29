@@ -21,7 +21,9 @@
 1. **只读端点发现**：检查环境变量 `ANSYSLMD_LICENSE_FILE`、本机 FlexNet 服务状态与 `lmutil lmstat` 输出。
 2. **区分故障根因**：定位究竟是服务未启动、`ansyslmd` 异常退出、端口冲突还是主机名解析故障。
 3. **最小可逆恢复**：仅对已确认异常的本地许可服务做最小重启或核对，绝不改动无关系统组件。
-4. **有超时功能签出探针**：执行带超时的真实 Fluent 功能签出测试。
+4. **有界功能签出探针**：在任务允许时执行 `omp-fluent doctor --check-license`，属于既有 Run 时加 `--run-dir <Run>`。此命令会启动 Fluent、占用许可和资源。普通 `doctor`、`env_probe` 和服务在线都不证明许可就绪。只解释已有回执时不再启动程序。
+
+`profile verify` 仅报告 `tool_surface_contract` 漂移也不能沿用旧 SP0 资格。保留锁和诊断，等待新的资格证据；不因此修许可。即使许可已证就绪，也不等于主机资格已证。
 
 **两条平台硬原则**：
 - **唯一就绪判据是 `PROBE_PASS`**：绝不设 `HashMismatch` 阻断门禁（如实留存诊断日志，只要功能签出返回 `PROBE_PASS` 即判定就绪）。

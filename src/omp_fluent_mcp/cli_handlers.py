@@ -5,11 +5,10 @@ from contextlib import redirect_stdout
 import io
 import json
 import shutil
-import sys
 from typing import Any, Callable
 
+from omp_platform.post.outcomes import project_result, wire_result
 from omp_platform.project import CleanupError, ProjectError, init_project_run
-from omp_platform.security import OobAuthError
 from omp_platform.store import RunStore, RunStoreError
 from omp_platform.verdicts import MECHANICAL_MAX_VERDICT, Verdict
 from pyfluent_mcp_compat.server import OmpMcpServer
@@ -24,44 +23,10 @@ def dispatch_extended_command(args: Any, emit_json: Callable[..., None]) -> int 
     """
     cmd = args.command
 
-    if cmd == "workflow":
-        try:
-            if args.action == "progress":
-                from .network_progress import progress
-                if (args.prune_obsolete_segments or args.require_numerical or args.require_experiment or
-                        any(x is not None for x in (args.plan_sha256, args.output, args.run_id, args.disk_reference,
-                                                    args.manifest_sha256, args.ledger, args.ledger_sha256, args.release))):
-                    raise ValueError("unexpected_progress_arguments")
-                result = progress(args)
-                emit_json(dict(result, advisory_only=True, physical_verdict=Verdict.UNKNOWN.value))
-                return 0 if result.get("status") == "ok" else 2
-            if args.action not in ("replay","verify") and (args.require_numerical or args.require_experiment):
-                raise ValueError("cannot_score_a_plan")
-            if args.action in ("schedule","advance"):
-                from .network_queue import schedule
-                result = schedule(args)
-            else:
-                from omp_platform.studies.workflow_bundle import workflow
-                if args.run_id is not None or args.disk_reference is not None or args.prune_obsolete_segments:
-                    raise ValueError("unexpected_schedule_arguments")
-                result = workflow(**{k:v for k,v in vars(args).items()
-                                     if k not in ("command","require_numerical","require_experiment",
-                                                  "run_id","disk_reference","prune_obsolete_segments")})
-        except (ValueError, TypeError, KeyError, IndexError, ArithmeticError, OSError, ImportError,
-                RunStoreError, ProjectError, CleanupError) as exc:
-            # Neither the source task nor a rejected observation belongs in a CLI error.
-            reason = str(exc) if type(exc) is ValueError and str(exc).isidentifier() else type(exc).__name__
-            result = dict(status="blocked", reason=reason, physical_verdict=Verdict.UNKNOWN.value)
-            if args.action == "progress":
-                result["advisory_only"] = True
-            emit_json(result)
-            return 2
-        if args.require_numerical or args.require_experiment:
-            result["requirements_met"] = (
-                (not args.require_numerical or result["summary"]["numerical_evidence_complete"] is True)
-                and (not args.require_experiment or result["experiment"] == "within_tolerance"))
-        emit_json(result)
-        return 0 if result.get("requirements_met",True) else 2
+    def finish(contract, result, *, failure=2, **options):
+        projected = project_result(contract, result, **options)
+        emit_json(projected)
+        return 0 if projected['command_outcome']['met'] else failure
 
     if cmd == "continue":
         from omp_platform.project import prepare_continuation_run
@@ -77,39 +42,20 @@ def dispatch_extended_command(args: Any, emit_json: Callable[..., None]) -> int 
         emit_json(result)
         return 0 if result.get("status") == "ok" else 2
 
-    if cmd == "prepare-time-step":
-        from omp_platform.studies.time_refinement import prepare_time_level
-        try:
-            result = prepare_time_level(args.parent_run, args.project_slug, extend_stride=args.extend_stride,
-                                        blocks=args.blocks, tighten_residuals=args.tighten_residuals)
-        except (ValueError, KeyError, TypeError, OSError, IndexError, ArithmeticError, RunStoreError, ProjectError) as exc:
-            result = {"status": "blocked", "reason": str(exc)}
-        emit_json(result)
-        return 0 if result.get("status") == "ok" else 2
-
-    if cmd == "time-step-study":
-        from omp_platform.post.transient_flow import time_step_study
-        try:
-            result = time_step_study(args.runs, extend_stride=args.extend_stride, blocks=args.blocks,
-                                     common_stride=args.common_stride)
-        except (ValueError, KeyError, TypeError, OSError, IndexError, ArithmeticError, RunStoreError, ProjectError) as exc:
-            result = {"status": "blocked", "reason": str(exc)}
-        emit_json(result)
-        key = "long_window_verdict" if args.require_statistics else "verdict"
-        return 0 if result.get(key) == MECHANICAL_MAX_VERDICT.value else 2
-
     if cmd == "study":
         from .study import command
         try:
             result = command(args)
-        except (ValueError, KeyError, TypeError, OSError, RunStoreError, ProjectError, ImportError, OobAuthError) as exc:
+        except (ValueError, KeyError, TypeError, OSError, RunStoreError, ProjectError, ImportError) as exc:
             result = {"status": "blocked", "reason": str(exc)}
+        if args.action in ('run', 'report'):
+            return finish("study " + args.action, result)
         emit_json(result)
         return 0 if result["status"] == "ok" else 2
 
     if cmd in ("regional-study", "validate-study", "research-report"):
         from omp_platform.post.research_report import build_research_report, verify_artifact_bundle
-        from omp_platform.post.study_validation import independent_validation, three_mesh_gci, validate_registered
+        from omp_platform.post.study_validation import validate_registered
         from omp_platform.studies.regional_study import evaluate_study, study_from_plan
         try:
             if cmd == "regional-study":
@@ -120,17 +66,10 @@ def dispatch_extended_command(args: Any, emit_json: Callable[..., None]) -> int 
                 else:
                     if not args.runs:
                         raise ValueError("--runs required")
-                    result = evaluate_study(args.runs)
+                    result = evaluate_study(args.runs, project_dir=args.project)
             elif cmd == "validate-study":
-                if args.project:
-                    result = validate_registered(args.project, args.document, sha256=args.sha256, gci_limit_pct=args.gci_limit_pct)
-                else:
-                    spec = json.loads(args.document.read_bytes())
-                    result = (
-                        three_mesh_gci(spec["runs"], spec["metric"], gci_limit_pct=args.gci_limit_pct)
-                        if spec.get("kind") == "gci"
-                        else independent_validation(spec["checks"])
-                    )
+                result = validate_registered(args.project, args.document, sha256=args.sha256,
+                                             gci_limit_pct=args.gci_limit_pct)
             elif args.verify:
                 result = verify_artifact_bundle(args.out, args.format or ())
             else:
@@ -139,16 +78,12 @@ def dispatch_extended_command(args: Any, emit_json: Callable[..., None]) -> int 
                 result = build_research_report(args.run, args.spec, args.out, fmt=args.format)
         except (ValueError, KeyError, TypeError, OSError, ImportError, RunStoreError) as exc:
             result = {"status": "blocked", "reason": str(exc)}
-        emit_json(result)
-        ok_status = (
-            result.get("status") == "ok"
-            if "status" in result
-            else result.get("verdict") == MECHANICAL_MAX_VERDICT.value
-            or result.get("all_qualified") is True
-            or result.get("published") is True
-            or "files" in result
-        )
-        return 0 if ok_status else 2
+        contract = cmd
+        if cmd == "regional-study":
+            contract += " " + args.action
+        elif cmd == "research-report" and args.verify:
+            contract += " --verify"
+        return finish(contract, result)
 
     if cmd == "mesh-route" and (args.review_features is not None or args.evidence_run is not None):
         from omp_platform.geometry.mesh_route_review import review_mesh_routes
@@ -162,7 +97,7 @@ def dispatch_extended_command(args: Any, emit_json: Callable[..., None]) -> int 
         emit_json(dict(result, mesh_qualified=False, physical_verdict=Verdict.UNKNOWN.value))
         return 0 if result["status"] == "advisory" else 2
 
-    if cmd in ("mesh-build", "mesh-route", "mesh-local-check", "mesh-derive", "mesh-compare", "mesh-estimate", "mesh-layers", "mesh-regional", "mesh-planar", "udf-source"):
+    if cmd in ("mesh-build", "mesh-route", "mesh-derive", "mesh-compare", "mesh-estimate", "mesh-layers", "mesh-regional", "mesh-planar", "udf-source"):
         from omp_platform.meshing.feedback import design_boundary_layer
         from omp_platform.meshing.refinement import compare_trials, resource_envelope
         try:
@@ -173,9 +108,6 @@ def dispatch_extended_command(args: Any, emit_json: Callable[..., None]) -> int 
                     if any((args.project, args.recipe, args.out))
                     else compiler_probe()
                 )
-            elif cmd == "mesh-local-check":
-                from omp_platform.post.local_sizing import assess_pair
-                result = assess_pair([args.baseline, args.refined], args.plan, args.plan_sha256)
             elif cmd == "mesh-route":
                 from omp_platform.meshing.routing import route_step
                 executable = load_config(args.config_path).freecad_exe or shutil.which("freecadcmd")
@@ -209,24 +141,53 @@ def dispatch_extended_command(args: Any, emit_json: Callable[..., None]) -> int 
                         flow_axis=args.axis,
                     )
                 else:
-                    server = OmpMcpServer(backend_mode="pyfluent", allowed_roots=[run.parent.parent])
+                    from omp_platform.tx import SagaError
+                    from omp_platform.tx.binding import BindingError
+                    from pyfluent_mcp_compat.handlers_solve import preview_transaction
                     if bool(args.key) != bool(args.preview_sha256):
-                        raise ValueError("commit requires both --key and --preview-sha256")
-                    phase = server.call_tool("set_workflow_phase", {"run_dir": str(run), "layer": "mesh"})
-                    if phase["status"] != "ok":
+                        raise ValueError('commit requires both --key and --preview-sha256')
+                    if args.task_scope not in (None, 'mesh', 'full'):
+                        raise ValueError('operation_outside_task')
+                    if args.prepare_cad:
+                        if args.key:
+                            raise ValueError('cad_preparation_is_not_a_commit')
+                        from .cli_ops import prepare_task_cad
+                        return finish('mesh-build prepare-cad', prepare_task_cad(args.run_dir))
+                    server = OmpMcpServer(backend_mode='pyfluent', allowed_roots=[run.parent.parent])
+                    store = RunStore(run)
+                    try:
+                        preview = preview_transaction(server, store, 'mesh', {'build_mesh': True})
+                    except (BindingError, SagaError) as error:
+                        preview = dict(status='blocked', error_code=error.code, reason=str(error),
+                                       **getattr(error, 'details', {}))
+                    if not args.key or preview['status'] != 'preview':
+                        return finish('mesh-build preview', preview, store=store, scope='preview')
+                    if preview['preview_sha256'] != args.preview_sha256:
+                        raise ValueError('stale_preview')
+                    from .cli_ops import admit_task
+                    admit_task(args.run_dir, operation=args.task_scope or 'mesh')
+                    phase = server.call_tool('set_workflow_phase', {'run_dir': str(run), 'layer': 'mesh'})
+                    if phase['status'] != 'ok':
                         raise ValueError(phase)
                     result = server.call_tool(
                         "cfd_transaction",
                         {
                             "run_dir": str(run),
                             "patch": {"build_mesh": True},
-                            "dry_run": not args.key,
+                            "dry_run": False,
                             "idempotency_key": args.key,
                             "preview_sha256": args.preview_sha256,
                         },
                     )
         except (ValueError, KeyError, OSError, TypeError, RunStoreError, ProjectError) as exc:
             result = {"status": "blocked", "reason": str(exc)}
+        if cmd == 'mesh-build' and args.prepare_cad:
+            return finish('mesh-build prepare-cad', result)
+        if cmd == 'mesh-build':
+            if result['status'] == 'committed':
+                from omp_platform.post.assessment import assess_run
+                return finish(cmd, result, assessment=assess_run(RunStore(run), scope='mesh', depth='full'))
+            return finish(cmd if args.key else 'mesh-build preview', result)
         emit_json(result)
         return 0 if result["status"] in ("ok", "preview", "committed", "advisory", "compared") else 2
 
@@ -255,27 +216,37 @@ def dispatch_extended_command(args: Any, emit_json: Callable[..., None]) -> int 
         emit_json(result)
         return 0 if result["status"] in {"matched", "advisory", "not_applicable"} else 2
 
-    if cmd == "mesh-check":
-        from omp_platform.jobs.supervision import workstation_slot
-        from pyfluent_mcp_compat.universal import native_mesh_check
-        # Some PyFluent releases print startup text. Reserve stdout for the JSON receipt.
-        try:
-            with workstation_slot(max_slots=1, reserve_cores=args.cores), redirect_stdout(io.StringIO()):
-                res = native_mesh_check(args.mesh_path, dimension=args.dimension, profile=args.profile,
-                                        processor_count=args.cores, inventory=getattr(args, "inventory", False))
-        except RunStoreError:
-            res = dict(status="blocked", reason="workstation_busy", overall_verdict=Verdict.UNKNOWN.value)
-        print(json.dumps(res, ensure_ascii=False, indent=2))
-        return 0 if res.get("status") == "ok" and res.get("overall_verdict") == MECHANICAL_MAX_VERDICT.value else 1
+    if cmd in ("mesh-check", "reopen-check"):
+        from omp_platform.jobs.supervision import run_native_check
+        from omp_platform.security import resolve_confined_path
+        from pyfluent_mcp_compat.universal import cold_reopen_check, native_mesh_check
+        from .cli_ops import task_store
 
-    if cmd == "reopen-check":
-        from pyfluent_mcp_compat.universal import cold_reopen_check
-        res = cold_reopen_check(
-            args.cas_path, args.dat_path, iterations=args.iterations, dimension=args.dimension, processor_count=args.cores,
-            inventory_only=args.inventory_only,
-        )
-        print(json.dumps(res, ensure_ascii=False, indent=2))
-        return 0 if res.get("status") == "ok" else 1
+        def invoke(remaining):
+            timeout = max(1, min(240, int(remaining))) if remaining is not None else 240
+            common = dict(dimension=args.dimension, processor_count=args.cores, start_timeout=timeout)
+            # Some PyFluent releases print startup text. Reserve stdout for the JSON receipt.
+            with redirect_stdout(io.StringIO()):
+                if cmd == "mesh-check":
+                    return native_mesh_check(args.mesh_path, profile=args.profile,
+                                             inventory=getattr(args, "inventory", False), **common)
+                return cold_reopen_check(args.cas_path, args.dat_path, iterations=args.iterations,
+                                         inventory_only=args.inventory_only, **common)
+
+        try:
+            store = task_store(args.run_dir) if getattr(args, "run_dir", None) else None
+            if store:
+                for path in ([args.mesh_path] if cmd == "mesh-check" else [args.cas_path, args.dat_path]):
+                    resolve_confined_path(path.absolute(), [store.run_dir, store.run_dir.parent.parent / "inputs"],
+                                          must_exist=True)
+            res = run_native_check(cmd, args.cores, invoke, store=store)
+        except (ProjectError, OSError, ValueError, RunStoreError) as exc:
+            res = dict(status="blocked", reason=getattr(exc, "code", type(exc).__name__),
+                       overall_verdict=Verdict.UNKNOWN.value)
+        # Native checks own the stdout stream, including when dispatched with a plain text printer.
+        receipt = project_result(cmd, res)
+        print(json.dumps(wire_result(receipt), indent=2, allow_nan=False))
+        return 0 if receipt["command_outcome"]["met"] else 1
 
     if cmd == "ingest-run":
         from omp_platform.store.projections import ingest_external_run
@@ -287,7 +258,6 @@ def dispatch_extended_command(args: Any, emit_json: Callable[..., None]) -> int 
             decision=args.decision,
             producer=args.producer,
         )
-        print(json.dumps(res, ensure_ascii=False, indent=2))
-        return 0 if res.get("ok") else 1
+        return finish(cmd, res, failure=1, store=RunStore(args.run_dir) if res.get('ok') else None, scope='external')
 
     return None

@@ -1,14 +1,14 @@
 """Extracted L2 (mesh/geometry) tool handlers for OmpMcpServer."""
 from __future__ import annotations
 
-from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 from omp_platform.geometry import audit_step_file, clean_step_non_ascii
 from omp_platform.meshing import audit_mesh_h5, evaluate_mesh_quality
 from omp_platform.project.manager import verify_live_project
-from omp_platform.security import resolve_confined_path
-from omp_platform.store import RunStore
+from omp_platform.store import RunStore, RunStoreError
+from omp_platform.store._publication import Publication
+from omp_platform.store._publish_files import destination
 from omp_platform.verdicts import MECHANICAL_MAX_VERDICT, Verdict
 
 if TYPE_CHECKING:
@@ -42,47 +42,73 @@ def handle_mesh_tool(
             store,
             required_action="mesh",
             tool_name="geometry_prepare",
-            require_grant=bool(store.get_kv("spec_snapshot_sha256")),
+            require_grant=server._has_spec(store),
             block_when_interrupted=True,
         )
         if denied is not None:
             return denied
+        integrity = store.verify_spec_snapshot_integrity()
+        if error := server._snapshot_error(store, integrity):
+            return error
+        store.require_task_not_stopped(integrity)
+        store.require_external_clear(continuing=True)
         safe_src = server._confine(args["step_path"], must_exist=True)
-        out_name = Path(str(args.get("output_name") or f"{safe_src.stem}_ascii{safe_src.suffix}")).name
-        if not out_name or out_name in {".", ".."}:
-            return {"status": "error", "error_code": "invalid_output_name", "message": "Invalid output_name."}
-        geom_dir = store.run_dir / "setup" / "geometry"
-        geom_dir.mkdir(parents=True, exist_ok=True)
-        dst = resolve_confined_path(geom_dir / out_name, [geom_dir], must_exist=False)
-        cleaned = clean_step_non_ascii(safe_src, dst)
-        art = store.register_artifact(path=dst, role="prepared_geometry", producer="geometry_prepare")
+        out_name = args.get("output_name", f"{safe_src.stem}_ascii{safe_src.suffix}")
+        rel = 'setup/geometry/' + out_name
+        try:
+            valid_output = '/' not in out_name and destination(store.run_dir, rel) != safe_src
+        except RunStoreError:
+            valid_output = False
+        if not valid_output:
+            return {"status": "error", "error_code": "invalid_output_name",
+                    "next_step": "Choose a distinct portable file name without path separators or reserved names."}
+        with Publication(store, 'geometry', 'geometry_prepare', target=rel) as pub:
+            candidate = pub.stage / 'prepared.step'
+            cleaned = clean_step_non_ascii(safe_src, candidate)
+            pub.dependencies = {'source_sha256': cleaned['source_sha256']}
+            pub.add(rel, 'prepared_geometry', path=candidate, expected_sha256=cleaned['cleaned_sha256'])
+            art, = pub.commit()
         return {"status": "ok", **cleaned, "artifact": art}
 
     if name == "mesh_audit":
         result: dict[str, Any] = {"status": "ok"}
-        if args.get("profile") == "low_re_feedback":
-            from omp_platform.meshing.feedback import wall_feedback
-
-            if not store:
-                return {"status": "error", "error_code": "run_not_found"}
-            return {**wall_feedback(store), "persisted": False}
+        feedback = args.get("profile") == "low_re_feedback"
+        if (feedback or "run_dir" in args) and store is None:
+            return {"status": "error", "error_code": "run_not_found", "message": "Run not initialized"}
         metric_keys = ("min_cell_volume", "min_orthogonal_quality", "max_skewness", "max_aspect_ratio")
         metrics = {k: args[k] for k in metric_keys if k in args}
-        if args.get("run_dir") and not args.get("h5_path") and not metrics:
+        if store and not args.get("h5_path") and not metrics and "boundary_areas" not in args:
             from omp_platform.meshing.binding import audit_mesh_receipt
 
-            if not store:
-                return {"status": "error", "error_code": "run_not_found"}
             integrity = store.verify_spec_snapshot_integrity()
-            if not integrity["ok"]:
-                return {"status": "error", "error_code": integrity["error_code"], "message": integrity["reason"]}
+            if error := server._snapshot_error(store, integrity):
+                return error
+            if feedback:
+                from omp_platform.meshing.feedback import wall_feedback
+
+                try:
+                    return {**wall_feedback(store), "persisted": False}
+                except ValueError as exc:
+                    if not str(exc).isidentifier():
+                        raise
+                    return dict(status="error", error_code=str(exc), persisted=False,
+                                next_step="Inspect run_status and the committed solution's wall evidence before using feedback.")
             spec = integrity.get("spec") or {}
             if spec.get("mesh"):
                 server._confine(store.run_dir.parent.parent, must_exist=True)
                 verify_live_project(store, integrity)
                 if args.get("profile") and args["profile"] != spec["mesh"]["profile"]:
-                    return {"status": "error", "error_code": "mesh_profile_mismatch"}
-            return dict(status="ok", persisted=False, handoff=audit_mesh_receipt(store, spec))
+                    return {"status": "error", "error_code": "mesh_profile_mismatch",
+                            "next_step": "Omit profile to review the frozen mesh profile without changing it."}
+            from omp_platform.post.assessment import assess_facts
+            from omp_platform.post.facts import read_assessment_facts
+            from omp_platform.post.outcomes import project_result
+            facts = read_assessment_facts(store, depth='full')
+            handoff = audit_mesh_receipt(facts, facts.spec)
+            review = assess_facts(facts, scope='mesh')
+            if review['validity'] == 'stale':
+                return dict(status='error', error_code='basis_changed', assessment=review)
+            return project_result(name, dict(status="ok", persisted=False, handoff=handoff), assessment=review)
         result["handoff"] = dict(verdict=Verdict.UNKNOWN.value, reason="committed_mesh_receipt_required")
         if args.get("h5_path"):
             safe_h5 = server._confine(args["h5_path"], must_exist=True)
@@ -107,17 +133,54 @@ def handle_mesh_tool(
         denied = server._require_authorized_write(
             store,
             tool_name="switch_to_solver",
-            required_action="mesh",
+            required_action=None,
+            require_grant=False,
             block_when_interrupted=True,
         )
         if denied is not None:
             return denied
         if not server.backend.connected:
-            return {"status": "error", "error_code": "not_connected", "message": "Backend is not connected."}
-        backend_res: dict[str, Any] = {"mode": "solver", "switched": False}
-        if hasattr(server.backend, "switch_to_solver") and callable(server.backend.switch_to_solver):
-            backend_res = server.backend.switch_to_solver()
-        store.set_kv("solver_mode", str(backend_res.get("mode", "solver")))
+            return {"status": "error", "error_code": "not_connected", "message": "Backend is not connected.",
+                    "next_step": "Check run_status. Only connect to this Run if the task includes solver work."}
+        if server._bound_run_dir != store.run_dir:
+            return {"status": "error", "error_code": "session_bound_to_other_run",
+                    "message": "Disconnect, then connect with the target run_dir before switching."}
+        if store.get_kv("solve_job"):
+            return {"status": "error", "error_code": "run_reserved_for_job",
+                    "next_step": "Inspect the existing Job with solve_monitor. Do not switch its session."}
+        switch = getattr(server.backend, "switch_to_solver", None)
+        if not callable(switch):
+            return {"status": "unavailable", "error_code": "action_unsupported",
+                    "message": "This backend cannot switch to solver mode."}
+        store.require_external_clear(continuing=True)
+        integrity = store.verify_spec_snapshot_integrity()
+        if error := server._snapshot_error(store, integrity):
+            return error
+        store.require_task_not_stopped(integrity)
+        denied = server._require_authorized_write(
+            store,
+            tool_name="switch_to_solver",
+            required_action="mesh",
+            block_when_interrupted=False,
+        )
+        if denied is not None:
+            return denied
+        grant = store.get_active_grant()
+        if not grant:
+            return {"status": "error", "error_code": "permission_denied"}
+        store.verify_execution_interval(grant["grant_id"], ["mesh"])
+        reply = switch()
+        if (not isinstance(reply, dict) or reply.get("status", "ok") != "ok"
+                or reply.get("mode") != "solver" or type(reply.get("switched")) is not bool):
+            return {"status": "error", "error_code": "solver_transition_unverified",
+                    "next_step": "Solver mode was not confirmed. Inspect the owned session before proceeding."}
+        backend_res = {"mode": "solver", "switched": reply["switched"]}
+        if reply.get("note") == "already_in_solver_mode":
+            backend_res["note"] = reply["note"]
+        result = {"status": "ok", **backend_res, "session_id": server.session_id}
+        if not reply["switched"] and store.get_kv("solver_mode") == "solver":
+            return result
+        store.set_kv("solver_mode", "solver")
         store.append_event(
             phase="baseline",
             action="switch_to_solver",
@@ -126,6 +189,6 @@ def handle_mesh_tool(
             status="ok",
             detail={"session_id": server.session_id, **backend_res},
         )
-        return {"status": "ok", **backend_res, "session_id": server.session_id}
+        return result
 
     return {"status": "error", "error_code": "unknown_tool", "message": f"Unhandled mesh tool: {name}"}

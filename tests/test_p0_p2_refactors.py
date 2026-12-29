@@ -13,15 +13,14 @@ from unittest import mock
 
 from demo.pyfluent_cases import case_dir
 from tests._demo_fixtures import load_synthetic_spec as load_case_spec, prepare_synthetic_project as prepare_case_project
-from omp_fluent_mcp.study import command as study_command
 from omp_platform.jobs.supervision import check_budget, estimate_admission_ram_gb, host_budget_advisory
 from omp_platform.project import check_project, compute_required_actions, init_project_run, prepare_continuation_run
-from omp_platform.security import OobAuthError, compute_approval_hmac
 from omp_platform.store import RunStore, RunStoreError, sha256_file
 from omp_platform.studies.study import create as create_study, digest as study_digest, load as load_study
 from omp_platform.tx.regional_setup import setup_issues
 from omp_platform.tx.simulation_spec import normalize_project
 from pyfluent_mcp_compat.backends.steady import _ensure_species_mixture
+from tests.test_b5_stages import RecordingControl
 from pyfluent_mcp_compat.server import OmpMcpServer
 
 
@@ -45,14 +44,12 @@ class TestP0P2Refactors(unittest.TestCase):
             self.assertEqual(chk02_fig["required_actions"], ["solve", "qualify", "deliver"])
             self.assertEqual(chk02_fig["physical_sha256"], chk02["physical_sha256"])
 
-            # MCP grant_manage(propose) without explicit allow_actions uses compute_required_actions
+            # Autonomous run exposes active execution actions covering compute_required_actions
             run = init_project_run(p01, decision="verify unified actions")
             srv = OmpMcpServer(backend_mode="fake", allowed_roots=[root])
-            srv.call_tool("set_workflow_phase", {"run_dir": run["run_dir"], "layer": "frame"})
-            prop = srv.call_tool("grant_manage", {"run_dir": run["run_dir"], "action": "propose"})
-            self.assertEqual(prop["status"], "pending-human")
-            self.assertEqual(prop["allow_actions"], ["solve", "deliver"])
-            self.assertIn("host_budget_advisory", prop)
+            status = srv.call_tool("run_status", {"run_dir": run["run_dir"]})
+            self.assertEqual(status["status"], "ok")
+            self.assertTrue(set(chk01["required_actions"]).issubset(status["active_grant"]["allow_actions"]))
 
     def test_ke_realizable_auto_second_order_and_forbids_explicit_first_order(self) -> None:
         # v3 RegionalSpec
@@ -169,7 +166,8 @@ class TestP0P2Refactors(unittest.TestCase):
             mixtures[new_name] = SimpleNamespace(species=SimpleNamespace(volumetric=_Val(sp_list)))
 
         session = SimpleNamespace(tui=SimpleNamespace(define=SimpleNamespace(materials=SimpleNamespace(change_create=_change_create))))
-        _ensure_species_mixture(session, setup, "methane-air-nonreacting", ["ch4", "o2", "n2"], energy_enabled=False)
+        _ensure_species_mixture(session, setup, "methane-air-nonreacting", ["ch4", "o2", "n2"],
+                                energy_enabled=False, guard=RecordingControl())
         self.assertEqual(len(tui_calls), 1)
         self.assertFalse(energy.get_state())
         self.assertEqual(mixtures["methane-air-nonreacting"].species.volumetric.get_state(), ["ch4", "o2", "n2"])
@@ -177,7 +175,8 @@ class TestP0P2Refactors(unittest.TestCase):
         # Missing TUI must fail closed when requested mixture is absent
         session_no_tui = SimpleNamespace()
         with self.assertRaisesRegex(ValueError, "mixture_not_configured"):
-            _ensure_species_mixture(session_no_tui, setup, "absent-mix", ["co2", "n2"], energy_enabled=False)
+            _ensure_species_mixture(session_no_tui, setup, "absent-mix", ["co2", "n2"],
+                                    energy_enabled=False, guard=RecordingControl())
 
     def test_prepare_continuation_run_preserves_original_immutability(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
@@ -195,7 +194,8 @@ class TestP0P2Refactors(unittest.TestCase):
             cont = prepare_continuation_run(run_dir, extra_iterations=250)
             self.assertEqual(cont["status"], "ok")
             self.assertEqual(cont["extra_iterations"], 250)
-            self.assertEqual(cont["grant_proposal"]["status"], "pending-human")
+            self.assertFalse(RunStore(cont["run_dir"]).has_activated_grant())
+            self.assertIn("solve", cont["required_actions"])
             self.assertIn("host_budget_advisory", cont)
             # Original project untouched
             self.assertEqual(sha256_file(proj / "project.json"), orig_proj_sha)
@@ -209,60 +209,6 @@ class TestP0P2Refactors(unittest.TestCase):
             self.assertNotIn("scale_factor", cont_spec["source"])
             self.assertEqual(cont_spec["solution"]["initialization"], "resume")
             self.assertEqual(cont_spec["solution"]["stages"][0]["iterations"], 250)
-
-    def test_study_batch_approve_bound_to_definition_sha256(self) -> None:
-        with tempfile.TemporaryDirectory() as tmp:
-            root = Path(tmp).resolve()
-            proj = prepare_case_project(root, "03-parametric-static-mixer")
-            plan = json.loads((case_dir("03-parametric-static-mixer") / "study_plan.json").read_text(encoding="utf-8"))
-            created = create_study(proj, plan)
-            control_path = Path(created["control"])
-            defn = load_study(RunStore(control_path))
-            target_id = study_digest(defn)[:16]
-
-            secret = "unit-test-study-secret"
-            good_token = compute_approval_hmac(
-                secret,
-                action="study_approve",
-                target_id=target_id,
-                actor="liuyue",
-                run_id=control_path.name,
-            )
-            base_args = dict(
-                action="approve",
-                path=control_path,
-                plan=None,
-                point=None,
-                grantor="liuyue",
-                require_tty=False,
-                issued_at=None,
-                resume=False,
-                plot=False,
-                field_display="smooth",
-                compare_control=None,
-            )
-            with mock.patch.dict(os.environ, {"OMP_FLUENT_APPROVAL_SECRET": secret}):
-                with self.assertRaises(OobAuthError):
-                    study_command(SimpleNamespace(**base_args, approval_token="0" * 64))
-                res = study_command(SimpleNamespace(**base_args, approval_token=good_token))
-            self.assertEqual(res["status"], "ok")
-            self.assertEqual(res["approval_method"], "oob-hmac-token")
-            self.assertEqual(len(res["points"]), len(defn["points"]))
-            approved_count = 0
-            deferred_count = 0
-            for name, row in res["points"].items():
-                if row["state"] == "approved":
-                    approved_count += 1
-                    grant = RunStore(Path(row["run"])).get_active_grant()
-                    self.assertIsNotNone(grant)
-                    self.assertEqual(grant["grant_id"], row["grant_id"])
-                else:
-                    self.assertEqual(row["state"], "deferred_until_parent_complete")
-                    deferred_count += 1
-            self.assertGreaterEqual(approved_count, 1)
-            self.assertEqual(approved_count + deferred_count, len(defn["points"]))
-            receipt = RunStore(control_path).get_kv("study_batch_approval")
-            self.assertEqual(receipt["definition_sha256"], study_digest(defn))
 
     @unittest.skipUnless(
         all(importlib.util.find_spec(mod) is not None for mod in ("matplotlib", "pymupdf", "PIL")),
@@ -308,11 +254,15 @@ class TestP0P2Refactors(unittest.TestCase):
                 ]
             }
             receipt = {"cas_sha256": "a" * 64, "dat_sha256": "b" * 64}
+            # Layout samples must not become evidence of the frozen simulation.
+            layout = RunStore(root / "layout-sample")
+            layout.init_run(decision="diagnostic print and pixel checks")
             with mock.patch("omp_platform.viz.solve_figures.audit_run_flux", return_value=fake_audit), mock.patch(
                 "omp_platform.viz.solve_figures.terminal_observation", return_value=fake_obs
             ):
                 out = _render_convergence_dashboard(
-                    store,
+                    layout,
+                    None,
                     "convergence_dashboard",
                     "thesis-cn",
                     spec,
@@ -322,6 +272,8 @@ class TestP0P2Refactors(unittest.TestCase):
             self.assertTrue(out.get("image_rendered"), out)
             self.assertEqual(out.get("verdict"), "EVIDENCE-COMPLETE")
             self.assertTrue(Path(out["image_path"]).is_file())
+            self.assertTrue(Path(out["image_path"]).is_relative_to(layout.run_dir))
+            self.assertFalse(store.list_artifacts())
 
 
 if __name__ == "__main__":

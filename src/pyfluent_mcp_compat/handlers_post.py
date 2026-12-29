@@ -1,6 +1,7 @@
 """Extracted L4 (post-processing/audit) tool handlers for OmpMcpServer."""
 from __future__ import annotations
 
+from itertools import chain
 from typing import TYPE_CHECKING, Any
 
 from omp_platform.physics import audit_yplus, compare_field_coverage, compute_gci
@@ -31,24 +32,21 @@ def handle_post_tool(
     """Dispatch L4 post-processing and numerical audit tools."""
     if name == "field_extract":
         vals = args["values"]
-        limit = int(args.get("sample_limit", 5))
+        components = chain.from_iterable(vals) if vals and isinstance(vals[0], list) else vals
         return {
             "status": "ok",
-            "sample": sample_vector_rows(vals, limit=limit),
-            "stats": finite_stats(vals),
+            "sample": sample_vector_rows(vals, limit=args.get("sample_limit", 5)),
+            "stats": finite_stats(components),
         }
 
     if name == "flux_audit":
         if store is None:
             return {"status": "error", "error_code": "run_not_found", "message": "Run not initialized"}
         integrity = store.verify_spec_snapshot_integrity()
-        if not integrity["ok"]:
-            return {
-                "status": "error",
-                "error_code": str(integrity.get("error_code", "spec_snapshot_invalid")),
-                "message": str(integrity.get("reason", "Frozen spec snapshot integrity check failed.")),
-                "spec_integrity": {k: v for k, v in integrity.items() if k != "spec"},
-            }
+        if error := server._snapshot_error(store, integrity):
+            if not integrity["ok"]:
+                error["spec_integrity"] = {k: v for k, v in integrity.items() if k != "spec"}
+            return error
         spec_obj = integrity.get("spec")
         if not isinstance(spec_obj, dict):
             return {"status": "ok", "overall_verdict": Verdict.UNKNOWN.value, "reason": "missing_spec_snapshot"}
@@ -60,7 +58,7 @@ def handle_post_tool(
             "status": "ok",
             "source": "caller_supplied",
             "exploratory": True,
-            **reconcile_post_solve(spec_obj, dict(args.get("observed_metrics") or {})),
+            **reconcile_post_solve(spec_obj, args.get("observed_metrics", {})),
         }
 
     if name == "validation_audit":
@@ -77,11 +75,11 @@ def handle_post_tool(
             return {
                 "status": "ok",
                 **compute_gci(
-                    phi_coarse=float(args["phi_coarse"]),
-                    phi_medium=float(args["phi_medium"]),
-                    phi_fine=float(args["phi_fine"]),
-                    r21=float(args["r21"]),
-                    r32=float(args["r32"]),
+                    phi_coarse=args["phi_coarse"],
+                    phi_medium=args["phi_medium"],
+                    phi_fine=args["phi_fine"],
+                    r21=args["r21"],
+                    r32=args["r32"],
                 ),
             }
         if mode == "field_coverage":

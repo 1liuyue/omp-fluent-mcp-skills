@@ -65,7 +65,7 @@ python scripts/plot_bend_grid.py @runs --grid-receipts @native --output "$root/s
 
 ## 求解后复查
 
-[三档弯道终解检查](../../src/omp_platform/post/bend_flow.py)复用冻结快照、已完成的带外授权作业、已提交事务、终解重载、端口积分和终止窗历史。仅支持原网格 Run 原位求解后的检查。下列位置参数以粗、中、细次序提供。省略 `--steady-solutions` 时只做网格预检。需要带符号局部速度时，按档追加三组 `--bend-survey FILE SHA256`。
+`三档弯道终解检查`复用冻结快照、已完成的带外授权作业、已提交事务、终解重载、端口积分和终止窗历史。仅支持原网格 Run 原位求解后的检查。下列位置参数以粗、中、细次序提供。省略 `--steady-solutions` 时只做网格预检。需要带符号局部速度时，按档追加三组 `--bend-survey FILE SHA256`。
 
 ~~~text
 python scripts/assess_internal_flow.py R1 R2 R3 --bend --grid-receipts N1 N2 N3 --steady-solutions R1 R2 R3
@@ -81,7 +81,7 @@ Suite A 五项通过，788 项单测中 787 项通过，唯一跳过的重复演
 
 ## 图件
 
-[独立出图脚本](../../scripts/plot_bend_grid.py)直接回读三份冻结模型及其原生检查结果。先在临时目录放置两张图，逐图核验 PDF 和打印尺寸，清单校验通过后才整体移入新的输出目录。三档标注按组合选择位置，检查文字框相交、数据线穿越和图例遮盖。相同偏斜度的回归样本也须正常出图。
+`独立出图脚本`直接回读三份冻结模型及其原生检查结果。先在临时目录放置两张图，逐图核验 PDF 和打印尺寸，清单校验通过后才整体移入新的输出目录。三档标注按组合选择位置，检查文字框相交、数据线穿越和图例遮盖。相同偏斜度的回归样本也须正常出图。
 
 本机可复绘终稿位于 `build/p8/oblique-hex-v1/submission`。19 份文件打包为 `build/p8/phase8-bend-figures.zip`，SHA-256 为 `a18e2e13047c5d133fcad358557d223623c41990ada0c8c811046152f7379c72`。两页校样为 `build/p8/phase8-bend-proofs.pdf`。本次终稿取代首轮复审包中的图件，原始网格和各档数值未变。两图均为 85 mm 单栏，Arial 8 pt 嵌入，PDF 文字可选，PNG 为 600 dpi，另附 SVG、CSV、灰度样张及哈希清单。点间连线只引导读图，未平滑。初稿中档标注触及线段，已增加相交检查并重排。最终 PDF 渲染、彩色和灰度样张均已目视复核。平台 `figure_audit` 查验两张 PNG 及清单，哈希不一致为零。
 

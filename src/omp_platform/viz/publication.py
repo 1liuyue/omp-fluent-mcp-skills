@@ -1,17 +1,136 @@
 """Shared print checks and export for solution and study figures."""
 from __future__ import annotations
 
+import hashlib
 import json
 from pathlib import Path
-from tempfile import TemporaryDirectory
 
 import numpy as np
 
 from ..security import atomic_copy_file, atomic_write_text, resolve_confined_path
+from ..store import sha256_file
 from ..verdicts import MECHANICAL_MAX_VERDICT
-from .audit import check_text_bbox_collisions
+from .audit import check_image_content, check_text_bbox_collisions
 from .mpl_helpers import collect_text_bboxes
-from .render_worker import execute_render_worker
+
+DIRECTORY = 'result/figures'
+MANIFEST = DIRECTORY + '/figure_manifest.json'
+
+
+def diagnostic_grant(store):
+    """Caller-supplied recipes, callbacks and screenshots cannot attest a frozen field."""
+    if not store.db_path.is_file():
+        return None
+    if store.get_kv('spec_snapshot_sha256') or store.verify_spec_snapshot_integrity().get('anchored'):
+        raise ValueError('verified_solution_renderer_required')
+    grant = store.get_active_grant()
+    if grant:
+        store.verify_execution_interval(grant['grant_id'], ['deliver'])
+        return grant['grant_id']
+    return None
+
+
+def _prior_entries(store):
+    path = resolve_confined_path(store.run_dir / MANIFEST, [store.run_dir])
+    if not path.is_file():
+        return [], {}
+    records = {}
+    if store.db_path.is_file():
+        from ..store._publication import verified_group
+        group = verified_group(store, 'figures')
+        files = group['files'] if group else store.list_artifacts()
+        records = {a['rel_path']: a for a in files if not a.get('pruned')}
+        if records.get(MANIFEST, {}).get('sha256') != sha256_file(path):
+            raise ValueError('manifest_integrity')
+    return json.loads(path.read_bytes())['figures'], records
+
+
+def stage_json(store, pub, rel, role, payload, *, producer=None):
+    """A file with substituted content must not become the digest authority for itself."""
+    text = json.dumps(payload, ensure_ascii=False, allow_nan=False, indent=2) + '\n'
+    root = pub.stage if pub is not None else store.run_dir
+    path = resolve_confined_path(root / rel, [root])
+    atomic_write_text(path, text)
+    if pub is None:
+        return sha256_file(path)
+    expected = hashlib.sha256(text.encode('utf-8')).hexdigest()
+    return pub.add(rel, role, producer=producer, expected_sha256=expected)['sha256']
+
+
+def stage_manifest(store, pub, entries, *, study=False, previous=None):
+    """A new version owns every file it references, including retained figure IDs."""
+    producer = 'render_worker'
+    if not study:
+        prior, records = previous if previous is not None else _prior_entries(store)
+        producer = records.get(MANIFEST, {}).get('producer', 'render_worker' if entries[0]['outputs'] else 'figure_render')
+        replacing = {e['figure_id'] for e in entries}
+        retained = [e if 'outputs' in e else dict(e, legacy=True)
+                    for e in prior if e['figure_id'] not in replacing]
+        if pub is not None:
+            for entry in retained:
+                for key in ('recipe', 'image', 'pdf', 'svg'):
+                    if not entry.get(key + '_rel_path'):
+                        continue
+                    rel = DIRECTORY + '/' + entry[key + '_rel_path']
+                    old = records.get(rel)
+                    if (not old or old['sha256'] != entry[key + '_sha256']
+                            or old['role'] != 'figure_' + key or old['producer'] not in ('figure_render', 'render_worker')):
+                        raise ValueError('unregistered_figure_artifact')
+                    pub.add(rel, old['role'], producer=old['producer'], expected_sha256=old['sha256'],
+                            path=store.run_dir / rel)
+        entries = retained + entries
+    if len({e['figure_id'].casefold() for e in entries}) != len(entries):
+        raise ValueError('duplicate_figure_id')
+    data = dict(schema_version=2, run_id=store.run_dir.name, figures=entries,
+                kind='study' if study else 'figures')
+    stage_json(store, pub, MANIFEST, 'figure_manifest', data, producer=producer)
+
+
+def stage_entry(store, pub, recipe, *, producer, png=None, qc=None):
+    """Bind the recipe to exactly these exported bytes, not just to a file name."""
+    from .renderer import _FIGURE_ID_RE
+    key = recipe['figure_id']
+    if not _FIGURE_ID_RE.fullmatch(key) or '..' in key:
+        raise ValueError('invalid_figure_id')
+    entry = {k: recipe[k] for k in ('figure_id', 'template', 'source_field', 'unit', 'data_sha256',
+             'shared_colorbar_range', 'preset', 'field_display', 'solution_sha256', 'case_sha256') if k in recipe}
+    entry.update(renderer=recipe['resolved_backend'], run_id=store.run_dir.name, outputs={})
+    directory = store.run_dir / DIRECTORY
+    if png is not None:
+        from ..utils import utc_now_iso
+        entry.update(qc_verdict=qc['verdict'], rendered_utc=utc_now_iso())
+        formats = recipe.get('print_qc', {}).get('formats', ['png'])
+        for fmt in formats:
+            label = {'png': 'image', 'pdf': 'pdf', 'svg': 'svg'}[fmt]
+            source = png if fmt == 'png' else png.with_suffix('.' + fmt)
+            name = f'single/{key}.{fmt}'
+            if pub is None:
+                atomic_copy_file(source, directory / name)
+                sha = sha256_file(directory / name)
+            else:
+                rel = DIRECTORY + '/' + name
+                target = pub.stage / rel
+                if source != target:
+                    target.parent.mkdir(parents=True, exist_ok=True)
+                    atomic_copy_file(source, target)
+                sha = pub.add(rel, 'figure_' + label, producer='render_worker')['sha256']
+            entry[label + '_rel_path'] = name
+            entry[label + '_sha256'] = entry['outputs'][label] = sha
+    recipe = dict(recipe, outputs=entry['outputs'], run_id=store.run_dir.name)
+    name = key + '.recipe.json'
+    sha = stage_json(store, pub, DIRECTORY + '/' + name, 'figure_recipe', recipe, producer=producer)
+    entry.update(recipe_rel_path=name, recipe_sha256=sha)
+    return entry
+
+
+def rendered(store, entry, recipe, qc):
+    directory = store.run_dir / DIRECTORY
+    return dict(status='rendered', image_rendered=True, figure_id=entry['figure_id'], verdict=qc['verdict'],
+                image_sha256=entry['image_sha256'], recipe_path=str(directory / entry['recipe_rel_path']),
+                image_path=str(directory / entry['image_rel_path']), manifest_path=str(store.run_dir / MANIFEST),
+                pdf_path=str(directory / entry['pdf_rel_path']) if 'pdf_rel_path' in entry else None,
+                svg_path=str(directory / entry['svg_rel_path']) if 'svg_rel_path' in entry else None,
+                print_qc=recipe.get('print_qc'), field_display=recipe.get('field_display'), qc=qc)
 
 
 def inspect_print(png: Path, spec: dict) -> dict:
@@ -49,8 +168,14 @@ def inspect_print(png: Path, spec: dict) -> dict:
                 font_substitutions=spec["font_substitutions"], formats=spec["export"])
 
 
-def publish(store, figure, recipe, *, producer, field_axes=()):
-    """Freeze one layout at print size. Promote only a checked set of files to the render worker."""
+def publish(store, figure, recipe, *, producer, field_axes=(), publication=None, study_entries=None):
+    """Export directly to the publication's private stage; Study commits all pages together."""
+    if publication is None:
+        from ..store._publication import Publication
+        with Publication(store, 'figures', producer, grant_id=diagnostic_grant(store),
+                         dependencies={'diagnostic': True}) as pub:
+            return publish(store, figure, recipe, producer=producer, field_axes=field_axes, publication=pub)
+    from .render_worker import _load_rgb_array
     from matplotlib.backends.backend_agg import FigureCanvasAgg
 
     spec = recipe["preset_spec"]
@@ -85,19 +210,22 @@ def publish(store, figure, recipe, *, producer, field_axes=()):
         coverage.append(round(float(np.mean(np.any(region < 250, axis=2))), 6))
     recipe["field_ink_fraction"] = coverage
 
-    base = resolve_confined_path(store.run_dir / "result/figures", [store.run_dir])
-    base.mkdir(parents=True, exist_ok=True)
-    path = resolve_confined_path(base / f"{key}.recipe.json", [base])
-    with TemporaryDirectory(dir=base) as directory:
-        png = Path(directory) / f"{key}.png"
-        for fmt in spec["export"]:
-            figure.savefig(png.with_suffix("." + fmt), dpi=spec["dpi"])
-        recipe["print_qc"] = inspect_print(png, spec)
-        atomic_write_text(path, json.dumps(recipe, indent=2, allow_nan=False))
-        store.register_artifact(path=path, role="figure_recipe", producer=producer)
-
-        def draw(_, target):
-            for fmt in spec["export"]:
-                atomic_copy_file(png.with_suffix("." + fmt), target.with_suffix("." + fmt))
-
-        return execute_render_worker(store.run_dir, figure_id=key, render_callable=draw)
+    png = resolve_confined_path(publication.stage / DIRECTORY / 'single' / f'{key}.png', [publication.stage])
+    png.parent.mkdir(parents=True, exist_ok=True)
+    for fmt in spec['export']:
+        figure.savefig(png.with_suffix('.' + fmt), dpi=spec['dpi'])
+    recipe['print_qc'] = inspect_print(png, spec)
+    pixels = _load_rgb_array(png)
+    if pixels is None:
+        raise ValueError('pillow_not_installed_for_pixel_qc')
+    qc = check_image_content(pixels)
+    if qc['verdict'] != MECHANICAL_MAX_VERDICT.value:
+        raise ValueError('figure_qc_failed')
+    entry = stage_entry(store, publication, recipe, producer=producer, png=png, qc=qc)
+    result = rendered(store, entry, recipe, qc)
+    if study_entries is not None:
+        study_entries.append(entry)
+    else:
+        stage_manifest(store, publication, [entry])
+        result['artifacts'] = publication.commit()
+    return result

@@ -151,8 +151,7 @@ class Progress(TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             store = RunStore(Path(tmp))
             store.init_run(decision="monitor test")
-            grant = store.propose_grant(scope="write-approved", allow_actions=["solve"])
-            store.approve_grant_oob(nonce=grant["challenge_nonce"], grantor="test")
+            grant = store.get_active_grant()
             store.transition_solve_job("J", "submit", grant_id=grant["grant_id"], preview_sha256="P")
             job = store.transition_solve_job("J", "claim", worker="W")
             tx, _ = store.begin_transaction(idempotency_key="J", layer="solve", preview_sha256="P",

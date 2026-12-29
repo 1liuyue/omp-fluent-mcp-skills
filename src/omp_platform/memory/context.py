@@ -20,15 +20,21 @@ class MemoryContext:
     decision: str = ""
 
 
-def open_memory(root: Path, *, project_dir: Path | None = None, run: RunStore | None = None,
-                allowed_roots: Sequence[str | Path] | None = None,
-                user_overlay: Path | None = None) -> MemoryContext:
+def resolve_user_overlay(user_overlay: Path | None) -> Path:
     from omp_fluent_mcp.config import default_config_path
+
+    user = user_overlay if user_overlay is not None else default_config_path().parent / "memory"
+    user = user.absolute()
+    return resolve_confined_path(user, [user.parent])
+
+
+def _scope(project_dir: Path | None, run: RunStore | None, allowed_roots: Sequence[str | Path] | None):
+    """Resolve the subject, independently of which cards happen to be installed today."""
     from ..project.manager import validate_project_slug
 
     if project_dir is not None and run is not None:
         raise MemoryError("ambiguous_memory_scope", "Specify only one project or run")
-    spec, task, slug, overlay = {}, "", None, None
+    spec, task, slug = {}, "", None
     decision = ""
     if run is not None:
         run_dir = run.run_dir
@@ -55,7 +61,6 @@ def open_memory(root: Path, *, project_dir: Path | None = None, run: RunStore | 
         else:
             project_dir = project_dir.resolve(strict=True)
         slug = validate_project_slug(project_dir.name)
-        overlay = resolve_confined_path(project_dir / "memory", [project_dir])
         if run is None:
             source = resolve_confined_path(project_dir / "project.json", [project_dir], must_exist=True)
             spec = json.loads(source.read_bytes())
@@ -64,8 +69,19 @@ def open_memory(root: Path, *, project_dir: Path | None = None, run: RunStore | 
             task = str(spec.get("title") or "")
         if spec.get("project_slug") not in (None, slug):
             raise MemoryError("project_mismatch", "Project name differs from the memory namespace")
-    user = user_overlay if user_overlay is not None else default_config_path().parent / "memory"
-    user = user.absolute()
-    user = resolve_confined_path(user, [user.parent])
-    cards = MemoryStore(root, user_overlay=user, project_overlay=overlay, project_slug=slug)
+    return spec, task, slug, project_dir, decision
+
+
+def read_history(run: RunStore, allowed_roots: Sequence[str | Path] | None) -> list[dict]:
+    with run.read_snapshot() as view:
+        _scope(None, view, allowed_roots)
+        return view.memory_history()
+
+
+def open_memory(root: Path, *, project_dir: Path | None = None, run: RunStore | None = None,
+                allowed_roots: Sequence[str | Path] | None = None,
+                user_overlay: Path | None = None) -> MemoryContext:
+    spec, task, slug, project_dir, decision = _scope(project_dir, run, allowed_roots)
+    overlay = resolve_confined_path(project_dir / "memory", [project_dir]) if project_dir is not None else None
+    cards = MemoryStore(root, user_overlay=resolve_user_overlay(user_overlay), project_overlay=overlay, project_slug=slug)
     return MemoryContext(cards, spec, task, slug, decision)

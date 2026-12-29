@@ -1,4 +1,4 @@
-"""P5 tests validating Skill MCP tool call examples against live 29-tool catalog and 3 meshing methods."""
+"""P5 tests validating Skill MCP tool call examples against live 28-tool catalog and 3 meshing methods."""
 from __future__ import annotations
 
 import ast
@@ -11,9 +11,12 @@ import unittest
 from pathlib import Path
 from typing import Any
 
+from PIL import Image
+
 from omp_platform.meshing import MESHING_METHODS, select_meshing_method, evaluate_mesh_quality
 from omp_platform.store import sha256_file
 from omp_platform.verdicts import Verdict
+from pyfluent_mcp_compat.arguments import validate_arguments
 from pyfluent_mcp_compat.catalog import CATALOG_BY_NAME
 from pyfluent_mcp_compat.server import OmpMcpServer
 
@@ -23,7 +26,20 @@ _EXAMPLE_BLOCK_RE = re.compile(r"```mcp-tool-example\r?\n([\s\S]*?)```")
 
 class TestSkillToolExamplesAndMeshing(unittest.TestCase):
     def test_all_skill_mcp_tool_examples_match_catalog_and_execute_readonly(self) -> None:
-        srv = OmpMcpServer(backend_mode="fake")
+        root = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        srv = OmpMcpServer(backend_mode="fake", allowed_roots=[root])
+        run = root / "example-run"
+        created = srv.call_tool("create_run", {"run_dir": str(run), "decision": "offline examples"})
+        self.assertEqual(created["status"], "ok", created)
+
+        # Bind documented placeholders before validation and exercise both audits
+        # on real files. Missing paths can otherwise return status=ok, verdict=UNKNOWN.
+        image = root / "sections-v2.png"
+        Image.linear_gradient("L").convert("RGB").save(image)
+        manifest = root / "figure_manifest.json"
+        figure = {"figure_id": image.stem, "image_rel_path": image.name, "image_sha256": sha256_file(image)}
+        manifest.write_text(json.dumps({"figures": [figure]}), encoding="utf-8")
+        paths = {"<run_dir>": str(run), "<manifest_path>": str(manifest), "<image_path>": str(image)}
         skill_files = sorted((ROOT / "skills").rglob("*.md")) + sorted((ROOT / ".omp" / "skills").rglob("*.md"))
         total_calls = 0
 
@@ -41,32 +57,22 @@ class TestSkillToolExamplesAndMeshing(unittest.TestCase):
 
                     tool_name = stmt.value.func.id
                     self.assertIn(tool_name, CATALOG_BY_NAME, msg=f"Unknown tool {tool_name!r} in {md}")
-                    spec = CATALOG_BY_NAME[tool_name]
-                    allowed_props = set(spec.parameters.get("properties", {}).keys())
-                    required_props = set(spec.parameters.get("required", []))
-
+                    self.assertFalse(stmt.value.args, msg=f"Use named MCP arguments for {tool_name} in {md}")
                     kwargs: dict[str, Any] = {}
                     for kw in stmt.value.keywords:
-                        self.assertIsNotNone(kw.arg, msg=f"**kwargs not allowed in example in {md}")
-                        assert kw.arg is not None
-                        self.assertIn(
-                            kw.arg,
-                            allowed_props,
-                            msg=f"Invalid parameter {kw.arg!r} for {tool_name} in {md}",
-                        )
-                        kwargs[kw.arg] = ast.literal_eval(kw.value)
+                        if kw.arg is None:
+                            self.fail(f"**kwargs not allowed in example in {md}")
+                        self.assertNotIn(kw.arg, kwargs, msg=f"Duplicate parameter {kw.arg} for {tool_name} in {md}")
+                        value = ast.literal_eval(kw.value)
+                        kwargs[kw.arg] = paths.get(value, value) if isinstance(value, str) else value
 
-                    missing_req = required_props - set(kwargs.keys())
-                    self.assertEqual(
-                        missing_req,
-                        set(),
-                        msg=f"Missing required params {missing_req} for {tool_name} in {md}",
-                    )
-
-                    # Execute real read-only MCP call
-                    if spec.read_only_hint:
+                    error = validate_arguments(tool_name, kwargs)
+                    self.assertIsNone(error, msg=f"Invalid {tool_name} example in {md}: {error}")
+                    if CATALOG_BY_NAME[tool_name].read_only_hint:
                         res = srv.call_tool(tool_name, kwargs)
                         self.assertEqual(res.get("status"), "ok", msg=f"Read-only example failed: {tool_name} -> {res}")
+                        if tool_name == "figure_audit":
+                            self.assertEqual(res["verdict"], Verdict.EVIDENCE_COMPLETE.value, res)
                     total_calls += 1
 
         self.assertGreaterEqual(total_calls, 7)

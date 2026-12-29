@@ -84,11 +84,6 @@ def _detect_units(text_chunk: str) -> list[str]:
     return found
 
 
-def _detect_unit(text_chunk: str) -> str | None:
-    units = _detect_units(text_chunk)
-    return units[0] if units else None
-
-
 def audit_step_file(step_path: str | Path, *, max_non_ascii_samples: int = 10) -> dict[str, Any]:
     """Audit a STEP file read-only without mutating the source."""
     path = Path(step_path).resolve()

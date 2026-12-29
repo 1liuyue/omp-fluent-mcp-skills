@@ -12,7 +12,8 @@ from .case_spec_ir import (
     compile_patch_ops,
     compile_transaction_plan,
 )
-from .saga import SagaError, SagaExecutor, compute_preview_sha256
+from .binding import compute_preview_sha256
+from .saga import SagaError, SagaExecutor
 from .spec_compiler import (
     SPEC_SNAPSHOT_SCHEMA_VERSION,
     check_spec_drift,

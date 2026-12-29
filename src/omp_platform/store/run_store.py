@@ -13,16 +13,20 @@ from __future__ import annotations
 
 import hashlib
 import json
+import math
 import sqlite3
 from contextlib import contextmanager
 from pathlib import Path
 from typing import Any, Iterator
 
-from ..spec_identity import identity_fields, verify_identity
-from ..verdicts import Verdict
+from ..security.paths import _is_reparse_or_symlink, resolve_confined_path
+from ..spec_identity import canonical_digest, identity_fields, verify_identity
+from ..verdicts import HUMAN_DECISION_VERDICTS, Verdict
 from ._grants import _GrantsMixin
+from ._lineage import put, require_enrollment, resolve_task
 from .projections import _ProjectionsMixin
 from ._schema import (
+    FINAL_SOLUTION_FILES,
     PROJECTION_SCHEMA_VERSION,
     SCHEMA_USER_VERSION,
     RunStoreError,
@@ -33,18 +37,51 @@ from ._schema import (
     sha256_file,
     utc_now,
 )
-from ._transactions import _TransactionsMixin
+from ._transactions import _TransactionsMixin, transaction_outcome
+from ._usage import _UsageMixin
 
 
-class RunStore(_GrantsMixin, _TransactionsMixin, _ProjectionsMixin):
+class RunStore(_GrantsMixin, _TransactionsMixin, _UsageMixin, _ProjectionsMixin):
     """SQLite-backed single write authority for one simulation run directory."""
 
     def __init__(self, run_dir: str | Path) -> None:
         raw_path = Path(run_dir)
         self._desired_journal, self._journal_warning = _check_storage_path(raw_path)
+        if _is_reparse_or_symlink(raw_path):
+            raise RunStoreError('unsafe_ledger_path')
         self.run_dir = raw_path.resolve()
         self.evidence_dir = self.run_dir / ".evidence"
         self.db_path = self.evidence_dir / "state.db"
+        self._reader: sqlite3.Connection | None = None
+        self.execution_meter = None
+
+    def _check_ledger_path(self):
+        # Resolve again at the connection boundary: a previously safe directory may have been replaced.
+        if any(_is_reparse_or_symlink(path) for path in (self.run_dir, self.evidence_dir, self.db_path)):
+            raise RunStoreError('unsafe_ledger_path')
+
+    @contextmanager
+    def read_snapshot(self) -> Iterator["RunStore"]:
+        """Pin one read transaction; detach facts before replaying large files."""
+        if self._reader is not None:
+            yield self
+            return
+        self._check_ledger_path()
+        if not self.db_path.is_file():
+            raise RunStoreError(f"RunStore database not initialized: {self.db_path}")
+        conn = sqlite3.connect(self.db_path.as_uri() + "?mode=ro", uri=True, isolation_level=None)
+        try:
+            conn.row_factory = sqlite3.Row
+            conn.execute("BEGIN")
+            conn.execute("SELECT run_id FROM run_meta WHERE id=1").fetchone()
+            yield self._read_view(conn)
+        finally:
+            conn.close()
+
+    def _read_view(self, conn):
+        view = RunStore(self.run_dir)
+        view._reader = conn
+        return view
 
     @staticmethod
     def _ensure_schema_upgraded(conn: sqlite3.Connection) -> None:
@@ -69,6 +106,12 @@ class RunStore(_GrantsMixin, _TransactionsMixin, _ProjectionsMixin):
 
     @contextmanager
     def _connect(self, *, write: bool = False) -> Iterator[sqlite3.Connection]:
+        if self._reader is not None:
+            if write:
+                raise RunStoreError("read_only_snapshot")
+            yield self._reader
+            return
+        self._check_ledger_path()
         if not self.db_path.is_file():
             raise RunStoreError(f"RunStore database not initialized: {self.db_path}")
         conn = sqlite3.connect(str(self.db_path), timeout=5.0, isolation_level=None)
@@ -99,9 +142,12 @@ class RunStore(_GrantsMixin, _TransactionsMixin, _ProjectionsMixin):
         parent_checkpoint_sha256: str | None = None,
         spec_sha256: str | None = None,
         snapshot_file_sha256: str | None = None,
+        lineage: dict | None = None,
     ) -> dict[str, Any]:
+        self._check_ledger_path()
         if self.db_path.exists():
             raise RunStoreError(f"Run already initialized: {self.run_dir}")
+        require_enrollment(self, lineage)
 
         for rel in (
             "input",
@@ -173,12 +219,21 @@ class RunStore(_GrantsMixin, _TransactionsMixin, _ProjectionsMixin):
                     """,
                     (json.dumps(snap_file_hash), now),
                 )
+            detail = {"decision": decision, "journal_mode": self._desired_journal}
+            if lineage is not None:
+                if lineage["run_id"] != rid or lineage["snapshot_sha256"] != snapshot_file_sha256:
+                    raise RunStoreError("task_identity_conflict")
+                put(conn, "task_lineage", lineage)
+                if lineage['parent_run_id'] is None:
+                    put(conn, 'task_usage_head', lineage['task_id'])
+                    put(conn, 'task_members_sha256', canonical_digest({}))
+                detail["lineage_sha256"] = canonical_digest(lineage)
             conn.execute(
                 """
                 INSERT INTO events (utc, phase, action, target, mutating, status, detail_json)
                 VALUES (?, 'frame', 'init_run', '.evidence/state.db', 0, 'ok', ?)
                 """,
-                (now, json.dumps({"decision": decision, "journal_mode": self._desired_journal})),
+                (now, json.dumps(detail)),
             )
             conn.execute("COMMIT")
         except BaseException:
@@ -188,21 +243,28 @@ class RunStore(_GrantsMixin, _TransactionsMixin, _ProjectionsMixin):
         finally:
             conn.close()
 
-        self.export_projections()
+        self._project_committed()
         return self.get_run_meta()
 
-    def get_run_meta(self, *, flush_projections: bool = True) -> dict[str, Any]:
+    def task_identity(self) -> dict | None:
+        return resolve_task(self)[1]
+
+    def _project_committed(self) -> str | None:
+        """Projection failure is not business failure. The dirty version can be re-exported."""
+        try:
+            return None if self.export_projections(include_index=False) else 'projection_superseded'
+        except (OSError, sqlite3.Error, ValueError, RunStoreError) as exc:
+            return type(exc).__name__
+
+    def get_run_meta(self, *, flush_projections: bool = False) -> dict[str, Any]:
         with self._connect(write=False) as conn:
             row = conn.execute("SELECT * FROM run_meta WHERE id = 1").fetchone()
-            assert row is not None
+            if row is None:
+                raise RunStoreError("task_identity_unavailable")
             data = dict(row)
-        if flush_projections and data.get("projection_dirty"):
-            try:
-                self.export_projections()
-                data["projection_dirty"] = 0
-            except (OSError, sqlite3.OperationalError):
-                # Keep projection_dirty=1 honestly when inspected on read-only storage
-                pass
+        if self._reader is None and flush_projections and data.get("projection_dirty"):
+            self.export_projections()
+            return self.get_run_meta()
         return data
 
     def append_event(
@@ -216,6 +278,8 @@ class RunStore(_GrantsMixin, _TransactionsMixin, _ProjectionsMixin):
         detail: dict[str, Any] | None = None,
     ) -> int:
         now = utc_now()
+        if phase in {'execution', 'publication'}:
+            raise RunStoreError('protected_task_fact')
         with self._connect(write=True) as conn:
             cur = conn.execute(
                 """
@@ -226,8 +290,68 @@ class RunStore(_GrantsMixin, _TransactionsMixin, _ProjectionsMixin):
             )
             conn.execute("UPDATE run_meta SET updated_utc = ?, projection_dirty = 1 WHERE id = 1", (now,))
             seq = int(cur.lastrowid or 0)
-        self.export_projections()
+        self._project_committed()
         return seq
+
+    def native_check_usage(self, *, task: bool = False) -> dict[str, Any]:
+        """Local wrapper measurements, or the input family's debit for stage admission."""
+        total = dict(checks=0, wall_seconds=0., core_seconds=0.)
+        family = []
+        bounds = {}
+        if task and self.run_dir.parent.name == "runs":
+            def has_checks(conn):
+                return conn.execute("SELECT 1 FROM events WHERE action='native_check' LIMIT 1").fetchone()
+
+            anchor = self.verify_spec_snapshot_integrity()
+            if not anchor["ok"]:
+                raise RunStoreError("task_identity_unavailable")
+            root, binding = resolve_task(self, _family_ledgers=family)
+            if binding:
+                bounds = {key: item for key, item in root._external_attempts(binding).items()
+                          if 'bound_version' in item and item['operation'] in ('doctor', 'mesh-check', 'reopen-check')}
+            family.extend(self._matching_task_ledgers(anchor, has_checks))
+
+        for ledger in (self, *family):
+            # A crash may also have lost the native_check projection of the
+            # wrapper. Count the root debit once, with or without that event.
+            local = {}
+            if bounds:
+                member = (ledger.get_kv('task_lineage') or {}).get('member_id')
+                local = {key: row for key, row in bounds.items() if row['member_id'] == member}
+            ledger._sum_native_checks(total, local)
+        return total
+
+    def _sum_native_checks(self, total, bounds):
+        seen = set()
+        with self._connect() as conn:
+            for row in conn.execute("SELECT detail_json FROM events WHERE action='native_check'"):
+                usage = json.loads(row[0])
+                if usage.get("charged") is False:
+                    continue
+                if usage.get("charged") is not True:
+                    raise RunStoreError("invalid_native_usage")
+                for key in ("wall_seconds", "core_seconds"):
+                    value = usage.get(key)
+                    if type(value) not in (int, float) or not math.isfinite(value) or value < 0:
+                        raise RunStoreError("invalid_native_usage")
+                key = usage.get('attempt_id')
+                if key in bounds:
+                    item = bounds[key]
+                    if (key in seen or usage['wall_seconds'] != item.get('execution_seconds')
+                            or usage['core_seconds'] != item.get('core_seconds')
+                            or usage.get('requested_cores') != item['cores']
+                            or any(usage.get(k) != item[k] for k in ('operation', 'snapshot_sha256', 'run_id', 'task_id'))):
+                        raise RunStoreError('invalid_native_usage')
+                    seen.add(key)
+                    continue
+                total['wall_seconds'] += usage['wall_seconds']
+                total['core_seconds'] += usage['core_seconds']
+                total["checks"] += 1
+        for item in bounds.values():
+            total['checks'] += 1
+            total['wall_seconds'] += item['upper_bound_seconds']
+            total['core_seconds'] += item['upper_bound_seconds'] * item['cores']
+            total['accounting'] = 'upper_bound'
 
     def memory_history(self) -> list[dict[str, Any]]:
         """Return durable receipts, never read projections or mutate a session on lookup."""
@@ -274,7 +398,7 @@ class RunStore(_GrantsMixin, _TransactionsMixin, _ProjectionsMixin):
                     VALUES (?, 'deliver', 'memory_decision', ?, 1, ?, ?)
                 """, (now, target, item["decision"], json.dumps(item, ensure_ascii=False)))
                 conn.execute("UPDATE run_meta SET updated_utc=?,projection_dirty=1 WHERE id=1", (now,))
-        self.export_projections()
+        self._project_committed()
 
     def set_session_layer(self, session_id: str, layer: str, *, memory: dict | None = None) -> dict[str, Any]:
         now = utc_now()
@@ -300,7 +424,7 @@ class RunStore(_GrantsMixin, _TransactionsMixin, _ProjectionsMixin):
                                          **({"memory": memory} if memory else {})})),
             )
             conn.execute("UPDATE run_meta SET updated_utc = ?, projection_dirty = 1 WHERE id = 1", (now,))
-        self.export_projections()
+        self._project_committed()
         return {"session_id": session_id, "run_id": run_id, "active_layer": layer, "updated_utc": now}
 
     def get_session_layer(self, session_id: str) -> str:
@@ -314,18 +438,35 @@ class RunStore(_GrantsMixin, _TransactionsMixin, _ProjectionsMixin):
             return str(row["active_layer"]) if row is not None else "env"
 
     def _describe_artifact(self, *, path: Path, role: str, producer: str) -> dict[str, Any]:
-        resolved = path.resolve()
-        if not resolved.is_file():
-            raise RunStoreError(f"Artifact file does not exist: {resolved}")
-        rel = resolved.relative_to(self.run_dir).as_posix()
-        digest = sha256_file(resolved)
-        size = resolved.stat().st_size
-        return {"rel_path": rel, "role": role, "sha256": digest, "size_bytes": size, "producer": producer}
+        from ._publish_files import describe, destination
+        raw = path.absolute()
+        rel = raw.relative_to(self.run_dir).as_posix()
+        if (rel.split('/')[0].casefold() in {'.evidence', 'inputs'} or
+                rel.casefold() in {'run.json', 'readme.md', 'manifest.json', 'input/spec-snapshot.json'}):
+            raise RunStoreError('protected_artifact_path')
+        return describe(destination(self.run_dir, rel), rel, role, producer)[0]
 
     @staticmethod
     def _record_artifact(conn, artifact: dict[str, Any], now: str) -> None:
         rel, role, producer = artifact["rel_path"], artifact["role"], artifact["producer"]
         digest, size = artifact["sha256"], artifact["size_bytes"]
+        alias = conn.execute('SELECT rel_path FROM artifacts WHERE rel_path=? COLLATE NOCASE', (rel,)).fetchone()
+        if alias and alias[0] != rel:
+            raise RunStoreError('artifact_path_conflict')
+        if rel.startswith('solve/checkpoints/'):
+            from ..tx.segments import require_retained_file
+            require_retained_file(conn, rel)
+        if role in FINAL_SOLUTION_FILES or rel.casefold().startswith("solve/final/"):
+            if producer == "cfd_transaction" and FINAL_SOLUTION_FILES.get(role) != rel:
+                raise RunStoreError("protected_final_path")
+            prior = conn.execute("""
+                SELECT * FROM artifacts WHERE rel_path=? COLLATE NOCASE
+                OR (role=? AND role IN ('final_case','final_data','reload_receipt'))
+            """, (rel, role)).fetchall()
+            if prior:
+                if len(prior) == 1 and not prior[0]["pruned"] and all(prior[0][k] == v for k, v in artifact.items()):
+                    return
+                raise RunStoreError("protected_final_artifact")
         conn.execute(
             """
             INSERT INTO artifacts (rel_path, role, sha256, size_bytes, producer, pruned, registered_utc)
@@ -345,16 +486,26 @@ class RunStore(_GrantsMixin, _TransactionsMixin, _ProjectionsMixin):
             INSERT INTO events (utc, phase, action, target, mutating, status, detail_json)
             VALUES (?, 'deliver', 'register_artifact', ?, 1, 'ok', ?)
             """,
-            (now, rel, json.dumps({"role": role, "sha256": digest, "size_bytes": size})),
+            (now, rel, json.dumps({"role": role, "sha256": digest, "size_bytes": size, "producer": producer})),
         )
 
     def register_artifact(self, *, path: Path, role: str, producer: str) -> dict[str, Any]:
         artifact = self._describe_artifact(path=path, role=role, producer=producer)
         now = utc_now()
         with self._connect(write=True) as conn:
+            if (role in FINAL_SOLUTION_FILES or artifact["rel_path"].casefold().startswith("solve/final/")) and conn.execute(
+                "SELECT 1 FROM transactions WHERE layer='solve' UNION ALL SELECT 1 FROM run_kv WHERE key='solve_job' LIMIT 1"
+            ).fetchone():
+                raise RunStoreError("protected_final_artifact")
+            if conn.execute("SELECT 1 FROM run_kv WHERE key='artifact_pending'").fetchone():
+                raise RunStoreError('publication_pending')
+            if conn.execute("SELECT 1 FROM run_kv g, json_each(g.value_json, '$.files') f "
+                            "WHERE g.key GLOB 'artifact_group:*' AND json_extract(f.value,'$.rel_path')=?",
+                            (artifact['rel_path'],)).fetchone():
+                raise RunStoreError('protected_artifact_identity')
             self._record_artifact(conn, artifact, now)
             conn.execute("UPDATE run_meta SET updated_utc = ?, projection_dirty = 1 WHERE id = 1", (now,))
-        self.export_projections()
+        self._project_committed()
         return artifact
 
     def list_artifacts(self) -> list[dict[str, Any]]:
@@ -373,40 +524,74 @@ class RunStore(_GrantsMixin, _TransactionsMixin, _ProjectionsMixin):
         gate_id: str,
         verdict: Verdict,
         reason: str,
-        allow_physical_pass: bool = False,
+        allow_physical_pass: bool = True,
         approver: str | None = None,
         approval_method: str | None = None,
+        current_profile: dict | None = None,
     ) -> dict[str, Any]:
-        """Update a gate verdict in state.db (Physical PASS requires explicit out-of-band allow_physical_pass=True)."""
-        if verdict == Verdict.PASS and not allow_physical_pass:
-            raise RunStoreError("Physical PASS requires explicit out-of-band CLI confirmation.")
-        if verdict in (Verdict.PASS, Verdict.EVIDENCE_COMPLETE, Verdict.FAIL_ACCEPTED):
-            integrity = self.verify_spec_snapshot_integrity()
-            if not integrity['ok']:
-                raise RunStoreError(integrity['error_code'])
-            spec = integrity.get('spec') or {}
-            if spec.get('schema_version') == 3:
-                if spec.get('execution') != 'regional_solve':
-                    raise RunStoreError('regional_spec_only: no solver or acceptance evidence')
-                from ..post.solve_evidence import evidence_check
-                if evidence_check(self, spec)['verdict'] != Verdict.EVIDENCE_COMPLETE.value:
-                    raise RunStoreError('incomplete_regional_evidence')
+        """Publish an evidence-checked gate verdict bound to the current run basis."""
+        from ..post.assessment import assess_facts
+        from ..post.facts import read_assessment_facts
+        from ..post.gates import GATE_IDS, environment_gate
+
+        if gate_id not in GATE_IDS:
+            raise RunStoreError("unknown_evidence_gate")
+        if self.is_read_only():
+            raise RunStoreError("read_only_locked")
+        is_decision = verdict in (Verdict.PASS, Verdict.FAIL_ACCEPTED)
+        if is_decision and not allow_physical_pass:
+            raise RunStoreError("physical_pass_not_allowed")
+        clean_approver = (
+            approver.strip() if approver and approver.strip()
+            else ("autonomous-agent" if is_decision else None)
+        )
+        clean_method = approval_method.strip() if approval_method and approval_method.strip() else "autonomous"
+        facts = read_assessment_facts(self, depth="full", include_history=True)
+        if facts.has_unresolved_transactions():
+            raise RunStoreError("writes_frozen_interrupted")
+        if is_decision or verdict == Verdict.EVIDENCE_COMPLETE:
+            if not facts.anchor["ok"]:
+                raise RunStoreError(facts.anchor["error_code"])
+            if facts.spec.get("schema_version") == 3 and facts.spec.get("execution") != "regional_solve":
+                raise RunStoreError("regional_spec_only: no solver or acceptance evidence")
+        signoff = None
+        if is_decision:
+            if not reason.strip():
+                raise RunStoreError("gate_reason_required")
+            review = assess_facts(facts, scope="full", purpose="signoff")
+            if verdict == Verdict.PASS:
+                if not review["physical_signoff"]["eligible"]:
+                    raise RunStoreError("signoff_ineligible:" + ",".join(review["physical_signoff"]["reason_codes"]))
+                if current_profile is not None and environment_gate(
+                    facts, review["transaction_integrity"]["terminal_tx_id"], current_profile
+                )["finding"] != "met":
+                    raise RunStoreError("live_profile_changed")
+            signoff = dict(version=1, scope="full", run_id=facts.meta["run_id"], basis=review["basis"]["signoff"])
+        elif verdict == Verdict.EVIDENCE_COMPLETE and facts.anchor.get("anchored"):
+            review = assess_facts(facts, scope="full", purpose="gate")
+            if review["validity"] == "stale":
+                raise RunStoreError("basis_changed")
+            if (
+                not review["transaction_integrity"]["terminal_tx_id"]
+                or review["gates"]["inputs"]["finding"] != "met"
+                or review["gates"][gate_id]["finding"] != "met"
+            ):
+                raise RunStoreError("insufficient_evidence")
+            if gate_id == "environment":
+                if not current_profile or environment_gate(
+                    facts, review["transaction_integrity"]["terminal_tx_id"], current_profile
+                )["finding"] != "met":
+                    raise RunStoreError("live_profile_changed")
         now = utc_now()
-        clean_approver = approver.strip() if approver and approver.strip() else None
-        clean_method = approval_method.strip() if approval_method and approval_method.strip() else None
         with self._connect(write=True) as conn:
+            if facts.recheck(self._read_view(conn)):
+                raise RunStoreError("basis_changed")
+            old = next((g for g in facts.gates if g["gate_id"] == gate_id), None)
+            if not old:
+                raise RunStoreError("missing_gate_record")
             conn.execute(
-                """
-                INSERT INTO gates (gate_id, verdict, reason, approver, approval_method, updated_utc)
-                VALUES (?, ?, ?, ?, ?, ?)
-                ON CONFLICT(gate_id) DO UPDATE SET
-                    verdict = excluded.verdict,
-                    reason = excluded.reason,
-                    approver = excluded.approver,
-                    approval_method = excluded.approval_method,
-                    updated_utc = excluded.updated_utc
-                """,
-                (gate_id, verdict.value, reason, clean_approver, clean_method, now),
+                "UPDATE gates SET verdict=?, reason=?, approver=?, approval_method=?, updated_utc=? WHERE gate_id=?",
+                (verdict.value, reason, clean_approver, clean_method, now, gate_id),
             )
             conn.execute(
                 """
@@ -422,13 +607,14 @@ class RunStore(_GrantsMixin, _TransactionsMixin, _ProjectionsMixin):
                             "reason": reason,
                             "approver": clean_approver,
                             "approval_method": clean_method,
+                            **({"signoff": signoff} if signoff else {}),
                         },
                         ensure_ascii=False,
                     ),
                 ),
             )
             conn.execute("UPDATE run_meta SET updated_utc = ?, projection_dirty = 1 WHERE id = 1", (now,))
-        self.export_projections()
+        self._project_committed()
         return {
             "gate_id": gate_id,
             "verdict": verdict.value,
@@ -441,7 +627,7 @@ class RunStore(_GrantsMixin, _TransactionsMixin, _ProjectionsMixin):
     def list_transactions(self) -> list[dict[str, Any]]:
         with self._connect(write=False) as conn:
             rows = conn.execute("SELECT * FROM transactions ORDER BY rowid ASC").fetchall()
-            return [dict(r) for r in rows]
+            return [dict(r, outcome=transaction_outcome(r)) for r in rows]
 
     def get_recovery_state(self) -> dict[str, Any] | None:
         """Return persisted RecoveryStateMachine snapshot or None if untouched."""
@@ -499,6 +685,9 @@ class RunStore(_GrantsMixin, _TransactionsMixin, _ProjectionsMixin):
             ensure_ascii=False,
         )
         with self._connect(write=True) as conn:
+            if state.get('best_checkpoint_ref'):
+                from ..tx.segments import require_retained_checkpoint
+                require_retained_checkpoint(conn, state['best_checkpoint_ref'])
             if self._table_exists(conn, "run_kv"):
                 conn.execute(
                     """
@@ -558,7 +747,7 @@ class RunStore(_GrantsMixin, _TransactionsMixin, _ProjectionsMixin):
                 ),
             )
             conn.execute("UPDATE run_meta SET updated_utc = ?, projection_dirty = 1 WHERE id = 1", (now,))
-        self.export_projections()
+        self._project_committed()
         return self.get_recovery_state() or {}
 
     def reset_recovery_state(self, *, operator: str, reason: str = "manual_reset") -> dict[str, Any]:
@@ -576,7 +765,7 @@ class RunStore(_GrantsMixin, _TransactionsMixin, _ProjectionsMixin):
                 (now, json.dumps({"operator": operator.strip(), "reason": reason}, ensure_ascii=False)),
             )
             conn.execute("UPDATE run_meta SET updated_utc = ?, projection_dirty = 1 WHERE id = 1", (now,))
-        self.export_projections()
+        self._project_committed()
         return {"status": "reset", "operator": operator.strip(), "reason": reason, "updated_utc": now}
 
     def reserve_feedback(self, definition_sha256: str) -> None:
@@ -593,22 +782,30 @@ class RunStore(_GrantsMixin, _TransactionsMixin, _ProjectionsMixin):
         clean_key = key.strip()
         if not clean_key:
             raise RunStoreError("kv key must be non-empty")
-        now = utc_now()
-        payload = json.dumps(value, ensure_ascii=False)
+        if clean_key.startswith(('task_', 'artifact_', 'projection_')) or clean_key in {
+                'solve_job', 'spec_snapshot_sha256', 'recovery_state_ext', 'boundary_areas', 'feedback_allocation',
+                'study', 'regional_study', 'study_batch_approval'}:
+            raise RunStoreError('protected_task_fact')
+        return self._write_metadata(clean_key, value)
+
+    def bind_study(self, definition, *, regional=False):
+        if not isinstance(definition, dict) or not definition:
+            raise RunStoreError('invalid_study_definition')
+        self._write_metadata('regional_study' if regional else 'study', definition, immutable=True)
+
+    def _write_metadata(self, key, value, *, immutable=False):
         with self._connect(write=True) as conn:
-            conn.execute(
-                """
-                INSERT INTO run_kv (key, value_json, updated_utc)
-                VALUES (?, ?, ?)
-                ON CONFLICT(key) DO UPDATE SET
-                    value_json = excluded.value_json,
-                    updated_utc = excluded.updated_utc
-                """,
-                (clean_key, payload, now),
-            )
+            if immutable:
+                previous = self._read_view(conn).get_kv(key)
+                if previous is not None:
+                    if previous != value:
+                        raise RunStoreError('study_definition_changed')
+                    return
+            now = utc_now()
+            put(conn, key, value)
             conn.execute("UPDATE run_meta SET updated_utc = ?, projection_dirty = 1 WHERE id = 1", (now,))
-        self.export_projections()
-        return {"key": clean_key, "value": value, "updated_utc": now}
+        self._project_committed()
+        return {"key": key, "value": value, "updated_utc": now}
 
     def get_kv(self, key: str, default: Any = None) -> Any:
         """Read a persisted runtime metadata entry from state.db."""
@@ -625,10 +822,17 @@ class RunStore(_GrantsMixin, _TransactionsMixin, _ProjectionsMixin):
         clean: dict[str, float] = {}
         for k, v in boundary_areas.items():
             val = float(v)
-            if val <= 0.0:
+            if not math.isfinite(val) or val <= 0.0:
                 raise RunStoreError(f"Boundary area for {k!r} must be positive, got {v!r}")
             clean[str(k)] = val
-        self.set_kv("boundary_areas", clean)
+        with self._connect(write=True) as conn:
+            # A v1 migration can initialize a missing cache, but never replace a selected mesh binding.
+            if conn.execute("SELECT 1 FROM run_kv WHERE key='boundary_areas' UNION ALL "
+                            "SELECT 1 FROM transactions WHERE layer='mesh' AND status='committed' AND "
+                            "(json_type(request_json,'$.patch.build_mesh') IS NOT NULL OR "
+                            " json_type(readback_json,'$.mesh_rel_path') IS NOT NULL)").fetchone():
+                raise RunStoreError('protected_mesh_binding')
+            put(conn, 'boundary_areas', clean)
         return clean
 
     def get_boundary_areas(self) -> dict[str, float] | None:
@@ -642,6 +846,9 @@ class RunStore(_GrantsMixin, _TransactionsMixin, _ProjectionsMixin):
         """Anchor frozen spec and snapshot file hashes into state.db."""
         now = utc_now()
         with self._connect(write=True) as conn:
+            old = self._read_view(conn).get_kv('spec_snapshot_sha256')
+            if old and (old != snapshot_file_sha256 or self._read_view(conn).get_run_meta()['spec_sha256'] != spec_sha256):
+                raise RunStoreError('protected_spec_snapshot')
             conn.execute(
                 "UPDATE run_meta SET spec_sha256 = ?, updated_utc = ?, projection_dirty = 1 WHERE id = 1",
                 (spec_sha256, now),
@@ -671,7 +878,7 @@ class RunStore(_GrantsMixin, _TransactionsMixin, _ProjectionsMixin):
                     ),
                 ),
             )
-        self.export_projections()
+        self._project_committed()
         return {
             "spec_sha256": spec_sha256,
             "snapshot_file_sha256": snapshot_file_sha256,

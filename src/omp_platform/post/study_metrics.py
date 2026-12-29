@@ -6,6 +6,7 @@ import numpy as np
 
 from .cff_reader import read_cff_face_field_merged
 from .connectivity import face_topology, zone_ranges
+from .facts import RunFacts
 from ..tx.segments import checked_checkpoint
 
 UNITS = {'pressure_drop':'Pa', 'uniformity':'1', 'temperature':'K', 'mass_flow':'kg/s'}
@@ -225,7 +226,8 @@ def measure_window(store, spec, design, receipt, panels):
                        if row['last']['iter']>step)):
             break
         try:
-            ref = checked_checkpoint(store.run_dir,record)
+            ref = (store.measurement_checkpoint(record) if isinstance(store, RunFacts)
+                   else checked_checkpoint(store.run_dir, record))
             stem = ref.removeprefix('pyfluent-ckpt-')
             directory = store.run_dir/'solve/checkpoints'
             # A partition may number faces differently from the final export.

@@ -1,17 +1,23 @@
 """Extracted L0 (env) and L1 (frame) tool handlers for OmpMcpServer."""
 from __future__ import annotations
 
+from contextlib import ExitStack
+import math
 import sys
 from typing import TYPE_CHECKING, Any
 
-from omp_platform.jobs.supervision import check_budget, host_budget_advisory
-from omp_platform.memory.context import open_memory
+from omp_platform.jobs.supervision import (
+    check_budget, slot_requirements, verify_launch_inputs, workstation_slot,
+)
+from omp_platform.memory.context import open_memory, read_history
 from omp_platform.memory.history import summary_receipt
 from omp_platform.memory.orchestrator import STAGES, recommend
 from omp_platform.physics import operating_scales
 from omp_platform.project import ArtifactView, compute_required_actions
 from omp_platform.project.manager import init_run_at_path, verify_live_project
-from omp_platform.store import RunStore
+from omp_platform.security import resolve_confined_path
+from omp_platform.store import RunStore, grant_allows
+from omp_platform.store._external import external_scope
 from omp_platform.tx.permissions import required_solve_actions
 from omp_platform.tx.simulation_spec import SimulationSpec
 
@@ -32,7 +38,6 @@ FRAME_TOOL_NAMES: frozenset[str] = frozenset(
         "api_discover",
         "physics_check",
         "set_workflow_phase",
-        "grant_manage",
         "connect",
         "disconnect",
     }
@@ -50,6 +55,20 @@ def handle_frame_tool(
     if name == "env_probe":
         lock_arg = args.get("profile_lock_path")
         safe_lock = server._confine(lock_arg, must_exist=False) if lock_arg else None
+        config = None
+        if "config_path" in args:
+            from omp_fluent_mcp.config import load_config
+
+            path = server._confine(args["config_path"])
+            config = {"exists": path.is_file(), "valid": False}
+            if config["exists"]:
+                try:
+                    settings = load_config(path)
+                except (OSError, ValueError):
+                    # Config diagnostics can contain private values. Never apply these settings.
+                    config["error_code"] = "invalid_config"
+                else:
+                    config.update(valid=True, schema_version=settings.schema_version)
         prof = profile_status(safe_lock) if safe_lock is not None else None
         return {
             "status": "ok",
@@ -61,6 +80,7 @@ def handle_frame_tool(
             "backend_mode": server.backend_mode,
             "tool_count": len(TOOL_CATALOG),
             "profile": prof,
+            "config": config,
             "memory": server._recommend("env"),
         }
 
@@ -68,7 +88,10 @@ def handle_frame_tool(
         if "run_dir" in args and store is None:
             return {"status": "error", "error_code": "run_not_found"}
         project = server._confine(args["project_dir"], must_exist=True) if "project_dir" in args else None
+        mode = args.get("mode", "l0")
         try:
+            if mode == "history":
+                return dict(status="ok", mode=mode, items=read_history(store, server.allowed_roots))
             context = open_memory(
                 server.memory_root,
                 run=store,
@@ -78,11 +101,6 @@ def handle_frame_tool(
         except (OSError, ValueError, RuntimeError) as exc:
             return {"status": "error", "error_code": getattr(exc, "code", "memory_context_unavailable")}
         mem = context.cards
-        mode = str(args.get("mode", "l0")).strip().lower()
-        if mode == "history":
-            if store is None:
-                return {"status": "error", "error_code": "run_required"}
-            return dict(status="ok", mode=mode, items=store.memory_history())
         if mode == "l0":
             return {"status": "ok", "mode": "l0", "items": mem.build_l0_index()}
         if mode == "l1":
@@ -124,8 +142,12 @@ def handle_frame_tool(
     # --- L1: frame ---
     if name == "create_run":
         target = server._confine(args["run_dir"])
-        if target.parent.name == "runs":
-            server._confine(target.parent.parent, must_exist=True)
+        if target.parent.name != "runs" and target.is_dir():
+            # Standalone initialization is in-place, unlike staged project birth.
+            reserved = ("README.md", "run.json", "manifest.json", ".evidence", "input", "setup", "solve", "result")
+            if any((target / entry).exists(follow_symlinks=False) for entry in reserved):
+                return dict(status="error", error_code="run_directory_conflict",
+                            message="Choose a new Run directory without existing projections or stage folders.")
         result = init_run_at_path(
             target,
             decision=str(args.get("decision", "unspecified")),
@@ -148,23 +170,26 @@ def handle_frame_tool(
     if name == "run_status":
         if store is None:
             return {"status": "error", "error_code": "run_not_found", "message": "Run not initialized"}
-        return {
-            "status": "ok",
-            "session_id": server.session_id,
-            "active_layer": store.get_session_layer(server.session_id),
-            "run_meta": store.get_run_meta(flush_projections=False),
-            "active_grant": store.get_active_grant(),
-            "solve_job": store.get_kv("solve_job"),
-            "gates": store.list_gates(),
-            "transactions": store.list_transactions(),
-            "artifacts": store.list_artifacts(),
-        }
+        from omp_platform.post.assessment import assess_facts
+        from omp_platform.post.facts import read_assessment_facts
+        with store.read_snapshot() as view:
+            facts = read_assessment_facts(view)
+            active = view.get_active_grant()
+            layer = view.get_session_layer(server.session_id)
+            task = view.task_status()
+        if active:
+            active.pop("challenge_nonce", None)
+        return dict(status="ok", task=task, session_id=server.session_id, active_layer=layer, run_meta=facts.meta,
+                    active_grant=active, solve_job=facts.job, gates=facts.gates, transactions=facts.transactions,
+                    artifacts=facts.artifacts, assessment=assess_facts(facts))
 
     if name == "case_inspect":
         if store is None:
             return {"status": "error", "error_code": "run_not_found", "message": "Run not initialized"}
-        view = ArtifactView(store.run_dir)
-        return dict(status="ok", **view.inspect(verify_hashes=bool(args.get("verify_hashes", False))))
+        verify = bool(args.get("verify_hashes", False))
+        if verify and store.run_dir.parent.name == "runs":
+            server._confine(store.run_dir.parent.parent, must_exist=True)
+        return {"status": "ok", **ArtifactView(store.run_dir).inspect(verify_hashes=verify)}
 
     if name == "api_discover":
         q = str(args.get("query", "")).strip().lower()
@@ -257,26 +282,14 @@ def handle_frame_tool(
         return {"status": "ok", "source": "tool_catalog", "count": len(matches), "matches": matches}
 
     if name == "physics_check":
-        optional_kwargs: dict[str, Any] = {}
-        for opt_key in (
-            "area_m2",
-            "target_yplus",
-            "speed_of_sound_m_s",
-            "delta_density_kg_m3",
-            "gravity_m_s2",
-            "specific_heat_j_kg_k",
-            "thermal_conductivity_w_m_k",
-        ):
-            if args.get(opt_key) is not None:
-                optional_kwargs[opt_key] = float(args[opt_key])
-        res = operating_scales(
-            velocity_m_s=float(args["velocity_m_s"]),
-            length_m=float(args["length_m"]),
-            density_kg_m3=float(args["density_kg_m3"]),
-            viscosity_pa_s=float(args["viscosity_pa_s"]),
-            **optional_kwargs,
-        )
-        return {"status": "ok", "scales": res}
+        try:
+            scales = operating_scales(**args)
+            if any(isinstance(value, float) and not math.isfinite(value) for value in scales.values()):
+                raise ArithmeticError
+        except ArithmeticError:
+            return dict(status="error", error_code="invalid_arguments",
+                        message="Derived scales exceed numeric limits. Check magnitudes and SI units.")
+        return {"status": "ok", "scales": scales}
 
     if name == "set_workflow_phase":
         if store is None:
@@ -289,38 +302,6 @@ def handle_frame_tool(
         phase = store.set_session_layer(server.session_id, layer, memory=receipt)
         return {"status": "ok", **phase, "memory": memory}
 
-    if name == "grant_manage":
-        if store is None:
-            return {"status": "error", "error_code": "run_not_found", "message": "Run not initialized"}
-        action = str(args.get("action", "propose")).strip().lower()
-        if action == "propose":
-            integrity = store.verify_spec_snapshot_integrity()
-            spec = integrity.get("spec") if integrity.get("ok") else None
-            requested_actions = args.get("allow_actions")
-            if requested_actions is None and isinstance(spec, dict) and spec.get("schema_version") in (2, 3):
-                requested_actions = compute_required_actions(spec)
-            res = store.propose_grant(
-                scope=str(args.get("scope", "write-approved")),
-                allow_actions=requested_actions,
-                proposed_by=f"mcp:{server.session_id}",
-            )
-            out = {"status": "ok", **res}
-            if isinstance(spec, dict) and spec.get("resource_limits"):
-                out["host_budget_advisory"] = host_budget_advisory(
-                    store.run_dir,
-                    spec["resource_limits"],
-                    cell_count=(spec.get("source") or {}).get("cell_count"),
-                )
-            return out
-        if action == "revoke":
-            res = store.revoke_active_grant(reason=str(args.get("reason", "mcp_revoke")))
-            return {"status": "ok", **res}
-        return {
-            "status": "error",
-            "error_code": "self_approval_forbidden",
-            "message": "MCP cannot activate grants; use out-of-band `omp-fluent grant approve`.",
-        }
-
     if name == "connect":
         req_run = server._confine(args["run_dir"], must_exist=False) if args.get("run_dir") else None
         if (
@@ -332,42 +313,66 @@ def handle_frame_tool(
             return {
                 "status": "error",
                 "error_code": "session_bound_to_other_run",
-                "message": f"Backend session is bound to {server._bound_run_dir}; disconnect before connecting to {req_run}.",
+                "message": "Disconnect the current session and check its exit status before switching Runs.",
             }
         spec: dict[str, Any] = {}
+        if store is None and req_run is not None:
+            return {"status": "error", "error_code": "run_not_found"}
         if server.backend.backend_status == "available" and store is None:
             return {"status": "error", "error_code": "run_required"}
         if store is not None:
             job = store.get_kv("solve_job")
+            if server.worker_id and not job:
+                return {'status': 'error', 'error_code': 'worker_claim_required'}
             if job and (job["state"] != "running" or job.get("worker") != server.worker_id):
                 return {"status": "error", "error_code": "run_reserved_for_job"}
             if job:
-                grant = store.get_active_grant()
-                if not grant or job["grant_id"] != grant["grant_id"]:
-                    return {"status": "error", "error_code": "permission_denied"}
+                store.verify_execution_owner(server.worker_id, running=True)
             integrity = store.verify_spec_snapshot_integrity()
-            if server.backend.backend_status == "available" or store.run_dir.parent.name == "runs":
-                server._confine(store.run_dir.parent.parent, must_exist=True)
+            if server.backend.backend_status == "available":
+                recheck_inputs = verify_launch_inputs(store, integrity)
+            elif store.run_dir.parent.name == "runs":
                 verify_live_project(store, integrity)
+            elif error := server._snapshot_error(store, integrity):
+                return error
             spec = integrity.get("spec") or {}
         if spec.get("schema_version") == 3:
-            if spec.get("execution") == "regional_solve" and not server.worker_id:
-                return dict(status="error", error_code="regional_worker_required")
             if server.backend.backend_status != "available":
                 return dict(status="unavailable", error_code="live_solver_required")
+        if store is not None and server.backend.backend_status in {"available", "simulated"}:
+            denied = server._require_authorized_write(store, tool_name=name, require_grant=False, block_when_interrupted=True)
+            if denied:
+                return denied
+            store.require_task_not_stopped(integrity)
+            if (store.get_recovery_state() or {}).get("halted"):
+                return {"status": "error", "error_code": "recovery_halted"}
+            if job and not grant_allows(store.get_active_grant(), grant_id=job['grant_id']):
+                return {"status": "error", "error_code": "permission_denied"}
         if server.backend.backend_status == "available" and store is not None:
+            grant_id = job['grant_id'] if job else (store.get_active_grant() or {}).get('grant_id')
             actions = set(required_solve_actions(spec, delivery=bool(job)))
+
+            def recheck_launch():
+                store.require_task_not_stopped(integrity)
+                store.require_current_grant(grant_id, actions)
+                recheck_inputs()
+
             if spec.get("schema_version") == 3:
-                actions.update(set(compute_required_actions(spec)) - {"deliver"})
+                actions.update(set(compute_required_actions(spec)) - {"deliver", "mesh"})
             for action in sorted(actions):
-                denied = server._require_authorized_write(store, required_action=action, tool_name=name)
+                denied = server._require_authorized_write(store, required_action=action, tool_name=name, block_when_interrupted=False)
                 if denied:
                     return denied
+        if server.backend.backend_status == "available" and store is not None:
+            if server.worker_id and server.execution_meter is None:
+                return {'status': 'error', 'error_code': 'worker_reservation_required'}
             if not server.backend.connected:
+                resolve_confined_path(store.run_dir / "_fluent_cwd", [store.run_dir])
+                store.require_external_clear()
                 check_budget(
                     store.run_dir,
                     spec.get("resource_limits", {}),
-                    0,
+                    store.native_check_usage(task=True)["wall_seconds"],
                     admission=True,
                     cell_count=(spec.get("source") or {}).get("cell_count"),
                 )
@@ -387,7 +392,42 @@ def handle_frame_tool(
         config = {"dimension": dim, "cores": cores, "mode": "solver"}
         if server.backend.connected and config != server._session_config:
             return {"status": "error", "error_code": "session_config_mismatch"}
-        res = server.backend.connect(dimension=dim, processor_count=cores, work_dir=req_run)
+        if server.backend.backend_status == 'available' and not server.backend.connected and not server.worker_id:
+            with ExitStack() as stack:
+                slot = stack.enter_context(workstation_slot(**slot_requirements(spec, cores=cores)))
+                remaining = spec['resource_limits']['max_wall_seconds'] - store.native_check_usage(task=True)['wall_seconds']
+                meter = stack.enter_context(store.reserve_execution('connection', cores, remaining, flexible=True))
+                for action in sorted(actions):
+                    denied = server._require_authorized_write(store, required_action=action, tool_name=name)
+                    if denied:
+                        return denied
+                store.require_current_grant(grant_id, actions)
+
+                with external_scope(slot, meter, recheck=recheck_launch):
+                    res = server.backend.connect(dimension=dim, processor_count=cores, work_dir=req_run)
+                server.worker_slot = slot
+                server.execution_meter = meter
+                server.connection_resources = stack.pop_all()
+        else:
+            if server.worker_id and server.backend.backend_status == 'available' and not server.backend.connected:
+                from omp_platform.tx.binding import BindingError
+                proof, server.worker_preview = server.worker_preview, None
+                if not proof or proof[:2] != (store.run_dir, job['preview_sha256']) or proof[2].context.get('session') != config:
+                    return {'status': 'error', 'error_code': 'stale_job_preview'}
+                try:
+                    proof[2].verify()
+                except BindingError:
+                    return {'status': 'error', 'error_code': 'stale_job_preview'}
+                store.verify_execution_interval(job['grant_id'], actions, worker=server.worker_id)
+                store.require_external_clear(continuing=True)
+                def recheck_worker_launch():
+                    recheck_launch()
+                    proof[2].recheck()
+
+                with external_scope(server.worker_slot, server.execution_meter, recheck=recheck_worker_launch):
+                    res = server.backend.connect(dimension=dim, processor_count=cores, work_dir=req_run)
+            else:
+                res = server.backend.connect(dimension=dim, processor_count=cores, work_dir=req_run)
         if req_run is not None:
             server._bound_run_dir = req_run
         server._session_config = config
@@ -399,9 +439,29 @@ def handle_frame_tool(
         }
 
     if name == "disconnect":
-        res = server.backend.disconnect()
-        server._bound_run_dir = None
-        server._session_config = {}
+        backend = server.backend
+        metered = server.connection_resources is not None
+        needs_proof = metered or (backend.connected and backend.backend_status == "available")
+        res = {}
+        try:
+            res = backend.disconnect()
+        except (OSError, RuntimeError, ValueError):
+            # Never expose SDK diagnostics. A still-live handle must keep its Run binding.
+            res = dict(connected=backend.connected, exited=False)
+        finally:
+            if not backend.connected:
+                if metered:
+                    server.release_connection(exited=res.get("exited") is True)
+                else:
+                    server._bound_run_dir = None
+                    server._session_config = {}
+        if backend.connected or res.get("exited") is False or (needs_proof and res.get("exited") is not True):
+            return {
+                **res,
+                "status": "error",
+                "error_code": "session_exit_not_verified",
+                "message": "Check run_status for external holds. Do not relaunch without verified exit.",
+            }
         return {"status": "ok", **res}
 
     return {"status": "error", "error_code": "unknown_tool", "message": f"Unhandled frame tool: {name}"}

@@ -4,7 +4,7 @@ from __future__ import annotations
 from ..convergence.criteria import residual_plan
 from .entities import resolve_entity_groups
 from .measurements import validate_and_resolve_measurements, validate_measurement_targets
-from .ir_types import PatchOp
+from .ir_types import PatchOp, is_finite_number
 from .spec_fields import validate_coordinate_scaling
 
 
@@ -68,10 +68,19 @@ def compile_schedule(spec, ops, expected):
     ops.append(PatchOp('setup_numerics', 20, controls))
     if spec['source']['kind'] != 'case_data':
         ops.append(PatchOp('initialize', 25, {'method': cfg['initialization']}))
-    if cfg.get('initial_relaxation'):
-        key, value = next(iter(cfg['initial_relaxation'].items()))
+    if 'initial_relaxation' in cfg:
+        changes = cfg['initial_relaxation']
+        if not isinstance(changes, dict) or len(changes) != 1:
+            raise ValueError('initial_relaxation requires exactly one adjustment')
+        (key, value), = changes.items()
+        if key not in {'urf_pressure', 'urf_momentum'} or not is_finite_number(value) or not 0 < value <= 1:
+            raise ValueError('invalid initial relaxation factor')
         ops.append(PatchOp('set_relaxation', 27, {'name': key, 'value': value}))
+    if not cfg['stages']:
+        raise ValueError('solve_spec requires at least one stage')
     for i, stage in enumerate(cfg['stages']):
+        if type(stage.get('iterations')) is not int or stage['iterations'] <= 0:
+            raise ValueError(f'stages.{i}.iterations must be a positive integer')
         params = dict(stage)
         if stage.get('boundary_updates'):
             params['boundary_updates'] = {

@@ -1,51 +1,27 @@
-# 01 · 立项、方案确认与规格冻结
+# 01 · 立项与规格冻结
 
-[← 返回使用指南总览](README.md) · [下一步：批准、求解与监控 →](02-approval-and-solve.md)
+[← 返回使用指南总览](README.md) · [下一步：自主执行与监控 →](02-approval-and-solve.md)
 
-仿真最容易浪费时间的地方，不是算得慢，而是“单位搞错、端口认反、出口条件漏填、算完发现没保存需要的截面”。OMP Fluent 要求**先核对、再冻结、后开算**，你只需把资料丢进项目文件夹，然后发给 AI 一段清晰的要求。
+提出仿真任务后，AI 先做零许可核查，资料足够就归档、冻结并继续执行。不必另发“同意方案”“允许启动”或授权命令。
 
----
-
-## 第一步：把你的资料和问题交给 AI（只读核算，先不动手）
-
-把图纸、STEP 几何、已有网格或工况表放到你的项目目录里，然后把下面这段话发给 AI（不确定的项直接写“未知”）：
+## 给出工程问题和约束
 
 ```text
-我想在【可信项目父目录】新建一个名为【英文短项目名】的 CFD 项目，用来回答这个工程问题：
-【用一句话说明你想搞清什么，例如：改造后的弯管压降是否超过 90 Pa】。
-
-我手头的资料放在【资料所在路径】，包括：
-- 几何/网格：【STEP 文件 / 平面图纸 / 已有米制网格 / 已有 Case&Data】
-- 工况与物性：【介质、温度、压力、流量或速度、是否传热或含组分；有表格就直接写文件名】
-- 验收指标与资源预算：【核心关注量与允许误差；最多用几小时、多少内存与磁盘】
-
-请先只读检查资料和本机能力，不要创建 Run 或启动 Fluent。结合我的任务原话、介质和流动区域检索工程记忆。已有项目时请限定到该项目，说明哪些建议适用。
-1. 核对几何单位、连通性和所有进出口端面；如果有信息缺失或冲突，一次列清只问会影响结论的问题。
-2. 把所有工况换算成标准 SI 单位，估算平均速度、Re、Ma、动压和首层网格高度 h0。
-3. 给出网格路线、物理模型、离散格式和图件计划。按当前残差缩放方式列出各方程阈值与来源，说明收紧的依据。列出守恒分母、目标量、加权方式、容差、实际观察跨度、连续达标次数和计算预算，等我确认后冻结。
-4. 用一张清晰的汇总表展示输入来源、建议假设和预算，等我确认方案后再推进。
+请使用【图纸、STEP、网格或已有 Case/Data 路径】与【工况文件】完成仿真。
+关心【工程量、截面、单位和容差】，交付【表格、报告、图件】。
+本次计算上限为【核数、内存、时长、磁盘余量】，不可修改【指定的物理条件】。
+核对几何单位和端口、工况与物性，估算 Re、Ma 和首层高度。资料完整就直接执行；
+若关键输入互相矛盾，请一次列出需要补充的数据。
 ```
 
-### 你在这一步需要看什么
+只想比较建模路线时，加一句“只给方案，不建 Run、不启动 Fluent”。只要网格时，明确写“完成网格验收后停止，不求解”。
 
-- **单位是否对得上**：特别是图纸常用 `mm`、CFD 求解用 `m`，以及标况流量与工况流量的换算。
-- **端口是否认准**：每个入口、出口的位置和面积是否与你的图纸一致。
-- **是否提前规划了出图**：如果你需要做论文图或特定截面对比，**现在就把目标截面和期刊要求告诉 AI**，避免算完之后发现没保存对应物理量。
+## AI 如何冻结本次计算
 
----
-
-## 第二步：确认方案后，让 AI 归档原件并冻结规格
-
-当你看完 AI 给出的方案并补充完缺失信息后，直接回复下面这段话：
-
-```text
-我确认上面的仿真方案和预算（如有微调：【写出你的修改，没有就删掉这句】）。
-请你帮我完成立项与冻结：
-1. 把我刚才的原始任务、确认结论和原始几何/工况文件正式归档到项目的只读 inputs/ 目录，并核对文件清单与哈希。
-2. 在标题和决策中写清当前工况和目标。生成正式的 v2 仿真规格，建立一个独立的计算记录（Run），并冻结本次计算的规格快照。
-3. 核对本次立项返回的记忆建议，用当前 Run 读取必要的正文。完成后告诉我这个 Run 的编号和路径，并告诉我下一步划网格或求解分别需要我批准哪些权限。
-目前不要启动 Fluent。
-```
+1. 只读检查环境、许可可用性、输入单位、边界角色和适用的工程记忆。区分原始数据与推导量，不能把推测记作已核实的物理条件。
+2. 给出网格路线、物理模型、离散格式、各方程残差阈值与来源、守恒分母、监控量及加权方式、容差、窗口跨度、连续达标次数与资源预算。
+3. 登记原始任务和源文件，核对只读 `inputs/` 清单与哈希；创建独立 Run，冻结 `spec-snapshot.json`，记录路径、摘要和决策。已冻结的 Run 不就地改写。
+4. 根据任务进入网格或求解预览并自动执行。冻结本身不启动 Fluent；资料不完整、超预算或不支持的路线要报告具体缺口。
 
 ### 冻结前检查
 
@@ -71,7 +47,7 @@
 
 Fluent 24.2 SP0 已分别验证二维单位深度组合：双固体非共形热接触的四边形网格与 UDF 体热源、同类三角形网格与原生体热源，以及四边形单流体层流对称通道与 UDF 线性阻力。两项 UDF 基准均通过全新会话重开核验。二维实际物理厚度 `planar_depth` 与 Fluent `reference_depth`（默认 1 m）已解耦：报告中的体积、质量流量和热量自动乘以 `integral_scale = planar_depth / reference_depth`，`mass-flow-inlet` 按单位深度写入 `mass_flow / integral_scale`；其它任意厚度物理组合尚未经过独立实机资格登记。仅以 `omp-fluent profile regress` 能回放的组合为本机资格，不外推到三维 UDF、任意源码或其他网格与物理组合。
 
-`omp-fluent mesh-planar --recipe grid.json --project physics.json --prompt task.md --output projects/new-grid` 使用 `[meshing]` 生成新项目，不覆盖旧目录。`physics.json` 是不含 `source` 和 `udf` 的 v3 热物理声明；只支持单位深度（1 m）的平面导热或层流，显式 `regional_setup` 或 `regional_solve`，默认 `mesh_profile: cht-solid-fluid`。下例配方对应一个区域 `body`，左边界 `sink`，其余壁面 `shell`：
+`omp-fluent mesh-planar --recipe grid.json --project physics.json --prompt task.md --output projects/new-grid` 使用 `[meshing]` 生成新项目，不覆盖旧目录。`physics.json` 是不含 `source` 和 `udf` 的 v3 平面导热或层流热物理声明，显式 `regional_setup` 或 `regional_solve`，默认 `mesh_profile: cht-solid-fluid`。`grid.json` 可用 `planar_depth` 指定已确认的物理厚度（`value`、`unit`、`confirmed`、`origin`），省略时为 1 m。生成后核对冻结源的 `planar_depth_m`、`reference_depth_m` 和 `integral_scale`；非单位深度可编译不等于已有该组合的实机资格。下例配方对应一个区域 `body`，左边界 `sink`，其余壁面 `shell`：
 
 ```json
 {
@@ -86,15 +62,15 @@ Fluent 24.2 SP0 已分别验证二维单位深度组合：双固体非共形热�
 
 `regional_solve` 配方可加 `"sources":{"energy_regions":["body"],"drag_kg_m3_s":{}}`。列出的热源区使用物理声明中体热源的有符号和，替代而非叠加原生源；线性阻力按流体区域名给出正系数 β，逐分量施加 −βu。已登记网格也可用 `omp-fluent udf-source --project project.json --recipe laws.json --out omp_sources.c`，`laws.json` 为上述 `sources` 对象；用 `register-input <项目> --category udf --file omp_sources.c` 登记，并在新项目冻结前把输出的 `udf` 对象写入 `project.json`。不带参数的 `udf-source` 只探测工具，不代表编译成功。
 
-只允许 `source-v1` 固定模板，源码、编译依赖与哈希必须一致。必须使用 `mesh_profile`，另外独立批准 `udf`（TTY 或令牌），由 Worker 在原生网格门禁后调用内置编译器。重开终解不重新挂载；缺少日志、导出名、host/node 库或挂载证据时不通过。保留 Run 的 `_fluent_cwd` 以便复核。可用 `python demo/run_pyfluent_demos.py --prepare 02-conjugate-heat-transfer` 生成多区域独立预览和授权命令。
+只允许 `source-v1` 固定模板，源码、编译依赖与哈希必须一致。必须使用 `mesh_profile`，另外独立批准 `udf`（TTY 或令牌），由 Worker 在原生网格门禁后调用内置编译器。重开终解不重新挂载；缺少日志、导出名、host/node 库或挂载证据时不通过。保留 Run 的 `_fluent_cwd` 以便复核。可用 `python demo/run_pyfluent_demos.py --prepare 02-conjugate-heat-transfer` 生成多区域独立预览，不触发实算。
 
 #### P1 工程指标、阶段控制、验证与研究入口
 
 - **工程指标与泵曲线（06.1、06.3）**：`regional_solve` 可加 `engineering`，其中 `derived` 表达式只允许 `+ - * /` 和声明过的有量纲 SI 常量/指标（禁用函数调用、索引、属性或任意代码），自动拓扑排序并用量纲向量核对结果单位。派生指标参与联合收敛窗口；`minimum`、`maximum` 和 `pumps`（分段线性 `q`–`dp` 曲线，严格禁止外推）进入守恒门禁。区域积分指标支持 `volume_m3`、`source_power_w`、`temperature_integral_k_m3`，必须与在线与离线重算一致。
 - **阶段方程与松弛（06.2）**：区域阶段允许 `equations` 调整、离散格式预热及末段恢复二阶（最终有一阶离散仍拒绝），并在 `SIMPLE` 非纯导热模式下支持单阶段 `relaxation`（`pressure`、`mom`），设置和终解重开均回读核验。
 - **闭式循环守恒（07.1）**：无进出口的封闭流体回路声明 `acceptance.closed_section_abs_tol_kg_s` 及至少两个正交截面 `closed_sections`（`name`、`axis`、`origin_m`），离线核验截面的正反向流量、净流量比及外部非穿透面 `SV_FLUX` 总和，绝不以零入口流量作分母。
-- **三级网格 GCI 与独立验证（07.2、07.3）**：`omp-fluent validate-study <对比文档.json>`（可加 `--project`、`--sha256`）对三个独立、同物理同指标定义的实机 Run 从回执与哈希核验终解提取指标，按单元数确定粗中细顺序计算 `compute_gci`；迭代散差大于网格差或收敛非单调时返回 `sensitivity_only` 和 `UNKNOWN`。理论与实验对照使用 `{"kind":"validation","checks":[{"run","metric","target","unit","abs_tol","rel_tol","source_type"}]}`，没有现场实验数据时 `credibility_level` 强制封顶为 2。
-- **多区域参数研究（09.1、09.2）**：`omp-fluent regional-study prepare <基线项目> --plan study.json` 为每个设计点生成独立兄弟项目和全新冻结 Run（冷启动，不使用跨点热启动，不改基线 `project.json`），参数支持边界温度/速度/热流/压力、体热源功率密度和接触热阻。各分支仍需独立授权后求解。`regional-study evaluate <项目> --runs ...` 从 Run 台账与终解读取证据并列出合格点及按绝对值最小化的非支配候选。
+- **三级网格 GCI 与独立验证（07.2、07.3）**：`omp-fluent validate-study <对比文档.json>`（可加 `--project`、`--sha256`）对三个独立、同物理同指标定义的实机 Run 从回执与哈希核验终解提取指标，按单元数确定粗中细顺序计算 `compute_gci`；迭代散差大于网格差或收敛非单调时返回 `sensitivity_only` 和 `UNKNOWN`。理论与实验对照使用 `{"kind":"validation","checks":[{"run","metric","target","unit","abs_tol","rel_tol","source_type"}]}`，没有现场实验数据时 `credibility_level` 强制封顶为 2。 只有按登记依据复核的完整实验对照才可能达到第三级；局部或未绑定材料不能证明全组目标。
+- **多区域参数研究（09.1、09.2）**：`omp-fluent regional-study prepare <基线项目> --plan study.json` 为每个设计点生成独立兄弟项目和全新冻结 Run（冷启动，不使用跨点热启动，不改基线 `project.json`），参数支持边界温度/速度/热流/压力、体热源功率密度和接触热阻。执行研究时，AI 按各分支的冻结规格分别提交，不需要逐点批准。`regional-study evaluate <基线项目> --runs ...` 从 Run 台账与终解读取证据并列出合格点及按绝对值最小化的非支配候选。 保留原计划文件和基线；以冻结顺序显式传入各分支 Run。可只复核部分点，未选和未完成成员仍列在完整分母中。仅凭同名目录、相似设置或 GCI 元数据不能替换实际网格。
 - **科研报告与跨内容一致性（08.1–08.3）**：安装 `[report]` 后，项目 Run 具有有效 `deliver` 授权时使用 `omp-fluent research-report <run> --spec report.json --out reports/<name> --format docx --format pdf`。正文数值通过 `⟦键|格式⟧` 绑定终解回执（未知键或缺格式拒绝），`text_checks`、`tables`、`captions` 中的文本数值必须和同一数据集一致。PDF 嵌入本机中文字体子集并自动检查渲染后非空与数值可提取；`--verify --out <目录>` 只读核对哈希、DOCX OpenXML 和 PDF 文本。产物仍只标 `EVIDENCE-COMPLETE`。
 
 #### 从多实体 STEP 派生三维网格项目
@@ -119,14 +95,14 @@ Fluent 24.2 SP0 已分别验证二维单位深度组合：双固体非共形热�
 
 4. 执行 `omp-fluent mesh-regional <源项目> --recipe <配方.json> --child <新项目名>`。Gmsh 对分割后的装配体统一划分一次线性四面体网格，接触处复用表面三角剖分，导出时两侧节点和壁面独立编号。`max_cells` 控制总单元数，`min_sicn` 是 Gmsh 有符号逆条件数下限，**不是 Fluent 正交质量**。`tolerance` 用于 CAD 体积及面积相对误差、以面面积平方根归一化的面心偏差，上限 0.05。
    `optimize_netgen` 默认为 `false`，显式开启后在体网格生成后执行一次 Netgen 优化，再核查单元总数、CAD 一致性和质量。四面体另检查 `min_equivolume_ratio`（实际体积与同外接球正四面体体积之比，即 1 减去等体积偏斜度），低于网格档案的正交质量下限时停止并报告最差单元中心。此项筛查不能替代原生正交质量检查。
-5. 新项目与原项目同级，登记原 STEP、`inputs/geometry/regional.msh`、原始任务和 `inputs/reference/` 下的意图与网格回执。检查 `check-project <新项目>`，再创建新 Run。`native_quality: pending` 表示还没有 Fluent 实测资格。带外授权并加载后，`mesh_profile: cht-solid-fluid` 要求原生网格检查、最小正交质量和最大等角偏斜度达标才进行配对；未达标应调整配方派生其他新项目，不覆盖原始文件。
+5. 新项目与原项目同级，登记原 STEP、`inputs/geometry/regional.msh`、原始任务和 `inputs/reference/` 下的意图与网格回执。检查 `check-project <新项目>`，再创建新 Run。`native_quality: pending` 表示还没有 Fluent 实测资格。自动准入并加载后，`mesh_profile: cht-solid-fluid` 要求原生网格检查、最小正交质量和最大等角偏斜度达标才进行配对；未达标应调整配方派生其他新项目，不覆盖原始文件。
 
 #### 受控设置与重载（不迭代）
 
 已有米制 Fluent 网格时，可在新项目中显式声明 `"execution": "regional_setup"`。`source.kind` 必须为 `mesh`，二维仅支持单位厚度和单位参考深度；`resources` 还要给出 `max_wall_seconds` 与 `min_free_disk_gb`。多区按 `zone` 而非物理角色名绑定，求解器材料名称不能重复。使用常物性和显式 `zone` 与 `shadow_zone` 的热接触；`connection` 支持 `conformal` 和 `nonconformal`（非共形要求两侧 100% 几何重叠，部分重叠的非重叠条带热边界策略尚未开放），面热阻 `contact_resistance_m2_k_w` 为非负有限值（非零热阻以 `k = 1 W/(m·K)` 的壁厚材料加 `wall_thickness = R''` 实现，在 A 侧写入并对两侧回读核验）。同区有符号体热源以 W/m³ 相加；不接受动量源、温变表执行路线或非共形 `fluid-continuity`。未提供执行选项时，这些声明仍可按下文规则冻结。
 
 1. `check-project` 应返回 `route: regional_setup` 和 `solve_enabled: false`。`create_run` 冻结后进入 `solve` 层，只预览 `cfd_transaction(dry_run=true, patch={"regional_setup":true}, run_dir=...)`。检查材料、边界、接口两侧和热源。`unverified_operations` 表示尚无通用操作资格，不等于可直接投入生产。
-2. 在 `frame` 层单独提案 `solve` 与 `qualify`，由操作者带外批准。用自有空白 solver 会话，连接后回到 `solve` 层重新预览，以该摘要和唯一幂等键提交相同事务，完成后断开。不得用 `solve_control` 初始化、提交任务或用单区补丁替代。
+2. 核对 `run_status` 确认无停机围栏、只读锁及未决事务后，连接自有空白 solver 会话，回到 `solve` 层重新预览，以该摘要和唯一幂等键提交相同事务，完成后断开。不得用 `solve_control` 初始化、提交任务或用单区补丁替代。
 3. `case_inspect(run_dir=..., verify_hashes=true)` 中 `setup_snapshot.phase: regional_setup_only` 表示保存的 Case、设置与区域拓扑回读已核对。配置位于 `setup/physics/<tx_id>/configured.cas.h5`。没有 Data、温度场、热平衡或收敛证据；`final_integrity` 和求解验收仍为 `UNKNOWN`。二维层流双区是已实测组合，其他维度和组合需逐项验证。
 
 同一对区域可用多个独立的 `thermal-contact` 角色描述不同接触面，每个角色分别绑定两侧面区、热阻和监控量，面区不可复用。非共形配对按 CFF 的 `pf0`、`pf1` 全局父面 ID 追溯两侧原始面区，再核对归属、互为 shadow 和覆盖面积；不按自动生成的壁面名称、面积大小或创建顺序猜配。每对原始面区必须唯一对应一对传热壁面。缺失父面、混合来源、重复候选、部分重叠或重载后映射改变均不能验收。同一对固体的两个等面积非共形接口已在三维六面体基准上完成 SP0 实测；不代表新的 STEP 四面体路线已取得同等资格。
@@ -140,10 +116,10 @@ Fluent 24.2 SP0 已分别验证二维单位深度组合：双固体非共形热�
 - `solution` 只允许 `standard` 或 `hybrid` 初始化，每阶段都要启用监控；不开放方程冻结、运行内恢复或人工指定 `monitor.observables`（工程量统一来自 `metrics`）。默认全局缩放下能量残差阈值 `10⁻⁶`，流动方程 `10⁻³`。Fluent 原生停止只结束当前请求批次；默认每批至多 10 步、实际观察至少 50 步、连续 3 批联合通过才判收敛。达到冻结阶段预算 `iterations` 仍未达标时记为 `iteration_limit`。
 - `metrics` 的字段和加权方式见下方物理声明。`absolute_tol` 使用字段的 SI 单位，`relative_tol` 为比例。共形热接触界面温度默认取 A 侧，可用 `side: b` 指定 B 侧；非共形接口不支持在线 `interface` 温度指标（预检报 `nonconformal_interface_temp_monitor_unsupported`，因 Fluent 原生 surface 报告不支持滑动接口面），在线改监控区域/边界温度和界面 `heat_rate_w`，两侧界面温度由离线审计计算。界面热流率监控以 A 到 B 为正；守恒表则分别以流入各侧为正。
 - 每个计算批次同时记录并检查：各流体回路有符号质量流率、各界面的 `region_a` 与 `region_b` 侧热流、每个区域的外边界热流加体积热源、以及全控制体“外边界热流之和加体积热源之和”。热量向内为正，正体热源为产热。绝对热量容差 `energy_balance_abs_tol_w` 按瓦特检查每一项；相对容差 `energy_balance_rel_tol` 要求预先冻结 `energy_reference_w`（W），不能用热源未知或零流量时的零分母自证。两回路反向误差不会互相抵消：区域和界面单独校验。
-- 在 `frame` 层提案 `solve` 和 `qualify`，需要自动报告时另含 `deliver`，由操作员带外批准。在 `solve` 层用 `cfd_transaction(dry_run=true, patch={"solve_spec":true})` 预览后用 `solve_control(action="submit")` 排队，由 `python -m omp_fluent_mcp.worker <run_dir>` 执行。Worker 按 `segment_batches`（默认 10 批）分段提交检查点。每个 SP0 `flux-heattransfer` 报告直接采用原生 `(without-sources)` 分量（无源时等于 `Net`），即纯面热流率而不含相邻区域的体热源贡献，再按区域计入各自体积热源功率；不再对每个报告统一减全域总源功率。
+- 在 `solve` 层用 `cfd_transaction(dry_run=true, patch={"solve_spec":true})` 预览。AI 用 `omp-fluent solve submit <run_dir>` 自动准入并排队，由 `python -m omp_fluent_mcp.worker <run_dir>` 执行。Worker 按 `segment_batches`（默认 10 批）分段提交检查点。每个 SP0 `flux-heattransfer` 报告直接采用原生 `(without-sources)` 分量（无源时等于 `Net`），即纯面热流率而不含相邻区域的体热源贡献，再按区域计入各自体积热源功率；不再对每个报告统一减全域总源功率。
 - 有体热源时，任一热流报告缺少 `(without-sources)` 就拒绝该次采样，不用 `Net` 替代。只有无源规格允许直接使用 `Net`。
 - 离线审计重新检查终解中的两侧归属、互为 shadow 的壁面和面积。均匀面热阻、壁内无发热时，`interface:<role>:jump_error_k` 检查面积加权温差 `T_A − T_B` 与 `−into_a_w × R'' / A` 的绝对差，理想接触的预测温差为零。允许误差取 `max(acceptance.contact_jump_abs_tol_k, acceptance.contact_jump_rel_tol × |预测温差|)`，默认分别为 `1e-6 K` 和 `1e-6`，新规格冻结两项。超限为 `FAIL`，缺配对或场证据为 `UNKNOWN`。旧快照仅在回放时采用缺省值，标记 `jump_limit_source: legacy_default`，不更改原裁决记录。该检查是界面整体一致性检查，不能代替局部热流验证。
-- 对内置 6 个官方 PyFluent 基准项目（如 `02-conjugate-heat-transfer`），可在仓库根运行 `python demo/run_pyfluent_demos.py --prepare <case|all>` 新建独立 Run 并提案 `solve` / `qualify`（自定义多区域项目可通过 `omp-fluent` CLI 与 `grant_manage(action="propose")` 完成同等流程）。操作员核对后自行执行返回的带外 `omp-fluent grant approve` 命令（替换批准人并保留 `--require-tty`），随后通过 `solve_control(action="submit")` 与 `python -m omp_fluent_mcp.worker <run_dir>` 排队执行并输出离线审计。该流程不清空旧项目、不代批，也不授予交付权限。
+- 对内置 6 个官方 PyFluent 基准项目（如 `02-conjugate-heat-transfer`），`python demo/run_pyfluent_demos.py --prepare <case|all>` 只新建独立 Run 并预览。执行真实任务须使用正式输入而非 `offline_stub`；AI 按网格或求解路线提交，不清空旧项目。
 - `flux_audit(run_dir=..., observed_metrics={})` 使用终解重载回执和落盘 Case/Data 独立复核。它会读取多片/分区 `SV_T`，确认每个绑定区域的温度有限、非负且极值与原生报告一致，流体区域具备完整速度压力场；并在解析后的实际传热耦合壁面（非共形配对后 `zoneType=3` 两侧耦合壁面，排除 `zoneType=24` 源接口壳面）上逐面对比 `SV_HEAT_FLUX` 瓦特积分与报告热流，同时按真实面元面积加权 `SV_T` 计算并输出 `interface_temperature_k`（`side_a_k`、`side_b_k`、`jump_a_minus_b_k` 和两侧面积），其中每侧 `SV_T` 即该侧 `c0` 单元区的壁面温度。`build-report` 汇总各区域温度最小/体积平均/最大值、热源功率、区域净值、界面两侧热流及冻结指标。机械裁决不超过 `EVIDENCE-COMPLETE`，且仍需无未决事务、完整重载和各批次回放一致；`Physical PASS` 仍只能由人工带外签发。
 - 终解位于 `solve/final/final.cas.h5` 与 `final.dat.h5`。压力、速度场分片必须按全局单元 ID 覆盖所有流体区，不要求覆盖固体；温度场必须覆盖全部单元。不能将缺失的固体速度填为零。
 

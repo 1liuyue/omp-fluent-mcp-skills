@@ -3,23 +3,19 @@ from __future__ import annotations
 
 import json
 import sys
+import tomllib
 from pathlib import Path
 
 import yaml
+
+from omp_platform.security import PathSecurityError, resolve_confined_path
+from pyfluent_mcp_compat.skills_ext import PUBLIC_SKILLS, public_skill_files
 
 ROOT = Path(__file__).resolve().parents[1]
 USER_SKILLS_DIR = ROOT / "skills"
 INTERNAL_SKILLS_DIR = ROOT / ".omp" / "skills"
 AGENTS_MANIFEST = ROOT / ".agents" / "skills.json"
 
-EXPECTED_USER_SKILLS = frozenset(
-    {
-        "ansys-license-recovery",
-        "fluent-data-offline",
-        "fluent-sim-flow",
-        "journal-figure",
-    }
-)
 EXPECTED_INTERNAL_SKILLS = frozenset(
     {
         "verify-pyfluent-compat",
@@ -35,9 +31,8 @@ REQUIRED_SECTIONS = (
 )
 
 
-def _validate_skill_md(skill_md: Path, expected_name: str, violations: list[dict[str, str]]) -> None:
+def _validate_skill_md(skill_md: Path, text: str, expected_name: str, violations: list[dict[str, str]]) -> None:
     rel = skill_md.relative_to(ROOT).as_posix()
-    text = skill_md.read_text(encoding="utf-8")
     if not text.startswith("---"):
         violations.append({"rule": "S3_frontmatter", "file": rel, "detail": "Missing YAML frontmatter"})
         return
@@ -72,12 +67,12 @@ def main() -> int:
         {p.name for p in INTERNAL_SKILLS_DIR.iterdir() if p.is_dir()} if INTERNAL_SKILLS_DIR.is_dir() else set()
     )
 
-    if user_dirs != EXPECTED_USER_SKILLS:
+    if user_dirs != PUBLIC_SKILLS:
         violations.append(
             {
                 "rule": "S1_user_skills_set",
                 "file": "skills/",
-                "detail": f"Expected {sorted(EXPECTED_USER_SKILLS)}, got {sorted(user_dirs)}",
+                "detail": f"Expected {sorted(PUBLIC_SKILLS)}, got {sorted(user_dirs)}",
             }
         )
     if internal_dirs != EXPECTED_INTERNAL_SKILLS:
@@ -99,22 +94,23 @@ def main() -> int:
             }
         )
 
-    for name in sorted(user_dirs):
-        md = USER_SKILLS_DIR / name / "SKILL.md"
-        if not md.is_file():
-            violations.append({"rule": "S3_missing_skill_md", "file": f"skills/{name}", "detail": "Missing SKILL.md"})
+    public = public_skill_files(USER_SKILLS_DIR)
+    for name in sorted(PUBLIC_SKILLS):
+        entry = f"{name}/SKILL.md"
+        md = USER_SKILLS_DIR / entry
+        if entry not in public:
+            violations.append({"rule": "S3_missing_skill_md", "file": f"skills/{entry}", "detail": "Missing or unsafe SKILL.md"})
         else:
-            _validate_skill_md(md, name, violations)
+            _validate_skill_md(md, public[entry].decode("utf-8"), name, violations)
 
     for name in sorted(internal_dirs):
         md = INTERNAL_SKILLS_DIR / name / "SKILL.md"
         if not md.is_file():
             violations.append({"rule": "S3_missing_skill_md", "file": f".omp/skills/{name}", "detail": "Missing SKILL.md"})
         else:
-            _validate_skill_md(md, name, violations)
+            _validate_skill_md(md, md.read_text(encoding="utf-8"), name, violations)
 
-    refs_dir = USER_SKILLS_DIR / "fluent-sim-flow" / "references"
-    ref_files = sorted(refs_dir.glob("*.md")) if refs_dir.is_dir() else []
+    ref_files = [path for path in public if path.startswith("fluent-sim-flow/references/")]
     if len(ref_files) != 14:
         violations.append(
             {
@@ -123,38 +119,59 @@ def main() -> int:
                 "detail": f"Expected 14 specialist references, found {len(ref_files)}",
             }
         )
-    else:
-        fsf_text = (USER_SKILLS_DIR / "fluent-sim-flow" / "SKILL.md").read_text(encoding="utf-8")
-        for ref_file in ref_files:
-            if f"references/{ref_file.name}" not in fsf_text:
-                violations.append(
-                    {
-                        "rule": "S5b_orphan_reference",
-                        "file": f"skills/fluent-sim-flow/references/{ref_file.name}",
-                        "detail": "Reference file is not linked from skills/fluent-sim-flow/SKILL.md",
-                    }
-                )
+    for name in sorted(PUBLIC_SKILLS):
+        folder = USER_SKILLS_DIR / name / "references"
+        try:
+            resolve_confined_path(folder, [ROOT])
+        except PathSecurityError:
+            violations.append({
+                "rule": "S5b_orphan_reference", "file": folder.relative_to(ROOT).as_posix(),
+                "detail": "Unsafe reference directory",
+            })
+            continue
+        for path in folder.glob("*.md"):
+            if path.relative_to(USER_SKILLS_DIR).as_posix() not in public:
+                violations.append({
+                    "rule": "S5b_orphan_reference", "file": path.relative_to(ROOT).as_posix(),
+                    "detail": "Reference is unsafe or not linked from the skill entry point",
+                })
+
+    with (ROOT / "pyproject.toml").open("rb") as stream:
+        wheel = tomllib.load(stream)["tool"]["hatch"]["build"]["targets"]["wheel"]
+    bundle = "omp_fluent_mcp/_bundled_skills"
+    expected = {f"skills/{path}": f"{bundle}/{path}" for path in public}
+    mapped = {
+        src: dst for src, dst in wheel["force-include"].items()
+        if Path(src).is_relative_to("skills") or Path(src).is_relative_to(".omp/skills")
+        or Path(dst).is_relative_to(bundle)
+    }
+    for src in sorted(expected.keys() | mapped.keys()):
+        if expected.get(src) != mapped.get(src):
+            violations.append({
+                "rule": "S7_wheel_resources", "file": "pyproject.toml",
+                "detail": f"{src}: expected {expected.get(src)!r}, got {mapped.get(src)!r}",
+            })
 
     if not AGENTS_MANIFEST.is_file():
         violations.append({"rule": "S6_agents_manifest", "file": ".agents/skills.json", "detail": "Missing manifest"})
     else:
         manifest = json.loads(AGENTS_MANIFEST.read_text(encoding="utf-8"))
-        manifest_names = {entry["name"] for entry in manifest.get("skills", [])}
-        if manifest_names != EXPECTED_USER_SKILLS:
+        manifest_names = [entry["name"] for entry in manifest.get("skills", [])]
+        if sorted(manifest_names) != sorted(PUBLIC_SKILLS):
             violations.append(
                 {
                     "rule": "S6_agents_manifest",
                     "file": ".agents/skills.json",
-                    "detail": f"Manifest names {sorted(manifest_names)} != {sorted(EXPECTED_USER_SKILLS)}",
+                    "detail": f"Manifest names {sorted(manifest_names)} != {sorted(PUBLIC_SKILLS)}",
                 }
             )
         for entry in manifest.get("skills", []):
-            if not (ROOT / entry["path"]).is_file():
+            if entry.get("audience") != "user" or entry.get("path") != f"skills/{entry['name']}/SKILL.md":
                 violations.append(
                     {
                         "rule": "S6_agents_manifest",
                         "file": ".agents/skills.json",
-                        "detail": f"Manifest path does not exist: {entry['path']}",
+                        "detail": f"Invalid public skill audience or path for {entry['name']}",
                     }
                 )
 

@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import json
+import sqlite3
 import os
 import shutil
 import sys
@@ -12,6 +13,7 @@ from omp_platform.memory import MemoryError, MemoryStore, promote_candidate, res
 from omp_platform.memory.context import open_memory
 from omp_platform.memory.orchestrator import STAGES, recommend
 from omp_platform.post import build_offline_report, check_report_sync
+from omp_platform.post.outcomes import project_result, wire_result
 from omp_platform.project import (
     ArtifactView,
     CleanupError,
@@ -24,7 +26,6 @@ from omp_platform.project import (
     register_input_file,
 )
 from omp_platform.project.manager import init_run_at_path
-from omp_platform.security import OobAuthError
 from omp_platform.store import RunStore, RunStoreError
 from omp_platform.utils import probe_module_status as _probe_module
 from omp_platform.verdicts import MECHANICAL_MAX_VERDICT, Verdict
@@ -104,16 +105,13 @@ def run_doctor(*, config_path: Path | None = None) -> dict[str, object]:
 
 
 def run_walk_m0(run_dir: Path) -> dict[str, object]:
-    """Execute the complete M0 vertical slice end-to-end on the offline fake backend."""
+    """Execute the complete M0 vertical slice end-to-end on the offline fake backend autonomously."""
     doc = run_doctor()
     srv = OmpMcpServer(backend=FakeFluentBackend())
     srv.call_tool("create_run", {"run_dir": str(run_dir), "decision": "M0 vertical slice verification"})
     srv.call_tool("set_workflow_phase", {"run_dir": str(run_dir), "layer": "frame"})
-    proposed = srv.call_tool("grant_manage", {"run_dir": str(run_dir), "action": "propose", "scope": "write-approved"})
-
-    # Out-of-band human approval via RunStore (cannot be performed via MCP)
     store = RunStore(run_dir)
-    approved = store.approve_grant_oob(nonce=str(proposed["challenge_nonce"]), grantor="m0-operator")
+    active_grant = store.get_active_grant()
 
     conn = srv.call_tool("connect", {})
     before = srv.backend.read_state()
@@ -141,7 +139,7 @@ def run_walk_m0(run_dir: Path) -> dict[str, object]:
     return {
         "schema_version": 1,
         "doctor_overall": doc["overall"],
-        "grant": approved,
+        "grant": active_grant,
         "connected": conn,
         "before_state": before,
         "transaction": tx_res,
@@ -153,11 +151,12 @@ def run_walk_m0(run_dir: Path) -> dict[str, object]:
 
 def _emit_json(payload: object, *, stream: object | None = None) -> None:
     target = stream if stream is not None else sys.stdout
-    text = json.dumps(payload, ensure_ascii=False, indent=2)
+    payload = wire_result(payload)
+    text = json.dumps(payload, ensure_ascii=False, indent=2, allow_nan=False)
     try:
         print(text, file=target)  # type: ignore[arg-type]
     except UnicodeEncodeError:
-        print(json.dumps(payload, ensure_ascii=True, indent=2), file=target)  # type: ignore[arg-type]
+        print(json.dumps(payload, ensure_ascii=True, indent=2, allow_nan=False), file=target)  # type: ignore[arg-type]
 
 
 def main(argv: Sequence[str] | None = None) -> int:
@@ -169,22 +168,42 @@ def main(argv: Sequence[str] | None = None) -> int:
     args = build_parser().parse_args(argv)
     from .cli_handlers import dispatch_extended_command
 
+    def emit_error(payload):
+        contract = None
+        if args.command in ('ingest-run', 'mesh-check', 'reopen-check', 'inspect-artifacts'):
+            contract = args.command
+        elif args.command == 'build-report':
+            contract = 'build-report --check' if args.check else 'build-report'
+        elif args.command == 'solve' and args.solve_cmd in ('run', 'submit'):
+            contract = 'solve ' + args.solve_cmd
+        elif args.command == 'gate' and args.gate_cmd == 'approve':
+            contract = 'gate approve'
+        elif args.command == 'profile' and args.prof_cmd == 'qualify':
+            contract = 'profile qualify'
+        _emit_json(project_result(contract, payload) if contract else payload, stream=sys.stderr)
+
     try:
         ext_rc = dispatch_extended_command(args, _emit_json)
         if ext_rc is not None:
             return ext_rc
     except (RunStoreError, ValueError, FileNotFoundError) as exc:
-        print(json.dumps({"status": "error", "error_code": type(exc).__name__, "message": str(exc)}, ensure_ascii=False), file=sys.stderr)
+        emit_error(dict(status="error", error_code=type(exc).__name__, message=str(exc)))
         return 1
     if args.command == "doctor":
         rep = run_doctor(config_path=args.config_path)
         if args.check_license:
             from pyfluent_mcp_compat.license_probe import check_license
+            from .cli_ops import task_store
+
             cfg = load_config(args.config_path)
-            rep["license_probe"] = check_license(ansys_root=cfg.ansys_root, license_file=cfg.license_file)
+            try:
+                store = task_store(args.run_dir) if args.run_dir else None
+                rep["license_probe"] = check_license(ansys_root=cfg.ansys_root, license_file=cfg.license_file, store=store)
+            except (ProjectError, OSError, ValueError, RunStoreError) as exc:
+                rep["license_probe"] = dict(status=Verdict.UNKNOWN.value, stage=getattr(exc, "code", type(exc).__name__))
             if rep["license_probe"]["status"] != "PROBE_PASS":
                 rep["overall"] = "DEGRADED"
-        print(json.dumps(rep, ensure_ascii=False, indent=2))
+        _emit_json(rep)
         return 1 if args.check_license and rep["license_probe"]["status"] != "PROBE_PASS" else 0
     if args.command == "config":
         updates = {
@@ -197,8 +216,6 @@ def main(argv: Sequence[str] | None = None) -> int:
             "gmsh_python": args.gmsh_python,
             "pvpython": args.pvpython,
             "freecad_exe": args.freecad_exe,
-            "require_tty": args.require_tty,
-            "require_hmac_ttl": args.require_hmac_ttl,
         }
         res = merge_update_config(
             config_path=args.config_path,
@@ -238,6 +255,10 @@ def main(argv: Sequence[str] | None = None) -> int:
             _emit_json(check_project(args.project_dir))
             return 0
         if args.command == "init-run":
+            limits = {k: value for k in ('execution_seconds', 'wall_seconds', 'core_seconds', 'recoveries')
+                      if (value := getattr(args, 'task_' + k)) is not None}
+            if args.budget_postprocess:
+                limits['include_postprocess'] = True
             if args.project_dir is not None:
                 res = init_project_run(
                     args.project_dir,
@@ -245,9 +266,13 @@ def main(argv: Sequence[str] | None = None) -> int:
                     run_id=args.run_id,
                     from_parent=args.from_parent,
                     parent_checkpoint_rel=args.parent_checkpoint,
+                    independent_source=json.loads(args.independent_source.read_bytes()) if args.independent_source else None,
+                    task_budget=limits or None,
                 )
                 print(json.dumps(res, ensure_ascii=False, indent=2))
                 return 0
+            if args.independent_source or limits:
+                raise RunStoreError("project_required_for_task_source")
             if args.run_dir is None:
                 print(json.dumps({"status": "error", "error_code": "missing_run_dir"}), file=sys.stderr)
                 return 2
@@ -266,10 +291,8 @@ def main(argv: Sequence[str] | None = None) -> int:
             print(json.dumps(res, ensure_ascii=False, indent=2))
             return 0
         if args.command == "cleanup-run":
-            if args.apply:
-                grant = RunStore(args.run_dir).get_active_grant()
-                if not grant or grant["scope"] == "read-only" or "deliver" not in grant["allow_actions"]:
-                    raise CleanupError("permission_denied", "An active deliver grant is required for cleanup.")
+            if args.apply and not RunStore(args.run_dir).allows_write("deliver"):
+                raise CleanupError("permission_denied", "An active deliver scope is required for cleanup.")
             res = cleanup_run(
                 args.run_dir,
                 dry_run=not args.apply,
@@ -282,16 +305,19 @@ def main(argv: Sequence[str] | None = None) -> int:
         if args.command == "inspect-artifacts":
             view = ArtifactView(args.run_dir)
             out = view.inspect(role=args.role, verify_hashes=args.verify_hashes)
-            print(json.dumps(out, ensure_ascii=False, indent=2))
-            return 0
+            result = project_result("inspect-artifacts", {"status": "ok", **out})
+            _emit_json(result)
+            return 0 if result["command_outcome"]["met"] else 1
         if args.command == "memory":
             mem_root = args.memory_root if getattr(args, "memory_root", None) else resolve_default_memory_root()
-            if args.mem_cmd == "index" and (args.project_overlay or args.project_slug):
+            if args.mem_cmd == "index" and (args.project_overlay is not None or args.project_slug is not None):
+                from omp_platform.memory.context import resolve_user_overlay
+
                 if args.run_dir or args.project_dir:
                     raise MemoryError("ambiguous_memory_scope", "Pick one project scope")
                 store = MemoryStore(
                     mem_root,
-                    user_overlay=args.user_overlay,
+                    user_overlay=resolve_user_overlay(args.user_overlay),
                     project_overlay=args.project_overlay,
                     project_slug=args.project_slug,
                 )
@@ -339,6 +365,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             if args.mem_cmd == "promote-pitfall":
                 res = promote_candidate(
                     candidate_path=args.candidate_path,
+                    run_dir=args.run_dir,
                     target_pitfalls_dir=args.target_dir,
                     pitfall_id=args.pitfall_id,
                     reviewer=args.reviewer,
@@ -360,8 +387,10 @@ def main(argv: Sequence[str] | None = None) -> int:
                 return 0
             if args.prof_cmd == 'qualify':
                 from pyfluent_mcp_compat.operation_qualification import qualify_operations
-                _emit_json(qualify_operations(args.lock_path, args.runs, publish=args.publish, delegated=args.delegated))
-                return 0
+                result = qualify_operations(args.lock_path, args.runs, publish=args.publish, delegated=args.delegated)
+                res = project_result("profile qualify", result)
+                _emit_json(res)
+                return 0 if res["command_outcome"]["met"] else 1
             if args.prof_cmd == 'regress':
                 from pyfluent_mcp_compat.regional_qualification import regression
                 if args.publish and not args.runs:
@@ -378,18 +407,37 @@ def main(argv: Sequence[str] | None = None) -> int:
                 res = profile_status(args.lock_path)
                 print(json.dumps(res, ensure_ascii=False, indent=2))
                 return 0
-        if args.command == "grant" and args.grant_cmd == "propose":
-            from omp_fluent_mcp.cli_ops import handle_grant_propose
-
-            res = handle_grant_propose(args.run_dir, actions_csv=args.actions, scope=args.scope)
-            print(json.dumps(res, ensure_ascii=False, indent=2))
+        if args.command == 'stop-task':
+            from .cli_ops import task_store
+            result = task_store(args.run_dir).revoke_active_grant(reason=args.reason, stop_scope=args.scope)
+            _emit_json(result)
             return 0
+        if args.command == 'lock-readonly':
+            result = RunStore(args.run_dir).lock_read_only(reason=args.reason, operator=args.operator)
+            _emit_json(result)
+            return 0
+        if args.command == 'run':
+            from omp_fluent_mcp.cli_ops import handle_run_pipeline
+
+            res = handle_run_pipeline(
+                args.target,
+                run_id=args.run_id,
+                decision=args.decision,
+                until=args.until,
+                backend_mode=args.backend,
+                prepare_cad=not args.no_prepare_cad,
+                disk_reference=args.disk_reference,
+                prune_obsolete=args.prune_obsolete_segments,
+            )
+            _emit_json(res)
+            return 0 if res.get("status") == "ok" else 2
         if args.command == "solve" and args.solve_cmd == "submit":
             from omp_fluent_mcp.cli_ops import handle_solve_submit
 
-            res = handle_solve_submit(args.run_dir, backend_mode=args.backend)
-            print(json.dumps(res, ensure_ascii=False, indent=2))
-            return 0 if res.get("status") == "ok" else 1
+            res = project_result("solve submit", handle_solve_submit(
+                args.run_dir, backend_mode=args.backend, task_scope=args.task_scope))
+            _emit_json(res)
+            return 0 if res["command_outcome"]["met"] else 1
         if args.command == "solve" and args.solve_cmd == "disk-plan":
             from omp_platform.project.disk_plan import plan_disk
 
@@ -401,24 +449,24 @@ def main(argv: Sequence[str] | None = None) -> int:
 
             res = handle_solve_run(args.run_dir, disk_reference=args.disk_reference,
                                    prune_obsolete=args.prune_obsolete_segments)
-            print(json.dumps(res, ensure_ascii=False, indent=2))
-            if "cleanup_error" in res:
+            _emit_json(res)
+            if "cleanup_error" in res or "delivery_error" in res:
                 return 2
-            return 0 if res.get("state") == "completed" else 1
-        if args.command == "grant" and args.grant_cmd == "approve":
-            from omp_fluent_mcp.cli_ops import handle_grant_approve
-
-            print(json.dumps(handle_grant_approve(args), ensure_ascii=False, indent=2))
-            return 0
-        if args.command == "grant" and args.grant_cmd == "approve-study":
-            from omp_fluent_mcp.cli_ops import handle_grant_approve_study
-
-            print(json.dumps(handle_grant_approve_study(args), ensure_ascii=False, indent=2))
-            return 0
+            return 0 if res["command_outcome"]["met"] else 1
         if args.command == "gate" and args.gate_cmd == "approve":
             from omp_fluent_mcp.cli_ops import handle_gate_approve
 
-            print(json.dumps(handle_gate_approve(args), ensure_ascii=False, indent=2))
+            _emit_json(project_result("gate approve", handle_gate_approve(args), store=RunStore(args.run_dir), depth="full"))
+            return 0
+        if args.command == 'reconcile-execution':
+            from omp_fluent_mcp.cli_ops import task_store
+
+            _emit_json(task_store(args.run_dir).reconcile_execution(args.attempt))
+            return 0
+        if args.command == 'settle-usage':
+            from omp_fluent_mcp.cli_ops import task_store
+
+            _emit_json(task_store(args.run_dir).settle_usage(args.attempt, operator=args.operator))
             return 0
         if args.command == "recover-tx":
             from omp_fluent_mcp.cli_ops import handle_recover_tx
@@ -427,16 +475,14 @@ def main(argv: Sequence[str] | None = None) -> int:
             return 0
         if args.command == "build-report":
             if args.check:
-                res = check_report_sync(
-                    args.run_dir,
-                    report_md_path=args.report,
-                    manifest_path=args.manifest,
-                )
-                print(json.dumps(res, ensure_ascii=False, indent=2))
-                return 0 if res.get("status") == "ok" else 1
-            res = build_offline_report(args.run_dir)
-            print(json.dumps(res, ensure_ascii=False, indent=2))
-            return 0
+                result = check_report_sync(args.run_dir, report_md_path=args.report, manifest_path=args.manifest)
+            else:
+                result = build_offline_report(args.run_dir)
+            store = RunStore(args.run_dir)
+            res = project_result("build-report --check" if args.check else "build-report", result,
+                                 store=store if store.db_path.is_file() else None, depth="full")
+            _emit_json(res)
+            return 0 if res["command_outcome"]["met"] else 1
         if args.command == "upgrade-spec":
             from omp_platform.security import atomic_write_text
             from omp_platform.tx.spec_upgrade import upgrade_v2_to_v3
@@ -454,6 +500,16 @@ def main(argv: Sequence[str] | None = None) -> int:
             atomic_write_text(dst_p, json.dumps(upgraded, indent=2, ensure_ascii=False, allow_nan=False) + "\n")
             print(json.dumps({"status": "ok", "input": str(src_p), "output": str(dst_p), "schema_version": 3}, ensure_ascii=False, indent=2))
             return 0
+        if args.command in {'rebuild-projections', 'recover-publication'}:
+            from omp_platform.store._publish_files import recover_publication
+            store = RunStore(args.run_dir)
+            if args.command == 'recover-publication':
+                recovered = recover_publication(store)
+                _emit_json(dict(status='ok', restored=recovered, unresolved=store.has_unresolved_transactions()))
+                return 0
+            published = store.export_projections()
+            _emit_json(dict(status='ok' if published else 'superseded', published=published))
+            return 0 if published else 1
         if args.command == "audit-run":
             from omp_platform.store import audit_run_integrity
 
@@ -473,32 +529,18 @@ def main(argv: Sequence[str] | None = None) -> int:
             except AstSecurityError as exc:
                 print(json.dumps({"status": "blocked", "script": str(sp), "reason": str(exc)}, ensure_ascii=False, indent=2))
                 return 1
-        if args.command == "eval-benchmark":
-            from omp_platform.eval import evaluate_benchmark_case
-
-            res = evaluate_benchmark_case(
-                args.prompt_yml,
-                events_jsonl_path=args.events_jsonl,
-                observed_outputs=args.observed_outputs,
-                claimed_success=bool(args.claimed_success),
-            )
-            print(json.dumps(res, ensure_ascii=False, indent=2))
-            return 0 if res.get("passed") else 1
         if args.command == "walk-m0":
             res = run_walk_m0(args.run_dir)
             print(json.dumps(res, ensure_ascii=False, indent=2))
             return 0
-    except OobAuthError as exc:
-        print(json.dumps({"status": "error", "error_code": exc.code, "message": str(exc)}, ensure_ascii=False), file=sys.stderr)
-        return 2
     except ProjectError as exc:
-        _emit_json(exc.as_dict(), stream=sys.stderr)
+        emit_error(exc.as_dict())
         return 1
     except (CleanupError, MemoryError) as exc:
-        print(json.dumps({"status": "error", "error_code": exc.code, "message": str(exc)}, ensure_ascii=False), file=sys.stderr)
+        emit_error(dict(status="error", error_code=exc.code, message=str(exc)))
         return 1
-    except (RunStoreError, ValueError, FileNotFoundError) as exc:
-        print(json.dumps({"status": "error", "error_code": type(exc).__name__, "message": str(exc)}, ensure_ascii=False), file=sys.stderr)
+    except (RunStoreError, ValueError, OSError, sqlite3.Error) as exc:
+        emit_error(dict(status="error", error_code=type(exc).__name__, message=str(exc)))
         return 1
     return 2
 

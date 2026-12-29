@@ -9,7 +9,7 @@ from ..studies.study import digest
 from .audit import check_colorbar_ticks
 from .field_display import plane_fields
 from .mpl_helpers import nice_colorbar_bounds, print_style
-from .publication import publish
+from .publication import diagnostic_grant, publish, stage_manifest
 
 
 def _species_label(name):
@@ -30,12 +30,13 @@ def _objective_label(obj, name):
     return name.replace('_', ' ')
 
 
-def _save(store, figure, key, rows, style, *, field_axes=(), **details):
+def _save(store, publication, entries, figure, key, rows, style, *, field_axes=(), **details):
     sources = {name: {k: r[k] for k in ('case_sha256', 'data_sha256', 'run_id')} for name, r in rows.items()}
     recipe = dict(figure_id=key, preset='sci-double-col', preset_spec=style, resolved_backend='matplotlib',
                   sources=sources, solution_sha256=digest([r['data_sha256'] for r in sources.values()]),
                   case_sha256=digest([r['case_sha256'] for r in sources.values()]), **details)
-    result = publish(store, figure, recipe, producer='study', field_axes=field_axes)
+    result = publish(store, figure, recipe, producer='study', field_axes=field_axes,
+                     publication=publication, study_entries=entries)
     if result['verdict'] != 'EVIDENCE-COMPLETE':
         raise ValueError(result.get('reason', 'study_plot_unverified'))
     return dict(image=result['image_path'], sha256=result['image_sha256'], pdf=result['pdf_path'],
@@ -43,13 +44,23 @@ def _save(store, figure, key, rows, style, *, field_axes=(), **details):
                 field_display=result.get('field_display'))
 
 
-def render(store, summary, panels, *, field_display='smooth'):
+def render(store, summary, panels, *, field_display='smooth', publication=None):
+    if publication is None:
+        from ..store._publication import Publication
+        with Publication(store, 'study', 'study', grant_id=diagnostic_grant(store),
+                         dependencies={'diagnostic': True}) as pub:
+            figures = render(store, summary, panels, field_display=field_display, publication=pub)
+            pub.commit()
+            return figures
+    entries = []
     with print_style('sci-double-col') as style:
         style['field_display'] = field_display
-        return _render(store, summary, panels, style)
+        figures = _render(store, publication, entries, summary, panels, style)
+    stage_manifest(store, publication, entries, study=True)
+    return figures
 
 
-def _render(store, summary, panels, style):
+def _render(store, publication, entries, summary, panels, style):
     width = style['width_mm'] / 25.4
     rows = {k:r for k,r in summary['points'].items() if r['state']=='qualified'}
     if not rows:
@@ -113,7 +124,7 @@ def _render(store, summary, panels, style):
             bar.set_ticks(ticks, labels=labels)
             bar.set_label(f"{_species_label(obj['species'])} mass fraction at {obj['role']} (1)")
             suffix = '-cell' if style['field_display'] == 'cell' else ''
-            figures.append(_save(store, fig, f'faces-{index}-{start}{suffix}', sources, style, field_axes=axs,
+            figures.append(_save(store, publication, entries, fig, f'faces-{index}-{start}{suffix}', sources, style, field_axes=axs,
                                  center_m=center.tolist(), basis=axes.tolist(), objective=obj, color_qc=color_qc,
                                  panel_ranges=[[float(x.min()), float(x.max())] for _, x in slices],
                                  shared_colorbar_range=[lo, hi], colorbar_ticks=labels, field_display=display))
@@ -146,6 +157,6 @@ def _render(store, summary, panels, style):
                 ax.locator_params(axis='y', nbins=4)
                 ax.set_axisbelow(True)
                 ax.grid(axis='y')
-            figures.append(_save(store, fig, f'objectives-{offset}-{start}', sources, style, objectives=definitions,
+            figures.append(_save(store, publication, entries, fig, f'objectives-{offset}-{start}', sources, style, objectives=definitions,
                                  intervals='observed iteration range', measurements={k: rows[k]['history'] for k in page}))
     return figures

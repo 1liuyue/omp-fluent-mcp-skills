@@ -3,10 +3,12 @@ import hashlib
 import json
 import math
 
+from ..convergence.criteria import validate_step_residuals
 from ..convergence.sampling import observed_correlations
 from ..convergence.transient import time_reached
 from ..convergence.transient_metrics import scalar_metrics, stats_window
 from ..security import resolve_confined_path
+from ..store import transaction_outcome
 from ..tx.spec_compiler import _unique_fields
 
 
@@ -23,7 +25,7 @@ def _progress(spec, rows):
     ports = conditions if tm.get("port_statistics") else None
     steps = inner = active = batches = unconverged = 0
     single_min = single_max = 0
-    start = first = None
+    start = first = previous_iteration = None
     for row in rows:
         if type(row["stage"]) is not int or not 0 <= row["stage"] <= index:
             raise ValueError("invalid_transient_stage")
@@ -48,6 +50,16 @@ def _progress(spec, rows):
                 or len(set(row["unconverged_steps"])) != len(row["unconverged_steps"])
                 or row["all_inner_converged"] is not (not row["unconverged_steps"])):
             raise ValueError("inconsistent_time_batch")
+        # Legacy progress-only rows predate transcript receipts. A published
+        # transcript or an explicit residual record must carry valid evidence.
+        if "transcript_sha256" in row or "last_residuals" in row:
+            terminal = row["last_residuals"]
+            iteration = terminal["iter"]
+            if type(iteration) is not int or previous_iteration is not None and iteration != previous_iteration + n:
+                raise ValueError("inconsistent_transient_iteration")
+            validate_step_residuals(dict(last_residuals=terminal["values"], converged=row["all_inner_converged"]),
+                                    spec["solution"]["residual_criteria"])
+            previous_iteration = iteration
         if start is None:
             start = t - steps*dt
         if start < -dt*1e-6 or not math.isclose(t, start + steps*dt, rel_tol=1e-9, abs_tol=dt*1e-6):
@@ -101,13 +113,14 @@ def _published(store, job, rows, spec):
         raise ValueError("unverified_spec")
     tx_id = job["latest"]["tx_id"]
     with store._connect() as db:
-        db.execute("BEGIN")
+        if not db.in_transaction:
+            db.execute("BEGIN")
         current = db.execute("SELECT value_json FROM run_kv WHERE key='solve_job'").fetchone()
         live = json.loads(current["value_json"], object_pairs_hook=_unique_fields)
         if any(_encoded(live.get(k)) != _encoded(job.get(k)) for k in
                ("job_id", "state", "latest", "generation", "preview_sha256")):
             raise ValueError("stale_worker_state")
-        tx = db.execute("SELECT status FROM transactions WHERE tx_id=? AND layer='solve' "
+        tx = db.execute("SELECT status,resolution,checkpoint_ref,error_json FROM transactions WHERE tx_id=? AND layer='solve' "
                         "AND idempotency_key=? AND preview_sha256=?",
                         (tx_id, job["job_id"], job["preview_sha256"])).fetchone()
         if not tx:
@@ -127,7 +140,10 @@ def _published(store, job, rows, spec):
             raise ValueError("sample_mismatch")
     if _encoded(job.get("latest")) != _encoded(sample):
         raise ValueError("stale_history")
-    return dict(_progress(spec, rows), transaction_status=tx["status"], tx_id=tx_id)
+    receipt = dict(transaction_status=tx["status"], transaction_outcome=transaction_outcome(tx), tx_id=tx_id)
+    if receipt["transaction_outcome"] not in {"pending", "committed"}:
+        return dict(receipt, reason="unverified_time_transaction")
+    return dict(_progress(spec, rows), **receipt)
 
 
 def transient_summary(store, job, stages, spec):
@@ -147,6 +163,8 @@ def transient_summary(store, job, stages, spec):
         if job:
             progress = _published(store, job, rows, spec)
             info["progress"] = dict(progress, advisory_only=True, job_state=job["state"], source="worker_samples")
+            if "reason" in progress:
+                return dict(info, sample_count=None, latest=None, tail=[], stats_window=None, spectral_stats=None)
         return dict(info, sample_count=len(rows), latest=rows[-1] if rows else None, tail=rows[-5:])
     except (KeyError, IndexError, ValueError, TypeError, OverflowError, AttributeError):
         return dict(info, sample_count=None, latest=None, tail=[], stats_window=None, spectral_stats=None,

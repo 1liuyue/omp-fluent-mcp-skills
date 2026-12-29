@@ -16,8 +16,11 @@ from .simulation_spec import normalize_project
 def _extract_v2_material(src: dict[str, Any], default_role: str) -> tuple[str, dict[str, Any]]:
     """Support canonical v2 `materials` dict as well as legacy singular `material` fixtures."""
     if "mixture" in src and src["mixture"] is not None:
-        raise ValueError("v2_upgrade_unsupported:multi_species_mixture")
-    if "materials" in src and src["materials"] is not None:
+        mat_role = default_role
+        mat_raw = src["mixture"]
+        if not isinstance(mat_raw, dict):
+            raise ValueError("v2_upgrade_unsupported:invalid_material_entry")
+    elif "materials" in src and src["materials"] is not None:
         mats = src["materials"]
         if not isinstance(mats, dict) or len(mats) != 1:
             raise ValueError("v2_upgrade_unsupported:single_material_required")
@@ -32,13 +35,15 @@ def _extract_v2_material(src: dict[str, Any], default_role: str) -> tuple[str, d
     else:
         raise ValueError("v2_upgrade_unsupported:missing_materials")
 
-    if "species" in mat_raw or "fluent_database_mixture" in mat_raw:
-        raise ValueError("v2_upgrade_unsupported:multi_species_mixture")
-    if mat_raw.get("density_law") == "ideal-gas":
-        raise ValueError("v2_upgrade_unsupported:compressible_ideal_gas")
     mat = copy.deepcopy(mat_raw)
-    mat.pop("density_law", None)
-    mat["kind"] = "fluid"
+    if "species" in mat or "fluent_database_mixture" in mat:
+        mat["kind"] = "mixture"
+    else:
+        mat["kind"] = "fluid"
+        if mat.get("density_law") == "constant":
+            mat.pop("density_law", None)
+        if mat.get("viscosity_law") == "constant":
+            mat.pop("viscosity_law", None)
     return str(mat_role), mat
 
 
@@ -54,7 +59,9 @@ def upgrade_v2_to_v3(
 ) -> dict[str, Any]:
     """Convert a raw schema_version=2 single-fluid project spec into a validated schema_version=3 spec.
 
-    Rejects unsupported v2-only features explicitly instead of silently dropping physics.
+    Losslessly preserves all unified orthogonal physics, boundary, expression, and measurement
+    capabilities. Rejects only genuinely v2-only non-regional features explicitly instead of
+    silently dropping anything.
     """
     if not isinstance(raw_v2, dict) or raw_v2.get("schema_version") != 2:
         raise ValueError("upgrade_v2_to_v3 requires a schema_version=2 project dict")
@@ -73,22 +80,10 @@ def upgrade_v2_to_v3(
         raise ValueError("v2_upgrade_unsupported:source_scale_factor")
 
     physics = dict(src["physics"])
-    if physics.get("time_mode") != "steady":
-        raise ValueError("v2_upgrade_unsupported:transient_time_mode")
-    if physics.get("compressible"):
-        raise ValueError("v2_upgrade_unsupported:compressible_flow")
-    if physics.get("two_dim_space") == "axisymmetric":
-        raise ValueError("v2_upgrade_unsupported:axisymmetric_2d")
-    if physics.get("reactions") not in (None, "off"):
-        raise ValueError("v2_upgrade_unsupported:volumetric_reactions")
-    if physics.get("turbulent_schmidt") is not None:
-        raise ValueError("v2_upgrade_unsupported:turbulent_schmidt")
-    if physics.get("enhanced_wall"):
-        raise ValueError("v2_upgrade_unsupported:enhanced_wall")
-    physics.pop("compressible", None)
-    physics.pop("two_dim_space", None)
-    physics.pop("reactions", None)
-    physics.pop("transient_formulation", None)
+    if physics.get("compressible") is False:
+        physics.pop("compressible", None)
+    if physics.get("reactions") == "off":
+        physics.pop("reactions", None)
     if physics.get("operating_pressure_pa") is None:
         physics["operating_pressure_pa"] = float(operating_pressure_pa)
 
@@ -106,14 +101,6 @@ def upgrade_v2_to_v3(
 
     boundaries: dict[str, Any] = {}
     for role, bc in src["boundaries"].items():
-        if bc.get("kind") == "axis" or bc.get("convert_from_kind") is not None:
-            raise ValueError(f"v2_upgrade_unsupported:axis_boundary:{role}")
-        if bc.get("hydraulic_diameter_m") is not None:
-            raise ValueError(f"v2_upgrade_unsupported:hydraulic_diameter_m:{role}")
-        if bc.get("mass_fractions") is not None:
-            raise ValueError(f"v2_upgrade_unsupported:species_mass_fractions:{role}")
-        if bc.get("supersonic_initial_gauge_pressure") is not None:
-            raise ValueError(f"v2_upgrade_unsupported:supersonic_initial_gauge_pressure:{role}")
         bc_copy = dict(bc)
         bc_copy["region"] = resolved_role
         boundaries[role] = bc_copy
@@ -123,6 +110,7 @@ def upgrade_v2_to_v3(
         for k, v in src["acceptance"].items()
         if k in {
             "mass_balance_rel_tol",
+            "species_balance_rel_tol",
             "energy_balance_rel_tol",
             "energy_balance_abs_tol_w",
             "energy_reference_w",
@@ -153,10 +141,18 @@ def upgrade_v2_to_v3(
         "confirmed": bool(src.get("confirmed", True)),
         "origin": str(src.get("origin") or "v2-upgrade"),
     }
-    if src.get("project_slug"):
-        upgraded["project_slug"] = src["project_slug"]
-    if src.get("title"):
-        upgraded["title"] = src["title"]
+    for passthrough in (
+        "project_slug",
+        "title",
+        "named_expressions",
+        "entity_groups",
+        "reference_values",
+        "measurements",
+        "figures",
+        "figure_style",
+    ):
+        if src.get(passthrough):
+            upgraded[passthrough] = copy.deepcopy(src[passthrough])
     if src.get("solution") is not None:
         if not physics.get("energy") or not upgraded["metrics"]:
             raise ValueError("v2_upgrade_unsupported:regional_solve_requires_energy_and_metrics")

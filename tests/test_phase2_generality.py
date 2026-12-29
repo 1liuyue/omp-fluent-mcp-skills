@@ -189,8 +189,9 @@ class Qualifications(unittest.TestCase):
         def states(dim=2, mode='solver', backend='available'):
             rows = capability_qualification_status(caps, dimension=dim, mode=mode, backend_status=backend,
                 operation_states={'configure_flow': proof, 'solver_pressure_based': proof,
+                                  'regional_conduction': proof,
                                   'boundary_velocity_inlet': dict(proof, evidence='')},
-                regional_states={'solver_density_based': proof})
+                regional_states={})
             return {r['capability_id']: r for r in rows}
         live = states()
         self.assertEqual([k for k, v in live.items() if v['verified_live']], ['solver.pressure_based'])

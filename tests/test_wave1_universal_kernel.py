@@ -34,6 +34,7 @@ from pyfluent_mcp_compat.backends.measurements import (
     evaluate_force_measurements,
 )
 from pyfluent_mcp_compat.backends.shared_boundaries import apply_wall_momentum
+from tests.test_b5_stages import RecordingControl
 from pyfluent_mcp_compat.server import OmpMcpServer
 
 
@@ -392,24 +393,25 @@ class TestWave1UniversalKernel(unittest.TestCase):
             )
         )
         obs: dict = {}
+        guard = RecordingControl()
         apply_wall_momentum(
             moving_wall,
             "wall_road",
             {"wall_motion": "moving", "wall_velocity_m_s": [40.0, 0.0, 0.0]},
             dimension=3,
-            write=True,
+            guard=guard,
             observed=obs,
         )
         self.assertEqual(obs["wall_road.wall_motion"], "Moving Wall")
         self.assertEqual(obs["wall_road.velocity_0"], 40.0)
-        # Identical readback pass (write=False)
+        # Identical readback pass without write access
         obs_rb: dict = {}
         apply_wall_momentum(
             moving_wall,
             "wall_road",
             {"wall_motion": "moving", "wall_velocity_m_s": [40.0, 0.0, 0.0]},
             dimension=3,
-            write=False,
+            guard=None,
             observed=obs_rb,
         )
         self.assertEqual(obs_rb["wall_road.velocity_0"], 40.0)
@@ -427,7 +429,7 @@ class TestWave1UniversalKernel(unittest.TestCase):
             "wall_top",
             {"shear_condition": "specified-shear", "shear_stress_pa": [0.0, 0.0, 0.0]},
             dimension=3,
-            write=True,
+            guard=guard,
             observed=obs_slip,
         )
         self.assertEqual(obs_slip["wall_top.shear"], "Specified Shear")
@@ -460,16 +462,16 @@ class TestWave1UniversalKernel(unittest.TestCase):
             )
         )
         rv_obs = apply_reference_values(
-            session, {"area_m2": 0.056, "density_kg_m3": 1.225, "velocity_m_s": 40.0, "length_m": 1.044}, write=True
+            session, {"area_m2": 0.056, "density_kg_m3": 1.225, "velocity_m_s": 40.0, "length_m": 1.044}, guard=guard
         )
         self.assertAlmostEqual(rv_obs["area_m2"], 0.056)
         self.assertAlmostEqual(rv_obs["velocity_m_s"], 40.0)
 
         norm, _ = normalize_project(_external_aero_v2_spec())
-        cd_obs = configure_force_measurement(session, "cd_body", norm["measurements"]["cd_body"], write=True)
+        cd_obs = configure_force_measurement(session, "cd_body", norm["measurements"]["cd_body"], guard=guard)
         self.assertEqual(cd_obs["zones"], ["wall_body_front", "wall_body_main", "wall_body_rear"])
         self.assertTrue(cd_obs["scaled"])
-        configure_force_measurement(session, "cl_body", norm["measurements"]["cl_body"], write=True)
+        configure_force_measurement(session, "cl_body", norm["measurements"]["cl_body"], guard=guard)
 
         vals = evaluate_force_measurements(session, norm["measurements"])
         self.assertAlmostEqual(vals["cd_body"], 0.295)

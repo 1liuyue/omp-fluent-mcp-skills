@@ -10,7 +10,7 @@ tags:
 - watertight-geometry
 - sp0
 - multi-region
-summary: In Fluent 24.2 SP0 Watertight Geometry with SetupType 'both fluid and solid regions and/or voids', Create Regions with NumberOfFlowVolumes > 1 may start numbering fluid volumes at fluid:0 with non-contiguous indices, and unexcluded solid bodies remain volume-meshed unless marked dead in Update Regions.
+summary: Fluent 24.2 SP0 Watertight Geometry 处理多流体、固体及空腔时，Create Regions 的流体区可从 fluid:0 跳号。按实际区域名绑定。未参与计算的固体须在 Update Regions 标为 dead，否则仍会生成体网格。
 applies_to:
 - all
 severity: major

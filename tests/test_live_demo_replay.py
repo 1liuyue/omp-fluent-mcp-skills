@@ -8,6 +8,7 @@ from unittest.mock import MagicMock, Mock, patch
 from demo import replay_live
 from omp_platform.jobs.convergence import Convergence
 from omp_platform.tx.simulation_spec import normalize_project
+from tests.test_b5_stages import RecordingControl
 
 
 class LiveDemoReplay(unittest.TestCase):
@@ -43,16 +44,16 @@ class LiveDemoReplay(unittest.TestCase):
         mg = sol.controls.advanced.multi_grid.mg_controls
         mg.get_state.return_value = {"flow": {"termination_criteria": .1}}
         with self.assertRaisesRegex(ValueError, "cannot_loosen"):
-            _coupled_amg(sol, .2, write=True)
+            _coupled_amg(sol, .2, guard=RecordingControl())
         node = mg["flow"].termination_criteria
         node.get_state.side_effect = [.1, .001, .1]
-        self.assertEqual(_coupled_amg(sol, .001, write=True), dict(equation="flow", value=.001))
+        self.assertEqual(_coupled_amg(sol, .001, guard=RecordingControl()), dict(equation="flow", value=.001))
         node.set_state.assert_called_once_with(.001)
         with self.assertRaisesRegex(ValueError, "expected"):
-            _coupled_amg(sol, .001, write=False)
+            _coupled_amg(sol, .001, guard=None)
         mg.get_state.return_value = {"k": {"termination_criteria": .1}}
         with self.assertRaisesRegex(ValueError, "unavailable"):
-            _coupled_amg(sol, .001, write=True)
+            _coupled_amg(sol, .001, guard=RecordingControl())
 
     def test_farfield_monitor_and_replay_share_reference_flux(self):
         from omp_platform.post.solve_evidence import conservation_metrics
@@ -122,7 +123,7 @@ class LiveDemoReplay(unittest.TestCase):
                     relaxation={"explicit_pressure": .25, "explicit_momentum": .25, **turbulence})
         controls.p_v_controls.get_state.return_value = pv
         controls.under_relaxation.get_state.return_value = turbulence
-        apply_stage(session, args)
+        apply_stage(session, args, guard=RecordingControl())
         controls.p_v_controls.set_state.assert_called_once_with(pv)
         controls.under_relaxation.set_state.assert_called_once_with(turbulence)
         before = dict(relaxation=dict(p_v_controls={}, under_relaxation={}))
@@ -132,10 +133,10 @@ class LiveDemoReplay(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "settings_drift"):
             check_controls(before, after, {}, "reload", args, False)
         with self.assertRaises(ValueError):
-            apply_stage(session, args)
+            apply_stage(session, args, guard=RecordingControl())
         controls.p_v_controls.is_active.return_value = False
         with self.assertRaisesRegex(ValueError, "unavailable_stage_relaxation"):
-            apply_stage(session, args)
+            apply_stage(session, args, guard=RecordingControl())
 
     def test_regional_relaxation_respects_model_and_coupling(self):
         path = replay_live.INDEX.parent / "basic-flow-heat-mixing/05-catalytic-converter/spec.json"
@@ -187,14 +188,14 @@ class LiveDemoReplay(unittest.TestCase):
         coupled.get_state.return_value = {"flow_courant_number": 200.}
         coupled.flow_courant_number.get_state.side_effect = [200., 20.]
         request = {"coupling": "Coupled", "courant_number": 20.}
-        _set_courant(sol, request)
+        _set_courant(sol, request, RecordingControl())
         coupled.flow_courant_number.set_state.assert_called_once_with(20.)
         sol.controls.courant_number.set_state.assert_not_called()
         coupled.get_state.return_value = {}
         with self.assertRaisesRegex(ValueError, "inactive_coupled"):
-            _set_courant(sol, request)
+            _set_courant(sol, request, RecordingControl())
         sol.controls.courant_number.get_state.side_effect = [5., 7.]
-        _set_courant(sol, {"courant_number": 7.})
+        _set_courant(sol, {"courant_number": 7.}, RecordingControl())
         sol.controls.courant_number.set_state.assert_called_once_with(7.)
 
     def test_missing_archive_is_unknown_and_does_not_create_a_store(self):
@@ -268,3 +269,29 @@ class LiveDemoReplay(unittest.TestCase):
             if i == 10:
                 self.assertIn("unstable_observables", sample["reasons"])
         self.assertEqual(sample["decision"], "converged")
+
+
+class DemoReplay(unittest.TestCase):
+    def test_physical_spec_and_ordered_plan(self):
+        import hashlib
+        from omp_platform.tx.plan_compiler import compile_transaction_plan
+        from omp_platform.tx.simulation_spec import physical_intent
+
+        def _digest(value):
+            canonical = json.dumps(value, sort_keys=True, separators=(",", ":"), allow_nan=False)
+            return hashlib.sha256(canonical.encode()).hexdigest()
+
+        tests_dir = Path(__file__).parent
+        baseline = json.loads((tests_dir / "demo_physical_sha256.json").read_bytes())
+        for name, expected in baseline.items():
+            with self.subTest(spec=name):
+                raw = json.loads((tests_dir.parent / "demo" / name).read_bytes())
+                spec, physical = normalize_project(raw)
+                self.assertEqual(_digest(physical_intent(spec, projection_version=1)), expected["physical_sha256"])
+                self.assertEqual(_digest(physical), expected.get("physical_v2_sha256", expected["physical_sha256"]))
+                solve = spec.get("solution") and spec["source"]["kind"] not in ("step", "cad")
+                patch_req = {"solve_spec" if solve else "build_mesh": True}
+                plan = compile_transaction_plan(spec, patch_req, registered_source="input")
+                self.assertTrue(plan.ops)
+                operations = [[op.op_type, op.order, op.params] for op in plan.ops]
+                self.assertEqual(_digest([*operations, plan.expected_readback]), expected["plan_sha256"])

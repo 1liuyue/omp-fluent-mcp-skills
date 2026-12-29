@@ -3,19 +3,18 @@ from __future__ import annotations
 
 import contextlib
 import copy
-import hashlib
 import json
 import importlib.util
 import tempfile
 import threading
 from pathlib import Path
-from typing import Any, Callable
+from typing import Any, Callable, NoReturn
 
-_LAUNCH_CWD_LOCK = threading.Lock()
-
-
-from omp_platform.tx.case_spec_ir import LIVE_PYFLUENT_PATCH_KEYS, CompiledTransactionPlan
 from omp_platform.post.cff_pair import validate_pair
+from omp_platform.tx.case_spec_ir import CompiledTransactionPlan, is_finite_number, scan_non_finite
+from omp_platform.tx.execution import SolveControl, confirmed_rollback
+from omp_platform.utils import sha256_file as _sha256_file
+from .shared_boundaries import choice_node
 from .steady import (
     apply_restart_transitions,
     apply_stage,
@@ -27,9 +26,34 @@ from .steady import (
     verify_settings,
 )
 from .monitored import monitored_stage
-from .transient_runner import run_transient_stage
+from .lifecycle import SessionLifetime
+from .transient_runner import transient_io
 
+_LAUNCH_CWD_LOCK = threading.Lock()
 _RELAXATION_KEYS = {'urf_pressure': 'pressure', 'urf_momentum': 'mom'}
+_BOUNDARY_GROUPS = {'set_velocity_inlet': 'velocity_inlet', 'set_mass_flow_inlet': 'mass_flow_inlet',
+                    'set_wall_heat_flux': 'wall'}
+
+
+def _boundary_node(session, kind, name):
+    """Resolve the native selector for both edits and readback, never a cached target."""
+    group = getattr(session.settings.setup.boundary_conditions, kind)
+    names = group.get_object_names()
+    if not isinstance(names, (list, tuple)) or names.count(name) != 1:
+        raise ValueError(f'Missing or ambiguous {kind} boundary: {name}')
+    observed = names[names.index(name)]
+    bc = group[observed]
+    if kind == 'wall':
+        choice_node(bc.thermal.thermal_condition, 'heat flux', None, name)
+        return observed, bc.thermal.heat_flux.value
+    inlet_mode(bc.momentum, kind.replace('_', '-'), observed, write=False)
+    field = bc.momentum.velocity if kind == 'velocity_inlet' else bc.momentum.mass_flow_rate
+    return observed, field.value
+
+
+def _relaxation(state, key):
+    value = state.get(key) if isinstance(state, dict) else None
+    return value if is_finite_number(value) and 0 < value <= 1 else None
 
 
 class BackendUnavailableError(RuntimeError):
@@ -38,9 +62,6 @@ class BackendUnavailableError(RuntimeError):
     def __init__(self, code: str, message: str) -> None:
         super().__init__(message)
         self.code = code
-
-
-_SUPPORTED_PATCH_KEYS = LIVE_PYFLUENT_PATCH_KEYS
 
 
 def _has_pyfluent() -> bool:
@@ -54,14 +75,6 @@ def _sanitize_server_info(payload: dict[str, Any]) -> dict[str, Any]:
     """Strip any credential-bearing keys (password/token/server_info) before returning/logging."""
     forbidden = {"password", "token", "secret", "server_info", "server-info"}
     return {k: v for k, v in payload.items() if k.lower() not in forbidden}
-
-
-def _sha256_file(path: Path) -> str:
-    h = hashlib.sha256()
-    with path.open("rb") as fh:
-        for chunk in iter(lambda: fh.read(1 << 16), b""):
-            h.update(chunk)
-    return h.hexdigest()
 
 
 class UnavailableFluentBackend:
@@ -82,13 +95,15 @@ class UnavailableFluentBackend:
     def backend_status(self) -> str:
         return "unavailable"
 
-    def _raise(self) -> None:
+    def _raise(self) -> NoReturn:
         raise BackendUnavailableError("fluent_unavailable", self.reason)
 
     def connect(self, *, dimension: int | None = None, processor_count: int | None = None,
                 work_dir: Path | None = None) -> dict[str, Any]:
         self._raise()
-        return {}
+
+    def execution_identity(self) -> dict[str, Any]:
+        self._raise()
 
     def disconnect(self) -> dict[str, Any]:
         self.connected = False
@@ -96,36 +111,33 @@ class UnavailableFluentBackend:
 
     def read_state(self) -> dict[str, Any]:
         self._raise()
-        return {}
 
     def checkpoint(self, label: str) -> str:
         self._raise()
-        return ""
 
-    def solve_plan(self, plan: CompiledTransactionPlan, authorize_step: Any) -> None:
+    def solve_plan(self, plan: CompiledTransactionPlan, control: SolveControl) -> dict:
         self._raise()
 
-    def apply_plan(self, plan: CompiledTransactionPlan) -> None:
+    def apply_plan(self, plan: CompiledTransactionPlan, check: Callable[[], None]) -> None:
         self._raise()
 
-    def source_checkpoint(self, label: str) -> str:
+    def source_checkpoint(self, label: str, *, check: Callable[[], None]) -> str:
         self._raise()
-        return ""
 
     def readback(self, keys: list[str]) -> dict[str, Any]:
         self._raise()
-        return {}
 
-    def rollback(self, checkpoint_ref: str) -> dict[str, Any]:
+    def rollback(self, checkpoint_ref: str, *, check: Callable[[], None]) -> dict[str, Any]:
         return {"verified": False, "error": self.reason, "error_code": "fluent_unavailable"}
 
     def save_case_data(self, final_dir: Path) -> tuple[Path, Path]:
         self._raise()
-        return final_dir / "final.cas.h5", final_dir / "final.dat.h5"
 
-    def reload_case_data(self, cas_path: Path, dat_path: Path) -> dict[str, Any]:
+    def initialize(self, method: str = "hybrid", *, check: Callable[[], None]) -> dict[str, Any]:
         self._raise()
-        return {}
+
+    def reload_case_data(self, cas_path: Path, dat_path: Path, *, check: Callable[[], None]) -> dict[str, Any]:
+        self._raise()
 
 
 class PyFluentBackend:
@@ -161,6 +173,7 @@ class PyFluentBackend:
         self.start_timeout = int(start_timeout)
         self._explicit_work_dir = Path(work_dir).resolve() if work_dir is not None else None
         self._launcher = launcher
+        self._lifetime = SessionLifetime()
         self._session: Any = None
         self._temp_dir: tempfile.TemporaryDirectory[str] | None = None
         self._owned_cwd: Path | None = None
@@ -179,10 +192,6 @@ class PyFluentBackend:
         if self._launcher is not None or _has_pyfluent():
             return "available"
         return "unavailable"
-
-    @property
-    def owned_cwd(self) -> Path | None:
-        return self._owned_cwd
 
     def _ensure_work_dir(self) -> Path:
         if self._owned_cwd is not None:
@@ -234,9 +243,16 @@ class PyFluentBackend:
 
             launch_fn = pyfluent.launch_fluent
 
+        def launch_owned(**options):
+            try:
+                return launch_fn(**options)
+            except Exception as exc:
+                # SDK exceptions can include the command, server-info and tokens.
+                raise RuntimeError('external_launch_unverified:' + type(exc).__name__) from None
+
         cwd = self._ensure_work_dir()
         with _LAUNCH_CWD_LOCK, contextlib.chdir(cwd):
-            self._session = launch_fn(
+            self._session = self._lifetime.launch(launch_owned,
                 dimension=self.dimension,
                 precision=self.precision,
                 processor_count=self.processor_count,
@@ -259,17 +275,40 @@ class PyFluentBackend:
             }
         )
 
-    def disconnect(self) -> dict[str, Any]:
+    def execution_identity(self) -> dict[str, Any]:
+        """Observe the live SP0 build and the owned session's launch parameters."""
+        session = self._require_session()
+        try:
+            version = session.get_fluent_version().value
+            build = session.application_runtime.get_build_info().build_id
+            healthy = session.health_check.is_serving
+        except AttributeError as exc:
+            raise ValueError('Missing Fluent build or health information') from exc
+        valid_build = ((type(build) is int and build > 0)
+                       or (isinstance(build, str) and build == build.strip()
+                           and build.lower() not in {'', 'unknown', 'unavailable', 'none', '0'}))
+        if (not valid_build or healthy is not True or version != '24.2.0' or version != self.product_version
+                or type(self.dimension) is not int or self.dimension not in (2, 3)
+                or type(self.processor_count) is not int or self.processor_count <= 0):
+            raise ValueError('Invalid Fluent build or health information')
+        return dict(build_id=str(build), product_version=version, dimension=self.dimension,
+                    cores=self.processor_count, mode='solver')
+
+    def close_session(self, *, wait=15):
         session = self._session
         self._session = None
         self.connected = False
-        exited = False
-        if session is not None:
-            try:
-                session.exit()
-                exited = True
-            except Exception:  # noqa: BLE001
-                exited = False
+        if session is None:
+            # Empty-baseline rollback may already have closed this exact session.
+            last = getattr(self._lifetime, 'exposure', None)
+            exited = bool(last and last.fact['state'] == 'exited')
+            return dict(exited=exited, exit_requested=False, exit_acknowledged=False,
+                        process_state='exited' if exited else 'unknown')
+        return self._lifetime.close(session, wait=wait)
+
+    def disconnect(self) -> dict[str, Any]:
+        result = self.close_session()
+        result.pop('exit_proof', None)  # PID observations stay on the trusted local side.
         if self._temp_dir is not None:
             try:
                 self._temp_dir.cleanup()
@@ -281,101 +320,83 @@ class PyFluentBackend:
         self._receipt.clear()
         self._checkpoints.clear()
         self._empty_checkpoint = None
-        return {"connected": False, "backend": self.backend_name, "exited": exited}
+        return {"connected": False, "backend": self.backend_name, **result}
 
     def read_state(self) -> dict[str, Any]:
-        session = self._require_session()
-        live = self._read_live_keys(session, ["turbulence_model"])
-        out = copy.deepcopy(self._shadow_state)
-        for k, v in live.items():
-            if v is not None:
-                out[k] = v
-        return out
+        keys = ["turbulence_model", "energy_enabled", "iterations"]
+        group = self._shadow_state.get('boundary_group')
+        if group:
+            keys.append('boundary')
+            if group != 'wall':
+                keys.append('velocity_m_s' if group == 'velocity_inlet' else 'mass_flow_kg_s')
+        if 'thermal_boundary' in self._shadow_state:
+            keys.extend(('thermal_boundary', 'heat_flux_w_m2'))
+        return self.readback(keys)
 
-    @staticmethod
-    def _get_bc_param(bc_obj: Any, attr_chain: tuple[str, ...]) -> Any:
-        cur = bc_obj
-        for attr in attr_chain:
-            cur = getattr(cur, attr)
-        return cur
+    def _read_setting(self, session, key):
+        if key == "turbulence_model":
+            visc = session.settings.setup.models.viscous
+            model = visc.model.get_state()
+            if model not in ('k-omega', 'k-epsilon'):
+                return model if isinstance(model, str) and model.strip() else None
+            sub = getattr(visc, model.replace('-', '_') + '_model').get_state()
+            if not isinstance(sub, str) or not sub.strip():
+                return None
+            return "sst-k-omega" if (model, sub) == ("k-omega", "sst") else f"{model}-{sub}"
+        if key == "energy_enabled":
+            value = session.settings.setup.models.energy.enabled.get_state()
+            return value if type(value) is bool else None
+        if key == "iterations":
+            value = session.settings.solution.run_calculation.iter_count.get_state()
+            return value if type(value) is int and value > 0 else None
+        if key == 'solution_available':
+            value = session.application_runtime.is_solution_data_available()
+            return value if type(value) is bool else None
+        if key in _RELAXATION_KEYS:
+            state = session.settings.solution.controls.under_relaxation.get_state()
+            return _relaxation(state, _RELAXATION_KEYS[key])
+        if key not in {'boundary', 'thermal_boundary', 'velocity_m_s', 'mass_flow_kg_s', 'heat_flux_w_m2'}:
+            return None
+
+        # Locators select the object; only native enumeration proves it still exists.
+        thermal = key in {'thermal_boundary', 'heat_flux_w_m2'}
+        name = self._shadow_state.get('thermal_boundary' if thermal else 'boundary')
+        kind = 'wall' if thermal else self._shadow_state.get('boundary_group')
+        if not name or kind not in _BOUNDARY_GROUPS.values():
+            return None
+        if ((key == 'velocity_m_s' and kind != 'velocity_inlet')
+                or (key == 'mass_flow_kg_s' and kind != 'mass_flow_inlet')):
+            return None
+        observed, node = _boundary_node(session, kind, name)
+        if key in {'boundary', 'thermal_boundary'}:
+            return observed
+        value = node.get_state()
+        return value if is_finite_number(value) else None
 
     def _read_live_keys(self, session: Any, keys: list[str]) -> dict[str, Any]:
-        """Query live solver settings directly; return None if a key cannot be verified live."""
+        """Read observed settings, verified files and the latest operation's evidence."""
         result: dict[str, Any] = {}
-        boundary = self._shadow_state.get("boundary")
-        thermal_boundary = self._shadow_state.get("thermal_boundary") or boundary
         for k in keys:
-            if k == "turbulence_model":
-                try:
-                    visc = session.settings.setup.models.viscous
-                    model = visc.model.get_state()
-                    if model == "k-omega":
-                        sub = visc.k_omega_model.get_state()
-                        result[k] = "sst-k-omega" if sub == "sst" else f"k-omega-{sub}"
-                    elif model == "k-epsilon":
-                        sub = visc.k_epsilon_model.get_state() if hasattr(visc, "k_epsilon_model") else "standard"
-                        result[k] = f"k-epsilon-{sub}"
-                    else:
-                        result[k] = model
-                except Exception:  # noqa: BLE001
-                    result[k] = None
-            elif k == "energy_enabled":
-                try:
-                    result[k] = bool(session.settings.setup.models.energy.enabled.get_state())
-                except Exception:  # noqa: BLE001
-                    result[k] = None
-            elif k == "iterations":
-                try:
-                    rc = session.settings.solution.run_calculation
-                    result[k] = int(rc.iter_count.get_state()) if hasattr(rc, "iter_count") else None
-                except Exception:  # noqa: BLE001
-                    result[k] = None
-            elif k == "velocity_m_s" and boundary:
-                try:
-                    bc = session.settings.setup.boundary_conditions.velocity_inlet[boundary]
-                    inlet_mode(bc.momentum, 'velocity-inlet', boundary, write=False)
-                    val = self._get_bc_param(bc, ("momentum", "velocity", "value")).get_state()
-                    result[k] = float(val)
-                except Exception:  # noqa: BLE001
-                    result[k] = None
-            elif k == "mass_flow_kg_s" and boundary:
-                try:
-                    bc = session.settings.setup.boundary_conditions.mass_flow_inlet[boundary]
-                    inlet_mode(bc.momentum, 'mass-flow-inlet', boundary, write=False)
-                    val = self._get_bc_param(bc, ("momentum", "mass_flow_rate", "value")).get_state()
-                    result[k] = float(val)
-                except Exception:  # noqa: BLE001
-                    result[k] = None
-            elif k == "heat_flux_w_m2" and thermal_boundary:
-                try:
-                    bc = session.settings.setup.boundary_conditions.wall[thermal_boundary]
-                    val = self._get_bc_param(bc, ("thermal", "heat_flux", "value")).get_state()
-                    result[k] = float(val)
-                except Exception:  # noqa: BLE001
-                    result[k] = None
-            elif k in {"boundary", "thermal_boundary"}:
-                result[k] = self._shadow_state.get(k)
-            elif k in {"urf_momentum", "urf_pressure"}:
-                result[k] = session.settings.solution.controls.under_relaxation.get_state()[_RELAXATION_KEYS[k]]
-            elif k == 'solution_available':
-                result[k] = session.application_runtime.is_solution_data_available()
-            elif k == 'data_sha256':
-                result[k] = _sha256_file(Path(self._shadow_state['data_path']))
+            if k in {'source_sha256', 'data_sha256'}:
+                path = self._shadow_state.get(k.removesuffix('_sha256') + '_path')
+                result[k] = _sha256_file(Path(path)) if path else None
+                if k == 'source_sha256' and 'native_check' in self._receipt:
+                    result['native_check'] = copy.deepcopy(self._receipt['native_check'])
             elif k == 'regional_topology_verified':
-                result.update(self._receipt['regional'])
+                result.update(copy.deepcopy(self._receipt.get('regional', {})))
+                result.setdefault(k, None)
             elif k in {'regional_settings_verified', 'regional_case_reloaded'}:
-                result[k] = self._receipt['regional'][k]
+                result[k] = self._receipt.get('regional', {}).get(k)
             elif k in {'setup_verified', 'stages_verified', 'final_verified'}:
                 result[k] = self._receipt.get(k)
-            elif k == "source_sha256":
-                result[k] = _sha256_file(Path(self._shadow_state["source_path"]))
-                if 'native_check' in self._receipt:
-                    result['native_check'] = self._receipt['native_check']
             elif k in {"cell_zones", "boundary_zones"}:
                 if k not in result:
                     result.update(self._read_zone_topology(session))
             else:
-                result[k] = None
+                try:
+                    result[k] = self._read_setting(session, k)
+                except (AttributeError, LookupError, TypeError, ValueError):
+                    result[k] = None
         return result
 
     def _checkpoints_dir(self) -> Path:
@@ -385,8 +406,6 @@ class PyFluentBackend:
         return (cwd / "checkpoints").resolve()
 
     def checkpoint(self, label: str) -> str:
-        import json
-
         session = self._require_session()
         raw_label = str(label)
         if not raw_label or ".." in raw_label or "/" in raw_label or "\\" in raw_label:
@@ -424,25 +443,45 @@ class PyFluentBackend:
         return ref
 
     @staticmethod
-    def _read_zone_topology(session: Any) -> dict[str, Any]:
+    def _read_zone_topology(session: Any, *, fluid_only=False) -> dict[str, Any]:
         setup = session.settings.setup
-        cells = setup.cell_zone_conditions.get_state()
-        faces = setup.boundary_conditions.get_state()
-        if not isinstance(cells, dict) or not isinstance(faces, dict):
-            raise ValueError("Zone topology unavailable")
-        regions = sorted(name for group in cells.values() for name in group)
-        boundaries = {name: kind.replace("_", "-") for kind, group in faces.items()
-                      if kind != "interior" and hasattr(getattr(setup.boundary_conditions, kind), 'get_object_names')
-                      for name in group}
-        return {"cell_zones": regions, "boundary_zones": boundaries}
 
-    def source_checkpoint(self, label: str) -> str:
+        def zones(parent):
+            state = parent.get_state()
+            if not isinstance(state, dict):
+                raise ValueError("Zone topology unavailable")
+            found = {}
+            for kind, group in state.items():
+                if kind == 'interior' or not isinstance(group, dict):
+                    continue
+                collection = getattr(parent, kind, None)
+                if not hasattr(collection, 'get_object_names'):
+                    if group:
+                        raise ValueError("Zone topology group unavailable")
+                    continue
+                names = collection.get_object_names()
+                if (not isinstance(names, (list, tuple)) or len(names) != len(group)
+                        or any(not isinstance(n, str) or not n.strip() for n in names)
+                        or set(names) != group.keys() or found.keys() & group.keys()):
+                    raise ValueError("Inconsistent zone topology")
+                found.update(dict.fromkeys(names, kind.replace('_', '-')))
+            return found
+
+        cells = zones(setup.cell_zone_conditions)
+        if not cells:
+            raise ValueError("Cell topology unavailable")
+        if fluid_only and any(kind != 'fluid' for kind in cells.values()):
+            raise ValueError("Expected only fluid cell zones")
+        return {"cell_zones": sorted(cells), "boundary_zones": zones(setup.boundary_conditions)}
+
+    def source_checkpoint(self, label: str, *, check: Callable[[], None]) -> str:
         # An empty owned solver has no case-data pair to save. Never infer emptiness from a read error.
         session = self._require_session()
         valid = session.scheme.eval('(case-valid?)')
         if valid is True:
+            check()
             return self.checkpoint(label)
-        if valid is not False or self._shadow_state or session.settings.file.read_data.is_active():
+        if valid is not False or self._shadow_state or session.settings.file.read_data.is_active() is not False:
             raise ValueError('Cannot establish empty solver baseline')
         self._empty_checkpoint = f"empty-owned:{label}"
         return self._empty_checkpoint
@@ -453,29 +492,34 @@ class PyFluentBackend:
             raise ValueError('independent_meshing_session_required')
         return generate(plan, root, guard, self._read_zone_topology)
 
-    def _load(self, plan: CompiledTransactionPlan) -> None:
+    def _load(self, plan: CompiledTransactionPlan, check: Callable[[], None]) -> None:
         session = self._require_session()
         op = plan.ops[0]
-        path = Path(op.params['source_path'])
-        if self.dimension != op.params['dimension'] or _sha256_file(path) != op.params['sha256']:
+        params = op.params
+        path = Path(params['source_path'])
+        if self.dimension != params['dimension'] or _sha256_file(path) != params['sha256']:
             raise ValueError('Source hash or dimension changed before loading')
         state = {'source_path': str(path), 'source_kind': op.op_type.removeprefix('load_')}
         if op.op_type == 'load_mesh':
+            check()
             session.settings.file.read_mesh(file_name=str(path))
         elif op.op_type == 'load_case':
+            check()
             session.settings.file.read_case(file_name=str(path))
         else:
             data = path.with_name(path.name[:-7] + '.dat.h5')
-            if _sha256_file(data) != op.params['data_sha256']:
+            if _sha256_file(data) != params['data_sha256']:
                 raise ValueError('Data hash changed before restart')
             spec = plan.spec_ir.extras
             validate_pair(path, data, spec if spec.get('execution') == 'regional_solve'
                           else dict(spec, fluid=spec['material_spec']))
+            check()
             session.settings.file.read_case_data(file_name=str(path))
-            if not session.application_runtime.is_solution_data_available():
+            if session.application_runtime.is_solution_data_available() is not True:
                 raise ValueError('Missing restart solution')
             state['data_path'] = str(data)
         self._shadow_state = state
+        check()
         from .meshing import checked_mesh_import
         # Fluent's transcript callback can outlive transcript.stop() briefly. Keep the
         # file in the owned session directory; deleting a TemporaryDirectory here can
@@ -484,73 +528,71 @@ class PyFluentBackend:
                                          suffix='.trn', delete=False) as stream:
             check_path = Path(stream.name)
         self._receipt['native_check'], conversion = checked_mesh_import(
-            session, self.dimension, op.params.get('scale_factor'), check_path)
+            session, self.dimension, params.get('scale_factor'), check_path, check)
         if conversion is not None:
             self._receipt['native_check']['coordinate_scale'] = conversion
         self._receipt['native_check']['transcript'] = check_path.read_bytes().decode('ascii', errors='replace')
-        if plan.spec_ir.extras.get('schema_version') != 3:
-            pre_convert = op.params.get('pre_convert_zones') or {}
-            for key, actual in self._read_zone_topology(session).items():
-                expected_val = (
-                    {**plan.expected_readback[key], **pre_convert}
-                    if key == 'boundary_zones' and pre_convert
-                    else plan.expected_readback[key]
-                )
-                if actual != expected_val:
+        if plan.spec_ir.schema_version != 3:
+            expected = plan.expected_readback
+            expected['boundary_zones'].update(params.get('pre_convert_zones', {}))
+            for key, actual in self._read_zone_topology(session, fluid_only=True).items():
+                if actual != expected[key]:
                     raise ValueError(f'Loaded {key} does not match frozen bindings: {actual}')
 
-    def solve_plan(self, plan: CompiledTransactionPlan, authorize_step: Callable[[], None]) -> None:
+    def solve_plan(self, plan: CompiledTransactionPlan, control: SolveControl) -> dict[str, Any]:
         session = self._require_session()
-        matrix = plan.context['capabilities']
-        if (session.get_fluent_version().value != matrix['product_version']
-                or str(session.application_runtime.get_build_info().build_id) != matrix['build_id']
-                or not session.health_check.is_serving):
+        self._receipt = {}
+        control()
+        host = control.host
+        identity = self.execution_identity()
+        if any(identity[k] != host.get(k) for k in ('product_version', 'build_id')):
             raise ValueError('Fluent build or health differs from the bound host')
         if self._explicit_work_dir is None:
             raise ValueError('A bound run directory is required')
-        if plan.spec_ir.extras.get('execution') == 'regional_setup':
+        if plan.spec_ir.execution == 'regional_setup':
             from .regional import setup_case
-            self._receipt = {}
-            authorize_step()
-            self._load(plan)
-            self._receipt['regional'] = setup_case(session, plan, self._explicit_work_dir, authorize_step, self._receipt['native_check'])
-            return
-        final = self._explicit_work_dir / 'solve' / 'final'
-        if final.exists() and any(final.iterdir()):
-            raise ValueError('Final directory is not empty; create a new run')
+            self._load(plan, control)
+            regional = setup_case(session, plan, self._explicit_work_dir, control, self._receipt['native_check'])
+            if scan_non_finite(regional):
+                raise ValueError('nonfinite_regional_settings')
+            self._receipt['regional'] = copy.deepcopy(regional)
+            return regional
+
         stages = []
-        self._receipt = {}
-        journal = authorize_step.journal
-        resume = journal.resume if journal else None
-        if resume:
-            authorize_step()
-            if 'udf' in plan.spec_ir.extras:
-                from omp_platform.tx.udf import verify_library
-                verify_library(self._explicit_work_dir, plan.spec_ir.extras, resume['methods']['udf_build'])
-            if not self.rollback(resume['resume_ref']).get('verified'):
-                raise ValueError('resume_checkpoint_failed')
+        resume = control.resume
+        count = plan.expected_readback['stages_verified']
+        if resume is not None:
             settings = plan.ops[1].params
             methods, stages = resume['methods'], resume['stages']
+            if 'udf' in settings:
+                from omp_platform.tx.udf import verify_library
+                verify_library(self._explicit_work_dir, plan.spec_ir.extras, methods['udf_build'])
+            ref = resume['resume_ref']
+            if not confirmed_rollback(ref, self.rollback(ref, check=control)):
+                raise ValueError('resume_checkpoint_failed')
             if 'interface_walls' in methods:
-                settings = dict(settings, interface_walls=methods['interface_walls'])
+                settings['interface_walls'] = methods['interface_walls']
                 if 'regional' in settings:
-                    settings = dict(settings, regional=dict(settings['regional'], interface_walls=methods['interface_walls']))
+                    settings['regional']['interface_walls'] = methods['interface_walls']
+                    settings['regional']['continuity_signs'] = methods.get('continuity_signs', {})
             if not methods.get('settings_audit'):
                 raise ValueError('missing_resume_settings_baseline')
             verify_settings(session, settings, methods, 'restore')
             if len(stages) != resume['stage']:
                 raise ValueError('resume_stage_mismatch')
-            journal.commit(dict(resume, batches=[]), restartable=True)
+            control()
+            control.restored()
         for op in plan.ops:
-            authorize_step()
-            if resume and op.order < 30 + resume['stage']:
+            if resume is not None and op.order < 30 + resume['stage']:
                 continue
+            control()
+            params = op.params
             if op.op_type.startswith('load_'):
-                self._load(plan)
+                self._load(plan, control)
             elif op.op_type == 'regional_setup':
                 from .regional import setup_case
-                settings = op.params
-                regional = setup_case(session, plan, self._explicit_work_dir, authorize_step, self._receipt['native_check'])
+                settings = params
+                regional = setup_case(session, plan, self._explicit_work_dir, control, self._receipt['native_check'])
                 settings = dict(settings, interface_walls=regional['interface_walls'])
                 if 'regional' in settings:
                     settings = dict(settings, regional=dict(
@@ -559,21 +601,20 @@ class PyFluentBackend:
                         continuity_signs=regional.get('continuity_signs', {}),
                     ))
             elif op.op_type in {'configure_flow', 'verify_setup'}:
-                settings = copy.deepcopy(op.params)
+                settings = params
                 if op.op_type == 'verify_setup' and settings.get('allowed_transitions'):
-                    restart_transitions = apply_restart_transitions(session, settings)
-                    self._receipt['restart_transitions'] = restart_transitions
+                    self._receipt['restart_transitions'] = apply_restart_transitions(session, settings, guard=control)
                 if 'prior_conditions' in settings:
                     configure_flow(session, dict(settings, conditions=settings['prior_conditions']), write=False)
-                    authorize_step()
-                configure_flow(session, settings, write=op.op_type == 'configure_flow' or 'prior_conditions' in settings)
+                configure_flow(session, settings, guard=control,
+                               write=op.op_type == 'configure_flow' or 'prior_conditions' in settings)
             elif op.op_type == 'verify_species':
                 from .steady import _mixture_species_names
                 mix = session.settings.setup.materials.mixture[settings['material']['name']]
-                if _mixture_species_names(mix) != op.params['species']:
+                if _mixture_species_names(mix) != params['species']:
                     raise ValueError('Unexpected live mixture species order')
             elif op.op_type == 'setup_numerics':
-                methods = numerics(session, op.params)
+                methods = numerics(session, params, guard=control)
                 methods['native_check'] = self._receipt['native_check']
                 if self._receipt.get('restart_transitions'):
                     methods['restart_transitions'] = list(self._receipt['restart_transitions'])
@@ -581,77 +622,68 @@ class PyFluentBackend:
                     methods.update(regional)
                 verify_settings(session, settings, methods, 'post_model_setup')
             elif op.op_type == 'initialize':
-                self.initialize(op.params['method'])
-                if not session.application_runtime.is_solution_data_available():
+                self.initialize(params['method'], check=control)
+                if session.application_runtime.is_solution_data_available() is not True:
                     raise ValueError('Initialization produced no solution')
             elif op.op_type == 'set_relaxation':
-                name, value = op.params['name'], op.params['value']
+                name, value = params['name'], params['value']
                 before = self.readback([name])[name]
-                if before == value:
-                    raise ValueError('No change; cannot qualify an unexercised control')
-                ref = self.checkpoint(f'{authorize_step.tx_id}-initial-relaxation')
-                authorize_step()
-                self._set_relaxation(name, value)
-                methods['adjustment'] = {'checkpoint':ref, 'name':name, 'before':before, 'observed':self.readback([name])[name]}
+                if before is None or before == value:
+                    raise ValueError('Missing or unchanged relaxation baseline')
+                control()
+                ref = self.checkpoint(f'{control.tx_id}-initial-relaxation')
+                self._set_relaxation(name, value, control)
+                observed = self.readback([name])[name]
+                if observed != value:
+                    raise ValueError('Relaxation readback mismatch')
+                methods['adjustment'] = dict(checkpoint=ref, name=name, before=before, observed=observed)
             elif op.op_type == 'solve_stage':
-                history = self._explicit_work_dir / 'solve' / f'stage-{len(stages)}.trn'
-                if journal and not journal.tx_id:
-                    journal.begin({'configure_stage':len(stages)})
-                if (not journal and stages and op.params.get('time_mode') == 'transient'
+                index = len(stages)
+                control.configure(index)
+                (self._explicit_work_dir / 'solve').mkdir(exist_ok=True)
+                if (not control.segmented and stages and params.get('time_mode') == 'transient'
                         and settings['physics']['time_mode'] == 'steady'):
-                    stages[-1]['handoff_checkpoint'] = self.checkpoint(f'{authorize_step.tx_id}-steady-handoff')
-                    authorize_step()
-                apply_stage(session, op.params, settings=settings, methods=methods)
-                last_stage = len(stages)+1 == plan.expected_readback['stages_verified']
-                verify_settings(session, settings, methods, f'stage_{len(stages)}_start', params=op.params, final=last_stage)
-                is_transient_stage = op.params.get('time_step_s') is not None and op.params.get('num_time_steps') is not None
-                if is_transient_stage:
-                    stages.append(
-                        run_transient_stage(
-                            self,
-                            session,
-                            op.params,
-                            settings,
-                            len(stages),
-                            authorize_step,
-                            methods,
-                            stages,
-                            run_dir=self._explicit_work_dir,
-                            final=last_stage,
-                        )
-                    )
-                elif op.params.get('monitor'):
-                    if journal and journal.tx_id:
-                        journal.commit(dict(stage=len(stages), methods=methods, stages=stages, batches=[], last_iteration=None))
-                    stages.append(monitored_stage(self, session, op.params, settings, len(stages), authorize_step, methods, stages))
-                    if stages[-1]['stop'] != 'converged' and len(stages) < plan.expected_readback['stages_verified']:
-                        raise ValueError('Stage budget exhausted before switch')
+                    control()
+                    stages[-1]['handoff_checkpoint'] = self.checkpoint(f'{control.tx_id}-steady-handoff')
+                apply_stage(session, params, settings=settings, methods=methods, guard=control)
+                last_stage = index + 1 == count
+                verify_settings(session, settings, methods, f'stage_{index}_start', params=params, final=last_stage)
+                if params.get('time_step_s') is not None and params.get('num_time_steps') is not None:
+                    io = transient_io(session, settings, methods, control)
+                    stages.append(control.transient(index, settings, methods, stages, io))
+                elif params.get('monitor'):
+                    control()
+                    control.configured(index, methods, stages)
+                    stages.append(monitored_stage(session, settings, index, control, methods, stages))
                 else:
-                    stages.append(run_stage(session, op.params, history))
-                    verify_settings(session, settings, methods, f'stage_{len(stages)-1}_end', final=last_stage)
+                    history = self._explicit_work_dir / 'solve' / f'stage-{index}.trn'
+                    stages.append(run_stage(session, params, history, guard=control))
+                    verify_settings(session, settings, methods, f'stage_{index}_end', final=last_stage)
             elif op.op_type == 'save_verify':
-                if journal:
-                    journal.begin('save_verify', final=True)
+                final = control.final_directory()
+                final.mkdir(parents=True, exist_ok=False)
+                control()
                 case, data = self.save_case_data(final)
                 if 'regional' in settings:
                     from .regional import _topology
-                    topology, _, face_spans = _topology(case, plan.spec_ir.extras['source'], settings)
+                    topology, _, face_spans = _topology(case, plan.spec_ir.source, settings)
                     if topology != methods['regional_topology']:
                         raise ValueError('regional_final_topology_changed')
                     pair = validate_pair(case, data, plan.spec_ir.extras)
                 else:
                     pair = validate_pair(case, data, {**plan.spec_ir.extras, 'fluid': settings['material']})
-                authorize_step()
+                control()
                 conversion = methods['native_check'].get('coordinate_scale')
                 volume = any(m['kind'] == 'volume' for m in (settings.get('measurements') or {}).values())
                 if 'udf' in settings:
                     from .regional_udf import fresh_session
-                    session = fresh_session(self, plan, methods, authorize_step)
+                    session = fresh_session(self, plan, methods, control)
                 elif conversion or volume:
                     from .regional_udf import restart_solver
-                    session = restart_solver(self, plan, authorize_step)
+                    session = restart_solver(self, plan, control)
+                control()
                 session.settings.file.read_case_data(file_name=str(case))
-                if not session.application_runtime.is_solution_data_available():
+                if session.application_runtime.is_solution_data_available() is not True:
                     raise ValueError('Reload failed')
                 if conversion or volume:
                     methods['fresh_solver_reload'] = True
@@ -666,9 +698,10 @@ class PyFluentBackend:
                     from omp_platform.tx.udf import verify_reload
                     methods['udf_fresh_session'] = True
                     verify_reload(self._explicit_work_dir, plan.spec_ir.extras, methods)
-                authorize_step()
+                control()
                 actual = methods['settings_audit'][-1]['controls']['discretization']
-                if any(actual.get(k)!=v for k,v in plan.ops[-2].params['discretization'].items()):
+                last = plan.ops[-2].params
+                if any(actual.get(k) != v for k, v in last['discretization'].items()):
                     raise ValueError('final_discretization_mismatch')
                 methods['discretization'] = actual
                 if 'turbulent_schmidt' in settings['physics']:
@@ -678,7 +711,7 @@ class PyFluentBackend:
                 if 'adjustment' in methods:
                     key = methods['adjustment']['name']
                     methods['adjustment']['reloaded'] = self.readback([key])[key]
-                    if not any(s.get('monitor', {}).get('recovery') for s in plan.spec_ir.extras['solution']['stages']):
+                    if not any(key in item['change'] for item in methods.get('recoveries', ())):
                         if methods['adjustment']['reloaded'] != methods['adjustment']['observed']:
                             raise ValueError('Relaxation changed on reload')
                 recovered = {}
@@ -689,7 +722,7 @@ class PyFluentBackend:
                     if methods['reloaded_recovery'] != recovered:
                         raise ValueError('recovered_control_changed_on_reload')
                 methods['relaxation_before_solve'] = methods.pop('relaxation')
-                fluxes = surface_fluxes(session, settings)
+                fluxes = surface_fluxes(session, settings, guard=control)
                 if settings.get('measurements'):
                     from .measurements import evaluate_measurements
                     from omp_platform.tx.measurements import measurement_contract, verify_measurement_receipt
@@ -700,75 +733,82 @@ class PyFluentBackend:
                 if 'regional' in settings and settings['physics'].get('energy', True):
                     from omp_platform.post.regional_balance import check_face_heat
                     methods['cff_heat_w'] = check_face_heat(face_spans, data, settings['regional'], fluxes)
-                if stages[-1].get('batches') and stages[-1].get('mode') != 'transient' and plan.ops[-2].params.get('monitor'):
-                    from omp_platform.jobs.convergence import Convergence
-                    from omp_platform.post.solve_evidence import verify_steady_reload
-                    controller = Convergence.for_settings(plan.ops[-2].params['monitor'], settings)
-                    stages[-1]['reload_metrics'] = verify_steady_reload(
-                        controller, stages[-1], fluxes, methods.get('measurements'))
-                self._receipt = {'schema_version': 3 if 'regional' in settings else 2, 'reloaded': True, 'finite_ok': True,
-                                 'setup_verified': True, 'stages_verified': len(stages), 'final_verified': True,
-                                 'pair': pair, 'stages': stages, 'fluxes': fluxes, 'methods': methods,
-                                 'cas_sha256': _sha256_file(case), 'dat_sha256': _sha256_file(data)}
+                observed = dict(setup_verified=True, stages_verified=len(stages), final_verified=True)
+                receipt = dict(schema_version=plan.spec_ir.schema_version, reloaded=True, finite_ok=True, **observed,
+                               pair=pair, stages=stages, fluxes=fluxes, methods=methods,
+                               cas_sha256=_sha256_file(case), dat_sha256=_sha256_file(data))
                 if stages[-1].get('transient_storage'):
-                    self._receipt['transient_storage'] = stages[-1]['transient_storage']
-                (final / 'reload-receipt.json').write_text(json.dumps(self._receipt, allow_nan=False, indent=2), encoding='utf-8')
+                    receipt['transient_storage'] = stages[-1]['transient_storage']
+                if scan_non_finite(receipt):
+                    raise ValueError('nan_or_inf')
+                self._receipt = observed
+                return receipt
             else:
                 raise ValueError(f'Unknown execution operation: {op.op_type}')
+        raise ValueError('Missing terminal solve operation')
 
-    def _set_relaxation(self, name, value):
+    def _set_relaxation(self, name, value, check):
         group = self._require_session().settings.solution.controls.under_relaxation
-        expected = dict(group.get_state())
-        expected[_RELAXATION_KEYS[name]] = value
-        group.set_state({_RELAXATION_KEYS[name]: value})
-        if group.get_state() != expected:
+        key = _RELAXATION_KEYS[name]
+        state = group.get_state()
+        before = _relaxation(state, key)
+        if before is None or before == value or not all(map(is_finite_number, state.values())):
+            raise ValueError('Missing or unchanged relaxation baseline')
+        expected = {**state, key: value}
+        check()
+        group.set_state({key: value})
+        observed = group.get_state()
+        if observed != expected or not all(map(is_finite_number, observed.values())):
             raise ValueError('Relaxation readback mismatch')
 
-    def apply_plan(self, plan: CompiledTransactionPlan) -> None:
+    def apply_plan(self, plan: CompiledTransactionPlan, check: Callable[[], None]) -> None:
         session = self._require_session()
         for op in plan.ops:
+            params = op.params
             if op.op_type in {'load_mesh', 'load_case', 'load_case_data'}:
-                self._load(plan)
+                if len(plan.ops) != 1:
+                    raise ValueError('A solution schedule requires solve_plan')
+                self._load(plan, check)
                 return
             elif op.op_type == "set_relaxation":
-                self._set_relaxation(op.params['name'], op.params['value'])
+                self._set_relaxation(params['name'], params['value'], check)
                 return
             elif op.op_type == "setup_energy":
-                session.settings.setup.models.energy.enabled.set_state(bool(op.params["enabled"]))
+                check()
+                session.settings.setup.models.energy.enabled.set_state(params["enabled"])
             elif op.op_type == "setup_turbulence":
-                tm = str(op.params["model"])
+                tm = params["model"]
                 visc = session.settings.setup.models.viscous
+                check()
                 if tm == "laminar":
                     visc.model.set_state("laminar")
                 elif tm == "k-epsilon-realizable":
                     visc.model.set_state("k-epsilon")
+                    check()
                     visc.k_epsilon_model.set_state("realizable")
-                else:
+                elif tm == "sst-k-omega":
                     visc.model.set_state("k-omega")
+                    check()
                     visc.k_omega_model.set_state("sst")
-            elif op.op_type == "set_velocity_inlet" and op.boundary is not None:
-                bc = session.settings.setup.boundary_conditions.velocity_inlet[op.boundary]
-                inlet_mode(bc.momentum, 'velocity-inlet', op.boundary, write=False)
-                self._get_bc_param(bc, ("momentum", "velocity", "value")).set_state(float(op.params["velocity_m_s"]))
-            elif op.op_type == "set_mass_flow_inlet" and op.boundary is not None:
-                bc = session.settings.setup.boundary_conditions.mass_flow_inlet[op.boundary]
-                inlet_mode(bc.momentum, 'mass-flow-inlet', op.boundary, write=False)
-                self._get_bc_param(bc, ("momentum", "mass_flow_rate", "value")).set_state(
-                    float(op.params["mass_flow_kg_s"])
-                )
-            elif op.op_type == "set_wall_heat_flux" and op.boundary is not None:
-                bc = session.settings.setup.boundary_conditions.wall[op.boundary]
-                self._get_bc_param(bc, ("thermal", "heat_flux", "value")).set_state(float(op.params["heat_flux_w_m2"]))
+                else:
+                    raise ValueError(f"Unsupported turbulence model: {tm}")
+            elif op.op_type in _BOUNDARY_GROUPS and op.boundary is not None:
+                kind = _BOUNDARY_GROUPS[op.op_type]
+                name, node = _boundary_node(session, kind, op.boundary)
+                value, = params.values()
+                check()
+                node.set_state(value)
+                if kind == 'wall':
+                    self._shadow_state['thermal_boundary'] = name
+                    if 'thermal_boundary' in plan.normalized_patch:
+                        continue
+                self._shadow_state.update(boundary=name, boundary_group=kind)
             elif op.op_type == "run_iterations":
-                session.settings.solution.run_calculation.iterate(iter_count=int(op.params["iterations"]))
+                check()
+                session.settings.solution.run_calculation.iterate(iter_count=params["iterations"])
 
             else:
                 raise ValueError(f"Unsupported operation: {op.op_type}")
-
-        self._shadow_state.update(plan.normalized_patch)
-        for op in plan.ops:
-            if op.op_type == "set_wall_heat_flux":
-                self._shadow_state["thermal_boundary"] = op.boundary
 
     def switch_to_solver(self) -> dict[str, Any]:
         session = self._require_session()
@@ -779,21 +819,21 @@ class PyFluentBackend:
             return {"mode": "solver", "switched": True}
         return {"mode": "solver", "switched": False, "note": "already_in_solver_mode"}
 
-    def initialize(self, method: str = "hybrid") -> dict[str, Any]:
+    def initialize(self, method: str = "hybrid", *, check: Callable[[], None]) -> dict[str, Any]:
         session = self._require_session()
         init_obj = session.settings.solution.initialization
         m = str(method).strip().lower()
-        if m == "hybrid":
+        if m in {"hybrid", "fmg"}:
+            check()
             init_obj.hybrid_initialize()
+            if m == "fmg":
+                fmg = getattr(init_obj, "fmg", None)
+                action = fmg.fmg_initialize if hasattr(fmg, "fmg_initialize") else init_obj.fmg_initialize
+                check()
+                action()
         elif m == "standard":
+            check()
             init_obj.standard_initialize()
-        elif m == "fmg":
-            init_obj.hybrid_initialize()
-            fmg_node = getattr(init_obj, "fmg", None)
-            if fmg_node is not None and hasattr(fmg_node, "fmg_initialize"):
-                fmg_node.fmg_initialize()
-            else:
-                init_obj.fmg_initialize()
         else:
             raise ValueError(f"Unsupported initialization method: {method!r}")
         return {"initialized": True, "method": m}
@@ -812,8 +852,6 @@ class PyFluentBackend:
         return self._read_live_keys(session, keys)
 
     def _load_disk_checkpoint(self, checkpoint_ref: str) -> tuple[Path, Path, dict[str, Any], str, str] | None:
-        import json
-
         prefix = "pyfluent-ckpt-"
         if not checkpoint_ref.startswith(prefix):
             return None
@@ -840,13 +878,12 @@ class PyFluentBackend:
         except Exception:  # noqa: BLE001
             return None
 
-    def rollback(self, checkpoint_ref: str) -> dict[str, Any]:
+    def rollback(self, checkpoint_ref: str, *, check: Callable[[], None]) -> dict[str, Any]:
         session = self._require_session()
         if self._empty_checkpoint and checkpoint_ref == self._empty_checkpoint:
-            # exit() alone may return while the solver is still running.
+            check()
             result = self.disconnect()
-            verified = result["exited"] and session.wait_process_finished(wait=15) is True
-            return {"verified": verified, "checkpoint_ref": checkpoint_ref}
+            return {"verified": bool(result["exited"]), "checkpoint_ref": checkpoint_ref}
         target = self._checkpoints.get(checkpoint_ref) or self._load_disk_checkpoint(checkpoint_ref)
         if target is None:
             return {"verified": False, "error": f"missing checkpoint {checkpoint_ref}"}
@@ -857,13 +894,15 @@ class PyFluentBackend:
             return {"verified": False, "error": f"checkpoint files empty for {checkpoint_ref}"}
         if _sha256_file(cas) != cas_sha or _sha256_file(dat) != dat_sha:
             return {"verified": False, "error": f"checkpoint hash mismatch for {checkpoint_ref}"}
+        check()
         try:
             session.settings.file.read_case_data(file_name=str(cas))
         except Exception as exc:  # noqa: BLE001
             return {"verified": False, "error": f"read_case_data failed: {exc}"}
-        if not session.application_runtime.is_solution_data_available():
+        if session.application_runtime.is_solution_data_available() is not True:
             return {'verified': False, 'error': 'missing_solution_after_restore'}
         self._shadow_state = copy.deepcopy(saved_state)
+        self._receipt.clear()
         return {
             "verified": True,
             "checkpoint_ref": checkpoint_ref,
@@ -878,12 +917,13 @@ class PyFluentBackend:
         session.settings.file.write_case_data(file_name=str(stem))
         return final_dir / "final.cas.h5", final_dir / "final.dat.h5"
 
-    def reload_case_data(self, cas_path: Path, dat_path: Path) -> dict[str, Any]:
+    def reload_case_data(self, cas_path: Path, dat_path: Path, *, check: Callable[[], None]) -> dict[str, Any]:
         session = self._require_session()
         try:
             evidence = validate_pair(cas_path, dat_path)
         except (OSError, KeyError, ValueError, IndexError) as exc:
             return {'reloaded': False, 'finite_ok': False, 'error': str(exc)}
+        check()
         session.settings.file.read_case_data(file_name=str(cas_path))
         valid = session.application_runtime.is_solution_data_available() is True
         return {'reloaded': valid, 'finite_ok': valid, 'finite_check': 'hdf5_verified', 'pair': evidence}

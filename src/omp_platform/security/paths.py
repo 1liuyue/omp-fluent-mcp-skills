@@ -19,6 +19,38 @@ class PathSecurityError(ValueError):
     """Raised when a path violates confinement or filesystem safety rules."""
 
 
+if os.name == 'nt':
+    import ctypes
+    import msvcrt
+    from ctypes import wintypes
+
+    _get_info = ctypes.WinDLL('kernel32', use_last_error=True).GetFileInformationByHandleEx
+    _get_info.argtypes = (wintypes.HANDLE, ctypes.c_int, wintypes.LPVOID, wintypes.DWORD)
+    _get_info.restype = wintypes.BOOL
+
+
+def file_stamp(path: Path, *, exclusive: bool = False) -> tuple[int, ...]:
+    """Short-lived race witness, never a substitute for a content hash.
+
+    Windows stat().st_ctime is *creation* time. FILE_BASIC_INFO.ChangeTime
+    observes same-length writes even if the writer restores LastWriteTime.
+    """
+    if os.name == 'nt':
+        with path.open('rb') as stream:
+            fd = stream.fileno()
+            st = os.fstat(fd)
+            info = (ctypes.c_int64 * 5)()  # four LARGE_INTEGER times, DWORD attributes + padding
+            if not _get_info(msvcrt.get_osfhandle(fd), 0, info, ctypes.sizeof(info)):
+                raise ctypes.WinError(ctypes.get_last_error())
+            changed = info[3]
+    else:
+        st = path.stat()
+        changed = st.st_ctime_ns
+    if not stat.S_ISREG(st.st_mode) or exclusive and st.st_nlink != 1:
+        raise PathSecurityError(f'Non-regular or aliased evidence file: {path.name}')
+    return st.st_dev, st.st_ino, st.st_size, st.st_mtime_ns, changed
+
+
 def _has_ads_colon(raw: str) -> bool:
     # Allow Windows drive letter colon at index 1 only
     rest = raw[2:] if len(raw) >= 2 and raw[1] == ":" and raw[0].isalpha() else raw

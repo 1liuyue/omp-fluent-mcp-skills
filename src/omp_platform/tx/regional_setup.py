@@ -4,11 +4,12 @@ from __future__ import annotations
 import math
 
 from .execution_plan import attach_reports, compile_schedule
+from .spec_fields import validate_coordinate_scaling
 from .case_spec_ir import CompiledTransactionPlan, PatchOp, UnsupportedRoute, regional_execution_issue
 from ..verdicts import MECHANICAL_MAX_VERDICT, Verdict
 
 
-def setup_issues(spec):
+def setup_issues(spec, *, declared_limits=None):
     if spec.get('execution') not in ('regional_setup', 'regional_solve'):
         return [regional_execution_issue()]
     issues = []
@@ -28,9 +29,11 @@ def setup_issues(spec):
     if 'udf' in spec:
         from .udf import validated_hooks
         validated_hooks(spec)
-    if source['dimension'] == 2 and source['reference_depth_m'] != 1:
+    axisymmetric = source['dimension'] == 2 and spec['physics'].get('two_dim_space') == 'axisymmetric'
+    if source['dimension'] == 2 and not axisymmetric and source.get('reference_depth_m', 1) != 1:
         reject('source.reference_depth', 'regional_unit_depth', 'Use 1 m Fluent reference depth and declare the physical planar depth')
-    if not all(spec['resource_limits'].get(k) for k in ('max_wall_seconds', 'min_free_disk_gb')):
+    resources = spec.get('resource_limits', {}) if declared_limits is None else declared_limits
+    if not all(resources.get(k) for k in ('max_wall_seconds', 'min_free_disk_gb')):
         reject('resources', 'missing_resource_limits', 'Specify a wall-time budget and free disk floor')
     names = set()
     for role, mat in spec['materials'].items():
@@ -63,11 +66,23 @@ def setup_issues(spec):
                         for f in ('reference_density_kg_m3', 'thermal_expansion_1_k', 'operating_temperature_k')
                     )
                 )
-                if not (valid_pwl or valid_boussinesq):
+                valid_sutherland = (
+                    key == 'sutherland'
+                    and mat.get('viscosity_law') == 'sutherland'
+                    and value.get('option', 'three-coefficient-method') == 'three-coefficient-method'
+                    and all(
+                        isinstance(value.get(f), (int, float))
+                        and not isinstance(value.get(f), bool)
+                        and math.isfinite(float(value.get(f)))
+                        and float(value.get(f)) > 0
+                        for f in ('reference_viscosity_pa_s', 'reference_temperature_k', 'effective_temperature_k')
+                    )
+                )
+                if not (valid_pwl or valid_boussinesq or valid_sutherland):
                     reject(
                         f'materials.{role}.{key}',
                         'unsupported_property_law',
-                        'Only constant SI properties, piecewise-linear tables, or Boussinesq density can be applied',
+                        'Only constant SI properties, piecewise-linear tables, Sutherland viscosity, or Boussinesq density can be applied',
                     )
     for role, face in spec['interfaces'].items():
         binding = spec['interface_bindings'][role]
@@ -85,15 +100,16 @@ def setup_issues(spec):
         if not spec.get('solution'):
             reject('solution', 'missing_schedule', 'A frozen monitored solution is required')
         fluid_roles = [role for role, region in spec['regions'].items() if region['kind'] == 'fluid']
-        closed = bool(fluid_roles) and all(bc['kind'] in ('wall', 'symmetry') for bc in spec['boundaries'].values())
+        closed = bool(fluid_roles) and all(bc['kind'] in ('wall', 'symmetry', 'axis') for bc in spec['boundaries'].values())
         if not closed and fluid_roles:
             if spec.get('mesh_interfaces_mode') == 'prepaired-nci':
                 ports = {bc['kind'] for bc in spec['boundaries'].values() if bc['region'] in set(fluid_roles)}
-                if not any(k.endswith('-inlet') for k in ports) or 'pressure-outlet' not in ports:
+                has_open = 'pressure-far-field' in ports or (any(k.endswith('-inlet') for k in ports) and 'pressure-outlet' in ports)
+                if not has_open:
                     reject(
                         'regions.' + min(fluid_roles),
                         'unbalanced_flow_path',
-                        'Pre-paired NCI fluid assembly requires an inlet and pressure outlet',
+                        'Pre-paired NCI fluid assembly requires an inlet and pressure outlet (or pressure-far-field)',
                     )
             else:
                 # Connected fluid regions coupled by conformal fluid-continuity share inlet/outlet flux closure.
@@ -118,11 +134,12 @@ def setup_issues(spec):
                         stack.extend(adj[cur] - comp)
                     seen.update(comp)
                     ports = {bc['kind'] for bc in spec['boundaries'].values() if bc['region'] in comp}
-                    if not any(k.endswith('-inlet') for k in ports) or 'pressure-outlet' not in ports:
+                    has_open = 'pressure-far-field' in ports or (any(k.endswith('-inlet') for k in ports) and 'pressure-outlet' in ports)
+                    if not has_open:
                         reject(
                             'regions.' + min(comp),
                             'unbalanced_flow_path',
-                            'Each open fluid component needs an inlet and pressure outlet; closed loops have none',
+                            'Each open fluid component needs an inlet and pressure outlet (or pressure-far-field); closed loops have none',
                         )
         limits = spec.get('tolerances') or spec.get('balance_limits') or {}
         if closed and 'closed_section_abs_tol_kg_s' not in limits:
@@ -144,9 +161,10 @@ def setup_issues(spec):
     return issues
 
 
-def regional_precheck(spec, patch, areas):
-    issues = setup_issues(spec)
-    if isinstance(patch, dict) and patch == {'build_mesh': True} and spec.get('mesh') is not None:
+def regional_precheck(spec, patch, areas, *, declared_limits=None):
+    issues = setup_issues(spec, declared_limits=declared_limits)
+    if (isinstance(patch, dict) and patch.keys() == {'build_mesh'} and patch['build_mesh'] is True
+            and spec.get('mesh') is not None):
         if areas:
             issues.append(dict(field='patch', code='regional_patch_forbidden', message='build_mesh does not accept boundary areas'))
         return dict(overall_verdict=Verdict.BLOCKED.value if issues else MECHANICAL_MAX_VERDICT.value,
@@ -180,7 +198,8 @@ def regional_contract(spec):
 
 def compile_setup(ir, patch, registered_source, areas):
     spec = ir.extras
-    pre = regional_precheck(spec, patch, areas)
+    validate_coordinate_scaling(spec.get('source', {}), spec.get('mesh'))
+    pre = regional_precheck(spec, patch, areas, declared_limits=ir.limits)
     if pre['repairs']:
         raise UnsupportedRoute(pre['repairs'])
     if not registered_source:
@@ -195,7 +214,7 @@ def compile_setup(ir, patch, registered_source, areas):
             kinds={r: b['kind'] for r, b in spec['boundaries'].items()},
             regions=sorted(spec['region_bindings'].values()),
         )
-        return CompiledTransactionPlan(ir, dict(patch), [PatchOp('build_mesh', 0, params)],
+        return CompiledTransactionPlan(ir, patch, [PatchOp('build_mesh', 0, params)],
                                        {'input_sha256': source['sha256']}, pre, {})
     load = dict(source_path=registered_source, sha256=source['sha256'], dimension=source['dimension'])
     if spec.get('mesh_profile'):
@@ -232,6 +251,8 @@ def compile_setup(ir, patch, registered_source, areas):
         }
     if spec.get('mesh_interfaces_mode'):
         settings['mesh_interfaces_mode'] = spec['mesh_interfaces_mode']
+    if source.get('allowed_transitions'):
+        settings['allowed_transitions'] = list(source['allowed_transitions'])
     attach_reports(settings, spec)
     if 'udf' in spec:
         from .udf import library_name, validated_hooks
@@ -242,7 +263,6 @@ def compile_setup(ir, patch, registered_source, areas):
     if source['kind'] == 'case_data':
         load_op = 'load_case_data'
         load['data_sha256'] = source['data_sha256']
-    ops = [PatchOp(load_op, 0, load), PatchOp('regional_setup', 10, settings)]
     if spec['execution'] == 'regional_solve':
         schedule = spec['solution']
         settings.update(regional=regional_contract(spec), residual_criteria=schedule['residual_criteria'],
@@ -250,5 +270,7 @@ def compile_setup(ir, patch, registered_source, areas):
         expected = dict(source_sha256=source['sha256'])
         if load_op == 'load_case_data':
             expected['data_sha256'] = load['data_sha256']
+    ops = [PatchOp(load_op, 0, load), PatchOp('regional_setup', 10, settings)]
+    if spec['execution'] == 'regional_solve':
         compile_schedule(spec, ops, expected)
-    return CompiledTransactionPlan(ir, dict(patch), ops, expected, pre, {})
+    return CompiledTransactionPlan(ir, patch, ops, expected, pre, {})

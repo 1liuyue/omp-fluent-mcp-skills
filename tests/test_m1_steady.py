@@ -65,15 +65,15 @@ class TestSteadyInputs(unittest.TestCase):
             return [{k: [8. if k in reports.flux else 300. if reports.surface[k].field.value else 4.]} for k in report_defs]
         reports.compute = compute
         session.settings.solution = Node(report_definitions=reports)
-        sample = surface_fluxes(session, settings)['feed']
+        from tests.test_b5_stages import RecordingControl
+        sample = surface_fluxes(session, settings, guard=RecordingControl())['feed']
         self.assertEqual((sample['heat_rate_w'], sample['mass_flow_kg_s'], sample['temperature_k']), (2., 1., 300.))
 
     def test_job_claim_survives_client_exit_and_blocks_replays(self):
         with tempfile.TemporaryDirectory() as tmp:
             store = RunStore(tmp)
             store.init_run(decision='queue')
-            challenge = store.propose_grant(scope='write-approved', allow_actions=['solve'])
-            grant = store.approve_grant_oob(nonce=challenge['challenge_nonce'], grantor='test')
+            grant = store.get_active_grant()
             opts = {'grant_id': grant['grant_id'], 'preview_sha256': 'approved-plan'}
             store.transition_solve_job('one', 'submit', **opts)
             reopened = RunStore(tmp)
@@ -134,6 +134,8 @@ class TestSteadyInputs(unittest.TestCase):
                     tx = {**args, 'patch': {'solve_spec': True}}
                     preview = srv.call_tool('cfd_transaction', {**tx, 'dry_run': True})
                     self.assertEqual(preview['status'], 'preview', preview)
+                    self.assertEqual(srv.call_tool('cfd_transaction', tx)['error_code'], 'invalid_arguments')
+                    tx.update(preview_sha256=preview['preview_sha256'], idempotency_key='offline-attempt')
                     self.assertEqual(srv.call_tool('cfd_transaction', tx)['error_code'], 'live_solver_required')
                     self.assertFalse(RunStore(run['run_dir']).list_transactions())
                     cases.append(preview)
@@ -242,7 +244,7 @@ class TestSteadyInputs(unittest.TestCase):
             'dimension': 3,
             'mode': 'solver',
             'operations': [
-                {'operation': op, 'state': 'verified_live', 'available': True, 'values': values}
+                {'operation': op, 'state': 'verified_live', 'available': True, 'values': values, 'evidence': 'sdk-' + op}
                 for op, (_, _, values) in _OPERATIONS.items()
             ],
             'license_status': 'UNKNOWN',

@@ -2,7 +2,7 @@
 from contextlib import contextmanager
 import math
 
-from .steady import _setting
+from .steady import _setting, report_values
 
 
 _FIELDS = {'temperature_k': 'temperature', 'pressure_pa': 'pressure', 'speed_m_s': 'velocity-magnitude'}
@@ -12,7 +12,7 @@ _VOLUME = {'min': 'volume-min', 'max': 'volume-max', 'volume_average': 'volume-a
 
 
 @contextmanager
-def regional_reports(session, contract):
+def regional_reports(session, contract, *, guard):
     reports = session.settings.solution.report_definitions
     definitions = {}
     created = []
@@ -25,15 +25,16 @@ def regional_reports(session, contract):
         name = f'omp_regional_{len(definitions)}'
         if name in collection.get_object_names():
             raise ValueError('report_name_conflict:' + name)
+        guard()
         node = collection.create(name)
         created.append((collection, name))
         if kind not in node.report_type.allowed_values():
             raise ValueError(f'unsupported_report:{kind}:{node.report_type.allowed_values()}')
-        _setting(node.report_type, kind, True, name)
+        _setting(node.report_type, kind, guard, name)
         if field:
-            _setting(node.field, field, True, name + '.field')
+            _setting(node.field, field, guard, name + '.field')
         attr = {'volume': 'cell_zones', 'surface': 'surface_names', 'flux': 'boundaries'}[group]
-        _setting(getattr(node, attr), [zone], True, name + '.zone')
+        _setting(getattr(node, attr), [zone], guard, name + '.zone')
         definitions[signature] = name
         return name
 
@@ -115,9 +116,7 @@ def regional_reports(session, contract):
                      if kind in ('volume-zonevol', 'surface-massflowrate', 'flux-heattransfer')}
 
         def sample():
-            values = {}
-            for row in reports.compute(report_defs=names):
-                values.update(row)
+            values = report_values(reports, names)
             for name in names:
                 values[name] = scalar(values.get(name), name)
                 column = heat_columns.get(name)
@@ -157,4 +156,5 @@ def regional_reports(session, contract):
         yield sample
     finally:
         for group, name in reversed(created):
+            guard.check_owner()
             del group[name]

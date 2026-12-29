@@ -16,9 +16,9 @@ def evaluate_precheck(
     strict_missing_areas: bool = False,
 ) -> dict[str, Any]:
     """Run physical conservation and Fluent 24.2 pitfall checks against CaseSpecIR."""
-    if spec_ir.extras.get('schema_version') == 3:
+    if spec_ir.schema_version == 3:
         from .regional_setup import regional_precheck
-        return regional_precheck(spec_ir.extras, patch, boundary_areas)
+        return regional_precheck(spec_ir.extras, patch, boundary_areas, declared_limits=spec_ir.limits)
     areas = boundary_areas or {}
     checks: list[dict[str, Any]] = []
     repairs: list[dict[str, Any]] = []

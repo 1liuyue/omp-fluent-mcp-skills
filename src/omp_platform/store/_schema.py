@@ -7,6 +7,11 @@ from ..utils import sha256_file, utc_now_z as utc_now
 
 SCHEMA_USER_VERSION = 3
 PROJECTION_SCHEMA_VERSION = 1
+FINAL_SOLUTION_FILES = {
+    "final_case": "solve/final/final.cas.h5",
+    "final_data": "solve/final/final.dat.h5",
+    "reload_receipt": "solve/final/reload-receipt.json",
+}
 _SYNC_FOLDER_MARKERS = ("onedrive", "dropbox", "google drive", "icloud", "nutstore")
 
 _DDL = """

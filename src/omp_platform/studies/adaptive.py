@@ -2,10 +2,11 @@
 import json
 import math
 
-from ..meshing.binding import selected_mesh
-from ..security import resolve_confined_path
+from ..meshing.binding import verified_mesh_receipt
 from ..store import RunStore
-from .study import checked
+from ..store._transactions import _verify_publication
+from ..tx.binding import verify_recorded_preview
+from .study import digest, load, validate_member
 
 
 def choose(scales, measured, ratio):
@@ -57,48 +58,81 @@ def choose(scales, measured, ratio):
     return dict(state='ready' if len(selected)==3 else 'candidate_budget_exhausted', selected=selected, probes=probes)
 
 
+def _final_solve(view, tx):
+    # Saga re-verifies the selected grid just before committing its own terminal segment.
+    # Only that publishing worker may look through this pending row, never another probe.
+    job = view.get_kv('solve_job')
+    if (tx['status'] != 'pending' or tx['layer'] != 'solve' or not job
+            or tx['idempotency_key'] != job['job_id'] or tx['preview_sha256'] != job['preview_sha256']):
+        return False
+    with view._connect() as db:
+        _verify_publication(view, db, tx['tx_id'], 'committed')
+    request = json.loads(tx['request_json'])
+    return (request.get('patch') == {'solve_spec': True}
+            and verify_recorded_preview(view, tx, request, view.verify_spec_snapshot_integrity()))
+
+
 def selection(control, definition):
-    points = definition['points']
+    return _selection(control, definition, solving=None)
+
+
+def _selection(control, definition, *, solving):
+    frozen = load(control)
+    if not frozen['plan'].get('adaptive_mesh') or digest(frozen) != digest(definition):
+        raise ValueError('adaptive study definition mismatch')
+    points = frozen['points']
     scales = {k:p['scale'] for k,p in points.items()}
     observed = {}
     while True:
-        decision = choose(scales, observed, definition['plan']['min_ratio'])
+        decision = choose(scales, observed, frozen['plan']['min_ratio'])
         if decision['state'] != 'probe':
             return decision
         name = decision['next']
         point = points[name]
-        runs = control.run_dir.parent
-        child = RunStore(resolve_confined_path(runs/point['run_id'], [runs], must_exist=True))
-        spec = checked(child)
-        if spec.get('study_point') != point or child.has_unresolved_transactions():
-            raise ValueError('mesh_candidate_unresolved_or_changed:'+name)
-        txs = [t for t in child.list_transactions() if t['layer']=='mesh']
+        child = RunStore(control.run_dir.parent / point['run_id'])
+        spec = validate_member(control, point, child)
+        with child.read_snapshot() as view:
+            transactions = view.list_transactions()
+            for tx in transactions:
+                if tx['status'] in ('pending', 'unknown-interrupted') and not (
+                        point == solving and _final_solve(view, tx)):
+                    raise ValueError('mesh_candidate_unresolved_or_changed:'+name)
+        txs = [t for t in transactions if t['layer']=='mesh']
         if not txs:
             return decision
         if len(txs)!=1:
             raise ValueError('mesh_candidate_already_attempted:'+name)
         tx = txs[0]
+        if tx.get('resolution') is not None:
+            raise ValueError('mesh_candidate_requires_revalidation:'+name)
         if tx['status']=='rolled_back':
-            reason = json.loads(tx['error_json'])['detail']
+            error = json.loads(tx['error_json'] or '{}')
+            request = json.loads(tx['request_json'])
+            anchor = child.verify_spec_snapshot_integrity()
+            if (tx['outcome'] != 'rollback_verified' or error.get('stage') != 'mesh'
+                    or request.get('patch') != {'build_mesh': True}
+                    or request.get('snapshot_sha256') != anchor.get('snapshot_file_sha256')):
+                raise ValueError('mesh_candidate_requires_revalidation:'+name)
+            verify_recorded_preview(child, tx, request, anchor)
+            reason = error['detail']
             # Admission refusal happens before starting a mesher. No mesh exists to revalidate.
             if reason!='insufficient_available_memory' and not reason.startswith(('quality_gate_failed:', 'first_layer_not_verified:')):
                 raise ValueError('mesh_probe_stopped:'+name+':'+reason)
             observed[name] = dict(failed=True, reason=reason, tx_id=tx['tx_id'])
             continue
-        _, source = selected_mesh(child,spec)
-        mesh = json.loads(tx['readback_json'])
+        _, mesh = verified_mesh_receipt(child, spec)
         volume = mesh['quality']['volume_m3']
-        count = source['cell_count']
+        count = mesh['cell_count']
         if not 0 < count <= spec['mesh']['max_cells'] or not 0 < volume < math.inf:
             raise ValueError('invalid mesh size or volume')
-        observed[name] = dict(h_m=(volume/count)**(1/source['dimension']), cells=count, volume_m3=volume,
-                              mesh_sha256=source['sha256'], tx_id=tx['tx_id'])
+        observed[name] = dict(h_m=(volume/count)**(1/spec['source']['dimension']), cells=count, volume_m3=volume,
+                              mesh_sha256=mesh['mesh_sha256'], tx_id=mesh['tx_id'])
 
 
 def require_candidate(control, definition, point, layer):
     if not definition['plan'].get('adaptive_mesh'):
         return
-    state = selection(control, definition)
+    state = _selection(control, definition, solving=point if layer == 'solve' else None)
     allowed = ([state['next']] if layer=='mesh' and state['state']=='probe' else
                state['selected'] if layer=='solve' and state['state']=='ready' else [])
     if not any(definition['points'][name]==point for name in allowed):

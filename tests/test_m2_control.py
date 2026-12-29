@@ -12,9 +12,11 @@ from omp_platform.jobs.convergence import Convergence
 from omp_platform.jobs.supervision import SolveGuard, check_budget, workstation_slot
 from omp_platform.store import RunStore, RunStoreError
 from omp_platform.tx.simulation_spec import Monitor, Solution
+from omp_platform.tx.monitoring import _adjust
 from pyfluent_mcp_compat.backends.fake_fluent import FakeFluentBackend
-from pyfluent_mcp_compat.backends.monitored import _adjust
 from pyfluent_mcp_compat.server import OmpMcpServer
+from tests.test_b5_monitoring import monitor_guard, recovery_spec
+from tests.workstation import isolated_workstation
 
 
 class TestControl(unittest.TestCase):
@@ -24,8 +26,7 @@ class TestControl(unittest.TestCase):
         self.root = Path(tmp.name)
         self.store = RunStore(self.root)
         self.store.init_run(decision='lease test')
-        proposal = self.store.propose_grant(scope='write-approved', allow_actions=['solve', 'recover'])
-        self.grant = self.store.approve_grant_oob(nonce=proposal['challenge_nonce'], grantor='unit test')
+        self.grant = self.store.get_active_grant()
         self.store.transition_solve_job('J','submit',grant_id=self.grant['grant_id'],preview_sha256='P')
 
     def test_controls_reconnect_and_fence(self):
@@ -48,6 +49,39 @@ class TestControl(unittest.TestCase):
         with self.assertRaisesRegex(RunStoreError,'revoked'):
             guard()
 
+    def test_revoked_worker_can_only_be_interrupted_without_changing_owner(self):
+        job = self.store.transition_solve_job('J', 'claim', worker='W')
+        tx, _ = self.store.begin_transaction(idempotency_key='J', layer='solve', preview_sha256='P',
+                                              worker='W', request={})
+        self.store.finalize_transaction(tx_id=tx['tx_id'], status='unknown-interrupted')
+        self.store.revoke_active_grant()
+        server = OmpMcpServer(backend_mode='fake', allowed_roots=[self.root])
+        args = dict(run_dir=str(self.root))
+        server.call_tool('set_workflow_phase', dict(args, layer='solve'))
+        reply = server.call_tool('solve_control', dict(args, action='interrupt'))
+        self.assertEqual(reply['status'], 'ok', reply)
+        self.assertEqual(reply['job']['state'], 'interrupting')
+        for key in ('worker', 'grant_id', 'generation', 'lease_until', 'pid', 'process_start'):
+            self.assertEqual(reply['job'][key], job[key])
+        for action in ('resume', 'retry', 'submit', 'checkpoint', 'initialize'):
+            self.assertEqual(server.call_tool('solve_control', dict(args, action=action))['error_code'],
+                             'permission_denied')
+        self.assertIsNone(self.store.get_active_grant())
+        self.assertTrue(self.store.has_unresolved_transactions())
+
+    def test_stop_revoked_queue_does_not_signal_another_session(self):
+        self.store.revoke_active_grant()
+        server = OmpMcpServer(backend_mode='fake', allowed_roots=[self.root])
+        args = dict(run_dir=str(self.root))
+        server.call_tool('set_workflow_phase', dict(args, layer='solve'))
+        with patch.object(server.backend, 'interrupt') as interrupt:
+            result = server.call_tool('solve_control', dict(args, action='interrupt'))
+            self.assertEqual(result.get('job', {}).get('state'), 'blocked', result)
+            interrupt.assert_not_called()
+        self.assertEqual(self.store.get_kv('solve_job')['detail'], 'operator_interrupt')
+        with self.assertRaisesRegex(RunStoreError, 'grant'):
+            self.store.transition_solve_job('J', 'claim', worker='W')
+
     def test_expired_owner_cannot_renew_or_submit(self):
         self.store.transition_solve_job('J','claim',worker='W')
         with patch('time.time',return_value=10**12):
@@ -64,8 +98,7 @@ class TestControl(unittest.TestCase):
             self.store.transition_solve_job('J','retry',preview_sha256='P')
         with self.assertRaisesRegex(RunStoreError,'unchanged'):
             self.store.transition_solve_job('J','retry',preview_sha256='changed')
-        with patch('psutil.Process') as owner:
-            owner.return_value.create_time.return_value=0
+        with patch('psutil.Process', side_effect=psutil.NoSuchProcess(1)):
             queued=self.store.transition_solve_job('J','retry',preview_sha256='P')
         self.assertEqual(queued['state'],'queued')
         self.assertEqual(queued['job_id'],'J')
@@ -79,30 +112,118 @@ class TestControl(unittest.TestCase):
         self.store.transition_solve_job('J','blocked',worker='W')
         with self.assertRaises(RunStoreError):
             self.store.transition_solve_job('J','retry',preview_sha256='other')
-        job = self.store.transition_solve_job('J','retry',preview_sha256='P')
+        with self.assertRaisesRegex(RunStoreError, 'still alive'):
+            self.store.transition_solve_job('J', 'retry', preview_sha256='P')
+        with patch('psutil.Process', side_effect=psutil.NoSuchProcess(1)):
+            job = self.store.transition_solve_job('J','retry',preview_sha256='P')
         self.assertNotEqual(job['job_id'],'J')
         self.assertEqual(self.store.transition_solve_job(job['job_id'],'claim',worker='W2')['generation'],2)
         with self.assertRaises(RunStoreError):
             self.store.heartbeat('W')
+
+    def test_attested_rollback_is_visible_but_cannot_requeue(self):
+        self.store.transition_solve_job('J', 'claim', worker='W')
+        tx, _ = self.store.begin_transaction(idempotency_key='J:part:0', layer='solve', preview_sha256='P',
+                                              worker='W', request={'segment': 0})
+        self.store.finalize_transaction(tx_id=tx['tx_id'], status='unknown-interrupted',
+                                        checkpoint_ref='empty-owned:' + tx['tx_id'])
+        self.store.transition_solve_job('J', 'blocked', worker='W')
+        resolution = self.store.recover_transaction(tx_id=tx['tx_id'], resolution='rollback-verified', operator='tester')
+        self.assertEqual(resolution['outcome'], 'operator_rollback_attested')
+        with self.assertRaisesRegex(RunStoreError, 'verified'):
+            self.store.transition_solve_job('J', 'retry', preview_sha256='P')
+
+    def test_live_pause_after_resume_uses_current_lease_not_old_restore_point(self):
+        self.store.transition_solve_job('J', 'claim', worker='W')
+        for index, worker in enumerate(('W', 'W2')):
+            tx, _ = self.store.begin_transaction(idempotency_key=f'J:part:{index}', layer='solve',
+                                                  preview_sha256='P', worker=worker, request={'segment': index})
+            self.store.finalize_transaction(tx_id=tx['tx_id'], status='committed',
+                                            readback=dict(segment=index, resume_ref=f'C{index}', elapsed_s=index + 1,
+                                                          restartable=True))
+            if index == 0:
+                with patch('psutil.Process', side_effect=psutil.NoSuchProcess(1)):
+                    self.store.transition_solve_job('J', 'reconcile')
+                self.store.transition_solve_job('J', 'resume')
+                self.store.transition_solve_job('J', 'claim', worker='W2')
+        self.store.transition_solve_job('J', 'pause')
+        resumed = self.store.transition_solve_job('J', 'resume')
+        self.assertEqual((resumed['state'], resumed['worker'], resumed['checkpoint']), ('running', 'W2', 'C1'))
+
+    def test_explicitly_unverified_checkpoint_cannot_requeue(self):
+        self.store.transition_solve_job('J', 'claim', worker='W')
+        tx, _ = self.store.begin_transaction(idempotency_key='J:part:0', layer='solve', preview_sha256='P',
+                                              worker='W', request={'segment': 0})
+        self.store.finalize_transaction(tx_id=tx['tx_id'], status='rolled_back',
+                                        checkpoint_ref='empty-owned:' + tx['tx_id'],
+                                        error={'stage': 'rollback_unverified', 'rollback': {'verified': False}})
+        self.store.transition_solve_job('J', 'blocked', worker='W')
+        with self.assertRaisesRegex(RunStoreError, 'verified'):
+            self.store.transition_solve_job('J', 'retry', preview_sha256='P')
+        self.assertEqual(self.store.get_kv('solve_job')['state'], 'blocked')
+
+    def test_manual_abortion_is_not_machine_compensation(self):
+        self.store.transition_solve_job('J', 'claim', worker='W')
+        tx, _ = self.store.begin_transaction(idempotency_key='J:part:0', layer='solve', preview_sha256='P',
+                                              worker='W', request={'segment': 0})
+        self.store.finalize_transaction(tx_id=tx['tx_id'], status='unknown-interrupted',
+                                        checkpoint_ref='empty-owned:' + tx['tx_id'])
+        self.store.transition_solve_job('J', 'blocked', worker='W')
+        resolution = self.store.recover_transaction(tx_id=tx['tx_id'], resolution='mark-aborted', operator='tester')
+        self.assertEqual(resolution['outcome'], 'operator_aborted')
+        self.assertEqual(self.store.list_transactions()[0]['outcome'], 'operator_aborted')
+        self.assertFalse(self.store.has_unresolved_transactions())
+        for action in ('retry', 'resume'):
+            with self.assertRaises(RunStoreError):
+                self.store.transition_solve_job('J', action, preview_sha256='P')
+
+    def test_manual_reconciliation_cannot_finish_a_worker_or_restore_a_segment(self):
+        self.store.transition_solve_job('J', 'claim', worker='W')
+        tx, _ = self.store.begin_transaction(idempotency_key='J', layer='solve', preview_sha256='P',
+                                              worker='W', request={'patch': {'solve_spec': True}})
+        self.store.finalize_transaction(tx_id=tx['tx_id'], status='unknown-interrupted')
+        self.store.recover_transaction(tx_id=tx['tx_id'], resolution='reconciled', operator='tester')
+        with self.assertRaisesRegex(RunStoreError, 'matching committed'):
+            self.store.transition_solve_job('J', 'completed', worker='W')
+        with patch('psutil.Process', side_effect=psutil.NoSuchProcess(1)):
+            self.assertEqual(self.store.transition_solve_job('J', 'reconcile')['state'], 'blocked')
+        gate = next(g for g in self.store.list_gates() if g['gate_id'] == 'solve_integrity')
+        self.assertEqual(gate['verdict'], 'UNKNOWN')
+
+    def test_resumable_requires_original_mechanical_segment_at_resume_time(self):
+        self.store.transition_solve_job('J', 'claim', worker='W')
+        tx, _ = self.store.begin_transaction(idempotency_key='J:part:0', layer='solve', preview_sha256='P',
+                                              worker='W', request={'segment': 0})
+        self.store.finalize_transaction(tx_id=tx['tx_id'], status='committed',
+                                        readback=dict(segment=0, resume_ref='C', elapsed_s=1, restartable=True))
+        with patch('psutil.Process', side_effect=psutil.NoSuchProcess(1)):
+            self.assertEqual(self.store.transition_solve_job('J', 'reconcile')['state'], 'resumable')
+        with self.store._connect(write=True) as db:
+            db.execute("UPDATE transactions SET resolution='reconciled' WHERE tx_id=?", (tx['tx_id'],))
+        with self.assertRaisesRegex(RunStoreError, 'resume'):
+            self.store.transition_solve_job('J', 'resume')
+        self.assertEqual(self.store.get_kv('solve_job')['state'], 'resumable')
 
     def test_adjustment_budget_and_negative_controls(self):
         for change in ({'urf_pressure':-1.}, {'urf_pressure':0.}, {'urf_pressure':1.1},
                        {'urf_pressure':.25,'urf_momentum':.4}, {'energy':.3}):
             with self.subTest(change=change), self.assertRaises(ValueError):
                 Solution(initialization='standard',stages=[dict(iterations=100)], coupling='SIMPLE',initial_relaxation=change)
-        self.store.transition_solve_job('J','claim',worker='W')
+        spec = recovery_spec()
+        guard = monitor_guard(self.root / 'adjustment', spec, segmented=True)
+        tx, _ = guard.store.begin_transaction(idempotency_key='J:part:0', layer='solve', preview_sha256='P',
+                                              worker='W', request={'segment': 0})
+        guard.tx_id = tx['tx_id']
         server = FakeFluentBackend(initial_state={'urf_pressure':.3,'urf_momentum':.7})
         server.connect()
-        guard = SolveGuard(self.store,'W',self.grant,{},'tx')
-        policy = {'recovery':[{'urf_pressure':.25}]}
-        with patch.object(self.store, 'verify_spec_snapshot_integrity', return_value={'ok':True,'spec':{}}):
-            ref = _adjust(server,guard,.05,policy)
-            self.assertEqual(server.read_state(),{'urf_pressure':.25,'urf_momentum':.7})
-            self.assertTrue(server.rollback(ref)['verified'])
-            self.assertEqual(server.read_state()['urf_pressure'],.3)
-            with self.assertRaisesRegex(ValueError,'attempt_budget_exhausted'):
-                _adjust(server,guard,.04,policy)
-        state = RunStore(self.root).get_recovery_state()
+        policy = spec['solution']['stages'][0]['monitor']
+        ref = _adjust(server, guard, .05, policy, stage_index=0)
+        self.assertEqual(server.read_state(),{'urf_pressure':.25,'urf_momentum':.7})
+        self.assertTrue(server.rollback(ref, check=lambda: guard.check_owner())['verified'])
+        self.assertEqual(server.read_state()['urf_pressure'],.3)
+        with self.assertRaisesRegex(ValueError,'attempt_budget_exhausted'):
+            _adjust(server, guard, .04, policy, stage_index=0)
+        state = RunStore(guard.store.run_dir).get_recovery_state()
         self.assertEqual(state['attempts'],1)
         self.assertTrue(state['halted'])
 
@@ -155,7 +276,7 @@ os._exit(17)'''
             time.sleep(.02)
 
     def test_exhaustion_and_contention(self):
-        with patch('tempfile.gettempdir',return_value=str(self.root)), workstation_slot():
+        with isolated_workstation(self.root), workstation_slot():
             with self.assertRaisesRegex(RunStoreError,'workstation_busy'), workstation_slot():
                 self.fail('concurrent launch')
         with self.assertRaisesRegex(RunStoreError, r'memory_budget_exceeded: sampled_rss_bytes=[1-9]\d*, limit_bytes=1000$'):

@@ -8,7 +8,7 @@ from typing import TYPE_CHECKING
 from ..convergence.criteria import equations, joint_monitor, suggested_observables
 from .execution_plan import freeze_schedule, resolve_targets
 from .far_field import far_field_reference
-from .spec_fields import Mixture, Observable, Stage, boundary_scalars
+from .spec_fields import Mixture, Observable, Stage, boundary_scalars, check_absolute_pressures as _check_absolute_pressures
 
 if TYPE_CHECKING:
     from .simulation_spec import SimulationSpec
@@ -49,24 +49,6 @@ def _check_mesh(spec: SimulationSpec):
                 raise ValueError('each role requires explicit selectors except the confirmed remaining wall')
     elif spec.source.kind in ('step', 'cad'):
         raise ValueError('STEP or CAD source requires a mesh recipe')
-
-
-def _check_absolute_pressures(physics, condition, path):
-    if not physics.compressible:
-        return
-    for field in ('gauge_pressure_pa', 'total_pressure_pa', 'supersonic_initial_gauge_pressure_pa'):
-        if field not in condition:
-            continue
-        value = condition[field]
-        if isinstance(value, str):
-            law = condition['expressions'][field]
-            if law['type'] != 'sinusoidal':
-                # Arbitrary Fluent expressions have no statically known bounds.
-                continue
-            value = law['mean_si'] - law['amplitude_si']
-        absolute = physics.operating_pressure_pa + value
-        if not math.isfinite(absolute) or absolute <= 0:
-            raise ValueError(f'{path}.{field}: expected positive finite absolute pressure')
 
 
 def _schedule(spec: SimulationSpec, source, fluid, mixture, reacting, axisymmetric):

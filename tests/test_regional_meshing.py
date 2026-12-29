@@ -188,7 +188,7 @@ class RegionalMeshing(unittest.TestCase):
         self.assertEqual(preview['status'],'preview',preview)
         self.assertEqual(preview['context']['required_actions'], ['solve', 'qualify'])
         store = RunStore(run)
-        self.assertIsNone(store.get_active_grant())
+        self.assertFalse(store.has_activated_grant())
         spec = store.verify_spec_snapshot_integrity()['spec']
         plan = compile_transaction_plan(spec,{'solve_spec':True},registered_source=str(child/result['mesh']['rel_path']))
         self.assertEqual(plan.ops[0].params['mesh_profile'],'cht-solid-fluid')

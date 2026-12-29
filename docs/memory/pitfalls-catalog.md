@@ -1,13 +1,15 @@
-# Fluent 24.2 SP0 / PyFluent 踩坑免疫卡全索引（44 张）
+# Fluent 24.2 SP0 / PyFluent 踩坑卡精选
 
 [← 返回记忆库首页](../../memory/README.md) · [记忆库使用与沉淀指南](how-to-use-memory.md) · [首页](../../README.md)
 
-以下收录 `memory/pitfalls/` 中全部 **44 张经实机验证的踩坑免疫卡**。每张卡片均包含触发症状正则、适用阶段与已验证规避方案，阶段建议可包含适用的避坑提示。发生报错时，AI 可用脱敏后的错误信息主动检索，核对适用条件后再按恢复流程处理。[了解如何查询](how-to-use-memory.md)。
+这里按阶段列出常见现象及对应卡片，不是全量清单。查所有公共卡请看 [memory/pitfalls/](../../memory/pitfalls/)；查当前范围实际生效的卡，用 `omp-fluent memory index` 查看 `kind` 为 `pitfall` 的条目。个人和项目覆盖、适用版本会影响结果，隔离候选不在其中。
+
+遇到报错，先用脱敏症状和错误码[检索卡片](how-to-use-memory.md)，再对照本次版本、工况和原始记录。下表解释已知现象，不授予执行权限；只读复核止于诊断，实算恢复遵循[冻结计划与硬边界](../../memory/heuristics/divergence-recovery-matrix.md)。
 
 ---
 
 <a id="mesh"></a>
-## 一、几何与网格前处理（12 张）
+## 一、几何与网格前处理
 
 | 卡片编号与链接 | 核心避坑要点 |
 | --- | --- |
@@ -27,7 +29,7 @@
 ---
 
 <a id="physics"></a>
-## 二、物理模型、边界条件与多组分（15 张）
+## 二、物理模型、边界条件与多组分
 
 | 卡片编号与链接 | 核心避坑要点 |
 | --- | --- |
@@ -39,7 +41,7 @@
 | [PF-CHT-SLIT-SOLID](../../memory/pitfalls/PF-CHT-SLIT-SOLID.md) | 多固体共轭传热（CHT）若不同固体共享内部面未正确耦合，会导致传热界面失效。 |
 | [PF-CONDUCTION-FLOW-EQN](../../memory/pitfalls/PF-CONDUCTION-FLOW-EQN.md) | 纯固体导热、MSMD 电池或空间辐射模型若未关闭流动方程，会白耗算力并引发无意义残差。 |
 | [PF-SHELL-INIT-ORDER](../../memory/pitfalls/PF-SHELL-INIT-ORDER.md) | 多层壳体导热的内部界面（如 `wall:2`）仅在特定初始化顺序后才生成，提前引用会报错。 |
-| [PF-MP-PHASE-PATH](../../memory/pitfalls/PF-MP-PHASE-PATH.md) | 多相流边界条件嵌套在 `.phase['mixture'|'<phase>']` 下，且 VOF 区域补丁路径有专门层级。 |
+| [PF-MP-PHASE-PATH](../../memory/pitfalls/PF-MP-PHASE-PATH.md) | 多相流边界条件嵌套在 `.phase['mixture']` 或指定相的 `.phase['<phase>']` 下，且 VOF 区域补丁路径有专门层级。 |
 | [PF-RAD-MC-BANDS](../../memory/pitfalls/PF-RAD-MC-BANDS.md) | 蒙特卡洛（MC）多波段辐射必须按波长升序创建波段，否则配置失败。 |
 | [PF-SOLIDIFICATION-TYPO-DELH](../../memory/pitfalls/PF-SOLIDIFICATION-TYPO-DELH.md) | Fluent 凝固/熔化液相线温度键名官方拼写为 `tliqidus`（少一个 `u`），按正常拼写会报键不存在。 |
 | [PF-FSI-POP-GAUGE](../../memory/pitfalls/PF-FSI-POP-GAUGE.md) | 单向内置 FSI 须核查 `expert.include_pop_in_fsi_force` 表压/参考压开关，防止载荷偏差。 |
@@ -50,7 +52,7 @@
 ---
 
 <a id="api"></a>
-## 三、PyFluent API、求解与参数化（11 张）
+## 三、PyFluent API、求解与参数化
 
 | 卡片编号与链接 | 核心避坑要点 |
 | --- | --- |
@@ -69,7 +71,7 @@
 ---
 
 <a id="post"></a>
-## 四、后处理、HDF5 场读取、可视化与日志（6 张）
+## 四、后处理、HDF5 场读取、可视化与日志
 
 | 卡片编号与链接 | 核心避坑要点 |
 | --- | --- |

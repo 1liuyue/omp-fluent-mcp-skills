@@ -10,7 +10,23 @@ from .quality import native_gate, native_mesh_check
 from ..verdicts import MECHANICAL_MAX_VERDICT, Verdict
 from ..geometry.features import inspect_fluid
 from ..security import resolve_confined_path
+from ..spec_identity import canonical_digest
 from ..store import sha256_file
+
+
+_MESH_FILES = {
+    'volume.cas.h5': 'selected_mesh',
+    'selected.json': 'mesh_binding',
+    'quality.json': 'mesh_quality',
+    'native-quality.trn': 'native_mesh_quality',
+    'ranges.json': 'native_mesh_ranges',
+    'native-check.trn': 'native_mesh_check',
+}
+_NATIVE_FILES = {
+    'native-quality.trn': 'native_report_sha256',
+    'ranges.json': 'native_ranges_sha256',
+    'native-check.trn': 'native_check_sha256',
+}
 
 
 def native_quality_readings(text, ranges):
@@ -36,7 +52,7 @@ def native_quality_readings(text, ranges):
 def prior_budget_failure(store, snapshot_sha256, profile_sha256):
     """Only a final-volume overrun in this immutable Run blocks an identical retry."""
     for tx in reversed(store.list_transactions()):
-        if tx['layer'] != 'mesh' or tx['status'] != 'rolled_back' or not tx['error_json']:
+        if tx['layer'] != 'mesh' or tx['status'] != 'rolled_back' or tx.get('resolution') or not tx['error_json']:
             continue
         error = json.loads(tx['error_json'])
         if error.get('stage') != 'mesh' or error.get('detail') != 'cell_budget_exceeded':
@@ -78,6 +94,17 @@ def cad_selectors(recipe):
 def cad_binding(path, spec, executable):
     result = inspect_fluid(path, executable, cad_selectors(spec['mesh']))
     return bind_step_features(result, spec)
+
+
+def prepared_cad(store, anchor):
+    evidence = store.get_kv('task_cad_binding')
+    if not evidence:
+        raise ValueError('cad_preparation_required: mesh-build RUN --prepare-cad')
+    if (evidence['snapshot_sha256'] != anchor['snapshot_file_sha256']
+            or evidence['source_sha256'] != anchor['spec']['source']['sha256']
+            or evidence['cad_sha256'] != canonical_digest(evidence['cad'])):
+        raise ValueError('cad_binding_changed')
+    return evidence['cad']
 
 
 def bind_step_features(result, spec):
@@ -125,50 +152,83 @@ def check_binding(quality, params):
             zone['cad_faces'] = [f['id'] for f in faces]
 
 
-def committed_mesh_receipt(store):
-    """Return the unique mesh transaction record, not a solver authorization."""
-    receipt = None
+def _mesh_transaction(store):
+    from ..tx.spec_compiler import _unique_fields
+
+    transaction = receipt = None
     for row in store.list_transactions():
-        if row['layer'] != 'mesh' or row['status'] != 'committed' or row['readback_json'] is None:
+        if row['layer'] != 'mesh' or row['status'] != 'committed':
             continue
-        record = json.loads(row['readback_json'])
+        patch = json.loads(row['request_json'], object_pairs_hook=_unique_fields).get('patch', {})
+        record = json.loads(row['readback_json'], object_pairs_hook=_unique_fields) if row['readback_json'] else {}
         if not isinstance(record, dict):
             raise ValueError('invalid_mesh_readback')
-        if 'mesh_rel_path' not in record:
+        if row.get('resolution') or 'mesh_rel_path' not in record:
+            if 'build_mesh' in patch:
+                raise ValueError('unbound_mesh_transaction')
             continue
+        if patch and (patch.keys() != {'build_mesh'} or patch['build_mesh'] is not True):
+            raise ValueError('unbound_mesh_transaction')
         if receipt is not None:
             raise ValueError('one_committed_mesh_required')
         if record.get('tx_id') != row['tx_id']:
             raise ValueError('mesh_transaction_mismatch')
-        receipt = record
-    return receipt
+        transaction, receipt = row, record
+    return transaction, receipt
 
 
-def _verified_mesh(store, spec):
-    receipt = committed_mesh_receipt(store)
-    if receipt is None:
-        raise FileNotFoundError('committed_mesh_missing')
-    if receipt['method'] != spec['mesh']['method']:
-        raise ValueError('mesh_transaction_mismatch')
-    root = store.run_dir/MESHING_METHODS[spec['mesh']['method']].output_subdir
-    path = resolve_confined_path(store.run_dir/receipt['mesh_rel_path'], [store.run_dir])
-    if path != root / receipt['tx_id'] / 'volume.cas.h5':
-        raise ValueError('mesh_path_mismatch')
-    if (receipt['input_sha256']!=spec['source']['sha256'] or sha256_file(path)!=receipt['mesh_sha256']
-            or store.get_boundary_areas()!=receipt['boundary_areas']):
-        raise ValueError('mesh_binding_changed')
-    quality = receipt['quality']
-    if not isinstance(quality, dict) or not isinstance(quality.get('metrics'), dict):
-        raise ValueError('invalid_mesh_quality_receipt')
-    for filename, key in (('native-quality.trn', 'native_report_sha256'), ('ranges.json', 'native_ranges_sha256'),
-                          ('native-check.trn', 'native_check_sha256')):
-        if not quality.get(key):
-            raise FileNotFoundError('native_quality_revalidation_required:' + key)
-        report = resolve_confined_path(path.parent / filename, [store.run_dir])
-        if sha256_file(report) != quality[key]:
-            raise ValueError('native_quality_changed:' + filename)
-        if key == 'native_check_sha256' and native_mesh_check(report) != receipt.get('native_check'):
-            raise ValueError('native_mesh_check_mismatch')
+def committed_mesh_receipt(store):
+    """Return the unique mesh transaction record, not a solver authorization."""
+    return _mesh_transaction(store)[1]
+
+
+def _mesh_source(store, spec):
+    project = store.run_dir.parent.parent
+    path = project / spec['source']['rel_path']
+    source = resolve_confined_path(path, [project])
+    if not source.is_relative_to(project / 'inputs') or source != path:
+        raise ValueError('mesh_source_mismatch')
+    return source
+
+
+def _digest(store, path, *, project=False):
+    from ..post.facts import RunFacts
+
+    if isinstance(store, RunFacts):
+        root = store.run_dir.parent.parent if project else store.run_dir
+        store.watch(path.relative_to(root).as_posix(), project=project)
+        return store.file_digest(path, sha256_file)
+    return sha256_file(path)
+
+
+def _verify_native_observations(root, receipt, quality):
+    from ..tx.spec_compiler import _unique_fields
+
+    if native_mesh_check(root / 'native-check.trn') != receipt.get('native_check'):
+        raise ValueError('native_mesh_check_mismatch')
+    text = (root / 'native-quality.trn').read_bytes().decode('ascii', errors='replace')
+    ranges = json.loads((root / 'ranges.json').read_bytes(), object_pairs_hook=_unique_fields)
+    for key in ('orthogonal-quality', 'aspect-ratio', 'cell-equiangle-skew'):
+        pair = ranges[key]
+        low, high = (1., math.inf) if key == 'aspect-ratio' else (0., 1.)
+        if (not isinstance(pair, list) or len(pair) != 2
+                or not all(type(v) in (float, int) and math.isfinite(v) for v in pair)
+                or not low <= pair[0] <= pair[1] <= high):
+            raise ValueError('invalid_native_quality_ranges')
+    if any(text.count(label) != 1 for label in ('Minimum Orthogonal Quality', 'Maximum Aspect Ratio')):
+        raise ValueError('missing_native_quality')
+    native = native_quality_readings(text, ranges)
+    metrics = dict(native, min_cell_volume=quality['cff_diagnostics']['min_cell_volume'])
+    if native != receipt.get('native_quality') or metrics != quality['metrics']:
+        raise ValueError('native_quality_mismatch')
+
+
+def _mesh_gate(quality, recipe):
+    poly = 7 in quality.get('cell_types', ()) or recipe['method'] in ('gmsh-hxt-bl-poly', 'fluent-watertight-polyhexcore')
+    return native_gate(quality['metrics'], recipe['profile'], polyhedra=poly)
+
+
+def _verify_topology(receipt, spec):
     expected = {v['zone']: spec['boundaries'][r]['kind'] for r, v in spec['bindings'].items()}
     expected_regions = (
         sorted(spec['region_bindings'].values())
@@ -176,6 +236,11 @@ def _verified_mesh(store, spec):
         else sorted(spec['regions'])
     )
     topology = receipt.get('topology') or {}
+    if 'boundary_areas' in receipt:
+        areas = receipt['boundary_areas']
+        if (not expected.keys() <= areas.keys() or
+                any(type(a) not in (int, float) or not 0 < a < math.inf for a in areas.values())):
+            raise ValueError('mesh_boundary_mismatch')
     if spec.get('mesh', {}).get('workflow_tasks'):
         obs_cells = set(topology.get('cell_zones') or [])
         obs_bcs = topology.get('boundary_zones') or {}
@@ -183,18 +248,117 @@ def _verified_mesh(store, spec):
             raise ValueError('mesh_topology_mismatch')
     elif topology != dict(cell_zones=expected_regions, boundary_zones=expected):
         raise ValueError('mesh_topology_mismatch')
-    if spec.get('mesh', {}).get('max_cells') is not None and receipt['cell_count'] > spec['mesh']['max_cells']:
+
+
+def _verify_mesh_files(store, path, receipt, group):
+    from ..tx.spec_compiler import _unique_fields
+
+    quality = receipt['quality']
+    if not isinstance(quality, dict) or not isinstance(quality.get('metrics'), dict):
+        raise ValueError('invalid_mesh_quality_receipt')
+    folder = path.parent.relative_to(store.run_dir)
+    expected = {(folder / name).as_posix(): role for name, role in _MESH_FILES.items()}
+    files = group['files'] if group is not None else store.list_artifacts()
+    rows = {a['rel_path']: a for a in files if a['rel_path'] in expected}
+    if group is not None and (len(files) != len(expected) or rows.keys() != expected.keys()):
+        raise ValueError('incomplete_mesh_publication')
+    for name, role in _MESH_FILES.items():
+        rel = (folder / name).as_posix()
+        row = rows.get(rel)
+        target = resolve_confined_path(store.run_dir / rel, [store.run_dir])
+        if not row and name in ('selected.json', 'quality.json'):
+            # Older receipts can predate JSON registration. Never promote a loose selection.
+            if name == 'selected.json' and (target.is_file() or rows):
+                raise FileNotFoundError('mesh_binding_not_registered')
+            continue
+        native_key = _NATIVE_FILES.get(name)
+        if native_key and not quality.get(native_key):
+            raise FileNotFoundError('native_quality_revalidation_required:' + native_key)
+        digest = _digest(store, target)
+        if native_key and digest != quality[native_key]:
+            raise ValueError('native_quality_changed:' + name)
+        if name == 'volume.cas.h5' and digest != receipt['mesh_sha256']:
+            raise ValueError('mesh_binding_changed')
+        if row and (row['role'] != role or row['producer'] != 'cfd_transaction' or row.get('pruned')
+                    or row['size_bytes'] != target.stat().st_size or row['sha256'] != digest):
+            raise ValueError('mesh_binding_changed')
+        if name in ('selected.json', 'quality.json'):
+            saved = json.loads(target.read_bytes(), object_pairs_hook=_unique_fields)
+            if canonical_digest(saved) != canonical_digest(receipt if name == 'selected.json' else quality):
+                raise ValueError('mesh_binding_readback_mismatch')
+    if group is not None or ('native_quality' in receipt and 'cff_diagnostics' in quality):
+        _verify_native_observations(path.parent, receipt, quality)
+    elif native_mesh_check(path.parent / 'native-check.trn') != receipt.get('native_check'):
+        raise ValueError('native_mesh_check_mismatch')
+    if group is not None:
+        areas = {name: z['area_m2'] for name, z in quality['zones'].items()}
+        if (receipt['cell_count'] != quality['cell_count'] or quality['non_positive_cell_count']
+                or areas != receipt['boundary_areas']):
+            raise ValueError('mesh_quality_mismatch')
+
+
+def _verified_mesh(store, spec, *, solver=False):
+    from ..store._publication import verified_group
+
+    row, receipt = _mesh_transaction(store)
+    if receipt is None:
+        raise FileNotFoundError('committed_mesh_missing')
+    if receipt['method'] != spec['mesh']['method']:
+        raise ValueError('mesh_transaction_mismatch')
+    root = store.run_dir / MESHING_METHODS[receipt['method']].output_subdir
+    path = resolve_confined_path(root / receipt['tx_id'] / 'volume.cas.h5', [store.run_dir])
+    if (receipt['mesh_rel_path'] != path.relative_to(store.run_dir).as_posix()
+            or path.parent.parent != root or path.parent.name != receipt['tx_id']):
+        raise ValueError('mesh_path_mismatch')
+    if type(receipt['cell_count']) is not int or receipt['cell_count'] <= 0:
+        raise ValueError('invalid_mesh_cell_count')
+    if spec['mesh'].get('max_cells') is not None and receipt['cell_count'] > spec['mesh']['max_cells']:
         raise ValueError('cell_budget_exceeded')
-    poly=7 in quality.get('cell_types',[]) or receipt['method'] in ('gmsh-hxt-bl-poly','fluent-watertight-polyhexcore')
-    gate=native_gate(quality['metrics'],spec['mesh']['profile'],polyhedra=poly)
-    return path, receipt, gate
+    if (receipt['input_sha256'] != spec['source']['sha256']
+            or store.get_boundary_areas() != receipt['boundary_areas']):
+        raise ValueError('mesh_binding_changed')
+    _verify_topology(receipt, spec)
+    group = verified_group(store, 'mesh', tx_id=receipt['tx_id'])
+    if group is None and 'attempt_id' in receipt:
+        raise ValueError('incomplete_mesh_publication')
+    anchor = store.verify_spec_snapshot_integrity()
+    if not anchor['ok'] or ((solver or group is not None) and not anchor['anchored']):
+        raise ValueError('mesh_snapshot_required')
+    if anchor['anchored']:
+        if anchor['spec'] != spec or _digest(store, _mesh_source(store, spec), project=True) != receipt['input_sha256']:
+            raise ValueError('mesh_source_changed')
+    from ..tx.binding import verify_recorded_preview
+    request = json.loads(row['request_json'])
+    if verify_recorded_preview(store, row, request, anchor):
+        from .execution import mesh_cores
+        cores = mesh_cores(spec)
+        context = request['context']
+        if (not group or not receipt.get('attempt_id') or context.get('required_actions') != ['mesh', 'qualify']
+                or context.get('session') != dict(mode='meshing', dimension=3, cores=cores)
+                or type(receipt['signature'].get('cores')) is not int or receipt['signature']['cores'] != cores):
+            raise ValueError('unbound_mesh_transaction')
+    if group is not None:
+        dependencies = group['dependencies']
+        if (request.get('patch', {}).get('build_mesh') is not True
+                or request.get('snapshot_sha256') != anchor['snapshot_file_sha256']
+                or request['compiled_ops'][0]['op_type'] != 'build_mesh'
+                or request['compiled_ops'][0]['params']['recipe'] != spec['mesh']
+                or request['compiled_ops'][0]['params']['sha256'] != receipt['input_sha256']
+                or dependencies.get('snapshot_sha256') != anchor['snapshot_file_sha256']
+                or dependencies.get('input_sha256') != receipt['input_sha256']
+                or request['context']['host'] != receipt['host']):
+            raise ValueError('unbound_mesh_transaction')
+    _verify_mesh_files(store, path, receipt, group)
+    return path, receipt, _mesh_gate(receipt['quality'], spec['mesh'])
 
 
 def verified_mesh_receipt(store, spec):
     try:
-        path, receipt, gate = _verified_mesh(store, spec)
+        path, receipt, gate = _verified_mesh(store, spec, solver=True)
     except OSError as exc:
         raise ValueError(f'mesh_evidence_unavailable:{exc}') from exc
+    except (KeyError, TypeError, AttributeError, IndexError) as exc:
+        raise ValueError('invalid_mesh_readback') from exc
     if gate['overall_verdict'] != MECHANICAL_MAX_VERDICT.value:
         raise ValueError('native_mesh_quality_failed')
     return path, receipt
@@ -214,7 +378,7 @@ def audit_mesh_receipt(store, spec):
         _, receipt, gate = _verified_mesh(store, spec)
     except FileNotFoundError as exc:
         return dict(verdict=Verdict.UNKNOWN.value, reason=str(exc))
-    except (OSError, ValueError, KeyError, TypeError) as exc:
+    except (OSError, ValueError, KeyError, TypeError, AttributeError, IndexError) as exc:
         return dict(verdict=Verdict.BLOCKED.value, reason=str(exc))
     quality = receipt['quality']
     return dict(verdict=gate['overall_verdict'], evidence_source='committed_mesh',

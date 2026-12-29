@@ -75,7 +75,11 @@ def _boundary_matches(bc, field, actual):
 
 def _far_field_matches(spec, bc, zone, obs):
     prefix = zone + "."
-    if (obs.get("energy") is not True or obs.get("density_law") != "ideal-gas"
+    ideal_gas_ok = obs.get("density_law") == "ideal-gas"
+    if not ideal_gas_ok and spec.get("schema_version") == 3 and bc.get("region") in (spec.get("regions") or {}):
+        mat_role = spec["regions"][bc["region"]].get("material")
+        ideal_gas_ok = obs.get(f"materials.{mat_role}.density_law") == "ideal-gas"
+    if (obs.get("energy") is not True or not ideal_gas_ok
             or not all(_boundary_matches(bc, field, obs.get(prefix + field))
                        for field in ("mach_number", "gauge_pressure_pa", "temperature_k"))):
         return False
@@ -177,8 +181,12 @@ def _keys(spec, receipt, check):
         s.get("convergence") == _COMPLETE and s["plan"]["mode"] == "steady" for s in check.get("stages", [])
     ):
         verified.add("time_steady")
+    has_ideal_gas_obs = obs.get("density_law") == "ideal-gas" or (
+        spec.get("schema_version") == 3
+        and any(obs.get(f"materials.{role}.density_law") == "ideal-gas" for role in (spec.get("materials") or {}))
+    )
     if (spec["physics"].get("viscous_heating") and obs.get("solver") == "pressure-based"
-            and obs.get("density_law") == "ideal-gas" and obs.get("energy") is True):
+            and has_ideal_gas_obs and obs.get("energy") is True):
         controls = obs.get("energy_options") or {}
         audits = methods["settings_audit"]
         required = {"post_model_setup", "final_reload"}
@@ -365,8 +373,34 @@ def _regional_keys(spec, obs, check):
         keys.add("closed_section_audit")
     keys.update(key for key, matched in region_model_checks(spec, obs).items() if matched)
     for name, mat in spec["materials"].items():
+        if mat["kind"] == "mixture":
+            mixture_name = mat.get("fluent_database_mixture")
+            if (obs.get("species") == "species-transport" and obs.get("volumetric_reactions") is True
+                    and obs.get("energy") is True and isinstance(mixture_name, str) and mixture_name.strip()
+                    and obs.get("mixture_material") == mixture_name
+                    and obs.get("turb_chem_interaction") == spec["physics"].get("reactions")):
+                keys.add("species_volumetric_reactions")
+            if mat.get("density_law") == "ideal-gas" and obs.get(f"materials.{name}.density_law") == "ideal-gas":
+                keys.add("density_ideal_gas")
+            continue
         if mat["kind"] != "fluid":
             continue
+        if mat.get("density_law") == "ideal-gas" and obs.get(f"materials.{name}.density_law") == "ideal-gas":
+            keys.add("density_ideal_gas")
+        if mat.get("viscosity_law") == "sutherland":
+            suth = mat.get("sutherland") or {}
+            mp = f"materials.{name}."
+            if (obs.get(mp + "viscosity_law") == "sutherland"
+                    and obs.get(mp + "sutherland.option") == suth.get("option", "three-coefficient-method")
+                    and all(
+                        _matches(obs.get(mp + "sutherland." + sub), suth.get(field))
+                        for sub, field in (
+                            ("reference_temperature", "reference_temperature_k"),
+                            ("reference_viscosity", "reference_viscosity_pa_s"),
+                            ("effective_temperature", "effective_temperature_k"),
+                        )
+                    )):
+                keys.add("viscosity_sutherland")
         for field, key in (("density_kg_m3", "density"), ("viscosity_pa_s", "viscosity")):
             prefix = f"materials.{name}.{field}"
             law = obs.get(prefix + ".option")
@@ -387,7 +421,8 @@ def _replay(store, binding, *, delegated=False):
     if job.get("state") != "completed":
         raise ValueError("missing_independent_solve_qualification")
     method = store.qualification_method(job)
-    if method not in ("oob-tty", "oob-hmac-token") and not (delegated and method == "oob-cli"):
+    allowed = ("autonomous", "oob-tty", "oob-hmac-token", "oob-cli") if delegated else ("autonomous", "oob-tty", "oob-hmac-token")
+    if method not in allowed:
         raise ValueError("missing_independent_solve_qualification")
     receipt, source = verified_solution(store, verify_fields=True)
     anchor = store.verify_spec_snapshot_integrity()

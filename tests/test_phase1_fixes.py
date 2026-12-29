@@ -270,36 +270,18 @@ class TestPhase1Fixes(unittest.TestCase):
                 "resource_limits": {"max_cores": 2, "max_ram_gb": 4.0, "max_wall_seconds": 300, "min_free_disk_gb": 1.0},
             }
             plan = compile_transaction_plan(v3_spec, {"build_mesh": True}, registered_source=str(cad))
-            # Missing qualify grant still blocks
-            p1 = store.propose_grant(scope="write-approved", allow_actions=["mesh"])
-            store.approve_grant_oob(nonce=p1["challenge_nonce"], grantor="tester", approval_method="oob-tty")
             class _DummyBackend:
                 backend_name = "pyfluent-24.2.0"
                 backend_status = "available"
                 connected = False
             executor = SagaExecutor(store, _DummyBackend())
             preview = executor.dry_run(layer="mesh", plan=plan)
-            with self.assertRaises(SagaError) as ctx:
-                executor.execute(
-                    idempotency_key="k-no-qualify",
-                    layer="mesh",
-                    plan=plan,
-                    preview_sha256=preview["preview_sha256"],
-                )
-            self.assertIn("mesh and qualify", str(ctx.exception))
-
-            # With mesh + qualify grant, Saga must NOT falsely reject v3 build_mesh with regional_setup error;
-            # instead it proceeds into execute_mesh (where dummy backend has no build_mesh method -> rolled_back).
-            p2 = store.propose_grant(scope="write-approved", allow_actions=["mesh", "qualify"])
-            store.approve_grant_oob(nonce=p2["challenge_nonce"], grantor="tester", approval_method="oob-tty")
-            res = executor.execute(
-                idempotency_key="k-with-qualify",
-                layer="mesh",
-                plan=plan,
-                preview_sha256=preview["preview_sha256"],
-            )
-            self.assertEqual(res["status"], "rolled_back")
-            self.assertNotIn("Regional setup is direct", res["error"]["detail"])
+            # Unfrozen direct requests cannot bypass execution_binding_required.
+            with self.assertRaises(SagaError) as denied:
+                executor.execute(idempotency_key='k-with-qualify', layer='mesh', plan=plan,
+                                 preview_sha256=preview['preview_sha256'])
+            self.assertEqual(denied.exception.code, 'execution_binding_required')
+            self.assertFalse(store.list_transactions())
 
             # audit_mesh_receipt supports v3 declarative multi-region mesh receipts (subset zones + region_bindings)
             tx_dir = run_dir / "setup" / "mesh" / "fluent-watertight-polyhexcore" / "tx-v3ok"

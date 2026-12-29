@@ -126,12 +126,19 @@ class StudyAndReports(unittest.TestCase):
         # Point IDs are inside each independent project, never overwriting siblings.
 
     def test_v3_mesh_derivation_provenance_and_gci_summary(self):
-        from unittest import mock
         from omp_platform.studies.regional_study import evaluate_study
+        from omp_platform.post.study_validation import validate_registered
+        from omp_platform.store import sha256_file
+        from tests.test_b6_regional import solve_contact
+
+        source = self.project / 'project.json'
+        raw = json.loads(source.read_bytes())
+        raw['interfaces']['joint']['connection'] = 'conformal'
+        source.write_text(json.dumps(raw))
 
         plan = dict(
             name='mesh-study',
-            gci_metric='hot_temp',
+            gci_metric='peak',
             gci_limit_pct=5.0,
             parameters={'q': dict(group='sources', role='heater', field='power_density_w_m3', minimum=20000, maximum=30000)},
             points=[
@@ -140,6 +147,11 @@ class StudyAndReports(unittest.TestCase):
                 dict(name='fine', values={'q': 25000}, mesh_derivation=dict(kind='regional-mesh', cell_count=16000)),
             ],
         )
+        for point in plan['points']:
+            mesh = self.root / (point['name'] + '.msh')
+            mesh.write_bytes(point['name'].encode())
+            item = register_input_file(self.project, mesh, category='geometry')
+            point['mesh_derivation'].update(rel_path=item['rel_path'], sha256=item['sha256'])
         plan_path = self.root / 'mesh_plan.json'
         plan_path.write_text(json.dumps(plan), encoding='utf-8')
         result = study_from_plan(self.project, plan_path)
@@ -153,19 +165,30 @@ class StudyAndReports(unittest.TestCase):
         with self.assertRaises(ValueError):
             RegionalStudyPlan.model_validate(bad_plan)
 
-        # Evaluate 3 qualified meshes -> computes GCI via compute_gci
-        fake_obs = {'coarse': 310.0, 'medium': 302.5, 'fine': 300.625}
-        def _fake_evidence(store, spec):
-            name = store.get_kv('regional_study')['name']
-            return {'verdict': 'EVIDENCE-COMPLETE', 'regional': {'observables': {'hot_temp': fake_obs[name]}}}
-
-        with mock.patch('omp_platform.post.solve_evidence.evidence_check', side_effect=_fake_evidence):
-            summary = evaluate_study(result['runs'])
+        unsolved = evaluate_study(result['runs'])
+        self.assertFalse(unsolved['all_qualified'])
+        self.assertEqual(unsolved['gci']['reason'], 'requires_three_qualified_meshes')
+        for run, point, peak in zip(result['runs'], plan['points'], (310., 302.5, 300.625), strict=True):
+            mesh = point['mesh_derivation']
+            solve_contact(run['run_dir'], peak, cells=mesh['cell_count'])
+        summary = evaluate_study(result['runs'])
         self.assertTrue(summary['all_qualified'])
+        self.assertTrue(summary['assessment']['research_goal_met'])
+        self.assertEqual([obs['source_sha256'] for obs in summary['gci']['coarse_to_fine']],
+                         [point['mesh_derivation']['sha256'] for point in plan['points']])
         self.assertIn('gci', summary)
         self.assertEqual(summary['gci']['meshes'], ['coarse', 'medium', 'fine'])
         self.assertTrue(summary['gci']['meets_limit'])
         self.assertLess(summary['gci']['gci_fine_pct'], 1.0)
+        comparison = self.project / 'gci.json'
+        comparison.write_text(json.dumps(dict(kind='gci', runs=[row['run_dir'] for row in result['runs']],
+                                              metric='peak', definition_sha256=result['definition_sha256'])))
+        digest = sha256_file(comparison)
+        replay = validate_registered(self.project, comparison, sha256=digest)
+        self.assertTrue(replay['group_met'])
+        self.assertEqual(replay['gci_fine_pct'], summary['gci']['gci_fine_pct'])
+        with self.assertRaisesRegex(ValueError, 'regional_gci_request_mismatch'):
+            validate_registered(self.project, comparison, sha256=digest, gci_limit_pct=6.)
 
         # GCI must refuse when the 3 meshes have differing physical parameters
         mixed_plan = dict(
@@ -177,11 +200,16 @@ class StudyAndReports(unittest.TestCase):
                 dict(name='fine', values={'q': 30000}, mesh_derivation=dict(kind='regional-mesh', cell_count=16000)),
             ],
         )
+        for point, grid in zip(mixed_plan['points'], plan['points'], strict=True):
+            point['mesh_derivation'] = grid['mesh_derivation']
         mixed_path = self.root / 'mixed_plan.json'
         mixed_path.write_text(json.dumps(mixed_plan), encoding='utf-8')
         mixed_res = study_from_plan(self.project, mixed_path)
-        with mock.patch('omp_platform.post.solve_evidence.evidence_check', side_effect=_fake_evidence):
-            mixed_summary = evaluate_study(mixed_res['runs'])
+        for run, point, peak in zip(mixed_res['runs'], plan['points'], (310., 302.5, 300.625), strict=True):
+            solve_contact(run['run_dir'], peak, cells=point['mesh_derivation']['cell_count'])
+        mixed_summary = evaluate_study(mixed_res['runs'])
+        self.assertTrue(mixed_summary['all_qualified'])
+        self.assertIsNone(mixed_summary['group_met'])
         self.assertEqual(mixed_summary['gci']['status'], 'unavailable')
         self.assertEqual(mixed_summary['gci']['reason'], 'inconsistent_physical_parameters_for_gci')
 
@@ -190,6 +218,10 @@ class StudyAndReports(unittest.TestCase):
         from omp_platform.project import init_project_run
         info = init_project_run(self.project, decision='report permission test', run_id='reporttest')
         run = Path(info['run_dir'])
+        with self.assertRaisesRegex(ValueError, 'run_evidence_incomplete'):
+            build_research_report(run, self.root / 'missing.json', self.root / 'out')
+        from omp_platform.store import RunStore
+        RunStore(run).revoke_active_grant(reason='stop_report')
         with self.assertRaisesRegex(ValueError, 'deliver_grant_required'):
             build_research_report(run, self.root / 'missing.json', self.root / 'out')
 

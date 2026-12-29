@@ -12,9 +12,10 @@ from unittest.mock import patch
 import numpy as np
 
 from omp_platform.post.sections import check_closed_sections
+from omp_platform.tx import compile_transaction_plan
+from omp_platform.tx.monitoring import run_monitor
 from omp_platform.tx.simulation_spec import normalize_project
 from omp_platform.tx.spec_upgrade import upgrade_v2_to_v3
-from pyfluent_mcp_compat.backends.monitored import _batches
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 
@@ -177,16 +178,10 @@ class TestWave0Fixes(unittest.TestCase):
             nonlocal called
             called = True
 
-        params = {
-            "time_step_s": 0.005,
-            "num_time_steps": 40,
-            "max_iter_per_step": 15,
-            "iterations": 600,
-            "monitor": {"batch_iterations": 10},
-        }
-        with patch("pyfluent_mcp_compat.backends.monitored.run_stage", side_effect=_fake_run_stage):
-            with self.assertRaisesRegex(ValueError, "transient_steady_monitor_unsupported"):
-                _batches(None, None, params, {}, 0, None, {}, [], None)
+        spec, _ = normalize_project(_minimal_v2_transient_spec())
+        plan = compile_transaction_plan(spec, {"solve_spec": True}, registered_source="mesh")
+        with self.assertRaisesRegex(ValueError, "transient_steady_monitor_unsupported"):
+            run_monitor(plan, None, None, None, 0, {}, {}, [], SimpleNamespace(iterate=_fake_run_stage))
         self.assertFalse(called)
 
     # --- W0-2: Steady RegionalStage forbids transient time-step fields ---
@@ -240,18 +235,25 @@ class TestWave0Fixes(unittest.TestCase):
         self.assertEqual(v3["regions"]["fluid"]["material"], "water")
         self.assertAlmostEqual(v3["characteristic_length"]["value"], 0.08)
 
-        # Must fail closed instead of silently dropping unsupported physics/boundary fields
+        # Must fail closed instead of silently dropping genuinely unsupported v2-only fields
         for mutate, expected in [
-            (lambda d: d["physics"].update({"turbulent_schmidt": 0.7}), "turbulent_schmidt"),
-            (lambda d: d["physics"].update({"enhanced_wall": True}), "enhanced_wall"),
             (lambda d: d["source"].update({"scale_factor": 0.001}), "source_scale_factor"),
-            (lambda d: d["boundaries"]["inlet"].update({"hydraulic_diameter_m": 0.05}), "hydraulic_diameter_m"),
             (lambda d: d.update({"mesh": {"kind": "fluent-meshing"}}), "inline_mesh_recipe"),
+            (lambda d: d["regions"].update({"second-zone": "water"}), "multiple_regions"),
         ]:
             bad = copy.deepcopy(v2)
             mutate(bad)
             with self.assertRaisesRegex(ValueError, f"v2_upgrade_unsupported:{expected}"):
                 upgrade_v2_to_v3(bad)
+
+        # Unified orthogonal physics (enhanced_wall + hydraulic_diameter_m) now upgrade losslessly to v3
+        v2_turb = copy.deepcopy(v2)
+        v2_turb["physics"].update({"turbulence": "k-epsilon-realizable", "enhanced_wall": True})
+        v2_turb["boundaries"]["inlet"].update({"turbulence_intensity": 0.05, "hydraulic_diameter_m": 0.05})
+        v2_turb["boundaries"]["outlet"].update({"turbulence_intensity": 0.05, "hydraulic_diameter_m": 0.05})
+        v3_turb = upgrade_v2_to_v3(v2_turb)
+        self.assertTrue(v3_turb["physics"]["enhanced_wall"])
+        self.assertAlmostEqual(v3_turb["boundaries"]["inlet"]["hydraulic_diameter_m"], 0.05)
 
         # Official v2 demo specs must never crash with KeyError('material');
         # they use v2-specific features and must raise explicit v2_upgrade_unsupported errors.

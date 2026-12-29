@@ -6,7 +6,6 @@ from tempfile import TemporaryDirectory
 from unittest import TestCase
 from unittest.mock import patch
 
-from omp_platform.meshing.internal_flow import sst_spec
 from omp_platform.meshing.routing import FLUENT, GMSH, _select, route_step
 from omp_platform.project import init_project, init_project_run, register_input_file
 from omp_platform.store import RunStore
@@ -15,16 +14,47 @@ from omp_platform.tx.spec_compiler import prepare_spec_snapshot
 
 
 def source_case(source):
-    raw = sst_spec(source, dict(inlets=dict(inflow=1.), outlets=dict(outflow=0.), density_kg_m3=1.,
-                    viscosity_pa_s=1.e-5, intensity=.05, viscosity_ratio=10., diameter_m=.2,
-                    iterations=100, residual_limit=1.e-4), {},
-                   resources=dict(max_cores=4, max_ram_gb=3., max_wall_seconds=600, min_free_disk_gb=1.))
-    raw["source"].update(kind="step",coord_unit="mm")
-    raw["mesh"] = dict(method=FLUENT, profile="internal-steady-rans", max_cells=100000,
-                       min_size_m=.001, max_size_m=.02, layers=4, remaining_wall="wall",
-                       tolerance=.02, first_height_m=.0001, growth=1.2,
-                       selectors=dict(inflow=[dict(normal=[-1.,0.,0.])], outflow=[dict(normal=[1.,0.,0.])]))
-    return raw
+    equations = ["continuity", "x-velocity", "y-velocity", "z-velocity", "k", "omega"]
+    schemes = dict.fromkeys(["mom", "k", "omega"], "second-order-upwind")
+    schemes["pressure"] = "second-order"
+    stage = dict(
+        iterations=100,
+        discretization=schemes,
+        monitor=dict(batch_iterations=10, min_span_iterations=50, consecutive=3, window=2, relative_tol=0.001),
+    )
+    return dict(
+        schema_version=2,
+        source=dict(source, kind="step", dimension=3, coord_unit="mm"),
+        confirmed=True,
+        origin="Registered constant-property internal flow",
+        physics=dict(time_mode="steady", solver="pressure-based", turbulence="sst-k-omega",
+                     energy=False, operating_pressure_pa=101325.0),
+        materials=dict(medium=dict(name="medium", density_kg_m3=1.0, viscosity_pa_s=1e-5)),
+        regions=dict(passage="medium"),
+        boundaries=dict(
+            wall=dict(kind="wall", zone="walls"),
+            inflow=dict(kind="velocity-inlet", zone="inflow", velocity_m_s=1.0,
+                        turbulence_intensity=0.05, viscosity_ratio=10.0),
+            outflow=dict(kind="pressure-outlet", zone="outflow",
+                         gauge_pressure=dict(value=0.0, unit="Pa", origin="Specified pressure reference", confirmed=True),
+                         turbulence_intensity=0.05, viscosity_ratio=10.0),
+        ),
+        characteristic_length=dict(value=0.2, unit="m", origin="Reference inlet diameter", confirmed=True),
+        measurements={},
+        solution=dict(
+            initialization="hybrid",
+            coupling="Coupled",
+            pseudo_time_method="off",
+            residual_criteria=dict.fromkeys(equations, 1e-4),
+            stages=[stage],
+        ),
+        mesh=dict(method=FLUENT, profile="internal-steady-rans", max_cells=100000,
+                  min_size_m=.001, max_size_m=.02, layers=4, remaining_wall="wall",
+                  tolerance=.02, first_height_m=.0001, growth=1.2,
+                  selectors=dict(inflow=[dict(normal=[-1.,0.,0.])], outflow=[dict(normal=[1.,0.,0.])])),
+        acceptance=dict(mass_balance_rel_tol=0.001),
+        resources=dict(max_cores=4, max_ram_gb=3., max_wall_seconds=600, min_free_disk_gb=1.),
+    )
 
 
 def geometry():
@@ -45,9 +75,6 @@ class StepRoute(TestCase):
         args = build_parser().parse_args(["mesh-route", "existing"])
         self.assertIsNone(args.config_path)
         self.assertIsNone(args.new_run)
-        args = build_parser().parse_args(["mesh-local-check","--plan","study.json","--plan-sha256","f"*64,
-                                            "--baseline","r1","p1","g1","--refined","r2","p2","g2"])
-        self.assertEqual(args.refined,[Path("r2"),Path("p2"),Path("g2")])
 
     def test_retain_compatible_frozen_method_and_never_drop_ball_controls(self):
         original = deepcopy(self.spec)
@@ -101,7 +128,7 @@ class StepRoute(TestCase):
                 fresh = route_step(path,step,refinements=balls,new_run="refined")
                 self.assertFalse(fresh["mesh_qualified"])
                 child = RunStore(Path(fresh["prepared"]["run_dir"]))
-                self.assertIsNone(child.get_active_grant())
+                self.assertFalse(child.has_activated_grant())
                 self.assertEqual(child.list_transactions(),[])
                 new = child.verify_spec_snapshot_integrity()
                 self.assertEqual(new["spec"],dict(old["spec"],mesh=fresh["recipe"]))

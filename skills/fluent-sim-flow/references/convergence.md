@@ -1,27 +1,24 @@
-# 稳态收敛与守恒判断
+# 怎样判断该停、还需采样，还是已经失败
 
-## 冻结前
+先按阶段读 `omp-fluent check-project <project_dir>`、事务预览或 `solve_monitor(run_dir=r)` 的 `convergence_plan`。逐项报实际检查量、限值来源、单位、窗口与预算。Python 按冻结版本生成和回放，不把记忆卡、其他 Run 的阈值或新默认值抄进当前判据。
 
-1. 确认用户关心的输出、单位、精度、采样位置和计算预算。查 `omp-public/concepts/convergence-and-conservation` 和 `omp-public/concepts/continuity-residual-scaling`。本流程限已支持的稳态压力基单流体工况。
-2. 核对 [Fluent 2024 R2 残差设置](https://ansyshelp.ansys.com/public/Views/Secured/corp/v242/en/flu_ug/flu_ug_sec_solve_monitor.html)。默认全局缩放、无额外归一化、绝对判据。连续性、各动量、湍流和独立组分方程从 $10^{-3}$ 起，能量从 $10^{-6}$ 起。局部缩放稳态各方程从 $10^{-5}$ 起。未缩放或额外归一化须逐方程确认阈值。用户有特殊要求时保留并记录理由，禁止沿用其他算例的极低阈值。
-3. 常规内流可建议质量失衡不超过 0.1%，传热能量失衡不超过 1%。将确认值写入 `acceptance`。检查每个组分的有符号对流收支，零注入项显式确认绝对容差和单位 kg/s。扩散、体源和封闭域需要另行核算。不可用零分母或缺失数据宣告通过。
-4. 新 v2 规格省略 `monitor` 或填 `{}` 即启用联合判断。所有端口监控质量流率。等温单组分关注质量加权静压差，传热关注各出口质量加权温度，混合关注各出口独立组分质量分数。非空 `observables` 会替换默认工程量清单，列全任务所需指标。用户要求面积加权压降、场极值、截面均匀度或泵工作点时，另列可用报告、检查点和离线验证，不能拿其他量代替。
-5. 先向用户展示实际判据、依据、可测性和预算。默认每批请求 10 步，至少观察实际跨度 50 步、每窗至少 2 个样本、连续 3 批通过。预算必须覆盖采样窗口。按算例调整前说明理由。`monitor: null` 仅用于明确要求原生停止的独立任务，不能作为联合收敛证据。
+## 稳态：冻结和可达性
 
-## 求解中
+- 核对 `solution.residual_scaling`、`normalize_residuals`、`residual_criteria` 和阶段 `residual_limits`、`residual_sources`。未缩放或附加归一化要逐方程明确阈值；保留用户更严要求并记录依据。实际回读须覆盖启用方程、缩放、归一化、绝对判据及离散格式。不一致先停，不删方程或放宽验收。
+- v2 稳态阶段省略 `monitor` 或给 `{}` 启用联合判断；非空 `observables` 替换默认工程量，核全端口质量流率、任务目标和另选 `measurements`。质量加权静压差要两个不同流动端口，按 `role` 减 `reference_role`。热流动看出口温度，混合看独立组分；面积加权、极值、均匀度和工作点需对应报告或留存原场，不能以近似量顶替。区域求解改用[冻结的区域指标](physics.md)。
+- `policy=joint` 看 `targets`、`minimum_iterations`、`budget`、`acceptance_possible` 和适用的 `earliest_scheduled_stop`。这是无重置时的可达性，不承诺收敛。`insufficient_monitor_budget` 在冻结前调整预算或说明只做诊断；冻结后不降门槛。v2 仅明确要求原生停止时在规格中将全部稳态阶段 `monitor` 置为 `null`；`native_only` 不证明联合收敛。
 
-- 对照预览和冻结规格核实 `residual_sources`、`residual_limits` 和 `solution.residual_criteria`。核对实际回读的缩放、归一化、绝对判据、方程监控及数值。冲突时停止并说明差异，禁止自行放宽已冻结条件。
-- 常规采用 Hybrid 初始化和二阶迎风。强旋流或复杂网格初段确需一阶预热时预先确认切换方案，最终必须二阶。切换阶段、恢复调整和断点重启后重新收集窗口证据。
-- 按 [官方收敛判断建议](https://ansyshelp.ansys.com/public/Views/Secured/corp/v242/en/flu_ug/flu_ug_sec_solve_conv_stab.html) 联合检查残差趋势、守恒、流量及工程量。比较前后窗均值漂移与当前窗极差，二者都要小于等于绝对容差加相对容差乘以前窗均值绝对值。
-- 查看 `solve_monitor` 的 `solve_job.latest` 或已提交的末批。用 `reasons`、`residual_failures`、`balance_failures`、`stability` 和 `consecutive` 报告当前限制因素、实测值与阈值。达到完整判据后停止。不要固定补算，不得为达标屏蔽方程。研究目标的附加窗口仍须通过。
+## 稳态：解释同窗实测
 
-## 诊断实测曲线
+1. 区分 `diagnosis.source=worker_sample` 的 `solve_job.latest` 与 `last_committed` 的末阶段末批。比对 Job、步号、采样时效、转录和回执；有心跳不代表新样本。重采样只重读同一步，不重复迭代。阶段切换、重启或恢复后重新积累，不拼接旧窗。
+2. 按 `reasons`、`residual_failures`、`balance_failures`、`stability` 报限制项、前后窗漂移、窗内极差、`span_iterations` 和 `consecutive`。研究还要各目标的连续存盘窗口；原生监控能阻止提前停止，不能代替缺失的面场。联合达标即按计划停止；`iteration_limit` 是预算用尽，不是通过。
+3. 核对 `diagnosis.state`、`signals`、`trend_ready` 和 `evidence` 的步号、方程、端口与极值。`residual:` 为相对该方程限值的比值。`stagnation`、`oscillation`、`divergence` 可共现，不能从残差推断物理周期。`false_convergence` 要给同窗守恒或工程量持续失败证据，只有低残差不能判。保留原始尖峰，注明信号首次出现、持续或解除；`unknown` 或趋势不足不推断。处置见[恢复](recovery.md)。
 
-1. 检查来源、作业状态和实际步号。`diagnosis.state` 反映采样决策，`signals` 可同时出现多项。`trend_ready=false` 时残差趋势数据不足。`unknown` 时补查记录。不要用心跳代替新样本。
-2. 按每个 `evidence` 项说明方程或端口、步号范围、均值与极值。`residual:` 数值是残差除以该方程阈值。`stagnation` 核对持续超限与平台，`oscillation` 核对反向次数和幅度，`divergence` 检查连续增长及原始错误。不得据此推断物理周期。原始曲线保留尖峰，显示平滑不能进入诊断。
-3. `false_convergence` 指只看残差会提前停算的风险。列出同一失败项连续次数和实际误差。守恒项可先触发，工程量漂移与极差须等稳定窗口完整。后续若恢复，注明风险解除。只有残差时拒绝判断此项。
-4. 查看 `diagnosis.memory.recommended_ids` 和 `status`，按原 Run 打开相关卡片。按[恢复规则](recovery.md)处理，诊断不改变验收门槛。研究目标不通过或步数耗尽时以最后的实际停止原因为准。
+## 瞬态：分清物理步、内迭代与统计样本
 
-## 停止后
+- v2 按阶段有效 `time_mode` 选择。瞬态在项目规格中设 `monitor: null`，给 `time_step_s`、`num_time_steps`、`max_iter_per_step`，按目标设 `transient_monitor`。核 `batch_steps`、`max_inner_iterations`、`burn_in_time_s`、`required_window_s` 和 `required_samples`；`statistical_early_stop=false`。有 CFL 约束时用实际特征速度和最小单元尺度，超预算不启动。不能靠增大内迭代次数代替时间分辨率。
+- 看 `solve_monitor.transient`、阶段 `batches`、`solve/time_history.jsonl` 与逐批转录摘要。核实物理步号和 `flow_time_s` 连续、步数与步长一致、每步末方程残差和内迭代，列 `unconverged_steps`。`time_steps_completed` 仅指推进完成；另看 `all_steps_converged`、`stats_window`、`pathology` 和适用的 `spectral_stats`。缺步、非有限值或时间矛盾先停，不能把末步或最后一批当全程。
+- 去掉起始过渡后核对样本间隔、有效时长、均值、RMS 和漂移；FFT 需已声明的测量和可解析采样，Strouhal 还需匹配参考尺度。端口方向、库存变化和通量按相同物理时刻与时间格式对账；缺储存项不按稳态填零。
+- 适用内流用 `omp-fluent time-step-study <粗步Run> <中步Run> <细步Run> --require-statistics` 复核同初场、同物理时间和对齐采样，分列 `verdict`、`rms_relative_verdict`、`long_window_verdict` 与阻断项。`--common-stride` 只提时钟方案；实际需加密或延长时按[时间研究](parametric.md)另行冻结。
 
-重载并核对通量与目标量。到达预算上限记 `iteration_limit`，缺少证据记 `UNKNOWN`，遇非有限值按异常处理。调用 `flux_audit(run_dir=..., observed_metrics={})` 对照冻结规格，报告数值收敛、守恒与独立物理验证。机械裁决最多 `EVIDENCE-COMPLETE`，人工独立签发 `Physical PASS`。
+终解按[守恒与验证](validation.md)从落盘证据复核。数值达标、证据完备、物理验证是三个结论。

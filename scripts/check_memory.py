@@ -12,6 +12,35 @@ MEMORY_ROOT = ROOT / "memory"
 PYPROJECT = ROOT / "pyproject.toml"
 
 
+def _bundle_issues(mappings, index):
+    """Hatch force-includes whole directories, even files ignored by the card reader."""
+    from omp_platform.security import resolve_confined_path
+
+    expected = {"README.md", "schema/card-frontmatter.schema.json"}
+    expected.update(item["id"].removeprefix("omp-public/") + ".md" for item in index)
+    prefix = "omp_fluent_mcp/_bundled_memory/"
+    for src, dest in mappings.items():
+        if not src.startswith("memory/") and "_bundled_memory" not in dest:
+            continue
+        if not src.startswith("memory/") or dest != prefix + src.removeprefix("memory/"):
+            yield "pyproject.toml", "Unexpected memory source or destination"
+            continue
+        root = resolve_confined_path(ROOT / src, [MEMORY_ROOT], must_exist=True)
+        for path in root.rglob("*") if root.is_dir() else (root,):
+            resolve_confined_path(path, [MEMORY_ROOT], must_exist=True)
+            if path.is_dir():
+                continue
+            rel = path.relative_to(MEMORY_ROOT).as_posix()
+            if path.name == ".gitkeep" and not path.stat().st_size:
+                continue
+            if rel not in expected or path.stat().st_nlink != 1:
+                yield "memory/" + rel, "Not a unique public card, schema or README"
+            else:
+                expected.remove(rel)
+    for rel in sorted(expected):
+        yield "memory/" + rel, "Missing from public wheel data"
+
+
 def main() -> int:
     from omp_platform.memory import MemoryError, MemoryStore
 
@@ -28,6 +57,7 @@ def main() -> int:
         )
 
     # 2. Verify pyproject.toml force-include excludes memory/candidates
+    force_inc = {}
     if PYPROJECT.is_file():
         data = tomllib.loads(PYPROJECT.read_text(encoding="utf-8"))
         force_inc = (
@@ -64,6 +94,9 @@ def main() -> int:
         store = MemoryStore(MEMORY_ROOT)
         index = store.build_l0_index()
         card_count = len(index)
+        if not violations:
+            for filename, reason in _bundle_issues(force_inc, index):
+                violations.append({"rule": "M5_memory_bundle", "file": filename, "detail": reason})
         for item in index:
             full = store.read_l2(item["id"])
             if full["kind"] == "pitfall":
@@ -80,10 +113,10 @@ def main() -> int:
                                 "detail": f"Invalid regex in {field_name}: {pat!r} ({exc})",
                             }
                         )
-    except MemoryError as exc:
+    except (OSError, ValueError) as exc:
         violations.append(
             {
-                "rule": f"M0_{exc.code}",
+                "rule": f"M0_{exc.code if isinstance(exc, MemoryError) else 'invalid_memory_source'}",
                 "file": "memory/",
                 "detail": str(exc),
             }

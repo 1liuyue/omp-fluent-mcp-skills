@@ -9,8 +9,7 @@ Covers the real solver behaviors that fake-backend unit tests cannot exercise:
 6. Declarative 17-step Fault-Tolerant Meshing `mesh_then_solve` (`06-exhaust-system-ftm` / v2)
 
 Default `--preflight` mode runs zero-license compilation & dry-run governance checks.
-`--prepare <root>` freezes smoke projects and emits out-of-band human grant approval commands
-(never self-approves Permission Grants).
+`--prepare <root>` freezes smoke projects and previews the compiled plans without executing them.
 """
 from __future__ import annotations
 
@@ -71,7 +70,7 @@ def build_smoke_suite(root: Path, *, mode: str) -> dict[str, Any]:
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="Suite B-mini 6-case Fluent 24.2 SP0 regression smoke.")
-    parser.add_argument("--prepare", type=Path, help="Freeze live smoke runs under this directory (emits OOB approval commands).")
+    parser.add_argument("--prepare", type=Path, help="Freeze and preview live smoke runs without executing them.")
     args = parser.parse_args(argv)
     if args.prepare:
         out = build_smoke_suite(args.prepare, mode="prepare")

@@ -90,7 +90,7 @@ class AdaptiveStudy(unittest.TestCase):
             control=RunStore(create(project,plan)['control'])
             self.assertEqual(load(control),preview)
             for p in preview['points'].values():
-                self.assertIsNone(RunStore(control.run_dir.parent/p['run_id']).get_active_grant())
+                self.assertFalse(RunStore(control.run_dir.parent/p['run_id']).has_activated_grant())
 
     def test_observed_front_excludes_failed_and_unstable_points(self):
         goals=dict(cost=Goal(direction='min',upper=5.),flow=Goal(direction='max'))

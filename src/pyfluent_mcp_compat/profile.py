@@ -127,7 +127,7 @@ def generate_profile(
             "official_support": spec.official_support,
             "runtime_compatibility": runtime_compat,
             "api_parity": "verified-offline-surface" if expected_tools_sha != "unavailable" else "unknown",
-            "mcp_parity": "29-flat-pure-tools",
+            "mcp_parity": "28-flat-pure-tools",
         },
         "digests": {
             "expected_tools_sha256": expected_tools_sha,
@@ -289,53 +289,6 @@ _OPERATIONS = {
 }
 
 
-def record_qualification(store: RunStore, lock: Path = DEFAULT_PROFILE) -> None:
-    """Publish only operations exercised by a committed production transaction with intact outputs."""
-    artifacts = {r['role']: r for r in store.list_artifacts() if not r['pruned']}
-    for role in ('final_case', 'final_data', 'reload_receipt', 'qualification'):
-        artifact = artifacts[role]
-        if sha256_file(store.run_dir / artifact['rel_path']) != artifact['sha256']:
-            raise ValueError(f'Qualification evidence changed: {role}')
-    report = json.loads((store.run_dir / artifacts['qualification']['rel_path']).read_bytes())
-    if (report.get('live_solve') is not True or report.get('verdict') != MECHANICAL_MAX_VERDICT.value
-            or report['run_id'] != store.get_run_meta(flush_projections=False)['run_id']
-            or report['profile_sha256'] != sha256_file(lock) or not store.verify_spec_snapshot_integrity()['ok']):
-        raise ValueError('No qualifying live evidence for this host')
-    tx = next((t for t in store.list_transactions() if t['tx_id'] == report['tx_id'] and t['status'] == 'committed'), None)
-    if not tx or not json.loads(tx['readback_json']).get('final_verified'):
-        raise ValueError('Missing verified transaction')
-    request = json.loads(tx['request_json'])
-    host = request['context']['capabilities']
-    if host['profile_sha256'] != report['profile_sha256'] or host['pyfluent_version'] != _detect_pyfluent_version():
-        raise ValueError('Host changed after execution')
-    if any(op['op_type'] == 'regional_setup' for op in request['compiled_ops']):
-        raise ValueError('Regional solves require scoped profile regression')
-    path = lock.with_name('operation-evidence.json')
-    binding = {k: host[k] for k in ('profile_sha256', 'pyfluent_version', 'build_id')}
-    rows = {}
-    if path.is_file():
-        previous = json.loads(path.read_bytes())
-        if all(previous.get(k) == v for k, v in binding.items()):
-            rows = {(r['operation'], r['dimension'], r['mode']): r for r in previous['operations']}
-    for op in request['compiled_ops']:
-        if report.get('operation_only') and op['op_type'] != report['operation_only']:
-            continue
-        key = (op['op_type'], host['dimension'], host['mode'])
-        if key[0] == 'set_relaxation':
-            receipt = json.loads((store.run_dir / artifacts['reload_receipt']['rel_path']).read_bytes())
-            actual = receipt['methods']['adjustment']
-            if (actual['name'] != op['params']['name'] or actual['observed'] != op['params']['value']
-                    or actual['observed'] == actual['before']):
-                raise ValueError('No verified relaxation adjustment')
-        rows[key] = {'operation': key[0], 'dimension': key[1], 'mode': key[2], 'run_id': report['run_id'],
-                     'tx_id': tx['tx_id'], 'tested_utc': report['tested_utc'], 'live_solve': True,
-                     'readback_verified': True, 'qualification_sha256': artifacts['qualification']['sha256']}
-        if key[0] == 'set_relaxation':
-            rows[key]['parameters'] = {actual['name']:actual['observed']}
-            rows[key]['coupling'] = receipt['methods']['coupling']
-    _atomic_write_json(path, {**binding, 'operations': list(rows.values())})
-
-
 def _receipts(lock, check, client):
     if check['verdict'] != MECHANICAL_MAX_VERDICT.value:
         return check['reason'], {}
@@ -373,7 +326,7 @@ def _receipts(lock, check, client):
             for key in ('receipt_sha256', 'physical_sha256')
         )):
             return 'operation_evidence_invalid', {}
-        if op in READBACKS and (row.get('approval_method') not in ('oob-tty', 'oob-hmac-token', 'oob-cli')
+        if op in READBACKS and (row.get('approval_method') not in ('autonomous', 'oob-tty', 'oob-hmac-token', 'oob-cli')
                                 or any(row.get(k) not in ('FAIL', 'UNKNOWN', MECHANICAL_MAX_VERDICT.value)
                                        for k in ('case_verdict', 'flux_verdict'))):
             return 'operation_evidence_invalid', {}
@@ -451,7 +404,8 @@ def capability_matrix(lock: Path, *, dimension: int, mode: str, backend_status: 
     check, probes = _profile_inspection(lock, lock.with_name('expected-tools.json'))
     client = check['pyfluent_version']
     reason = check['operation_evidence']['reason']
-    if check['verdict'] == MECHANICAL_MAX_VERDICT.value and reason not in ('host_unavailable_or_changed', 'build_or_client_unknown'):
+    # A first qualification can start without evidence, not on unreadable or foreign evidence.
+    if check['verdict'] == MECHANICAL_MAX_VERDICT.value and reason in ('binding_matched', 'operation_evidence_missing'):
         reason = 'sp0_revalidation_required'
     rows = []
     operations = dict(_OPERATIONS)
@@ -468,15 +422,18 @@ def capability_matrix(lock: Path, *, dimension: int, mode: str, backend_status: 
             state = "unavailable"
         if operation == 'set_relaxation' and verified:
             values = {'parameters':row.get('parameters', {}), 'coupling':row.get('coupling')}
+        elif isinstance(values, list):
+            values = values.copy()  # Declaration lists belong to the registry, not the returned probe.
         rows.append({"operation": operation, "path": path, "values": values, "readback": readback,
                      "state": state, "available": verified, "evidence": row.get("run_id") if verified else None,
                      "last_tested_utc": row.get("tested_utc") if verified else None,
                      "last_tested_version": client if verified else None})
+        if verified:
+            rows[-1].update({key: row[key] for key in ('tx_id', 'receipt_sha256', 'qualification_sha256') if key in row})
         if include_capabilities and operation in FAR_FIELD_READBACKS and row:
             rows[-1]["readback_recheck_required"] = row.get("readback_contract") != FAR_FIELD_CONTRACT
         if include_capabilities and operation in READBACKS and verified:
             rows[-1].update(case_verdict=row.get('case_verdict'), flux_verdict=row.get('flux_verdict'),
-                            tx_id=row.get('tx_id'), receipt_sha256=row.get('receipt_sha256'),
                             dimension=dimension, mode=mode)
     return {"profile_sha256": check.get('profile_sha256'), "profile_status": reason,
             "build_id": check['build_id'], "product_version": check.get('product_version', '24.2.0'),

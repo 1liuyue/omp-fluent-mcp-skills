@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+from copy import deepcopy
 from pathlib import Path
 from typing import Any
 
@@ -47,8 +48,10 @@ def prepare_spec_snapshot(
     raw_spec = json.loads(source.decode("utf-8"), object_pairs_hook=_unique_fields)
     if not isinstance(raw_spec, dict) or not raw_spec:
         raise ValueError("project.json must contain a non-empty JSON object")
-    if mesh_derivation and scan_non_finite(mesh_derivation):
-        raise ValueError('mesh_derivation contains non-finite values')
+    if mesh_derivation:
+        mesh_derivation = deepcopy(mesh_derivation)
+        if scan_non_finite(mesh_derivation):
+            raise ValueError('mesh_derivation contains non-finite values')
     if mesh_derivation and 'route_source' in mesh_derivation:
         origin = mesh_derivation['route_source']
         if (origin['spec_sha256'] != hashlib.sha256(source).hexdigest()
@@ -71,6 +74,7 @@ def prepare_spec_snapshot(
         raw_spec = dict(raw_spec,mesh=mesh_derivation['mesh'])
     if study_point:
         from ..studies.study import apply_point
+        study_point = deepcopy(study_point)
         if mesh_derivation or hashlib.sha256(source).hexdigest() != study_point['baseline']:
             raise ValueError('study_baseline_changed')
         raw_spec = apply_point(raw_spec, study_point)
@@ -214,7 +218,7 @@ def reconcile_post_solve(
 ) -> dict[str, Any]:
     """Reconcile post-solve conservation and wall metrics against frozen spec tolerances."""
     spec_ir = CaseSpecIR.from_raw(spec)
-    if spec_ir.extras.get('schema_version') == 3:
+    if spec_ir.schema_version == 3:
         return dict(overall_verdict=Verdict.UNKNOWN.value, reason='regional_spec_only', matrix=[])
     is_thermal = spec_ir.regime.energy
     is_turbulent = spec_ir.regime.turbulent

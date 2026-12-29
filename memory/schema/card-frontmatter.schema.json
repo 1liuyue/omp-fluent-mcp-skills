@@ -2,12 +2,37 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "title": "OMP Fluent Memory Card Frontmatter",
   "type": "object",
-  "required": ["id", "kind", "title", "stage", "tags", "summary", "applies_to"],
-  "properties": {
-    "id": {
+  "$defs": {
+    "card_id": {
       "type": "string",
-      "pattern": "^(omp-public|user|project/[a-z0-9][a-z0-9_-]{1,62}|candidate)/[A-Za-z0-9/_-]+$"
+      "pattern": "^(omp-public|user|project/[a-z0-9][a-z0-9_-]{1,62}|candidate)(/[A-Za-z0-9_-]+)+$"
     },
+    "version": {
+      "oneOf": [
+        { "type": "integer", "minimum": 1 },
+        { "type": "string", "pattern": "\\S" }
+      ]
+    },
+    "rationale": { "type": "string", "pattern": "\\S" }
+  },
+  "required": ["id", "kind", "title", "stage", "tags", "summary", "applies_to"],
+  "dependentSchemas": {
+    "base_version": {
+      "required": ["overrides", "rationale"],
+      "properties": { "overrides": { "$ref": "#/$defs/card_id" } }
+    },
+    "rationale": { "properties": { "overrides": { "type": ["string", "null"] } } }
+  },
+  "if": {
+    "required": ["version", "overrides"],
+    "properties": { "overrides": { "type": "string" } }
+  },
+  "then": { "required": ["base_version", "rationale"] },
+  "properties": {
+    "id": { "$ref": "#/$defs/card_id" },
+    "version": { "$ref": "#/$defs/version" },
+    "base_version": { "$ref": "#/$defs/version" },
+    "rationale": { "$ref": "#/$defs/rationale" },
     "kind": {
       "type": "string",
       "enum": ["concept", "preset", "selector", "heuristic", "recipe", "contract", "pitfall", "candidate"]
@@ -29,7 +54,22 @@
       "items": { "type": "string" },
       "minItems": 1
     },
-    "overrides": { "type": "string" },
+    "overrides": {
+      "oneOf": [
+        { "type": "null" },
+        { "$ref": "#/$defs/card_id" },
+        {
+          "type": "object",
+          "required": ["target", "base_version", "rationale"],
+          "additionalProperties": false,
+          "properties": {
+            "target": { "$ref": "#/$defs/card_id" },
+            "base_version": { "$ref": "#/$defs/version" },
+            "rationale": { "$ref": "#/$defs/rationale" }
+          }
+        }
+      ]
+    },
     "aliases": { "type": "array", "items": { "type": "string", "minLength": 1 }, "uniqueItems": true },
     "medium": { "enum": ["gas", "liquid"] },
     "flow_domain": { "enum": ["internal", "external"] },

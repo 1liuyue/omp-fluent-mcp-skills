@@ -2,9 +2,7 @@
 
 [首页](../../README.md) · [安装指南](../getting-started/README.md) · [使用指南](../usage/README.md) · [通用 Prompt 库](../prompts/README.md) · [记忆库](../../memory/README.md) · [Demo 演示](../../demo/README.md)
 
-在 OMP Fluent 中，**Skill（技能）**是写给 AI 助手的“资深 CFD 工程师操作规程”。它把什么时候该调用哪个 MCP 工具、哪些物理与统计红线绝对不能踩、遇到异常怎么停机保护现场，全部封装成了标准作业流程。
-
-用户不需要记代码——**你只需在提问时自然描述任务（或顺手点名某个 Skill 名称）**，支持 MCP Skills 的客户端就会自动加载对应规程。
+用自然语言说明要解决的问题、可用资料和停止点。Skill 提供操作规程，Agent 作工程判断，Memory 提供有适用范围的建议。权限、预算、来源、数值评价和证据发布由 Python 强制执行；加载技能不授予权限。
 
 ---
 
@@ -21,23 +19,17 @@
 
 ## 四个 Skill 如何分工协作？
 
-```mermaid
-flowchart LR
-    L["许可异常？<br/>ansys-license-recovery"] -. "PROBE_PASS 恢复" .-> F
-    F["完整仿真编排<br/>fluent-sim-flow<br/>(L0–L5 全流程)"] --> P["论文级出图与质检<br/>journal-figure"]
-    O["零许可离线复核<br/>fluent-data-offline<br/>(只读审计第三方文件)"] --> P
-```
+按**最终交付物**选主入口，独立的附加任务才选辅助技能。例如先核查原始监测再出投稿图，以 `journal-figure` 为主、`fluent-data-offline` 为辅。只复核旧结论，就算提到网格或报告，也不进入实算流程。与 CFD 无关的请求无需加载这四个技能。
 
-- **只读不启动 Fluent**：只要你想看已有 `.cas.h5`/`.dat.h5` 或复算第三方结论，直接走 `fluent-data-offline`。
-- **要跑新算例或续算**：走 `fluent-sim-flow`，它会自动按 L0→L5 分层推进并在需要时联动 `journal-figure`。
-- **已经算完了只想出投稿图**：直接点名 `journal-figure`，绝不误触发重算。
-- **Fluent 连不上或签不出许可**：先走 `ansys-license-recovery`，拿到 `PROBE_PASS` 后再回到主流程。
+- `cfd-planner` 只读，交冻结建议，不写项目或 Run。实际冻结、任务控制和发布由 `cfd-runner` 与受控应用承担。用户要求执行时直接按范围推进，不预开会话、不等待常规批准。
+- `cfd-reviewer` 独立只读，按原始依据复核，不代签。单纯巡检、快速出图由主会话处理。跨项目资料须由用户明确指定。
+- 仅本机功能签出故障或相应许可诊断才走许可入口。SP0 锁漂移、DLL 异常不是修许可的依据。必要的 `mesh-check`、`reopen-check`、`doctor --check-license` 会启动 Fluent、消耗许可，不能用于零许可要求。
 
 ---
 
 ## 如何在日常对话中调用 Skill？
 
-1. **自动触发（推荐）**：只要你的 AI 客户端已按[安装指南 · 接入 AI 客户端](../getting-started/02-connect-ai-client.md)接入 `omp-fluent`，日常直接用自然语言说明任务即可，AI 会按技能清单（`.agents/skills.json`）自动匹配。
+1. **按需发现**：按[安装指南](../getting-started/02-connect-ai-client.md)连接 `omp-fluent`。支持 Skills 的客户端可发现四个入口，再按任务加载引用；是否自动选用取决于客户端。普通客户端仍可调用相同的 28 个工具并读取公开资源。仓库以 `skills/` 为正文来源，`.agents/skills.json` 只做索引。
 2. **显式点名（更稳妥）**：在提问开头加一句即可锁定目标技能，例如：
    - *“请使用 `fluent-sim-flow` 帮我规划这次弯管压降仿真……”*
    - *“请使用 `fluent-data-offline` 只读复核这组第三方 Case/Data……”*
@@ -52,7 +44,7 @@ flowchart LR
 
 仓库在 `.omp/skills/` 下另设 2 个内部维护技能，不向普通用户日常任务暴露：
 
-- [`verify-pyfluent-compat`](../../.omp/skills/verify-pyfluent-compat/SKILL.md)：校验 29 工具 MCP 表面四方一致、L0–L5 纯注解隔离与 Fluent 24.2 SP0 Profile 锁定。
-- [`verify-recovery-safety`](../../.omp/skills/verify-recovery-safety/SKILL.md)：形式化复核恢复状态机（`RecoveryStateMachine`）的 5 类硬边界停机、单变量约束与预算上限。
+- [`verify-pyfluent-compat`](../../.omp/skills/verify-pyfluent-compat/SKILL.md)：校验 28 工具 MCP 表面四方一致、L0–L5 纯注解隔离与 Fluent 24.2 SP0 Profile 锁定。
+- [`verify-recovery-safety`](../../.omp/skills/verify-recovery-safety/SKILL.md)：离线回归恢复状态机的硬边界、单变量、预算和经验提取。
 
 </details>

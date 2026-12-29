@@ -1,7 +1,6 @@
 """Wave 3 tests: multistage steady->transient, shared expressions/sinusoidal BCs, transient runner, FFT/Strouhal, and conservation audit."""
 from __future__ import annotations
 
-from contextlib import contextmanager
 import json
 import math
 from pathlib import Path
@@ -27,7 +26,7 @@ from pyfluent_mcp_compat.backends.shared_expressions import (
     apply_scalar_or_expression,
 )
 from pyfluent_mcp_compat.backends.steady import apply_restart_transitions, apply_stage
-from pyfluent_mcp_compat.backends.transient_runner import run_transient_stage
+from tests.test_b5_stages import RecordingControl, run_transient_stage
 from pyfluent_mcp_compat.server import OmpMcpServer
 
 
@@ -292,35 +291,54 @@ class TestWave3MultistageTransient(unittest.TestCase):
         spec, _ = normalize_project(raw_cd)
         self.assertEqual(spec["source"]["allowed_transitions"], ["steady_to_transient", "bc_expression_update"])
 
-    def test_regional_stage_still_forbids_stage_level_transient(self) -> None:
+    def test_regional_stage_steady_vs_explicit_transient_validation(self) -> None:
         self.assertIs(NamedExpression, RegionalNamedExpression)
+        base = {
+            "schema_version": 3,
+            "execution": "regional_solve",
+            "source": {
+                "kind": "mesh",
+                "rel_path": "inputs/mesh/box.msh.h5",
+                "sha256": "a" * 64,
+                "dimension": 2,
+                "coord_unit": "m",
+                "planar_depth": {"value": 1.0, "unit": "m", "origin": "t", "confirmed": True},
+            },
+            "physics": {"time_mode": "steady", "solver": "pressure-based", "turbulence": "laminar", "energy": True, "operating_pressure_pa": 101325.0},
+            "materials": {"air": {"kind": "fluid", "name": "air", "density_kg_m3": 1.2, "viscosity_pa_s": 1.8e-5, "specific_heat_j_kg_k": 1006.0, "thermal_conductivity_w_m_k": 0.025}},
+            "regions": {"fluid": {"kind": "fluid", "zone": "fluid", "material": "air"}},
+            "boundaries": {"w": {"kind": "wall", "zone": "w", "region": "fluid", "heat_flux_w_m2": 0.0}},
+            "closed_sections": [
+                {"name": "cx", "axis": 0, "origin_m": [0.5, 0.5]},
+                {"name": "cy", "axis": 1, "origin_m": [0.5, 0.5]},
+            ],
+            "metrics": {
+                "t_avg": {"scope": "region", "role": "fluid", "field": "temperature_k", "reduction": "volume_average", "absolute_tol": 1e-3, "relative_tol": 1e-3}
+            },
+            "solution": {
+                "initialization": "hybrid",
+                "stages": [{"time_step_s": 0.01, "num_time_steps": 5, "max_iter_per_step": 5, "monitor": None}],
+            },
+            "characteristic_length": {"value": 1.0, "unit": "m", "origin": "t", "confirmed": True},
+            "acceptance": {"energy_balance_abs_tol_w": 1.0, "closed_section_abs_tol_kg_s": 1e-5},
+            "resources": {"max_cores": 2, "max_ram_gb": 4.0},
+            "confirmed": True,
+            "origin": "test",
+        }
+        # Steady stage (no time_mode="transient") still forbids transient fields
         with self.assertRaisesRegex(ValueError, "regional steady stage forbids transient"):
-            RegionalSpec.model_validate(
-                {
-                    "schema_version": 3,
-                    "source": {
-                        "kind": "mesh",
-                        "rel_path": "inputs/mesh/box.msh.h5",
-                        "sha256": "a" * 64,
-                        "dimension": 2,
-                        "coord_unit": "m",
-                        "planar_depth": {"value": 1.0, "unit": "m", "origin": "t", "confirmed": True},
-                    },
-                    "physics": {"time_mode": "steady", "solver": "pressure-based", "turbulence": "laminar", "energy": True, "operating_pressure_pa": 101325.0},
-                    "materials": {"air": {"kind": "fluid", "name": "air", "density_kg_m3": 1.2, "viscosity_pa_s": 1.8e-5, "specific_heat_j_kg_k": 1006.0, "thermal_conductivity_w_m_k": 0.025}},
-                    "regions": {"fluid": {"kind": "fluid", "zone": "fluid", "material": "air"}},
-                    "boundaries": {"w": {"kind": "wall", "zone": "w", "region": "fluid", "heat_flux_w_m2": 0.0}},
-                    "solution": {
-                        "initialization": "hybrid",
-                        "stages": [{"time_mode": "transient", "time_step_s": 0.01, "num_time_steps": 5, "max_iter_per_step": 5, "monitor": None}],
-                    },
-                    "characteristic_length": {"value": 1.0, "unit": "m", "origin": "t", "confirmed": True},
-                    "acceptance": {"energy_balance_abs_tol_w": 1.0},
-                    "resources": {"max_cores": 2, "max_ram_gb": 4.0},
-                    "confirmed": True,
-                    "origin": "test",
-                }
-            )
+            RegionalSpec.model_validate(base).normalize()
+
+        # Explicit stage-level steady-to-transient handoff in v3 now validates cleanly
+        import copy as _copy
+        multi = _copy.deepcopy(base)
+        multi["solution"]["stages"] = [
+            {"iterations": 50},
+            {"time_mode": "transient", "time_step_s": 0.01, "num_time_steps": 5, "max_iter_per_step": 5, "monitor": None},
+        ]
+        norm = RegionalSpec.model_validate(multi).normalize()
+        self.assertEqual(norm["solution"]["stages"][1]["time_mode"], "transient")
+        self.assertNotIn("monitor", norm["solution"]["stages"][1])
 
     # W3-2: Shared NamedExpression, ExpressionRef, SinusoidalLaw, and Backend Adapter
     def test_expression_validation_blocks_injection_and_undeclared_names(self) -> None:
@@ -353,32 +371,33 @@ class TestWave3MultistageTransient(unittest.TestCase):
         session.settings.solution.monitor = SimpleNamespace(residual=SimpleNamespace(equations={"energy": energy}))
         settings = {"physics": {"time_mode": "steady"}, "residual_criteria": {"energy": 1e-6}}
         params = {"time_mode": "transient", "equations": {}, "discretization": {}}
-        apply_stage(session, params, settings=settings)
+        apply_stage(session, params, settings=settings, guard=RecordingControl())
         self.assertIs(energy.monitor.get_state(), True)
         self.assertIs(energy.check_convergence.get_state(), True)
         self.assertEqual(energy.absolute_criteria.get_state(), 1e-6)
         energy.absolute_criteria.set_state(1e-3)
-        apply_stage(session, params, settings=settings)
+        apply_stage(session, params, settings=settings, guard=RecordingControl())
         self.assertEqual(energy.absolute_criteria.get_state(), 1e-3)
 
     def test_shared_expression_and_stage_transition_adapters(self) -> None:
         session = _FakeSession(time_state="steady", p_out=-26648.475)
         observed: dict[str, Any] = {}
+        guard = RecordingControl()
         apply_named_expressions(
             session,
             {"p_out_sin": {"definition": "(-26648.475 + 12159.0*sin(2*pi*2200.0[Hz]*t))[Pa]"}},
-            write=True,
+            guard=guard,
             observed=observed,
         )
         self.assertTrue(observed["named_expression.p_out_sin"].startswith("(-26648.475"))
         apply_named_expressions(
             session,
             {"p_out_sin": {"definition": "(-26648.475 + 12159.0*sin(2*pi*2200.0[Hz]*t))[Pa]"}},
-            write=False,
+            guard=None,
         )
         node = session.settings.setup.boundary_conditions.pressure_outlet["pressure_outlet"].momentum.gauge_pressure.value
-        self.assertEqual(apply_scalar_or_expression(node, "p_out_sin", write=True, key="p_out"), "p_out_sin")
-        self.assertEqual(apply_scalar_or_expression(node, "p_out_sin", write=False, key="p_out"), "p_out_sin")
+        self.assertEqual(apply_scalar_or_expression(node, "p_out_sin", guard=guard, key="p_out"), "p_out_sin")
+        self.assertEqual(apply_scalar_or_expression(node, "p_out_sin", guard=None, key="p_out"), "p_out_sin")
 
         session2 = _FakeSession(time_state="steady", p_out=-26648.475)
         settings = {
@@ -403,6 +422,7 @@ class TestWave3MultistageTransient(unittest.TestCase):
             },
             settings=settings,
             methods=methods,
+            guard=guard,
         )
         self.assertEqual(session2.settings.setup.general.solver.time.get_state(), "unsteady-2nd-order")
         self.assertEqual(settings["physics"]["time_mode"], "transient")
@@ -424,7 +444,7 @@ class TestWave3MultistageTransient(unittest.TestCase):
             },
         }
         rt_methods: dict[str, Any] = {}
-        trs = apply_restart_transitions(session3, restart_settings, rt_methods)
+        trs = apply_restart_transitions(session3, restart_settings, rt_methods, guard=guard)
         self.assertEqual(len(trs), 2)
         self.assertEqual(session3.settings.setup.general.solver.time.get_state(), "unsteady-2nd-order")
         self.assertEqual(
@@ -519,39 +539,66 @@ class TestWave3MultistageTransient(unittest.TestCase):
                     checkpoints.append(label)
                     return f"ckpt-{label}"
 
-            class _FakeGuard:
+            class _FakeGuard(RecordingControl):
                 tx_id = "tx-w3"
-                journal = None
-
-                def __init__(self, s: RunStore) -> None:
-                    self.store = s
-                    self.published: list[dict[str, Any]] = []
-
-                def __call__(self) -> None:
-                    return None
-
-                def publish(self, row: dict[str, Any]) -> None:
-                    self.published.append(row)
-
-            def _fake_meas(sess: Any, cfg: Any) -> dict[str, Any]:
-                t = sess._flow_time
-                return {"lift_coeff": {"value": 0.25 * math.sin(2.0 * math.pi * 5.0 * t)}}
+                segmented = False
 
             report_events = []
 
-            @contextmanager
-            def _reports(sess, cfg):
-                report_events.append(("start", len(checkpoints)))
-                try:
-                    yield lambda: {"inlet": {"mass_flow_kg_s": 0.5}, "outlet": {"mass_flow_kg_s": -0.5}}
-                finally:
-                    report_events.append(("stop", len(checkpoints)))
+            class Objects(dict):
+                def get_object_names(self):
+                    return list(self)
 
-            guard = _FakeGuard(store)
+                def create(self, name):
+                    if not self:
+                        report_events.append(("start", len(checkpoints)))
+                    self[name] = SimpleNamespace(report_type=_FakeValueNode(None), surface_names=_FakeValueNode([]))
+                    return self[name]
+
+                def __delitem__(self, key):
+                    super().__delitem__(key)
+                    if not self:
+                        report_events.append(("stop", len(checkpoints)))
+
+            # Supply native SDK nodes, not a replacement verifier or a prepared sample.
+            node, val = SimpleNamespace, _FakeValueNode
+            setup, sol = session.settings.setup, session.settings.solution
+            setup.general.solver.type = val("pressure-based")
+            setup.general.operating_conditions = node(operating_pressure=val(101325.))
+            setup.models = node(viscous=node(model=val("laminar")), energy=node(enabled=val(False)),
+                                species=node(model=node(option=val("off"))))
+            setup.reference_values = node(length=val(.1), velocity=val(1.))
+            setup.cell_zone_conditions = node(fluid=Objects(core=node(general=node(material=val("gas")))), solid=Objects())
+            setup.materials = node(fluid=Objects(gas=node(density=node(option=val("constant"), value=val(1.)),
+                                                         viscosity=node(option=val("constant"), value=val(.001)))))
+            setup.boundary_conditions.pressure_inlet = Objects(inlet=node(momentum=node(gauge_total_pressure=node(value=val(2.)))))
+            setup.boundary_conditions.pressure_outlet = Objects(outlet=node(momentum=node(gauge_pressure=node(value=val(0.)))))
+            setup.boundary_conditions.wall = Objects(body=node(momentum=node(shear_condition=val("No Slip"))))
+            session.fields = node(reduction=node(volume_integral=lambda **kw: 1.))
+            sol.monitor = node(residual=node(equations=val({})))
+            sol.methods.p_v_coupling = node(is_active=lambda: False)
+            sol.controls.under_relaxation = node(is_active=lambda: True, get_state=lambda: {"mom": .7})
+            sol.controls.relaxation_factor = sol.controls.p_v_controls = sol.controls.pseudo_time_explicit_relaxation_factor = node(is_active=lambda: False)
+            lift = node(zones=val(["body"]), scaled=val(True), force_vector=val([0., 1., 0.]))
+            surface = Objects()
+
+            def compute(report_defs):
+                if report_defs == ["lift_coeff"]:
+                    return [{"lift_coeff": [.25 * math.sin(math.tau * 5. * session._flow_time), 0]}]
+                flux = {"inlet": .5, "outlet": -.5}
+                return [{name: [flux[surface[name].surface_names.get_state()[0]]]} for name in report_defs]
+
+            guard = _FakeGuard()
             settings = {
-                "physics": {"time_mode": "transient", "energy": False},
+                "physics": dict(solver="pressure-based", time_mode="transient", energy=False,
+                                operating_pressure_pa=101325., turbulence="laminar"),
+                "material": dict(name="gas", density_kg_m3=1., viscosity_pa_s=.001),
+                "regions": ["core"],
+                "conditions": dict(inlet=dict(kind="pressure-inlet", total_pressure_pa=2.),
+                                   outlet=dict(kind="pressure-outlet", gauge_pressure_pa=0.), body=dict(kind="wall")),
                 "reference_values": {"length_m": 0.1, "velocity_m_s": 1.0},
-                "measurements": {"lift_coeff": {"kind": "force", "quantity": "lift_coefficient"}},
+                "measurements": {"lift_coeff": dict(kind="force", quantity="lift_coefficient",
+                                                    zones=["body"], force_vector=[0., 1., 0.])},
             }
             params = {
                 "time_step_s": 0.01,
@@ -571,21 +618,11 @@ class TestWave3MultistageTransient(unittest.TestCase):
                     "fft_measurement": "lift_coeff",
                 },
             }
-            with (
-                patch(
-                    "pyfluent_mcp_compat.backends.transient_runner.surface_reports",
-                    _reports,
-                ),
-                patch(
-                    "pyfluent_mcp_compat.backends.transient_runner.evaluate_measurements",
-                    _fake_meas,
-                ),
-                patch(
-                    "pyfluent_mcp_compat.backends.transient_runner.verify_settings",
-                    lambda *a, **kw: None,
-                ),
-            ):
-                res = run_transient_stage(_FakeBackend(), session, params, settings, 0, guard, {}, [], run_dir=run_dir, final=True)
+            reports = node(lift=Objects(lift_coeff=lift), surface=surface, compute=compute)
+            with patch.object(sol, "report_definitions", reports, create=True):
+                methods = {}
+                res = run_transient_stage(_FakeBackend(), session, params, settings, 0, guard, methods, [], run_dir=run_dir, final=True)
+                self.assertEqual(methods["settings_audit"][-1]["observed_setup"]["force_reports"]["lift_coeff"]["zones"], ["body"])
 
                 self.assertEqual([c["time_step_count"] for c in session.dual_time_calls], [5] * 8)
                 self.assertEqual(len(checkpoints), 3)

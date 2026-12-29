@@ -28,6 +28,7 @@ from omp_platform.post.connectivity import zone_ranges
 from omp_platform.verdicts import Verdict
 from pyfluent_mcp_compat.backends.regional import _topology
 from pyfluent_mcp_compat.server import OmpMcpServer
+from tests.test_b5_stages import RecordingControl
 
 
 def quantity(value, unit):
@@ -198,7 +199,7 @@ class RegionalSetup(unittest.TestCase):
             'faces': {},
             'interfaces': {},
         }
-        obs_w = _settings(sess, settings, 3, None, write=True)
+        obs_w = _settings(sess, settings, 3, RecordingControl(), write=True)
         self.assertEqual(obs_w['materials.core.thermal_conductivity_w_m_k.option'], 'piecewise-linear')
         self.assertEqual(obs_w['materials.core.thermal_conductivity_w_m_k'], [[250.0, 10.0], [400.0, 20.0]])
         obs_r = _settings(sess, settings, 3, None, write=False)
@@ -385,17 +386,18 @@ class RegionalSetup(unittest.TestCase):
                         interface_bindings={'bond': {'zone': 'src', 'shadow_zone': 'src_s'}},
                         metrics={}, sources={'s1': {'region': 'r', 'power_density_w_m3': 100}},
                         interface_walls={'bond': {'a': 'wall_a', 'b': 'wall_b'}})
-        with regional_reports(session, contract) as sample:
+        guard = RecordingControl()
+        with regional_reports(session, contract, guard=guard) as sample:
             out = sample()
         self.assertEqual(out['interfaces']['bond'], {'a': -3., 'b': -3.})
         for missing, error in [(None, 'missing_without_sources'), ([], 'missing_regional_report'),
                                ([None], 'missing_regional_report'), ([float('nan')], 'nan_or_inf')]:
             reports.bare = missing
-            with self.subTest(missing=missing), regional_reports(session, contract) as sample:
+            with self.subTest(missing=missing), regional_reports(session, contract, guard=guard) as sample:
                 with self.assertRaisesRegex(ValueError, error):
                     sample()
         reports.bare = None
-        with regional_reports(session, dict(contract, sources={})) as sample:
+        with regional_reports(session, dict(contract, sources={}), guard=guard) as sample:
             self.assertEqual(sample()['interfaces']['bond'], {'a': 4., 'b': 4.})
 
     def test_wrong_owner_or_asymmetric_shadow_is_not_a_contact(self):
@@ -821,9 +823,9 @@ class RegionalProject(unittest.TestCase):
         self.assertNotEqual(first, second)
         self.assertEqual((first / 'input/spec-snapshot.json').read_bytes(), snapshot)
         for run in (first, second):
-            with self.assertRaisesRegex(ValueError, 'Pending independent'):
+            with self.assertRaisesRegex(ValueError, 'operation_not_verified'):
                 submit_live_run(run)
-            self.assertIsNone(RunStore(run).get_active_grant())
+            self.assertFalse(RunStore(run).has_activated_grant())
             self.assertIsNone(RunStore(run).get_kv('solve_job'))
 
     def test_opt_in_preview_never_unlocks_fake_execution_or_acceptance(self):
@@ -840,7 +842,7 @@ class RegionalProject(unittest.TestCase):
         plan = self.server.call_tool('cfd_transaction', dict(req, dry_run=True))
         self.assertEqual(plan['status'], 'preview', plan)
         result = self.server.call_tool('cfd_transaction', dict(req, preview_sha256=plan['preview_sha256'], idempotency_key='attempt'))
-        self.assertEqual(result['error_code'], 'permission_denied')
+        self.assertEqual(result['error_code'], 'live_solver_required')
         self.assertEqual(self.server.call_tool('solve_control', dict(args, action='submit'))['error_code'], 'unsupported_route')
         self.assertEqual(RunStore(self.run).list_transactions(), [])
         self.assertEqual(self.server.call_tool('flux_audit', dict(args, observed_metrics={}))['overall_verdict'], 'UNKNOWN')

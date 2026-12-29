@@ -5,9 +5,9 @@ import hashlib
 import math
 
 from .measurements import configure_measurements
-from .shared_boundaries import choice_node as _choice, same_value as _same, setting_node as _setting
+from .shared_boundaries import choice_node as _choice, same_value as _same, setting_node as _setting, write_guard
 from .shared_expressions import apply_named_expressions
-from .shared_physics import _ensure_species_mixture, _flow_boundaries, _flow_models, energy_options
+from .shared_physics import _ensure_species_mixture, _flow_boundaries, _flow_models, _fluent_time_value, energy_options
 
 
 _PROPERTIES = {'density_kg_m3': 'density', 'viscosity_pa_s': 'viscosity',
@@ -26,48 +26,49 @@ def _zone_settings(settings):
                 faces=settings['conditions'], interfaces={})
 
 
-def _space(session, settings, dimension, write, observed):
+def _space(session, settings, dimension, guard, observed):
     setup = session.settings.setup
     if dimension != 2:
         return
     mode = settings['physics'].get('two_dim_space') or 'planar'
     space = 'two_dim_space' if 'material' in settings else 'space'
-    observed[space] = _choice(setup.general.solver.two_dim_space, mode, write and mode == 'axisymmetric', space)
+    observed[space] = _choice(setup.general.solver.two_dim_space, mode, guard if mode == 'axisymmetric' else None, space)
     if mode == 'planar':
         planar = settings.get('planar')
         key = 'reference_depth_m' if planar else 'depth'
         depth = planar['reference_depth_m'] if planar else 1.
-        observed[key] = _setting(setup.reference_values.depth, depth, write and not planar, key)
+        observed[key] = _setting(setup.reference_values.depth, depth, None if planar else guard, key)
 
 
-def _mixture(session, physics, mat, write, observe):
+def _mixture(session, physics, mat, guard, observe, prefix=''):
     setup = session.settings.setup
     name, species = mat['name'], mat['species']
     reacting = physics.get('reactions') in ('eddy-dissipation', 'finite-rate-eddy-dissipation')
-    if write and not reacting:
-        _ensure_species_mixture(session, setup, name, species, energy_enabled=bool(physics['energy']))
+    if guard is not None and not reacting:
+        _ensure_species_mixture(session, setup, name, species, energy_enabled=bool(physics['energy']), guard=guard)
     fluid = setup.materials.mixture[name]
-    observe(fluid.density.option, mat['density_law'], 'density_law')
+    observe(fluid.density.option, mat['density_law'], prefix + 'density_law')
     if mat.get('diffusivity_m2_s') is not None:
-        observe(fluid.mass_diffusivity.option, 'constant-dilute-appx', 'diffusivity.option')
-        observe(fluid.mass_diffusivity.value, mat['diffusivity_m2_s'], 'diffusivity_m2_s')
+        observe(fluid.mass_diffusivity.option, 'constant-dilute-appx', prefix + 'diffusivity.option')
+        observe(fluid.mass_diffusivity.value, mat['diffusivity_m2_s'], prefix + 'diffusivity_m2_s')
     if 'turbulent_schmidt' in physics:
         # SP0's Settings turbulent_schmidt selector is a UDF name, not the coefficient.
         _same('Schmidt UDF', 'none', session.rp_vars('udf/viscous/schmidt-fcn').strip('"'))
         value = physics['turbulent_schmidt']
-        if write:
+        if guard is not None:
+            guard()
             session.rp_vars('species/sct', value)
         _same('species/sct', value, session.rp_vars('species/sct'))
     return fluid
 
 
-def _sutherland(fluid, mat, observe):
+def _sutherland(fluid, mat, observe, prefix=''):
     suth = mat.get('sutherland') or {}
-    observe(fluid.viscosity.option, 'sutherland', 'viscosity_law')
-    observe(fluid.viscosity.sutherland.option, suth.get('option', 'three-coefficient-method'), 'sutherland.option')
-    observe(fluid.viscosity.sutherland.reference_viscosity, suth['reference_viscosity_pa_s'], 'sutherland.reference_viscosity')
-    observe(fluid.viscosity.sutherland.reference_temperature, suth['reference_temperature_k'], 'sutherland.reference_temperature')
-    observe(fluid.viscosity.sutherland.effective_temperature, suth['effective_temperature_k'], 'sutherland.effective_temperature')
+    observe(fluid.viscosity.option, 'sutherland', prefix + 'viscosity_law')
+    observe(fluid.viscosity.sutherland.option, suth.get('option', 'three-coefficient-method'), prefix + 'sutherland.option')
+    observe(fluid.viscosity.sutherland.reference_viscosity, suth['reference_viscosity_pa_s'], prefix + 'sutherland.reference_viscosity')
+    observe(fluid.viscosity.sutherland.reference_temperature, suth['reference_temperature_k'], prefix + 'sutherland.reference_temperature')
+    observe(fluid.viscosity.sutherland.effective_temperature, suth['effective_temperature_k'], prefix + 'sutherland.effective_temperature')
 
 
 def _verify_cells(setup, settings):
@@ -76,25 +77,26 @@ def _verify_cells(setup, settings):
         _same(kind + ' regions', expected, sorted(getattr(setup.cell_zone_conditions, kind).get_object_names()))
 
 
-def configure_flow(session, settings, *, write):
+def configure_flow(session, settings, *, write, guard=None):
     dimension = settings.get('dimension') or (settings.get('regional') or {}).get('dimension')
     if dimension is None:
         dimension = 2 if 'planar' in settings or settings['physics'].get('two_dim_space') == 'axisymmetric' else 3
-    return configure_settings(session, settings, dimension, None, write=write)
+    return configure_settings(session, settings, dimension, guard, write=write)
 
 
 def configure_settings(session, settings, dimension, guard, *, write):
+    guard = write_guard(write, guard)
     settings = _zone_settings(settings)
     setup = session.settings.setup
     _verify_cells(setup, settings)
     observed = {}
 
     def observe(node, expected, key):
-        observed[key] = _setting(node, expected, write, key)
+        observed[key] = _setting(node, expected, guard, key)
 
     def constant(node, value, key):
         select = _setting if 'material' in settings else _choice
-        observed[key + '.option'] = select(node.option, 'constant', write, key + '.option')
+        observed[key + '.option'] = select(node.option, 'constant', guard, key + '.option')
         observe(node.value, value, key)
 
     def apply_property(node, value, key, *, material_obj=None):
@@ -102,7 +104,7 @@ def configure_settings(session, settings, dimension, guard, *, write):
             constant(node, value, key)
             return
         if value.get('model') == 'boussinesq':
-            observed[key + '.option'] = _choice(node.option, 'boussinesq', write, key)
+            observed[key + '.option'] = _choice(node.option, 'boussinesq', guard, key)
             observe(node.value, float(value['reference_density_kg_m3']), key + '.reference_density_kg_m3')
             if material_obj is not None:
                 # Verified on live Fluent 24.2 SP0 (build 10192): node is `therm_exp_coeff`
@@ -118,7 +120,7 @@ def configure_settings(session, settings, dimension, guard, *, write):
         if value.get('model') != 'piecewise-linear':
             raise ValueError(f'unsupported_property_law:{key}')
         points = [[float(t), float(v)] for t, v in value['data']]
-        observed[key + '.option'] = _choice(node.option, 'piecewise-linear', write, key)
+        observed[key + '.option'] = _choice(node.option, 'piecewise-linear', guard, key)
         # Verified on live Fluent 24.2 SP0 (build 10192): `node.piecewise_linear.data_points`
         pwl_group = getattr(node, 'piecewise_linear', None)
         data_node = getattr(pwl_group, 'data_points', None) if pwl_group is not None else None
@@ -126,6 +128,7 @@ def configure_settings(session, settings, dimension, guard, *, write):
             raise ValueError(f'unsupported_piecewise_linear_node:{key}')
         sp0_payload = [{'item': t, 'value': v} for t, v in points]
         if write:
+            guard()
             data_node.set_state(sp0_payload)
         actual = data_node.get_state()
         parsed_actual: list[list[float]] = []
@@ -149,9 +152,7 @@ def configure_settings(session, settings, dimension, guard, *, write):
                 and abs(float(a) - float(b)) <= max(1e-12, 1e-9 * max(abs(float(a)), abs(float(b)))))
 
     physics = settings['physics']
-    if guard:
-        guard()
-    _space(session, settings, dimension, write, observed)
+    _space(session, settings, dimension, guard, observed)
     mixture = next((m for m in settings['materials'].values() if m.get('species')), {})
     species = mixture.get('species', [])
     if physics['solver'] != 'conduction':
@@ -161,6 +162,7 @@ def configure_settings(session, settings, dimension, guard, *, write):
             observe(gravity.enable, True, 'gravity.enable')
             vec = [float(g) for g in physics['gravity_m_s2']]
             if write:
+                guard()
                 gravity.components.set_state(vec)
             actual_g = gravity.components.get_state()
             if (not isinstance(actual_g, (list, tuple)) or len(actual_g) != len(vec)
@@ -168,7 +170,8 @@ def configure_settings(session, settings, dimension, guard, *, write):
                 raise ValueError(f'gravity.components readback mismatch: expected {vec!r}, got {actual_g!r}')
             observed['gravity.components'] = [float(x) for x in actual_g]
     else:
-        observe(setup.general.solver.time, 'steady', 'time')
+        time_value = _fluent_time_value(physics.get('time_mode', 'steady'), physics.get('transient_formulation'))
+        observe(setup.general.solver.time, time_value, 'time')
     observe(setup.models.energy.enabled, physics['energy'], 'energy')
     if physics.get('radiation') in ('p1', 'do'):
         rad_model = 'p1' if physics['radiation'] == 'p1' else 'discrete-ordinates'
@@ -179,18 +182,18 @@ def configure_settings(session, settings, dimension, guard, *, write):
         if 'temperature' not in desired:
             raise ValueError('missing_temperature_equation')
         if write and eq.get_state() != desired:
+            guard()
             eq.set_state(desired)
         _same('conduction.equations', desired, eq.get_state())
         observed['conduction.equations'] = dict(eq.get_state())
     for role, mat in sorted(settings['materials'].items()):
-        if guard:
-            guard()
         prefix = '' if 'material' in settings else f'materials.{role}.'
         if mat['kind'] == 'mixture':
-            material = _mixture(session, physics, mat, write, observe)
+            material = _mixture(session, physics, mat, guard, observe, prefix=prefix)
         else:
             group = getattr(setup.materials, mat['kind'])
             if write and mat['name'] not in group.get_object_names():
+                guard()
                 group.create(mat['name'])
             material = group[mat['name']]
         ideal_gas = mat.get('density_law') == 'ideal-gas'
@@ -200,7 +203,7 @@ def configure_settings(session, settings, dimension, guard, *, write):
             if mat.get('molecular_weight_kg_kmol') is not None:
                 constant(material.molecular_weight, mat['molecular_weight_kg_kmol'], prefix + 'molecular_weight_kg_kmol')
         if sutherland:
-            _sutherland(material, mat, observe)
+            _sutherland(material, mat, observe, prefix=prefix)
         for prop, attr in _PROPERTIES.items():
             if mat.get(prop) is None or (attr == 'density' and (ideal_gas or mat['kind'] == 'mixture')):
                 continue
@@ -213,13 +216,10 @@ def configure_settings(session, settings, dimension, guard, *, write):
         apply_named_expressions(
             session,
             settings['named_expressions'],
-            write=write,
             guard=guard,
             observed=observed,
         )
     for name, config in settings['cells'].items():
-        if guard:
-            guard()
         cell = getattr(setup.cell_zone_conditions, config['kind'])[name]
         observe(cell.general.material, config['material'], name + '.material')
         if config.get('porous') is not None:
@@ -237,6 +237,7 @@ def configure_settings(session, settings, dimension, guard, *, write):
                 sub_node = getattr(p_node, p_attr)
                 sp0_vec = [{'option': 'value', 'value': x} for x in vec]
                 if write:
+                    guard()
                     sub_node.set_state(sp0_vec)
                 actual_p = sub_node.get_state()
                 if not isinstance(actual_p, (list, tuple)) or len(actual_p) < len(vec):
@@ -263,6 +264,7 @@ def configure_settings(session, settings, dimension, guard, *, write):
                 vec = [float(x) for x in mrf_cfg[vec_key]]
                 node = getattr(rf, attr)
                 if write:
+                    guard()
                     node.set_state(vec)
                 actual_v = node.get_state()
                 if (not isinstance(actual_v, (list, tuple)) or len(actual_v) != 3
@@ -274,7 +276,7 @@ def configure_settings(session, settings, dimension, guard, *, write):
         power = config['power_density_w_m3']
         if 'udf' in settings:
             from .regional_udf import bind_sources
-            bind_sources(cell, name, power, settings['udf'], observed, write)
+            bind_sources(cell, name, power, settings['udf'], observed, guard)
             continue
         observe(cell.sources.enable, power is not None, name + '.sources')
         if power is not None:
@@ -283,14 +285,15 @@ def configure_settings(session, settings, dimension, guard, *, write):
                 raise ValueError(f'{name}: missing energy source term: {terms.get_object_names()}')
             energy = terms['energy']
             if write:
+                guard()
                 energy.resize(size=1)
             _same(name + '.energy_sources', 1, energy.get_size())
             term = energy[0]
             observe(term.option, 'value', name + '.source_option')
             observe(term.value, power, name + '.power_density_w_m3')
     if physics.get('viscous_heating'):
-        observed['energy_options'] = energy_options(setup.models, write=write)
-    _flow_boundaries(setup, physics, settings['faces'], species, write, observe, observed,
+        observed['energy_options'] = energy_options(setup.models, guard=guard)
+    _flow_boundaries(setup, physics, settings['faces'], species, observe, observed,
                      dimension=dimension, cells=settings['cells'], guard=guard)
     if settings.get('reference_values') or settings.get('measurements'):
         observed.update(
@@ -298,7 +301,7 @@ def configure_settings(session, settings, dimension, guard, *, write):
                 session,
                 settings.get('measurements'),
                 reference_values=settings.get('reference_values'),
-                write=write,
+                guard=guard,
             )
         )
     if settings.get('periodic_pairs'):
@@ -322,8 +325,6 @@ def configure_settings(session, settings, dimension, guard, *, write):
     for name, contact in settings['interfaces'].items():
         if contact['kind'] != 'thermal-contact':
             continue
-        if guard:
-            guard()
         role = contact['role']
         prefix = 'interface.' + role
         iw = (settings.get('interface_walls') or {}).get(role)
@@ -334,6 +335,7 @@ def configure_settings(session, settings, dimension, guard, *, write):
         if r_th > 0:
             mats = setup.materials.solid
             if write and mat_name not in mats.get_object_names():
+                guard()
                 mats.create(mat_name)
             constant(mats[mat_name].thermal_conductivity, 1.0, prefix + '.rc_material_k')
         # Set the contact law on side A only; Fluent couples the shadow side automatically.
@@ -341,14 +343,15 @@ def configure_settings(session, settings, dimension, guard, *, write):
         for side, wname in (('a', side_a), ('b', side_b)):
             key = prefix + '.' + side
             thermal = setup.boundary_conditions.wall[wname].thermal
-            observed[key + '.thermal'] = _choice(thermal.thermal_condition, 'coupled', write, key)
-            if side == 'a' and write:
-                if r_th > 0:
-                    thermal.material.set_state(mat_name)
-                    thermal.wall_thickness.value.set_state(r_th)
+            observed[key + '.thermal'] = _choice(thermal.thermal_condition, 'coupled', guard, key)
+            if side == 'a' and write and r_th > 0:
+                guard()
+                thermal.material.set_state(mat_name)
+                guard()
+                thermal.wall_thickness.value.set_state(r_th)
             if r_th > 0:
-                observed[key + '.material'] = _setting(thermal.material, mat_name, False, key + '.material')
-                observed[key + '.wall_thickness'] = _setting(thermal.wall_thickness.value, r_th, False, key + '.wall_thickness')
+                observed[key + '.material'] = _setting(thermal.material, mat_name, None, key + '.material')
+                observed[key + '.wall_thickness'] = _setting(thermal.wall_thickness.value, r_th, None, key + '.wall_thickness')
             else:
                 observe(thermal.wall_thickness.value, 0., key + '.wall_thickness')
             observe(thermal.heat_generation_rate.value, 0., key + '.heat_generation_rate')

@@ -196,6 +196,34 @@ class TestP3MeshingAndCombustion(unittest.TestCase):
             self.assertEqual(plan.ops[0].op_type, "build_mesh")
             self.assertEqual(sorted(plan.ops[0].params["regions"]), ["fluid-fin", "solid-fin", "solid-tube-1"])
 
+            # With both actions and a real frozen binding, the interrupted mesher must roll back,
+            # not fail a regional-solver policy or publish the mesh.
+            from unittest.mock import patch
+            from omp_platform.project import init_project_run
+            from omp_platform.store import RunStore
+            from omp_platform.tx import SagaExecutor
+            from omp_platform.tx.binding import prepare_execution
+            from pyfluent_mcp_compat.backends import PyFluentBackend
+            from tests._host_receipts import host_matrix
+
+            from tests.workstation import isolated_workstation
+            self.enterContext(isolated_workstation(root))
+            store = RunStore(init_project_run(proj, decision='mesh only')['run_dir'])
+            backend = PyFluentBackend(launcher=self.fail)
+            binding = prepare_execution(store, layer='mesh', patch={'build_mesh': True}, backend=backend,
+                                        probe=host_matrix, session=dict)
+            executor = SagaExecutor(store, backend, binding=binding)
+            preview = executor.dry_run(layer='mesh', plan=binding.plan)
+            from types import SimpleNamespace
+            with (patch.object(backend, 'build_mesh', side_effect=ValueError('injected_mesher_failure')),
+                  patch('psutil.virtual_memory', return_value=SimpleNamespace(available=40 * 10**9))):
+                result = executor.execute(idempotency_key='k-with-qualify', layer='mesh', plan=binding.plan,
+                                          preview_sha256=preview['preview_sha256'])
+            self.assertEqual(result['status'], 'rolled_back', result)
+            self.assertIn('injected_mesher_failure', str(result))
+            self.assertNotIn('Regional setup is direct', str(result))
+            self.assertEqual(store.list_artifacts(), [])
+
     def test_2d_axisymmetric_volumetric_combustion_compiler_and_audit(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp).resolve()
@@ -308,6 +336,7 @@ class TestP3MeshingAndCombustion(unittest.TestCase):
         from omp_platform.post.connectivity import face_topology
         from pyfluent_mcp_compat.backends.meshing import declarative_workflow
         from pyfluent_mcp_compat.backends.steady import _flow_boundaries
+        from tests.test_b5_stages import RecordingControl
 
         # 1. Empty FMDFileName in Import CAD and Part Management auto-fills source_path
         recorded = []
@@ -387,9 +416,9 @@ class TestP3MeshingAndCombustion(unittest.TestCase):
             {"turbulence": "laminar", "energy": False},
             {"symmetry-5": {"kind": "axis", "convert_from_kind": "symmetry"}},
             [],
-            True,
             lambda *a, **kw: None,
             {},
+            guard=RecordingControl(),
         )
         self.assertIn("symmetry-5", axis_zones)
         self.assertNotIn("axis-5", axis_zones)

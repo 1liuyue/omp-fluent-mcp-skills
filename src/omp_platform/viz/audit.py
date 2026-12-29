@@ -1,6 +1,7 @@
 """Deterministic figure quality audit: ROI non-blank, text bbox collision, shared colorbar, and manifest integrity."""
 from __future__ import annotations
 
+import hashlib
 import json
 import math
 import re
@@ -198,7 +199,7 @@ def check_shared_colorbar_consistency(
     }
 
 
-def audit_figure_manifest(manifest_path: str | Path) -> dict[str, Any]:
+def audit_figure_manifest(manifest_path: str | Path, *, allowed_roots=None) -> dict[str, Any]:
     """Verify every figure entry in `figure_manifest.json` against live disk SHA-256 hashes."""
     mpath = Path(manifest_path).resolve()
     if not mpath.is_file():
@@ -209,23 +210,75 @@ def audit_figure_manifest(manifest_path: str | Path) -> dict[str, Any]:
         }
 
     try:
-        data = json.loads(mpath.read_text(encoding="utf-8"))
-    except json.JSONDecodeError as exc:
+        raw = mpath.read_bytes()
+        data = json.loads(raw)
+    except (ValueError, OSError) as exc:
         return {
             "verdict": Verdict.FAIL.value,
             "reason": f"invalid_manifest_json:{exc}",
         }
-    figures = data.get("figures") if isinstance(data, dict) else None
-    if not isinstance(figures, list):
-        return {
-            "verdict": Verdict.FAIL.value,
-            "reason": "invalid_manifest_structure",
-        }
+    if not isinstance(data, dict):
+        return {"verdict": Verdict.FAIL.value, "reason": "invalid_manifest_structure"}
+    result = _audit_entries(mpath.parent, data)
+    if (result['verdict'] != Verdict.FAIL.value and mpath.name == 'figure_manifest.json'
+            and mpath.parent.name == 'figures' and mpath.parent.parent.name == 'result'):
+        # A portable export can be audited without a ledger. In a Run, the current
+        # publication also binds the complete list, including entries removed wholesale.
+        from ..store import RunStore
+        from ..store._publication import verified_group
+        store = RunStore(mpath.parents[2])
+        try:
+            if allowed_roots is not None:
+                resolve_confined_path(store.db_path, allowed_roots)
+            if not resolve_confined_path(store.db_path, [store.run_dir]).is_file():
+                return result
+            kind = 'study' if data.get('kind') == 'study' else 'figures'
+            group = verified_group(store, kind)
+            if group or data.get('schema_version') == 2:
+                if (not group or data.get('run_id') != store.run_dir.name or not any(
+                        f['rel_path'] == mpath.relative_to(store.run_dir).as_posix()
+                        and f['role'] == 'figure_manifest' and f['sha256'] == hashlib.sha256(raw).hexdigest()
+                        for f in group['files'])):
+                    raise ValueError('figure_publication_mismatch')
+        except (ValueError, KeyError, TypeError, OSError):
+            return {"verdict": Verdict.FAIL.value, "reason": "figure_publication_mismatch"}
+    return result
 
+
+def _bound_outputs(data, entry):
+    fid = entry["figure_id"]
+    if (not data.get("run_id") or data["run_id"] != entry.get("run_id")
+            or entry.get("recipe_rel_path") != fid + ".recipe.json"):
+        return False
+    outputs = {}
+    for kind, suffix in (("image", "png"), ("pdf", "pdf"), ("svg", "svg")):
+        rel = entry.get(kind + "_rel_path")
+        if rel:
+            if rel != f"single/{fid}.{suffix}":
+                return False
+            outputs[kind] = entry.get(kind + "_sha256")
+    return (outputs == entry.get("outputs")
+            and ("image" in outputs) == ("qc_verdict" in entry)
+            and (not outputs or "image" in outputs))
+
+
+def _audit_entries(base, data, *, file_digest=None):
+    figures = data.get("figures")
+    if not isinstance(figures, list):
+        return {"verdict": Verdict.FAIL.value, "reason": "invalid_manifest_structure"}
     mismatches: list[dict[str, Any]] = []
-    base = mpath.parent
+    seen = set()
     for entry in figures:
-        fid = str(entry.get("figure_id", "unknown"))
+        if not isinstance(entry, dict) or not isinstance(entry.get("figure_id"), str):
+            return {"verdict": Verdict.FAIL.value, "reason": "invalid_figure_entry"}
+        fid = entry["figure_id"]
+        if not fid or fid.casefold() in seen:
+            mismatches.append({"figure_id": fid, "reason": "duplicate_or_empty_figure_id"})
+        seen.add(fid.casefold())
+        bound = data.get("schema_version") == 2 and not entry.get("legacy")
+        if (bound and not _bound_outputs(data, entry)) or ('qc_verdict' in entry and (
+                not entry.get('image_sha256') or not entry.get('recipe_sha256'))):
+            mismatches.append({"figure_id": fid, "reason": "figure_outputs_mismatch"})
         for key_path, key_sha in (
             ("image_rel_path", "image_sha256"),
             ("pdf_rel_path", "pdf_sha256"),
@@ -254,7 +307,7 @@ def audit_figure_manifest(manifest_path: str | Path) -> dict[str, Any]:
             if not target.is_file():
                 mismatches.append({"figure_id": fid, "field": key_path, "reason": "file_missing"})
                 continue
-            live_sha = sha256_file(target)
+            live_sha = file_digest(target, sha256_file) if file_digest else sha256_file(target)
             if live_sha != str(exp_sha):
                 mismatches.append(
                     {
@@ -264,6 +317,21 @@ def audit_figure_manifest(manifest_path: str | Path) -> dict[str, Any]:
                         "actual": live_sha,
                     }
                 )
+            elif key_path == "recipe_rel_path":
+                try:
+                    recipe = json.loads(target.read_bytes())
+                except (ValueError, OSError):
+                    recipe = None
+                if not isinstance(recipe, dict) or any(
+                    k in recipe and k in entry and recipe[k] != entry[k]
+                    for k in ("figure_id", "template", "data_sha256", "solution_sha256", "case_sha256")
+                ) or (bound and (
+                    recipe.get("resolved_backend") != entry.get("renderer")
+                    or any(recipe.get(k) != entry.get(k) for k in (
+                        "run_id", "figure_id", "template", "case_sha256", "solution_sha256", "outputs",
+                        "unit", "source_field", "field_display", "preset", "data_sha256", "shared_colorbar_range"))
+                )):
+                    mismatches.append({"figure_id": fid, "reason": "figure_recipe_mismatch"})
 
     verdict = Verdict.FAIL if mismatches else (MECHANICAL_MAX_VERDICT if figures else Verdict.NOT_APPLICABLE)
     return {

@@ -1,48 +1,36 @@
 ---
 name: fluent-data-offline
-description: 零许可离线 Fluent 几何/网格/场数据巡检、内存安全向量采样、分块统计与规格对账，绝不启动 Fluent 或消耗许可。
+description: 不启动 Fluent 的已有材料核验。用于结果、签核时效、记忆历史、研究分母、稳态日志与瞬态统计的独立复核，STEP、网格、Case/Data 离线读取、分块复算或明确要求的外部导入。另要成图时辅以 journal-figure。作业控制、事务处置和补交付用 fluent-sim-flow。
 ---
 
 # fluent-data-offline
 
 ## When to use
 
-- 在未安装 Fluent 或不消耗实时许可的前提下，审计 STEP 几何、HDF5 网格、已保存运行产物或提取截面场统计。
-- 对已有仿真结果进行独立复算、误差对账或离线报告生成。
+先分清核查对象。原始文件快查由主会话做，既有结果的独立复核交 Reviewer。默认只读、零许可；只分析用户指定的资料，不遍历其他项目。只解释已给回执时不额外读盘。
 
 ## When not to use
 
-- 需要实时启动 Fluent 划分网格、修改边界或继续迭代求解（请使用 `fluent-sim-flow`）。
-
-## Available MCP capabilities
-
-- 只读工具（跨层随时可用）：`env_probe`、`memory_query`、`run_status`、`case_inspect`、`geometry_audit`、`mesh_audit`、`field_extract`、`flux_audit`、`validation_audit`、`figure_audit`。
+规划新任务、操作 Job、修改几何、求解、原生检查或补写受控报告转 `fluent-sim-flow`。仅审图用 `journal-figure`。不要为只读核查申请权限、建 Run、切层、修复投影、写报告或生成候选。
 
 ## Execution workflow
 
-比较新旧停止策略时，先核对冻结规格、回执及每批记录的哈希和真实迭代号。按同一控制阶段回放，使用已保存的通量与监控量。报告旧停止点、新判据首次满足点、各目标量差值与守恒误差。记录不足时不外推停止点。旧终值仅作迭代差异参照，解析解或实测精度另列。不得把离线节省的步数写成实测加速比。
+只走直接回答问题的分支，不做整套巡检。
 
-单阶段受监控 Run 可用仓库 `scripts/replay_convergence.py` 只读回放。按 `incidents` 对照首次触发步号、具体失败项、自动召回编号及历史决策。分开记录停滞、振荡、假收敛风险和证据不足。未核实的缩放标为条件性比较。恢复、重启、换阶段后重建窗口，禁止把不同时段拼成连续曲线。
-
-只有稳态 transcript 时，先确认每一列及阈值，调用 `parse_fluent_trn` 或回放脚本的 `scan_transcript` 逐行检查原值。阶段或数值设置变化应分开处理。缺乏同批收支和工程监控量时，仅报告趋势候选，假收敛和停止结论均不可判。不得把可控注入样本混入实测统计。
-
-对每个已有 Run 单独调用 `memory_query(mode="l1", stage="L4", run_dir=...)`，按需读取守恒或加权规则正文。只有散装文件时省略 Run 参数，用物理量和工况描述检索。保持只读，不为查卡新建 Run 或切层。卡片只能解释方法，不能代替磁盘证据。核对历史取舍可用 `memory_query(mode="history", run_dir=...)`，不得因审计而写报告、采纳记录或候选。
-
-1. **只读巡检运行台账**：调用 `case_inspect(run_dir=..., verify_hashes=True)` 获取阶段文件统计、Run DAG 血缘与终产实时 SHA-256。
-2. **几何与网格离线审计**：调用 `geometry_audit(step_path=...)` 检出非 ASCII 隐患；调用 `mesh_audit(h5_path=...)` 读取 `bbox_raw` 与 `coord_unit`（未确认单位一律保持 `unknown`）。
-3. **内存安全场采样与 CFF/日志硬防错**：调用 `field_extract(values=..., sample_limit=5)` 获取不截断矢量分量的采样与分块 `finite_stats`（诚实报告 `nan_count`/`inf_count`）；离线读 HDF5 多片面场/壁面 `y+`/2D `SV_Y`、单元质心与 Windows GBK `.trn` 日志必须使用 `omp_platform.post` 专用函数（`read_cff_face_field_merged`、`extract_wall_yplus_stats`、`read_cff_sv_y`、`reconstruct_cff_cell_centroids`、`parse_fluent_trn`），禁止裸用 `vtkFLUENTCFFReader` 读 2D `SV_Y` 或仅读单片面场。其中 `parse_fluent_trn` 采用逐行流式读取并将 `NaN`/`Inf` 残差行直接标为 `diverged`，`reconstruct_cff_cell_centroids` 对零面孤立单元诚实返回 `NaN`（下游统计/绘图须用 `np.isfinite` / `np.nanmean` 过滤，绝不填 `0`）。
-4. **物理对账与验证**：调用 `flux_audit(...)` 与 `validation_audit(mode="yplus"|"gci"|"field_coverage", ...)` 输出机械裁决。
-
-5. **需要出图时**，向 `journal-figure` 提供来源摘要、字段和单位依据、测面方向、网格连通关系、加权规则、原始范围与缺项。指出孔洞、薄壁、介质界面及不应平滑的突变。统计与守恒始终使用原始数据，展示插值独立记录。区分可读的外来文件和有冻结图件计划的受控 Run。只读复核止于数据与审图结论，不调用写工具。
+- **现有 Run**：查 `case_inspect(run_dir=..., verify_hashes=True)`。`run_status` 只给摘要；投影和历史结论不代表当前有效。分开核对文件来源、`final_integrity.controlled`、哈希、事务与 `assessment`。只问签核时查历史主体与当前依据，不补做图件、守恒或报告检查。独立人工签核缺身份或锚点时保留历史、当前未证；Reviewer 不代签。
+- **停止点或整组验收**：按冻结版本和原始批次回放，必要时 `flux_audit(run_dir=...)`，不传外报值替代观测。区分联合未过与缺证不可判；瞬态推进到目标时间不代表统计窗口充足。按完整计划列未选、缺失、失败、合格和可比点。核对共同种子、工况、窗口与各适用判据，不能只统计成功点。`validation_audit` 依问题选 `yplus`、`gci` 或 `field_coverage`。
+- **日志**：用 `omp_platform.post.parse_fluent_trn` 流式读原值，注意列、Windows GBK、发散与换段。仓库内可用 `scripts/replay_convergence.py` 回放单阶段监测或用 `scan_transcript` 筛趋势。换设置、恢复或重启分段，不拼窗口。不明缩放仅条件比较。无同批收支或工程量就不能证明联合收敛。比较策略应报告实际步号、目标量差异和缺项，不把推算步数写成实测加速。
+- **原始数据**：STEP 用 `geometry_audit(step_path=...)`，HDF5 网格用 `mesh_audit(h5_path=...)`。单位不明保留 `bbox_raw`、`coord_unit="unknown"`。核对 Case/Data 配对及场覆盖。用 `omp_platform.post` 的 `read_cff_face_field_merged` 合并多片面场，`extract_wall_yplus_stats` 读壁面，二维组分用 `read_cff_sv_y`，不用 VTK 猜。`reconstruct_cff_cell_centroids` 是近似值，孤立单元缺失应标明。有限小样本用 `field_extract` 保留向量；大场本地分块 `finite_stats`，报 `nan_count`、`inf_count`，不向 MCP 传非有限值。
+- **记忆历史**：只查 `memory_query(mode="history", run_dir=...)`，分清推荐、取舍声明、调整回读、候选与审查。若另需方法，限定本 Run 查 `l1` 再按需 `l2`；无 Run 不借别的项目。推荐不是采纳，模拟回读不是实测，也不能自动公开。
+- **仅在明确要求登记时**：这是写操作，不在只读审查内。执行方用 `omp-fluent ingest-run <新Run> --cas <Case>`，按实有文件加 `--dat <Data>`、`--trn <日志>`，再核新 Run 来源。外部文件可读不等于有受控求解、收敛或签核历史。
 
 ## Failure handling
 
-- 若缺少可选依赖（如 `h5py`），诚实报告 `unavailable` 与 `UNKNOWN`，绝不伪造 `0` 或通过结论。
-- 禁止在本 Skill 流程中调用 `connect`、`cfd_transaction` 或 `solve_control`。
+遇缺依赖、摘要冲突、事务或发布未决，注明原因与不再支持的主张；证据不明报 `UNKNOWN`，不填零。禁止连接、操作作业或调用 `mesh-check`、`reopen-check`、`doctor --check-license`。
 
 ## Completion criteria
 
-- 所有源文件保持只读且哈希未变；输出带 SHA-256 溯源的统计表与明确局限性说明。
+给出来源摘要、单位和适用范围。分别回答“证据是否足以判定”和“数值是否达标”：回放充分也可以明确证明失败。图件或报告失效单列。交图时附原始范围、权重、切面方向、连通与间断位置；显示插值不参与统计。
 
 ## Example tool calls
 

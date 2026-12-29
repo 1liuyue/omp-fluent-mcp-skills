@@ -1,16 +1,21 @@
 """Offline Markdown evidence report builder backed by SQLite RunStore."""
 from __future__ import annotations
 
-import json
+import hashlib
 import re
+import sqlite3
 from pathlib import Path
 from typing import Any
 
 from ..memory.history import render_history
-from ..security import atomic_write_text
-from ..store import RunStore, sha256_file, verify_event_chain
+from ..security import atomic_write_text, resolve_confined_path
+from ..store import RunStore, RunStoreError, sha256_file
 from ..verdicts import MECHANICAL_MAX_VERDICT, Verdict
 from ..viz.audit import audit_report_figure_hashes
+from .delivery import MANIFEST, REPORT
+from .facts import RunFacts, read_assessment_facts
+
+_PRODUCER = 'omp_platform.post.report'
 
 _SECTION_RE = re.compile(
     r"<!-- omp:auto:(?P<name>[a-z0-9_-]+):start -->\n(?P<body>.*?)\n<!-- omp:auto:(?P=name):end -->",
@@ -52,13 +57,14 @@ def _format_recovery_section(recovery: dict[str, Any] | None) -> str:
     return "\n".join(lines)
 
 
-def _render_sections(store: RunStore, *, exclude_self_report: bool = False) -> tuple[Verdict, dict[str, Any], dict[str, str]]:
-    meta = store.get_run_meta()
+def _render_sections(store: RunFacts | RunStore, *, exclude_self_report: bool = False, modern=False,
+                     proof=None, figure_review=None) -> tuple[Verdict, dict[str, Any], dict[str, str]]:
+    meta = store.get_run_meta(flush_projections=False)
     gates = store.list_gates()
     txs = store.list_transactions()
     artifacts = store.list_artifacts()
     if exclude_self_report:
-        artifacts = [a for a in artifacts if a["rel_path"] != "result/report.md"]
+        artifacts = [a for a in artifacts if a["rel_path"] != REPORT]
     unresolved = store.has_unresolved_transactions()
     recovery = store.get_recovery_state()
     recovery_halted = bool(recovery and recovery.get("halted", False))
@@ -72,12 +78,17 @@ def _render_sections(store: RunStore, *, exclude_self_report: bool = False) -> t
     else:
         overall = Verdict.UNKNOWN
 
+    external = any(a["role"] in {"final_case", "final_data", "reload_receipt"}
+                   and a["producer"] != "cfd_transaction" for a in artifacts)
+    if external and overall == MECHANICAL_MAX_VERDICT:
+        overall = Verdict.UNKNOWN
+
     gate_lines = ["| Gate | Verdict | Reason |", "|---|---|---|"]
     for g in gates:
         gate_lines.append(f"| `{g['gate_id']}` | `{g['verdict']}` | {g['reason']} |")
 
     if not txs:
-        tx_lines = ["- None recorded."]
+        tx_lines = ["- External artifacts only; no controlled solve." if external else "- None recorded."]
     else:
         tx_lines = ["| TX ID | Layer | Status | Resolution |", "|---|---|---|---|"]
         for t in txs:
@@ -98,16 +109,53 @@ def _render_sections(store: RunStore, *, exclude_self_report: bool = False) -> t
         overall = Verdict.BLOCKED
     elif spec.get('schema_version') in (2, 3) and spec.get('solution'):
         from .solve_evidence import evidence_check
-        evidence = evidence_check(store, spec)
+        if modern:
+            from .assessment import determine_requirements, review_numerics
+            from .delivery import review_figures
+            req = determine_requirements(spec, 'solve')
+            if req['figures']:
+                store.watch(MANIFEST)
+            review, proof = review_numerics(store, req, proof=proof)
+            numerical, coverage = review['numerical'], review['evidence']
+            figures, issue = figure_review or review_figures(store, req['figures'], proof)
+            evidence = dict(proof or {'verdict': Verdict.BLOCKED.value}, figures=figures)
+            # No dependence on a Gate that will itself be advanced after registration.
+            overall = Verdict(evidence['verdict'])
+            if overall == MECHANICAL_MAX_VERDICT and (issue or numerical['state'] != 'accepted'):
+                overall = Verdict.UNKNOWN
+        else:
+            evidence = evidence_check(store, spec)
         if overall != Verdict.BLOCKED and evidence['verdict'] in ('BLOCKED', 'FAIL'):
             overall = Verdict(evidence['verdict'])
         elif overall == MECHANICAL_MAX_VERDICT:
             overall = Verdict(evidence['verdict'])
         rows = [f"- Verification: `{evidence.get('reason', evidence['verdict'])}`"]
+        if modern:
+            execution, tx = review['execution'], review['transaction_integrity']
+            rows.extend([
+                f"- Scope: `{req['scope']}`; frozen specification: `{meta['spec_sha256']}`.",
+                f"- Execution: `{execution['state']}`; Job: `{execution['job_id'] or '-'}`; "
+                f"reason: `{', '.join(execution['reason_codes']) or '-'}`.",
+                f"- Transaction integrity: `{tx['state']}`; terminal: `{tx['terminal_tx_id'] or '-'}`.",
+                f"- Numerical: `{numerical['state']}`; numerical evidence: `{coverage['state']}`.",
+                f"- Planned figures: `{', '.join(req['figures']) or '-'}`; verified: "
+                f"`{', '.join(x['template'] for x in figures) or '-'}`; issue: `{issue or '-'}`.",
+                "- This diagnostic report is not a delivery receipt or an independent physical sign-off. "
+                "Check current validity with `inspect-artifacts --verify-hashes`.",
+                "", "| Requirement | Finding | Evidence | Reason |", "|---|---|---|---|",
+            ])
+            for item in numerical['checks']:
+                rows.append(f"| `{item['requirement']}` | {item['finding']} | {item['evidence']} | "
+                            f"{', '.join(item['reason_codes']) or '-'} |")
+            rows.append("")
+            if numerical['state'] != 'accepted':
+                rows.append("- Not qualified as a converged quantitative result.")
         if evidence.get('balance', {}).get('source'):
             rows.append(f"- Reload receipt SHA-256: `{evidence['balance']['source']['receipt_sha256']}`")
         for stage in evidence.get('stages', []):
-            rows.append(f"- {stage['completed']} iterations: {stage['stop']}; residuals: `{stage['last']['values']}`")
+            last = stage['last']
+            values = last if stage['plan']['mode'] == 'transient' else last['values']
+            rows.append(f"- {stage['completed']} iterations: {stage['stop']}; residuals: `{values}`")
         for name, measurement in evidence.get('measurements', {}).items():
             rows.append(f"- `{name}` = {measurement['value']:.9g} {measurement['unit']} "
                         f"({', '.join(measurement['zones'])})")
@@ -164,10 +212,14 @@ def _wrap_section(name: str, body: str) -> str:
     return f"<!-- omp:auto:{name}:start -->\n{body}\n<!-- omp:auto:{name}:end -->"
 
 
-def build_offline_report(run_dir: str | Path) -> dict[str, Any]:
-    """Generate ``result/report.md`` from ``.evidence/state.db`` and register it."""
-    store = RunStore(run_dir)
-    overall, ctx, sections = _render_sections(store, exclude_self_report=True)
+def _registered_report(facts: RunFacts, path: Path) -> bool:
+    return any(a['rel_path'] == REPORT and a['role'] == 'report' and not a['pruned']
+               and a['producer'] == _PRODUCER and a['sha256'] == facts.file_digest(path, sha256_file)
+               for a in facts.artifacts)
+
+
+def _render_report(facts: RunFacts, *, modern: bool, basis: str) -> tuple[str, Verdict, bool]:
+    overall, ctx, sections = _render_sections(facts, exclude_self_report=True, modern=modern)
     meta = ctx["meta"]
 
     halt_note = (
@@ -179,7 +231,7 @@ def build_offline_report(run_dir: str | Path) -> dict[str, Any]:
         f"# Offline Simulation Evidence Report — `{meta['run_id']}`",
         "",
         f"- **Decision**: {meta['decision']}",
-        f"- **Mechanical Overall Verdict**: `{overall.value}` (mechanical checks cap at `{MECHANICAL_MAX_VERDICT.value}`; `Physical PASS` requires out-of-band human sign-off)",
+        f"- **Mechanical Overall Verdict**: `{overall.value}` (mechanical checks cap at `{MECHANICAL_MAX_VERDICT.value}`; `Physical PASS` requires objective gate verification)",
         f"- **Storage Journal Mode**: `{meta['journal_mode']}`",
         f"- **Unresolved Transactions**: `{ctx['unresolved_count']}`",
         f"- **Recovery Halted**: {halt_note}",
@@ -202,16 +254,47 @@ def build_offline_report(run_dir: str | Path) -> dict[str, Any]:
         "",
     ]
 
+    if modern:
+        lines.extend([f"<!-- omp:report:v3:{basis} -->",
+                      "Gate, artifact and Memory records are snapshots at issuance, not current sign-off.", ""])
     if 'measurements' in sections:
         lines.extend(['## 5. Verified measurements', '', _wrap_section('measurements', sections['measurements']), ''])
     lines.extend(['## 工程记忆使用记录', '', _wrap_section('memory', sections['memory']), ''])
-    report_path = store.run_dir / "result" / "report.md"
-    atomic_write_text(report_path, "\n".join(lines))
-    art = store.register_artifact(path=report_path, role="report", producer="omp_platform.post.report")
+    return "\n".join(lines), overall, ctx["recovery_halted"]
+
+
+def build_offline_report(run_dir: str | Path, *, grant_id: str | None = None) -> dict[str, Any]:
+    """Publish a diagnostic without asserting delivery, numerical acceptance or sign-off."""
+    from ..store._publication import Publication
+
+    store = RunStore(run_dir)
+    with Publication(store, 'report', _PRODUCER, grant_id=grant_id) as pub:
+        facts = read_assessment_facts(store, depth='full', include_history=True)
+        report_path = resolve_confined_path(REPORT, [store.run_dir])
+        if report_path.exists() and not (report_path.is_file() and _registered_report(facts, report_path)):
+            raise ValueError('report_modified_or_unregistered: move result/report.md aside '
+                             'to preserve manual edits before rebuilding')
+        modern = bool(facts.anchor.get('anchored') and facts.spec.get('solution'))
+        basis = facts.basis()['report_content']
+
+        def guard():
+            if (facts.recheck(store, scope='report_content') if modern else facts.recheck(store)):
+                raise ValueError('basis_changed')
+
+        pub.guard = guard
+        pub.installed_guard = guard if modern else None
+        pub.dependencies = {'report_content': basis}
+        text, overall, halted = _render_report(facts, modern=modern, basis=basis)
+        atomic_write_text(pub.stage / REPORT, text)
+        pub.add(REPORT, 'report', expected_sha256=hashlib.sha256(text.encode()).hexdigest())
+        try:
+            art, = pub.commit()
+        except sqlite3.Error as exc:
+            raise RunStoreError('report_registration_failed') from exc
     return {
         "status": "ok",
         "overall_verdict": overall.value,
-        "recovery_halted": ctx["recovery_halted"],
+        "recovery_halted": halted,
         "report_path": str(report_path),
         "artifact": art,
     }
@@ -222,10 +305,15 @@ def check_report_sync(
     *,
     report_md_path: str | Path | None = None,
     manifest_path: str | Path | None = None,
+    facts: RunFacts | None = None,
+    proof=None,
+    figure_review=None,
 ) -> dict[str, Any]:
     """Read-only check verifying report auto-sync markers and figure SHA-256 prefixes."""
+    from ..store._publication import verified_group
+
     store = RunStore(run_dir)
-    rpath = Path(report_md_path) if report_md_path is not None else store.run_dir / "result" / "report.md"
+    rpath = Path(report_md_path) if report_md_path is not None else resolve_confined_path(REPORT, [store.run_dir])
     if not rpath.is_file():
         return {
             "status": "stale",
@@ -234,21 +322,45 @@ def check_report_sync(
             "figure_hash_audit": None,
         }
 
+    own_snapshot = facts is None
+    facts = facts or read_assessment_facts(store, depth='full', include_history=True)
     text = rpath.read_text(encoding="utf-8")
-    overall, _, expected = _render_sections(store, exclude_self_report=True)
+    current = '<!-- omp:report:v3:' in text
+    modern = current or '<!-- omp:report:v2:' in text
+    overall, _, expected = _render_sections(facts, exclude_self_report=True, modern=modern,
+                                            proof=proof, figure_review=figure_review)
     found = {m.group("name"): m.group("body") for m in _SECTION_RE.finditer(text)}
 
     sync_errors: list[dict[str, str]] = []
+    try:
+        group = verified_group(facts, 'report')
+    except ValueError:
+        group = None
+        sync_errors.append({"section": "report", "reason": "invalid_report_publication"})
+    if current and not group:
+        sync_errors.append({"section": "report", "reason": "missing_report_publication"})
+    if group or modern:
+        basis = facts.basis(legacy=modern and not current)['report_content']
+        version = 'v3' if current else 'v2'
+        if modern and f"<!-- omp:report:{version}:{basis} -->" not in text:
+            sync_errors.append({"section": "basis", "reason": "report_basis_changed"})
+        if group and (group['dependencies'].get('report_content') != basis
+                      or [f['rel_path'] for f in group['files']] != [REPORT]):
+            sync_errors.append({"section": "report", "reason": "report_publication_mismatch"})
+        if not _registered_report(facts, rpath):
+            sync_errors.append({"section": "report", "reason": "unverified_report_registration"})
     for name in expected:
         if name not in found:
             sync_errors.append({"section": name, "reason": "missing_auto_sync_marker"})
+        elif (modern and name in ('memory', 'gates')) or (current and name == 'artifacts'):
+            continue  # The registered digest authenticates these historical sections.
         elif name != "artifacts" and found[name] != expected[name]:
             # Archived reports before the absolute-energy label fix are hash-pinned.
-            if (name == 'measurements'
+            if (not group and name == 'measurements'
                     and found[name] == expected[name].replace('energy_balance_abs_err_w [absolute W]',
                                                               'energy_balance_abs_err_w [relative]')
-                    and any(a['rel_path'] == 'result/report.md' and not a['pruned']
-                            and a['sha256'] == sha256_file(rpath) for a in store.list_artifacts())):
+                    and any(a['rel_path'] == REPORT and not a['pruned']
+                            and a['sha256'] == facts.file_digest(rpath, sha256_file) for a in facts.artifacts)):
                 continue
             sync_errors.append({"section": name, "reason": "content_drift_from_state_db"})
         elif name == "artifacts":
@@ -266,35 +378,34 @@ def check_report_sync(
     mpath: Path | None = None
     if manifest_path is not None:
         mpath = Path(manifest_path)
-    else:
-        for candidate in (
-            store.run_dir / "result" / "figures" / "figure_manifest.json",
-            store.run_dir / "report" / "figures" / "figure_manifest.json",
-        ):
+    elif not current or '](figures/' in found.get('measurements', ''):
+        # A diagnostic about a failed render does not cite the broken bundle.
+        for rel in (MANIFEST, 'report/figures/figure_manifest.json'):
+            candidate = resolve_confined_path(rel, [store.run_dir])
             if candidate.is_file():
                 mpath = candidate
                 break
 
     fig_audit: dict[str, Any] | None = None
     if mpath is not None:
-        fig_audit = audit_report_figure_hashes(rpath, mpath)
+        try:
+            fig_audit = audit_report_figure_hashes(rpath, mpath)
+        except (ValueError, TypeError, AttributeError, OSError):
+            fig_audit = {"verdict": Verdict.FAIL.value, "reason": "invalid_figure_manifest"}
         if fig_audit.get("mismatch_count", 0) > 0 or fig_audit.get("verdict") == Verdict.FAIL.value:
             sync_errors.append({"section": "figure_hashes", "reason": "stale_or_mismatched_figure_sha256"})
 
     event_chain_audit: dict[str, Any] | None = None
-    events_path = store.evidence_dir / "events.jsonl"
-    if events_path.is_file():
-        expected_head: str | None = None
-        run_json_path = store.run_dir / "run.json"
-        if run_json_path.is_file():
-            try:
-                expected_head = json.loads(run_json_path.read_text(encoding="utf-8")).get("events_head_sha256")
-            except ValueError:
-                expected_head = None
-        event_chain_audit = verify_event_chain(events_path, expected_head_sha256=expected_head)
+    # Projection health belongs to the standalone check, not delivery or sign-off.
+    if own_snapshot and (store.evidence_dir / "events.jsonl").is_file():
+        from ..store.projections import audit_projected_events
+
+        event_chain_audit = audit_projected_events(store)
         if not event_chain_audit.get("ok"):
             sync_errors.append({"section": "event_chain", "reason": str(event_chain_audit.get("reason"))})
 
+    if own_snapshot and facts.recheck():
+        sync_errors.append({"section": "basis", "reason": "basis_changed"})
     return {
         "status": "ok" if not sync_errors else "stale",
         "overall_verdict": overall.value,

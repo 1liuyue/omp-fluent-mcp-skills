@@ -8,7 +8,8 @@ from pydantic import Field
 from ..meshing.binding import selected_mesh
 from ..project.manager import init_project_run
 from ..store import RunStore
-from .study import Study, checked, digest, load, materialize
+from ..store._lineage import pending_member
+from .study import Study, _control, _control_store, checked, digest, load, materialize, validate_member
 from ..tx.simulation_spec import _Strict
 
 
@@ -53,9 +54,78 @@ def revise(spec, revision):
                 fields[new] = fields.pop(old)
 
 
+def _remaining(definition, limits):
+    reserved = sum(p['reserved_core_seconds'] for p in definition['points'].values())
+    if definition['plan'].get('adaptive_mesh'):
+        # Once three meshes commit, the remaining candidates cannot be admitted to solve.
+        reserved -= (len(definition['points'])-3)*limits['max_cores']*limits['max_wall_seconds']
+    return definition['plan']['max_core_seconds'] - reserved
+
+
+def _payload(old, name, revision, cost):
+    point = deepcopy(old)
+    point.pop('run_id')
+    point.pop('key')
+    for key, tol in revision.get('tolerances', {}).items():
+        objective = point['objectives'][key]
+        objective['iteration_abs_tol'] = min(objective['iteration_abs_tol'], tol)
+    point.update(revision=revision, control=name, parent_id=old['run_id'], reserved_core_seconds=cost)
+    return point
+
+
+def validate_revision(owner, original, definition, limits):
+    """Check recorded source roles and reservations without regenerating a historical report."""
+    info = definition['revision']
+    kind, options = info['kind'], info['options']
+    plan = definition['plan']
+    if (kind not in ('feedback', 'models') or info['definition_sha256'] != digest(original)
+            or options['name'] != plan['name']):
+        raise ValueError('changed parent study')
+    if kind == 'feedback':
+        if owner.get_kv('feedback_allocation') != digest(definition):
+            raise ValueError('continuation not reserved')
+        budget = _remaining(original, limits)
+    else:
+        budget = options['max_core_seconds']
+        variants = list(product(options['turbulence'], options.get('schmidt') or [None]))
+        if len(variants) != len(definition['points']) or len(set(variants)) != len(variants):
+            raise ValueError('model roster mismatch')
+    expected = dict(original['plan'], name=options['name'], adaptive_mesh=False, points=plan['points'],
+                    max_core_seconds=budget)
+    expected.pop('sampling', None)
+    if plan != expected:
+        raise ValueError('revision plan mismatch')
+    for i, request in enumerate(plan['points']):
+        name = request['name']
+        point = definition['points'][name]
+        revision = point['revision']
+        source = original['points'][revision['source']]
+        seconds = revision['seconds']
+        cost = point['reserved_core_seconds']
+        if ('parent_id' in source or request.get('warm_from') is not None
+                or any(info[k] != revision[k] for k in ('control', 'kind', 'definition_sha256'))
+                or type(seconds) is not int or not 0 < seconds <= limits['max_wall_seconds']
+                or cost % seconds or cost > seconds * limits['max_cores']
+                or point != dict(_payload(source, plan['name'], revision, cost), key=point['key'], run_id=point['run_id'])):
+            raise ValueError('revision source or budget mismatch')
+        if kind == 'feedback':
+            if (revision['source'] != name or seconds != options['seconds']
+                    or revision['iterations'] != options['iterations'] or request.get('variant') is not None):
+                raise ValueError('feedback source mismatch')
+        elif (revision['source'] != options['point'] or name != f'case-{i:02d}' or request.get('variant') != name
+              or (revision['turbulence'], revision['schmidt']) != variants[i]):
+            raise ValueError('model source mismatch')
+
+
 def verify_revision(parent, original, spec, revision):
-    owner = RunStore(parent.run_dir.parent/revision['control'])
-    if owner.has_unresolved_transactions() or digest(load(owner)) != revision['definition_sha256']:
+    point = spec['study_point']
+    if (point['revision'] != revision or point['parent_id'] != parent.run_dir.name
+            or revision['control'] != original['study_point']['control']):
+        raise ValueError('changed revision source')
+    owner = _control_store(parent.run_dir.parent, revision['control'])
+    source = load(owner)
+    if (owner.has_unresolved_transactions() or digest(source) != revision['definition_sha256']
+            or source['points'].get(revision['source']) != original['study_point']):
         raise ValueError('changed parent study')
     if parent.has_unresolved_transactions() or (parent.get_recovery_state() or {}).get('halted'):
         raise ValueError('parent halted or unresolved')
@@ -76,7 +146,7 @@ def verify_revision(parent, original, spec, revision):
         if source['sha256']!=revision['mesh_sha256']:
             raise ValueError('comparison mesh changed')
         return path, source
-    child_control = RunStore(parent.run_dir.parent/spec['study_point']['control'])
+    child_control = _control_store(parent.run_dir.parent, point['control'])
     if owner.get_kv('feedback_allocation') != digest(load(child_control)):
         raise ValueError('continuation not reserved')
     return None
@@ -90,17 +160,13 @@ def _feedback(control, definition, summary, cfg):
     if not targets:
         raise ValueError('no resolvable iteration scatter')
     limits = checked(control)['resource_limits']
-    reserved = sum(p['reserved_core_seconds'] for p in definition['points'].values())
-    if definition['plan'].get('adaptive_mesh'):
-        if summary['mesh_selection']['state']!='ready':
-            raise ValueError('grid selection incomplete')
-        # Once three meshes commit, the remaining candidates cannot be admitted to solve.
-        reserved -= (len(definition['points'])-3)*limits['max_cores']*limits['max_wall_seconds']
-    budget = definition['plan']['max_core_seconds'] - reserved
+    if definition['plan'].get('adaptive_mesh') and summary['mesh_selection']['state'] != 'ready':
+        raise ValueError('grid selection incomplete')
+    budget = _remaining(definition, limits)
     jobs = []
     for name, tolerances in targets.items():
         row = summary['points'][name]
-        spec = checked(RunStore(control.run_dir.parent/row['run_id']))
+        spec = validate_member(control, definition['points'][name], RunStore(control.run_dir.parent / row['run_id']))
         sol = spec['solution']
         stage = sol['stages'][-1]
         if (len(sol['stages'])!=1 or sol.get('initial_relaxation') or stage['monitor']['recovery']
@@ -115,7 +181,7 @@ def _models(control, definition, summary, cfg):
     row = summary['points'][cfg.point]
     if row['state']!='qualified' or 'parent_id' in definition['points'][cfg.point]:
         raise ValueError('qualified cold point required')
-    spec = checked(RunStore(control.run_dir.parent/row['run_id']))
+    spec = validate_member(control, definition['points'][cfg.point], RunStore(control.run_dir.parent / row['run_id']))
     if (not spec['regime']['turbulent'] or (spec['source']['kind']!='mesh' and 'mesh' not in spec)
             or bool(cfg.schmidt)!=bool(spec['fluid'].get('species')) or any(v<=0 for v in cfg.schmidt)):
         raise ValueError('expected turbulent mesh and explicit positive Schmidt values for mixtures only')
@@ -138,8 +204,11 @@ def _models(control, definition, summary, cfg):
 
 def derive(control, definition, kind, options):
     from .study_report import report
-    if (definition.get('revision') or control.has_unresolved_transactions()
-            or (control.get_recovery_state() or {}).get('halted')):
+    frozen, _ = _control(control, original=True, required=True)
+    if digest(frozen) != digest(definition):
+        raise ValueError('study definition mismatch')
+    definition = frozen
+    if control.has_unresolved_transactions() or (control.get_recovery_state() or {}).get('halted'):
         raise ValueError('original resolved study required')
     if kind not in ('feedback','models'):
         raise ValueError('unknown revision kind')
@@ -160,13 +229,7 @@ def derive(control, definition, kind, options):
         if kind=='models':
             values['variant'] = name
         plan['points'].append(values)
-        point = deepcopy(old)
-        point.pop('run_id')
-        point.pop('key')
-        for key,tol in changes.get('tolerances',{}).items():
-            point['objectives'][key]['iteration_abs_tol'] = min(point['objectives'][key]['iteration_abs_tol'],tol)
-        point.update(revision=revision,control=cfg.name,parent_id=row['run_id'],
-                     reserved_core_seconds=changes['seconds']*row['resources']['signature']['cores'])
+        point = _payload(old, cfg.name, revision, changes['seconds'] * row['resources']['signature']['cores'])
         key = digest([point,row['case_sha256'],row['data_sha256'],options])
         point.update(key=key,run_id=f'{cfg.name}-{name}-{key[:12]}')
         points[name] = point
@@ -177,13 +240,14 @@ def derive(control, definition, kind, options):
     derived = dict(plan=plan,points=points,revision=dict(info,options=options))
     key = digest(derived)
     store = RunStore(control.run_dir.parent/cfg.name)
-    if store.db_path.exists() and load(store)!=derived:
+    pending = pending_member(store)
+    if store.db_path.exists() and digest(store.get_kv('study') if pending else load(store)) != key:
         raise ValueError('study name already in use')
     if kind=='feedback':
         control.reserve_feedback(key)
-    if not store.db_path.exists():
-        init_project_run(control.run_dir.parent.parent,decision='Study '+key,run_id=cfg.name)
-        store.set_kv('study',derived)
+    if not store.db_path.exists() or pending:
+        init_project_run(control.run_dir.parent.parent, decision='Study '+key, run_id=cfg.name,
+                         task_parent=control.run_dir, relationship='study_revision', study_definition=derived)
     for point in points.values():
         materialize(store,point)
     return dict(status='ok',control=str(store.run_dir),reserved_core_seconds=cost,available_core_seconds=budget,points=points)

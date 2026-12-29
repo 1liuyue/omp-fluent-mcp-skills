@@ -6,7 +6,8 @@ import json
 import math
 from pathlib import Path
 
-from .binding import cad_binding, sizing_advice
+from .binding import cad_binding, prepared_cad, sizing_advice
+from ..spec_identity import canonical_digest
 from ..project.manager import init_project_run, verify_live_project
 from ..security import resolve_confined_path
 from ..store import RunStore, sha256_file
@@ -83,7 +84,7 @@ def _select(cad, spec, additions, *, gmsh_installed):
     return dict(decision, status="advisory", recipe=recipe, sizing=sizing_advice(cad, recipe, kinds))
 
 
-def frozen_step(run_dir):
+def frozen_step(run_dir, *, for_mesh=False):
     """Resolve a single frozen STEP without probing or launching external software."""
     requested = Path(run_dir).absolute()
     run = resolve_confined_path(requested, [requested.parent.parent], must_exist=True)
@@ -94,14 +95,45 @@ def frozen_step(run_dir):
     anchor = store.verify_spec_snapshot_integrity()
     verify_live_project(store, anchor)
     spec = anchor["spec"]
-    if (spec.get("schema_version") != 2 or spec["source"]["kind"] != "step" or spec.get("study_point")
-            or not spec.get("mesh") or store.has_unresolved_transactions()):
-        raise ValueError("require_resolved_single_fluid_step_run")
+    point = spec.get('study_point')
+    if (spec.get('schema_version') != 2 or spec['source']['kind'] != 'step'
+            or not spec.get('mesh') or store.has_unresolved_transactions()
+            or store.get_kv('study') or (point and (not for_mesh or point.get('parent_id')))):
+        raise ValueError('require_resolved_single_fluid_step_run')
+    if point:
+        from ..studies.study import require_point
+        require_point(store, point, 'mesh')
     project = run.parent.parent
     source = resolve_confined_path(project/spec["source"]["rel_path"], [project/"inputs"], must_exist=True)
     if sha256_file(source) != spec["source"]["sha256"]:
         raise ValueError("mesh_source_changed")
     return store, anchor, source
+
+
+def prepare_cad(run_dir, executable):
+    """Explicit external inspection. Ordinary previews may only consume the frozen result."""
+    from ..store._coordination import execution_fence
+
+    store, anchor, source = frozen_step(run_dir, for_mesh=True)
+    spec = anchor['spec']
+    store.require_task_not_stopped(anchor)
+    if store.get_kv('task_cad_binding') is None:
+        if not executable or not Path(executable).is_file():
+            raise ValueError('freecadcmd_not_found')
+        cad = cad_binding(source, spec, executable)
+        verify_live_project(store, anchor)
+        evidence = dict(snapshot_sha256=anchor['snapshot_file_sha256'], source_sha256=spec['source']['sha256'],
+                        cad=cad, cad_sha256=canonical_digest(cad))
+        with execution_fence():
+            current = store.verify_spec_snapshot_integrity()
+            if not current['ok'] or current.get('snapshot_file_sha256') != evidence['snapshot_sha256']:
+                raise ValueError('mesh_snapshot_required')
+            if store.has_unresolved_transactions():
+                raise ValueError('writes_frozen_interrupted')
+            store.require_task_not_stopped(current)
+            store._write_metadata('task_cad_binding', evidence, immutable=True)
+    cad = prepared_cad(store, anchor)
+    return dict(status='prepared', snapshot_sha256=anchor['snapshot_file_sha256'], cad_sha256=canonical_digest(cad))
 
 
 def route_step(run_dir, executable, *, refinements=None, new_run=None):

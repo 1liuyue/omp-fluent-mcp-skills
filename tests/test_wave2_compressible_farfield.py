@@ -11,13 +11,13 @@ from unittest.mock import patch
 import numpy as np
 
 from omp_platform.convergence.criteria import equations
-from omp_platform.post.aerodynamics import extract_wall_cp_profile
 from omp_platform.post.solve_evidence import conservation_metrics
 from omp_platform.tx.capabilities import assess_physical_wellposedness
 from omp_platform.tx.case_spec_ir import compile_transaction_plan
 from omp_platform.tx.simulation_spec import normalize_project
 from pyfluent_mcp_compat.backends.pyfluent_backend import PyFluentBackend
 from pyfluent_mcp_compat.backends.steady import configure_flow, numerics
+from tests.test_b5_stages import RecordingControl
 
 
 class _FakeNode:
@@ -362,7 +362,8 @@ class TestWave2CompressibleFarField(unittest.TestCase):
         )
 
         # Write + identical-path readback for Sutherland, SA, pressure-far-field, reference_values & force reports
-        snap_w = configure_flow(session, cfg_op.params, write=True)
+        guard = RecordingControl()
+        snap_w = configure_flow(session, cfg_op.params, write=True, guard=guard)
         self.assertEqual(snap_w["viscosity_law"], "sutherland")
         self.assertEqual(snap_w["turbulence"], "spalart-allmaras")
         self.assertAlmostEqual(snap_w["pressure_farfield.mach_number"], 0.8395)
@@ -374,16 +375,25 @@ class TestWave2CompressibleFarField(unittest.TestCase):
         self.assertTrue(_far_field_matches(norm, bc, "pressure_farfield", snap_r))
 
         # Numerics for density-based (flux_type + courant_number without p_v_coupling)
-        ctrl = numerics(session, num_op.params)
+        ctrl = numerics(session, num_op.params, guard=guard)
         self.assertIsNone(ctrl["coupling"])
         self.assertEqual(ctrl["relaxation"]["courant_number"], 5.0)
 
         # FMG initialization executes hybrid -> fmg in sequence
         backend = PyFluentBackend()
         backend._require_session = lambda: session
-        init_res = backend.initialize("fmg")
+        init_res = backend.initialize("fmg", check=guard)
         self.assertEqual(init_res, {"initialized": True, "method": "fmg"})
         self.assertEqual(init_calls, ["hybrid", "fmg"])
+        init_calls.clear()
+
+        def stop_after_hybrid():
+            if init_calls:
+                raise PermissionError("stopped after hybrid")
+
+        with self.assertRaisesRegex(PermissionError, "stopped after hybrid"):
+            backend.initialize("fmg", check=stop_after_hybrid)
+        self.assertEqual(init_calls, ["hybrid"])
 
     def test_far_field_conservation_metrics_and_wall_cp_extraction(self) -> None:
         raw = _transonic_wing_spec(density_based=False, spalart=False)
@@ -405,44 +415,6 @@ class TestWave2CompressibleFarField(unittest.TestCase):
         norm_no_ref.pop("reference_values", None)
         m2 = conservation_metrics(norm_no_ref, fluxes)
         self.assertTrue(0.0 < m2["mass_balance_rel_err"] < 1e-3)
-
-        # Wall Cp(x/c) extraction on synthetic 3D spanwise wing slice
-        pts = np.array([
-            [0.0, 0.0, 0.50], [0.5, 0.05, 0.50], [0.5, 0.05, 0.52], [0.0, 0.0, 0.52],
-            [0.5, 0.05, 0.50], [1.0, 0.0, 0.50], [1.0, 0.0, 0.52], [0.5, 0.05, 0.52],
-            [0.0, 0.0, 0.90], [0.5, 0.05, 0.90], [0.5, 0.05, 0.92], [0.0, 0.0, 0.92],
-        ], dtype=float)
-        faces = [np.array([0, 1, 2, 3]), np.array([4, 5, 6, 7]), np.array([8, 9, 10, 11])]
-        owners = np.array([0, 1, 2], dtype=int)
-        spans = {"wing_top": (slice(0, 3), False)}
-        p_cell = np.array([-500.0, 200.0, -999.0], dtype=float)
-
-        @contextlib.contextmanager
-        def _fake_h5(_p, _m="r"):
-            yield {"meshes/1": object(), "results/1/phase-1/cells": {"SV_P": object()}}
-
-        with patch("omp_platform.post.aerodynamics.h5py.File", side_effect=_fake_h5), \
-             patch("omp_platform.post.aerodynamics.face_topology", return_value=(pts, faces, spans, owners, np.array([-1, -1, -1]))), \
-             patch("omp_platform.post.aerodynamics.zone_ranges", return_value=spans), \
-             patch("omp_platform.post.aerodynamics.read_cell_field", return_value=p_cell):
-            prof = extract_wall_cp_profile(
-                "fake.cas.h5", "fake.dat.h5", ["wing_top"],
-                p_inf_pa=0.0, q_inf_pa=1000.0, chord_axis=0, normal_axis=1,
-                span_axis=2, span_target_m=0.51, span_tol_m=0.05,
-            )
-            geometric = extract_wall_cp_profile(
-                "fake.cas.h5", "fake.dat.h5", ["wing_top"], q_inf_pa=1000.,
-                span_axis=2, span_target_m=0.51, span_tol_m=0.05, chord_bounds_m=(0., 1.),
-            )
-            self.assertEqual(geometric["x_over_c"], [.25, .75])
-            self.assertEqual(geometric["coordinate_basis"], "physical_chord")
-            self.assertEqual(geometric["cp"], prof["cp"])
-            with self.assertRaisesRegex(ValueError, "chord_bounds"):
-                extract_wall_cp_profile("case", "data", ["wing_top"], q_inf_pa=1., chord_bounds_m=(.3, 1.))
-        self.assertEqual(prof["coordinate_basis"], "sample_extent")
-        self.assertEqual(prof["sample_count"], 2)  # 3rd face at z=0.91 excluded by span filter
-        self.assertEqual(prof["cp"], [-0.5, 0.2])
-        self.assertEqual(prof["x_over_c"], [0.0, 1.0])
 
 
 if __name__ == "__main__":

@@ -10,7 +10,7 @@ import math
 from typing import Any
 
 from omp_platform.tx.measurements import measurement_contract, verify_measurement_values
-from .shared_boundaries import choice_node, same_value, setting_node
+from .shared_boundaries import WriteGuard, choice_node, same_value, setting_node
 
 _REF_FIELD_MAP: tuple[tuple[str, str], ...] = (
     ("area_m2", "area"),
@@ -37,7 +37,7 @@ def apply_reference_values(
     session: Any,
     ref_values: dict[str, Any] | None,
     *,
-    write: bool,
+    guard: WriteGuard,
 ) -> dict[str, float]:
     """Write and read back frozen SI `setup.reference_values`."""
     if not ref_values:
@@ -49,7 +49,7 @@ def apply_reference_values(
             continue
         expected = float(ref_values[spec_key])
         node = getattr(rv, fluent_attr)
-        observed[spec_key] = float(setting_node(node, expected, write, f"reference_values.{spec_key}"))
+        observed[spec_key] = float(setting_node(node, expected, guard, f"reference_values.{spec_key}"))
     return observed
 
 
@@ -68,7 +68,7 @@ def configure_force_measurement(
     name: str,
     spec_entry: dict[str, Any],
     *,
-    write: bool,
+    guard: WriteGuard,
 ) -> dict[str, Any]:
     """Create or verify a Fluent force/drag/lift/moment report definition and read back all fields."""
     quantity = str(spec_entry["quantity"])
@@ -83,15 +83,17 @@ def configure_force_measurement(
     group = getattr(report_defs, group_name)
     existing = set(group.get_object_names())
     if name not in existing:
-        if not write:
+        if guard is None:
             raise ValueError(f"measurements.{name}: missing {group_name} report definition on reload")
+        guard()
         group.create(name)
     rd = group[name]
 
     observed: dict[str, Any] = {"name": name, "group": group_name, "quantity": quantity}
 
     # Zones (order-insensitive readback)
-    if write:
+    if guard is not None:
+        guard()
         rd.zones.set_state(zones)
     obs_zones = list(rd.zones.get_state())
     if sorted(obs_zones) != sorted(zones):
@@ -103,29 +105,31 @@ def configure_force_measurement(
         rot = rd.report_output_type
         if hasattr(rot, "allowed_values"):
             observed["report_output_type"] = choice_node(
-                rot, output_label, write, f"measurements.{name}.report_output_type"
+                rot, output_label, guard, f"measurements.{name}.report_output_type"
             )
         else:
             observed["report_output_type"] = setting_node(
-                rot, output_label, write, f"measurements.{name}.report_output_type"
+                rot, output_label, guard, f"measurements.{name}.report_output_type"
             )
         observed["scaled"] = bool(scaled)
     elif hasattr(rd, "scaled"):
-        observed["scaled"] = setting_node(rd.scaled, bool(scaled), write, f"measurements.{name}.scaled")
+        observed["scaled"] = setting_node(rd.scaled, bool(scaled), guard, f"measurements.{name}.scaled")
     else:
         raise ValueError(f"measurements.{name}: missing report output type")
 
     if hasattr(rd, "per_zone") and "per_zone" in spec_entry:
         observed["per_zone"] = setting_node(
-            rd.per_zone, bool(spec_entry["per_zone"]), write, f"measurements.{name}.per_zone"
+            rd.per_zone, bool(spec_entry["per_zone"]), guard, f"measurements.{name}.per_zone"
         )
 
     # Direction vector or moment center + axis
     if group_name == "moment":
         center = [float(x) for x in spec_entry["moment_center_m"]]
         axis = [float(x) for x in spec_entry["moment_axis"]]
-        if write:
+        if guard is not None:
+            guard()
             rd.mom_center.set_state(center)
+            guard()
             rd.mom_axis.set_state(axis)
         observed["moment_center_m"] = _same_vector(
             f"measurements.{name}.moment_center_m", center, rd.mom_center.get_state()
@@ -135,7 +139,8 @@ def configure_force_measurement(
         )
     else:
         vec = [float(x) for x in spec_entry["force_vector"]]
-        if write:
+        if guard is not None:
+            guard()
             rd.force_vector.set_state(vec)
         observed["force_vector"] = _same_vector(
             f"measurements.{name}.force_vector", vec, rd.force_vector.get_state()
@@ -144,7 +149,7 @@ def configure_force_measurement(
     return observed
 
 
-def _configure_field(session, name, entry, write):
+def _configure_field(session, name, entry, guard):
     expected, _ = measurement_contract(entry)
     kind = entry["kind"]
     zones = entry["zones"]
@@ -159,24 +164,27 @@ def _configure_field(session, name, entry, write):
         planes = session.settings.results.surfaces.plane_surface
         plane_name, = zones
         if plane_name not in planes.get_object_names():
-            if not write:
+            if guard is None:
                 raise ValueError(f"{key}: missing measurement plane")
+            guard()
             planes.create(plane_name)
         target = planes[plane_name]
         method = {"x": "yz-plane", "y": "zx-plane", "z": "xy-plane"}[axis]
-        observed["method"] = choice_node(target.method, method, write, key + ".plane.method")
-        observed["position_m"] = setting_node(getattr(target, axis), plane["position_m"], write, key + ".plane.position")
+        observed["method"] = choice_node(target.method, method, guard, key + ".plane.method")
+        observed["position_m"] = setting_node(getattr(target, axis), plane["position_m"], guard, key + ".plane.position")
     group = getattr(session.settings.solution.report_definitions, kind)
     if name not in group.get_object_names():
-        if not write:
+        if guard is None:
             raise ValueError(f"{key}: missing {kind} report")
+        guard()
         group.create(name)
     report = group[name]
-    observed["report_type"] = choice_node(report.report_type, expected["report_type"], write, key + ".report_type")
+    observed["report_type"] = choice_node(report.report_type, expected["report_type"], guard, key + ".report_type")
     if "field" in expected:
-        observed["field"] = setting_node(report.field, expected["field"], write, key + ".field")
+        observed["field"] = setting_node(report.field, expected["field"], guard, key + ".field")
     target = report.cell_zones if kind == "volume" else report.surface_names
-    if write:
+    if guard is not None:
+        guard()
         target.set_state(zones)
     observed["zones"] = sorted(target.get_state())
     same_value(key + ".zones", sorted(zones), observed["zones"])
@@ -188,19 +196,19 @@ def configure_measurements(
     measurements: dict[str, dict[str, Any]] | None,
     *,
     reference_values: dict[str, Any] | None = None,
-    write: bool,
+    guard: WriteGuard,
 ) -> dict[str, Any]:
     """Configure reference values and persistent measurement reports."""
     snapshot: dict[str, Any] = {}
     if reference_values:
-        snapshot["reference_values"] = apply_reference_values(session, reference_values, write=write)
+        snapshot["reference_values"] = apply_reference_values(session, reference_values, guard=guard)
     if measurements:
         for name, entry in sorted(measurements.items()):
             measurement_contract(entry)
             if not entry.get("zones"):
                 raise ValueError(f"measurements.{name}: empty zones")
             configure = configure_force_measurement if entry["kind"] == "force" else _configure_field
-            snapshot.setdefault(entry["kind"] + "_reports", {})[name] = configure(session, name, entry, write=write)
+            snapshot.setdefault(entry["kind"] + "_reports", {})[name] = configure(session, name, entry, guard=guard)
     return snapshot
 
 

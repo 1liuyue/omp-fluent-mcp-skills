@@ -110,8 +110,11 @@ def validate_step_residuals(step, limits):
         raise ValueError('missing_transient_residuals')
     for key, limit in limits.items():
         value = values[key]
+        if type(value) not in (float, int) or not math.isfinite(value) or value < 0:
+            raise ValueError('nan_or_inf')
+        # A real, unconverged step may exceed its target. Never waive data quality.
         if (type(limit) not in (float, int) or not math.isfinite(limit) or limit <= 0
-                or type(value) not in (float, int) or not math.isfinite(value) or not 0 <= value <= limit):
+                or step.get('converged') is not False and value > limit):
             raise ValueError('transient_residual_limit:' + key)
 
 

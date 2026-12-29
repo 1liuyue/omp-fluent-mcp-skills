@@ -54,11 +54,11 @@ class RegionalPyFluentDemos(unittest.TestCase):
         first, second = (Path(prepare_live_run(project, backend_mode="fake")["run_dir"]) for _ in range(2))
         with self.assertRaisesRegex(ValueError, "distinct"):
             submit_live_batch([first, first / ".." / first.name])
-        with self.assertRaisesRegex(ValueError, "Pending independent"):
+        with self.assertRaisesRegex(ValueError, "operation_not_verified"):
             submit_live_batch([first, second])
         for run in (first, second):
             store = RunStore(run)
-            self.assertIsNone(store.get_active_grant())
+            self.assertFalse(store.has_activated_grant())
             self.assertIsNone(store.get_kv("solve_job"))
             self.assertFalse(store.has_unresolved_transactions())
 

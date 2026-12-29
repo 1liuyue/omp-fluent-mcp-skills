@@ -3,57 +3,20 @@ from collections import defaultdict
 import json
 from statistics import median
 
-from ..meshing.binding import committed_mesh_receipt
+from ..meshing.binding import verified_mesh_receipt
 from ..meshing.feedback import wall_feedback, predict_mesh_resources
-from ..physics.scales import classify_gci_sequence, compute_gci, evaluate_gci_iteration_pairs
+from ..post.facts import read_assessment_facts
+from ..post.outcomes import comparison_ready, study_assessment
 from ..post.solve_evidence import verified_solution, evidence_check
 from ..post.study_metrics import measure_window
 from ..project.manager import ProjectError
-from ..security.paths import atomic_write_text, resolve_confined_path
+from ..security.paths import resolve_confined_path
 from ..store import RunStore, RunStoreError
-from .study import Study, checked, digest
+from .adaptive import selection
+from .comparison import comparison_windows, sensitivity
+from .members import member_assessment
+from .study import Study, digest, load, validate_member
 from ..verdicts import Verdict
-
-
-def sensitivity(rows, name, design):
-    """Rows are in intended coarse-to-fine order; never sort away a failed refinement."""
-    result = dict(mode='sensitivity_only', verdict=Verdict.UNKNOWN.value, meets_limit=None)
-    if len(rows)!=3 or any(r['state']!='qualified' for r in rows):
-        return dict(result, reason='three_qualified_points_required')
-    if len({r['comparison_key'] for r in rows})!=1:
-        return dict(result, reason='incompatible_physics_or_method')
-    if any(r.get('local_refinement') for r in rows):
-        return dict(result, reason='local_refinement_not_systematic')
-    h = [r['h_m'] for r in rows]
-    if not all(x and 0 < x < float('inf') for x in h):
-        return dict(result, reason='unknown_mesh_scale')
-    r21, r32 = h[1]/h[2], h[0]/h[1]
-    metrics = [r['objectives'][name] for r in rows]
-    values = [m['value'] for m in metrics]
-    result.update(r21=r21, r32=r32, h_m=h, values=values)
-    result.update(sequence=classify_gci_sequence(values[0], values[1], values[2]))
-    if min(r21,r32)<design.min_ratio:
-        return dict(result, reason='insufficient_effective_refinement')
-    if not all(m['iteration_ok'] for m in metrics):
-        return dict(result, reason='iteration_not_established')
-    pairs = evaluate_gci_iteration_pairs(
-        values, [m['iteration_range'] for m in metrics], design.max_iteration_fraction,
-        index_key='indices', allowed_key='allowed',
-    )
-    result['pairs'] = pairs
-    if any(not p['resolved'] for p in pairs):
-        return dict(result, reason='iteration_scatter_dominates_grid_change')
-    try:
-        grid = compute_gci(*values,r21,r32)
-    except (OverflowError,ZeroDivisionError):
-        return dict(result, reason='ill_conditioned_order')
-    if grid['mode']=='gci_valid':
-        limit = design.objectives[name].gci_limit_pct
-        grid['meets_limit'] = grid['gci_fine_pct'] <= limit
-        grid['medium_meets_limit'] = grid['gci_medium_pct'] <= limit
-    else:
-        grid.pop('phi_ext_21',None)
-    return {**result, **grid}
 
 
 def feedback(triple, outcomes, *, has_finer=False):
@@ -101,11 +64,8 @@ def recommend(rows, triple, outcomes):
     return min(eligible, key=cost)
 
 
-def _evaluate(store, point, design, panels):
-    spec = checked(store)
-    binding = spec.get('study_point', {})
-    if {k:v for k,v in binding.items() if k not in ('case_sha256','data_sha256')} != point:
-        raise ValueError('point_binding_changed')
+def _evaluate(store, point, design, panels, owner, review):
+    spec = store.spec
     job = store.get_kv('solve_job') or {}
     unresolved = store.has_unresolved_transactions()
     if (store.get_recovery_state() or {}).get('halted'):
@@ -115,11 +75,11 @@ def _evaluate(store, point, design, panels):
             raise ValueError('unresolved_transaction')
         return dict(state='pending',reason='transaction_in_progress_or_requires_reconciliation')
     txs = store.list_transactions()
-    if job.get('state')!='completed':
+    if review['execution']['state'] != 'completed':
         last = txs[-1] if txs else {}
         return dict(state=job.get('state',last.get('status','not_run')), reason=job.get('detail') or last.get('error_json'))
     receipt, source = verified_solution(store, verify_fields=True)
-    check = evidence_check(store, spec)
+    check = evidence_check(store, spec, include_figures=False)
     tx = next(t for t in txs if t['tx_id']==source['tx_id'])
     stats = json.loads(tx['readback_json'])
     session = json.loads(tx['request_json'])['context']
@@ -140,10 +100,7 @@ def _evaluate(store, point, design, panels):
         result.update(state='unqualified', reason=check.get('reason',check['verdict']))
     if 'mesh' in spec:
         result['local_refinement'] = bool(spec['mesh'].get('refinements'))
-        owner = RunStore(store.run_dir.parent/point['parent_id']) if 'parent_id' in point else store
-        mesh = committed_mesh_receipt(owner)
-        if mesh is None:
-            raise ValueError('committed_mesh_missing')
+        _, mesh = verified_mesh_receipt(owner, owner.spec)
         if mesh['cell_count']!=count:
             raise ValueError('solution_mesh_size_changed')
         quality = mesh['quality']
@@ -173,7 +130,7 @@ def _evaluate(store, point, design, panels):
                                         checkpoint_count=len(parts),checkpoint_bytes=sum(p['pair_bytes'] for p in parts))
     comparable = spec
     if revision.get('kind')=='feedback':
-        comparable = checked(owner)
+        comparable = owner.spec
         signature = dict(signature,warm=False)
         parent_job = owner.get_kv('solve_job')
         result['prior_elapsed_s'] = parent_job['elapsed_s']
@@ -234,59 +191,159 @@ def calibration(rows):
 
 
 def report(control, definition, *, plot=False, field_display='smooth'):
+    frozen = load(control)
+    if digest(frozen) != digest(definition):
+        raise ValueError('study definition mismatch')
+    if not plot:
+        return _report(control, frozen)
+    from ..store._publication import Publication
+
+    grant = control.get_active_grant()
+    if not grant or control.has_unresolved_transactions():
+        raise ValueError('control deliver grant required')
+    control.verify_execution_interval(grant['grant_id'], ['deliver'])
+    with Publication(control, 'study', 'study', grant_id=grant['grant_id']) as pub:
+        return _report(control, frozen, publication=pub, field_display=field_display)
+
+
+def _feedback_family(definition, original, adaptive):
+    """Replace only revised levels in the frozen source triple, never count other source grids."""
+    design = Study.model_validate(original['plan'])
+    selected = adaptive['selected'] if adaptive else original['points']
+    index = definition['revision']['options'].get('family', 0)
+    families = list(comparison_windows(design, selected))
+    if index < 0 or index >= len(families):
+        raise ValueError('unknown grid family')
+    names = families[index][1]
+    revised = definition['points']
+    if len(names) != 3 or not revised.keys() <= set(names):
+        raise ValueError('feedback family mismatch')
+    points = {name: revised.get(name, original['points'][name]) for name in names}
+    requests = {p['name']: p for p in original['plan']['points']}
+    requests.update({p['name']: p for p in definition['plan']['points']})
+    return dict(definition, plan=dict(definition['plan'], points=[requests[n] for n in names]), points=points)
+
+
+def _check_figures(publication, rows, figures):
+    """B4 pins the bytes. Also bind every plotted source to a qualified row of this study."""
+    from ..viz.audit import _audit_entries
+    from ..viz.publication import MANIFEST
+
+    manifest = publication.stage / MANIFEST
+    data = json.loads(manifest.read_bytes())
+    hashes = {entry['rel_path']: entry['sha256'] for entry in publication.files}
+
+    def staged_hash(path, compute):
+        return hashes.get(path.relative_to(publication.stage).as_posix())
+
+    audit = _audit_entries(manifest.parent, data, file_digest=staged_hash)
+    if (data.get('kind') != 'study' or data.get('schema_version') != 2
+            or data.get('run_id') != publication.store.run_dir.name or audit['verdict'] == Verdict.FAIL.value
+            or len(data['figures']) != len(figures)):
+        raise ValueError('study_figure_manifest_mismatch')
+    expected = {name: {k: row[k] for k in ('run_id', 'case_sha256', 'data_sha256')}
+                for name, row in rows.items() if row['state'] == 'qualified'}
+    plotted = set()
+    directory = publication.store.run_dir / MANIFEST
+    for entry, figure in zip(data['figures'], figures, strict=True):
+        if (entry.get('qc_verdict') != Verdict.EVIDENCE_COMPLETE.value or figure['sha256'] != entry['image_sha256']
+                or any(figure[k] != str(directory.parent / entry[k + '_rel_path'])
+                       for k in ('image', 'recipe', 'pdf', 'svg'))):
+            raise ValueError('study_figure_output_mismatch')
+        recipe = json.loads((manifest.parent / entry['recipe_rel_path']).read_bytes())
+        sources = recipe.get('sources')
+        if (not sources or any(expected.get(k) != source for k, source in sources.items())
+                or recipe['solution_sha256'] != digest([s['data_sha256'] for s in sources.values()])
+                or recipe['case_sha256'] != digest([s['case_sha256'] for s in sources.values()])):
+            raise ValueError('study_figure_source_mismatch')
+        plotted.update(sources)
+    if plotted != expected.keys():
+        raise ValueError('study_figure_coverage_mismatch')
+
+
+def _report(control, definition, *, publication=None, field_display='smooth'):
     design = Study.model_validate(definition['plan'])
-    rows, panels = {}, {}
-    adaptive = None
-    if design.adaptive_mesh:
-        from .adaptive import selection
-        adaptive = selection(control, definition)
-    groups = defaultdict(list)
-    for p in design.points:
-        point = definition['points'][p.name]
-        child = RunStore(resolve_confined_path(control.run_dir.parent/point['run_id'],[control.run_dir.parent]))
-        images = {} if plot else None
-        try:
-            if child.db_path.exists():
-                row = _evaluate(child,point,design,images)
-            else:
-                row = dict(state='waiting_parent' if p.warm_from else 'missing')
-        except (OSError, ValueError, KeyError, TypeError, IndexError, RunStoreError, ProjectError) as exc:
-            row = dict(state='blocked',reason=str(exc))
-        rows[p.name] = dict(row, run_id=point['run_id'], scale=p.scale, variables=p.values, warm_from=p.warm_from)
-        if images and row['state']=='qualified':
-            panels[p.name] = images
-        if adaptive and p.name not in adaptive['selected']:
-            row = rows[p.name]
-            probe = adaptive['probes'].get(p.name, {})
-            row.update(reason=probe.get('decision', row.get('reason','not_probed')))
-            if row['state'] in ('not_run','committed'):
-                row['state']='not_selected'
-        elif not p.warm_from and not definition.get('revision'):
-            groups[tuple(sorted(p.values.items()))].append(p.name)
-    revision = definition.get('revision',{})
-    if revision.get('kind')=='feedback':
-        from .study import load
-        origin = RunStore(control.run_dir.parent/revision['control'])
+    adaptive = selection(control, definition) if design.adaptive_mesh else None
+    revision = definition.get('revision', {})
+    comparison = definition
+    origin = original = prior_selection = None
+    if revision:
+        origin = RunStore(control.run_dir.parent / revision['control'])
         original = load(origin)
-        if digest(original)!=revision['definition_sha256']:
-            raise ValueError('feedback source changed')
-        if len(rows)<3:
-            base = report(origin,original)
-            family = base['grids'][revision['options'].get('family',0)]
-            for name in family['points']:
-                rows.setdefault(name,base['points'][name])
-        groups[tuple(sorted(design.points[0].values.items()))] = list(rows)
+        if digest(original) != revision['definition_sha256']:
+            raise ValueError('revision source changed')
+        if original['plan'].get('adaptive_mesh'):
+            prior_selection = selection(origin, original)
+            if prior_selection['state'] != 'ready':
+                raise ValueError('revision mesh selection incomplete')
+        if revision['kind'] == 'feedback':
+            comparison = _feedback_family(definition, original, prior_selection)
+
+    family = design if comparison is definition else Study.model_validate(comparison['plan'])
+    selected = adaptive['selected'] if adaptive else comparison['points']
+    rows, panels, reviews, observed = {}, {}, {}, {}
+
+    def observe(run_id):
+        if run_id not in observed:
+            runs = control.run_dir.parent
+            child = RunStore(resolve_confined_path(runs / run_id, [runs]))
+            observed[run_id] = (child, read_assessment_facts(child, depth='full', include_history=True)
+                                if child.db_path.exists() else None)
+        return observed[run_id]
+
+    for p in family.points:
+        point = comparison['points'][p.name]
+        child, facts = observe(point['run_id'])
+        images = {} if publication is not None else None
+        if facts is None:
+            row = dict(state='waiting_parent' if p.warm_from else 'missing')
+        else:
+            owner = control if p.name in definition['points'] else origin
+            validate_member(owner, point, facts)
+            source = observe(point['parent_id'])[1] if 'parent_id' in point else facts
+            # Comparison errors do not erase a failed numerical check or a committed Job.
+            review = reviews[p.name] = member_assessment(child, facts=facts)
+            if p.name not in selected:
+                probe = adaptive['probes'].get(p.name, {})
+                row = dict(state='not_selected', reason=probe.get('decision', 'not_probed'))
+            else:
+                try:
+                    row = _evaluate(facts, point, design, images, source, review)
+                except (OSError, ValueError, KeyError, TypeError, IndexError, RunStoreError, ProjectError) as exc:
+                    row = dict(state='blocked', reason=str(exc))
+            if row['state'] == 'qualified' and not comparison_ready(review):
+                row.update(state='unqualified', reason='current_evidence_unverified')
+            if publication is not None and row['state'] == 'qualified':
+                child.require_task_not_stopped(facts.anchor)
+        rows[p.name] = dict(row, run_id=point['run_id'], scale=p.scale, variables=p.values, warm_from=p.warm_from)
+        if images and row['state'] == 'qualified':
+            panels[p.name] = images
+
+    def guard():
+        if (digest(load(control)) != digest(definition) or adaptive and selection(control, definition) != adaptive
+                or prior_selection and selection(origin, original) != prior_selection):
+            raise ValueError('study_basis_changed')
+        for run_id, (child, facts) in observed.items():
+            if facts is None:
+                if child.db_path.exists():
+                    raise ValueError('study_basis_changed')
+                continue
+            if facts.changed_dependencies(child) & {'numerical', 'inputs', 'report_content'}:
+                raise ValueError('study_basis_changed')
+            if publication is not None and publication.dependencies['points'].get(run_id, {}).get('state') == 'qualified':
+                child.require_task_not_stopped(facts.anchor)
+        for name, point in comparison['points'].items():
+            _, facts = observed[point['run_id']]
+            if facts is not None:
+                validate_member(control if name in definition['points'] else origin, point, facts)
+
     grids = []
-    for variables, names in groups.items():
-        names.sort(key=lambda n:rows[n]['scale'],reverse=True)
-        if len(names)<2:
-            continue
-        for i in range(max(1,len(names)-2)):
-            triple = names[i:i+3]
-            outcomes = {key:sensitivity([rows[n] for n in triple],key,design) for key in design.objectives}
-            grids.append(dict(variables=dict(variables),points=triple,metrics=outcomes,
-                              feedback=feedback(triple,outcomes,has_finer=i+3<len(names)),
-                              recommended=recommend(rows,triple,outcomes)))
+    for variables, triple, has_finer in comparison_windows(family, selected):
+        samples = [rows[n] for n in triple]
+        outcomes = {key: sensitivity(samples, key, design) for key in design.objectives}
+        grids.append(dict(variables=variables, points=triple, metrics=outcomes,
+                          feedback=feedback(triple, outcomes, has_finer=has_finer),
+                          recommended=recommend(rows, triple, outcomes)))
     qualified = sum(r['state']=='qualified' for r in rows.values())
     summary = dict(study=design.model_dump(),definition_sha256=digest(definition),points=rows,grids=grids,
                    planned=len(rows), qualified=qualified, resource_models=calibration(rows),physical_qualified=False,
@@ -299,14 +356,34 @@ def report(control, definition, *, plot=False, field_display='smooth'):
     if design.sampling:
         from .experiments import screen
         summary['screening'] = dict(screen(rows,design.sampling.goals), **definition['sampling_audit'])
-    if plot:
-        grant = control.get_active_grant()
-        if not grant or grant['scope']=='read-only' or 'deliver' not in grant['allow_actions'] or control.has_unresolved_transactions():
-            raise ValueError('control deliver grant required')
+    if publication is not None:
+        from ..viz.publication import stage_json
         from ..viz.study import render
-        summary['figures'] = render(control, summary, panels, field_display=field_display)
-        target = resolve_confined_path(control.run_dir/'result/metrics/study.json',[control.run_dir])
-        atomic_write_text(target,json.dumps(summary,ensure_ascii=False,allow_nan=False,indent=2)+'\n')
-        control.register_artifact(path=target,role='study_report',producer='study')
-    complete = qualified == (3 if adaptive else len(rows))
-    return dict(status='ok' if complete else 'incomplete', **summary)
+        publication.guard = publication.installed_guard = guard
+        publication.dependencies = dict(definition_sha256=summary['definition_sha256'],
+            selection_sha256=digest(adaptive or prior_selection) if adaptive or prior_selection else None,
+            sources={key: facts.basis()['report_content'] for key, (_, facts) in observed.items() if facts},
+            points={r['run_id']: {k: r.get(k) for k in ('state', 'case_sha256', 'data_sha256', 'source', 'mesh_sha256')}
+                    for r in rows.values()})
+        before = digest(summary)
+        figures = render(control, summary, panels, field_display=field_display, publication=publication)
+        if digest(summary) != before:
+            raise ValueError('study_basis_changed')
+        _check_figures(publication, rows, figures)
+        summary['figures'] = figures
+        stage_json(control, publication, 'result/metrics/study.json', 'study_report', summary)
+    complete = bool(selected) and qualified == len(selected) and (not adaptive or adaptive['state'] == 'ready')
+    # Add volatile projections after the pinned study report has been serialized.
+    for name, row in rows.items():
+        if name in reviews:
+            row['assessment'] = reviews[name]
+        row.update(selected=name in selected, comparison_eligible=name in selected and row['state'] == 'qualified')
+    assessment = study_assessment(rows, grids=grids, definition=comparison, selection=adaptive)
+    from .members import member_usage
+    usage = member_usage(observed[p['run_id']][0] for p in comparison['points'].values())
+    if publication is not None:
+        publication.commit()
+    else:
+        guard()
+    return dict(status='ok' if complete else 'incomplete', report_generated=True, assessment=assessment,
+                usage=usage, **summary)

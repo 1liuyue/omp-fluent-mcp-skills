@@ -1,6 +1,7 @@
 import importlib.util
 import json
 import tempfile
+import time
 import unittest
 from pathlib import Path
 from unittest.mock import patch
@@ -15,7 +16,7 @@ from omp_platform.meshing.feedback import layer_advice
 from omp_platform.post.sections import cell_grid, section
 from omp_platform.store import RunStore, RunStoreError, sha256_file
 from omp_platform.tx.segments import SegmentJournal, checked_checkpoint
-from pyfluent_mcp_compat.backends.monitored import _sample
+from omp_platform.tx.monitoring import _sample
 
 
 class Controls(unittest.TestCase):
@@ -25,8 +26,7 @@ class Controls(unittest.TestCase):
         self.root = Path(temp.name)
         self.store = RunStore(self.root)
         self.store.init_run(decision='bounded read gap')
-        proposal = self.store.propose_grant(scope='write-approved', allow_actions=['solve'])
-        grant = self.store.approve_grant_oob(nonce=proposal['challenge_nonce'],grantor='unit test')
+        grant = self.store.get_active_grant()
         self.store.transition_solve_job('job','submit',grant_id=grant['grant_id'],preview_sha256='p')
         with patch('time.time',return_value=86370.):
             self.store.transition_solve_job('job','claim',worker='owner')
@@ -42,7 +42,9 @@ class Controls(unittest.TestCase):
             return next(values)()
         def missing():
             raise LookupError('missing_surface_sample')
-        with patch('time.sleep', side_effect=wake), patch('time.time',return_value=86375.):
+        with (patch('time.time', return_value=86375.),
+              patch('omp_platform.jobs.supervision.time', wraps=time) as guard_clock):
+            guard_clock.sleep.side_effect = wake
             values = iter([missing,lambda:27])
             self.assertEqual(_sample(self.guard,{'resample_attempts':1},read),(27,1))
             values = iter([missing,missing,lambda:28])

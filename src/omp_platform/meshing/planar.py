@@ -1,4 +1,4 @@
-"""Generate a new, SI, unit-depth v3 project. The caller supplies physics, never mesh IDs."""
+"""Generate a planar SI v3 project. Physical depth defaults to 1 m unless specified."""
 from __future__ import annotations
 
 import importlib.util

@@ -430,12 +430,11 @@ def _mcp_ok(server: OmpMcpServer, tool: str, **args: Any) -> dict[str, Any]:
 def prepare_live_run(
     project: Path,
     *,
-    extra_actions: tuple[str, ...] = (),
     decision: str = "Official PyFluent demo run",
     run_prefix: str = "pyfluent-",
     backend_mode: str = "auto",
 ) -> dict[str, Any]:
-    """Freeze a project Run and propose an out-of-band human grant (never self-approves)."""
+    """Freeze and preview only; the execution CLI handles task admission."""
     project = project.resolve(strict=True)
     checked = check_project(project)
     server = OmpMcpServer(backend_mode=backend_mode, allowed_roots=[project])
@@ -452,23 +451,14 @@ def prepare_live_run(
     if preview.get("status") != "preview":
         raise ValueError(f"Dry-run preview failed for {project.name}: {preview}")
     _mcp_ok(server, "set_workflow_phase", **args, layer="frame")
-    required = list(checked.get("required_actions") or created.get("required_actions") or ["solve"])
-    actions = list(dict.fromkeys([*required, *extra_actions]))
-    proposal = server.call_tool(
-        "grant_manage",
-        {**args, "action": "propose", "scope": "write-approved", "allow_actions": actions},
-    )
-    if proposal.get("status") != "pending-human":
-        raise ValueError(f"Expected pending-human grant proposal: {proposal}")
     return {
         "run_dir": str(run_dir),
         "route": checked["route"],
         **identity_fields(checked),
         "preview_sha256": preview["preview_sha256"],
         "compiled_op_types": [op["op_type"] for op in preview["compiled_ops"]],
-        "status": proposal["status"],
-        "actions": proposal["allow_actions"],
-        "approval_command": proposal["approval_command"] + " --require-tty",
+        "status": "prepared",
+        "actions": created["required_actions"],
     }
 
 
@@ -485,9 +475,9 @@ def submission_context(run: Path) -> tuple[OmpMcpServer, dict[str, str]]:
     grant = status["active_grant"]
     actions = check_project(run.parent.parent).get("required_actions") or ["solve"]
     if not grant or grant["scope"] == "read-only" or not set(actions) <= set(grant["allow_actions"]):
-        raise ValueError(f"Pending independent {' + '.join(actions)} approval: {run}")
-    if "udf" in actions and grant.get("approval_method") not in {"oob-tty", "oob-hmac-token"}:
-        raise ValueError("UDF requires --require-tty or token approval")
+        raise ValueError(f"Execution scope blocks {' + '.join(actions)}: {run}")
+    if "udf" in actions and grant.get("approval_method") not in {"autonomous", "oob-tty", "oob-hmac-token"}:
+        raise ValueError("UDF requires autonomous or approved execution scope")
     return server, args
 
 
@@ -674,8 +664,8 @@ async def _replay_memory_async(root: Path) -> dict[str, Any]:
             run_dirs[label] = run
             observed: dict[str, list[str]] = {}
             probe = await call("env_probe")
-            if probe["backend_connected"] or probe["tool_count"] != 29:
-                raise ValueError("Expected the offline 29-tool surface")
+            if probe["backend_connected"] or probe["tool_count"] != 28:
+                raise ValueError("Expected the offline 28-tool surface")
             start = await call("create_run", run_dir=str(run), decision="离线检索演练")
             for number, layer in enumerate(("env", "frame", "mesh", "solve", "post", "deliver")):
                 response = (probe, start)[number] if number < 2 else await call("set_workflow_phase", run_dir=str(run), layer=layer)
@@ -691,7 +681,7 @@ async def _replay_memory_async(root: Path) -> dict[str, Any]:
                     raise ValueError("Broken recommendation")
                 observed[memory["stage"]] = [cid.rsplit("/", 1)[-1] for cid in ids]
             store = RunStore(run)
-            if store.list_transactions() or store.get_active_grant() or server.backend.connected:
+            if store.list_transactions() or store.has_activated_grant() or server.backend.connected:
                 raise ValueError("Unexpected solver side effect")
             results[label] = observed
             symptom = "压力出口回流组分设置报错" if label == "species" else "negative_cell_volume"

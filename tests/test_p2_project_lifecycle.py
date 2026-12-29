@@ -3,7 +3,6 @@ from __future__ import annotations
 
 import json
 import tempfile
-import time
 import unittest
 from pathlib import Path
 
@@ -162,7 +161,6 @@ class TestP2ProjectLifecycle(unittest.TestCase):
         ckpt1 = parent_dir / "solve" / "checkpoints" / "iter_100.dat.h5"
         ckpt2 = parent_dir / "solve" / "checkpoints" / "iter_200.dat.h5"
         ckpt1.write_bytes(b"OLD-CKPT")
-        time.sleep(0.02)
         ckpt2.write_bytes(b"NEW-CKPT")
 
         # Child run forked from parent
@@ -176,6 +174,8 @@ class TestP2ProjectLifecycle(unittest.TestCase):
         child_dir = Path(c_res["run_dir"])
         self.assertEqual(c_res["run_meta"]["parent_run_id"], "run-base")
         self.assertEqual(c_res["run_meta"]["parent_checkpoint_sha256"], sha256_file(final_dat))
+        self.assertIsNone(RunStore(child_dir).task_identity())
+        self.assertEqual(RunStore(child_dir).task_usage()["state"], "legacy_unattributed")
         index_md = (proj / "runs" / "INDEX.md").read_text(encoding="utf-8")
         self.assertIn("run-base", index_md)
         self.assertIn("run-fine", index_md)
@@ -194,14 +194,15 @@ class TestP2ProjectLifecycle(unittest.TestCase):
         # Cleanup dry-run preserves checkpoints
         preview = cleanup_run(parent_dir, dry_run=True, keep_latest_checkpoints=1)
         self.assertEqual(preview["status"], "preview")
-        self.assertEqual(len(preview["planned_delete"]), 1)
+        self.assertEqual(preview["planned_delete"], [])
         self.assertTrue(ckpt1.is_file())
         self.assertTrue(ckpt2.is_file())
 
-        # Cleanup apply deletes oldest checkpoint, preserves latest, final/, and state.db*
+        # Legacy loose data files are not attributable to a committed segment.
         applied = cleanup_run(parent_dir, dry_run=False, keep_latest_checkpoints=1)
         self.assertEqual(applied["status"], "cleaned")
-        self.assertFalse(ckpt1.is_file())
+        self.assertTrue(ckpt1.is_file())
+        self.assertEqual(applied["deleted"], [])
         self.assertTrue(ckpt2.is_file())
         self.assertTrue(final_cas.is_file())
         self.assertTrue(final_dat.is_file())

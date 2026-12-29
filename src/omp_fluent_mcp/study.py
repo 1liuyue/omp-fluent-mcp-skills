@@ -3,71 +3,133 @@ import json
 import subprocess
 
 from omp_platform.jobs import BatchSubprocessRunner
-from omp_platform.project import compute_required_actions
+from omp_platform.post.assessment import assess_run
+from omp_platform.post.outcomes import assess_point, points_completed, study_assessment, wire_result
+from omp_platform.tx.admission import execution_actions
 from omp_platform.project.manager import ProjectError
-from omp_platform.security import OobAuthError, verify_oob_approval
-from omp_platform.store import RunStore, RunStoreError
-from omp_platform.studies.study import checked, create, digest, load, materialize
+from omp_platform.store import RunStore, RunStoreError, grant_allows
+from omp_platform.store._lineage import pending_member
+from omp_platform.studies.members import member_identity, member_usage
+from omp_platform.studies.study import create, digest, load, materialize, validate_member
 from pyfluent_mcp_compat.server import OmpMcpServer
+
+from .advancement import admit_member, advance_job, advancing, interrupted_completion
+from .cli_ops import admit_task, prepare_task_cad
 
 
 def dispatch(control, point, action, resume):
-    store = materialize(control, point)
+    definition = load(control)
+    if point not in definition['points'].values() or action not in ('probe', 'run'):
+        raise ValueError('unexpected_design_point')
+    path = control.run_dir.parent / point['run_id']
+    with advancing(path):
+        store = RunStore(path)
+        # Historical completion remains readable even if new membership cannot be issued.
+        if not store.db_path.is_file() or pending_member(store) or not store.has_committed_solution():
+            store = materialize(control, point)
+        return _dispatch(control, point, store, action, resume)
+
+
+def _dispatch(control, point, store, action, resume):
     run = store.run_dir
-    spec = checked(store)
-    job = store.get_kv('solve_job') or {}
+    spec = validate_member(control, point, store)
+    job = store.get_kv('solve_job')
+    if job and job['state'] == 'completed':
+        return assess_point(store)
+    if interrupted := interrupted_completion(store, job):
+        return interrupted
     if store.has_unresolved_transactions() or (store.get_recovery_state() or {}).get('halted'):
         raise ValueError('unresolved_or_halted')
-    if job.get('state') == 'completed':
-        return dict(state='completed', run=str(run))
-    mesh = 'mesh' in spec and 'parent_id' not in point
-    actions = [a for a in compute_required_actions(spec) if a != 'mesh' or mesh]
-    if 'qualify' not in actions:
-        actions.insert(1 if 'solve' in actions else 0, 'qualify')
+    # Study --resume never converts a solver rollback into an unattended retry.
+    may_resume = resume and job and (job['state'] == 'resumable' or job['state'] == 'blocked'
+                                     and not any(t['layer'] == 'solve' for t in store.list_transactions()))
+    if job and job['state'] != 'queued' and not may_resume:
+        return _progress(store, job)
+    pin = member_identity(store, required=True)
+
+    def recheck():
+        if pin != member_identity(store, required=True):
+            raise ValueError('study_member_changed')
+        validate_member(control, point, store)
+
     server = OmpMcpServer(backend_mode='pyfluent', allowed_roots=[run.parent.parent])
 
     def call(name, **kw):
         result = server.call_tool(name, dict(run_dir=str(run), **kw))
-        if result['status'] not in ('ok','preview','committed','pending-human'):
+        if result['status'] not in ('ok', 'preview', 'committed'):
             raise ValueError(result.get('error') or result.get('error_code') or result['status'])
         return result
 
-    grant = store.get_active_grant()
-    if action == 'propose':
-        if grant:
-            return dict(state='active', run=str(run), actions=grant['allow_actions'])
-        call('set_workflow_phase', layer='frame')
-        proposal = call('grant_manage', action='propose', scope='write-approved', allow_actions=actions)
-        return dict(state='pending', run=str(run), actions=actions, nonce=proposal['challenge_nonce'])
-    if not grant or not set(actions).issubset(grant['allow_actions']):
-        raise ValueError('independent_grant_required')
-    if mesh and not job:
+    if spec.get('mesh') and 'parent_id' not in point and not job:
         rows = [r for r in store.list_transactions() if r['layer']=='mesh']
         if not rows:
+            admit_member(store, None, recheck, operation='mesh')
             if action=='probe':
                 from omp_platform.jobs.supervision import check_budget
                 check_budget(run, spec['resource_limits'], 0, admission=True)
+            if spec['source']['kind'] == 'step':
+                prepare_task_cad(run)
             call('set_workflow_phase', layer='mesh')
             patch = {'build_mesh':True}
             preview = call('cfd_transaction', patch=patch, dry_run=True)
             call('cfd_transaction', patch=patch, preview_sha256=preview['preview_sha256'], idempotency_key=point['key'])
-        elif not any(r['status']=='committed' for r in rows):
-            raise ValueError('previous_mesh_attempt_failed')
     if action == 'probe':
-        return dict(state='meshed', run=str(run))
-    call('set_workflow_phase', layer='solve')
-    if not job:
-        job = call('solve_control', action='submit')['job']
-    elif resume and job['state']=='resumable':
-        job = call('solve_control', action='resume')['job']
-    elif resume and job['state']=='blocked' and not any(t['layer']=='solve' for t in store.list_transactions()):
-        from omp_platform.jobs.supervision import check_budget
-        check_budget(run, spec['resource_limits'], 0, admission=True)
-        job = call('solve_control', action='retry')['job']
-    if job['state']=='queued':
-        BatchSubprocessRunner.run_worker(run, spec['resource_limits']['max_wall_seconds']+120)
-        job = store.get_kv('solve_job')
-    return dict(state=job['state'], run=str(run), detail=job.get('detail'))
+        from omp_platform.meshing.binding import audit_mesh_receipt
+        from omp_platform.verdicts import MECHANICAL_MAX_VERDICT
+        proof = audit_mesh_receipt(store, spec)
+        if proof['verdict'] != MECHANICAL_MAX_VERDICT.value:
+            raise ValueError('mesh_handoff_required:' + proof['reason'])
+        recheck()
+        return dict(state='meshed', run=str(run), mesh=proof)
+
+    interval = admit_member(store, job, recheck)
+    grant = store.get_active_grant()
+    if not grant_allows(grant):
+        raise RunStoreError('execution_interval_changed')
+
+    def queue(operation):
+        if operation == 'retry':
+            from omp_platform.jobs.supervision import check_budget
+            check_budget(run, spec['resource_limits'], store.native_check_usage(task=True)['wall_seconds'],
+                         admission=True)
+        call('set_workflow_phase', layer='solve')
+        return call('solve_control', action=operation)['job']
+
+    def execute(queued):
+        code = BatchSubprocessRunner.run_worker(run, spec['resource_limits']['max_wall_seconds'] + 120)
+        terminal = store.get_kv('solve_job')
+        if (not terminal or terminal['job_id'] != queued['job_id'] or terminal['grant_id'] != queued['grant_id']
+                or terminal['preview_sha256'] != queued['preview_sha256']):
+            raise ValueError('study_queue_changed')
+        recheck()
+        if terminal['state'] == 'completed':
+            return assess_point(store, worker_exit=code)
+        return interrupted_completion(store, terminal) or _progress(store, terminal)
+
+    return advance_job(store, job, grant, queue=queue, execute=execute, recheck=recheck, resume=may_resume)
+
+
+def _progress(store, job):
+    return dict(state=job['state'], run=str(store.run_dir), detail=job.get('detail'), selected=True,
+                comparison_eligible=False, assessment=assess_run(store, scope='solve'))
+
+
+def _run_result(control, definition, rows, selection):
+    # A manual subset does not erase earlier attempts, including rejected probes.
+    if load(control) != definition:
+        raise ValueError('study_basis_changed')
+    if selection is not None:
+        from omp_platform.studies.adaptive import selection as current_selection
+        if current_selection(control, definition) != selection:
+            raise ValueError('adaptive_selection_changed')
+    points = definition['points']
+    rows = {name: rows[name] for name in points}
+    stores = (RunStore(control.run_dir.parent / p['run_id']) for p in points.values())
+    result = dict(status='ok' if points_completed(rows) else 'incomplete', points=rows,
+                  usage=member_usage(stores), assessment=study_assessment(rows, definition=definition, selection=selection))
+    if selection is not None:
+        result['mesh_selection'] = selection
+    return result
 
 
 def command(args):
@@ -100,88 +162,6 @@ def command(args):
             return diagnose(control, definition, options)
         from omp_platform.studies.revisions import derive
         return derive(control, definition, args.action, options)
-    if args.action == 'approve':
-        grantor = str(getattr(args, 'grantor', '') or '').strip()
-        if not grantor:
-            raise ValueError('--grantor is required for study approve')
-        def_sha = digest(definition)
-        target_id = def_sha[:16]
-        auth = verify_oob_approval(
-            action='study_approve',
-            target_id=target_id,
-            actor=grantor,
-            run_id=control.run_dir.name,
-            approval_token=getattr(args, 'approval_token', None),
-            issued_at=getattr(args, 'issued_at', None),
-            require_tty=bool(getattr(args, 'require_tty', False)),
-        )
-        selected_points = (
-            {args.point: definition['points'][args.point]}
-            if args.point and args.point in definition['points']
-            else (dict(definition['points']) if not args.point else {})
-        )
-        if not selected_points:
-            raise ValueError('unknown design point')
-        approved_rows = {}
-        for name, point in selected_points.items():
-            try:
-                store = materialize(control, point)
-            except ValueError as exc:
-                if 'parent_id' in point and 'verified cold parent required' in str(exc):
-                    approved_rows[name] = {
-                        'state': 'deferred_until_parent_complete',
-                        'parent_id': point['parent_id'],
-                    }
-                    continue
-                raise
-            spec = checked(store)
-            active = store.get_active_grant()
-            mesh = 'mesh' in spec and 'parent_id' not in point
-            actions = [a for a in compute_required_actions(spec) if a != 'mesh' or mesh]
-            if 'qualify' not in actions:
-                actions.insert(1 if 'solve' in actions else 0, 'qualify')
-            if active and set(actions).issubset(active['allow_actions']):
-                approved_rows[name] = {
-                    'state': 'active',
-                    'run': str(store.run_dir),
-                    'grant_id': active['grant_id'],
-                    'actions': active['allow_actions'],
-                }
-                continue
-            proposal = store.propose_grant(
-                scope='write-approved',
-                allow_actions=actions,
-                proposed_by=f'cli:study-approve:{target_id}',
-            )
-            granted = store.approve_grant_oob(
-                nonce=str(proposal['challenge_nonce']),
-                grantor=grantor,
-                approval_method=auth['approval_method'],
-            )
-            approved_rows[name] = {
-                'state': 'approved',
-                'run': str(store.run_dir),
-                'grant_id': granted['grant_id'],
-                'actions': granted.get('allow_actions', actions),
-                'approval_method': auth['approval_method'],
-            }
-        control.set_kv(
-            'study_batch_approval',
-            {
-                'definition_sha256': def_sha,
-                'target_id': target_id,
-                'grantor': grantor,
-                'approval_method': auth['approval_method'],
-                'points': list(approved_rows.keys()),
-            },
-        )
-        return {
-            'status': 'ok',
-            'definition_sha256': def_sha,
-            'target_id': target_id,
-            'approval_method': auth['approval_method'],
-            'points': approved_rows,
-        }
     if args.action=='report':
         from omp_platform.studies.study_report import report
         if getattr(args,'compare_control',None):
@@ -189,8 +169,11 @@ def command(args):
                 raise ValueError('cross-control comparisons are read-only')
             from omp_platform.studies.revisions import compare_controls
             return compare_controls(control,RunStore(args.compare_control.resolve(strict=True)))
+        if args.plot:
+            admit_task(control.run_dir, operation='deliver')
         return report(control, definition, plot=args.plot, field_display=args.field_display)
     rows = {}
+    state = None
     if args.action=='run' and definition['plan'].get('adaptive_mesh'):
         from omp_platform.studies.adaptive import selection
         if args.point:
@@ -208,21 +191,30 @@ def command(args):
                     raise
                 print(json.dumps({name:dict(state='rejected', reason=str(exc))}), flush=True)
         if state['state']!='ready':
-            return dict(status='incomplete', mesh_selection=state)
+            rows = {n: dict(state='blocked' if n in state['selected'] else 'not_selected',
+                            selected=n in state['selected'], comparison_eligible=False) for n in definition['points']}
+            return _run_result(control, definition, rows, state)
         print(json.dumps({'mesh_selection':state}), flush=True)
-        rows = {n:dict(state='not_selected') for n in definition['points'] if n not in state['selected']}
+        rows = {n:dict(state='not_selected', selected=False, comparison_eligible=False)
+                for n in definition['points'] if n not in state['selected']}
+    if args.point and args.point not in definition['points']:
+        raise ValueError('unknown design point')
     for name, point in definition['points'].items():
         if name in rows:
             continue
         if args.point and args.point != name:
+            if args.action == 'run':
+                rows[name] = dict(state='not_selected', selected=False, comparison_eligible=False)
             continue
         try:
             rows[name] = dispatch(control, point, args.action, args.resume)
         except (OSError, ValueError, KeyError, RunStoreError, ProjectError, subprocess.TimeoutExpired) as exc:
             rows[name] = dict(state='blocked', reason=str(exc))
         if args.action=='run':
-            print(json.dumps({name:rows[name]}, ensure_ascii=True), flush=True)
+            print(json.dumps(wire_result({name:rows[name]}), ensure_ascii=True, allow_nan=False), flush=True)
     if not rows:
         raise ValueError('unknown design point')
-    accepted = {'completed','pending','active'} if args.action=='propose' else {'completed','not_selected'}
-    return dict(status='ok' if all(row['state'] in accepted for row in rows.values()) else 'incomplete', points=rows)
+    if args.action == 'run':
+        return _run_result(control, definition, rows, state)
+    complete = all(row['state'] in {'completed', 'pending', 'active'} for row in rows.values())
+    return dict(status='ok' if complete else 'incomplete', points=rows)

@@ -5,8 +5,8 @@
   "axes": {
     "official_support": "unsupported-below-sp05",
     "runtime_compatibility": "host-probed-via-profile-lock",
-    "api_parity": "mapped-to-29-flat-tools",
-    "mcp_parity": "stable-29-tool-annotation-pure-surface"
+    "api_parity": "mapped-to-28-flat-tools",
+    "mcp_parity": "stable-28-tool-annotation-pure-surface"
   },
   "capabilities": [
     {
@@ -37,7 +37,7 @@
       "domain": "figures_and_delivery",
       "official_pyfluent": "PyVista / ParaView / report export",
       "omp_mcp_tools": ["figure_render", "figure_audit", "report_build", "approve_gate", "cleanup_run", "distill_pitfall"],
-      "v242_sp0_notes": "Physical PASS and Grant activation strictly require out-of-band CLI confirmation."
+      "v242_sp0_notes": "PASS and EVIDENCE-COMPLETE gates strictly enforce objective evidence, input/snapshot integrity, transaction closure, and SP0 profile drift."
     }
   ]
 }

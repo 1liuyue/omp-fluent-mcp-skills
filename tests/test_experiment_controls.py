@@ -4,7 +4,7 @@ from copy import deepcopy
 from omp_platform.studies.counterfactuals import Pair, check_factor, priorities
 from omp_platform.jobs.endurance import Endurance, summarize
 from omp_platform.post.study_metrics import native_window, objective_window
-from pyfluent_mcp_compat.backends.monitored import checkpoint_reason
+from omp_platform.tx.monitoring import checkpoint_reason
 from pyfluent_mcp_compat.backends.steady import check_controls
 
 

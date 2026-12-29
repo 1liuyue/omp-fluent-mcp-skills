@@ -209,7 +209,7 @@ class TestScopedMemory(unittest.TestCase):
                     card = self.read(result['items'][0]['id'], run_dir=run)['card']
                     self.assertIn('min_cell_volume', card['body'])
                     self.assertIn('EVIDENCE-COMPLETE', card['body'])
-        self.assertIsNone(RunStore(run).get_active_grant())
+        self.assertFalse(RunStore(run).has_activated_grant())
         self.assertEqual(RunStore(run).list_transactions(), [])
 
     def test_alternating_projects_and_cli_share_explicit_chain_without_session_leak(self):
@@ -249,7 +249,7 @@ class TestScopedMemory(unittest.TestCase):
             {'omp-public/pitfalls/PF-SPECIES-MIXTURE-DENSITY', 'omp-public/concepts/tracer-gas-dilution-method'},
         )
         store = RunStore(run)
-        self.assertIsNone(store.get_active_grant())
+        self.assertFalse(store.has_activated_grant())
         events = store.evidence_dir / 'events.jsonl'
         before = events.read_bytes()
         self.assertIn(b'recommended_ids', before)
@@ -293,20 +293,23 @@ class TestScopedMemory(unittest.TestCase):
         path.write_text(json.dumps(raw), encoding='utf8')
         without_figures = Path(self.create(project))
         job = dict(state='queued', job_id='offline', preview_sha256='preview', grant_id='test-only')
-        for blocked, deliver, expected in [
-            (True, False, ['solve']),
-            (False, False, ['solve', 'post']),
-            (False, True, ['solve', 'post', 'deliver']),
+        for stale, figures, deliver, expected in [
+            (True, False, False, ['solve']),
+            (False, False, False, ['solve']),
+            (False, False, True, ['solve', 'post', 'deliver']),
+            (False, True, True, ['solve', 'post', 'deliver']),
         ]:
-            with self.subTest(blocked=blocked, deliver=deliver):
-                run = with_figures if deliver else without_figures
+            with self.subTest(stale=stale, figures=figures, deliver=deliver):
+                run = with_figures if figures else without_figures
                 real = RunStore(run)
                 # Only the phase tool reaches a real handler. The queue, grants and solver are stubs.
                 store = Mock(run_dir=run)
                 store.get_kv.return_value = job
                 store.has_unresolved_transactions.return_value = False
                 store.verify_spec_snapshot_integrity.side_effect = real.verify_spec_snapshot_integrity
-                store.transition_solve_job.side_effect = lambda uid, state, **kw: dict(state=state)
+                store.native_check_usage.side_effect = real.native_check_usage
+                store.read_snapshot.side_effect = real.read_snapshot
+                store.transition_solve_job.side_effect = lambda uid, state, **kw: dict(state=state, job_id=uid, **kw)
                 store.get_active_grant.return_value = dict(
                     grant_id='test-only', scope='write-approved',
                     allow_actions=['solve', 'qualify'] + (['deliver'] if deliver else []))
@@ -317,7 +320,7 @@ class TestScopedMemory(unittest.TestCase):
                     if name == 'set_workflow_phase':
                         return self.srv.call_tool(name, args)
                     self.assertIn(name, {'cfd_transaction', 'connect', 'figure_render', 'approve_gate', 'report_build'})
-                    return dict(status='ok', preview_sha256='stale' if blocked else 'preview',
+                    return dict(status='ok', preview_sha256='stale' if stale else 'preview',
                                 tx_id='offline', image_rendered=True, report_path='offline')
 
                 server.call_tool.side_effect = offline
@@ -327,7 +330,12 @@ class TestScopedMemory(unittest.TestCase):
                       patch.object(worker, 'RunStore', return_value=store),
                       patch.object(worker, 'OmpMcpServer', return_value=server)):
                     result = worker.process_job(run)
-                self.assertEqual(result['state'], 'blocked' if blocked else 'completed')
+                self.assertEqual(result['state'], 'blocked' if stale or not deliver else 'completed')
+                if not stale and not deliver:
+                    self.assertEqual(result['detail'], 'permission_denied')
+                calls = [call.args[0] for call in server.call_tool.call_args_list]
+                self.assertEqual('report_build' in calls, deliver)
+                self.assertEqual('figure_render' in calls, figures)
                 self.assertEqual(list(result['memory']), expected)
                 self.assertTrue(all(row['items'] for row in result['memory'].values()))
                 self.assertTrue(
@@ -335,7 +343,7 @@ class TestScopedMemory(unittest.TestCase):
                     result['memory']['solve']['items'][0],
                 )
         for run in (with_figures, without_figures):
-            self.assertIsNone(RunStore(run).get_active_grant())
+            self.assertFalse(RunStore(run).has_activated_grant())
             self.assertEqual(RunStore(run).list_transactions(), [])
 
     def test_malformed_or_conflicting_overlays_never_switch_to_public_silently(self):
