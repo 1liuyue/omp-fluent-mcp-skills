@@ -15,6 +15,13 @@ from omp_platform.store import sha256_file
 from omp_platform.verdicts import MECHANICAL_MAX_VERDICT, Verdict
 
 
+def effective_dpi(pixels, width_pt, height_pt):
+    """Physical resolution from decoded pixels and the intended print box."""
+    if not all(math.isfinite(v) and v > 0 for v in (*pixels, width_pt, height_pt)):
+        raise ValueError("VIZ_INVALID_RESOLUTION")
+    return min(pixels[0]*72/width_pt, pixels[1]*72/height_pt)
+
+
 def check_image_content(
     rgb_array: Any,
     *,
@@ -61,6 +68,16 @@ def check_image_content(
     if np.issubdtype(raw_arr.dtype, np.floating) and float(region.min()) >= 0.0 and float(region.max()) <= 1.0:
         region = region * 255.0
         pixel_scale_normalized = True
+
+    if raw_arr.shape[2] == 4:
+        alpha = arr[:, :, 3:4]
+        if roi_box is not None:
+            alpha = alpha[max(y0, 0):max(y1, 0), max(x0, 0):max(x1, 0)]
+        if not pixel_scale_normalized:
+            alpha = alpha / 255.
+        if not np.isfinite(alpha).all() or alpha.min() < 0 or alpha.max() > 1 or not alpha.any():
+            return {"verdict": Verdict.FAIL.value, "reason": "invisible_or_invalid_alpha"}
+        region = region * alpha + 255. * (1. - alpha)
 
     channel_std = region.std(axis=(0, 1))
     dynamic_range = np.ptp(region, axis=(0, 1))

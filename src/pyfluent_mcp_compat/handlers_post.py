@@ -31,6 +31,8 @@ def handle_post_tool(
 ) -> dict[str, Any]:
     """Dispatch L4 post-processing and numerical audit tools."""
     if name == "field_extract":
+        if "values" not in args:
+            return _extract(server, args, store)
         vals = args["values"]
         components = chain.from_iterable(vals) if vals and isinstance(vals[0], list) else vals
         return {
@@ -91,6 +93,56 @@ def handle_post_tool(
         return {"status": "error", "error_code": "invalid_mode", "message": f"Unsupported mode: {mode}"}
 
     return {"status": "error", "error_code": "unknown_tool", "message": f"Unhandled post tool: {name}"}
+
+
+def _extract(server, args, store):
+    from omp_platform.ir import ObservationSpec, ReferenceValuesSpec
+    from omp_platform.post.postop import PostOp, cross_check_observations
+    from omp_platform.post.solve_evidence import verified_solution
+    from omp_platform.security import resolve_confined_path
+    from omp_platform.store import FINAL_SOLUTION_FILES
+    from .fluent242.adapter import frozen_graph, verify_graph_inputs
+
+    def confined(path):
+        if not server.allowed_roots:
+            raise ValueError("allowed_roots_required")
+        return resolve_confined_path(path, server.allowed_roots, must_exist=True)
+
+    options = dict(chunk_size=args.get("chunk_size", 16384), sample_limit=args.get("sample_limit", 5))
+    names = args.get("observation_names")
+    if "run_dir" in args:
+        if store is None:
+            return dict(status="error", error_code="run_not_found")
+        root = confined(args["run_dir"])
+        with store.read_snapshot() as view:
+            spec = frozen_graph(view)["spec"]
+            verify_graph_inputs(view, spec)
+            receipt, source = verified_solution(view, verify_fields=True)
+            cas, dat = (confined(root / FINAL_SOLUTION_FILES[k]) for k in ("final_case", "final_data"))
+            online = receipt["observations"]
+            series = {k: v["samples"] for k, v in online.items() if isinstance(v, dict) and "samples" in v}
+            engine = PostOp(cas, dat, spec=spec, contacts=receipt.get("contacts"), **options)
+            results = engine.execute(observation_names=names, series=series)
+            if series:
+                source["temporal_samples"] = "reload_receipt"
+            out = dict(status="ok", observations=results, source=source, simulated=receipt["simulated"])
+            if args.get("cross_check"):
+                out["cross_check"] = cross_check_observations(
+                    results, {k: online[k] for k in results if k in online},
+                    tolerances=spec["acceptance"]["observation_tolerances"])
+            return out
+
+    cas, dat = confined(args["cas_path"]), confined(args["dat_path"])
+    try:
+        nodes = {k: ObservationSpec.model_validate(v) for k, v in args["observations"].items()}
+        refs = ReferenceValuesSpec.model_validate(args.get("reference_values", {}))
+    except ValueError:
+        return dict(status="error", error_code="invalid_arguments")
+    spec = dict(reference_values=refs.model_dump(exclude_none=True),
+                source=dict(planar_depth_m=args.get("planar_depth_m", 1.)))
+    results = PostOp(cas, dat, spec=spec, **options).execute(nodes, observation_names=names)
+    return dict(status="ok", observations=results, source="explicit_cff")
+
 
 def _graph_audit(store, metrics):
     """Flat MCP keys use e.g. mass.fluxes.inlet and interface-heat-balance.joint.a."""

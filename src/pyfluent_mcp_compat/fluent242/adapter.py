@@ -13,6 +13,7 @@ from types import MappingProxyType
 
 from omp_platform.ir import compile_case_graph
 from omp_platform.post.conservation import audit_v4_conservation
+from omp_platform.post.postop import reference_difference, temporal_observation
 from omp_platform.security import resolve_confined_path
 from omp_platform.store import RunStore, sha256_file
 from omp_platform.tx.binding import BindingError, ExecutionBinding, PREVIEW_VERSION
@@ -1011,17 +1012,16 @@ class _Native:
             base = {k: v for k, v in obs.items() if k != "reference_target"}
             a = self.observe(base, control)
             b = self.observe(dict(base, target=obs["reference_target"]), control)
-            if isinstance(a, dict):
-                return {k: v - (b[k] if isinstance(b, dict) else b) for k, v in a.items()}
-            return a - b
+            return reference_difference(a, b)
         if target["kind"] == "plane":
             from secrets import token_hex
             from ..backends.shared_boundaries import choice_node, setting_node
 
-            index, = [i for i, v in enumerate(target["normal"]) if v != 0]
-            axis = "xyz"[index]
-            position = target["origin_m"][index]
-            key = (axis, position)
+            axes = [i for i, v in enumerate(target["normal"]) if v != 0]
+            index = axes[0] if len(axes) == 1 else None
+            origin = target["origin_m"]
+            normal = [v / math.hypot(*target["normal"]) for v in target["normal"]]
+            key = (index, origin[index]) if index is not None else (tuple(origin), tuple(normal))
             planes = self.session.settings.results.surfaces.plane_surface
             if key not in self.planes:
                 control()
@@ -1032,8 +1032,13 @@ class _Native:
             else:
                 guard = None
             plane = planes[self.planes[key]]
-            choice_node(plane.method, ("yz-plane", "zx-plane", "xy-plane")[index], guard, "plane.method")
-            setting_node(getattr(plane, axis), position, guard, "plane.position")
+            if index is None:
+                choice_node(plane.method, "point-and-normal", guard, "plane.method")
+                setting_node(plane.point, origin, guard, "plane.point")
+                setting_node(plane.normal, normal, guard, "plane.normal")
+            else:
+                choice_node(plane.method, ("yz-plane", "zx-plane", "xy-plane")[index], guard, "plane.method")
+                setting_node(getattr(plane, "xyz"[index]), origin[index], guard, "plane.position")
             zones = [self.planes[key]]
         role = target.get("role")
         volume = target["kind"] == "region"
@@ -1042,30 +1047,34 @@ class _Native:
         elif target["kind"] == "entity_group":
             zones = spec["resolved_entity_groups"][role]["resolved_zones"]
         elif target["kind"] == "interface":
-            zones = ([self.contacts[role]["a"]] if role in self.contacts else
+            zones = ([self.contacts[role][side] for side in ("a", "b")] if role in self.contacts else
                      spec["topology"]["interfaces"][role]["zones"])
         elif target["kind"] == "boundary":
             zones = [spec["expanded_boundaries"][role]["zone"]]
         elif target["kind"] != "plane":
             raise ValueError("unsupported_observation_target")
-        if obs["reduction"] == "force-coefficient":
+        if obs["reduction"] in ("force-coefficient", "moment-coefficient"):
             from secrets import token_hex
             from ..backends.measurements import configure_force_measurement, compute_reports
 
-            quantity = obs["field"]["name"]
-            if quantity not in ("drag_coefficient", "lift_coefficient"):
-                raise ValueError("unsupported_force_quantity")
+            moment = obs["reduction"] == "moment-coefficient"
+            quantity = "moment_coefficient" if moment else obs["field"]["name"]
+            if not moment and quantity not in ("drag_coefficient", "lift_coefficient"):
+                quantity = "drag_coefficient"
             dim = spec["source"]["dimension"]
-            if any(obs["direction"][dim:]):
+            direction = [v / math.hypot(*obs["direction"]) for v in obs["direction"]]
+            if not moment and any(direction[dim:]):
                 raise ValueError("out_of_plane_force")
 
             def force(selected):
                 name = "omp_force_" + token_hex(6)
-                entry = dict(quantity=quantity, zones=selected, force_vector=obs["direction"][:dim])
+                entry = dict(quantity=quantity, zones=selected, force_vector=direction[:dim])
+                if moment:
+                    entry.update(moment_center_m=obs["moment_center_m"], moment_axis=direction)
                 meta = configure_force_measurement(self.session, name, entry, guard=control)
                 try:
                     control()
-                    return compute_reports(self.session, [name])[name]
+                    return compute_reports(self.session, [name])[name] * spec["source"].get("integral_scale", 1.)
                 finally:
                     control.check_owner()
                     getattr(self.session.settings.solution.report_definitions, meta["group"]).delete(name)
@@ -1077,7 +1086,14 @@ class _Native:
                 "min": "min" if volume else "facetmin", "max": "max" if volume else "facetmax",
                 "integral": "integral", "flux": "massflowrate"}[reduction]
         field = obs["field"]["name"]
+        field = {"pressure_pa": "pressure", "temperature_k": "temperature",
+                 "velocity_magnitude_m_s": "velocity-magnitude", "y_plus": "y-plus",
+                 "wall_shear_pa": "wall-shear", "turbulent_kinetic_energy_m2_s2": "turb-kinetic-energy",
+                 "density_kg_m3": "density"}.get(field, field)
         measure = group + "-" + kind
+        if reduction == "integral" and field in ("mass_flow_kg_s", "heat_rate_w"):
+            measure = "surface-massflowrate"
+            reduction = "flux"
         if reduction == "flux":
             if field in ("heat", "heat-rate", "heat_rate_w"):
                 group, measure = "flux", "flux-heattransfer"
@@ -1407,28 +1423,3 @@ def contact_settings(spec, contacts):
             yield wall + ((pair[side],), "thermal", "thermal_condition"), "Coupled"
         if "contact_resistance_m2_k_w" in face:
             yield wall + ((pair["a"],), "thermal", "contact_resistance", "value"), face["contact_resistance_m2_k_w"]
-
-
-def temporal_observation(obs, samples, cold):
-    """Use solver times, refusing irregular FFT grids and incomplete phase bins."""
-    import numpy as np
-
-    out = dict(final=cold, samples=samples)
-    if obs.get("temporal") not in ("fft", "phase-average"):
-        return out
-    times = np.asarray([s["time_s"] for s in samples], dtype=float)
-    values = np.asarray([s["value"] for s in samples], dtype=float)
-    if (len(samples) < 2 or not np.isfinite(times).all() or not np.isfinite(values).all()
-            or not np.allclose(np.diff(times), times[1] - times[0], atol=0.) or times[1] <= times[0]):
-        raise ValueError("incomplete_temporal_series")
-    dt = times[1] - times[0]
-    if obs["temporal"] == "fft":
-        spectrum = np.fft.rfft(values)
-        out.update(frequency_hz=np.fft.rfftfreq(len(samples), dt).tolist(),
-                   real=spectrum.real.tolist(), imaginary=spectrum.imag.tolist())
-    else:
-        bins = round(obs["period_s"] / dt)
-        if bins < 1 or not math.isclose(bins * dt, obs["period_s"]) or len(samples) % bins:
-            raise ValueError("incomplete_phase_windows")
-        out.update(phase_average=values.reshape(-1, bins).mean(axis=0).tolist())
-    return out
