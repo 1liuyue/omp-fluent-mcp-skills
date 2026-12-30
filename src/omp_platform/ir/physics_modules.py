@@ -34,10 +34,17 @@ class PhaseInteraction(StrictModel):
     parameters: dict[Name, float] = {}
 
 
+class VofLayer(StrictModel):
+    """Patch the secondary phase below a plane in SI coordinates."""
+    axis: Literal["x", "y", "z"]
+    level_m: float
+
+
 class MultiphaseSpec(StrictModel):
     model: Literal["off", "vof", "mixture", "eulerian"] = "off"
     phases: list[Name] = []
     interactions: list[PhaseInteraction] = []
+    layer: VofLayer | None = None
 
 
 class SpeciesSpec(StrictModel):
@@ -181,6 +188,9 @@ def _radiation(s: CaseGraphSpec) -> None:
 
 def _multiphase(s: CaseGraphSpec) -> None:
     mp = s.physics.multiphase
+    if mp.layer and (mp.model != "vof" or len(mp.phases) != 2 or not math.isfinite(mp.layer.level_m)
+                     or "xyz".index(mp.layer.axis) >= s.source.dimension):
+        raise ValueError("invalid_vof_layer")
     if mp.model == "off":
         if mp.phases or mp.interactions:
             raise ValueError("disabled multiphase has phase settings")

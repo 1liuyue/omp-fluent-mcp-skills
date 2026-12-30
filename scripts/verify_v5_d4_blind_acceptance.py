@@ -1,5 +1,10 @@
 """Opt-in D4 acceptance. Use one fresh external root throughout.
 
+For a full no-argument rerun set OMP_D4_CONFIG to an external JSON file with
+output (new directory), signed_root (prior evidence), approved_sha256, speed
+in m/s, optional surface_tension in N/m and rotation {radius, length, omega,
+size} in SI. This performs licensed runs and checks each owned exit.
+
 Run prepare with JSON dimensions for a square enclosure_with_obstacle, then
 review the SVG before freeze with the approved SHA and actual reviewer.
 Save the CLI doctor --check-license --json result as doctor.json in the root.
@@ -12,6 +17,7 @@ from __future__ import annotations
 import argparse
 import json
 import math
+import os
 from pathlib import Path
 import shutil
 import subprocess
@@ -244,7 +250,7 @@ def promote(root, digest, reviewer):
     return cli(root, "mesh", "mesh", project/"domain.json", "--out", work)
 
 
-def export_mesh(project, receipt, filename="domain.msh", limits=(300, 1200)):
+def export_mesh(project, receipt, filename="domain.msh", limits=(300, 1200), *, sealed=False):
     import gmsh
     import numpy as np
     from omp_platform.meshing.gmsh_volume import volume_block, write_fluent
@@ -275,7 +281,7 @@ def export_mesh(project, receipt, filename="domain.msh", limits=(300, 1200)):
         xyz, types, faces = volume_block(model, points, groups, model.mesh.getElements(3), "interior")
         output = resolve_confined_path(filename, [project/"work"])
         write_fluent(output, [("volume", "fluid", xyz, types)], faces, dict(
-            interior="interior", inlet="velocity-inlet", outlet="pressure-outlet", walls="wall"))
+            interior="interior", inlet="wall" if sealed else "velocity-inlet", outlet="wall" if sealed else "pressure-outlet", walls="wall"))
         return output
     finally:
         gmsh.finalize()
@@ -308,7 +314,7 @@ def compose(root, speed):
 def processes():
     import psutil
     return sorted(p.pid for p in psutil.process_iter(["name"])
-                  if (p.info["name"] or "").lower().startswith(("fluent", "cortex")))
+                  if (p.info["name"] or "").lower().startswith(("fluent", "cortex", "fl_mpi", "fl242")))
 
 
 def solve(root, out, license_path):
@@ -398,7 +404,7 @@ def postprocess(root, out):
     atomic_write_json(out/"verified.json", dict(report, cross_check=cross, figure=figure))
 
 
-def render_sections(out, case, data, regions, run_id):
+def render_sections(out, case, data, regions, run_id, *, phase_field=None):
     """Attach region samples in CFF cell-ID order, preserving voids and NCI boundaries."""
     import h5py
     import numpy as np
@@ -413,6 +419,8 @@ def render_sections(out, case, data, regions, run_id):
     require(set(zones) == set(regions), "zone_drift")
     volume = volume_grid(points, cells)
     channels = [("pressure", "Pa", "Gauge pressure"), ("velocity-magnitude", "m/s", "Speed")]
+    if phase_field:
+        channels[0] = ("volume-fraction", "1", "Water volume fraction")
     if len(regions) > 1:
         # Longitudinal section, plot z horizontally and x vertically.
         volume.points = volume.points[:, [2, 0, 1]].copy()
@@ -422,7 +430,13 @@ def render_sections(out, case, data, regions, run_id):
         for zone, span in zones.items():
             sample = dict(target=dict(kind="region", role=zone),
                           field=dict(kind="standard", name=key), reduction="sample")
+            if key == "volume-fraction":
+                sample["field"] = dict(kind="cff-svar", name=phase_field)
             part = PostOp(case, data, sample_limit=len(cells)).execute({"field": sample})["field"]
+            if key == "volume-fraction":
+                require(min(part) >= -1e-9 and max(part) <= 1+1e-9 and min(part) < .05 and max(part) > .95,
+                        "missing_free_surface")
+                atomic_write_json(out/"phase-field.json", dict(operation=sample, values=part))
             start, end = span["minId"]-1, span["maxId"]
             require(len(part) == end-start, "cell_support_drift")
             values[start:end] = part
@@ -437,6 +451,8 @@ def render_sections(out, case, data, regions, run_id):
         require(hi > lo, "constant_section")
         step = 10. ** math.floor(math.log10(hi-lo))
         bounds = (math.floor(lo/step)*step, math.ceil(hi/step)*step)
+        if key == "volume-fraction":
+            bounds = (0., 1.)
         colors.append(ColorbarGroup(group_id=key, unit=unit, requested_range=bounds,
                                     colormap=("coolwarm", "viridis")[i]))
     viz = VizSpec(layout=Layout(cols=2, width_pt=630, height_pt=210, gap_pt=24, margins_pt=22, dpi=600),
@@ -456,13 +472,14 @@ def frontier_mesh(root):
     cli(root, "coarse", "mesh", atomic_write_json(p/"coarse.json", doc), "--out", p/"work/coarse")
 
 
-def frontier_graphs(root):
+def frontier_graphs(root, names=("vof", "dpm"), *, surface_tension=None):
     from omp_platform.project.manager import register_input_file
     from omp_platform.tx import freeze_spec_snapshot
 
-    mesh = export_mesh(project_dir(root), read(root/"coarse.json"), "frontier.msh", (200, 600))
-    for name in ("vof", "dpm"):
+    for name in names:
         project = root/name
+        mesh = export_mesh(project_dir(root), read(root/"coarse.json"), name+".msh", (200, 600),
+                           sealed=name == "vof")
         raw = channel_spec(register_input_file(project, mesh), [])
         raw.update(project_slug=name, origin="blind")
         del raw["boundary_defaults"]
@@ -474,9 +491,23 @@ def frontier_graphs(root):
         if name == "vof":
             raw["materials"]["water"] = dict(kind="fluid", properties=dict(
                 density=dict(kind="constant", value=998.), viscosity=dict(kind="constant", value=.001)))
-            raw["physics"]["multiphase"] = dict(model="vof", phases=["air", "water"])
+            grid = read(Path(read(root/"coarse.json")["mesh_path"]))
+            heights = [p[1] for p in grid["nodes"].values()]
+            level = min(heights) + .46*(max(heights)-min(heights))
+            raw["physics"]["multiphase"] = dict(model="vof", phases=["air", "water"],
+                                                   layer=dict(axis="y", level_m=level))
+            if surface_tension is not None:
+                raw["physics"]["multiphase"]["interactions"] = [
+                    dict(kind="csf", primary="air", secondary="water", parameters=dict(coefficient_n_m=surface_tension))]
+            raw["boundaries"] = {k: dict(kind="wall", zone=b["zone"]) for k, b in raw["boundaries"].items()}
+            raw["observations"] = {}
+            raw["execution"] = dict(initialization="standard", transient_order=1,
+                                    stages=[dict(steps=4, iterations=150, time_step_s=.0002,
+                                                 residual_targets=dict.fromkeys(("continuity", "x-velocity",
+                                                                                "y-velocity", "z-velocity"), 1e-6))])
+            tolerances.update(mass=1e-6, **{"mass-storage": 1e-6})
             for phase in ("air", "water"):
-                tolerances["phase-mass:"+phase] = .001
+                tolerances["phase-mass:"+phase] = 1e-6
         else:
             raw["materials"]["dust"] = dict(kind="particle", properties=dict(
                 density=dict(kind="constant", value=1450.)))
@@ -765,15 +796,15 @@ def sliding_graph(project, radius, length, omega, size):
                                                 pitch_count=pitches[0], time_step_s=dt))
 
 
-def rotate(root, project):
+def live_transient(root, project, run):
     from omp_platform.jobs.supervision import check_budget, workstation_slot
     from omp_platform.store._external import external_scope
     from pyfluent_mcp_compat.backends.pyfluent_backend import PyFluentBackend
 
     probe = read(root/"doctor.json")["license_probe"]
     require(probe["status"] == "PROBE_PASS" and probe["exited"] is True and not processes(), "preflight")
-    store = RunStore(project/"runs/rotate")
-    report = dict(grid=read(project/"grid.json"))
+    store = RunStore(project/"runs"/run)
+    report = dict(grid=read(project/"grid.json" if run == "rotate" else root/"coarse.json"))
     start = time.monotonic()
 
     def check():
@@ -789,9 +820,97 @@ def rotate(root, project):
         finally:
             report["exit"] = backend.disconnect()
             report["residual_processes"] = processes()
-            atomic_write_json(project/"sliding.json", report)
+            atomic_write_json(project/("sliding.json" if run == "rotate" else run+".json"), report)
             require(report["exit"].get("exited") is True and not report["residual_processes"], "exit_unverified")
-    verify_rotation(project)
+    if run == "rotate":
+        verify_rotation(project)
+    else:
+        verify_vof(project)
+
+
+def verify_vof(project):
+    import h5py
+    import numpy as np
+    from omp_platform.physics import compile_frontier_physics, verify_frontier_cold_reload
+    from omp_platform.post.frontier_conservation import Tolerance, audit_frontier_conservation
+    from omp_platform.post.connectivity import connectivity, volume_grid, zone_table
+
+    report = read(project/"vof.json")
+    run = project/"runs/vof"
+    spec = read(run/"input/spec-snapshot.json")["spec"]
+    result = report["result"]
+    cold = result["reload_receipt"]
+    stage, = result["stages"]
+    trace = stage["phase_inventory"]
+    setup, = spec["execution"]["stages"]
+    require(result["simulated"] is False and cold["prior_exited"] is True
+            and report["exit"]["exited"] is True and not report["residual_processes"]
+            and cold["reloaded"] and cold["finite_ok"] and len(trace) == setup["steps"]+1
+            and trace[0]["time_s"] == 0 and math.isclose(stage["flow_time_s"], setup["time_step_s"]*setup["steps"])
+            and result["conservation"]["overall_verdict"] == MECHANICAL_MAX_VERDICT, "vof_incomplete")
+    case, = run.rglob("final.cas.h5")
+    data = case.with_name("final.dat.h5")
+    require(sha256_file(case) == result["cas_sha256"] and sha256_file(data) == result["dat_sha256"],
+            "cff_drift")
+    state = cold["tier1_readback"]
+    names = spec["physics"]["multiphase"]["phases"]
+    materials = [state[f'setup.models.species.model.phase_material.["phase-{i}"]'] for i in (1, 2)]
+    require(names == materials and state == result["methods"]["tier1_readback"], "phase_material_drift")
+    with h5py.File(case, "r") as stream:
+        mesh = stream["meshes/1"]
+        regions = list(zone_table(mesh, "cells", ("id",)))
+        points, _, _, cells = connectivity(mesh)
+        text = stream["settings/Rampant Variables"].asstr()[0]
+    figure = render_sections(project, case, data, regions, "vof", phase_field="phase-3/SV_VOF")
+    water = np.asarray(read(project/"phase-field.json")["values"])
+    grid = volume_grid(points, cells)
+    volumes = grid.compute_cell_sizes()["Volume"]
+    density = [state[f'setup.materials.fluid.["{m}"].density.value'] for m in names]
+    layer = spec["physics"]["multiphase"]["layer"]
+    initial = grid.cell_centers().points[:, "xyz".index(layer["axis"])] < layer["level_m"]
+    for values, inventory in ((initial.astype(float), trace[0]), (water, cold["phase_inventory"])):
+        for m, rho, field in zip(names, density, (1-values, values), strict=True):
+            require(math.isclose(float(field @ volumes)*rho, inventory["mass_kg"][m], rel_tol=1e-7),
+                    "phase_inventory_crosscheck")
+    def fractions(row):
+        return {m: round(row["mass_kg"][m]/rho/row["volume_m3"], 10)
+                for m, rho in zip(names, density, strict=True)}
+    context = dict(materials=names, solver=spec["physics"]["flow"]["solver"], time_mode="transient",
+                   dimension=3, thermal=False, regions=[r["zone"] for r in spec["topology"]["regions"].values()],
+                   boundaries={b["zone"]: b["kind"] for b in spec["expanded_boundaries"].values()})
+    pairs = [dict(kind=x["kind"], primary=x["primary"], secondary=x["secondary"],
+                  coefficient=x["parameters"]["coefficient_n_m"]) for x in spec["physics"]["multiphase"]["interactions"]]
+    plan = compile_frontier_physics(context, dict(multiphase=dict(model="vof", fractions=fractions(trace[-1]),
+                                                                 interactions=pairs)),
+                                    capabilities={"multiphase", "vof", "csf"})
+    observed = cold_model_flags(text, state, materials, cold["pair"]["phase_count"])
+    from pyfluent_mcp_compat.fluent242.adapter import read_csf
+    require("(sg-dynmesh? . #f)" in text, "unexpected_motion")
+    sigma = read_csf(text)
+    interactions = []
+    if sigma is not False:
+        require(state["setup.models.multiphase.surface_tension"] == sigma, "csf_drift")
+        interactions.append(dict(kind="csf", primary=materials[0], secondary=materials[1], coefficient=sigma))
+    observed["models.motion"] = False
+    observed["materials.names"] = materials
+    observed["flow"] = dict(solver=state["setup.general.solver.type"], thermal=state["setup.models.energy.enabled"],
+                            time_mode="transient" if state["setup.general.solver.time"].startswith("unsteady")
+                            else "steady", dimension=cold["pair"]["dimension"], regions=regions,
+                            boundaries=result["boundary_zones"])
+    observed["models.multiphase"] = dict(model=state["setup.models.multiphase.models"],
+                                         fractions=fractions(cold["phase_inventory"]), interactions=interactions)
+    reload = verify_frontier_cold_reload(plan, observed)
+    require(set(result["boundary_zones"].values()) == {"wall"} and not spec["sources"], "open_volume")
+    rates = {m: dict(storage_rate=result["fluxes"]["phase-mass:"+m]["storage"], net_outflow=0., source=0.)
+             for m in names}
+    evidence = dict(phase_mass=dict(window=[trace[0]["time_s"], trace[-1]["time_s"]], data=rates))
+    balance = audit_frontier_conservation(plan, evidence, {"phase_mass": Tolerance(1e-6, 0., 1e-9)})
+    frontier = dict(scope="live", reload=reload, observed=observed, evidence=evidence, conservation=balance,
+                    thermal_storage=Verdict.NOT_APPLICABLE.value, flux_basis="closed impermeable walls")
+    atomic_write_json(project/"frontier.json", frontier)
+    require(reload["verdict"] == MECHANICAL_MAX_VERDICT and balance["overall_verdict"] == MECHANICAL_MAX_VERDICT,
+            "vof_frontier_unverified")
+    atomic_write_json(project/"verified.json", dict(report, frontier=frontier, figure=figure))
 
 
 def verify_rotation(project, output=None):
@@ -940,7 +1059,77 @@ def offline(root):
     autonomy(root)
 
 
+def reuse_signed(root, source, digest):
+    """Verify and reuse the signed STEP, preserving the original promotion receipt."""
+    from omp_platform.project.manager import init_project
+
+    draft = read(source/"draft.json")
+    project = project_dir(source)
+    receipt = read(source/"promotion.json")
+    entry = receipt["entry"]
+    check = resolve_confined_path(entry["dimension_check_rel_path"], [project], must_exist=True)
+    signed = read(check)
+    step = resolve_confined_path(entry["rel_path"], [project], must_exist=True)
+    require(receipt["verdict"] == signed["verdict"] == MECHANICAL_MAX_VERDICT
+            and sha256_file(check) == entry["dimension_check_sha256"]
+            and sha256_file(step) == digest == entry["sha256"] == draft["sha256"] == signed["draft_sha256"]
+            and signed["human_signoff"] == dict(approved=True, reviewer=entry["human_reviewer"])
+            and signed["plan_digest"] == domain(draft["parameters"]).plan_digest, "invalid_prior_approval")
+    init_project(root, project.name)
+    dest = root/project.name/"work/geometry"
+    for name in ("dimensions.svg", "measured.json", "check.json"):
+        shutil.copyfile(check.parent/name, dest/name)
+    shutil.copyfile(step, resolve_confined_path(draft["file"], [dest]))
+    atomic_write_json(root/"draft.json", draft)
+    atomic_write_json(root/"original-promotion.json", receipt)
+    promote(root, digest, entry["human_reviewer"])
+
+
+def full_run(config):
+    motion = config["rotation"]
+    require(all(math.isfinite(v) and v > 0 for v in (config["speed"], motion["radius"], motion["length"],
+                                                     motion["size"])) and math.isfinite(motion["omega"])
+            and motion["omega"] != 0, "invalid_run_parameters")
+    root = Path(config["output"]).resolve()
+    require(not root.is_relative_to(Path(__file__).resolve().parents[1])
+            and not {"input", "inputs"}.intersection(p.lower() for p in root.parts)
+            and not processes(), "unsafe_run_root")
+    root.mkdir(parents=True)
+    atomic_write_json(root/"configuration.json", config)
+    print(root, flush=True)
+    reuse_signed(root, Path(config["signed_root"]).resolve(), config["approved_sha256"])
+    compose(root, config["speed"])
+    cli(root, "doctor", "doctor", "--check-license", "--json")
+    solve(root, root/"live", root/"doctor.json")
+    postprocess(root, root/"live")
+    udf(root/"udf")
+    offline(root)
+    frontier_mesh(root)
+    frontier_graphs(root, ("vof",), surface_tension=config.get("surface_tension"))
+    live_transient(root, root/"vof", "vof")
+    sliding_graph(root/"sliding", **config["rotation"])
+    live_transient(root, root/"sliding", "rotate")
+    f1 = read(root/"live/verified.json")
+    runs = [f1, read(root/"vof/verified.json"), read(root/"sliding/verified.json")]
+    exits = {"doctor": f1["license"]["exited"], "profile": f1["profile_exit"]["exited"]}
+    for name, report in zip(("flow", "vof", "sliding"), runs, strict=True):
+        exits[name] = report["result"]["reload_receipt"]["prior_exited"]
+        exits[name+"_cold"] = report["exit"]["exited"]
+    sessions = dict(sessions=[dict(role=k, exited=v) for k, v in exits.items()],
+                    residual_processes=processes(), temporary_python_files=len(list(root.rglob("*.py"))))
+    atomic_write_json(root/"sessions.json", sessions)
+    require(all(v is True for v in exits.values()) and not sessions["residual_processes"]
+            and not sessions["temporary_python_files"], "unverified_exit")
+    atomic_write_json(root/"D4.json", dict(F1=f1, F2=read(root/"udf/F2.json"),
+                      F3=dict(vof=runs[1], sliding=runs[2], contracts=read(root/"F3.json"),
+                              dpm=dict(live_solve=False, scope="offline_contract")),
+                      F4=read(root/"F4.json"), sessions=sessions))
+    return 0
+
+
 def main(argv=None):
+    if not (sys.argv[1:] if argv is None else argv) and os.getenv("OMP_D4_CONFIG"):
+        return full_run(read(Path(os.environ["OMP_D4_CONFIG"])))
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("root", type=Path, help="External evidence directory. Start with prepare.")
     commands = parser.add_subparsers(dest="action", required=True)
@@ -952,6 +1141,7 @@ def main(argv=None):
     commands.add_parser("solve", help="Live F1. Requires doctor --check-license --json in root/doctor.json")
     commands.add_parser("udf", help="F2. Compile and attest, never load.")
     commands.add_parser("offline", help="F3 contracts and F4. Requires freeze.")
+    commands.add_parser("vof").add_argument("--surface-tension", type=float)
     commands.add_parser("admission", help="F3 VOF and DPM real mesh load and preview only.")
     rotating = commands.add_parser("rotate", help="F3 sliding transient. SI units.")
     for name in ("radius", "length", "omega", "size"):
@@ -975,6 +1165,10 @@ def main(argv=None):
         udf(root/"udf")
     elif args.action == "offline":
         offline(root)
+    elif args.action == "vof":
+        frontier_mesh(root)
+        frontier_graphs(root, ("vof",), surface_tension=args.surface_tension)
+        live_transient(root, root/"vof", "vof")
     elif args.action == "admission":
         frontier_mesh(root)
         frontier_graphs(root)
@@ -984,7 +1178,7 @@ def main(argv=None):
         require(all(math.isfinite(v) and v > 0 for v in (args.radius, args.length, args.size))
                 and math.isfinite(args.omega) and args.omega != 0, "invalid_motion")
         sliding_graph(root/"sliding", args.radius, args.length, args.omega, args.size)
-        rotate(root, root/"sliding")
+        live_transient(root, root/"sliding", "rotate")
     return 0
 
 

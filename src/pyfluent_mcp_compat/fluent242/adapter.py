@@ -259,7 +259,9 @@ class Fluent242Adapter:
         else:
             if not self.simulated:
                 physics = spec["physics"]
-                if physics["multiphase"]["model"] != "off" or physics["dpm"]["enabled"]:
+                if physics["multiphase"]["model"] == "vof":
+                    validate_native_vof(spec)
+                if physics["multiphase"]["model"] not in ("off", "vof") or physics["dpm"]["enabled"]:
                     raise BindingError("advanced_physics_unavailable")
                 if physics["species"].get("chemkin_ref"):
                     raise BindingError("chemkin_import_unavailable")
@@ -437,6 +439,8 @@ class Fluent242Adapter:
             initialized = self.backend.initialize(method=spec["execution"]["initialization"], check=control)
             if initialized.get("initialized") is not True:
                 raise ValueError("initialization_failed")
+            if not self.simulated and spec["physics"]["multiphase"]["model"] == "vof":
+                driver.patch_layer(self.receipt["bbox_m"], control)
         stages = deepcopy(resume["stages"]) if resume is not None else []
         start = resume["stage"] if resume is not None else 0
         if start != len(stages) or not 0 <= start < len(spec["execution"]["stages"]):
@@ -478,6 +482,9 @@ class Fluent242Adapter:
             cold.update(verify_tier2_cold_reload(driver, evidence))
         else:
             cold.update(tier1_readback=_verify(driver, settings))
+        if not self.simulated and spec["physics"]["multiphase"]["model"] == "vof":
+            cold["phase_inventory"] = driver.phase_inventory(control)
+            driver.vof_balances = phase_balances(stages, cold["phase_inventory"])
         observations, balances = driver.sample(self.graph, control)
         if spec["execution"]["stages"][-1].get("monitor"):
             from ..backends.monitored import monitor_fluxes
@@ -720,6 +727,14 @@ class _Native:
         return node
 
     def read(self, path):
+        if path == "setup.models.multiphase.surface_tension":
+            import h5py
+            from secrets import token_hex
+            self.check()
+            snapshot = self.directory / (token_hex(8)+".cas.h5")
+            self.session.settings.file.write_case(file_name=str(snapshot))
+            with h5py.File(snapshot, "r") as case:
+                return read_csf(case["settings/Rampant Variables"].asstr()[0])
         node = self._node(path)
         if node is None:
             if path not in self.addresses:
@@ -741,6 +756,12 @@ class _Native:
 
     def write(self, path, value):
         self.check()
+        if path == "setup.models.multiphase.surface_tension":
+            menu = self.session.tui.define.phases.set_domain_properties.interaction_domain.forces.surface_tension
+            menu.sfc_tension_coeff("yes", "constant", value)
+            self.check()
+            menu.sfc_modeling("yes")
+            return
         node = self._node(path, create=True)
         if self.spec["source"]["kind"] == "case_data" and path in self.addresses:
             transitions = self.spec["source"].get("allowed_transitions", [])
@@ -795,6 +816,48 @@ class _Native:
         self.load_graph(self.spec, self.paths, self.check)
         return True
 
+    def patch_layer(self, bounds, control):
+        layer = self.spec["physics"]["multiphase"]["layer"]
+        axis = "xyz".index(layer["axis"])
+        lo, hi = bounds
+        if not lo[axis] < layer["level_m"] < hi[axis]:
+            raise ValueError("vof_level_outside_domain")
+        import numpy as np
+        zones = [r["zone"] for r in self.spec["topology"]["regions"].values()]
+        fields = self.session.fields.solution_variable_data
+        control()
+        centers = fields.get_data("SV_CENTROID", zones)
+        if any(not np.isfinite(centers[z]).all() for z in zones):
+            raise ValueError("invalid_centroids")
+        values = {z: (centers[z].reshape(-1, 3)[:, axis] < layer["level_m"]).astype(np.float64)
+                  for z in zones}
+        for domain, data in (("phase-2", values), ("phase-1", {z: 1-a for z, a in values.items()})):
+            control()
+            fields.set_data("SV_VOF", data, domain)
+            control()
+            actual = fields.get_data("SV_VOF", zones, domain)
+            if not all(np.array_equal(actual[z], data[z]) for z in zones):
+                raise ValueError("phase_patch_mismatch")
+
+    def phase_inventory(self, control):
+        import numpy as np
+        zones = [r["zone"] for r in self.spec["topology"]["regions"].values()]
+        fields = self.session.fields.solution_variable_data
+        control()
+        volumes = fields.get_data("SV_VOLUME", zones)
+        fractions = [fields.get_data("SV_VOF", zones, d) for d in ("phase-1", "phase-2")]
+        v = np.concatenate([volumes[z] for z in zones])
+        alpha = np.asarray([np.concatenate([a[z] for z in zones]) for a in fractions])
+        if (not v.size or not np.isfinite(v).all() or v.min() <= 0 or alpha.shape != (2, v.size)
+                or not np.isfinite(alpha).all() or alpha.min() < -1e-9 or alpha.max() > 1+1e-9
+                or np.max(np.abs(alpha.sum(axis=0)-1)) > 1e-8):
+            raise ValueError("invalid_vof_field")
+        names = self.spec["physics"]["multiphase"]["phases"]
+        mass = {k: float(a @ v)*self.spec["materials"][k]["properties"]["density"]["value"]
+                for k, a in zip(names, alpha, strict=True)}
+        return dict(time_s=self.session.rp_vars("flow-time"), cells=int(v.size), volume_m3=float(v.sum()),
+                    mass_kg=mass, minimum=float(alpha[1].min()), maximum=float(alpha[1].max()))
+
     def advance(self, stage, control):
         from omp_platform.post.trn_parser import stage_result
         from secrets import token_hex
@@ -820,6 +883,17 @@ class _Native:
                 raise ValueError("time_step_mismatch")
             control()
             temporal = {k: v for k, v in self.spec["observations"].items() if v.get("temporal") or "monitor_tol" in v}
+            if self.spec["physics"]["multiphase"]["model"] == "vof":
+                trace = [self.phase_inventory(control)]
+                if before == 0 and (trace[0]["minimum"] > 1e-8 or trace[0]["maximum"] < 1-1e-8):
+                    raise ValueError("layer_not_initialized")
+                for _ in range(count):
+                    control()
+                    calc.dual_time_iterate(time_step_count=1, max_iter_per_step=stage["iterations"])
+                    trace.append(self.phase_inventory(control))
+                    if not math.isclose(trace[-1]["time_s"]-trace[-2]["time_s"], dt, rel_tol=1e-7):
+                        raise ValueError("vof_time_step_mismatch")
+                return dict(mode="transient", steps=count, flow_time_s=trace[-1]["time_s"], phase_inventory=trace)
             if self.spec["execution"]["transient_order"] == 1:
                 return self.first_order_steps(stage, temporal, control, before)
             regions = self.spec["topology"]["regions"].values()
@@ -983,6 +1057,8 @@ class _Native:
     def sample(self, graph, control):
         spec = graph["spec"]
         balances, observations = self.boundary_rates(control), {}
+        if hasattr(self, "vof_balances"):
+            balances.update(self.vof_balances)
         chemistry = spec["physics"]["species"]
         if chemistry["components"]:
             component_rates = {}
@@ -1131,6 +1207,56 @@ def setting_name(address):
     return ".".join("[" + json.dumps(t[0]) + "]" if isinstance(t, tuple) else t for t in address)
 
 
+def read_csf(text):
+    flags = re.findall(r"\(sfc-modeling\? \. (#[tf])\)", text)
+    if flags == ["#f"]:
+        return False
+    values = re.findall(r"\(sfc-tension-coeff \(phase-2 phase-1 \(constant \. ([^() ]+)\)\)\)", text)
+    if flags != ["#t"] or "(sfc-model-type . 0)" not in text or len(values) != 1:
+        raise ValueError("csf_readback_unavailable")
+    return float(values[0])
+
+
+def validate_native_vof(spec):
+    """Qualified SP0 subset: binary, closed, fixed-volume, isothermal and source-free."""
+    physics = spec["physics"]
+    mp = physics["multiphase"]
+    if mp["interactions"]:
+        pair = mp["interactions"][0]
+        if (len(mp["interactions"]) != 1 or pair["kind"] != "csf"
+                or [pair["primary"], pair["secondary"]] != mp["phases"]
+                or set(pair["parameters"]) != {"coefficient_n_m"} or pair["parameters"]["coefficient_n_m"] <= 0):
+            raise BindingError("unsupported_vof_interaction")
+    if (not mp.get("layer") or len(mp["phases"]) != 2
+            or physics["flow"]["time_mode"] != "transient" or physics["flow"]["solver"] != "pressure-based"
+            or physics["thermal"]["enabled"] or physics["species"]["enabled"] or spec["sources"]
+            or spec["source"]["kind"] != "mesh" or spec["source"]["dimension"] != 3
+            or not spec.get("execution") or spec["execution"].get("steady_pressure") or spec["native_settings_ops"]
+            or any(stage.get("monitor") for stage in spec["execution"]["stages"])
+            or any(b["kind"] != "wall" for b in spec["expanded_boundaries"].values())
+            or any(r["kind"] != "fluid" or r.get("motion") or r.get("porous")
+                   or r["material"] != mp["phases"][0] for r in spec["topology"]["regions"].values())
+            or any(o.get("temporal") or "monitor_tol" in o for o in spec["observations"].values())
+            or any(spec["materials"][m]["properties"].get("density", {}).get("kind") != "constant"
+                   for m in mp["phases"])):
+        raise BindingError("unsupported_vof_configuration")
+
+
+def phase_balances(stages, cold):
+    first = stages[0]["phase_inventory"][0]
+    last = stages[-1]["phase_inventory"][-1]
+    dt = cold["time_s"]-first["time_s"]
+    if (dt <= 0 or cold["time_s"] != last["time_s"] or cold["cells"] != last["cells"] or
+            cold["mass_kg"].keys() != last["mass_kg"].keys() or len(cold["mass_kg"]) != 2 or
+            not math.isclose(cold["volume_m3"], last["volume_m3"], rel_tol=1e-10) or
+            not all(math.isclose(cold["mass_kg"][m], v, rel_tol=1e-9) for m, v in last["mass_kg"].items())):
+        raise ValueError("cold_phase_drift")
+    rates = {m: (cold["mass_kg"][m]-v)/dt for m, v in first["mass_kg"].items()}
+    total = dict(storage=math.fsum(rates.values()), fluxes={})
+    return {"mass": total, "mass-storage": total,
+            **{"phase-mass:"+m: dict(storage=r, fluxes={}) for m, r in rates.items()}}
+
+
 def tier1_settings(spec):
     """Only fixed selectors traverse Settings. User names are collection keys."""
     physics = spec["physics"]
@@ -1236,6 +1362,15 @@ def tier1_settings(spec):
                 yield sub + ("effective_temperature",), law["sutherland_temperature_k"]
             else:
                 raise ValueError("unsupported_property_law:" + kind)
+    vof = physics["multiphase"]["model"] == "vof"
+    if vof:
+        yield models + ("multiphase", "models"), "vof"
+        yield models + ("multiphase", "number_of_phases"), 2
+        for i, phase in enumerate(physics["multiphase"]["phases"], 1):
+            yield models + ("species", "model", "phase_material", (f"phase-{i}",)), phase
+        if physics["multiphase"]["interactions"]:
+            pair, = physics["multiphase"]["interactions"]
+            yield models + ("multiphase", "surface_tension"), pair["parameters"]["coefficient_n_m"]
     for region in spec["topology"]["regions"].values():
         cell = ("setup", "cell_zone_conditions", region["kind"], (region["zone"],))
         material = spec["materials"][region["material"]]
@@ -1245,6 +1380,8 @@ def tier1_settings(spec):
         name = next(iter(database), region["material"])
         if material["kind"] == "mixture":
             yield models + ("species", "model", "material"), name
+        if vof:
+            continue
         yield cell + ("general", "material"), name
         if porous := region.get("porous"):
             node = cell + ("porous_zone",)

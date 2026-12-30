@@ -30,6 +30,53 @@ class BlindAcceptance(unittest.TestCase):
         self.assertFalse(d4.read(work/"check.json")["human_signoff"]["approved"])
         self.assertEqual(list((project/"inputs/geometry").iterdir()), [])
 
+    def test_vof_subset_and_csf_readback(self):
+        from omp_platform.ir import compile_case_graph
+        from omp_platform.tx.binding import BindingError
+        from pyfluent_mcp_compat.fluent242.adapter import read_csf, tier1_settings, validate_native_vof
+        raw = d4.channel_spec(dict(rel_path="inputs/geometry/grid.msh", sha256="d"*64), [])
+        raw.pop("boundary_defaults")
+        raw["boundaries"] = dict(hull=dict(kind="wall", zone="hull"))
+        raw["observations"] = {}
+        raw["materials"]["oil"] = deepcopy(raw["materials"]["air"])
+        raw["materials"]["oil"]["properties"]["density"]["value"] = 900.
+        raw["physics"]["flow"]["time_mode"] = "transient"
+        raw["execution"]["stages"] = [dict(steps=2, time_step_s=.001, iterations=8)]
+        raw["acceptance"]["conservation_tolerances"].update(
+            {"mass-storage": .001, "phase-mass:air": .001, "phase-mass:oil": .001})
+        mp = dict(model="vof", phases=["air", "oil"], layer=dict(axis="z", level_m=-.1),
+                  interactions=[dict(kind="csf", primary="air", secondary="oil",
+                                     parameters=dict(coefficient_n_m=.03))])
+        raw["physics"]["multiphase"] = mp
+        spec = compile_case_graph(raw)["spec"]
+        validate_native_vof(spec)
+        settings = dict(tier1_settings(spec))
+        self.assertEqual(settings["setup", "models", "species", "model", "phase_material", ("phase-2",)], "oil")
+        self.assertEqual(settings["setup", "models", "multiphase", "surface_tension"], .03)
+        spec["expanded_boundaries"]["hull"]["kind"] = "pressure-outlet"
+        with self.assertRaises(BindingError):
+            validate_native_vof(spec)
+        mp["model"] = "mixture"
+        with self.assertRaises(ValueError):
+            compile_case_graph(raw)
+        self.assertIs(read_csf("(sfc-modeling? . #f)"), False)
+        sample = "(sfc-modeling? . #t) (sfc-model-type . 0) (sfc-tension-coeff (phase-2 phase-1 (constant . .03)))"
+        self.assertAlmostEqual(read_csf(sample), .03)
+        with self.assertRaises(ValueError):
+            read_csf(sample + sample)
+
+    def test_phase_mass_cannot_cancel_or_drift_on_reopen(self):
+        from pyfluent_mcp_compat.fluent242.adapter import phase_balances
+        a = dict(time_s=0., mass_kg=dict(a=3., b=1.), cells=12, volume_m3=2.)
+        b = dict(a, time_s=.5, mass_kg=dict(a=2., b=2.))
+        stages = [dict(phase_inventory=[a, b])]
+        rows = phase_balances(stages, b)
+        self.assertEqual(rows["mass"]["storage"], 0.)
+        self.assertEqual(rows["phase-mass:a"]["storage"], -2.)
+        self.assertEqual(rows["phase-mass:b"]["storage"], 2.)
+        with self.assertRaises(ValueError):
+            phase_balances(stages, dict(a, time_s=.5))
+
     def test_recovery_and_periodicity(self):
         report = d4.recovery()
         self.assertEqual(report["phases"], ["l1_damp", "l2_first_order", "l2_enable_equations",
