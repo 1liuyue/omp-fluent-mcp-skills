@@ -92,7 +92,7 @@ def cad_selectors(recipe):
 
 
 def cad_binding(path, spec, executable):
-    result = inspect_fluid(path, executable, cad_selectors(spec['mesh']))
+    result = inspect_fluid(path, executable, cad_selectors(spec['mesh_intent']['recipe']))
     return bind_step_features(result, spec)
 
 
@@ -109,7 +109,7 @@ def prepared_cad(store, anchor):
 
 def bind_step_features(result, spec):
     """Build the same CAD groups and layer clearances for live and replayed features."""
-    recipe = spec['mesh']
+    recipe = spec['mesh_intent']['recipe']
     if result['status'] != 'matched':
         raise ValueError(f"{result['status']}:{result.get('reason',result.get('candidates'))}")
     if result['audit']['length_unit'] != spec['source']['coord_unit']:
@@ -229,19 +229,15 @@ def _mesh_gate(quality, recipe):
 
 
 def _verify_topology(receipt, spec):
-    expected = {v['zone']: spec['boundaries'][r]['kind'] for r, v in spec['bindings'].items()}
-    expected_regions = (
-        sorted(spec['region_bindings'].values())
-        if spec.get('schema_version') == 3
-        else sorted(spec['regions'])
-    )
+    expected = {b["zone"]: b["kind"] for b in spec["expanded_boundaries"].values()}
+    expected_regions = sorted(r["zone"] for r in spec["topology"]["regions"].values())
     topology = receipt.get('topology') or {}
     if 'boundary_areas' in receipt:
         areas = receipt['boundary_areas']
         if (not expected.keys() <= areas.keys() or
                 any(type(a) not in (int, float) or not 0 < a < math.inf for a in areas.values())):
             raise ValueError('mesh_boundary_mismatch')
-    if spec.get('mesh', {}).get('workflow_tasks'):
+    if spec['mesh_intent']['recipe'].get('workflow_tasks'):
         obs_cells = set(topology.get('cell_zones') or [])
         obs_bcs = topology.get('boundary_zones') or {}
         if not set(expected_regions).issubset(obs_cells) or any(obs_bcs.get(z) != k for z, k in expected.items()):
@@ -303,7 +299,7 @@ def _verified_mesh(store, spec, *, solver=False):
     row, receipt = _mesh_transaction(store)
     if receipt is None:
         raise FileNotFoundError('committed_mesh_missing')
-    if receipt['method'] != spec['mesh']['method']:
+    if receipt['method'] != spec['mesh_intent']['recipe']['method']:
         raise ValueError('mesh_transaction_mismatch')
     root = store.run_dir / MESHING_METHODS[receipt['method']].output_subdir
     path = resolve_confined_path(root / receipt['tx_id'] / 'volume.cas.h5', [store.run_dir])
@@ -312,7 +308,7 @@ def _verified_mesh(store, spec, *, solver=False):
         raise ValueError('mesh_path_mismatch')
     if type(receipt['cell_count']) is not int or receipt['cell_count'] <= 0:
         raise ValueError('invalid_mesh_cell_count')
-    if spec['mesh'].get('max_cells') is not None and receipt['cell_count'] > spec['mesh']['max_cells']:
+    if spec['mesh_intent']['recipe'].get('max_cells') is not None and receipt['cell_count'] > spec['mesh_intent']['recipe']['max_cells']:
         raise ValueError('cell_budget_exceeded')
     if (receipt['input_sha256'] != spec['source']['sha256']
             or store.get_boundary_areas() != receipt['boundary_areas']):
@@ -342,14 +338,14 @@ def _verified_mesh(store, spec, *, solver=False):
         if (request.get('patch', {}).get('build_mesh') is not True
                 or request.get('snapshot_sha256') != anchor['snapshot_file_sha256']
                 or request['compiled_ops'][0]['op_type'] != 'build_mesh'
-                or request['compiled_ops'][0]['params']['recipe'] != spec['mesh']
+                or request['compiled_ops'][0]['params']['recipe'] != spec['mesh_intent']['recipe']
                 or request['compiled_ops'][0]['params']['sha256'] != receipt['input_sha256']
                 or dependencies.get('snapshot_sha256') != anchor['snapshot_file_sha256']
                 or dependencies.get('input_sha256') != receipt['input_sha256']
                 or request['context']['host'] != receipt['host']):
             raise ValueError('unbound_mesh_transaction')
     _verify_mesh_files(store, path, receipt, group)
-    return path, receipt, _mesh_gate(receipt['quality'], spec['mesh'])
+    return path, receipt, _mesh_gate(receipt['quality'], spec['mesh_intent']['recipe'])
 
 
 def verified_mesh_receipt(store, spec):
@@ -372,7 +368,7 @@ def selected_mesh(store, spec):
 
 def audit_mesh_receipt(store, spec):
     """Replay the solver's mesh checks, never a caller-supplied profile or metric."""
-    if spec.get('schema_version') not in (2, 3) or not spec.get('mesh'):
+    if spec.get('schema_version') != 4 or not spec.get('mesh_intent', {}).get('recipe'):
         return dict(verdict=Verdict.UNKNOWN.value, reason='no_controlled_mesh_recipe')
     try:
         _, receipt, gate = _verified_mesh(store, spec)

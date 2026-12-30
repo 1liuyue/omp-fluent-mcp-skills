@@ -63,7 +63,7 @@
 |`recovery_diagnose` 3/R|`symptom!,r,stage_index:i≥0,current_residual:n,proposed_changes:{名称:数值},proposed_action,has_valid_checkpoint:b`|仅建议，不花次数；自动匹配冻结步骤须明确有检查点。`monitor_pending` 等所有者，`reconcile_out_of_band` 转带外核查，硬停不试算。|
 |`recover_tx` 3/W|`r!,tx_id!,resolution!`（rollback-verified/mark-aborted/reconciled）、`operator!`|在确认无活跃所有者进程及活跃外部求解进程、且未施加 `read-only` 锁定后，直接对账 `pending` 或 `unknown-interrupted` 事务；急停/中断后仍可对账。|
 |`field_extract` 4/R|`values!:[]`（数值或等宽非空向量行）、`sample_limit:i≥0=5`|采样行、统计全体分量，不从外部加载求解器。|
-|`flux_audit` 4/R|`r!,observed_metrics:{名称:数值}`|v2/区域求解省略或 `{}` 才回放登记证据；外报值仅探索。|
+|`flux_audit` 4/R|`r!,observed_metrics:{名称:数值}`|v4 求解省略或 `{}` 才回放登记证据；外报值仅探索。|
 |`validation_audit` 4/R|`mode!`：yplus 要 `yplus_values!:n[]`，`wall_treatment=low_re`（或 wall_function/yplus_insensitive）；gci 要数值 `phi_coarse!,phi_medium!,phi_fine!,r21!,r32!`；field_coverage 要 `planned_ids!:[]` 和 `observed_records!:[{id,simulated:n,field:n}]`|检查相应覆盖率或数值判据；命令成功不等于判据通过。|
 |`figure_render` 5/W|`r!,figure_id!,backend=auto`（或 pyvista/paraview）、`template=contour_2d`（注册模板）、`preset`（冻结方案或默认 thesis-cn，另可 sci-double-col/sci-single-col/slide-16x9）|deliver †；看 `image_rendered` 与真实清单。`explore-` 只生成探索契约，不能代替计划图件。|
 |`figure_audit` 5/R|`figure_path` 与 `manifest_path` 恰选一个|检查像素或清单；看 verdict 与缺项。|
@@ -72,7 +72,7 @@
 |`cleanup_run` 5/D|`r!,dry_run:b=true,keep_latest_checkpoints:i≥0=1`|预览也要满足清理前提；真删须 deliver，复核保护引用与外部占用。|
 |`distill_pitfall` 5/W|`r!,title!,solver_type!,turbulence!,error_code!,symptom_pattern!,minimal_fix!,verified_result!,evidence_ref!,candidates_dir`|deliver †；只能写受限候选隔离区，不使经验自动生效。|
 
-`patch` 是闭合的操作对象，不是任意设置路径。单项标记 `load_source/solve_spec/build_mesh/regional_setup/save_reload/register_boundary_areas` 只接收 true；`initialize` 为 hybrid/standard；`iterations` 为正整数。边界、热边界及湍流模型用 `boundary/thermal_boundary/turbulence_model`，有限数用 `velocity_m_s/mass_flow_kg_s/heat_flux_w_m2`，布尔用 `energy_enabled`。`recovery` 需要 `symptom,current_residual,proposed_changes`，可给 `proposed_action`；只能改 `urf_pressure` 或 `urf_momentum` 中一个，值在 (0,1]。允许的组合、必检回读和资格由单一编译与执行绑定判断，不能从字段存在推导操作获准。
+`patch` 是闭合的操作对象，不是任意设置路径。单项标记 `load_source/solve_spec/build_mesh/save_reload/register_boundary_areas` 只接收 true；`initialize` 为 hybrid/standard；`iterations` 为正整数。边界、热边界及湍流模型用 `boundary/thermal_boundary/turbulence_model`，有限数用 `velocity_m_s/mass_flow_kg_s/heat_flux_w_m2`，布尔用 `energy_enabled`。`recovery` 需要 `symptom,current_residual,proposed_changes`，可给 `proposed_action`；只能改 `urf_pressure` 或 `urf_momentum` 中一个，值在 (0,1]。允许的组合、必检回读和资格由单一编译与执行绑定判断，不能从字段存在推导操作获准。
 
 ## 规程与调用
 

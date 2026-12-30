@@ -15,7 +15,7 @@ class DiagnosticEvidence(unittest.TestCase):
     def test_all_rows_preserved_and_missing_values_are_not_zero(self):
         from omp_platform.viz.solve_figures import _diagnostic_rows
 
-        spec = {"solution": {"residual_criteria": {"u": 1.e-4}}}
+        spec = {"execution": {"stages": [{"residual_targets": {"u": 1.e-4}}]}}
         obs = {"stages": [{"last": {"values": {"u": 0.}}}]}
         checks = [dict(metric=f"test-{n}", observed=0., tolerance=.5, verdict="EVIDENCE-COMPLETE")
                   for n in range(8)]

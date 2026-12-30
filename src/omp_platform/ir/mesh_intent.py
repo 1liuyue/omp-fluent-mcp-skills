@@ -78,7 +78,11 @@ class MeshingOp(NativeSettingOp):
     stage: Name
 
 
+from ..tx.spec_fields import MeshRecipe
+
+
 class MeshIntentSpec(StrictModel):
+    recipe: MeshRecipe | None = None
     backend: Literal["fluent-watertight", "fluent-ftm", "gmsh", "external-import"]
     domain_extraction: Literal[
         "direct_fluid", "extract_internal_void", "external_enclosure",

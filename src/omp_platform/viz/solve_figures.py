@@ -51,7 +51,7 @@ def render_solution(store, figure_id, template, preset, **overrides):
     store.verify_execution_interval(grant['grant_id'], ['deliver'])
     with Publication(store, 'figures', 'figure_render', grant_id=grant['grant_id']) as publication:
         facts = read_assessment_facts(store, depth='full')
-        if template not in (facts.spec.get('figures') or []):
+        if not any(figure.get('macro') == template for figure in facts.spec.get('figures', [])):
             raise ValueError('unplanned_template_or_backend')
         receipt, source = verified_solution(facts, verify_fields=True)
         publication.dependencies = dict(tx_id=source['tx_id'], receipt_sha256=source['receipt_sha256'],
@@ -87,11 +87,11 @@ def _render_solution(store, publication, spec, receipt, source, figure_id, templ
     if walls:
         points, faces, zones, _ = geometry(case)
         yplus = read_cff_face_field_merged(data, 'SV_WALL_YPLUS')['values']
-        ids = np.concatenate([np.arange(len(faces))[zones[spec['bindings'][r]['zone']]]
-                              for r, bc in spec['boundaries'].items() if bc['kind']=='wall'])
+        ids = np.concatenate([np.arange(len(faces))[zones[bc['zone']]]
+                              for r, bc in spec['expanded_boundaries'].items() if bc['kind']=='wall'])
         panels.append(([points[faces[i]] for i in ids], yplus[ids], 'Wall distance'))
         wall_stats = extract_wall_yplus_stats(case, data)
-        bound_walls = {spec['bindings'][r]['zone'] for r, bc in spec['boundaries'].items() if bc['kind']=='wall'}
+        bound_walls = {bc['zone'] for r, bc in spec['expanded_boundaries'].items() if bc['kind']=='wall'}
         if set(wall_stats['zones']) != bound_walls or wall_stats['overall']['finite_count'] != len(ids):
             raise ValueError('Wall map and histogram coverage differ')
         bands = wall_stats['overall']['bands_pct']
@@ -334,7 +334,8 @@ def _diagnostic_rows(spec, obs, audit):
 
     stages = obs.get('stages') or []
     last = (stages[-1].get('last') or {}).get('values') if stages else None
-    criteria = spec['solution'].get('residual_criteria')
+    stage = spec['execution']['stages'][-1]
+    criteria = (stage.get('monitor') or {}).get('residual_limits') or stage.get('residual_targets')
     regions = audit.get('regions')
     matrix = audit.get('matrix')
     if not last or not criteria or not regions or not matrix:

@@ -20,14 +20,14 @@ def _positive_count(value):
 
 def _schedule(spec):
     """Single-stage storage model. Include a setup pair for segmented steady runs."""
-    stages = spec["solution"]["stages"]
-    if len(stages) != 1 or spec.get("udf") or spec.get("study_point") or spec.get("figures"):
+    stages = spec["execution"]["stages"]
+    if len(stages) != 1 or spec.get("udf_extensions") or spec.get("study_point") or spec.get("figures"):
         raise ValueError("unmodelled_storage_artifacts")
     stage = stages[0]
     if stage.get("transient_monitor") and not stage.get("monitor"):
         tm = stage["transient_monitor"]
         stride = _positive_count(stage.get("batch_time_steps", tm["batch_time_steps"]))
-        count = math.ceil(_positive_count(stage["num_time_steps"]) / stride)
+        count = math.ceil(_positive_count(stage["steps"]) / stride)
         # The transient writer saves at most three distinct intermediate quartiles.
         return count, min(count - 1, 3), min(count - 1, 3)
     policy = stage.get("monitor")
@@ -47,7 +47,7 @@ def _forecast(spec, reference, *, pair_bytes, other_bytes, reference_batches, fr
     batches, checkpoints, frequent = _schedule(spec)
     cells = _positive_count(spec["source"]["cell_count"])
     reference_cells = _positive_count(reference["source"]["cell_count"])
-    reserve = spec["resource_limits"].get("min_free_disk_gb")
+    reserve = spec["resources"].get("min_free_disk_gb")
     if not is_finite_number(reserve) or reserve < 0:
         raise ValueError("invalid_disk_reserve")
     reserve_bytes = math.ceil(reserve * 1e9)

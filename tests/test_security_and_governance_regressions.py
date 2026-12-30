@@ -47,7 +47,7 @@ from omp_platform.store import (
     verify_event_chain,
 )
 from omp_platform.tx.saga import SagaExecutor
-from omp_platform.tx.udf import check_udf_build_path
+from omp_platform.security.paths import check_udf_build_path
 from omp_platform.verdicts import Verdict
 from pyfluent_mcp_compat.backends.fake_fluent import FakeFluentBackend
 from pyfluent_mcp_compat.handlers_deliver import DELIVER_TOOL_NAMES
@@ -300,25 +300,9 @@ class AuditChainReportAndIngestRegressions(unittest.TestCase):
             self.assertEqual(cli_main(["ingest-run", str(root / "ingested-cli"), "--cas", str(cas), "--dat", str(dat), "--trn", str(trn)]), 0)
             self.assertTrue(audit_run_integrity(root / "ingested-cli")["ok"])
 
-            # CLI upgrade-spec
-            v2_path, v3_path = root / "v2.json", root / "v3.json"
-            v2_path.write_text(json.dumps({
-                "schema_version": 2,
-                "source": {"kind": "mesh", "rel_path": "inputs/geometry/pipe.msh.h5", "sha256": "b" * 64, "dimension": 3, "coord_unit": "m"},
-                "physics": {"time_mode": "steady", "solver": "pressure-based", "turbulence": "laminar", "energy": False},
-                "material": {"name": "air", "density_kg_m3": 1.2, "viscosity_pa_s": 1.8e-5},
-                "boundaries": {
-                    "inlet": {"kind": "velocity-inlet", "zone": "in", "velocity_m_s": 1.0},
-                    "outlet": {"kind": "pressure-outlet", "zone": "out", "gauge_pressure": {"value": 0.0, "unit": "Pa", "origin": "test", "confirmed": True}},
-                    "wall": {"kind": "wall", "zone": "wall"},
-                },
-                "acceptance": {"mass_balance_rel_tol": 1e-3},
-                "resources": {"max_cores": 2, "max_ram_gb": 4.0, "max_wall_seconds": 600, "min_free_disk_gb": 1.0},
-                "confirmed": True,
-                "origin": "cli-test",
-            }), encoding="utf-8")
-            self.assertEqual(cli_main(["upgrade-spec", str(v2_path), "--out", str(v3_path), "--region-zone", "core"]), 0)
-            self.assertEqual(json.loads(v3_path.read_text(encoding="utf-8"))["regions"]["fluid"]["zone"], "core")
+            with self.assertRaises(SystemExit) as refusal:
+                cli_main(["upgrade-spec", "project.json"])
+            self.assertEqual(refusal.exception.code, 2)
 
             with self.assertRaises(FileNotFoundError):
                 native_mesh_check("/nonexistent/mesh.msh", dimension=2)
@@ -340,6 +324,7 @@ class SupervisionMemoryAndMcpHardeningRegressions(unittest.TestCase):
         hits = MemoryStore(canonical_root=Path("memory")).recall_l1(query="SV_Y vtkFLUENTCFFReader", top_k=5)
         self.assertTrue(hits and any(any(r.startswith("bm25:") for r in h.get("match_reasons", [])) for h in hits))
 
+    @mock.patch("psutil.virtual_memory", new=mock.Mock(return_value=mock.Mock(available=16_000_000_000)))
     def test_workstation_slots_ram_budget_hint_and_progress_lease(self) -> None:
         class _FakeStore:
             def __init__(self) -> None:

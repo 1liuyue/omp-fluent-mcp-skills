@@ -1,4 +1,4 @@
-"""Shared Fluent 24.2 SP0 boundary and wall-momentum adapter for v2 and v3 kernels.
+"""Shared Fluent 24.2 SP0 boundary and wall-momentum adapter for Fluent settings.
 
 Unifies orthogonal `wall_motion` (`stationary` / `moving` + `wall_velocity_m_s`)
 and `shear_condition` (`no-slip` / `specified-shear` + optional `shear_stress_pa`)

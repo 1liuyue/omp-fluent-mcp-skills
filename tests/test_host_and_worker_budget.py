@@ -15,9 +15,8 @@ from omp_platform.jobs import supervision as budget
 from omp_platform.jobs.process_memory import worker_memory
 from omp_platform.jobs.supervision import MemoryBudgetExceeded, check_budget
 from omp_platform.store import RunStore, RunStoreError
-from omp_platform.tx import SagaExecutor, compile_transaction_plan
-from omp_platform.tx.simulation_spec import normalize_project
-from tests.test_convergence_policy import planar_isothermal
+from omp_platform.tx import SagaExecutor, CaseSpecIR, CompiledTransactionPlan, PatchOp
+from omp_platform.verdicts import MECHANICAL_MAX_VERDICT
 
 
 class HostReserve(unittest.TestCase):
@@ -143,6 +142,7 @@ class WorkerMemoryTests(unittest.TestCase):
             with self.assertRaises(psutil.AccessDenied):
                 worker_memory(self.root, self.owner, windows=True)
 
+    @patch.object(psutil, "virtual_memory", new=Mock(return_value=SimpleNamespace(available=8_000_000_000)))
     def test_aggregate_controls_hard_limit(self):
         def sample(root, owner):
             return worker_memory(root, owner, windows=True)
@@ -161,6 +161,7 @@ class BudgetEvidence(unittest.TestCase):
         return dict(tree_processes=3, tree_rss_bytes=tree, detached_processes=count,
                     detached_rss_bytes=extra, rss_bytes=tree + extra)
 
+    @patch.object(psutil, "virtual_memory", new=Mock(return_value=SimpleNamespace(available=8_000_000_000)))
     def test_exact_limit_is_allowed_next_sample_is_preserved_without_resampling(self):
         with TemporaryDirectory() as root, patch("omp_platform.jobs.supervision.worker_memory",
                                                   side_effect=[self.sample(4), self.sample(5)]) as measure:
@@ -182,9 +183,10 @@ class BudgetEvidence(unittest.TestCase):
         store = RunStore(root)
         store.init_run(decision="budget evidence")
         grant = store.get_active_grant()
-        spec, _ = normalize_project(planar_isothermal())
-        spec["resource_limits"].update(max_ram_gb=4, min_free_disk_gb=.001)
-        plan = compile_transaction_plan(spec, {"solve_spec": True}, registered_source="mesh")
+        intent = CaseSpecIR.from_raw({"resource_limits": {"max_ram_gb": 4, "min_free_disk_gb": .001}})
+        plan = CompiledTransactionPlan(intent, {"solve_spec": True},
+                                       [PatchOp("load_mesh", 0, {}), PatchOp("solve_stage", 1, {})],
+                                       {}, {"overall_verdict": MECHANICAL_MAX_VERDICT.value}, {})
         backend = Mock(backend_name="unit", backend_status="simulated")
         backend.source_checkpoint.return_value = "empty-owned:trial"
         backend.rollback.return_value = {"verified": verified, "checkpoint_ref": "empty-owned:trial"}

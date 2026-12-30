@@ -22,9 +22,9 @@ from ..verdicts import MECHANICAL_MAX_VERDICT, Verdict
 
 def mesh_cores(spec):
     """Only the declarative Fluent Meshing workflow launches in parallel."""
-    recipe = spec['mesh']
+    recipe = spec['mesh_intent']['recipe']
     if recipe['method'] == 'fluent-watertight-polyhexcore' and recipe.get('workflow_tasks'):
-        return spec['resource_limits'].get('max_cores', 1)
+        return spec['resources']['cores']
     return 1
 
 
@@ -104,7 +104,7 @@ def _prepare_mesh(store, backend, plan, grant, tx_id, pub, spec, params, host, r
     path = root/'volume.cas.h5'
     # Pin the actual bytes before interpreting them. No artifact is visible until finalize.
     mesh_sha256 = _add(pub, store, path)
-    is_multiregion = spec.get('schema_version') == 3 and 'regions' in params
+    is_multiregion = spec.get('schema_version') == 4 and 'regions' in params
     quality = measured_mesh_quality(
         path,
         profile=recipe['profile'],
@@ -182,7 +182,7 @@ def execute_mesh(store, backend, plan, grant, tx_id, *, host, recheck):
         params = plan.ops[0].params
         source = _mesh_source(store, spec)
         if (Path(params['source_path']) != source or params['sha256'] != spec['source']['sha256']
-                or params['recipe'] != spec['mesh']):
+                or params['recipe'] != spec['mesh_intent']['recipe']):
             raise ValueError('mesh_input_changed')
 
         before = stamp(source)

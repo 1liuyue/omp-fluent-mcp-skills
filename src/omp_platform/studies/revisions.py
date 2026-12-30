@@ -1,4 +1,5 @@
 """One bounded feedback round or a separate factorial experiment on a committed mesh."""
+from omp_platform.jobs.supervision import resource_limits
 from copy import deepcopy
 from itertools import combinations, product
 from typing import Literal
@@ -10,7 +11,7 @@ from ..project.manager import init_project_run
 from ..store import RunStore
 from ..store._lineage import pending_member
 from .study import Study, _control, _control_store, checked, digest, load, materialize, validate_member
-from ..tx.simulation_spec import _Strict
+from ..tx.spec_fields import _Strict
 
 
 class Feedback(_Strict):
@@ -30,8 +31,8 @@ class Models(_Strict):
 
 def revise(spec, revision):
     if revision['kind']=='feedback':
-        spec['resources']['max_wall_seconds'] = revision['seconds']
-        spec['solution']['stages'][-1]['iterations'] = revision['iterations']
+        spec['resources']['wall_time_s'] = revision['seconds']
+        spec['execution']['stages'][-1]['iterations'] = revision['iterations']
         return
     physics = spec['physics']
     physics.update(turbulence=revision['turbulence'])
@@ -43,7 +44,7 @@ def revise(spec, revision):
         old, new = 'omega', 'epsilon'
     else:
         old, new = 'epsilon', 'omega'
-    solution = spec['solution']
+    solution = spec['execution']
     for stage in solution['stages']:
         if 'baseline_discretization' in revision:
             stage['discretization'] = dict(revision['baseline_discretization'])
@@ -130,13 +131,11 @@ def verify_revision(parent, original, spec, revision):
     if parent.has_unresolved_transactions() or (parent.get_recovery_state() or {}).get('halted'):
         raise ValueError('parent halted or unresolved')
     expected = deepcopy(original)
-    expected['resources'] = expected.pop('resource_limits')
     revise(expected, revision)
-    expected['resource_limits'] = expected.pop('resources')
     if any(expected[key]!=spec.get(key) for key in expected if key!='study_point'):
         raise ValueError('unplanned change in derived specification')
     if revision['kind']=='models':
-        if 'mesh' in original:
+        if 'mesh_intent' in original:
             path, source = selected_mesh(parent, original)
         else:
             from ..security import resolve_confined_path
@@ -159,7 +158,7 @@ def _feedback(control, definition, summary, cfg):
     targets = family['feedback']['continue']
     if not targets:
         raise ValueError('no resolvable iteration scatter')
-    limits = checked(control)['resource_limits']
+    limits = resource_limits(checked(control))
     if definition['plan'].get('adaptive_mesh') and summary['mesh_selection']['state'] != 'ready':
         raise ValueError('grid selection incomplete')
     budget = _remaining(definition, limits)
@@ -167,7 +166,7 @@ def _feedback(control, definition, summary, cfg):
     for name, tolerances in targets.items():
         row = summary['points'][name]
         spec = validate_member(control, definition['points'][name], RunStore(control.run_dir.parent / row['run_id']))
-        sol = spec['solution']
+        sol = spec['execution']
         stage = sol['stages'][-1]
         if (len(sol['stages'])!=1 or sol.get('initial_relaxation') or stage['monitor']['recovery']
                 or cfg.seconds>limits['max_wall_seconds'] or cfg.iterations + row['stages'][-1]['completed']>stage['iterations']):
@@ -182,10 +181,10 @@ def _models(control, definition, summary, cfg):
     if row['state']!='qualified' or 'parent_id' in definition['points'][cfg.point]:
         raise ValueError('qualified cold point required')
     spec = validate_member(control, definition['points'][cfg.point], RunStore(control.run_dir.parent / row['run_id']))
-    if (not spec['regime']['turbulent'] or (spec['source']['kind']!='mesh' and 'mesh' not in spec)
-            or bool(cfg.schmidt)!=bool(spec['fluid'].get('species')) or any(v<=0 for v in cfg.schmidt)):
+    if (not (spec['physics']['turbulence'] != 'laminar') or (spec['source']['kind']!='mesh' and 'mesh_intent' not in spec)
+            or bool(cfg.schmidt)!=bool(spec['materials'].get('species')) or any(v<=0 for v in cfg.schmidt)):
         raise ValueError('expected turbulent mesh and explicit positive Schmidt values for mixtures only')
-    stages = spec['solution']['stages']
+    stages = spec['execution']['stages']
     if len(stages)!=1:
         raise ValueError('model contrasts require a single frozen numerical stage')
     schemes = {**row['discretization'], **stages[0]['discretization']}
@@ -197,7 +196,7 @@ def _models(control, definition, summary, cfg):
         raise ValueError('at least two distinct variants required; no duplicates')
     jobs = [(f'case-{index:02d}',cfg.point,dict(turbulence=model,schmidt=sct,
              baseline_discretization=schemes,
-             seconds=spec['resource_limits']['max_wall_seconds'],mesh_sha256=row.get('mesh_sha256', spec['source']['sha256'])))
+             seconds=resource_limits(spec)['max_wall_seconds'],mesh_sha256=row.get('mesh_sha256', spec['source']['sha256'])))
             for index,(model,sct) in enumerate(combinations_)]
     return jobs, cfg.max_core_seconds
 

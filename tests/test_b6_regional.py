@@ -22,19 +22,40 @@ from omp_platform.tx.binding import prepare_execution
 from omp_platform.tx.segments import transaction_request
 from pyfluent_mcp_compat.backends.fake_fluent import FakeFluentBackend
 from tests._assessment_run import stage_solution
-from tests._regional_fixtures import planar_slice_inputs
+def solid_graph():
+    from tests._demo_fixtures import planar_isothermal
+    raw = planar_isothermal()
+    raw["figures"] = []
+    raw["materials"] = dict(metal=dict(kind="solid", properties=dict(conductivity=dict(kind="constant", value=22.))))
+    raw["physics"]["thermal"]["enabled"] = True
+    raw["physics"]["flow"]["solver"] = "none"
+    raw["topology"] = dict(regions={r: dict(kind="solid", material="metal", zone=r+"-cells") for r in ("hot","base")},
+        interfaces=dict(joint=dict(kind="thermal-contact", regions=["hot","base"], zones=["joint-a","joint-b"],
+                                   conformal=True, contact_resistance_m2_k_w=.001)))
+    raw["boundaries"] = {role: dict(kind="wall", region=region, zone=role, values=values)
+                         for role,region,values in (("shell","hot",dict(heat_flux_w_m2=0.)),
+                                                    ("sides","base",dict(heat_flux_w_m2=0.)),
+                                                    ("sink","base",dict(temperature_k=300.)))}
+    raw["sources"] = dict(heater=dict(kind="energy", region="hot", value=25000.))
+    raw["observations"] = dict(peak=dict(target=dict(kind="region", role="hot"),
+                                        field=dict(kind="standard", name="temperature"), reduction="max", monitor_tol=.001),
+                               duty=dict(target=dict(kind="interface", role="joint"),
+                                         field=dict(kind="standard", name="heat-transfer-rate"), reduction="integral",
+                                         monitor_tol=.001))
+    raw["acceptance"] = dict(relative_tolerances={"energy":.001,"interface-heat-balance":.001}, energy_reference_w=1.)
+    raw["execution"]["stages"][0]["monitor"] = dict(window=2, batch_iterations=10, consecutive=2)
+    return raw
 
 
 def contact_control(root):
     project = Path(init_project(root, 'control')['project_dir'])
-    raw, _, _ = planar_slice_inputs('tri')
-    raw['interfaces']['joint']['connection'] = 'conformal'
+    raw = solid_graph()
     mesh = root / 'assembly.msh'
     mesh.write_bytes(b'isolated thermal-contact fixture')
     item = register_input_file(project, mesh, category='geometry')
     raw.update(project_slug=project.name, source=dict(kind='mesh', dimension=2, coord_unit='m',
                rel_path=item['rel_path'], sha256=item['sha256'],
-               planar_depth=dict(value=1., unit='m', confirmed=True, origin='fixture')))
+               two_dim_space='planar', reference_depth_m=1., planar_depth=dict(value=1., unit='m')))
     (project / 'project.json').write_text(json.dumps(raw))
     plan = dict(name='thermal', parameters={'R': dict(group='interfaces', role='joint',
                 field='contact_resistance_m2_k_w', minimum=0., maximum=.01)},
@@ -64,8 +85,8 @@ def solve_contact(run, peak, cells=40, *, wrong_jump=False, legacy=False):
                                     grant_id=grant['grant_id'], idempotency_key='thermal-end', request=request)
     case, data, receipt = (root / 'solve/final' / name for name in
                            ('final.cas.h5', 'final.dat.h5', 'reload-receipt.json'))
-    duty = spec['sources']['heater']['power_density_w_m3'] * .00004
-    jump = 1. if wrong_jump else duty * spec['interfaces']['joint']['contact_resistance_m2_k_w'] / .01
+    duty = spec['sources']['heater']['value'] * .00004
+    jump = 1. if wrong_jump else duty * spec['topology']['interfaces']['joint']['contact_resistance_m2_k_w'] / .01
     with h5py.File(case, 'w') as cas, h5py.File(data, 'w') as dat:
         for key in ('Version', 'Origin', 'Solver'):
             cas['settings/' + key] = dat['settings/' + key] = [b'offline']
@@ -96,7 +117,7 @@ def solve_contact(run, peak, cells=40, *, wrong_jump=False, legacy=False):
                   boundaries={key: dict(heat_rate_w=value) for key, value in [('shell', 0.), ('sides', 0.), ('sink', -duty)]},
                   interfaces={'joint': {'a': -duty, 'b': duty}}, metrics={'peak': peak, 'duty': duty})
     tracker = Convergence.from_spec(spec, 0)
-    stage = spec['solution']['stages'][0]
+    stage = spec['execution']['stages'][0]
     size = stage['monitor']['batch_iterations']
     batches = []
     for completed in range(size, stage['iterations'] + 1, size):
@@ -114,7 +135,7 @@ def solve_contact(run, peak, cells=40, *, wrong_jump=False, legacy=False):
         raise AssertionError(decision)
     terminal = dict(batches=batches, completed=completed, initial_iteration=0, last=parsed['last'],
                     stop='converged', pathology=[])
-    receipt.write_text(json.dumps(dict(schema_version=3, pair=validate_pair(case, data, spec), methods={},
+    receipt.write_text(json.dumps(dict(schema_version=4, observations=fluxes['metrics'], pair=validate_pair(case, data, spec), methods={},
                                        finite_ok=True, reloaded=True, final_verified=True, setup_verified=True,
                                        cas_sha256=sha256_file(case), dat_sha256=sha256_file(data),
                                        stages=[terminal], fluxes=fluxes)))

@@ -2,6 +2,7 @@
 import json
 import subprocess
 
+from omp_platform.jobs.supervision import resource_limits
 from omp_platform.jobs import BatchSubprocessRunner
 from omp_platform.post.assessment import assess_run
 from omp_platform.post.outcomes import assess_point, points_completed, study_assessment, wire_result
@@ -60,14 +61,14 @@ def _dispatch(control, point, store, action, resume):
             raise ValueError(result.get('error') or result.get('error_code') or result['status'])
         return result
 
-    if spec.get('mesh') and 'parent_id' not in point and not job:
+    if spec.get('mesh_intent') and 'parent_id' not in point and not job:
         rows = [r for r in store.list_transactions() if r['layer']=='mesh']
         if not rows:
             admit_member(store, None, recheck, operation='mesh')
             if action=='probe':
                 from omp_platform.jobs.supervision import check_budget
-                check_budget(run, spec['resource_limits'], 0, admission=True)
-            if spec['source']['kind'] == 'step':
+                check_budget(run, resource_limits(spec), 0, admission=True)
+            if spec['source']['kind'] == 'cad':
                 prepare_task_cad(run)
             call('set_workflow_phase', layer='mesh')
             patch = {'build_mesh':True}
@@ -90,13 +91,13 @@ def _dispatch(control, point, store, action, resume):
     def queue(operation):
         if operation == 'retry':
             from omp_platform.jobs.supervision import check_budget
-            check_budget(run, spec['resource_limits'], store.native_check_usage(task=True)['wall_seconds'],
+            check_budget(run, resource_limits(spec), store.native_check_usage(task=True)['wall_seconds'],
                          admission=True)
         call('set_workflow_phase', layer='solve')
         return call('solve_control', action=operation)['job']
 
     def execute(queued):
-        code = BatchSubprocessRunner.run_worker(run, spec['resource_limits']['max_wall_seconds'] + 120)
+        code = BatchSubprocessRunner.run_worker(run, resource_limits(spec)['max_wall_seconds'] + 120)
         terminal = store.get_kv('solve_job')
         if (not terminal or terminal['job_id'] != queued['job_id'] or terminal['grant_id'] != queued['grant_id']
                 or terminal['preview_sha256'] != queued['preview_sha256']):

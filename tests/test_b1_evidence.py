@@ -11,7 +11,7 @@ from omp_platform.post.solve_evidence import verified_solution
 from omp_platform.project import ProjectError, init_project_run, prepare_continuation_run
 from omp_platform.store import RunStore, RunStoreError, ingest_external_run, sha256_file
 from omp_platform.verdicts import Verdict
-from pyfluent_mcp_compat.operation_qualification import _replay
+from omp_platform.post.solve_evidence import terminal_observation
 from tests._demo_fixtures import prepare_synthetic_project
 
 
@@ -123,8 +123,10 @@ class SolutionBinding(unittest.TestCase):
         for rehash in (True, False):
             with self.subTest(rehash=rehash), self.assertRaisesRegex(ValueError, 'changed_or_unbound'):
                 verified_solution(self.store, verify_fields=rehash)
-        with self.assertRaisesRegex(ValueError, 'changed_or_unbound'):
-            _replay(self.store, {}, delegated=True)
+        observation = terminal_observation(self.store)
+        self.assertEqual(observation["verdict"], Verdict.UNKNOWN.value)
+        self.assertRegex(observation["reason"], "changed_or_unbound")
+        self.assertNotIn("source", observation)
         self.assertNotEqual(build_offline_report(self.run)['overall_verdict'], 'EVIDENCE-COMPLETE')
 
     def test_only_atomic_commit_can_publish_the_complete_final_triad(self):
@@ -168,8 +170,10 @@ class SolutionBinding(unittest.TestCase):
                 'mark-aborted','now','now')""")
         with self.assertRaisesRegex(ValueError, 'operator_aborted'):
             verified_solution(self.store, verify_fields=True)
-        with self.assertRaisesRegex(ValueError, 'operator_aborted'):
-            _replay(self.store, {}, delegated=True)
+        observation = terminal_observation(self.store)
+        self.assertEqual(observation["verdict"], Verdict.UNKNOWN.value)
+        self.assertRegex(observation["reason"], "operator_aborted")
+        self.assertNotIn("source", observation)
 
     def test_continuation_cannot_launder_changed_committed_fields_into_new_inputs(self):
         self.commit()

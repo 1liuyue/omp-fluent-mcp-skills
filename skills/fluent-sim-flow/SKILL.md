@@ -27,14 +27,14 @@ description: Fluent 仿真计划、执行与中断处置。用于冻结、FreeCA
 
 - 只预览：`omp-fluent mesh-build <Run>` 默认就是预览。MCP 在对应层用 `cfd_transaction(run_dir=..., patch=..., dry_run=True)`。不连接、不申请实算、不启动 Worker 或补办外部准备；缺依据报缺项。核对 `compiled_ops`、必检回读、主机能力和绑定。依据变化重新预览，不用旧摘要重编历史 Job。
 - **CLI 与 MCP 实写均全自主执行**：在冻结规格的资源、路径、不可变输入与急停硬护栏内直接执行，无需人工授权或激活 Grant。执行前用 `run_status(run_dir=...)` 核对当前层、急停状态、预算、外部占位与 Job 绑定。层已对就不重复切；只读跨层，不为查卡切层。详见[分层与预览](references/layered-mcp.md)。
-- 查本机能力用 `api_discover(capabilities=True)`，按冻结模式与维度核对[主机资格](references/v242-sp0-compat.md)。只有编写或查规格才用 `path="simulation_spec"`（v2）或 `"simulation_spec.v3"`（v3）。区域设置预览用 `patch={"regional_setup": True}`，不代表求解。声明、试算和 `verified_live` 不等同。`profile verify` 报 `tool_surface_contract` 漂移就停用旧 SP0 资格，不重写锁、不修许可；许可只看功能签出 `PROBE_PASS`。编译 UDF 纳入冻结规格哈希校验，可在任务范围内直接执行。
+- 多机 Fluent 24.2 家族按主机核对[实测档案](references/v242-sp0-compat.md)。用 `api_discover(path="case_graph_spec")` 查看 CaseGraph IR v4（`schema_version = 4`）。MCP 提供 31 个扁平纯注解工具。档案漂移须重新验证，许可只看功能签出 `PROBE_PASS`。
 - `mesh-check`、`reopen-check`、`doctor --check-license` 会启动 Fluent、占用许可和资源，重开默认还会迭代。仅在任务包含必要原生检查时使用，归属原 Run 加 `--run-dir <Run>`，查 `resource_usage`。零许可检查不调用。
 
 ### 网格、作业和研究
 
 1. 实际建网才可对缺少 CAD 绑定的 STEP 先做 `mesh-build <Run> --prepare-cad`。预览后，仅网格用 `omp-fluent mesh-build <Run> --task-scope mesh --preview-sha256 <摘要> --key <幂等键>`。按[网格交接](references/meshing.md)查 `mesh_audit(run_dir=...)` 和选中事务、质量与来源。仅划网格验收后停；后续新指令再核验这套网格。
 2. 后端空闲且无冲突 Job 才入队。CLI 用 `omp-fluent solve submit <Run>`。走 MCP 时在 solve 层先预览 `patch={"solve_spec": True}`，再 `solve_control(action="submit", run_dir=...)`。二选一，不先 `connect`，不另行提交直接求解事务。**只排队就停**。已有 `queued` 且要求执行：查状态后仅一次 `omp-fluent solve run <Run>` 让 Worker 认领。运行中只看 `solve_monitor`。不把计划、排队或恢复请求当成完成。
-3. 在线暂停与恢复分别用 `solve_control` 的 `pause`、`resume`，核对所有者。无新观测只报请求待确认，即使已有执行权；监看用 `solve_monitor`。已完成 v2 要追加迭代，先 `case_inspect(run_dir=..., verify_hashes=True)` 核实受控终解，`omp-fluent continue <Run> --extra-iterations <次数>` 只准备派生 Run。不得重置原停止或预算。
+3. 在线暂停与恢复分别用 `solve_control` 的 `pause`、`resume`，核对所有者。无新观测只报请求待确认，即使已有执行权；监看用 `solve_monitor`。已完成 v4 要追加迭代，先 `case_inspect(run_dir=..., verify_hashes=True)` 核实受控终解，`omp-fluent continue <Run> --extra-iterations <次数>` 只准备派生 Run。不得重置原停止或预算。
 4. [多点研究](references/parametric.md)和[修订](references/optimization.md)按冻结成员及顺序推进。`study run` 逐点准入；`workflow schedule` 只读。`campaign_advance_required` 回到原计划，只有明确执行且 `admission` 允许时才按摘要和唯一目标 `advance`。`independent_grant_required` 不等于等待用户授权。分开报全组分母、选中、完成、可比和达标。
 
 ## Failure handling

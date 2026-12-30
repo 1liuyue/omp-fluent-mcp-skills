@@ -314,7 +314,7 @@ class MemoryLifecycleTests(unittest.TestCase):
         change = {'urf_pressure': .2}
         cfg = dict(policy_version=3, window=2, consecutive=2, min_span_iterations=50,
                    residual_limits={'continuity': .001}, recovery=[change])
-        spec = dict(solution=dict(stages=[dict(monitor=cfg)]))
+        spec = dict(execution=dict(stages=[dict(monitor=cfg)]))
         rows = []
         for ratios in ([10.] * 6, [5., 3.] + [.5] * 6):
             tracker = StabilityWindow(cfg, {'flow': (.01, 0.)})

@@ -87,11 +87,11 @@ Body of {cid}
 class TestMemoryRecall(unittest.TestCase):
     def test_solver_recommends_mesh_handoff_for_new_mesh_sources(self):
         cards = MemoryStore(resolve_default_memory_root())
-        for kind in ('step', 'mesh', 'case', 'case_data'):
+        for kind in ('cad', 'mesh', 'case', 'case_data'):
             with self.subTest(source=kind):
                 context = MemoryContext(cards, {'source': {'kind': kind}}, '离线检索演练', None)
                 ids = {item['id'] for item in recommend(context, 'L3')['items']}
-                self.assertEqual('omp-public/contracts/mesh-to-solve' in ids, kind in ('step', 'mesh'))
+                self.assertEqual('omp-public/contracts/mesh-to-solve' in ids, kind in ('cad', 'mesh'))
 
     def test_mesh_handoff_thresholds_match_the_gate(self):
         cards = MemoryStore(resolve_default_memory_root())
@@ -284,7 +284,12 @@ class TestScopedMemory(unittest.TestCase):
         self.assertEqual((store.evidence_dir / 'events.jsonl').read_bytes(), before)
 
     def test_worker_only_enters_reached_phases(self):
-        with_figures = Path(self.create(prepare(self.projects, 'alpha', tracer=True)))
+        first = prepare(self.projects, 'alpha', tracer=True)
+        source = first / 'project.json'
+        spec = json.loads(source.read_bytes())
+        spec['figures'] = [dict(macro='contour_2d')]
+        source.write_text(json.dumps(spec), encoding='utf8')
+        with_figures = Path(self.create(first))
         project = prepare(self.projects, 'beta', tracer=True)
         path = project / 'project.json'
         raw = json.loads(path.read_bytes())

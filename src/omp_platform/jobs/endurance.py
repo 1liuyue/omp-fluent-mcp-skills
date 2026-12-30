@@ -9,7 +9,7 @@ from ..security import resolve_confined_path
 from ..store import RunStore, sha256_file
 from ..studies.study import checked, digest, validate_binding
 from ..tx.segments import checked_checkpoint
-from ..tx.simulation_spec import _Strict
+from ..tx.spec_fields import _Strict
 
 
 class Endurance(_Strict):

@@ -182,12 +182,71 @@ def _check_no_raw_subprocess_env(violations: list[dict[str, str]]) -> None:
                         )
 
 
+_RETIRED_FILES = (
+    "src/omp_platform/tx/simulation_spec.py",
+    "src/omp_platform/tx/single_fluid.py",
+    "src/omp_platform/tx/regional_spec.py",
+    "src/omp_platform/tx/regional_setup.py",
+    "src/omp_platform/tx/spec_upgrade.py",
+    "src/omp_platform/tx/udf.py",
+    "src/omp_platform/post/regional_balance.py",
+    "src/omp_platform/post/regional_reference.py",
+    "src/pyfluent_mcp_compat/backends/steady.py",
+    "src/pyfluent_mcp_compat/backends/regional.py",
+    "src/pyfluent_mcp_compat/operation_qualification.py",
+    "src/pyfluent_mcp_compat/regional_qualification.py",
+)
+_RETIRED_MODULES = {p.removeprefix("src/").removesuffix(".py").replace("/", ".") for p in _RETIRED_FILES}
+_RETIRED_NAMES = {name.rsplit(".", 1)[1] for name in _RETIRED_MODULES} - {"udf", "regional", "steady"}
+
+
+def _retired_module(name: str) -> bool:
+    parts = name.split(".")
+    return bool(_RETIRED_NAMES.intersection(parts)) or any(
+        (parent, child) in {("tx", "udf"), ("backends", "regional"), ("backends", "steady")}
+        for parent, child in zip(parts, parts[1:])
+    )
+
+
+def _check_no_legacy_dual_track(violations: list[dict[str, str]]) -> None:
+    def reject(path, detail):
+        violations.append(dict(rule="G5_no_legacy_dual_track", file=path.relative_to(ROOT).as_posix(),
+                               detail=detail))
+
+    for rel in _RETIRED_FILES:
+        path = ROOT / rel
+        if path.exists() or path.is_symlink():
+            reject(path, "retired module restored")
+    for path in sorted((ROOT / "demo").rglob("legacy_spec.json")):
+        reject(path, "retired demo specification restored")
+
+    for folder in ("src", "scripts", "demo"):
+        for path in sorted((ROOT / folder).rglob("*.py")):
+            package = path.relative_to(ROOT / folder).parts[:-1]
+            tree = ast.parse(path.read_text(encoding="utf-8-sig"), filename=str(path))
+            for node in ast.walk(tree):
+                if isinstance(node, ast.Import):
+                    names = [alias.name for alias in node.names]
+                elif isinstance(node, ast.ImportFrom):
+                    prefix = package[:max(0, len(package) + 1 - node.level)] if node.level else ()
+                    base = ".".join((*prefix, node.module or "")).rstrip(".")
+                    names = [base] if _retired_module(base) else [
+                        f"{base}.{alias.name}" for alias in node.names]
+                else:
+                    continue
+                for name in names:
+                    if _retired_module(name):
+                        reject(path, f"line {node.lineno}: forbidden import {name}")
+
+
+
 def main() -> int:
     violations: list[dict[str, str]] = []
     _check_verdict_literals(violations)
     _check_no_sys_path_mutation(violations)
     _check_universality(violations)
     _check_no_raw_subprocess_env(violations)
+    _check_no_legacy_dual_track(violations)
     report = {
         "schema_version": 1,
         "tool": "check_architecture.py",

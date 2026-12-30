@@ -44,8 +44,19 @@ def reserved_workstation_resources(*, exclude_pid: int | None = None) -> dict[st
     return totals(reservations(exclude_pid=exclude_pid))
 
 
+def resource_limits(spec):
+    """Translate the graph budget into the units used by the workstation guard."""
+    if spec.get("schema_version") != 4:
+        return spec.get("resource_limits") or {}
+    budget = spec["resources"]
+    return dict(max_cores=budget["cores"], max_ram_gb=budget["memory_gb"],
+                max_wall_seconds=int(budget["wall_time_s"]) if float(budget["wall_time_s"]).is_integer() else budget["wall_time_s"],
+                **{k: budget[k] for k in ("min_free_disk_gb",) if k in budget})
+
+
+
 def slot_requirements(spec, *, cores=None):
-    limits = spec.get('resource_limits') or {}
+    limits = resource_limits(spec)
     count = cores or limits.get('max_cores', 1)
     cells = (spec.get('source') or {}).get('cell_count')
     return dict(reserve_cores=count, reserve_ram_gb=estimate_admission_ram_gb(
@@ -243,7 +254,7 @@ def run_native_check(operation, cores, invoke, *, store=None):
             store.require_task_not_stopped(anchor)
             if store.has_unresolved_transactions() or (store.get_recovery_state() or {}).get('halted'):
                 raise RunStoreError('unresolved_or_halted')
-            limits = anchor['spec']['resource_limits']
+            limits = resource_limits(anchor['spec'])
             if cores > limits['max_cores']:
                 raise RunStoreError('core_budget_exceeded')
             reservation = slot_requirements(anchor['spec'], cores=cores)

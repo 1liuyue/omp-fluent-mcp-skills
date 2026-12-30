@@ -658,8 +658,6 @@ class RunStore(_GrantsMixin, _TransactionsMixin, _UsageMixin, _ProjectionsMixin)
         if is_decision or verdict == Verdict.EVIDENCE_COMPLETE:
             if not facts.anchor["ok"]:
                 raise RunStoreError(facts.anchor["error_code"])
-            if facts.spec.get("schema_version") == 3 and facts.spec.get("execution") != "regional_solve":
-                raise RunStoreError("regional_spec_only: no solver or acceptance evidence")
         signoff = None
         if is_decision:
             if not reason.strip():
@@ -1077,6 +1075,7 @@ class RunStore(_GrantsMixin, _TransactionsMixin, _UsageMixin, _ProjectionsMixin)
             **identity_fields(snap_data),
             "input_manifest_sha256": snap_data.get("input_manifest_sha256"),
             "spec": snap_data["spec"],
+            **{key: snap_data[key] for key in ("conservation_clauses", "mutation_tier") if key in snap_data},
         }
 
     def checkpoint_wal(self) -> tuple[int, int, int]:

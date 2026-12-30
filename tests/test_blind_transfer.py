@@ -7,7 +7,42 @@ from unittest.mock import patch
 
 from scripts.transfer_protocol import batch, digest, parse, receipts, seal
 from scripts.verify_transfer import freeze, inspect_input, run, score
-from tests.test_phase2_generality import matrix, raw
+import copy
+import tempfile
+
+def raw(number):
+    if number == 6:
+        from tests.test_m3_meshing import cad_graph
+        case = cad_graph()
+        case['execution'] = dict(initialization='hybrid', stages=[dict(iterations=50)])
+        return case
+    path = next((Path(__file__).parents[1] / 'demo').glob(f'*/{number:02d}-*/spec.json'))
+    return json.loads(path.read_bytes())
+
+
+def matrix(folder):
+    """Public development controls. No answer key or identifying metadata in input rows."""
+    items, labels = [], {}
+    for group, number in enumerate((1, 4, 9)):
+        for variant in range(4):
+            item = raw(number)
+            uid = f'g{group}v{variant}'
+            if variant == 0:
+                item['boundaries'] = dict(reversed(item['boundaries'].items()))
+            elif variant == 1:
+                for i, bc in enumerate(item['boundaries'].values()):
+                    bc['zone'] = f'zone_{i}'
+            elif variant == 2:
+                length = item['characteristic_length']
+                item['title'] = 'Different presentation title'
+            else:
+                del item['source']['dimension']
+            (folder / (uid + '.json')).write_text(json.dumps(item), encoding='utf-8')
+            items.append(dict(id=uid, kind='spec', group=str(group), path=uid + '.json'))
+            labels[uid] = 'compiled' if variant != 3 else {'reject': 'source.dimension/missing'}
+    path = folder / 'manifest.json'
+    path.write_text(json.dumps(items))
+    return path, labels
 
 
 class BlindTransfer(unittest.TestCase):
@@ -126,7 +161,7 @@ class BlindTransfer(unittest.TestCase):
         self.assertEqual(rows[0]['outcome'], 'mesh_required')
         group = score(self.first, answers, seal_sha256=digest(locked))['groups']['0']
         self.assertEqual((group['accepted'], group['partial']), (0, 1))
-        case.pop('mesh')
+        case.pop('mesh_intent')
         self.sample.write_text(json.dumps(case))
         self.assertEqual(inspect_input(self.base, self.items[0])['outcome'], 'rejected')
         self.sample.write_text(json.dumps(raw(1)))
@@ -183,3 +218,118 @@ class BlindTransfer(unittest.TestCase):
         (self.base / 'x.cas.h5').write_bytes(b'added')
         with self.assertRaisesRegex(ValueError, 'retest_inputs_changed'):
             run(self.next, self.manifest, retest_of=self.first)
+
+
+class PublicTransfer(unittest.TestCase):
+    def test_public_matrix_first_attempt_and_separate_scoring(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            folder = Path(tmp)
+            freeze(folder)
+            manifest, labels = matrix(folder)
+            rows = run(folder, manifest)
+            result = score(folder, labels)
+            self.assertTrue(result['passed'], rows)
+            for group in result['groups'].values():
+                self.assertEqual((group['accepted'], group['correct_rejections']), (3, 1))
+            for group in ('0', '1', '2'):
+                accepted = [r for r in rows if r['group'] == group and r['outcome'] == 'compiled']
+                self.assertEqual(len({r['physical_sha256'] for r in accepted}), 1)
+            wrong = copy.deepcopy(labels)
+            wrong['g0v0'] = {'reject': 'missing'}
+            wrong['g0v3'] = {'reject': 'wrong_reason'}
+            counts = score(folder, wrong)['groups']['0']
+            self.assertEqual((counts['false_accepts'], counts['errors']), (1, 1))
+            with self.assertRaises(FileExistsError):
+                run(folder, manifest)
+            with (folder / 'attempts.jsonl').open('a') as stream:
+                stream.write('{}\n')
+            with self.assertRaisesRegex(ValueError, 'changed_attempts'):
+                score(folder, labels)
+
+    def test_code_change_and_missing_pair(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            folder = Path(tmp)
+            freeze(folder)
+            path = folder / 'manifest.json'
+            (folder / 'x.dat.h5').write_bytes(b'no pair')
+            path.write_text(json.dumps([dict(id='x', path='x.dat.h5', kind='pair', group='f')]))
+            with patch('scripts.verify_transfer.code_digest', return_value='other'):
+                with self.assertRaisesRegex(ValueError, 'implementation_changed'):
+                    run(folder, path)
+            self.assertEqual(run(folder, path)[0]['reason'], 'missing_paired_case')
+            freeze(folder / 'second')
+            run(folder / 'second', path, retest_of=folder)
+            self.assertFalse(json.loads((folder / 'second/completed.json').read_bytes())['first_attempt'])
+
+
+import h5py
+from omp_platform.convergence.criteria import validate_step_residuals
+from omp_platform.post.cff_pair import validate_pair
+from omp_platform.post.solve_evidence import replay_steady_batch
+from omp_platform.post.trn_parser import stage_result
+
+
+class Acceptance(unittest.TestCase):
+    def test_warning_loss_or_changed_count_rejects_steady_replay(self):
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / 'batch.trn'
+            path.write_text('Reversed flow on 2 faces of pressure-outlet 10.\n'
+                            'iter continuity x-velocity y-velocity time/iter\n'
+                            '83 0.0004 0.0001 0.0001 0:00:00 0\n')
+            row = dict(stage_result(path, 1), stage=0, batch=1, remaining=0)
+            cfg = dict(iterations=1, monitor=dict(batch_iterations=1))
+            def replay():
+                return replay_steady_batch(path, row, cfg, stage_index=0, batch_number=1, completed=0)
+            self.assertEqual(replay()['iter'], 83)
+            row['pathology']['reversed_flow']['count'] = True
+            with self.assertRaisesRegex(ValueError, 'warning_mismatch'):
+                replay()
+            row['pathology'] = {}
+            with self.assertRaisesRegex(ValueError, 'warning_mismatch'):
+                replay()
+
+    def test_transient_each_step_requires_complete_finite_equations(self):
+        for value in (None, True, float('nan'), float('inf'), -1., .002):
+            with self.subTest(value=value), self.assertRaises(ValueError):
+                validate_step_residuals(dict(last_residuals={'x': value}), {'x': .001})
+        with self.assertRaisesRegex(ValueError, 'missing_transient'):
+            validate_step_residuals(dict(last_residuals={}), {'x': .001})
+        validate_step_residuals(dict(last_residuals={'x': .001}), {'x': .001})
+
+
+class Transfer(unittest.TestCase):
+    def test_mixed_cell_threads_require_verified_coverage(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            case = Path(tmp) / 'sample.cas.h5'
+            data = Path(tmp) / 'sample.dat.h5'
+            with h5py.File(case, 'w') as f, h5py.File(data, 'w') as g:
+                for key in ('Solver', 'Version', 'Origin'):
+                    f['settings/' + key] = g['settings/' + key] = [b'fixture']
+                g['settings/Case File'] = [case.name.encode()]
+                f['settings/Thread Variables'] = [b'(39 (2 solid b 1)())\n(39 (1 fluid a 1)())']
+                m = f.create_group('meshes/1')
+                m.attrs.update(dimension=2, cellCount=4)
+                m['nodes/coords/1'] = [[0., 0.], [1., 1.]]
+                for k, values in dict(name=[b'b;a'], id=[2, 1], minId=[1, 3], maxId=[2, 4], zoneType=[1, 1]).items():
+                    m['cells/zoneTopology/' + k] = values
+                for field in ('SV_P', 'SV_U', 'SV_V'):
+                    ds = g.create_dataset('results/1/phase-1/cells/' + field + '/1', data=[1., 2.])
+                    ds.attrs.update(minId=3, maxId=4)
+            def inspect():
+                return validate_pair(case, data, inspect_regions=True)
+            self.assertEqual(inspect()['unverified_fields'], ['SV_T'])
+            with self.assertRaises(ValueError):
+                validate_pair(case, data)
+            with self.assertRaises(ValueError):
+                validate_pair(case, data, {}, inspect_regions=True)
+            with h5py.File(data, 'a') as g:
+                g['results/1/phase-1/cells/SV_T/1'] = [300.] * 4
+            self.assertEqual(inspect()['region_counts'], {'fluid': 1, 'solid': 1})
+            with h5py.File(data, 'a') as g:
+                g['results/1/phase-1/cells/SV_P/1'].attrs.update(minId=2, maxId=3)
+            with self.assertRaisesRegex(ValueError, 'missing_fluid_cells'):
+                inspect()
+            with h5py.File(case, 'a') as f:
+                f['settings/Thread Variables'][0] = b'(39 (2 solid b 1)())\n(39 (1 fluid b 1)())'
+            with self.assertRaisesRegex(ValueError, 'conflicting_cell_thread'):
+                inspect()

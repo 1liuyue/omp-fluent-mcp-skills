@@ -336,7 +336,7 @@ def _siblings(store, family=None, *, unbound=False):
 def bind_task(store, snapshot, *, parent=None, relationship=None, independent_source=None, budget=None,
               published_run=None, study_core_seconds=None, checkpoint_dependency=None):
     """Called under the execution fence, before committing the child's snapshot and birth pin."""
-    if snapshot['spec'].get('schema_version') not in (2, 3):
+    if snapshot['spec'].get('schema_version') != 4:
         # A legacy artifact fork carries a parent checkpoint, not an execution
         # identity. Never let a governed parent shed its task by downgrading.
         if (independent_source is not None or budget or

@@ -219,6 +219,25 @@ def precheck_case_graph(spec: CaseGraphSpec, *, discovered_zones: dict[str, str]
     for op in spec.native_settings_ops:
         guard_tier2_path(op.path)
     if spec.mesh_intent:
+        recipe = spec.mesh_intent.recipe
+        if recipe:
+            external = recipe.method == "external-mesh-import"
+            target = {"external-mesh-import": "external-import", "gmsh-hxt-bl-poly": "gmsh",
+                      "fluent-watertight-polyhexcore": ("fluent-ftm" if recipe.workflow_type == "Fault-tolerant Meshing"
+                                                       else "fluent-watertight")}[recipe.method]
+            if spec.mesh_intent.backend != target or spec.source.dimension != 3:
+                raise ValueError("mesh recipe conflicts with backend or dimension")
+            if spec.source.kind not in (("mesh", "case") if external else ("cad",)):
+                raise ValueError("mesh recipe conflicts with source")
+            if external and spec.source.cell_count and recipe.max_cells and spec.source.cell_count > recipe.max_cells:
+                raise ValueError(f"source.cell_count={spec.source.cell_count} exceeds mesh.max_cells={recipe.max_cells}")
+            if not external and not recipe.workflow_tasks:
+                if not recipe.selectors or not recipe.remaining_wall:
+                    raise ValueError("STEP mesh requires explicit selectors and wall")
+                if set(recipe.selectors) | {recipe.remaining_wall} != set(spec.boundaries):
+                    raise ValueError("missing STEP boundary roles")
+                if spec.boundaries[recipe.remaining_wall].kind != "wall":
+                    raise ValueError("expected STEP wall")
         for op in spec.mesh_intent.native_meshing_ops:
             guard_tier2_path(op.path)
     for bc in spec.boundaries.values():

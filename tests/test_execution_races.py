@@ -55,10 +55,13 @@ def _child(conn, ready, root, run, action, label):
         conn.close()
         os._exit(23)
 
-    def matrix(*args, **kwargs):
+    from omp_platform.tx.admission import evaluate_admission
+
+    def after_plan(*args, **kwargs):
+        plan = evaluate_admission(*args, **kwargs)
         if action == 'read-then-admit':
             rendezvous(read=store.task_identity()['member_id'])
-        return host_matrix(*args, **kwargs)
+        return plan
 
     def do():
         if action == 'same-name':
@@ -75,7 +78,7 @@ def _child(conn, ready, root, run, action, label):
             run = init_project_run(store.run_dir.parent.parent, decision='repeat', run_id=label)
             return RunStore(run['run_dir']).task_identity()
         if action in ('admit', 'read-then-admit'):
-            with patch('omp_fluent_mcp.cli_ops.capability_matrix', side_effect=matrix):
+            with patch('omp_platform.tx.admission.evaluate_admission', side_effect=after_plan):
                 return admit_task(store.run_dir, operation='solve')
         if action == 'stop':
             return store.revoke_active_grant(reason='operator stop', stop_scope=label)

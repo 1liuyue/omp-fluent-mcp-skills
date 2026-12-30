@@ -10,7 +10,7 @@ from omp_platform.post.sections import check_closed_sections
 from omp_platform.post.study_validation import independent_validation, three_mesh_gci
 from omp_platform.studies.regional_study import RegionalStudyPlan, study_from_plan
 from omp_platform.tx.engineering import Engineering, evaluate
-from omp_platform.tx.regional_spec import BalanceLimits
+from tests.test_b6_regional import solid_graph
 from omp_platform.tx.spec_compiler import _unique_fields
 
 from tests._regional_fixtures import planar_slice_inputs as inputs
@@ -70,25 +70,6 @@ class GciContract(unittest.TestCase):
             self.assertEqual(bad['verdict'], 'FAIL')
 
 
-class ClosedLoops(unittest.TestCase):
-    def test_closed_loop_requires_two_orthogonal_cuts_and_absolute_tolerance(self):
-        raw, _, _ = inputs('drag')
-        raw['boundaries'].pop('feed')
-        raw['boundaries'].pop('exit')
-        raw['boundaries']['shell'] = dict(kind='wall', region='stream', zone='shell', heat_flux_w_m2=0.)
-        raw['acceptance'].pop('mass_balance_rel_tol', None)
-        raw['acceptance']['closed_section_abs_tol_kg_s'] = 1.e-8
-        from omp_platform.tx.simulation_spec import normalize_project
-        raw['source'] = dict(kind='mesh', dimension=2, coord_unit='m', rel_path='inputs/geometry/a.msh', sha256='0'*64,
-                             planar_depth=dict(value=1., unit='m', confirmed=True, origin='test'))
-        raw['metrics'] = {'mean': dict(scope='region', role='stream', field='temperature_k', reduction='volume_average', absolute_tol=1e-3, relative_tol=0.)}
-        with self.assertRaisesRegex(ValueError, 'orthogonal|closed_sections'):
-            normalize_project(raw)
-        raw['closed_sections'] = [dict(name='x1', axis=0, origin_m=[.01, 0]), dict(name='y1', axis=1, origin_m=[0, .002])]
-        spec, _ = normalize_project(raw)
-        self.assertIn('closed_section_abs_tol_kg_s', spec['tolerances'])
-
-
 class StudyAndReports(unittest.TestCase):
     def setUp(self):
         tmp = tempfile.TemporaryDirectory()
@@ -97,14 +78,14 @@ class StudyAndReports(unittest.TestCase):
         prompt = self.root / 'prompt.md'
         prompt.write_text('通用多区域研究基准', encoding='utf-8')
         self.project = Path(init_project(self.root, 'study-base')['project_dir'])
-        raw, _, _ = inputs('tri')
+        raw = solid_graph()
         mesh = self.root / 'assembly.msh'
         mesh.write_bytes(b'registration only')
         entry = register_input_file(self.project, mesh, category='geometry')
         register_input_file(self.project, prompt, category='prompts')
         raw['source'] = dict(kind='mesh', dimension=2, coord_unit='m',
                              rel_path=entry['rel_path'], sha256=entry['sha256'],
-                             planar_depth=dict(value=1., unit='m', confirmed=True, origin='test'))
+                             two_dim_space='planar', reference_depth_m=1., planar_depth=dict(value=1., unit='m'))
         raw['project_slug'] = self.project.name
         (self.project / 'project.json').write_text(json.dumps(raw, indent=2), encoding='utf-8')
         self._load_plan_source()
@@ -125,7 +106,7 @@ class StudyAndReports(unittest.TestCase):
         self.assertTrue(all(Path(r['project_dir']) != self.project for r in result['runs']))
         # Point IDs are inside each independent project, never overwriting siblings.
 
-    def test_v3_mesh_derivation_provenance_and_gci_summary(self):
+    def test_v4_mesh_derivation_provenance_and_gci_summary(self):
         from omp_platform.studies.regional_study import evaluate_study
         from omp_platform.post.study_validation import validate_registered
         from omp_platform.store import sha256_file
@@ -133,7 +114,6 @@ class StudyAndReports(unittest.TestCase):
 
         source = self.project / 'project.json'
         raw = json.loads(source.read_bytes())
-        raw['interfaces']['joint']['connection'] = 'conformal'
         source.write_text(json.dumps(raw))
 
         plan = dict(

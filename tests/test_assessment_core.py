@@ -14,7 +14,7 @@ from omp_platform.store import RunStore, RunStoreError, sha256_file
 
 class Requirements(unittest.TestCase):
     def test_same_frozen_plan_has_bounded_claims(self):
-        spec = dict(mesh={}, solution={'stages': [{'monitor': {}}]}, figures=['pressure'])
+        spec = dict(mesh_intent={}, execution={'stages': [{'monitor': {}}]}, figures=[dict(macro='pressure')])
         for scope in ('plan', 'read-only', 'check', 'preview', 'dry-run'):
             with self.subTest(scope=scope):
                 req = determine_requirements(spec, scope)
@@ -27,10 +27,10 @@ class Requirements(unittest.TestCase):
         self.assertEqual(determine_requirements(spec, 'deliver')['execute_solve'], False)
         self.assertEqual(determine_requirements(spec, 'external')['solve'], 'not_applicable')
         self.assertEqual(determine_requirements({}, 'full')['solve'], 'undetermined')
-        self.assertEqual(determine_requirements(dict(execution='regional_setup'), 'full')['solve'], 'not_applicable')
+        self.assertEqual(determine_requirements(dict(mesh_intent={}), 'full')['solve'], 'not_applicable')
 
     def test_regional_setup_never_extends_a_bounded_request(self):
-        spec = dict(execution='regional_setup', mesh={})
+        spec = dict(schema_version=4, mesh_intent={})
         for scope in ('plan', 'preview', 'read-only', 'dry-run', 'check', 'external', 'mesh'):
             with self.subTest(scope=scope):
                 req = determine_requirements(spec, scope)
@@ -38,15 +38,17 @@ class Requirements(unittest.TestCase):
                 for key in ('setup', 'solve', 'report'):
                     self.assertEqual(req[key], 'not_applicable')
                 self.assertFalse(req['execute_solve'])
-        for scope in ('regional_setup', 'full'):
+        with self.assertRaises(ValueError):
+            determine_requirements(spec, 'regional_setup')
+        for scope in ('solve', 'full'):
             req = determine_requirements(spec, scope)
-            self.assertEqual((req['mesh'], req['setup'], req['solve']), ('required', 'required', 'not_applicable'))
+            self.assertEqual((req['mesh'], req['setup'], req['solve']), ('required', 'not_applicable', 'not_applicable'))
 
     def test_report_without_rendering_is_a_distinct_requirement(self):
         for key in ('monitor', 'transient_monitor'):
-            req = determine_requirements(dict(solution={'stages': [{key: {}}]}), 'solve')
+            req = determine_requirements(dict(execution={'stages': [{key: {'min_samples': 4}}]}), 'solve')
             self.assertEqual((req['report'], bool(req['figures'])), ('required', False))
-        self.assertEqual(determine_requirements(dict(solution={'stages': [{}]}), 'solve')['report'], 'optional')
+        self.assertEqual(determine_requirements(dict(execution={'stages': [{}]}), 'solve')['report'], 'optional')
 
     def test_verified_failure_is_decisive_but_missing_evidence_is_not(self):
         bad = check('conservation.mass', 'unmet', 'verified', 'mass_exceeded')

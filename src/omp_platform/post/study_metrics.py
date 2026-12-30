@@ -89,7 +89,7 @@ def gate_checkpoint(root, label, spec, history):
 def native_values(spec, fluxes):
     """Never equate a mass average with an area average or uniformity index."""
     def stream(role):
-        return fluxes[spec['bindings'][role]['zone']]
+        return fluxes[spec['expanded_boundaries'][role]['zone']]
     native = {}
     for name, obj in spec['study_point']['objectives'].items():
         metric = obj['metric']
@@ -152,7 +152,7 @@ class Ports:
                 zones = zone_ranges(mesh)
         self.geometry = {}
         for role in roles:
-            span, interior = zones[spec['bindings'][role]['zone']]
+            span, interior = zones[spec['expanded_boundaries'][role]['zone']]
             if interior:
                 raise ValueError('boundary expected')
             polygons = [points[face] for face in faces[span]] if surface_geometry else None
@@ -178,7 +178,7 @@ class Ports:
             weights = area if objective.weighting=='area' else np.abs(read(role,'SV_FLUX'))
             values = read(role,field)
             if field=='SV_Y':
-                order = self.spec['fluid']['species']
+                order = self.spec['physics']['species']['components']
                 if values.shape != (len(area),len(order)) or np.any(abs(values.sum(1)-1)>1e-6):
                     raise ValueError('invalid species layout or closure')
                 values = values[:,order.index(objective.species)]

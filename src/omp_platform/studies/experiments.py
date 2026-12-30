@@ -4,7 +4,7 @@ from typing import Literal
 
 from pydantic import Field, model_validator
 
-from ..tx.simulation_spec import _Strict
+from ..tx.spec_fields import _Strict
 
 
 class Constraint(_Strict):

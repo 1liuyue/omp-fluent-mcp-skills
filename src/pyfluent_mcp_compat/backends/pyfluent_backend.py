@@ -15,19 +15,8 @@ from omp_platform.tx.case_spec_ir import CompiledTransactionPlan, is_finite_numb
 from omp_platform.tx.execution import SolveControl, confirmed_rollback
 from omp_platform.utils import sha256_file as _sha256_file
 from .shared_boundaries import choice_node
-from .steady import (
-    apply_restart_transitions,
-    apply_stage,
-    configure_flow,
-    inlet_mode,
-    numerics,
-    run_stage,
-    surface_fluxes,
-    verify_settings,
-)
-from .monitored import monitored_stage
+from .shared_physics import inlet_mode
 from .lifecycle import SessionLifetime
-from .transient_runner import transient_io
 
 _LAUNCH_CWD_LOCK = threading.Lock()
 _RELAXATION_KEYS = {'urf_pressure': 'pressure', 'urf_momentum': 'mom'}
@@ -382,11 +371,6 @@ class PyFluentBackend:
                 result[k] = _sha256_file(Path(path)) if path else None
                 if k == 'source_sha256' and 'native_check' in self._receipt:
                     result['native_check'] = copy.deepcopy(self._receipt['native_check'])
-            elif k == 'regional_topology_verified':
-                result.update(copy.deepcopy(self._receipt.get('regional', {})))
-                result.setdefault(k, None)
-            elif k in {'regional_settings_verified', 'regional_case_reloaded'}:
-                result[k] = self._receipt.get('regional', {}).get(k)
             elif k in {'setup_verified', 'stages_verified', 'final_verified'}:
                 result[k] = self._receipt.get(k)
             elif k in {"cell_zones", "boundary_zones"}:
@@ -511,8 +495,7 @@ class PyFluentBackend:
             if _sha256_file(data) != params['data_sha256']:
                 raise ValueError('Data hash changed before restart')
             spec = plan.spec_ir.extras
-            validate_pair(path, data, spec if spec.get('execution') == 'regional_solve'
-                          else dict(spec, fluid=spec['material_spec']))
+            validate_pair(path, data, spec)
             check()
             session.settings.file.read_case_data(file_name=str(path))
             if session.application_runtime.is_solution_data_available() is not True:
@@ -532,220 +515,15 @@ class PyFluentBackend:
         if conversion is not None:
             self._receipt['native_check']['coordinate_scale'] = conversion
         self._receipt['native_check']['transcript'] = check_path.read_bytes().decode('ascii', errors='replace')
-        if plan.spec_ir.schema_version != 3:
-            expected = plan.expected_readback
-            expected['boundary_zones'].update(params.get('pre_convert_zones', {}))
-            for key, actual in self._read_zone_topology(session, fluid_only=True).items():
-                if actual != expected[key]:
-                    raise ValueError(f'Loaded {key} does not match frozen bindings: {actual}')
+        expected = plan.expected_readback
+        expected['boundary_zones'].update(params.get('pre_convert_zones', {}))
+        for key, actual in self._read_zone_topology(session, fluid_only=True).items():
+            if actual != expected[key]:
+                raise ValueError(f'Loaded {key} does not match frozen bindings: {actual}')
+
 
     def solve_plan(self, plan: CompiledTransactionPlan, control: SolveControl) -> dict[str, Any]:
-        session = self._require_session()
-        self._receipt = {}
-        control()
-        host = control.host
-        identity = self.execution_identity()
-        if any(identity[k] != host.get(k) for k in ('product_version', 'build_id')):
-            raise ValueError('Fluent build or health differs from the bound host')
-        if self._explicit_work_dir is None:
-            raise ValueError('A bound run directory is required')
-        if plan.spec_ir.execution == 'regional_setup':
-            from .regional import setup_case
-            self._load(plan, control)
-            regional = setup_case(session, plan, self._explicit_work_dir, control, self._receipt['native_check'])
-            if scan_non_finite(regional):
-                raise ValueError('nonfinite_regional_settings')
-            self._receipt['regional'] = copy.deepcopy(regional)
-            return regional
-
-        stages = []
-        resume = control.resume
-        count = plan.expected_readback['stages_verified']
-        if resume is not None:
-            settings = plan.ops[1].params
-            methods, stages = resume['methods'], resume['stages']
-            if 'udf' in settings:
-                from omp_platform.tx.udf import verify_library
-                verify_library(self._explicit_work_dir, plan.spec_ir.extras, methods['udf_build'])
-            ref = resume['resume_ref']
-            if not confirmed_rollback(ref, self.rollback(ref, check=control)):
-                raise ValueError('resume_checkpoint_failed')
-            if 'interface_walls' in methods:
-                settings['interface_walls'] = methods['interface_walls']
-                if 'regional' in settings:
-                    settings['regional']['interface_walls'] = methods['interface_walls']
-                    settings['regional']['continuity_signs'] = methods.get('continuity_signs', {})
-            if not methods.get('settings_audit'):
-                raise ValueError('missing_resume_settings_baseline')
-            verify_settings(session, settings, methods, 'restore')
-            if len(stages) != resume['stage']:
-                raise ValueError('resume_stage_mismatch')
-            control()
-            control.restored()
-        for op in plan.ops:
-            if resume is not None and op.order < 30 + resume['stage']:
-                continue
-            control()
-            params = op.params
-            if op.op_type.startswith('load_'):
-                self._load(plan, control)
-            elif op.op_type == 'regional_setup':
-                from .regional import setup_case
-                settings = params
-                regional = setup_case(session, plan, self._explicit_work_dir, control, self._receipt['native_check'])
-                settings = dict(settings, interface_walls=regional['interface_walls'])
-                if 'regional' in settings:
-                    settings = dict(settings, regional=dict(
-                        settings['regional'],
-                        interface_walls=regional['interface_walls'],
-                        continuity_signs=regional.get('continuity_signs', {}),
-                    ))
-            elif op.op_type in {'configure_flow', 'verify_setup'}:
-                settings = params
-                if op.op_type == 'verify_setup' and settings.get('allowed_transitions'):
-                    self._receipt['restart_transitions'] = apply_restart_transitions(session, settings, guard=control)
-                if 'prior_conditions' in settings:
-                    configure_flow(session, dict(settings, conditions=settings['prior_conditions']), write=False)
-                configure_flow(session, settings, guard=control,
-                               write=op.op_type == 'configure_flow' or 'prior_conditions' in settings)
-            elif op.op_type == 'verify_species':
-                from .steady import _mixture_species_names
-                mix = session.settings.setup.materials.mixture[settings['material']['name']]
-                if _mixture_species_names(mix) != params['species']:
-                    raise ValueError('Unexpected live mixture species order')
-            elif op.op_type == 'setup_numerics':
-                methods = numerics(session, params, guard=control)
-                methods['native_check'] = self._receipt['native_check']
-                if self._receipt.get('restart_transitions'):
-                    methods['restart_transitions'] = list(self._receipt['restart_transitions'])
-                if 'regional' in settings:
-                    methods.update(regional)
-                verify_settings(session, settings, methods, 'post_model_setup')
-            elif op.op_type == 'initialize':
-                self.initialize(params['method'], check=control)
-                if session.application_runtime.is_solution_data_available() is not True:
-                    raise ValueError('Initialization produced no solution')
-            elif op.op_type == 'set_relaxation':
-                name, value = params['name'], params['value']
-                before = self.readback([name])[name]
-                if before is None or before == value:
-                    raise ValueError('Missing or unchanged relaxation baseline')
-                control()
-                ref = self.checkpoint(f'{control.tx_id}-initial-relaxation')
-                self._set_relaxation(name, value, control)
-                observed = self.readback([name])[name]
-                if observed != value:
-                    raise ValueError('Relaxation readback mismatch')
-                methods['adjustment'] = dict(checkpoint=ref, name=name, before=before, observed=observed)
-            elif op.op_type == 'solve_stage':
-                index = len(stages)
-                control.configure(index)
-                (self._explicit_work_dir / 'solve').mkdir(exist_ok=True)
-                if (not control.segmented and stages and params.get('time_mode') == 'transient'
-                        and settings['physics']['time_mode'] == 'steady'):
-                    control()
-                    stages[-1]['handoff_checkpoint'] = self.checkpoint(f'{control.tx_id}-steady-handoff')
-                apply_stage(session, params, settings=settings, methods=methods, guard=control)
-                last_stage = index + 1 == count
-                verify_settings(session, settings, methods, f'stage_{index}_start', params=params, final=last_stage)
-                if params.get('time_step_s') is not None and params.get('num_time_steps') is not None:
-                    io = transient_io(session, settings, methods, control)
-                    stages.append(control.transient(index, settings, methods, stages, io))
-                elif params.get('monitor'):
-                    control()
-                    control.configured(index, methods, stages)
-                    stages.append(monitored_stage(session, settings, index, control, methods, stages))
-                else:
-                    history = self._explicit_work_dir / 'solve' / f'stage-{index}.trn'
-                    stages.append(run_stage(session, params, history, guard=control))
-                    verify_settings(session, settings, methods, f'stage_{index}_end', final=last_stage)
-            elif op.op_type == 'save_verify':
-                final = control.final_directory()
-                final.mkdir(parents=True, exist_ok=False)
-                control()
-                case, data = self.save_case_data(final)
-                if 'regional' in settings:
-                    from .regional import _topology
-                    topology, _, face_spans = _topology(case, plan.spec_ir.source, settings)
-                    if topology != methods['regional_topology']:
-                        raise ValueError('regional_final_topology_changed')
-                    pair = validate_pair(case, data, plan.spec_ir.extras)
-                else:
-                    pair = validate_pair(case, data, {**plan.spec_ir.extras, 'fluid': settings['material']})
-                control()
-                conversion = methods['native_check'].get('coordinate_scale')
-                volume = any(m['kind'] == 'volume' for m in (settings.get('measurements') or {}).values())
-                if 'udf' in settings:
-                    from .regional_udf import fresh_session
-                    session = fresh_session(self, plan, methods, control)
-                elif conversion or volume:
-                    from .regional_udf import restart_solver
-                    session = restart_solver(self, plan, control)
-                control()
-                session.settings.file.read_case_data(file_name=str(case))
-                if session.application_runtime.is_solution_data_available() is not True:
-                    raise ValueError('Reload failed')
-                if conversion or volume:
-                    methods['fresh_solver_reload'] = True
-                if conversion:
-                    from .meshing import capture_mesh_check, verify_scaled_grid
-                    path = self._ensure_work_dir() / 'reload-grid-check.trn'
-                    capture_mesh_check(session, path)
-                    conversion['reload_transcript'] = path.read_bytes().decode('ascii', errors='replace')
-                    verify_scaled_grid(methods['native_check'], self.dimension)
-                verify_settings(session, settings, methods, 'final_reload', final=True)
-                if 'udf' in settings:
-                    from omp_platform.tx.udf import verify_reload
-                    methods['udf_fresh_session'] = True
-                    verify_reload(self._explicit_work_dir, plan.spec_ir.extras, methods)
-                control()
-                actual = methods['settings_audit'][-1]['controls']['discretization']
-                last = plan.ops[-2].params
-                if any(actual.get(k) != v for k, v in last['discretization'].items()):
-                    raise ValueError('final_discretization_mismatch')
-                methods['discretization'] = actual
-                if 'turbulent_schmidt' in settings['physics']:
-                    methods['reloaded_sct'] = session.rp_vars('species/sct')
-                if settings['physics'].get('enhanced_wall'):
-                    methods['reloaded_wall'] = session.settings.setup.models.viscous.near_wall_treatment.wall_treatment.get_state()
-                if 'adjustment' in methods:
-                    key = methods['adjustment']['name']
-                    methods['adjustment']['reloaded'] = self.readback([key])[key]
-                    if not any(key in item['change'] for item in methods.get('recoveries', ())):
-                        if methods['adjustment']['reloaded'] != methods['adjustment']['observed']:
-                            raise ValueError('Relaxation changed on reload')
-                recovered = {}
-                for item in methods.get('recoveries', []):
-                    recovered.update(item['change'])
-                if recovered:
-                    methods['reloaded_recovery'] = self.readback(list(recovered))
-                    if methods['reloaded_recovery'] != recovered:
-                        raise ValueError('recovered_control_changed_on_reload')
-                methods['relaxation_before_solve'] = methods.pop('relaxation')
-                fluxes = surface_fluxes(session, settings, guard=control)
-                if settings.get('measurements'):
-                    from .measurements import evaluate_measurements
-                    from omp_platform.tx.measurements import measurement_contract, verify_measurement_receipt
-                    targets = settings['measurements']
-                    methods['measurements'] = evaluate_measurements(session, targets)
-                    methods['measurement_units'] = {k: measurement_contract(v)[1] for k, v in targets.items()}
-                    verify_measurement_receipt(targets, methods)
-                if 'regional' in settings and settings['physics'].get('energy', True):
-                    from omp_platform.post.regional_balance import check_face_heat
-                    methods['cff_heat_w'] = check_face_heat(face_spans, data, settings['regional'], fluxes)
-                observed = dict(setup_verified=True, stages_verified=len(stages), final_verified=True)
-                receipt = dict(schema_version=plan.spec_ir.schema_version, reloaded=True, finite_ok=True, **observed,
-                               pair=pair, stages=stages, fluxes=fluxes, methods=methods,
-                               cas_sha256=_sha256_file(case), dat_sha256=_sha256_file(data))
-                if stages[-1].get('transient_storage'):
-                    receipt['transient_storage'] = stages[-1]['transient_storage']
-                if scan_non_finite(receipt):
-                    raise ValueError('nan_or_inf')
-                self._receipt = observed
-                return receipt
-            else:
-                raise ValueError(f'Unknown execution operation: {op.op_type}')
-        raise ValueError('Missing terminal solve operation')
+        raise ValueError("solve_spec requires the bound Fluent242Adapter")
 
     def _set_relaxation(self, name, value, check):
         group = self._require_session().settings.solution.controls.under_relaxation

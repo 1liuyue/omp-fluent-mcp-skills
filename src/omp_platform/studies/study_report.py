@@ -87,7 +87,7 @@ def _evaluate(store, point, design, panels, owner, review):
     revision = point.get('revision',{})
     variant = revision.get('kind')=='models'
     signature = dict(profile_sha256=session['capabilities']['profile_sha256'],
-                     topology=spec.get('mesh',{}).get('method',spec['source']['kind']),
+                     topology=spec.get('mesh_intent',{}).get('recipe',{}).get('method',spec['source']['kind']),
                      equations=spec['physics'], species=receipt['pair']['species'], precision='double',
                      cores=session['session']['cores'], warm='parent_id' in point and not variant)
     resources = dict(signature=signature,cell_count=count, elapsed_s=stats['elapsed_s'],
@@ -98,8 +98,8 @@ def _evaluate(store, point, design, panels, owner, review):
                   balance=check.get('balance',{}).get('metrics'), h_m=None)
     if check['verdict']!=Verdict.EVIDENCE_COMPLETE.value:
         result.update(state='unqualified', reason=check.get('reason',check['verdict']))
-    if 'mesh' in spec:
-        result['local_refinement'] = bool(spec['mesh'].get('refinements'))
+    if 'mesh_intent' in spec:
+        result['local_refinement'] = bool(spec['mesh_intent']['recipe'].get('refinements'))
         _, mesh = verified_mesh_receipt(owner, owner.spec)
         if mesh['cell_count']!=count:
             raise ValueError('solution_mesh_size_changed')
@@ -107,8 +107,8 @@ def _evaluate(store, point, design, panels, owner, review):
         result.update(h_m=(quality['volume_m3']/count)**(1/3), mesh_sha256=mesh['mesh_sha256'],
                       min_oq=quality['metrics']['min_orthogonal_quality'],volume_m3=quality['volume_m3'],
                       mesh_elapsed_s=mesh['elapsed_s'])
-        if spec['regime']['turbulent']:
-            feedback = wall_feedback(store, target=spec['mesh']['target_p95'])
+        if (spec['physics']['turbulence'] != 'laminar'):
+            feedback = wall_feedback(store, target=spec['mesh_intent']['recipe']['target_p95'])
             walls = feedback.get('walls',{})
             result['wall_p95'] = {role:w['audit']['summary']['p95'] for role,w in walls.items() if w['audit']['summary']}
             if feedback['status']!='advisory' or not walls or any(w['status']!='hold' for w in walls.values()):
@@ -146,8 +146,8 @@ def _evaluate(store, point, design, panels, owner, review):
             result.update(state='unqualified',reason='transport_readback_missing')
         schemes = {('dissipation' if k in ('omega','epsilon') else k):v for k,v in methods['discretization'].items()}
         result['contrast_key'] = digest([revision['mesh_sha256'],count,schemes,methods['coupling'],
-                                        signature['profile_sha256'],spec['boundaries'],spec['fluid']])
-    result['comparison_key'] = digest([signature, {k:v for k,v in comparable.items() if k not in ('study_point','mesh')},
+                                        signature['profile_sha256'],spec['boundaries'],spec['materials']])
+    result['comparison_key'] = digest([signature, {k:v for k,v in comparable.items() if k not in ('study_point','mesh_intent')},
                                        receipt['methods']['discretization'],receipt['methods']['coupling']])
     if design.sampling:
         result['screening_key'] = digest([signature,spec['source']['sha256'],count,

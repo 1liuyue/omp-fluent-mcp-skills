@@ -1,4 +1,5 @@
 """A study owns intent, never the state of its independent solver runs."""
+from omp_platform.jobs.supervision import resource_limits
 from copy import deepcopy
 from hashlib import sha256
 import json
@@ -15,7 +16,8 @@ from ..security import resolve_confined_path
 from ..spec_identity import canonical_digest
 from ..store import RunStore, sha256_file
 from ..store._lineage import pending_member
-from ..tx.simulation_spec import _Strict, normalize_project
+from ..tx.spec_fields import _Strict
+from ..ir import compile_case_graph
 
 
 def digest(value):
@@ -94,9 +96,9 @@ def apply_point(raw, point):
     spec = deepcopy(raw)
     scale = point['scale']
     if scale != 1:
-        if spec['source']['kind'] != 'step':
+        if spec['source']['kind'] != 'cad':
             raise ValueError('systematic refinement requires CAD')
-        mesh = spec['mesh']
+        mesh = spec['mesh_intent']['recipe']
         for key in ('min_size_m','max_size_m','first_height_m'):
             mesh[key] *= scale
         for local in mesh.get('refinements', []):
@@ -106,9 +108,9 @@ def apply_point(raw, point):
         revise(spec, point['revision'])
     for role, fields in point['changes'].items():
         for key, value in fields.items():
-            if key not in spec['boundaries'][role]:
+            if key not in spec['boundaries'][role].get('values', {}):
                 raise ValueError('design variable must already exist on the bound role')
-            spec['boundaries'][role][key] = value
+            spec['boundaries'][role]['values'][key] = value
     return spec
 
 
@@ -122,32 +124,29 @@ def _changes(variables, values):
 
 
 def _reservation(spec, warm):
-    limits = spec['resource_limits']
-    return limits['max_wall_seconds'] * limits['max_cores'] * (1 + int(bool(spec.get('mesh') and not warm)))
+    limits = spec['resources']
+    from math import ceil
+    return ceil(limits['wall_time_s'] * limits['cores'] * (1 + int(bool(spec.get('mesh_intent') and not warm))))
 
 
 def matrix(raw, design, baseline, manifest):
-    base, _ = normalize_project(raw)
-    if (base.get('schema_version') != 2 or not base.get('solution') or base['source']['kind']=='case_data'
-            or any(not stage.get('monitor') for stage in base['solution']['stages'])):
-        raise ValueError('study requires monitored cold-start v2 baseline')
-    if design.sampling and base.get('mesh') and base['source']['kind']=='step':
+    base = compile_case_graph(raw)["spec"]
+    if not base.get("execution") or base["source"]["kind"] == "case_data" or not base["observations"]:
+        raise ValueError("study requires a cold-start graph with observations")
+    if design.sampling and (base.get('mesh_intent') or {}).get('recipe') and base['source']['kind']=='cad':
         raise ValueError('screening requires a fixed registered mesh; use a separate grid study for STEP')
     if design.adaptive_mesh:
-        if base['source']['kind'] != 'step' or not base.get('mesh'):
+        if base['source']['kind'] != 'cad' or not (base.get('mesh_intent') or {}).get('recipe'):
             raise ValueError('adaptive mesh requires STEP')
-        if base['regime']['turbulent'] and design.first_height_limit_m is None:
+        if base['physics']['turbulence'] != 'laminar' and design.first_height_limit_m is None:
             raise ValueError('freeze first_height_limit_m for turbulent mesh candidates')
-    limits = base['resource_limits']
-    if not limits.get('max_wall_seconds') or not limits.get('min_free_disk_gb'):
-        raise ValueError('finite time and disk budgets required')
     for name, obj in design.objectives.items():
         ports = {role for role,bc in base['boundaries'].items() if bc['kind'].endswith(('inlet','outlet'))}
         if (not name.strip() or obj.role not in ports or (obj.metric=='pressure_drop') != (obj.reference is not None)
                 or obj.reference is not None and (obj.reference not in ports or obj.reference==obj.role)
                 or (obj.metric=='uniformity') != (obj.species is not None)
-                or obj.species is not None and obj.species not in base['fluid'].get('species', [])
-                or obj.metric=='temperature' and not base['physics']['energy']
+                or obj.species is not None and obj.species not in base['physics']['species']['components']
+                or obj.metric=='temperature' and not base['physics']['thermal']['enabled']
                 or obj.metric=='mass_flow' and obj.weighting!='mass'
                 or (obj.measurement is None) != (obj.measurement_uncertainty is None)):
             raise ValueError('invalid objective: '+name)
@@ -161,9 +160,9 @@ def matrix(raw, design, baseline, manifest):
                      objectives={k:v.model_dump() for k,v in design.objectives.items()})
         if p.warm_from:
             point['parent_id'] = result[p.warm_from]['run_id']
-        effective, _ = normalize_project(apply_point(raw, point))
+        effective = compile_case_graph(apply_point(raw, point))["spec"]
         if design.first_height_limit_m is not None:
-            height = effective.get('mesh', {}).get('first_height_m')
+            height = effective.get('mesh_intent', {}).get('recipe', {}).get('first_height_m')
             if not height or height > design.first_height_limit_m:
                 raise ValueError('first layer exceeds frozen envelope: '+p.name)
         cost = _reservation(base, p.warm_from)
@@ -320,7 +319,7 @@ def _control(control, *, original=False, required=False):
             owner = _control_store(control.run_dir.parent, revision['control'])
             parent, origin = _control(owner, original=True)
             _require_child(pin, origin, 'study_revision')
-            validate_revision(owner, parent, definition, anchor['spec']['resource_limits'])
+            validate_revision(owner, parent, definition, resource_limits(anchor['spec']))
         elif pin['lineage_sha256'] and (pin['relationship'] != 'study' or pin['study_id'] != pin['member_id']
                                         or pin['study_core_seconds'] != plan['max_core_seconds']):
             raise ValueError('study lineage mismatch')
@@ -480,8 +479,8 @@ def warm_source(store, spec):
         mesh_source = verify_revision(parent, original, spec, revision)
         if mesh_source:
             return mesh_source
-        original = dict(original, solution=spec['solution'])
-    for key in ('source','mesh','solution','bindings','regions','physics','fluid','regime','operating_point','tolerances'):
+        original = dict(original, execution=spec['execution'])
+    for key in ('source','mesh_intent','execution','topology','physics','materials','acceptance','observations'):
         if spec.get(key) != original.get(key):
             raise ValueError('warm start incompatible: '+key)
     case = resolve_confined_path(parent.run_dir/'solve/final/final.cas.h5', [parent.run_dir], must_exist=True)
@@ -491,4 +490,4 @@ def warm_source(store, spec):
     return case, dict(kind='case_data', dimension=pair['pair']['dimension'], coord_unit='m',
                       **{k: spec['source'][k] for k in ('planar_depth_m', 'reference_depth_m', 'integral_scale') if k in spec['source']},
                       sha256=pair['cas_sha256'], data_sha256=pair['dat_sha256'], cell_count=pair['pair']['cell_count'],
-                      prior_conditions={original['bindings'][r]['zone']:v for r,v in original['boundaries'].items()})
+                      prior_conditions={v['zone']:dict(v['values'], kind=v['kind']) for v in original['expanded_boundaries'].values()})

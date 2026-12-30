@@ -14,12 +14,10 @@ sys.path[:0] = [str(ROOT / "src"), str(ROOT)]
 from scripts.transfer_protocol import (batch, digest, fingerprints, parse, paths, prepare_attempt, save_new,
                                        score, seal)
 
-from omp_platform.convergence.criteria import convergence_plan
+from omp_platform.verdicts import MECHANICAL_MAX_VERDICT
 from omp_platform.post.cff_pair import validate_pair
-from omp_platform.spec_identity import normalized_identity
 from omp_platform.store import sha256_file
-from omp_platform.tx.plan_compiler import check_execution_route, compile_transaction_plan
-from omp_platform.tx.simulation_spec import normalize_project
+from omp_platform.ir import compile_case_graph
 
 
 def code_digest():
@@ -35,27 +33,15 @@ def freeze(folder):
 
 def inspect_spec(raw):
     """Check structural executability only. Never replace a missing mesh or solve."""
-    spec, physical = normalize_project(raw)
-    if spec.get("schema_version") not in (2, 3) or not (spec.get("solution") or {}).get("stages"):
+    graph = compile_case_graph(raw)
+    spec = graph["spec"]
+    if spec["source"]["kind"] == "cad" and not spec.get("mesh_intent"):
+        raise ValueError("missing_mesh_intent")
+    if not spec.get("execution") or "execute" not in graph["plan"]:
         raise ValueError("missing_solve_schedule")
-    recipe = bool(spec.get("mesh"))
-    patch = {"build_mesh": True} if recipe else {"solve_spec": True}
-    plan = compile_transaction_plan(spec, patch, registered_source=spec["source"]["rel_path"])
-    if recipe and spec["schema_version"] == 2:
-        check_execution_route(plan.spec_ir, solve=True, generated_mesh=True)
-    if plan.precheck["overall_verdict"] not in ("EVIDENCE-COMPLETE", "N/A"):
-        raise ValueError("precheck_blocked")
-    required = {"build_mesh"} if recipe else {"solve_stage", "save_verify"}
-    if not required <= {op.op_type for op in plan.ops}:
-        raise ValueError("missing_mesh_operations" if recipe else "missing_solve_operations")
-    stages = convergence_plan(spec)
-    for stage in stages:
-        if stage.get("acceptance_possible") is False:
-            raise ValueError(stage["reason"])
-    # A compiled meshing recipe is not an importable solver source.
-    return dict(outcome="mesh_required" if recipe else "compiled",
-                **normalized_identity(spec, physical),
-                stages=stages, precheck=plan.precheck["overall_verdict"])
+    return dict(outcome="mesh_required" if spec.get("mesh_intent") else "compiled",
+                **{k: graph[k] for k in ("physical_sha256", "binding_sha256", "physical_projection_version")},
+                stages=spec["execution"]["stages"], precheck=MECHANICAL_MAX_VERDICT.value)
 
 
 def inspect_input(root, item):

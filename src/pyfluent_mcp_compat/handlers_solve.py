@@ -3,10 +3,11 @@ from __future__ import annotations
 
 import secrets
 from typing import TYPE_CHECKING, Any
+from functools import partial
 
 from omp_platform.convergence.criteria import convergence_plan
 from omp_platform.convergence.diagnostics import monitor_diagnosis
-from omp_platform.jobs.supervision import host_budget_advisory
+from omp_platform.jobs.supervision import host_budget_advisory, resource_limits
 from omp_platform.memory.incidents import frozen_step, incident_advice
 from omp_platform.post.solve_evidence import terminal_observation
 from omp_platform.post.transient_progress import transient_summary
@@ -60,9 +61,9 @@ def preview_transaction(server, store, layer, patch, *, expected=None, areas=Non
                                           mode='solver', backend_status='available', include_capabilities=True)
             evidence = {r['operation']: r['state'] for r in discovery['operations']}
         preview['stage_qualifications'] = {k: evidence.get(k, 'declared_offline') for k in keys}
-    if spec.get('resource_limits'):
+    if resource_limits(spec):
         preview['host_budget_advisory'] = host_budget_advisory(
-            store.run_dir, spec['resource_limits'], cell_count=(spec.get('source') or {}).get('cell_count'))
+            store.run_dir, resource_limits(spec), cell_count=(spec.get('source') or {}).get('cell_count'))
     binding.recheck()
     if server.worker_id and 'solve_spec' in patch:
         # Keep the private proof only until launch, never in a Job or a tool response.
@@ -98,26 +99,70 @@ def _handle_cfd_transaction(server: OmpMcpServer, args: dict[str, Any], store: R
     if args.get('simulate_crash_after_apply') and server.backend.backend_status != 'simulated':
         return {'status': 'error', 'error_code': 'fault_injection_forbidden'}
     anchor = store.verify_spec_snapshot_integrity()
-    if (anchor.get("spec") or {}).get("schema_version") == 4:
+    if layer == "mesh" and patch == {"build_mesh": True} and patch["build_mesh"] is True and args.get("dry_run"):
+        frozen = anchor.get("spec") or {}
+        if frozen.get("schema_version") == 4 and server.backend.backend_status == "simulated":
+            from omp_platform.project.manager import verify_live_project
+            from omp_platform.tx.binding import compute_preview_sha256
+            from .fluent242.adapter import frozen_graph
+            if error := server._snapshot_error(store, anchor):
+                return error
+            if areas or expected or not frozen.get("mesh_intent") or not frozen.get("confirmed"):
+                raise BindingError("invalid_patch")
+            server._confine(store.run_dir.parent.parent, must_exist=True)
+            verify_live_project(store, anchor)
+            graph = frozen_graph(store)
+            if "mesh" not in graph["plan"]:
+                raise BindingError("mesh_intent_required")
+            payload = dict(layer=layer, run_id=store.run_dir.name, patch=patch, executable=False,
+                           snapshot_sha256=anchor["snapshot_file_sha256"],
+                           inputs_sha256=anchor["input_manifest_sha256"],
+                           context={"required_actions": ["mesh", "qualify"]},
+                           compiled_ops=[dict(op_type="mesh", params=frozen["mesh_intent"])])
+            if frozen["mesh_intent"].get("recipe"):
+                from omp_platform.tx.binding import compile_bound_plan
+                plan = compile_bound_plan(store, frozen, patch)
+                payload["compiled_ops"] = [op.to_dict() for op in plan.ops]
+            return dict(status="preview", **payload, preview_sha256=compute_preview_sha256(payload),
+                        host_budget_advisory=host_budget_advisory(store.run_dir, resource_limits(frozen)))
+    if (layer == "solve" and (anchor.get("spec") or {}).get("schema_version") == 4
+            and (server.worker_id or patch.keys() not in ({"recovery"}, {"save_reload"}, {"initialize"}))):
         if error := server._snapshot_error(store, anchor):
             return error
         from .fluent242 import Fluent242Adapter
-        if expected or areas or args.get("simulate_crash_after_apply") or server.worker_id:
+        if expected or areas or args.get("simulate_crash_after_apply") or (server.worker_id and patch != {"solve_spec": True}):
             raise BindingError("unsupported_route")
         if not args.get("dry_run"):
+            if (not server.worker_id and store.get_kv("solve_job")
+                    and not store.transaction_for_key(args.get("idempotency_key"))):
+                return _job_refusal("run_reserved_for_job", "The solve Job owns this Run.")
             if denied := server._require_authorized_write(store, required_action="solve", tool_name="cfd_transaction"):
                 return denied
             if not args.get("preview_sha256") or not args.get("idempotency_key"):
                 raise BindingError("missing_preview_or_idempotency_key")
-        return Fluent242Adapter(server.backend, store, api_tree=getattr(server.backend, "api_tree", None)).transaction(
+        adapter = Fluent242Adapter(server.backend, store, api_tree=getattr(server.backend, "api_tree", None))
+        if (patch == {"solve_spec": True} and not args.get("dry_run") and not server.worker_id
+                and not server.backend.connected and server.backend.backend_status == "available"):
+            current = adapter.transaction(patch, job_probe=partial(capability_matrix, DEFAULT_PROFILE))
+            if current["preview_sha256"] != args["preview_sha256"]:
+                raise BindingError("stale_preview")
+            return _not_connected()
+        result = adapter.transaction(
             patch, preview_sha256=None if args.get("dry_run") else args["preview_sha256"],
-            idempotency_key=args.get("idempotency_key"), progress_lease=server.progress_lease)
+            idempotency_key=args.get("idempotency_key"), progress_lease=server.progress_lease,
+            worker=server.worker_id,
+            job_probe=partial(capability_matrix, DEFAULT_PROFILE)
+            if server.worker_id or (patch == {"solve_spec": True} and not server.backend.connected
+                                    and server.backend.backend_status == "available")
+            else None)
+        if args.get("dry_run"):
+            if server.worker_id:
+                server.worker_preview = (store.run_dir, result["preview_sha256"], adapter.binding)
+            result["host_budget_advisory"] = host_budget_advisory(store.run_dir, resource_limits(anchor["spec"]))
+        return result
     if args.get('dry_run'):
         return preview_transaction(server, store, layer, patch, expected=expected, areas=areas)
     binding = _prepare(server, store, layer, patch, areas)
-    if ((('solve_spec' in patch and binding.plan.spec_ir.schema_version == 2) or 'regional_setup' in patch)
-            and server.backend.backend_status != 'available'):
-        return {'status': 'unavailable', 'error_code': 'live_solver_required'}
     existing = store.transaction_for_key(args["idempotency_key"])
     if existing and existing.get("status") == "committed":
         denied = server._require_authorized_write(store, required_action=None, tool_name='cfd_transaction', require_grant=False)
@@ -207,7 +252,7 @@ def _dispatch_solve(server, name, args, store):
         observation = terminal_observation(store) if store else None
         if observation and observation.get("stages") and "initial_iteration" not in observation["stages"][0] and observation["stages"][0].get("mode") != "transient":
             spec = store.verify_spec_snapshot_integrity()["spec"]
-            for index, (stage, config) in enumerate(zip(observation["stages"], spec["solution"]["stages"], strict=True)):
+            for index, (stage, config) in enumerate(zip(observation["stages"], spec["execution"]["stages"], strict=True)):
                 if stage.get("mode") == "transient":
                     continue
                 path = resolve_confined_path(store.run_dir / "solve" / f"stage-{index}.trn", [store.run_dir], must_exist=True)
@@ -234,7 +279,7 @@ def _dispatch_solve(server, name, args, store):
         if store:
             frozen = store.verify_spec_snapshot_integrity()
             spec = frozen.get("spec") if frozen["ok"] and frozen.get("anchored") else None
-            if spec and spec.get("solution"):
+            if spec and spec.get("execution"):
                 out["convergence_plan"] = convergence_plan(spec)
             transient = transient_summary(store, job, stages, spec)
             if transient is not None:
@@ -271,22 +316,24 @@ def _dispatch_solve(server, name, args, store):
                 return _job_refusal("job_required", f"{action} requires an existing solve Job.")
             return _transition_job(store, job["job_id"], action)
         if action in {"submit", "retry"}:
+            if server.backend.backend_status != "available" or server.backend.connected:
+                return dict(status="error", error_code="idle_live_backend_required",
+                            message=f"{action} requires an available, disconnected live backend.",
+                            next_step="Use an idle live backend without calling connect. Do not interrupt other work.")
             frozen = store.verify_spec_snapshot_integrity().get("spec") or {}
-            if frozen.get("schema_version") == 3 and frozen.get("execution") != "regional_solve":
+            if frozen.get("schema_version") != 4 or not frozen.get("execution"):
                 return {"status": "error", "error_code": "unsupported_route",
                         "message": "solve submit requires an executable solve route."}
             for required in required_solve_actions(frozen, delivery=True):
                 denied = server._require_authorized_write(store, required_action=required, tool_name=name)
                 if denied:
                     return denied
-            if server.backend.backend_status != "available" or server.backend.connected:
-                return dict(status="error", error_code="idle_live_backend_required",
-                            message=f"{action} requires an available, disconnected live backend.",
-                            next_step="Use an idle live backend without calling connect. Do not interrupt other work.")
             if action == "retry" and not job:
                 return _job_refusal("job_required", "retry requires a blocked solve Job.")
-            bound = _prepare(server, store, 'solve', {'solve_spec': True})
-            preview = SagaExecutor(store, server.backend, binding=bound).dry_run(layer='solve', plan=bound.plan)
+            from .fluent242 import Fluent242Adapter
+            adapter = Fluent242Adapter(server.backend, store, api_tree=getattr(server.backend, "api_tree", None))
+            preview = adapter.transaction({"solve_spec": True}, job_probe=partial(capability_matrix, DEFAULT_PROFILE))
+            bound = adapter.binding
             grant = store.get_active_grant()
             if not grant:
                 return {"status": "error", "error_code": "permission_denied"}

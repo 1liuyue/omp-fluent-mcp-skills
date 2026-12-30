@@ -58,7 +58,8 @@ class TaskProject:
         project = self.project()
         path = project / 'project.json'
         raw = json.loads(path.read_bytes())
-        raw['mesh'] = dict(method='external-mesh-import', profile='laminar-channel',
+        raw["mesh_intent"] = dict(backend="external-import", domain_extraction="direct_fluid")
+        raw["mesh_intent"]["recipe"] = dict(method='external-mesh-import', profile='laminar-channel',
                            producer_tool='offline', topology='hex', max_cells=10000)
         path.write_text(json.dumps(raw), encoding='utf-8')
         return project
@@ -68,7 +69,7 @@ class TaskProject:
         spec = store.verify_spec_snapshot_integrity()['spec']
         tx, _ = store.begin_transaction(layer='mesh', idempotency_key='mesh', preview_sha256='M',
                                         request={'patch': {'build_mesh': True}})
-        method = spec['mesh']['method']
+        method = spec['mesh_intent']['recipe']['method']
         folder = store.run_dir / 'setup' / 'mesh' / method / tx['tx_id']
         folder.mkdir(parents=True)
         volume = folder / 'volume.cas.h5'
@@ -78,12 +79,12 @@ class TaskProject:
         report, ranges = folder / 'native-quality.trn', folder / 'ranges.json'
         report.write_text('Minimum Orthogonal Quality = 0.5\nMaximum Aspect Ratio = 2')
         ranges.write_text('{"orthogonal-quality":[0.5,1],"aspect-ratio":[1,2],"cell-equiangle-skew":[0,0.4]}')
-        zones = {b['zone']: spec['boundaries'][role]['kind'] for role, b in spec['bindings'].items()}
+        zones = {b['zone']: spec['boundaries'][role]['kind'] for role, b in spec['expanded_boundaries'].items()}
         areas = {zone: 1. for zone in zones}
         receipt = dict(tx_id=tx['tx_id'], method=method, mesh_rel_path=volume.relative_to(store.run_dir).as_posix(),
                        input_sha256=spec['source']['sha256'], mesh_sha256=sha256_file(volume), cell_count=16,
                        boundary_areas=areas, native_check=native_mesh_check(check),
-                       topology=dict(cell_zones=sorted(spec['regions']), boundary_zones=zones),
+                       topology=dict(cell_zones=sorted(r['zone'] for r in spec['topology']['regions'].values()), boundary_zones=zones),
                        quality=dict(cell_types=[4], native_report_sha256=sha256_file(report),
                                     native_ranges_sha256=sha256_file(ranges), native_check_sha256=sha256_file(check),
                                     metrics=dict(min_cell_volume=.0001, min_orthogonal_quality=.5,
@@ -118,3 +119,77 @@ class AutonomousTask(TaskProject, unittest.TestCase):
         with self.assertRaisesRegex(RunStoreError, 'task_stopped'):
             admit_task(store.run_dir, operation='solve')
         self.cli('solve', 'submit', store.run_dir, expected=1)
+
+    def test_worker_preview_rechecks_operation_receipts(self):
+        store = self.freeze(self.project())
+        server = OmpMcpServer(backend=self.backend, allowed_roots=[self.root])
+        store.set_session_layer(server.session_id, "solve")
+        server.worker_id = "offline"
+        args = dict(run_dir=str(store.run_dir), dry_run=True, patch={"solve_spec": True})
+        first = server.call_tool("cfd_transaction", args)
+        self.assertEqual(first["status"], "preview", first)
+        proof = server.worker_preview[2]
+        self.operations["load_mesh"]["evidence"] = "replacement"
+        from omp_platform.tx.binding import BindingError
+        with self.assertRaisesRegex(BindingError, "stale_preview"):
+            proof.verify()
+        second = server.call_tool("cfd_transaction", args)
+        self.assertNotEqual(first["preview_sha256"], second["preview_sha256"])
+        del self.operations["save_verify"]
+        denied = server.call_tool("cfd_transaction", args)
+        self.assertEqual(denied["error_code"], "operation_not_verified", denied)
+        self.assertNotIn("preview_sha256", denied)
+        self.assertFalse(store.list_transactions())
+
+
+from unittest.mock import Mock
+from omp_platform.store import RunStoreError
+
+
+class Generality(unittest.TestCase):
+    def test_running_guard_rejects_loss_of_one_granted_action(self):
+        from omp_platform.jobs.supervision import SolveGuard
+        store = Mock()
+        grant = dict(scope="write-approved", grant_id="bound", allow_actions=["solve", "qualify"])
+        guard = SolveGuard(store, None, grant, {}, "tx")
+        store.get_recovery_state.return_value = None
+        store.verify_spec_snapshot_integrity.return_value = dict(
+            ok=True, anchored=True, spec={"schema_version": 4, "execution": {"stages": [{"steps": 2}]}, "physics": {"flow": {"time_mode": "transient", "compressible": True}}})
+        store.get_active_grant.return_value = dict(grant, allow_actions=["solve"])
+        with self.assertRaisesRegex(RunStoreError, "permission_denied"):
+            guard()
+
+
+class RetryEvidence(unittest.TestCase):
+    def test_retry_binds_terminal_tx_and_claim_authorization(self):
+        import psutil
+        from tests._assessment_run import freeze, queue, final_files, stage_solution
+        from omp_platform.post.solve_evidence import verified_job_solution
+
+        with tempfile.TemporaryDirectory() as tmp:
+            store = freeze(Path(tmp))
+            queue(store)
+            store.transition_solve_job("J", "claim", worker="first")
+            first, _ = store.begin_transaction(idempotency_key="J", layer="solve", preview_sha256="P",
+                                                worker="first", request={"patch": {"solve_spec": True}})
+            store.finalize_transaction(tx_id=first["tx_id"], status="rolled_back",
+                                       checkpoint_ref="empty-owned:" + first["tx_id"])
+            store.transition_solve_job("J", "blocked", worker="first")
+            with patch("psutil.Process", side_effect=psutil.NoSuchProcess(1)):
+                retry = store.transition_solve_job("J", "retry", preview_sha256="P")
+            key = retry["job_id"]
+            self.assertEqual(key, "J:" + first["tx_id"])
+            store.transition_solve_job(key, "claim", worker="second")
+            tx, _ = store.begin_transaction(idempotency_key=key, worker="second", layer="solve",
+                                             preview_sha256="P", request={"patch": {"solve_spec": True}})
+            result = final_files(store)
+            stage_solution(store, tx["tx_id"])
+            store.finalize_transaction(tx_id=tx["tx_id"], status="committed", readback=result)
+            job = store.transition_solve_job(key, "completed", worker="second", detail=tx["tx_id"])
+            self.assertEqual(verified_job_solution(store)[1]["tx_id"], tx["tx_id"])
+            for change in (dict(job_id="J"), dict(detail=first["tx_id"]), dict(preview_sha256="different"),
+                           dict(grant_id="unrelated"), dict(worker="first"), dict(generation=1)):
+                with self.subTest(change=change), store._connect(write=True) as db:
+                    db.execute("UPDATE run_kv SET value_json=? WHERE key='solve_job'", (json.dumps(dict(job, **change)),))
+                with self.assertRaisesRegex(ValueError, "job_(transaction|authorization)_mismatch"):
+                    verified_job_solution(store)

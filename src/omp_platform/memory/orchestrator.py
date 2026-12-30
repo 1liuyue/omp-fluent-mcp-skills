@@ -13,7 +13,7 @@ def stage_tags(context: MemoryContext, stage: str) -> tuple[list[str], set[str]]
     physics = spec.get("physics") or {}
     regime = spec.get("regime") or {}
     materials = spec.get("materials") or {}
-    ports = spec.get("boundaries") or {}
+    ports = spec.get("expanded_boundaries") or spec.get("boundaries") or {}
     if not all(isinstance(part, dict) for part in (physics, regime, materials, ports)):
         raise MemoryError("invalid_memory_scope", "Invalid project context")
     fluid = spec.get("fluid") or next(iter(materials.values()), {})
@@ -21,12 +21,12 @@ def stage_tags(context: MemoryContext, stage: str) -> tuple[list[str], set[str]]
         raise MemoryError("invalid_memory_scope", "Invalid fluid or boundary context")
     turbulent = (physics["turbulence"] != "laminar" if physics.get("turbulence")
                  else regime.get("turbulent"))
-    mixture = bool(fluid.get("species"))
+    mixture = bool(physics.get("species", {}).get("enabled"))
     outlet = any(b.get("kind") == "pressure-outlet" for b in ports.values())
     figures = spec.get("figures") or []
     # A study title may name several scenarios. Prefer the actual run's physics.
     excluded = set()
-    if spec.get("schema_version") == 2 and fluid and not mixture:
+    if spec.get("schema_version") == 4 and fluid and not mixture:
         excluded.update(("species-transport", "solver-species"))
     if ports and not outlet:
         excluded.add("outlet-backflow")
@@ -45,16 +45,16 @@ def stage_tags(context: MemoryContext, stage: str) -> tuple[list[str], set[str]]
     if stage in ("L2", "L4") and turbulent:
         tags.insert(0, "yplus")
     source = spec.get("source") or {}
-    if stage == "L3" and isinstance(source, dict) and source.get("kind") in ("mesh", "step"):
+    if stage == "L3" and isinstance(source, dict) and source.get("kind") in ("mesh", "cad"):
         # Keep the conservation checklist ahead of residual details in the five suggestions.
         tags = ["mesh-handoff", "discretization", "mass-balance", "convergence"]
     if stage == "L3" and mixture and outlet:
         tags.insert(0, "outlet-backflow")
     if stage in ("L1", "L3", "L4") and mixture and (
-        physics.get("turbulent_schmidt") is not None or Query.parse(context.task).medium == "gas"
+        physics["species"].get("reactions", "off") == "off" or Query.parse(context.task).medium == "gas"
     ):
         tags.insert(0, "species-transport")
-    if stage in ("L3", "L4") and physics.get("energy", regime.get("energy")):
+    if stage in ("L3", "L4") and physics.get("thermal", {}).get("enabled", regime.get("energy")):
         tags.insert(0, "energy-balance")
     if stage == "L5" and figures:
         tags.insert(0, "interpolation")
@@ -66,8 +66,8 @@ def recommend(context: MemoryContext, stage: str, *, top_k: int = 5) -> dict:
     items = context.cards.recall_l1(stage=stage, query=context.task, decision=context.decision, preferred_tags=tags,
                                     excluded_tags=excluded, top_k=top_k)
     result = dict(status="ok", stage=stage, project=context.project, items=items, advisory_only=True)
-    if stage in ("L1", "L3", "L4") and (context.spec.get("physics") or context.spec.get("solution")):
-        transient = (context.spec.get("physics") or {}).get("time_mode") == "transient"
+    if stage in ("L1", "L3", "L4") and (context.spec.get("physics") or context.spec.get("execution")):
+        transient = (context.spec.get("physics") or {}).get("flow", {}).get("time_mode") == "transient"
         criteria = "concepts/transient-convergence" if transient else "concepts/residual-convergence-criteria"
         topics = [criteria]
         if stage == "L1":

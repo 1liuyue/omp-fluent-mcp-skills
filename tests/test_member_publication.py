@@ -177,7 +177,9 @@ class MemberPublication(TaskProject, unittest.TestCase):
         db = Path(self._receive(self._spawn('birth'), 17))
         self.assertTrue(db.is_file())
         with closing(sqlite3.connect(db.as_uri() + '?mode=ro', uri=True)) as conn:
-            self.assertEqual(conn.execute('SELECT count(*) FROM run_meta').fetchone()[0], 0)
+            # The schema and birth record are committed atomically.
+            self.assertEqual(conn.execute("PRAGMA integrity_check").fetchone()[0], "ok")
+            self.assertEqual(conn.execute("SELECT count(*) FROM sqlite_master WHERE name='run_meta'").fetchone()[0], 0)
         with self.assertRaises(RunStoreError):
             RunStore(db.parent.parent).reserve_execution('solve', 1, 30)
         self.assertEqual(self.parent.native_check_usage(task=True)['checks'], 0)
@@ -288,7 +290,7 @@ class MemberPublication(TaskProject, unittest.TestCase):
         child.run_dir.rename(self.root / 'lost')
         project_file = self.project_dir / 'project.json'
         spec = json.loads(project_file.read_bytes())
-        spec['boundaries']['air_inlet']['velocity_m_s'] = .75
+        spec['boundaries']['air_inlet']['values']['velocity_m_s'] = .75
         project_file.write_text(json.dumps(spec), encoding='utf-8')
         with self.assertRaisesRegex(RunStoreError, 'task_identity'):
             self.freeze(self.project_dir, 'child')

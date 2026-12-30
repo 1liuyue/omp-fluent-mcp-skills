@@ -13,7 +13,7 @@ from .study_metrics import _areas, summarize
 from .solve_evidence import verified_solution
 from ..store import RunStore
 from ..studies.study import checked, digest, validate_binding
-from ..tx.simulation_spec import _Strict
+from ..tx.spec_fields import _Strict
 
 
 class Survey(_Strict):
@@ -94,7 +94,7 @@ def _cut(xyz, vertices, ends, face, owner, other, count, normal, origin):
 
 
 def _transport(cas, cells, species, spec, centers, velocity, density, a, b, limit):
-    field = read_cell_field(cells['SV_Y'],spec['fluid']['species'].index(species))
+    field = read_cell_field(cells['SV_Y'],spec['physics']['species']['components'].index(species))
     dx = centers[b]-centers[a]
     h = np.linalg.norm(dx,axis=1)
     if not len(h) or np.any(h<=0) or not np.isfinite(h).all() or not np.isfinite(field).all():
@@ -105,9 +105,16 @@ def _transport(cas, cells, species, spec, centers, velocity, density, a, b, limi
     score = dict(adjacent_pairs=len(h), jump_p95=float(np.quantile(jump,.95)),max_jump=float(jump.max()),
                  over_limit_fraction=float(np.mean(jump>limit)),gradient_p95_per_m=float(np.quantile(slope,.95)),
                  peak_per_m=float(slope[peak]),peak_midpoint_m=((centers[a[peak]]+centers[b[peak]])/2).tolist())
-    turbulent = spec['regime']['turbulent']
+    turbulent = spec['physics']['turbulence'] != 'laminar'
     diffusion = dict(status='UNKNOWN',basis='first-order upwind equivalent |u_parallel| h / 2 divided by effective diffusivity; not actual scheme error')
-    effective = spec['fluid']['diffusivity_m2_s']
+    fluids = {region['material'] for region in spec['topology']['regions'].values() if region['kind'] == 'fluid'}
+    if len(fluids) != 1:
+        return field, score, dict(diffusion, reason='ambiguous_transport_material')
+    law = spec['materials'][fluids.pop()]['properties'].get('diffusivity_m2_s', {})
+    effective = law.get('value')
+    if (law.get('kind') != 'constant' or type(effective) not in (int, float)
+            or not 0 < effective < np.inf):
+        return field, score, dict(diffusion, reason='missing_constant_diffusivity')
     if turbulent:
         settings = cas['settings/Rampant Variables'].asstr()[0]
         matches = re.findall(r'\(species/sct\s+([^()\s]+)\)',settings)
@@ -169,7 +176,7 @@ def _one(store, cfg, objectives):
     root = store.run_dir/'solve/final'
     normal = np.asarray(cfg.normal)
     if (len(normal)!=spec['source']['dimension'] or not np.isclose(np.linalg.norm(normal),1.)
-            or spec['boundaries'][cfg.outlet]['kind']!='pressure-outlet'
+            or spec['expanded_boundaries'][cfg.outlet]['kind']!='pressure-outlet'
             or not all(x>y>0 for x,y in pairwise(cfg.upstream_m))):
         raise ValueError('expected an outlet, outward unit normal and descending positive upstream distances')
     normal = normal/np.linalg.norm(normal)
@@ -209,10 +216,10 @@ def _one(store, cfg, objectives):
         return record['values']
     flux = boundary('SV_FLUX')
     ports = {}
-    for role,bc in spec['boundaries'].items():
+    for role,bc in spec['expanded_boundaries'].items():
         if not bc['kind'].endswith('outlet'):
             continue
-        span,interior = zones[spec['bindings'][role]['zone']]
+        span,interior = zones[bc['zone']]
         if interior:
             raise ValueError('invalid outlet zone')
         areas = _areas([xyz[f] for f in faces[span]])
@@ -249,7 +256,7 @@ def _one(store, cfg, objectives):
                 fields[key] = boundary(key)[out]
             v = fields[key]
             if key=='SV_Y':
-                v = v[:,spec['fluid']['species'].index(obj['species'])]
+                v = v[:,spec['physics']['species']['components'].index(obj['species'])]
                 mean = summarize(v,w)
                 if mean<=1e-15:
                     raise ValueError('undefined uniformity')
@@ -328,7 +335,8 @@ def diagnose(control, definition, options):
         row = _one(store,cfg,point['objectives'])
         if len(names)>1 and any(stop!='converged' for stop in row['stops']):
             raise ValueError('comparison requires converged points')
-        key = digest([spec['source'],spec['bindings'],spec['fluid'],spec['boundaries'],spec['physics'],spec['solution'],row['discretization']])
+        key = digest([spec['source'],spec['topology'], spec['materials'], spec['expanded_boundaries'],
+                      spec['physics'], spec['sources'], spec['execution'],row['discretization']])
         if baseline and key!=baseline:
             raise ValueError('different operating point or numerical method')
         baseline = key

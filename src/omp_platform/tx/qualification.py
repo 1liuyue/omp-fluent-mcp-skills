@@ -104,7 +104,7 @@ def _valid_change(change):
 
 def _relaxation_verified(plan, row, recovery):
     """A measured factor is specific to its coupling. A trial never licenses a recovery."""
-    solution = plan.spec_ir.solution
+    solution = plan.spec_ir.execution or {}
     coupling = solution.get('coupling')
     full = plan.normalized_patch == {'solve_spec': True}
     error = 'recovery_operation_not_verified' if recovery else 'operation_not_verified:set_relaxation'
@@ -151,7 +151,7 @@ def evaluate_operations(plan: CompiledTransactionPlan, matrix: dict, *, dimensio
     missing = {name for name, row in rows.items() if not row['available']}
     if 'set_relaxation' in rows and not _relaxation_verified(plan, rows['set_relaxation'], recovery):
         missing.add('set_relaxation')
-    if missing and plan.normalized_patch not in ({'solve_spec': True}, {'regional_setup': True}):
+    if missing and plan.normalized_patch != {'solve_spec': True}:
         raise RunStoreError('operation_not_verified:' + ','.join(sorted(missing)))
     capabilities = {key: matrix[key] for key in _PROFILE_FIELDS}
     capabilities['profile_status'] = ('matched_receipts' if any(row['available'] for row in rows.values())

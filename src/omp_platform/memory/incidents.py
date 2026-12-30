@@ -74,7 +74,7 @@ def frozen_step(store: RunStore, index: int, attempt: int) -> dict | None:
     check = store.verify_spec_snapshot_integrity()
     if not check.get("ok") or not check.get("anchored") or not store.get_kv("spec_snapshot_sha256"):
         return None
-    stages = (check["spec"].get("solution") or {}).get("stages", [])
+    stages = (check["spec"].get("execution") or {}).get("stages", [])
     if index >= len(stages):
         return None
     sequence = (stages[index].get("monitor") or {}).get("recovery", [])

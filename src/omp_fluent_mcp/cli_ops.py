@@ -217,13 +217,13 @@ def handle_run_pipeline(
     store.require_task_not_stopped(integrity)
     spec = integrity["spec"]
 
-    needs_mesh = bool(spec.get("mesh") and spec.get("source", {}).get("kind") in ("step", "cad"))
+    needs_mesh = bool(spec.get("mesh_intent"))
     has_committed_mesh = any(t["layer"] == "mesh" and t["status"] == "committed" for t in store.list_transactions())
     if needs_mesh and not has_committed_mesh:
-        if spec.get("source", {}).get("kind") == "step" and prepare_cad and not store.get_kv("cad_features"):
+        if spec.get("source", {}).get("kind") == "cad" and prepare_cad and not store.get_kv("task_cad_binding"):
             cad_res = prepare_task_cad(run_dir)
             stages["prepare_cad"] = cad_res
-            if cad_res.get("status") != "ok":
+            if cad_res.get("status") != "prepared":
                 return {"status": "blocked", "stage": "prepare_cad", "run_dir": str(run_dir), "stages": stages}
         mesh_backend = "pyfluent" if backend_mode == "auto" else backend_mode
         server = OmpMcpServer(backend_mode=mesh_backend, allowed_roots=[project_dir])
@@ -254,7 +254,7 @@ def handle_run_pipeline(
         stages["mesh"] = mesh_res
         if mesh_res.get("status") != "committed":
             return {"status": "blocked", "stage": "mesh", "run_dir": str(run_dir), "stages": stages}
-    if until == "mesh" or not spec.get("solution"):
+    if until == "mesh" or not spec.get("execution"):
         return {"status": "ok", "stage": "mesh", "run_dir": str(run_dir), "run_id": run_dir.name, "stages": stages}
 
     job = store.get_kv("solve_job")

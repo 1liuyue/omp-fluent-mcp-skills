@@ -203,7 +203,7 @@ class StudyPins(unittest.TestCase):
         owner = RunStore(run['run_dir'])
         child = materialize(owner, point)
         spec = validate_member(owner, point, child)
-        self.assertEqual(spec['solution']['stages'][-1]['iterations'], 30)
+        self.assertEqual(spec['execution']['stages'][-1]['iterations'], 30)
         self.assertEqual(warm_source(child, spec)[0], parent.run_dir / 'solve/final/final.cas.h5')
         self.assertEqual(child.get_run_meta()['parent_run_id'], parent.run_dir.name)
         with self.assertRaises(ValueError):
@@ -288,7 +288,7 @@ def _historical_grid(store, count):
     spec = store.verify_spec_snapshot_integrity()['spec']
     tx, _ = store.begin_transaction(layer='mesh', idempotency_key='mesh', preview_sha256='M',
                                     request={'patch': {'build_mesh': True}})
-    method = spec['mesh']['method']
+    method = spec['mesh_intent']['recipe']['method']
     folder = store.run_dir / 'setup/mesh' / method / tx['tx_id']
     folder.mkdir(parents=True)
     volume = folder / 'volume.cas.h5'
@@ -297,7 +297,7 @@ def _historical_grid(store, count):
     check.write_text('minimum volume (m3): 1e-4\nminimum face area (m2): 1e-3\n Checking mesh.......\nDone.\n')
     report.write_text('Minimum Orthogonal Quality = 0.5\nMaximum Aspect Ratio = 2')
     ranges.write_text('{"orthogonal-quality":[0.5,1],"aspect-ratio":[1,2],"cell-equiangle-skew":[0,0.4]}')
-    zones = {b['zone']: spec['boundaries'][role]['kind'] for role, b in spec['bindings'].items()}
+    zones = {b['zone']: b['kind'] for b in spec['expanded_boundaries'].values()}
     areas = dict.fromkeys(zones, 1.)
     quality = dict(volume_m3=.04, cell_types=[7], native_report_sha256=sha256_file(report),
                    native_ranges_sha256=sha256_file(ranges), native_check_sha256=sha256_file(check),
@@ -305,6 +305,6 @@ def _historical_grid(store, count):
     receipt = dict(tx_id=tx['tx_id'], method=method, mesh_rel_path=volume.relative_to(store.run_dir).as_posix(),
                    input_sha256=spec['source']['sha256'], mesh_sha256=sha256_file(volume), cell_count=count,
                    boundary_areas=areas, native_check=native_mesh_check(check), quality=quality,
-                   topology=dict(cell_zones=sorted(spec['regions']), boundary_zones=zones))
+                   topology=dict(cell_zones=sorted(r['zone'] for r in spec['topology']['regions'].values()), boundary_zones=zones))
     store.finalize_transaction(tx_id=tx['tx_id'], status='committed', readback=receipt, boundary_areas=areas)
     return volume

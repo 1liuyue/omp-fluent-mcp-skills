@@ -54,9 +54,14 @@ def _constraints(cad, recipe, kinds, *, unit):
     return {k:sorted(set(v)) for k,v in reasons.items()}
 
 
+def with_step_recipe(spec, recipe):
+    backend = {GMSH: "gmsh", FLUENT: "fluent-watertight"}[recipe["method"]]
+    return dict(spec, mesh_intent=dict(spec["mesh_intent"], recipe=recipe, backend=backend))
+
+
 def step_compatibility(cad, spec, additions):
     """Check geometric and sizing compatibility independently of runtime availability."""
-    cfg = spec["mesh"]
+    cfg = spec["mesh_intent"]["recipe"]
     if cfg["method"] not in (GMSH, FLUENT) or cfg.get("workflow_tasks") or cfg.get("workflow_type"):
         raise ValueError("expected_single_fluid_step_recipe")
     kinds = {key:value["kind"] for key,value in spec["boundaries"].items()}
@@ -70,7 +75,7 @@ def step_compatibility(cad, spec, additions):
 
 def _select(cad, spec, additions, *, gmsh_installed):
     recipe, issues, kinds = step_compatibility(cad, spec, additions)
-    cfg = spec["mesh"]
+    cfg = spec["mesh_intent"]["recipe"]
     if not gmsh_installed:
         issues[GMSH] = sorted([*issues[GMSH], "gmsh_not_installed"])
     order = (cfg["method"], FLUENT if cfg["method"] == GMSH else GMSH)
@@ -96,8 +101,9 @@ def frozen_step(run_dir, *, for_mesh=False):
     verify_live_project(store, anchor)
     spec = anchor["spec"]
     point = spec.get('study_point')
-    if (spec.get('schema_version') != 2 or spec['source']['kind'] != 'step'
-            or not spec.get('mesh') or store.has_unresolved_transactions()
+    if (spec.get('schema_version') != 4 or spec['source']['kind'] != 'cad'
+            or Path(spec['source']['rel_path']).suffix.lower() not in ('.step', '.stp')
+            or not spec.get('mesh_intent', {}).get('recipe') or store.has_unresolved_transactions()
             or store.get_kv('study') or (point and (not for_mesh or point.get('parent_id')))):
         raise ValueError('require_resolved_single_fluid_step_run')
     if point:
@@ -160,7 +166,7 @@ def route_step(run_dir, executable, *, refinements=None, new_run=None):
     # Validate against the same compiler used by init_project_run, even in advisory mode.
     proposed = prepare_spec_snapshot(project/"project.json", input_manifest_sha256=anchor["input_manifest_sha256"],
                                      mesh_derivation=derivation)
-    if proposed["spec"] != dict(spec, mesh=result["recipe"]) or sha256_file(source) != origin["step_sha256"]:
+    if proposed["spec"] != with_step_recipe(spec, result["recipe"]) or sha256_file(source) != origin["step_sha256"]:
         raise ValueError("route_would_change_other_settings")
     verify_live_project(store, anchor)
     if new_run is not None:

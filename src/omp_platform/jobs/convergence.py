@@ -1,34 +1,42 @@
 """Map signed port samples into the shared convergence window."""
 from omp_platform.convergence.criteria import joint_monitor, measured_targets
 from omp_platform.convergence.window import StabilityWindow
-from omp_platform.post.solve_evidence import conservation_metrics
+from omp_platform.post.solve_evidence import _balance_limits, conservation_metrics
 from omp_platform.tx.case_spec_ir import is_finite_number
 from omp_platform.tx.far_field import far_field_reference
+
+
+def monitor_settings(spec, index):
+    stage = spec["execution"]["stages"][index]
+    boundaries = spec["expanded_boundaries"]
+    roles = {role: bc["zone"] for role, bc in boundaries.items()}
+    physics = spec["physics"]
+    limits = spec["acceptance"]["relative_tolerances"]
+    species = physics["species"]
+    return dict(
+        measurements={name: dict(absolute_tol=obs["monitor_tol"]) if "monitor_tol" in obs else {}
+                      for name, obs in spec["observations"].items()},
+        graph={key: spec[key] for key in ('expanded_boundaries', 'physics', 'acceptance', 'materials',
+                                          'topology', 'characteristic_length', 'source', 'sources') if key in spec},
+        conditions={bc["zone"]: dict(bc["values"], kind=bc["kind"]) for bc in boundaries.values()},
+        physics=dict(physics["flow"], energy=physics["thermal"]["enabled"]),
+        material=dict(species=species["components"] if species["enabled"] else []),
+        tolerances=_balance_limits(spec),
+        roles=roles, residual_criteria=stage["monitor"]["residual_limits"],
+        extra_reports=sorted({(roles[obs[key]], obs["field"])
+                              for obs in stage["monitor"]["observables"].values()
+                              for key in ("role", "reference_role") if key in obs
+                              if obs["field"] in ("pressure_pa", "speed_m_s")}))
 
 
 class Convergence:
     @classmethod
     def from_spec(cls, spec, index):
-        policy = joint_monitor(spec['solution']['stages'][index]['monitor'], spec.get('measurements', {}))
-        if spec.get('execution') == 'regional_solve':
-            from ..tx.regional_setup import regional_contract
-            from ..post.regional_balance import RegionalConvergence
-            return RegionalConvergence(policy, regional_contract(spec))
-        roles = {role: b['zone'] for role, b in spec['bindings'].items()}
-        settings = {
-            'conditions': {roles[k]: bc for k, bc in spec['boundaries'].items()},
-            'physics': spec['physics'], 'material': spec['fluid'], 'tolerances': spec['tolerances'],
-            'roles': roles, 'residual_criteria': spec['solution']['residual_criteria']}
-        if any(bc['kind'] == 'pressure-far-field' for bc in spec['boundaries'].values()):
-            settings['balance_reference_values'] = far_field_reference(spec)
-        return cls(policy, settings)
+        return cls.for_settings(spec["execution"]["stages"][index]["monitor"], monitor_settings(spec, index))
 
     @classmethod
     def for_settings(cls, policy, settings):
         policy = joint_monitor(policy, settings.get('measurements', {}))
-        if 'regional' in settings:
-            from ..post.regional_balance import RegionalConvergence
-            return RegionalConvergence(policy, settings['regional'])
         return cls(policy, settings)
 
     def __init__(self, policy, settings):
@@ -42,9 +50,7 @@ class Convergence:
             limits = {k: min(v, criteria.get(k, v)) for k, v in policy['residual_limits'].items()}
             self.policy = dict(policy, residual_limits=limits)
             self.policy.pop('min_span_iterations', None)
-        self.spec = {'boundaries': settings['conditions'], 'bindings': {z: {'zone': z} for z in settings['conditions']},
-                     'physics': settings['physics'], 'fluid': settings['material'], 'tolerances': settings['tolerances']}
-        self.spec['reference_values'] = settings.get('balance_reference_values') or settings.get('reference_values')
+        self.spec = settings["graph"]
         self.tolerances = settings['tolerances']
         self.roles = settings.get('roles', {})
         self.observables = policy.get('observables', {})
@@ -61,7 +67,12 @@ class Convergence:
             if 'policy_version' in self.policy:
                 raise ValueError('missing_iteration')
             iteration = self.window.history[-1][0] + 1 if self.window.history else 1
-        metrics = conservation_metrics(self.spec, fluxes)
+        if self.spec['physics'].get('flow', {}).get('solver') == 'none':
+            from ..post.conservation import solid_heat_metrics
+            metrics = solid_heat_metrics(self.spec, fluxes)
+            measurements = fluxes['metrics']
+        else:
+            metrics = conservation_metrics(self.spec, fluxes)
         balances = {}
         for name, value in metrics.items():
             if name == 'total_enthalpy_balance_rel_err':

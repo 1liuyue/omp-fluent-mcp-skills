@@ -135,7 +135,7 @@ class FeedbackTests(unittest.TestCase):
         monitor = dict(batch_iterations=10, window=2, consecutive=2, absolute_tol_kg_s=.001,
                        relative_tol=.01, residual_limits=dict.fromkeys(equations,.001),
                        max_sample_age_s=30, recovery=[dict(urf_pressure=.25)])
-        data["solution"].update(coupling="SIMPLE", stages=[dict(iterations=100, monitor=monitor)])
+        data["execution"].update(coupling="SIMPLE", stages=[dict(iterations=100, monitor=monitor)])
         cfg.write_text(json.dumps(data), encoding="utf-8")
         self.run = self.project / "runs/monitored"
         self.store = RunStore(self.run)
@@ -174,7 +174,7 @@ class FeedbackTests(unittest.TestCase):
 
     def test_measured_trial_requires_window_replay(self):
         step = dict(urf_momentum=.6)
-        cfg = dict(solution=dict(stages=[dict(monitor=dict(window=2,recovery=[step]))]))
+        cfg = dict(execution=dict(stages=[dict(monitor=dict(window=2,recovery=[step]))]))
         source = dict(tx_id="tx-b", receipt_sha256="hash")
         adjustment = dict(stage=0,batch=1,change=step,tx_id="tx-a",checkpoint="cp")
         rows = [dict(decision="recover", current_ratio=2.), dict(residual_ratio=1.8),

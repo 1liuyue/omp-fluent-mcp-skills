@@ -178,15 +178,15 @@ def _recovery_sample(recovered, trial, row, window, guard, journal, backend, cle
 
 
 def run_monitor(plan, backend, guard, journal, index, settings, methods, stages, io: MonitorIO) -> dict:
-    schedule = plan.spec_ir.solution['stages']
+    schedule = plan.spec_ir.execution['stages']
     if type(index) is not int or index != len(stages) or not 0 <= index < len(schedule):
         raise ValueError('invalid_monitor_stage')
     params = schedule[index]
     if params.get('time_step_s') is not None or params.get('num_time_steps') is not None:
         raise ValueError('transient_steady_monitor_unsupported')
     # Live names are observations, not an alternative source of tolerances or policy.
-    setup = next(op.to_dict()['params'] for op in plan.ops
-                 if op.op_type in ('configure_flow', 'verify_setup', 'regional_setup'))
+    setup = next(op.params for op in plan.ops if op.op_type in ("configure_flow", "verify_setup")
+                 and op.params["stage_index"] == index)
     if 'regional' in setup:
         live = settings['regional']
         setup['regional'].update({k: live[k] for k in ('interface_walls', 'continuity_signs') if k in live})

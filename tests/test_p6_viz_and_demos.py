@@ -116,7 +116,6 @@ class TestP6VizAndDemos(unittest.TestCase):
             mpath.write_text("{corrupt", encoding="utf-8")
             self.assertEqual(audit_figure_manifest(mpath)["verdict"], Verdict.FAIL.value)
 
-    @unittest.skipIf(os.environ.get("OMP_SKIP_DEMO_SUBTEST") == "1", "Executed as a dedicated Suite A gate")
     def test_pyfluent_6_case_offline_demo_suite_executes_cleanly(self) -> None:
         proc = subprocess.run(
             [sys.executable, "demo/run_pyfluent_demos.py", "--offline"],
@@ -136,19 +135,20 @@ class TestP6VizAndDemos(unittest.TestCase):
                 self.assertEqual(plan["physical_projection_version"], 2)
                 for key in ("physical_sha256", "binding_sha256"):
                     self.assertRegex(plan[key], r"^[0-9a-f]{64}$")
-        self.assertIn("build_mesh", data["07-ahmed-body"]["plans"]["mesh_spec.json"]["compiled_op_types"])
-        self.assertIn("spec_dbns_sa_fmg.json", data["08-external-compressible-flow"]["plans"])
+        self.assertIn("mesh", data["07-ahmed-body"]["plans"]["mesh_spec.json"]["compiled_op_types"])
         wing = data["08-external-compressible-flow"]["plans"]
+        self.assertIn("load_source", wing["spec.json"]["compiled_op_types"])
+        self.assertIn("execute", wing["spec.json"]["compiled_op_types"])
         folder = ROOT / "demo/aero-compressible-transient/08-external-compressible-flow"
         for archive in ("live_3d.json", "live_12l.json"):
             evidence = json.loads((folder / archive).read_bytes())
-            for phase, op in (("mesh", "build_mesh"), ("initial", "load_case"), ("resume", "load_case_data")):
-                plan = wing[evidence[phase]["spec_file"]]
+            for phase, kind in (("mesh", "cad"), ("initial", "case"), ("resume", "case_data")):
+                self.assertNotIn(evidence[phase]["spec_file"], wing)
                 # The source hash pins the full Windows project, including the mesh and concrete bindings.
                 source = (folder / evidence[phase]["spec_file"]).read_text(encoding="utf-8")
                 frozen = source.replace("\n", "\r\n").encode("utf-8")
                 self.assertEqual(hashlib.sha256(frozen).hexdigest(), evidence[phase]["spec_sha256"])
-                self.assertEqual(plan["compiled_op_types"][0], op)
+                self.assertEqual(json.loads(source)["source"]["kind"], kind)
             resume = json.loads((folder / evidence["resume"]["spec_file"]).read_bytes())
             self.assertEqual(resume["source"]["sha256"], evidence["initial"]["case_sha256"])
             self.assertEqual(resume["source"]["data_sha256"], evidence["initial"]["data_sha256"])
@@ -161,13 +161,13 @@ class TestP6VizAndDemos(unittest.TestCase):
         self.assertEqual(data["01-mixing-elbow"]["route"], "solve")
         self.assertEqual(data["01-mixing-elbow"]["figure_qc"]["all_white_check"]["verdict"], Verdict.FAIL.value)
         self.assertEqual(data["01-mixing-elbow"]["figure_qc"]["colorbar_clip_check"]["verdict"], Verdict.FAIL.value)
-        self.assertEqual(data["02-conjugate-heat-transfer"]["route"], "regional_solve")
-        self.assertEqual(data["02-conjugate-heat-transfer"]["l2_mesh_route"], "regional_setup")
+        self.assertEqual(data["02-conjugate-heat-transfer"]["route"], "solve")
+        self.assertEqual(data["02-conjugate-heat-transfer"]["l2_mesh_route"], "mesh_only")
         self.assertEqual(data["03-parametric-static-mixer"]["explicit_dp_count"], 3)
         self.assertEqual(data["04-species-transport"]["reactions"], "eddy-dissipation")
-        self.assertEqual(data["05-catalytic-converter"]["route"], "regional_solve")
-        self.assertEqual(data["05-catalytic-converter"]["l2_mesh_route"], "regional_setup")
-        self.assertEqual(data["06-exhaust-system-ftm"]["route"], "mesh_then_solve")
+        self.assertEqual(data["05-catalytic-converter"]["route"], "solve")
+        self.assertEqual(data["05-catalytic-converter"]["l2_mesh_route"], "mesh_only")
+        self.assertEqual(data["06-exhaust-system-ftm"]["route"], "solve")
         self.assertEqual(data["06-exhaust-system-ftm"]["step_audit"]["cleaned_verdict"], Verdict.EVIDENCE_COMPLETE.value)
         self.assertEqual(
             data["06-exhaust-system-ftm"]["mesh_quality_negative_volume"]["overall_verdict"],

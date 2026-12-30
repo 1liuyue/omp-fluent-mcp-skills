@@ -70,7 +70,7 @@ class TestPhase2CliAndMemory(unittest.TestCase):
             scdoc.write_bytes(b"synthetic-scdoc")
             p02_l2 = prepare_case_project(root, "02-conjugate-heat-transfer", official_file=scdoc, spec_filename="mesh_spec.json")
             chk02_l2 = check_project(p02_l2)
-            self.assertEqual(chk02_l2["route"], "regional_setup")
+            self.assertEqual(chk02_l2["route"], "mesh_only")
             self.assertIn("mesh", chk02_l2["required_actions"])
 
             # 04 official gascomb.msh.gz 2D axisymmetric combustion spec.json
@@ -86,16 +86,126 @@ class TestPhase2CliAndMemory(unittest.TestCase):
             dsco.write_bytes(b"synthetic-dsco")
             p05_l2 = prepare_case_project(root, "05-catalytic-converter", official_file=dsco, spec_filename="mesh_spec.json")
             chk05_l2 = check_project(p05_l2)
-            self.assertEqual(chk05_l2["route"], "regional_setup")
+            self.assertEqual(chk05_l2["route"], "mesh_only")
             self.assertIn("mesh", chk05_l2["required_actions"])
 
             # 06 official exhaust_system.fmd L2->L3 FTM spec.json
+            # The public v4 solve starts from the Case produced by FTM.
             fmd = root / "exhaust_system.fmd"
             fmd.write_bytes(b"synthetic-fmd")
-            p06 = prepare_case_project(root, "06-exhaust-system-ftm", official_file=fmd)
-            chk06 = check_project(p06)
-            self.assertEqual(chk06["route"], "mesh_then_solve")
-            self.assertEqual(chk06["required_actions"], ["mesh", "qualify", "solve"])
+            with self.assertRaises(ValueError):
+                prepare_case_project(root, "06-exhaust-system-ftm", official_file=fmd, slug="wrong-kind")
+            case = root / "exhaust_system_ftm.cas.h5"
+            case.write_bytes(b"synthetic-case")
+            chk06 = check_project(prepare_case_project(root, "06-exhaust-system-ftm", official_file=case))
+            self.assertEqual(chk06["route"], "solve")
+            self.assertEqual(chk06["required_actions"], ["solve"])
+
+
+import io
+from contextlib import redirect_stdout
+from unittest.mock import patch
+from omp_fluent_mcp.cli import main
+from omp_platform.store import sha256_file
+from omp_platform.verdicts import Verdict
+from pyfluent_mcp_compat.profile import capability_matrix, generate_profile
+from pyfluent_mcp_compat.server import OmpMcpServer
+
+
+class TestM0Capability(unittest.TestCase):
+    def test_settings_discovery_is_offline_and_version_specific(self):
+        server = OmpMcpServer(backend_mode='fake')
+        root = 'settings.setup.boundary_conditions.velocity_inlet.*.momentum'
+        def discover(path, **args):
+            return server.call_tool('api_discover', dict(path=path, **args))
+        self.assertEqual(discover(root, mode='meshing')['status'], 'unavailable')
+        with patch.dict('sys.modules', {'ansys.fluent.core.generated.v242.solver.settings': None}):
+            self.assertEqual(discover(root)['status'], 'unavailable')
+        result = discover(root)
+        if result['status'] == 'unavailable':
+            self.skipTest('optional PyFluent generated schema not installed')
+        self.assertFalse(result['runtime_verified'])
+        self.assertIn('velocity', result['children'])
+        self.assertIn(root + '.velocity_specification_method', discover(root, query='specification')['matches'])
+        self.assertIn('value', discover(root + '.velocity')['children'])
+        self.assertEqual(discover('settings.__dict__')['error_code'], 'unknown_setting')
+        self.assertEqual(discover(root + '.velocity_magnitude')['error_code'], 'unknown_setting')
+
+    def test_capability_matrix_never_claims_unverified(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            lock = Path(tmp) / "profile-lock.json"
+            matrix = capability_matrix(lock, dimension=3, mode="solver", backend_status="available")
+            self.assertEqual(matrix["profile_status"], "profile_lock_missing")
+            for row in matrix["operations"]:
+                self.assertFalse(row["available"])
+                self.assertIn(row["state"], {"declared_offline", "unavailable"})
+            self.assertEqual(matrix["license_requires"], "PROBE_PASS")
+            self.assertEqual(matrix["license_status"], Verdict.UNKNOWN.value)
+
+    def test_no_tool_argument_can_mint_verification(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            server = OmpMcpServer(backend_mode="fake", allowed_roots=[tmp])
+            res = server.call_tool("api_discover", {"capabilities": True, "verified": True})
+            self.assertEqual(res['error_code'], 'invalid_arguments')
+            res = server.call_tool('api_discover', {'capabilities': True})
+            self.assertEqual(res["source"], "host_profile_receipts")
+            self.assertTrue(all(not row["available"] for row in res["operations"]))
+
+    def test_only_matching_live_receipt_qualifies(self):
+        with tempfile.TemporaryDirectory() as tmp, patch.dict(os.environ, AWP_ROOT242=tmp), patch(
+                'pyfluent_mcp_compat.profile._detect_pyfluent_version', return_value='0.44.0'):
+            root = Path(tmp)
+            tools = root / 'expected-tools.json'
+            tools.write_text('{}')
+            generate_profile(root, expected_tools_path=tools, build_id='test-build')
+            lock = root / 'profile-lock.json'
+            receipt = {'profile_sha256': sha256_file(lock), 'build_id': 'test-build', 'pyfluent_version': '0.44.0',
+                       'operations': [{'operation': 'load_mesh', 'dimension': 2, 'mode': 'solver', 'live_solve': True,
+                                       'readback_verified': True, 'tested_utc': '2026-01-01T00:00:00Z', 'run_id': 'audit'}]}
+            (root / 'operation-evidence.json').write_text(json.dumps(receipt))
+
+            def available(dim):
+                result = capability_matrix(lock, dimension=dim, mode='solver', backend_status='available')
+                return [r['operation'] for r in result['operations'] if r['available']]
+
+            def verify(*operations):
+                args = ['profile', 'verify', '--lock-path', str(lock), '--expected-tools', str(tools)]
+                for op in operations:
+                    args.extend(['--require-operation', op])
+                with redirect_stdout(io.StringIO()) as output:
+                    rc = main(args)
+                return rc, json.loads(output.getvalue())
+
+            with patch('pyfluent_mcp_compat.profile._utc_now', return_value='2030-01-01T00:00:00Z'):
+                generate_profile(root, expected_tools_path=tools, build_id='test-build')
+            self.assertEqual(sha256_file(lock), receipt['profile_sha256'])
+            self.assertEqual(available(2), ['load_mesh'])
+            self.assertEqual(available(3), [])
+            self.assertEqual(verify('2:load_mesh')[0], 0)
+            rc, report = verify('2:load_mesh', '3:load_mesh')
+            self.assertNotEqual(rc, 0)
+            self.assertEqual(report['missing_operations'], ['3:load_mesh'])
+            self.assertEqual(report['operation_evidence']['verified'], {'2:load_mesh': 'audit'})
+            lock.write_bytes(lock.read_bytes() + b' ')
+            self.assertEqual(available(2), [])
+            rc, report = verify()
+            self.assertEqual(rc, 0)
+            self.assertEqual(report['scope'], 'profile_lock')
+            self.assertEqual(report['operation_evidence']['reason'], 'profile_sha256_mismatch')
+            rc, report = verify('2:load_mesh')
+            self.assertNotEqual(rc, 0)
+            self.assertEqual(report['verdict'], 'BLOCKED')
+            self.assertEqual(report['reason'], 'sp0_revalidation_required')
+            receipt['profile_sha256'] = sha256_file(lock)
+            rows = receipt['operations']
+            for invalid in ([], rows * 2, [dict(rows[0], dimension=2.0)], [dict(rows[0], readback_verified=False)],
+                            [dict(rows[0], run_id=' ')], [dict(rows[0], operation='unknown')]):
+                with self.subTest(invalid=invalid):
+                    (root / 'operation-evidence.json').write_text(json.dumps(dict(receipt, operations=invalid)))
+                    self.assertEqual(available(2), [])
+                    self.assertNotEqual(verify('2:load_mesh')[0], 0)
+            tools.write_text('{"changed":true}')
+            self.assertEqual(verify('2:load_mesh')[1]['reason'], 'profile_hash_drift')
 
 
 if __name__ == "__main__":

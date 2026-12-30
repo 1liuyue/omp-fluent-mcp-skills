@@ -1,7 +1,6 @@
 """Shared Fluent 24.2 SP0 Named Expression and scalar-or-expression boundary adapter.
 
-Reused by both v2 (`steady.py`) and v3 (`regional.py`) solver backends so Named Expression
-creation, write, and exact readback happen through one verified code path.
+Expression creation, write and readback share the same validation path.
 """
 from __future__ import annotations
 

@@ -55,7 +55,7 @@ def build_parser() -> argparse.ArgumentParser:
     regional.add_argument('--child', help='New sibling project slug, never an existing directory')
     planar = sub.add_parser('mesh-planar', help='Generate and register a new SI planar v3 project offline')
     planar.add_argument('--recipe', type=Path, required=True)
-    planar.add_argument('--project', type=Path, required=True, help='v3 intent without source or udf')
+    planar.add_argument('--project', type=Path, required=True, help='CaseGraph IR v4 intent without source')
     planar.add_argument('--prompt', type=Path, required=True)
     planar.add_argument('--output', type=Path, required=True, help='New project directory')
     route = sub.add_parser('mesh-route', help='Check STEP meshing compatibility, optionally freeze a separate Run')
@@ -126,10 +126,6 @@ def build_parser() -> argparse.ArgumentParser:
     p_reg.add_argument("project_dir", type=Path)
     p_reg.add_argument("--file", required=True, type=Path, dest="src_file")
     p_reg.add_argument("--category", choices=["geometry", "drawings", "prompts", "reference", "udf"], default="prompts")
-    udf = sub.add_parser('udf-source', help='Probe the SP0 compiler or emit a deterministic source and its declaration')
-    udf.add_argument('--project', type=Path, help='Unfrozen v3 mesh project.json without udf')
-    udf.add_argument('--recipe', type=Path, help='Source laws in SI (JSON)')
-    udf.add_argument('--out', type=Path, help='New omp_sources.c outside immutable inputs')
     p_reg.add_argument("--name", default=None, dest="target_name")
 
     rs = sub.add_parser('regional-study', help='Prepare independent cold v3 study branches or evaluate verified results')
@@ -253,18 +249,6 @@ def build_parser() -> argparse.ArgumentParser:
         default=Path(".omp/runtime/pyfluent-profiles/v242-sp0/expected-tools.json"),
     )
 
-    p_pv.add_argument('--require-regional', action='append', default=[], metavar='SIGNATURE',
-                      help='Require an exact, replayable regional qualification signature. Repeat for each scope.')
-    replay = prof_sub.add_parser('regress', help='Replay independent regional references without launching Fluent.')
-    qualify = prof_sub.add_parser('qualify', help='Replay individual solver operations against verified cold reloads.')
-    qualify.add_argument('runs', type=Path, nargs='+', help='Explicit completed solver Runs.')
-    qualify.add_argument('--publish', action='store_true', help='Write qualified observations to the host evidence index.')
-    qualify.add_argument('--delegated', action='store_true',
-                         help='Allow recorded noninteractive CLI grants for complete v2 solver evidence only.')
-    qualify.add_argument('--lock-path', type=Path, default=Path('.omp/runtime/pyfluent-profiles/v242-sp0/profile-lock.json'))
-    replay.add_argument('runs', type=Path, nargs='*', help='Explicit Run paths. Omit to recheck the published index.')
-    replay.add_argument('--publish', action='store_true', help='Index only if every explicitly supplied Run passes.')
-    replay.add_argument('--lock-path', type=Path, default=Path('.omp/runtime/pyfluent-profiles/v242-sp0/profile-lock.json'))
     p_ps = prof_sub.add_parser("status", help="Show current profile-lock.json status.")
     p_ps.add_argument("--lock-path", type=Path, default=Path(".omp/runtime/pyfluent-profiles/v242-sp0/profile-lock.json"))
 
@@ -346,12 +330,6 @@ def build_parser() -> argparse.ArgumentParser:
     )
     p_rep.add_argument("--report", type=Path, default=None, help="Optional Markdown report path for --check.")
     p_rep.add_argument("--manifest", type=Path, default=None, help="Optional figure_manifest.json path for --check.")
-
-    p_upg = sub.add_parser("upgrade-spec", help="Convert a schema_version=2 single-fluid spec into schema_version=3.")
-    p_upg.add_argument("input_spec", type=Path)
-    p_upg.add_argument("--out", type=Path, required=True, dest="out_spec")
-    p_upg.add_argument("--region-zone", default="fluid")
-    p_upg.add_argument("--characteristic-length-m", type=float, default=1.0)
 
     for command, help_text in (
         ('rebuild-projections', 'Rebuild read-only Run projections and the project Run index from SQLite.'),

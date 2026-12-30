@@ -97,18 +97,11 @@ def dispatch_extended_command(args: Any, emit_json: Callable[..., None]) -> int 
         emit_json(dict(result, mesh_qualified=False, physical_verdict=Verdict.UNKNOWN.value))
         return 0 if result["status"] == "advisory" else 2
 
-    if cmd in ("mesh-build", "mesh-route", "mesh-derive", "mesh-compare", "mesh-estimate", "mesh-layers", "mesh-regional", "mesh-planar", "udf-source"):
+    if cmd in ("mesh-build", "mesh-route", "mesh-derive", "mesh-compare", "mesh-estimate", "mesh-layers", "mesh-regional", "mesh-planar"):
         from omp_platform.meshing.feedback import design_boundary_layer
         from omp_platform.meshing.refinement import compare_trials, resource_envelope
         try:
-            if cmd == "udf-source":
-                from omp_platform.tx.udf import compiler_probe, emit_source
-                result = (
-                    emit_source(args.project, args.recipe, args.out)
-                    if any((args.project, args.recipe, args.out))
-                    else compiler_probe()
-                )
-            elif cmd == "mesh-route":
+            if cmd == "mesh-route":
                 from omp_platform.meshing.routing import route_step
                 executable = load_config(args.config_path).freecad_exe or shutil.which("freecadcmd")
                 result = route_step(args.run_dir, executable, refinements=args.refinements, new_run=args.new_run)

@@ -75,11 +75,11 @@ def _verified_trial(store, spec):
 
 def feedback_plan(parent, field=None, *, method=None, axis=None):
     integrity=parent.verify_spec_snapshot_integrity()
-    if not integrity['ok'] or not (integrity.get('spec') or {}).get('mesh'):
+    if not integrity['ok'] or not (integrity.get('spec') or {}).get('mesh_intent', {}).get('recipe'):
         raise ValueError('invalid_parent_snapshot')
     spec=integrity['spec']
-    cfg=spec['mesh']
-    if spec['source']['kind'] != 'step' or spec.get('study_point'):
+    cfg=spec['mesh_intent']['recipe']
+    if spec['source']['kind'] != 'cad' or spec.get('study_point'):
         raise ValueError('standalone_step_trial_required')
     balance = _verified_trial(parent, spec)
     advice = wall_feedback(parent)
@@ -114,10 +114,11 @@ def _comparison_basis(spec):
     src = spec['source']
     if src['dimension'] != 3:
         raise ValueError('comparison_requires_3D')
-    mesh = spec.get('mesh', {})
+    mesh = (spec.get('mesh_intent') or {}).get('recipe', {})
     geometry = (src['kind'], src['sha256'], src['coord_unit'], mesh.get('selectors'), mesh.get('remaining_wall'),
-                {role: binding['zone'] for role, binding in spec['bindings'].items()})
-    physics = {k: spec[k] for k in ('physics', 'boundaries', 'fluid', 'regions', 'operating_point', 'tolerances', 'solution')}
+                {role: binding['zone'] for role, binding in spec['expanded_boundaries'].items()})
+    physics = {k: spec[k] for k in ('physics', 'expanded_boundaries', 'materials', 'topology', 'characteristic_length',
+                                    'acceptance', 'execution', 'sources', 'observations')}
     return geometry, physics
 
 
@@ -149,10 +150,10 @@ def compare_trials(first, second):
             p=read_cell_field(data['results/1/phase-1/cells/SV_P'])
             if not np.isfinite(p).all():
                 raise ValueError('nonfinite_trial_pressure')
-            pressure = {r: float(np.mean(p[owner[zones[spec['bindings'][r]['zone']][0]]]))
-                        for r, bc in spec['boundaries'].items() if bc['kind'].endswith(('inlet', 'outlet'))}
+            pressure = {r: float(np.mean(p[owner[zones[spec['expanded_boundaries'][r]['zone']][0]]]))
+                        for r, bc in spec['expanded_boundaries'].items() if bc['kind'].endswith(('inlet', 'outlet'))}
             drops={a+'->'+b:pa-pb for a,pa in pressure.items() for b,pb in pressure.items()
-                   if spec['boundaries'][a]['kind'].endswith('inlet') and spec['boundaries'][b]['kind'].endswith('outlet')}
+                   if spec['expanded_boundaries'][a]['kind'].endswith('inlet') and spec['expanded_boundaries'][b]['kind'].endswith('outlet')}
         wall = wall_feedback(store)
         if wall['source'] != source:
             raise ValueError('changed_solution')
@@ -180,7 +181,7 @@ def resource_envelope(runs, cells, *, stage='solve'):
     for run in runs:
         store=RunStore(run)
         integrity = store.verify_spec_snapshot_integrity()
-        if not integrity['ok'] or not (integrity.get('spec') or {}).get('mesh'):
+        if not integrity['ok'] or not (integrity.get('spec') or {}).get('mesh_intent', {}).get('recipe'):
             raise ValueError('verified_mesh_recipe_required')
         spec = integrity['spec']
         if stage == 'mesh':
@@ -194,8 +195,8 @@ def resource_envelope(runs, cells, *, stage='solve'):
         final=next(r for r in rows if r['tx_id']==src['tx_id'])
         stats=json.loads(final['readback_json'])
         session=json.loads(final['request_json'])['context']
-        signature=dict(profile_sha256=session['capabilities']['profile_sha256'],topology=spec['mesh']['method'],
-                       equations=spec['physics'],species=spec['fluid'].get('species',[]),precision='double',
+        signature=dict(profile_sha256=session['capabilities']['profile_sha256'],topology=spec['mesh_intent']['recipe']['method'],
+                       equations=spec['physics'],species=spec['physics']['species']['components'],precision='double',
                        cores=session['session']['cores'])
         samples.append(dict(signature=signature,cell_count=receipt['pair']['cell_count'],
             disk_bytes=sum(a['size_bytes'] for a in store.list_artifacts() if a['role'] in ('final_case','final_data')),

@@ -17,7 +17,7 @@ class CapabilitySpec:
     category: str
     summary: str
     qualification_key: str
-    schema_versions: tuple[int, ...] = (2, 3)
+    schema_versions: tuple[int, ...] = (4,)
     dimensions: tuple[int, ...] = (2, 3)
     requires: tuple[str, ...] = ()
     conflicts_with: tuple[str, ...] = ()
@@ -47,14 +47,14 @@ CAPABILITY_REGISTRY: tuple[CapabilitySpec, ...] = (
         category="solver",
         summary="Pressure-based Navier-Stokes flow solver",
         qualification_key="solver_pressure_based",
-        schema_versions=(2, 3),
+        schema_versions=(4,),
     ),
     CapabilitySpec(
         capability_id="solver.conduction",
         category="solver",
         summary="Pure solid thermal conduction without flow equations",
         qualification_key="regional_conduction",
-        schema_versions=(3,),
+        schema_versions=(4,),
         requires=("thermal.energy",),
     ),
     CapabilitySpec(
@@ -62,7 +62,7 @@ CAPABILITY_REGISTRY: tuple[CapabilitySpec, ...] = (
         category="solver",
         summary="Density-based compressible flow solver (implicit/explicit)",
         qualification_key="solver_density_based",
-        schema_versions=(2, 3),
+        schema_versions=(4,),
         requires=("thermal.energy", "density.ideal_gas"),
         wave_status="implemented",
     ),
@@ -72,7 +72,7 @@ CAPABILITY_REGISTRY: tuple[CapabilitySpec, ...] = (
         category="time",
         summary="Steady-state iterative solver execution",
         qualification_key="time_steady",
-        schema_versions=(2, 3),
+        schema_versions=(4,),
     ),
     CapabilitySpec(
         capability_id="time.transient",
@@ -80,7 +80,7 @@ CAPABILITY_REGISTRY: tuple[CapabilitySpec, ...] = (
         summary="Unsteady dual-time-stepping transient solver",
         qualification_key="solve_transient_dual_time",
         required_actions=("solve", "qualify"),
-        schema_versions=(2, 3),
+        schema_versions=(4,),
     ),
     CapabilitySpec(
         capability_id="time.multistage_steady_to_transient",
@@ -88,7 +88,7 @@ CAPABILITY_REGISTRY: tuple[CapabilitySpec, ...] = (
         summary="Controlled multi-stage steady-to-transient handoff with inherited solution and stage BC updates",
         qualification_key="stage_steady_to_transient",
         required_actions=("solve", "qualify"),
-        schema_versions=(2, 3),
+        schema_versions=(4,),
         requires=("time.steady", "time.transient"),
     ),
     # --- Turbulence ---
@@ -97,28 +97,28 @@ CAPABILITY_REGISTRY: tuple[CapabilitySpec, ...] = (
         category="turbulence",
         summary="Laminar viscous flow",
         qualification_key="turbulence_laminar",
-        schema_versions=(2, 3),
+        schema_versions=(4,),
     ),
     CapabilitySpec(
         capability_id="turbulence.sst_k_omega",
         category="turbulence",
         summary="Menter SST k-omega two-equation RANS turbulence model",
         qualification_key="turbulence_sst_k_omega",
-        schema_versions=(2, 3),
+        schema_versions=(4,),
     ),
     CapabilitySpec(
         capability_id="turbulence.k_epsilon_realizable",
         category="turbulence",
         summary="Realizable k-epsilon RANS turbulence model",
         qualification_key="turbulence_k_epsilon_realizable",
-        schema_versions=(2, 3),
+        schema_versions=(4,),
     ),
     CapabilitySpec(
         capability_id="turbulence.spalart_allmaras",
         category="turbulence",
         summary="Spalart-Allmaras one-equation aerospace RANS model",
         qualification_key="turbulence_spalart_allmaras",
-        schema_versions=(2, 3),
+        schema_versions=(4,),
         wave_status="implemented",
     ),
     # --- Thermal & Radiation ---
@@ -127,7 +127,7 @@ CAPABILITY_REGISTRY: tuple[CapabilitySpec, ...] = (
         category="thermal",
         summary="Energy transport equation",
         qualification_key="thermal_energy",
-        schema_versions=(2, 3),
+        schema_versions=(4,),
     ),
     CapabilitySpec(
         capability_id="thermal.viscous_heating",
@@ -135,14 +135,14 @@ CAPABILITY_REGISTRY: tuple[CapabilitySpec, ...] = (
         summary="Explicit viscous heating for pressure-based compressible flow",
         qualification_key="energy_viscous_heating",
         requires=("solver.pressure_based", "density.ideal_gas", "thermal.energy"),
-        schema_versions=(2, 3),
+        schema_versions=(4,),
     ),
     CapabilitySpec(
         capability_id="radiation.p1",
         category="radiation",
         summary="P1 radiative heat transfer model",
         qualification_key="regional_radiation_p1",
-        schema_versions=(3,),
+        schema_versions=(4,),
         requires=("thermal.energy",),
     ),
     CapabilitySpec(
@@ -150,7 +150,7 @@ CAPABILITY_REGISTRY: tuple[CapabilitySpec, ...] = (
         category="radiation",
         summary="Discrete Ordinates (DO) radiative heat transfer model",
         qualification_key="regional_radiation_do",
-        schema_versions=(3,),
+        schema_versions=(4,),
         requires=("thermal.energy",),
     ),
     # --- Density & Viscosity ---
@@ -159,14 +159,14 @@ CAPABILITY_REGISTRY: tuple[CapabilitySpec, ...] = (
         category="density",
         summary="Constant fluid density",
         qualification_key="density_constant",
-        schema_versions=(2, 3),
+        schema_versions=(4,),
     ),
     CapabilitySpec(
         capability_id="density.ideal_gas",
         category="density",
         summary="Compressible ideal-gas state equation",
         qualification_key="density_ideal_gas",
-        schema_versions=(2, 3),
+        schema_versions=(4,),
         requires=("thermal.energy",),
     ),
     CapabilitySpec(
@@ -174,7 +174,7 @@ CAPABILITY_REGISTRY: tuple[CapabilitySpec, ...] = (
         category="density",
         summary="Boussinesq thermal buoyancy approximation",
         qualification_key="regional_boussinesq",
-        schema_versions=(3,),
+        schema_versions=(4,),
         requires=("thermal.energy", "body_force.gravity"),
     ),
     CapabilitySpec(
@@ -182,7 +182,7 @@ CAPABILITY_REGISTRY: tuple[CapabilitySpec, ...] = (
         category="density",
         summary="Temperature-dependent piecewise-linear density",
         qualification_key="density_piecewise_linear",
-        schema_versions=(3,),
+        schema_versions=(4,),
         requires=("thermal.energy",),
     ),
     CapabilitySpec(
@@ -190,14 +190,14 @@ CAPABILITY_REGISTRY: tuple[CapabilitySpec, ...] = (
         category="viscosity",
         summary="Constant molecular viscosity",
         qualification_key="viscosity_constant",
-        schema_versions=(2, 3),
+        schema_versions=(4,),
     ),
     CapabilitySpec(
         capability_id="viscosity.piecewise_linear",
         category="viscosity",
         summary="Temperature-dependent piecewise-linear viscosity",
         qualification_key="viscosity_piecewise_linear",
-        schema_versions=(3,),
+        schema_versions=(4,),
         requires=("thermal.energy",),
     ),
     CapabilitySpec(
@@ -205,7 +205,7 @@ CAPABILITY_REGISTRY: tuple[CapabilitySpec, ...] = (
         category="viscosity",
         summary="Three-coefficient Sutherland viscosity law for compressible gases",
         qualification_key="viscosity_sutherland",
-        schema_versions=(2, 3),
+        schema_versions=(4,),
         requires=("thermal.energy",),
         wave_status="implemented",
     ),
@@ -215,14 +215,14 @@ CAPABILITY_REGISTRY: tuple[CapabilitySpec, ...] = (
         category="species",
         summary="Multi-species non-reacting mixture transport",
         qualification_key="species_transport",
-        schema_versions=(2, 3),
+        schema_versions=(4,),
     ),
     CapabilitySpec(
         capability_id="species.volumetric_reactions",
         category="species",
         summary="Volumetric combustion reactions (eddy-dissipation / finite-rate)",
         qualification_key="species_volumetric_reactions",
-        schema_versions=(2, 3),
+        schema_versions=(4,),
         requires=("species.transport", "thermal.energy"),
     ),
     # --- Boundaries & Wall Motion / Shear ---
@@ -231,21 +231,21 @@ CAPABILITY_REGISTRY: tuple[CapabilitySpec, ...] = (
         category="boundary",
         summary="Normal velocity inlet boundary condition",
         qualification_key="boundary_velocity_inlet",
-        schema_versions=(2, 3),
+        schema_versions=(4,),
     ),
     CapabilitySpec(
         capability_id="boundary.mass_flow_inlet",
         category="boundary",
         summary="Normal mass-flow inlet boundary condition",
         qualification_key="boundary_mass_flow_inlet",
-        schema_versions=(2, 3),
+        schema_versions=(4,),
     ),
     CapabilitySpec(
         capability_id="boundary.pressure_inlet",
         category="boundary",
         summary="Total pressure inlet boundary condition",
         qualification_key="boundary_pressure_inlet",
-        schema_versions=(2, 3),
+        schema_versions=(4,),
         conflicts_with=("boundary.outflow",),
     ),
     CapabilitySpec(
@@ -253,14 +253,14 @@ CAPABILITY_REGISTRY: tuple[CapabilitySpec, ...] = (
         category="boundary",
         summary="Static gauge pressure outlet boundary condition",
         qualification_key="boundary_pressure_outlet",
-        schema_versions=(2, 3),
+        schema_versions=(4,),
     ),
     CapabilitySpec(
         capability_id="boundary.outflow",
         category="boundary",
         summary="Outflow diffusion-flux-zero boundary (incompatible with pressure-inlet)",
         qualification_key="boundary_outflow",
-        schema_versions=(2, 3),
+        schema_versions=(4,),
         conflicts_with=("boundary.pressure_inlet",),
         wave_status="planned_wave2",
     ),
@@ -269,7 +269,7 @@ CAPABILITY_REGISTRY: tuple[CapabilitySpec, ...] = (
         category="boundary",
         summary="Riemann-invariant compressible far-field boundary (Mach, alpha, T_inf)",
         qualification_key="boundary_pressure_far_field",
-        schema_versions=(2, 3),
+        schema_versions=(4,),
         requires=("density.ideal_gas", "thermal.energy"),
         wave_status="implemented",
     ),
@@ -278,7 +278,7 @@ CAPABILITY_REGISTRY: tuple[CapabilitySpec, ...] = (
         category="boundary",
         summary="Zero-flux symmetry plane boundary",
         qualification_key="boundary_symmetry",
-        schema_versions=(2, 3),
+        schema_versions=(4,),
     ),
     CapabilitySpec(
         capability_id="boundary.axis",
@@ -286,35 +286,35 @@ CAPABILITY_REGISTRY: tuple[CapabilitySpec, ...] = (
         category="boundary",
         summary="2D axisymmetric centerline boundary",
         qualification_key="boundary_axis",
-        schema_versions=(2, 3),
+        schema_versions=(4,),
     ),
     CapabilitySpec(
         capability_id="boundary.periodic",
         category="boundary",
         summary="Translational or rotational periodic boundary pair",
         qualification_key="regional_periodic",
-        schema_versions=(3,),
+        schema_versions=(4,),
     ),
     CapabilitySpec(
         capability_id="wall.stationary_no_slip",
         category="wall_motion",
         summary="Stationary no-slip solid wall",
         qualification_key="wall_stationary_no_slip",
-        schema_versions=(2, 3),
+        schema_versions=(4,),
     ),
     CapabilitySpec(
         capability_id="wall.moving",
         category="wall_motion",
         summary="Translational moving wall (open moving ground or closed lid-driven wall)",
         qualification_key="wall_moving_momentum",
-        schema_versions=(2, 3),
+        schema_versions=(4,),
     ),
     CapabilitySpec(
         capability_id="wall.specified_shear",
         category="wall_shear",
         summary="Zero-shear / slip or specified-shear wall condition",
         qualification_key="wall_specified_shear",
-        schema_versions=(2, 3),
+        schema_versions=(4,),
     ),
     # --- Zone & Body Force Models ---
     CapabilitySpec(
@@ -322,14 +322,14 @@ CAPABILITY_REGISTRY: tuple[CapabilitySpec, ...] = (
         category="zone_model",
         summary="Constant gravitational acceleration vector",
         qualification_key="regional_gravity",
-        schema_versions=(3,),
+        schema_versions=(4,),
     ),
     CapabilitySpec(
         capability_id="zone.porous_medium",
         category="zone_model",
         summary="Native Darcy-Forchheimer porous medium cell zone",
         qualification_key="regional_porous",
-        schema_versions=(3,),
+        schema_versions=(4,),
     ),
     CapabilitySpec(
         capability_id="zone.mrf",
@@ -337,21 +337,21 @@ CAPABILITY_REGISTRY: tuple[CapabilitySpec, ...] = (
         category="zone_model",
         summary="Steady 3D Multiple Reference Frame (MRF) rotating fluid zone",
         qualification_key="regional_mrf",
-        schema_versions=(3,),
+        schema_versions=(4,),
     ),
     CapabilitySpec(
         capability_id="expression.named_expression",
         category="expression",
         summary="Fluent native declarative Named Expression (zero-UDF)",
         qualification_key="named_expression_readback",
-        schema_versions=(2, 3),
+        schema_versions=(4,),
     ),
     CapabilitySpec(
         capability_id="expression.sinusoidal_bc",
         category="expression",
         summary="Structured sinusoidal time-varying boundary law compiled to Fluent SI expression",
         qualification_key="bc_sinusoidal_expression",
-        schema_versions=(2, 3),
+        schema_versions=(4,),
     ),
     # --- Entity Selection & Unified Measurements ---
     CapabilitySpec(
@@ -359,7 +359,7 @@ CAPABILITY_REGISTRY: tuple[CapabilitySpec, ...] = (
         category="entity",
         summary="Frozen multi-zone EntitySelector group with dry-run resolution anchor",
         qualification_key="entity_selector_freeze",
-        schema_versions=(2, 3),
+        schema_versions=(4,),
         required_actions=(),
     ),
     CapabilitySpec(
@@ -367,21 +367,21 @@ CAPABILITY_REGISTRY: tuple[CapabilitySpec, ...] = (
         category="measurement",
         summary="Unified surface integral / area-average / mass-weighted measurement",
         qualification_key="measurement_surface",
-        schema_versions=(2, 3),
+        schema_versions=(4,),
     ),
     CapabilitySpec(
         capability_id="measurement.volume",
         category="measurement",
         summary="Volume average or cell extrema of temperature, pressure or speed",
         qualification_key="measurement_volume",
-        schema_versions=(2, 3),
+        schema_versions=(4,),
     ),
     CapabilitySpec(
         capability_id="measurement.force_coefficient",
         category="measurement",
         summary="Multi-wall drag/lift/moment force & coefficient with frozen reference_values",
         qualification_key="measurement_force_coefficient",
-        schema_versions=(2, 3),
+        schema_versions=(4,),
     ),
     # --- Conservation Policies ---
     CapabilitySpec(
@@ -389,7 +389,7 @@ CAPABILITY_REGISTRY: tuple[CapabilitySpec, ...] = (
         category="conservation",
         summary="Inlet-normalized open-circuit mass and energy balance audit",
         qualification_key="flux_audit",
-        schema_versions=(2, 3),
+        schema_versions=(4,),
         required_actions=("qualify",),
     ),
     CapabilitySpec(
@@ -397,7 +397,7 @@ CAPABILITY_REGISTRY: tuple[CapabilitySpec, ...] = (
         category="conservation",
         summary="Closed-loop orthogonal section relative flux + outer zero-flux (kg/s) audit",
         qualification_key="closed_section_audit",
-        schema_versions=(3,),
+        schema_versions=(4,),
         required_actions=("qualify",),
     ),
     CapabilitySpec(
@@ -406,7 +406,7 @@ CAPABILITY_REGISTRY: tuple[CapabilitySpec, ...] = (
         summary="Far-field reference mass-flux (rho_inf * U_inf * A_ref) audit",
         qualification_key="far_field_flux_audit",
         requires=("boundary.pressure_far_field",),
-        schema_versions=(2, 3),
+        schema_versions=(4,),
         required_actions=("qualify",),
         wave_status="implemented",
     ),
@@ -415,7 +415,7 @@ CAPABILITY_REGISTRY: tuple[CapabilitySpec, ...] = (
         category="conservation",
         summary="Transient control-volume conservation audit separating boundary transport from storage (dm/dt)",
         qualification_key="transient_conservation_audit",
-        schema_versions=(2, 3),
+        schema_versions=(4,),
         requires=("time.transient",),
         required_actions=("qualify",),
     ),
@@ -447,10 +447,11 @@ def time_capabilities(spec: dict[str, Any]) -> set[str]:
     """Include inherited stage modes as well as a restart handoff."""
     caps = set()
     physics = spec.get("physics") or {}
-    time_mode = physics.get("time_mode", "steady")
+    time_mode = physics.get("flow", {}).get("time_mode", "steady")
     caps.add("time.transient" if time_mode == "transient" else "time.steady")
-    stages = (spec.get("solution") or {}).get("stages") or []
-    stage_modes = [str(st.get("time_mode") or time_mode) for st in stages if isinstance(st, dict)]
+    execution = spec.get("execution") or {}
+    stage_modes = ["transient" if stage.get("steps") else "steady"
+                   for stage in execution.get("stages", [])]
     if "transient" in stage_modes:
         caps.add("time.transient")
     if "steady" in stage_modes:
@@ -466,14 +467,16 @@ def time_capabilities(spec: dict[str, Any]) -> set[str]:
 
 
 def extract_spec_capabilities(spec: dict[str, Any]) -> list[str]:
-    """Deterministically derive the active capability IDs referenced by a normalized or raw v2/v3 spec."""
+    """Derive capability IDs from a CaseGraph IR v4 declaration."""
     caps: set[str] = set()
     source = spec.get("source") or {}
-    if source.get("kind") == "mesh" and source.get("coord_unit") == "mm" and source.get("scale_factor") == .001:
+    if source.get("kind") == "mesh" and source.get("coord_unit") == "mm":
         caps.add("mesh.scale_mm_to_m")
     physics = spec.get("physics") or {}
-    solver = physics.get("solver", "pressure-based")
-    if solver == "conduction":
+    topology = spec.get("topology", {})
+    flow = physics.get("flow", {})
+    solver = flow.get("solver", "pressure-based")
+    if solver == "none":
         caps.add("solver.conduction")
     elif str(solver).startswith("density-based"):
         caps.add("solver.density_based")
@@ -492,61 +495,39 @@ def extract_spec_capabilities(spec: dict[str, Any]) -> list[str]:
     if turb in turb_map:
         caps.add(turb_map[turb])
 
-    if physics.get("energy"):
+    if physics.get("thermal", {}).get("enabled"):
         caps.add("thermal.energy")
-    if physics.get("viscous_heating"):
+    if physics.get("thermal", {}).get("viscous_heating"):
         caps.add("thermal.viscous_heating")
     rad = physics.get("radiation")
     if rad == "p1":
         caps.add("radiation.p1")
     elif rad == "do":
         caps.add("radiation.do")
-    if physics.get("gravity_m_s2"):
+    if flow.get("gravity_m_s2"):
         caps.add("body_force.gravity")
 
-    # Materials (support normalized v2 `fluid`, CaseSpecIR `material_spec`, and raw v2/v3 `materials`)
-    materials: list[dict[str, Any]] = []
-    if isinstance(spec.get("material_spec"), dict):
-        materials.append(spec["material_spec"])
-    elif isinstance(spec.get("fluid"), dict) and spec["fluid"]:
-        materials.append(spec["fluid"])
-    elif isinstance(spec.get("materials"), dict):
-        materials.extend(v for v in spec["materials"].values() if isinstance(v, dict))
-    for mat in materials:
-        if mat.get("species"):
-            caps.add("species.transport")
-        if physics.get("reactions") in ("eddy-dissipation", "finite-rate-eddy-dissipation"):
+    species = physics.get("species", {})
+    if species.get("enabled"):
+        caps.add("species.transport")
+        if species.get("reactions", "off") != "off":
             caps.add("species.volumetric_reactions")
-        d_law = mat.get("density_law")
-        d_val = mat.get("density_kg_m3")
-        d_model = (d_val.get("model") or d_val.get("law")) if isinstance(d_val, dict) else None
-        if d_law == "ideal-gas":
-            caps.add("density.ideal_gas")
-        elif d_model == "boussinesq":
-            caps.add("density.boussinesq")
-        elif d_model == "piecewise-linear":
-            caps.add("density.piecewise_linear")
-        elif d_val is not None and mat.get("kind", "fluid") == "fluid":
-            caps.add("density.constant")
-        v_val = mat.get("viscosity_pa_s")
-        v_law = mat.get("viscosity_law")
-        v_model = (v_val.get("model") or v_val.get("law")) if isinstance(v_val, dict) else None
-        if v_law == "sutherland" or v_model == "sutherland":
-            caps.add("viscosity.sutherland")
-        elif v_model == "piecewise-linear":
-            caps.add("viscosity.piecewise_linear")
-        elif v_val is not None:
-            caps.add("viscosity.constant")
+    for material in spec.get("materials", {}).values():
+        properties = material.get("properties", {})
+        for field, prefix, supported in (
+            ("density_kg_m3", "density", {"constant", "ideal-gas", "boussinesq", "piecewise-linear"}),
+            ("viscosity_pa_s", "viscosity", {"constant", "sutherland", "piecewise-linear"}),
+        ):
+            kind = properties.get(field, {}).get("kind")
+            if kind in supported:
+                caps.add(prefix + "." + kind.replace("-", "_"))
 
     # Regions
-    regions = spec.get("regions") or {}
-    if isinstance(regions, dict):
-        for reg in regions.values():
-            if isinstance(reg, dict):
-                if reg.get("porous"):
-                    caps.add("zone.porous_medium")
-                if reg.get("mrf"):
-                    caps.add("zone.mrf")
+    for region in topology.get("regions", {}).values():
+        if region.get("porous"):
+            caps.add("zone.porous_medium")
+        if region.get("motion"):
+            caps.add("zone.mrf")
 
     # Boundaries
     bc_map = {
@@ -574,56 +555,31 @@ def extract_spec_capabilities(spec: dict[str, Any]) -> list[str]:
             if bc.get("shear_condition") == "specified-shear":
                 caps.add("wall.specified_shear")
 
-    if spec.get("periodic_pairs"):
+    if topology.get("periodic_pairs"):
         caps.add("boundary.periodic")
     if spec.get("named_expressions"):
         caps.add("expression.named_expression")
-    # Detect sinusoidal or expression boundary laws on base boundaries or stage boundary_updates
-    def _scan_bc_expressions(bc_dict: dict[str, Any]) -> None:
-        exprs = bc_dict.get("expressions")
-        if isinstance(exprs, dict):
-            for meta in exprs.values():
-                if isinstance(meta, dict):
-                    if meta.get("type") == "sinusoidal":
-                        caps.add("expression.sinusoidal_bc")
-                    elif meta.get("type") in ("expression", "named_expression_ref"):
-                        caps.add("expression.named_expression")
-        for fval in bc_dict.values():
-            if isinstance(fval, dict):
-                if fval.get("type") == "sinusoidal":
-                    caps.add("expression.sinusoidal_bc")
-                elif fval.get("type") == "expression":
-                    caps.add("expression.named_expression")
-
-    for bc in (spec.get("boundaries") or {}).values():
-        if isinstance(bc, dict):
-            _scan_bc_expressions(bc)
-    for st in (spec.get("solution") or {}).get("stages") or []:
-        if isinstance(st, dict) and isinstance(st.get("boundary_updates"), dict):
-            for upd in st["boundary_updates"].values():
-                if isinstance(upd, dict):
-                    _scan_bc_expressions(upd)
-    if spec.get("entity_groups"):
+    for bc in spec.get("boundaries", {}).values():
+        for value in bc.get("values", {}).values():
+            if isinstance(value, dict) and value.get("kind") == "sinusoidal":
+                caps.add("expression.sinusoidal_bc")
+    if topology.get("entity_groups"):
         caps.add("entity.selector_group")
-
-    for meas in (spec.get("measurements") or {}).values():
-        if not isinstance(meas, dict):
-            continue
-        mkind = meas.get("kind")
-        if mkind == "surface":
-            caps.add("measurement.surface")
-        elif mkind == "volume":
-            caps.add("measurement.volume")
-        elif mkind == "force":
+    for obs in spec.get("observations", {}).values():
+        if obs.get("reduction") == "force-coefficient":
             caps.add("measurement.force_coefficient")
+        elif obs["target"]["kind"] == "region":
+            caps.add("measurement.volume")
+        elif obs["target"]["kind"] in {"boundary", "interface", "plane", "iso-surface"}:
+            caps.add("measurement.surface")
 
-    if "time.transient" in caps and solver != "conduction":
+    if "time.transient" in caps and solver != "none":
         caps.add("conservation.transient_storage")
     if spec.get("closed_sections"):
         caps.add("conservation.closed_sections")
     elif "boundary.pressure_far_field" in caps:
         caps.add("conservation.far_field_reference")
-    elif solver != "conduction":
+    elif solver != "none":
         caps.add("conservation.open_inlet_outlet")
 
     return sorted(caps)
@@ -673,20 +629,21 @@ def assess_physical_wellposedness(spec: dict[str, Any]) -> dict[str, Any]:
     """
     physics = spec.get("physics") or {}
     boundaries = spec.get("boundaries") or {}
-    regions_raw = spec.get("regions") or {}
-    interfaces = spec.get("interfaces") or {}
-    periodic_pairs = spec.get("periodic_pairs") or {}
+    topology = spec.get("topology") or {}
+    regions_raw = topology.get("regions") or {}
+    interfaces = topology.get("interfaces") or {}
+    periodic_pairs = topology.get("periodic_pairs") or {}
     sources = spec.get("sources") or {}
 
     # 1. Regions
     region_types: set[str] = set()
-    if spec.get("schema_version") == 3 and isinstance(regions_raw, dict):
+    if regions_raw:
         for reg in regions_raw.values():
             if isinstance(reg, dict):
                 region_types.add(str(reg.get("kind", "fluid")))
                 if reg.get("porous"):
                     region_types.add("porous")
-                if reg.get("mrf"):
+                if reg.get("motion"):
                     region_types.add("mrf")
     else:
         region_types.add("solid" if physics.get("solver") == "conduction" else "fluid")
@@ -756,7 +713,7 @@ def assess_physical_wellposedness(spec: dict[str, Any]) -> dict[str, Any]:
                 drivers.append("heat_source")
 
     # 5. Time mode
-    time_mode = str(physics.get("time_mode", "steady"))
+    time_mode = str(physics.get("flow", {}).get("time_mode", "steady"))
 
     # 6. Conservation policy
     if not has_fluid:
@@ -815,7 +772,6 @@ def capability_qualification_status(
     capabilities: list[dict[str, Any]],
     *,
     operation_states: dict[str, dict[str, Any]],
-    regional_states: dict[str, dict[str, Any]] | None = None,
     backend_status: str = "available",
     dimension: int | None = None,
     mode: str = "solver",
@@ -825,7 +781,6 @@ def capability_qualification_status(
     A capability NEVER inherits `verified_live` from another operation: only an exact
     match on `qualification_key` in host-owned SP0 receipts yields `verified_live`.
     """
-    reg_map = regional_states or {}
     rows: list[dict[str, Any]] = []
     for cap in capabilities:
         qkey = cap["qualification_key"]
@@ -834,20 +789,20 @@ def capability_qualification_status(
                      and (dimension is None or dimension in cap["dimensions"]))
         matches = []
         if supported and dimension is not None and backend_status == "available":
-            for version, records in ((2, operation_states), (3, reg_map)):
-                record = records.get(qkey) or {}
-                evidence = record.get("evidence")
-                if (version in cap["schema_versions"] and record.get("state") == "verified_live"
-                        and record.get("operation", qkey) == qkey and record.get("mode", mode) == mode
-                        and record.get("readback_recheck_required", False) is False
-                        and type(record.get("dimension")) is int and record["dimension"] == dimension
-                        and type(record.get("schema_version", version)) is int
-                        and record.get("schema_version", version) == version
-                        and isinstance(evidence, str) and evidence.strip()):
-                    matches.append(dict(schema_version=version, evidence=evidence,
-                                        tx_id=record.get("tx_id"), receipt_sha256=record.get("receipt_sha256"),
-                                        case_verdict=record.get("case_verdict"),
-                                        flux_verdict=record.get("flux_verdict")))
+            version = 4
+            record = operation_states.get(qkey) or {}
+            evidence = record.get("evidence")
+            if (version in cap["schema_versions"] and record.get("state") == "verified_live"
+                    and record.get("operation", qkey) == qkey and record.get("mode", mode) == mode
+                    and record.get("readback_recheck_required", False) is False
+                    and type(record.get("dimension")) is int and record["dimension"] == dimension
+                    and type(record.get("schema_version")) is int
+                    and record.get("schema_version") == version
+                    and isinstance(evidence, str) and evidence.strip()):
+                matches.append(dict(schema_version=version, evidence=evidence,
+                                    tx_id=record.get("tx_id"), receipt_sha256=record.get("receipt_sha256"),
+                                    case_verdict=record.get("case_verdict"),
+                                    flux_verdict=record.get("flux_verdict")))
         state = "verified_live" if matches else "declared_offline" if supported else "unavailable"
         rows.append(
             {

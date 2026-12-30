@@ -142,16 +142,11 @@ class ArtifactView:
         final = (self._final_integrity(artifacts) if verify_hashes else
                  dict(verdict=Verdict.UNKNOWN.value, reason='hashes_unchecked', checked_count=0, failed=[]))
         self._origin(facts, final)
-        regional = None
-        if verify_hashes and any(a['role'] == 'configured_case' for a in artifacts):
-            regional = self._regional_snapshot(artifacts, facts)
         if role is not None:
             artifacts = [a for a in artifacts if a.get('role') == role]
         result = dict(artifacts=artifacts, stages=stages,
                       lineage=self.get_lineage(current_meta=facts.meta), final_integrity=final)
-        if regional is not None:
-            result['setup_snapshot'] = regional
-        elif verify_hashes:
+        if verify_hashes:
             result['setup_snapshot'] = (setup_snapshot(facts) if final['verdict'] == MECHANICAL_MAX_VERDICT.value
                                         else dict(verdict=Verdict.UNKNOWN.value, reason='unverified_final_artifacts'))
         result['assessment'] = assess_facts(facts)
@@ -189,38 +184,6 @@ class ArtifactView:
             if facts.has_unresolved_transactions() or any(t['layer'] == 'solve' for t in facts.transactions) or any(
                     k.startswith(('artifact_group:solution:', 'artifact_group:external')) for k in facts.publications):
                 final['provenance'] = 'invalid'
-
-    @staticmethod
-    def _regional_snapshot(artifacts, facts):
-        anchor = facts.anchor
-        spec = facts.spec
-        if (not anchor['ok'] or not anchor['anchored'] or spec.get('execution') != 'regional_setup'
-                or facts.has_unresolved_transactions()):
-            return dict(verdict=Verdict.UNKNOWN.value, reason='unverified_regional_run')
-        tx = next((t for t in reversed(facts.transactions)
-                   if t['layer'] == 'solve' and t['status'] == 'committed'), None)
-        if tx is None or tx['outcome'] != 'committed':
-            return dict(verdict=Verdict.UNKNOWN.value, reason='no_committed_setup')
-        from ..store._publication import verified_group
-        try:
-            verified_group(facts, 'setup', tx_id=tx['tx_id'])
-        except ValueError as exc:
-            return dict(verdict=Verdict.UNKNOWN.value, reason=str(exc))
-        path = f"setup/physics/{tx['tx_id']}/configured.cas.h5"
-        case = next((a for a in artifacts if a['rel_path'] == path and a['role'] == 'configured_case'
-                     and not a['pruned'] and a['producer'] == 'cfd_transaction'), None)
-        observed = json.loads(tx['readback_json'] or '{}')
-        request = json.loads(tx['request_json'])
-        if (not case or not case['hash_verified'] or case['sha256'] != observed.get('configured_case_sha256')
-                or request.get('snapshot_sha256') != anchor['snapshot_file_sha256']
-                or request.get('patch') != {'regional_setup': True}
-                or observed.get('source_sha256') != spec['source']['sha256']
-                or not all(observed.get(k) is True for k in ('regional_topology_verified', 'regional_settings_verified',
-                                                            'regional_case_reloaded'))
-                or not observed.get('regional_topology') or not observed.get('regional_settings')):
-            return dict(verdict=Verdict.UNKNOWN.value, reason='unverified_regional_case')
-        return dict(status='ok', phase='regional_setup_only', tx_id=tx['tx_id'], case_sha256=case['sha256'],
-                    topology=observed['regional_topology'], observed=observed['regional_settings'])
 
     def verify_final_integrity(self) -> dict[str, Any]:
         """Report byte integrity and controlled provenance separately on one read snapshot."""

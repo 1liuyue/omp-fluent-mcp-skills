@@ -161,7 +161,7 @@ class Stage1UsageLineageAndStandardsTests(unittest.TestCase):
             with self.subTest(bad_dt=bad_dt), self.assertRaisesRegex(ValueError, "finite positive"):
                 run_transient(
                     MagicMock(),
-                    {"time_step_s": bad_dt, "num_time_steps": 1, "max_iter_per_step": 1},
+                    {"time_step_s": bad_dt, "steps": 1, "iterations": 1},
                     {},
                     0,
                     lambda: None,

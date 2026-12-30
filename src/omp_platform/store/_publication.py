@@ -387,10 +387,6 @@ def terminal_publication(store, tx_id, readback, stack):
                            ('reload-receipt.json', 'snapshot_reload_receipt')):
             rel = f'solve/snapshots/{tx_id}/{name}'
             pub.add(rel, role, path=store.run_dir / rel)
-    elif readback.get('regional_case_reloaded') and patch == {'regional_setup': True}:
-        pub = stack.enter_context(Publication(store, 'setup', 'cfd_transaction', tx_id=tx_id))
-        rel = f'setup/physics/{tx_id}/configured.cas.h5'
-        pub.add(rel, 'configured_case', path=store.run_dir / rel, expected_sha256=readback['configured_case_sha256'])
     elif readback.get('final_verified') is True and patch == {'solve_spec': True}:
         pub = stack.enter_context(Publication(store, 'solution', 'cfd_transaction', tx_id=tx_id))
         # Only the transaction directory can supply a new solution. Legacy files are read-only evidence.

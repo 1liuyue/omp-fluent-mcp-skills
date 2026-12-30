@@ -58,7 +58,7 @@ class StudyContracts(unittest.TestCase):
                 project=prepare_case_project(Path(tmp), case_id, variant=True)
                 path=project/'project.json'
                 raw=json.loads(path.read_bytes())
-                raw['resources'].update(max_cores=1,max_wall_seconds=90,min_free_disk_gb=1.)
+                raw['resources'].update(cores=1,wall_time_s=90,min_free_disk_gb=1.)
                 path.write_text(json.dumps(raw))
                 feed=next(k for k,v in raw['boundaries'].items() if v['kind']=='velocity-inlet')
                 plan=dict(name='trial', schema_version=1,max_core_seconds=180,variables={'load':dict(role=feed,
@@ -74,7 +74,7 @@ class StudyContracts(unittest.TestCase):
                 control=RunStore(result['control'])
                 definition=load(control)
                 low=materialize(control,definition['points']['low'])
-                self.assertEqual(checked(low)['boundaries'][feed]['velocity_m_s'],.1)
+                self.assertEqual(checked(low)['expanded_boundaries'][feed]['values']['velocity_m_s'],.1)
                 self.assertFalse(low.has_activated_grant())
                 with self.assertRaisesRegex(ValueError,'verified cold parent'):
                     materialize(control,definition['points']['high'])

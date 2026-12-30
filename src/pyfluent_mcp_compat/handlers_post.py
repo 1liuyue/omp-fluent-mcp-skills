@@ -52,10 +52,6 @@ def handle_post_tool(
             return {"status": "ok", "overall_verdict": Verdict.UNKNOWN.value, "reason": "missing_spec_snapshot"}
         if spec_obj.get("schema_version") == 4:
             return _graph_audit(store, args.get("observed_metrics"))
-        if (spec_obj.get("schema_version") == 2 or spec_obj.get("execution") == "regional_solve") and not args.get(
-            "observed_metrics"
-        ):
-            return {"status": "ok", **audit_run_flux(store, spec_obj)}
         return {
             "status": "ok",
             "source": "caller_supplied",
@@ -125,6 +121,10 @@ def _graph_audit(store, metrics):
                     **audit_v4_conservation(graph, balances))
     try:
         verify_graph_inputs(store, graph["spec"])
+        from omp_platform.post.solve_evidence import verified_solution
+        receipt, source = verified_solution(store, verify_fields=True)
+        if 'conservation' not in receipt:
+            return dict(status="ok", **audit_run_flux(store, graph["spec"]))
         tx, = [row for row in store.list_transactions() if row["outcome"] == "committed"
                and json.loads(row["request_json"])["patch"].get("solve_spec")]
         group = verified_group(store, "solution", tx_id=tx["tx_id"])

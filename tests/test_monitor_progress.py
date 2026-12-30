@@ -12,12 +12,13 @@ from omp_platform.store import RunStore, sha256_file
 
 class Progress(TestCase):
     def setUp(self):
-        self.stage = dict(time_mode="transient", time_step_s=.1, max_iter_per_step=10,
-                          num_time_steps=13, batch_time_steps=2,
-                          transient_monitor=dict(batch_time_steps=4, min_samples=4, min_window_s=.6,
+        self.stage = dict(time_step_s=.1, iterations=10,
+                          steps=13,
+                          transient_monitor=dict(batch_time_steps=2, min_samples=4, min_window_s=.6,
                                                  burn_in_time_s=.4))
-        self.spec = dict(solution=dict(stages=[self.stage]), bindings={"feed": {"zone": "inlet"}},
-                         boundaries={"feed": {"kind": "velocity-inlet"}})
+        self.spec = dict(schema_version=4, execution=dict(stages=[self.stage]), observations={},
+                         physics=dict(flow=dict(time_mode="transient")),
+                         expanded_boundaries={"feed": {"kind": "velocity-inlet", "zone": "inlet"}})
         self.rows = [
             dict(stage=0, batch=i, decision="continue" if i < 7 else "time_steps_completed",
                  step_count=n, steps_parsed=n, total_steps_completed=s, remaining_steps=13-s,
@@ -85,9 +86,9 @@ class Progress(TestCase):
     def test_single_iteration_step_bounds_cover_all_compatible_splits(self):
         from itertools import product
         for cap in range(1, 6):
-            self.stage["max_iter_per_step"] = cap
+            self.stage["iterations"] = cap
             for chunk in range(1, 6):
-                self.stage["batch_time_steps"] = chunk
+                self.stage["transient_monitor"]["batch_time_steps"] = chunk
                 counts = {}
                 for choice in product(range(1, cap+1), repeat=chunk):
                     counts.setdefault(sum(choice), []).append(choice.count(1))
@@ -100,7 +101,7 @@ class Progress(TestCase):
 
     def test_live_correlations_match_the_full_diagnostic_only_on_observed_uniform_data(self):
         from omp_platform.convergence.sampling import sampling_diagnostics
-        self.stage.update(num_time_steps=24)
+        self.stage.update(steps=24)
         self.stage["transient_monitor"].update(min_samples=11, min_window_s=2.)
         rows = []
         key = "net_mass_flow_kg_s"
@@ -126,7 +127,7 @@ class Progress(TestCase):
             row["metrics"][key] = row["fluxes"]["inlet"]["mass_flow_kg_s"] = 1.
         flat = _progress(self.spec, rows)["correlations"][key]
         self.assertEqual(flat, dict(mean_correlation=None, squared_deviation_correlation=None))
-        self.stage.update(num_time_steps=21)
+        self.stage.update(steps=21)
         rows[-1].update(decision="time_steps_completed", step_count=1, steps_parsed=1,
                         total_steps_completed=21, remaining_steps=0, flow_time_s=2.1)
         for row in rows[:-1]:
@@ -198,7 +199,8 @@ class Progress(TestCase):
                                                    (1,3,800,53,2), (1,21,800,71,20), (10,1,60,60,0)]:
             monitor = dict(batch_iterations=stride, consecutive=streak, window=2, min_span_iterations=50,
                            residual_limits={"continuity": .001})
-            plan, = convergence_plan({"solution": {"stages": [dict(iterations=limit, monitor=monitor)]}})
+            plan, = convergence_plan({"physics": {"flow": {"time_mode": "steady"}},
+                                      "execution": {"stages": [dict(iterations=limit, monitor=monitor)]}})
             self.assertEqual(plan.get("earliest_scheduled_stop"), first)
             self.assertEqual(plan.get("confirmation_span_iterations"), span)
             self.assertEqual(plan["acceptance_possible"], first is not None)

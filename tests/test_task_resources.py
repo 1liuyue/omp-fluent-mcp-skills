@@ -235,7 +235,12 @@ class ResourceTests(TaskProject, unittest.TestCase):
         from pyfluent_mcp_compat.backends.pyfluent_backend import PyFluentBackend
         from pyfluent_mcp_compat.server import OmpMcpServer
 
-        store = self.budget(self.project(), execution_seconds=60, include_postprocess=True)
+        project = self.project()
+        path = project / 'project.json'
+        raw = json.loads(path.read_bytes())
+        raw['figures'] = [dict(macro='contour_2d')]
+        path.write_text(json.dumps(raw), encoding='utf-8')
+        store = self.budget(project, execution_seconds=60, include_postprocess=True)
         admit_task(store.run_dir, operation='solve')
         self.clock()
         from tests.test_execution_closure import LocalEndpoint
@@ -259,7 +264,7 @@ class ResourceTests(TaskProject, unittest.TestCase):
             self.assertEqual(reserved_workstation_resources()['reserved_cores'], 0)
             self.assertEqual(store.task_usage()['used']['core_seconds'], 30)
             server.call_tool('set_workflow_phase', dict(args, layer='deliver'))
-            template = store.verify_spec_snapshot_integrity()['spec']['figures'][0]
+            template = store.verify_spec_snapshot_integrity()['spec']['figures'][0]['macro']
             def render(*args, **kwargs):
                 self.assertEqual(reserved_workstation_resources()['reserved_cores'], 1)
                 self.tick += 3

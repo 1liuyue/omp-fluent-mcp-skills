@@ -9,18 +9,10 @@ from ..project.manager import verify_live_project
 from ..store import RunStore, RunStoreError
 from ..verdicts import Verdict
 from .permissions import NON_EXECUTING_SCOPES, compute_required_actions, required_solve_actions
-from .qualification import evaluate_operations
+from ..jobs.supervision import resource_limits
 
 TASK_SCOPES = ("full", "mesh", "solve", "deliver", *NON_EXECUTING_SCOPES)
 
-
-def needs_solver_trial(store: RunStore, spec: dict, matrix: dict) -> bool:
-    """Compile against the same selected source and area bindings as a live preview."""
-    from .binding import compile_bound_plan
-
-    key = "regional_setup" if spec.get("execution") == "regional_setup" else "solve_spec"
-    plan = compile_bound_plan(store, spec, {key: True})
-    return evaluate_operations(plan, matrix, dimension=spec["source"]["dimension"]).trial
 
 
 def execution_actions(spec, scope, *, control=False):
@@ -28,7 +20,7 @@ def execution_actions(spec, scope, *, control=False):
     if scope in NON_EXECUTING_SCOPES:
         return []
     point = spec.get("study_point") or {}
-    initial_mesh = scope is None and "mesh" in spec and not point
+    initial_mesh = scope is None and "mesh_intent" in spec and not point
     scope = scope or "full"
     actions = ["deliver"] if control else compute_required_actions(spec, include_report=not initial_mesh)
     if point.get("parent_id") and "mesh" in actions:
@@ -54,9 +46,9 @@ def evaluate_admission(store: RunStore, operation: str | None, *, matrix) -> dic
     verify_live_project(store, anchor)
     spec = anchor["spec"]
     if (
-        spec.get("schema_version") not in (2, 3)
+        spec.get("schema_version") != 4
         or anchor["memory_project_slug"] not in (None, project.name)
-        or not (spec.get("mesh") or spec.get("solution") or spec.get("execution") == "regional_setup")
+        or not (spec.get("mesh_intent") or spec.get("execution"))
     ):
         raise RunStoreError("frozen_simulation_task_required")
     job = store.get_kv("solve_job")
@@ -66,9 +58,8 @@ def evaluate_admission(store: RunStore, operation: str | None, *, matrix) -> dic
     if store.has_unresolved_transactions() or (store.get_recovery_state() or {}).get("halted"):
         raise RunStoreError("unresolved_or_halted")
     store.require_task_not_stopped(anchor)
-    if spec["schema_version"] == 3:
+    if store.get_kv("regional_study"):
         from ..studies.regional_study import regional_execution_pin
-
         regional_execution_pin(store)
     control = bool(store.get_kv("study"))
     point = spec.get("study_point")
@@ -86,21 +77,21 @@ def evaluate_admission(store: RunStore, operation: str | None, *, matrix) -> dic
         validate_binding(store, point)
     actions = execution_actions(spec, scope if job else operation, control=control)
     mesh_tx = None
-    if not control and scope in ("solve", "deliver") and "mesh" in spec and not (point or {}).get("parent_id"):
+    if not control and scope in ("solve", "deliver") and "mesh_intent" in spec and not (point or {}).get("parent_id"):
         from ..meshing.binding import audit_mesh_receipt
 
         handoff = audit_mesh_receipt(store, spec)
         if handoff["verdict"] != Verdict.EVIDENCE_COMPLETE.value:
             raise RunStoreError("mesh_handoff_required:" + handoff["reason"])
         mesh_tx = handoff["tx_id"]
-    limits = spec["resource_limits"]
+    limits = resource_limits(spec)
     if not limits.get("max_wall_seconds") or not limits.get("min_free_disk_gb"):
         raise RunStoreError("missing_resource_limits")
     if scope != "deliver" and store.native_check_usage(task=True)["wall_seconds"] >= limits["max_wall_seconds"]:
         raise RunStoreError("wall_time_exhausted")
-    if "solve" in actions and "mesh" not in actions:
-        if needs_solver_trial(store, spec, matrix(spec["source"]["dimension"])) and "qualify" not in actions:
-            actions.append("qualify")
+    if "solve" in actions and "mesh" not in actions and "qualify" not in actions:
+        # A graph cannot inherit solver qualification from unversioned host receipts.
+        actions.append("qualify")
     return dict(snapshot_sha256=anchor["snapshot_file_sha256"], task_scope=scope, actions=actions, mesh_tx=mesh_tx)
 
 

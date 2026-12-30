@@ -11,7 +11,7 @@ import sys
 import time
 
 from omp_platform.jobs import BatchSubprocessRunner
-from omp_platform.jobs.supervision import check_budget, renewing, slot_requirements, workstation_slot
+from omp_platform.jobs.supervision import check_budget, renewing, resource_limits, slot_requirements, workstation_slot
 from omp_platform.post.assessment import assess_run
 from omp_platform.post.outcomes import project_result, wire_result
 from omp_platform.store import RunStore, RunStoreError, grant_allows
@@ -25,7 +25,7 @@ from .advancement import AdvanceBusy, advancing
 
 def _deliver(store, terminal, spec, call):
     """L5 cannot undo a commit. Keep reporting even if an image or evidence check failed."""
-    planned = spec.get('figures') or []
+    planned = [figure['macro'] for figure in spec.get('figures', [])]
     delivery = terminal['delivery'] = dict(status='incomplete', planned_figures=planned, rendered_figures=[])
     for template in planned:
         try:
@@ -135,12 +135,12 @@ def process_job(run_dir: Path, *, disk_reference=None, disk_preflight=None) -> d
                     raise RunStoreError('permission_denied')
                 check_budget(
                     run_dir,
-                    spec['resource_limits'],
+                    resource_limits(spec),
                     store.native_check_usage(task=True)['wall_seconds'],
                     admission=True,
                     cell_count=(spec.get('source') or {}).get('cell_count'),
                 )
-                limits = spec['resource_limits']
+                limits = resource_limits(spec)
                 cores = max(1, int(limits.get('max_cores', 1)))
                 operation = 'resume' if job.get('resume_tx') else 'retry' if job.get('generation') else 'solve'
                 remaining = limits['max_wall_seconds'] - store.native_check_usage(task=True)['wall_seconds']
@@ -219,7 +219,7 @@ def dispatch(root: Path) -> int:
                             or store.has_unresolved_transactions() or (store.get_recovery_state() or {}).get('halted')):
                         failed += 1
                         continue
-                    limits = (anchor.get('spec') or {}).get('resource_limits', {})
+                    limits = resource_limits(anchor.get('spec') or {})
                     store.require_task_not_stopped(anchor)
                     store.check_execution_start()
                     failed += int(BatchSubprocessRunner.run_worker(run, limits.get('max_wall_seconds', 86400) + 120) != 0)

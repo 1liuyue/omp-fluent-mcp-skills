@@ -107,7 +107,7 @@ def solve_control(plan, backend, guard, preview, journal=None) -> SolveControl:
         guard()
         params = stages[index].params
         next_stage += 1
-        if params.get('time_step_s') is not None:
+        if params.get('time_step_s') is not None and 'steps' not in params:
             step = 'transient'
         elif params.get('monitor'):
             step = 'configured'

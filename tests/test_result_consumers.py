@@ -211,10 +211,10 @@ class Consumers(unittest.TestCase):
 
     def test_technical_operation_has_no_claim_about_independent_validation(self):
         from omp_platform.post.outcomes import evaluate_command
-        data = dict(status='ok', results=[dict(readback_verified=True, operations=['load_mesh'], case_verdict='UNKNOWN')])
-        self.assertTrue(evaluate_command('profile qualify', None, data)['met'])
-        data['results'][0]['readback_verified'] = False
-        self.assertFalse(evaluate_command('profile qualify', None, data)['met'])
+        data = dict(status='ok', reloaded=True, finite_ok=True, case_verdict='UNKNOWN')
+        self.assertTrue(evaluate_command('reopen-check', None, data)['met'])
+        data['finite_ok'] = False
+        self.assertFalse(evaluate_command('reopen-check', None, data)['met'])
         for contract, fields in (
             ('solve submit', dict(job={'state': 'blocked'})), ('reopen-check', dict(reloaded=False)),
             ('mesh-check', dict(overall_verdict='FAIL')), ('research-report --verify', dict(verdict='FAIL', files=['x'])),

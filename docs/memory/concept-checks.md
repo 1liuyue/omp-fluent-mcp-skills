@@ -15,7 +15,7 @@
 | 粗糙度与加密是否冲突 | [粗糙壁](../../memory/concepts/wall-roughness.md) | [手册 §4.18.5](https://ansyshelp.ansys.com/public/Views/Secured/corp/v242/en/flu_th/x1-5720008.164.html)区分虚拟移壁与粗糙高度受限。先查近壁组合是否支持，再判断加密影响 |
 | 网格质量超过手册建议，为什么仍不能开算 | [质量指标与算例](../../memory/concepts/mesh-quality-standards.md) | [手册 §6.2.2](https://ansyshelp.ansys.com/public/Views/Secured/corp/v242/en/flu_ug/flu_ug_GridQuality.html)区分最小正交质量和特定网格偏斜度的通用建议。项目预设逐项比较未舍入值 |
 | 入口和出口的参数能否照抄 | [入口湍流与尺度](../../memory/concepts/turbulence-intensity.md)、[压力与回流](../../memory/concepts/pressure-boundaries.md) | [手册 §7.4](https://ansyshelp.ansys.com/public/Views/Secured/corp/v242/en/flu_ug/flu_ug_bcs_sec_bound_cond.html)与[实际字段映射](../../src/pyfluent_mcp_compat/backends/shared_physics.py)对照。区分百分数与比例、直径与长度尺度、总压与静压、流入与回流总温 |
-| 热流闭合，界面温度为什么不同 | [热接触](../../memory/concepts/thermal-wall-interface.md) | [区域收支](../../src/omp_platform/post/regional_balance.py)以流入各区域为正。用热阻和共同面积检查温跳，区别于相邻单元中心温差 |
+| 热流闭合，界面温度为什么不同 | [热接触](../../memory/concepts/thermal-wall-interface.md) | [区域收支](../../src/omp_platform/post/conservation.py)以流入各区域为正。用热阻和共同面积检查温跳，区别于相邻单元中心温差 |
 | 每步都收敛，波动为何消失 | [时间步与采样](../../memory/concepts/transient-time-step.md) | [手册 §36.13](https://ansyshelp.ansys.com/public/Views/Secured/corp/v242/en/flu_ug/flu_ug_sec_solve_calc_time.html)区分时间格式。分别检查步长误差、采样混叠和统计时长 |
 | 力相同，为什么阻力系数不同 | [参考值与二维深度](../../memory/concepts/force-reference-values.md) | [手册 §41.13](https://ansyshelp.ansys.com/public/Views/Secured/corp/v242/en/flu_ug/flu_ug_ReferenceValues.html)与[测量契约](../../src/omp_platform/tx/measurements.py)对照。先核对受力方向和展长，再核对分母 |
 

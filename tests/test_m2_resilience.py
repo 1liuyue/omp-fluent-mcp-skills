@@ -125,6 +125,8 @@ class Controls(unittest.TestCase):
                          relative_tol=.01,max_sample_age_s=1,recovery=[],observables={'q':obs})
             settings=dict(roles={'discharge':'east'},material={},physics={},tolerances={'mass_balance_rel_tol':.001},
                           conditions={'west':{'kind':'velocity-inlet'},'east':{'kind':'pressure-outlet'}})
+            settings['graph'] = dict(expanded_boundaries={z: dict(b, zone=z) for z, b in settings['conditions'].items()},
+                                     physics=dict(thermal=dict(enabled=False), species=dict(components=[], reactions='off')))
             tracker=Convergence(monitor,settings)
             decisions=[]
             for x in [.2,.8,.2,.8,.8,.8,.8]:

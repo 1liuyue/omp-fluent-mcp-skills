@@ -11,7 +11,7 @@ import psutil
 from omp_platform.jobs.convergence import Convergence
 from omp_platform.jobs.supervision import SolveGuard, check_budget, workstation_slot
 from omp_platform.store import RunStore, RunStoreError
-from omp_platform.tx.simulation_spec import Monitor, Solution
+from omp_platform.tx.spec_fields import Monitor, Solution
 from omp_platform.tx.monitoring import _adjust
 from pyfluent_mcp_compat.backends.fake_fluent import FakeFluentBackend
 from pyfluent_mcp_compat.server import OmpMcpServer
@@ -216,7 +216,7 @@ class TestControl(unittest.TestCase):
         guard.tx_id = tx['tx_id']
         server = FakeFluentBackend(initial_state={'urf_pressure':.3,'urf_momentum':.7})
         server.connect()
-        policy = spec['solution']['stages'][0]['monitor']
+        policy = spec['execution']['stages'][0]['monitor']
         ref = _adjust(server, guard, .05, policy, stage_index=0)
         self.assertEqual(server.read_state(),{'urf_pressure':.25,'urf_momentum':.7})
         self.assertTrue(server.rollback(ref, check=lambda: guard.check_owner())['verified'])
@@ -291,7 +291,10 @@ class TestWindows(unittest.TestCase):
         self.policy = Monitor(batch_iterations=5,window=2,consecutive=2,absolute_tol_kg_s=1e-8,
                               relative_tol=.001,residual_limits={'r':.01},max_sample_age_s=1,
                               recovery=[{'urf_pressure':.2}]).model_dump()
-        self.controller = Convergence(self.policy,{'conditions':{'up':{'kind':'velocity-inlet'},
+        self.controller = Convergence(self.policy,{'graph':dict(
+            expanded_boundaries={'up': dict(kind='velocity-inlet', zone='up'), 'out': dict(kind='pressure-outlet', zone='out')},
+            physics=dict(thermal=dict(enabled=False), species=dict(components=[], reactions='off'))),
+            'conditions':{'up':{'kind':'velocity-inlet'},
             'out':{'kind':'pressure-outlet'}},'material':{},'physics':{},'tolerances':{'mass_balance_rel_tol':.01}})
 
     def sample(self,x=1.,r=.001,age=.1):
@@ -309,7 +312,7 @@ class TestWindows(unittest.TestCase):
         self.assertNotIn('converged',[self.sample(x) for x in [1.,2.]*6])
 
     def test_looser_monitor_cannot_override_solver(self):
-        self.controller = Convergence(self.policy,{'conditions':self.controller.spec['boundaries'],
+        self.controller = Convergence(self.policy,{'graph':self.controller.spec, 'conditions':self.controller.spec['expanded_boundaries'],
             'material':{},'physics':{},'tolerances':self.controller.tolerances, 'residual_criteria':{'r':1e-10}})
         self.assertNotIn('converged',[self.sample(r=1e-8) for _ in range(6)])
 

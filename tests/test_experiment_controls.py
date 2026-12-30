@@ -5,14 +5,14 @@ from omp_platform.studies.counterfactuals import Pair, check_factor, priorities
 from omp_platform.jobs.endurance import Endurance, summarize
 from omp_platform.post.study_metrics import native_window, objective_window
 from omp_platform.tx.monitoring import checkpoint_reason
-from pyfluent_mcp_compat.backends.steady import check_controls
+from pyfluent_mcp_compat.backends.monitored import check_controls
 
 
 class DualRate(unittest.TestCase):
     def test_unstable_native_signal_vetoes_candidate_but_not_safety_checkpoints(self):
         point = dict(iteration_window=3,objectives=dict(rate=dict(metric='mass_flow', role='sink',
                     weighting='mass',iteration_abs_tol=.01)))
-        spec = dict(study_point=point,bindings={'sink':{'zone':'renamed'}})
+        spec = dict(study_point=point, expanded_boundaries={'sink':{'zone':'renamed'}})
         rows = [dict(fluxes={'renamed':dict(mass_flow_kg_s=x)}, decision='continue',
                      last=dict(iter=i),batch_elapsed_s=1.) for i,x in enumerate((-.8,-1.,-1.))]
         row = rows[-1]
@@ -73,10 +73,11 @@ class ExperimentTests(unittest.TestCase):
 
     def test_shift_requires_same_physics_volume_and_direction(self):
         def fixture(length):
-            spec = dict(physics={'energy':False},fluid={},regions={},operating_point={},solution={},tolerances={},
-                        boundaries={'exit':dict(kind='pressure-outlet')},bindings={'exit':dict(zone='z')},
-                        source=dict(kind='step',sha256=str(length)),study_point=dict(objectives={}),
-                        mesh=dict(method='mesher',tolerance=.01,refinements=[]))
+            spec = dict(physics={'thermal': {'enabled': False}}, materials={}, topology={}, characteristic_length={},
+                        execution={}, acceptance={}, observations={}, sources={},
+                        expanded_boundaries={'exit':dict(kind='pressure-outlet', zone='z')},
+                        source=dict(kind='cad',sha256=str(length)),study_point=dict(objectives={}),
+                        mesh_intent=dict(recipe=dict(method='mesher',tolerance=.01,refinements=[])))
             row = dict(resources=dict(signature={}),discretization={},volume_m3=length,controls_sha256='same')
             zone = dict(centroid_m=[0.,length,0.],mean_normal=[0.,1.,0.],area_m2=1.)
             return spec,row,dict(quality=dict(zones=dict(z=zone)))
@@ -86,7 +87,7 @@ class ExperimentTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError,'reloaded solver controls'):
             check_factor(self.cfg,*zip(a,b))
         b = fixture(3.)
-        b[0]['physics']['energy']=True
+        b[0]['physics']['thermal']['enabled']=True
         with self.assertRaisesRegex(ValueError,'confounded'):
             check_factor(self.cfg,*zip(a,b))
         b = fixture(3.)

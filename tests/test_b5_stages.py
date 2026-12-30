@@ -8,10 +8,12 @@ from omp_platform.jobs.supervision import SolveGuard
 from omp_platform.store import RunStore, RunStoreError
 from omp_platform.tx import compile_transaction_plan
 from omp_platform.tx.execution import solve_control
-from omp_platform.tx.udf import source_definition
-from pyfluent_mcp_compat.backends.regional import setup_case
-from pyfluent_mcp_compat.backends.regional_udf import compile_and_load, restart_solver
-from pyfluent_mcp_compat.backends.steady import apply_stage, configure_flow, run_stage, surface_fluxes
+from omp_platform.ir import compile_case_graph
+from pyfluent_mcp_compat.backends.regional_udf import restart_solver
+from pyfluent_mcp_compat.backends.shared_setup import configure_flow
+from pyfluent_mcp_compat.backends.monitored import surface_reports
+from pyfluent_mcp_compat.fluent242.adapter import iteration_transcript
+from tests.test_v5_ir_v4 import graph
 from omp_platform.tx.transient import run_transient
 from pyfluent_mcp_compat.backends.transient_runner import transient_io
 
@@ -50,7 +52,7 @@ class ReportChecks(unittest.TestCase):
             session = Mock()
             session.rp_vars.return_value = False
             with self.assertRaisesRegex(ValueError, 'missing_transient_flow_time'):
-                run_transient_stage(None, session, dict(time_step_s=.1, num_time_steps=1, max_iter_per_step=5),
+                run_transient_stage(None, session, dict(time_step_s=.1, steps=1, iterations=5),
                                     {'physics': {}}, 0, RecordingControl(), {}, [], run_dir=Path(tmp))
             session.settings.file.start_transcript.assert_not_called()
 
@@ -62,7 +64,7 @@ class ReportChecks(unittest.TestCase):
             for observed in (None, .01, float('nan')):
                 run.transient_controls.time_step_size.get_state.return_value = observed
                 with self.subTest(observed=observed), self.assertRaisesRegex(ValueError, 'time_step_size'):
-                    run_transient_stage(None, session, dict(time_step_s=.1, num_time_steps=1, max_iter_per_step=5),
+                    run_transient_stage(None, session, dict(time_step_s=.1, steps=1, iterations=5),
                                         {'physics': {}}, 0, RecordingControl(), {}, [], run_dir=Path(tmp))
                 run.dual_time_iterate.assert_not_called()
 
@@ -77,7 +79,8 @@ class ReportChecks(unittest.TestCase):
         reports.compute.return_value = [{'omp_surface_0': [2.]}, {'omp_surface_0': [-2.]}]
         settings = dict(physics={'energy': False}, material={}, conditions={'out': {'kind': 'pressure-outlet'}})
         with self.assertRaisesRegex(ValueError, 'duplicate'):
-            surface_fluxes(session, settings, guard=RecordingControl())
+            with surface_reports(session, settings, guard=RecordingControl()) as sample:
+                sample()
         reports.surface.__delitem__.assert_called_once_with('omp_surface_0')
 
 
@@ -91,10 +94,7 @@ class StageChecks(unittest.TestCase):
         self.store.init_run(decision='stage')
         grant = self.store.get_active_grant()
         self.guard = SolveGuard(self.store, None, grant, {}, RecordingControl.tx_id)
-        from tests.test_planar_sources import inputs, normalized
-        raw, cfg, _ = inputs('quad')
-        self.spec = normalized(raw)
-        self.recipe = cfg['sources']
+        self.spec = compile_case_graph(dict(graph(), execution={"stages": [{"iterations": 2}]}))["spec"]
         self.bind()
 
     def bind(self):
@@ -106,21 +106,28 @@ class StageChecks(unittest.TestCase):
         self.store.revoke_active_grant(reason='stop before next mutation')
 
     def test_existing_udf_without_verified_rollback_remains_untouched(self):
-        # Only compiler discovery is external. The real template, hashes and rollback ledger are checked.
-        with patch('omp_platform.tx.udf.compiler_probe', return_value=dict(status='ok', dependencies={'cc': 'b' * 64})):
-            self.spec['udf'], content = source_definition(self.spec, self.recipe)
-            self.bind()
-            source = self.project / self.spec['udf']['rel_path']
-            source.parent.mkdir(parents=True)
-            source.write_bytes(content)
-            staged = self.run / '_fluent_cwd' / 'omp_sources.c'
-            staged.parent.mkdir()
-            staged.write_bytes(content)
-            session = Mock()
-            with self.assertRaisesRegex(ValueError, 'udf_library_already_exists'):
-                compile_and_load(session, self.run, self.plan.spec_ir.extras, self.control)
-            self.assertEqual(staged.read_bytes(), content)
-            session.tui.define.user_defined.use_built_in_compiler.assert_not_called()
+        from tests.test_v5_adapter_and_conservation import Transactions
+        from omp_platform.tx.binding import BindingError
+        from pyfluent_mcp_compat.fluent242 import Fluent242Adapter
+        import hashlib
+
+        fixture = Transactions()
+        self.addCleanup(fixture.doCleanups)
+        raw = graph()
+        content = b"/* pre-existing source */"
+        raw["udf_extensions"] = [dict(rel_path="inputs/udf/laws.c", sha256=hashlib.sha256(content).hexdigest(),
+                                      hooks=dict(rho="DEFINE_PROPERTY"))]
+        raw["materials"]["gas"]["properties"]["density"] = dict(kind="udf", hook="rho")
+        fixture.prepare(raw)
+        staged = fixture.store.run_dir / "_fluent_cwd" / "omp_sources.c"
+        staged.parent.mkdir(exist_ok=True)
+        staged.write_bytes(content)
+        with patch.object(fixture.backend, "load_graph") as load:
+            with self.assertRaisesRegex(BindingError, "unsupported_or_unconfirmed_graph"):
+                Fluent242Adapter(fixture.backend, fixture.store).transaction({"solve_spec": True})
+            load.assert_not_called()
+        self.assertEqual(staged.read_bytes(), content)
+        self.assertEqual(fixture.store.list_transactions(), [])
 
     def test_restart_requires_a_new_healthy_session_on_bound_build(self):
         old, new = Mock(), Mock()
@@ -138,16 +145,15 @@ class StageChecks(unittest.TestCase):
         self.assertIs(restart_solver(backend, self.plan, self.control), new)
 
     def test_regional_revocation_during_zone_check_blocks_first_export(self):
-        from omp_platform.tx.simulation_spec import normalize_project
-        from tests.test_regional_spec import conduction, executable
-        spec, _ = normalize_project(executable(conduction()))
-        plan = compile_transaction_plan(spec, {'regional_setup': True}, registered_source='grid.msh')
+        from pyfluent_mcp_compat.backends.shared_setup import _verify_cells
         session = Mock()
         cells = session.settings.setup.cell_zone_conditions
         cells.fluid.get_object_names.return_value = []
         cells.solid.get_object_names.side_effect = lambda: self.revoke() or ['cell-1']
         with self.assertRaisesRegex(RunStoreError, 'permission_denied'):
-            setup_case(session, plan, self.run, self.control, {})
+            _verify_cells(session.settings.setup, {"cells": {"cell-1": {"kind": "solid"}}})
+            self.control()
+            session.settings.file.write_case(file_name=str(self.run / "case.cas.h5"))
         session.settings.file.write_case.assert_not_called()
 
     def test_revocation_while_closing_blocks_relaunch(self):
@@ -189,7 +195,9 @@ class StageChecks(unittest.TestCase):
         schemes.get_state.return_value = {'mom': 'first-order-upwind'}
         params = dict(equations={'flow': True}, discretization={'mom': 'second-order-upwind'})
         with self.assertRaisesRegex(RunStoreError, 'permission_denied'):
-            apply_stage(session, params, guard=self.control)
+            from pyfluent_mcp_compat.backends.shared_boundaries import setting_node
+            setting_node(eq, params["equations"], self.control, "equations")
+            setting_node(schemes, params["discretization"], self.control, "discretization")
         eq.set_state.assert_called_once_with({'flow': True})
         schemes.set_state.assert_not_called()
 
@@ -206,7 +214,9 @@ class StageChecks(unittest.TestCase):
 
             session.settings.file.start_transcript.side_effect = expire
             with self.assertRaisesRegex(RunStoreError, 'lost_worker_lease'):
-                run_stage(session, {'iterations': 2}, self.run / 'steady.trn', guard=self.control)
+                with iteration_transcript(session, self.run / "steady.trn", guard=self.control):
+                    self.control()
+                    session.settings.solution.run_calculation.iterate(iter_count=2)
         session.settings.file.start_transcript.assert_called_once()
         session.settings.solution.run_calculation.iterate.assert_not_called()
         session.settings.file.stop_transcript.assert_not_called()
@@ -219,7 +229,7 @@ class StageChecks(unittest.TestCase):
         dt.set_state.side_effect = self.revoke
         dt.get_state.return_value = .1
         with self.assertRaisesRegex(RunStoreError, 'permission_denied'):
-            run_transient_stage(None, session, dict(time_step_s=.1, num_time_steps=1, max_iter_per_step=5),
+            run_transient_stage(None, session, dict(time_step_s=.1, steps=1, iterations=5),
                                 {'physics': {}}, 0, self.control, {}, [], run_dir=self.run)
         run.dual_time_iterate.assert_not_called()
         session.settings.file.stop_transcript.assert_called_once()

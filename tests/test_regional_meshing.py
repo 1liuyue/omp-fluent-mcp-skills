@@ -47,15 +47,17 @@ def assembly(root, *, offset=0., curved=False, two_ports=False):
     task = root/'request.txt'
     task.write_text('independent thermal assembly')
     register_input_file(project, task, category='prompts')
-    raw = dict(schema_version=3, execution='regional_solve', confirmed=True, origin='Cartesian or curved layer test',
-               source=dict(kind='step', rel_path=entry['rel_path'], sha256=entry['sha256'], dimension=3, coord_unit='mm'),
-               physics=dict(time_mode='steady', solver='conduction', energy=True),
-               materials={'metal':dict(name='material', kind='solid', thermal_conductivity_w_m_k=17.)},
-               regions={}, interfaces={}, boundaries={}, metrics={},
-               solution=dict(initialization='standard', stages=[dict(iterations=200)]),
-               acceptance=dict(energy_balance_abs_tol_w=.01), resources=dict(max_cores=1, max_ram_gb=1.,
-                   max_wall_seconds=60, min_free_disk_gb=.01),
-               characteristic_length=dict(value=10., unit='mm', origin='CAD', confirmed=True))
+    from tests.test_v5_ir_v4 import graph
+    raw = graph()
+    raw.update(project_slug=project.name, source=dict(kind="cad", rel_path=entry["rel_path"],
+               sha256=entry["sha256"], dimension=3, coord_unit="mm"),
+               physics=dict(flow=dict(time_mode="steady", solver="none", compressible=False, operating_pressure_pa=101325.), thermal=dict(enabled=True), turbulence="laminar"),
+               materials=dict(metal=dict(kind="solid", properties=dict(conductivity=dict(kind="constant", value=17.)))),
+               topology=dict(regions={}, interfaces={}), boundaries={}, observations={},
+               execution=dict(initialization="standard", stages=[dict(iterations=200)]),
+               acceptance=dict(conservation_tolerances=dict(energy=.01)),
+               resources=dict(cores=1, memory_gb=1., wall_time_s=60, min_free_disk_gb=.01),
+               characteristic_length=dict(value=10., unit="mm"))
     recipe = dict(max_size_m=.002, max_cells=30000, tolerance=.04, min_sicn=.001,
                   volumes={}, selectors={}, remaining_walls={})
     if curved:
@@ -64,35 +66,37 @@ def assembly(root, *, offset=0., curved=False, two_ports=False):
         centers = {'base':[.005,.002625,.004], 'cover':[.005,.008,.004]}
     else:
         centers = {'air':[.005,.002,.004], 'foil':[.005,.006,.004], 'liquid':[.005,.010,.004]}
-        raw['physics'].update(solver='pressure-based', turbulence='laminar', operating_pressure_pa=101325.)
-        raw['solution']['initialization'] = 'hybrid'
-        raw['acceptance']['mass_balance_rel_tol'] = .001
+        raw['physics']['flow'].update(solver='pressure-based', operating_pressure_pa=101325.)
+        raw['execution']['initialization'] = 'hybrid'
+        raw['acceptance']['relative_tolerances'] = dict(mass=.001)
     for role, center in centers.items():
         recipe['volumes'][role] = dict(centroid_m=center)
         fluid = role in ('air','liquid')
-        raw['regions'][role] = dict(kind='fluid' if fluid else 'solid', material=role if fluid else 'metal', zone='cells-'+role)
+        raw['topology']['regions'][role] = dict(kind='fluid' if fluid else 'solid', material=role if fluid else 'metal', zone='cells-'+role)
         wall = role+'-shell'
-        raw['boundaries'][wall] = dict(kind='wall', zone=wall, region=role, temperature_k=310. if role==next(iter(centers)) else 290.)
+        raw['boundaries'][wall] = dict(kind='wall', zone=wall, region=role, values=dict(temperature_k=310. if role==next(iter(centers)) else 290.))
         recipe['remaining_walls'][role] = wall
         if fluid:
-            raw['materials'][role] = dict(kind='fluid', name=role+'-phase', density_kg_m3=1., viscosity_pa_s=.001,
-                                           thermal_conductivity_w_m_k=.1, specific_heat_j_kg_k=900.)
+            raw['materials'][role] = dict(kind='fluid', properties={key: dict(kind='constant', value=v)
+                for key,v in dict(density_kg_m3=1., viscosity_pa_s=.001,
+                                  thermal_conductivity_w_m_k=.1, specific_heat_j_kg_k=900.).items()})
             for side, normal in [('in',-1), ('out',1)]:
                 label = role+'-'+side
-                port = dict(kind='velocity-inlet', velocity_m_s=.1) if normal<0 else dict(
-                    kind='pressure-outlet', gauge_pressure=dict(value=0.,unit='Pa',origin='test', confirmed=True))
-                raw['boundaries'][label] = dict(region=role, zone=label, temperature_k=300., **port)
+                port = dict(kind='velocity-inlet', direction='normal-scalar',
+                            values=dict(velocity_m_s=.1, temperature_k=300.)) if normal<0 else dict(
+                            kind='pressure-outlet', values=dict(gauge_pressure_pa=0., temperature_k=300.))
+                raw['boundaries'][label] = dict(region=role, zone=label, **port)
                 recipe['selectors'][label] = [dict(normal=[normal,0,0])]
     names = list(centers)
     for i, (a,b) in enumerate(zip(names,names[1:])):
-        raw['interfaces'][f'junction{i}'] = dict(kind='thermal-contact', connection='nonconformal', region_a=a,
-            region_b=b, zone=f'wall{i}a', shadow_zone=f'wall{i}b', contact_resistance_m2_k_w=.0001)
+        raw['topology']['interfaces'][f'junction{i}'] = dict(kind='thermal-contact', conformal=False,
+            regions=[a,b], zones=[f'wall{i}a', f'wall{i}b'], contact_resistance_m2_k_w=.0001)
     if two_ports:
-        raw['interfaces']['junction1'] = dict(raw['interfaces']['junction0'], zone='wall1a', shadow_zone='wall1b',
-                                               contact_resistance_m2_k_w=.002)
+        raw['topology']['interfaces']['junction1'] = dict(raw['topology']['interfaces']['junction0'],
+            zones=['wall1a','wall1b'], contact_resistance_m2_k_w=.002)
         recipe['interface_selectors'] = {f'junction{i}':[dict(centroid_m=[x,.006,.004])] for i,x in enumerate((.0015,.0085))}
-    raw['metrics']['heat'] = dict(scope='interface', role='junction0', field='heat_rate_w', reduction='integral',
-                                  absolute_tol=1.e-5, relative_tol=.001)
+    raw['observations']['heat'] = dict(target=dict(kind='interface',role='junction0'),
+        field=dict(kind='standard',name='heat-transfer-rate'), reduction='integral', monitor_tol=1.e-5)
     (project/'project.json').write_text(json.dumps(raw))
     config = root/'recipe.json'
     config.write_text(json.dumps(recipe))
@@ -191,8 +195,9 @@ class RegionalMeshing(unittest.TestCase):
         self.assertFalse(store.has_activated_grant())
         spec = store.verify_spec_snapshot_integrity()['spec']
         plan = compile_transaction_plan(spec,{'solve_spec':True},registered_source=str(child/result['mesh']['rel_path']))
-        self.assertEqual(plan.ops[0].params['mesh_profile'],'cht-solid-fluid')
-        self.assertEqual(plan.ops[1].params['faces']['air-in']['owner'],'cells-air')
+        self.assertEqual(plan.ops[0].params['sha256'], result['mesh']['sha256'])
+        owner = plan.spec_ir.extras['expanded_boundaries']['air-in']['region']
+        self.assertEqual(plan.spec_ir.extras['topology']['regions'][owner]['zone'], 'cells-air')
         with self.assertRaisesRegex(ValueError,'already exists'):
             prepare_regional_mesh(project,recipe_path=cfg,child='candidate')
 

@@ -32,6 +32,7 @@ class BoundProduction(TaskProject, unittest.TestCase):
         step.write_text('ISO-10303-21;\n#1=SI_UNIT(.MILLI.,.METRE.);\nEND-ISO-10303-21;\n')
         entry = register_input_file(project, step, category='geometry')
         spec = source_case({k: entry[k] for k in ('rel_path', 'sha256')})
+        spec['project_slug'] = project.name
         (project / 'project.json').write_text(json.dumps(spec))
         return project, step, spec
 
@@ -47,7 +48,7 @@ class BoundProduction(TaskProject, unittest.TestCase):
         control = RunStore(create(project, design)['control'])
         point = load(control)['points']['coarse']
         child = materialize(control, point)
-        with (patch('omp_platform.meshing.binding.inspect_fluid', return_value=_features(step, spec['mesh'])) as inspect,
+        with (patch('omp_platform.meshing.binding.inspect_fluid', return_value=_features(step, spec['mesh_intent']['recipe'])) as inspect,
               patch('shutil.which', return_value=sys.executable)):
             # Stop at the SDK boundary after observing real admission, preview and Saga creation.
             calls = []
@@ -76,7 +77,7 @@ class BoundProduction(TaskProject, unittest.TestCase):
             unavailable = self.cli('mesh-build', store.run_dir, expected=2)
         self.assertEqual(before, ledger())
         self.assertIn('cad_preparation_required', str(unavailable))
-        with patch('omp_platform.meshing.binding.inspect_fluid', return_value=_features(step, spec['mesh'])) as inspect, \
+        with patch('omp_platform.meshing.binding.inspect_fluid', return_value=_features(step, spec['mesh_intent']['recipe'])) as inspect, \
                 patch('omp_fluent_mcp.cli_handlers.shutil.which', return_value=sys.executable):
             self.cli('mesh-build', store.run_dir, '--prepare-cad')
             prepared = ledger()
@@ -164,19 +165,16 @@ class BoundProduction(TaskProject, unittest.TestCase):
         from types import SimpleNamespace
         from tests.test_b5_backend import SolverSDK
         from tests.test_execution_closure import LocalEndpoint
-        from tests.test_m0_capability_and_spec import _v2_spec
+        from tests._demo_fixtures import sdk_flow_spec
         from pyfluent_mcp_compat.backends import PyFluentBackend
 
         project = Path(init_project(self.root, 'bound')['project_dir'])
         mesh = self.root / 'cells.msh.h5'
         mesh.write_bytes(b'isolated SDK mesh')
         entry = register_input_file(project, mesh, category='geometry')
-        raw = _v2_spec(solution=dict(initialization='hybrid', stages=[dict(iterations=1, monitor=None)]),
-                       resources=dict(max_cores=1, max_ram_gb=1., max_wall_seconds=300, min_free_disk_gb=.01))
-        raw['source'].update(sha256=entry['sha256'], rel_path=entry['rel_path'])
-        raw['physics']['operating_pressure_pa'] = 101325.
-        raw['boundaries']['outlet'] = dict(kind='pressure-outlet', zone='outlet',
-                                           gauge_pressure=dict(value=0., unit='Pa', origin='fixture', confirmed=True))
+        raw = sdk_flow_spec()
+        raw["project_slug"] = project.name
+        raw["source"].update(sha256=entry["sha256"], rel_path=entry["rel_path"])
         (project / 'project.json').write_text(json.dumps(raw))
         store = self.freeze(project)
         sdk, endpoint = SolverSDK(), LocalEndpoint()
@@ -187,8 +185,10 @@ class BoundProduction(TaskProject, unittest.TestCase):
         sdk.wait_process_finished, sdk.exit = endpoint.wait_process_finished, endpoint.exit
 
         def launch(**kwargs):
-            sdk.connection_properties = endpoint.launch(**kwargs).connection_properties
-            return sdk
+            session = sdk if not endpoint.calls else sdk.cold_session()
+            session.connection_properties = endpoint.launch(**kwargs).connection_properties
+            session.wait_process_finished, session.exit = endpoint.wait_process_finished, endpoint.exit
+            return session
 
         self.backend = PyFluentBackend(launcher=launch)
         self.enterContext(patch('pyfluent_mcp_compat.server.create_backend', return_value=self.backend))
@@ -212,6 +212,22 @@ class BoundProduction(TaskProject, unittest.TestCase):
         tx, = store.list_transactions()
         self.assertEqual(tx['outcome'], 'rollback_unverified')
         self.assertFalse(store.list_artifacts())
+    def test_cold_restart_cannot_borrow_another_transaction(self):
+        from omp_fluent_mcp.worker import process_job
+        from omp_platform.store._external import cold_reload_scope
+
+        store, sdk, endpoint = self.live_sdk()
+        self.cli('solve', 'submit', store.run_dir)
+        with patch("omp_platform.store._external.cold_reload_scope",
+                   side_effect=lambda tx: cold_reload_scope(tx + "-unrelated")) as scope:
+            result = process_job(store.run_dir)
+        scope.assert_called_once()
+        self.assertIn('save', sdk.writes)
+        self.assertEqual(endpoint.calls, 1)
+        self.assertNotEqual(result['state'], 'completed')
+        tx, = store.list_transactions()
+        self.assertNotEqual(tx['outcome'], 'committed')
+
     def test_worker_replays_actual_sdk_into_terminal_b4_group_once(self):
         from omp_fluent_mcp.worker import process_job
         from omp_platform.store import RunStoreError
@@ -226,19 +242,19 @@ class BoundProduction(TaskProject, unittest.TestCase):
         self.assertEqual(tx['outcome'], 'committed')
         receipt, evidence = verified_solution(reopened, verify_fields=True)
         self.assertEqual(receipt['publication_origin']['tx_id'], evidence['tx_id'])
-        self.assertEqual(receipt['methods']['settings_audit'][-1]['observed_setup']['density_kg_m3'], 1.20000001)
-        self.assertEqual(receipt['fluxes']['inlet']['mass_flow_kg_s'], 2.42)
+        self.assertEqual(receipt['reload_receipt']['tier1_readback']['setup.materials.fluid.["air"].density.value'], 1.2)
+        self.assertEqual(receipt['fluxes']['mass']['fluxes']['inlet'], 2.42)
         self.assertEqual(len(json.loads(tx['readback_json'])['final_artifacts']), 3)
         with self.assertRaisesRegex(RunStoreError, 'No queued solve'):
             process_job(store.run_dir)
         self.assertEqual(sdk.writes.count(('iterate', 1)), 1)
-        self.assertEqual(endpoint.calls, 1)
+        self.assertEqual(endpoint.calls, 2)
         self.assertEqual(endpoint.proc.returncode, 0)
         self.assertFalse(store.external_holds())
         # Same files, mutated readback demand: a v2 final cannot replay against this plan.
         with reopened._connect(write=True) as db:
             req = json.loads(tx['request_json'])
-            del req['expected_readback']['solution_available']
+            del req['expected_readback']['final_verified']
             db.execute('UPDATE transactions SET request_json=?', (json.dumps(req),))
         with self.assertRaisesRegex(ValueError, 'publication_binding_invalid'):
             verified_solution(reopened, verify_fields=True)
@@ -314,7 +330,7 @@ class BoundProduction(TaskProject, unittest.TestCase):
         self.assertEqual(tx['outcome'], 'committed')
         self.assertEqual(verified_solution(store, verify_fields=True)[1]['tx_id'], tx['tx_id'])
         self.assertEqual(sdk.writes.count(('iterate', 1)), 1)
-        self.assertEqual(endpoint.calls, 1)
+        self.assertEqual(endpoint.calls, 2)
         self.assertFalse(store.external_holds())
 
     def test_replaced_plan_cannot_drop_initialization_or_required_readback(self):

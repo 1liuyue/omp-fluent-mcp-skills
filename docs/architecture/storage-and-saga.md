@@ -5,7 +5,7 @@
 - 路径：`<run-dir>/.evidence/state.db`。
 - 本地 NTFS/ext4 启用 `journal_mode=WAL`、`synchronous=FULL`、`busy_timeout=5000`、`BEGIN IMMEDIATE`，每次操作后及时关闭连接句柄；归档前执行 `PRAGMA wal_checkpoint(TRUNCATE)`。
 - 若检测到 OneDrive/Dropbox 等同步盘目录，发出告警并允许降级为 `journal_mode=DELETE`；UNC 路径一律拒绝。
-- 内置 `PRAGMA user_version` 迁移表与 `projection_dirty` 标志。
+- SQLite `SCHEMA_USER_VERSION = 4`。主表记录 `ir_schema_version`、`mutation_tier` 和 `host_fingerprint`，通过 `projection_dirty` 跟踪投影刷新。
 
 ### 项目运行与独立运行
 
@@ -13,7 +13,7 @@
 
 ### 一个任务跨多个 Run
 
-- 初次冻结 v2/v3 时，平台生成任务标识。成员的 `task_lineage` 在自己的 `run_kv`，摘要锚定在 `init_run`。子成员核对父身份摘要和根 Run 的成员登记。研究点从控制 Run 派生，借用终解的物理父点另验。续算、重划网格与 Workflow 重启关联原 Run，不继承 Grant。`physical_sha256` 描述物理问题，输入绑定和快照摘要约束源与规格，预览摘要约束计划，都不是用户指令。
+- 初次冻结 v4 时，平台生成任务标识。成员的 `task_lineage` 在自己的 `run_kv`，摘要锚定在 `init_run`。子成员核对父身份摘要和根 Run 的成员登记。研究点从控制 Run 派生，借用终解的物理父点另验。续算、重划网格与 Workflow 重启关联原 Run，不继承 Grant。`physical_sha256` 描述物理问题，输入绑定和快照摘要约束源与规格，预览摘要约束计划，都不是用户指令。
 - 无显式父关系的重冻在本项目按物理问题和源文件内容摘要寻找兼容谱系，不因改名或换 Worker 重置停止及用量。冲突、父账不可读、来源歧义不得当作新任务。历史无谱系时保留原证据，按旧身份保守核对；缺少可归属用量记 `legacy_unattributed` 或 `unproven`，不补造指令和消耗。
 - 独立重复研究可通过 `init-run --project-dir ... --run-id ... --independent-source <file>` 提供包含非空 `nonce` 的来源文件，仅保存与绝对项目路径、规格摘要和 Run ID 绑定的来源指纹，避免误混入既有任务谱系。
 - 身份、停止围栏（`stop-task`）、显式只读锁定（`lock-readonly`）和预算事件用 `phase=execution`，不混入 `phase=solve` 的 Job 计时流。提交、认领、连接、事务开始与发布、分段边界均复核当前停机、只读锁、冻结快照与预算约束。
@@ -74,7 +74,7 @@ Python 退出释放文件锁，不等于释放容量。槽位元数据为同机�
 - `execution` 以 Job 和终态事务的身份、预览及终态引用为准；没有 Job 时按受控直接事务解释。Worker 在提交后尚未登记完成即退出，须先核对租约与事务，评价本身不认领、不重算。
 - `transaction_integrity` 沿用 `transaction_outcome`。补偿回滚、人工标记中止、人工确认和提交不是同一事实。历史 `committed` 不保证当前终解文件完整。
 - `numerical` 与 `evidence` 按主张分别判断。每项检查说明适用性、证据、要求、原因码。缺失与相互矛盾分开记录；可核实的反例不会被其他缺证项抵消。旧 `UNKNOWN`、策略版本、停止原因与历史能量单位显示不改写。
-- `basis.numerical` 绑定实际求解依据；`report_content` 增加计划图件依据；`delivery` 再绑定报告；`signoff` 绑定评价范围及适用证据。v3 求解报告的产物清单、Gate、Memory 是签发时快照；登记报告本身、重建投影、追加无关记忆或诊断不构成新求解。图件变化影响引用它的报告和交付，报告变动影响交付和适用签核，不否认历史求解。旧 v2 和更早的回执沿用原摘要与显示策略，不批量迁移。
+- `basis.numerical` 绑定实际求解依据；`report_content` 增加计划图件依据；`delivery` 再绑定报告；`signoff` 绑定评价范围及适用证据。v4 求解报告的产物清单、Gate、Memory 是签发时快照；登记报告本身、重建投影、追加无关记忆或诊断不构成新求解。图件变化影响引用它的报告和交付，报告变动影响交付和适用签核，不否认历史求解。旧 v4 和更早的回执沿用原摘要与显示策略，不批量迁移。
 - Worker 先确认求解完成，再生成所需图件与报告，最后复核并推进机械 Gate。`phase=deliver` 的 `delivery_attempt` 只记录尝试，既不混入 `phase=solve` 计时，也不代替当前交付核验。监控和瞬态监控任务没有 `figures` 时仍需报告。
 - 默认 Gate 仍是 `environment`、`inputs`、`solve_integrity`、`delivery`。环境和输入检查执行绑定及冻结输入，求解完整性按适用的网格、终解、守恒与监控证据判断；交付单独看必需成果。`mesh_quality` 是检查项，不是新 Gate。`gates` 表保留历史，`assessment.gates` 才是当次机械复核。机械更新不覆盖具名决定。
 - `study run` 按选中点的执行和交付承诺返回；`study report` 可以成功返回不合格点。比较资格、网格目标和选择状态独立于 `completed`。`workflow` 的 `reviewed` / `verified` 只说明指定复核操作完成；显式要求的数值或实验条件另判。评价附在响应，不能写入已固定摘要的回放包。
@@ -85,7 +85,7 @@ Fluent gRPC 位于 SQLite 事务边界之外，**不存在跨进程 ACID**。写
 
 `dry_run → preview_sha256 → Permission Grant 校验 → state.db 写 pending → checkpoint → apply → readback → verify → state.db 提交 committed`
 
-**编译和执行边界**。v2 顺序操作与 v3 区域操作都经 `compile_transaction_plan` 生成。运行绑定先解析实际输入（包括正式选网、研究点暖启动和区域映射），再绑定主机、资格、核数与适用的网格尺寸依据。阻断的预检没有可执行操作。`tx.qualification` 按操作而不是按整个 Profile 判断；受控试算不是实测，未实测的单变量恢复不能借用试算权限。
+**编译和执行边界**。规范输入为 CaseGraph IR v4（`schema_version = 4`）。`compile_case_graph` 冻结拓扑、观测顺序、守恒子句和变更层级。Fluent242Adapter 复核快照、输入、主机与执行预算，使用 Saga 执行。
 
 **预览与执行**。`context.preview_version=2` 绑定冻结摘要、归一化请求、实际操作顺序、必检回读、面积与适用的运行依据；心跳和采样时刻不入摘要。提交、Worker 启动和事务提交重新确认绑定。每次变更前复核执行权；进度、暂停、恢复预算、补偿和正式发布由平台负责。适配器实施 SDK 调用并交回实际观察；设置目标不是读取结果。SQL 提交应答丢失先按原事务查询，不凭连接异常重算。
 
@@ -93,16 +93,16 @@ Fluent gRPC 位于 SQLite 事务边界之外，**不存在跨进程 ACID**。写
 
 `mesh_audit` 与 `recovery_diagnose` 只读。以下独占 Patch 均按正常事务预览、授权、提交，不能与其他修改合并：
 
-- `mesh` 层 `{"build_mesh":true}`，由冻结的 v2 `mesh` 决定路线和物理角色，禁止另传面积。独立会话，需 `mesh`、`qualify`；只有质量、回读及文件摘要通过才可用 `solve_spec` 冷启动。
+- `mesh_intent` 是声明。不得以编译成功代替网格执行与质量回读。
 
 - `mesh` 层 `{"register_boundary_areas":true}`，另传 `boundary_areas`（m²）。写入与事务回执一起提交；切换求解器也需 `mesh` 授权。
 - `solve` 层可单独预览 `{"initialize":"hybrid"}`、`{"initialize":"standard"}` 或 `{"save_reload":true}`。初始化须符合冻结规格，续算禁止重新初始化。`solve_control` 的 `initialize`、`hybrid_initialize`、`standard_initialize` 和 `save_reload` 只返回预览。将返回的 `patch`、`preview_sha256` 连同同一 `run_dir` 和新的 `idempotency_key` 提交给 `cfd_transaction` 才执行。重试同一操作复用原键。
 - 手工快照存入 `solve/snapshots/<tx_id>/`。重载与回读核验通过后，Case、Data 和回执随事务一次登记，保留 `solve/final/` 下的正式终解。手工操作本身不能证明求解完成。
 - 正式终解的 Case、Data 与 `reload-receipt.json` 固定在 `solve/final/`。三项索引与终态 `solve_spec` 在同一 SQLite 事务提交，`producer=cfd_transaction`，新回读另存 `final_artifacts` 摘要。文件写入不是数据库提交；投影失败保留 `projection_dirty`，不反向回滚已提交的求解。旧回执仍需匹配路径、角色、来源和文件对摘要。
 - `ingest-run` 用独立目录，不能重用受控 Run、冒用 `cfd_transaction` 或覆盖同名终解。外部文件可以做离线检查，不补造执行历史。受控续算先复核父终解；没有事务历史的文件对只标为 `external_files`。
-- 实机 `connect` 在启动前校验 v2 和 v3 的冻结规格、所需 Grant、事务冻结状态和资源预算。离线预览无需启动 Fluent。
+- 实机 `connect` 在启动前校验 v4 的冻结规格、所需 Grant、事务冻结状态和资源预算。离线预览无需启动 Fluent。
 - `solve` 层 `{"recovery":{"symptom":"oscillation","current_residual":0.01,"proposed_changes":{"urf_momentum":0.5}}}`。执行前重新读预算并实际建立检查点；重放同一已提交幂等键不重复扣次。
-- `solve` 层 `{"load_source":true}`。`api_discover(path="simulation_spec")` 导出 v2 项目格式。先登记非空 `.msh.h5` 或 `.cas.h5`，把登记的 `rel_path`、`sha256` 和维度、坐标单位填入 `source`。目前仅载入米制坐标，二维需声明平面厚度，裸 Case 不等于已求解，不接受调用者指定的外部路径。`connect` 使用冻结维度、`mode="solver"`、不超过 `resources.max_cores` 的 `cores`，工作目录固定在 Run 内。
+- `solve` 层的 `{"load_source":true}` 加载已绑定的输入。`{"solve_spec":true}` 还要求冻结的 `execution.stages`。
 
 `api_discover()` 搜索工具目录；`api_discover(capabilities=true, dimension=2)` 查主机能力。`declared_offline` 不等于可实算。SP0 实测方在 Profile 目录保存独立 `operation-evidence.json`，顶层为 `profile_sha256`（锁文件字节摘要）、`build_id`、`pyfluent_version`、`operations`。每个实测项记录 `operation`、`mode`、`dimension`、`tested_utc`、`run_id` 和布尔 `live_solve`、`readback_verified`。该文件由主机维护，不由 MCP 生成；换 Profile、客户端或工具面后重新验证，旧回执不放行。许可另以 `PROBE_PASS` 判定。
 `source.kind="case_data"` 要求同目录同名 `.cas.h5`、`.dat.h5`（均已登记），`data_rel_path`、`data_sha256` 和 `solution.initialization="resume"`。加载前校验内部 Case 引用、版本、维度、网格和每个必需场的分片区间、有限性与物种顺序。另支持米制 Fluent `.msh`。
@@ -126,7 +126,7 @@ Fluent gRPC 位于 SQLite 事务边界之外，**不存在跨进程 ACID**。写
 
 认领钉住 Job、Grant、指令、预览、代次、Worker、PID 和进程创建时间。租约过期不能靠心跳复活，进程仍存活或身份无法确认时不得接管。失去所有权后不继续下发工作或补偿；未决外部结果保留不确定状态。确认原 Worker 退出后才可对账：终解已提交则补记 `completed`，段间可信检查点可进入 `resumable`，未决事务转 `unknown-interrupted` 并冻结写入，需带外 `recover-tx`。接管前还要确认原求解进程树退出。`retry` 保留同一 Grant、预览和预算，只允许有证据的空会话或检查点补偿，或从未启动事务和采样的可重试预检失败；人工标记中止不等于补偿成功。
 
-新 v2 规格的各个 `solution.stages[]` 省略 `monitor` 或传 `{}` 时启用联合监控。显式全部设为 `null` 仅保留原生停止，不能用于联合验收。`resample_attempts`（0–5，默认 2）只重读当前步，用尽时暂停，显式继续后最后补读一次。`stagnation_drop` 在新冻结的监控策略中默认为 0.02，范围为 0–0.1。它限制停滞时的两窗均值相对变化，仍用于恢复前的最大残差比检查。
+`execution.stages` 给出迭代或时间步计划，`observations` 给出观测与监控目标。必须独立核对各阶段的实测残差与守恒证据。
 
 非空 `observables` 取代自动工程量清单。其值为 `{role,field,absolute_tol,relative_tol}`，可选质量加权 `pressure_pa`、`speed_m_s`、`temperature_k`、`mass_fraction`（另需 `species`）或总热流 `heat_rate_w`。`pressure_pa` 可指定第二端口 `reference_role`，计算前者减后者。所有端口的质量流率始终单独检查。
 
@@ -149,15 +149,15 @@ Fluent gRPC 位于 SQLite 事务边界之外，**不存在跨进程 ACID**。写
 - 执行或回读失败触发自动回滚；
 - 若崩溃或回滚未能回读证实，事务必须转入 **`unknown-interrupted`** 并冻结后续写入，待确认无活跃所有者及外部求解进程后经 MCP `recover_tx` 或 CLI 对账：
   `omp-fluent recover-tx <run-dir> --tx <tx_id> --resolution <rollback-verified|mark-aborted|reconciled> --operator <name>`。
-- `status` 保留 v3 历史值。按 `outcome` 区分 `rollback_verified`（机器补偿）、`rollback_unverified`（缺证）、`operator_aborted`、`operator_rollback_attested`、`operator_reconciled`。后三者是人工处置，不是可自动重试的补偿或 Worker 的终解提交。恢复写入不等于允许重算。
+- `status` 保留 v4 历史值。按 `outcome` 区分 `rollback_verified`（机器补偿）、`rollback_unverified`（缺证）、`operator_aborted`、`operator_rollback_attested`、`operator_reconciled`。后三者是人工处置，不是可自动重试的补偿或 Worker 的终解提交。恢复写入不等于允许重算。
 
 ### 受控三维网格
 
-`api_discover(path="simulation_spec")` 查看完整字段。先登记输入、确认单一流体域与 SI 物理量，设定 `resources.max_wall_seconds`、`min_free_disk_gb`、内存和核数，再创建 Run。各路线均设置 `mesh.method`、`profile`、`max_cells`。新建算例见 `demo/run_pyfluent_demos.py`。
+`api_discover(path="case_graph_spec")` 查看完整字段。先登记输入、确认单一流体域与 SI 物理量，设定 `resources.max_wall_seconds`、`min_free_disk_gb`、内存和核数，再创建 Run。各路线均设置 `mesh.method`、`profile`、`max_cells`。新建算例见 `demo/run_pyfluent_demos.py`。
 
 - STEP：`source.kind=step`，`coord_unit` 与文件声明一致。配置 FreeCADCmd。`selectors` 是角色到面选择器数组的映射，按 CAD 全局 SI 坐标选面，曲面需明确 `surface` 或 `id`。`remaining_wall` 必须显式指定，所有未选面归该壁。多面角色合为一个区，只施加一次流量。歧义、重复或端口面积/质心/法向不符时阻断。`tolerance` 为相对几何误差；`min_size_m`、`max_size_m`、`first_height_m` 均用米，另设 `layers`、`growth`。`mesh-layers <json>` 根据流动量级估算首层并检查两侧层厚是否挤占 `gap_m`；平行面间隙只是候选，不是曲面最小距离证明。
 - `fluent-watertight-polyhexcore` 采用 SP0 表面分区，按包围盒和面积匹配，保留分开的端口。`gmsh-hxt-bl-poly` 需安装 `meshing` 依赖，支持简单平面端盖、法向棱柱和 HXT；离线生成后需 Fluent 转多面体，前后核验各区面积与体积。`external-mesh-import` 采用米制 Fluent 网格，要求声明 `producer_tool`、`topology`（`hex`、`tet`、`prism`、`poly`、`mixed`），不需要生成参数。
-- v2 STEP 实际建网前先执行 `omp-fluent mesh-build <run_dir> --prepare-cad`。该步骤调用 FreeCADCmd 检查冻结几何，按 Run 绑定审查结果；已绑定时复核复用。冷启动研究点在正式执行时自动准备，暖启动只读父终解。纯预览不启动 CAD 程序。
+- v4 STEP 实际建网前先执行 `omp-fluent mesh-build <run_dir> --prepare-cad`。该步骤调用 FreeCADCmd 检查冻结几何，按 Run 绑定审查结果；已绑定时复核复用。冷启动研究点在正式执行时自动准备，暖启动只读父终解。纯预览不启动 CAD 程序。
 - `omp-fluent mesh-build <run_dir>` 预览，附加 `--preview-sha256 <摘要> --key <幂等键>` 时核对摘要、自动准入并执行。受控 `setup/mesh/<method>/<tx_id>/` 下的 `volume.cas.h5`、`selected.json`、`quality.json`、`native-check.trn`、`native-quality.trn`、`ranges.json` 组提交。求解端重验冻结来源、拓扑映射、面积及质量，不按目录或文件名选网。常规单元读原生等角偏斜；多面体另取 `1−最小正交质量` 与普通单元等角偏斜的较大值。CFF 面中心偏移比可能大于 1，不是偏斜角；缺原生指标的离线分析不自动晋级。
 - STEP 预览中的 `mesh_sizing` 给出等体积立方体数量和预算对应的边长；Gmsh 另估算等边三角形铺壁的棱柱数。两者不能直接相加，也不是最终多面体数。相同快照与 Profile 已有最终网格超限记录时，重新预览或提交会在生成前阻断；应改尺寸或预算并新建 Run。旧回执未记录单元数时显示 `null`。
 - `mesh-estimate <run_dir> ... --cells N --stage mesh` 从已核验的网格提交估算网格阶段的采样内存、工作目录磁盘量和耗时，无须求解。默认 `--stage solve` 只使用终解数据。以首个 Run 的配置为准，`excluded_samples` 为配置不匹配的样本数。
@@ -169,7 +169,7 @@ PyVista、ParaView `--batch`、DPF、Gmsh 等重型/外部任务统一经 `Async
 
 ## 5. 多工况与网格研究
 
-`omp-fluent study create <project> --plan <json>` 读取已有监控策略的稳态 v2 基准。计划格式见 [公开示例](../../demo/basic-flow-heat-mixing/03-parametric-static-mixer/study_plan.json)。`variables` 指定边界角色、既有 SI 字段及上下界；`points` 是允许组合的完整清单，不做隐式笛卡尔积。`scale` 同比缩放 STEP 全局尺寸、首层和局部目标尺寸，保持几何、层数及局部区域不变。非 STEP 只允许 1。核秒预算按各点最大核数 × 每阶段时限 ×（求解 + 是否划网格）预留，不足时整组拒绝。已冻结的同名研究不能改计划。
+`omp-fluent study create <project> --plan <json>` 读取已有监控策略的稳态 v4 基准。计划格式见 [公开示例](../../demo/basic-flow-heat-mixing/03-parametric-static-mixer/study_plan.json)。`variables` 指定边界角色、既有 SI 字段及上下界；`points` 是允许组合的完整清单，不做隐式笛卡尔积。`scale` 同比缩放 STEP 全局尺寸、首层和局部目标尺寸，保持几何、层数及局部区域不变。非 STEP 只允许 1。核秒预算按各点最大核数 × 每阶段时限 ×（求解 + 是否划网格）预留，不足时整组拒绝。已冻结的同名研究不能改计划。
 
 **成员身份与重开**：以控制 Run 的出生事实、冻结定义及清单顺序校验设计点，跨项目只接受显式引用。区域研究先登记冷启动分支，最后在首点发布完整定义；缺根、被替换或请求改变时，准入、预览和结果复核都会阻断。旧的单点登记只解释本点，不能补造分母或取得新执行权。报告重新核验点、终解与选择依据；受控发布时若成员改变，拒绝发布并保留旧版。无关 Memory 不参与比较。
 

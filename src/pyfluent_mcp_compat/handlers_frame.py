@@ -23,7 +23,6 @@ from omp_platform.store._coordination import execution_fence
 from omp_platform.store._publish_files import destination, publication_lock
 from omp_platform.store._external import external_scope
 from omp_platform.tx.permissions import required_solve_actions
-from omp_platform.tx.simulation_spec import SimulationSpec
 
 from .catalog import TOOL_CATALOG
 from .layers import validate_layer_name
@@ -274,29 +273,11 @@ def handle_frame_tool(
             return dict(status="ok", source="api_tree.v2", host_fingerprint=tree.host_fingerprint,
                         service_pack=tree.service_pack, count=len(matches), nodes={k: tree.nodes[k].model_dump() for k in matches[:100]},
                         truncated=len(matches) > 100)
-        if args.get("path") in {"case_graph_spec", "case_graph_v4"}:
+        if path in {"case_graph_spec", "case_graph_v4"}:
             from omp_platform.ir import CaseGraphSpec
             return dict(status="ok", source=args["path"], schema=CaseGraphSpec.model_json_schema())
-        if args.get("path") == "simulation_spec":
-            return {"status": "ok", "source": "simulation_spec", "schema": SimulationSpec.model_json_schema()}
-        if args.get("path") == "simulation_spec.v3":
-            from omp_platform.tx.regional_spec import RegionalSpec
-
-            return dict(
-                status="ok",
-                source="simulation_spec.v3",
-                route="spec_only",
-                opt_in_routes=["regional_setup", "regional_solve"],
-                schema=RegionalSpec.model_json_schema(),
-            )
-        def regional_evidence(matrix):
-            bound = server._bound_run_dir
-            if bound is None:
-                return dict(status="UNKNOWN", reason="explicit_run_required", scopes=[], rejected=[])
-            from .regional_qualification import regional_matrix
-            return regional_matrix(DEFAULT_PROFILE, dimension=matrix["dimension"], mode=matrix["mode"],
-                                   backend_status=server.backend.backend_status, allowed_roots=server.allowed_roots,
-                                   runs=[bound])
+        if path in {"simulation_spec", "simulation_spec.v3"}:
+            return dict(status="unsupported", error_code="unsupported_schema", suggested_path="case_graph_spec")
 
         if path == "capabilities" or path.startswith("capabilities."):
             from omp_platform.tx.capabilities import capability_qualification_status, list_capabilities
@@ -311,16 +292,9 @@ def handle_frame_tool(
                 backend_status=server.backend.backend_status,
             )
             op_states = {row["operation"]: row for row in matrix["operations"]}
-            regional = regional_evidence(matrix)
-            reg_states = {
-                key: dict(state=row["state"], evidence=row["run_id"], dimension=row["scope"]["dimension"],
-                          tx_id=row.get("tx_id"), receipt_sha256=row.get("receipt_sha256"),
-                          case_verdict=row["verdict"], flux_verdict=row["verdict"])
-                for row in regional["scopes"] for key in row.get("operations", [])
-            }
             qualified_caps = capability_qualification_status(
                 list_capabilities(),
-                operation_states=op_states, regional_states=reg_states,
+                operation_states=op_states,
                 dimension=matrix["dimension"], mode=matrix["mode"],
                 backend_status=server.backend.backend_status,
             )
@@ -335,7 +309,6 @@ def handle_frame_tool(
                 "profile_status": matrix["profile_status"],
                 "profile_sha256": matrix["profile_sha256"],
                 "capabilities": qualified_caps,
-                "regional_qualifications": regional,
             }
         if (path == "settings" or path.startswith("settings.")) and not args.get("capabilities"):
             from .settings_schema import discover_settings
@@ -354,15 +327,14 @@ def handle_frame_tool(
             matrix["operations"] = [
                 row for row in matrix["operations"] if term in row["operation"] or term in row["path"]
             ]
-            if not term or "regional" in term or any(row["operation"] == "regional_setup" for row in matrix["operations"]):
-                matrix["regional_qualifications"] = regional_evidence(matrix)
             return {"status": "ok", "source": "host_profile_receipts", **matrix}
         matches = [
             {"name": s.name, "layer": s.layer, "access": s.access, "description": s.description}
             for s in TOOL_CATALOG
             if not q or q in s.name.lower() or q in s.description.lower()
         ]
-        return {"status": "ok", "source": "tool_catalog", "count": len(matches), "matches": matches}
+        return {"status": "ok", "source": "tool_catalog", "count": len(matches), "matches": matches,
+                "suggested_path": "case_graph_spec"}
 
     if name == "physics_check":
         try:
@@ -419,9 +391,8 @@ def handle_frame_tool(
             elif error := server._snapshot_error(store, integrity):
                 return error
             spec = integrity.get("spec") or {}
-        if spec.get("schema_version") == 3:
-            if server.backend.backend_status != "available":
-                return dict(status="unavailable", error_code="live_solver_required")
+        from omp_platform.jobs.supervision import resource_limits
+        limits = resource_limits(spec)
         if store is not None and server.backend.backend_status in {"available", "simulated"}:
             denied = server._require_authorized_write(store, tool_name=name, require_grant=False, block_when_interrupted=True)
             if denied:
@@ -440,8 +411,7 @@ def handle_frame_tool(
                 store.require_current_grant(grant_id, actions)
                 recheck_inputs()
 
-            if spec.get("schema_version") == 3:
-                actions.update(set(compute_required_actions(spec)) - {"deliver", "mesh"})
+            actions.update(set(compute_required_actions(spec)) - {"deliver", "mesh"})
             for action in sorted(actions):
                 denied = server._require_authorized_write(store, required_action=action, tool_name=name, block_when_interrupted=False)
                 if denied:
@@ -454,7 +424,7 @@ def handle_frame_tool(
                 store.require_external_clear()
                 check_budget(
                     store.run_dir,
-                    spec.get("resource_limits", {}),
+                    limits,
                     store.native_check_usage(task=True)["wall_seconds"],
                     admission=True,
                     cell_count=(spec.get("source") or {}).get("cell_count"),
@@ -469,7 +439,7 @@ def handle_frame_tool(
             or type(cores) is not int
             or cores < 1
             or args.get("mode", "solver") != "solver"
-            or cores > spec.get("resource_limits", {}).get("max_cores", cores)
+            or cores > limits.get("max_cores", cores)
         ):
             return {"status": "error", "error_code": "invalid_session_config"}
         config = {"dimension": dim, "cores": cores, "mode": "solver"}
@@ -478,7 +448,7 @@ def handle_frame_tool(
         if server.backend.backend_status == 'available' and not server.backend.connected and not server.worker_id:
             with ExitStack() as stack:
                 slot = stack.enter_context(workstation_slot(**slot_requirements(spec, cores=cores)))
-                remaining = spec['resource_limits']['max_wall_seconds'] - store.native_check_usage(task=True)['wall_seconds']
+                remaining = limits['max_wall_seconds'] - store.native_check_usage(task=True)['wall_seconds']
                 meter = stack.enter_context(store.reserve_execution('connection', cores, remaining, flexible=True))
                 for action in sorted(actions):
                     denied = server._require_authorized_write(store, required_action=action, tool_name=name)

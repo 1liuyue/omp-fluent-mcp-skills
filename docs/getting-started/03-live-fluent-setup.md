@@ -1,4 +1,4 @@
-# 03 · 本机 Fluent 24.2 SP0 实机配置与体检
+# 03 · 多机 Fluent 24.2 家族的实机配置与体检
 
 [← 上一步：接入 AI 客户端与验收](02-connect-ai-client.md) · [返回安装指南总览](README.md) · [进入使用指南 →](../usage/README.md)
 
@@ -23,7 +23,7 @@
 
 ### 你应当了解的三条实机边界
 
-- **目标版本**：当前实机自动求解面向 Windows 上的 **Ansys Fluent 2024 R2（24.2.0 SP0）**。
+- **目标版本**为 Fluent 24.2 家族。各主机分别核验实际安装路径、服务包、接口树与资源。其他版本报告 `unsupported_fluent_version`。
 - **已验证物理范围**：优先面向已实测验证的**稳态、压力基、单流体**（含传热、非反应多组分/示踪剂）工况；瞬态、多相或化学反应流等高阶功能需先经 `api_discover` 核对实测状态，不能默认已自动打通。
 - **许可唯一判据**：只有实际的功能签出探针返回 `PROBE_PASS`，才代表许可就绪。
 - `doctor --check-license --run-dir <Run路径>` 会启动真实单核求解器并计费；仅无对应任务时省略 `--run-dir`。`product_version` 和 `build_id` 来自原生查询，不从 Profile 回填。Build 无法确认时不能据此建立实机身份。`UNKNOWN / exit` 表示退出条件未满足，不等于许可被拒；SDK 退出应答不能替代进程树退出证据。先按[退出核验说明](../usage/03-verify-recover-and-figures.md)处理，不能用重启探针代替核销。
@@ -74,13 +74,9 @@ $build = Read-Host '本机 24.2.0 SP0 的真实 Build ID'
 & $cli profile verify
 ```
 
-`profile verify` 默认仅裁决锁是否一致。`operation_evidence.verified` 按维度和操作列出实机 Run，空表不代表可求解。验收时用 `& $cli profile verify --require-operation 2:load_mesh --require-operation 3:verify_species` 指定实际所需操作；缺一项即返回非零。相同配置重复生成不改锁；锁、Build 或客户端改变后须重新实测，不能改写旧回执的哈希。
+`profile verify` 默认仅核验档案锁。按维度和操作查看本机证据，未验证的能力不得标为实机通过。
 
-**多区域资格与普通操作分开核验。** `& $cli profile regress <Run路径> [其他Run路径...]` 只读回放已登记独立参考值的终解，不启动 Fluent。加 `--publish` 仅在本批全部通过时合并登记；空列表不允许发布。`& $cli profile regress` 重新检查全部已登记组合，失败或没有证据均返回非零。用 `& $cli profile verify --require-regional <完整signature>` 要求指定组合，可重复，并可与 `--require-operation` 并用。
-
-计划登记区域资格时，提交前核实独立参考已冻结且原 Job 已在匹配主机上完成受控求解并具备完整冷重载回读证据。常规自主任务可在机器护栏与资源预算内直接试算，但不能以试算成功代替独立参考回放或区域资格。
-
-`api_discover(capabilities=true, dimension=3, query="regional")` 的 `regional_qualifications.scopes` 列出当前可回放的实测范围与 Run ID。`operations` 仍描述通用操作，不因个别基准通过而扩大授权或覆盖范围。相同组合不等于任意几何都已验证。索引 `regional-evidence.json` 只保存本机路径、维度和回放摘要，不替代台账；移走原始 Run、改动终解或丢失原生质量报告会使对应资格失效。换主机或锁漂移后，先归档旧索引，再用新实测 Run 重新登记，不改写旧回执。
+使用 `api_discover(path="capabilities", dimension=3)` 查看当前主机的适用范围。更换主机或安装版本后须重新核实，原始实机回执只证明当时的运行。
 
 如需写入本机用户配置（默认 `%APPDATA%\omp-fluent\config.toml`），可先用 `& $cli config --dry-run --ansys-root $env:AWP_ROOT242` 预览，按需补充 `--freecad-exe` 与 `--pvpython` 路径。
 

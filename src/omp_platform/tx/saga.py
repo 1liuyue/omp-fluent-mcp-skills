@@ -71,13 +71,6 @@ def _stage_receipt(store, tx_id, plan, receipt, observed):
     """Keep the adapter's observations, never a producer-supplied publication identity."""
     if not isinstance(receipt, dict) or 'publication_origin' in receipt:
         raise ValueError('invalid_reload_receipt')
-    if plan.spec_ir.execution == 'regional_setup':
-        if not all(k in observed and _values_match(v, observed[k]) for k, v in receipt.items()):
-            raise ValueError('regional_readback_mismatch')
-        path = store.run_dir / 'setup' / 'physics' / tx_id / 'configured.cas.h5'
-        if sha256_file(path) != observed.get('configured_case_sha256'):
-            raise ValueError('regional_case_changed')
-        return
     stages = receipt.get('stages')
     if (not isinstance(stages, list) or not stages or len(stages) != observed['stages_verified']
             or type(receipt.get('stages_verified')) is not int or receipt['stages_verified'] != len(stages)
@@ -91,7 +84,9 @@ def _stage_receipt(store, tx_id, plan, receipt, observed):
         if not stages[-1].get('batches'):
             raise ValueError('missing_terminal_batch')
         controller = Convergence.for_settings(monitor, plan.ops[1].params)
-        metrics = verify_steady_reload(controller, stages[-1], receipt['fluxes'], receipt['methods'].get('measurements'))
+        metrics = verify_steady_reload(controller, stages[-1],
+                                       receipt['monitor_fluxes'] if 'conservation' in receipt else receipt['fluxes'],
+                                       receipt['methods'].get('measurements'))
         stages = [*stages[:-1], dict(stages[-1], reload_metrics=metrics)]
     payload = dict(receipt, stages=stages, publication_origin=solution_origin(store, tx_id))
     text = json.dumps(payload, allow_nan=False, indent=2)
@@ -129,8 +124,6 @@ class SagaExecutor:
             raise SagaError("invalid_readback", "Area registration uses SQLite readback only")
         if not plan.ops or plan.precheck["overall_verdict"] in {Verdict.UNKNOWN.value, Verdict.BLOCKED.value}:
             raise SagaError("spec_precheck_blocked", "No executable plan or missing physical evidence")
-        if plan.spec_ir.schema_version == 3 and expected_readback:
-            raise SagaError('unsupported_route', 'Regional readback is fixed by the plan')
         expected = dict(plan.expected_readback)
         if expected_readback is not None:
             if not isinstance(expected_readback, dict):
@@ -316,15 +309,12 @@ class SagaExecutor:
                 "Run is stopped or locked read-only.",
             )
         context = preview["context"]
-        regional = plan.spec_ir.schema_version == 3
         is_build_mesh = "build_mesh" in plan.normalized_patch
         if not is_build_mesh and plan.normalized_patch.keys() & {"initialize", "save_reload"} and not self.backend.connected:
             raise SagaError("not_connected", "Manual operation requires a connected solver")
         live = self.backend.backend_status != "simulated"
         if live and not self.binding:
             raise SagaError("execution_binding_required", "Live execution requires verified project and host evidence")
-        if regional and not is_build_mesh and (not context.get("regional_setup") or self.backend.backend_status != "available"):
-            raise SagaError("live_solver_required", "Regional setup and solving require an available live Fluent backend")
         if self.binding:
             self.binding.verify()
         if live and layer == 'solve':
@@ -396,7 +386,7 @@ class SagaExecutor:
         manual = bool(plan.normalized_patch.keys() & {'initialize', 'save_reload'})
         try:
             guard()
-            if regional or 'solve_spec' in plan.normalized_patch:
+            if 'solve_spec' in plan.normalized_patch:
                 observed = self._solve(plan, preview, guard)
             else:
                 if 'initialize' in plan.normalized_patch:

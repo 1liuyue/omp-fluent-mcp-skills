@@ -21,7 +21,52 @@ from omp_platform.verdicts import MECHANICAL_MAX_VERDICT, Verdict
 from .catalog import TOOL_CATALOG
 from .fluent242.api_tree import introspect_api_tree_v2, load_api_tree_v2, save_api_tree_v2
 from .fluent242.quirks import Fluent242QuirkResolver, VersionQuirkPlugin, compute_host_fingerprint, root_digest
-from .operation_qualification import FAR_FIELD_CONTRACT, FAR_FIELD_READBACKS, READBACKS
+# Historical rows only required the Mach number. Keep them available for re-audit.
+FAR_FIELD_READBACKS = {"boundary_pressure_far_field", "far_field_flux_audit"}
+FAR_FIELD_CONTRACT = "freestream-v2"
+
+# Only measured operations can be added to the profile. A successful setup
+# alone cannot establish flux closure or time integration.
+READBACKS = {
+    "mesh_scale_mm_to_m": "native coordinate bounds before and after scaling and in a fresh solver",
+    "solver_pressure_based": "pressure-based solver",
+    "time_steady": "steady time mode and replayed joint convergence",
+    "thermal_energy": "energy enabled",
+    "turbulence_laminar": "laminar model",
+    "turbulence_sst_k_omega": "k-omega model and SST variant",
+    "turbulence_k_epsilon_realizable": "k-epsilon model and realizable variant",
+    "density_constant": "constant law and density",
+    "viscosity_constant": "constant law and viscosity",
+    "species_transport": "species transport model",
+    "species_volumetric_reactions": "volumetric reactions and turbulence-chemistry model",
+    "boundary_velocity_inlet": "all velocity inlet types and speeds",
+    "boundary_mass_flow_inlet": "all mass flow inlet types and rates",
+    "boundary_pressure_outlet": "all pressure outlet types and gauge pressures",
+    "boundary_symmetry": "symmetry boundary type",
+    "boundary_axis": "axis boundary type",
+    "wall_stationary_no_slip": "stationary wall motion and no slip",
+    "solver_density_based": "solver",
+    "turbulence_spalart_allmaras": "turbulence",
+    "density_ideal_gas": "density_law",
+    "energy_viscous_heating": "active viscous heating controls at setup, stage checks and final reload",
+    "viscosity_sutherland": "viscosity law and coefficients",
+    "boundary_pressure_far_field": "Mach, gauge pressure, direction, temperature and prescribed turbulence",
+    "boundary_pressure_inlet": "boundary type and total pressure",
+    "wall_moving_momentum": "wall motion and velocity components",
+    "wall_specified_shear": "specified shear and stress components",
+    "measurement_force_coefficient": "force report, reference values and finite coefficient",
+    "measurement_surface": "surface report and finite result",
+    "measurement_volume": "volume report, cell zones and finite result",
+    "entity_selector_freeze": "resolved zones and report zones",
+    "far_field_flux_audit": "far-field balance and independent surface integral",
+    "flux_audit": "balance and independent port integrals",
+    "solve_transient_dual_time": "time history, step count and inner convergence",
+    "stage_steady_to_transient": "time-mode transition and transient history",
+    "named_expression_readback": "named expression definition",
+    "bc_sinusoidal_expression": "sinusoidal boundary expression",
+    "transient_conservation_audit": "storage and flux balance",
+}
+
 
 
 @dataclass(frozen=True)
@@ -358,7 +403,6 @@ _OPERATIONS = {
     "solve_stage": ("solution.run_calculation.iterate", "residual history", "bounded steps"),
     "save_verify": ("file.write_case_data", "reload, fields and surface reports", "CFF"),
     "load_case": ("file.read_case", "cell zones and boundary names", ".cas.h5"),
-    'regional_setup': ('setup.cell_zone_conditions', 'regional topology, settings and reloaded Case', 'setup only'),
 }
 
 
@@ -438,10 +482,10 @@ def _profile_inspection(lock, expected_tools_path):
 
 
 def verify_profile(lock_path: str | Path, *, expected_tools_path: str | Path | None = None,
-                   require_operations: tuple[str, ...] = (), require_regional: tuple[str, ...] = ()) -> dict[str, Any]:
+                   require_operations: tuple[str, ...] = ()) -> dict[str, Any]:
     """Check the lock separately from named dimension:operation solver qualifications."""
     lock = Path(lock_path).resolve()
-    if (require_operations or require_regional) and expected_tools_path is None:
+    if require_operations and expected_tools_path is None:
         expected_tools_path = lock.with_name('expected-tools.json')
     check, _ = _profile_inspection(lock, expected_tools_path)
     if require_operations:
@@ -452,19 +496,6 @@ def verify_profile(lock_path: str | Path, *, expected_tools_path: str | Path | N
             check['reason'] = 'sp0_revalidation_required' if missing else 'required_operations_verified'
             if missing:
                 check['verdict'] = Verdict.BLOCKED.value
-    if require_regional:
-        from .regional_qualification import regression
-        report = regression(lock)
-        check['scope'] = 'required_qualifications'
-        verified = {row['signature']: row['run_id'] for row in report['results']
-                    if row['verdict'] == MECHANICAL_MAX_VERDICT.value}
-        check['regional_evidence'] = dict(verified=verified, reason=report.get('reason'))
-        check['missing_regional'] = sorted(set(require_regional) - verified.keys())
-        if check['verdict'] == MECHANICAL_MAX_VERDICT.value:
-            if check['missing_regional']:
-                check.update(verdict=Verdict.BLOCKED.value, reason='sp0_revalidation_required')
-            else:
-                check['reason'] = 'required_qualifications_verified'
     return check
 
 

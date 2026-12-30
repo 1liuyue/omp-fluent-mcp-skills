@@ -37,7 +37,7 @@ AI 核对输入、规格、主机能力与预算，预览后用相同摘要和�
 | 入口 | 默认行为 |
 | --- | --- |
 | `check-project`、`mesh-build <run_dir>`、`study preview` | 只检查或预览，不激活执行权限、不启动求解 |
-| `mesh-build <run_dir> --prepare-cad` | 仅在明确要求建网、且为 v2 STEP 来源时，先由助手执行。调用 FreeCADCmd，绑定几何检查结果，再做普通预览；此步骤不启动 Fluent，不和提交参数混用 |
+| `mesh-build <run_dir> --prepare-cad` | 仅在明确要求建网、且为 v4 STEP 来源时，先由助手执行。调用 FreeCADCmd，绑定几何检查结果，再做普通预览；此步骤不启动 Fluent，不和提交参数混用 |
 | `mesh-build <run_dir> --task-scope mesh --preview-sha256 <摘要> --key <幂等键>` | 仅划网格：核对预览后自动准入 `mesh`、`qualify`，验收后停止 |
 | `mesh-check`、`reopen-check`、`doctor --check-license` | 必要的独立实机检查。任务内传 `--run-dir <运行目录>` 计入预算；没有对应 Run 才按 `standalone` 单列回执。不是零许可操作 |
 | `omp-fluent solve submit <run_dir>` | 实机后端按冻结规格预检并提交作业；AI 随后启动 `python -m omp_fluent_mcp.worker <run_dir>` 或核对已有 Worker 接管 |

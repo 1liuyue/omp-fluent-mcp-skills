@@ -62,7 +62,7 @@ def run_suite_a(*, workers: int = 0) -> dict[str, Any]:
     from scripts.check_all import offline_env
     started = time.perf_counter()
     py = sys.executable
-    check_cmd = [py, "scripts/check_all.py", "--group", "all", "--skip-demo-subtest"]
+    check_cmd = [py, "scripts/check_all.py", "--group", "all"]
     if workers > 0:
         check_cmd.extend(["--workers", str(workers)])
 
@@ -86,14 +86,16 @@ def run_suite_a(*, workers: int = 0) -> dict[str, Any]:
             ("pyfluent_live_smoke_preflight", [py, "scripts/verify_live_smoke.py"]),
             ("walk_m0_vertical_slice", [py, "-m", "omp_fluent_mcp.cli", "walk-m0", str(walk_dir)]),
         ]
-        # Execute independent Suite A gates concurrently while preserving deterministic report order.
+        # The demo unittest and standalone gate both publish the same offline summary.
+        # Run those two checks sequentially so their figure manifests cannot collide.
         def run(spec):
             name, command = spec
             with tempfile.TemporaryDirectory(dir=tmp_path, prefix='account-') as home:
                 return _run_cmd(name, command, env=offline_env(env, Path(home)))
 
         with ThreadPoolExecutor(max_workers=len(gate_specs)) as pool:
-            gates = list(pool.map(run, gate_specs))
+            gates = list(pool.map(run, [gate_specs[i] for i in (0, 1, 3, 4)]))
+        gates.insert(2, run(gate_specs[2]))
 
     overall = "PASS" if all(g["status"] == "PASS" for g in gates) else "FAIL"
     return {

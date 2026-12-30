@@ -24,6 +24,29 @@ def compile_case_graph(raw: dict | CaseGraphSpec, *, discovered_zones: dict[str,
     frozen["resolved_entity_groups"] = {
         role: {"resolved_zones": zones} for role, zones in checked.resolved_entity_groups.items()
     }
+    if spec.execution:
+        from ..convergence.criteria import equations, residual_plan, suggested_observables
+
+        physics = spec.physics
+        species = physics.species.components if physics.species.enabled else ()
+        for stage in frozen["execution"]["stages"]:
+            monitor = stage.get("monitor")
+            if not monitor:
+                if physics.flow.time_mode == "transient":
+                    names = equations(spec.source.dimension, physics.turbulence, physics.thermal.enabled, species)
+                    stage["residual_targets"], _ = residual_plan(names, stage["residual_targets"], [])
+                continue
+            if physics.flow.time_mode != "steady":
+                raise ValueError("steady monitor requires steady flow")
+            names = (['energy'] if physics.flow.solver == 'none' else
+                     equations(spec.source.dimension, physics.turbulence, physics.thermal.enabled, species))
+            limits, sources = residual_plan(names, stage["residual_targets"], [monitor["residual_limits"]])
+            if monitor["recovery"] and spec.execution.coupling != "SIMPLE":
+                raise ValueError("relaxation recovery requires SIMPLE")
+            if not monitor["observables"]:
+                monitor["observables"] = suggested_observables(
+                    checked.expanded_boundaries, physics.thermal.enabled, species)
+            monitor.update(residual_limits=limits, policy_version=2, residual_sources=sources)
     meshing_ops = spec.mesh_intent and spec.mesh_intent.native_meshing_ops
     extended = bool(spec.native_settings_ops or meshing_ops)
     tier = "tier3_udf" if spec.udf_extensions else "tier2_extended" if extended else "tier1_only"

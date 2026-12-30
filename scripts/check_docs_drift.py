@@ -14,6 +14,8 @@ if str(SRC) not in sys.path:
 from pyfluent_mcp_compat.catalog import TOOL_CATALOG  # noqa: E402
 
 RETIRED_PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = (
+    ("retired_simulation_schema", re.compile(r"\b(?:SimulationSpec|RegionalSpec|legacy_spec\.json)\b")),
+    ("retired_upgrade_spec", re.compile(r"\bupgrade-spec\b")),
     ("retired_grant_manage", re.compile(r"\bgrant_manage\b")),
     ("retired_admit_task", re.compile(r"\badmit-task\b")),
     ("retired_grant_approve", re.compile(r"\bgrant approve\b")),
@@ -40,6 +42,7 @@ def _active_doc_files() -> list[Path]:
         p = ROOT / rel
         if p.is_file():
             files.append(p)
+    files.extend(sorted((ROOT / "demo").rglob("*.md")))
     for directory in ("docs", "skills", ".omp/skills", ".omp/agents"):
         base = ROOT / directory
         if not base.is_dir():

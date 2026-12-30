@@ -8,7 +8,8 @@ from omp_platform.tx.transient import TransientIO
 
 from .measurements import evaluate_measurements
 from .shared_physics import energy_options
-from .steady import dual_time_batch, iteration_transcript, surface_reports, verify_settings
+from ..fluent242.adapter import iteration_transcript
+from .monitored import dual_time_batch, surface_reports
 
 
 def _read_flow_time(session: Any) -> float:
@@ -66,6 +67,13 @@ def transient_io(session, settings, methods, control) -> TransientIO:
             raise ValueError('Solver produced no transient solution data')
         return observed
 
+    def verify(phase, final):
+        from .shared_setup import configure_flow
+        control()
+        actual = configure_flow(session, settings, write=False, guard=control)
+        if actual != methods["settings"]:
+            raise ValueError("transient_settings_drift:" + phase)
+
     return TransientIO(
         flow_time=lambda: _read_flow_time(session),
         inventory=lambda: _inventory(session, settings),
@@ -73,5 +81,5 @@ def transient_io(session, settings, methods, control) -> TransientIO:
         reports=lambda: surface_reports(session, settings, guard=control),
         measurements=lambda: evaluate_measurements(session, settings['measurements']),
         energy_options=lambda: energy_options(session.settings.setup.models, guard=None),
-        verify=lambda phase, final: verify_settings(session, settings, methods, phase, final=final),
+        verify=verify,
     )

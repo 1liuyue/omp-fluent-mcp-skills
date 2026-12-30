@@ -254,7 +254,7 @@ def _subst_source_path(value, source_path: str):
 
 def declarative_workflow(session, params, guard, log):
     """Run a declarative Fluent Meshing workflow (Fault-tolerant Meshing or Watertight Geometry)."""
-    from omp_platform.tx.simulation_spec import validate_workflow_tasks
+    from omp_platform.tx.spec_fields import validate_workflow_tasks
     cfg = params['recipe']
     validate_workflow_tasks(cfg['workflow_tasks'], cfg.get('part_management'))
     source_path = str(Path(params['source_path']))
@@ -287,7 +287,7 @@ def declarative_workflow(session, params, guard, log):
     tasks = workflow.TaskObject
     periodic_by_after: dict[str, list[dict]] = {}
     for pb in (cfg.get('periodic_boundaries') or []):
-        from omp_platform.tx.simulation_spec import PeriodicRecoveryStep
+        from omp_platform.tx.spec_fields import PeriodicRecoveryStep
         validated = PeriodicRecoveryStep.model_validate(pb)
         periodic_by_after.setdefault(validated.after_task, []).append(validated.model_dump())
 

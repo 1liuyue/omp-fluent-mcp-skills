@@ -3,10 +3,10 @@
 ## 先选分支，不靠目录猜成员
 
 - 单个项目分支：`omp-fluent init-run --project-dir <project_dir> --from-parent <parent_run_id> --decision "<分支理由>"`。核对 `parent_checkpoint_rel`、父身份与回执，不用工作目录推断检查点。记录父关系不等于读取父解；追加迭代看[续算](recovery.md)。
-- v2 监控稳态研究：先 `omp-fluent study preview <project_dir> --plan <plan.json>`。核 `variables` 绑定既有边界字段、SI 上下界、完整 `points` 或[筛选方案](optimization.md)、目标权重和观察窗、计划摘要与核秒预留。无隐式笛卡尔积。仅规划或干跑到此，不创建控制 Run。系统加密用 STEP，`scale` 只改网格尺寸而非物理几何。
-- v3 区域研究：`omp-fluent regional-study prepare <project_dir> --plan <plan.json>` 会生成独立冷启动分支，不是预览。保留基线、原计划和冻结顺序；逐 Run 按区域路线独立执行。`omp-fluent regional-study evaluate <project_dir> --runs <run_a> <run_b>` 只读复核所列成员。核 `plan_sha256`、`definition_sha256`、`runs`、`all_qualified` 和 `group_met`；子集不能补齐分母，`legacy_membership_unverified` 不能推断全组。
+- v4 监控稳态研究：先 `omp-fluent study preview <project_dir> --plan <plan.json>`。核 `variables` 绑定既有边界字段、SI 上下界、完整 `points` 或[筛选方案](optimization.md)、目标权重和观察窗、计划摘要与核秒预留。无隐式笛卡尔积。仅规划或干跑到此，不创建控制 Run。系统加密用 STEP，`scale` 只改网格尺寸而非物理几何。
+- v4 区域研究：`omp-fluent regional-study prepare <project_dir> --plan <plan.json>` 会生成独立冷启动分支，不是预览。保留基线、原计划和冻结顺序；逐 Run 按区域路线独立执行。`omp-fluent regional-study evaluate <project_dir> --runs <run_a> <run_b>` 只读复核所列成员。核 `plan_sha256`、`definition_sha256`、`runs`、`all_qualified` 和 `group_met`；子集不能补齐分母，`legacy_membership_unverified` 不能推断全组。
 
-## 普通 v2 研究
+## 普通 v4 研究
 
 基线须冷启动且各阶段有监控。`pressure_drop` 是 `role` 减 `reference` 的静压差；`mass_flow` 是流入为正的净流率；`uniformity` 指明组分。`area` 按面面积，`mass` 平均按面质量通量绝对值，缺面或零分母不插补。实测值与 `measurement_uncertainty` 用目标原单位成对给出。
 

@@ -21,7 +21,7 @@ from pyfluent_mcp_compat.backends.fake_fluent import FakeFluentBackend
 from pyfluent_mcp_compat.server import OmpMcpServer
 from tests._demo_fixtures import prepare_synthetic_project
 from tests.test_b5_monitoring import monitor_guard, recovery_spec
-from tests.test_convergence_policy import planar_isothermal
+from tests._demo_fixtures import planar_isothermal
 from tests.test_pub_checkpoints import CheckpointWriter
 from tests.workstation import isolated_workstation
 
@@ -30,7 +30,7 @@ def _freeze(root, *, iterations=150, recoveries=1):
     project = prepare_synthetic_project(root, '01-mixing-elbow')
     raw = planar_isothermal()
     raw['figures'] = []
-    raw['solution'].update(coupling='SIMPLE', stages=[dict(iterations=iterations, monitor=dict(
+    raw['execution'].update(coupling='SIMPLE', stages=[dict(iterations=iterations, monitor=dict(
         batch_iterations=10, window=2, recovery=[{'urf_pressure': .25}]))])
     (project / 'project.json').write_text(json.dumps(raw), encoding='utf-8')
     run = init_project_run(project, decision='offline monitor', run_id='trial', task_budget={'recoveries': recoveries})
@@ -247,7 +247,7 @@ class Recovery(unittest.TestCase):
         tx, _ = store.begin_transaction(idempotency_key='J:part:0', layer='solve', preview_sha256='P',
                                          worker='W', request={'segment': 0})
         guard = SolveGuard(store, 'W', store.get_active_grant(), {}, tx['tx_id'])
-        monitor = store.verify_spec_snapshot_integrity()['spec']['solution']['stages'][0]['monitor']
+        monitor = store.verify_spec_snapshot_integrity()['spec']['execution']['stages'][0]['monitor']
         backend = FakeFluentBackend(initial_state={'urf_pressure': .3, 'urf_momentum': .7})
         backend.connect()
         with self.assertRaisesRegex(ValueError, 'recovery_policy_mismatch'):
@@ -296,7 +296,7 @@ class Recovery(unittest.TestCase):
                 backend.connect()
                 backend.receipt = receipt
                 with self.assertRaisesRegex(ValueError, 'missing_valid_checkpoint'):
-                    _adjust(backend, guard, .02, spec['solution']['stages'][0]['monitor'], stage_index=0)
+                    _adjust(backend, guard, .02, spec['execution']['stages'][0]['monitor'], stage_index=0)
                 self.assertEqual(backend.read_state(), {'urf_pressure': .3})
                 state = guard.store.get_recovery_state()
                 self.assertEqual((state['attempts'], state['halt_reason']), (0, 'missing_valid_checkpoint'))

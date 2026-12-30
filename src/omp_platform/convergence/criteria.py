@@ -120,14 +120,14 @@ def validate_step_residuals(step, limits):
 
 def convergence_plan(spec):
     """Earliest possible acceptance at the scheduled cadence, without recovery or resets."""
-    stages = (spec.get("solution") or {}).get("stages", [])
+    stages = (spec.get("execution") or {}).get("stages", [])
     result = []
     for index, cfg in enumerate(stages):
-        mode = cfg.get("time_mode") or spec.get("physics", {}).get("time_mode", "steady")
+        mode = cfg.get("time_mode") or spec["physics"]["flow"]["time_mode"]
         row = dict(stage=index, mode=mode)
         if mode == "transient":
             tm = cfg.get("transient_monitor") or {}
-            total, cap = cfg.get("num_time_steps"), cfg.get("max_iter_per_step")
+            total, cap = cfg["steps"], cfg["iterations"]
             row.update(policy="time_steps", steps=total, time_step_s=cfg.get("time_step_s"),
                        batch_steps=cfg.get("batch_time_steps") or tm.get("batch_time_steps") or total,
                        max_iter_per_step=cap, max_inner_iterations=total*cap if total and cap else None,

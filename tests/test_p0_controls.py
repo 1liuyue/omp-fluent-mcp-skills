@@ -147,7 +147,11 @@ class ManualControls(unittest.TestCase):
     def test_snapshot_registration_interruption_preserves_verified_final(self):
         snapshot = self.root / "input/spec-snapshot.json"
         snapshot.parent.mkdir(parents=True, exist_ok=True)
-        snapshot.write_text(json.dumps(dict(spec_sha256="fixture", spec={"source": {"sha256": "source"}})))
+        from omp_platform.ir import compile_case_graph
+        from tests._demo_fixtures import sdk_flow_spec
+        frozen = compile_case_graph(sdk_flow_spec())
+        frozen["spec_sha256"] = "fixture"
+        snapshot.write_text(json.dumps(frozen))
         self.store.anchor_spec_snapshot(spec_sha256="fixture", snapshot_file_sha256=sha256_file(snapshot))
         final = self.root / "solve/final"
         case, data = self.backend.save_case_data(final)
@@ -160,7 +164,7 @@ class ManualControls(unittest.TestCase):
                                              request={"patch": {"solve_spec": True}})
         stage_solution(self.store, tx['tx_id'])
         self.store.finalize_transaction(tx_id=tx["tx_id"], status="committed",
-                                        readback=dict(source_sha256="source", final_verified=True, stages_verified=1))
+                                        readback=dict(source_sha256=frozen["spec"]["source"]["sha256"], final_verified=True, stages_verified=1))
         old = verified_solution(self.store, verify_fields=True)
         artifacts = self.store.list_artifacts()
         conn = sqlite3.connect(self.store.db_path)
@@ -201,5 +205,8 @@ class ManualControls(unittest.TestCase):
                     {"initialize":"standard", "save_reload":True}):
             with self.subTest(bad=bad), self.assertRaises(ValueError):
                 compile_transaction_plan({}, bad)
-        with self.assertRaises(ValueError):
-            compile_transaction_plan({"solution":{"initialization":"resume"}}, {"initialize":"hybrid"})
+        from tests._demo_fixtures import sdk_flow_spec
+        from omp_platform.ir import compile_case_graph
+        spec = compile_case_graph(sdk_flow_spec())["spec"]
+        with self.assertRaisesRegex(ValueError, "conflict with frozen"):
+            compile_transaction_plan(spec, {"initialize": "standard"})

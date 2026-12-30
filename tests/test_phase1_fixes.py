@@ -13,7 +13,7 @@ from omp_platform.convergence.criteria import suggested_observables
 from omp_platform.meshing.quality import measured_mesh_quality
 from omp_platform.post.solve_evidence import _port_integral_scale, conservation_metrics
 from omp_platform.project.manager import compute_required_actions
-from omp_platform.tx.simulation_spec import Boundary, MeshRecipe, validate_workflow_tasks
+from omp_platform.tx.spec_fields import Boundary, MeshRecipe, validate_workflow_tasks
 
 
 def _write_two_tet_zones_h5(path: Path, *, split_second_zone: bool = False) -> None:
@@ -29,14 +29,14 @@ def _write_two_tet_zones_h5(path: Path, *, split_second_zone: bool = False) -> N
         tets.append(np.array([[4, 0, 0], [5, 0, 0], [4, 1, 0], [4, 0, 1]], dtype=float))
     pts = np.vstack(tets)
     # Outward-to-c0 orientation: CFF face loops point INTO c0.
-    # For tet (v0, v1, v2, v3) with positive signed volume (v1-v0, v2-v0, v3-v0) > 0:
-    # inward-pointing face normals are: (v0, v1, v2), (v0, v3, v1), (v1, v3, v2), (v2, v3, v0)
+    # For tet (v0, v1, v2, v4) with positive signed volume (v1-v0, v2-v0, v4-v0) > 0:
+    # inward-pointing face normals are: (v0, v1, v2), (v0, v4, v1), (v1, v4, v2), (v2, v4, v0)
     loops = []
     owners = []
     for ci in range(len(tets)):
         base = ci * 4 + 1
-        v0, v1, v2, v3 = base, base + 1, base + 2, base + 3
-        loops.extend([[v0, v1, v2], [v0, v3, v1], [v1, v3, v2], [v2, v3, v0]])
+        v0, v1, v2, v4 = base, base + 1, base + 2, base + 3
+        loops.extend([[v0, v1, v2], [v0, v4, v1], [v1, v4, v2], [v2, v4, v0]])
         owners.extend([ci + 1] * 4)
 
     n_cells = len(tets)
@@ -73,31 +73,17 @@ def _write_two_tet_zones_h5(path: Path, *, split_second_zone: bool = False) -> N
 
 class TestPhase1Fixes(unittest.TestCase):
     def test_axisymmetric_port_integral_scale_and_reacting_enthalpy(self) -> None:
-        axi_spec = {
-            "schema_version": 2,
-            "source": {"dimension": 2},
-            "physics": {"two_dim_space": "axisymmetric", "energy": True, "reactions": "eddy-dissipation"},
-            "fluid": {"species": ["ch4", "o2", "co2", "h2o", "n2"]},
-            "bindings": {
-                "air": {"zone": "in-air"},
-                "fuel": {"zone": "in-fuel"},
-                "out": {"zone": "out"},
-                "wall": {"zone": "w"},
-                "axis": {"zone": "sym"},
-            },
-            "boundaries": {
-                "air": {"kind": "velocity-inlet"},
-                "fuel": {"kind": "velocity-inlet"},
-                "out": {"kind": "pressure-outlet"},
-                "wall": {"kind": "wall"},
-                "axis": {"kind": "axis"},
-            },
-            "tolerances": {"mass_balance_rel_tol": 0.002},
-        }
+        axi_spec = dict(schema_version=4, source=dict(dimension=2, two_dim_space='axisymmetric'),
+            physics=dict(thermal=dict(enabled=True), species=dict(reactions='eddy-dissipation',
+                         components=['ch4', 'o2', 'co2', 'h2o', 'n2'])),
+            expanded_boundaries={name: dict(zone=name, kind=kind) for name, kind in
+                [('in-air','velocity-inlet'), ('in-fuel','velocity-inlet'), ('out','pressure-outlet'),
+                 ('w','wall'), ('sym','axis')]},
+            acceptance=dict(relative_tolerances=dict(mass=.002), conservation_tolerances={}))
         self.assertAlmostEqual(_port_integral_scale(axi_spec), 2.0 * math.pi, places=12)
-        self.assertEqual(_port_integral_scale({"physics": {"two_dim_space": "planar"}}), 1.0)
+        self.assertEqual(_port_integral_scale({"source": {"two_dim_space": "planar"}}), 1.0)
         self.assertEqual(
-            _port_integral_scale({"execution": "regional_solve", "source": {"integral_scale": 0.5}}),
+            _port_integral_scale({"source": {"integral_scale": 0.5}}),
             0.5,
         )
 
@@ -117,33 +103,16 @@ class TestPhase1Fixes(unittest.TestCase):
         self.assertGreater(m_bad["total_enthalpy_balance_rel_err"], 0.05)
 
     def test_compute_required_actions_raw_vs_normalized_and_envelope(self) -> None:
-        raw_v2_2d_species = {
-            "schema_version": 2,
-            "source": {"dimension": 2},
-            "materials": {"mix": {"name": "m", "species": ["h2o", "n2"]}},
-            "physics": {"energy": False},
-            "solution": {"stages": [{"iterations": 10}]},
-        }
-        norm_v2_2d_species = {
-            "schema_version": 2,
-            "source": {"dimension": 2},
-            "fluid": {"species": ["h2o", "n2"]},
-            "physics": {"energy": False},
-            "solution": {"stages": [{"iterations": 10}]},
-        }
-        self.assertEqual(compute_required_actions(raw_v2_2d_species), ["solve", "qualify"])
-        self.assertEqual(compute_required_actions(norm_v2_2d_species), ["solve", "qualify"])
-        # Envelope unwrapping
-        self.assertEqual(
-            compute_required_actions({"schema_version": "1.0.0", "spec": norm_v2_2d_species}),
-            ["solve", "qualify"],
-        )
-        # v3 mesh-only & raw v3 with solution
-        self.assertEqual(compute_required_actions({"schema_version": 3, "mesh": {}}), ["mesh", "qualify"])
-        self.assertEqual(
-            compute_required_actions({"schema_version": 3, "solution": {"stages": []}}),
-            ["solve", "qualify"],
-        )
+        from omp_platform.ir import compile_case_graph
+        from tests._demo_fixtures import load_synthetic_spec
+        raw = load_synthetic_spec("04-species-transport")
+        frozen = compile_case_graph(raw)["spec"]
+        for spec in (raw, frozen, {"schema_version": "1.0.0", "spec": frozen}):
+            self.assertEqual(compute_required_actions(spec), ["solve", "qualify"])
+        self.assertEqual(compute_required_actions({"schema_version": 4, "mesh_intent": {"backend": "gmsh"}}),
+                         ["mesh", "qualify"])
+        raw = load_synthetic_spec("02-conjugate-heat-transfer")
+        self.assertEqual(compute_required_actions(raw), ["solve", "qualify"])
 
     def test_multiregion_quality_allows_disjoint_zones_but_blocks_fragments(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
@@ -230,7 +199,7 @@ class TestPhase1Fixes(unittest.TestCase):
             task.Execute.assert_called_once_with()
             self.assertEqual(args["FileName"], "$SOURCE_PATH")
 
-    def test_v3_build_mesh_saga_guard_and_audit_receipt(self) -> None:
+    def test_v4_build_mesh_saga_guard_and_audit_receipt(self) -> None:
         from omp_platform.meshing.binding import audit_mesh_receipt
         from omp_platform.store import RunStore, sha256_file
         from omp_platform.tx.case_spec_ir import compile_transaction_plan
@@ -239,37 +208,24 @@ class TestPhase1Fixes(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             run_dir = Path(tmp) / "run"
             store = RunStore(run_dir)
-            store.init_run(run_id="v3-mesh-test", decision="test v3 mesh guard")
+            store.init_run(run_id="v4-mesh-test", decision="test v4 mesh guard")
             store.set_session_layer("s1", "mesh")
             cad = Path(tmp) / "part.dsco"
             cad.write_bytes(b"dsco-bytes")
             cad_hash = sha256_file(cad)
-            v3_spec = {
-                "schema_version": 3,
-                "execution": "regional_setup",
-                "source": {"kind": "cad", "rel_path": "inputs/geometry/part.dsco", "sha256": cad_hash, "dimension": 3, "coord_unit": "m"},
-                "mesh_profile": "ftm-dirty-geometry",
-                "mesh": {
-                    "method": "fluent-watertight-polyhexcore",
-                    "profile": "ftm-dirty-geometry",
-                    "workflow_type": "Watertight Geometry",
-                    "max_cells": 500000,
-                    "workflow_tasks": [{"task": "Import Geometry", "args": {"FileName": "$SOURCE_PATH"}}],
-                },
-                "physics": {"time_mode": "steady", "solver": "pressure-based", "energy": False, "turbulence": "k-epsilon-realizable", "operating_pressure_pa": 101325.0},
-                "materials": {"n2": {"kind": "fluid", "name": "nitrogen", "density_kg_m3": 1.0, "viscosity_pa_s": 1.8e-5}},
-                "regions": {"f1": {"kind": "fluid", "material": "n2"}, "s1": {"kind": "fluid", "material": "n2"}},
-                "region_bindings": {"f1": "fluid:0", "s1": "fluid:substrate:1"},
-                "interfaces": {},
-                "interface_bindings": {},
-                "boundaries": {"inlet": {"kind": "velocity-inlet", "region": "f1", "velocity_m_s": 5.0, "hydraulic_diameter_m": 0.05}},
-                "bindings": {"inlet": {"zone": "inlet", "zone_id": None}},
-                "sources": {},
-                "metrics": {},
-                "tolerances": {"mass_balance_rel_tol": 0.002},
-                "resource_limits": {"max_cores": 2, "max_ram_gb": 4.0, "max_wall_seconds": 300, "min_free_disk_gb": 1.0},
-            }
-            plan = compile_transaction_plan(v3_spec, {"build_mesh": True}, registered_source=str(cad))
+            from tests.test_m3_meshing import cad_graph
+            from omp_platform.ir import compile_case_graph
+            raw = cad_graph()
+            raw["source"].update(sha256=cad_hash, rel_path="inputs/geometry/part.dsco")
+            raw["topology"]["regions"] = {role: dict(kind="fluid", zone=zone, material="gas") for role, zone in
+                (("f1", "fluid:0"), ("s1", "fluid:substrate:1"))}
+            raw["boundaries"] = dict(inlet=dict(kind="velocity-inlet", region="f1", zone="inlet",
+                                                 direction="normal-scalar", values=dict(velocity_m_s=5.)))
+            raw["mesh_intent"]["recipe"] = dict(method="fluent-watertight-polyhexcore",
+                profile="ftm-dirty-geometry", workflow_type="Watertight Geometry", max_cells=500000,
+                workflow_tasks=[dict(task="Import Geometry", args={"FileName": "$SOURCE_PATH"})])
+            v4_spec = compile_case_graph(raw)["spec"]
+            plan = compile_transaction_plan(v4_spec, {"build_mesh": True}, registered_source=str(cad))
             class _DummyBackend:
                 backend_name = "pyfluent-24.2.0"
                 backend_status = "available"
@@ -283,8 +239,8 @@ class TestPhase1Fixes(unittest.TestCase):
             self.assertEqual(denied.exception.code, 'execution_binding_required')
             self.assertFalse(store.list_transactions())
 
-            # audit_mesh_receipt supports v3 declarative multi-region mesh receipts (subset zones + region_bindings)
-            tx_dir = run_dir / "setup" / "mesh" / "fluent-watertight-polyhexcore" / "tx-v3ok"
+            # audit_mesh_receipt supports v4 declarative multi-region mesh receipts (subset zones + region_bindings)
+            tx_dir = run_dir / "setup" / "mesh" / "fluent-watertight-polyhexcore" / "tx-v4ok"
             tx_dir.mkdir(parents=True, exist_ok=True)
             vol = tx_dir / "volume.cas.h5"
             vol.write_bytes(b"h5")
@@ -309,7 +265,7 @@ class TestPhase1Fixes(unittest.TestCase):
             from omp_platform.meshing.quality import native_mesh_check
             ncheck = native_mesh_check(nc)
             receipt = {
-                "tx_id": "tx-v3ok",
+                "tx_id": "tx-v4ok",
                 "method": "fluent-watertight-polyhexcore",
                 "input_sha256": cad_hash,
                 "mesh_rel_path": vol.relative_to(run_dir).as_posix(),
@@ -340,7 +296,7 @@ class TestPhase1Fixes(unittest.TestCase):
                 boundary_areas=receipt["boundary_areas"],
                 readback=receipt,
             )
-            audit = audit_mesh_receipt(store, v3_spec)
+            audit = audit_mesh_receipt(store, v4_spec)
             self.assertEqual(audit["verdict"], "EVIDENCE-COMPLETE")
             self.assertEqual(audit["tx_id"], tx_row["tx_id"])
 

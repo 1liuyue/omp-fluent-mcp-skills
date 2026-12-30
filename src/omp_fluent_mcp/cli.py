@@ -180,8 +180,6 @@ def main(argv: Sequence[str] | None = None, *, profile_solver=None) -> int:
             contract = 'solve ' + args.solve_cmd
         elif args.command == 'gate' and args.gate_cmd == 'approve':
             contract = 'gate approve'
-        elif args.command == 'profile' and args.prof_cmd == 'qualify':
-            contract = 'profile qualify'
         _emit_json(project_result(contract, payload) if contract else payload, stream=sys.stderr)
 
     try:
@@ -393,22 +391,9 @@ def main(argv: Sequence[str] | None = None, *, profile_solver=None) -> int:
                     res["legacy_lock_path"] = legacy["lock_path"]
                 print(json.dumps(res, ensure_ascii=False, indent=2))
                 return 0
-            if args.prof_cmd == 'qualify':
-                from pyfluent_mcp_compat.operation_qualification import qualify_operations
-                result = qualify_operations(args.lock_path, args.runs, publish=args.publish, delegated=args.delegated)
-                res = project_result("profile qualify", result)
-                _emit_json(res)
-                return 0 if res["command_outcome"]["met"] else 1
-            if args.prof_cmd == 'regress':
-                from pyfluent_mcp_compat.regional_qualification import regression
-                if args.publish and not args.runs:
-                    raise ValueError('--publish requires explicit Run paths')
-                res = regression(args.lock_path, args.runs, publish=args.publish)
-                _emit_json(res)
-                return 0 if res['verdict'] == MECHANICAL_MAX_VERDICT.value else 1
             if args.prof_cmd == "verify":
                 res = verify_profile(args.lock_path, expected_tools_path=args.expected_tools,
-                                     require_operations=tuple(args.require_operation), require_regional=tuple(args.require_regional))
+                                     require_operations=tuple(args.require_operation))
                 print(json.dumps(res, ensure_ascii=False, indent=2))
                 return 0 if res.get("verdict") == MECHANICAL_MAX_VERDICT.value else 1
             if args.prof_cmd == "status":
@@ -491,23 +476,6 @@ def main(argv: Sequence[str] | None = None, *, profile_solver=None) -> int:
                                  store=store if store.db_path.is_file() else None, depth="full")
             _emit_json(res)
             return 0 if res["command_outcome"]["met"] else 1
-        if args.command == "upgrade-spec":
-            from omp_platform.security import atomic_write_text
-            from omp_platform.tx.spec_upgrade import upgrade_v2_to_v3
-
-            src_p = args.input_spec.resolve()
-            dst_p = args.out_spec.resolve()
-            if src_p == dst_p:
-                raise ValueError("upgrade-spec refuses to overwrite input spec in-place")
-            raw_v2 = json.loads(src_p.read_text(encoding="utf-8"))
-            upgraded = upgrade_v2_to_v3(
-                raw_v2,
-                region_zone=args.region_zone,
-                characteristic_length_m=args.characteristic_length_m,
-            )
-            atomic_write_text(dst_p, json.dumps(upgraded, indent=2, ensure_ascii=False, allow_nan=False) + "\n")
-            print(json.dumps({"status": "ok", "input": str(src_p), "output": str(dst_p), "schema_version": 3}, ensure_ascii=False, indent=2))
-            return 0
         if args.command in {'rebuild-projections', 'recover-publication'}:
             from omp_platform.store._publish_files import recover_publication
             store = RunStore(args.run_dir)

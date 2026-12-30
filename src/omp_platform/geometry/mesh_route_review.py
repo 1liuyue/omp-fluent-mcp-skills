@@ -227,9 +227,9 @@ def _history(store, anchor, source, cad):
         context.update(preview_version=2, inputs_sha256=anchor["input_manifest_sha256"],
                        required_actions=["mesh", "qualify"],
                        session=dict(mode="meshing", dimension=3, cores=cores))
-    params = dict(recipe=spec["mesh"], source_path=str(source), sha256=spec["source"]["sha256"], cad=cad,
-                  zones={r: b["zone"] for r, b in spec["bindings"].items()},
-                  kinds={r: b["kind"] for r, b in spec["boundaries"].items()}, region=next(iter(spec["regions"])))
+    params = dict(recipe=spec["mesh_intent"]["recipe"], source_path=str(source), sha256=spec["source"]["sha256"], cad=cad,
+                  zones={r: b["zone"] for r, b in spec["expanded_boundaries"].items()},
+                  kinds={r: b["kind"] for r, b in spec["boundaries"].items()}, region=next(iter(spec["topology"]["regions"].values()))["zone"])
     expected = dict(patch={"build_mesh": True}, compiled_ops=[dict(op_type="build_mesh", order=0, params=params)],
                     boundary_areas={}, expected_readback=dict(input_sha256=params["sha256"]),
                     context=context, backend="pyfluent-" + host["product_version"],
@@ -258,7 +258,7 @@ def _review(result, run_dir, features, evidence_run, refinements):
     project, spec = store.run_dir.parent.parent, anchor["spec"]
     manifest = committed(project / "inputs/input_manifest.json", anchor["input_manifest_sha256"])
     data, digest = _reference(project, manifest, features)
-    result.update(frozen_method=spec["mesh"]["method"], features_sha256=digest,
+    result.update(frozen_method=spec["mesh_intent"]["recipe"]["method"], features_sha256=digest,
                   step_sha256=spec["source"]["sha256"], snapshot_sha256=anchor["snapshot_file_sha256"])
     if data["status"] in ("unavailable", "blocked"):
         return dict(result, status="unknown" if data["status"] == "unavailable" else "blocked",
@@ -270,7 +270,7 @@ def _review(result, run_dir, features, evidence_run, refinements):
             or audit["sha256"] != result["step_sha256"]):
         raise ValueError("expected_registered_step_body")
     _check_domain(data["geometry"])
-    match = match_faces(data["geometry"]["faces"], cad_selectors(spec["mesh"]))
+    match = match_faces(data["geometry"]["faces"], cad_selectors(spec["mesh_intent"]["recipe"]))
     if (data["status"] != "matched" or match["status"] != "matched"
             or match["bindings"] != data["bindings"] or match["candidates"] != data["candidates"]):
         return dict(result, status="confirmation_required", reason="unconfirmed_frozen_face_selectors",
@@ -289,6 +289,7 @@ def _review(result, run_dir, features, evidence_run, refinements):
     if all(exclusions.values()):
         return dict(result, status="blocked", reason="no_compatible_mesh_method")
 
+    from ..meshing.routing import with_step_recipe
     runs = [(store, anchor, source)]
     if evidence_run is not None:
         sibling = resolve_confined_path(Path(evidence_run).absolute(), [project / "runs"], must_exist=True)
@@ -296,8 +297,8 @@ def _review(result, run_dir, features, evidence_run, refinements):
             raise ValueError("distinct_same_project_evidence_run_required")
         runs.append(frozen_step(sibling))
     for candidate, frozen, step in runs:
-        method = frozen["spec"]["mesh"]["method"]
-        if canonical_digest(frozen["spec"]) != canonical_digest(dict(spec, mesh=dict(recipe, method=method))):
+        method = frozen["spec"]["mesh_intent"]["recipe"]["method"]
+        if canonical_digest(frozen["spec"]) != canonical_digest(with_step_recipe(spec, dict(recipe, method=method))):
             if candidate is store:
                 continue  # Additional sizing controls invalidate the original evidence.
             raise ValueError("evidence_recipe_mismatch")

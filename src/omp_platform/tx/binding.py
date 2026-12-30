@@ -73,19 +73,19 @@ def solver_source(store, spec, path):
 
         path, source = warm_source(store, spec)
         return path, dict(spec, source=source)
-    if "mesh" in spec:
+    if (spec.get("mesh_intent") or {}).get("recipe"):
         from omp_platform.meshing.binding import selected_mesh
 
         path, source = selected_mesh(store, spec)
         spec = dict(spec, source=source)
-        spec.pop("mesh")
+        spec.pop("mesh_intent")
     return path, spec
 
 
 def _input(store, spec, patch):
-    if spec.get('schema_version') != 3 and not patch.keys() & {'load_source', 'solve_spec', 'build_mesh'}:
+    if not patch.keys() & {'load_source', 'solve_spec', 'build_mesh'}:
         return None, spec
-    if spec.get('schema_version') not in (2, 3) or store.run_dir.parent.name != 'runs':
+    if spec.get('schema_version') != 4 or store.run_dir.parent.name != 'runs':
         raise BindingError('source_not_registered')
     project = store.run_dir.parent.parent
     source = spec['source']
@@ -135,12 +135,12 @@ def _mesh_plan(store, anchor, plan, host):
                            spec_precheck=dict(overall_verdict=Verdict.BLOCKED.value, checks=[prior],
                                               repairs=['create_new_run_with_revised_mesh_budget_or_sizing']))
     spec = anchor['spec']
-    if spec['source']['kind'] != 'step':
+    if spec['source']['kind'] != 'cad' or spec['mesh_intent']['recipe'].get('workflow_tasks'):
         return plan
     from importlib.util import find_spec
     from ..meshing.binding import prepared_cad
     cad = prepared_cad(store, anchor)
-    if spec['mesh']['method'] == 'gmsh-hxt-bl-poly' and find_spec('gmsh') is None:
+    if spec['mesh_intent']['recipe']['method'] == 'gmsh-hxt-bl-poly' and find_spec('gmsh') is None:
         raise BindingError('gmsh_not_installed', unavailable=True)
     params = plan.ops[0].params
     return plan.bind_mesh(cad, sizing_advice(cad, params['recipe'], params['kinds']))
@@ -148,7 +148,8 @@ def _mesh_plan(store, anchor, plan, host):
 
 def _session(current, spec):
     dimension = spec.get('source', {}).get('dimension', 3)
-    limit = spec.get('resource_limits', {}).get('max_cores', 1)
+    from ..jobs.supervision import resource_limits
+    limit = resource_limits(spec).get('max_cores', 1)
     config = current() or dict(dimension=dimension, mode='solver', cores=limit)
     if (config.get('mode') != 'solver' or config.get('dimension') != dimension or
             type(config.get('cores')) is not int or not 1 <= config['cores'] <= limit):
@@ -156,7 +157,7 @@ def _session(current, spec):
     return dict(mode='solver', dimension=dimension, cores=config['cores'])
 
 
-def _profile_context(store, backend, probe, session, spec, plan, build):
+def bind_profile(store, backend, probe, session, spec, plan, build):
     if backend.backend_status == 'simulated' and not build:
         return {}
     try:
@@ -177,9 +178,7 @@ def _profile_context(store, backend, probe, session, spec, plan, build):
             raise BindingError('verified_recovery_grant_required', str(exc)) from exc
         raise BindingError(reason, str(exc), unavailable=True) from exc
     context = dict(capabilities=decision.capabilities, session=config)
-    if spec.get('schema_version') == 3:
-        context.update(regional_setup=True, unverified_operations=list(decision.missing))
-    elif decision.trial:
+    if decision.trial:
         active = store.get_active_grant()
         if not (backend.backend_status == 'available' and plan.normalized_patch == {'solve_spec': True}
                 and active and {'qualify', 'solve'} <= set(active['allow_actions'])):
@@ -192,7 +191,7 @@ def _profile_context(store, backend, probe, session, spec, plan, build):
 def _study(store, spec, patch, layer):
     if store.get_kv('study'):
         raise BindingError('study_control_not_executable')
-    if spec.get('schema_version') == 3:
+    if store.get_kv('regional_study'):
         from ..studies.regional_study import regional_execution_pin
         return regional_execution_pin(store)
     if 'study_point' in spec:
@@ -206,7 +205,7 @@ def execution_requirements(plan, *, live):
     patch = plan.normalized_patch
     if 'build_mesh' in patch:
         return {'required_actions': ['mesh', 'qualify']}
-    if patch.keys() & {'solve_spec', 'regional_setup', 'initialize', 'save_reload'}:
+    if patch.keys() & {'solve_spec', 'initialize', 'save_reload'}:
         spec = plan.spec_ir.extras
         return dict(required_actions=required_solve_actions(spec),
                     required_stage_qualifications=stage_qualifications(spec))
@@ -231,18 +230,12 @@ def prepare_execution(store, *, layer, patch, backend, probe, session, areas=Non
     if live or store.run_dir.parent.name == 'runs':
         verify_live_project(store, anchor, observe=watch)
     spec = anchor.get('spec') or {}
-    if spec.get('schema_version') == 3:
-        operation = 'regional_setup' if spec.get('execution') == 'regional_setup' else 'solve_spec'
-        if layer == 'mesh' and spec.get('mesh') is not None:
-            operation = 'build_mesh'
-        if patch.keys() != {operation} or patch[operation] is not True:
-            raise BindingError('unsupported_route', f'Use only {operation}: true')
+    if "schema_version" in spec and spec["schema_version"] != 4:
+        raise BindingError("archived_snapshot_read_only")
     regional_pin = _study(store, spec, patch, layer)
     cached = store.get_boundary_areas() if layer == 'solve' else None
     if cached and areas is not None and cached != areas:
         raise BindingError('boundary_area_conflict')
-    if spec.get('schema_version') == 3 and areas is not None:
-        raise BindingError('invalid_patch', 'Regional areas are mesh-bound')
     path, effective = _input(store, spec, patch)
     selected = effective is not spec
     if selected:
@@ -262,7 +255,7 @@ def prepare_execution(store, *, layer, patch, backend, probe, session, areas=Non
     if layer == 'solve' and 'iteration_window' in spec.get('study_point', {}):
         context['segmented_worker_required'] = True
     if layer == 'solve' or build:
-        profile = _profile_context(store, backend, probe, session, effective, plan, build)
+        profile = bind_profile(store, backend, probe, session, effective, plan, build)
         context.update(profile)
         if build:
             plan = _mesh_plan(store, anchor, plan, profile['host'])
@@ -290,20 +283,20 @@ def prepare_execution(store, *, layer, patch, backend, probe, session, areas=Non
 
     def verify():
         if (layer == 'solve' or build) and live:
-            current = _profile_context(store, backend, probe, session, effective, plan, build)
+            current = bind_profile(store, backend, probe, session, effective, plan, build)
             if current != profile:
                 raise BindingError('stale_preview', 'Execution profile changed')
         if selected:
             selected_path, resolved = solver_source(store, spec, path)
             if selected_path != path or resolved != effective:
                 raise BindingError('stale_preview', 'Solver source changed')
-        if build and source['kind'] == 'step':
+        if build and 'cad' in plan.ops[0].params:
             from ..meshing.binding import prepared_cad
             if prepared_cad(store, anchor) != plan.ops[0].params['cad']:
                 raise BindingError('stale_preview', 'CAD binding changed')
-        if spec.get('study_point') or spec.get('schema_version') == 3:
+        if spec.get('study_point') or regional_pin:
             if _study(store, spec, patch, layer) != regional_pin:
-                raise BindingError('stale_preview', 'Study membership changed')
+                raise BindingError('regional_plan_unpublished')
         fresh = store.verify_spec_snapshot_integrity()
         if not fresh['ok'] or fresh.get('snapshot_file_sha256') != snapshot:
             raise BindingError('stale_preview', 'Frozen snapshot changed')

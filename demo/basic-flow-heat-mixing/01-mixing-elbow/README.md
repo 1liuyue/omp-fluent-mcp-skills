@@ -3,7 +3,7 @@
 - **所属分类**：基础流场、传热与混合（[返回 Demo 总目录](../../README.md)）
 - **官方来源**：[Fluent setup and solution using settings objects](https://fluent.docs.pyansys.com/version/stable/examples/00-fluent/mixing_elbow_settings_api.html)
 - **官方输入**：`examples.download_file("mixing_elbow.msh.h5", "pyfluent/mixing_elbow")`（`17,822` 单元，`sha256: 0e449d74...`）
-- **OMP 架构**：`SimulationSpec v2`（`solve` 路由）· [规格文件](spec.json) · [官方基准](reference.json) · [实机对照数据](live_comparison.json)
+- **OMP 架构**：`CaseGraph IR v4`（`solve` 路由）· [规格文件](spec.json) · [官方基准](reference.json) · [实机对照数据](live_comparison.json)
 
 ---
 

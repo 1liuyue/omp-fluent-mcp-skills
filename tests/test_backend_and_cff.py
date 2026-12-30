@@ -11,7 +11,7 @@ from unittest.mock import patch
 import numpy as np
 
 from omp_platform.post import load_cff_fields, read_cff_sv_y, reconstruct_cff_cell_centroids
-from omp_platform.project import CleanupError, cleanup_run, init_project_run
+from omp_platform.project import CleanupError, cleanup_run, init_project, init_project_run
 from omp_platform.store import RunStore
 from omp_platform.tx import SagaExecutor, compile_transaction_plan
 from omp_platform.tx.binding import prepare_execution
@@ -219,7 +219,7 @@ class TestBackendArchitecture(unittest.TestCase):
         mock_sess.settings.setup.models.viscous.model.set_state = stubborn_set_state  # type: ignore[method-assign]
 
         with tempfile.TemporaryDirectory() as tmp:
-            project = prepare_synthetic_project(Path(tmp), "04-species-transport")
+            project = init_project(Path(tmp), "controls")["project_dir"]
             run = init_project_run(project, decision="Saga auto-rollback verification")
             run_dir = Path(run["run_dir"])
             store = RunStore(run_dir)

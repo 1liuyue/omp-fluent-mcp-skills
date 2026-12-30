@@ -9,7 +9,7 @@ from typing import Annotated
 
 from pydantic import Field, model_validator
 
-from .simulation_spec import _Strict
+from .spec_fields import _Strict
 
 # Exponents in kg, m, s, K. Absolute temperatures are in kelvin, never degrees Celsius.
 UNITS = {'1': (0,0,0,0), 'K': (0,0,0,1), 'm': (0,1,0,0), 'm2': (0,2,0,0),

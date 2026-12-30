@@ -14,10 +14,12 @@ def canonical_digest(value: dict) -> str:
 
 def _graph_projections(spec: dict) -> tuple[dict, dict]:
     """Separate v4 role semantics from selectors, input files and mesh names."""
+    if type(spec.get("schema_version")) is not int or spec["schema_version"] != 4:
+        raise ValueError("expected_case_graph_v4")
     top = spec['topology']
     physical = {k: v for k, v in spec.items() if k not in {
         'title', 'project_slug', 'figures', 'resources', 'origin', 'confirmed',
-        'mesh_intent', 'observations', 'acceptance', 'resolved_entity_groups',
+        'mesh_intent', 'study_point', 'observations', 'acceptance', 'resolved_entity_groups',
     }}
     physical['source'] = {k: v for k, v in spec['source'].items() if k in (
         'dimension', 'two_dim_space', 'planar_depth_m', 'reference_depth_m', 'integral_scale',
@@ -45,14 +47,36 @@ def _graph_projections(spec: dict) -> tuple[dict, dict]:
 
 
 def physical_intent(spec: dict, *, projection_version: int = PHYSICAL_PROJECTION_VERSION) -> dict:
-    """Project normalized data to physical roles. Version 1 is for archived digests only."""
-    if type(projection_version) is not int or projection_version not in (1, 2):
-        raise ValueError('unknown physical projection version')
-    version = spec.get('schema_version', 1)
-    if version == 4:
-        if projection_version != 2:
-            raise ValueError('v4 requires versioned mesh bindings')
-        return _graph_projections(spec)[0]
+    if type(projection_version) is not int or projection_version != PHYSICAL_PROJECTION_VERSION:
+        raise ValueError("unknown physical projection version")
+    return _graph_projections(spec)[0]
+
+
+def binding_digest(spec: dict) -> str:
+    return canonical_digest(_graph_projections(spec)[1])
+
+
+def normalized_identity(spec: dict, physical: dict) -> dict:
+    return dict(physical_sha256=canonical_digest(physical),
+                physical_projection_version=PHYSICAL_PROJECTION_VERSION,
+                binding_sha256=binding_digest(spec))
+
+
+def identity_fields(snapshot: dict) -> dict:
+    fields = {key: snapshot.get(key) for key in (
+        "physical_sha256", "physical_projection_version", "binding_sha256")}
+    if snapshot.get("spec", {}).get("schema_version") in (2, 3):
+        fields["physical_projection_version"] = snapshot.get("physical_projection_version", 1)
+    return fields
+
+
+def control_digest(spec: dict) -> str:
+    """Project naming and presentation do not change an M0 control experiment."""
+    return canonical_digest({k: v for k, v in spec.items() if k not in ("project_slug", "title")})
+
+
+def _archived_physical(spec, version, projection_version):
+    """Reconstruct only the recorded JSON projection for receipt verification."""
     physical = {k: v for k, v in spec.items() if k not in {'title', 'project_slug', 'resource_limits', 'bindings', 'mesh'}}
     if version == 3:
         physical.pop('region_bindings')
@@ -92,10 +116,8 @@ def physical_intent(spec: dict, *, projection_version: int = PHYSICAL_PROJECTION
     return physical
 
 
-def binding_digest(spec: dict) -> str:
+def _archived_binding(spec: dict) -> str:
     """Bind the source, selectors and concrete targets independently of physical equivalence."""
-    if spec.get('schema_version') == 4:
-        return canonical_digest(_graph_projections(spec)[1])
     bindings = {k: spec[k] for k in ('source', 'bindings', 'region_bindings', 'interface_bindings',
                                      'entity_groups', 'resolved_entity_groups') if k in spec}
     if 'periodic_pairs' in spec:
@@ -107,41 +129,39 @@ def binding_digest(spec: dict) -> str:
     return canonical_digest(bindings)
 
 
-def normalized_identity(spec: dict, physical: dict) -> dict:
-    """Record the projection used to compare this normalized specification."""
-    result = dict(physical_sha256=canonical_digest(physical))
-    if spec.get('schema_version') in (2, 3, 4):
-        result.update(physical_projection_version=PHYSICAL_PROJECTION_VERSION,
-                      binding_sha256=binding_digest(spec))
-    return result
-
-
-def identity_fields(snapshot: dict) -> dict:
-    """Keep legacy receipts readable without inventing a binding for an old run."""
-    return dict(physical_sha256=snapshot.get('physical_sha256'),
-                physical_projection_version=snapshot.get('physical_projection_version', 1),
-                binding_sha256=snapshot.get('binding_sha256'))
+def _verify_archived(snapshot, version):
+    spec = snapshot["spec"]
+    if "topology" in spec or "bindings" not in spec or not isinstance(spec["bindings"], dict):
+        raise ValueError("invalid archived specification")
+    projection = snapshot.get("physical_projection_version", 1)
+    if type(projection) is not int or projection not in (1, 2):
+        raise ValueError("unknown archived projection")
+    if projection == 1:
+        if "binding_sha256" in snapshot:
+            raise ValueError("unexpected archived binding")
+    elif snapshot.get("binding_sha256") != _archived_binding(spec):
+        raise ValueError("archived binding mismatch")
+    physical = _archived_physical(spec, version, projection)
+    expected = snapshot["physical_sha256"]
+    if canonical_digest(physical) == expected:
+        return
+    if ("physical_projection_version" not in snapshot and "figures" in spec
+            and canonical_digest(dict(physical, figures=spec["figures"])) == expected):
+        return
+    raise ValueError("archived physical digest mismatch")
 
 
 def verify_identity(snapshot: dict) -> None:
-    """Check versioned digests using only the stored normalized spec, after checking the file anchor."""
-    spec = snapshot['spec']
-    legacy = 'physical_projection_version' not in snapshot
-    version = snapshot.get('physical_projection_version', 1)
-    if version == 1:
-        if 'binding_sha256' in snapshot:
-            raise ValueError('unexpected legacy binding digest')
-        if legacy and spec.get('schema_version', 1) == 1:
-            return  # Original unversioned project format predates the two projections.
-    elif version == 2:
-        if spec.get('schema_version') not in (2, 3, 4) or snapshot.get('binding_sha256') != binding_digest(spec):
-            raise ValueError('binding digest mismatch')
-
-    physical = physical_intent(spec, projection_version=version)
-    expected = snapshot.get('physical_sha256')
-    if expected == canonical_digest(physical):
+    spec = snapshot["spec"]
+    version = spec.get("schema_version")
+    if type(version) is int and version in (2, 3):
+        return _verify_archived(snapshot, version)
+    if "schema_version" not in spec and snapshot.get("scope") == "controls":
+        if control_digest(spec) != snapshot["physical_sha256"]:
+            raise ValueError("control digest mismatch")
         return
-    # Before figure plans were separated, the frozen digest included the figures list.
-    if legacy and 'figures' in spec and expected == canonical_digest(dict(physical, figures=spec['figures'])):
-        return
-    raise ValueError('physical digest mismatch')
+    if snapshot.get("binding_sha256") != binding_digest(spec):
+        raise ValueError("binding digest mismatch")
+    physical = physical_intent(spec, projection_version=snapshot.get("physical_projection_version"))
+    if snapshot.get("physical_sha256") != canonical_digest(physical):
+        raise ValueError("physical digest mismatch")

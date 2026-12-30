@@ -38,13 +38,14 @@ class TimeBatches(TestCase):
         self.guard = SolveGuard(self.store, "W", grant, {}, tx["tx_id"])
         self.path = self.run / "solve/time_history.jsonl"
         self.stages = []
-        self.cfg = dict(time_mode="transient", time_step_s=dt, max_iter_per_step=2, num_time_steps=count,
+        self.cfg = dict(time_mode="transient", time_step_s=dt, iterations=2, steps=count,
                         transient_monitor=dict(batch_time_steps=1, min_samples=4))
         conditions = {"feed": {"kind": "pressure-inlet"}, "out": {"kind": "pressure-outlet"}}
         limits = {"continuity": .001, "energy": 1.e-6}
         self.settings = dict(physics={}, residual_criteria=limits, conditions=conditions)
-        self.spec = dict(solution=dict(stages=[self.cfg], residual_criteria=limits), boundaries=conditions,
-                         bindings={z: {"zone": z} for z in conditions})
+        self.spec = dict(schema_version=4, execution=dict(stages=[self.cfg]), observations={},
+                         expanded_boundaries={z: dict(bc, zone=z) for z, bc in conditions.items()})
+        self.cfg["residual_targets"] = limits
 
     def execute(self, *, residuals="1e-4 1e-7", header="continuity energy", converged=True, signal="",
                 first=None, observed_dt=None):
@@ -152,8 +153,8 @@ class TimeBatches(TestCase):
         self.start(count=4)
         previous = self.execute()
         self.assertEqual(replay_statistics(self.spec, self.cfg, previous)["window"]["active_samples"], 4)
-        self.cfg = dict(self.cfg, time_step_s=.05, num_time_steps=2)
-        self.spec["solution"]["stages"].append(self.cfg)
+        self.cfg = dict(self.cfg, time_step_s=.05, steps=2)
+        self.spec["execution"]["stages"].append(self.cfg)
         stage = self.execute()
         self.assertEqual(stage["stats_window"]["active_samples"], 2)
         self.assertEqual(stage["stats_window"]["verdict"], "UNKNOWN")
@@ -279,7 +280,7 @@ class SteadyBatches(TestCase):
     def test_rejected_observations_advance_neither_samples_nor_trends_and_legacy_limits_stay_strict(self):
         spec = recovery_spec()
         fluxes = dict(feed=dict(mass_flow_kg_s=1., pressure_pa=10.), out=dict(mass_flow_kg_s=-1., pressure_pa=1.))
-        values = dict.fromkeys(spec["solution"]["residual_criteria"], .0001)
+        values = dict.fromkeys(spec["execution"]["stages"][0]["monitor"]["residual_limits"], .0001)
         tracker = Convergence.from_spec(spec, 0)
         tracker.sample(values, fluxes, 0., iteration=10)
         for step, rejected in ((10, values), (9, values), (20, {}), (20, dict(values, continuity=-.0001)),
@@ -288,10 +289,12 @@ class SteadyBatches(TestCase):
                 tracker.sample(rejected, fluxes, 0., iteration=step)
         result = tracker.sample(values, fluxes, 0., iteration=20)
         self.assertEqual((result["samples"], result["diagnosis"]["samples"], result["span_iterations"]), (2, 2, 10))
-        policy = spec["solution"]["stages"][0]["monitor"]
+        policy = spec["execution"]["stages"][0]["monitor"]
         policy.pop("policy_version")
-        spec["solution"]["residual_criteria"] = dict(policy["residual_limits"], continuity=.00001)
-        old = Convergence.from_spec(spec, 0)
+        from omp_platform.jobs.convergence import monitor_settings
+        settings = monitor_settings(spec, 0)
+        settings["residual_criteria"] = dict(policy["residual_limits"], continuity=.00001)
+        old = Convergence.for_settings(policy, settings)
         replay = old.sample(values, fluxes, 0.)
         self.assertEqual(replay["residual_failures"]["continuity"]["limit"], .00001)
         self.assertEqual(replay["decision"], "continue")

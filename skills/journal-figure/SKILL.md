@@ -21,9 +21,9 @@ description: 制作、重排或只读复审 Fluent 科研图件和配套实验�
 
 | 来源 | 对应能力与局限 |
 |---|---|
-| 受控 v2，`auto` 或 `pyvista` | `contour_2d` 以温度或速度模为准；`geometry_locator_sections` 核四个截面、定位与面积平均；`multi_branch_shared_colorbar` 核同 Run 三个截面；`boundary_layer_yplus_panel` 核面数分布。要查实际位置，不以相邻站代替指定站。 |
+| 受控 v4，`auto` 或 `pyvista` | `contour_2d` 以温度或速度模为准；`geometry_locator_sections` 核四个截面、定位与面积平均；`multi_branch_shared_colorbar` 核同 Run 三个截面；`boundary_layer_yplus_panel` 核面数分布。要查实际位置，不以相邻站代替指定站。 |
 | 可比研究点 | 明确要求研究报告与图才用 `omp-fluent study report <控制Run> --plot`。核对分母、筛除依据、共同测面与归一化。 |
-| v3 | 核实入口是否支持计划的 `convergence_dashboard`。终态残差与收支只支持终态诊断。 |
+| v4 | 核实入口是否支持计划的 `convergence_dashboard`。终态残差与收支只支持终态诊断。 |
 
 连续场插值只用于展示；不跨孔洞、薄壁、相界或激波。组图共用物理色标，热点、超限、网格、壁面 y⁺ 与统计保留原值，曲线和实验点不美化平滑。见[保真规则](references/publication.md#smoothing)。仅为方法查卡可在同一 Run 用 `memory_query(mode="l1", stage="L5", run_dir=..., query=...)`；卡片不能补造数据。
 
@@ -40,7 +40,7 @@ description: 制作、重排或只读复审 Fluent 科研图件和配套实验�
 仅示例，审查不执行首行。参数分别替换为本次计划和文件。
 
 ```mcp-tool-example
-figure_render(run_dir="<run_dir>", figure_id="sections-v2", template="geometry_locator_sections", backend="pyvista", preset="sci-double-col")
+figure_render(run_dir="<run_dir>", figure_id="sections-v4", template="geometry_locator_sections", backend="pyvista", preset="sci-double-col")
 figure_audit(manifest_path="<manifest_path>")
 figure_audit(figure_path="<image_path>")
 ```

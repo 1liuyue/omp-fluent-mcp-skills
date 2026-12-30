@@ -409,12 +409,11 @@ class OmpMcpServer:
             store.require_task_not_stopped(integrity)
             frozen = integrity.get("spec") or {}
             if (name == "figure_render" and not args["figure_id"].startswith("explore-")
-                    and frozen.get("figures") and (frozen.get("schema_version") == 2
-                                                   or frozen.get("execution") == "regional_solve")):
+                    and frozen.get("figures") and frozen.get("schema_version") == 4):
                 from omp_platform.viz.solve_figures import render_solution
 
                 template = args.get("template", "contour_2d")
-                if template not in frozen["figures"] or args.get("backend") == "paraview":
+                if template not in {item.get("macro") for item in frozen["figures"]} or args.get("backend") == "paraview":
                     return {"status": "unavailable", "reason": "unplanned_template_or_backend", "image_rendered": False}
                 style = frozen.get("figure_style", {"preset": "thesis-cn"})
                 if "preset" in args:

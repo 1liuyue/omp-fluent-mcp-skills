@@ -60,6 +60,24 @@ def verified_solution(store: RunStore, *, verify_fields: bool) -> tuple[dict, di
     integrity = store.verify_spec_snapshot_integrity()
     if not integrity['ok'] or not integrity.get('anchored') or not integrity.get('spec'):
         raise ValueError('invalid_specification')
+    if 'conservation' in readback or 'conservation' in receipt:
+        from .conservation import audit_v4_conservation
+
+        def finite(value):
+            if isinstance(value, dict):
+                return bool(value) and all(map(finite, value.values()))
+            if isinstance(value, list):
+                return bool(value) and all(map(finite, value))
+            return is_finite_number(value)
+
+        observations = receipt.get('observations')
+        if (not isinstance(observations, dict) or observations.keys() != integrity['spec']['observations'].keys()
+                or not all(map(finite, observations.values())) or observations != readback.get('observations')):
+            raise ValueError('invalid_observation')
+        if (receipt['fluxes'] != readback.get('fluxes')
+                or receipt.get('conservation') != readback.get('conservation')
+                or receipt.get('conservation') != audit_v4_conservation(integrity, receipt['fluxes'])):
+            raise ValueError('invalid_conservation_evidence')
     from ..store._publication import verified_group
     group = verified_group(store, 'solution', tx_id=tx['tx_id'])
     if not group and ('publication_version' in readback or 'publication_origin' in receipt):
@@ -82,13 +100,10 @@ def verified_solution(store: RunStore, *, verify_fields: bool) -> tuple[dict, di
                 if 'step_count' in row:
                     verify_measurement_values(targets, row.get('measurements'))
     source = integrity['spec']['source']
-    if 'udf' in integrity['spec']:
-        from ..tx.udf import verify_reload
-        verify_reload(store.run_dir, integrity['spec'], receipt['methods'])
     if integrity['spec'].get('study_point', {}).get('parent_id'):
         from ..studies.study import warm_source
         _, source = warm_source(store, integrity['spec'])
-    elif 'mesh' in integrity['spec']:
+    elif (integrity['spec'].get('mesh_intent') or {}).get('recipe'):
         from ..meshing.binding import selected_mesh
         _,source = selected_mesh(store,integrity['spec'])
     if readback.get('source_sha256') != source['sha256']:
@@ -126,6 +141,23 @@ def verified_solution(store: RunStore, *, verify_fields: bool) -> tuple[dict, di
                      'receipt_sha256': records['reload_receipt']['sha256'], 'fields_rehashed': verify_fields}
 
 
+def verified_job_solution(store: RunStore) -> tuple[dict, dict]:
+    """Verify the terminal solve and the exact authorization pinned at worker claim."""
+    from ..store._transactions import _owner
+    receipt, source = verified_solution(store, verify_fields=True)
+    job = store.get_kv("solve_job") or {}
+    tx = next(row for row in store.list_transactions() if row["tx_id"] == source["tx_id"])
+    if (job.get("state") != "completed" or job.get("detail") != tx["tx_id"]
+            or job.get("job_id") != tx["idempotency_key"]
+            or job.get("preview_sha256") != tx["preview_sha256"]):
+        raise ValueError("job_transaction_mismatch")
+    if (not job.get("grant_id") or not job.get("worker")
+            or store.get_kv("task_tx:" + tx["tx_id"]) != _owner(job)
+            or store.get_kv("task_owner:" + job["worker"]) != _owner(job)):
+        raise ValueError("job_authorization_mismatch")
+    return receipt, source
+
+
 def setup_snapshot(store: RunStore) -> dict:
     """Expose only the reloaded, artifact-bound observations, never requested values."""
     try:
@@ -148,17 +180,28 @@ def terminal_observation(store: RunStore) -> dict:
         return {'live': False, 'verdict': Verdict.UNKNOWN.value, 'reason': str(exc)}
 
 
+def _balance_limits(spec):
+    acceptance = spec["acceptance"]
+    limits = {f"{name}_balance_rel_tol": value for name, value in acceptance["relative_tolerances"].items()}
+    for key, field in (("energy", "energy_balance_abs_tol_w"), ("species", "species_absolute_tol_kg_s")):
+        if key in acceptance["conservation_tolerances"]:
+            limits[field] = acceptance["conservation_tolerances"][key]
+    if "energy_reference_w" in acceptance:
+        limits["energy_reference_w"] = acceptance["energy_reference_w"]
+    return limits
+
+
 def conservation_metrics(spec: dict, fluxes: dict, *, include_reacting_enthalpy: bool = False) -> dict:
     """Steady signed boundary fluxes, positive into the domain. Reacting flows audit total mass & valid species fractions."""
-    zones = {binding['zone']: spec['boundaries'][role]['kind'] for role, binding in spec['bindings'].items()
-             if spec['boundaries'][role]['kind'] not in {'wall', 'symmetry', 'axis'}}
-    walls = {binding['zone'] for role, binding in spec['bindings'].items()
-             if spec['boundaries'][role]['kind'] == 'wall' and spec.get('physics', {}).get('energy')}
+    zones = {binding['zone']: spec['expanded_boundaries'][role]['kind'] for role, binding in spec['expanded_boundaries'].items()
+             if spec['expanded_boundaries'][role]['kind'] not in {'wall', 'symmetry', 'axis'}}
+    walls = {binding['zone'] for role, binding in spec['expanded_boundaries'].items()
+             if spec['expanded_boundaries'][role]['kind'] == 'wall' and spec['physics']['thermal']['enabled']}
     if not zones or set(fluxes) != set(zones) | walls:
         raise ValueError('incomplete_surface_coverage')
-    reacting = spec.get('physics', {}).get('reactions') in ('eddy-dissipation', 'finite-rate-eddy-dissipation')
+    reacting = spec['physics']['species']['reactions'] in ('eddy-dissipation', 'finite-rate-eddy-dissipation')
     has_far_field = any(kind == 'pressure-far-field' for kind in zones.values())
-    names = spec['fluid'].get('species', [])
+    names = spec['physics']['species']['components']
     flows, species = [], {name: [] for name in names}
     for zone, kind in zones.items():
         mass = fluxes[zone]['mass_flow_kg_s']
@@ -187,12 +230,12 @@ def conservation_metrics(spec: dict, fluxes: dict, *, include_reacting_enthalpy:
             result['species:' + name] = abs(math.fsum(values)) / injected if injected else None
             if not injected:
                 result['absolute:' + name] = abs(math.fsum(values))
-    if spec.get('physics', {}).get('energy'):
+    if spec['physics']['thermal']['enabled']:
         heat = {z: v['heat_rate_w'] for z, v in fluxes.items()}
         if not all(is_finite_number(q) for q in heat.values()):
             raise ValueError('invalid_heat_flux')
         imbalance = abs(math.fsum(heat.values()))
-        limits = spec.get('tolerances', {})
+        limits = _balance_limits(spec)
         if 'energy_balance_abs_tol_w' in limits:
             result['energy_balance_abs_err_w'] = imbalance
         if reacting and (include_reacting_enthalpy or 'energy_balance_rel_tol' in limits):
@@ -225,14 +268,14 @@ def transient_conservation_audit(
     so integral control-volume balance is `dm/dt = sum(m_dot_boundary)` and `dE/dt = sum(Q_dot_boundary)`.
     """
     zones = {
-        binding['zone']: spec['boundaries'][role]['kind']
-        for role, binding in spec['bindings'].items()
-        if spec['boundaries'][role]['kind'] not in {'wall', 'symmetry', 'axis'}
+        binding['zone']: spec['expanded_boundaries'][role]['kind']
+        for role, binding in spec['expanded_boundaries'].items()
+        if spec['expanded_boundaries'][role]['kind'] not in {'wall', 'symmetry', 'axis'}
     }
     walls = {
         binding['zone']
-        for role, binding in spec['bindings'].items()
-        if spec['boundaries'][role]['kind'] == 'wall' and spec.get('physics', {}).get('energy')
+        for role, binding in spec['expanded_boundaries'].items()
+        if spec['expanded_boundaries'][role]['kind'] == 'wall' and spec['physics']['thermal']['enabled']
     }
     if not zones or set(fluxes) != set(zones) | walls:
         raise ValueError('incomplete_surface_coverage')
@@ -254,7 +297,7 @@ def transient_conservation_audit(
     if not is_finite_number(ref_mass) or ref_mass <= 0:
         raise ValueError('zero_transient_reference_flux')
 
-    tolerances = spec.get('tolerances') or {}
+    tolerances = _balance_limits(spec)
     mass_tol = tolerances.get('mass_balance_rel_tol')
     matrix: list[dict] = []
     if storage_rate_kg_s is None:
@@ -296,7 +339,7 @@ def transient_conservation_audit(
         )
 
     boundary_net_heat_w: float | None = None
-    if spec.get('physics', {}).get('energy'):
+    if spec['physics']['thermal']['enabled']:
         heat = {z: fluxes[z]['heat_rate_w'] for z in fluxes}
         if not all(is_finite_number(q) for q in heat.values()):
             raise ValueError('invalid_heat_flux')
@@ -361,57 +404,30 @@ def transient_conservation_audit(
 
 
 def _port_integral_scale(spec: dict) -> float:
-    if spec.get('execution') == 'regional_solve':
-        return float(spec['source'].get('integral_scale', 1.0))
-    if spec.get('physics', {}).get('two_dim_space') == 'axisymmetric':
+    if spec['source'].get('two_dim_space') == 'axisymmetric':
         return 2.0 * math.pi
-    return 1.0
+    return spec['source'].get('integral_scale', 1.0)
 
 
 def audit_run_flux(store: RunStore, spec: dict) -> dict:
     try:
         receipt, source = verified_solution(store, verify_fields=True)
-        if spec.get('execution') == 'regional_solve':
-            from ..tx.regional_setup import regional_contract
-            from .cff_pair import validate_pair
-            import h5py
-            from .connectivity import zone_ranges
-            from .regional_balance import thermal_balance, check_face_heat, interface_side_temperatures
-            final = store.run_dir / 'solve/final'
-            pair = validate_pair(final/'final.cas.h5', final/'final.dat.h5', spec)
-            if receipt['schema_version'] != 3 or receipt['pair'] != pair:
-                raise ValueError('regional_pair_mismatch')
-            contract = regional_contract(spec)
-            runtime_walls = receipt.get('methods', {}).get('interface_walls')
-            if runtime_walls is not None:
-                contract['interface_walls'] = runtime_walls
-            energy_enabled = bool(spec.get('physics', {}).get('energy', True))
-            if energy_enabled:
-                with h5py.File(final/'final.cas.h5', 'r') as handle:
-                    mesh = handle['meshes/1']
-                    spans = zone_ranges(mesh)
-                    temperatures = interface_side_temperatures(mesh, spans, final/'final.dat.h5', contract,
-                                                               depth_m=spec['source'].get('planar_depth_m', 1.0))
-                report = thermal_balance(contract, receipt['fluxes'], contact_temperatures=temperatures, energy_enabled=True)
-                report['interface_temperature_k'] = temperatures
-                report['cff_heat_w'] = check_face_heat(spans, final/'final.dat.h5', contract, receipt['fluxes'])
-            else:
-                report = thermal_balance(contract, receipt['fluxes'], contact_temperatures=None, energy_enabled=False)
-                report['interface_temperature_k'] = {}
-                report['cff_heat_w'] = {}
-            if 'closed_section_abs_tol_kg_s' in spec['tolerances']:
-                from .sections import check_closed_sections
-                report['closed_sections'] = check_closed_sections(
-                    final/'final.cas.h5', final/'final.dat.h5', spec,
-                    integral_scale=spec['source'].get('integral_scale', 1.))
-            if energy_enabled:
-                for role, field in pair['regions'].items():
-                    for key in ('min_k', 'max_k'):
-                        if not math.isclose(field[key], report['regions'][role][key], rel_tol=1e-6, abs_tol=1e-6):
-                            raise ValueError('regional_temperature_mismatch:' + role)
-            return dict(report, source=source)
+        if 'conservation' in receipt:
+            report = receipt['conservation']
+            matrix = []
+            for name, row in report['checks'].items():
+                relative = 'relative_tolerance' in row and (
+                    'tolerance' not in row or row['absolute_error'] <= row['tolerance'])
+                matrix.append(dict(metric=name, verdict=row['verdict'],
+                                   observed=row.get('relative_error' if relative else 'absolute_error'),
+                                   tolerance=row.get('relative_tolerance' if relative else 'tolerance'),
+                                   reason=row.get('reason')))
+            return dict(report, source=source, matrix=matrix, basis='case_graph_conservation')
+        if spec['physics']['flow']['solver'] == 'none':
+            from .conservation import verify_solid_heat
+            return dict(verify_solid_heat(spec, receipt, store.run_dir / 'solve/final'), source=source)
         terminal_stage = receipt['stages'][-1] if receipt.get('stages') else {}
-        if terminal_stage.get('mode') == 'transient' or spec.get('physics', {}).get('time_mode') == 'transient':
+        if terminal_stage.get('mode') == 'transient' or spec['physics']['flow']['time_mode'] == 'transient':
             storage = receipt.get('transient_storage') or {}
             tr_report = transient_conservation_audit(
                 spec,
@@ -423,21 +439,21 @@ def audit_run_flux(store: RunStore, spec: dict) -> dict:
             return {**tr_report, 'source': source}
         metrics = conservation_metrics(spec, receipt['fluxes'], include_reacting_enthalpy=True)
         report = reconcile_post_solve(spec, metrics)
-        if any(bc['kind'] == 'pressure-far-field' for bc in spec['boundaries'].values()):
+        if any(bc['kind'] == 'pressure-far-field' for bc in spec['expanded_boundaries'].values()):
             report['reference_mass_flux_kg_s'] = far_field_mass_flux(spec)
-        reacting = spec.get('physics', {}).get('reactions') in ('eddy-dissipation', 'finite-rate-eddy-dissipation')
+        reacting = spec['physics']['species']['reactions'] in ('eddy-dissipation', 'finite-rate-eddy-dissipation')
         if not reacting:
-            for name in spec['fluid'].get('species', []):
-                absolute = metrics['species:' + name] is None and 'species_absolute_tol_kg_s' in spec['tolerances']
-                tol = spec['tolerances'].get('species_absolute_tol_kg_s' if absolute else 'species_balance_rel_tol')
+            for name in spec['physics']['species']['components']:
+                absolute = metrics['species:' + name] is None and 'species_absolute_tol_kg_s' in _balance_limits(spec)
+                tol = _balance_limits(spec).get('species_absolute_tol_kg_s' if absolute else 'species_balance_rel_tol')
                 value = metrics[('absolute:' if absolute else 'species:') + name]
                 result = Verdict.UNKNOWN if value is None or tol is None else (
                     Verdict.EVIDENCE_COMPLETE if value <= tol else Verdict.FAIL)
                 report['matrix'].append({'metric': 'species:' + name, 'observed': value, 'tolerance': tol,
                                          'verdict': result.value, 'basis': 'absolute_kg_s' if absolute else 'inlet_species_mass_flow'})
         elif ('total_enthalpy_balance_rel_err' in metrics
-              and not {'energy_balance_rel_tol', 'energy_balance_abs_tol_w'} & spec['tolerances'].keys()):
-            tol = spec.get('tolerances', {}).get('energy_balance_rel_tol', 0.01)
+              and not {'energy_balance_rel_tol', 'energy_balance_abs_tol_w'} & _balance_limits(spec).keys()):
+            tol = _balance_limits(spec).get('energy_balance_rel_tol', 0.01)
             value = metrics['total_enthalpy_balance_rel_err']
             result = Verdict.UNKNOWN if value is None or tol is None else (
                 Verdict.EVIDENCE_COMPLETE if value <= tol else Verdict.FAIL)
@@ -449,17 +465,17 @@ def audit_run_flux(store: RunStore, spec: dict) -> dict:
                 report['overall_verdict'] = outcome.value
                 break
         basis = 'N/A'
-        if reacting and 'energy_balance_rel_tol' not in spec['tolerances'] and 'energy_balance_abs_tol_w' not in spec['tolerances']:
+        if reacting and 'energy_balance_rel_tol' not in _balance_limits(spec) and 'energy_balance_abs_tol_w' not in _balance_limits(spec):
             basis = 'reacting_total_enthalpy_closure'
-        elif reacting and 'energy_balance_rel_err' in metrics and 'energy_reference_w' not in spec['tolerances']:
+        elif reacting and 'energy_balance_rel_err' in metrics and 'energy_reference_w' not in _balance_limits(spec):
             basis = 'reacting_total_enthalpy_closure'
         elif 'energy_balance_rel_err' in metrics:
-            basis = ('signed_total_heat_rate_over_frozen_reference' if 'energy_reference_w' in spec['tolerances']
+            basis = ('signed_total_heat_rate_over_frozen_reference' if 'energy_reference_w' in _balance_limits(spec)
                      else 'signed_total_heat_rate_over_absolute_wall_load')
         elif 'energy_balance_abs_err_w' in metrics:
             basis = 'absolute_net_heat_rate_w'
         return {**report, 'source': source, 'basis': 'steady_signed_advective_flux', 'metrics': metrics,
-                'energy_basis': basis, 'energy_reference_w': spec['tolerances'].get('energy_reference_w')}
+                'energy_basis': basis, 'energy_reference_w': _balance_limits(spec).get('energy_reference_w')}
     except (KeyError, TypeError, OSError, ValueError, OverflowError) as exc:
         return {'overall_verdict': Verdict.UNKNOWN.value, 'reason': str(exc), 'matrix': []}
 
@@ -472,7 +488,7 @@ def _check_warnings(expected, recorded):
 def _replay_transient_batch(transcript, row, cfg, limits=None, previous_step=None, *,
                             previous_residuals=None, rejected=None, warnings=None):
     from ..convergence.criteria import validate_step_residuals
-    parsed = parse_transient_trn(transcript, max_iter_per_step=cfg['max_iter_per_step'],
+    parsed = parse_transient_trn(transcript, max_iter_per_step=cfg['iterations'],
                                  previous_residuals=previous_residuals)
     if parsed['iteration_evidence_errors']:
         raise ValueError('invalid_transient_iteration_evidence:' + parsed['iteration_evidence_errors'][0])
@@ -498,7 +514,7 @@ def _replay_transient_batch(transcript, row, cfg, limits=None, previous_step=Non
             raise ValueError('transient_step_index_mismatch')
         previous_step = step['step_index']
     for offset, step in enumerate(reversed(parsed['steps'])):
-        if (not 0 < step['inner_iterations'] <= cfg['max_iter_per_step']
+        if (not 0 < step['inner_iterations'] <= cfg['iterations']
                 or not is_finite_number(step['flow_time_s'])
                 or not math.isclose(step['flow_time_s'], row['flow_time_s'] - offset * dt,
                                     rel_tol=1e-5, abs_tol=dt * 1e-5)):
@@ -579,17 +595,19 @@ def evidence_check(store, spec, *, include_figures=True):
                 for name, entry in spec['measurements'].items()
             }
         final = store.run_dir / 'solve/final'
-        regional = spec.get('execution') == 'regional_solve'
-        external = receipt['fluxes']['boundaries'] if regional else receipt['fluxes']
-        flow = not regional or spec['physics']['solver'] != 'conduction'
-        ports = port_flux_check(final / 'final.cas.h5', final / 'final.dat.h5', external,
-                                integral_scale=_port_integral_scale(spec)) if flow else {}
+        external = receipt['fluxes']
+        if 'conservation' in receipt:
+            result['observations'] = receipt['observations']
+            external = {spec['expanded_boundaries'][role]['zone']:
+                        dict(mass_flow_kg_s=value * _port_integral_scale(spec))
+                        for role, value in receipt['fluxes'].get('mass', {}).get('fluxes', {}).items()}
+        solid = spec['physics']['flow']['solver'] == 'none'
+        if solid:
+            result['regional'] = report
+        ports = {} if solid else port_flux_check(final / 'final.cas.h5', final / 'final.dat.h5', external,
+                                integral_scale=_port_integral_scale(spec))
         result['ports'] = ports
-        if regional:
-            result['thermal'] = external
-            result['regional'] = {k: report[k] for k in ('regions', 'source_power_w', 'regional_net_w',
-                                                        'interfaces', 'global_net_w', 'observables')}
-        elif spec['physics']['energy']:
+        if not solid and spec['physics']['thermal']['enabled'] and 'conservation' not in receipt:
             result['thermal'] = receipt['fluxes']
             streams = [row for row in receipt['fluxes'].values() if 'mass_flow_kg_s' in row]
             def mean_temperature(sign):
@@ -599,10 +617,10 @@ def evidence_check(store, spec, *, include_figures=True):
             # temperatures cannot be inferred from the signed surface total.
             if any(r['mass_flow_kg_s'] > 0 for r in streams) and any(r['mass_flow_kg_s'] < 0 for r in streams):
                 result['temperature_rise_k'] = mean_temperature(-1)-mean_temperature(1)
-            elif not any(b['kind'] == 'pressure-far-field' for b in spec['boundaries'].values()):
+            elif not any(b['kind'] == 'pressure-far-field' for b in spec['expanded_boundaries'].values()):
                 raise ValueError('missing_inlet_or_outlet_stream')
         closed_loop = bool(spec.get('closed_sections')) and not ports
-        if flow and not closed_loop and (not ports or not all(p['matches'] for p in ports.values())):
+        if not solid and not closed_loop and (not ports or not all(p['matches'] for p in ports.values())):
             proof = closed_farfield_roundoff(final / 'final.cas.h5', final / 'final.dat.h5', spec, ports, external)
             if not proof:
                 raise ValueError('surface_integral_mismatch')
@@ -612,7 +630,7 @@ def evidence_check(store, spec, *, include_figures=True):
         result['stages'] = []
         gated = False
         point = spec.get('study_point', {})
-        for index, (stage, cfg) in enumerate(zip(receipt['stages'], spec['solution']['stages'], strict=True)):
+        for index, (stage, cfg) in enumerate(zip(receipt['stages'], spec['execution']['stages'], strict=True)):
             result['stages'].append({'completed':stage['completed'], 'stop':stage['stop'], 'last':stage['last']})
             batches = stage.get('batches', [])
             summary = result['stages'][-1]
@@ -622,7 +640,7 @@ def evidence_check(store, spec, *, include_figures=True):
             if stage.get('mode') == 'transient':
                 if stage.get('stop') != 'time_steps_completed' or not batches:
                     raise ValueError('incomplete_transient_stage')
-                if stage.get('steps_completed') != cfg.get('num_time_steps'):
+                if stage.get('steps_completed') != cfg.get('steps'):
                     raise ValueError('transient_step_count_mismatch')
                 th_rel = stage.get('time_history_rel_path')
                 th_sha = stage.get('time_history_sha256')
@@ -643,13 +661,13 @@ def evidence_check(store, spec, *, include_figures=True):
                 warnings = []
                 for batch_number, row in enumerate(batches, 1):
                     chunk = row['step_count']
-                    limit = cfg.get('batch_time_steps') or cfg.get('transient_monitor', {}).get('batch_time_steps') or cfg['num_time_steps']
+                    limit = cfg.get('batch_time_steps') or cfg.get('transient_monitor', {}).get('batch_time_steps') or cfg['steps']
                     if (row['batch'] != batch_number or type(chunk) is not int or chunk <= 0
-                            or chunk != min(limit, cfg['num_time_steps'] - elapsed_steps) or row['steps_parsed'] != chunk):
+                            or chunk != min(limit, cfg['steps'] - elapsed_steps) or row['steps_parsed'] != chunk):
                         raise ValueError('transient_step_count_mismatch')
                     elapsed_steps += chunk
                     if (row.get('total_steps_completed') != elapsed_steps or row.get('time_step_s') != cfg['time_step_s']
-                            or row.get('remaining_steps') != cfg['num_time_steps'] - elapsed_steps):
+                            or row.get('remaining_steps') != cfg['steps'] - elapsed_steps):
                         raise ValueError('transient_history_clock_mismatch')
                     expected_time = stage['flow_time_start_s'] + elapsed_steps * cfg['time_step_s']
                     if not math.isclose(row['flow_time_s'], expected_time, rel_tol=1e-9, abs_tol=cfg['time_step_s'] * 1e-6):
@@ -660,7 +678,7 @@ def evidence_check(store, spec, *, include_figures=True):
                     if sha256_file(transcript) != row['transcript_sha256']:
                         raise ValueError('transient_batch_transcript_mismatch')
                     previous_step = _replay_transient_batch(
-                        transcript, row, cfg, spec['solution']['residual_criteria'], previous_step,
+                        transcript, row, cfg, cfg['residual_targets'], previous_step,
                         previous_residuals=previous_residuals, rejected=rejected, warnings=warnings)
                     previous_residuals = row['last_residuals']
                 _check_warnings(warnings, stage.get('pathology'))
@@ -679,7 +697,7 @@ def evidence_check(store, spec, *, include_figures=True):
                         result.update(verdict=Verdict.FAIL.value, reason='transient_step_imbalance')
                     elif Verdict.UNKNOWN.value in verdicts and result['verdict'] == Verdict.EVIDENCE_COMPLETE.value:
                         result.update(verdict=Verdict.UNKNOWN.value, reason='missing_transient_step_evidence')
-                if elapsed_steps != cfg['num_time_steps'] or stage.get('all_steps_converged') is not (not rejected):
+                if elapsed_steps != cfg['steps'] or stage.get('all_steps_converged') is not (not rejected):
                     raise ValueError('incomplete_transient_stage')
                 if rejected:
                     summary['unconverged_steps'] = rejected
@@ -756,7 +774,8 @@ def evidence_check(store, spec, *, include_figures=True):
                                                  and stage['completed'] == cfg['iterations'])
                 raise ValueError('no_monitored_convergence')
             if index == len(receipt['stages']) - 1:
-                verify_steady_reload(Convergence.from_spec(spec, index), stage, receipt['fluxes'],
+                verify_steady_reload(Convergence.from_spec(spec, index), stage,
+                                     receipt['monitor_fluxes'] if 'conservation' in receipt else receipt['fluxes'],
                                      receipt['methods'].get('measurements'))
             summary['convergence'] = Verdict.EVIDENCE_COMPLETE.value
         if gated:
@@ -769,7 +788,8 @@ def evidence_check(store, spec, *, include_figures=True):
                     result['missing_observation'] = True
                 raise ValueError('objective_stability_not_verified')
         if include_figures and spec.get('figures'):
-            result['figures'] = verify_figure_bundle(store, spec['figures'], receipt)
+            result['figures'] = verify_figure_bundle(
+                store, [fig.get('macro') or fig['layout'] for fig in spec['figures']], receipt)
     except (ValueError, KeyError, TypeError, OSError, IndexError, OverflowError) as exc:
         if not include_figures:
             if isinstance(exc, StatisticsUnverified):

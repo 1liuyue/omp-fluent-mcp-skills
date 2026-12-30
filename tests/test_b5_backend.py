@@ -5,14 +5,19 @@ import hashlib
 import tempfile
 import unittest
 from pathlib import Path
-from types import SimpleNamespace as NS
+from types import SimpleNamespace
 
 import h5py
 
 from omp_platform.tx import compile_transaction_plan
-from omp_platform.tx.simulation_spec import normalize_project
-from tests.test_m0_capability_and_spec import _v2_spec
+from omp_platform.ir import compile_case_graph
+from tests._demo_fixtures import sdk_flow_spec
 from pyfluent_mcp_compat.backends import FakeFluentBackend, PyFluentBackend
+
+
+class NS(SimpleNamespace):
+    def is_active(self):
+        return True
 
 
 class Setting:
@@ -35,6 +40,9 @@ class Setting:
 
 
 class Group(dict):
+    def is_active(self):
+        return True
+
     def get_object_names(self):
         return list(self)
 
@@ -45,8 +53,11 @@ class Zones(NS):
 
 
 class Reports(Group):
+    def delete(self, name):
+        del self[name]
+
     def create(self, name):
-        self[name] = NS(report_type=Setting(None, []), surface_names=Setting(None, []))
+        self[name] = NS(report_type=Setting(None, []), surface_names=Setting(None, []), field=Setting(None, []))
         return self[name]
 
 
@@ -62,7 +73,7 @@ class SolverSDK:
         self.writes = []
         self.ready = False
         self.healthy = True
-        self.reloaded_density = 1.20000001
+        self.reloaded_density = 1.2
         self.health_check = NS(is_serving=True)
         self.application_runtime = NS(get_build_info=lambda: NS(build_id='isolated-SP0'),
                                       is_solution_data_available=lambda: self.ready)
@@ -86,6 +97,9 @@ class SolverSDK:
                                velocity_specification_method=value('Magnitude, Normal to Boundary')))
         outlet = NS(momentum=NS(gauge_pressure=constant(0.)))
         faces = Zones(velocity_inlet=Group(inlet=inlet), pressure_outlet=Group(outlet=outlet))
+        for name in ("wall", "axis", "symmetry", "mass_flow_inlet", "pressure_inlet", "pressure_far_field",
+                     "outflow", "fan", "porous_jump"):
+            setattr(faces, name, Group())
         setup = NS(models=models, general=general, materials=material, cell_zone_conditions=cells,
                    boundary_conditions=faces)
         inactive = NS(is_active=lambda: False)
@@ -127,7 +141,9 @@ class SolverSDK:
         self.ready = False
 
     def mesh_check(self):
-        text = 'minimum volume (m3): 0.1\nminimum face area (m2): 0.25\nChecking mesh... Done.\n'
+        text = (' Domain Extents:\n' + ''.join(
+            f'   {axis}-coordinate: min (m) = 0.0, max (m) = 1.0\n' for axis in 'xyz'))
+        text += 'minimum volume (m3): 0.1\nminimum face area (m2): 0.25\nChecking mesh... Done.\n'
         self.output.write_text(text, encoding='ascii')
         self.callback(text)
 
@@ -150,10 +166,14 @@ class SolverSDK:
             mesh = case.create_group('meshes/1')
             mesh.attrs.update(cellCount=1, dimension=3)
             mesh['nodes/coords/1'] = [[0., 0., 0.], [1., 1., 1.]]
+            case['settings/Thread Variables'] = [b'(39 (1 fluid fluid 1)())']
+            mesh['cells/zoneTopology/name'] = [b'fluid']
+            mesh['cells/zoneTopology/id'] = [1]
+            mesh['cells/zoneTopology/zoneType'] = [1]
             mesh['cells/zoneTopology/minId'] = [1]
             mesh['cells/zoneTopology/maxId'] = [1]
             for field in ('SV_P', 'SV_U', 'SV_V', 'SV_W'):
-                data[f'results/1/phase-1/cells/{field}/1'] = [1.]
+                data.create_dataset(f'results/1/phase-1/cells/{field}/1', data=[1.]).attrs.update(minId=1,maxId=1)
 
     def reload(self, *, file_name):
         self.writes.append('reload')
@@ -165,6 +185,16 @@ class SolverSDK:
         flux = {'inlet': 2.42, 'outlet': -2.41}
         return [{name: [flux[reports[name].surface_names.value[0]]]} for name in report_defs]
 
+    def wait_process_finished(self, wait):
+        return True
+
+    def cold_session(self):
+        new = SolverSDK()
+        new.writes = self.writes
+        new.settings.setup = self.settings.setup
+        new.healthy, new.reloaded_density = self.healthy, self.reloaded_density
+        return new
+
     def exit(self):
         self.writes.append('exit')
 
@@ -174,12 +204,22 @@ class SolveTests(unittest.TestCase):
         self.root = Path(self.enterContext(tempfile.TemporaryDirectory()))
         path = self.root / 'cells.msh.h5'
         path.write_bytes(b'isolated SDK mesh')
-        raw = _v2_spec(solution=dict(initialization='hybrid', stages=[dict(iterations=1, monitor=None)]))
-        raw['source']['sha256'] = hashlib.sha256(path.read_bytes()).hexdigest()
-        raw['physics']['operating_pressure_pa'] = 101325.
-        raw['boundaries']['outlet'] = dict(kind='pressure-outlet', zone='outlet',
-                                          gauge_pressure=dict(value=0., unit='Pa', origin='fixture', confirmed=True))
-        self.plan = compile_transaction_plan(normalize_project(raw)[0], {'solve_spec': True}, registered_source=str(path))
+        raw = sdk_flow_spec()
+        raw["source"]["sha256"] = hashlib.sha256(path.read_bytes()).hexdigest()
+        self.graph = compile_case_graph(raw)
+        self.plan = compile_transaction_plan(self.graph["spec"], {'solve_spec': True}, registered_source=str(path))
+
+    def adapter(self, backend):
+        from pyfluent_mcp_compat.fluent242.adapter import Fluent242Adapter
+        from omp_platform.store import RunStore
+        store = RunStore(Path(self.enterContext(tempfile.TemporaryDirectory())))
+        store.init_run(decision="offline SDK")
+        adapter = Fluent242Adapter(backend, store)
+        adapter.graph = self.graph
+        adapter.spec = self.graph["spec"]
+        adapter.host_fingerprint = "a"*64
+        adapter.paths = {adapter.spec["source"]["rel_path"]: self.root / "cells.msh.h5"}
+        return adapter
 
     def run_solver(self, sdk, directory, *, revoke=None):
         from omp_platform.tx.execution import SolveControl
@@ -196,11 +236,27 @@ class SolveTests(unittest.TestCase):
                                restored=unexpected, configure=lambda i: self.assertEqual(i, 0), configured=unexpected,
                                monitor=unexpected, transient=unexpected, final_directory=lambda: directory / 'candidate',
                                udf_retry=unexpected)
-        backend = PyFluentBackend(work_dir=directory, launcher=lambda **_: sdk)
+        from tests.test_execution_closure import LocalEndpoint
+        sessions = iter([sdk, sdk.cold_session()])
+
+        def launch(**kwargs):
+            current = next(sessions)
+            process = LocalEndpoint()
+            process.finished, process.exit_error = True, False
+            self.addCleanup(process.close)
+            current.connection_properties = process.launch(**kwargs).connection_properties
+            current.wait_process_finished = process.wait_process_finished
+            def exit_session():
+                current.writes.append("exit")
+                process.exit()
+            current.exit = exit_session
+            return current
+        backend = PyFluentBackend(work_dir=directory, launcher=launch)
         backend.connect()
         try:
-            result = backend.solve_plan(self.plan, control)
-            observed = backend.readback(list(self.plan.expected_readback))
+            adapter = self.adapter(backend)
+            result = adapter.solve_plan(self.plan, control)
+            observed = adapter.readback(list(self.plan.expected_readback))
             self.assertEqual(observed['boundary_zones'], {'inlet': 'velocity-inlet', 'outlet': 'pressure-outlet'})
             self.assertIs(observed['final_verified'], True)
             return result
@@ -214,8 +270,8 @@ class SolveTests(unittest.TestCase):
         self.assertEqual(first.writes, second.writes)
         self.assertIn(('iterate', 1), first.writes)
         self.assertEqual(a, b)
-        self.assertEqual(a['methods']['settings_audit'][-1]['observed_setup']['density_kg_m3'], 1.20000001)
-        self.assertEqual(a['fluxes']['inlet']['mass_flow_kg_s'], 2.42)
+        self.assertEqual(a['reload_receipt']['tier1_readback']['setup.materials.fluid.["air"].density.value'], 1.2)
+        self.assertEqual(a['fluxes']['mass']['fluxes']['inlet'], 2.42)
         self.assertNotIn('publication_origin', a)
         directory = self.root / 'a' / 'candidate'
         self.assertEqual(sorted(p.name for p in directory.iterdir()), ['final.cas.h5', 'final.dat.h5'])
@@ -224,10 +280,10 @@ class SolveTests(unittest.TestCase):
             self.assertEqual(a[f'{ext}_sha256'], digest)
 
     def test_missing_nonfinite_or_contradictory_reload_is_not_a_solution(self):
-        for i, value in enumerate((None, float('nan'), 1.8)):
+        for i, value in enumerate((None, float('nan'), 1.20000001, 1.8)):
             sdk = SolverSDK()
             sdk.reloaded_density = value
-            with self.subTest(value=value), self.assertRaisesRegex(ValueError, 'density_kg_m3'):
+            with self.subTest(value=value), self.assertRaisesRegex(ValueError, 'density'):
                 self.run_solver(sdk, self.root / str(i))
             self.assertEqual(sdk.writes[-2:], ['reload', 'exit'])
 
@@ -248,9 +304,9 @@ class SolveTests(unittest.TestCase):
         backend.connect()
         self.addCleanup(backend.disconnect)
         path = self.plan.ops[0].params['source_path']
-        load = compile_transaction_plan(self.plan.spec_ir, {'load_source': True}, registered_source=path)
+        adapter = self.adapter(backend)
         with self.assertRaisesRegex(ValueError, 'fluid'):
-            backend.apply_plan(load, lambda: self.assertTrue(backend.connected))
+            adapter.apply_plan(self.plan, lambda: self.assertTrue(backend.connected))
         self.assertEqual(sdk.writes, ['load'])
 
     def test_mismatched_live_build_cannot_load_the_mesh(self):
@@ -269,7 +325,7 @@ class SolveTests(unittest.TestCase):
     def test_solution_flag_must_be_true_after_reload(self):
         sdk = SolverSDK()
         sdk.healthy = 'yes'
-        with self.assertRaisesRegex(ValueError, 'Reload failed'):
+        with self.assertRaisesRegex(ValueError, 'cold_solution_unverified'):
             self.run_solver(sdk, self.root)
         self.assertEqual(sdk.writes[-2:], ['reload', 'exit'])
 

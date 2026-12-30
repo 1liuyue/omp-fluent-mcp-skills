@@ -174,7 +174,7 @@ def publication_spec(preset: str, *, width_mm=None, font_size_pt=None, font_en=N
     """Resolve print overrides without changing any shared preset."""
     if preset not in FIGURE_PRESETS:
         raise ValueError(f"Unsupported preset: {preset!r}")
-    from ..tx.simulation_spec import FigureStyle
+    from ..tx.spec_fields import FigureStyle
 
     style = FigureStyle(preset=preset, width_mm=width_mm, font_size_pt=font_size_pt, font_en=font_en,
                         field_display=field_display)

@@ -16,12 +16,12 @@ def _progress(spec, rows):
     index = rows[-1]["stage"]
     if type(index) is not int or index < 0:
         raise ValueError("invalid_transient_stage")
-    cfg = spec["solution"]["stages"][index]
-    dt, total, cap = cfg["time_step_s"], cfg["num_time_steps"], cfg["max_iter_per_step"]
+    cfg = spec["execution"]["stages"][index]
+    dt, total, cap = cfg["time_step_s"], cfg["steps"], cfg["iterations"]
     tm = cfg.get("transient_monitor") or {}
     stride = cfg.get("batch_time_steps") or tm.get("batch_time_steps") or total
     window = stats_window(tm, dt) if tm else None
-    conditions = {spec["bindings"][r]["zone"]: bc for r, bc in spec["boundaries"].items()}
+    conditions = {bc["zone"]: bc for bc in spec["expanded_boundaries"].values()}
     ports = conditions if tm.get("port_statistics") else None
     steps = inner = active = batches = unconverged = 0
     single_min = single_max = 0
@@ -58,7 +58,7 @@ def _progress(spec, rows):
             if type(iteration) is not int or previous_iteration is not None and iteration != previous_iteration + n:
                 raise ValueError("inconsistent_transient_iteration")
             validate_step_residuals(dict(last_residuals=terminal["values"], converged=row["all_inner_converged"]),
-                                    spec["solution"]["residual_criteria"])
+                                    cfg["residual_targets"])
             previous_iteration = iteration
         if start is None:
             start = t - steps*dt
@@ -73,7 +73,7 @@ def _progress(spec, rows):
         unconverged += len(row["unconverged_steps"])
         if window:
             values = scalar_metrics(row["fluxes"], row["measurements"], ports=ports,
-                                    required=spec.get("measurements") or {}, conditions=conditions)
+                                    required=spec["observations"], conditions=conditions)
             if (not values or row["metrics"] != values
                     or any(type(v) not in (int, float) for v in row["metrics"].values())):
                 raise ValueError("unverified_metrics")

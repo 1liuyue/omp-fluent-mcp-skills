@@ -2,9 +2,9 @@
 
 ## 先复核来源和守恒
 
-在原 Run 用 `case_inspect(run_dir=r, verify_hashes=true)` 核终解和重载回执。对 v2 或 `regional_solve` 调 `flux_audit(run_dir=r)`，省略 `observed_metrics` 或给 `{}` 才回放登记证据。非空外报值是 `source=caller_supplied`、`exploratory=true`，不能补齐缺证。按检查项报告实测值、单位、限值、`overall_verdict` 与缺口；快照缺失、哈希失配、非有限值或场覆盖矛盾先停。
+在原 Run 用 `case_inspect(run_dir=r, verify_hashes=true)` 核终解和重载回执。对 v4 调 `flux_audit(run_dir=r)`，省略 `observed_metrics` 或给 `{}` 才回放登记证据。非空外报值是 `source=caller_supplied`、`exploratory=true`，不能补齐缺证。按检查项报告实测值、单位、限值、`overall_verdict` 与缺口；快照缺失、哈希失配、非有限值或场覆盖矛盾先停。
 
-- 单流体：保持端口流入正、流出负的有符号收支；对齐测面、回流、时间和参考量。无源组分的对流平衡不代表含扩散或体源的总平衡，零注入需要冻结 `species_absolute_tol_kg_s`。热平衡分开列 W 与相对量；v2 相对基准优先用正的 `energy_reference_w`，否则核对适用的壁面热流绝对值之和；绝热混合不能用零分母，两种容差同时声明时均要满足。瞬态还核[库存变化](convergence.md)。
+- 单流体：保持端口流入正、流出负的有符号收支；对齐测面、回流、时间和参考量。无源组分的对流平衡不代表含扩散或体源的总平衡，零注入需要冻结 `species_absolute_tol_kg_s`。热平衡分开列 W 与相对量；v4 相对基准优先用正的 `energy_reference_w`，否则核对适用的壁面热流绝对值之和；绝热混合不能用零分母，两种容差同时声明时均要满足。瞬态还核[库存变化](convergence.md)。
 - 区域：分流体回路、各区域、每对界面及全域列账，局部误差不能靠相抵通过。热量流入各侧为正，界面指标 A 到 B 为正。体热源按区且只计一次；有源时缺原生 `without-sources` 不能改用含源 `Net`。闭路核指定截面正反流及非穿透壁通量，不虚构入口。温度应覆盖全部区域，速度压力覆盖流体，固体缺速度不是零。
 - 热接触核对实际耦合壁、双侧归属、互为 shadow、面积和逐面热流积分；非共形按父面追溯，排除源接口壳面。复核 `interface_temperature_k` 双侧面积加权温度与 `jump_error_k`，按冻结接触热阻和容差判定。缺侧、部分覆盖或重载映射变化不能验收，整体温差相符不证明局部正确。
 
@@ -18,4 +18,4 @@
 
 1. 先确认同物理、同指标、同位置与权重、同求解策略，三套独立系统加密网格有可核实的实际尺度、守恒及连续末窗。先排除迭代散差淹没网格差；局部加密、换模型或两套网格只作敏感性分析。
 2. 单量诊断用 `validation_audit(mode="gci", phi_coarse=c, phi_medium=m, phi_fine=f, r21=medium_over_fine, r32=coarse_over_medium)`。后两项为实际特征尺寸比，不是单元数比，不等比时不取平均。按 Python 的 `mode`、`verdict` 和 `reason` 报告。零差、振荡、发散、无有效阶次、参考值近零等 `sensitivity_only` / `UNKNOWN` 不外推。`gci_valid` 才列 `apparent_order_p`、`gci_fine_pct`、`gci_medium_pct`、`asymptotic_ratio`；百分数不再乘百，有效不等于达到目标或置信区间。
-3. 正式结论用 v2 `study report`，或区域 `omp-fluent validate-study <document.json> --project <project_dir> --sha256 <摘要>`。查 `members`、`registered_reference`、`selected` 与 `planned`、`group_met`。区域 GCI 分看 `iteration_pairs`、细中网格各自限值及 `meets_limit`，不从单个 GCI 推断全组。实验对照核 `source_type`、单位、目标、允许误差和 `checks`；无核实实验来源时该接口的 `credibility_level` 封顶 2，不是通用评级。按 `omp-public/concepts/no-field-data-credibility-standard` 说明假设、适用域、误差与补测需求，不宣称现场定标。
+3. 正式结论用 v4 `study report`，或区域 `omp-fluent validate-study <document.json> --project <project_dir> --sha256 <摘要>`。查 `members`、`registered_reference`、`selected` 与 `planned`、`group_met`。区域 GCI 分看 `iteration_pairs`、细中网格各自限值及 `meets_limit`，不从单个 GCI 推断全组。实验对照核 `source_type`、单位、目标、允许误差和 `checks`；无核实实验来源时该接口的 `credibility_level` 封顶 2，不是通用评级。按 `omp-public/concepts/no-field-data-credibility-standard` 说明假设、适用域、误差与补测需求，不宣称现场定标。

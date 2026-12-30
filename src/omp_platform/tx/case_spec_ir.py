@@ -21,11 +21,9 @@ from .ir_types import (
     _opt_float,
     _opt_str,
     is_finite_number,
-    regional_execution_issue,
     scan_non_finite,
 )
 from .plan_compiler import (
-    check_execution_route,
     compile_patch_ops,
     compile_transaction_plan,
 )
@@ -42,11 +40,9 @@ __all__ = [
     "RegimeSpec",
     "TolerancesSpec",
     "UnsupportedRoute",
-    "check_execution_route",
     "compile_patch_ops",
     "compile_transaction_plan",
     "evaluate_precheck",
     "is_finite_number",
-    "regional_execution_issue",
     "scan_non_finite",
 ]

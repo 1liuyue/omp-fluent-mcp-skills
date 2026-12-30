@@ -1,6 +1,7 @@
 """Single v4 CaseGraph execution path inside the existing checkpointed Saga."""
 from __future__ import annotations
 
+from contextlib import contextmanager
 from copy import deepcopy
 from dataclasses import dataclass
 import json
@@ -21,6 +22,42 @@ from omp_platform.verdicts import MECHANICAL_MAX_VERDICT
 
 from .api_tree import current_tree, validate_ops
 from .tier2_apply import apply_tier2_with_guards, verify_tier2_cold_reload
+
+from ..backends.shared_boundaries import setting_node as _setting
+
+
+def _apply_residual_criteria(sol, criteria, guard):
+    for name, criterion in criteria.items():
+        eq = sol.monitor.residual.equations[name]
+        _setting(eq.monitor, True, guard, f'{name}.monitor')
+        _setting(eq.check_convergence, True, guard, f'{name}.check_convergence')
+        _setting(eq.absolute_criteria, criterion, guard, name)
+
+
+@contextmanager
+def iteration_transcript(session, output: Path, *, guard):
+    """Close the solver-owned file before reading the last row of a batch."""
+    # Only the new iteration window, without connection details or launch banner.
+    if output.exists():
+        raise ValueError('Refusing to overwrite existing transcript')
+    guard()
+    session.settings.file.start_transcript(file_name=str(output))
+    try:
+        yield
+    finally:
+        guard.check_owner()
+        session.settings.file.stop_transcript()
+
+
+def report_values(reports, names):
+    values = {}
+    for row in reports.compute(report_defs=names):
+        for name, value in row.items():
+            if name in values:
+                raise ValueError('duplicate_surface_sample:' + name)
+            values[name] = value
+    return values
+
 
 
 def periodic_modes(threads):
@@ -69,10 +106,23 @@ def frozen_graph(store):
     if not isinstance(spec, dict) or spec.get("schema_version") != 4:
         raise BindingError("invalid_spec_snapshot")
     raw = deepcopy(spec)
+    point = raw.pop("study_point", None)
+    if point:
+        from omp_platform.studies.study import validate_binding
+        validate_binding(store, point)
+    for stage in raw.get("execution", {}).get("stages", []):
+        monitor = stage.get("monitor")
+        if monitor:
+            monitor.pop("policy_version")
+            sources = monitor.pop("residual_sources")
+            if any(v != "explicit" for v in sources.values()):
+                monitor["residual_limits"] = {}
     raw.pop("expanded_boundaries")
     raw.pop("resolved_entity_groups")
     raw["source"].pop("integral_scale", None)
     graph = compile_case_graph(raw, discovered_zones=inventory(spec))
+    if point:
+        graph["spec"]["study_point"] = point
     if graph["spec"] != spec:
         raise BindingError("inconsistent_frozen_graph")
     graph["spec_sha256"] = anchor["spec_sha256"]
@@ -130,7 +180,8 @@ class Fluent242Adapter:
     def execution_identity(self):
         return self.backend.execution_identity()
 
-    def transaction(self, patch, *, preview_sha256=None, idempotency_key=None, progress_lease=None):
+    def transaction(self, patch, *, preview_sha256=None, idempotency_key=None, progress_lease=None,
+                    worker=None, job_probe=None):
         from ..profile import PROFILES_ROOT, _profile_payload
 
         store = self.store
@@ -140,14 +191,52 @@ class Fluent242Adapter:
         load = patch == {"load_source": True}
         if (not load and patch != {"solve_spec": True}) or next(iter(patch.values())) is not True:
             raise BindingError("unsupported_route")
-        if not spec["confirmed"] or spec.get("udf_extensions") or source["kind"] == "cad" or spec.get("mesh_intent"):
+        selected = None
+        original = spec
+        warm = None
+        if original.get("study_point", {}).get("parent_id"):
+            from omp_platform.studies.study import warm_source
+            warm = warm_source(store, original)
+            parent_path, parent_source = warm
+            source = dict(parent_source, rel_path=str(parent_path))
+            if source["kind"] == "case_data":
+                source["data_rel_path"] = str(parent_path.with_name("final.dat.h5"))
+            self.spec = spec = dict(original, source=source)
+        elif spec.get("mesh_intent") and spec.get("execution"):
+            from omp_platform.meshing.binding import verified_mesh_receipt
+            selected = verified_mesh_receipt(store, original)
+            mesh, receipt = selected
+            source = dict(source, kind="case", sha256=receipt["mesh_sha256"], coord_unit="m")
+            self.spec = spec = dict(original, source=source)
+        if not spec["confirmed"] or spec.get("udf_extensions") or source["kind"] == "cad" or (spec.get("mesh_intent") and not selected and not warm):
             raise BindingError("unsupported_or_unconfirmed_graph")
-        if not self.connected and (not self.simulated or preview_sha256 is not None):
+        if self.simulated and not self.connected and preview_sha256 is not None:
+            raise BindingError("live_solver_required")
+        if not self.connected and (preview_sha256 is not None or (not self.simulated and not job_probe)):
             raise BindingError("not_connected")
+        if not warm and source["kind"] == "case_data" and store.run_dir.parent.name == "runs":
+            from omp_platform.post.cff_pair import validate_pair
+            try:
+                validate_pair(store.run_dir.parent.parent / source["rel_path"],
+                              store.run_dir.parent.parent / source["data_rel_path"], spec)
+            except (OSError, ValueError, KeyError) as exc:
+                raise BindingError("restart_mismatch", str(exc)) from exc
         limits = spec["resources"]
         if self.connected and self.backend.dimension != source["dimension"]:
             raise BindingError("session_config_mismatch")
-        self.paths = verify_graph_inputs(store, spec)
+        def bound_paths():
+            paths = verify_graph_inputs(store, original)
+            if warm:
+                if warm_source(store, original) != warm or sha256_file(parent_path) != source["sha256"]:
+                    raise BindingError("stale_preview")
+                paths[source["rel_path"]] = parent_path
+                if source["kind"] == "case_data":
+                    paths[source["data_rel_path"]] = parent_path.with_name("final.dat.h5")
+            return paths
+
+        self.paths = bound_paths()
+        if selected:
+            self.paths[source["rel_path"]] = mesh
         if self.simulated:
             check_files = None
         else:
@@ -156,8 +245,50 @@ class Fluent242Adapter:
         context = dict(preview_version=PREVIEW_VERSION, required_actions=["solve"],
                        inputs_sha256=store.verify_spec_snapshot_integrity().get("input_manifest_sha256"),
                        mutation_tier=self.graph["mutation_tier"])
+        if selected:
+            context.update(mesh_tx=receipt["tx_id"], mesh_sha256=source["sha256"])
+
+        if load:
+            from omp_platform.jobs.supervision import resource_limits
+            budget = MappingProxyType(resource_limits(spec))
+            plan = CompiledTransactionPlan(_GraphIntent(budget), patch,
+                                           [PatchOp("load_" + source["kind"], 0, source)],
+                                           dict(source_sha256=source["sha256"]),
+                                           dict(overall_verdict=MECHANICAL_MAX_VERDICT.value), {})
+        else:
+            if not self.simulated:
+                physics = spec["physics"]
+                if physics["multiphase"]["model"] != "off" or physics["dpm"]["enabled"]:
+                    raise BindingError("advanced_physics_unavailable")
+                if physics["species"].get("chemkin_ref"):
+                    raise BindingError("chemkin_import_unavailable")
+            if not spec.get("execution"):
+                raise BindingError("missing_execution")
+            stages = spec["execution"]["stages"]
+            for index, stage in enumerate(stages, 1):
+                transient = spec["physics"]["flow"]["time_mode"] == "transient" and not (
+                    index == 1 and spec["execution"]["steady_pressure"])
+                if any((key in stage) != transient for key in ("steps", "time_step_s")):
+                    raise BindingError("invalid_stage")
+            from omp_platform.tx import compile_transaction_plan
+            plan = compile_transaction_plan(spec, patch, registered_source=str(self.paths[source["rel_path"]]))
+
+        def verified_profile():
+            from omp_platform.tx.binding import bind_profile
+            return bind_profile(store, self.backend, job_probe, lambda: None, spec, plan, False)
+
+        if not load:
+            from omp_platform.tx.permissions import required_solve_actions, stage_qualifications
+            context["required_stage_qualifications"] = stage_qualifications(spec)
+            context["required_actions"] = required_solve_actions(spec, delivery=bool(job_probe))
         if self.simulated:
             self.host_fingerprint = self.backend.host_fingerprint
+        elif job_probe:
+            profile = verified_profile()
+            self.host_fingerprint = _profile_payload(build_id=profile["capabilities"]["build_id"])["host_fingerprint"]
+            context.update(profile)
+            if "qualification_grant" in profile and "qualify" not in context["required_actions"]:
+                context["required_actions"].append("qualify")
         else:
             identity = self.execution_identity()
             if identity["cores"] > limits["cores"] or identity["product_version"] != "24.2.0":
@@ -175,38 +306,19 @@ class Fluent242Adapter:
             except (ValueError, OSError) as error:
                 raise BindingError("api_tree_required_for_tier2", str(error)) from error
             context.update(tree_sha256=self.tree._digest, profile_sha256=self.tree._lock_digest,
-                           required_actions=["solve", "qualify"])
-        budget = MappingProxyType(dict(max_cores=limits["cores"], max_ram_gb=limits["memory_gb"],
-                                       max_wall_seconds=limits["wall_time_s"]))
-        ops = [PatchOp("load_" + source["kind"], 0, source)]
-        expected = dict(source_sha256=source["sha256"])
-        if not load:
-            if not self.simulated:
-                physics = spec["physics"]
-                if physics["multiphase"]["model"] != "off" or physics["dpm"]["enabled"]:
-                    raise BindingError("advanced_physics_unavailable")
-                if physics["species"].get("chemkin_ref"):
-                    raise BindingError("chemkin_import_unavailable")
-            if not spec.get("execution"):
-                raise BindingError("missing_execution")
-            stages = spec["execution"]["stages"]
-            for index, stage in enumerate(stages, 1):
-                transient = spec["physics"]["flow"]["time_mode"] == "transient" and not (
-                    index == 1 and spec["execution"]["steady_pressure"])
-                if any((key in stage) != transient for key in ("steps", "time_step_s")):
-                    raise BindingError("invalid_stage")
-                ops.append(PatchOp("solve_stage", index, {"stage": stage}))
-            ops.append(PatchOp("save_verify", len(ops), {}))
-            expected.update(final_verified=True, stages_verified=len(stages))
-        plan = CompiledTransactionPlan(_GraphIntent(budget), patch, ops, expected,
-                                       dict(overall_verdict=MECHANICAL_MAX_VERDICT.value), {})
+                           required_actions=sorted(set(context["required_actions"]) | {"solve", "qualify"}))
         digest = store.get_kv("spec_snapshot_sha256")
         anchor_path = resolve_confined_path("input/spec-snapshot.json", [store.run_dir], must_exist=True)
 
         def recheck():
             if check_files:
                 check_files()
-            if sha256_file(anchor_path) != digest or verify_graph_inputs(store, spec) != self.paths:
+            paths = bound_paths()
+            if selected:
+                if verified_mesh_receipt(store, original) != selected:
+                    raise BindingError("stale_preview")
+                paths[source["rel_path"]] = mesh
+            if sha256_file(anchor_path) != digest or paths != self.paths:
                 raise BindingError("stale_preview")
             if spec["native_settings_ops"]:
                 current_tree(self.tree)
@@ -214,14 +326,21 @@ class Fluent242Adapter:
         def owns(ledger, backend, layer, candidate):
             return ledger is store and backend is self and layer == "solve" and candidate is binding
 
-        binding = ExecutionBinding(plan, json.dumps(context), recheck, recheck, owns)
+        def verify():
+            recheck()
+            if job_probe and not self.simulated and verified_profile() != profile:
+                raise BindingError("stale_preview")
+            if store.get_kv("spec_snapshot_sha256") != digest:
+                raise BindingError("stale_preview")
+
+        self.binding = binding = ExecutionBinding(plan, json.dumps(context), recheck, verify, owns)
         executor = SagaExecutor(store, self, binding=binding, progress_lease=progress_lease)
         if preview_sha256 is None:
             return executor.dry_run(layer="solve", plan=plan)
         if not idempotency_key:
             raise BindingError("missing_idempotency_key")
         return executor.execute(layer="solve", plan=plan, preview_sha256=preview_sha256,
-                                idempotency_key=idempotency_key)
+                                idempotency_key=idempotency_key, worker=worker)
 
     def source_checkpoint(self, label, *, check):
         if not self.simulated:
@@ -230,21 +349,36 @@ class Fluent242Adapter:
                 raise ValueError("session_directory_mismatch")
         return self.backend.source_checkpoint(label, check=check)
 
+    def checkpoint(self, label):
+        return self.backend.checkpoint(label)
+
     def rollback(self, checkpoint_ref, *, check):
         return self.backend.rollback(checkpoint_ref, check=check)
 
     def readback(self, keys):
         if not self.connected:
             raise ValueError("missing_live_session")
+        if set(keys) <= {"urf_pressure", "urf_momentum", "solution_available"}:
+            return self.backend.readback(keys)
         return deepcopy(self.receipt)
 
     def apply_plan(self, plan, check):
         check()
+        if plan.normalized_patch.keys() == {"recovery"}:
+            return self.backend.apply_plan(plan, check)
         self.store.set_v4_metadata(ir_schema_version=4, mutation_tier=self.graph["mutation_tier"],
                                    host_fingerprint=self.host_fingerprint)
         self.driver = self.backend if self.simulated else _Native(self.backend, self.host_fingerprint)
         source = self.spec["source"]
         self.receipt = self.driver.load_graph(self.spec, self.paths, check)
+        if source["kind"] == "case_data":
+            data_digest = sha256_file(self.paths[source["data_rel_path"]])
+            if data_digest != source["data_sha256"]:
+                raise BindingError("source_integrity_mismatch")
+            self.receipt["data_sha256"] = data_digest
+        self.receipt["boundary_zones"] = {
+            bc["zone"]: self.receipt["zones"][bc["zone"]] for bc in self.spec["expanded_boundaries"].values()
+        }
         if self.receipt["zones"] != inventory(self.spec):
             raise ValueError(f"zone_inventory_mismatch:{self.receipt['zones'].items() ^ inventory(self.spec).items()}")
         factor = {"m": 1., "mm": .001, "in": .0254}[source["coord_unit"]]
@@ -262,6 +396,8 @@ class Fluent242Adapter:
 
 
     def solve_plan(self, plan, control):
+        if not self.simulated and control.host.get("build_id") != self.execution_identity()["build_id"]:
+            raise ValueError("Fluent build or health changed")
         self.apply_plan(plan, control)
         driver = self.driver
         spec = self.spec
@@ -274,24 +410,55 @@ class Fluent242Adapter:
             for role, ref in spec["execution"]["steady_pressure"].items():
                 initial["expanded_boundaries"][role]["values"]["gauge_pressure_pa"] = ref
             settings = driver.settings_for(initial)
-        if spec["native_settings_ops"]:
+        resume = control.resume
+        if resume is not None:
+            control()
+            restored = self.rollback(resume["resume_ref"], check=control)
+            if (restored.get("verified") is not True
+                    or restored.get("checkpoint_ref") != resume["resume_ref"]):
+                raise ValueError("unverified_segment_restore")
+            control()
+            if driver.zones() != inventory(spec):
+                raise ValueError("restored_zone_inventory_mismatch")
+            evidence = deepcopy(resume["methods"])
+            _verify(driver, settings)
+            if spec["native_settings_ops"]:
+                current_tree(self.tree)
+                verify_tier2_cold_reload(driver, evidence)
+            control.restored()
+        elif spec["native_settings_ops"]:
             evidence = apply_tier2_with_guards(_TierChannel(driver), settings, spec["native_settings_ops"], self.tree,
                                                store=self.store)
         else:
             driver.apply_tier1(settings)
             evidence = dict(tier1_readback=_verify(driver, settings))
-        if spec["source"]["kind"] != "case_data":
+        if resume is None and spec["source"]["kind"] != "case_data":
             initialized = self.backend.initialize(method=spec["execution"]["initialization"], check=control)
             if initialized.get("initialized") is not True:
                 raise ValueError("initialization_failed")
-        stages = []
-        for index, stage in enumerate(spec["execution"]["stages"]):
+        stages = deepcopy(resume["stages"]) if resume is not None else []
+        start = resume["stage"] if resume is not None else 0
+        if start != len(stages) or not 0 <= start < len(spec["execution"]["stages"]):
+            raise ValueError("invalid_resume_stage")
+        for index in range(start, len(spec["execution"]["stages"])):
+            stage = spec["execution"]["stages"][index]
             control.configure(index)
             if index == 1 and spec["execution"]["steady_pressure"]:
                 settings = driver.settings_for(spec)
                 driver.apply_tier1(settings)
                 evidence["transient_readback"] = _verify(driver, settings)
-            stages.append(driver.advance(stage, control))
+            if stage.get("monitor"):
+                from ..backends.monitored import monitored_stage
+                from omp_platform.jobs.convergence import monitor_settings
+                if self.simulated:
+                    raise ValueError("measured_monitor_requires_solver")
+                setup = monitor_settings(spec, index)
+                _apply_residual_criteria(driver.session.settings.solution, setup["residual_criteria"], control)
+                control.configured(index, evidence, stages)
+                stages.append(monitored_stage(driver.session, setup, index, control, evidence, stages,
+                                              driver=driver, verify=lambda: _verify(driver, settings)))
+            else:
+                stages.append(driver.advance(stage, control))
         for stage in stages:
             for sample in stage.get("samples", []):
                 sample["audit"] = audit_v4_conservation(self.graph, sample["balances"])
@@ -311,6 +478,11 @@ class Fluent242Adapter:
         else:
             cold.update(tier1_readback=_verify(driver, settings))
         observations, balances = driver.sample(self.graph, control)
+        if spec["execution"]["stages"][-1].get("monitor"):
+            from ..backends.monitored import monitor_fluxes
+            self.receipt["monitor_fluxes"] = monitor_fluxes(
+                driver, setup, balances, setup["extra_reports"], control)
+            evidence["measurements"] = observations
         if any(observations.get(name) is None for name in spec["observations"]):
             raise ValueError("missing_observation")
         self.receipt.update(**hashes, setup_verified=True, stages_verified=len(stages),
@@ -630,7 +802,6 @@ class _Native:
         control()
         if stage.get("residual_targets"):
             from ..backends.shared_boundaries import setting_node
-            from ..backends.steady import _apply_residual_criteria
 
             # Imported cases may disable all convergence checks. Activate the
             # criterion before touching its dependent equation selectors.
@@ -672,7 +843,6 @@ class _Native:
 
     def first_order_steps(self, stage, temporal, control, start):
         from secrets import token_hex
-        from ..backends.steady import iteration_transcript
         from ..backends.transient_runner import _inventory
         from omp_platform.post.trn_parser import parse_transient_trn
         from omp_platform.convergence.criteria import validate_step_residuals
@@ -728,7 +898,9 @@ class _Native:
         if exit_result["exited"] is not True:
             raise ValueError("solver_exit_unverified")
         control()
-        self.backend.connect()
+        from omp_platform.store._external import cold_reload_scope
+        with cold_reload_scope(control.current_tx()):
+            self.backend.connect()
         if self.session is old or self.backend.execution_identity() != identity:
             raise ValueError("cold_session_mismatch")
         control()
@@ -757,7 +929,6 @@ class _Native:
             attr = {"surface": "surface_names", "flux": "boundaries", "volume": "cell_zones"}[group]
             getattr(node, attr).set_state(zones)
             control()
-            from ..backends.steady import report_values
             values = report_values(reports, [name])
             return report_scalar(values, name, kind, self.spec["sources"])
         finally:

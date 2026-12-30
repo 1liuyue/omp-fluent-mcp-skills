@@ -7,17 +7,13 @@ from copy import deepcopy
 from pathlib import Path
 from typing import Any
 
-from omp_platform.spec_identity import normalized_identity
+from omp_platform.spec_identity import canonical_digest, control_digest
 from omp_platform.store.run_store import RunStore, sha256_file
 from omp_platform.utils import utc_now_iso as _utc_now
 from omp_platform.verdicts import MECHANICAL_MAX_VERDICT, Verdict
 
-from .simulation_spec import normalize_project
 from .case_spec_ir import (
     CaseSpecIR,
-    UnsupportedRoute,
-    check_execution_route,
-    regional_execution_issue,
     evaluate_precheck,
     is_finite_number,
     scan_non_finite,
@@ -58,54 +54,30 @@ def prepare_spec_snapshot(
                 or origin['input_manifest_sha256'] != input_manifest_sha256
                 or origin['step_sha256'] != raw_spec['source']['sha256']):
             raise ValueError("route_source_changed_before_freeze")
-    is_v3_provenance_derivation = (
-        raw_spec.get('schema_version') == 3
-        and isinstance(mesh_derivation, dict)
-        and 'mesh' not in mesh_derivation
-    )
-    if raw_spec.get('schema_version') == 3 and (
-        study_point
-        or (mesh_derivation and not is_v3_provenance_derivation)
-        or ('mesh' in raw_spec and (raw_spec.get('source') or {}).get('kind') != 'cad')
-        or ('solution' in raw_spec and raw_spec.get('execution') != 'regional_solve')
-    ):
-        raise UnsupportedRoute([regional_execution_issue()])
-    if mesh_derivation and 'mesh' in mesh_derivation:
-        raw_spec = dict(raw_spec,mesh=mesh_derivation['mesh'])
+    if mesh_derivation and "mesh" in mesh_derivation:
+        if raw_spec.get("schema_version") != 4 or not raw_spec.get("mesh_intent", {}).get("recipe"):
+            raise ValueError("mesh derivation requires a frozen graph recipe")
+        recipe = mesh_derivation["mesh"]
+        mesh = raw_spec["mesh_intent"]
+        mesh["recipe"] = recipe
+        mesh["backend"] = {"fluent-watertight-polyhexcore": "fluent-watertight",
+                           "gmsh-hxt-bl-poly": "gmsh", "external-mesh-import": "external-import"}[recipe["method"]]
     if study_point:
         from ..studies.study import apply_point
         study_point = deepcopy(study_point)
         if mesh_derivation or hashlib.sha256(source).hexdigest() != study_point['baseline']:
             raise ValueError('study_baseline_changed')
         raw_spec = apply_point(raw_spec, study_point)
-    if 'udf' in raw_spec and raw_spec.get('schema_version') != 3:
-        raise ValueError('udf requires schema_version 3')
-    effective, physical = normalize_project(raw_spec)
-    if study_point:
-        effective['study_point'] = study_point
-    spec_ir = CaseSpecIR.from_raw(effective)
-    if effective.get('schema_version') == 3 and effective.get('execution'):
-        from .regional_setup import setup_issues
-        issues = setup_issues(effective)
-        if issues:
-            raise UnsupportedRoute(issues)
-    if effective.get("schema_version") == 2:
-        check_execution_route(spec_ir, solve=effective.get('solution') is not None, generated_mesh='mesh' in effective)
-    if effective.get('schema_version') in (2, 3):
+    if "schema_version" in raw_spec:
+        from ..ir import CaseGraphSpec, compile_case_graph
+        model = CaseGraphSpec.model_validate(raw_spec)
+        ref = model.source.model_dump(exclude_none=True)
         if not input_manifest_sha256:
-            raise ValueError(f"schema_version {effective['schema_version']} requires a registered project input")
+            raise ValueError("CaseGraph requires a registered project input")
         manifest = (src.parent / "inputs" / "input_manifest.json").read_bytes()
         if hashlib.sha256(manifest).hexdigest() != input_manifest_sha256:
             raise ValueError("input manifest changed before freeze")
-        ref = effective["source"]
         records = json.loads(manifest)["entries"]
-        if 'udf' in effective:
-            from .udf import verify_source
-            cfg = effective['udf']
-            registered = [r for r in records if r['rel_path'] == cfg['rel_path']]
-            if len(registered) != 1 or registered[0]['category'] != 'udf' or registered[0]['sha256'] != cfg['sha256']:
-                raise SourceBindingError('udf: require one registered template source matching its SHA-256')
-            verify_source(src.parent, effective, check_tools=True)
         for prefix in (("", "data_") if ref["kind"] == "case_data" else ("",)):
             entries = [e for e in records if e["rel_path"] == ref[prefix + "rel_path"]]
             if (len(entries) != 1 or entries[0]['sha256'] != ref[prefix + 'sha256']
@@ -116,7 +88,27 @@ def prepare_spec_snapshot(
             from ..security import resolve_confined_path
             path = resolve_confined_path(src.parent / ref["rel_path"], [src.parent / "inputs"], must_exist=True)
             check_coordinate_metadata(path, ref["coord_unit"])
-    if input_manifest_sha256 is not None:
+        zones = None
+        if model.boundary_defaults:
+            from ..discover.cff_introspect import introspect_cff
+            from ..security import resolve_confined_path
+            source_path = resolve_confined_path(src.parent / ref["rel_path"], [src.parent / "inputs"], must_exist=True)
+            manifest = introspect_cff(source_path, declared_unit=ref["coord_unit"])
+            if manifest.sha256 != ref["sha256"]:
+                raise SourceBindingError("source changed during discovery")
+            zones = manifest.zones
+        graph = compile_case_graph(raw_spec, discovered_zones=zones)
+        graph["source_spec"] = raw_spec
+        if study_point:
+            graph["spec"]["study_point"] = study_point
+    else:
+        # M0 control envelopes carry no simulation or solver input.
+        if raw_spec.keys() & {"source", "topology", "physics", "solution", "mesh", "materials", "regions",
+                              "boundaries", "execution", "interfaces", "sources", "metrics", "udf"}:
+            raise ValueError("CaseGraph IR requires schema_version = 4")
+        CaseSpecIR.from_raw(raw_spec)
+        effective = raw_spec
+        graph = dict(scope="controls", spec=effective, physical_sha256=control_digest(effective))
         if not any(effective.get(key) for key in ("regime", "fluid", "operating_point")):
             raise ValueError("Project requires a physical specification")
         for field in ("density_kg_m3", "viscosity_pa_s", "specific_heat_j_kg_k", "thermal_conductivity_w_m_k"):
@@ -128,13 +120,10 @@ def prepare_spec_snapshot(
     snapshot = {
         "schema_version": SPEC_SNAPSHOT_SCHEMA_VERSION,
         "source_name": src.name,
-        **normalized_identity(effective, physical),
+        **graph,
         "input_manifest_sha256": input_manifest_sha256,
         "spec_sha256": spec_hash,
-        "spec": effective,
     }
-    if raw_spec.get('schema_version') in (2, 3):
-        snapshot['source_spec'] = raw_spec
     if mesh_derivation:
         snapshot['mesh_derivation'] = mesh_derivation
     return snapshot
@@ -217,16 +206,24 @@ def reconcile_post_solve(
     observed_metrics: dict[str, Any],
 ) -> dict[str, Any]:
     """Reconcile post-solve conservation and wall metrics against frozen spec tolerances."""
-    spec_ir = CaseSpecIR.from_raw(spec)
-    if spec_ir.schema_version == 3:
-        return dict(overall_verdict=Verdict.UNKNOWN.value, reason='regional_spec_only', matrix=[])
-    is_thermal = spec_ir.regime.energy
-    is_turbulent = spec_ir.regime.turbulent
+    if isinstance(spec, dict) and spec.get("schema_version") == 4:
+        from .ir_types import TolerancesSpec
+        acceptance = spec["acceptance"]
+        relative = acceptance["relative_tolerances"]
+        limits = TolerancesSpec(mass_balance_rel_tol=relative.get("mass"),
+                                energy_balance_rel_tol=relative.get("energy"),
+                                energy_balance_abs_tol_w=acceptance["conservation_tolerances"].get("energy"))
+        is_thermal = spec["physics"]["thermal"]["enabled"]
+        is_turbulent = spec["physics"]["turbulence"] != "laminar"
+    else:
+        spec_ir = CaseSpecIR.from_raw(spec)
+        is_thermal = spec_ir.regime.energy
+        is_turbulent = spec_ir.regime.turbulent
+        limits = spec_ir.tolerances
 
     matrix: list[dict[str, Any]] = []
 
     # All configured limits apply independently. A missing relative basis is not a zero error.
-    limits = spec_ir.tolerances
     for metric, tolerance, applicable in (
         ('mass_balance_rel_err', limits.mass_balance_rel_tol, True),
         ('energy_balance_rel_err', limits.energy_balance_rel_tol, is_thermal),
@@ -245,8 +242,8 @@ def reconcile_post_solve(
         matrix.append(dict(metric=metric, observed=value, tolerance=tolerance, verdict=verdict.value))
 
     # Wall y+ check
-    yplus_max_tol = spec_ir.tolerances.yplus_max
-    yplus_min_tol = spec_ir.tolerances.yplus_min
+    yplus_max_tol = limits.yplus_max
+    yplus_min_tol = limits.yplus_min
     if yplus_max_tol is not None or yplus_min_tol is not None:
         if not is_turbulent:
             matrix.append(

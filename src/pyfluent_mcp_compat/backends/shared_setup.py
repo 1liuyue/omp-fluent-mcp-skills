@@ -275,9 +275,7 @@ def configure_settings(session, settings, dimension, guard, *, write):
             continue
         power = config['power_density_w_m3']
         if 'udf' in settings:
-            from .regional_udf import bind_sources
-            bind_sources(cell, name, power, settings['udf'], observed, guard)
-            continue
+            raise ValueError("unaudited_udf")
         observe(cell.sources.enable, power is not None, name + '.sources')
         if power is not None:
             terms = cell.sources.terms

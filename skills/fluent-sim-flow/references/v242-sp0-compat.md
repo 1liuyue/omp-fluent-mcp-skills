@@ -4,11 +4,11 @@
 
 - Fluent 24.2 SP0 的 `official_support=unsupported-below-sp05` 描述厂商支持，不能据此判断本机操作。`env_probe()` 看会话与后端，显式给 `config_path`、`profile_lock_path` 才查对应摘要；`api_discover(path="settings.setup.boundary_conditions.velocity_inlet.*.momentum")` 可查字段，不能证明本工况启用。
 - 按冻结维度和模式查询，例如 `api_discover(capabilities=true, mode="solver", dimension=3)`。逐个所需操作核对 `state`、`available`、`evidence` 对应的 Run 和回读范围，不传 `verified`。只有匹配的 `verified_live` 才能称该操作实测。单项成功不代表整套物理模型、所有维度或区域组合通过。
-- `omp-fluent profile verify` 核对锁；需要指定资格时加 `--require-operation <维度>:<操作>` 或 `--require-regional <签名>`，检查 `missing_operations` 或 `missing_regional`。构建、客户端、工具清单或锁漂移，停用旧资格，交主机维护重新验证；重生成锁本身不是实测。仅在维护任务中对明确指定的受控 Run 用 `profile qualify`（操作）或 `profile regress`（区域）回放。`--publish` 会写主机索引，不是普通复核。
+- 用 `omp-fluent profile verify` 核对档案锁，按维度与操作核实本机证据。
 
 ## 预览未实测操作时
 
-`declared_offline` 只说明声明存在。Python 依据真实操作、Profile 和执行绑定决定能否试算。明确的执行任务由 Runner 按范围自动准入，核对 `solve`、`qualify` 和其他必需动作。v2 整体 `solve_spec` 可能要已有试算区间才能预览，查 `context.qualification_grant`；v3 `regional_setup` 或区域 `solve_spec` 查 `context.unverified_operations`；有阶段要求再查 `stage_qualifications`。允许试算也要如实标注未实测项，不能直接晋升资格。
+`declared_offline` 只说明声明存在。核对本机 Profile、执行绑定与求解预览。只有观测与证据满足门禁才能认定实机验证通过。
 
 `operation_unavailable`、不匹配的回执、缺强制动作或宿主拒绝就停。零散补丁不能借整体试算放行；恢复要求同耦合、同松弛参数和值已实测。`qualify` 不替代 `recover`、编译 UDF 的独立控制或人工物理签核。
 

@@ -44,11 +44,9 @@ from omp_platform.physics import audit_yplus, compute_gci
 from omp_platform.post import finite_stats, sample_vector_rows
 from omp_platform.project import check_project, init_project_run, prepare_continuation_run
 from omp_platform.store import RunStore
-from omp_platform.spec_identity import identity_fields, normalized_identity
+from omp_platform.spec_identity import identity_fields
 from omp_platform.studies.study import create as create_study, prepare as preview_study
-from omp_platform.tx.case_spec_ir import compile_transaction_plan
-from omp_platform.tx.regional_setup import setup_issues
-from omp_platform.tx.simulation_spec import normalize_project
+from omp_platform.ir import compile_case_graph
 from omp_platform.viz import (
     audit_figure_manifest,
     check_image_content,
@@ -183,21 +181,15 @@ def _preview_case(project: Path, *, root: Path, patch: dict[str, Any], layer: st
     args = {"run_dir": run["run_dir"]}
     phase = server.call_tool("set_workflow_phase", {**args, "layer": layer})
     preview = server.call_tool("cfd_transaction", {**args, "patch": patch, "dry_run": True})
-    if "build_mesh" in patch and preview.get("error_code") == "fresh_pyfluent_backend_required":
-        # Zero-license offline mode: build_mesh honestly refuses fake backend; verify direct IR compilation.
-        raw_spec = json.loads((project / "project.json").read_text(encoding="utf-8"))
-        norm_spec, _ = normalize_project(raw_spec)
-        src_path = project / norm_spec["source"]["rel_path"]
-        plan = compile_transaction_plan(norm_spec, patch, registered_source=str(src_path))
-        compiled_op_types = [op.op_type for op in plan.ops]
-        preview_sha = hashlib.sha256(json.dumps(plan.to_summary_dict(), sort_keys=True, default=str).encode("utf-8")).hexdigest()
-    else:
-        if preview.get("status") != "preview":
-            raise RuntimeError(f"Transaction preview failed for {project.name}: {preview}")
-        if "host_budget_advisory" not in preview:
-            raise RuntimeError(f"Dry-run preview must include host_budget_advisory: {project.name}")
-        compiled_op_types = [op["op_type"] for op in preview["compiled_ops"]]
-        preview_sha = preview["preview_sha256"]
+    if preview.get("status") != "preview":
+        raise RuntimeError(f"Transaction preview failed for {project.name}: {preview}")
+    if "host_budget_advisory" not in preview:
+        raise RuntimeError(f"Dry-run preview must include host_budget_advisory: {project.name}")
+    compiled_op_types = [op["op_type"] for op in preview["compiled_ops"]]
+    if "build_mesh" in patch and (preview.get("executable") is not False or
+                                  not {"mesh", "build_mesh"}.intersection(compiled_op_types)):
+        raise RuntimeError("Missing offline mesh intent preview")
+    preview_sha = preview["preview_sha256"]
     server.call_tool("set_workflow_phase", {**args, "layer": "frame"})
     status = server.call_tool("run_status", args)
     if status.get("status") != "ok" or status.get("task", {}).get("mode") != "autonomous":
@@ -217,7 +209,7 @@ def _preview_case(project: Path, *, root: Path, patch: dict[str, Any], layer: st
         **identity_fields(checked),
         "preview_sha256": preview_sha,
         "compiled_op_types": compiled_op_types,
-        "host_budget_advisory_present": True,
+        "host_budget_advisory_present": "host_budget_advisory" in preview,
         "memory_stage": phase["memory"]["stage"],
         "memory_count": len(phase["memory"]["items"]),
         "run_dir": run["run_dir"],
@@ -229,19 +221,9 @@ def _offline_plans(case_id: str) -> dict[str, Any]:
     plans = {}
     for name in AERO_INPUTS[case_id]:
         raw = json.loads((folder / name).read_bytes())
-        if raw["schema_version"] == 4:
-            graph = compile_demo_graph(case_id, raw)
-            plans[name] = {**{k: graph[k] for k in ("physical_projection_version", "physical_sha256",
-                                                     "binding_sha256")}, "compiled_op_types": graph["plan"],
-                           "stages": graph["spec"]["execution"]["stages"]}
-            continue
-        spec, physical = normalize_project(raw)
-        patch = {"build_mesh" if spec["source"]["kind"] in ("cad", "step") else "solve_spec": True}
-        plan = compile_transaction_plan(spec, patch, registered_source=spec["source"]["rel_path"])
-        if not plan.ops:
-            raise ValueError(f"{case_id}/{name}: empty execution plan")
-        plans[name] = {"compiled_op_types": [op.op_type for op in plan.ops],
-                       **normalized_identity(spec, physical)}
+        graph = compile_demo_graph(case_id, raw)
+        plans[name] = {**identity_fields(graph), "compiled_op_types": graph["plan"],
+                       "stages": graph["spec"].get("execution", {}).get("stages", [])}
     return {"category": AERO_CATEGORY, "route": "offline_compile", "plans": plans,
             "archived_live": _audit_aero_figures(folder)}
 
@@ -255,7 +237,7 @@ def run_all_offline() -> dict[str, Any]:
     with tempfile.TemporaryDirectory() as tmp:
         tmp_root = Path(tmp).resolve()
 
-        # 01 — Mixing Elbow: v2 freeze + MCP transaction preview + deterministic figure QC
+        # 01 — Mixing Elbow: v4 freeze + MCP transaction preview + deterministic figure QC
         p01 = prepare_case_project(tmp_root, "01-mixing-elbow")
         c01_tx = _preview_case(p01, root=tmp_root, patch={"solve_spec": True})
         fig_dir = OFFLINE_RUN_ROOT / "01-mixing-elbow-figures"
@@ -293,26 +275,25 @@ def run_all_offline() -> dict[str, Any]:
         p02 = prepare_case_project(tmp_root, "02-conjugate-heat-transfer")
         c02_tx = _preview_case(p02, root=tmp_root, patch={"solve_spec": True})
         raw02 = json.loads((p02 / "project.json").read_text(encoding="utf-8"))
-        _, phys_without_fig = normalize_project(raw02)
-        raw02_fig = {**raw02, "figures": ["convergence_dashboard"]}
-        norm02_fig, phys_with_fig = normalize_project(raw02_fig)
-        if phys_without_fig != phys_with_fig or norm02_fig.get("figures") != ["convergence_dashboard"]:
-            raise RuntimeError("v3 figures must not alter physical_sha256")
+        raw02_fig = {**raw02, "figures": [{"macro": "convergence_dashboard"}]}
+        with_fig = compile_case_graph(raw02_fig)
+        if with_fig["physical_sha256"] != c02_tx["physical_sha256"] or [f["macro"] for f in with_fig["spec"]["figures"]] != ["convergence_dashboard"]:
+            raise RuntimeError("figures must not alter physical_sha256")
         results["02-conjugate-heat-transfer"] = {
             **c02_tx,
             "l2_mesh_route": c02_l2["route"],
             "l2_compiled_op_types": c02_l2["compiled_op_types"],
-            "periodic_pair_count": len(raw02.get("periodic_pairs", {})),
-            "region_count": len(raw02.get("regions", {})),
+            "periodic_pair_count": len(raw02["topology"].get("periodic_pairs", {})),
+            "region_count": len(raw02["topology"].get("regions", {})),
             "archived_live": _audit_archived_demo_artifacts("02-conjugate-heat-transfer"),
-            "v3_figures_physical_invariant": True,
+            "v4_figures_physical_invariant": True,
             "mesh_quality_ok": evaluate_mesh_quality(
                 {"min_cell_volume": 1.2e-9, "min_orthogonal_quality": 0.0727, "max_skewness": 0.9273},
                 profile="ftm-dirty-geometry",
             ),
         }
 
-        # 03 — Parametric Static Mixer: v2 freeze + explicit DP + Sobol + autonomous study creation
+        # 03 — Parametric Static Mixer: v4 freeze + explicit DP + Sobol + autonomous study creation
         p03 = prepare_case_project(tmp_root, "03-parametric-static-mixer")
         c03_tx = _preview_case(p03, root=tmp_root, patch={"solve_spec": True})
         study_plan = json.loads((case_dir("03-parametric-static-mixer") / "study_plan.json").read_text(encoding="utf-8"))
@@ -336,13 +317,13 @@ def run_all_offline() -> dict[str, Any]:
         p04 = prepare_case_project(tmp_root, "04-species-transport")
         c04_tx = _preview_case(p04, root=tmp_root, patch={"solve_spec": True})
         raw04 = json.loads((p04 / "project.json").read_text(encoding="utf-8"))
-        norm04, _ = normalize_project(raw04)
+        norm04 = compile_case_graph(raw04)["spec"]
         results["04-species-transport"] = {
             **c04_tx,
             "archived_live": _audit_archived_demo_artifacts("04-species-transport"),
-            "reactions": norm04["physics"]["reactions"],
-            "two_dim_space": norm04["physics"]["two_dim_space"],
-            "species": raw04["materials"]["methane_air"]["species"],
+            "reactions": norm04["physics"]["species"]["reactions"],
+            "two_dim_space": norm04["source"]["two_dim_space"],
+            "species": norm04["physics"]["species"]["components"],
             "pitfall_hits": [item["id"] for item in mem.recall_pitfalls(error_text="压力出口回流组分设置报错", top_k=2)],
             "l1_yplus_hits": [item["id"] for item in mem.recall_l1(stage="L2", query="y+", top_k=3)],
         }
@@ -353,19 +334,19 @@ def run_all_offline() -> dict[str, Any]:
         p05 = prepare_case_project(tmp_root, "05-catalytic-converter")
         c05_tx = _preview_case(p05, root=tmp_root, patch={"solve_spec": True})
         raw05 = json.loads((p05 / "project.json").read_text(encoding="utf-8"))
-        raw05["solution"]["stages"][0].pop("discretization", None)
-        norm05, _ = normalize_project(raw05)
-        auto_disc = norm05["solution"]["stages"][-1]["discretization"]
+        norm05 = compile_case_graph(raw05)["spec"]
+        auto_disc = norm05["execution"]["discretization"]
         if auto_disc.get("k") != "second-order-upwind" or auto_disc.get("epsilon") != "second-order-upwind":
             raise RuntimeError(f"Expected auto second-order k/epsilon discretization, got {auto_disc}")
-        if setup_issues(norm05):
-            raise RuntimeError(f"Official 5-zone conformal fluid-continuity chain blocked: {setup_issues(norm05)}")
+        faces = norm05["topology"]["interfaces"]
+        if len(faces) != 4 or any(not f["conformal"] or f["kind"] != "fluid-continuity" for f in faces.values()):
+            raise RuntimeError("expected a conformal five-region chain")
         vec = np.array([[1.0, 2.0, 125.0], [4.0, float("nan"), 62.0], [0.5, 0.2, 48.0]], dtype=np.float64)
         results["05-catalytic-converter"] = {
             **c05_tx,
             "l2_mesh_route": c05_l2["route"],
             "l2_compiled_op_types": c05_l2["compiled_op_types"],
-            "region_count": len(raw05.get("regions", {})),
+            "region_count": len(raw05["topology"].get("regions", {})),
             "archived_live": _audit_archived_demo_artifacts("05-catalytic-converter"),
             "auto_ke_second_order": auto_disc,
             "conformal_fluid_continuity_supported": True,
@@ -376,7 +357,7 @@ def run_all_offline() -> dict[str, Any]:
 
         # 06 — Exhaust System FTM: 1:1 official exhaust_system.fmd L2->L3 + continuation + STEP/negative-vol guardrails
         p06 = prepare_case_project(tmp_root, "06-exhaust-system-ftm")
-        c06_tx = _preview_case(p06, root=tmp_root, patch={"build_mesh": True}, layer="mesh")
+        c06_tx = _preview_case(p06, root=tmp_root, patch={"solve_spec": True})
         # Verify immutable `omp-fluent continue` on a solved mesh-based checkpoint
         p06_cont_src = prepare_case_project(tmp_root, "01-mixing-elbow", slug="cont-06-check")
         r06 = init_project_run(p06_cont_src, decision="continuation check")
@@ -448,7 +429,7 @@ def main(argv: list[str] | None = None) -> int:
         "--stage",
         choices=("solve", "mesh"),
         default="solve",
-        help="With --prepare, select 'mesh' for L2 CAD meshing (mesh_spec.json on 02/05) or 'solve' (legacy MCP project).",
+        help="With --prepare, select 'mesh' for L2 CAD meshing (mesh_spec.json on 02/05) or 'solve' (CaseGraph IR v4 project).",
     )
     args = parser.parse_args(argv)
 
@@ -490,7 +471,7 @@ def main(argv: list[str] | None = None) -> int:
         prepared = []
         for cid in targets:
             meta = PYFLUENT_CASES[cid]
-            spec_filename = "mesh_spec.json" if (args.stage == "mesh" and meta.has_mesh_spec) else "legacy_spec.json"
+            spec_filename = "mesh_spec.json" if (args.stage == "mesh" and meta.has_mesh_spec) else "spec.json"
             cache_dir = DOWNLOAD_CACHE_ROOT / cid
             official_file = None
             for cand_name in (meta.download_filename_windows, meta.download_filename_other):

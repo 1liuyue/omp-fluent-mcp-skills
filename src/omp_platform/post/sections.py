@@ -215,19 +215,19 @@ def port_flux_check(case, data, ports, *, integral_scale=1.):
 def closed_farfield_roundoff(case, data, spec, ports, fluxes):
     """Independent check for near cancellation. Never replace the strict net comparison."""
     physics = spec.get('physics', {})
-    if (len(ports) != 1 or spec.get('schema_version') != 2 or physics.get('time_mode') != 'steady'
-            or physics.get('two_dim_space') == 'axisymmetric' or spec.get('fluid', {}).get('species')
-            or any(s.get('time_step_s') is not None for s in spec['solution']['stages'])):
+    if (len(ports) != 1 or spec.get('schema_version') != 4 or physics['flow'].get('time_mode') != 'steady'
+            or spec['source'].get('two_dim_space') == 'axisymmetric' or physics['species']['enabled']
+            or any(s.get('time_step_s') is not None for s in spec['execution']['stages'])):
         return None
     zone, = ports
-    kinds = {entry['zone']: spec['boundaries'][role]['kind'] for role, entry in spec['bindings'].items()}
-    if (kinds.get(zone) != 'pressure-far-field' or len(kinds) != len(spec['boundaries'])
+    kinds = {entry['zone']: entry['kind'] for entry in spec['expanded_boundaries'].values()}
+    if (kinds.get(zone) != 'pressure-far-field' or len(kinds) != len(spec['expanded_boundaries'])
             or any(kind not in {'wall', 'symmetry'} for z, kind in kinds.items() if z != zone)):
         return None
     ref = spec.get('reference_values') or {}
     factors = [ref.get(key) for key in ('density_kg_m3', 'velocity_m_s', 'area_m2')]
-    limit = spec['tolerances'].get('mass_balance_rel_tol')
-    stages = spec['solution']['stages']
+    limit = spec['acceptance']['relative_tolerances'].get('mass')
+    stages = spec['execution']['stages']
     resolution = (stages[-1].get('monitor') or {}).get('absolute_tol_kg_s') if stages else None
     if not all(type(x) in (int, float) and math.isfinite(x) and x > 0 for x in [*factors, limit, resolution]):
         return None

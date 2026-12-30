@@ -625,8 +625,6 @@ class _TransactionsMixin:
                 _record_solve_gate(conn, Verdict.UNKNOWN, 'intermediate_segment', now)
             elif status == "committed" and readback and readback.get("manual_control"):
                 _record_solve_gate(conn, Verdict.UNKNOWN, 'manual_control_only', now)
-            elif status == "committed" and readback and readback.get("regional_case_reloaded"):
-                _record_solve_gate(conn, Verdict.UNKNOWN, 'regional_setup_only', now)
             elif status == "committed" and tx["layer"] == "solve":
                 if tx["terminal"]:
                     _record_solve_gate(conn, Verdict.UNKNOWN, 'terminal_commit_requires_replay', now)
@@ -648,7 +646,7 @@ class _TransactionsMixin:
                         or status != 'committed' or not readback or readback.get('tx_id') != tx_id):
                     raise RunStoreError('publication_transaction_mismatch')
             elif status == 'committed' and readback and (readback.get('final_verified') or
-                    readback.get('manual_control') == 'save_reload' or readback.get('regional_case_reloaded')):
+                    readback.get('manual_control') == 'save_reload'):
                 from ._publication import terminal_publication
                 publication, readback = terminal_publication(self, tx_id, readback, stack)
             if publication is not None:
@@ -724,9 +722,6 @@ class _TransactionsMixin:
                 if resolution == "reconciled" and patch.keys() & {"initialize", "save_reload"}:
                     gate_verdict = Verdict.UNKNOWN.value
                     gate_reason = "manual_control_only"
-                elif resolution == "reconciled" and patch.get("regional_setup"):
-                    gate_verdict = Verdict.UNKNOWN.value
-                    gate_reason = "regional_setup_only"
                 elif resolution == "reconciled" and (patch.get("solve_spec") or "segment" in json.loads(row["request_json"])):
                     gate_verdict = Verdict.UNKNOWN.value
                     gate_reason = "operator_reconciled_without_solver_readback"

@@ -55,17 +55,17 @@ class FeedbackTests(unittest.TestCase):
 
     def test_changed_turbulence_does_not_drop_equation_or_loosen_limit(self):
         monitor = dict(residual_limits={'omega':1e-6,'k':1e-7})
-        spec = dict(physics={},solution=dict(stages=[dict(monitor=monitor,discretization={'omega':'second-order-upwind'})]))
+        spec = dict(physics={},execution=dict(stages=[dict(monitor=monitor,discretization={'omega':'second-order-upwind'})]))
         revise(spec,dict(kind='models',turbulence='k-epsilon-realizable',schmidt=.6))
         self.assertEqual(monitor['residual_limits'],{'epsilon':1e-6,'k':1e-7})
-        self.assertEqual(spec['solution']['stages'][0]['discretization'],{'epsilon':'second-order-upwind'})
+        self.assertEqual(spec['execution']['stages'][0]['discretization'],{'epsilon':'second-order-upwind'})
         self.assertTrue(spec['physics']['enhanced_wall'])
 
     def test_implicit_defaults_are_frozen_across_model_switch(self):
-        spec = dict(physics={},solution={'stages':[dict(monitor={'residual_limits':{'omega':.001}})]})
+        spec = dict(physics={},execution={'stages':[dict(monitor={'residual_limits':{'omega':.001}})]})
         schemes = dict(k='second-order-upwind',omega='second-order-upwind',pressure='second-order')
         revise(spec,dict(kind='models',turbulence='k-epsilon-realizable',schmidt=.7,baseline_discretization=schemes))
-        self.assertEqual(spec['solution']['stages'][0]['discretization'],
+        self.assertEqual(spec['execution']['stages'][0]['discretization'],
                          dict(k='second-order-upwind',epsilon='second-order-upwind',pressure='second-order'))
         self.assertIn('omega',schemes)
 

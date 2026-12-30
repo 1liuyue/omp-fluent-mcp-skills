@@ -532,7 +532,7 @@ class UsageBounds(TaskProject, unittest.TestCase):
             return {'status': 'UNKNOWN'}
         result = run_native_check('doctor', 1, attempt, store=store)
         self.assertTrue(result['resource_usage']['charged'])
-        maximum = store.verify_spec_snapshot_integrity()['spec']['resource_limits']['max_wall_seconds']
+        maximum = store.verify_spec_snapshot_integrity()['spec']['resources']['wall_time_s']
         self.assertEqual(observed, [min(3600, maximum) - seconds])
         self.assertEqual(store.task_usage()['attempts'], 2)
 

@@ -1,4 +1,4 @@
-"""Cold-start v3 regional parameter study using independent project Run branches.
+"""Cold-start v4 regional parameter study using independent project Run branches.
 
 Supports boundary/mass-flow/temperature/pressure conditions, source power density
 and thermal contact resistance. Never warm-starts across design points and never
@@ -24,9 +24,9 @@ from ..security import atomic_write_text, resolve_confined_path
 from ..spec_identity import canonical_digest
 from ..store import RunStore, sha256_file
 from ..tx.permissions import compute_required_actions
-from ..tx.simulation_spec import _Strict, normalize_project
+from ..tx.spec_fields import _Strict
 from ..tx.spec_compiler import _unique_fields
-from ..tx.udf import source_definition
+from ..ir import compile_case_graph
 from ..verdicts import Verdict
 from .members import member_assessment, member_identity
 
@@ -117,18 +117,26 @@ def study_from_plan(project_dir, plan_path):
                for point in plan.points}
     # Verify baseline compatibility before any directory is written.
     base_raw = json.loads(source, object_pairs_hook=_unique_fields)
-    if base_raw.get('schema_version') != 3 or base_raw.get('source', {}).get('kind') == 'case_data':
+    if base_raw.get("schema_version") != 4 or base_raw["source"]["kind"] == "case_data":
         raise ValueError('regional_cold_source_required')
-    original_udf = base_raw.get('udf')
     geometry = {item['rel_path']: item['sha256'] for item in manifest['entries'] if item['category'] == 'geometry'}
     prepared = []
     for point in plan.points:
         out = copy.deepcopy(base_raw)
-        out.pop('udf', None)
         for section, role, field, value in targets[point.name]:
-            if role not in out.get(section, {}):
+            groups = out["topology"].get("interfaces", {}) if section == "interfaces" else out.get(section, {})
+            if role not in groups:
                 raise ValueError('unknown_regional_parameter:' + role + '.' + field)
-            out[section][role][field] = dict(out[section][role][field], value=value) if field == 'gauge_pressure' else value
+            target = groups[role]
+            if section == "boundaries":
+                target = target["values"]
+                if field == "gauge_pressure":
+                    field = "gauge_pressure_pa"
+            if section == "sources" and field == "power_density_w_m3" and target["kind"] == "energy":
+                field = "value"
+            if field not in target or type(target[field]) not in (float, int):
+                raise ValueError("unbound_regional_parameter:" + field)
+            target[field] = value
         # Provenance alone never selects a grid: require a registered path AND its bytes.
         mesh = point.mesh_derivation or {}
         if 'rel_path' in mesh:
@@ -136,12 +144,9 @@ def study_from_plan(project_dir, plan_path):
                     or geometry.get(mesh['rel_path']) != mesh['sha256']):
                 raise ValueError('regional_mesh_source_mismatch')
             out['source'].update(rel_path=mesh['rel_path'], sha256=mesh['sha256'])
-            out['source'].pop('cell_count', None)
-            if 'cell_count' in mesh:
-                out['source']['cell_count'] = mesh['cell_count']
         out['project_slug'] = f'{plan.name}-{point.name}'
-        spec, _ = normalize_project(out)
-        metrics = spec['metrics'].keys() | spec.get('engineering', {}).get('derived', {}).keys()
+        spec = compile_case_graph(out)["spec"]
+        metrics = spec["observations"].keys()
         if not point.metric_targets.keys() <= metrics or plan.gci_metric is not None and plan.gci_metric not in metrics:
             raise ValueError('unfrozen_regional_metric')
         prepared.append((point, out))
@@ -150,19 +155,10 @@ def study_from_plan(project_dir, plan_path):
         name = f'{plan.name}-{point.name}'
         folder = Path(init_project(project.parent, name, title=out.get('title'), physics_regime='steady-thermal')['project_dir'])
         for item in manifest['entries']:
-            if original_udf and item['category'] == 'udf':
-                continue
             original = resolve_confined_path(project / item['rel_path'], [project / 'inputs'], must_exist=True)
             entry = register_input_file(folder, original, category=item['category'], target_name=original.name)
             if entry['sha256'] != item['sha256']:
                 raise ValueError('regional_input_drift')
-        if original_udf:
-            laws = {'energy_regions': original_udf['energy_regions'], 'drag_kg_m3_s': original_udf['drag_kg_m3_s']}
-            udf, content = source_definition(normalize_project(out)[0], laws)
-            out['udf'] = udf
-            cfile = folder / 'work/omp_sources.c'
-            cfile.write_bytes(content)
-            register_input_file(folder, cfile, category='udf', target_name='omp_sources.c')
         serialized = json.dumps(out, indent=2, ensure_ascii=False, allow_nan=False)
         atomic_write_text(folder / 'project.json', serialized)
         run = init_project_run(folder, decision='Regional study v2 ' + plan_sha, run_id='point-' + point.name,

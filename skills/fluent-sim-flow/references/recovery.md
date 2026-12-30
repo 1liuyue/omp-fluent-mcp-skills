@@ -22,6 +22,6 @@
 
 ## 已有终解还要增加迭代
 
-先 `case_inspect(run_dir=r, verify_hashes=true)`，核 `final_integrity` 的来源、受控性、终解对与重载回执，以及任务余额。对已完成的受控 v2 稳态 Run，任务明确追加时才用 `omp-fluent continue <run_dir> --extra-iterations <正整数>`。核 `source_run_dir`、`checkpoint_origin`、新 `run_dir`、`required_actions`；这是新项目和 Run，不是原地加步或已经求解。复核末阶段计划、重新准入排队，沿用任务用量，不继承 Grant。
+先 `case_inspect(run_dir=r, verify_hashes=true)`，核 `final_integrity` 的来源、受控性、终解对与重载回执，以及任务余额。对已完成的受控 v4 稳态 Run，任务明确追加时才用 `omp-fluent continue <run_dir> --extra-iterations <正整数>`。核 `source_run_dir`、`checkpoint_origin`、新 `run_dir`、`required_actions`；这是新项目和 Run，不是原地加步或已经求解。复核末阶段计划、重新准入排队，沿用任务用量，不继承 Grant。
 
-配对重启要求登记同目录同名主干的 Case/Data，核双哈希、内部引用、维度、网格、场覆盖和组分顺序；`source.kind=case_data` 配 `solution.initialization=resume`，不得重新初始化。`external_files` 不能冒充受控父解，`registration_only`、来源矛盾或 `invalid` 不作受控续算依据。v3 不套用 `continue`：只在区域预检允许的 `regional_solve` 配对重启中保持设置，不带 UDF 或转换。时间步研究不是追加稳态迭代。
+配对重启要求登记同目录同名主干的 Case/Data，核双哈希、内部引用、维度、网格、场覆盖和组分顺序；`source.kind=case_data` 配 `solution.initialization=resume`，不得重新初始化。`external_files` 不能冒充受控父解，`registration_only`、来源矛盾或 `invalid` 不作受控续算依据。v4 不套用 `continue`：只在区域预检允许的 `solve_spec` 配对重启中保持设置，不带 UDF 或转换。时间步研究不是追加稳态迭代。

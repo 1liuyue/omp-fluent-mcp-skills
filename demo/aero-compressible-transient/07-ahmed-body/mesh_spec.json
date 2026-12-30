@@ -1,7 +1,7 @@
 {
-  "schema_version": 2,
+  "schema_version": 4,
   "project_slug": "pyfluent-07-ahmed-body-mesh",
-  "title": "PyFluent 07 — Official Ahmed Body 20-deg L2 Watertight Meshing",
+  "title": "PyFluent 07 — Official Ahmed Body 20-deg External Aerodynamics (L3 Solve)",
   "source": {
     "kind": "cad",
     "rel_path": "inputs/geometry/ahmed_body_20_0degree_boi_half.scdoc",
@@ -9,166 +9,67 @@
     "dimension": 3,
     "coord_unit": "m"
   },
-  "mesh": {
-    "method": "fluent-watertight-polyhexcore",
-    "profile": "ftm-dirty-geometry",
-    "workflow_type": "Watertight Geometry",
-    "max_cells": 800000,
-    "drop_zone_prefixes": [
-      "origin-"
-    ],
-    "workflow_tasks": [
-      {
-        "task": "Import Geometry",
-        "args": {
-          "FileName": "$SOURCE_PATH"
-        }
-      },
-      {
-        "task": "Add Local Sizing",
-        "args": {
-          "AddChild": "yes",
-          "BOIControlName": "facesize_front",
-          "BOIFaceLabelList": [
-            "wall_ahmed_body_front"
-          ],
-          "BOIGrowthRate": 1.15,
-          "BOISize": 10
-        },
-        "insert_compound_child": true
-      },
-      {
-        "task": "Add Local Sizing",
-        "args": {
-          "AddChild": "yes",
-          "BOIControlName": "facesize_rear",
-          "BOIFaceLabelList": [
-            "wall_ahmed_body_rear"
-          ],
-          "BOIGrowthRate": 1.15,
-          "BOISize": 6
-        },
-        "insert_compound_child": true
-      },
-      {
-        "task": "Add Local Sizing",
-        "args": {
-          "AddChild": "yes",
-          "BOIControlName": "facesize_main",
-          "BOIFaceLabelList": [
-            "wall_ahmed_body_main"
-          ],
-          "BOIGrowthRate": 1.15,
-          "BOISize": 15
-        },
-        "insert_compound_child": true
-      },
-      {
-        "task": "Add Local Sizing",
-        "args": {
-          "AddChild": "yes",
-          "BOIControlName": "boi_1",
-          "BOIExecution": "Body Of Influence",
-          "BOIFaceLabelList": [
-            "ahmed_body_20_0degree_boi_half-boi"
-          ],
-          "BOISize": 25
-        },
-        "insert_compound_child": true
-      },
-      {
-        "task": "Generate the Surface Mesh",
-        "args": {
-          "CFDSurfaceMeshControls": {
-            "CurvatureNormalAngle": 12,
-            "GrowthRate": 1.15,
-            "MaxSize": 60,
-            "MinSize": 2,
-            "SizeFunctions": "Curvature"
-          }
-        }
-      },
-      {
-        "task": "Generate the Surface Mesh",
-        "insert_next_task": "ImproveSurfaceMesh",
-        "execute": false
-      },
-      {
-        "task": "Improve Surface Mesh",
-        "use_update_dict": true,
-        "args": {
-          "FaceQualityLimit": 0.4
-        }
-      },
-      {
-        "task": "Describe Geometry",
-        "args": {
-          "CappingRequired": "Yes",
-          "SetupType": "The geometry consists of only fluid regions with no voids"
-        }
-      },
-      {
-        "task": "Update Boundaries"
-      },
-      {
-        "task": "Update Regions"
-      },
-      {
-        "task": "Add Boundary Layers",
-        "add_child": true,
-        "child_name": "smooth-transition_1",
-        "child_args": {
-          "BLControlName": "smooth-transition_1",
-          "NumberOfLayers": 8,
-          "Rate": 1.15,
-          "TransitionRatio": 0.5
-        }
-      },
-      {
-        "task": "Generate the Volume Mesh",
-        "use_update_dict": true,
-        "args": {
-          "VolumeFill": "poly-hexcore"
-        }
-      }
-    ]
-  },
-  "physics": {
-    "time_mode": "steady",
-    "solver": "pressure-based",
-    "turbulence": "k-epsilon-realizable",
-    "energy": false,
-    "operating_pressure_pa": 101325.0
-  },
   "materials": {
     "air": {
-      "name": "air",
-      "density_kg_m3": 1.225,
-      "viscosity_pa_s": 1.7894e-05
+      "kind": "fluid",
+      "properties": {
+        "density_kg_m3": {
+          "kind": "constant",
+          "value": 1.225
+        },
+        "viscosity_pa_s": {
+          "kind": "constant",
+          "value": 1.7894e-05
+        }
+      }
     }
   },
-  "regions": {
-    "component1-solid1": "air"
+  "topology": {
+    "regions": {
+      "component1-solid1": {
+        "zone": "component1-solid1",
+        "kind": "fluid",
+        "material": "air"
+      }
+    },
+    "entity_groups": {
+      "ahmed_body": {
+        "pattern": "wall_ahmed_body_*",
+        "zone_type": "wall"
+      }
+    }
+  },
+  "physics": {
+    "flow": {
+      "solver": "pressure-based",
+      "time_mode": "steady",
+      "compressible": false,
+      "operating_pressure_pa": 101325.0
+    },
+    "thermal": {
+      "enabled": false
+    },
+    "turbulence": "k-epsilon-realizable"
   },
   "boundaries": {
     "inlet": {
       "kind": "velocity-inlet",
       "zone": "inlet",
-      "velocity_m_s": 30.0,
-      "turbulence_intensity": 0.05,
-      "viscosity_ratio": 5.0
+      "values": {
+        "velocity_m_s": 30.0,
+        "turbulence_intensity": 0.05,
+        "viscosity_ratio": 5.0
+      },
+      "direction": "normal-scalar"
     },
     "outlet": {
       "kind": "pressure-outlet",
       "zone": "outlet",
-      "gauge_pressure": {
-        "value": 0.0,
-        "unit": "Pa",
-        "origin": "official",
-        "confirmed": true
-      },
-      "turbulence_intensity": 0.05,
-      "viscosity_ratio": 5.0
+      "values": {
+        "turbulence_intensity": 0.05,
+        "viscosity_ratio": 5.0,
+        "gauge_pressure_pa": 0.0
+      }
     },
     "sym_center": {
       "kind": "symmetry",
@@ -184,7 +85,14 @@
     },
     "ground": {
       "kind": "wall",
-      "zone": "wall_ground"
+      "zone": "wall_ground",
+      "values": {
+        "wall_velocity_m_s": [
+          0.0,
+          0.0,
+          -30.0
+        ]
+      }
     },
     "mount": {
       "kind": "wall",
@@ -203,59 +111,65 @@
       "zone": "wall_ahmed_body_rear"
     }
   },
-  "entity_groups": {
-    "ahmed_body": {
-      "entity_type": "boundary",
-      "kind": "wall",
-      "name_pattern": "wall_ahmed_body_*",
-      "require_nonempty": true
-    }
-  },
   "reference_values": {
     "area_m2": 0.05601601,
     "density_kg_m3": 1.225,
     "velocity_m_s": 30.0,
     "length_m": 1.044
   },
-  "measurements": {
+  "observations": {
     "cd_ahmed": {
-      "kind": "force",
-      "entity_group": "ahmed_body",
-      "quantity": "drag_coefficient",
-      "force_vector": [
+      "target": {
+        "kind": "entity_group",
+        "role": "ahmed_body"
+      },
+      "field": {
+        "kind": "standard",
+        "name": "drag_coefficient"
+      },
+      "reduction": "force-coefficient",
+      "direction": [
         0.0,
         0.0,
-        1.0
-      ],
-      "absolute_tol": 0.0001,
-      "relative_tol": 0.001
+        -1.0
+      ]
     },
     "cl_ahmed": {
-      "kind": "force",
-      "entity_group": "ahmed_body",
-      "quantity": "lift_coefficient",
-      "force_vector": [
+      "target": {
+        "kind": "entity_group",
+        "role": "ahmed_body"
+      },
+      "field": {
+        "kind": "standard",
+        "name": "lift_coefficient"
+      },
+      "reduction": "force-coefficient",
+      "direction": [
         0.0,
         1.0,
         0.0
       ]
     }
   },
+  "acceptance": {
+    "relative_tolerances": {
+      "mass": 0.001
+    },
+    "conservation_tolerances": {}
+  },
   "characteristic_length": {
     "value": 1.044,
-    "unit": "m",
-    "origin": "Ahmed body length",
-    "confirmed": true
-  },
-  "acceptance": {
-    "mass_balance_rel_tol": 0.001
+    "unit": "m"
   },
   "resources": {
-    "max_cores": 2,
-    "max_ram_gb": 4.0,
-    "max_wall_seconds": 900,
-    "min_free_disk_gb": 2.0
+    "cores": 2,
+    "memory_gb": 4.0,
+    "wall_time_s": 900
   },
   "confirmed": true,
-  "origin": "Official PyFluent ahmed_body_20_0degree_boi_half.scdoc L2 Watertight Meshing"
+  "origin": "Offline CAD mesh intent. The solver graph is bound separately to the generated input.",
+  "mesh_intent": {
+    "backend": "fluent-watertight",
+    "domain_extraction": "external_enclosure"
+  }
 }

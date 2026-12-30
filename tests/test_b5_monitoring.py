@@ -13,45 +13,29 @@ from omp_platform.store import RunStore, RunStoreError, sha256_file
 from omp_platform.tx import compile_transaction_plan
 from omp_platform.tx.execution import solve_control
 from omp_platform.tx.monitoring import MonitorIO, _adjust, run_monitor
-from omp_platform.tx.simulation_spec import normalize_project
+from omp_platform.ir import compile_case_graph
 from pyfluent_mcp_compat.backends.fake_fluent import FakeFluentBackend
 from pyfluent_mcp_compat.backends.monitored import monitored_stage
 
 
 def recovery_spec():
-    raw = {
-        'schema_version': 2,
-        'source': {'kind': 'mesh', 'rel_path': 'inputs/geometry/grid.msh.h5', 'sha256': 'a' * 64,
-                   'dimension': 3, 'coord_unit': 'm', 'cell_count': 100},
-        'physics': {'time_mode': 'steady', 'solver': 'pressure-based', 'turbulence': 'sst-k-omega',
-                    'energy': False, 'operating_pressure_pa': 101325.0},
-        'materials': {'water': {'name': 'water', 'density_kg_m3': 998.0, 'viscosity_pa_s': 0.001}},
-        'regions': {'fluid': 'water'},
-        'boundaries': {
-            'feed': {'kind': 'velocity-inlet', 'zone': 'feed', 'velocity_m_s': 1.0,
-                     'turbulence_intensity': 0.05, 'viscosity_ratio': 10.0},
-            'out': {'kind': 'pressure-outlet', 'zone': 'out',
-                    'gauge_pressure': {'value': 0.0, 'unit': 'Pa', 'origin': 'test', 'confirmed': True},
-                    'turbulence_intensity': 0.05, 'viscosity_ratio': 10.0},
-            'wall': {'kind': 'wall', 'zone': 'wall'},
-        },
-        'characteristic_length': {'value': 0.02, 'unit': 'm', 'origin': 'test', 'confirmed': True},
-        'solution': {
-            'initialization': 'hybrid',
-            'coupling': 'SIMPLE',
-            'pseudo_time_method': 'off',
-            'residual_criteria': {'continuity': 0.001, 'x-velocity': 0.001, 'y-velocity': 0.001,
-                                  'z-velocity': 0.001, 'k': 0.001, 'omega': 0.001},
-            'stages': [{'iterations': 100, 'monitor': {
-                'batch_iterations': 10, 'window': 2, 'recovery': [{'urf_pressure': 0.25}]
-            }}],
-        },
-        'acceptance': {'mass_balance_rel_tol': 1e-3},
-        'resources': {'max_cores': 2, 'max_ram_gb': 8.0, 'max_wall_seconds': 300, 'min_free_disk_gb': 1.0},
-        'confirmed': True,
-        'origin': 'unit-test',
-    }
-    return normalize_project(raw)[0]
+    from tests._demo_fixtures import load_synthetic_spec
+    raw = load_synthetic_spec("06-exhaust-system-ftm")
+    raw["source"].update(rel_path="inputs/geometry/grid.msh.h5", sha256="a"*64, cell_count=100)
+    raw["topology"]["regions"] = {"fluid": dict(kind="fluid", zone="fluid", material="water")}
+    raw["materials"] = {"water": dict(kind="fluid", properties={
+        "density_kg_m3": dict(kind="constant", value=998.), "viscosity_pa_s": dict(kind="constant", value=.001)})}
+    raw["boundaries"] = {
+        "feed": dict(kind="velocity-inlet", region="fluid", zone="feed", direction="normal-scalar",
+                     values=dict(velocity_m_s=1., turbulence_intensity=.05, viscosity_ratio=10.)),
+        "out": dict(kind="pressure-outlet", region="fluid", zone="out",
+                    values=dict(gauge_pressure_pa=0., turbulence_intensity=.05, viscosity_ratio=10.)),
+        "wall": dict(kind="wall", region="fluid", zone="wall")}
+    raw["characteristic_length"]["value"] = .02
+    raw["resources"].update(memory_gb=8., wall_time_s=300, min_free_disk_gb=1.)
+    raw["execution"] = dict(coupling="SIMPLE", pseudo_time_method="off",
+                            stages=[dict(iterations=100, monitor=dict(recovery=[{"urf_pressure": .25}]))])
+    return compile_case_graph(raw)["spec"]
 
 
 def monitor_guard(root, spec, *, segmented=False):
@@ -63,7 +47,7 @@ def monitor_guard(root, spec, *, segmented=False):
                                         **normalized_identity(spec, physical_intent(spec)))), encoding='utf-8')
     store.init_run(decision='monitor', spec_sha256=digest, snapshot_file_sha256=sha256_file(snapshot))
     actions = ['solve', 'deliver'] if segmented else ['solve']
-    if spec['solution']['stages'][0]['monitor'].get('recovery'):
+    if spec['execution']['stages'][0]['monitor'].get('recovery'):
         actions.append('recover')
     grant = store.get_active_grant()
     if segmented:
@@ -102,7 +86,7 @@ class Monitoring(unittest.TestCase):
             self.assertFalse(db.execute("SELECT 1 FROM events WHERE action = 'sample'").fetchall())
 
     def test_unknown_or_non_numeric_baseline_never_spends_a_recovery_attempt(self):
-        policy = self.spec['solution']['stages'][0]['monitor']
+        policy = self.spec['execution']['stages'][0]['monitor']
         for i, value in enumerate((None, True, float('nan'), -0.1, 1.5)):
             with self.subTest(value=value):
                 guard = monitor_guard(self.root / f'baseline-{i}', self.spec)
@@ -124,7 +108,7 @@ class Monitoring(unittest.TestCase):
 
         backend = StoppedBackend(initial_state={'urf_pressure': .3})
         backend.connect()
-        policy = self.spec['solution']['stages'][0]['monitor']
+        policy = self.spec['execution']['stages'][0]['monitor']
         with self.assertRaisesRegex(RunStoreError, 'revoked'):
             _adjust(backend, guard, .05, policy, stage_index=0)
         self.assertIsNone(guard.store.get_recovery_state())
@@ -143,7 +127,7 @@ class Monitoring(unittest.TestCase):
 
         backend = RevokedBackend(initial_state={'urf_pressure': .3, 'urf_momentum': .7})
         backend.connect()
-        policy = self.spec['solution']['stages'][0]['monitor']
+        policy = self.spec['execution']['stages'][0]['monitor']
         with self.assertRaisesRegex(RunStoreError, 'revoked'):
             _adjust(backend, guard, .05, policy, stage_index=0)
         self.assertEqual(backend.read_state(), {'urf_pressure': .3, 'urf_momentum': .7})

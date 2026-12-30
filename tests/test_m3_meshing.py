@@ -20,7 +20,23 @@ from omp_platform.store import RunStore, sha256_file
 from pyfluent_mcp_compat.backends.meshing import capture_mesh_check
 from pyfluent_mcp_compat.server import OmpMcpServer
 from omp_platform.tx import compile_transaction_plan
-from omp_platform.tx.simulation_spec import normalize_project
+from omp_platform.ir import compile_case_graph
+from tests.test_v5_ir_v4 import graph
+
+
+def cad_graph():
+    plan=dict(method='fluent-watertight-polyhexcore',profile='internal-steady-rans',max_cells=10000,
+              min_size_m=.0001,max_size_m=.001,layers=4,first_height_m=.0001,growth=1.15,
+              remaining_wall='shell',selectors={'feed':[dict(normal=[1,0,0])]},tolerance=.01)
+    raw = graph()
+    raw.update(project_slug="duct-study", source=dict(kind="cad", dimension=3,
+               rel_path="inputs/geometry/part.stp", coord_unit="m", sha256="b"*64),
+               mesh_intent=dict(backend="fluent-watertight", domain_extraction="direct_fluid", recipe=plan),
+               topology=dict(regions=dict(flow=dict(kind="fluid", zone="flow", material="gas"))),
+               boundaries={"feed": dict(kind="velocity-inlet", zone="p1", region="flow", direction="normal-scalar",
+                                        values={"velocity_m_s":2.}),
+                           "shell": dict(kind="wall", zone="skin", region="flow")}, observations={})
+    return raw
 
 
 class MeshContracts(unittest.TestCase):
@@ -71,18 +87,15 @@ class MeshContracts(unittest.TestCase):
             check_binding(dict(data,zones={'edge':zone,'extra':zone}),params)
 
     def test_step_cannot_bypass_mesh_stage(self):
-        plan=dict(method='fluent-watertight-polyhexcore',profile='internal-steady-rans',max_cells=10000,
-                  min_size_m=.0001,max_size_m=.001,layers=4,first_height_m=.0001,growth=1.15,
-                  remaining_wall='shell',selectors={'feed':[dict(normal=[1,0,0])]},tolerance=.01)
-        raw=dict(schema_version=2,confirmed=True,origin='test',resources=dict(max_cores=1,max_ram_gb=1.,max_wall_seconds=30,min_free_disk_gb=1.),
-                 physics=dict(time_mode='steady',solver='pressure-based',turbulence='laminar',energy=False),
-                 regions={'flow':'gas'},materials={'gas':dict(name='air',density_kg_m3=1.,viscosity_pa_s=.001)},
-                 characteristic_length=dict(value=1.,unit='m',confirmed=True,origin='test'),
-                 acceptance=dict(mass_balance_rel_tol=.001),
-                 mesh=plan,source=dict(kind='step',dimension=3,rel_path='inputs/geometry/part.stp',
-                  coord_unit='m',sha256='b'*64),boundaries={'feed':dict(kind='velocity-inlet',zone='p1'),
-                                                        'shell':dict(kind='wall',zone='skin')})
-        spec,physical=normalize_project(raw)
+        raw = cad_graph()
+        plan = raw["mesh_intent"]["recipe"]
+        frozen = compile_case_graph(raw)
+        spec, physical = frozen["spec"], frozen["physical_sha256"]
+
+        def revised(**changes):
+            intent = dict(raw["mesh_intent"], recipe=dict(plan, **changes))
+            return compile_case_graph(dict(raw, mesh_intent=intent))
+
         with self.assertRaises(ValueError):
             compile_transaction_plan(spec,{'load_source':True},registered_source='part.stp')
         with self.assertRaises(ValueError):
@@ -90,8 +103,8 @@ class MeshContracts(unittest.TestCase):
         for bad in (dict(selectors={}),dict(first_height_m=float('inf')),dict(max_cells=-1),dict(growth=1.),
                     dict(method='external-mesh-import')):
             with self.assertRaises(ValueError):
-                normalize_project(dict(raw,mesh=dict(plan,**bad)))
-        self.assertEqual(normalize_project(dict(raw,mesh=dict(plan,layers=8)))[1],physical)
+                revised(**bad)
+        self.assertEqual(revised(layers=8)["physical_sha256"],physical)
 
         # CAD units describe the mesher input, not the eventual solver mesh.
         with tempfile.TemporaryDirectory() as tmp:
@@ -104,11 +117,9 @@ class MeshContracts(unittest.TestCase):
             spec_file = project / 'project.json'
             spec_file.write_text(json.dumps(raw))
             self.assertEqual(check_project(project)['route'], 'mesh_only')
-            raw['solution'] = dict(initialization='standard', stages=[dict(iterations=100)])
-            raw['physics']['operating_pressure_pa'] = 101325.
-            raw['boundaries']['feed']['velocity_m_s'] = 2.
-            raw['boundaries']['exit'] = dict(kind='pressure-outlet', zone='p2', gauge_pressure=dict(
-                value=0., unit='Pa', confirmed=True, origin='test'))
+            raw["execution"] = dict(initialization="standard", stages=[dict(iterations=100)])
+            raw["boundaries"]["exit"] = dict(kind="pressure-outlet", zone="p2", region="flow",
+                                               values={"gauge_pressure_pa": 0.})
             plan['selectors']['exit'] = [dict(normal=[-1, 0, 0])]
             spec_file.write_text(json.dumps(raw))
             self.assertEqual(check_project(project)['route'], 'mesh_then_solve')
@@ -201,17 +212,19 @@ class MeshContracts(unittest.TestCase):
             source.write_bytes(b'mesh input')
             entry = register_input_file(project, source)
             method = 'external-mesh-import'
-            raw = dict(schema_version=2, confirmed=True, origin='test',
-                       resources=dict(max_cores=1, max_ram_gb=1., max_wall_seconds=60, min_free_disk_gb=1.),
-                       physics=dict(time_mode='steady', solver='pressure-based', turbulence='laminar', energy=False),
-                       regions={'flow': 'gas'}, materials={'gas': dict(name='air', density_kg_m3=1., viscosity_pa_s=.001)},
-                       characteristic_length=dict(value=1., unit='m', confirmed=True, origin='test'),
-                       acceptance=dict(mass_balance_rel_tol=.001), boundaries={'shell': dict(kind='wall', zone='skin')},
-                       mesh=dict(method=method, profile='laminar-channel', max_cells=1000, producer_tool='test', topology='hex'),
-                       source=dict(kind='mesh', dimension=3, rel_path=entry['rel_path'], coord_unit='m', sha256=entry['sha256']))
+            raw = graph()
+            raw.update(project_slug="import-study", confirmed=True, origin="test",
+                       resources=dict(cores=1, memory_gb=1., wall_time_s=60, min_free_disk_gb=1.),
+                       topology=dict(regions={"flow":dict(kind="fluid", zone="flow", material="gas")}),
+                       boundaries={"shell":dict(kind="wall", zone="skin", region="flow")}, observations={},
+                       mesh_intent=dict(backend="external-import", domain_extraction="direct_fluid",
+                                        recipe=dict(method=method, profile="laminar-channel", max_cells=1000,
+                                                    producer_tool="test", topology="hex")),
+                       source=dict(kind="mesh", dimension=3, rel_path=entry["rel_path"],
+                                   coord_unit="m", sha256=entry["sha256"]))
             raw['source']['cell_count'] = 1001
             with self.assertRaisesRegex(ValueError, 'source.cell_count=1001 exceeds mesh.max_cells=1000'):
-                normalize_project(raw)
+                compile_case_graph(raw)
             raw['source']['cell_count'] = 1
             (project / 'project.json').write_text(json.dumps(raw))
             run = init_project_run(project, decision='inspect registered mesh')
@@ -249,7 +262,7 @@ class MeshContracts(unittest.TestCase):
             self.assertEqual(envelope['signature']['method'], 'external-mesh-import')
             handoff = server.call_tool('mesh_audit', args)['handoff']
             self.assertEqual(handoff['verdict'], 'EVIDENCE-COMPLETE')
-            over = dict(spec, mesh=dict(spec['mesh'], max_cells=0))
+            over = dict(spec, mesh_intent=dict(spec['mesh_intent'], recipe=dict(spec['mesh_intent']['recipe'], max_cells=0)))
             with self.assertRaisesRegex(ValueError, 'cell_budget_exceeded'):
                 selected_mesh(store, over)
             self.assertEqual(handoff['quality_gate']['profile'], 'laminar-channel')
@@ -341,8 +354,8 @@ class MeshContracts(unittest.TestCase):
             self.assertEqual(measured_mesh_quality(p)['quality_gate']['overall_verdict'],'BLOCKED')
 
     def test_shared_height_uses_worst_bound_wall_across_shards(self):
-        spec = dict(bindings={'blade': {'zone': 'outer'}, 'hub': {'zone': 'inner'}},
-                    boundaries={r: {'kind': 'wall'} for r in ('hub', 'blade')})
+        spec = dict(expanded_boundaries={'blade': {'kind': 'wall', 'zone': 'outer'},
+                                         'hub': {'kind': 'wall', 'zone': 'inner'}})
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             with h5py.File(root/'final.cas.h5', 'w') as f:
@@ -377,15 +390,18 @@ class MeshContracts(unittest.TestCase):
         self.assertFalse(result['requires_new_run'])
 
     def test_comparison_distinguishes_geometry_from_layer_size(self):
-        spec = dict(source=dict(dimension=3, kind='step', sha256='a'*64, coord_unit='mm'),
-                    mesh=dict(first_height_m=.001, selectors={'exit': [{'id': 'a'}]}),
-                    solution={'initialization': 'hybrid'}, physics={}, boundaries={}, fluid={}, bindings={},
-                    regions={}, operating_point={}, tolerances={})
+        recipe = dict(first_height_m=.001, selectors={'exit': [{'id': 'a'}]})
+        spec = dict(source=dict(dimension=3, kind='cad', sha256='a'*64, coord_unit='mm'),
+                    mesh_intent=dict(recipe=recipe), execution={'initialization': 'hybrid'}, physics={},
+                    expanded_boundaries={}, materials={}, topology={}, characteristic_length={},
+                    acceptance={}, sources={}, observations={})
         basis = _comparison_basis(spec)
-        self.assertEqual(basis, _comparison_basis(dict(spec, mesh=dict(spec['mesh'], first_height_m=.0005))))
+        def changed(**kwargs):
+            return _comparison_basis(dict(spec, mesh_intent=dict(recipe=dict(recipe, **kwargs))))
+        self.assertEqual(basis, changed(first_height_m=.0005))
         self.assertNotEqual(basis, _comparison_basis(dict(spec, source=dict(spec['source'], sha256='b'*64))))
-        self.assertNotEqual(basis, _comparison_basis(dict(spec, mesh=dict(spec['mesh'], selectors={'exit': [{'id': 'b'}]}))))
-        self.assertNotEqual(basis, _comparison_basis(dict(spec, solution={'initialization': 'standard'})))
+        self.assertNotEqual(basis, changed(selectors={'exit': [{'id': 'b'}]}))
+        self.assertNotEqual(basis, _comparison_basis(dict(spec, execution={'initialization': 'standard'})))
 
     def test_clearance_and_unmatched_history(self):
         design=dict(length_m=1.,density_kg_m3=1.,viscosity_pa_s=1e-5,velocity_m_s=1.,target_yplus=1.,
@@ -398,3 +414,173 @@ class MeshContracts(unittest.TestCase):
         self.assertEqual(predict_mesh_resources([sample],dict(sig,cores=2),120)['status'],'unknown')
         result=predict_mesh_resources([sample,dict(sample,disk_bytes=200)],sig,120)
         self.assertEqual(result['observed_rate_envelope']['disk_bytes'],[180.,240.])
+
+
+from types import SimpleNamespace
+from pyfluent_mcp_compat.backends.meshing import declarative_workflow
+
+
+class _FakeVal:
+    def __init__(self, v, allowed=None):
+        self._v = v
+        self._allowed = list(allowed) if allowed is not None else None
+
+    def get_state(self):
+        return self._v
+
+    def set_state(self, v):
+        self._v = v
+
+    def allowed_values(self):
+        return self._allowed if self._allowed is not None else [self._v]
+
+
+class TestP3MeshingAndCombustion(unittest.TestCase):
+    def test_declarative_workflow_runner_executes_tasks_and_substitutes_source_path(self) -> None:
+        executed = []
+
+        class _Task:
+            def __init__(self, name):
+                self.name = name
+                self.state = {}
+                self.Arguments = SimpleNamespace(
+                    set_state=lambda v: self.state.update(v) if isinstance(v, dict) else None,
+                    update_dict=lambda v: self.state.update(v),
+                    get_state=lambda: dict(self.state),
+                )
+
+            def UpdateChildTasks(self, SetupTypeChanged=False):
+                executed.append(("update_children", self.name, SetupTypeChanged))
+
+            def AddChildToTask(self):
+                executed.append(("add_child", self.name))
+
+            def InsertCompoundChildTask(self):
+                executed.append(("insert_compound", self.name))
+
+            def Execute(self):
+                executed.append(("execute", self.name, dict(self.state)))
+                return True
+
+        tasks = {
+            n: _Task(n)
+            for n in (
+                "Import CAD and Part Management",
+                "Enclose Fluid Regions (Capping)",
+                "inlet-1",
+                "Generate the Volume Mesh",
+            )
+        }
+        pm_log = []
+        session = SimpleNamespace(
+            workflow=SimpleNamespace(
+                InitializeWorkflow=lambda WorkflowType: executed.append(("init", WorkflowType)),
+                TaskObject=tasks,
+            ),
+            PartManagement=SimpleNamespace(
+                InputFileChanged=lambda **kw: pm_log.append(("input", kw)),
+                Node={"Meshing Model": SimpleNamespace(Copy=lambda Paths: pm_log.append(("copy", Paths)))},
+                ObjectSetting={"DefaultObjectSetting": SimpleNamespace(OneZonePer=_FakeVal("part"))},
+            ),
+            PMFileManagement=SimpleNamespace(FileManager=SimpleNamespace(LoadFiles=lambda: pm_log.append(("load",)))),
+        )
+        params = {
+            "source_path": "/tmp/sample.fmd",
+            "recipe": {
+                "workflow_type": "Fault-tolerant Meshing",
+                "part_management": {"copy_paths": ["/a/b"], "one_zone_per": "part"},
+                "workflow_tasks": [
+                    {"task": "Import CAD and Part Management", "args": {"FMDFileName": "$SOURCE_PATH"}},
+                    {"task": "Enclose Fluid Regions (Capping)", "args": {"PatchName": "inlet-1"}, "add_child": True, "child_name": "inlet-1", "clear_parent_args": True},
+                    {"task": "Generate the Volume Mesh", "args": {"EnableParallel": True}},
+                ],
+            },
+        }
+        logs = []
+        declarative_workflow(session, params, lambda: None, lambda k, v: logs.append((k, v)))
+        expected_path = str(Path("/tmp/sample.fmd"))
+        self.assertEqual(executed[0], ("init", "Fault-tolerant Meshing"))
+        self.assertEqual(pm_log[0][1]["FilePath"], expected_path)
+        self.assertIn(("execute", "Import CAD and Part Management", {"FMDFileName": expected_path}), executed)
+        self.assertIn(("execute", "inlet-1", {}), executed)
+
+    def test_live_sp0_regressions_fmd_autofill_and_dead_cad_zones(self) -> None:
+        from types import SimpleNamespace
+        import h5py
+        import numpy as np
+        from omp_platform.post.connectivity import face_topology
+        from pyfluent_mcp_compat.backends.meshing import declarative_workflow
+        from tests.test_b5_stages import RecordingControl
+
+        # 1. Empty FMDFileName in Import CAD and Part Management auto-fills source_path
+        recorded = []
+
+        class _Args:
+            def __init__(self) -> None:
+                self.state = {}
+            def set_state(self, val):
+                self.state = dict(val)
+            def get_state(self):
+                return dict(self.state)
+
+        class _Task:
+            def __init__(self) -> None:
+                self.Arguments = _Args()
+            def Execute(self):
+                recorded.append(self.Arguments.get_state())
+                return True
+
+        session = SimpleNamespace(
+            workflow=SimpleNamespace(
+                InitializeWorkflow=lambda WorkflowType: None,
+                TaskObject={"Import CAD and Part Management": _Task()},
+            )
+        )
+        declarative_workflow(
+            session,
+            {
+                "source_path": "/tmp/dirty.fmd",
+                "recipe": {
+                    "workflow_type": "Fault-tolerant Meshing",
+                    "workflow_tasks": [
+                        {"task": "Import CAD and Part Management", "args": {"FMDFileName": "", "FileLoaded": "yes"}}
+                    ],
+                },
+            },
+            lambda: None,
+            lambda k, v: None,
+        )
+        self.assertEqual(recorded[0]["FMDFileName"], str(Path("/tmp/dirty.fmd")))
+
+        # 3. Dead CAD face zone (zoneType=40, c0=0, c1=0) accepted, while active zone with c0=0 fails closed
+        with tempfile.TemporaryDirectory() as tmp:
+            p = Path(tmp) / "dead_zone.cas.h5"
+            with h5py.File(p, "w") as h5:
+                m = h5.create_group("meshes/1")
+                m.attrs["dimension"] = np.int32(3)
+                m.attrs["nodeCount"] = np.uint64(4)
+                m.attrs["faceCount"] = np.uint64(5)
+                m.attrs["cellCount"] = np.uint64(1)
+                c = m.create_dataset("nodes/coords/1", data=np.array([[0,0,0],[1,0,0],[0,1,0],[0,0,1]], dtype=float))
+                c.attrs["minId"], c.attrs["maxId"] = np.uint64(1), np.uint64(4)
+                ft = m.create_group("faces/zoneTopology")
+                ft.create_dataset("name", data=np.array(["origin-dead;wall-a"], dtype="S32"))
+                ft.create_dataset("id", data=np.array([10, 11], dtype=np.int32))
+                ft.create_dataset("zoneType", data=np.array([40, 3], dtype=np.int32))
+                ft.create_dataset("minId", data=np.array([1, 2], dtype=np.uint64))
+                ft.create_dataset("maxId", data=np.array([1, 5], dtype=np.uint64))
+                ft.create_dataset("c0", data=np.array([0, 1], dtype=np.int32))
+                ft.create_dataset("c1", data=np.array([0, 0], dtype=np.int32))
+                c0 = m.create_dataset("faces/c0/1", data=np.array([1, 1, 1, 1], dtype=np.int32))
+                c0.attrs["minId"], c0.attrs["maxId"] = np.uint64(2), np.uint64(5)
+                fn = m.create_group("faces/nodes/1")
+                fn.attrs["minId"], fn.attrs["maxId"] = np.uint64(1), np.uint64(5)
+                fn.create_dataset("nnodes", data=np.array([3, 3, 3, 3, 3], dtype=np.int32))
+                fn.create_dataset("nodes", data=np.array([1,2,3, 1,3,2, 1,2,4, 2,3,4, 3,1,4], dtype=np.int32))
+                pts, faces, zones, owners, others = face_topology(m)
+                self.assertEqual(owners[0], -1)
+                self.assertTrue((owners[1:] == 0).all())
+                # Corrupting zoneType from 40 -> 3 with c0=0 must fail closed
+                ft["zoneType"][:] = np.array([3, 3], dtype=np.int32)
+                with self.assertRaisesRegex(ValueError, "Missing or extraneous adjacency"):
+                    face_topology(m)

@@ -9,7 +9,7 @@ from unittest.mock import patch
 from omp_platform.meshing.routing import FLUENT, GMSH, _select, route_step
 from omp_platform.project import init_project, init_project_run, register_input_file
 from omp_platform.store import RunStore
-from omp_platform.tx.simulation_spec import normalize_project
+from omp_platform.ir import compile_case_graph
 from omp_platform.tx.spec_compiler import prepare_spec_snapshot
 
 
@@ -17,43 +17,35 @@ def source_case(source):
     equations = ["continuity", "x-velocity", "y-velocity", "z-velocity", "k", "omega"]
     schemes = dict.fromkeys(["mom", "k", "omega"], "second-order-upwind")
     schemes["pressure"] = "second-order"
-    stage = dict(
-        iterations=100,
-        discretization=schemes,
-        monitor=dict(batch_iterations=10, min_span_iterations=50, consecutive=3, window=2, relative_tol=0.001),
-    )
-    return dict(
-        schema_version=2,
-        source=dict(source, kind="step", dimension=3, coord_unit="mm"),
-        confirmed=True,
-        origin="Registered constant-property internal flow",
-        physics=dict(time_mode="steady", solver="pressure-based", turbulence="sst-k-omega",
-                     energy=False, operating_pressure_pa=101325.0),
-        materials=dict(medium=dict(name="medium", density_kg_m3=1.0, viscosity_pa_s=1e-5)),
-        regions=dict(passage="medium"),
-        boundaries=dict(
-            wall=dict(kind="wall", zone="walls"),
-            inflow=dict(kind="velocity-inlet", zone="inflow", velocity_m_s=1.0,
-                        turbulence_intensity=0.05, viscosity_ratio=10.0),
-            outflow=dict(kind="pressure-outlet", zone="outflow",
-                         gauge_pressure=dict(value=0.0, unit="Pa", origin="Specified pressure reference", confirmed=True),
-                         turbulence_intensity=0.05, viscosity_ratio=10.0),
-        ),
-        characteristic_length=dict(value=0.2, unit="m", origin="Reference inlet diameter", confirmed=True),
-        measurements={},
-        solution=dict(
-            initialization="hybrid",
-            coupling="Coupled",
-            pseudo_time_method="off",
-            residual_criteria=dict.fromkeys(equations, 1e-4),
-            stages=[stage],
-        ),
-        mesh=dict(method=FLUENT, profile="internal-steady-rans", max_cells=100000,
+    recipe = dict(method=FLUENT, profile="internal-steady-rans", max_cells=100000,
                   min_size_m=.001, max_size_m=.02, layers=4, remaining_wall="wall",
                   tolerance=.02, first_height_m=.0001, growth=1.2,
-                  selectors=dict(inflow=[dict(normal=[-1.,0.,0.])], outflow=[dict(normal=[1.,0.,0.])])),
-        acceptance=dict(mass_balance_rel_tol=0.001),
-        resources=dict(max_cores=4, max_ram_gb=3., max_wall_seconds=600, min_free_disk_gb=1.),
+                  selectors=dict(inflow=[dict(normal=[-1.,0.,0.])], outflow=[dict(normal=[1.,0.,0.])]))
+    return dict(
+        schema_version=4, project_slug="duct", title="Internal flow",
+        source=dict(source, kind="cad", dimension=3, coord_unit="mm"),
+        confirmed=True, origin="Registered constant-property internal flow",
+        physics=dict(flow=dict(time_mode="steady", solver="pressure-based", compressible=False,
+                               operating_pressure_pa=101325.), turbulence="sst-k-omega", thermal=dict(enabled=False)),
+        materials=dict(medium=dict(kind="fluid", properties={
+            "density_kg_m3": dict(kind="constant", value=1.), "viscosity_pa_s": dict(kind="constant", value=1e-5)})),
+        topology=dict(regions={"passage": dict(zone="passage", material="medium", kind="fluid")}),
+        boundaries=dict(
+            wall=dict(kind="wall", zone="walls", region="passage"),
+            inflow=dict(kind="velocity-inlet", zone="inflow", region="passage", direction="normal-scalar",
+                        values=dict(velocity_m_s=1., turbulence_intensity=.05, viscosity_ratio=10.)),
+            outflow=dict(kind="pressure-outlet", zone="outflow", region="passage",
+                         values=dict(gauge_pressure_pa=0., turbulence_intensity=.05, viscosity_ratio=10.))),
+        characteristic_length=dict(value=.2, unit="m"),
+        execution=dict(initialization="hybrid", coupling="Coupled", pseudo_time_method="off", discretization=schemes,
+                       stages=[dict(iterations=100, residual_targets=dict.fromkeys(equations, 1e-4),
+                                    monitor=dict(batch_iterations=10, min_span_iterations=50,
+                                                 consecutive=3, window=2, relative_tol=.001))]),
+        mesh_intent=dict(backend="fluent-watertight", domain_extraction="direct_fluid", recipe=recipe),
+        observations=dict(flow=dict(target=dict(kind="boundary", role="outflow"),
+                                    field=dict(kind="standard", name="mass-flow-rate"), reduction="flux")),
+        acceptance=dict(relative_tolerances={"mass":.001}),
+        resources=dict(cores=4, memory_gb=3., wall_time_s=600, min_free_disk_gb=1.),
     )
 
 
@@ -67,7 +59,7 @@ def geometry():
 
 class StepRoute(TestCase):
     def setUp(self):
-        self.spec = normalize_project(source_case(dict(rel_path="inputs/geometry/duct.step",sha256="b"*64)))[0]
+        self.spec = compile_case_graph(source_case(dict(rel_path="inputs/geometry/duct.step",sha256="b"*64)))["spec"]
         self.ball = dict(center_m=[.5,0.,0.],radius_m=.05,size_m=.005)
 
     def test_route_cli_config_optional_and_pair_arguments(self):
@@ -87,7 +79,7 @@ class StepRoute(TestCase):
         self.assertEqual(blocked["status"],"blocked")
         self.assertIsNone(blocked["recommended"])
         self.assertNotIn("recipe",blocked)
-        self.spec["mesh"]["method"] = GMSH
+        self.spec["mesh_intent"]["recipe"]["method"] = GMSH
         self.assertEqual(_select(geometry(),self.spec,[],gmsh_installed=False)["recommended"],FLUENT)
 
     def test_nonplanar_or_ambiguous_cap_and_invalid_sizes(self):
@@ -131,7 +123,9 @@ class StepRoute(TestCase):
                 self.assertFalse(child.has_activated_grant())
                 self.assertEqual(child.list_transactions(),[])
                 new = child.verify_spec_snapshot_integrity()
-                self.assertEqual(new["spec"],dict(old["spec"],mesh=fresh["recipe"]))
+                expected = deepcopy(old["spec"])
+                expected["mesh_intent"].update(recipe=fresh["recipe"], backend="gmsh")
+                self.assertEqual(new["spec"], expected)
                 self.assertEqual(store.verify_spec_snapshot_integrity(),old)
                 balls.write_text('[{"size_m":0.2,"size_m":0.1}]')
                 with self.assertRaises(ValueError):

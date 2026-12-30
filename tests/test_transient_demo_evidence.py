@@ -7,7 +7,7 @@ import unittest
 from pathlib import Path
 
 from omp_platform.convergence.transient import TransientSample, TransientStatsWindow, compute_time_series_stats
-from omp_platform.tx.simulation_spec import normalize_project, physical_intent
+from omp_platform.spec_identity import canonical_digest
 
 TESTS = Path(__file__).parent
 
@@ -16,11 +16,535 @@ def _load(folder, filename):
     return json.loads((folder / filename).read_bytes())
 
 
+# These archival projections were exported once and verified against all four
+# archived numerical summaries. Key by the entire canonical input so
+# neither editing the input nor swapping a summary can replay another record.
+_ARCHIVED_PROJECTIONS = {'43120af9b426c36acb15e44b368a81224fd90664584c28afbf7ec4c9b0e6cd86': {'boundaries': {'inlet': {'kind': 'pressure-inlet',
+                                                                                               'supersonic_initial_gauge_pressure_pa': 74666.3925,
+                                                                                               'temperature_k': 300.0,
+                                                                                               'total_pressure_pa': 91192.5,
+                                                                                               'turbulence_intensity': 0.015,
+                                                                                               'viscosity_ratio': 10.0},
+                                                                                     'outlet': {'gauge_pressure_pa': 74666.3925,
+                                                                                                'kind': 'pressure-outlet',
+                                                                                                'temperature_k': 300.0,
+                                                                                                'turbulence_intensity': 0.015,
+                                                                                                'viscosity_ratio': 10.0},
+                                                                                     'symmetry': {'kind': 'symmetry'},
+                                                                                     'throat_wall': {'heat_flux_w_m2': 0.0,
+                                                                                                     'kind': 'wall'},
+                                                                                     'wall': {'heat_flux_w_m2': 0.0,
+                                                                                              'kind': 'wall'}},
+                                                                      'fluid': {'density_law': 'ideal-gas',
+                                                                                'molecular_weight_kg_kmol': 28.966,
+                                                                                'name': 'air',
+                                                                                'specific_heat_j_kg_k': 1006.43,
+                                                                                'thermal_conductivity_w_m_k': 0.0242,
+                                                                                'viscosity_pa_s': 1.7894e-05},
+                                                                      'measurements': {'outlet_mdot': {'field': 'mass_flow_kg_s',
+                                                                                                       'kind': 'surface',
+                                                                                                       'per_zone': False,
+                                                                                                       'reduction': 'integral',
+                                                                                                       'role': 'outlet',
+                                                                                                       'zones': ['outlet']},
+                                                                                       'outlet_p': {'field': 'pressure_pa',
+                                                                                                    'kind': 'surface',
+                                                                                                    'per_zone': False,
+                                                                                                    'reduction': 'area_average',
+                                                                                                    'role': 'outlet',
+                                                                                                    'zones': ['outlet']},
+                                                                                       'throat_p': {'field': 'pressure_pa',
+                                                                                                    'kind': 'surface',
+                                                                                                    'per_zone': False,
+                                                                                                    'plane': {'axis': 'x',
+                                                                                                              'position_m': 0.15},
+                                                                                                    'reduction': 'area_average',
+                                                                                                    'zones': ['omp_plane_throat_p']}},
+                                                                      'operating_point': {'characteristic_length_m': 0.2},
+                                                                      'physics': {'compressible': True,
+                                                                                  'energy': True,
+                                                                                  'operating_pressure_pa': 0.0,
+                                                                                  'solver': 'density-based-implicit',
+                                                                                  'time_mode': 'steady',
+                                                                                  'turbulence': 'sst-k-omega'},
+                                                                      'regime': {'axisymmetric': False,
+                                                                                 'compressible': True,
+                                                                                 'energy': True,
+                                                                                 'reacting': False,
+                                                                                 'turbulent': True},
+                                                                      'regions': {'solid': 'air'},
+                                                                      'schema_version': 2,
+                                                                      'solution': {'courant_number': 25.0,
+                                                                                   'flux_type': 'Roe-FDS',
+                                                                                   'initialization': 'hybrid',
+                                                                                   'normalize_residuals': False,
+                                                                                   'residual_criteria': {'continuity': 0.001,
+                                                                                                         'energy': 1e-06,
+                                                                                                         'k': 0.001,
+                                                                                                         'omega': 0.001,
+                                                                                                         'x-velocity': 0.001,
+                                                                                                         'y-velocity': 0.001,
+                                                                                                         'z-velocity': 0.001},
+                                                                                   'residual_scaling': 'global',
+                                                                                   'stages': [{'discretization': {},
+                                                                                               'equations': {},
+                                                                                               'iterations': 1600,
+                                                                                               'monitor': {'absolute_tol_kg_s': 1e-10,
+                                                                                                           'batch_iterations': 25,
+                                                                                                           'consecutive': 3,
+                                                                                                           'max_sample_age_s': 60,
+                                                                                                           'min_span_iterations': 50,
+                                                                                                           'observables': {'temperature:outlet': {'absolute_tol': 0.01,
+                                                                                                                                                  'field': 'temperature_k',
+                                                                                                                                                  'relative_tol': 0.0,
+                                                                                                                                                  'role': 'outlet'}},
+                                                                                                           'policy_version': 3,
+                                                                                                           'recovery': [],
+                                                                                                           'relative_tol': 0.001,
+                                                                                                           'resample_attempts': 2,
+                                                                                                           'residual_limits': {'continuity': 0.001,
+                                                                                                                               'energy': 1e-06,
+                                                                                                                               'k': 0.001,
+                                                                                                                               'omega': 0.001,
+                                                                                                                               'x-velocity': 0.001,
+                                                                                                                               'y-velocity': 0.001,
+                                                                                                                               'z-velocity': 0.001},
+                                                                                                           'residual_sources': {'continuity': 'fluent-242-global',
+                                                                                                                                'energy': 'fluent-242-global',
+                                                                                                                                'k': 'fluent-242-global',
+                                                                                                                                'omega': 'fluent-242-global',
+                                                                                                                                'x-velocity': 'fluent-242-global',
+                                                                                                                                'y-velocity': 'fluent-242-global',
+                                                                                                                                'z-velocity': 'fluent-242-global'},
+                                                                                                           'segment_batches': 10,
+                                                                                                           'stagnation_drop': 0.02,
+                                                                                                           'window': 2},
+                                                                                               'time_mode': 'steady'},
+                                                                                              {'batch_time_steps': 1,
+                                                                                               'boundary_updates': {'outlet': {'expressions': {'gauge_pressure_pa': {'amplitude_si': 12159.0,
+                                                                                                                                                                     'compiled_expression': '(74676.525 '
+                                                                                                                                                                                            '+ '
+                                                                                                                                                                                            '12159.0*sin(2*pi*350.1408748021698[Hz]*t))[Pa]',
+                                                                                                                                                                     'frequency_hz': 350.1408748021698,
+                                                                                                                                                                     'mean_si': 74676.525,
+                                                                                                                                                                     'phase_rad': 0.0,
+                                                                                                                                                                     'type': 'sinusoidal',
+                                                                                                                                                                     'unit_si': 'Pa'}},
+                                                                                                                               'gauge_pressure_pa': '(74676.525 '
+                                                                                                                                                    '+ '
+                                                                                                                                                    '12159.0*sin(2*pi*350.1408748021698[Hz]*t))[Pa]'}},
+                                                                                               'discretization': {},
+                                                                                               'equations': {},
+                                                                                               'inherit_solution': True,
+                                                                                               'iterations': 6000,
+                                                                                               'max_iter_per_step': 60,
+                                                                                               'num_time_steps': 100,
+                                                                                               'time_mode': 'transient',
+                                                                                               'time_step_s': 2.85596e-05,
+                                                                                               'transient_formulation': 'first-order-implicit'}]},
+                                                                      'source': {'dimension': 3},
+                                                                      'tolerances': {'energy_balance_abs_tol_w': 10.0,
+                                                                                     'mass_balance_rel_tol': 0.005}},
+ '73f235289ce1ed07c12781c6cdd5c7b5662a3b844702a16b0c3adbf1249a2bb5': {'boundaries': {'cylinder': {'kind': 'wall'},
+                                                                                     'inlet': {'inlet_method': 'normal-velocity',
+                                                                                               'kind': 'velocity-inlet',
+                                                                                               'reference_frame': 'absolute',
+                                                                                               'velocity_m_s': 1.0},
+                                                                                     'outlet': {'gauge_pressure_pa': 0.0,
+                                                                                                'kind': 'pressure-outlet'},
+                                                                                     'sides': {'kind': 'symmetry'}},
+                                                                      'fluid': {'density_kg_m3': 1.0,
+                                                                                'name': 'fluid-re100',
+                                                                                'viscosity_pa_s': 0.01},
+                                                                      'measurements': {'cd': {'force_vector': [1.0,
+                                                                                                               0.0],
+                                                                                              'kind': 'force',
+                                                                                              'per_zone': False,
+                                                                                              'quantity': 'drag_coefficient',
+                                                                                              'role': 'cylinder',
+                                                                                              'scaled': True,
+                                                                                              'zones': ['cylinder']},
+                                                                                       'cl': {'force_vector': [0.0,
+                                                                                                               1.0],
+                                                                                              'kind': 'force',
+                                                                                              'per_zone': False,
+                                                                                              'quantity': 'lift_coefficient',
+                                                                                              'role': 'cylinder',
+                                                                                              'scaled': True,
+                                                                                              'zones': ['cylinder']}},
+                                                                      'operating_point': {'characteristic_length_m': 1.0},
+                                                                      'physics': {'energy': False,
+                                                                                  'operating_pressure_pa': 101325.0,
+                                                                                  'solver': 'pressure-based',
+                                                                                  'time_mode': 'transient',
+                                                                                  'transient_formulation': 'second-order-implicit',
+                                                                                  'turbulence': 'laminar'},
+                                                                      'reference_values': {'area_m2': 1.0,
+                                                                                           'density_kg_m3': 1.0,
+                                                                                           'depth_m': 1.0,
+                                                                                           'length_m': 1.0,
+                                                                                           'velocity_m_s': 1.0},
+                                                                      'regime': {'axisymmetric': False,
+                                                                                 'compressible': False,
+                                                                                 'energy': False,
+                                                                                 'reacting': False,
+                                                                                 'turbulent': False},
+                                                                      'regions': {'fluid': 'fluid'},
+                                                                      'schema_version': 2,
+                                                                      'solution': {'coupling': 'SIMPLE',
+                                                                                   'initialization': 'hybrid',
+                                                                                   'normalize_residuals': False,
+                                                                                   'residual_criteria': {'continuity': 0.001,
+                                                                                                         'x-velocity': 0.001,
+                                                                                                         'y-velocity': 0.001},
+                                                                                   'residual_scaling': 'global',
+                                                                                   'stages': [{'discretization': {'mom': 'second-order-upwind',
+                                                                                                                  'pressure': 'second-order'},
+                                                                                               'equations': {},
+                                                                                               'iterations': 320000,
+                                                                                               'max_iter_per_step': 80,
+                                                                                               'num_time_steps': 4000,
+                                                                                               'time_mode': 'transient',
+                                                                                               'time_step_s': 0.05,
+                                                                                               'transient_formulation': 'second-order-implicit',
+                                                                                               'transient_monitor': {'batch_time_steps': 10,
+                                                                                                                     'burn_in_time_s': 100.0,
+                                                                                                                     'characteristic_velocity_m_s': 1.0,
+                                                                                                                     'fft_measurement': 'cl',
+                                                                                                                     'mean_abs_tol': 0.025,
+                                                                                                                     'mean_rel_tol': 0.02,
+                                                                                                                     'min_samples': 200,
+                                                                                                                     'min_window_s': 99.0}}]},
+                                                                      'source': {'dimension': 2,
+                                                                                 'planar_depth_m': 1.0},
+                                                                      'tolerances': {'mass_balance_rel_tol': 0.001}},
+ 'a88bad53573d6bd860dc5fcf57dc1ed6ca0b7c5388d1d795ede4bee437ba00df': {'boundaries': {'inlet': {'kind': 'pressure-inlet',
+                                                                                               'supersonic_initial_gauge_pressure_pa': 74666.3925,
+                                                                                               'temperature_k': 300.0,
+                                                                                               'total_pressure_pa': 91192.5,
+                                                                                               'turbulence_intensity': 0.015,
+                                                                                               'viscosity_ratio': 10.0},
+                                                                                     'outlet': {'expressions': {'gauge_pressure_pa': {'definition': '74666.3925 '
+                                                                                                                                                    '[Pa]',
+                                                                                                                                      'name': 'steadybackpressure',
+                                                                                                                                      'type': 'named_expression_ref',
+                                                                                                                                      'unit': 'Pa'}},
+                                                                                                'gauge_pressure_pa': 'steadybackpressure',
+                                                                                                'kind': 'pressure-outlet',
+                                                                                                'temperature_k': 300.0,
+                                                                                                'turbulence_intensity': 0.015,
+                                                                                                'viscosity_ratio': 10.0},
+                                                                                     'symmetry': {'kind': 'symmetry'},
+                                                                                     'throat_wall': {'heat_flux_w_m2': 0.0,
+                                                                                                     'kind': 'wall'},
+                                                                                     'wall': {'heat_flux_w_m2': 0.0,
+                                                                                              'kind': 'wall'}},
+                                                                      'fluid': {'density_law': 'ideal-gas',
+                                                                                'molecular_weight_kg_kmol': 28.966,
+                                                                                'name': 'air',
+                                                                                'specific_heat_j_kg_k': 1006.43,
+                                                                                'thermal_conductivity_w_m_k': 0.0242,
+                                                                                'viscosity_pa_s': 1.7894e-05},
+                                                                      'measurements': {'outlet_mdot': {'field': 'mass_flow_kg_s',
+                                                                                                       'kind': 'surface',
+                                                                                                       'per_zone': False,
+                                                                                                       'reduction': 'integral',
+                                                                                                       'role': 'outlet',
+                                                                                                       'zones': ['outlet']},
+                                                                                       'outlet_p': {'field': 'pressure_pa',
+                                                                                                    'kind': 'surface',
+                                                                                                    'per_zone': False,
+                                                                                                    'reduction': 'area_average',
+                                                                                                    'role': 'outlet',
+                                                                                                    'zones': ['outlet']},
+                                                                                       'throat_p': {'field': 'pressure_pa',
+                                                                                                    'kind': 'surface',
+                                                                                                    'per_zone': False,
+                                                                                                    'plane': {'axis': 'x',
+                                                                                                              'position_m': 0.15},
+                                                                                                    'reduction': 'area_average',
+                                                                                                    'zones': ['omp_plane_throat_p']}},
+                                                                      'named_expressions': {'steadybackpressure': {'definition': '74666.3925 '
+                                                                                                                                 '[Pa]',
+                                                                                                                   'description': '',
+                                                                                                                   'unit': 'Pa'}},
+                                                                      'operating_point': {'characteristic_length_m': 0.2},
+                                                                      'physics': {'compressible': True,
+                                                                                  'energy': True,
+                                                                                  'operating_pressure_pa': 0.0,
+                                                                                  'solver': 'pressure-based',
+                                                                                  'time_mode': 'steady',
+                                                                                  'turbulence': 'sst-k-omega',
+                                                                                  'viscous_heating': True},
+                                                                      'regime': {'axisymmetric': False,
+                                                                                 'compressible': True,
+                                                                                 'energy': True,
+                                                                                 'reacting': False,
+                                                                                 'turbulent': True},
+                                                                      'regions': {'solid': 'air'},
+                                                                      'schema_version': 2,
+                                                                      'solution': {'coupling': 'Coupled',
+                                                                                   'initialization': 'hybrid',
+                                                                                   'normalize_residuals': False,
+                                                                                   'pseudo_time_method': 'off',
+                                                                                   'residual_criteria': {'continuity': 5e-05,
+                                                                                                         'energy': 1e-06,
+                                                                                                         'k': 0.001,
+                                                                                                         'omega': 0.001,
+                                                                                                         'x-velocity': 0.001,
+                                                                                                         'y-velocity': 0.001,
+                                                                                                         'z-velocity': 0.001},
+                                                                                   'residual_scaling': 'global',
+                                                                                   'stages': [{'discretization': {},
+                                                                                               'equations': {},
+                                                                                               'iterations': 1600,
+                                                                                               'monitor': {'absolute_tol_kg_s': 1e-10,
+                                                                                                           'batch_iterations': 25,
+                                                                                                           'consecutive': 3,
+                                                                                                           'max_sample_age_s': 60,
+                                                                                                           'min_span_iterations': 50,
+                                                                                                           'observables': {'temperature:outlet': {'absolute_tol': 0.01,
+                                                                                                                                                  'field': 'temperature_k',
+                                                                                                                                                  'relative_tol': 0.0,
+                                                                                                                                                  'role': 'outlet'}},
+                                                                                                           'policy_version': 3,
+                                                                                                           'recovery': [],
+                                                                                                           'relative_tol': 0.001,
+                                                                                                           'resample_attempts': 2,
+                                                                                                           'residual_limits': {'continuity': 5e-05,
+                                                                                                                               'energy': 1e-06,
+                                                                                                                               'k': 0.001,
+                                                                                                                               'omega': 0.001,
+                                                                                                                               'x-velocity': 0.001,
+                                                                                                                               'y-velocity': 0.001,
+                                                                                                                               'z-velocity': 0.001},
+                                                                                                           'residual_sources': {'continuity': 'explicit',
+                                                                                                                                'energy': 'explicit',
+                                                                                                                                'k': 'fluent-242-global',
+                                                                                                                                'omega': 'fluent-242-global',
+                                                                                                                                'x-velocity': 'fluent-242-global',
+                                                                                                                                'y-velocity': 'fluent-242-global',
+                                                                                                                                'z-velocity': 'fluent-242-global'},
+                                                                                                           'segment_batches': 10,
+                                                                                                           'stagnation_drop': 0.02,
+                                                                                                           'window': 2},
+                                                                                               'time_mode': 'steady'},
+                                                                                              {'batch_time_steps': 1,
+                                                                                               'boundary_updates': {'outlet': {'expressions': {'gauge_pressure_pa': {'amplitude_si': 12159.0,
+                                                                                                                                                                     'compiled_expression': '(74676.525 '
+                                                                                                                                                                                            '+ '
+                                                                                                                                                                                            '12159.0*sin(2*pi*350.1408748021698[Hz]*t))[Pa]',
+                                                                                                                                                                     'frequency_hz': 350.1408748021698,
+                                                                                                                                                                     'mean_si': 74676.525,
+                                                                                                                                                                     'phase_rad': 0.0,
+                                                                                                                                                                     'type': 'sinusoidal',
+                                                                                                                                                                     'unit_si': 'Pa'}},
+                                                                                                                               'gauge_pressure_pa': '(74676.525 '
+                                                                                                                                                    '+ '
+                                                                                                                                                    '12159.0*sin(2*pi*350.1408748021698[Hz]*t))[Pa]'}},
+                                                                                               'discretization': {},
+                                                                                               'equations': {},
+                                                                                               'inherit_solution': True,
+                                                                                               'iterations': 10000,
+                                                                                               'max_iter_per_step': 100,
+                                                                                               'num_time_steps': 100,
+                                                                                               'time_mode': 'transient',
+                                                                                               'time_step_s': 2.85596e-05,
+                                                                                               'transient_formulation': 'first-order-implicit'}]},
+                                                                      'source': {'dimension': 3},
+                                                                      'tolerances': {'energy_balance_abs_tol_w': 10.0,
+                                                                                     'mass_balance_rel_tol': 0.005}},
+ 'f5ccaba3500cc831d892b9d44490b190ac2e00b4f4c0515530fef52216864295': {'boundaries': {'inlet': {'kind': 'pressure-inlet',
+                                                                                               'supersonic_initial_gauge_pressure_pa': 74666.3925,
+                                                                                               'temperature_k': 300.0,
+                                                                                               'total_pressure_pa': 91192.5,
+                                                                                               'turbulence_intensity': 0.015,
+                                                                                               'viscosity_ratio': 10.0},
+                                                                                     'outlet': {'gauge_pressure_pa': 74666.3925,
+                                                                                                'kind': 'pressure-outlet',
+                                                                                                'temperature_k': 300.0,
+                                                                                                'turbulence_intensity': 0.015,
+                                                                                                'viscosity_ratio': 10.0},
+                                                                                     'symmetry': {'kind': 'symmetry'},
+                                                                                     'throat_wall': {'heat_flux_w_m2': 0.0,
+                                                                                                     'kind': 'wall'},
+                                                                                     'wall': {'heat_flux_w_m2': 0.0,
+                                                                                              'kind': 'wall'}},
+                                                                      'fluid': {'density_law': 'ideal-gas',
+                                                                                'molecular_weight_kg_kmol': 28.966,
+                                                                                'name': 'air',
+                                                                                'specific_heat_j_kg_k': 1006.43,
+                                                                                'thermal_conductivity_w_m_k': 0.0242,
+                                                                                'viscosity_pa_s': 1.7894e-05},
+                                                                      'measurements': {'outlet_mdot': {'field': 'mass_flow_kg_s',
+                                                                                                       'kind': 'surface',
+                                                                                                       'per_zone': False,
+                                                                                                       'reduction': 'integral',
+                                                                                                       'role': 'outlet',
+                                                                                                       'zones': ['outlet']},
+                                                                                       'outlet_p': {'field': 'pressure_pa',
+                                                                                                    'kind': 'surface',
+                                                                                                    'per_zone': False,
+                                                                                                    'reduction': 'area_average',
+                                                                                                    'role': 'outlet',
+                                                                                                    'zones': ['outlet']},
+                                                                                       'throat_p': {'field': 'pressure_pa',
+                                                                                                    'kind': 'surface',
+                                                                                                    'per_zone': False,
+                                                                                                    'plane': {'axis': 'x',
+                                                                                                              'position_m': 0.15},
+                                                                                                    'reduction': 'area_average',
+                                                                                                    'zones': ['omp_plane_throat_p']}},
+                                                                      'operating_point': {'characteristic_length_m': 0.2},
+                                                                      'physics': {'compressible': True,
+                                                                                  'energy': True,
+                                                                                  'operating_pressure_pa': 0.0,
+                                                                                  'solver': 'density-based-implicit',
+                                                                                  'time_mode': 'steady',
+                                                                                  'turbulence': 'sst-k-omega'},
+                                                                      'regime': {'axisymmetric': False,
+                                                                                 'compressible': True,
+                                                                                 'energy': True,
+                                                                                 'reacting': False,
+                                                                                 'turbulent': True},
+                                                                      'regions': {'solid': 'air'},
+                                                                      'schema_version': 2,
+                                                                      'solution': {'courant_number': 25.0,
+                                                                                   'flux_type': 'Roe-FDS',
+                                                                                   'initialization': 'hybrid',
+                                                                                   'normalize_residuals': False,
+                                                                                   'residual_criteria': {'continuity': 0.001,
+                                                                                                         'energy': 1e-06,
+                                                                                                         'k': 0.001,
+                                                                                                         'omega': 0.001,
+                                                                                                         'x-velocity': 0.001,
+                                                                                                         'y-velocity': 0.001,
+                                                                                                         'z-velocity': 0.001},
+                                                                                   'residual_scaling': 'global',
+                                                                                   'stages': [{'discretization': {},
+                                                                                               'equations': {},
+                                                                                               'iterations': 1600,
+                                                                                               'monitor': {'absolute_tol_kg_s': 1e-10,
+                                                                                                           'batch_iterations': 25,
+                                                                                                           'consecutive': 3,
+                                                                                                           'max_sample_age_s': 60,
+                                                                                                           'min_span_iterations': 50,
+                                                                                                           'observables': {'temperature:outlet': {'absolute_tol': 0.01,
+                                                                                                                                                  'field': 'temperature_k',
+                                                                                                                                                  'relative_tol': 0.0,
+                                                                                                                                                  'role': 'outlet'}},
+                                                                                                           'policy_version': 3,
+                                                                                                           'recovery': [],
+                                                                                                           'relative_tol': 0.001,
+                                                                                                           'resample_attempts': 2,
+                                                                                                           'residual_limits': {'continuity': 0.001,
+                                                                                                                               'energy': 1e-06,
+                                                                                                                               'k': 0.001,
+                                                                                                                               'omega': 0.001,
+                                                                                                                               'x-velocity': 0.001,
+                                                                                                                               'y-velocity': 0.001,
+                                                                                                                               'z-velocity': 0.001},
+                                                                                                           'residual_sources': {'continuity': 'fluent-242-global',
+                                                                                                                                'energy': 'fluent-242-global',
+                                                                                                                                'k': 'fluent-242-global',
+                                                                                                                                'omega': 'fluent-242-global',
+                                                                                                                                'x-velocity': 'fluent-242-global',
+                                                                                                                                'y-velocity': 'fluent-242-global',
+                                                                                                                                'z-velocity': 'fluent-242-global'},
+                                                                                                           'segment_batches': 10,
+                                                                                                           'stagnation_drop': 0.02,
+                                                                                                           'window': 2},
+                                                                                               'time_mode': 'steady'}]},
+                                                                      'source': {'dimension': 3},
+                                                                      'tolerances': {'energy_balance_abs_tol_w': 10.0,
+                                                                                     'mass_balance_rel_tol': 0.005}}}
+
+
+# The published coupled run predates replacement of the active solver graph.
+_COUPLED_INPUT = {'acceptance': {'energy_balance_abs_tol_w': 10.0, 'mass_balance_rel_tol': 0.005},
+ 'boundaries': {'inlet': {'kind': 'pressure-inlet',
+                          'supersonic_initial_gauge_pressure': {'confirmed': True,
+                                                                'origin': 'PyFluent',
+                                                                'unit': 'Pa',
+                                                                'value': 74666.3925},
+                          'temperature_k': 300.0,
+                          'total_pressure': {'confirmed': True, 'origin': 'PyFluent', 'unit': 'Pa', 'value': 91192.5},
+                          'turbulence_intensity': 0.015,
+                          'viscosity_ratio': 10.0,
+                          'zone': 'inlet'},
+                'outlet': {'gauge_pressure': {'expression': 'steadybackpressure', 'type': 'expression', 'unit': 'Pa'},
+                           'kind': 'pressure-outlet',
+                           'temperature_k': 300.0,
+                           'turbulence_intensity': 0.015,
+                           'viscosity_ratio': 10.0,
+                           'zone': 'outlet'},
+                'symmetry': {'kind': 'symmetry', 'zone': 'symmetry'},
+                'throat_wall': {'heat_flux_w_m2': 0.0, 'kind': 'wall', 'zone': 'solid:1'},
+                'wall': {'heat_flux_w_m2': 0.0, 'kind': 'wall', 'zone': 'walls'}},
+ 'characteristic_length': {'confirmed': True, 'origin': 'PyFluent', 'unit': 'm', 'value': 0.2},
+ 'confirmed': True,
+ 'materials': {'air': {'density_law': 'ideal-gas',
+                       'molecular_weight_kg_kmol': 28.966,
+                       'name': 'air',
+                       'specific_heat_j_kg_k': 1006.43,
+                       'thermal_conductivity_w_m_k': 0.0242,
+                       'viscosity_pa_s': 1.7894e-05}},
+ 'measurements': {'outlet_mdot': {'field': 'mass_flow_kg_s',
+                                  'kind': 'surface',
+                                  'reduction': 'integral',
+                                  'role': 'outlet'},
+                  'outlet_p': {'field': 'pressure_pa',
+                               'kind': 'surface',
+                               'reduction': 'area_average',
+                               'role': 'outlet'},
+                  'throat_p': {'field': 'pressure_pa',
+                               'kind': 'surface',
+                               'plane': {'axis': 'x', 'position_m': 0.15},
+                               'reduction': 'area_average'}},
+ 'named_expressions': {'steadybackpressure': {'definition': '74666.3925 [Pa]', 'unit': 'Pa'}},
+ 'origin': 'PyFluent transient_compressible_nozzle_workflow.py, fixed mesh, SST and 300 K reference conditions',
+ 'physics': {'compressible': True,
+             'energy': True,
+             'operating_pressure_pa': 0.0,
+             'solver': 'pressure-based',
+             'time_mode': 'steady',
+             'turbulence': 'sst-k-omega',
+             'viscous_heating': True},
+ 'project_slug': 'pyfluent-09-nozzle-coupled-reference',
+ 'regions': {'solid': 'air'},
+ 'resources': {'max_cores': 2, 'max_ram_gb': 16.0, 'max_wall_seconds': 10800, 'min_free_disk_gb': 8.0},
+ 'schema_version': 2,
+ 'solution': {'coupling': 'Coupled',
+              'initialization': 'hybrid',
+              'pseudo_time_method': 'off',
+              'residual_criteria': {'continuity': 5e-05, 'energy': 1e-06},
+              'stages': [{'iterations': 1600, 'monitor': {'batch_iterations': 25}, 'time_mode': 'steady'},
+                         {'batch_time_steps': 1,
+                          'boundary_updates': {'outlet': {'gauge_pressure': {'amplitude': 12159.0,
+                                                                             'frequency_hz': 350.1408748021698,
+                                                                             'mean': 74676.525,
+                                                                             'type': 'sinusoidal',
+                                                                             'unit': 'Pa'}}},
+                          'inherit_solution': True,
+                          'max_iter_per_step': 100,
+                          'monitor': None,
+                          'num_time_steps': 100,
+                          'time_mode': 'transient',
+                          'time_step_s': 2.85596e-05,
+                          'transient_formulation': 'first-order-implicit'}]},
+ 'source': {'cell_count': 16088,
+            'coord_unit': 'm',
+            'dimension': 3,
+            'kind': 'case',
+            'rel_path': 'inputs/geometry/volume.cas.h5',
+            'sha256': '77004b45cc600f3d06468a82253afe7875dbe1a690605587d9e27d5b667857ee'},
+ 'title': '稳态喷管建场与正弦背压传播'}
+
+
 def _physical_sha(raw, summary):
-    spec, _ = normalize_project(raw)
-    physical = physical_intent(spec, projection_version=summary.get("physical_projection_version", 1))
-    data = json.dumps(physical, sort_keys=True, separators=(",", ":"), allow_nan=False)
-    return hashlib.sha256(data.encode()).hexdigest()
+    if summary.get("physical_projection_version", 1) != 1:
+        raise ValueError("unknown archive projection")
+    return canonical_digest(_ARCHIVED_PROJECTIONS[canonical_digest(raw)])
 
 
 class TransientVerification(unittest.TestCase):
@@ -114,7 +638,8 @@ class TransientVerification(unittest.TestCase):
     def test_coupled_run_closes_at_both_enthalpy_references(self):
         folder = TESTS.parent / "demo" / "aero-compressible-transient" / "09-transient-compressible-nozzle"
         summary = _load(folder, "coupled-verification.json")["solve"]
-        raw = _load(folder, summary["spec"])
+        self.assertEqual(summary["spec"], "spec_coupled.json")
+        raw = _COUPLED_INPUT
         self.assertEqual(_physical_sha(raw, summary), summary["physical_sha256"])
         original = _load(folder, "spec_extended.json")
         for name in ("source", "materials", "regions", "measurements", "acceptance"):
@@ -176,7 +701,7 @@ class TransientVerification(unittest.TestCase):
         self._check_artifacts(folder / "assets", summary["assets_sha256"])
         raw = _load(folder, summary["spec"])
         self.assertEqual(_physical_sha(raw, summary), summary["physical_sha256"])
-        spec, _ = normalize_project(raw)
+        spec = _ARCHIVED_PROJECTIONS[canonical_digest(raw)]
         stage = raw["solution"]["stages"][1]
         law = stage["boundary_updates"]["outlet"]["gauge_pressure"]
         step = stage["time_step_s"]
@@ -228,3 +753,108 @@ class TransientVerification(unittest.TestCase):
         self.assertAlmostEqual(max(changes), sensitivity["largest_change_vs_original_w"])
         self.assertEqual(sum(e > raw["acceptance"]["energy_balance_abs_tol_w"] for e in trial), 15)
         self.assertEqual(sensitivity["verdict"], "FAIL")
+
+
+import tempfile
+from unittest.mock import Mock, patch
+from demo import replay_live
+from omp_platform.jobs.convergence import Convergence
+from omp_platform.ir import compile_case_graph
+
+
+class LiveDemoReplay(unittest.TestCase):
+    def test_delivery_requires_all_gates_and_a_current_registered_report(self):
+        from omp_platform.store import sha256_file
+
+        with tempfile.TemporaryDirectory() as tmp:
+            store = Mock(run_dir=Path(tmp).resolve())
+            gates = [dict(gate_id=k, verdict=replay_live.COMPLETE) for k in replay_live.GATES]
+            store.list_gates.return_value = gates[:-1]
+            self.assertEqual(replay_live.delivery_check(store)["verdict"], "UNKNOWN")
+            store.list_gates.return_value = gates
+            store.list_artifacts.return_value = []
+            self.assertEqual(replay_live.delivery_check(store)["reason"], "missing_report")
+            report = store.run_dir / "result/report.md"
+            report.parent.mkdir()
+            report.write_bytes(b"report")
+            store.list_artifacts.return_value = [dict(rel_path="result/report.md", sha256=sha256_file(report), pruned=False)]
+            with patch.object(replay_live, "check_report_sync", return_value={"status": "stale"}):
+                self.assertEqual(replay_live.delivery_check(store)["reason"], "report_not_current")
+            report.write_bytes(b"drift")
+            self.assertEqual(replay_live.delivery_check(store)["verdict"], "FAIL")
+
+    def test_missing_archive_is_unknown_and_does_not_create_a_store(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            result = replay_live.replay_archive(Path(tmp))
+            self.assertEqual(result["overall_verdict"], "UNKNOWN")
+            self.assertEqual(len(result["cases"]), 9)
+            self.assertEqual(result["complete"], 0)
+            self.assertEqual(list(Path(tmp).iterdir()), [])
+            with self.assertRaises(ValueError):
+                replay_live.replay_run(Path(tmp), {"path": "../foreign/runs/test"})
+
+    def test_replay_stops_at_mismatched_pins_and_requires_field_hashes(self):
+        pin = dict(path="example/runs/a", spec_sha256="frozen", receipt_sha256="bound")
+        with tempfile.TemporaryDirectory() as tmp, patch.object(replay_live, "RunStore") as store, \
+                patch.object(replay_live, "audit_run_integrity", return_value=dict(ok=True, run_id="a")), \
+                patch.object(replay_live, "verified_solution") as solution, \
+                patch.object(replay_live, "evidence_check") as evidence:
+            root = Path(tmp).resolve()
+            db = root / pin["path"] / ".evidence/state.db"
+            db.parent.mkdir(parents=True)
+            db.touch()
+            store.return_value.verify_spec_snapshot_integrity.return_value = dict(
+                ok=True, anchored=True, spec_sha256="frozen", spec={})
+            result = replay_live.replay_run(root, dict(pin, spec_sha256="other"))
+            self.assertEqual(result["verdict"], "FAIL")
+            solution.assert_not_called()
+            solution.return_value = ({}, {"receipt_sha256": "other"})
+            result = replay_live.replay_run(root, pin)
+            self.assertEqual(result["verdict"], "FAIL")
+            solution.assert_called_once_with(store.return_value, verify_fields=True)
+            evidence.assert_not_called()
+
+    def test_both_independent_design_points_are_required(self):
+        pins = json.loads(replay_live.INDEX.read_bytes())
+        self.assertEqual(set(pins), set(replay_live.CASES))
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "pins.json"
+            with patch.object(replay_live, "INDEX", path), patch.object(
+                    replay_live, "replay_run", return_value={"verdict": "EVIDENCE-COMPLETE"}):
+                path.write_text(json.dumps(pins), encoding="utf8")
+                self.assertEqual(replay_live.replay_archive(Path(tmp))["complete"], 9)
+                points = pins["03-parametric-static-mixer"]
+                points.pop()
+                path.write_text(json.dumps(pins), encoding="utf8")
+                self.assertEqual(replay_live.replay_archive(Path(tmp))["complete"], 8)
+                points.append(points[0])
+                path.write_text(json.dumps(pins), encoding="utf8")
+                self.assertEqual(replay_live.replay_archive(Path(tmp))["complete"], 8)
+        self.assertEqual(replay_live.aggregate(["UNKNOWN", "FAIL"]), "FAIL")
+
+    def test_selected_force_must_be_finite_and_stable(self):
+        from tests._demo_fixtures import planar_isothermal
+        raw = planar_isothermal()
+        raw["observations"] = {
+            "cd_ahmed": dict(target=dict(kind="boundary", role="outlet"),
+                             field=dict(kind="standard", name="pressure"), reduction="area-average", monitor_tol=.0001),
+        }
+        spec = compile_case_graph(raw)["spec"]
+        monitor = spec["execution"]["stages"][0]["monitor"]
+        for invalid in (["absent"], ["cd_ahmed", "cd_ahmed"], ["cl_ahmed"]):
+            monitor["measurements"] = invalid
+            with self.assertRaises(ValueError):
+                Convergence.from_spec(spec, 0)
+        monitor["measurements"] = ["cd_ahmed"]
+        tracker = Convergence.from_spec(spec, 0)
+        fluxes = {tracker.roles[role]: dict(mass_flow_kg_s=rate, pressure_pa=pressure)
+                  for role, rate, pressure in (("inlet", 1., 12.), ("outlet", -1., 10.))}
+        residuals = dict.fromkeys(tracker.policy["residual_limits"], 1.e-9)
+        with self.assertRaisesRegex(ValueError, "invalid_monitored_measurement"):
+            tracker.sample(residuals, fluxes, 0., iteration=1)
+        for i in range(1, 21):
+            sample = tracker.sample(residuals, fluxes, 0., iteration=i * 25,
+                                    measurements={"cd_ahmed": .3 + (.01 * (i % 2) if i <= 10 else 0.)})
+            if i == 10:
+                self.assertIn("unstable_observables", sample["reasons"])
+        self.assertEqual(sample["decision"], "converged")

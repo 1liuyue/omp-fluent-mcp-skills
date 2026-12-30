@@ -8,7 +8,9 @@ import h5py
 from tests._demo_fixtures import prepare_synthetic_project as prepare_case_project
 from omp_platform.post.cff_pair import validate_pair
 from omp_platform.post.solve_evidence import conservation_metrics
-from pyfluent_mcp_compat.backends.steady import configure_flow, stage_result, surface_fluxes
+from pyfluent_mcp_compat.backends.shared_setup import configure_flow
+from omp_platform.post.trn_parser import stage_result
+from pyfluent_mcp_compat.backends.monitored import surface_reports
 from omp_platform.project import check_project, init_project_run, register_input_file
 from omp_platform.store import RunStore, RunStoreError
 from pyfluent_mcp_compat.server import OmpMcpServer
@@ -66,7 +68,8 @@ class TestSteadyInputs(unittest.TestCase):
         reports.compute = compute
         session.settings.solution = Node(report_definitions=reports)
         from tests.test_b5_stages import RecordingControl
-        sample = surface_fluxes(session, settings, guard=RecordingControl())['feed']
+        with surface_reports(session, settings, guard=RecordingControl()) as observe:
+            sample = observe()['feed']
         self.assertEqual((sample['heat_rate_w'], sample['mass_flow_kg_s'], sample['temperature_k']), (2., 1., 300.))
 
     def test_job_claim_survives_client_exit_and_blocks_replays(self):
@@ -105,9 +108,10 @@ class TestSteadyInputs(unittest.TestCase):
             self.assertEqual((result['initial_iteration'], result['completed']), (82, 1))
 
     def test_inactive_species_is_not_zero_error(self):
-        spec = {'bindings': {'entry': {'zone': 'a'}, 'exit': {'zone': 'b'}},
-                'boundaries': {'entry': {'kind': 'mass-flow-inlet'}, 'exit': {'kind': 'pressure-outlet'}},
-                'fluid': {'species': ['gas', 'inactive']}}
+        spec = dict(expanded_boundaries={'entry':dict(kind='mass-flow-inlet', zone='a'),
+                                         'exit':dict(kind='pressure-outlet', zone='b')},
+                    physics=dict(thermal=dict(enabled=False),
+                                 species=dict(enabled=True, reactions='off', components=['gas','inactive'])))
         samples = {name: {'fractions': {'gas': 1., 'inactive': 0.}, 'mass_flow_kg_s': flow}
                    for name, flow in [('a', 2.), ('b', -1.8)]}
         result = conservation_metrics(spec, samples)
@@ -174,8 +178,7 @@ class TestSteadyInputs(unittest.TestCase):
                 c, d = (register_input_file(project, file, category='reference') for file in (case, data))
                 spec['source'].update(kind='case_data', rel_path=c['rel_path'], sha256=c['sha256'],
                                       data_rel_path=d['rel_path'], data_sha256=d['sha256'], cell_count=3)
-                spec['solution']['initialization'] = 'resume'
-                spec['solution']['stages'] = [{'iterations': 20}, {'iterations': 45}]
+                spec['execution']['stages'] = [{'iterations': 20}, {'iterations': 45}]
                 source.write_text(json.dumps(spec))
                 run = init_project_run(project, run_id=stem, decision='resume')
                 srv = OmpMcpServer(backend_mode='fake', allowed_roots=[root])

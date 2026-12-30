@@ -1,6 +1,6 @@
 """Shared declarative Fluent Named Expressions and unified boundary scalar sources.
 
-Single source of truth reused by both v2 (`SimulationSpec`) and v3 (`RegionalSpec`).
+Shared named expression validation.
 Supports:
 - `NamedExpression`: validated zero-UDF Fluent native expression
 - `ExpressionRef`: reference to a declared NamedExpression or validated inline expression

@@ -15,26 +15,26 @@ Finding = Literal['met', 'unmet', 'unknown', 'blocked']
 
 def determine_requirements(spec: dict, scope: str) -> dict:
     """Assessment requirements, not a substitute for an operation's Grant."""
-    if scope not in (*NON_EXECUTING_SCOPES, 'mesh', 'solve', 'full', 'deliver', 'external', 'regional_setup'):
+    if scope not in (*NON_EXECUTING_SCOPES, 'mesh', 'solve', 'full', 'deliver', 'external'):
         raise ValueError('unknown_assessment_scope')
     review = scope in ('solve', 'deliver', 'full')
-    setup = scope == 'regional_setup' or (review and spec.get('execution') == 'regional_setup')
     solve = 'not_applicable'
-    if review and not setup:
-        if spec.get('solution') is not None or spec.get('execution') == 'regional_solve':
+    if review:
+        if spec.get('execution') is not None:
             solve = 'required'
-        elif 'mesh' not in spec:
+        elif 'mesh_intent' not in spec:
             solve = 'undetermined'
-    mesh = scope == 'mesh' or ('mesh' in spec and (review or setup))
+    mesh = scope == 'mesh' or ('mesh_intent' in spec and review)
     report = 'not_applicable'
-    if scope == 'deliver' or (review and not setup and needs_task_report(spec)):
+    if scope == 'deliver' or (review and needs_task_report(spec)):
         report = 'required'
     elif solve == 'required':
         report = 'optional'
     return dict(scope=scope, mesh='required' if mesh else 'not_applicable', solve=solve,
                 execute_solve=solve == 'required' and scope != 'deliver',
-                setup='required' if setup else 'not_applicable',
-                report=report, figures=list(spec.get('figures') or ()) if review and not setup else [])
+                setup='not_applicable',
+                report=report, figures=[figure.get('macro') or figure['layout']
+                                        for figure in spec.get('figures', [])] if review else [])
 
 
 def check(requirement: str, finding: Finding, evidence: EvidenceState, *reasons: str,
@@ -122,7 +122,7 @@ def execution_facts(facts, scope: str) -> tuple[dict, dict]:
         state = 'stopped'
     elif terminal:
         request = json.loads(terminal['request_json'])
-        if mesh or request.get('patch') == {'solve_spec': True} or facts.spec.get('execution') == 'regional_setup':
+        if mesh or request.get('patch') == {'solve_spec': True}:
             state = 'completed'
     if scope == 'external':
         codes.append('no_controlled_execution')
@@ -187,7 +187,7 @@ def _solve_checks(proof: dict, spec: dict) -> list[dict]:
     if not checks and balance['overall_verdict'] != MECHANICAL_MAX_VERDICT.value:
         checks.append(_unverified('conservation', balance.get('reason') or 'missing_balance_evidence'))
     stages = proof['stages']
-    for index, cfg in enumerate(spec['solution']['stages']):
+    for index, cfg in enumerate(spec['execution']['stages']):
         name = f'stage.{index + 1}'
         if index >= len(stages):
             checks.append(_unverified(name, reason or 'missing_stage', missing=True))
@@ -278,8 +278,6 @@ def assess_facts(facts: RunFacts, *, scope=None, purpose='diagnostic') -> dict:
         elif facts.task_scope == 'mesh' and not facts.job and not any(t['layer'] == 'solve' for t in facts.transactions):
             # A mesh-only instruction may intentionally stop before a frozen, future solve.
             scope = 'mesh'
-        elif facts.spec.get('execution') == 'regional_setup':
-            scope = 'regional_setup'
         else:
             scope = 'full'
     req = determine_requirements(facts.spec, scope)

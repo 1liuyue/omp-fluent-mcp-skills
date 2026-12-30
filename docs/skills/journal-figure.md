@@ -15,7 +15,7 @@
 - **残差、守恒与实验数据**需要明确单位、参考状态、时钟和权重。原始缺测不能填零。比较不同网格或时间步时说明其余条件是否一致。只有站位误差时只画站位误差。
 - **出版检查**包括实际毫米宽度、字号、字体嵌入、裁切、图例、色标、灰度和校样中的二次排版。未指定期刊时可用 85 mm 单栏或 180 mm 双栏，最终以目标刊物为准。内置图的标签主要为英文。
 
-v2 受控终解可在冻结范围内使用 `contour_2d`、`geometry_locator_sections`、`multi_branch_shared_colorbar` 和 `boundary_layer_yplus_panel`。区域求解的 `convergence_dashboard` 需要完整的终态残差、明确限值、区域温度和守恒矩阵。它不能替代完整的迭代历史。离线出图可使用已经核验的表格或场数据，保存在冻结 Run 之外。
+v4 受控终解可在冻结范围内使用 `contour_2d`、`geometry_locator_sections`、`multi_branch_shared_colorbar` 和 `boundary_layer_yplus_panel`。区域求解的 `convergence_dashboard` 需要完整的终态残差、明确限值、区域温度和守恒矩阵。它不能替代完整的迭代历史。离线出图可使用已经核验的表格或场数据，保存在冻结 Run 之外。
 
 详见[选图与数据核验](../../skills/journal-figure/references/data.md)和[出版检查表](../../skills/journal-figure/references/publication.md)。
 

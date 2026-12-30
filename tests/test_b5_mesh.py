@@ -7,21 +7,23 @@ import unittest
 from unittest.mock import patch
 
 from omp_platform.store import RunStoreError
-from omp_platform.tx import compile_transaction_plan
-from omp_platform.tx.spec_compiler import normalize_project
+from omp_platform.tx import PatchOp
+from omp_platform.tx.spec_fields import MeshRecipe
 from pyfluent_mcp_compat.backends.meshing import declarative_workflow, generate, quality_reports
-from tests._demo_fixtures import load_synthetic_spec
 from tests.test_execution_closure import LocalEndpoint
 
 
 def _cad_plan():
-    spec = load_synthetic_spec('02-conjugate-heat-transfer')
-    spec['source'].update(kind='cad', rel_path='inputs/geometry/assembly.scdoc', sha256='a'*64, coord_unit='mm')
-    spec['mesh'] = dict(method='fluent-watertight-polyhexcore', profile='cht-solid-fluid',
-                        workflow_type='Watertight Geometry', max_cells=200000,
-                        workflow_tasks=[dict(task='Import Geometry', args=dict(FileName='$SOURCE_PATH'))])
-    normalized, _ = normalize_project(spec)
-    return compile_transaction_plan(normalized, {'build_mesh': True}, registered_source=str(Path('assembly.scdoc').absolute()))
+    # Exercise the SDK boundary with a validated plan, independently of CAD planning.
+    recipe = MeshRecipe.model_validate(dict(
+        method="fluent-watertight-polyhexcore", profile="cht-solid-fluid",
+        workflow_type="Watertight Geometry", max_cells=200000,
+        workflow_tasks=[dict(task="Import Geometry", args=dict(FileName="$SOURCE_PATH"))]))
+    params = dict(recipe=recipe.model_dump(exclude_none=True), source_path=str(Path("assembly.scdoc").absolute()),
+                  regions=["fluid-fin", "solid-fin", "solid-tube-1"],
+                  zones={"feed": "inlet", "exit": "outlet"},
+                  kinds={"feed": "velocity-inlet", "exit": "pressure-outlet"})
+    return SimpleNamespace(ops=[PatchOp("build_mesh", 0, params)])
 
 
 class _AssemblyEndpoint(LocalEndpoint):

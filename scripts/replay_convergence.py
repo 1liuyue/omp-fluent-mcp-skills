@@ -11,7 +11,7 @@ from omp_platform.post import parse_fluent_trn
 from omp_platform.post.solve_evidence import verified_solution
 from omp_platform.security import resolve_confined_path
 from omp_platform.store import RunStore, sha256_file
-from omp_platform.tx.simulation_spec import normalize_project
+from omp_platform.ir import compile_case_graph
 
 
 def scan_transcript(path, limits):
@@ -74,7 +74,7 @@ def compare(run_dir):
     solution.pop('residual_criteria', None)
     solution['stages'][0]['monitor'] = {
         k: old[k] for k in ('batch_iterations', 'max_sample_age_s', 'observables') if k in old}
-    spec, _ = normalize_project(raw)
+    spec = compile_case_graph(raw)["spec"]
     tracker = Convergence.from_spec(spec, 0)
     start = step = stage['initial_iteration']
     candidate = first = None

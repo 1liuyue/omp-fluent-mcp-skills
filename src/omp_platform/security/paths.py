@@ -231,3 +231,16 @@ def stage_verified_input(
             f"Input SHA-256 mismatch for {safe_src.name}: expected {expected_sha256}, got {digest}"
         )
     return staged, digest
+
+
+def check_udf_build_path(path: str | Path, *, max_length: int = 180) -> Path:
+    """Reject Windows-hostile UDF compile directories (spaces, non-ASCII, or near-MAX_PATH lengths)."""
+    resolved = Path(path).resolve()
+    text = str(resolved)
+    if not text.isascii():
+        raise ValueError(f'udf_build_path_non_ascii:{text}')
+    if any(ch.isspace() for ch in text):
+        raise ValueError(f'udf_build_path_contains_whitespace:{text}')
+    if len(text) > max_length:
+        raise ValueError(f'udf_build_path_too_long:{len(text)}>{max_length}')
+    return resolved

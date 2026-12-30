@@ -33,16 +33,17 @@ class MeshPublication(TaskProject, unittest.TestCase):
         prompt = self.root / 'task.txt'
         prompt.write_text('Build and audit the imported mesh.')
         register_input_file(project, prompt, category='prompts')
-        raw = dict(schema_version=2, confirmed=True, origin='test',
-                   resources=dict(max_cores=1, max_ram_gb=8., max_wall_seconds=60, min_free_disk_gb=.01),
-                   physics=dict(time_mode='steady', solver='pressure-based', turbulence='laminar', energy=False),
-                   regions={'flow': 'gas'}, materials={'gas': dict(name='air', density_kg_m3=1., viscosity_pa_s=.001)},
-                   characteristic_length=dict(value=1., unit='m', confirmed=True, origin='test'),
-                   acceptance=dict(mass_balance_rel_tol=.001), boundaries={'shell': dict(kind='wall', zone='skin')},
-                   mesh=dict(method='external-mesh-import', profile='laminar-channel', max_cells=1000,
-                             producer_tool='test', topology='tet'),
-                   source=dict(kind='mesh', dimension=3, rel_path=entry['rel_path'], coord_unit='m',
-                               sha256=entry['sha256'], cell_count=1))
+        from tests.test_v5_ir_v4 import graph
+        raw = graph()
+        raw.update(project_slug=project.name, resources=dict(cores=1, memory_gb=8., wall_time_s=60, min_free_disk_gb=.01),
+                   topology=dict(regions=dict(flow=dict(kind="fluid", zone="flow", material="gas"))),
+                   boundaries=dict(shell=dict(kind="wall", zone="skin", region="flow")), observations={},
+                   mesh_intent=dict(backend="external-import", domain_extraction="direct_fluid",
+                       recipe=dict(method="external-mesh-import", profile="laminar-channel", max_cells=1000,
+                                   producer_tool="test", topology="tet")),
+                   source=dict(kind="mesh", dimension=3, rel_path=entry["rel_path"], coord_unit="m",
+                               sha256=entry["sha256"], cell_count=1))
+        raw.pop("execution", None)
         (project / 'project.json').write_text(json.dumps(raw))
         self.source = project / entry['rel_path']
         self.store = self.freeze(project)

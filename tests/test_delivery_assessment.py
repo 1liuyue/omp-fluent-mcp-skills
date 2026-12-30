@@ -24,7 +24,7 @@ class Delivery(unittest.TestCase):
 
     def test_authorization_and_delivery_follow_same_frozen_monitor(self):
         for name in ('monitor', 'transient_monitor'):
-            spec = {'schema_version': 2, 'solution': {'stages': [{name: {}}]}}
+            spec = {'schema_version': 4, 'execution': {'stages': [{name: {"window": 2}}]}}
             self.assertEqual(required_solve_actions(spec, delivery=True), compute_required_actions(spec, include_report=True))
             self.assertIn('deliver', required_solve_actions(spec, delivery=True))
             self.assertNotIn('deliver', required_solve_actions(spec))

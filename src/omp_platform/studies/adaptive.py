@@ -123,7 +123,7 @@ def _selection(control, definition, *, solving):
         _, mesh = verified_mesh_receipt(child, spec)
         volume = mesh['quality']['volume_m3']
         count = mesh['cell_count']
-        if not 0 < count <= spec['mesh']['max_cells'] or not 0 < volume < math.inf:
+        if not 0 < count <= spec['mesh_intent']['recipe']['max_cells'] or not 0 < volume < math.inf:
             raise ValueError('invalid mesh size or volume')
         observed[name] = dict(h_m=(volume/count)**(1/spec['source']['dimension']), cells=count, volume_m3=volume,
                               mesh_sha256=mesh['mesh_sha256'], tx_id=mesh['tx_id'])

@@ -2,13 +2,13 @@
 
 # OMP Fluent
 
-**面向 Ansys Fluent 2024 R2（24.2 SP0）的 AI 原生 CFD 工程仿真平台**
+**面向多机 Fluent 24.2 家族的 CFD 工程仿真平台**
 
 *用自然语言给出仿真任务，AI 自主完成几何核查、划分网格、求解监控、独立复算与科研出图。日常仿真无需人工授权，最终物理结论单独签核。*
 
 [![Guardrails](https://github.com/1liuyue/omp-fluent-mcp-skills/actions/workflows/guardrails.yml/badge.svg)](https://github.com/1liuyue/omp-fluent-mcp-skills/actions/workflows/guardrails.yml)
 [![Python](https://img.shields.io/badge/Python-3.12%E2%80%933.14-3776AB)](pyproject.toml)
-[![Fluent](https://img.shields.io/badge/Ansys%20Fluent-24.2%20SP0-DF9822)](docs/getting-started/03-live-fluent-setup.md)
+[![Fluent](https://img.shields.io/badge/Ansys%20Fluent-24.2-DF9822)](docs/getting-started/03-live-fluent-setup.md)
 [![PyFluent Demos](https://img.shields.io/badge/PyFluent%20Demos-6%2F6%20%E5%AE%9E%E6%9C%BA%E9%97%AD%E7%8E%AF-2E8B57)](demo/README.md)
 [![License](https://img.shields.io/badge/License-MIT-19866F)](LICENSE)
 
@@ -20,11 +20,11 @@
 
 ## 一、定位与核心能力
 
-**OMP Fluent** 让 AI 助手以**安全、可审计、可复现**的方式驱动 Ansys Fluent 24.2 SP0，解决传统 CFD 自动化脚本“写死单算例、出错盲目重跑、缺少证据也敢下结论”的痛点。用户无需记忆 PyFluent API 或 TUI 命令，全程通过自然语言即可完成从前置核算到成果交付的闭环。
+**OMP Fluent** 让 AI 助手以**安全、可审计、可复现**的方式驱动 Ansys Fluent 24.2 家族，解决传统 CFD 自动化脚本“写死单算例、出错盲目重跑、缺少证据也敢下结论”的痛点。用户无需记忆 PyFluent API 或 TUI 命令，全程通过自然语言即可完成从前置核算到成果交付的闭环。
 
 | 仿真阶段 | 面向工程与科研用户的实际能力 |
 | --- | --- |
-| **1. 前置核算与规格冻结** | 读取图纸与工况表，核算特征流速、雷诺数 Re、马赫数 Ma 与近壁首层高度 h₀；将原始资料只读归档至 `inputs/`（带 SHA-256），冻结 `CaseSpecIR v2`（单流体稳态）或 `schema_version == 3`（多区域 CHT、多孔介质、周期边界与受控编译 UDF）。 |
+| **1. 前置核算与规格冻结** | 核算特征流速、雷诺数、马赫数与首层高度，按 SHA-256 登记只读输入。单流体、多区域、周期边界和多孔介质统一冻结为 CaseGraph IR v4（`schema_version = 4`）。 |
 | **2. 流体域建模与三选一网格** | 支持 FreeCAD 流体域提取与双签核晋级；在 Fluent Watertight / Fault-Tolerant Meshing、Gmsh 转多面体、外部米制网格三条正交路线间自动选型，强制执行负体积与正交质量硬门禁。 |
 | **3. 自主求解与多证据收敛** | AI 预览编译后的操作，按冻结任务自动提交隔离 Worker；联合监控各方程残差、有符号边界质量/能量/组分通量守恒与工程目标量稳定窗口（详见[收敛与停止判据](docs/usage/convergence.md)）。 |
 | **4. 参数化与网格无关性研究** | 一键预览并编排三网格无关性研究（GCI）、多负荷 Sobol 参数筛选与显式设计点研究，完整保留失败点与未收敛点，明确区分网格离散误差与迭代波动。 |
@@ -37,14 +37,13 @@
 
 ### 通用能力注册表
 
-通过现有的 `api_discover(path="capabilities", dimension=2)` 查询能力注册表，三维工况改用 `dimension=3`。可用 `capabilities.measurement` 等子路径按类别筛选。v2 与 v3 共用边界设置、测量解析、求解阶段编译与冷重载校验，MCP 工具面稳定为 31 工具。
+通过 `api_discover(path="capabilities", dimension=2)` 查询能力注册表，三维工况使用 `dimension=3`。MCP 提供 31 个扁平纯注解工具。运行记录保存在 SQLite RunStore（`SCHEMA_USER_VERSION = 4`）。
 
 陌生输入先用 `case_discover` 离线列出区域、边界和缺项。通过 `api_discover(path="case_graph_spec")` 查看 v4 Schema，在已有 Run 的 frame 层用 `spec_compose` 分次补全草稿。只有 `ready_to_compile=true` 才满足预检条件。`udf_audit` 当前只计算源码哈希并拒绝二进制，AST 沙箱留待 D2。
 
 - `verified_live` 表示本机、该维度和对应 `qualification_key` 有匹配的实机回执。设置回读与守恒审计各自取证。
 - `declared_offline` 表示已实现，但缺少匹配的本机凭据。`unavailable` 表示当前不可用。
-- [运行时资格](src/pyfluent_mcp_compat/operation_qualification.py)可用 `omp-fluent profile qualify <run_dir>` 离线复核。添加 `--publish` 将核验结果写入与 `profile-lock.json` 哈希绑定的本机索引。用 `omp-fluent profile verify --require-operation 2:boundary_pressure_far_field` 检查单项资格。
-- 历史遗留的带外 CLI v2 运行可用 `profile qualify --delegated` 复核 `oob-cli` 留痕；自主运行直接使用 `profile qualify <run_dir>` 复核，均不替代客观验收门禁。
+- 通过 `omp-fluent profile verify` 核对本机 Profile。更换主机或服务包后重新核验指纹和接口树。
 
 ## 二、架构与安全底线
 
@@ -76,12 +75,12 @@ flowchart LR
 
 | 编号与案例 | 官方原文件 | 平台规格与路由 | 实机复核结果（Fluent 24.2 SP0） |
 | --- | --- | --- | --- |
-| [**01 · 混合弯管**](demo/basic-flow-heat-mixing/01-mixing-elbow/README.md) | `mixing_elbow.msh.h5` | `v2` · 3D 湍流冷热混合 | 对称面峰值流速偏差 `+0.15%`，质量/能量守恒闭合，`EVIDENCE-COMPLETE` |
-| [**02 · 翅片管共轭传热**](demo/basic-flow-heat-mixing/02-conjugate-heat-transfer/README.md) | `cht_fin_htc_new.scdoc` | `v3` · L2 周期建网 + L3 14 区 CHT | `452,614` 网格、9 对周期面恢复，300 次后质量相对误差 `1.14e-6`、全局能量相对误差 `5.08e-6` |
-| [**03 · 静态混合器参数研究**](demo/basic-flow-heat-mixing/03-parametric-static-mixer/README.md) | `Static_Mixer_main.cas.h5` | `v2` + `Study v1` 显式设计点 / Sobol | `Base DP` 与 `DP1` 出口温差 `< 0.04 K`、速差 `< 0.36%` |
-| [**04 · 轴对称燃烧组分输运**](demo/basic-flow-heat-mixing/04-species-transport/README.md) | `gascomb.msh.gz` | `v2` · 2D 轴对称 `eddy-dissipation` | 火焰峰值温差 `+0.17%`，出口平均温差 `+0.35%`，CH₄/CO₂ 组分闭合 |
-| [**05 · 催化转化器多孔介质**](demo/basic-flow-heat-mixing/05-catalytic-converter/README.md) | `catalytic_converter.dsco` | `v3` · L2 5 区建网 + L3 多孔载体 | `348,824` 网格、16 死区自动剔除，续算至第 1000 次，压降 `73.377 kPa` |
-| [**06 · 排气歧管容错建网**](demo/basic-flow-heat-mixing/06-exhaust-system-ftm/README.md) | `exhaust_system.fmd` | `v2` · L2 FTM + L3 三入口 SST k-ω | `255,481` 网格，x = 0.38 m 截面峰值流速偏差 `+0.32% / −0.24%` |
+| [**01 · 混合弯管**](demo/basic-flow-heat-mixing/01-mixing-elbow/README.md) | `mixing_elbow.msh.h5` | `v4` · 3D 湍流冷热混合 | 对称面峰值流速偏差 `+0.15%`，质量/能量守恒闭合，`EVIDENCE-COMPLETE` |
+| [**02 · 翅片管共轭传热**](demo/basic-flow-heat-mixing/02-conjugate-heat-transfer/README.md) | `cht_fin_htc_new.scdoc` | `v4` · L2 周期建网 + L3 14 区 CHT | `452,614` 网格、9 对周期面恢复，300 次后质量相对误差 `1.14e-6`、全局能量相对误差 `5.08e-6` |
+| [**03 · 静态混合器参数研究**](demo/basic-flow-heat-mixing/03-parametric-static-mixer/README.md) | `Static_Mixer_main.cas.h5` | `v4` 显式设计点 / Sobol | `Base DP` 与 `DP1` 出口温差 `< 0.04 K`、速差 `< 0.36%` |
+| [**04 · 轴对称燃烧组分输运**](demo/basic-flow-heat-mixing/04-species-transport/README.md) | `gascomb.msh.gz` | `v4` · 2D 轴对称 `eddy-dissipation` | 火焰峰值温差 `+0.17%`，出口平均温差 `+0.35%`，CH₄/CO₂ 组分闭合 |
+| [**05 · 催化转化器多孔介质**](demo/basic-flow-heat-mixing/05-catalytic-converter/README.md) | `catalytic_converter.dsco` | `v4` · L2 5 区建网 + L3 多孔载体 | `348,824` 网格、16 死区自动剔除，续算至第 1000 次，压降 `73.377 kPa` |
+| [**06 · 排气歧管容错建网**](demo/basic-flow-heat-mixing/06-exhaust-system-ftm/README.md) | `exhaust_system.fmd` | `v4` · L2 FTM + L3 三入口 SST k-ω | `255,481` 网格，x = 0.38 m 截面峰值流速偏差 `+0.32% / −0.24%` |
 
 <a id="figures"></a>
 ### 外气动、可压缩流与瞬态
@@ -130,10 +129,10 @@ flowchart LR
 python -m venv .venv
 .\.venv\Scripts\python.exe -m pip install -e ".[figures,dev]"
 
-# 运行 6 个 PyFluent 官方案例零许可离线治理验证
+# 运行 9 个 PyFluent 官方案例零许可离线治理验证
 .\.venv\Scripts\python.exe demo/run_pyfluent_demos.py --offline
 
-# 运行完整 Suite A 发布门禁（6 项静态护栏 + 410 项单测 + 6 案离线治理 + M0 纵向冒烟）
+# 执行全部 Suite A 发布门禁，包括静态检查、全量单测、9 案离线治理、实机预检和 M0 纵向冒烟
 .\.venv\Scripts\python.exe scripts/verify_release_gates.py --suite A
 ```
 

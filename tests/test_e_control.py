@@ -39,7 +39,8 @@ class _WorkerTask(TaskProject, unittest.TestCase):
         if self.monitored:
             path = project / 'project.json'
             spec = json.loads(path.read_bytes())
-            spec['solution']['stages'][0]['monitor'] = {'batch_iterations': 1}
+            spec['execution']['stages'][0]['monitor'] = {'batch_iterations': 1}
+            spec['acceptance'] = dict(relative_tolerances=dict(mass=.001))
             path.write_text(json.dumps(spec))
         return super().freeze(project, run_id)
 

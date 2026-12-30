@@ -142,6 +142,14 @@ def validate_pair(case: Path, data: Path, spec: dict | None = None, *, inspect_r
         raise ValueError('Case and Data must share directory and stem')
     spec = spec or {}
     source, physics, material = (spec.get(key, {}) for key in ('source', 'physics', 'fluid'))
+    if spec.get("schema_version") == 4:
+        species = physics["species"]
+        if species["enabled"]:
+            mixtures = [m for m in spec["materials"].values() if m["kind"] == "mixture"]
+            if len(mixtures) != 1:
+                raise ValueError("ambiguous_restart_mixture")
+            material = dict(name=mixtures[0]["properties"]["mixture"]["name"], species=species["components"])
+        physics = dict(physics, energy=physics["thermal"]["enabled"])
     with h5py.File(case, 'r') as cas, h5py.File(data, 'r') as dat:
         if inspect_regions:
             from .cff_transfer import inspect_phase_fields, region_contract, require_self_contained
@@ -180,6 +188,10 @@ def validate_pair(case: Path, data: Path, spec: dict | None = None, *, inspect_r
         if not inspect_regions and len(phases) != 1:
             raise ValueError('multiphase_restart_requires_explicit_contract')
         cells = results['phase-1/cells']
+        if spec.get('schema_version') == 4 and len(spec['topology']['regions']) > 1:
+            regions = spec['topology']['regions']
+            return _regional_fields(mesh, cells, dict(regions=regions, physics=physics,
+                                    region_bindings={k: v['zone'] for k, v in regions.items()}), count, dimension)
         if inspect_regions:
             inferred, spans = region_contract(cas, mesh, cells, phases)
             result = _regional_fields(mesh, cells, inferred, count, dimension, external=True)
@@ -189,8 +201,6 @@ def validate_pair(case: Path, data: Path, spec: dict | None = None, *, inspect_r
                 raise ValueError('missing_core_fields')
             inspect_phase_fields(results, phases, spans, result)
             return result
-        if spec.get('execution') == 'regional_solve':
-            return _regional_fields(mesh, cells, spec, count, dimension)
         fields = ['SV_P', 'SV_U', 'SV_V']
         if dimension == 3:
             fields.append('SV_W')

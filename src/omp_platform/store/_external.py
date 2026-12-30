@@ -19,6 +19,19 @@ from ._coordination import check_directory, execution_fence, same_process, works
 from ._schema import RunStoreError
 
 
+_cold_reload = ContextVar("cold_reload", default=None)
+
+
+@contextmanager
+def cold_reload_scope(tx_id):
+    """Name only the terminal transaction for an owned, post-exit verification launch."""
+    token = _cold_reload.set(tx_id)
+    try:
+        yield
+    finally:
+        _cold_reload.reset(token)
+
+
 _scope = ContextVar('external_scope', default=(None, None, None))
 
 

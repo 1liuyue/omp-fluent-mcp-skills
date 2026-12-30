@@ -16,12 +16,12 @@
 
 | 编号与目录 | 对应 PyFluent 官方页面 | 官方输入与 OMP 路由 | 实机验收状态（Fluent 24.2 SP0） | 核心演示能力 |
 | --- | --- | --- | --- | --- |
-| [**01 · Mixing Elbow**](basic-flow-heat-mixing/01-mixing-elbow/README.md) | `mixing_elbow_settings_api` | `mixing_elbow.msh.h5` · `SimulationSpec v2` (`solve`) | **1:1 实机验收**（对称面峰值流速 `+0.15%`，`EVIDENCE-COMPLETE`） | 3D 水介质冷热湍流混合、能量守恒、监控策略 v3 与图件质检 |
-| [**02 · Conjugate Heat Transfer**](basic-flow-heat-mixing/02-conjugate-heat-transfer/README.md) | `conjugate_heat_transfer` | `cht_fin_htc_new.scdoc` · `RegionalSpec v3` (L2 周期 + L3 14 区 CHT) | `452,614` 网格，9 对周期面，四核复测质量相对误差 `1.14e-6`，全局能量相对误差 `5.08e-6`，整案 `EVIDENCE-COMPLETE` | 百叶窗翅片管 14 区流固共轭传热、展向平移周期恢复、共形+非共形热接触 |
-| [**03 · Parametric Static Mixer**](basic-flow-heat-mixing/03-parametric-static-mixer/README.md) | `parametric_static_mixer_1` | `Static_Mixer_main.cas.h5` · `SimulationSpec v2` + `Study v1` | **1:1 实机验收**（`Base DP` & `DP1` 温差 `< 0.04 K` / 速差 `< 0.36%`，`EVIDENCE-COMPLETE`） | 显式设计点批量审批与执行、受约束 Sobol 采样零写入预览与核秒预算 |
-| [**04 · Species Transport**](basic-flow-heat-mixing/04-species-transport/README.md) | `species_transport` | `gascomb.msh.gz` · `SimulationSpec v2`（2D 轴对称燃烧） | **1:1 实机验收**（火焰峰值 `+0.17%`，出口温差 `+0.35%`，`EVIDENCE-COMPLETE`） | 2D 轴对称 `eddy-dissipation` 甲烷-空气燃烧、`mm→m` 缩放、`symmetry→axis` 转换与回流组分守恒 |
-| [**05 · Catalytic Converter**](basic-flow-heat-mixing/05-catalytic-converter/README.md) | `catalytic_converter_workflow` | `catalytic_converter.dsco` · `RegionalSpec v3` (L2 5 区 + L3 多孔) | `348,824` 网格，四核续算至第 1000 次，压降 `73.377 kPa`，整案 `EVIDENCE-COMPLETE` | 16 死区外壳自动剔除、5 区串联 `fluid-continuity` 与双层流多孔载体 |
-| [**06 · Exhaust System FTM**](basic-flow-heat-mixing/06-exhaust-system-ftm/README.md) | `exhaust_system_settings_api` | `exhaust_system.fmd` · `SimulationSpec v2` (`mesh_then_solve` FTM) | **1:1 实机验收**（`255,481` 网格，`x=0.38 m` 峰值流速 `+0.32% / -0.24%`，`EVIDENCE-COMPLETE`） | 脏几何 `.fmd` 平台内 L2 容错建网（`ftm-dirty-geometry`）、死区过滤与 L3 三入口 `SST k-ω` |
+| [**01 · Mixing Elbow**](basic-flow-heat-mixing/01-mixing-elbow/README.md) | `mixing_elbow_settings_api` | `mixing_elbow.msh.h5` · `CaseGraph IR v4` (`solve`) | **1:1 实机验收**（对称面峰值流速 `+0.15%`，`EVIDENCE-COMPLETE`） | 3D 水介质冷热湍流混合、能量守恒、监控策略 v3 与图件质检 |
+| [**02 · Conjugate Heat Transfer**](basic-flow-heat-mixing/02-conjugate-heat-transfer/README.md) | `conjugate_heat_transfer` | `cht_fin_htc_new.scdoc` · `CaseGraph IR v4` (L2 周期 + L3 14 区 CHT) | `452,614` 网格，9 对周期面，四核复测质量相对误差 `1.14e-6`，全局能量相对误差 `5.08e-6`，整案 `EVIDENCE-COMPLETE` | 百叶窗翅片管 14 区流固共轭传热、展向平移周期恢复、共形+非共形热接触 |
+| [**03 · Parametric Static Mixer**](basic-flow-heat-mixing/03-parametric-static-mixer/README.md) | `parametric_static_mixer_1` | `Static_Mixer_main.cas.h5` · `CaseGraph IR v4` + `Study v1` | **1:1 实机验收**（`Base DP` & `DP1` 温差 `< 0.04 K` / 速差 `< 0.36%`，`EVIDENCE-COMPLETE`） | 显式设计点批量审批与执行、受约束 Sobol 采样零写入预览与核秒预算 |
+| [**04 · Species Transport**](basic-flow-heat-mixing/04-species-transport/README.md) | `species_transport` | `gascomb.msh.gz` · `CaseGraph IR v4`（2D 轴对称燃烧） | **1:1 实机验收**（火焰峰值 `+0.17%`，出口温差 `+0.35%`，`EVIDENCE-COMPLETE`） | 2D 轴对称 `eddy-dissipation` 甲烷-空气燃烧、`mm→m` 缩放、`symmetry→axis` 转换与回流组分守恒 |
+| [**05 · Catalytic Converter**](basic-flow-heat-mixing/05-catalytic-converter/README.md) | `catalytic_converter_workflow` | `catalytic_converter.dsco` · `CaseGraph IR v4` (L2 5 区 + L3 多孔) | `348,824` 网格，四核续算至第 1000 次，压降 `73.377 kPa`，整案 `EVIDENCE-COMPLETE` | 16 死区外壳自动剔除、5 区串联 `fluid-continuity` 与双层流多孔载体 |
+| [**06 · Exhaust System FTM**](basic-flow-heat-mixing/06-exhaust-system-ftm/README.md) | `exhaust_system_settings_api` | `exhaust_system.fmd` · `CaseGraph IR v4` (`mesh_then_solve` FTM) | **1:1 实机验收**（`255,481` 网格，`x=0.38 m` 峰值流速 `+0.32% / -0.24%`，`EVIDENCE-COMPLETE`） | 脏几何 `.fmd` 平台内 L2 容错建网（`ftm-dirty-geometry`）、死区过滤与 L3 三入口 `SST k-ω` |
 
 ---
 
@@ -29,9 +29,9 @@
 
 | 编号与目录 | 对应 PyFluent 官方页面 | 官方输入与 OMP 路由 | 实机验收状态（Fluent 24.2 SP0） | 核心演示能力 |
 | --- | --- | --- | --- | --- |
-| [**07 · Ahmed Body**](aero-compressible-transient/07-ahmed-body/README.md) | `ahmed_body_workflow` | 官方半车 CAD，v2 | 254,029 个单元，$C_d=0.28520$，$C_l=0.25435$，整案 `EVIDENCE-COMPLETE` | BOI 加密、多壁面选择与测力、移动地面 |
+| [**07 · Ahmed Body**](aero-compressible-transient/07-ahmed-body/README.md) | `ahmed_body_workflow` | 官方半车 CAD，CaseGraph IR v4 | 254,029 个单元，$C_d=0.28520$，$C_l=0.25435$，整案 `EVIDENCE-COMPLETE` | BOI 加密、多壁面选择与测力、移动地面 |
 | [**08 · External Compressible Flow**](aero-compressible-transient/08-external-compressible-flow/README.md) | `external_compressible_flow` | 官方 ONERA M6 机翼与独立的 NACA 0012 二维网格 | 三维 PMDB 导入、458,937 单元、四核建场与双核续算，独立复核远场相消后达到 `EVIDENCE-COMPLETE`。二维 PBNS + SST 的 $C_d=0.02478$，$C_l=0.25511$，整案 `EVIDENCE-COMPLETE`。DBNS + SA + FMG 冷重载成功，质量误差 3.60%，通量审计 `FAIL` | 远场、Sutherland 黏度、壁面压力系数 |
-| [**09 · Transient Compressible Nozzle**](aero-compressible-transient/09-transient-compressible-nozzle/README.md) | `transient_compressible_nozzle_workflow` | 官方 `nozzle.dsco`，v2 | 16,088 个单元。压力基 Coupled 复测 100 步全部收敛，统一焓参考后最大 3.297 W，`EVIDENCE-COMPLETE`。原密度基瞬态峰值 16.055 W，保留 `FAIL` | 独立密度基稳态、正弦背压、喉部和出口时序、四时刻激波诊断、能量差对照 |
+| [**09 · Transient Compressible Nozzle**](aero-compressible-transient/09-transient-compressible-nozzle/README.md) | `transient_compressible_nozzle_workflow` | 官方 `nozzle.dsco`，CaseGraph IR v4 | 16,088 个单元。压力基 Coupled 复测 100 步全部收敛，统一焓参考后最大 3.297 W，`EVIDENCE-COMPLETE`。原密度基瞬态峰值 16.055 W，保留 `FAIL` | 独立密度基稳态、正弦背压、喉部和出口时序、四时刻激波诊断、能量差对照 |
 
 07 和 08 的联合收敛结论来自后续监控复测。历史运行缺少相同的监控证据，不能用复测状态替代原图对应的状态。08 密度基方案和 09 密度基瞬态仍保留各自的失败记录。
 

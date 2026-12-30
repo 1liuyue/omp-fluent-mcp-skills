@@ -274,8 +274,23 @@ class ExecutionMeter:
         self.store.require_task_not_stopped(anchor)
         if (self.store.get_recovery_state() or {}).get('halted'):
             raise RunStoreError('recovery_halted')
-        if self.item['operation'] != 'mesh' and self.store.has_unresolved_transactions():
-            raise RunStoreError('unresolved_transaction')
+        if self.item['operation'] != 'mesh' and (pending := self.store.has_unresolved_transactions()):
+            from ._external import _cold_reload
+            from ._transactions import _owner
+            tx_id = _cold_reload.get()
+            worker = self.item.get('worker')
+            prior = self.item.get('external') or {}
+            if (not tx_id or not worker or self.item['operation'] not in ('solve', 'retry', 'resume')
+                    or prior.get('state') != 'exited' or not prior.get('proof')
+                    or len(pending) != 1 or pending[0]['tx_id'] != tx_id or pending[0]['status'] != 'pending'):
+                raise RunStoreError('unresolved_transaction')
+            job = self.store.verify_execution_owner(worker, running=True)
+            tx = next(row for row in self.store.list_transactions() if row['tx_id'] == tx_id)
+            if (tx['layer'] != 'solve' or tx['status'] != 'pending'
+                    or tx['idempotency_key'] != job['job_id'] or tx['preview_sha256'] != job['preview_sha256']
+                    or json.loads(tx['request_json']).get('patch') != {'solve_spec': True}
+                    or self.store.get_kv('task_tx:' + tx_id) != _owner(job)):
+                raise RunStoreError('unresolved_transaction')
         if not self.binding or self.binding['legacy_runs']:
             # These peers do not share our root journal. A conflicting session
             # could have started after the budget reservation was granted.

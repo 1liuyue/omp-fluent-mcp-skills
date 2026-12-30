@@ -150,18 +150,24 @@ class CaseSpecIR:
 
     def __init__(self, fluid: FluidSpec = FluidSpec(), regime: RegimeSpec = RegimeSpec(),
                  tolerances: TolerancesSpec = TolerancesSpec(), operating_point: OperatingPointSpec = OperatingPointSpec(),
-                 raw_target_mass_flow=None, raw_target_heat_load=None, raw_density=None, extras: dict | None = None):
+                 raw_target_mass_flow=None, raw_target_heat_load=None, raw_density=None, extras: dict | None = None,
+                 *, compiled_graph: dict | None = None):
         values = {} if extras is None else extras
         intent = {k: v for k, v in values.items() if k in _INTENT_FIELDS}
-        version = intent.get('schema_version', 1)
-        if type(version) is not int or version not in (1, 2, 3):
-            raise ValueError('schema_version must be 1, 2 or 3')
-        if version == 2:
-            intent['material_spec'] = values.get('fluid', values.get('material_spec', {}))
-        if version in (2, 3):
-            intent['balance_limits'] = values.get('tolerances', values.get('balance_limits', {}))
-        # Keep invalid scalar values distinguishable from missing values for the
-        # legacy UNKNOWN precheck, but never keep an arbitrary object graph.
+        if "schema_version" in intent:
+            raise ValueError("versioned simulation inputs require CaseGraph IR v4 compilation")
+        if compiled_graph is not None:
+            from ..jobs.supervision import resource_limits
+            if extras is not None or compiled_graph.get("schema_version") != 4 or not (
+                    compiled_graph.get("confirmed") and "expanded_boundaries" in compiled_graph):
+                raise ValueError("confirmed compiled graph required")
+            intent = {key: compiled_graph[key] for key in (
+                "schema_version", "source", "physics", "execution", "expanded_boundaries", "materials",
+                "topology", "observations", "sources", "acceptance", "mesh_intent", "named_expressions",
+                "resolved_entity_groups", "udf_extensions", "native_settings_ops"
+            ) if key in compiled_graph}
+            values = {"resource_limits": resource_limits(compiled_graph)}
+        # Keep raw scalars for UNKNOWN prechecks, never an arbitrary object graph.
         for value in (raw_target_mass_flow, raw_target_heat_load, raw_density):
             if value is not None and type(value) not in (str, int, float, bool):
                 raise ValueError('expected a scalar mass flow, heat load or fluid density')
@@ -180,8 +186,8 @@ class CaseSpecIR:
         return self._extras.get('schema_version', 1)
 
     @property
-    def execution(self) -> str | None:
-        return self._extras.get('execution')
+    def execution(self) -> dict | None:
+        return _snapshot(self._extras.get('execution'))
 
     @property
     def source(self) -> dict:
@@ -292,7 +298,7 @@ _NAMED_MAPS = frozenset({
     'interface_bindings', 'periodic_pairs', 'sources', 'metrics', 'measurements', 'entity_groups',
     'resolved_entity_groups', 'named_expressions', 'observables', 'boundary_updates', 'prior_conditions',
     'residual_criteria', 'residual_limits', 'residual_sources', 'drag_kg_m3_s',
-    'selectors', 'args', 'args_sequence', 'child_args',
+    'observations', 'expanded_boundaries', 'selectors', 'args', 'args_sequence', 'child_args',
 })
 _RUNTIME_FIELDS = frozenset({
     'grant', 'grant_id', 'allow_actions', 'pid', 'worker_pid', 'lease', 'lease_id', 'job_id',
@@ -428,11 +434,3 @@ class UnsupportedRoute(ValueError):
     def __init__(self, issues: list[dict[str, str]]) -> None:
         self.issues = issues
         super().__init__('; '.join(f"{i['field']}: {i['message']}" for i in issues))
-
-
-def regional_execution_issue() -> dict[str, str]:
-    return dict(
-        field='schema_version',
-        code='regional_spec_only',
-        message='Regional intent alone does not authorize setup, meshing or solving',
-    )

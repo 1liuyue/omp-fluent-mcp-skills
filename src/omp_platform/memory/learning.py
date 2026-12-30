@@ -111,7 +111,7 @@ def trial_observations(receipt, source, spec, transactions):
         stage, batch = step["stage"], step["batch"]
         if type(stage) is not int or stage < 0 or type(batch) is not int or batch < 1:
             continue
-        cfg = spec["solution"]["stages"][stage]["monitor"]
+        cfg = spec["execution"]["stages"][stage]["monitor"]
         if index >= len(cfg["recovery"]) or cfg["recovery"][index] != step["change"]:
             continue
         check = _adjustment(dict(proposed_changes=step["change"]))
@@ -143,7 +143,7 @@ def trial_observations(receipt, source, spec, transactions):
 def _observations(store, spec, snapshot, txs):
     yield from rollback_pairs(txs, snapshot)
     if txs and (store.get_recovery_state() or {}).get("attempts") and any(
-            (stage.get("monitor") or {}).get("recovery") for stage in (spec.get("solution") or {}).get("stages", [])):
+            (stage.get("monitor") or {}).get("recovery") for stage in (spec.get("execution") or {}).get("stages", [])):
         from ..post.solve_evidence import evidence_check, verified_solution
         if evidence_check(store, spec)["verdict"] == "EVIDENCE-COMPLETE":
             receipt, source = verified_solution(store, verify_fields=True)
@@ -162,7 +162,7 @@ def _candidates(store, spec, snapshot, txs):
             note = "离线模拟记录，禁止晋级。" + note
         key = record["key"]
         fields = dict(
-            title=f"单变量恢复复核 {key}", solver_type=spec["physics"]["solver"],
+            title=f"单变量恢复复核 {key}", solver_type=spec["physics"]["flow"]["solver"],
             turbulence=spec["physics"]["turbulence"], error_code=record["kind"],
             symptom_pattern="stagnation" if measured else "readback mismatch",
             minimal_fix=f"核查检查点和预算，按已批准的计划单独调整 {key}，复核回读和后续监测。",
@@ -185,7 +185,7 @@ def _verified_candidate(store, path, digest):
     snapshot = store.get_kv("spec_snapshot_sha256")
     if (not anchor["ok"] or not anchor["anchored"] or not snapshot or snapshot != anchor["snapshot_file_sha256"]
             or not anchor.get("input_manifest_sha256") or anchor.get("memory_project_slug") not in (None, project.name)
-            or anchor["spec"]["schema_version"] != 2 or store.has_unresolved_transactions()):
+            or anchor["spec"]["schema_version"] != 4 or store.has_unresolved_transactions()):
         return None
     events = [e for e in store.memory_history() if e["action"] == "memory_candidate"
               and e["detail"].get("digest") == digest]
@@ -246,7 +246,7 @@ def learn_on_delivery(store: RunStore, context: MemoryContext) -> dict:
     grant = store.get_active_grant()
     if (not context.project or not grant_allows(grant, "deliver")
             or store.has_unresolved_transactions() or (store.get_recovery_state() or {}).get("halted")
-            or context.spec.get("schema_version") != 2):
+            or context.spec.get("schema_version") != 4):
         return dict(status="ineligible", items=[])
     snapshot = store.get_kv("spec_snapshot_sha256")
     candidates = list(_candidates(store, context.spec, snapshot, store.list_transactions()))

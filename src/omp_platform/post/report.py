@@ -107,7 +107,7 @@ def _render_sections(store: RunFacts | RunStore, *, exclude_self_report: bool = 
     spec = integrity.get('spec') or {}
     if store.get_kv('spec_snapshot_sha256') and not integrity['ok']:
         overall = Verdict.BLOCKED
-    elif spec.get('schema_version') in (2, 3) and spec.get('solution'):
+    elif spec.get('schema_version') == 4 and spec.get('execution'):
         from .solve_evidence import evidence_check
         if modern:
             from .assessment import determine_requirements, review_numerics
@@ -274,7 +274,7 @@ def build_offline_report(run_dir: str | Path, *, grant_id: str | None = None) ->
         if report_path.exists() and not (report_path.is_file() and _registered_report(facts, report_path)):
             raise ValueError('report_modified_or_unregistered: move result/report.md aside '
                              'to preserve manual edits before rebuilding')
-        modern = bool(facts.anchor.get('anchored') and facts.spec.get('solution'))
+        modern = bool(facts.anchor.get('anchored') and facts.spec.get('execution'))
         basis = facts.basis()['report_content']
 
         def guard():

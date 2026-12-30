@@ -4,7 +4,7 @@
 
 ## 两种试验分开建
 
-- **网格选择**：v2 STEP 用 `adaptive_mesh=true`，至少三套同工况不同 `scale` 冷启动候选，湍流冻结 `first_height_limit_m`。按[研究流程](parametric.md)整组执行。查 `mesh_selection` 的试探顺序、实际尺度、排除理由与预算；几何首层上限不证明实测 y⁺。`candidate_budget_exhausted` 就报告不足，不能自行追加。`grids[].metrics` 逐量核末窗、相邻网格差与 GCI；`feedback` 要求续算时，只有计划和余量允许才用 `omp-fluent study feedback <control> --plan <feedback.json>` 派生新研究。`additional_grid_required` 不是扩大预算的许可。
+- **网格选择**：v4 STEP 用 `adaptive_mesh=true`，至少三套同工况不同 `scale` 冷启动候选，湍流冻结 `first_height_limit_m`。按[研究流程](parametric.md)整组执行。查 `mesh_selection` 的试探顺序、实际尺度、排除理由与预算；几何首层上限不证明实测 y⁺。`candidate_budget_exhausted` 就报告不足，不能自行追加。`grids[].metrics` 逐量核末窗、相邻网格差与 GCI；`feedback` 要求续算时，只有计划和余量允许才用 `omp-fluent study feedback <control> --plan <feedback.json>` 派生新研究。`additional_grid_required` 不是扩大预算的许可。
 - **参数筛选**：固定可比网格，`sampling` 替代显式 `points`，不混用自适应。给 `method`（`lhs` 或 `sobol`）、`seed`、`count`（Sobol 为二的幂）、输入 `constraints` 和 `goals` 的 `direction`、适用的 `lower` / `upper`。先 `omp-fluent study preview <project_dir> --plan <plan.json>`；记录变量顺序、SciPy 版本、抽样序号、输入剔除与核秒预留，不补抽。预览不能预测联合收敛、实测成本或输出可行性。
 
 ## 复核候选

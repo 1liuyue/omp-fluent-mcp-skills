@@ -68,7 +68,7 @@ PYFLUENT_CASES: dict[str, PyFluentCaseMeta] = {
         download_directory="pyfluent/mixing_elbow",
         download_filename_windows="mixing_elbow.msh.h5",
         download_filename_other="mixing_elbow.msh.h5",
-        spec_version=2,
+        spec_version=4,
         expected_route="solve",
         has_mesh_spec=False,
         summary="3D steady turbulent water mixing with energy equation, cold/hot inlets, symmetry plane, and mass/energy flux audit.",
@@ -82,8 +82,8 @@ PYFLUENT_CASES: dict[str, PyFluentCaseMeta] = {
         download_directory="pyfluent/examples/CHT",
         download_filename_windows="cht_fin_htc_new.scdoc",
         download_filename_other="cht_fin_htc_new.scdoc.pmdb",
-        spec_version=3,
-        expected_route="regional_solve",
+        spec_version=4,
+        expected_route="solve",
         has_mesh_spec=True,
         summary="1:1 official 14-region air/aluminum/copper louvered fin-tube CHT with 9 translational periodic pairs (L2->L3).",
     ),
@@ -96,7 +96,7 @@ PYFLUENT_CASES: dict[str, PyFluentCaseMeta] = {
         download_directory="pyfluent/static_mixer",
         download_filename_windows="Static_Mixer_main.cas.h5",
         download_filename_other="Static_Mixer_main.cas.h5",
-        spec_version=2,
+        spec_version=4,
         expected_route="solve",
         has_mesh_spec=False,
         summary="3D static mixer explicit DP matrix (Base DP / DP1) and constrained Sobol sampling with zero-write budget preview.",
@@ -110,7 +110,7 @@ PYFLUENT_CASES: dict[str, PyFluentCaseMeta] = {
         download_directory="pyfluent/tutorials/species_transport",
         download_filename_windows="gascomb.msh.gz",
         download_filename_other="gascomb.msh.gz",
-        spec_version=2,
+        spec_version=4,
         expected_route="solve",
         has_mesh_spec=False,
         summary="1:1 official gascomb.msh.gz 2D axisymmetric eddy-dissipation methane-air combustion with mm->m scaling and axis conversion.",
@@ -124,8 +124,8 @@ PYFLUENT_CASES: dict[str, PyFluentCaseMeta] = {
         download_directory="pyfluent/catalytic_converter",
         download_filename_windows="catalytic_converter.dsco",
         download_filename_other="catalytic_converter.dsco.pmdb",
-        spec_version=3,
-        expected_route="regional_solve",
+        spec_version=4,
+        expected_route="solve",
         has_mesh_spec=True,
         summary="1:1 official catalytic_converter.dsco L2 Watertight (16 dead solids) -> L3 5-zone chained fluid-continuity porous solve.",
     ),
@@ -138,8 +138,8 @@ PYFLUENT_CASES: dict[str, PyFluentCaseMeta] = {
         download_directory="pyfluent/exhaust_system",
         download_filename_windows="exhaust_system.fmd",
         download_filename_other="exhaust_system.fmd",
-        spec_version=2,
-        expected_route="mesh_then_solve",
+        spec_version=4,
+        expected_route="solve",
         has_mesh_spec=False,
         summary="1:1 official exhaust_system.fmd L2 declarative Fault-Tolerant Meshing -> L3 3-inlet isothermal SST k-omega solve.",
     ),
@@ -149,11 +149,10 @@ AERO_CATEGORY = "aero-compressible-transient"
 AERO_INPUTS = {
     "07-ahmed-body": ("mesh_spec.json", "spec.json"),
     "08-external-compressible-flow": (
-        "spec.json", "spec_dbns_sa_fmg.json", "mesh_spec.json", "spec_wing.json", "spec_wing_resume.json",
-        "mesh_12l.json", "spec_12l.json", "spec_12l_resume.json",
+        "spec.json",
     ),
     "09-transient-compressible-nozzle": (
-        "mesh_spec.json", "spec.json", "spec_extended.json", "spec_steady.json", "spec_coupled.json",
+        "mesh_spec.json", "spec.json", "spec_coupled.json",
     ),
 }
 
@@ -314,8 +313,8 @@ def write_cartesian_mesh(path: Path, blocks, zones: dict[str, str]) -> int:
 
 
 def _single_fluid_mesh(path: Path, spec: dict[str, Any]) -> int:
-    """Build a minimal 3D closed-shell mesh matching every boundary zone in a v2 spec."""
-    region_zone = next(iter(spec["regions"]))
+    """Build a minimal 3D closed-shell mesh matching every boundary zone in a v4 graph."""
+    region_zone = next(iter(spec["topology"]["regions"].values()))["zone"]
     boundaries = spec["boundaries"]
     inlets = [bc["zone"] for bc in boundaries.values() if bc["kind"] in ("velocity-inlet", "mass-flow-inlet")]
     outlet = next(bc["zone"] for bc in boundaries.values() if bc["kind"] == "pressure-outlet")
@@ -350,21 +349,15 @@ def _single_fluid_mesh(path: Path, spec: dict[str, Any]) -> int:
 def _apply_variant(spec: dict[str, Any]) -> dict[str, Any]:
     """Produce a renamed-zone variant to verify specs never rely on hardcoded zone strings."""
     out = deepcopy(spec)
-    if out["schema_version"] == 2:
-        old_region = next(iter(out["regions"]))
-        mat_key = out["regions"].pop(old_region)
-        out["regions"][f"var-{old_region}"] = mat_key
-        for bc in out["boundaries"].values():
-            bc["zone"] = f"var-{bc['zone']}"
-    else:
-        for region in out["regions"].values():
-            region["zone"] = f"var-{region['zone']}"
-        for bc in out["boundaries"].values():
-            bc["zone"] = f"var-{bc['zone']}"
-        for iface in out.get("interfaces", {}).values():
-            iface["zone"] = f"var-{iface['zone']}"
-            if iface.get("shadow_zone"):
-                iface["shadow_zone"] = f"var-{iface['shadow_zone']}"
+    top = out["topology"]
+    for item in (*top["regions"].values(), *out["boundaries"].values()):
+        item["zone"] = "var-" + item["zone"]
+    for iface in top.get("interfaces", {}).values():
+        iface["zones"] = ["var-" + name for name in iface["zones"]]
+    for pair in top.get("periodic_pairs", {}).values():
+        for field in ("zone", "shadow_zone"):
+            if field in pair:
+                pair[field] = "var-" + pair[field]
     return out
 
 
@@ -412,13 +405,19 @@ def prepare_case_project(
     slug: str | None = None,
     official_file: Path | None = None,
     prompt_text: str | None = None,
-    spec_filename: str = "legacy_spec.json",
+    spec_filename: str = "spec.json",
 ) -> Path:
-    """Prepare a legacy MCP project for compatibility checks and L2 workflows.
-
-    The v4 solve path binds registered inputs through regress_v5_demos.py.
-    """
+    """Bind one public v4 graph to immutable project inputs."""
     spec = load_case_spec(case_id, spec_filename=spec_filename)
+    if spec.get("schema_version") != 4:
+        raise ValueError("expected_case_graph_v4")
+    if spec.get("boundary_defaults") and (official_file is None or spec["source"]["kind"] == "cad"):
+        # Synthetic inputs have no CFF zone table. Bind the public inventory explicitly.
+        graph = compile_demo_graph(case_id, spec)
+        spec.pop("boundary_defaults")
+        for i, (role, bc) in enumerate(graph["spec"]["expanded_boundaries"].items()):
+            if role.startswith("@default:"):
+                spec["boundaries"][f"wall_{i}"] = bc
     if variant:
         spec = _apply_variant(spec)
     project_slug = slug or (f"{spec['project_slug']}-var" if variant else spec["project_slug"])
@@ -442,23 +441,14 @@ def prepare_case_project(
         spec["source"]["rel_path"] = registered["rel_path"]
         spec["source"]["sha256"] = registered["sha256"]
         lower = official_file.name.lower()
-        if lower.endswith(".cas.h5"):
-            spec["source"]["kind"] = "case"
-        elif lower.endswith((".msh", ".msh.gz", ".msh.h5")):
-            spec["source"]["kind"] = "mesh"
-        elif lower.endswith((".fmd", ".scdoc", ".dsco", ".step", ".stp", ".pmdb")):
-            spec["source"]["kind"] = "cad"
-        if lower.endswith(".h5"):
-            with h5py.File(official_file, "r") as hf:
-                if "meshes/1" in hf and "cellCount" in hf["meshes/1"].attrs:
-                    spec["source"]["cell_count"] = int(hf["meshes/1"].attrs["cellCount"][0])
+        if spec["source"]["kind"] == "case" and not lower.endswith(".cas.h5"):
+            raise ValueError("provide the solver Case for this graph")
     else:
         src_name = Path(spec["source"]["rel_path"]).name
         src_path = root / f"{project_slug}-{src_name}"
-        if case_id in ("01-mixing-elbow", "03-parametric-static-mixer") and spec_filename == "legacy_spec.json":
+        if case_id == "01-mixing-elbow":
             cells = _single_fluid_mesh(src_path, spec)
             registered = register_input_file(project, src_path, category="geometry", target_name=src_name)
-            spec["source"]["cell_count"] = cells
         else:
             # Zero-license offline governance stub preserving the 1:1 official source kind & filename
             src_path.write_bytes(f"omp-offline-stub:{case_id}:{src_name}\n".encode("ascii"))
@@ -482,7 +472,7 @@ def prepare_live_run(
     *,
     decision: str = "Official PyFluent demo run",
     run_prefix: str = "pyfluent-",
-    backend_mode: str = "auto",
+    backend_mode: str = "fake",
 ) -> dict[str, Any]:
     """Freeze and preview only; the execution CLI handles task admission."""
     project = project.resolve(strict=True)
@@ -492,11 +482,15 @@ def prepare_live_run(
     args = {"run_dir": str(run_dir)}
     created = _mcp_ok(server, "create_run", **args, decision=decision)
     raw = json.loads((project / "project.json").read_text(encoding="utf-8"))
-    mesh_first = checked["route"] in ("mesh_only", "mesh_then_solve") or (
-        checked["route"] == "regional_setup" and bool(raw.get("mesh"))
-    )
+    mesh_first = bool(raw.get("mesh_intent"))
     _mcp_ok(server, "set_workflow_phase", **args, layer="mesh" if mesh_first else "solve")
     patch = {"build_mesh": True} if mesh_first else {"solve_spec": True}
+    if mesh_first:
+        from omp_platform.ir import compile_case_graph
+        graph = compile_case_graph(raw)
+        return dict(run_dir=str(run_dir), route=checked["route"], **identity_fields(checked),
+                    preview_sha256=graph["spec_sha256"], compiled_op_types=graph["plan"],
+                    status="mesh_intent_only", actions=created["required_actions"])
     preview = server.call_tool("cfd_transaction", {**args, "patch": patch, "dry_run": True})
     if preview.get("status") != "preview":
         raise ValueError(f"Dry-run preview failed for {project.name}: {preview}")
@@ -692,23 +686,20 @@ async def _replay_memory_async(root: Path) -> dict[str, Any]:
                 cfg["source"]["kind"] = "mesh"
                 cfg["source"]["rel_path"] = reg["rel_path"]
                 cfg["source"]["sha256"] = reg["sha256"]
-                cfg.pop("mesh", None)
+                cfg.pop("mesh_intent", None)
             elif label == "species":
-                # Tracer-gas dilution recall scenario (non-reacting isothermal species mixing)
-                cfg["physics"]["energy"] = False
-                cfg["physics"].pop("reactions", None)
+                # Exercise passive tracer recall without a reacting energy source.
+                cfg["physics"]["thermal"]["enabled"] = False
+                cfg["physics"]["species"]["reactions"] = "off"
+                cfg["physics"]["species"].pop("element_mass_fractions", None)
                 cfg["physics"]["turbulence"] = "sst-k-omega"
-                cfg["physics"]["turbulent_schmidt"] = 0.7
-                mat = next(iter(cfg["materials"].values()))
-                mat.pop("fluent_database_mixture", None)
-                mat.update(density_law="volume-weighted-mixing-law", viscosity_pa_s=1.72e-5, diffusivity_m2_s=2.88e-5)
                 for bc in cfg["boundaries"].values():
-                    bc.pop("temperature_k", None)
-                    bc.pop("heat_flux_w_m2", None)
-                cfg["acceptance"].pop("energy_balance_rel_tol", None)
-                cfg["acceptance"].setdefault("species_balance_rel_tol", 0.002)
+                    for field in ("temperature_k", "heat_flux_w_m2"):
+                        bc.get("values", {}).pop(field, None)
+                cfg["observations"] = {}
+                cfg["acceptance"] = {"relative_tolerances": {"mass": .001, "species-mass": .002}}
             fig_tpl = "contour_2d" if cfg.get("source", {}).get("dimension") == 2 else "geometry_locator_sections"
-            cfg.setdefault("figures", [fig_tpl, "boundary_layer_yplus_panel"])
+            cfg.setdefault("figures", [dict(macro=fig_tpl), dict(macro="boundary_layer_yplus_panel")])
             (project / "project.json").write_text(json.dumps(cfg, ensure_ascii=False, indent=2), encoding="utf-8")
             run = project / "runs" / "offline"
             run_dirs[label] = run

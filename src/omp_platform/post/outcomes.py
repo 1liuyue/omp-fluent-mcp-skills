@@ -105,9 +105,6 @@ def _met(contract, review, receipt):
         return status == 'ok' or (status == 'incomplete' and receipt.get('report_generated') is True)
     if contract == 'study run':
         return status == 'ok' and points_completed(receipt.get('points', {}))
-    if contract == 'profile qualify':
-        rows = receipt.get('results')
-        return bool(rows) and all(r.get('readback_verified') is True and r.get('operations') for r in rows)
     if contract == 'ingest-run':
         return receipt.get('ok') is True
     if contract in _READ:

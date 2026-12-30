@@ -78,10 +78,10 @@ def run_transient(
     - Evaluates `TransientStatsWindow` and `compute_time_series_stats` (mean, RMS, FFT/Strouhal).
     """
     dt = float(params["time_step_s"])
-    total_steps = int(params["num_time_steps"])
-    max_iter_per_step = int(params["max_iter_per_step"])
+    total_steps = int(params["steps"])
+    max_iter_per_step = int(params["iterations"])
     if not math.isfinite(dt) or dt <= 0 or total_steps <= 0 or max_iter_per_step <= 0:
-        raise ValueError("transient stage requires finite positive time_step_s, num_time_steps, and max_iter_per_step")
+        raise ValueError("transient stage requires finite positive time_step_s, steps, and iterations")
 
     tm = params.get("transient_monitor") or {}
     cfl_check: dict[str, Any] | None = None

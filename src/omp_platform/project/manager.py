@@ -22,7 +22,7 @@ from omp_platform.store._lineage import bind_task, pending_member, publish_membe
 from omp_platform.tx import freeze_spec_snapshot
 from omp_platform.tx.permissions import compute_required_actions
 from omp_platform.convergence.criteria import convergence_plan
-from omp_platform.tx.case_spec_ir import UnsupportedRoute, regional_execution_issue
+from omp_platform.tx.case_spec_ir import UnsupportedRoute
 from omp_platform.tx.spec_compiler import SourceBindingError, prepare_spec_snapshot
 from omp_platform.utils import utc_now_iso as _utc_now
 from omp_platform.verdicts import MECHANICAL_MAX_VERDICT, Verdict
@@ -108,7 +108,6 @@ def init_project(
         (project_dir / rel).mkdir(parents=True, exist_ok=True)
 
     spec_payload = {
-        "schema_version": 1,
         "project_slug": valid_slug,
         "title": title or valid_slug,
         "physics_regime": physics_regime,
@@ -492,37 +491,24 @@ def _project_diagnostics():
         raise ProjectError('project_io_error', str(exc)) from exc
 
 
-def _regional_scope(spec: dict) -> dict:
-    if spec.get('schema_version') != 3:
-        return {}
-    counts = {key: len(spec[key]) for key in ('materials', 'regions', 'interfaces', 'boundaries', 'sources', 'metrics')}
-    if spec.get('execution') in ('regional_setup', 'regional_solve'):
-        return dict(route=spec['execution'], live_execution=Verdict.UNKNOWN.value, counts=counts,
-                    required_actions=compute_required_actions(spec),
-                    solve_enabled=spec['execution'] == 'regional_solve')
-    return dict(route='spec_only', live_execution=Verdict.BLOCKED.value, issues=[regional_execution_issue()], counts=counts)
-
-
 def check_project(project_dir: str | Path) -> dict[str, Any]:
     """Inspect baseline freeze eligibility only. No Run, grant or live capability claim."""
     with _project_diagnostics():
         source, digest = _project_inputs(Path(project_dir).resolve())
         snapshot = prepare_spec_snapshot(source, input_manifest_sha256=digest)
     spec = snapshot['spec']
-    route = 'legacy'
-    if spec.get('schema_version') == 2:
-        solve = spec.get('solution') is not None
-        if 'mesh' in spec:
-            route = 'mesh_then_solve' if solve else 'mesh_only'
-        else:
-            route = 'solve' if solve else 'load_only'
-    scope = _regional_scope(spec) or dict(
+    route = "controls"
+    if spec.get("schema_version") == 4:
+        route = "solve" if spec.get("execution") else "load_only"
+        if spec.get("mesh_intent"):
+            route = "mesh_then_solve" if spec.get("execution") else "mesh_only"
+    scope = dict(
         route=route,
         live_execution=Verdict.UNKNOWN.value,
         required_actions=compute_required_actions(spec),
     )
     return dict(status='ok', scope='baseline_freeze', **scope, spec_sha256=snapshot['spec_sha256'],
-                convergence_plan=convergence_plan(spec) if spec.get('schema_version') in (2, 3) else [],
+                convergence_plan=(spec.get("execution") or {}).get("stages", []),
                 input_manifest_sha256=digest, **identity_fields(snapshot))
 
 
@@ -536,11 +522,6 @@ def verify_live_project(store: RunStore, integrity: dict[str, Any], *, observe: 
             or not store.get_kv("spec_snapshot_sha256")
             or not store.get_run_meta(flush_projections=False)["spec_sha256"]):
         raise ProjectError("project_spec_required", "Create a project run with frozen inputs before live writes")
-    if integrity['spec'].get('schema_version') == 3:
-        from omp_platform.tx.regional_setup import setup_issues
-        issues = setup_issues(integrity['spec'])
-        if issues:
-            raise ProjectError('unsupported_route', issues[0]['message'], issues=issues)
     source = resolve_confined_path(root / "project.json", [root])
     if observe:
         observe(source)
@@ -711,7 +692,6 @@ def init_project_run(
         "task_id": lineage["task_id"] if lineage else None,
         **identity_fields(snap),
         "required_actions": compute_required_actions(snap["spec"]),
-        **_regional_scope(snap['spec']),
         **index,
     }
 
@@ -736,9 +716,9 @@ def prepare_continuation_run(
     snap_path = src_run / "input" / "spec-snapshot.json"
     snap = json.loads(snap_path.read_text(encoding="utf-8"))
     raw_spec = snap.get("source_spec")
-    if not isinstance(raw_spec, dict) or raw_spec.get("schema_version") != 2:
-        raise ProjectError("continuation_unsupported", "In-place continuation currently supports schema_version 2 solves only")
-    if not raw_spec.get("solution"):
+    if not isinstance(raw_spec, dict) or raw_spec.get("schema_version") != 4:
+        raise ProjectError("continuation_unsupported", "Continuation requires CaseGraph IR v4")
+    if not raw_spec.get("execution") or raw_spec["physics"]["flow"]["time_mode"] != "steady":
         raise ProjectError("continuation_unsupported", "Source run has no solution schedule to continue")
     src_store.require_task_not_stopped(integrity)
     src_store.require_external_clear()
@@ -780,7 +760,7 @@ def prepare_continuation_run(
     from copy import deepcopy
     cont_spec = deepcopy(raw_spec)
     cont_spec["project_slug"] = target_slug
-    cont_spec.pop("mesh", None)
+    cont_spec.pop("mesh_intent", None)
     cont_source = {
         **cont_spec["source"],
         "kind": "case_data",
@@ -792,10 +772,9 @@ def prepare_continuation_run(
     }
     cont_source.pop("scale_factor", None)
     cont_spec["source"] = cont_source
-    last_stage = deepcopy(cont_spec["solution"]["stages"][-1])
+    last_stage = deepcopy(cont_spec["execution"]["stages"][-1])
     last_stage["iterations"] = extra_iterations
-    cont_spec["solution"]["initialization"] = "resume"
-    cont_spec["solution"]["stages"] = [last_stage]
+    cont_spec["execution"]["stages"] = [last_stage]
     cont_spec["origin"] = (
         f"Continuation (+{extra_iterations} iter) of {src_run.name} "
         f"(cas={cas_entry['sha256'][:12]}, dat={dat_entry['sha256'][:12]})"

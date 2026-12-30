@@ -768,10 +768,6 @@
                 "type": "boolean",
                 "const": true
               },
-              "regional_setup": {
-                "type": "boolean",
-                "const": true
-              },
               "save_reload": {
                 "type": "boolean",
                 "const": true

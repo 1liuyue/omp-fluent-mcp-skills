@@ -6,10 +6,10 @@ import tempfile
 import unittest
 
 from omp_platform.project import check_project, init_project_run
-from omp_platform.spec_identity import binding_digest, canonical_digest, physical_intent
+from omp_platform.spec_identity import binding_digest
 from omp_platform.store import RunStore
-from omp_platform.tx.simulation_spec import normalize_project
-from tests._demo_fixtures import prepare_synthetic_project
+from omp_platform.ir import compile_case_graph
+from demo.pyfluent_cases import prepare_case_project
 
 
 class FrozenIdentity(unittest.TestCase):
@@ -18,10 +18,10 @@ class FrozenIdentity(unittest.TestCase):
         self.addCleanup(temp.cleanup)
         self.root = Path(temp.name)
 
-    def test_check_freeze_and_reopen_agree_for_both_schemas(self):
+    def test_check_freeze_and_reopen_agree_for_single_and_multi_region_graphs(self):
         for case in ('01-mixing-elbow', '02-conjugate-heat-transfer'):
             with self.subTest(case=case):
-                project = prepare_synthetic_project(self.root, case)
+                project = prepare_case_project(self.root, case)
                 checked = check_project(project)
                 created = init_project_run(project, decision='check snapshot identity')
                 store = RunStore(created['run_dir'])
@@ -49,28 +49,39 @@ class FrozenIdentity(unittest.TestCase):
             return result
 
     def example(self):
-        project = prepare_synthetic_project(self.root, '01-mixing-elbow')
+        project = prepare_case_project(self.root, '01-mixing-elbow')
         raw = (project / 'project.json').read_bytes()
-        spec, physical = normalize_project(json.loads(raw))
-        return dict(spec=spec, spec_sha256=hashlib.sha256(raw).hexdigest(),
-                    physical_projection_version=2, physical_sha256=canonical_digest(physical),
-                    binding_sha256=binding_digest(spec))
+        return compile_case_graph(json.loads(raw))
 
-    def test_legacy_physical_digests_are_preserved_without_binding_backfill(self):
+    def test_archived_receipts_verify_only_the_recorded_json_projection(self):
+        from omp_platform.spec_identity import canonical_digest, physical_intent
+        for version in (2, 3):
+            spec = dict(schema_version=version, bindings={"feed": {"zone": "input"}},
+                        source=dict(dimension=3, sha256="a" * 64), figures=["contour_2d"])
+            if version == 3:
+                spec.update(region_bindings={"fluid": "channel"}, interface_bindings={})
+            physical = dict(schema_version=version, source=dict(dimension=3))
+            for old in (physical, dict(physical, figures=spec["figures"])):
+                payload = dict(spec=spec, spec_sha256=canonical_digest(spec), physical_sha256=canonical_digest(old))
+                result = self.reopen(payload)
+                self.assertTrue(result["ok"], result)
+                self.assertEqual(result["physical_projection_version"], 1)
+                self.assertEqual(result["physical_sha256"], payload["physical_sha256"])
+                self.assertIsNone(result["binding_sha256"])
+                self.assertFalse(self.reopen(dict(payload, physical_sha256="0" * 64))["ok"])
+            self.assertFalse(self.reopen(dict(payload, physical_projection_version=1))["ok"])
+            with self.assertRaises(ValueError):
+                physical_intent(spec)
+
+    def test_retired_versions_are_rejected_even_with_an_anchored_digest(self):
         payload = self.example()
-        del payload['physical_projection_version'], payload['binding_sha256']
-        spec = payload['spec']
-        spec['figures'] = ['contour_2d']
-        physical = physical_intent(spec, projection_version=1)
-        for old in (physical, dict(physical, figures=spec['figures'])):
-            payload['physical_sha256'] = canonical_digest(old)
-            result = self.reopen(payload)
-            self.assertTrue(result['ok'], result)
-            self.assertEqual(result['physical_projection_version'], 1)
-            self.assertEqual(result['physical_sha256'], payload['physical_sha256'])
-            self.assertIsNone(result['binding_sha256'])
-        self.assertFalse(self.reopen(dict(payload, physical_projection_version=1))['ok'])
-        self.assertFalse(self.reopen(dict(payload, physical_sha256='0' * 64))['ok'])
+        for version in (1, 2, 3, True, 4.0):
+            with self.subTest(version=version):
+                payload["spec"]["schema_version"] = version
+                result = self.reopen(payload)
+                self.assertFalse(result["ok"])
+                self.assertEqual(result["error_code"], "spec_snapshot_invalid")
+                self.assertIsNone(result["spec"])
 
     def test_mixed_versions_and_inconsistent_hashes_fail_even_for_anchored_bytes(self):
         payload = self.example()
@@ -95,5 +106,5 @@ class FrozenIdentity(unittest.TestCase):
         self.assertFalse(self.reopen(payload)['ok'])
         payload['binding_sha256'] = binding_digest(spec)
         self.assertTrue(self.reopen(payload)['ok'])
-        spec['operating_point']['characteristic_length_m'] *= 2
+        spec['characteristic_length']['value'] *= 2
         self.assertFalse(self.reopen(payload)['ok'])

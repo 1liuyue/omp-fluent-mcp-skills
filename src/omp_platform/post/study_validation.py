@@ -18,12 +18,10 @@ from ..store import RunStore, sha256_file
 from ..tx.case_spec_ir import is_finite_number
 from ..tx.binding import verify_recorded_preview
 from ..tx.engineering import FIELDS
-from ..tx.regional_setup import regional_contract
 from ..tx.spec_compiler import _unique_fields
 from ..verdicts import MECHANICAL_MAX_VERDICT, Verdict
 from .facts import read_assessment_facts
 from .outcomes import comparison_ready, study_assessment
-from .regional_balance import thermal_balance
 from .solve_evidence import evidence_check, verified_solution
 
 
@@ -42,10 +40,10 @@ def _metric_lookup(contract, name):
 
 def _iteration_span(receipt, spec, name, final):
     """Use one complete, uninterrupted terminal window from the last stage."""
-    size = spec['solution']['stages'][-1]['monitor']['window']
+    size = spec['execution']['stages'][-1]['monitor']['window']
     stages = receipt.get('stages')
     if (not isinstance(stages, list) or not stages or not isinstance(stages[-1], dict)
-            or len(stages) != len(spec['solution']['stages'])):
+            or len(stages) != len(spec['execution']['stages'])):
         return None
     batches = stages[-1].get('batches')
     if type(size) is not int or size < 1 or not isinstance(batches, list) or len(batches) < size:
@@ -55,9 +53,9 @@ def _iteration_span(receipt, spec, name, final):
         if not isinstance(batch, dict) or batch.get('decision') == 'recover' or (index and batch.get('window_reset')):
             return None
         values = batch.get('observables')
-        if not isinstance(values, dict) or not is_finite_number(values.get(name)):
+        if not isinstance(values, dict) or not is_finite_number(values.get('measurement:' + name)):
             return None
-        differences.append(abs(values[name] - final))
+        differences.append(abs(values['measurement:' + name] - final))
     span = max(differences)
     return span if is_finite_number(span) else None
 
@@ -80,8 +78,8 @@ def _regional_observations(facts, review, point=None):
     if not comparison_ready(review):
         return {}, 'unqualified_run_evidence'
     spec = facts.spec
-    if spec.get('execution') != 'regional_solve':
-        return {}, 'regional_solve_required'
+    if spec.get("schema_version") != 4:
+        return {}, "case_graph_required"
     receipt, source = verified_solution(facts, verify_fields=True)
     if source['tx_id'] != review['transaction_integrity']['terminal_tx_id']:
         return {}, 'regional_terminal_mismatch'
@@ -93,9 +91,8 @@ def _regional_observations(facts, review, point=None):
     if ('cell_count' in mesh and mesh['cell_count'] != receipt['pair']['cell_count']
             or 'sha256' in mesh and mesh['sha256'] != source_sha):
         return {}, 'regional_mesh_source_mismatch'
-    # The full assessment already checked CFF and the contact law. Recover the same
-    # monitor values and derived expressions from its pinned terminal receipt.
-    regional = thermal_balance(regional_contract(spec), receipt['fluxes'], energy_enabled=spec['physics']['energy'])
+    from .conservation import verify_solid_heat
+    regional = verify_solid_heat(spec, receipt, facts.run_dir / "solve/final")
     if not regional['observables']:
         return {}, 'missing_verified_metric'
     observations = {}
@@ -108,28 +105,9 @@ def _regional_observations(facts, review, point=None):
 
 def _observation(store, spec, receipt, source, regional, name):
     values = regional['observables']
-    field, unit = _metric_lookup(spec, name)
-    if name in spec['metrics']:
-        metric = spec['metrics'][name]
-        if metric['scope'] == 'region' and metric['field'] in (
-            'temperature_k', 'volume_m3', 'source_power_w', 'temperature_integral_k_m3'
-        ):
-            role = metric['role']
-            row = regional['regions'][role]
-            field_map = {'min':'min_k', 'max':'max_k', 'volume_average':'volume_average_k',
-                         'integral':'volume_m3' if metric['field'] == 'volume_m3' else 'volume_average_k'}
-            if metric['field'] == 'source_power_w':
-                value = regional['source_power_w'][role]
-            elif metric['field'] == 'temperature_integral_k_m3':
-                value = row['volume_average_k'] * row['volume_m3']
-            else:
-                value = row[field_map[metric['reduction']]]
-            if not math.isclose(value, values[name], rel_tol=1e-9, abs_tol=1e-12):
-                raise ValueError('region_metric_replay_mismatch:' + name)
-        else:
-            value = values[name]
-    else:
-        value = values[name]
+    field = spec["observations"][name]["field"]["name"]
+    unit = {"temperature": "K", "heat-transfer-rate": "W", "pressure": "Pa"}[field]
+    value = values[name]
     if not is_finite_number(value):
         raise ValueError('nonfinite_study_value')
     # Effective representative spacing h proportional to (volume / cells)^(1/d).
@@ -142,15 +120,10 @@ def _observation(store, spec, receipt, source, regional, name):
     tx = next(row for row in store.list_transactions() if row['tx_id'] == source['tx_id'])
     span = _iteration_span(receipt, spec, name, value)
     # Zone numbers may change after remeshing. Roles and their named targets must agree.
-    zones = {role: binding['zone'] for role, binding in spec.get('bindings', {}).items()}
-    signature = dict(dimension=dim, physics=spec['physics'], materials=spec['materials'],
-                     regions=spec['regions'], region_bindings=spec['region_bindings'],
-                     interfaces=spec['interfaces'], interface_bindings=spec['interface_bindings'],
-                     boundaries=spec['boundaries'], bindings=zones, sources=spec.get('sources'),
-                     metrics=spec['metrics'], periodic_pairs=spec.get('periodic_pairs'),
-                     named_expressions=spec.get('named_expressions'), udf=spec.get('udf'),
-                     porous=spec.get('porous'), engineering=spec.get('engineering'),
-                     source=dict(dimension=dim, planar_depth_m=spec['source'].get('planar_depth_m')),
+    signature = dict(dimension=dim, physics=spec["physics"], materials=spec["materials"],
+                     topology=spec["topology"], boundaries=spec["expanded_boundaries"],
+                     sources=spec["sources"], observations=spec["observations"],
+                     source=dict(dimension=dim, planar_depth_m=spec["source"].get("planar_depth_m")),
                      metric=name, field=field, unit=unit)
     return dict(run_dir=str(store.run_dir), run_id=store.get_run_meta(flush_projections=False)['run_id'],
                 tx_id=source['tx_id'], receipt_sha256=source['receipt_sha256'],

@@ -139,3 +139,145 @@ def audit_v4_conservation(compiled_snapshot: dict, observed_balances: dict) -> d
                Verdict.FAIL if Verdict.FAIL.value in verdicts else MECHANICAL_MAX_VERDICT)
     return dict(overall_verdict=overall.value, checks=checks, mutation_tier=compiled_snapshot["mutation_tier"],
                 integral_scale=scale)
+
+
+def check_face_heat(spans, data, contract, sample):
+    """SV_HEAT_FLUX stores signed W per face, not W/m². No volume source is included."""
+    import numpy as np
+    from .cff_reader import read_cff_face_field_slices
+
+    expected = {zone: row['heat_rate_w'] for zone, row in sample['boundaries'].items() if 'heat_rate_w' in row}
+    walls = contract.get('interface_walls') or {}
+    for role, binding in contract['interfaces'].items():
+        if contract.get('interfaces', {}).get(role, {}).get('kind', 'thermal-contact') != 'thermal-contact':
+            continue
+        iw = walls.get(role, {})
+        expected[iw.get('a', binding['zones'][0])] = sample['interfaces'][role]['a']
+        expected[iw.get('b', binding['zones'][1])] = sample['interfaces'][role]['b']
+    if not expected:
+        return {}
+    target_spans = {zone: spans[zone][0] for zone in expected}
+    try:
+        sliced = read_cff_face_field_slices(data, 'SV_HEAT_FLUX', target_spans)
+    except ValueError as exc:
+        if 'explicit_ids_required' in str(exc):
+            raise ValueError('invalid_face_heat_layout') from exc
+        raise
+    measured = {}
+    for zone, native in expected.items():
+        span = target_spans[zone]
+        values = sliced[zone]
+        if values.ndim != 1:
+            raise ValueError('invalid_face_heat_layout')
+        if len(values) != span.stop-span.start or not np.isfinite(values).all():
+            raise ValueError('incomplete_face_heat:' + zone)
+        measured[zone] = float(values.sum()) * contract.get('integral_scale', 1.)
+        if not math.isclose(measured[zone], native, rel_tol=1e-6, abs_tol=1e-9):
+            raise ValueError(f'face_heat_mismatch:{zone}:{measured[zone]}:{native}')
+    return measured
+
+
+def interface_side_temperatures(mesh, spans, data, contract, *, depth_m=1.0):
+    """Re-derive contact identities from the final mesh before using receipt wall names."""
+    from .cff_reader import read_cff_face_field_merged
+    from .connectivity import zone_table
+    from .contact import Contact, resolve_contacts
+
+    bindings = contract['interfaces']
+    contact_roles = {
+        role for role, contact in contract['interfaces'].items()
+        if contact.get('kind', 'thermal-contact') == 'thermal-contact'
+    }
+    if not contact_roles:
+        return {}
+    walls = contract.get('interface_walls')
+    if walls is None:
+        walls = {role: {'a': bindings[role]['zones'][0], 'b': bindings[role]['zones'][1]} for role in contact_roles
+                 if bindings[role]['conformal']}
+    if not isinstance(walls, dict) or walls.keys() != contact_roles:
+        raise ValueError('incomplete_contact_walls')
+    cells = zone_table(mesh, 'cells', ('id',))
+    faces = zone_table(mesh, 'faces', ('id', 'zoneType', 'c0', 'c1', 'shadowZoneId'))
+    contacts = []
+    for role in sorted(contact_roles):
+        contact = contract['interfaces'][role]
+        binding = bindings[role]
+        a, b = (cells[contract['regions'][region]['zone']]['id'] for region in contact['regions'])
+        contacts.append(Contact(role, binding['zones'][0], binding['zones'][1], a, b, 'conformal' if binding['conformal'] else 'nonconformal'))
+    field = read_cff_face_field_merged(data, 'SV_T')
+    if not field['has_explicit_ids'] or field['values'].ndim != 1:
+        raise ValueError('invalid_interface_temperature_layout')
+    _, readings = resolve_contacts(
+        mesh, faces, spans, contacts, depth_m, expected=walls, temperatures=field['values'],
+        allow_extra_nci=(contract.get('mesh_interfaces_mode') == 'prepaired-nci'),
+    )
+    return readings
+
+
+def solid_heat_metrics(spec, sample):
+    """Compute external energy closure and independent interface mismatches in watts."""
+    topology = spec["topology"]
+    if (set(sample["regions"]) != topology["regions"].keys()
+            or set(sample["interfaces"]) != topology["interfaces"].keys()
+            or set(sample["boundaries"]) != {b["zone"] for b in spec["expanded_boundaries"].values()}):
+        raise ValueError("incomplete_thermal_coverage")
+    heat = [_number(row["heat_rate_w"]) for row in sample["boundaries"].values()]
+    for source in spec["sources"].values():
+        volume = _number(sample["regions"][source["region"]]["volume_m3"])
+        if volume <= 0 or source["kind"] != "energy":
+            raise ValueError("invalid_thermal_source")
+        heat.append(volume * _number(source["value"]))
+    ref = _number(spec["acceptance"]["energy_reference_w"])
+    if ref <= 0:
+        raise ValueError("invalid_energy_reference")
+    imbalance = max((abs(_number(side["a"]) + _number(side["b"])) for side in
+                     sample["interfaces"].values()), default=0.)
+    return {"energy_balance_rel_err": abs(math.fsum(heat)) / ref,
+            "interface-heat-balance_balance_rel_err": imbalance / ref}
+
+
+def verify_solid_heat(spec, receipt, folder):
+    import h5py
+    from .cff_pair import validate_pair
+    from .connectivity import zone_ranges
+    from ..verdicts import MECHANICAL_MAX_VERDICT, Verdict
+
+    sample = receipt["fluxes"]
+    topology = spec["topology"]
+    case, data = folder / "final.cas.h5", folder / "final.dat.h5"
+    pair = validate_pair(case, data, spec)
+    if pair != receipt["pair"]:
+        raise ValueError("thermal_pair_mismatch")
+    with h5py.File(case, "r") as cas:
+        mesh = cas["meshes/1"]
+        spans = zone_ranges(mesh)
+        check_face_heat(spans, data, topology, sample)
+        temps = interface_side_temperatures(mesh, spans, data, topology, depth_m=spec["source"].get("planar_depth_m", 1.))
+    metrics = solid_heat_metrics(spec, sample)
+    checks = []
+    def compare(key, observed, tolerance):
+        checks.append(dict(metric=key, observed=observed, tolerance=tolerance,
+                           verdict=(MECHANICAL_MAX_VERDICT if abs(observed) <= tolerance else Verdict.FAIL).value))
+    for k, v in metrics.items():
+        compare(k, v, spec["acceptance"]["relative_tolerances"][k.removesuffix("_balance_rel_err")])
+    for role, row in temps.items():
+        resistance = topology["interfaces"][role].get("contact_resistance_m2_k_w", 0.)
+        predicted = -sample["interfaces"][role]["a"] * resistance / row["area_a_m2"]
+        compare(role + ".jump_k", row["jump_a_minus_b_k"] - predicted, max(1.e-6, abs(predicted)*1.e-6))
+    observations = receipt["observations"]
+    if set(observations) != spec["observations"].keys() or observations != sample["metrics"]:
+        raise ValueError("invalid_thermal_observations")
+    for name, obs in spec["observations"].items():
+        role = obs["target"]["role"]
+        field = obs["field"]["name"]
+        if field == "temperature" and obs["reduction"] in ("min", "max"):
+            expected = pair["regions"][role][obs["reduction"] + "_k"]
+        elif field == "heat-transfer-rate" and obs["reduction"] == "integral":
+            expected = -sample["interfaces"][role]["a"]
+        else:
+            raise ValueError("unsupported_thermal_observation:" + name)
+        if not math.isclose(expected, _number(observations[name]), rel_tol=1e-8, abs_tol=1e-9):
+            raise ValueError("thermal_observation_mismatch:" + name)
+    failed = any(item["verdict"] == Verdict.FAIL.value for item in checks)
+    return dict(overall_verdict=(Verdict.FAIL if failed else MECHANICAL_MAX_VERDICT).value, matrix=checks,
+                observables=observations, regions=sample["regions"])

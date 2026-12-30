@@ -2,7 +2,7 @@
 
 ## 先按源文件选路线
 
-核对单位、实际维度、角色和区域，冻结 `mesh.method`、`profile`、`max_cells`、核数、内存、墙时和磁盘下限。坐标只换算一次。v2 的常规三维选项：
+核对单位、实际维度、角色和区域，冻结 `mesh.method`、`profile`、`max_cells`、核数、内存、墙时和磁盘下限。坐标只换算一次。v4 的常规三维选项：
 
 | 方法 | 输入与不能丢的约束 |
 | --- | --- |
@@ -14,8 +14,8 @@ STEP 先做[域与端口检查](geometry.md)。`selectors` 每个角色给非空
 
 ## 预览和建网分开
 
-- 仅预览用 `omp-fluent mesh-build <run_dir>`，缺 CAD 审查就报告，不能补跑外部程序。**实际 v2 STEP 建网**先单独执行 `omp-fluent mesh-build <run_dir> --prepare-cad` 绑定 FreeCADCmd 结果，再普通预览。
-- 仅划网的正式提交：`omp-fluent mesh-build <run_dir> --task-scope mesh --preview-sha256 <摘要> --key <幂等键>`。或用[直接事务](layered-mcp.md)在 `mesh` 层预览并提交独占 `patch={"build_mesh": true}`，需空闲实机后端、`mesh` 和 `qualify`，不传面积。已有受控网格不重复建。另行登记有依据的 v2 面积才单独用 `patch={"register_boundary_areas": true}` 和顶层 `boundary_areas`（名称到正数，m²）；预览不登记，求解端不覆盖。
+- 仅预览用 `omp-fluent mesh-build <run_dir>`，缺 CAD 审查就报告，不能补跑外部程序。**实际 v4 STEP 建网**先单独执行 `omp-fluent mesh-build <run_dir> --prepare-cad` 绑定 FreeCADCmd 结果，再普通预览。
+- 仅划网的正式提交：`omp-fluent mesh-build <run_dir> --task-scope mesh --preview-sha256 <摘要> --key <幂等键>`。或用[直接事务](layered-mcp.md)在 `mesh` 层预览并提交独占 `patch={"build_mesh": true}`，需空闲实机后端、`mesh` 和 `qualify`，不传面积。已有受控网格不重复建。另行登记有依据的 v4 面积才单独用 `patch={"register_boundary_areas": true}` 和顶层 `boundary_areas`（名称到正数，m²）；预览不登记，求解端不覆盖。
 - 超出单元上限、角色歧义、拓扑或尺度错误，停在网格阶段。修订路线、尺寸或预算须在任务范围内重新冻结、预览、准入，保留原结果与已耗预算。
 
 ## 交接只看对应证据
@@ -26,5 +26,5 @@ STEP 先做[域与端口检查](geometry.md)。`selectors` 每个角色给非空
 
 ## 区域网格与求解后反馈
 
-- v3 三维 `cad` 用声明式 Fluent 路线；多实体 STEP 可先 `omp-fluent mesh-regional <project_dir> --inspect` 核对体、面和归属，再按任务用 `--recipe <recipe.json> --child <slug>` 派生新网格项目。体必须唯一匹配，外壁不吞接触面，多接触分别选择。二维另用 `mesh-planar --help` 核对区域、边和厚度约束。外部生成的 `min_sicn` 与几何检查不是 Fluent 原生正交质量，`native_quality=pending` 不可报实测通过。区域面积由网格绑定，见[区域设置](physics.md)。
+- v4 三维 `cad` 用声明式 Fluent 路线；多实体 STEP 可先 `omp-fluent mesh-regional <project_dir> --inspect` 核对体、面和归属，再按任务用 `--recipe <recipe.json> --child <slug>` 派生新网格项目。体必须唯一匹配，外壁不吞接触面，多接触分别选择。二维另用 `mesh-planar --help` 核对区域、边和厚度约束。外部生成的 `min_sicn` 与几何检查不是 Fluent 原生正交质量，`native_quality=pending` 不可报实测通过。区域面积由网格绑定，见[区域设置](physics.md)。
 - 低雷诺数近壁要求用 `mesh_audit(run_dir=r, profile="low_re_feedback")` 单查分壁面实测 P95、首层和剩余预算。`hold` 不派生；仅在 `refine`、预算和任务允许时用 `omp-fluent mesh-derive <run_dir> <child_id>`，新 Run 独立验收。`mesh-compare` 的两点差异不是 GCI。

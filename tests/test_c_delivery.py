@@ -180,7 +180,7 @@ class DeliveryContract(unittest.TestCase):
         original_layer = store.get_session_layer(reader.session_id)
         job, txs = store.get_kv('solve_job'), store.list_transactions()
         grants, usage, arts = store.get_active_grant(), store.task_usage(), store.list_artifacts()
-        observed = reader.call_tool('flux_audit', dict(args, observed_metrics={'mass_balance_rel_err': 1.0}))
+        observed = reader.call_tool('flux_audit', dict(args, observed_metrics={'mass.fluxes.inlet': 1.0, 'mass.fluxes.outlet': -0.1}))
         self.assertTrue(observed['exploratory'])
         self.assertEqual(observed['overall_verdict'], 'FAIL')
         for query in (args, dict(args, observed_metrics={})):

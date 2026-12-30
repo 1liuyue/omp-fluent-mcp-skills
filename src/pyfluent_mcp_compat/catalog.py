@@ -72,7 +72,7 @@ _FACTOR = {'type': 'number', 'exclusiveMinimum': 0, 'maximum': 1}
 _ADJUSTMENT = dict(_flat_schema({'urf_pressure': _FACTOR, 'urf_momentum': _FACTOR}), minProperties=1, maxProperties=1)
 _PATCH = dict(_flat_schema({
     **{key: {'type': 'boolean', 'const': True} for key in (
-        'load_source', 'solve_spec', 'build_mesh', 'regional_setup', 'save_reload', 'register_boundary_areas')},
+        'load_source', 'solve_spec', 'build_mesh', 'save_reload', 'register_boundary_areas')},
     'initialize': {'type': 'string', 'enum': ['hybrid', 'standard']},
     'iterations': {'type': 'integer', 'minimum': 1},
     'boundary': {'type': 'string'}, 'thermal_boundary': {'type': 'string'},
@@ -173,7 +173,7 @@ TOOL_CATALOG: tuple[ToolSpec, ...] = (
         "R",
         True,
         False,
-        "Search MCP catalog or inspect SP0 receipts. Use path=simulation_spec for v2 or case_graph_spec for v4.",
+        "Search MCP catalog or inspect SP0 receipts. Use path=case_graph_spec (CaseGraph IR v4).",
         parameters=_flat_schema({"query": {"type": "string"}, "path": {"type": "string"},
                                  "mode": {"type": "string", "enum": ["solver", "meshing"], "default": "solver"},
                                  "capabilities": {"type": "boolean", "default": False},

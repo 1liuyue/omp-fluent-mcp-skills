@@ -3,7 +3,7 @@
 - **所属分类**：基础流场、传热与混合（[返回 Demo 总目录](../../README.md)）
 - **官方来源**：[Parametric study workflow](https://fluent.docs.pyansys.com/version/stable/examples/00-fluent/parametric_static_mixer_1.html)
 - **官方输入**：`examples.download_file("Static_Mixer_main.cas.h5", "pyfluent/static_mixer")`（`22,771` 单元，`sha256: 717e1f40...`）
-- **OMP 架构**：`SimulationSpec v2` + `Study v1` · [规格文件](spec.json) · [显式设计点计划](study_plan.json) · [Sobol 采样计划](sampling_plan.json) · [官方基准](reference.json) · [实机对照数据](live_comparison.json)
+- **OMP 架构**：`CaseGraph IR v4` + `Study v1` · [规格文件](spec.json) · [显式设计点计划](study_plan.json) · [Sobol 采样计划](sampling_plan.json) · [官方基准](reference.json) · [实机对照数据](live_comparison.json)
 
 ---
 

@@ -47,11 +47,8 @@ _HEAVY_TEST_WEIGHTS: dict[str, float] = {
     "test_c_skills": 15.0,
     "test_memory_feedback": 12.5,
     "test_m0_vertical_slice": 11.5,
-    "test_p0_p2_refactors": 9.0,
     "test_project_transactions": 8.0,
-    "test_m0_capability_and_spec": 7.5,
     "test_m1_steady": 7.0,
-    "test_regional_spec": 6.0,
 }
 
 _RAN_RE = re.compile(r"Ran (\d+) tests? in")
@@ -71,7 +68,9 @@ def _static_steps(py: str) -> list[tuple[str, list[str]]]:
 
 
 def _auto_workers() -> int:
-    cpu_cap = min(4, os.cpu_count() or 1)
+    # Windows spawn imports the entire SDK in each child. Leave capacity
+    # for the subprocesses used by the integration and recovery tests.
+    cpu_cap = min(2 if sys.platform == "win32" else 4, os.cpu_count() or 1)
     try:
         import psutil
 
@@ -119,6 +118,8 @@ def _run_step(name: str, command: list[str], env: dict[str, str]) -> dict[str, A
         "duration_s": elapsed_s,
         "stdout_tail": completed.stdout[-1500:],
         "stderr_tail": completed.stderr[-1500:],
+        **({"failed_tests": re.findall(r"^(?:ERROR|FAIL): (\w+)", completed.stderr, re.MULTILINE)}
+           if completed.returncode else {}),
     }
 
 
@@ -151,8 +152,20 @@ def _run_unit_tests(py: str, env: dict[str, str], workers: int) -> dict[str, Any
         idx, mods = idx_and_mods
         return run(f'unit-bucket-{idx}', mods)
 
+    # Gmsh reserves host memory. Stdio and worker handshakes have hard
+    # handshake deadlines. Run them outside the competing worker pool, keeping
+    # the same environment, deadlines, assertions and return-code aggregation.
+    exclusive = {
+        "tests.test_regional_meshing", "tests.test_c_skills", "tests.test_c_protocol",
+        "tests.test_d_runtime_traces", "tests.test_e_control", "tests.test_e_recovery",
+        "tests.test_e_windows", "tests.test_member_publication",
+    }
+    isolated = sorted(mod for group in buckets for mod in group if mod in exclusive)
+    concurrent = [[mod for mod in group if mod not in exclusive] for group in buckets]
+    bucket_results = [run("unit-subprocesses", isolated)] if isolated else []
     with ThreadPoolExecutor(max_workers=len(buckets)) as pool:
-        bucket_results = list(pool.map(_run_bucket, enumerate(buckets, 1)))
+        groups = (group for group in concurrent if group)
+        bucket_results.extend(pool.map(_run_bucket, enumerate(groups, 1)))
 
     total_tests = 0
     total_skipped = 0
@@ -173,7 +186,8 @@ def _run_unit_tests(py: str, env: dict[str, str], workers: int) -> dict[str, Any
     )
     if failed:
         fail_snippets = "\n".join(f"[{br['name']} rc={br['returncode']}]\n{br['stderr_tail'][-1500:]}" for br in failed)
-        stderr_tail = fail_snippets[-4000:]
+        cases = sorted({case for br in failed for case in br.get("failed_tests", [])})
+        stderr_tail = (fail_snippets + "\nFailed tests: " + ", ".join(cases))[-4000:]
     else:
         stderr_tail = ""
     return {
@@ -193,7 +207,7 @@ def _run_unit_tests(py: str, env: dict[str, str], workers: int) -> dict[str, Any
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="Run omp-rebuild static and unit checks.")
     parser.add_argument("--group", choices=("static", "unit", "all"), default="all")
-    parser.add_argument("--workers", type=int, default=0, help="Parallel unittest workers (0 = auto min(4, cpu_count)).")
+    parser.add_argument("--workers", type=int, default=0, help="Parallel unittest workers (0 = automatic, capped at 2 on Windows and 4 elsewhere).")
     parser.add_argument(
         "--skip-demo-subtest",
         action="store_true",

@@ -95,7 +95,7 @@ def replay_statistics(spec, cfg, stage):
     tm = cfg["transient_monitor"]
     dt = cfg["time_step_s"]
     window = stats_window(tm, dt)
-    conditions = {spec["bindings"][r]["zone"]: bc for r, bc in spec["boundaries"].items()}
+    conditions = {bc["zone"]: bc for bc in spec["expanded_boundaries"].values()}
     ports = conditions if tm.get("port_statistics") else None
     if ports is not None:
         mass = _finite(stage["initial_inventory"].get("mass_kg"), "initial_mass_kg")
@@ -140,5 +140,5 @@ def replay_statistics(spec, cfg, stage):
     result = dict(window=stats)
     if balances:
         result["port_balance"] = dict(samples=len(balances), max_relative_imbalance=max(balances),
-                                      within_limit=max(balances) <= spec["tolerances"]["mass_balance_rel_tol"])
+                                      within_limit=max(balances) <= spec["acceptance"]["relative_tolerances"]["mass"])
     return result

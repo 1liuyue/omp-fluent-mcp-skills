@@ -115,7 +115,7 @@ class TestDiagnosticMemory(unittest.TestCase):
                              ('监控量怎么选', 'convergence-monitor-selection')]:
             with self.subTest(query=query):
                 self.assertEqual(cards.recall_l1(stage='L3', query=query)[0]['id'].split('/')[-1], topic)
-        scope = MemoryContext(cards, dict(physics=dict(time_mode='transient')), '', None)
+        scope = MemoryContext(cards, dict(physics=dict(flow=dict(time_mode='transient'))), '', None)
         self.assertEqual([c['id'] for c in recommend(scope,'L3')['convergence']],
                          ['omp-public/concepts/transient-convergence'])
         self.assertNotIn('convergence', recommend(scope, 'L2'))

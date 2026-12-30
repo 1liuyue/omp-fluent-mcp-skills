@@ -83,11 +83,11 @@ def wall_feedback(store, *, target=None, heights=None, remaining_attempts=None, 
         raise ValueError('expected named wall heights')
     receipt, source = verified_solution(store, verify_fields=True)
     spec = store.verify_spec_snapshot_integrity()['spec']
-    if not spec['regime']['turbulent']:
+    if spec['physics']['turbulence'] == 'laminar':
         return dict(status='not_applicable', reason='laminar', source=source)
     if ((store.get_recovery_state() or {}).get('halted') or any(s['stop']!='converged' for s in receipt['stages'])):
         return dict(status='blocked', reason='unqualified_trial', source=source)
-    cfg = spec.get('mesh', {})
+    cfg = (spec.get('mesh_intent') or {}).get('recipe', {})
     if target is None:
         target = cfg.get('target_p95', 1.)
     if remaining_attempts is not None and remaining_attempts < 0:
@@ -100,7 +100,7 @@ def wall_feedback(store, *, target=None, heights=None, remaining_attempts=None, 
     if 'max_cells' in cfg:
         limit = cfg['max_cells']
         max_cells = limit if max_cells is None else min(limit, max_cells)
-    first_height = cfg.get('first_height_m') if spec['source']['kind'] == 'step' else None
+    first_height = cfg.get('first_height_m') if spec['source']['kind'] == 'cad' else None
     root = store.run_dir/'solve/final'
     result = _wall_measurements(root, spec, target, heights or {}, first_height)
     count = receipt['pair']['cell_count']
@@ -120,7 +120,7 @@ def _wall_samples(root, spec):
         spans = zone_ranges(mesh)
         topology = mesh['faces/zoneTopology']
         walls = {z for z,t in zip(topology['name'].asstr()[0].split(';'), topology['zoneType'][:], strict=True) if t==3}
-    roles = {r:spec['bindings'][r]['zone'] for r,b in spec['boundaries'].items() if b['kind']=='wall'}
+    roles = {r:b['zone'] for r,b in spec['expanded_boundaries'].items() if b['kind']=='wall'}
     if not walls or set(roles.values()) != walls or len(roles) != len(walls):
         raise ValueError('wall binding mismatch')
     field = read_cff_face_field_merged(root/'final.dat.h5','SV_WALL_YPLUS')

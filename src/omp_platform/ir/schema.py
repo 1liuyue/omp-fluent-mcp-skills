@@ -66,6 +66,7 @@ Transition = Literal["steady_to_transient", "bc_expression_update", "mesh_interp
 
 
 class SourceSpec(FileRef):
+    cell_count: PositiveInt | None = None
     kind: Literal["cad", "mesh", "case", "case_data"]
     data_rel_path: Name | None = None
     data_sha256: Digest | None = None
@@ -309,7 +310,12 @@ class NativeSettingOp(StrictModel):
     value: bool | int | float | Name | list[bool | int | float | Name]
 
 
+from ..tx.spec_fields import Monitor, TransientMonitorSpec
+
+
 class ExecutionStage(StrictModel):
+    monitor: Monitor | None = None
+    transient_monitor: TransientMonitorSpec | None = None
     iterations: PositiveInt
     time_step_s: PositiveFloat | None = None
     steps: PositiveInt | None = None
@@ -363,6 +369,7 @@ class ResourceBudgetSpec(StrictModel):
     cores: PositiveInt
     memory_gb: PositiveFloat
     wall_time_s: PositiveFloat
+    min_free_disk_gb: PositiveFloat | None = None
 
 
 # Sub-schemas use the shared primitives above.

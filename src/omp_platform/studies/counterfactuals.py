@@ -12,7 +12,7 @@ from ..post.credibility import Survey, diagnose
 from ..store import RunStore
 from .study import checked, digest, load
 from .study_report import report
-from ..tx.simulation_spec import _Strict
+from ..tx.spec_fields import _Strict
 
 
 class Experiment(_Strict):
@@ -78,13 +78,13 @@ def plan(control, definition, options, other=None):
         contrasts = models['contrasts']
     else:
         contrasts = summary.get('contrasts', [])
-    mesh = spec.get('mesh', {})
-    limits = spec['resource_limits']
-    cost = 2 * limits['max_wall_seconds'] * limits['max_cores']
+    mesh = (spec.get('mesh_intent') or {}).get('recipe', {})
+    limits = spec['resources']
+    cost = 2 * limits['wall_time_s'] * limits['cores']
     remaining = cfg.max_core_seconds
     for action in priorities(obs, survey, cfg.max_jump_fraction):
         task = dict(action=action, status='review_required')
-        if action in ('extension','local_sizing') and spec['source']['kind']=='step':
+        if action in ('extension','local_sizing') and spec['source']['kind']=='cad':
             if action=='extension' and cfg.extension_m:
                 task.update(outlet=survey.outlet, translation_m=[v*cfg.extension_m for v in survey.normal],
                             upstream_m=[v+cfg.extension_m for v in survey.upstream_m], requires='independently_registered_extended_STEP')
@@ -124,17 +124,18 @@ def check_factor(cfg, specs, rows, meshes):
         raise ValueError('missing or different reloaded solver controls')
     signatures = []
     for spec, row in zip(specs,rows,strict=True):
-        if spec['source']['kind']!='step':
+        if spec['source']['kind']!='cad':
             raise ValueError('paired trials require registered STEP geometry')
-        mesh = spec['mesh']
+        mesh = spec['mesh_intent']['recipe']
         recipe = {k:v for k,v in mesh.items() if k not in ('selectors','remaining_attempts','refinements')}
-        signatures.append(digest([spec['physics'],spec['fluid'],spec['boundaries'],spec['regions'],spec['tolerances'],
-                                  spec['solution'],spec['operating_point'],spec['study_point']['objectives'],
+        signatures.append(digest([spec['physics'],spec['materials'],spec['expanded_boundaries'],spec['topology'],spec['acceptance'],
+                                  spec['execution'],spec['characteristic_length'],spec['sources'],spec['observations'],
+                                  spec['study_point']['objectives'],
                                   row['resources']['signature'],row['discretization'],recipe]))
     if signatures[0]!=signatures[1]:
         raise ValueError('confounded physics, numerics, objectives or mesh policy')
     a,b = specs
-    old,new = [s['mesh']['refinements'] for s in specs]
+    old,new = [s['mesh_intent']['recipe']['refinements'] for s in specs]
     if (a['source']['sha256']!=b['source']['sha256']) != extended:
         raise ValueError('source geometry does not match intended factor')
     if extended:
@@ -147,18 +148,18 @@ def check_factor(cfg, specs, rows, meshes):
         if len(actual)!=len(new) or any(r['nodes']<=0 or any(r[k]!=v for k,v in box.items())
                                        for r,box in zip(actual,new)):
             raise ValueError('unverified sizing controls')
-    tol = a['mesh']['tolerance']
-    for role,bc in a['boundaries'].items():
+    tol = a['mesh_intent']['recipe']['tolerance']
+    for role,bc in a['expanded_boundaries'].items():
         if bc['kind']=='wall':
             continue
-        x,y = [m['quality']['zones'][s['bindings'][role]['zone']] for m,s in zip(meshes,specs)]
+        x,y = [m['quality']['zones'][s['expanded_boundaries'][role]['zone']] for m,s in zip(meshes,specs)]
         delta = np.asarray(y['centroid_m'])-x['centroid_m']
         expected = normal*cfg.extension_m if role==outlet else np.zeros(3)
         if (not math.isclose(x['area_m2'],y['area_m2'],rel_tol=tol) or
                 math.dist(delta,expected)>tol*math.sqrt(x['area_m2']) or
                 math.dist(x['mean_normal'],y['mean_normal'])>tol):
             raise ValueError('unmatched port:'+role)
-    area = meshes[0]['quality']['zones'][a['bindings'][outlet]['zone']]['area_m2']
+    area = meshes[0]['quality']['zones'][a['expanded_boundaries'][outlet]['zone']]['area_m2']
     expected_volume = rows[0]['volume_m3']+area*cfg.extension_m
     if not math.isclose(expected_volume,rows[1]['volume_m3'],rel_tol=tol):
         raise ValueError('unexpected volume change')

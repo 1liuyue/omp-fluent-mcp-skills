@@ -12,13 +12,13 @@ from tests._demo_fixtures import prepare_synthetic_project
 
 
 def freeze(root, *, figures=False, transient=False):
-    from tests.test_convergence_policy import planar_isothermal
+    from tests._demo_fixtures import planar_isothermal
     project = prepare_synthetic_project(Path(root), '01-mixing-elbow')
     raw = planar_isothermal()
-    raw['figures'] = ['contour_2d'] if figures else []
+    raw['figures'] = [dict(macro='contour_2d')] if figures else []
     if transient:
-        raw['physics'].update(time_mode='transient', transient_formulation='second-order-implicit')
-        raw['solution']['stages'] = [dict(time_step_s=.1, num_time_steps=4, max_iter_per_step=5,
+        raw['physics']['flow']['time_mode'] = 'transient'
+        raw['execution']['stages'] = [dict(time_step_s=.1, steps=4, iterations=5,
                                           monitor=None, transient_monitor=dict(batch_time_steps=1,
                                           min_samples=8, min_window_s=.7))]
     (project / 'project.json').write_text(json.dumps(raw), encoding='utf-8')
@@ -33,15 +33,15 @@ def queue(store, preview='P'):
 def _transient_files(root, cfg, fluxes):
     from omp_platform.convergence.transient_metrics import scalar_metrics, stats_window
     from omp_platform.post.trn_parser import parse_transient_trn
-    count, dt = cfg['num_time_steps'], cfg['time_step_s']
+    count, dt = cfg['steps'], cfg['time_step_s']
     window = stats_window(cfg['transient_monitor'], dt)
     batches = []
     for i in range(1, count + 1):
         path = root / 'solve' / f'step-{i}.trn'
         path.write_text('  iter continuity x-velocity y-velocity time/iter\n'
-                        f" {i} 1e-5 1e-5 1e-5 0:00:01 {cfg['max_iter_per_step'] - 1}\n! {i} solution is converged\n"
+                        f" {i} 1e-5 1e-5 1e-5 0:00:01 {cfg['iterations'] - 1}\n! {i} solution is converged\n"
                         f'Flow time = {i * dt}s, time step = {i}\n')
-        observed = parse_transient_trn(path, max_iter_per_step=cfg['max_iter_per_step'])
+        observed = parse_transient_trn(path, max_iter_per_step=cfg['iterations'])
         metrics = scalar_metrics(fluxes, {})
         window.observe(time_s=i*dt, inner_converged=observed['all_steps_converged'], metrics=metrics)
         batches.append(dict(stage=0, batch=i, step_count=1, steps_parsed=observed['time_step_count'],
@@ -110,7 +110,7 @@ def final_files(store, *, converged=True, outlet=1., missing=False, inconsistent
                 dat.create_dataset(f'results/1/phase-1/cells/{field}/1', shape=(count,), dtype='f8', fillvalue=1.)
     fluxes = {'cold-inlet': dict(mass_flow_kg_s=1., pressure_pa=10.),
               'outlet': dict(mass_flow_kg_s=-outlet, pressure_pa=0.)}
-    stage = spec['solution']['stages'][0]
+    stage = spec['execution']['stages'][0]
     if stage.get('transient_monitor'):
         stages = [_transient_files(root, stage, fluxes)]
     else:

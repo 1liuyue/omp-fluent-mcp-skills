@@ -104,10 +104,10 @@ def handle_mesh_tool(
                     return dict(status="error", error_code=str(exc), persisted=False,
                                 next_step="Inspect run_status and the committed solution's wall evidence before using feedback.")
             spec = integrity.get("spec") or {}
-            if spec.get("mesh"):
+            if spec.get("mesh_intent"):
                 server._confine(store.run_dir.parent.parent, must_exist=True)
                 verify_live_project(store, integrity)
-                if args.get("profile") and args["profile"] != spec["mesh"]["profile"]:
+                if args.get("profile") and args["profile"] != spec["mesh_intent"]["recipe"]["profile"]:
                     return {"status": "error", "error_code": "mesh_profile_mismatch",
                             "next_step": "Omit profile to review the frozen mesh profile without changing it."}
             from omp_platform.post.assessment import assess_facts

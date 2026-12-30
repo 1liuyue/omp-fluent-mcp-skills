@@ -40,10 +40,10 @@ def _mesh_transaction(run, features, *, depth=.0001, backend="pyfluent-24.2.0", 
     anchor = store.verify_spec_snapshot_integrity()
     spec = anchor["spec"]
     source = run.parent.parent / spec["source"]["rel_path"]
-    method = spec["mesh"]["method"]
+    method = spec["mesh_intent"]["recipe"]["method"]
     plan = compile_transaction_plan(spec, {"build_mesh": True}, registered_source=str(source))
     cad = bind_step_features(features, spec)
-    plan = plan.bind_mesh(cad, sizing_advice(cad, spec["mesh"], plan.ops[0].params["kinds"]))
+    plan = plan.bind_mesh(cad, sizing_advice(cad, spec["mesh_intent"]["recipe"], plan.ops[0].params["kinds"]))
     op = plan.ops[0].to_dict()
     params = op["params"]
     host = dict(product_version="24.2.0", profile_sha256="f"*64, build_id="fixture", pyfluent_version="test")
@@ -92,7 +92,7 @@ def _mesh_transaction(run, features, *, depth=.0001, backend="pyfluent-24.2.0", 
     if method == GMSH:
         receipt.update(before_conversion=dict(quality, cell_types=[2, 6], cell_count=200),
                        generator=dict(prisms=prisms, tets=160, pyramids=0,
-                                      refinements=[dict(b, nodes=nodes) for b in spec["mesh"]["refinements"]],
+                                      refinements=[dict(b, nodes=nodes) for b in spec["mesh_intent"]["recipe"]["refinements"]],
                                       layer_offsets_m=[.0001, .00022, .000364, .0005368]))
     if missing == "cff_diagnostics":
         del quality[missing]
@@ -132,7 +132,7 @@ class TestMeshRouteReview(TestCase):
         item = register_input_file(self.project, step, category="geometry")
         self.spec = source_case({k: item[k] for k in ("rel_path", "sha256")})
         (self.project / "project.json").write_text(json.dumps(self.spec))
-        self.data = _features(step, self.spec["mesh"])
+        self.data = _features(step, self.spec["mesh_intent"]["recipe"])
         self.ball = [dict(center_m=[.5, 0., 0.], radius_m=.05, size_m=.005)]
         self.balls = self.reference("balls.json", self.ball)
         self.path = self.reference("features.json", self.data)
@@ -144,7 +144,7 @@ class TestMeshRouteReview(TestCase):
         return self.project / item["rel_path"]
 
     def freeze(self, name="base", **changes):
-        derivation = dict(mesh=dict(self.spec["mesh"], **changes)) if changes else None
+        derivation = dict(mesh=dict(self.spec["mesh_intent"]["recipe"], **changes)) if changes else None
         return Path(init_project_run(self.project, run_id=name, decision="fixture", mesh_derivation=derivation)["run_dir"])
 
     def test_no_environment_probe_or_mutation_and_no_assumed_success(self):

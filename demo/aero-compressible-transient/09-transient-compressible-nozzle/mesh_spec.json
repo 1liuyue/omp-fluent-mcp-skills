@@ -1,7 +1,7 @@
 {
-  "schema_version": 2,
+  "schema_version": 4,
   "project_slug": "pyfluent-09-transient-nozzle-mesh",
-  "title": "三维喷管 Watertight 建网",
+  "title": "稳态喷管建场与正弦背压传播",
   "source": {
     "kind": "cad",
     "rel_path": "inputs/geometry/nozzle.dsco",
@@ -9,170 +9,173 @@
     "dimension": 3,
     "coord_unit": "m"
   },
-  "mesh": {
-    "method": "fluent-watertight-polyhexcore",
-    "profile": "internal-steady-rans",
-    "workflow_type": "Watertight Geometry",
-    "max_cells": 800000,
-    "workflow_tasks": [
-      {
-        "task": "Import Geometry",
-        "args": {
-          "FileName": "$SOURCE_PATH"
-        }
-      },
-      {
-        "task": "Add Local Sizing"
-      },
-      {
-        "task": "Generate the Surface Mesh",
-        "args": {
-          "CFDSurfaceMeshControls": {
-            "MaxSize": 30,
-            "MinSize": 2,
-            "SizeFunctions": "Curvature"
-          }
-        }
-      },
-      {
-        "task": "Describe Geometry",
-        "args": {
-          "SetupType": "The geometry consists of only fluid regions with no voids",
-          "WallToInternal": "No",
-          "InvokeShareTopology": "No",
-          "Multizone": "No"
-        }
-      },
-      {
-        "task": "Update Boundaries",
-        "args": {
-          "BoundaryLabelList": [
-            "inlet"
-          ],
-          "BoundaryLabelTypeList": [
-            "pressure-inlet"
-          ],
-          "OldBoundaryLabelList": [
-            "inlet"
-          ],
-          "OldBoundaryLabelTypeList": [
-            "velocity-inlet"
-          ]
-        }
-      },
-      {
-        "task": "Update Regions"
-      },
-      {
-        "task": "Add Boundary Layers",
-        "add_child": true,
-        "child_name": "smooth-transition_1",
-        "child_args": {
-          "BLControlName": "smooth-transition_1",
-          "NumberOfLayers": 8,
-          "TransitionRatio": 0.35
-        }
-      },
-      {
-        "task": "Generate the Volume Mesh",
-        "args": {
-          "VolumeFill": "poly-hexcore",
-          "VolumeFillControls": {
-            "BufferLayers": 1,
-            "HexMaxCellLength": 20,
-            "HexMinCellLength": 5,
-            "PeelLayers": 0
-          },
-          "VolumeMeshPreferences": {
-            "Avoid1_8Transition": "yes",
-            "MergeBodyLabels": "yes",
-            "ShowVolumeMeshPreferences": true
-          }
-        },
-        "use_update_dict": true
-      }
-    ]
-  },
-  "physics": {
-    "time_mode": "steady",
-    "solver": "density-based-implicit",
-    "turbulence": "sst-k-omega",
-    "energy": true,
-    "compressible": true,
-    "operating_pressure_pa": 0.0
-  },
   "materials": {
     "air": {
-      "name": "air",
-      "density_law": "ideal-gas",
-      "molecular_weight_kg_kmol": 28.966,
-      "viscosity_pa_s": 1.7894e-05,
-      "specific_heat_j_kg_k": 1006.43,
-      "thermal_conductivity_w_m_k": 0.0242
+      "kind": "fluid",
+      "properties": {
+        "viscosity_pa_s": {
+          "kind": "constant",
+          "value": 1.7894e-05
+        },
+        "specific_heat_j_kg_k": {
+          "kind": "constant",
+          "value": 1006.43
+        },
+        "thermal_conductivity_w_m_k": {
+          "kind": "constant",
+          "value": 0.0242
+        },
+        "density": {
+          "kind": "ideal-gas",
+          "molecular_weight_kg_kmol": 28.966
+        }
+      }
     }
   },
-  "regions": {
-    "solid": "air"
+  "topology": {
+    "regions": {
+      "solid": {
+        "zone": "solid",
+        "kind": "fluid",
+        "material": "air"
+      }
+    }
+  },
+  "physics": {
+    "flow": {
+      "solver": "pressure-based",
+      "time_mode": "transient",
+      "compressible": true,
+      "operating_pressure_pa": 0.0
+    },
+    "thermal": {
+      "enabled": true,
+      "viscous_heating": true
+    },
+    "turbulence": "sst-k-omega"
   },
   "boundaries": {
     "inlet": {
       "kind": "pressure-inlet",
       "zone": "inlet",
-      "total_pressure": {
-        "value": 91192.5,
-        "unit": "Pa",
-        "confirmed": true,
-        "origin": "PyFluent"
-      },
-      "supersonic_initial_gauge_pressure": {
-        "value": 74666.3925,
-        "unit": "Pa",
-        "confirmed": true,
-        "origin": "PyFluent"
-      },
-      "temperature_k": 300.0,
-      "turbulence_intensity": 0.015,
-      "viscosity_ratio": 10.0
+      "values": {
+        "supersonic_initial_gauge_pressure": 74666.3925,
+        "temperature_k": 300.0,
+        "turbulence_intensity": 0.015,
+        "viscosity_ratio": 10.0,
+        "total_pressure_pa": 91192.5
+      }
     },
     "outlet": {
       "kind": "pressure-outlet",
       "zone": "outlet",
-      "gauge_pressure": {
-        "value": 74666.3925,
-        "unit": "Pa",
-        "confirmed": true,
-        "origin": "PyFluent"
-      },
-      "temperature_k": 300.0,
-      "turbulence_intensity": 0.015,
-      "viscosity_ratio": 10.0
+      "values": {
+        "temperature_k": 300.0,
+        "turbulence_intensity": 0.015,
+        "viscosity_ratio": 10.0,
+        "gauge_pressure_pa": {
+          "kind": "sinusoidal",
+          "offset": 74676.525,
+          "amplitude": 12159.0,
+          "frequency_hz": 350.1408748021698
+        }
+      }
     },
     "wall": {
       "kind": "wall",
       "zone": "walls",
-      "heat_flux_w_m2": 0.0
+      "values": {
+        "heat_flux_w_m2": 0.0
+      }
     },
     "symmetry": {
       "kind": "symmetry",
       "zone": "symmetry"
+    },
+    "throat_wall": {
+      "kind": "wall",
+      "zone": "solid:1",
+      "values": {
+        "heat_flux_w_m2": 0.0
+      }
+    }
+  },
+  "named_expressions": {
+    "steadybackpressure": {
+      "expression": "74666.3925 [Pa]",
+      "unit": "Pa"
+    }
+  },
+  "observations": {
+    "throat_p": {
+      "target": {
+        "kind": "plane",
+        "origin_m": [
+          0.15,
+          0,
+          0
+        ],
+        "normal": [
+          1,
+          0,
+          0
+        ]
+      },
+      "field": {
+        "kind": "standard",
+        "name": "pressure"
+      },
+      "reduction": "area-average",
+      "temporal": "time-series"
+    },
+    "outlet_p": {
+      "target": {
+        "kind": "boundary",
+        "role": "outlet"
+      },
+      "field": {
+        "kind": "standard",
+        "name": "pressure"
+      },
+      "reduction": "area-average",
+      "temporal": "time-series"
+    },
+    "outlet_mdot": {
+      "target": {
+        "kind": "boundary",
+        "role": "outlet"
+      },
+      "field": {
+        "kind": "standard",
+        "name": "mass_flow_kg_s"
+      },
+      "reduction": "flux",
+      "temporal": "time-series"
+    }
+  },
+  "acceptance": {
+    "relative_tolerances": {
+      "mass": 0.005,
+      "mass-storage": 0.005
+    },
+    "conservation_tolerances": {
+      "energy": 10.0,
+      "energy-storage": 10.0
     }
   },
   "characteristic_length": {
     "value": 0.2,
-    "unit": "m",
-    "confirmed": true,
-    "origin": "PyFluent"
-  },
-  "acceptance": {
-    "mass_balance_rel_tol": 0.005,
-    "energy_balance_abs_tol_w": 10.0
+    "unit": "m"
   },
   "resources": {
-    "max_cores": 4,
-    "max_ram_gb": 16.0,
-    "max_wall_seconds": 7200,
-    "min_free_disk_gb": 8.0
+    "cores": 2,
+    "memory_gb": 16.0,
+    "wall_time_s": 10800
   },
   "confirmed": true,
-  "origin": "PyFluent transient_compressible_nozzle_workflow.py, fixed mesh, SST and 300 K reference conditions"
+  "origin": "Offline CAD mesh intent. The solver graph is bound separately to the generated input.",
+  "mesh_intent": {
+    "backend": "fluent-watertight",
+    "domain_extraction": "direct_fluid"
+  }
 }
