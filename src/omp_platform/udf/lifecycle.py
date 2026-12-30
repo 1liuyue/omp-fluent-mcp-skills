@@ -148,8 +148,13 @@ def _compile(unit, exe, root, platform):
              *(["access.obj", str(library)] if extra else [])],
         ]
     else:
+        # Entry names have passed the source and expanded C identifier checks.
+        exports = " ".join(f"{name};" for name, _ in unit.entries)
+        script = f"{{ global: {exports} local: *; }};\n".encode("ascii")
+        (root / "exports.map").write_bytes(script)
+        extra["exports.map"] = sha256(script).hexdigest()
         commands = [[str(exe), "-nostdlib", "-shared", "-fPIC", "-Wl,-z,defs",
-                     "-x", "cpp-output", "unit.i", "-o", target.name]]
+                     "-Wl,--version-script=exports.map", "-x", "cpp-output", "unit.i", "-o", target.name]]
 
     def fingerprint():
         parts = [(sha256_file(Path(tool)), flags) for tool, *flags in commands]

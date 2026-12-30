@@ -68,7 +68,7 @@ def validate_build_path(path):
 
 def _limits():
     import resource
-    for kind, size in ((resource.RLIMIT_CPU, 20), (resource.RLIMIT_AS, 1024**3),
+    for kind, size in ((resource.RLIMIT_CPU, 20), (resource.RLIMIT_AS, 2 * 1024**3),
                        (resource.RLIMIT_FSIZE, 64 * 1024**2), (resource.RLIMIT_NOFILE, 128)):
         resource.setrlimit(kind, (size, size))
 

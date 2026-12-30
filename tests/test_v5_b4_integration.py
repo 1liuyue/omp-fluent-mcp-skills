@@ -9,6 +9,7 @@ import subprocess
 import sys
 from tempfile import TemporaryDirectory
 import unittest
+from unittest.mock import patch
 
 import h5py
 import numpy as np
@@ -216,17 +217,37 @@ class Integration(unittest.TestCase):
         self.call("render", bad, "--out", self.root/"bad", code=1)
         self.assertFalse((self.root/"bad/figure").exists())
 
-    def test_spatial_render_and_protected_paths(self):
+    def spatial_spec(self):
         ref = dict(run_id="r", field_id="p", observation_id="cut", unit="Pa")
         field = dict(unit="Pa", values=[1., 2., 3.], points_m=[[0., 0.], [1., 0.], [0., 1.]], faces=[[0, 1, 2]])
         doc = dict(layout=dict(width_pt=240, height_pt=180, dpi=144),
                    panels=[dict(panel_id="map", slot=dict(row=0, col=0), renderer_id="contour_2d", sources=[ref])],
                    fields=dict(r=dict(cut=dict(p=field))))
-        path = self.save("spatial.json", doc)
-        result = self.call("render", path, "--out", self.root, "--backend", "pyvista")
+        return self.save("spatial.json", doc)
+
+    def test_spatial_render_and_protected_paths(self):
+        from omp_platform.viz.execute import pyvista_offscreen_available
+
+        path = self.spatial_spec()
+        result = self.call("render", path, "--out", self.root)
         self.assertEqual(result["qc"]["verdict"], MECHANICAL_MAX_VERDICT)
-        self.call("render", path, "--out", self.root/"inputs", code=1)
+        rejected = self.call("render", path, "--out", self.root/"inputs", code=1)
+        self.assertEqual(rejected["error_code"], "protected_output")
         self.assertFalse((self.root/"inputs").exists())
+        args = ("render", path, "--out", self.root/"vtk", "--backend", "pyvista")
+        if pyvista_offscreen_available():
+            self.assertEqual(self.call(*args)["qc"]["verdict"], MECHANICAL_MAX_VERDICT)
+        else:
+            self.assertEqual(self.call(*args, code=1)["error_code"], "PYVISTA_OPENGL_UNAVAILABLE")
+
+    def test_spatial_render_without_opengl(self):
+        path = self.spatial_spec()
+        with patch("omp_platform.viz.execute.pyvista_offscreen_available", return_value=False):
+            failed = self.call("render", path, "--out", self.root, "--backend", "pyvista", code=1)
+            self.assertEqual(failed["error_code"], "PYVISTA_OPENGL_UNAVAILABLE")
+            self.assertFalse((self.root/"figure").exists())
+            result = self.call("render", path, "--out", self.root)
+            self.assertEqual(result["qc"]["verdict"], MECHANICAL_MAX_VERDICT)
 
     def test_execution_isolation(self):
         checker = Path(__file__).resolve().parents[1]/"scripts/check_architecture.py"

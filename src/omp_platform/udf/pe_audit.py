@@ -201,12 +201,16 @@ def _elf(raw, allowed):
             pos += step
     imports, exports = [], []
     for i in range(1, len(symbols) // 24):
-        name, info, _, section, _, _ = struct.unpack_from("<IBBHQQ", symbols, i * 24)
-        _require(info & 15 != 10, "UDF_CONSTRUCTOR_DENIED")
-        symbol = string(strings, name)
+        name, info, other, section, _, _ = struct.unpack_from("<IBBHQQ", symbols, i * 24)
+        binding, kind = info >> 4, info & 15
+        _require(kind != 10, "UDF_CONSTRUCTOR_DENIED")
         if section:
-            exports.append(symbol)
+            # Only visible global/weak definitions are exports. Section symbols
+            # and local definitions can have an empty name in the string table.
+            if binding in (1, 2) and kind != 3 and (other & 3) in (0, 3):
+                exports.append(string(strings, name))
             continue
+        symbol = string(strings, name)
         index = struct.unpack_from("<H", indices, i * 2)[0] & 0x7FFF if indices else 1
         if index > 1:
             provider, abi = versions[index]

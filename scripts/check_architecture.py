@@ -217,11 +217,17 @@ def _check_import_boundaries(violations: list[dict[str, str]]) -> None:
         path = ROOT / rel
         if path.exists() or path.is_symlink():
             reject(path, "retired module restored")
-    for path in sorted((ROOT / "demo").rglob("legacy_spec.json")):
-        reject(path, "retired demo specification restored")
+    demo_sources = []
+    for base, dirs, files in (ROOT / "demo").walk():
+        if ".runs" in dirs:
+            dirs.remove(".runs")
+        if "legacy_spec.json" in files:
+            reject(base / "legacy_spec.json", "retired demo specification restored")
+        demo_sources.extend(base / name for name in files if name.endswith(".py"))
 
     for folder in ("src", "scripts", "demo"):
-        for path in sorted((ROOT / folder).rglob("*.py")):
+        sources = demo_sources if folder == "demo" else (ROOT / folder).rglob("*.py")
+        for path in sorted(sources):
             package = path.relative_to(ROOT / folder).parts[:-1]
             tree = ast.parse(path.read_text(encoding="utf-8-sig"), filename=str(path))
             for node in ast.walk(tree):

@@ -16,7 +16,7 @@ import json
 import math
 import re
 import sqlite3
-from contextlib import contextmanager
+from contextlib import closing, contextmanager
 from pathlib import Path
 from typing import Any, Iterator
 
@@ -86,14 +86,36 @@ class RunStore(_GrantsMixin, _TransactionsMixin, _UsageMixin, _ProjectionsMixin)
         self._check_ledger_path()
         if not self.db_path.is_file():
             raise RunStoreError(f"RunStore database not initialized: {self.db_path}")
-        conn = sqlite3.connect(self.db_path.as_uri() + "?mode=ro", uri=True, isolation_level=None)
+        uri = self.db_path.as_uri() + "?mode=ro"
+
+        def open_snapshot(source: str) -> sqlite3.Connection:
+            conn = sqlite3.connect(source, uri=True, isolation_level=None)
+            try:
+                conn.row_factory = sqlite3.Row
+                conn.execute("BEGIN")
+                conn.execute("SELECT run_id FROM run_meta WHERE id=1").fetchone()
+                return conn
+            except BaseException:
+                conn.close()
+                raise
+
         try:
-            conn.row_factory = sqlite3.Row
-            conn.execute("BEGIN")
-            conn.execute("SELECT run_id FROM run_meta WHERE id=1").fetchone()
+            conn = open_snapshot(uri)
+        except sqlite3.OperationalError:
+            # SQLite may need to create shared memory even for a read-only WAL
+            # connection. An immutable reader cannot replay outstanding changes.
+            for suffix in ("-wal", "-journal"):
+                sidecar = self.db_path.with_name(self.db_path.name + suffix)
+                try:
+                    size = sidecar.lstat().st_size
+                except FileNotFoundError:
+                    continue
+                if size or _is_reparse_or_symlink(sidecar):
+                    raise
+            self._check_ledger_path()
+            conn = open_snapshot(uri + "&immutable=1")
+        with closing(conn):
             yield self._read_view(conn)
-        finally:
-            conn.close()
 
     def _read_view(self, conn):
         view = RunStore(self.run_dir)

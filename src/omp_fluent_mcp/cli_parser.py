@@ -39,7 +39,7 @@ def build_parser() -> argparse.ArgumentParser:
     render = sub.add_parser("render", help="Compile, render and audit a VizSpec with embedded fields")
     render.add_argument("vizspec", type=Path)
     render.add_argument("--out", type=Path, required=True)
-    render.add_argument("--backend", choices=("pyvista", "paraview"), default="pyvista")
+    render.add_argument("--backend", choices=("pyvista", "paraview"))
     mesh = sub.add_parser("mesh", help="Compile MeshIntent and mesh loops or shells")
     mesh.add_argument("spec_json", type=Path)
     mesh.add_argument("--out", type=Path)

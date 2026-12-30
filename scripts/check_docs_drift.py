@@ -42,7 +42,10 @@ def _active_doc_files() -> list[Path]:
         p = ROOT / rel
         if p.is_file():
             files.append(p)
-    files.extend(sorted((ROOT / "demo").rglob("*.md")))
+    for base, dirs, names in (ROOT / "demo").walk():
+        if ".runs" in dirs:
+            dirs.remove(".runs")
+        files.extend(base / name for name in sorted(names) if name.endswith(".md"))
     for directory in ("docs", "skills", ".omp/skills", ".omp/agents"):
         base = ROOT / directory
         if not base.is_dir():

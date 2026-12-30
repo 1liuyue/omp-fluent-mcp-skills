@@ -13,12 +13,19 @@ jobs:
       - uses: actions/setup-python@v6
         with:
           python-version: "3.12"
-      - name: Install project with core, figures, and dev dependencies
-        run: python -m pip install ".[figures,dev]"
+      - name: Install Gmsh and headless rendering libraries
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends libglu1-mesa libgl1 libxrender1 \
+            libxcursor1 libxft2 libxinerama1 libegl1 libosmesa6 xvfb xauth
+      - name: Install Suite A dependencies
+        run: python -m pip install ".[figures,meshing,udf,dev]"
       - name: Check whitespace and conflict markers
         run: git diff --check
       - name: Run Suite A release verification gate
-        run: python scripts/verify_release_gates.py --suite A
+        env:
+          PYVISTA_OFF_SCREEN: "true"
+        run: xvfb-run -a python scripts/verify_release_gates.py --suite A
 
   static-windows:
     runs-on: windows-latest
@@ -27,7 +34,23 @@ jobs:
       - uses: actions/setup-python@v6
         with:
           python-version: "3.12"
-      - name: Install project with core, figures, and dev dependencies (Windows)
-        run: python -m pip install ".[figures,dev]"
+      - name: Install Suite A dependencies
+        run: python -m pip install ".[figures,meshing,udf,dev]"
+      - name: Locate clang-cl and lld-link
+        shell: pwsh
+        run: |
+          $clang = Get-Command clang-cl.exe -ErrorAction SilentlyContinue
+          if ($clang) { $llvm = Split-Path -Parent $clang.Source }
+          if (!$clang -or !(Test-Path "$llvm\lld-link.exe")) {
+            $llvm = "$env:ProgramFiles\LLVM\bin"
+            if (!(Test-Path "$llvm\clang-cl.exe") -or !(Test-Path "$llvm\lld-link.exe")) {
+              choco install llvm -y --no-progress
+              if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+            }
+          }
+          & "$llvm\clang-cl.exe" --version
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          & "$llvm\lld-link.exe" --version
+          $llvm >> $env:GITHUB_PATH
       - name: Run Suite A release verification gate (Windows)
         run: python scripts/verify_release_gates.py --suite A

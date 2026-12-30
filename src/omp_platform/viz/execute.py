@@ -1,15 +1,19 @@
 """Execute a frozen plan into a new portable, independently auditable directory."""
 from __future__ import annotations
 
+from functools import cache
 import json
 import math
+import os
 from pathlib import Path
+import subprocess
+import sys
 from tempfile import TemporaryDirectory
 
 import numpy as np
 from PIL import Image
 
-from ..security import resolve_confined_path
+from ..security import build_minimal_env, resolve_confined_path
 from ..store import sha256_file
 from ..verdicts import MECHANICAL_MAX_VERDICT
 from .audit import (audit_figure_manifest, check_colorbar_ticks, check_image_content,
@@ -122,8 +126,34 @@ def _spatial(ax, panel, data, mapper, spatial3d):
         ax.set(xlim=(x[i]-span, x[i]+span), ylim=(y[i]-span, y[i]+span))
 
 
+@cache
+def pyvista_offscreen_available() -> bool:
+    """Exercise the native OpenGL driver outside the caller's process."""
+    probe = """
+import pyvista as pv
+plotter = pv.Plotter(off_screen=True, window_size=(16, 16))
+try:
+    plotter.add_mesh(pv.Plane(), lighting=False)
+    pixels = plotter.screenshot()
+    if pixels is None or pixels.shape[:2] != (16, 16):
+        raise RuntimeError("Invalid screenshot")
+finally:
+    plotter.close()
+"""
+    display = {key: os.environ[key] for key in ("DISPLAY", "XAUTHORITY") if key in os.environ}
+    try:
+        result = subprocess.run([sys.executable, "-I", "-c", probe], env=build_minimal_env(extra=display),
+                                stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                                stderr=subprocess.DEVNULL, timeout=15)
+    except (OSError, subprocess.TimeoutExpired):
+        return False
+    return result.returncode == 0
+
+
 def _surface_image(ax, data, mapper, panel, backend, size, dpi):
     """Render point colors from the frozen S7 scale. The layout owns all annotations."""
+    if backend == "pyvista" and not pyvista_offscreen_available():
+        raise ValueError("PYVISTA_OPENGL_UNAVAILABLE")
     import pyvista as pv
 
     q = np.asarray(data.points_m, dtype=float)
