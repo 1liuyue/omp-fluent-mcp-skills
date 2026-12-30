@@ -228,7 +228,9 @@ class OfflineIntake(unittest.TestCase):
         self.assertEqual(self.compose()["error_code"], "draft_integrity_error")
         self.assertEqual(saved.read_bytes(), b"{}")
 
-    def test_udf_placeholder(self):
+    def test_udf_ast_audit(self):
+        from omp_platform.verdicts import MECHANICAL_MAX_VERDICT
+
         for ext in (".c", ".h", ".dll", ".so", ".dylib"):
             path = self.root / ("probe" + ext)
             path.write_bytes(b"/* sample */")
@@ -236,9 +238,10 @@ class OfflineIntake(unittest.TestCase):
             if ext in (".c", ".h"):
                 self.assertEqual(result["status"], "ok")
                 self.assertEqual(result["source_sha256"], sha256(path.read_bytes()).hexdigest())
-                self.assertEqual(result["audit_stage"], "contract_placeholder_pending_d2")
-                self.assertIs(result["ast_sandbox_ready"], False)
-                self.assertEqual(result["verdict"], Verdict.UNKNOWN.value)
+                self.assertEqual(result["audit_stage"], "ast_sandbox_v1")
+                self.assertIs(result["ast_sandbox_ready"], True)
+                self.assertEqual(result["verdict"], MECHANICAL_MAX_VERDICT.value)
+                self.assertEqual(result["violations"], [])
             else:
                 self.assertEqual(result["error_code"], "binary_udf_forbidden")
                 self.assertEqual(result["status"], "error")

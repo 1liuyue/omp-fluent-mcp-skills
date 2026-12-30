@@ -27,6 +27,7 @@ Repository = "https://github.com/1liuyue/omp-fluent-mcp-skills"
 Issues = "https://github.com/1liuyue/omp-fluent-mcp-skills/issues"
 
 [project.optional-dependencies]
+udf = ["tree-sitter>=0.24", "tree-sitter-c>=0.24", "pefile>=2024.8"]
 meshing = ["gmsh>=4.12,<6"]
 fluent = [
   "ansys-fluent-core>=0.43,<1.0",
@@ -47,6 +48,9 @@ dev = [
   "pytest>=8.0",
 ]
 all = [
+  "tree-sitter>=0.24",
+  "tree-sitter-c>=0.24",
+  "pefile>=2024.8",
   "gmsh>=4.12,<6",
   "ansys-fluent-core>=0.43,<1.0",
   "matplotlib>=3.8",

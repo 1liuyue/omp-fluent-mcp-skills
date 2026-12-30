@@ -38,8 +38,12 @@ def handle_mesh_tool(
             return dict(status="error", error_code="invalid_udf_source")
         if source.suffix.lower() not in {".c", ".h"}:
             return dict(status="error", error_code="binary_udf_forbidden")
-        return dict(status="ok", source_sha256=sha256_file(source), verdict=Verdict.UNKNOWN.value,
-                    audit_stage="contract_placeholder_pending_d2", ast_sandbox_ready=False)
+        from omp_platform.udf.ast_sandbox import audit_source
+
+        audit = audit_source(source)
+        return dict(status="ok", source_sha256=audit.source_sha256, verdict=audit.verdict.value,
+                    audit_stage="ast_sandbox_v1", violations=list(audit.violations),
+                    ast_sandbox_ready="UDF_AST_UNAVAILABLE" not in audit.violations)
 
     if name == "geometry_audit":
         safe_step = server._confine(args["step_path"], must_exist=True)
