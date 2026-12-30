@@ -11,6 +11,7 @@ from tempfile import TemporaryDirectory
 from threading import Event
 import time
 import unittest
+from unittest.mock import patch
 
 from omp_platform.ir import CaseGraphSpec
 from omp_platform.spec_identity import canonical_digest
@@ -250,14 +251,18 @@ class Probes(unittest.TestCase):
     def test_22_stale_owner_cannot_overwrite(self):
         cache = QualificationCache(self.root, HOST)
         k = key(request())
-        stale = cache.acquire(k, .03)
-        self.assertIsNone(cache.acquire(k, 1.))
-        time.sleep(.05)
-        newer = cache.acquire(k, 1.)
-        self.assertGreater(newer.fencing_token, stale.fencing_token)
-        cache.release(stale)
-        self.assertIsNone(cache.acquire(k, 1.))
-        cache.release(newer)
+        clock = [1_000_000.0]
+        with patch("pyfluent_mcp_compat.fluent242.micro_qualify.time.time", side_effect=lambda: clock[0]):
+            stale = cache.acquire(k, 1.0)
+            clock[0] += 0.5
+            self.assertIsNone(cache.acquire(k, 1.0))
+            clock[0] += 1.0
+            newer = cache.acquire(k, 1.0)
+            self.assertIsNotNone(newer)
+            self.assertGreater(newer.fencing_token, stale.fencing_token)
+            cache.release(stale)
+            self.assertIsNone(cache.acquire(k, 1.0))
+            cache.release(newer)
         current = self.probe().receipt
         identity = {k: v for k, v in current.items() if k not in
                     ("qual_id", "status", "cache_key", "verified_utc", "steps", "simulated")}

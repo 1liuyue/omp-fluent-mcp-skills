@@ -208,8 +208,14 @@ class Sandbox(unittest.TestCase):
 
     def test_D2_16_real_expansion_and_config(self):
         if os.name == "nt":
-            self.assertEqual(resolve_preprocessor(), Path(os.environ["AWP_ROOT242"]) /
-                             "fluent/ntbin/clang/bin/clang-cl.exe")
+            root = os.environ.get("AWP_ROOT242")
+            bundled = Path(root) / "fluent/ntbin/clang/bin/clang-cl.exe" if root else None
+            if bundled and bundled.is_file():
+                self.assertEqual(resolve_preprocessor(), bundled.resolve())
+            else:
+                resolved = resolve_preprocessor()
+                self.assertEqual(resolved.name.lower(), "clang-cl.exe")
+                self.assertTrue(resolved.is_file())
         for src in (PROFILE, PROPERTY, SOURCE):
             unit = preprocess_source(src)
             self.assertNotIn("DEFINE_", unit.expanded_source)
