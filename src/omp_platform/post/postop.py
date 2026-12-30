@@ -16,7 +16,7 @@ import h5py
 import numpy as np
 
 from ..ir.observations import ObservationSpec, RoleTarget
-from ..verdicts import Verdict
+from omp_platform.verdicts import MECHANICAL_MAX_VERDICT, Verdict
 from .cff_pair import _field_block, _scalar, cell_shards
 from .cff_transfer import require_self_contained
 from .connectivity import (_gather_points, _spans, connectivity, face_area_blocks,
@@ -133,12 +133,12 @@ def cross_check_observations(offline_results, online_results, *, rel_tol=1e-5, a
             continue
         passed = all(d <= a or (rel is not None and rel <= r) for d, rel in errors)
         relative = [rel if rel is not None and math.isfinite(rel) else None for _, rel in errors]
-        items[name] = dict(verdict=Verdict.PASS if passed else Verdict.FAIL, passed=passed,
+        items[name] = dict(verdict=MECHANICAL_MAX_VERDICT if passed else Verdict.FAIL, passed=passed,
                            abs_error=max(d for d, _ in errors),
                            rel_error=None if None in relative else max(relative))
     verdicts = {i["verdict"] for i in items.values()}
     overall = (Verdict.FAIL if Verdict.FAIL in verdicts else
-               Verdict.PASS if verdicts == {Verdict.PASS} else Verdict.UNKNOWN)
+               MECHANICAL_MAX_VERDICT if verdicts == {MECHANICAL_MAX_VERDICT} else Verdict.UNKNOWN)
     return dict(overall_verdict=overall, items=items, missing=missing)
 
 

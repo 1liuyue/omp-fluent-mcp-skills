@@ -11,7 +11,7 @@ import numpy as np
 
 from omp_platform.ir import ObservationSpec
 from omp_platform.post.postop import PostOp, cross_check_observations, temporal_observation
-from omp_platform.verdicts import Verdict
+from omp_platform.verdicts import MECHANICAL_MAX_VERDICT, Verdict
 from pyfluent_mcp_compat.backends.fake_fluent import FakeFluentBackend
 from pyfluent_mcp_compat.server import OmpMcpServer
 from tests.test_v5_ir_v4 import graph
@@ -266,11 +266,11 @@ class CffObservations(unittest.TestCase):
         self.assertTrue(out["simulated"])
         self.assertEqual(out["source"]["temporal_samples"], "reload_receipt")
         self.assertEqual(out["observations"]["tone"]["dominant_frequency_hz"], 1.)
-        self.assertEqual(out["cross_check"]["items"]["tone"]["verdict"], Verdict.PASS)
-        self.assertEqual(out["cross_check"]["items"]["p"]["verdict"], Verdict.PASS)
+        self.assertEqual(out["cross_check"]["items"]["tone"]["verdict"], MECHANICAL_MAX_VERDICT)
+        self.assertEqual(out["cross_check"]["items"]["p"]["verdict"], MECHANICAL_MAX_VERDICT)
         self.assertEqual(out["cross_check"]["overall_verdict"], Verdict.FAIL)
         self.assertEqual(call(run_dir=str(run), observation_names=["p"], cross_check=True)
-                         ["cross_check"]["overall_verdict"], Verdict.PASS)
+                         ["cross_check"]["overall_verdict"], MECHANICAL_MAX_VERDICT)
         (run/"solve/final/reload-receipt.json").write_text("{}")
         self.assertEqual(call(run_dir=str(run))["status"], "error")
 
@@ -333,7 +333,7 @@ class TimeAndReports(unittest.TestCase):
 
     def test_tolerances_and_unknown(self):
         out = cross_check_observations(dict(p=101.), dict(p=100.), tolerances={"p": .011})
-        self.assertEqual(out["overall_verdict"], Verdict.PASS)
+        self.assertEqual(out["overall_verdict"], MECHANICAL_MAX_VERDICT)
         self.assertEqual(out["items"]["p"]["rel_error"], .01)
         self.assertEqual(out["items"]["p"]["abs_error"], 1.)
         out = cross_check_observations(dict(p=math.nan), dict(p=100., q=0.))

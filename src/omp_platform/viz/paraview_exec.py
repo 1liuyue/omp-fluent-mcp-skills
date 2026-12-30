@@ -40,6 +40,7 @@ class PVBatch(Frozen):
     width_pt: Positive = 288
     height_pt: Positive = 216
     dpi: StrictInt = 600
+    direct_rgb: bool = False
 
     @model_validator(mode="after")
     def validate_arguments(self):

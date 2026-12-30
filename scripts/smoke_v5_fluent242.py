@@ -17,7 +17,7 @@ from pyfluent_mcp_compat.license_probe import check_license
 from pyfluent_mcp_compat.profile import generate_host_profile_bundle
 
 
-def make_mesh(path):
+def make_mesh(path, size_m=.55):
     import gmsh
     from omp_platform.meshing.gmsh_volume import volume_block, write_fluent
 
@@ -32,7 +32,7 @@ def make_mesh(path):
         for _, tag in model.getEntities(2):
             x = model.occ.getCenterOfMass(2, tag)[0]
             sides["inlet" if x == 0 else "outlet" if x == 2 else "walls"].append(tag)
-        model.mesh.setSize(model.getEntities(0), .55)
+        model.mesh.setSize(model.getEntities(0), size_m)
         model.mesh.generate(3)
         tags, coords, _ = model.mesh.getNodes()
         xyz, types, faces = volume_block(model, dict(zip(tags, coords.reshape(-1, 3), strict=True)),
@@ -44,14 +44,8 @@ def make_mesh(path):
         gmsh.finalize()
 
 
-def freeze(root, name, mesh, ops):
-    from omp_platform.project.manager import register_input_file
-
-    project = root / name
-    entry = register_input_file(project, mesh)
-    store = RunStore(project / "runs" / name)
-    store.init_run(run_id=name, decision="smoke")
-    raw = dict(
+def channel_spec(entry, ops):
+    return dict(
         schema_version=4, project_slug="smoke", title="Channel",
         source=dict(kind="mesh", rel_path=entry["rel_path"], sha256=entry["sha256"], dimension=3,
                     coord_unit="m"),
@@ -70,6 +64,16 @@ def freeze(root, name, mesh, ops):
         acceptance=dict(conservation_tolerances=dict(mass=.001)),
         characteristic_length=dict(value=1., unit="m"), resources=dict(cores=1, memory_gb=4., wall_time_s=600.),
         confirmed=True, origin="smoke")
+
+
+def freeze(root, name, mesh, ops):
+    from omp_platform.project.manager import register_input_file
+
+    project = root / name
+    entry = register_input_file(project, mesh)
+    store = RunStore(project / "runs" / name)
+    store.init_run(run_id=name, decision="smoke")
+    raw = channel_spec(entry, ops)
     (project / "project.json").write_bytes(json.dumps(raw, sort_keys=True, separators=(",", ":")).encode())
     graph = compile_case_graph(raw, discovered_zones=dict(
             inlet="velocity-inlet", outlet="pressure-outlet", walls="wall", volume="fluid"))

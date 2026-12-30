@@ -122,7 +122,55 @@ def _spatial(ax, panel, data, mapper, spatial3d):
         ax.set(xlim=(x[i]-span, x[i]+span), ylim=(y[i]-span, y[i]+span))
 
 
-def _draw(plan, png):
+def _surface_image(ax, data, mapper, panel, backend, size, dpi):
+    """Render point colors from the frozen S7 scale. The layout owns all annotations."""
+    import pyvista as pv
+
+    q = np.asarray(data.points_m, dtype=float)
+    planar = panel.renderer_id == "contour_2d"
+    if q.ndim != 2 or q.shape[1] < (2 if planar else 3):
+        raise ValueError("VIZ_SUPPORT_MISMATCH")
+    if planar:
+        if q.shape[1] == 3 and np.ptp(q[:, 2]):
+            centered = q-q.mean(0)
+            if np.linalg.matrix_rank(centered) > 2:
+                raise ValueError("VIZ_NONPLANAR_CONTOUR")
+            q = centered @ np.linalg.svd(centered, full_matrices=False)[2][:2].T
+        q = np.column_stack([q[:, :2], np.zeros(len(q))])
+    faces = [v for face in data.faces for v in (len(face), *face)]
+    surface = pv.PolyData(q, faces=faces) if faces else pv.PolyData(q)
+    surface.point_data["color"] = mapper.to_rgba(data.values, bytes=True)[:, :3]
+    if backend == "paraview":
+        from .paraview_exec import PVBatch, execute_pvbatch
+        with TemporaryDirectory() as directory:
+            root = Path(directory)
+            surface.save(root/"surface.vtp")
+            batch = PVBatch(input_path="surface.vtp", output_png="panel.png", field_name="color",
+                            width_pt=size[0], height_pt=size[1], dpi=dpi, direct_rgb=True)
+            receipt = execute_pvbatch(batch, root)
+            if receipt.state != "rendered":
+                raise ValueError(receipt.reason or "PV_RENDER_FAILED")
+            with Image.open(root/"panel.png") as image:
+                pixels = np.array(image)
+    else:
+        plotter = pv.Plotter(off_screen=True, window_size=[math.ceil(v*dpi/72) for v in size])
+        try:
+            plotter.set_background("white")
+            plotter.add_mesh(surface, scalars="color", rgb=True, lighting=False, show_scalar_bar=False)
+            plotter.enable_parallel_projection()
+            if planar:
+                plotter.view_xy()
+            else:
+                plotter.view_isometric()
+            plotter.reset_camera()
+            pixels = plotter.screenshot()
+        finally:
+            plotter.close()
+    ax.set_axis_off()
+    ax.imshow(pixels)
+
+
+def _draw(plan, png, backend=None):
     from matplotlib.backends.backend_agg import FigureCanvasAgg
     from matplotlib.cm import ScalarMappable
     from matplotlib.colors import LogNorm, Normalize
@@ -147,7 +195,8 @@ def _draw(plan, png):
         x, y, w, h = box.rect_pt
         font = box.font_pt
         spatial3d = panel.renderer_id.endswith("_3d")
-        ax = fig.add_axes(rect(x, y, w, h), projection="3d" if spatial3d else None)
+        surface = backend and panel.renderer_id in ("contour_2d", "slice_3d", "iso_surface_3d", "locator_3d")
+        ax = fig.add_axes(rect(x, y, w, h), projection="3d" if spatial3d and not surface else None)
         axes.append(ax)
         if panel.title:
             offset = 3.8 if overlays or len(fields) > 1 else 1.1
@@ -160,7 +209,12 @@ def _draw(plan, png):
         log = scale.scale == "log"
         norm = (LogNorm if log else Normalize)(*scale.bounds)
         mapper = ScalarMappable(norm=norm, cmap=scale.colormap)
-        _spatial(ax, panel, fields[0], mapper, spatial3d)
+        if surface:
+            if panel.style.zoom:
+                raise ValueError("VIZ_BACKEND_ZOOM_UNSUPPORTED")
+            _surface_image(ax, fields[0], mapper, panel, backend, (w, h), dpi)
+        else:
+            _spatial(ax, panel, fields[0], mapper, spatial3d)
         if box.draw_bar:
             cax = fig.add_axes(rect(x+w+font, y+font, font, h-2*font))
             cb = fig.colorbar(mapper, cax=cax)
@@ -238,13 +292,15 @@ def figure_audit(plan: RenderPlan, manifest_path, manifest_sha256):
                 text=text, colors=colors, manifest=integrity)
 
 
-def execute(plan: RenderPlan, root, figure_id="figure"):
+def execute(plan: RenderPlan, root, figure_id="figure", *, backend=None):
     """Publish a new standalone bundle only after checking the private stage."""
     from matplotlib import rc_context
 
     plan.verify()
     if not _FIGURE_ID_RE.fullmatch(figure_id) or ".." in figure_id:
         raise ValueError("invalid_figure_id")
+    if backend not in (None, "pyvista", "paraview"):
+        raise ValueError("VIZ_UNKNOWN_BACKEND")
     base = Path(root).resolve(strict=True)
     target = resolve_confined_path(figure_id, [base])
     if target.exists():
@@ -254,7 +310,7 @@ def execute(plan: RenderPlan, root, figure_id="figure"):
         stage.mkdir()
         png = stage / f"{figure_id}.png"
         with rc_context({"text.usetex": False, "text.parse_math": False}):
-            measurements = _draw(plan, png)
+            measurements = _draw(plan, png, backend)
         manifest = stage / "figure_manifest.json"
         entry = dict(figure_id=figure_id, image_rel_path=png.name, image_sha256=sha256_file(png))
         manifest.write_text(json.dumps(dict(plan_sha256=plan.plan_sha256, figures=[entry],

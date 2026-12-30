@@ -168,6 +168,8 @@ def main(argv: Sequence[str] | None = None, *, profile_solver=None) -> int:
         except Exception:  # noqa: BLE001
             pass
     args = build_parser().parse_args(argv)
+    if hasattr(args, "v5_handler"):
+        return args.v5_handler(args, _emit_json)
     from .cli_handlers import dispatch_extended_command
 
     def emit_error(payload):

@@ -7,7 +7,7 @@ import math
 def render(job):
     required = {"schema_version", "input_path", "output_png", "field_name", "association",
                 "title", "width_pt", "height_pt", "dpi", "resolution"}
-    if (not required <= job.keys() or job.keys() - required - {"scalar_range"}
+    if (not required <= job.keys() or job.keys() - required - {"scalar_range", "direct_rgb"}
             or job["schema_version"] != "pvbatch/1"):
         raise ValueError("PV_INVALID_BATCH")
     import paraview.simple as pv
@@ -17,6 +17,22 @@ def render(job):
     field, association = job["field_name"], job["association"]
     arrays = source.PointData if association == "POINTS" else source.CellData
     info = arrays.GetArray(field)
+    if job.get("direct_rgb"):
+        if info is None or info.GetNumberOfComponents() != 3 or association != "POINTS":
+            raise ValueError("PV_RGB_REQUIRED")
+        view = pv.CreateRenderView()
+        view.ViewSize = job["resolution"]
+        view.CameraParallelProjection = 1
+        view.UseColorPaletteForBackground = 0
+        view.Background = [1., 1., 1.]
+        display = pv.Show(source, view)
+        display.ColorArrayName = [association, field]
+        display.MapScalars = 0
+        display.Lighting = 0
+        display.SetScalarBarVisibility(view, False)
+        view.ResetCamera()
+        pv.SaveScreenshot(job["output_png"], view, ImageResolution=job["resolution"])
+        return
     if info is None or info.GetNumberOfComponents() != 1:
         raise ValueError("PV_SCALAR_REQUIRED")
     low, high = info.GetRange(0)

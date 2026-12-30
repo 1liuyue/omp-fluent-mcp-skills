@@ -205,12 +205,16 @@ def _validate_receipt(receipt, identity, key, simulated):
 class QualificationCache:
     """Each operation opens a new short-lived connection. Retain expired rows for monotonic tokens."""
 
-    def __init__(self, root, host_fingerprint, *, deadline=None):
+    def __init__(self, root, host_fingerprint, *, deadline=None, cache_file=None, read_only=False):
         if not _digest(host_fingerprint):
             raise QualificationError("MQ_VERSION_UNKNOWN")
         # The injected root is trusted. All descendants have fixed names or a validated digest.
-        self.path = Path(root).absolute() / host_fingerprint / "micro-qualify-cache.sqlite"
+        self.path = (Path(cache_file).absolute() if cache_file is not None else
+                     Path(root).absolute() / host_fingerprint / "micro-qualify-cache.sqlite")
         self._check_path()
+        self.read_only = read_only
+        if read_only:
+            return
         self.path.parent.mkdir(parents=True, exist_ok=True)
         with self._db(deadline) as db:
             db.executescript(_SCHEMA)
@@ -230,13 +234,20 @@ class QualificationCache:
     def _db(self, deadline, *, write=False):
         self._check_path()
         timeout = 5. if deadline is None else _remaining(deadline)
-        with closing(sqlite3.connect(self.path, timeout=timeout)) as db, db:
+        location = self.path.as_uri() + "?mode=ro" if self.read_only else self.path
+        with closing(sqlite3.connect(location, timeout=timeout, uri=self.read_only)) as db, db:
             db.row_factory = sqlite3.Row
             if write:
                 db.execute("BEGIN IMMEDIATE")
             yield db
             if deadline is not None:
                 _remaining(deadline)
+
+    def builds(self):
+        """Build candidates only. A hit still requires the full host and receipt checks."""
+        with self._db(None) as db:
+            rows = db.execute("SELECT DISTINCT json_extract(receipt_json, '$.fluent_build') FROM qualification_cache")
+            return [row[0] for row in rows]
 
     def lookup(self, identity, simulated, *, deadline=None):
         key = canonical_digest(identity)
@@ -418,7 +429,8 @@ def _probe(executor, request, mesh, targets, deadline):
 
 
 def qualify(request: QualificationRequest, executor: MicroExecutor, *, sink: QualificationSink | None = None,
-            cache_root: str | Path | None = None, timeout_s: float = 30.0, templates=TEMPLATES) -> QualificationResult:
+            cache_root: str | Path | None = None, cache_file: Path | None = None,
+            timeout_s: float = 30.0, templates=TEMPLATES) -> QualificationResult:
     """One wall-clock budget, including lease contention and registration. No implicit simulator."""
     started = time.monotonic()
     if not math.isfinite(timeout_s) or timeout_s <= 0:
@@ -444,7 +456,7 @@ def qualify(request: QualificationRequest, executor: MicroExecutor, *, sink: Qua
         if simulated and cache_root is None:
             raise QualificationError("MQ_SIMULATION_ROOT_REQUIRED")
         cache = QualificationCache(cache_root or ".omp/runtime/profiles", request.host_fingerprint,
-                                   deadline=deadline)
+                                   deadline=deadline, cache_file=cache_file)
         while True:
             receipt = cache.lookup(identity, simulated, deadline=deadline)
             if receipt:

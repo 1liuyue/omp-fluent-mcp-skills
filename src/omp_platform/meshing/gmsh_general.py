@@ -190,7 +190,7 @@ def _measure(nodes, cells, dim, loops):
     signed = np.linalg.det(xyz[:, 1:] - xyz[:, :1]) / math.factorial(dim)
     if not len(cells) or not np.isfinite(signed).all() or signed.min() <= 0:
         raise MeshError("MESH_NON_POSITIVE_CELL")
-    if dim == 2:
+    if dim == 2 and loops:
         for p in xyz.mean(axis=1):
             if sum(_inside(p, r) for r in loops) % 2 != 1:
                 raise MeshError("MESH_CELL_IN_VOID")
@@ -239,18 +239,39 @@ def _audit(model, dim, zones, names, expected, loops):
     return GeneralMesh(dim, nodes, cells, boundaries, {k: tuple(v) for k, v in interfaces.items()}, measures)
 
 
-def generate_mesh(*, dimension: int, size_m: float, loops=(), shells=()) -> GeneralMesh:
+def _step_domain(gmsh, path, dimension, region):
+    """Import one straight-sided STEP domain. Preserve OCC boundary identifiers."""
+    gmsh.option.setString("Geometry.OCCTargetUnit", "M")
+    model = gmsh.model
+    model.occ.importShapes(str(path), format="step")
+    model.occ.synchronize()
+    bodies = model.getEntities(dimension)
+    if (model.getDimension() != dimension or len(bodies) != 1
+            or any(model.getType(*edge) != "Line" for edge in model.getEntities(1))
+            or any(model.getType(*face) != "Plane" for face in model.getEntities(2))):
+        raise MeshError("MESH_UNSUPPORTED_STEP_DOMAIN")
+    if dimension == 2 and any(abs(model.getValue(0, tag, [])[2]) > 1e-10 for _, tag in model.getEntities(0)):
+        raise MeshError("MESH_NON_XY_PLANE")
+    _, tag = bodies[0]
+    names = {f"boundary-{t}": {t} for _, t in model.getBoundary(bodies, oriented=False)}
+    return {tag: region}, names, {tag: model.occ.getMass(dimension, tag)}
+
+
+def generate_mesh(*, dimension: int, size_m: float, loops=(), shells=(), step_path=None,
+                  region="domain", min_size_m=None) -> GeneralMesh:
     """Generate and independently check linear triangles or tetrahedra."""
     import gmsh
 
     if (
         type(dimension) is not int
         or dimension not in (2, 3)
-        or bool(loops) != (dimension == 2)
-        or bool(shells) != (dimension == 3)
+        or bool(loops) != (dimension == 2 and step_path is None)
+        or bool(shells) != (dimension == 3 and step_path is None)
     ):
         raise MeshError("MESH_DIMENSION_MISMATCH")
     if type(size_m) not in (float, int) or not 0 < size_m < math.inf:
+        raise MeshError("MESH_INVALID_SIZE")
+    if min_size_m is not None and (type(min_size_m) not in (float, int) or not 0 < min_size_m <= size_m):
         raise MeshError("MESH_INVALID_SIZE")
     with _LOCK:
         if gmsh.isInitialized():
@@ -261,7 +282,13 @@ def generate_mesh(*, dimension: int, size_m: float, loops=(), shells=()) -> Gene
             gmsh.option.setNumber("General.NumThreads", 1)
             model = gmsh.model
             model.add("domain")
-            zones, names, expected = _planar(model, loops) if dimension == 2 else _spatial(model, shells)
+            if min_size_m is not None:
+                gmsh.option.setNumber("Mesh.MeshSizeMin", min_size_m)
+            gmsh.option.setNumber("Mesh.MeshSizeMax", size_m)
+            if step_path is not None:
+                zones, names, expected = _step_domain(gmsh, step_path, dimension, region)
+            else:
+                zones, names, expected = _planar(model, loops) if dimension == 2 else _spatial(model, shells)
             if (
                 not zones
                 or len(set(zones.values())) != len(zones)

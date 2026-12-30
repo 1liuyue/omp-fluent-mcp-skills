@@ -208,7 +208,7 @@ def _retired_module(name: str) -> bool:
     )
 
 
-def _check_no_legacy_dual_track(violations: list[dict[str, str]]) -> None:
+def _check_import_boundaries(violations: list[dict[str, str]]) -> None:
     def reject(path, detail):
         violations.append(dict(rule="G5_no_legacy_dual_track", file=path.relative_to(ROOT).as_posix(),
                                detail=detail))
@@ -234,6 +234,15 @@ def _check_no_legacy_dual_track(violations: list[dict[str, str]]) -> None:
                         f"{base}.{alias.name}" for alias in node.names]
                 else:
                     continue
+                if folder == "src" and package[:1] == ("omp_platform",):
+                    ports = path == SRC_DIR / "omp_platform/execution/ports.py"
+                    for name in names:
+                        parts = name.split(".")
+                        if (parts[0] in {"pyfluent_mcp_compat", "ansys"} or
+                                ports and {"local_executor", "remote_contract"}.intersection(parts)):
+                            violations.append(dict(
+                                rule="G6_execution_isolation", file=path.relative_to(ROOT).as_posix(),
+                                detail=f"line {node.lineno}: forbidden import {name}"))
                 for name in names:
                     if _retired_module(name):
                         reject(path, f"line {node.lineno}: forbidden import {name}")
@@ -246,7 +255,7 @@ def main() -> int:
     _check_no_sys_path_mutation(violations)
     _check_universality(violations)
     _check_no_raw_subprocess_env(violations)
-    _check_no_legacy_dual_track(violations)
+    _check_import_boundaries(violations)
     report = {
         "schema_version": 1,
         "tool": "check_architecture.py",

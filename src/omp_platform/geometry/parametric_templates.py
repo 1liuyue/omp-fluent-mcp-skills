@@ -5,6 +5,7 @@ Lengths (including centre coordinates) are given in the template's unit.
 """
 from __future__ import annotations
 
+from contextlib import contextmanager
 import hashlib
 import json
 import math
@@ -14,6 +15,7 @@ import shutil
 import signal
 import subprocess
 from tempfile import TemporaryDirectory
+import time
 from typing import Annotated, Literal, Self
 
 from pydantic import BaseModel, ConfigDict, Field, PositiveFloat, TypeAdapter, field_validator, model_validator
@@ -374,6 +376,27 @@ def _run_worker(command, directory, timeout):
             proc.wait()
 
 
+@contextmanager
+def _worker_directory(work):
+    temp = TemporaryDirectory(dir=work, prefix=".freecad-")
+    try:
+        yield Path(temp.name)
+    finally:
+        # KILL_ON_JOB_CLOSE initiates asynchronous descendant exit. The parent
+        # can be reaped while Windows still holds a child's working directory.
+        for delay in (0., .02, .05, .1, .25, .5, 1.):
+            if delay:
+                time.sleep(delay)
+            try:
+                temp.cleanup()
+                break
+            except PermissionError as exc:
+                if getattr(exc, "winerror", None) != 32:
+                    raise
+        else:
+            temp.cleanup()  # Persistent locks must surface to the caller.
+
+
 def generate_geometry_draft(plan, project_dir, *, executable=None, worker_args=None,
                             timeout_s=60.0) -> DraftResult:
     """Custom worker argv is followed by the absolute path to request.json."""
@@ -393,8 +416,7 @@ def generate_geometry_draft(plan, project_dir, *, executable=None, worker_args=N
     def failed(reason):
         return DraftResult(status="failed", verdict=Verdict.FAIL, reason=reason, plan_digest=digest)
 
-    with TemporaryDirectory(dir=work, prefix=".freecad-") as temp:
-        directory = Path(temp)
+    with _worker_directory(work) as directory:
         request = directory / "request.json"
         draft = directory / "domain.step"
         request.write_text(json.dumps(dict(plan.worker_payload, output_step=str(draft)), allow_nan=False),
