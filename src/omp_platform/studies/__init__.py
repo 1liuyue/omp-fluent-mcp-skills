@@ -5,6 +5,16 @@ import importlib
 from typing import Any
 
 _EXPORTS: dict[str, tuple[str, str]] = {
+    "StudyDAG": (".dag", "StudyDAG"),
+    "StudyNode": (".dag", "StudyNode"),
+    "apply_ir_patch": (".dag", "apply_ir_patch"),
+    "summarize_study_dag": (".dag", "summarize_study_dag"),
+    "grid_study_nodes": (".dag", "grid_study_nodes"),
+    "study_gci": (".dag", "study_gci"),
+    "time_step_nodes": (".dag", "time_step_nodes"),
+    "doe_nodes": (".dag", "doe_nodes"),
+    "bo_nodes": (".dag", "bo_nodes"),
+    "assess_warmstart": (".warmstart", "assess_warmstart"),
     "choose": (".adaptive", "choose"),
     "require_candidate": (".adaptive", "require_candidate"),
     "selection": (".adaptive", "selection"),
