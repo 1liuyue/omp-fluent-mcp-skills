@@ -822,16 +822,33 @@ class _Native:
             temporal = {k: v for k, v in self.spec["observations"].items() if v.get("temporal") or "monitor_tol" in v}
             if self.spec["execution"]["transient_order"] == 1:
                 return self.first_order_steps(stage, temporal, control, before)
-            for _ in range(count if temporal else 1):
+            regions = self.spec["topology"]["regions"].values()
+            sliding = any(r.get("motion", {}).get("kind") == "sliding" for r in regions)
+            trace = []
+            if sliding:
+                from ..backends.transient_runner import _inventory
+                locations = dict(regions=[r["zone"] for r in regions if r["kind"] == "fluid"],
+                                 physics=dict(energy=False))
+                trace.append(dict(time_s=before, inventory=_inventory(self.session, locations, cross_check=True)))
+            for _ in range(count if temporal or sliding else 1):
                 control()
-                calc.dual_time_iterate(time_step_count=1 if temporal else count, max_iter_per_step=stage["iterations"])
+                calc.dual_time_iterate(time_step_count=1 if temporal or sliding else count,
+                                       max_iter_per_step=stage["iterations"])
+                if sliding:
+                    control()
+                    trace.append(dict(time_s=self.session.rp_vars("flow-time"),
+                                      inventory=_inventory(self.session, locations, cross_check=True),
+                                      mass=self.boundary_rates(control)["mass"]))
                 for name, obs in temporal.items():
                     self.series.setdefault(name, []).append(dict(time_s=self.session.rp_vars("flow-time"),
                                                                  value=self.observe(obs, control)))
             after = self.session.rp_vars("flow-time")
             if not math.isclose(after - before, dt * count, rel_tol=1e-7):
                 raise ValueError("elapsed_time_mismatch")
-            return dict(mode="transient", steps=count, flow_time_s=after)
+            result = dict(mode="transient", steps=count, flow_time_s=after)
+            if sliding:
+                result["sliding_inventory"] = trace
+            return result
         log = self.directory / (token_hex(6) + ".trn")
         self.session.settings.file.start_transcript(file_name=str(log))
         try:
@@ -1257,7 +1274,7 @@ def tier1_settings(spec):
                                   ("velocity_m_s", "velocity")):
                 if field in motion:
                     vector = motion[field]
-                    if mrf:
+                    if mrf or motion["kind"] == "sliding":
                         vector = [dict(option="value", value=x) for x in vector]
                     yield node + (prefix + suffix,), vector
     terms = {}

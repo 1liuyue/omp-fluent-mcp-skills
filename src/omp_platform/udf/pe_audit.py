@@ -27,6 +27,9 @@ class UdfAbiProfile:
         crt = ("msvcrt.dll", "ucrtbase.dll") if win else ("libm.so.6",)
         # Empty version means an unversioned import, never a wildcard.
         imports = {(lib, fn, "") for lib in crt for fn in MATH}
+        if win:
+            # 24.2 3ddp_node F_PROFILE resolves the compact storage slot through this data export.
+            imports.add(("fl_mpi2420.exe", "svarIndexMap", ""))
         if not win:
             imports.update(("libm.so.6", fn, "GLIBC_2.2.5") for fn in MATH)
         runtime = "fluent.dll" if win else "libfluent.so"

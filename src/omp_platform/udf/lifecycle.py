@@ -91,6 +91,39 @@ def verify_and_load_promoted_udf(attestation: UdfAttestation, binary_path, loade
 _MARKER = b"int _fltused = 0;\n"
 
 
+def _profile_accessors(exe, root, unit):
+    """Compile the fixed 24.2 double-precision node ABI separately from audited C."""
+    clang = exe.parent.parent
+    fluent = clang.parent.parent
+    release = fluent / "fluent24.2.0"
+    config = release / "win64/3ddp_node"
+    library = config / "fl_mpi2420.lib"
+    if not (config / "localize.h").is_file() or clang.name.lower() != "clang" or not library.is_file():
+        raise UdfError("UDF_ABI_PROFILE_MISSING")
+    sdk = clang / "10/Include/10.0.18362.0"
+    includes = [config, *sorted(p for p in (release / "src").iterdir() if p.is_dir()),
+                *(release / name / "src" for name in ("cortex", "client", "tgrid", "multiport")),
+                release / "multiport/mpi_wrapper/src", fluent / "include",
+                clang / "MSVC/14.10.25017/include", clang / "x64/lib/clang/10.0.0/include",
+                sdk / "shared", sdk / "ucrt", sdk / "um"]
+    bridge = b"""#define _UDF 1
+#include <global.h>
+#include <entity.h>
+#include <mem.h>
+int udf_face_count(void *p) { Thread *t = (Thread *)p; return THREAD_N_ELEMENTS(t); }
+double *udf_profile(void *p, int i) { Thread *t = (Thread *)p; return &F_PROFILE(0,t,i); }
+"""
+    prototypes = b"int udf_face_count(void *);\ndouble *udf_profile(void *, int);\n"
+    (root / "access.c").write_bytes(bridge)
+    source = prototypes + unit.expanded_source.encode()
+    (root / "profile.i").write_bytes(source)
+    command = [str(exe), "/nologo", "/c", "/O2", "/Gy", "/X", "/DUDF_NT", "/DWIN64", "/DUDF_EXPORTING",
+               *("/I" + str(p) for p in includes), "access.c"]
+    run_isolated(command, root)
+    return library, {"access.c": sha256(bridge).hexdigest(), "profile.i": sha256(source).hexdigest(),
+                     "access.obj": sha256_file(root / "access.obj"), str(library): sha256_file(library)}
+
+
 def _compile(unit, exe, root, platform):
     windows = platform == "windows"
     if windows != (os.name == "nt"):
@@ -99,15 +132,20 @@ def _compile(unit, exe, root, platform):
     validate_build_path(target)
     audited = root / "unit.i"
     audited.write_bytes(unit.expanded_source.encode())
+    extra = {}
     if windows:
         linker = exe.with_name("lld-link.exe")
         if exe.name.lower() != "clang-cl.exe" or not linker.is_file():
             raise UdfError("UDF_SANDBOX_UNAVAILABLE")
         (root / "marker.i").write_bytes(_MARKER)
+        if any(kind == "DEFINE_PROFILE" for _, kind in unit.entries):
+            library, extra = _profile_accessors(exe, root, unit)
+        source = "profile" if extra else "unit"
         commands = [
-            [str(exe), "/nologo", "/c", "unit.i", "marker.i"],
+            [str(exe), "/nologo", "/c", source + ".i", "marker.i"],
             [str(linker), "/dll", "/noentry", "/nodefaultlib", "/timestamp:0", "/out:" + target.name,
-             *["/export:" + name for name, _ in unit.entries], "unit.obj", "marker.obj"],
+             *["/export:" + name for name, _ in unit.entries], source + ".obj", "marker.obj",
+             *(["access.obj", str(library)] if extra else [])],
         ]
     else:
         commands = [[str(exe), "-nostdlib", "-shared", "-fPIC", "-Wl,-z,defs",
@@ -115,11 +153,14 @@ def _compile(unit, exe, root, platform):
 
     def fingerprint():
         parts = [(sha256_file(Path(tool)), flags) for tool, *flags in commands]
+        if extra:
+            parts.append(sorted(extra.items()))
         return sha256(json.dumps(parts).encode() + (_MARKER if windows else b"")).hexdigest()
 
     digest = fingerprint()
     for command in commands:
-        if sha256_file(audited) != unit.expanded_sha256 or (windows and (root / "marker.i").read_bytes() != _MARKER):
+        if (sha256_file(audited) != unit.expanded_sha256 or (windows and (root / "marker.i").read_bytes() != _MARKER)
+                or any(sha256_file(root / name) != expected for name, expected in extra.items())):
             raise UdfError("UDF_EXPANDED_TAMPERED")
         run_isolated(command, root)
     if fingerprint() != digest or sha256_file(audited) != unit.expanded_sha256:
