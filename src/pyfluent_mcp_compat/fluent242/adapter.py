@@ -585,6 +585,9 @@ class _Native:
                 raise ValueError("missing_temperature_equation")
         if path in self.addresses and path.endswith(".turbulence_specification"):
             value, = [v for v in node.allowed_values() if "intensity" in v.lower() and value in v.lower()]
+        if path in self.addresses and ".sources.terms." in path and node.get_size() != len(value):
+            node.resize(size=len(value))
+            self.check()
         node.set_state(value)
 
     def apply_tier1(self, frozen):
@@ -754,14 +757,9 @@ class _Native:
             attr = {"surface": "surface_names", "flux": "boundaries", "volume": "cell_zones"}[group]
             getattr(node, attr).set_state(zones)
             control()
-            rows = reports.compute(report_defs=[name])
-            values = [row[name] for row in rows if name in row]
-            value, = values
-            if isinstance(value, (list, tuple)):
-                value = value[0]
-            if type(value) not in (int, float) or not math.isfinite(value):
-                raise ValueError("missing_report_value")
-            return value
+            from ..backends.steady import report_values
+            values = report_values(reports, [name])
+            return report_scalar(values, name, kind, self.spec["sources"])
         finally:
             control.check_owner()
             collection.delete(name)
@@ -782,6 +780,12 @@ class _Native:
                 group, kind = ("surface", "surface-massflowrate") if clause == "mass" else ("flux", "flux-heattransfer")
                 rates[role] = self.report(group, kind, [bc["zone"]], control)
             balances[clause] = dict(fluxes=rates)
+            regions = {s["region"] for s in spec["sources"].values() if s["kind"] == clause}
+            if regions:
+                volumes = {r: self.report("volume", "volume-zonevol",
+                                          [spec["topology"]["regions"][r]["zone"]], control)
+                           for r in sorted(regions)}
+                balances[clause]["sources"] = integrated_sources(spec["sources"], clause, volumes)
             if hasattr(self, "storage"):
                 balances[clause]["storage"] = self.storage[clause]
                 balances[clause + "-storage"] = deepcopy(balances[clause])
@@ -1065,7 +1069,10 @@ def tier1_settings(spec):
             for field, suffix in (("axis", "axis_direction"), ("origin_m", "axis_origin"),
                                   ("velocity_m_s", "velocity")):
                 if field in motion:
-                    yield node + (prefix + suffix,), motion[field]
+                    vector = motion[field]
+                    if mrf:
+                        vector = [dict(option="value", value=x) for x in vector]
+                    yield node + (prefix + suffix,), vector
     terms = {}
     for source in spec["sources"].values():
         region = spec["topology"]["regions"][source["region"]]
@@ -1093,6 +1100,33 @@ def tier1_settings(spec):
             fractions = "backflow_species_mass_fraction" if bc["kind"] == "pressure-outlet" else "species_mass_fraction"
             for component in physics["species"]["components"][:-1]:
                 yield node + ("species", fractions, (component,), "value"), bc["mass_fractions"][component]
+
+
+def report_scalar(values, name, kind, sources):
+    # SP0's heat Net includes the entire domain source even for a single wall.
+    if kind == "flux-heattransfer" and any(s["kind"] == "energy" for s in sources.values()):
+        name += "(without-sources)"
+    value = values.get(name)
+    if isinstance(value, (list, tuple)):
+        value = value[0] if value else None
+    if type(value) not in (int, float) or not math.isfinite(value):
+        raise ValueError("missing_report_value:" + name)
+    return value
+
+
+def integrated_sources(sources, clause, volumes):
+    """Integrate verified uniform SI densities at solver depth. The audit scales once."""
+    rates = {}
+    for role, source in sources.items():
+        if source["kind"] != clause:
+            continue
+        volume = volumes[source["region"]]
+        density = scalar(source["value"], clause)
+        if (type(volume) not in (float, int) or volume <= 0 or type(density) not in (float, int)
+                or not math.isfinite(volume * density)):
+            raise ValueError("invalid_uniform_source:" + role)
+        rates[role] = volume * density
+    return rates
 
 
 def scalar(value, field):
