@@ -4,7 +4,6 @@ from __future__ import annotations
 import argparse
 import json
 import os
-import shutil
 import threading
 import time
 from contextlib import ExitStack, contextmanager, nullcontext
@@ -21,7 +20,8 @@ from omp_platform.verdicts import Verdict
 
 from .audit import audit_figure_manifest, check_image_content
 from .publication import DIRECTORY, MANIFEST, _prior_entries, diagnostic_grant, rendered, stage_entry, stage_manifest
-from .renderer import _FIGURE_ID_RE, build_paraview_batch_script
+from .renderer import _FIGURE_ID_RE
+from .paraview_exec import PVBatch, probe_pvpython
 
 
 _INPROC_MANIFEST_LOCK = threading.RLock()
@@ -71,7 +71,7 @@ def _load_rgb_array(image_path: Path) -> np.ndarray | None:
     except ImportError:
         return None
     with Image.open(image_path) as img:
-        return np.asarray(img.convert("RGB"), dtype=np.uint8)
+        return np.asarray(img.convert("RGBA"), dtype=np.uint8)
 
 
 def execute_render_worker(
@@ -124,8 +124,7 @@ def execute_render_worker(
         target.parent.mkdir(parents=True, exist_ok=True)
         case_sha = None
         if image_path is None and render_callable is None and case_path is not None:
-            if managed:
-                case_path = resolve_confined_path(case_path, [store.run_dir], must_exist=True)
+            case_path = resolve_confined_path(case_path, [store.run_dir], must_exist=True)
             case_sha = sha256_file(Path(case_path))
         outcome = _draw(figure_id, recipe, directory, target, case_path, pvpython, image_path, render_callable,
                         timeout_s, roi_box, uniform_field_expected, manifest.parent)
@@ -180,36 +179,26 @@ def _draw(figure_id, recipe, fig_dir, target_png, case_path, pvpython, image_pat
         if returned is not None:
             target_png = resolve_confined_path(Path(returned), [fig_dir], must_exist=True)
     elif recipe.get("resolved_backend") == "paraview" and case_path is not None:
-        pv_bin = str(pvpython) if pvpython else shutil.which("pvpython")
-        if not pv_bin or not (Path(pv_bin).is_file() or shutil.which(pv_bin)):
-            return {
-                "status": "unavailable",
-                "verdict": Verdict.UNKNOWN.value,
-                "reason": "pvpython_not_found",
-                "figure_id": figure_id,
-            }
-        pv_exe = Path(pv_bin).resolve() if Path(pv_bin).is_file() else Path(shutil.which(pv_bin) or pv_bin).resolve()
+        probe = probe_pvpython(pvpython)
+        if not probe.executable:
+            return dict(status="unavailable", verdict=Verdict.UNKNOWN.value,
+                        reason=probe.reason, figure_id=figure_id)
+        pv_exe = probe.executable
         assets_dir = fig_dir / "assets"
-        assets_dir.mkdir(parents=True, exist_ok=True)
-        script_path = assets_dir / f"{figure_id}.pv.py"
-        sr = recipe.get("shared_colorbar_range")
-        scalar_range = (float(sr[0]), float(sr[1])) if isinstance(sr, list) and len(sr) == 2 else None
-        script_text = build_paraview_batch_script(
-            case_path=str(Path(case_path).resolve()),
-            output_png=str(target_png),
-            field_name=str(recipe.get("source_field", "velocity-magnitude")),
-            scalar_range=scalar_range,
-        )
-        _atomic_write_text(script_path, script_text)
+        batch = PVBatch(input_path=Path(case_path).name, output_png=target_png.name,
+                        field_name=recipe["source_field"], association="CELLS",
+                        dpi=recipe["preset_spec"]["dpi"])
+        payload = dict(batch.model_dump(), input_path=str(case_path), output_png=str(target_png),
+                       scalar_range=recipe.get("shared_colorbar_range"), resolution=batch.resolution)
         runner = BatchSubprocessRunner(allowed_executables=[pv_exe])
         try:
             rec = runner.run_batch(
                 executable=pv_exe,
-                script_path=script_path,
-                payload={"figure_id": figure_id, "output_png": str(target_png)},
+                script_path=Path(__file__).with_name("_pv_worker.py"),
+                payload=payload,
                 work_dir=assets_dir,
                 timeout_s=timeout_s,
-                extra_args=("--force-offscreen-rendering",),
+                extra_env={"PV_OFFSCREEN": "1", "PYTHONNOUSERSITE": "1"},
             )
             job_record = {
                 "job_id": rec.job_id,

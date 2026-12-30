@@ -6,6 +6,7 @@ from .audit import (
     check_image_content,
     check_shared_colorbar_consistency,
     check_text_bbox_collisions,
+    effective_dpi,
 )
 from .mpl_helpers import (
     apply_preset,
@@ -24,7 +25,65 @@ from .templates import (
     SINGLE_FIGURE_TYPES,
 )
 
+from .execute import (
+    execute,
+    figure_audit,
+)
+from .macros import (
+    FigureSpec,
+    Macro,
+    MACROS,
+    expand_macro,
+    normalize_figure,
+)
+from .paraview_exec import (
+    PVBatch,
+    PVReceipt,
+    execute_pvbatch,
+    probe_pvpython,
+)
+from .vizspec import (
+    ColorbarGroup,
+    DifferenceRef,
+    FieldData,
+    FieldRef,
+    GridSlot,
+    Layout,
+    Panel,
+    ReferenceOverlay,
+    RenderPlan,
+    S7Policy,
+    VizSpec,
+    compile_viz,
+    difference,
+)
+
 __all__ = [
+    "effective_dpi",
+    "execute",
+    "figure_audit",
+    "FigureSpec",
+    "Macro",
+    "MACROS",
+    "expand_macro",
+    "normalize_figure",
+    "PVBatch",
+    "PVReceipt",
+    "execute_pvbatch",
+    "probe_pvpython",
+    "ColorbarGroup",
+    "DifferenceRef",
+    "FieldData",
+    "FieldRef",
+    "GridSlot",
+    "Layout",
+    "Panel",
+    "ReferenceOverlay",
+    "RenderPlan",
+    "S7Policy",
+    "VizSpec",
+    "compile_viz",
+    "difference",
     "COMPOSITE_TEMPLATES",
     "FIGURE_PRESETS",
     "SINGLE_FIGURE_TYPES",

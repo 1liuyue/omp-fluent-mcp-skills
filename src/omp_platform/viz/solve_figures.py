@@ -41,7 +41,37 @@ def _outline(grid, camera):
     return lines.points[lines.lines.reshape(-1, 3)[:, 1:]] if lines.n_lines else None
 
 
+def render_declarative(figure, resolver, root, *, figure_id="figure", policy=None):
+    """Compile and verify an offline figure. External resolvers cannot attest a Run."""
+    from .execute import execute
+    from .vizspec import S7Policy, compile_viz
+
+    return execute(compile_viz(figure, resolver, policy or S7Policy()), root, figure_id)
+
+
 def render_solution(store, figure_id, template, preset, **overrides):
+    if "resolver" in overrides:
+        from ..security import resolve_confined_path
+        from .macros import Macro, normalize_figure
+        from .templates import FIGURE_PRESETS
+
+        resolver = overrides.pop("resolver")
+        policy = overrides.pop("policy", None)
+        if isinstance(template, str):
+            template = dict(macro=template, **overrides)
+        elif overrides:
+            raise ValueError("VIZ_MACRO_ARGS")
+        if isinstance(template, Macro):
+            template = template.model_dump()
+        if isinstance(template, dict) and "macro" in template and template.get("layout") is None:
+            figure = normalize_figure(template)
+            style = FIGURE_PRESETS[preset]
+            layout = figure.layout.model_copy(update={"dpi": style["dpi"], "font_pt": style["font_size_pt"]})
+            template = figure.model_copy(update={"layout": layout})
+        root = resolve_confined_path("work/exploratory_figures", [store.run_dir])
+        root.mkdir(parents=True, exist_ok=True)
+        return render_declarative(template, resolver, root, figure_id=figure_id, policy=policy)
+
     from ..post.facts import read_assessment_facts
     from ..store._publication import Publication
 
