@@ -119,7 +119,16 @@ def validate_arguments(name: str, args: dict[str, Any]) -> dict | None:
             return _invalid(field='figure_id', rule='unsafe_name')
     if name == 'figure_audit' and len(args) != 1:
         return _invalid(rule='exactly_one_path')
-    if name == 'field_extract' and args['values']:
+    if name == 'field_extract':
+        if 'values' in args:
+            if args.keys() - {'values', 'sample_limit'}:
+                return _invalid(rule='exclusive_values')
+        elif 'run_dir' in args:
+            if args.keys() & {'cas_path', 'dat_path', 'observations', 'reference_values', 'planar_depth_m'}:
+                return _invalid(rule='exclusive_run')
+        elif not {'cas_path', 'dat_path', 'observations'} <= args.keys() or args.get('cross_check'):
+            return _invalid(rule='explicit_pair_or_run_required')
+    if name == 'field_extract' and args.get('values'):
         first = args['values'][0]
         width = len(first) if isinstance(first, list) else None
         if any((len(row) if isinstance(row, list) else None) != width for row in args['values']):

@@ -1086,11 +1086,57 @@
             "type": "integer",
             "minimum": 0,
             "default": 5
+          },
+          "chunk_size": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "run_dir": {
+            "type": "string",
+            "pattern": "\\S",
+            "minLength": 1
+          },
+          "cas_path": {
+            "type": "string",
+            "pattern": "\\S",
+            "minLength": 1
+          },
+          "dat_path": {
+            "type": "string",
+            "pattern": "\\S",
+            "minLength": 1
+          },
+          "observation_names": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "minLength": 1
+            },
+            "minItems": 1,
+            "uniqueItems": true
+          },
+          "observations": {
+            "type": "object",
+            "minProperties": 1,
+            "additionalProperties": {
+              "type": "object"
+            }
+          },
+          "cross_check": {
+            "type": "boolean"
+          },
+          "reference_values": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "number"
+            }
+          },
+          "planar_depth_m": {
+            "type": "number",
+            "exclusiveMinimum": 0
           }
         },
-        "required": [
-          "values"
-        ],
+        "required": [],
         "additionalProperties": false
       }
     },

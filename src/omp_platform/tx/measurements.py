@@ -1,4 +1,7 @@
-"""Unified engineering MeasurementSpec and frozen ReferenceValuesSpec contract.
+"""Legacy MeasurementSpec and frozen ReferenceValuesSpec contract.
+
+These single-report restrictions apply only to legacy receipts. CaseGraph v4
+ObservationSpec uses omp_platform.post.postop for multi-zone and derived fields.
 
 Define each engineering quantity once (surface, volume, or multi-wall force /
 drag / lift / moment coefficient) and reuse it across solver report definitions,

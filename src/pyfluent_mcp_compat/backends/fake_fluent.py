@@ -22,8 +22,10 @@ class FakeFluentBackend:
         fail_readback: bool = False,
         tier2_mutates_tier1: bool = False,
         api_tree=None,
+        cff_pair: tuple[bytes, bytes] | None = None,
         fail_rollback: bool = False,
     ) -> None:
+        self.cff_pair = cff_pair
         self.connected = False
         self._initial_state = (
             copy.deepcopy(initial_state)
@@ -154,6 +156,17 @@ class FakeFluentBackend:
         cas = final_dir / "final.cas.h5"
         dat = final_dir / "final.dat.h5"
         if "graph_settings" in self.state:
+            if self.cff_pair is not None:
+                # In-memory fixture injection only. Reports remain independent of CFF values.
+                import h5py
+                cas.write_bytes(self.cff_pair[0])
+                dat.write_bytes(self.cff_pair[1])
+                with h5py.File(cas, "r+") as case:
+                    case.attrs["fake_state"] = json.dumps(self.state, allow_nan=False)
+                with h5py.File(dat, "r+") as data:
+                    data.attrs["fake_case"] = sha256_file(cas)
+                    data.attrs["fake_reports"] = json.dumps(self.graph_fields, allow_nan=False)
+                return cas, dat
             cas.write_text(json.dumps(self.state, allow_nan=False), encoding="utf-8")
             dat.write_text(json.dumps(dict(case=sha256_file(cas), fields=self.graph_fields),
                                       allow_nan=False), encoding="utf-8")
@@ -272,11 +285,19 @@ class FakeFluentBackend:
         control()
         self.state = {}
         self.graph_fields = {}
-        data = json.loads(dat.read_bytes())
-        if data["case"] != sha256_file(cas):
-            raise ValueError("simulated_pair_mismatch")
-        self.state = json.loads(cas.read_bytes())
-        self.graph_fields = data["fields"]
+        if self.cff_pair is not None:
+            import h5py
+            with h5py.File(cas, "r") as case, h5py.File(dat, "r") as data:
+                if data.attrs["fake_case"] != sha256_file(cas):
+                    raise ValueError("simulated_pair_mismatch")
+                self.state = json.loads(case.attrs["fake_state"])
+                self.graph_fields = json.loads(data.attrs["fake_reports"])
+        else:
+            data = json.loads(dat.read_bytes())
+            if data["case"] != sha256_file(cas):
+                raise ValueError("simulated_pair_mismatch")
+            self.state = json.loads(cas.read_bytes())
+            self.graph_fields = data["fields"]
         if scan_non_finite(self.state) or scan_non_finite(self.graph_fields):
             raise ValueError("invalid_simulated_pair")
         return dict(reloaded=True, finite_ok=True, simulated=True)
@@ -285,4 +306,8 @@ class FakeFluentBackend:
         control()
         samples = self.graph_fields.get("observations", {})
         observations = {k: samples.get(k) for k in graph["spec"]["observations"]}
+        from omp_platform.post.postop import temporal_observation
+        for name, obs in graph["spec"]["observations"].items():
+            if obs.get("temporal") and name in self.graph_fields.get("series", {}):
+                observations[name] = temporal_observation(obs, self.graph_fields["series"][name], observations[name])
         return observations, self.graph_fields.get("balances", {})
