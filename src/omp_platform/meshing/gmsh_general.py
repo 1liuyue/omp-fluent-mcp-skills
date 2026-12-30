@@ -1,0 +1,281 @@
+"""In-memory straight-edged domains in SI. Even nesting depths are material.
+
+Loop vertices explicitly repeat the first point. For 3D, each Shell supplies
+named planar face polygons (implicit closing edge). OCC fragments preserve
+the names on both sides of a shared face. No current model is ever borrowed.
+"""
+
+from __future__ import annotations
+
+import math
+import threading
+from collections import defaultdict
+from dataclasses import dataclass
+from itertools import combinations, pairwise
+
+import numpy as np
+
+from .intent_compiler import MeshError
+
+_LOCK = threading.Lock()
+
+
+@dataclass(frozen=True)
+class Loop:
+    zone: str
+    points: tuple[tuple[float, float], ...]
+    edges: tuple[str, ...]
+
+
+@dataclass(frozen=True)
+class Shell:
+    zone: str
+    faces: tuple[tuple[str, tuple[tuple[float, float, float], ...]], ...]
+
+
+@dataclass(frozen=True)
+class GeneralMesh:
+    dimension: int
+    nodes: dict
+    cells: dict
+    boundaries: dict
+    interfaces: dict
+    measures: dict
+
+    @property
+    def measure(self):
+        return math.fsum(self.measures.values())
+
+
+def _orient(a, b, p):
+    return (b[0] - a[0]) * (p[1] - a[1]) - (b[1] - a[1]) * (p[0] - a[0])
+
+
+def _inside(p, loop):
+    crossings = 0
+    for a, b in zip(loop.points, loop.points[1:]):
+        if (a[1] > p[1]) != (b[1] > p[1]):
+            crossings += (_orient(a, b, p) > 0) == (b[1] > a[1])
+    return crossings % 2
+
+
+def _rings(loops):
+    segments = []
+    areas = []
+    for i, loop in enumerate(loops):
+        pts = loop.points
+        n = len(pts) - 1
+        if (
+            n < 3
+            or pts[0] != pts[-1]
+            or n != len(loop.edges)
+            or any(len(p) != 2 or not all(map(math.isfinite, p)) for p in pts)
+        ):
+            raise MeshError("MESH_INVALID_LOOP")
+        area = math.fsum(_orient(pts[0], a, b) for a, b in pairwise(pts)) / 2
+        if not math.isfinite(area) or not area:
+            raise MeshError("MESH_INVALID_LOOP")
+        areas.append(area)
+        for j, (a, b) in enumerate(pairwise(pts)):
+            c = pts[(j + 2) % n]
+            if a == b or (_orient(a, b, c) == 0 and sum((u - v) * (w - v) for u, v, w in zip(a, b, c)) > 0):
+                raise MeshError("MESH_INVALID_LOOP")
+            segments.append((i, j, a, b))
+    for (i, j, a, b), (k, m, c, d) in combinations(segments, 2):
+        if i == k and m - j in (1, len(loops[i].edges) - 1):
+            continue
+        if any(max(u, v) < min(x, y) or max(x, y) < min(u, v) for u, v, x, y in zip(a, b, c, d)):
+            continue
+        if _orient(a, b, c) * _orient(a, b, d) <= 0 and _orient(c, d, a) * _orient(c, d, b) <= 0:
+            raise MeshError("MESH_INVALID_LOOP")
+    parents = [
+        {j for j, outer in enumerate(loops) if i != j and _inside(r.points[0], outer)}
+        for i, r in enumerate(loops)
+    ]
+    return areas, parents
+
+
+def _planar(model, loops):
+    areas, parents = _rings(loops)
+    occ = model.occ
+    wires, zones, expected = [], {}, {}
+    names = defaultdict(set)
+    for loop, area in zip(loops, areas):
+        pts = [occ.addPoint(x, y, 0.0) for x, y in loop.points[:-1]]
+        lines = [occ.addLine(a, b) for a, b in zip(pts, pts[1:] + pts[:1])]
+        for name, tag in zip(loop.edges, lines):
+            names[name].add(tag)
+        wires.append(occ.addCurveLoop(lines if area > 0 else [-e for e in reversed(lines)]))
+    for i, ring in enumerate(loops):
+        if len(parents[i]) % 2:
+            continue
+        holes = [j for j, p in enumerate(parents) if p == parents[i] | {i}]
+        surface = occ.addPlaneSurface([wires[i]] + [wires[j] for j in holes])
+        zones[surface] = ring.zone
+        expected[surface] = abs(areas[i]) - sum(abs(areas[j]) for j in holes)
+    occ.synchronize()
+    return zones, names, expected
+
+
+def _solid(occ, shell):
+    vertices, lines = {}, {}
+    counts = defaultdict(int)
+    surfaces = {}
+    for name, face in shell.faces:
+        if len(face) < 3 or len(set(face)) != len(face):
+            raise MeshError("MESH_INVALID_LOOP")
+        wire = []
+        for p in face:
+            if len(p) != 3 or not all(map(math.isfinite, p)):
+                raise MeshError("MESH_DIMENSION_MISMATCH")
+            if p not in vertices:
+                vertices[p] = occ.addPoint(*p)
+        for a, b in zip(face, face[1:] + face[:1]):
+            u, v = vertices[a], vertices[b]
+            key = min(u, v), max(u, v)
+            if key not in lines:
+                lines[key] = occ.addLine(*key)
+            counts[key] += 1
+            wire.append(lines[key] if u < v else -lines[key])
+        surfaces[occ.addPlaneSurface([occ.addCurveLoop(wire)])] = name
+    if len(surfaces) < 4 or set(counts.values()) != {2}:
+        raise MeshError("MESH_DIMENSION_MISMATCH")
+    volume = occ.addVolume([occ.addSurfaceLoop(list(surfaces))])
+    return volume, surfaces
+
+
+def _spatial(model, shells):
+    occ = model.occ
+    solids, faces = [], {}
+    for shell in shells:
+        vol, labels = _solid(occ, shell)
+        solids.append((3, vol))
+        faces.update(labels)
+    masses = [occ.getMass(*s) for s in solids]
+    names = defaultdict(set)
+    # Include the faces as tools to get per-label provenance even for partial interfaces.
+    tools = [(2, f) for f in faces]
+    _, history = occ.fragment(solids, tools)
+    for label, parts in zip(faces.values(), history[len(solids) :], strict=True):
+        names[label].update(tag for dim, tag in parts if dim == 2)
+    sets = [{t for d, t in parts if d == 3} for parts in history[: len(solids)]]
+    for a, b in combinations(sets, 2):
+        if a & b and not (a < b or b < a):
+            raise MeshError("MESH_OVERLAPPING_REGIONS")
+    zones, expected = {}, {}
+    for i, parts in enumerate(sets):
+        children = [j for j, s in enumerate(sets) if s < parts and not any(s < mid < parts for mid in sets)]
+        own = parts.difference(*(sets[j] for j in children))
+        if len(own) != 1:
+            raise MeshError("MESH_REGION_DRIFT")
+        (tag,) = own
+        if sum(parts < parent for parent in sets) % 2:
+            occ.remove([(3, tag)], recursive=True)
+        else:
+            zones[tag] = shells[i].zone
+            expected[tag] = masses[i] - sum(masses[j] for j in children)
+    occ.synchronize()
+    return zones, names, expected
+
+
+def _elements(mesh, dim, tag):
+    kinds, _, blocks = mesh.getElements(dim, tag)
+    if list(kinds) != [{1: 1, 2: 2, 3: 4}[dim]]:
+        raise MeshError("MESH_ELEMENT_MISMATCH")
+    return tuple(tuple(map(int, row)) for row in blocks[0].reshape(-1, dim + 1))
+
+
+def _measure(nodes, cells, dim, loops):
+    xyz = np.array([[nodes[n] for n in c] for c in cells])
+    signed = np.linalg.det(xyz[:, 1:] - xyz[:, :1]) / math.factorial(dim)
+    if not len(cells) or not np.isfinite(signed).all() or signed.min() <= 0:
+        raise MeshError("MESH_NON_POSITIVE_CELL")
+    if dim == 2:
+        for p in xyz.mean(axis=1):
+            if sum(_inside(p, r) for r in loops) % 2 != 1:
+                raise MeshError("MESH_CELL_IN_VOID")
+    return float(signed.sum())
+
+
+def _audit(model, dim, zones, names, expected, loops):
+    mesh = model.mesh
+    tags, coords, _ = mesh.getNodes()
+    nodes = {int(n): tuple(map(float, p[:dim])) for n, p in zip(tags, coords.reshape(-1, 3))}
+    groups = {
+        (d, model.getPhysicalName(d, g)): set(map(int, model.getEntitiesForPhysicalGroup(d, g)))
+        for d, g in model.getPhysicalGroups()
+    }
+    if (
+        model.getDimension() != dim
+        or set(zones) != {t for _, t in model.getEntities(dim)}
+        or groups != {(dim, z): {t} for t, z in zones.items()} | {(dim - 1, k): v for k, v in names.items()}
+    ):
+        raise MeshError("MESH_REGION_DRIFT")
+    cells, measures = {}, {}
+    facets = defaultdict(list)
+    for tag, zone in zones.items():
+        cells[zone] = _elements(mesh, dim, tag)
+        measures[zone] = _measure(nodes, cells[zone], dim, loops)
+        if not math.isclose(measures[zone], expected[tag], rel_tol=1e-7):
+            raise MeshError("MESH_MEASURE_MISMATCH")
+        for cell in cells[zone]:
+            for f in combinations(sorted(cell), dim):
+                facets[f].append(zone)
+    if any(len(v) > 2 for v in facets.values()):
+        raise MeshError("MESH_NON_MANIFOLD")
+    exposed = {f: sorted(v) for f, v in facets.items() if len(v) == 1 or v[0] != v[1]}
+    parts, interfaces = {}, defaultdict(list)
+    for _, tag in model.getEntities(dim - 1):
+        adjacent = sorted(zones[t] for t in model.getAdjacencies(dim - 1, tag)[0])
+        parts[tag] = _elements(mesh, dim - 1, tag)
+        for face in parts[tag]:
+            if not adjacent or exposed.pop(tuple(sorted(face)), None) != adjacent:
+                raise MeshError("MESH_INTERFACE_MISMATCH")
+        if len(adjacent) == 2:
+            interfaces[tuple(adjacent)].extend(parts[tag])
+    if exposed or set(parts) != set().union(*names.values()):
+        raise MeshError("MESH_MISSING_BOUNDARY")
+    boundaries = {name: tuple(f for t in sorted(tags) for f in parts[t]) for name, tags in names.items()}
+    return GeneralMesh(dim, nodes, cells, boundaries, {k: tuple(v) for k, v in interfaces.items()}, measures)
+
+
+def generate_mesh(*, dimension: int, size_m: float, loops=(), shells=()) -> GeneralMesh:
+    """Generate and independently check linear triangles or tetrahedra."""
+    import gmsh
+
+    if (
+        type(dimension) is not int
+        or dimension not in (2, 3)
+        or bool(loops) != (dimension == 2)
+        or bool(shells) != (dimension == 3)
+    ):
+        raise MeshError("MESH_DIMENSION_MISMATCH")
+    if type(size_m) not in (float, int) or not 0 < size_m < math.inf:
+        raise MeshError("MESH_INVALID_SIZE")
+    with _LOCK:
+        if gmsh.isInitialized():
+            raise MeshError("MESH_SESSION_BUSY")
+        gmsh.initialize(readConfigFiles=False, interruptible=False)
+        try:
+            gmsh.option.setNumber("General.Terminal", 0)
+            gmsh.option.setNumber("General.NumThreads", 1)
+            model = gmsh.model
+            model.add("domain")
+            zones, names, expected = _planar(model, loops) if dimension == 2 else _spatial(model, shells)
+            if (
+                not zones
+                or len(set(zones.values())) != len(zones)
+                or not all(names.values())
+                or not all(zones.values())
+                or not all(names)
+            ):
+                raise MeshError("MESH_REGION_DRIFT")
+            for tag, name in zones.items():
+                model.addPhysicalGroup(dimension, [tag], name=name)
+            for name, tags in names.items():
+                model.addPhysicalGroup(dimension - 1, sorted(tags), name=name)
+            model.mesh.setSize(model.getEntities(0), size_m)
+            model.mesh.generate(dimension)
+            return _audit(model, dimension, zones, names, expected, loops)
+        finally:
+            gmsh.finalize()
