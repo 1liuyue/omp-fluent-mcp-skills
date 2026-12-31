@@ -249,8 +249,7 @@ class OfflineIntake(unittest.TestCase):
         if not error:
             return replayed["spec"]
 
-    def test_shared_default_replay(self):
-        self.initialize()
+    def shared_wall_mesh(self):
         mesh = self.root / "source.msh.h5"
         three_regions(mesh)
         with h5py.File(mesh, "a") as f:
@@ -259,7 +258,312 @@ class OfflineIntake(unittest.TestCase):
                 values = faces[key][:].tolist()
                 del faces[key]
                 faces[key] = [values[0] + extra] if key == "name" else values + extra
+        return self.root / register_input_file(self.root, mesh)["rel_path"]
+
+    def draft_run(self, name):
+        self.run_dir = self.root / "runs" / name
+        self.run_args = dict(run_dir=str(self.run_dir))
+        RunStore(self.run_dir).init_run(run_id=name, decision="offline")
+        self.enter_frame()
+
+    def enter_frame(self):
+        for layer in ("mesh", "frame"):
+            self.assertEqual(self.call("set_workflow_phase", **self.run_args, layer=layer)["status"], "ok")
+
+    def wall_spec(self, path):
+        spec = completion()
+        spec.update(schema_version=4, source=dict(kind="mesh", coord_unit="m", dimension=3,
+                    rel_path=path.relative_to(self.root).as_posix(), sha256=sha256(path.read_bytes()).hexdigest()))
+        regions = spec["topology"]["regions"]
+        regions["gas"].update(kind="fluid", zone="gas")
+        regions["shell"].update(kind="solid", zone="shell")
+        regions["second"] = dict(zone="return", kind="fluid", material="air")
+        boundaries = spec["boundaries"]
+        boundaries["feed"].update(kind="velocity-inlet", zone="feed")
+        boundaries["exit"].update(kind="pressure-outlet", zone="exit")
+        boundaries["skin"] = dict(kind="wall", zone="skin", region="shell")
+        boundaries["inner"] = dict(kind="wall", zone="inner")
+        boundaries["sensor"] = dict(kind="wall", zone="sensor", region="gas")
+        return spec
+
+    def test_explicit_bare_wall_survives_resume(self):
+        path = self.shared_wall_mesh()
+        for shared in (False, True):
+            self.draft_run(f"bare-{shared}")
+            spec = self.wall_spec(path)
+            del spec["boundaries"]["sensor"]
+            spec["boundary_defaults"] = dict(wall=dict(kind="wall"))
+            if not shared:
+                spec["boundary_defaults"]["wall"]["region"] = "gas"
+            initial = self.compose(input_path=str(path), patch=spec, compile=True)
+            self.assertTrue(initial["ready_to_compile"], initial)
+            facts = discover_case_input(path)
+            expected = compile_case_graph(spec, discovered_zones=facts.zones, connectivity=facts.connectivity)
+            self.assertEqual(expected["spec"]["expanded_boundaries"]["inner"]["region"], "second")
+            for mode in ("initial", "resume", "explicit-base"):
+                with self.subTest(shared=shared, mode=mode):
+                    opts = dict(base_spec=initial["draft"]) if mode == "explicit-base" else {}
+                    result = initial if mode == "initial" else self.compose(patch={}, compile=True, **opts)
+                    self.assertTrue(result["ready_to_compile"], result.get("precheck_errors"))
+                    self.assertEqual(result["compiled"]["binding_sha256"], expected["binding_sha256"])
+                    self.assertEqual(result["draft"]["boundaries"], spec["boundaries"])
+                    self.assertFalse((self.run_dir / "input/spec-snapshot.json").exists())
+                    self.assertEqual(sha256(path.read_bytes()).hexdigest(), facts.sha256)
+
+    def test_registered_draft_round_trip_over_stdio(self):
+        path = self.shared_wall_mesh()
+
+        async def replay():
+            async with Client(isolated_stdio(self.root)) as client:
+                for mode in ("alias", "default"):
+                    spec = self.wall_spec(path)
+                    boundaries = spec["boundaries"]
+                    if mode == "alias":
+                        boundaries["body"] = boundaries.pop("skin")
+                        boundaries["readout"] = boundaries.pop("sensor")
+                    else:
+                        del boundaries["sensor"]
+                        spec["boundary_defaults"] = dict(wall=dict(kind="wall", region="gas"))
+                    for form in ("resume", "copy", "json"):
+                        self.draft_run(f"{mode}-{form}")
+                        draft = self.compose(input_path=str(path), declared_unit="m")["draft"]
+                        args = dict(self.run_args, patch=spec, compile=True)
+                        if form == "copy":
+                            args["base_spec"] = deepcopy(draft)
+                        elif form == "json":
+                            args["base_spec"] = json.loads(json.dumps(dict(reversed(list(draft.items())))))
+                        for layer in ("mesh", "frame"):
+                            phase = await client.call_tool("set_workflow_phase", dict(self.run_args, layer=layer))
+                            self.assertFalse(phase.is_error, phase.content)
+                        response = await client.call_tool("spec_compose", args)
+                        self.assertFalse(response.is_error, response.content)
+                        result = response.structured_content
+                        with self.subTest(mode=mode, form=form):
+                            self.assertTrue(result["ready_to_compile"], result["precheck_errors"])
+                            self.assertEqual(result["draft"]["boundaries"], boundaries)
+                            if form == "resume":
+                                reference = result["compiled"]
+                            for key in ("spec_sha256", "physical_sha256", "binding_sha256"):
+                                self.assertEqual(result["compiled"][key], reference[key])
+                            self.assertEqual(sha256(path.read_bytes()).hexdigest(), spec["source"]["sha256"])
+
+        anyio.run(replay)
+
+    def test_modified_or_unproven_base_cannot_replace_a_wall(self):
+        path = self.shared_wall_mesh()
+        spec = self.wall_spec(path)
+        spec["boundaries"]["body"] = spec["boundaries"].pop("skin")
+        for change in ("removed", "forged", "type", "order", "other-run", "stale-record"):
+            with self.subTest(change=change):
+                self.draft_run(change)
+                seed = dict(confirmed=True, topology=dict(periodic_pairs=spec["topology"]["periodic_pairs"]))
+                draft = self.compose(input_path=str(path), patch=seed)["draft"]
+                if change == "removed":
+                    del draft["connectivity"]
+                elif change == "forged":
+                    draft["connectivity"]["skin"] = ["gas"]
+                elif change == "type":
+                    draft["confirmed"] = 1
+                elif change == "order":
+                    draft["topology"]["periodic_pairs"]["repeat"]["translation_m"].reverse()
+                elif change == "other-run":
+                    self.draft_run("unrelated")
+                else:
+                    # Registered content is valid, but the old placeholder receipt
+                    # does not cover this new serialization.
+                    file = self.run_dir / "setup/spec-draft.json"
+                    file.write_text(json.dumps(draft, indent=4), encoding="utf-8")
+                    RunStore(self.run_dir).register_artifact(path=file, role="spec_draft", producer="spec_compose")
+                result = self.compose(base_spec=draft, patch=spec, compile=True)
+                self.assertFalse(result["ready_to_compile"], result)
+                self.assertNotIn("compiled", result)
+                self.assertIn("duplicate zone binding: skin", str(result["precheck_errors"]))
+                self.assertEqual(result["draft"]["connectivity"]["skin"], ["shell"])
+
+    def test_bare_outflow_role_can_only_replace_a_discovery_placeholder(self):
+        mesh = self.root / "outflow.msh.h5"
+        mesh.write_bytes(self.shared_wall_mesh().read_bytes())
+        with h5py.File(mesh, "a") as f:
+            f["meshes/1/faces/zoneTopology/zoneType"][1] = 36
         path = self.root / register_input_file(self.root, mesh)["rel_path"]
+        for explicit in (False, True):
+            with self.subTest(explicit=explicit):
+                self.draft_run(f"outflow-{explicit}")
+                spec = self.wall_spec(path)
+                outflow = dict(zone="exit", kind="outflow")
+                if explicit:
+                    spec["boundaries"]["exit"] = outflow
+                else:
+                    del spec["boundaries"]["exit"]
+                initial = self.compose(input_path=str(path), patch=spec, compile=True)
+                self.assertTrue(initial["ready_to_compile"], initial)
+                result = self.compose(patch=dict(boundaries=dict(drain=outflow)), compile=True)
+                self.assertEqual("compiled" in result, not explicit)
+                self.assertEqual("exit" in result["draft"]["boundaries"], explicit)
+
+    def test_alias_cannot_remove_an_explicit_unfinished_inlet(self):
+        path = self.shared_wall_mesh()
+        for timing in ("same-patch", "later", "copy"):
+            with self.subTest(timing=timing):
+                self.draft_run(timing)
+                spec = self.wall_spec(path)
+                supply = spec["boundaries"]["feed"].copy()
+                del spec["boundaries"]["feed"]["values"]
+                if timing == "same-patch":
+                    spec["boundaries"]["supply"] = supply
+                result = self.compose(input_path=str(path), patch=spec, compile=True)
+                if timing != "same-patch":
+                    opts = dict(base_spec=deepcopy(result["draft"])) if timing == "copy" else {}
+                    result = self.compose(patch=dict(boundaries=dict(supply=supply)), compile=True, **opts)
+                self.assertNotIn("compiled", result)
+                self.assertIn("feed", result["draft"]["boundaries"])
+
+    def test_patch_only_resolves_merged_source(self):
+        path = self.shared_wall_mesh()
+        facts = discover_case_input(path)
+        expected = compile_case_graph(self.wall_spec(path), discovered_zones=facts.zones, connectivity=facts.connectivity)
+        for split in (False, True):
+            for valid in (True, False):
+                with self.subTest(split=split, valid=valid):
+                    self.draft_run(f"patch-{split}-{valid}")
+                    spec = self.wall_spec(path)
+                    if not valid:
+                        spec["boundaries"]["sensor"]["region"] = "second"
+                    if split:
+                        partial = self.compose(patch=dict(source=dict(rel_path=spec["source"].pop("rel_path"))),
+                                               compile=True)
+                        self.assertFalse(partial["ready_to_compile"], partial)
+                        self.assertNotIn("compiled", partial)
+                    result = self.compose(patch=spec, compile=True)
+                    self.assertEqual(result["status"], "ok", result)
+                    self.assertEqual(result["ready_to_compile"], valid, result.get("compiled"))
+                    self.assertEqual("compiled" in result, valid)
+                    if valid:
+                        for key in ("spec_sha256", "physical_sha256", "binding_sha256"):
+                            self.assertEqual(result["compiled"][key], expected[key])
+                    else:
+                        self.assertIn("sensor", str(result["precheck_errors"]))
+                    self.assertEqual(result["draft"].get("connectivity", {}).get("sensor"), ["gas"])
+                    self.assertEqual(sha256(path.read_bytes()).hexdigest(), spec["source"]["sha256"])
+                    self.assertFalse((self.run_dir / "input/spec-snapshot.json").exists())
+
+    def test_delayed_defaults_preserve_an_unchanged_explicit_wall(self):
+        path = self.shared_wall_mesh()
+        facts = discover_case_input(path)
+        for mode in ("automatic", "patch", "base"):
+            with self.subTest(mode=mode):
+                self.draft_run(mode)
+                spec = self.wall_spec(path)
+                del spec["boundaries"]["sensor"]
+                if mode == "automatic":
+                    del spec["boundaries"]["inner"]
+                if mode == "patch":
+                    inner = spec["boundaries"].pop("inner")
+                    first = self.compose(input_path=str(path), patch=spec)
+                    # Explicitly claim an untouched placeholder, byte for byte.
+                    self.assertEqual(first["draft"]["boundaries"]["inner"], inner)
+                    claimed = self.compose(patch=dict(boundaries=dict(inner=inner)))
+                    self.assertEqual(claimed["draft"], first["draft"])
+                    spec["boundaries"]["inner"] = inner
+                elif mode == "base":
+                    self.compose(input_path=str(path), base_spec=spec)
+                else:
+                    self.compose(input_path=str(path), patch=spec)
+                defaults = dict(wall=dict(kind="wall"))
+                spec["boundary_defaults"] = defaults
+                expected = compile_case_graph(spec, discovered_zones=facts.zones, connectivity=facts.connectivity)
+                self.server = OmpMcpServer(backend_mode="fake", allowed_roots=[self.root])
+                self.enter_frame()
+                opts = dict(base_spec=deepcopy(claimed["draft"])) if mode == "patch" else {}
+                result = self.compose(patch=dict(boundary_defaults=defaults), compile=True, **opts)
+                self.assertTrue(result["ready_to_compile"], result)
+                self.assertEqual(result["draft"]["boundaries"], spec["boundaries"])
+                self.assertEqual(result["compiled"]["binding_sha256"], expected["binding_sha256"])
+
+    def test_patch_only_cannot_replace_discovery(self):
+        path = self.shared_wall_mesh()
+        spec = self.wall_spec(path)
+        alternative = self.root / "other.msh.h5"
+        alternative.write_bytes(path.read_bytes())
+        with h5py.File(alternative, "a") as f:
+            f["meshes/1/faces/zoneTopology/c0"][-1] = 91
+        replacement = register_input_file(self.root, alternative)
+        self.draft_run("bound")
+        initial = self.compose(patch=spec, compile=True)
+        self.assertTrue(initial["ready_to_compile"], initial)
+        deleted = self.compose(patch=dict(connectivity=None, discovered_zones=None), compile=True)
+        self.assertEqual(deleted["error_code"], "invalid_arguments")
+        self.assertNotIn("compiled", deleted)
+        for update in ({}, dict(connectivity={}, discovered_zones={}),
+                       dict(connectivity={"sensor": ["return"]}),
+                       dict(source={key: replacement[key] for key in ("rel_path", "sha256")})):
+            with self.subTest(update=update):
+                result = self.compose(base_spec=spec, patch=dict(update, boundaries=dict(sensor=dict(region="second"))),
+                                      compile=True)
+                self.assertFalse(result["ready_to_compile"], result)
+                self.assertNotIn("compiled", result)
+                self.assertEqual(result["draft"]["source"], spec["source"])
+                self.assertEqual(result["draft"]["connectivity"]["sensor"], ["gas"])
+                self.assertNotIn("compiled", self.compose(patch={}, compile=True))
+        self.assertEqual(sha256(path.read_bytes()).hexdigest(), spec["source"]["sha256"])
+
+    def test_patch_only_rejects_foreign_paths_and_damaged_hdf(self):
+        path = self.shared_wall_mesh()
+        spec = self.wall_spec(path)
+        self.draft_run("confined")
+        bad = self.root / "damaged.msh.h5"
+        with h5py.File(bad, "w") as f:
+            f["meshes"] = h5py.ExternalLink("other.h5", "/meshes")
+        damaged = register_input_file(self.root, bad)
+        for rel, digest in (("../source.msh.h5", spec["source"]["sha256"]),
+                            (damaged["rel_path"], damaged["sha256"])):
+            with self.subTest(rel=rel):
+                source = dict(spec["source"], rel_path=rel, sha256=digest)
+                result = self.compose(patch=dict(spec, source=source), compile=True)
+                self.assertEqual(result["status"], "error", result)
+                if rel.startswith(".."):
+                    self.assertEqual(result["error_code"], "path_security_error")
+                self.assertNotIn("compiled", result)
+                self.assertFalse((self.run_dir / "input/spec-snapshot.json").exists())
+
+    def test_patch_only_verifies_cff_pair(self):
+        mesh = self.shared_wall_mesh()
+        case = self.root / "source.cas.h5"
+        case.write_bytes(mesh.read_bytes())
+        case = self.root / register_input_file(self.root, case)["rel_path"]
+        data = self.root / "source.dat.h5"
+        with h5py.File(data, "w") as f:
+            f["results/1/phase-1/cells/temperature/1"] = [300.] * 9
+        data = self.root / register_input_file(self.root, data)["rel_path"]
+        before = {p: sha256(p.read_bytes()).hexdigest() for p in (mesh, case, data)}
+        for kind in ("mesh", "case", "case_data"):
+            for fault in ("none", "wrong-fluid", "sha256", "data_sha256"):
+                if fault == "data_sha256" and kind != "case_data":
+                    continue
+                with self.subTest(kind=kind, fault=fault):
+                    self.draft_run(f"{kind}-{fault}")
+                    spec = self.wall_spec(mesh if kind == "mesh" else case)
+                    spec["source"]["kind"] = kind
+                    if kind == "case_data":
+                        spec["source"].update(data_rel_path=data.relative_to(self.root).as_posix(),
+                                              data_sha256=before[data])
+                    if fault == "wrong-fluid":
+                        spec["boundaries"]["sensor"]["region"] = "second"
+                    elif fault != "none":
+                        spec["source"][fault] = "a" * 64
+                    result = self.compose(patch=spec, compile=True)
+                    self.assertEqual("compiled" in result, fault == "none", result.get("compiled"))
+                    if fault == "none":
+                        self.assertTrue(result["ready_to_compile"], result)
+                        self.assertEqual(self.compose(patch={}, compile=True)["compiled"], result["compiled"])
+                    if fault == "wrong-fluid":
+                        self.assertIn("sensor", str(result["precheck_errors"]))
+                    self.assertFalse((self.run_dir / "input/spec-snapshot.json").exists())
+        self.assertEqual({p: sha256(p.read_bytes()).hexdigest() for p in before}, before)
+
+    def test_shared_default_replay(self):
+        self.initialize()
+        path = self.shared_wall_mesh()
         patch = completion()
         patch["source"]["coord_unit"] = "m"
         top = patch["topology"]

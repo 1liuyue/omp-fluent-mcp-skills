@@ -18,7 +18,8 @@ from omp_platform.memory.orchestrator import STAGES, recommend
 from omp_platform.physics import evaluate_physics_sanity, operating_scales
 from omp_platform.project import ArtifactView, compute_required_actions
 from omp_platform.project.manager import init_run_at_path, verify_live_project
-from omp_platform.security import atomic_write_json, resolve_confined_path
+from omp_platform.security import PathSecurityError, atomic_write_json, resolve_confined_path
+from omp_platform.spec_identity import canonical_digest
 from omp_platform.store import RunStore, grant_allows, sha256_file
 from omp_platform.store._coordination import execution_fence
 from omp_platform.store._publish_files import destination, publication_lock
@@ -65,20 +66,48 @@ def physics_check(args):
     return dict(status="ok", scales=scales, **{k: v for k, v in sanity.items() if v is not None})
 
 
-def _resume_discovery(server, store, saved, base):
+def _resume_discovery(server, store, saved, base, patch):
     """Only a registered draft can supply cached facts. Recheck its source bytes."""
     from omp_platform.discover import TopologyManifest, discover_case_input
 
     trusted = saved if saved and "discovered_zones" in saved else None
-    draft = trusted or base or {}
-    ref = draft.get("source")
-    if not isinstance(ref, dict) or not ref.get("rel_path"):
-        return None
-    if not trusted and not str(ref["rel_path"]).lower().endswith((".msh", ".msh.h5", ".cas.h5")):
-        return None
+    if trusted:
+        ref = trusted["source"]
+    else:
+        # Source references are flat. Inspect the same overlay as the graph
+        # will use, including a path and digest supplied on separate calls.
+        previous = (base or {}).get("source")
+        if not isinstance(previous, dict):
+            previous = {}
+        update = patch.get("source", {})
+        if not isinstance(update, dict):
+            return None
+        ref = {**previous, **update}
+        name = str(ref.get("rel_path", "")).strip().lower()
+        # Keep the existing ASCII base recovery path. A new patch by itself
+        # triggers discovery for CFF mesh and case containers.
+        ascii_base = name.endswith(".msh") and previous.get("rel_path")
+        if not ascii_base and not name.endswith((".msh.h5", ".cas.h5")):
+            return None
+        # Missing required fields are reported by CaseGraph validation. Do
+        # not pin an incomplete case as a standalone case before data arrives.
+        if not ref.get("kind") or not ref.get("sha256"):
+            return None
+        if ref["kind"] == "case_data" and not (ref.get("data_rel_path") and ref.get("data_sha256")):
+            return None
 
     def checked_path(prefix):
         rel = ref[prefix + "rel_path"]
+        if not trusted:
+            from omp_platform.ir.schema import FileRef
+            try:
+                FileRef.relative(rel)
+            except ValueError as exc:
+                raise PathSecurityError("Expected a confined relative input path") from exc
+            if "/" in rel and not rel.startswith("inputs/"):
+                raise PathSecurityError("Expected a project input reference")
+            if prefix and not rel.lower().endswith(".dat.h5"):
+                raise ValueError("invalid_case_data_pair")
         root = store.run_dir
         if root.parent.name == "runs":
             root = root.parent.parent
@@ -132,12 +161,29 @@ def _compose(server, store, args, manifest):
                 return dict(status="error", error_code="invalid_patch")
             patch = dict(patch, source={**patch.get("source", {}), "coord_unit": args["declared_unit"]})
         resume = manifest is None
+        automatic = set()
+        registered_boundaries = None
+        provenance = store.get_kv("spec_draft_placeholders")
         if resume:
-            manifest = _resume_discovery(server, store, saved, base)
+            manifest = _resume_discovery(server, store, saved, base, patch)
+            # Across MCP requests compare complete JSON values, including
+            # scalar types and array order, before applying this request's patch.
+            if saved is not None and provenance and provenance.get("sha256") == prior["sha256"]:
+                if "base_spec" not in args or canonical_digest(base) == canonical_digest(saved):
+                    automatic.update(provenance["zones"])
+                elif (base.get("connectivity") == saved.get("connectivity")
+                      and base.get("discovered_zones") == saved.get("discovered_zones")):
+                    registered_boundaries = saved.get("boundaries")
         result = compose_case_graph_spec(manifest, base_spec=base, patch=patch,
-                                         compile=args.get("compile", False), resume=resume)
+                                         compile=args.get("compile", False), resume=resume, automatic=automatic,
+                                         registered_boundaries=registered_boundaries)
         atomic_write_json(path, result["draft"])
         artifact = store.register_artifact(path=path, role="spec_draft", producer="spec_compose")
+        # The same bare wall can be explicitly declared without changing a
+        # single draft byte. Record that change outside the user specification.
+        updated = dict(sha256=artifact["sha256"], zones=sorted(automatic)) if automatic else None
+        if updated != provenance:
+            store.set_kv("spec_draft_placeholders", updated)
     return dict(status="ok", artifact=artifact, **result)
 
 

@@ -8,6 +8,7 @@ from typing import Literal
 from pydantic import BaseModel, ConfigDict, ValidationError
 
 from omp_platform.ir import CaseGraphSpec, compile_case_graph, precheck_case_graph
+from omp_platform.spec_identity import canonical_digest
 
 
 class TopologyManifest(BaseModel):
@@ -76,6 +77,9 @@ def _skeleton(manifest: TopologyManifest) -> dict:
     return dict(source=source, topology=dict(regions=regions), boundaries=boundaries)
 
 
+_REQUIRE_VALUES = ("velocity-inlet", "mass-flow-inlet", "pressure-inlet", "pressure-outlet", "pressure-far-field")
+
+
 def _missing_fields(draft: dict) -> list[str]:
     missing = []
     source = draft.get("source")
@@ -88,14 +92,12 @@ def _missing_fields(draft: dict) -> list[str]:
     boundaries = draft.get("boundaries", {})
     if isinstance(boundaries, dict):
         for role, bc in boundaries.items():
-            if isinstance(bc, dict) and bc.get("kind") in (
-                "velocity-inlet", "mass-flow-inlet", "pressure-inlet", "pressure-outlet", "pressure-far-field",
-            ) and not bc.get("values"):
+            if isinstance(bc, dict) and bc.get("kind") in _REQUIRE_VALUES and not bc.get("values"):
                 missing.append(f"boundaries.{role}.values")
     return missing
 
 
-def _replace_placeholders(bindings, inventory):
+def _replace_placeholders(bindings, inventory, *, replaceable=None):
     """An explicit role may replace a bare zone template, never another configured role."""
     if not isinstance(bindings, dict) or not isinstance(inventory, dict):
         return
@@ -104,22 +106,30 @@ def _replace_placeholders(bindings, inventory):
             continue
         zone = entry.get("zone")
         if isinstance(zone, str) and zone != role and zone in inventory:
+            if replaceable is not None and zone not in replaceable:
+                continue
             if bindings.get(zone) == {"zone": zone, "kind": inventory[zone]}:
                 del bindings[zone]
 
 
 def compose_case_graph_spec(manifest: TopologyManifest | dict | None = None, *,
                             base_spec: dict | None = None, patch: dict | None = None,
-                            compile: bool = False, resume: bool = False) -> dict:
-    """Recursively merge objects, replace arrays. Never infer confirmation or physical values."""
+                            compile: bool = False, resume: bool = False,
+                            automatic: set[str] | None = None, registered_boundaries: dict | None = None) -> dict:
+    """Merge the graph, updating the caller's set of untouched discovery placeholders."""
     draft = {"schema_version": 4}
     evidence = {}
+    if automatic is None:
+        automatic = set()
     if manifest is not None:
         manifest = TopologyManifest.model_validate(manifest)
         skeleton = _skeleton(manifest)
         evidence = skeleton["source"].copy()
         if not resume:
             draft.update(skeleton)
+            explicit = (base_spec or {}).get("boundaries", {})
+            if isinstance(explicit, dict):
+                automatic.update(skeleton["boundaries"].keys() - explicit.keys())
     _merge(draft, base_spec or {})
     inventory = draft.pop("discovered_zones", None)
     supplied = draft.pop("connectivity", None)
@@ -150,14 +160,34 @@ def compose_case_graph_spec(manifest: TopologyManifest | dict | None = None, *,
         errors.append("source must be an object")
         draft["source"] = evidence
 
-    _replace_placeholders(draft.get("boundaries"), inventory)
-    defaults = draft.get("boundary_defaults")
-    if isinstance(defaults, dict) and isinstance(draft.get("boundaries"), dict):
-        for zone, kind in (inventory or {}).items():
-            if (kind in ("wall", "symmetry") and defaults.get(kind)
-                    and draft["boundaries"].get(zone) == {"zone": zone, "kind": kind}
-                    and zone not in (patch.get("boundaries") or {})):
-                del draft["boundaries"][zone]
+    boundaries = draft.get("boundaries")
+    if isinstance(boundaries, dict):
+        # A bare declaration can be byte-identical to the discovery skeleton.
+        # Once touched it belongs to the caller, even on later empty patches.
+        declared = patch.get("boundaries", {})
+        automatic.difference_update(declared)
+        replaceable = automatic.copy()
+        # An older incomplete inlet/outlet draft can still be used to rename
+        # the current configured role when the patch moves it verbatim.
+        if isinstance(registered_boundaries, dict):
+            for entry in declared.values():
+                if not isinstance(entry, dict) or entry.get("kind") not in _REQUIRE_VALUES or not entry.get("values"):
+                    continue
+                zone = entry.get("zone")
+                if (isinstance(zone, str) and zone not in declared and zone in registered_boundaries
+                        and canonical_digest(entry) == canonical_digest(registered_boundaries[zone])):
+                    replaceable.add(zone)
+        _replace_placeholders(boundaries, inventory, replaceable=replaceable)
+        defaults = draft.get("boundary_defaults")
+        for zone in automatic.copy():
+            kind = (inventory or {}).get(zone)
+            if boundaries.get(zone) != {"zone": zone, "kind": kind}:
+                automatic.remove(zone)
+            elif kind in ("wall", "symmetry") and isinstance(defaults, dict) and defaults.get(kind):
+                del boundaries[zone]
+                automatic.remove(zone)
+    else:
+        automatic.clear()
     topology = draft.get("topology")
     if isinstance(topology, dict):
         _replace_placeholders(topology.get("regions"), inventory)
