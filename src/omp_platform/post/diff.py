@@ -90,19 +90,32 @@ def _time_support(spec, receipt):
                 raise ValueError("missing transient stage")
             continue  # Steady initialization.
         # v4 adapter and monitored solves record the same clock under different keys.
-        end = _number(stage.get("flow_time_s", stage.get("flow_time_end_s")))
-        steps = stage.get("steps", stage.get("steps_completed"))
+        ends = [stage[k] for k in ("flow_time_s", "flow_time_end_s") if k in stage]
+        counts = [stage[k] for k in ("steps", "steps_completed") if k in stage]
         dt = _number(plan["time_step_s"])
-        if (end is None or dt is None or dt <= 0 or type(steps) is not int or steps <= 0
-                or steps != plan["steps"] or stage.get("time_step_s", dt) != dt):
+        if not ends or not counts or dt is None or dt <= 0:
             raise ValueError("incomplete transient clock")
-        start = stage.get("flow_time_start_s")
-        if start is not None and not math.isclose(end - start, steps * dt, rel_tol=1e-7):
+        end, steps = ends[0], plan["steps"]
+        if (("time_step_s" in stage and _number(stage["time_step_s"]) != dt)
+                or any(_number(t) is None or t != end for t in ends)
+                or any(type(n) is not int or n <= 0 or n != steps for n in counts)):
             raise ValueError("inconsistent transient clock")
+        start = None
+        if "flow_time_start_s" in stage:
+            start = _number(stage["flow_time_start_s"])
+            if start is None or not math.isclose(end - start, steps * dt, rel_tol=1e-7):
+                raise ValueError("inconsistent transient clock")
         monitor = plan.get("transient_monitor", {})
         window = tuple(monitor.get(k) for k in ("burn_in_time_s", "min_window_s", "min_samples", "batch_time_steps"))
-        stats = stage.get("stats_window", {})
-        support.append((steps, dt, start, end, window, stats.get("window_span_s"), stats.get("active_samples")))
+        stats = stage.get("stats_window")
+        span = samples = None
+        if stats is not None:
+            if not isinstance(stats, dict):
+                raise ValueError("invalid transient statistics")
+            span, samples = _number(stats.get("window_span_s")), stats.get("active_samples")
+            if span is None or span <= 0 or type(samples) is not int or samples <= 0:
+                raise ValueError("incomplete transient statistics")
+        support.append((steps, dt, start, end, window, span, samples))
     if not support:
         raise ValueError("missing transient support")
     return support

@@ -316,6 +316,69 @@ class RunDiff(unittest.TestCase):
         phase["observations"]["p"].update(temporal="phase-average", period_s=.2)
         self.check_pair(spec(), phase, set(), stages=(stage, stage))
 
+    def transient_spec(self, *, steps=10, dt=.1, monitored=False):
+        raw = graph()
+        raw["physics"]["flow"]["time_mode"] = "transient"
+        plan = dict(iterations=10, time_step_s=dt, steps=steps)
+        if monitored:
+            plan["transient_monitor"] = {}
+        raw["execution"] = dict(stages=[plan])
+        raw["observations"] = dict(p=self.pressure())
+        return raw
+
+    def test_transient_receipt_aliases_and_windows(self):
+        stage = dict(mode="transient", flow_time_start_s=0., flow_time_end_s=1., steps_completed=10, time_step_s=.1)
+        null = dict(stage, stats_window=None)
+        both = dict(stage, flow_time_s=1., steps=10)
+        measured = dict(stage, stats_window=dict(window_span_s=.3, active_samples=4))
+        for label, left, right, monitored, comparable in (
+            ("absent", stage, stage, False, True),
+            ("null", null, null, False, True),
+            ("mixed", stage, null, False, True),
+            ("equal_aliases", both, stage, False, True),
+            ("different_time", stage, dict(stage, flow_time_start_s=1., flow_time_end_s=2.), False, False),
+            ("same_window", measured, measured, True, True),
+            ("actual", measured, dict(stage, stats_window=dict(window_span_s=.4, active_samples=5)), True, False),
+            ("missing_window", measured, null, True, False),
+        ):
+            with self.subTest(receipt=label):
+                self.check_pair(self.transient_spec(monitored=monitored), self.transient_spec(monitored=monitored),
+                                {"p"} if comparable else set(), stages=(left, right))
+
+        for label, invalid in (
+            ("contradictory", dict(both, flow_time_end_s=2.)),
+            ("different_count", dict(both, steps_completed=4)),
+            ("boolean_time", dict(both, flow_time_end_s=True)),
+            ("null_time", dict(both, flow_time_end_s=None)),
+            ("float_count", dict(both, steps_completed=10.)),
+            ("null_count", dict(both, steps_completed=None)),
+        ):
+            for side, pair in (("a", (invalid, stage)), ("b", (stage, invalid))):
+                with self.subTest(receipt=label, side=side):
+                    self.check_pair(self.transient_spec(), self.transient_spec(), set(), stages=pair)
+
+        # Identical malformed records cannot establish a shared time window.
+        for stats in ([], {}, {"active_samples": 4}, dict(window_span_s=-.3, active_samples=4),
+                      dict(window_span_s=.3, active_samples=True)):
+            with self.subTest(stats=stats):
+                bad = dict(stage, stats_window=stats)
+                self.check_pair(self.transient_spec(monitored=True), self.transient_spec(monitored=True),
+                                set(), stages=(bad, bad))
+
+    def test_transient_clock_requires_numbers(self):
+        def spec():
+            return self.transient_spec(steps=2, dt=1.)
+
+        stage = dict(mode="transient", flow_time_start_s=0., flow_time_end_s=2., steps_completed=2, time_step_s=1.)
+        integers = dict(stage, flow_time_start_s=0, time_step_s=1)
+        self.check_pair(spec(), spec(), {"p"}, stages=(stage, integers))
+        for key, value in (("flow_time_start_s", False), ("time_step_s", True),
+                           ("flow_time_start_s", None), ("time_step_s", None)):
+            invalid = {**stage, key: value}
+            for side, pair in (("a", (invalid, stage)), ("b", (stage, invalid)), ("both", (invalid, invalid))):
+                with self.subTest(field=key, value=value, side=side):
+                    self.check_pair(spec(), spec(), set(), stages=pair)
+
     def test_pressure_units_on_frozen_scalar_expressions(self):
         def spec(unit, other):
             def expression(label="StaticPressure", **options):
