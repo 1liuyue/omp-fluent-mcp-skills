@@ -140,16 +140,18 @@ class RunDiff(unittest.TestCase):
         self.root = Path(temp.name)
         self.a = self.make_run("a")
 
-    def make_run(self, name, *, cells=10, speed=3., flow=2., commit=True):
+    def make_run(self, name, *, cells=10, speed=3., flow=2., commit=True, raw=None, values=None,
+                 legacy=False, stage=None):
         from omp_platform.post.conservation import audit_v4_conservation
         from tests._assessment_run import stage_solution
 
-        raw = graph()
+        raw = graph() if raw is None else raw
         raw["source"].update(sha256=hashlib.sha256(str(cells).encode()).hexdigest(), cell_count=cells)
         raw["boundaries"]["supply"]["values"]["velocity"] = speed
-        raw["observations"] = dict(flow=dict(target=dict(kind="boundary", role="exit"),
-                                            field=dict(kind="standard", name="mass-flow-rate"), reduction="integral"))
-        raw["acceptance"] = dict(conservation_tolerances=dict(mass=.01))
+        raw.setdefault("observations", dict(flow=dict(target=dict(kind="boundary", role="exit"),
+                                                       field=dict(kind="standard", name="mass-flow-rate"),
+                                                       reduction="integral")))
+        raw["acceptance"].setdefault("conservation_tolerances", dict(mass=.01))
         snapshot = compile_case_graph(raw)
         store = RunStore(self.root / name)
         store.init_run(decision="offline test")
@@ -157,23 +159,206 @@ class RunDiff(unittest.TestCase):
         path.write_text(json.dumps(snapshot))
         store.anchor_spec_snapshot(spec_sha256=snapshot["spec_sha256"], snapshot_file_sha256=sha256_file(path))
         if commit:
-            tx, _ = store.begin_transaction(grant_id=store.get_active_grant()["grant_id"],
-                                            layer="solve", preview_sha256="P", idempotency_key="run",
-                                            request={"patch": {"solve_spec": True}})
             folder = store.run_dir / "solve/final"
             case, data = folder / "final.cas.h5", folder / "final.dat.h5"
             case.write_bytes(b"case")
             data.write_bytes(b"data")
             fluxes = dict(mass=dict(fluxes=dict(supply=flow, exit=-flow)))
-            result = dict(final_verified=True, observations={"flow": flow}, fluxes=fluxes,
+            result = dict(final_verified=True, observations=values if values is not None else {"flow": flow}, fluxes=fluxes,
                           conservation=audit_v4_conservation(snapshot, fluxes))
             receipt = dict(result, finite_ok=True, reloaded=True, cas_sha256=sha256_file(case),
-                           dat_sha256=sha256_file(data), stages=[dict(last=dict(values=dict(continuity=1e-6)))])
-            (folder / "reload-receipt.json").write_text(json.dumps(receipt))
+                           dat_sha256=sha256_file(data), stages=[stage or dict(last=dict(values=dict(continuity=1e-6)))])
+            path = folder / "reload-receipt.json"
+            if legacy:
+                receipt.pop("conservation")
+            path.write_text(json.dumps(receipt))
+            if legacy:
+                for file, role in ((case, "final_case"), (data, "final_data"), (path, "reload_receipt")):
+                    store.register_artifact(path=file, role=role, producer="cfd_transaction")
+            tx, _ = store.begin_transaction(grant_id=store.get_active_grant()["grant_id"],
+                                            layer="solve", preview_sha256="P", idempotency_key="run",
+                                            request={"patch": {"solve_spec": True}})
+            if legacy:
+                from tests._assessment_run import legacy_solution
+
+                legacy_solution(store, tx["tx_id"], dict(final_verified=True, source_sha256=raw["source"]["sha256"],
+                                                         stages_verified=1))
+                return store.run_dir
             stage_solution(store, tx["tx_id"])
             store.finalize_transaction(tx_id=tx["tx_id"], status="committed", readback=dict(
                 result, source_sha256=raw["source"]["sha256"], stages_verified=1))
         return store.run_dir
+
+    def assert_entries(self, other, expected):
+        result = compare_runs(self.a, other, verify_hashes=True)
+        self.assertTrue(result["comparability"]["comparable"], result["comparability"])
+        self.assertEqual(result["metrics_diff"]["terminal_residuals"]["continuity"]["delta"], 0.)
+        server = OmpMcpServer(backend_mode="fake", allowed_roots=[self.root])
+        response = server.call_tool("case_inspect", dict(run_dir=str(self.a), compare_run_dir=str(other),
+                                                         verify_hashes=True))
+        command = [sys.executable, "-m", "omp_fluent_mcp.cli", "diff", str(self.a), str(other), "--verify-hashes"]
+        cli = json.loads(subprocess.run(command, capture_output=True, check=True).stdout)
+        for entry, report in (("compare_runs", result), ("CLI", cli), ("MCP", response["comparison"])):
+            with self.subTest(entry=entry):
+                self.assertEqual(report["metrics_diff"]["observations"]["flow"], expected)
+                self.assertEqual(report, result)
+
+    def test_flow_vs_pressure_and_legacy(self):
+        from omp_platform.post.report import build_offline_report, check_report_sync
+
+        raw = graph()
+        raw["observations"] = dict(flow=self.pressure())
+        self.assert_entries(self.make_run("pressure", raw=raw, flow=3.), dict(a=2., b=3., delta=None, rel_delta=None))
+        old = self.make_run("legacy", raw=dict(graph(), observations={}), legacy=True, flow=3.)
+        self.assertEqual(build_offline_report(old)["status"], "ok")
+        self.assert_entries(old, dict(a=2., b=3., delta=None, rel_delta=None))
+        self.assertEqual(check_report_sync(old)["status"], "ok")
+
+    @staticmethod
+    def pressure(role="exit", **options):
+        return dict(dict(target=dict(kind="boundary", role=role), field=dict(kind="standard", name="pressure"),
+                         reduction="area-average"), **options)
+
+    def check_pair(self, left, right, comparable, *, stages=(None, None)):
+        paths = []
+        for raw, value, stage in zip((left, right), (2., 3.), stages, strict=True):
+            paths.append(self.make_run(tempfile.mkdtemp(dir=self.root), raw=raw, stage=stage,
+                                       values=dict.fromkeys(raw["observations"], value)))
+        result = compare_runs(*paths, verify_hashes=True)
+        self.assertTrue(result["comparability"]["comparable"], result["comparability"])
+        expected = {k: dict(a=2., b=3., delta=1. if k in comparable else None,
+                            rel_delta=.5 if k in comparable else None) for k in left["observations"]}
+        self.assertEqual(result["metrics_diff"]["observations"], expected)
+
+    def test_mixed_definitions_and_transitive_dependencies(self):
+        def derived(expression, dependency, unit="Pa"):
+            return dict(target=dict(kind="derived"), field=dict(expression=expression, unit=unit),
+                        reduction="value", depends_on=[dependency])
+
+        def spec(other):
+            ref = dict(kind="boundary", role="supply" if other else "exit")
+            return dict(graph(), observations=dict(
+                stable=self.pressure(monitor_tol=.02 if other else .01),
+                port=self.pressure("supply" if other else "exit"),
+                weight=self.pressure(reduction="mass-average" if other else "area-average"),
+                quantile=self.pressure(reduction="quantile", quantile=.95 if other else .5),
+                reference=self.pressure(reference_target=ref),
+                plane=self.pressure(target=dict(kind="plane", origin_m=[float(other), 0., 0.], normal=[1., 0., 0.])),
+                phase=self.pressure(field=dict(kind="cff-svar", name="phase-2/SV_P" if other else "phase-1/SV_P")),
+                changed=derived("port", "port"), downstream=derived("changed", "changed"),
+                expression=derived("stable+1" if other else "stable", "stable"),
+                unit=derived("stable", "stable", "kPa" if other else "Pa"),
+                unchanged=derived("stable", "stable")))
+        self.check_pair(spec(False), spec(True), {"stable", "unchanged"})
+
+    def test_role_bindings_and_groups(self):
+        def spec(other):
+            raw = graph()
+            raw["boundaries"]["exit"]["zone"] = "other" if other else "out"
+            raw["topology"]["entity_groups"] = dict(ports=dict(zones=["in" if other else "out"]))
+            raw["observations"] = dict(
+                stable=self.pressure("supply"), rebound=self.pressure(),
+                group=self.pressure(target=dict(kind="entity_group", role="ports")),
+                reference=self.pressure("supply", reference_target=dict(kind="boundary", role="exit")))
+            return raw
+        self.check_pair(spec(False), spec(True), {"stable"})
+        a, b = spec(False), spec(False)
+        b["topology"]["regions"]["core"]["zone"] = "changed"
+        for raw in (a, b):
+            raw["observations"] = dict(region=self.pressure(target=dict(kind="region", role="core"),
+                                                            reduction="volume-average"))
+        self.check_pair(a, b, set())
+
+    def test_planar_scale_and_pressure_reference_are_selective(self):
+        def spec(depth, operating=101325.):
+            raw = graph()
+            raw["source"].update(dimension=2, two_dim_space="planar", planar_depth=depth, reference_depth_m=1.)
+            raw["physics"]["flow"]["operating_pressure_pa"] = operating
+            raw["observations"] = dict(pressure=self.pressure(), rate=self.pressure(
+                field=dict(kind="standard", name="mass-flow-rate"), reduction="integral"))
+            return raw
+        base = dict(value=1., unit="m")
+        self.check_pair(spec(base), spec(dict(value=1000., unit="mm")), {"pressure", "rate"})
+        self.check_pair(spec(base), spec(dict(value=2., unit="m")), {"pressure"})
+        self.check_pair(spec(base), spec(base, 100000.), {"rate"})
+
+    def test_force_direction_and_moment_reference(self):
+        def spec(other):
+            raw = graph()
+            raw["reference_values"] = dict(density_kg_m3=1., velocity_m_s=2., area_m2=1., length_m=1.)
+            raw["observations"] = dict(
+                force=self.pressure(reduction="force-coefficient", direction=[-1. if other else 1., 0., 0.]),
+                moment=self.pressure(reduction="moment-coefficient", direction=[0., 0., 1.],
+                                     moment_center_m=[float(other), 0., 0.]), stable=self.pressure())
+            return raw
+        self.check_pair(spec(False), spec(True), {"stable"})
+        b = spec(False)
+        b["reference_values"]["area_m2"] = 2.
+        self.check_pair(spec(False), b, {"stable"})
+
+    def test_transient_support(self):
+        def spec(**options):
+            raw = graph()
+            raw["physics"]["flow"]["time_mode"] = "transient"
+            raw["execution"] = dict(stages=[dict(iterations=10, time_step_s=.1, steps=10, transient_monitor=options)])
+            raw["observations"] = dict(p=self.pressure())
+            return raw
+        stage = dict(mode="transient", flow_time_start_s=0., flow_time_end_s=1., steps_completed=10, time_step_s=.1)
+        self.check_pair(spec(), spec(), set())  # No recorded time support.
+        self.check_pair(spec(), spec(), {"p"}, stages=(stage, stage))
+        adapter = dict(mode="transient", steps=10, flow_time_s=1.)
+        self.check_pair(spec(), spec(mean_rel_tol=.1), {"p"}, stages=(adapter, adapter))
+        self.check_pair(spec(), spec(), set(), stages=(adapter, dict(adapter, flow_time_s=2.)))
+        self.check_pair(spec(), spec(burn_in_time_s=.5), set(), stages=(stage, stage))
+        self.check_pair(spec(), spec(), set(), stages=(stage, dict(stage, flow_time_end_s=2.)))
+        self.check_pair(dict(graph(), observations=dict(p=self.pressure())), spec(), set())
+        phase = spec()
+        phase["observations"]["p"].update(temporal="phase-average", period_s=.2)
+        self.check_pair(spec(), phase, set(), stages=(stage, stage))
+
+    def test_pressure_units_on_frozen_scalar_expressions(self):
+        def spec(unit, other):
+            def expression(label="StaticPressure", **options):
+                return self.pressure(field=dict(expression=label, unit=unit), **options)
+
+            named = dict(portPressure=dict(expression="TotalPressure" if other else "StaticPressure", unit="Pa"))
+            return dict(graph(), named_expressions=named, observations=dict(
+                p=expression(), reverse=self.pressure(field=dict(expression="StaticPressure",
+                                                                  unit="Pa" if other else "kPa")),
+                named=expression("portPressure"),
+                changed=expression("TotalPressure" if other else "StaticPressure"),
+                unknown=self.pressure(field=dict(expression="StaticPressure", unit=None)),
+                missing=self.pressure(field=dict(expression="StaticPressure", unit=None if other else "Pa")),
+                dimension=self.pressure(field=dict(expression="StaticPressure", unit="kg" if other else "Pa")),
+                ref=expression(reference_target=dict(kind="boundary", role="exit" if other else "supply")),
+                dependent=dict(target=dict(kind="derived"), field=dict(expression="p", unit="Pa"),
+                               reduction="value", depends_on=["p"])))
+
+        left, right = spec("Pa", False), spec("kPa", True)
+        a = self.make_run("pa", raw=left, values=dict(dict.fromkeys(left["observations"], 2000.), reverse=2.))
+        b = self.make_run("kpa", raw=right, values=dict(dict.fromkeys(right["observations"], 3.), reverse=3000.))
+        rows = compare_runs(a, b, verify_hashes=True)["metrics_diff"]["observations"]
+        for name in left["observations"]:
+            with self.subTest(name=name):
+                if name == "p":
+                    self.assertEqual(rows[name], dict(a=2000., b=3., delta=1000., rel_delta=.5))
+                elif name == "reverse":
+                    self.assertEqual(rows[name], dict(a=2., b=3000., delta=1., rel_delta=.5))
+                else:
+                    self.assertEqual(rows[name], dict(a=2000., b=3., delta=None, rel_delta=None))
+
+    def test_parameter_tolerance_and_zero(self):
+        raw = graph()
+        raw["acceptance"]["observation_tolerances"] = {"flow": .5}
+        other = self.make_run("other", raw=raw, speed=5., flow=3.)
+        self.assert_entries(other, dict(a=2., b=3., delta=1., rel_delta=.5))
+        zero = self.make_run("zero", flow=0.)
+        self.assertEqual(compare_runs(zero, other)["metrics_diff"]["observations"]["flow"],
+                         dict(a=0., b=3., delta=3., rel_delta=None))
+        (other / "solve/final/final.dat.h5").write_bytes(b"xxxx")
+        failed = compare_runs(self.a, other, verify_hashes=True)
+        self.assertIn("b:hash_verification_failed", failed["comparability"]["reasons"])
+        self.assertEqual(failed["metrics_diff"]["observations"]["flow"], dict(a=2., b=3., delta=None, rel_delta=None))
 
     def test_comparisons(self):
         b = self.make_run("b", cells=20, flow=3.)
