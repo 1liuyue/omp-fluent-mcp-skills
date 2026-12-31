@@ -19,6 +19,38 @@ TEMPLATE_URIS = ("omp://project/{slug}/runs",
                  "omp://project/{slug}/run/{run_id}/spec")
 _ID = r"[A-Za-z0-9][A-Za-z0-9._-]{0,127}"
 _PROJECT = re.compile(rf"omp://project/({_ID})/(?:runs|run/({_ID})/(summary|residuals|spec))")
+_RUN_WRITES = frozenset({
+    "create_run", "spec_compose", "set_workflow_phase", "cfd_transaction", "solve_control",
+    "recover_tx", "figure_render", "report_build", "approve_gate", "cleanup_run", "distill_pitfall",
+})
+
+
+def safe_run_id(run_dir):
+    name = Path(run_dir).name
+    return name if re.fullmatch(_ID, name) else None
+
+
+def updated_run_uris(roots, tool, arguments):
+    """Map a completed mutation to the same confined names supported by read_resource."""
+    if (tool not in _RUN_WRITES or not roots or not arguments.get("run_dir")
+            or arguments.get("dry_run", tool == "cleanup_run")):
+        return []
+    run = resolve_confined_path(arguments["run_dir"], roots, must_exist=True)
+    slug, run_id = run.parent.parent.name, safe_run_id(run)
+    if not run_id or not re.fullmatch(_ID, slug):
+        return []
+    relative = Path("projects") / slug / "runs" / run_id
+    if not any(run == Path(root).resolve() / relative for root in roots):
+        return []
+    runs, summary, residuals, spec = TEMPLATE_URIS
+    changes = [summary]
+    if tool in {"create_run", "cleanup_run"}:
+        changes.append(runs)
+    if tool in {"cfd_transaction", "solve_control", "recover_tx"}:
+        changes.append(residuals)
+    if tool in {"create_run", "spec_compose"}:
+        changes.append(spec)
+    return [template.format(slug=slug, run_id=run_id) for template in changes]
 
 
 def complete_argument(allowed_roots, ref_type, ref_id, arg_name, prefix, context_args=None) -> tuple[list[str], bool]:
@@ -106,6 +138,7 @@ def read_resource(server, uri, skills_root=None):
         return dict(server="omp-fluent", tool_count=len(tools), tools=[t["name"] for t in tools],
                     tool_surface_sha256=_digest(tools),
                     capabilities=dict(resources=True, image_content=True, skills_extension=bool(files),
+                                      progress=True, logging=True, resource_notifications=True, elicitation=True,
                                       resource_templates=True, resource_template_count=len(TEMPLATE_URIS),
                                       prompts=True, prompt_count=len(PROMPTS), completions=True, output_schemas=True),
                     skills_digest=_digest({k: hashlib.sha256(v).hexdigest() for k, v in files.items()}))

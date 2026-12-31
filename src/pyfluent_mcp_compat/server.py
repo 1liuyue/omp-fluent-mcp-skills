@@ -24,7 +24,7 @@ from . import prompts
 from .arguments import validate_arguments
 from .catalog import TOOL_CATALOG
 from .layers import check_layer_access
-from .resources import TEMPLATE_URIS, URIS, complete_argument, read_resource
+from .resources import TEMPLATE_URIS, URIS, complete_argument, read_resource, safe_run_id, updated_run_uris
 from .skills_ext import build_skills_extensions
 
 if TYPE_CHECKING:
@@ -491,6 +491,7 @@ def build_mcp_app(
     import json
 
     import anyio
+    from mcp.server.elicitation import render_elicitation_schema
     from mcp.server.mcpserver import MCPServer
     from mcp.server.mcpserver.exceptions import ResourceError, ResourceNotFoundError
     from mcp.server.mcpserver.resources import FunctionResource, ResourceSecurity
@@ -499,9 +500,11 @@ def build_mcp_app(
     from mcp.server.mcpserver.utilities.func_metadata import ArgModelBase, FuncMetadata
     from mcp.shared.exceptions import MCPError
     from mcp.types import (
-        INVALID_PARAMS, CallToolResult, Completion, ImageContent, ResourceTemplateReference, TextContent, ToolAnnotations,
+        INVALID_PARAMS, CallToolResult, Completion, ElicitRequest, ElicitRequestFormParams, ElicitResult,
+        ImageContent, InputRequiredResult, ResourceTemplateReference, TextContent, ToolAnnotations,
     )
-    from pydantic import ConfigDict
+    from mcp_types.version import MODERN_PROTOCOL_VERSIONS
+    from pydantic import BaseModel, ConfigDict
 
     if server is not None:
         srv = server
@@ -517,8 +520,79 @@ def build_mcp_app(
         def model_dump_one_level(self):
             return {'arguments': self.model_extra}
 
-    def invoke(name, arguments):
-        payload, preview = srv._call_with_preview(name, arguments)
+    class CleanupElicitation(BaseModel):
+        model_config = ConfigDict(strict=True)
+        confirm: bool
+        note: str = ""
+
+    async def confirm_cleanup(ctx, arguments):
+        run_id = safe_run_id(arguments["run_dir"]) or "unnamed"
+        keep = arguments.get("keep_latest_checkpoints", 1)
+        message = f"Delete intermediate checkpoints for run_id={run_id}, keep_latest_checkpoints={keep}?"
+        try:
+            if ctx.session.protocol_version in MODERN_PROTOCOL_VERSIONS:
+                # Modern clients answer on a retry. MCPServer seals request_state to the tool and arguments.
+                if ctx.input_responses is None and ctx.request_state is None:
+                    form = ElicitRequestFormParams(
+                        message=message, requested_schema=render_elicitation_schema(CleanupElicitation))
+                    return InputRequiredResult(input_requests={"cleanup": ElicitRequest(params=form)},
+                                               request_state="cleanup")
+                reply = (ctx.input_responses or {}).get("cleanup")
+                return (ctx.request_state == "cleanup" and isinstance(reply, ElicitResult)
+                        and reply.action == "accept" and CleanupElicitation.model_validate(reply.content).confirm)
+            reply = await ctx.elicit(message, CleanupElicitation)
+            return reply.action == "accept" and reply.data.confirm
+        except Exception:
+            # A malformed reply or lost back-channel cannot authorize deletion.
+            return False
+
+    async def notify(target, method, *args):
+        if target is not None:
+            try:
+                await getattr(target, method)(*args)
+            except Exception:
+                # Transport errors must not change the tool result. Cancellation propagates.
+                pass
+
+    async def publish_updates(ctx, name, arguments):
+        try:
+            uris = await anyio.to_thread.run_sync(updated_run_uris, srv.allowed_roots, name, arguments)
+            for uri in uris:
+                await notify(ctx, "notify_resource_updated", uri)
+                # notify_resource_updated only reaches subscriptions/listen streams.
+                if ctx.session.protocol_version not in MODERN_PROTOCOL_VERSIONS:
+                    await notify(ctx.session, "send_resource_updated", uri)
+        except Exception:
+            # A path can disappear between commit and notification.
+            pass
+
+    def log_code(value):
+        return value if isinstance(value, str) and re.fullmatch(r"[A-Za-z][A-Za-z0-9_-]{0,79}", value) else None
+
+    async def invoke(name, arguments, ctx=None):
+        confirmed = True
+        if (name == "cleanup_run" and arguments.get("dry_run") is False
+                and validate_arguments(name, arguments) is None and ctx is not None
+                and getattr(ctx.client_capabilities, "elicitation", None) is not None):
+            confirmed = await confirm_cleanup(ctx, arguments)
+            if isinstance(confirmed, InputRequiredResult):
+                return confirmed
+
+        await notify(ctx, "report_progress", 0, 2, f"Starting {name}")
+        await notify(ctx, "info", dict(event="tool_start", tool=name))
+        if confirmed:
+            payload, preview = await anyio.to_thread.run_sync(srv._call_with_preview, name, arguments)
+        else:
+            payload = dict(status="blocked", error_code="elicitation_declined",
+                           message="Destructive cleanup was not confirmed.",
+                           next_step="Re-run with dry_run=true to preview or confirm explicitly.")
+            preview = None
+        status = log_code(payload.get("status")) or "unknown"
+        await notify(ctx, "report_progress", 2, 2, f"Completed {name}: {status}")
+        await notify(ctx, "info", dict(event="tool_finish", tool=name, status=status,
+                                       error_code=log_code(payload.get("error_code"))))
+        if ctx is not None and status not in _ERROR_STATES and status not in {"preview", "unknown"}:
+            await publish_updates(ctx, name, arguments)
         content = [TextContent(type='text', text=json.dumps(payload, ensure_ascii=False, allow_nan=False))]
         if preview:
             content.append(ImageContent(type="image", data=preview, mime_type="image/png"))
@@ -540,7 +614,7 @@ def build_mcp_app(
                         print('Owned session exit not verified; inspect run_status.', file=sys.stderr)
 
     tools = [Tool(
-        fn=partial(invoke, item['name']), is_async=False,
+        fn=partial(invoke, item['name']), is_async=True, context_kwarg="ctx",
         name=item['name'], description=item['description'], parameters=item['inputSchema'],
         annotations=ToolAnnotations(**item['annotations']),
         fn_metadata=FuncMetadata(arg_model=WireArguments, output_model=get_output_model(item["name"])),
@@ -601,7 +675,11 @@ build_fastmcp_app = build_mcp_app
 
 def launcher() -> int:
     """Entrypoint for `omp-pyfluent-mcp` (official `mcp` v2 SDK stdio transport)."""
+    import warnings
+
     try:
+        from mcp.shared.exceptions import MCPDeprecationWarning
+
         app = build_mcp_app()
     except ImportError:
         print(
@@ -609,7 +687,11 @@ def launcher() -> int:
             file=sys.stderr,
         )
         return 2
-    app.run(transport="stdio")
+    # The SDK warns on every log frame and prints host source paths to stderr.
+    with warnings.catch_warnings():
+        warnings.filterwarnings("ignore", message="The logging capability is deprecated",
+                                category=MCPDeprecationWarning)
+        app.run(transport="stdio")
     return 0
 
 

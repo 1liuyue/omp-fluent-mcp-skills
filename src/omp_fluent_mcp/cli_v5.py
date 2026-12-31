@@ -40,16 +40,34 @@ def hook_check(args, emit):
     return decision.exit_code
 
 
+def _input_object(path):
+    if path is None:
+        return _parse_object(sys.stdin.read())
+    path = path.absolute()
+    return _read(resolve_confined_path(path, [path.anchor], must_exist=True))
+
+
+def audit_field(args, emit):
+    from pyfluent_mcp_compat.arguments import validate_arguments
+    from pyfluent_mcp_compat.handlers_post import physicality
+
+    try:
+        point = _input_object(args.input)
+        if point.setdefault("mode", "physicality") != "physicality":
+            raise ValueError("invalid_mode")
+        result = validate_arguments("validation_audit", point) or physicality(point)
+    except (ValueError, OSError, RecursionError):
+        result = dict(status="error", error_code="invalid_arguments")
+    emit(result)
+    return 0 if result.get("verdict") == MECHANICAL_MAX_VERDICT.value else 1
+
+
 def sanity_check(args, emit):
     from pyfluent_mcp_compat.arguments import validate_arguments
     from pyfluent_mcp_compat.handlers_frame import physics_check
 
     try:
-        if args.input is None:
-            point = _parse_object(sys.stdin.read())
-        else:
-            path = args.input.absolute()
-            point = _read(resolve_confined_path(path, [path.anchor], must_exist=True))
+        point = _input_object(args.input)
         result = validate_arguments("physics_check", point) or physics_check(point)
     except (ValueError, OSError, RecursionError):
         result = dict(status="error", error_code="invalid_arguments")

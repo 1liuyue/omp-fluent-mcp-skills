@@ -1,4 +1,5 @@
 """Fluid-mechanics scaling, wall y+, GCI sensitivity, and field-coverage verification kernels."""
+from .field_sanity import audit_field_physicality
 from .sanity import evaluate_physics_sanity
 from .scales import (
     audit_yplus,
@@ -53,6 +54,7 @@ __all__ = [
     "Surface",
     "Turbulence",
     "Write",
+    "audit_field_physicality",
     "audit_yplus",
     "compare_field_coverage",
     "compile_frontier_physics",

@@ -4,7 +4,7 @@ from __future__ import annotations
 from itertools import chain
 from typing import TYPE_CHECKING, Any
 
-from omp_platform.physics import audit_yplus, compare_field_coverage, compute_gci
+from omp_platform.physics import audit_field_physicality, audit_yplus, compare_field_coverage, compute_gci
 from omp_platform.post import finite_stats, sample_vector_rows
 from omp_platform.post.solve_evidence import audit_run_flux
 from omp_platform.store import RunStore
@@ -63,6 +63,8 @@ def handle_post_tool(
 
     if name == "validation_audit":
         mode = str(args["mode"]).strip().lower()
+        if mode == "physicality":
+            return physicality(args)
         if mode == "yplus":
             return {
                 "status": "ok",
@@ -93,6 +95,14 @@ def handle_post_tool(
         return {"status": "error", "error_code": "invalid_mode", "message": f"Unsupported mode: {mode}"}
 
     return {"status": "error", "error_code": "unknown_tool", "message": f"Unhandled post tool: {name}"}
+
+
+def physicality(args):
+    try:
+        result = audit_field_physicality(**{k: v for k, v in args.items() if k != "mode"})
+    except ValueError:
+        return dict(status="error", error_code="invalid_arguments")
+    return dict(status="ok", mode="physicality", **result)
 
 
 def _extract(server, args, store):

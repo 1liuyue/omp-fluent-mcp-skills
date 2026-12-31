@@ -252,6 +252,10 @@ class FluxAuditOutput(ToolOutputEnvelope):
 
 
 class ValidationAuditOutput(ToolOutputEnvelope):
+    checked_count: int | None = None
+    checks: Record | None = None
+    violations: list[Record] | None = None
+    warnings: list[Record] | None = None
     bands: Record | None = None
     summary: Record | None = None
     apparent_order_p: float | None = None

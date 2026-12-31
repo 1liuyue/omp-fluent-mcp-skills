@@ -66,6 +66,23 @@ def _flat_schema(props: dict[str, dict[str, Any]], required: tuple[str, ...] = (
 
 _UNIT = {"type": "string", "enum": ["m", "mm", "in", "unknown"]}
 _NUMBER = {'type': 'number'}
+_SAMPLES = {"type": "array", "items": _NUMBER}
+_PHYSICALITY = {
+    "fields": {"type": "object", "propertyNames": {"pattern": r"\S"}, "additionalProperties": _SAMPLES},
+    "field_bounds": {"type": "object", "propertyNames": {"pattern": r"\S"}, "additionalProperties": _flat_schema(
+        {"min": _NUMBER, "max": _NUMBER, "strictly_positive": {"type": "boolean"}})},
+    "boundary_temperature_range_k": dict(_SAMPLES, minItems=2, maxItems=2),
+    "has_heat_source": {"type": "boolean", "default": False},
+    "species_mass_fractions": {"type": "array", "minItems": 1, "items": dict(_SAMPLES, minItems=1)},
+    "outlet_normal_velocity": _SAMPLES,
+    "outlet_face_areas": {"type": "array", "items": dict(_NUMBER, exclusiveMinimum=0)},
+    "profile_values": _SAMPLES,
+    "max_backflow_fraction": dict(_NUMBER, minimum=0, maximum=1, default=0.05),
+    "fraction_tolerance": dict(_NUMBER, minimum=0, default=1e-3),
+    "temperature_overshoot_tol_k": dict(_NUMBER, minimum=0, default=0.5),
+    "max_checkerboard_roughness": dict(_NUMBER, minimum=0, default=0.25),
+    "min_checkerboard_sign_flips": dict(_NUMBER, minimum=0, maximum=1, default=0.70),
+}
 _AREAS = {'type': 'object', 'propertyNames': {'pattern': r'\S'},
           'additionalProperties': {'type': 'number', 'exclusiveMinimum': 0}}
 _FACTOR = {'type': 'number', 'exclusiveMinimum': 0, 'maximum': 1}
@@ -465,10 +482,12 @@ TOOL_CATALOG: tuple[ToolSpec, ...] = (
         "R",
         True,
         False,
-        "yplus: yplus_values. gci: phi_coarse, phi_medium, phi_fine, r21, r32. field_coverage: planned_ids, observed_records.",
+        "yplus: yplus_values. gci: phi_coarse, phi_medium, phi_fine, r21, r32. field_coverage: planned_ids, observed_records. "
+        "physicality: audit sampled fields, species, outlet backflow and profiles before rendering or reporting.",
         parameters=_flat_schema(
             {
-                "mode": {"type": "string", "enum": ["yplus", "gci", "field_coverage"]},
+                "mode": {"type": "string", "enum": ["yplus", "gci", "field_coverage", "physicality"]},
+                **_PHYSICALITY,
                 "yplus_values": {"type": "array", "items": _NUMBER},
                 "wall_treatment": {"type": "string", "enum": ["low_re", "wall_function", "yplus_insensitive"],
                                    "default": "low_re"},
@@ -487,6 +506,7 @@ TOOL_CATALOG: tuple[ToolSpec, ...] = (
             'yplus': (('yplus_values',), ('wall_treatment',)),
             'gci': (('phi_coarse', 'phi_medium', 'phi_fine', 'r21', 'r32'), ()),
             'field_coverage': (('planned_ids', 'observed_records'), ()),
+            'physicality': ((), tuple(_PHYSICALITY)),
         },
     ),
     # --- L5: deliver (6 tools) ---

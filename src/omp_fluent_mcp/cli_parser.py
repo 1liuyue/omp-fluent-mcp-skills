@@ -22,6 +22,10 @@ def build_parser() -> argparse.ArgumentParser:
     sanity.add_argument("--input", type=Path)
     sanity.set_defaults(v5_handler=cli_v5.sanity_check)
 
+    field = sub.add_parser("audit-field", help="Audit sampled physical fields from JSON or stdin")
+    field.add_argument("--input", type=Path)
+    field.set_defaults(v5_handler=cli_v5.audit_field)
+
     discover = sub.add_parser("discover", help="Inspect CAD or CFF topology offline")
     discover.add_argument("input_path", type=Path)
     compose = sub.add_parser("compose", help="Patch a v4 draft and optionally freeze a matching project")
