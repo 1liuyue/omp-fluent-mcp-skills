@@ -14,6 +14,10 @@ def build_parser() -> argparse.ArgumentParser:
     sub = parser.add_subparsers(dest="command", required=True)
     from . import cli_v5
 
+    hook = sub.add_parser("hook-check", help="Evaluate a PreToolUse event from JSON or stdin")
+    cli_v5.add_hook_options(hook)
+    hook.set_defaults(v5_handler=cli_v5.hook_check)
+
     discover = sub.add_parser("discover", help="Inspect CAD or CFF topology offline")
     discover.add_argument("input_path", type=Path)
     compose = sub.add_parser("compose", help="Patch a v4 draft and optionally freeze a matching project")

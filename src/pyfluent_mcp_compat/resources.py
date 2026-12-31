@@ -1,15 +1,23 @@
-"""Fixed, read-only MCP resources. Never resolve a user-supplied URI as a path."""
+"""Read-only MCP resources with explicitly confined project identifiers."""
 from __future__ import annotations
 
 import hashlib
 import json
 from pathlib import Path
+import re
 
 from omp_platform.memory import MemoryError, MemoryStore
+from omp_platform.security import resolve_confined_path
 from .skills_ext import public_skill_files, resolve_default_skills_root
 
 URIS = ("omp://server/manifest", "omp://schema/case-graph-v4",
         "omp://profile/host-242", "omp://memory/index")
+TEMPLATE_URIS = ("omp://project/{slug}/runs",
+                 "omp://project/{slug}/run/{run_id}/summary",
+                 "omp://project/{slug}/run/{run_id}/residuals",
+                 "omp://project/{slug}/run/{run_id}/spec")
+_ID = r"[A-Za-z0-9][A-Za-z0-9._-]{0,127}"
+_PROJECT = re.compile(rf"omp://project/({_ID})/(?:runs|run/({_ID})/(summary|residuals|spec))")
 
 
 def _digest(value):
@@ -43,7 +51,9 @@ def read_resource(server, uri, skills_root=None):
         files = public_skill_files(root) if root and root.is_dir() else {}
         return dict(server="omp-fluent", tool_count=len(tools), tools=[t["name"] for t in tools],
                     tool_surface_sha256=_digest(tools),
-                    capabilities=dict(resources=True, image_content=True, skills_extension=bool(files)),
+                    capabilities=dict(resources=True, image_content=True, skills_extension=bool(files),
+                                      resource_templates=True, resource_template_count=len(TEMPLATE_URIS),
+                                      output_schemas=True),
                     skills_digest=_digest({k: hashlib.sha256(v).hexdigest() for k, v in files.items()}))
     if uri == URIS[1]:
         from omp_platform.ir import CaseGraphSpec
@@ -58,4 +68,109 @@ def read_resource(server, uri, skills_root=None):
             return dict(available=True, cards=[{k: card[k] for k in keys} for card in cards])
         except (OSError, ValueError, MemoryError):
             return dict(available=False, cards=[])
-    raise ValueError("unknown_resource")
+    match = _PROJECT.fullmatch(uri)
+    if not match:
+        raise ValueError("unknown_resource")
+    from omp_platform.post.outcomes import wire_result
+    return wire_result(_project(server.allowed_roots, *match.groups()))
+
+
+def _project(roots, slug, run_id, section):
+    if not roots:
+        raise ValueError("no_allowed_roots")
+    for root in roots:
+        runs = resolve_confined_path(Path("projects") / slug / "runs", [root])
+        if not runs.is_dir():
+            continue
+        if run_id:
+            store = _store(runs, run_id)
+            if store is not None:
+                return _section(store, section)
+            continue
+        rows = []
+        for entry in sorted(runs.iterdir()):
+            if re.fullmatch(_ID, entry.name):
+                store = _store(runs, entry.name)
+                if store is not None:
+                    rows.append(_overview(store))
+        return dict(project_slug=slug, runs=rows)
+    raise ValueError("resource_not_found")
+
+
+def _store(runs, run_id):
+    from omp_platform.store import RunStore
+
+    folder = resolve_confined_path(run_id, [runs])
+    if not folder.is_dir():
+        return None
+    db = resolve_confined_path(".evidence/state.db", [folder])
+    if not db.is_file():
+        return None
+    for suffix in ("-wal", "-shm", "-journal"):
+        resolve_confined_path(str(db) + suffix, [folder])
+    return RunStore(folder)
+
+
+def _overview(store):
+    from omp_platform.store import FINAL_SOLUTION_FILES
+
+    with store.read_snapshot() as view:
+        meta = view.get_run_meta(flush_projections=False)
+        job = view.get_kv("solve_job") or {}
+        registered = {a["role"]: a["rel_path"] for a in view.list_artifacts() if not a["pruned"]}
+        # Presence only. Hash verification and physical signoff belong to the assessment.
+        final = all(registered.get(role) == rel and resolve_confined_path(rel, [store.run_dir]).is_file()
+                    for role, rel in FINAL_SOLUTION_FILES.items())
+        return dict(run_id=store.run_dir.name, status=meta["status"], spec_sha256=meta.get("spec_sha256"),
+                    solve_job_state=job.get("state"), has_final_solution=final)
+
+
+def _section(store, section):
+    from omp_platform.post.assessment import assess_facts
+    from omp_platform.post.facts import read_assessment_facts
+
+    with store.read_snapshot() as view:
+        resolve_confined_path("input/spec-snapshot.json", [store.run_dir])
+        if section == "residuals":
+            return _residuals(view)
+        if section == "spec":
+            pin = view.verify_spec_snapshot_integrity()
+            if not pin.get("anchored"):
+                return dict(anchored=False, spec_sha256=None, physical_sha256=None, binding_sha256=None, spec=None)
+            if not pin["ok"]:
+                raise ValueError(pin["error_code"])
+            return {k: pin.get(k) for k in ("anchored", "spec_sha256", "physical_sha256", "binding_sha256", "spec")}
+        facts = read_assessment_facts(view)
+    return dict(run_meta=facts.meta, solve_job=facts.job, transaction_count=len(facts.transactions),
+                gates=facts.gates, assessment=assess_facts(facts))
+
+
+def _batches(record):
+    if record.get("batches"):
+        return record["batches"]
+    return next((s["batches"] for s in reversed(record.get("stages") or []) if s.get("batches")), [])
+
+
+def _residuals(view):
+    latest = (view.get_kv("solve_job") or {}).get("latest") or {}
+    rows = _batches(latest)
+    if not rows:
+        with view._connect() as db:
+            rows = [json.loads(row[0]) for row in db.execute(
+                "SELECT detail_json FROM events WHERE phase='solve' AND action='sample' ORDER BY seq DESC LIMIT 100")]
+        rows.reverse()
+        if latest and (not rows or rows[-1] != latest):
+            rows.append(latest)
+    if not rows:
+        # Terminal transactions can hold only the stage count. The verified reload
+        # receipt carries their batches. Never trust a loose file under solve/final.
+        from omp_platform.post.solve_evidence import terminal_observation
+        rows = _batches(terminal_observation(view))
+    if not rows:
+        for tx in reversed(view.list_transactions()):
+            if tx["layer"] == "solve" and tx["status"] == "committed":
+                rows = _batches(json.loads(tx["readback_json"] or "{}"))
+                if rows:
+                    break
+    samples = rows[-100:]
+    return dict(available=bool(samples), samples=samples)

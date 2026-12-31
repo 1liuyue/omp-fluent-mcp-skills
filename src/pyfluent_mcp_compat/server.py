@@ -23,7 +23,7 @@ from omp_platform.store._external import external_scope
 from .arguments import validate_arguments
 from .catalog import TOOL_CATALOG
 from .layers import check_layer_access
-from .resources import URIS, read_resource
+from .resources import TEMPLATE_URIS, URIS, read_resource
 from .skills_ext import build_skills_extensions
 
 if TYPE_CHECKING:
@@ -166,6 +166,11 @@ class OmpMcpServer:
     @staticmethod
     def list_resources():
         return [dict(uri=uri, name=uri.split("/")[-1], mime_type="application/json") for uri in URIS]
+
+    @staticmethod
+    def list_resource_templates():
+        return [dict(uri_template=uri, name=uri.split("/")[-1], mime_type="application/json")
+                for uri in TEMPLATE_URIS]
 
     def read_resource(self, uri):
         return read_resource(self, uri)
@@ -478,7 +483,9 @@ def build_mcp_app(
 
     import anyio
     from mcp.server.mcpserver import MCPServer
-    from mcp.server.mcpserver.resources import FunctionResource
+    from mcp.server.mcpserver.exceptions import ResourceError, ResourceNotFoundError
+    from mcp.server.mcpserver.resources import FunctionResource, ResourceSecurity
+    from .output_schemas import get_output_model
     from mcp.server.mcpserver.tools import Tool
     from mcp.server.mcpserver.utilities.func_metadata import ArgModelBase, FuncMetadata
     from mcp.types import CallToolResult, ImageContent, TextContent, ToolAnnotations
@@ -524,15 +531,35 @@ def build_mcp_app(
         fn=partial(invoke, item['name']), is_async=False,
         name=item['name'], description=item['description'], parameters=item['inputSchema'],
         annotations=ToolAnnotations(**item['annotations']),
-        fn_metadata=FuncMetadata(arg_model=WireArguments, output_model=dict[str, Any]),
+        fn_metadata=FuncMetadata(arg_model=WireArguments, output_model=get_output_model(item["name"])),
     ) for item in srv.list_tools()]
 
     def resource_json(uri):
-        return json.dumps(read_resource(srv, uri, skills_root), ensure_ascii=False, allow_nan=False)
+        try:
+            data = read_resource(srv, uri, skills_root)
+        except ValueError as exc:
+            if str(exc) in {"resource_not_found", "unknown_resource"}:
+                raise ResourceNotFoundError("resource_not_found") from None
+            raise ResourceError("resource_unavailable") from None
+        return json.dumps(data, ensure_ascii=False, allow_nan=False)
 
     resources = [FunctionResource(**item, fn=partial(resource_json, item["uri"])) for item in srv.list_resources()]
-    return MCPServer('omp-fluent', tools=tools, resources=resources,
-                     extensions=build_skills_extensions(skills_root), lifespan=lifespan)
+    app = MCPServer('omp-fluent', tools=tools, resources=resources,
+                    extensions=build_skills_extensions(skills_root), lifespan=lifespan)
+    security = ResourceSecurity(reject_path_traversal=True, reject_absolute_paths=True, reject_null_bytes=True)
+
+    @app.resource(TEMPLATE_URIS[0], name="runs", mime_type="application/json", security=security)
+    def runs(slug: str):
+        return resource_json(TEMPLATE_URIS[0].format(slug=slug))
+
+    def register_run(template):
+        @app.resource(template, name=template.rsplit("/", 1)[1], mime_type="application/json", security=security)
+        def read_run(slug: str, run_id: str):
+            return resource_json(template.format(slug=slug, run_id=run_id))
+
+    for template in TEMPLATE_URIS[1:]:
+        register_run(template)
+    return app
 
 
 # Backwards-compatible alias for callers importing the v1 factory name.

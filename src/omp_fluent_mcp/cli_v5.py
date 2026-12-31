@@ -6,20 +6,52 @@ import os
 from pathlib import Path
 import re
 import sqlite3
+import sys
 
 from omp_platform.security import resolve_confined_path
 from omp_platform.store import RunStore, RunStoreError, sha256_file
 from omp_platform.verdicts import MECHANICAL_MAX_VERDICT, Verdict
 
 
+def add_hook_options(parser):
+    parser.add_argument("--input", type=Path)
+    parser.add_argument("--check-host", action="store_true")
+
+
+def hook_check(args, emit):
+    from omp_platform.guardrails import evaluate_pre_tool_use
+
+    try:
+        path = args.input
+        if path is not None:
+            path = resolve_confined_path(path.absolute(), [path.absolute().anchor], must_exist=True)
+        event = _parse_object(path.read_text(encoding="utf-8-sig") if path else sys.stdin.read())
+        state = {}
+        if args.check_host:
+            import psutil
+            state["available_ram_gb"] = psutil.virtual_memory().available / 1024**3
+        decision = evaluate_pre_tool_use(event, system_state=state)
+    except (ValueError, OSError, ImportError, RecursionError):
+        emit(dict(status="error", error_code="invalid_hook_input"))
+        return 1
+    emit(asdict(decision))
+    if not decision.allowed:
+        print(decision.rule_id, decision.message, decision.remediation, file=sys.stderr)
+    return decision.exit_code
+
+
 def _read(path):
+    return _parse_object(path.read_text(encoding="utf-8-sig"))
+
+
+def _parse_object(text):
     def unique(items):
         obj = dict(items)
         if len(obj) != len(items):
             raise ValueError("duplicate_key")
         return obj
 
-    raw = json.loads(path.read_text(encoding="utf-8-sig"), object_pairs_hook=unique)
+    raw = json.loads(text.lstrip("\ufeff"), object_pairs_hook=unique)
     json.dumps(raw, allow_nan=False)
     if not isinstance(raw, dict):
         raise ValueError("expected_object")
