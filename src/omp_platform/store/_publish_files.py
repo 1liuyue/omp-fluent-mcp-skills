@@ -33,6 +33,11 @@ def stamp(path):
     return file_stamp(path, exclusive=True)
 
 
+def _matches(path, recorded, expected):
+    # A same-length edit can share the original change tick and restored mtime.
+    return stamp(path) == recorded and sha256_file(path) == expected and stamp(path) == recorded
+
+
 def describe(path, rel, role, producer, expected=None):
     if not path.is_file():
         raise RunStoreError('artifact_file_missing:' + rel)
@@ -119,10 +124,11 @@ def prepare(store, token, files, sources, originals):
         rel = item['rel_path']
         dest = destination(store.run_dir, rel)
         resolve_confined_path(source, [store.run_dir], must_exist=True)
-        if stamp(source) != recorded:
+        expected = item['sha256']
+        if not _matches(source, recorded, expected):
             raise RunStoreError('artifact_changed:' + rel)
         if source == dest:
-            pins[dest] = recorded
+            pins[dest] = (recorded, expected)
             continue  # Unselected, transaction-private file. SQL is its publication point.
         old = originals.get(rel)
         saved, before = None, None
@@ -133,8 +139,8 @@ def prepare(store, token, files, sources, originals):
             saved = sha256_file(dest)
             if before != stamp(dest) or saved != old['sha256']:
                 raise RunStoreError('artifact_previous_changed:' + rel)
-            if saved == item['sha256']:
-                pins[dest] = before
+            if saved == expected:
+                pins[dest] = (before, expected)
                 continue
             backup = destination(staging, 'previous/' + str(len(moves)))
             backup.parent.mkdir(exist_ok=True)
@@ -143,32 +149,37 @@ def prepare(store, token, files, sources, originals):
             if sha256_file(backup) != saved:
                 raise RunStoreError('artifact_previous_changed:' + rel)
         dest.parent.mkdir(parents=True, exist_ok=True)
-        moves.append(dict(rel_path=rel, old=saved, sha256=item['sha256'], identity=list(recorded[:2])))
+        moves.append(dict(rel_path=rel, old=saved, sha256=expected, identity=list(recorded[:2])))
         # A rejected SQL registration may be retried while this exact transaction still owns the files.
         private = source.relative_to(store.run_dir).as_posix()
         if private.startswith('.evidence/solutions/'):
             moves[-1]['restore_candidate'] = private
-        changes.append((source, recorded, dest, before))
+        changes.append((source, recorded, expected, dest, before, saved))
     plan = dict(token=token, moves=moves)
     return dict(plan=plan, pin=canonical_digest(plan)), changes, pins
 
 
 def install(store, changes):
     pins = {}
-    for source, recorded, dest, before in changes:
+    for source, recorded, expected, dest, before, saved in changes:
         resolve_confined_path(source, [store.run_dir], must_exist=True)
+        if not _matches(source, recorded, expected):
+            raise RunStoreError('publication_basis_changed')
         resolve_confined_path(dest, [store.run_dir])
+        if before is not None and (not dest.exists() or not _matches(dest, before, saved)):
+            raise RunStoreError('publication_basis_changed')
         if stamp(source) != recorded or (stamp(dest) if dest.exists() else None) != before:
             raise RunStoreError('publication_basis_changed')
         os.replace(source, dest)
-        pins[dest] = stamp(dest)
-        if pins[dest][:4] != recorded[:4]:
+        installed = stamp(dest)
+        if installed[:4] != recorded[:4] or sha256_file(dest) != expected or stamp(dest) != installed:
             raise RunStoreError('artifact_changed_after_replace')
+        pins[dest] = (installed, expected)
     return pins
 
 
 def check_pins(store, pins):
-    for path, recorded in pins.items():
+    for path, (recorded, expected) in pins.items():
         resolve_confined_path(path, [store.run_dir], must_exist=True)
-        if stamp(path) != recorded:
+        if not _matches(path, recorded, expected):
             raise RunStoreError('artifact_changed_at_commit')

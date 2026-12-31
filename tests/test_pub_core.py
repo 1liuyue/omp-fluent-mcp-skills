@@ -12,8 +12,30 @@ import unittest
 from omp_platform.store import RunStore, RunStoreError
 from omp_platform.project.artifact_view import ArtifactView
 from omp_platform.post.report import build_offline_report
-from omp_platform.store._publication import Publication
+from omp_platform.security.paths import file_stamp
+from omp_platform.store._publication import Publication, PublicationUncertain
 from tests._assessment_run import final_files, freeze, queue, solve
+
+
+@contextmanager
+def same_tick(path):
+    """Freeze only ChangeTime for this file, including across a real rename."""
+    original = file_stamp(path)
+
+    def observed(candidate, *, exclusive=False):
+        current = file_stamp(candidate, exclusive=exclusive)
+        if current[:2] == original[:2]:
+            return (*current[:-1], original[-1])
+        return current
+
+    with patch('omp_platform.store._publish_files.file_stamp', observed):
+        yield
+
+
+def edit_case(path):
+    old = path.stat()
+    path.write_bytes(b'edit')
+    os.utime(path, ns=(old.st_atime_ns, old.st_mtime_ns))
 
 
 class PublicationSafety(unittest.TestCase):
@@ -65,6 +87,103 @@ class PublicationSafety(unittest.TestCase):
                 pub.commit()
         self.assertFalse(RunStore(self.run).list_artifacts())
         self.assertFalse((self.run / 'solve/final/final.cas.h5').exists())
+
+    def test_pub03_same_tick_edit_before_prepare_rejects_staged_and_in_place_files(self):
+        rel = 'solve/final/final.cas.h5'
+        for in_place in (False, True):
+            store = RunStore(self.root / ('in-place' if in_place else 'staged'))
+            store.init_run(decision='test same-tick change')
+            dest = store.run_dir / rel
+            with self.subTest(in_place=in_place), Publication(store, 'external', 'test') as pub:
+                source = dest if in_place else pub.stage / 'file'
+                source.write_bytes(b'case')
+                with same_tick(source):
+                    pub.add(rel, 'final_case', path=source)
+                    edit_case(source)
+                    with self.assertRaisesRegex(RunStoreError, 'changed'):
+                        pub.commit()
+                reopened = RunStore(store.run_dir)
+                self.assertFalse(reopened.list_artifacts())
+                self.assertIsNone(reopened.get_kv('artifact_pending'))
+                if in_place:
+                    self.assertEqual(dest.read_bytes(), b'edit')
+                else:
+                    self.assertFalse(dest.exists())
+
+    def test_pub03_same_tick_edit_after_prepare_rolls_back_earlier_move(self):
+        with Publication(self.store, 'external', 'test') as pub:
+            data, case = pub.stage / 'data', pub.stage / 'case'
+            data.write_bytes(b'data')
+            case.write_bytes(b'case')
+            pub.add('solve/final/final.dat.h5', 'final_data', path=data)
+            with same_tick(case):
+                pub.add('solve/final/final.cas.h5', 'final_case', path=case)
+                pub.guard = lambda: edit_case(case)
+                with self.assertRaisesRegex(RunStoreError, 'changed'):
+                    pub.commit()
+        reopened = RunStore(self.run)
+        self.assertFalse(reopened.list_artifacts())
+        self.assertIsNone(reopened.get_kv('artifact_pending'))
+        self.assertFalse(any((self.run / 'solve/final').iterdir()))
+
+    def test_pub03_same_tick_edit_on_replace_preserves_recovery_conflict(self):
+        rel = 'solve/final/final.cas.h5'
+        dest = self.run / rel
+        replace = os.replace
+
+        def replace_and_edit(source, target):
+            replace(source, target)
+            if target == dest:
+                edit_case(dest)
+
+        with Publication(self.store, 'external', 'test') as pub:
+            source = pub.stage / 'file'
+            source.write_bytes(b'case')
+            with same_tick(source), patch.object(os, 'replace', replace_and_edit):
+                item = pub.add(rel, 'final_case', path=source)
+                with self.assertRaises(PublicationUncertain) as error:
+                    pub.commit()
+        self.assertIn('publication_recovery_conflict', str(error.exception.__cause__))
+        reopened = RunStore(self.run)
+        self.assertFalse(reopened.list_artifacts())
+        self.assertEqual(dest.read_bytes(), b'edit')
+        pending = reopened.get_kv('artifact_pending')
+        self.assertEqual(pending['plan']['moves'][0]['sha256'], item['sha256'])
+
+    def test_pub03_same_tick_in_place_edit_at_commit_prevents_registration(self):
+        rel = 'solve/final/final.cas.h5'
+        dest = self.run / rel
+        dest.write_bytes(b'case')
+        with Publication(self.store, 'external', 'test') as pub, same_tick(dest):
+            pub.add(rel, 'final_case', path=dest)
+            pub.installed_guard = lambda: edit_case(dest)
+            with self.assertRaisesRegex(RunStoreError, 'changed'):
+                pub.commit()
+        reopened = RunStore(self.run)
+        self.assertFalse(reopened.list_artifacts())
+        self.assertIsNone(reopened.get_kv('artifact_pending'))
+        self.assertEqual(dest.read_bytes(), b'edit')
+
+    def test_pub03_duplicate_cannot_confirm_a_same_tick_edit_to_the_destination(self):
+        rel = 'solve/final/final.cas.h5'
+        dest = self.run / rel
+        dest.write_bytes(b'case')
+        with Publication(self.store, 'external', 'test') as pub:
+            pub.add(rel, 'final_case', path=dest)
+            pub.commit()
+        original = RunStore(self.run).list_artifacts()
+        self.assertEqual(len(original), 1)
+        with Publication(self.store, 'external', 'test') as pub, same_tick(dest):
+            source = pub.stage / 'file'
+            source.write_bytes(b'case')
+            pub.add(rel, 'final_case', path=source)
+            pub.guard = lambda: edit_case(dest)
+            with self.assertRaisesRegex(RunStoreError, 'changed'):
+                pub.commit()
+        reopened = RunStore(self.run)
+        self.assertEqual(reopened.list_artifacts(), original)
+        self.assertIsNone(reopened.get_kv('artifact_pending'))
+        self.assertEqual(dest.read_bytes(), b'edit')
 
     def test_pub03_new_candidate_does_not_adopt_replaced_final_before_commit(self):
         store = solve(self.root / 'claimed')
