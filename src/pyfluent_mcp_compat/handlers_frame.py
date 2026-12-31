@@ -2,8 +2,8 @@
 from __future__ import annotations
 
 from contextlib import ExitStack
+from inspect import signature
 import json
-import math
 import re
 import sys
 from typing import TYPE_CHECKING, Any
@@ -14,7 +14,7 @@ from omp_platform.jobs.supervision import (
 from omp_platform.memory.context import open_memory, read_history
 from omp_platform.memory.history import summary_receipt
 from omp_platform.memory.orchestrator import STAGES, recommend
-from omp_platform.physics import operating_scales
+from omp_platform.physics import evaluate_physics_sanity, operating_scales
 from omp_platform.project import ArtifactView, compute_required_actions
 from omp_platform.project.manager import init_run_at_path, verify_live_project
 from omp_platform.security import atomic_write_json, resolve_confined_path
@@ -48,6 +48,20 @@ FRAME_TOOL_NAMES: frozenset[str] = frozenset(
         "disconnect",
     }
 )
+
+
+_SCALE_FIELDS = signature(operating_scales).parameters
+
+
+def physics_check(args):
+    """Shared by the tool and CLI after validating the flat input contract."""
+    try:
+        scales = operating_scales(**{k: v for k, v in args.items() if k in _SCALE_FIELDS})
+        sanity = evaluate_physics_sanity(scales, **{k: v for k, v in args.items() if k != "target_yplus"})
+    except (ArithmeticError, ValueError):
+        return dict(status="error", error_code="invalid_arguments",
+                    message="Check magnitudes and SI units. Derived scales must be finite.")
+    return dict(status="ok", scales=scales, **{k: v for k, v in sanity.items() if v is not None})
 
 
 def _compose(server, store, args, manifest):
@@ -345,14 +359,7 @@ def handle_frame_tool(
                 "suggested_path": "case_graph_spec"}
 
     if name == "physics_check":
-        try:
-            scales = operating_scales(**args)
-            if any(isinstance(value, float) and not math.isfinite(value) for value in scales.values()):
-                raise ArithmeticError
-        except ArithmeticError:
-            return dict(status="error", error_code="invalid_arguments",
-                        message="Derived scales exceed numeric limits. Check magnitudes and SI units.")
-        return {"status": "ok", "scales": scales}
+        return physics_check(args)
 
     if name == "set_workflow_phase":
         if store is None:

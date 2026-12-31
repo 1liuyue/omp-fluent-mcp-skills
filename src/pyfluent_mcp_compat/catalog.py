@@ -186,7 +186,8 @@ TOOL_CATALOG: tuple[ToolSpec, ...] = (
         "R",
         True,
         False,
-        "Compute operating-point dimensionless scales (Re, Ma, y+ first-layer height, turbulence inlet estimates).",
+        "Compute SI scales (Re, Ma, y+, turbulence), advisory internal-flow envelopes and plausibility checks. "
+        "Use hydraulic diameter for length_m. Estimates are not measurement evidence.",
         parameters=_flat_schema(
             {
                 "velocity_m_s": {"type": "number", "exclusiveMinimum": 0},
@@ -200,6 +201,17 @@ TOOL_CATALOG: tuple[ToolSpec, ...] = (
                 "gravity_m_s2": {"type": "number", "exclusiveMinimum": 0, "default": 9.81},
                 "specific_heat_j_kg_k": {"type": "number", "exclusiveMinimum": 0},
                 "thermal_conductivity_w_m_k": {"type": "number", "exclusiveMinimum": 0},
+                "flow_length_m": {"type": "number", "exclusiveMinimum": 0},
+                "roughness_m": {"type": "number", "minimum": 0, "default": 0.0},
+                "heat_load_w": {"type": "number"},
+                "delta_temperature_k": {"type": "number"},
+                "time_step_s": {"type": "number", "exclusiveMinimum": 0},
+                "cell_size_m": {"type": "number", "exclusiveMinimum": 0},
+                "viscous_resistance_1_m2": {"type": "number", "minimum": 0},
+                "inertial_resistance_1_m": {"type": "number", "minimum": 0},
+                "observed_delta_p_pa": {"type": "number"},
+                "observed_delta_t_k": {"type": "number"},
+                "observed_htc_w_m2_k": {"type": "number", "minimum": 0},
             },
             ("velocity_m_s", "length_m", "density_kg_m3", "viscosity_pa_s"),
         ),

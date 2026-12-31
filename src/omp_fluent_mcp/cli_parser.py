@@ -18,6 +18,10 @@ def build_parser() -> argparse.ArgumentParser:
     cli_v5.add_hook_options(hook)
     hook.set_defaults(v5_handler=cli_v5.hook_check)
 
+    sanity = sub.add_parser("sanity-check", help="Estimate advisory SI physics envelopes from JSON or stdin")
+    sanity.add_argument("--input", type=Path)
+    sanity.set_defaults(v5_handler=cli_v5.sanity_check)
+
     discover = sub.add_parser("discover", help="Inspect CAD or CFF topology offline")
     discover.add_argument("input_path", type=Path)
     compose = sub.add_parser("compose", help="Patch a v4 draft and optionally freeze a matching project")

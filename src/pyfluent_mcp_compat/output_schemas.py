@@ -108,6 +108,9 @@ class ApiDiscoverOutput(ToolOutputEnvelope):
 
 class PhysicsCheckOutput(ToolOutputEnvelope):
     scales: Record | None = None
+    envelope: Record | None = None
+    warnings: list[Record] | None = None
+    plausibility: Record | None = None
 
 
 class CreateRunOutput(ToolOutputEnvelope):

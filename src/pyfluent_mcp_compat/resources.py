@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import hashlib
+from inspect import signature
 import json
 from pathlib import Path
 import re
@@ -18,6 +19,57 @@ TEMPLATE_URIS = ("omp://project/{slug}/runs",
                  "omp://project/{slug}/run/{run_id}/spec")
 _ID = r"[A-Za-z0-9][A-Za-z0-9._-]{0,127}"
 _PROJECT = re.compile(rf"omp://project/({_ID})/(?:runs|run/({_ID})/(summary|residuals|spec))")
+
+
+def complete_argument(allowed_roots, ref_type, ref_id, arg_name, prefix, context_args=None) -> tuple[list[str], bool]:
+    """Complete identifiers only for declared parameters, without opening a RunStore."""
+    from .prompts import PROMPTS
+
+    if not allowed_roots or not all(isinstance(item, str) for item in (ref_id, arg_name, prefix)):
+        return [], False
+    if ref_type == "ref/resource":
+        if ref_id not in TEMPLATE_URIS or "{" + arg_name + "}" not in ref_id:
+            return [], False
+    elif ref_type == "ref/prompt":
+        if ref_id not in PROMPTS or arg_name not in signature(PROMPTS[ref_id]).parameters:
+            return [], False
+    else:
+        return [], False
+
+    base = Path("projects")
+    if arg_name == "run_id":
+        if not isinstance(context_args, dict):
+            return [], False
+        context = context_args
+        slug = context.get("slug", context.get("project_slug"))
+        if (not isinstance(slug, str) or not re.fullmatch(_ID, slug)
+                or context.get("project_slug", slug) != slug):
+            return [], False
+        base = base / slug / "runs"
+    elif arg_name not in ("slug", "project_slug"):
+        return [], False
+
+    names = set()
+    for root in allowed_roots:
+        try:
+            directory = resolve_confined_path(base, [root], must_exist=True)
+            for entry in directory.iterdir():
+                if not entry.name.startswith(prefix) or not re.fullmatch(_ID, entry.name):
+                    continue
+                try:
+                    folder = resolve_confined_path(entry, [root], must_exist=True)
+                    if not folder.is_dir():
+                        continue
+                    if arg_name == "run_id":
+                        db = resolve_confined_path(folder / ".evidence" / "state.db", [root], must_exist=True)
+                        if not db.is_file():
+                            continue
+                    names.add(entry.name)
+                except (OSError, ValueError):
+                    continue
+        except (OSError, ValueError):
+            continue
+    return sorted(names)[:100], len(names) > 100
 
 
 def _digest(value):
@@ -46,6 +98,8 @@ def _profile(server):
 
 def read_resource(server, uri, skills_root=None):
     if uri == URIS[0]:
+        from .prompts import PROMPTS
+
         tools = sorted(server.list_tools(), key=lambda item: item["name"])
         root = Path(skills_root) if skills_root is not None else resolve_default_skills_root()
         files = public_skill_files(root) if root and root.is_dir() else {}
@@ -53,7 +107,7 @@ def read_resource(server, uri, skills_root=None):
                     tool_surface_sha256=_digest(tools),
                     capabilities=dict(resources=True, image_content=True, skills_extension=bool(files),
                                       resource_templates=True, resource_template_count=len(TEMPLATE_URIS),
-                                      output_schemas=True),
+                                      prompts=True, prompt_count=len(PROMPTS), completions=True, output_schemas=True),
                     skills_digest=_digest({k: hashlib.sha256(v).hexdigest() for k, v in files.items()}))
     if uri == URIS[1]:
         from omp_platform.ir import CaseGraphSpec

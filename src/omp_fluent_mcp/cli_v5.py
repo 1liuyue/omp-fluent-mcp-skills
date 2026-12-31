@@ -40,6 +40,23 @@ def hook_check(args, emit):
     return decision.exit_code
 
 
+def sanity_check(args, emit):
+    from pyfluent_mcp_compat.arguments import validate_arguments
+    from pyfluent_mcp_compat.handlers_frame import physics_check
+
+    try:
+        if args.input is None:
+            point = _parse_object(sys.stdin.read())
+        else:
+            path = args.input.absolute()
+            point = _read(resolve_confined_path(path, [path.anchor], must_exist=True))
+        result = validate_arguments("physics_check", point) or physics_check(point)
+    except (ValueError, OSError, RecursionError):
+        result = dict(status="error", error_code="invalid_arguments")
+    emit(result)
+    return 0 if result["status"] == "ok" else 1
+
+
 def _read(path):
     return _parse_object(path.read_text(encoding="utf-8-sig"))
 

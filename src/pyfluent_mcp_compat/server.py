@@ -20,10 +20,11 @@ from omp_platform.security import PathSecurityError, resolve_confined_path
 from omp_platform.store import RunStore, RunStoreError, grant_allows
 from omp_platform.store._external import external_scope
 
+from . import prompts
 from .arguments import validate_arguments
 from .catalog import TOOL_CATALOG
 from .layers import check_layer_access
-from .resources import TEMPLATE_URIS, URIS, read_resource
+from .resources import TEMPLATE_URIS, URIS, complete_argument, read_resource
 from .skills_ext import build_skills_extensions
 
 if TYPE_CHECKING:
@@ -171,6 +172,14 @@ class OmpMcpServer:
     def list_resource_templates():
         return [dict(uri_template=uri, name=uri.split("/")[-1], mime_type="application/json")
                 for uri in TEMPLATE_URIS]
+
+    @staticmethod
+    def list_prompts():
+        return prompts.list_prompts()
+
+    @staticmethod
+    def get_prompt(name, arguments):
+        return prompts.get_prompt(name, arguments)
 
     def read_resource(self, uri):
         return read_resource(self, uri)
@@ -478,7 +487,7 @@ def build_mcp_app(
 ) -> Any:
     """Bind all 31 pure-annotation tools and server-delivered Skills onto official ``mcp`` v2 MCPServer."""
     from contextlib import asynccontextmanager
-    from functools import partial
+    from functools import partial, wraps
     import json
 
     import anyio
@@ -488,7 +497,10 @@ def build_mcp_app(
     from .output_schemas import get_output_model
     from mcp.server.mcpserver.tools import Tool
     from mcp.server.mcpserver.utilities.func_metadata import ArgModelBase, FuncMetadata
-    from mcp.types import CallToolResult, ImageContent, TextContent, ToolAnnotations
+    from mcp.shared.exceptions import MCPError
+    from mcp.types import (
+        INVALID_PARAMS, CallToolResult, Completion, ImageContent, ResourceTemplateReference, TextContent, ToolAnnotations,
+    )
     from pydantic import ConfigDict
 
     if server is not None:
@@ -546,6 +558,27 @@ def build_mcp_app(
     resources = [FunctionResource(**item, fn=partial(resource_json, item["uri"])) for item in srv.list_resources()]
     app = MCPServer('omp-fluent', tools=tools, resources=resources,
                     extensions=build_skills_extensions(skills_root), lifespan=lifespan)
+
+    def register_prompt(fn):
+        @app.prompt()
+        @wraps(fn)
+        def render(*args, **kwargs):
+            try:
+                return fn(*args, **kwargs)
+            except ValueError as exc:
+                raise MCPError(code=INVALID_PARAMS, message=str(exc)) from None
+
+    for fn in prompts.PROMPTS.values():
+        register_prompt(fn)
+
+    @app.completion()
+    async def complete(ref, argument, context):
+        ref_id = ref.uri if isinstance(ref, ResourceTemplateReference) else ref.name
+        values, has_more = await anyio.to_thread.run_sync(
+            complete_argument, srv.allowed_roots, ref.type, ref_id, argument.name,
+            argument.value, context.arguments if context else None)
+        return Completion(values=values, has_more=has_more)
+
     security = ResourceSecurity(reject_path_traversal=True, reject_absolute_paths=True, reject_null_bytes=True)
 
     @app.resource(TEMPLATE_URIS[0], name="runs", mime_type="application/json", security=security)
