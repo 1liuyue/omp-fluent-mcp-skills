@@ -418,6 +418,133 @@ class OfflineIntake(unittest.TestCase):
                 self.assertNotIn("compiled", result)
                 self.assertIn("feed", result["draft"]["boundaries"])
 
+    def test_inlet_alias_requires_its_own_discovery_record(self):
+        path = self.shared_wall_mesh()
+        before = sha256(path.read_bytes()).hexdigest()
+        bare = dict(kind="velocity-inlet", zone="feed")
+        for mode in ("unrelated-auto", "unrelated-explicit", "real-auto", "same-claim"):
+            with self.subTest(mode=mode):
+                self.draft_run(mode)
+                spec = self.wall_spec(path)
+                supply = deepcopy(spec["boundaries"]["feed"])
+                if mode != "unrelated-explicit":
+                    del spec["boundaries"]["sensor"]
+                if mode in ("real-auto", "same-claim"):
+                    del spec["boundaries"]["feed"]
+                initial = self.compose(input_path=str(path), declared_unit="m", patch=spec, compile=True)
+                base = deepcopy(initial["draft"])
+                if mode.startswith("unrelated"):
+                    self.assertTrue(initial["ready_to_compile"], initial["precheck_errors"])
+                    del base["boundaries"]["feed"]["values"]
+                roles = dict(supply=supply)
+                if mode == "same-claim":
+                    roles["feed"] = bare
+                result = self.compose(base_spec=base, patch=dict(boundaries=roles), compile=True)
+                boundaries = result["draft"]["boundaries"]
+                self.assertEqual(boundaries["supply"], supply)
+                if mode == "real-auto":
+                    self.assertNotIn("feed", boundaries)
+                    self.assertTrue(result["ready_to_compile"], result["precheck_errors"])
+                    self.assertIn("compiled", result)
+                else:
+                    self.assertEqual(boundaries.get("feed"), bare)
+                    self.assertFalse(result["ready_to_compile"])
+                    self.assertNotIn("compiled", result)
+                    self.assertIn("duplicate zone binding: feed", result["precheck_errors"])
+                self.assertFalse((self.run_dir / "input/spec-snapshot.json").exists())
+                self.assertEqual(sha256(path.read_bytes()).hexdigest(), before)
+
+    def test_discovery_skeleton_alias_is_bound_to_one_generation(self):
+        path = self.shared_wall_mesh()
+        before = sha256(path.read_bytes()).hexdigest()
+        for mode in ("replay", "expired", "cross-run", "claim", "same-bytes", "both",
+                     "modified", "stale", "unrelated-default", "invalid-alias", "wrong-source", "impure"):
+            with self.subTest(mode=mode):
+                self.draft_run(mode)
+                first_patch = dict(confirmed=True) if mode == "impure" else {}
+                seed = self.compose(input_path=str(path), declared_unit="m", patch=first_patch)["draft"]
+                base = json.loads(json.dumps(dict(reversed(list(seed.items())))))
+                spec = self.wall_spec(path)
+                bare = seed["boundaries"]["feed"]
+                update = deepcopy(spec)
+                if mode == "claim":
+                    update["boundaries"]["feed"] = bare
+                elif mode == "same-bytes":
+                    update = dict(boundaries=dict(feed=bare))
+                configured = self.compose(patch=update, compile=True)
+                if mode == "same-bytes":
+                    self.assertEqual(configured["draft"], seed)
+                elif mode != "claim":
+                    self.assertIn("compiled", configured, configured["precheck_errors"])
+                if mode == "expired":
+                    self.assertIn("compiled", self.compose(patch={}, compile=True))
+                elif mode == "cross-run":
+                    self.draft_run("different-run")
+                    self.compose(input_path=str(path), patch=spec)
+                elif mode == "modified":
+                    base["title"] = "Edited skeleton"
+                elif mode == "stale":
+                    file = self.run_dir / "setup/spec-draft.json"
+                    file.write_text(json.dumps(configured["draft"], indent=5), encoding="utf-8")
+                    RunStore(self.run_dir).register_artifact(path=file, role="spec_draft", producer="spec_compose")
+                roles = spec["boundaries"]
+                roles["supply"] = roles.pop("feed")
+                if mode == "both":
+                    roles["feed"] = bare
+                elif mode == "unrelated-default":
+                    del roles["sensor"]
+                    spec["boundary_defaults"] = dict(wall=dict(kind="wall"))
+                elif mode == "invalid-alias":
+                    del roles["supply"]["values"]
+                elif mode == "wrong-source":
+                    spec["source"]["sha256"] = "a" * 64
+                self.server = OmpMcpServer(backend_mode="fake", allowed_roots=[self.root])
+                self.enter_frame()
+                result = self.compose(base_spec=base, patch=spec, compile=True)
+                if mode in ("replay", "unrelated-default"):
+                    self.assertTrue(result["ready_to_compile"], result["precheck_errors"])
+                    self.assertIn("compiled", result)
+                    self.assertNotIn("feed", result["draft"]["boundaries"])
+                    if mode == "unrelated-default":
+                        self.assertIn("sensor", result["draft"]["boundaries"])
+                    # Publishing the replay must not renew the old skeleton.
+                    result = self.compose(base_spec=base, patch=spec, compile=True)
+                self.assertEqual(result["draft"]["boundaries"].get("feed"), bare)
+                self.assertFalse(result["ready_to_compile"])
+                self.assertNotIn("compiled", result)
+                self.assertFalse((self.run_dir / "input/spec-snapshot.json").exists())
+                self.assertEqual(sha256(path.read_bytes()).hexdigest(), before)
+
+    def test_replay_rechecks_case_and_paired_data_before_publication(self):
+        case = self.root / "flow.cas.h5"
+        data = self.root / "flow.dat.h5"
+        case.write_bytes(self.shared_wall_mesh().read_bytes())
+        with h5py.File(data, "w") as f:
+            f["results/1/phase-1/cells/temperature/1"] = [300.] * 9
+        for kind, changed in (("case_data", data), ("case", case)):
+            with self.subTest(kind=kind):
+                self.draft_run(kind)
+                spec = self.wall_spec(case)
+                spec["source"]["kind"] = kind
+                if kind == "case_data":
+                    pair = self.call("case_discover", input_path=str(case), data_path=str(data))
+                    spec["source"].update(data_rel_path=pair["data_rel_path"], data_sha256=pair["data_sha256"])
+                    seed = self.compose(patch=dict(source=spec["source"]))["draft"]
+                else:
+                    seed = self.compose(input_path=str(case), declared_unit="m")["draft"]
+                self.assertIn("compiled", self.compose(patch=spec, compile=True))
+                saved = self.run_dir / "setup/spec-draft.json"
+                before = saved.read_bytes()
+                with h5py.File(changed, "a") as f:
+                    f.attrs["revision"] = 2
+                roles = spec["boundaries"]
+                roles["supply"] = roles.pop("feed")
+                result = self.compose(base_spec=seed, patch=spec, compile=True)
+                self.assertEqual(result["status"], "error")
+                self.assertNotIn("compiled", result)
+                self.assertEqual(saved.read_bytes(), before)
+                self.assertFalse((self.run_dir / "input/spec-snapshot.json").exists())
+
     def test_patch_only_resolves_merged_source(self):
         path = self.shared_wall_mesh()
         facts = discover_case_input(path)

@@ -8,7 +8,7 @@ from typing import Literal
 from pydantic import BaseModel, ConfigDict, ValidationError
 
 from omp_platform.ir import CaseGraphSpec, compile_case_graph, precheck_case_graph
-from omp_platform.spec_identity import canonical_digest
+from omp_platform.ir.schema import BoundarySpec
 
 
 class TopologyManifest(BaseModel):
@@ -112,10 +112,33 @@ def _replace_placeholders(bindings, inventory, *, replaceable=None):
                 del bindings[zone]
 
 
+def _replay_aliases(patch, inventory, zones):
+    """Limit a previous skeleton to the specific aliases requested this time."""
+    declared = patch.get("boundaries")
+    if not isinstance(declared, dict):
+        return set()
+    aliases = set()
+    for role, entry in declared.items():
+        if not role or not isinstance(entry, dict):
+            continue
+        zone = entry.get("zone")
+        if not isinstance(zone, str) or zone not in zones or zone in declared:
+            continue
+        if entry.get("kind") != inventory.get(zone):
+            continue
+        try:
+            boundary = BoundarySpec.model_validate(entry)
+        except ValidationError:
+            continue
+        if boundary.kind not in _REQUIRE_VALUES or boundary.values:
+            aliases.add(zone)
+    return aliases
+
+
 def compose_case_graph_spec(manifest: TopologyManifest | dict | None = None, *,
                             base_spec: dict | None = None, patch: dict | None = None,
                             compile: bool = False, resume: bool = False,
-                            automatic: set[str] | None = None, registered_boundaries: dict | None = None) -> dict:
+                            automatic: set[str] | None = None) -> dict:
     """Merge the graph, updating the caller's set of untouched discovery placeholders."""
     draft = {"schema_version": 4}
     evidence = {}
@@ -166,18 +189,7 @@ def compose_case_graph_spec(manifest: TopologyManifest | dict | None = None, *,
         # Once touched it belongs to the caller, even on later empty patches.
         declared = patch.get("boundaries", {})
         automatic.difference_update(declared)
-        replaceable = automatic.copy()
-        # An older incomplete inlet/outlet draft can still be used to rename
-        # the current configured role when the patch moves it verbatim.
-        if isinstance(registered_boundaries, dict):
-            for entry in declared.values():
-                if not isinstance(entry, dict) or entry.get("kind") not in _REQUIRE_VALUES or not entry.get("values"):
-                    continue
-                zone = entry.get("zone")
-                if (isinstance(zone, str) and zone not in declared and zone in registered_boundaries
-                        and canonical_digest(entry) == canonical_digest(registered_boundaries[zone])):
-                    replaceable.add(zone)
-        _replace_placeholders(boundaries, inventory, replaceable=replaceable)
+        _replace_placeholders(boundaries, inventory, replaceable=automatic)
         defaults = draft.get("boundary_defaults")
         for zone in automatic.copy():
             kind = (inventory or {}).get(zone)

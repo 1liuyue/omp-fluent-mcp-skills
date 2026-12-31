@@ -130,6 +130,55 @@ def _resume_discovery(server, store, saved, base, patch):
     return discover_case_input(source, data_path=data)
 
 
+def _source_identity(source):
+    # Coordinate units can be supplied when completing the discovery draft.
+    return {key: source.get(key) for key in (
+        "kind", "rel_path", "sha256", "dimension", "data_rel_path", "data_sha256",
+    )}
+
+
+def _resume_placeholders(record, saved, base, patch, manifest):
+    """Return eligible zones and any pure skeleton to carry one publication forward."""
+    from omp_platform.discover.synthesizer import _replay_aliases
+
+    digest = canonical_digest(base)
+    current = digest == canonical_digest(saved)
+    automatic = set(record["zones"]) if current else set()
+    update = patch.get("source", {})
+    if manifest is None or not isinstance(update, dict) or patch.keys() & {"connectivity", "discovered_zones"}:
+        return automatic, None
+    source = _source_identity(saved["source"])
+    if _source_identity({**source, **update}) != source:
+        return automatic, None
+    if current:
+        if record.get("pure_discovery") is True:
+            return automatic, dict(digest=digest, source=source, zones=record["zones"])
+        return automatic, None
+
+    history = record.get("history")
+    if (history and history.get("sha256") == record["sha256"] and history.get("digest") == digest
+            and history.get("source") == source == _source_identity(base["source"])):
+        return _replay_aliases(patch, manifest.zones, set(history["zones"])), None
+    return set(), None
+
+
+def _placeholder_record(artifact, automatic, pure, seed, saved, draft):
+    record = dict(sha256=artifact["sha256"], zones=sorted(automatic))
+    if pure and automatic:
+        record["pure_discovery"] = True
+    bindings = draft.get("boundaries")
+    if seed and isinstance(bindings, dict):
+        # Completing a role preserves one rename opportunity. Claiming
+        # its bare bytes revokes it, even if the artifact SHA is unchanged.
+        eligible = [
+            zone for zone in seed["zones"] if zone in automatic or (
+                zone in bindings and bindings[zone] != saved["boundaries"][zone])
+        ]
+        if eligible:
+            record["history"] = dict(seed, sha256=artifact["sha256"], zones=eligible)
+    return record if automatic or "history" in record else None
+
+
 def _compose(server, store, args, manifest):
     from omp_platform.discover import compose_case_graph_spec
 
@@ -162,26 +211,18 @@ def _compose(server, store, args, manifest):
             patch = dict(patch, source={**patch.get("source", {}), "coord_unit": args["declared_unit"]})
         resume = manifest is None
         automatic = set()
-        registered_boundaries = None
+        seed = None
         provenance = store.get_kv("spec_draft_placeholders")
         if resume:
             manifest = _resume_discovery(server, store, saved, base, patch)
-            # Across MCP requests compare complete JSON values, including
-            # scalar types and array order, before applying this request's patch.
             if saved is not None and provenance and provenance.get("sha256") == prior["sha256"]:
-                if "base_spec" not in args or canonical_digest(base) == canonical_digest(saved):
-                    automatic.update(provenance["zones"])
-                elif (base.get("connectivity") == saved.get("connectivity")
-                      and base.get("discovered_zones") == saved.get("discovered_zones")):
-                    registered_boundaries = saved.get("boundaries")
+                automatic, seed = _resume_placeholders(provenance, saved, base, patch, manifest)
         result = compose_case_graph_spec(manifest, base_spec=base, patch=patch,
-                                         compile=args.get("compile", False), resume=resume, automatic=automatic,
-                                         registered_boundaries=registered_boundaries)
+                                         compile=args.get("compile", False), resume=resume, automatic=automatic)
         atomic_write_json(path, result["draft"])
         artifact = store.register_artifact(path=path, role="spec_draft", producer="spec_compose")
-        # The same bare wall can be explicitly declared without changing a
-        # single draft byte. Record that change outside the user specification.
-        updated = dict(sha256=artifact["sha256"], zones=sorted(automatic)) if automatic else None
+        pure = not resume and base is None and not patch
+        updated = _placeholder_record(artifact, automatic, pure, seed, saved, result["draft"])
         if updated != provenance:
             store.set_kv("spec_draft_placeholders", updated)
     return dict(status="ok", artifact=artifact, **result)
