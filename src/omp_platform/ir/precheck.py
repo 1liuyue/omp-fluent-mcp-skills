@@ -170,6 +170,14 @@ def _laws(spec: CaseGraphSpec, boundaries: dict[str, BoundarySpec]) -> None:
         elif isinstance(value, NamedExpressionRef) and value.name not in spec.named_expressions:
             raise ValueError(f"unknown named expression: {value.name}")
 
+    for region in spec.topology.regions.values():
+        if porous := region.porous:
+            for items in (porous.viscous_resistance_m2, porous.inertial_resistance_m):
+                if spec.source.dimension == 3 and len(items) != 3:
+                    raise ValueError("expected_3d_resistance")
+                if spec.source.dimension == 2 and len(items) == 3 and items[2] != 0:
+                    raise ValueError("nonzero_2d_z_resistance")
+                reference(items, "DEFINE_PROFILE")
     for term in spec.sources.values():
         reference(term.value, "DEFINE_SOURCE")
     temperatures = []
@@ -215,6 +223,30 @@ def _observations(spec: CaseGraphSpec, boundaries: dict[str, BoundarySpec]) -> l
     return list(graph.static_order())
 
 
+def _relaxation(spec: CaseGraphSpec) -> None:
+    values = spec.execution and spec.execution.under_relaxation
+    if not values:
+        return
+    physics = spec.physics
+    if physics.flow.solver.startswith("density-based"):
+        raise ValueError("under_relaxation_requires_pressure_based")
+    turbulence = {"k", "omega", "epsilon", "turb_viscosity"}
+    if "temperature" in values and not physics.thermal.enabled:
+        raise ValueError("temperature_relaxation_requires_thermal")
+    if values.keys() & turbulence and physics.turbulence == "laminar":
+        raise ValueError("turbulence_relaxation_requires_turbulence")
+    allowed = turbulence | {"pressure", "momentum", "temperature", "density", "body_force"}
+    if physics.multiphase.model == "vof":
+        allowed.add("vof")
+    if physics.radiation in ("p1", "do"):
+        allowed.add("radiation")
+    if physics.species.enabled:
+        allowed.add("species")
+        allowed.update("species_" + name for name in physics.species.components[:-1])
+    if values.keys() - allowed:
+        raise ValueError("invalid_under_relaxation")
+
+
 def precheck_case_graph(spec: CaseGraphSpec, *, discovered_zones: dict[str, str] | None = None) -> PrecheckResult:
     for op in spec.native_settings_ops:
         guard_tier2_path(op.path)
@@ -252,6 +284,7 @@ def precheck_case_graph(spec: CaseGraphSpec, *, discovered_zones: dict[str, str]
             if (role not in spec.boundaries or spec.boundaries[role].kind != "pressure-outlet"
                     or ref.name not in spec.named_expressions):
                 raise ValueError("invalid steady pressure")
+    _relaxation(spec)
     _regions(spec)
     PHYSICS_REGISTRY.validate(spec)
     boundaries, groups, shadows = _resolve(spec, discovered_zones)

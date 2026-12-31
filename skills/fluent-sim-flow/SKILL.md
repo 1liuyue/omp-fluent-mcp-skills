@@ -17,6 +17,13 @@ description: Fluent 仿真计划、执行与中断处置。用于冻结、FreeCA
 
 **按用户指定接口选择一条分支，到所需回执即停。** 只解释已给材料就直接回答。只做单项控制时，不夹带切层、探测、准入或第二个控制动作；缺前提先报阻断。命令以 `omp-fluent` 开头，尖括号替换为实值。
 
+### 执行红线
+
+- 未经用户明确批准，严禁用自写 Python/SciPy 近似程序替代 Fluent 求解。任何近似结果均不得冒充 Fluent 结果。
+- 严禁用几何构造理论值冒充 Fluent 原生 `mesh-check` 实测网格质量。未实测时明示数据来源。
+- 正式求解必须通过 `omp-fluent solve submit` / `omp-fluent solve run` 或 MCP `solve_control`，禁止手写脚本绕过 `task_id`、`solve_monitor` 或 `stop-task`。
+- 长迭代默认分批监控。残差持续振荡、温度持续限幅或宿主机可用内存逼近预留下限时，主动受控中断并上报，禁止被动空跑。
+
 ### 计划、冻结与几何
 
 - 只规划：核实输入、介质、模型、边界、测量和资源。按需用 `env_probe()`、`physics_check`、[物理规格](references/physics.md)。已有项目可 `omp-fluent check-project <项目>`。到建议为止，不创建 Run、不切层、不准入。运行依赖或 DLL 故障先用 `env_probe`；不是许可故障。

@@ -25,7 +25,7 @@ def _terms(values, required=None):
     return [_number(v) for v in values.values()]
 
 
-def _balance(name, row, spec):
+def _balance(name, row, spec, component=None):
     energy = name.startswith(("energy", "ale-energy"))
     family = "energy" if energy else "mass"
     if name in ("species-mass", "element-balance"):
@@ -34,7 +34,13 @@ def _balance(name, row, spec):
     if not energy:
         excluded.add("wall")
     ports = {k for k, bc in spec["expanded_boundaries"].items() if bc["kind"] not in excluded}
-    sources = {k for k, src in spec["sources"].items() if src["kind"] == family}
+    sources = {k for k, src in spec["sources"].items() if src["kind"] == family
+               and (component is None or src.get("species") == component)}
+    if isinstance(row, dict) and "closed_domain" in row:
+        if (name == "mass" and not ports and not sources and spec["physics"]["flow"]["time_mode"] != "transient"
+                and row["closed_domain"] is True and row == {"fluxes": {}, "closed_domain": True}):
+            return 0.
+        raise ValueError("invalid_closed_domain")
     if not isinstance(row, dict) or row.keys() - {"fluxes", "sources", "storage", "mesh_flux"}:
         raise ValueError("invalid_balance")
     if name == "particle-mass":
@@ -45,6 +51,8 @@ def _balance(name, row, spec):
         terms = []
     else:
         terms = _terms(row["fluxes"], ports)
+    if component is not None and "sources" in row and not sources:
+        raise ValueError("unexpected_species_source")
     if sources or "sources" in row:
         terms.extend(_terms(row["sources"], sources or None))
     if name.endswith("-storage") or spec["physics"]["flow"]["time_mode"] == "transient" or "storage" in row:
@@ -70,9 +78,13 @@ def _residuals(name, evidence, spec):
         chemistry = spec["physics"]["species"]
         expected = (set(chemistry.get("components", [])) if name == "species-mass" else
                     {atom for row in chemistry.get("element_mass_fractions", {}).values() for atom in row})
+        if name == "species-mass" and any(src["species"] not in evidence for src in spec["sources"].values()
+                                          if src["kind"] == "species"):
+            raise ValueError("missing_source_constituent")
         if expected and evidence.keys() != expected:
             raise ValueError("missing_constituent")
-        return {k: _balance(name, v, spec) for k, v in evidence.items()}
+        return {k: _balance(name, v, spec, k if name == "species-mass" else None)
+                for k, v in evidence.items()}
     if name == "radiative-heat-balance":
         if set(evidence) != {"fluxes", "sources"}:
             raise ValueError("incomplete_radiation")

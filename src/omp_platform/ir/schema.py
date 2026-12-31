@@ -317,12 +317,14 @@ class ExecutionStage(StrictModel):
     monitor: Monitor | None = None
     transient_monitor: TransientMonitorSpec | None = None
     iterations: PositiveInt
+    batch_iterations: PositiveInt | None = None
     time_step_s: PositiveFloat | None = None
     steps: PositiveInt | None = None
     residual_targets: dict[Name, PositiveFloat] = {}
 
 
 class ExecutionSpec(StrictModel):
+    under_relaxation: dict[Name, PositiveFloat] | None = None
     discretization: dict[Name, Literal["second-order", "second-order-upwind"]] = {}
     coupling: Literal["SIMPLE", "Coupled"] | None = None
     initialization: Literal["standard", "hybrid"] = "hybrid"
@@ -331,6 +333,13 @@ class ExecutionSpec(StrictModel):
     pseudo_time_method: Literal["off"] | None = None
     stages: list[ExecutionStage] = Field(min_length=1)
     recovery: Literal["stop", "checkpoint-retry"] = "stop"
+
+    @field_validator("under_relaxation", mode="before")
+    @classmethod
+    def relaxation_range(cls, values):
+        if isinstance(values, dict) and any(type(v) not in (int, float) or not 0 < v <= 1 for v in values.values()):
+            raise ValueError("invalid_under_relaxation")
+        return values
 
 
 class ReferenceValuesSpec(StrictModel):

@@ -39,7 +39,14 @@ def _same(expected, actual):
         return (isinstance(actual, list) and len(expected) == len(actual)
                 and all(_same(a, b) for a, b in zip(expected, actual)))
     if type(expected) in (float, int) and type(actual) in (float, int):
-        return expected == actual and (type(actual) is int or math.isfinite(actual))
+        if type(expected) is type(actual) is int:
+            return expected == actual
+        try:
+            left, right = float(expected), float(actual)
+        except OverflowError:
+            return False
+        return (math.isfinite(left) and math.isfinite(right)
+                and math.isclose(left, right, rel_tol=1e-12, abs_tol=1e-15))
     return type(expected) in (bool, str) and type(actual) is type(expected) and expected == actual
 
 

@@ -15,7 +15,7 @@ from omp_platform.ir import compile_case_graph
 from omp_platform.post.conservation import audit_v4_conservation
 from omp_platform.post.postop import reference_difference, temporal_observation
 from omp_platform.security import resolve_confined_path
-from omp_platform.store import RunStore, sha256_file
+from omp_platform.store import RunStore, RunStoreError, sha256_file
 from omp_platform.tx.binding import BindingError, ExecutionBinding, PREVIEW_VERSION
 from omp_platform.tx.ir_types import CompiledTransactionPlan, PatchOp
 from omp_platform.tx.saga import SagaExecutor
@@ -172,6 +172,7 @@ class Fluent242Adapter:
         self.backend_name = backend.backend_name
         self.simulated = self.backend_status == "simulated"
         self.tree = api_tree
+        self.worker = None
         self.receipt = {}
 
     @property
@@ -186,6 +187,7 @@ class Fluent242Adapter:
         from ..profile import PROFILES_ROOT, _profile_payload
 
         store = self.store
+        self.worker = worker
         self.graph = frozen_graph(store)
         spec = self.spec = self.graph["spec"]
         source = spec["source"]
@@ -404,6 +406,9 @@ class Fluent242Adapter:
         self.apply_plan(plan, control)
         driver = self.driver
         spec = self.spec
+        if not self.simulated and self.worker:
+            worker = self.worker
+            driver.publish = lambda row: self.store.heartbeat(worker, observation=row)
         settings = driver.settings_for(spec)
         if spec["execution"]["steady_pressure"]:
             if spec["native_settings_ops"] or spec["source"]["kind"] == "case_data":
@@ -530,6 +535,8 @@ class _TierChannel:
 
 
 class _Native:
+    publish = None
+
     def __init__(self, backend, host):
         self.backend = backend
         self.host_fingerprint = host
@@ -735,12 +742,20 @@ class _Native:
             self.session.settings.file.write_case(file_name=str(snapshot))
             with h5py.File(snapshot, "r") as case:
                 return read_csf(case["settings/Rampant Variables"].asstr()[0])
+        if path in self.addresses and path.startswith("solution.controls.under_relaxation."):
+            key = self.addresses[path][-1]
+            return self.session.settings.solution.controls.under_relaxation.get_state()[key]
         node = self._node(path)
         if node is None:
             if path not in self.addresses:
                 raise ValueError("inactive_native_setting")
             return {"active": False}
         state = node.get_state()
+        if (path in self.addresses and path.endswith((".porous_zone.viscous_resistance",
+                                                      ".porous_zone.inertial_resistance"))
+                and self.spec["source"]["dimension"] == 2 and isinstance(state, list) and len(state) == 3
+                and state[2] == {"option": "value", "value": 0.} and type(state[2]["value"]) in (float, int)):
+            return state[:2]
         if path in self.addresses and path.endswith(".turbulence_specification"):
             for token in ("hydraulic", "viscosity"):
                 if "intensity" in state.lower() and token in state.lower():
@@ -762,7 +777,6 @@ class _Native:
             self.check()
             menu.sfc_modeling("yes")
             return
-        node = self._node(path, create=True)
         if self.spec["source"]["kind"] == "case_data" and path in self.addresses:
             transitions = self.spec["source"].get("allowed_transitions", [])
             if path == "setup.general.solver.time":
@@ -773,6 +787,14 @@ class _Native:
                 allowed = "model_upgrade" in transitions
             if not allowed:
                 raise ValueError("undeclared_restart_transition:" + path)
+        if path in self.addresses and path.startswith("solution.controls.under_relaxation."):
+            key = self.addresses[path][-1]
+            group = self.session.settings.solution.controls.under_relaxation
+            if key not in group.get_state():
+                raise ValueError("inactive_relaxation_key:" + key)
+            group.set_state({key: value})
+            return
+        node = self._node(path, create=True)
         if path == "solution.controls.equations" and path in self.addresses:
             value = {k: k == "temperature" for k in node.get_state()}
             if "temperature" not in value:
@@ -923,15 +945,51 @@ class _Native:
             if sliding:
                 result["sliding_inventory"] = trace
             return result
-        log = self.directory / (token_hex(6) + ".trn")
-        self.session.settings.file.start_transcript(file_name=str(log))
-        try:
-            control()
-            calc.iterate(iter_count=stage["iterations"])
-        finally:
-            control.check_owner()
-            self.session.settings.file.stop_transcript()
-        return stage_result(log, stage["iterations"])
+
+        def iterate(count):
+            log = self.directory / (token_hex(6) + ".trn")
+            with iteration_transcript(self.session, log, guard=control):
+                control()
+                calc.iterate(iter_count=count)
+            return stage_result(log, count)
+
+        total = stage["iterations"]
+        chunk = stage.get("batch_iterations") or min(total, 100)
+        if chunk >= total:
+            return iterate(total)
+
+        from omp_platform.convergence.criteria import residual_plan
+        from omp_platform.convergence.diagnostics import TrendWindow
+
+        trend = TrendWindow({"window": 3})
+        batches, pathology = [], {}
+        remaining = total
+        while remaining:
+            row = iterate(min(chunk, remaining))
+            if batches and row["initial_iteration"] != batches[-1]["last"]["iter"]:
+                raise ValueError("discontinuous_batch_history")
+            remaining -= row["completed"]
+            for name, warning in row["pathology"].items():
+                merged = pathology.setdefault(name, dict(warning, count=0))
+                merged["count"] += warning["count"]
+            last = row["last"]
+            values = last["values"]
+            if batches and values.keys() != batches[-1]["last"]["values"].keys():
+                raise ValueError("inconsistent_batch_residuals")
+            limits, _ = residual_plan(values, stage.get("residual_targets", {}), [])
+            ratios = {key: value / limits[key] for key, value in values.items()}
+            converged = row["stop"] == "converged"
+            row.update(iteration=last["iter"], residuals=values, residual_ratio=max(ratios.values()),
+                       decision="converged" if converged else "continue",
+                       reasons=[] if remaining or converged else ["iteration_limit"],
+                       diagnosis=trend.observe(last["iter"], ratios, {}))
+            batches.append(row)
+            if self.publish:
+                self.publish(dict(row, tx_id=control.tx_id))
+            if converged:
+                break
+        return dict(completed=total - remaining, initial_iteration=batches[0]["initial_iteration"],
+                    last=row["last"], stop=row["stop"], pathology=pathology, batches=batches)
 
     def first_order_steps(self, stage, temporal, control, start):
         from secrets import token_hex
@@ -1020,12 +1078,40 @@ class _Native:
                 node.field.set_state(field)
             attr = {"surface": "surface_names", "flux": "boundaries", "volume": "cell_zones"}[group]
             getattr(node, attr).set_state(zones)
+            if kind == "volume-integral" and (node.report_type.get_state() != kind
+                    or node.field.get_state() != field or node.cell_zones.get_state() != zones):
+                raise ValueError("volume_integral_readback_mismatch")
             control()
             values = report_values(reports, [name])
             return report_scalar(values, name, kind, self.spec["sources"])
         finally:
             control.check_owner()
             collection.delete(name)
+
+    def source_rates(self, clause, control):
+        volumes, rates = {}, {}
+        for role, source in self.spec["sources"].items():
+            if source["kind"] != clause:
+                continue
+            region = source["region"]
+            zone = self.spec["topology"]["regions"][region]["zone"]
+            value = source["value"]
+            if isinstance(value, dict) and value.get("kind") == "expression":
+                try:
+                    # SP0 registers named expressions as fields in the expr: namespace.
+                    rate = self.report("volume", "volume-integral", [zone], control, "expr:" + value["name"])
+                    if type(rate) not in (float, int) or not math.isfinite(rate):
+                        raise ValueError("invalid_expression_integral")
+                except RunStoreError:
+                    raise
+                except (ValueError, KeyError, AttributeError, RuntimeError) as exc:
+                    raise ValueError("expression_source_integration_unsupported:" + role) from exc
+                rates[role] = rate
+            else:
+                if region not in volumes:
+                    volumes[region] = self.report("volume", "volume-zonevol", [zone], control)
+                rates.update(integrated_sources({role: source}, clause, volumes))
+        return rates
 
     def boundary_rates(self, control):
         spec = self.spec
@@ -1043,12 +1129,10 @@ class _Native:
                 group, kind = ("surface", "surface-massflowrate") if clause == "mass" else ("flux", "flux-heattransfer")
                 rates[role] = self.report(group, kind, [bc["zone"]], control)
             balances[clause] = dict(fluxes=rates)
-            regions = {s["region"] for s in spec["sources"].values() if s["kind"] == clause}
-            if regions:
-                volumes = {r: self.report("volume", "volume-zonevol",
-                                          [spec["topology"]["regions"][r]["zone"]], control)
-                           for r in sorted(regions)}
-                balances[clause]["sources"] = integrated_sources(spec["sources"], clause, volumes)
+            if sources := self.source_rates(clause, control):
+                balances[clause]["sources"] = sources
+            elif clause == "mass" and not rates and spec["physics"]["flow"]["time_mode"] != "transient":
+                balances[clause]["closed_domain"] = True
             if hasattr(self, "storage"):
                 balances[clause]["storage"] = self.storage[clause]
                 balances[clause + "-storage"] = deepcopy(balances[clause])
@@ -1060,6 +1144,8 @@ class _Native:
         if hasattr(self, "vof_balances"):
             balances.update(self.vof_balances)
         chemistry = spec["physics"]["species"]
+        if not chemistry["components"] and any(s["kind"] == "species" for s in spec["sources"].values()):
+            raise ValueError("species_source_requires_components")
         if chemistry["components"]:
             component_rates = {}
             for role, rate in balances["mass"]["fluxes"].items():
@@ -1070,6 +1156,7 @@ class _Native:
                     raise ValueError("invalid_species_readback")
                 component_rates[role] = {name: rate * fraction for name, fraction in y.items()}
             balances["species_fluxes"] = component_rates
+            species_rates = self.source_rates("species", control)
             if "element-balance" in graph["conservation_clauses"]:
                 composition = chemistry["element_mass_fractions"]
                 balances["element-balance"] = {
@@ -1083,6 +1170,14 @@ class _Native:
                     name: dict(fluxes={role: values[name] for role, values in component_rates.items()})
                     for name in chemistry["components"]
                 }
+            for role, rate in species_rates.items():
+                component = spec["sources"][role]["species"]
+                if "element-balance" in graph["conservation_clauses"]:
+                    for element, row in balances["element-balance"].items():
+                        fraction = composition[component].get(element, 0.)
+                        row.setdefault("sources", {})[role] = rate * fraction
+                else:
+                    balances["species-mass"][component].setdefault("sources", {})[role] = rate
         if self.contacts:
             balances["interface-heat-balance"] = {
                 role: {side: self.report("flux", "flux-heattransfer", [pair[side]], control) for side in ("a", "b")}
@@ -1390,7 +1485,8 @@ def tier1_settings(spec):
                 yield cell + ("general", "laminar"), True
             for attr, field in (("viscous_resistance", "viscous_resistance_m2"),
                                 ("inertial_resistance", "inertial_resistance_m")):
-                yield node + (attr,), [dict(option="value", value=x) for x in porous[field]]
+                yield node + (attr,), [dict(option="value", value=scalar(x, attr))
+                                       for x in porous[field][:src["dimension"]]]
             axes = porous["principal_axes"]
             for index, axis in enumerate(axes[:2], 1):
                 yield node + (f"direction_{index}_vector",), axis
@@ -1424,8 +1520,14 @@ def tier1_settings(spec):
             field = source.get("species", source["kind"])
             if field == "momentum":
                 field = "xyz"[axis] + "-momentum"
-            terms.setdefault(cell + ("terms", (field,)), []).append(dict(option="value", value=scalar(value, field)))
+            unit_field = "species" if source["kind"] == "species" else field
+            terms.setdefault(cell + ("terms", (field,)), []).append(dict(option="value", value=scalar(value, unit_field)))
     yield from terms.items()
+    relaxation_keys = {"momentum": "mom", "body_force": "body-force", "turb_viscosity": "turb-viscosity",
+                       "vof": "mp", "radiation": physics["radiation"]}
+    for key, value in (execution.get("under_relaxation") or {}).items():
+        native = relaxation_keys.get(key, key.removeprefix("species_"))
+        yield ("solution", "controls", "under_relaxation", native), value
     if execution.get("discretization"):
         yield ("solution", "methods", "discretization_scheme"), execution["discretization"]
     for pair in spec["topology"]["periodic_pairs"].values():
@@ -1479,7 +1581,7 @@ def scalar(value, field):
           "gauge_pressure": "Pa", "gauge_total_pressure": "Pa", "temperature": "K", "total_temperature": "K",
           "backflow_total_temperature": "K", "heat_flux": "W/m2", "thermal_conductivity": "W/m/K",
           "density": "kg/m3", "viscosity": "Pa*s", "specific_heat": "J/kg/K", "energy": "W/m3",
-          "mass": "kg/m3/s", "hydraulic_diameter": "m", "free_stream_temp": "K",
+          "mass": "kg/m3/s", "species": "kg/m3/s", "hydraulic_diameter": "m", "free_stream_temp": "K",
           "heat_transfer_coeff": "W/m2/K", "pressure_jump": "Pa", "molecular_weight": "kg/kmol"}
     unit = si.get(field, "1")
     if value.get("kind") == "sinusoidal":

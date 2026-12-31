@@ -3,9 +3,10 @@ from typing import Annotated, Literal, Self
 
 from pydantic import Field, NonNegativeFloat, PositiveFloat, model_validator
 
-from .schema import Direction, Name, StrictModel, Vector
+from .schema import Direction, Name, NamedExpressionRef, StrictModel, Vector
 
-Resistance = Annotated[list[NonNegativeFloat], Field(min_length=3, max_length=3)]
+ResistanceItem = NonNegativeFloat | NamedExpressionRef
+Resistance = Annotated[list[ResistanceItem], Field(min_length=2, max_length=3)]
 
 
 class PorousSpec(StrictModel):

@@ -538,6 +538,7 @@ def ingest_external_run(
     resolve_confined_path(Path(run_dir).absolute(), [Path(run_dir).absolute().parent])
     from ._coordination import execution_fence
     from ._publication import Publication
+    from ._publish_files import publication_lock
     store = RunStore(rdir)
     resolve_confined_path(store.db_path, [rdir])
     with execution_fence():
@@ -570,7 +571,10 @@ def ingest_external_run(
         registered = pub.commit(action='ingest_external_run', target=rdir.name,
                                 detail={'producer': producer, 'artifacts': [a['rel_path'] for a in pub.files],
                                         'decision': decision})
-    audit = audit_run_integrity(rdir)
+    # A concurrent idempotent import must not replace files opened by this audit on Windows.
+    with publication_lock(store):
+        store.export_projections(include_index=True)
+        audit = audit_run_integrity(rdir)
     return {
         "status": "ok" if audit["ok"] else "failed",
         "ok": audit["ok"],
