@@ -110,25 +110,36 @@ def _replace_placeholders(bindings, inventory):
 
 def compose_case_graph_spec(manifest: TopologyManifest | dict | None = None, *,
                             base_spec: dict | None = None, patch: dict | None = None,
-                            compile: bool = False) -> dict:
+                            compile: bool = False, resume: bool = False) -> dict:
     """Recursively merge objects, replace arrays. Never infer confirmation or physical values."""
     draft = {"schema_version": 4}
     evidence = {}
     if manifest is not None:
         manifest = TopologyManifest.model_validate(manifest)
-        draft.update(_skeleton(manifest))
-        evidence = draft["source"].copy()
+        skeleton = _skeleton(manifest)
+        evidence = skeleton["source"].copy()
+        if not resume:
+            draft.update(skeleton)
     _merge(draft, base_spec or {})
     inventory = draft.pop("discovered_zones", None)
+    supplied = draft.pop("connectivity", None)
+    connectivity = None
     errors = []
     if manifest is not None:
+        if inventory is not None and inventory != manifest.zones:
+            errors.append("discovered_zones mismatch")
         inventory = manifest.zones
-    elif inventory is not None and isinstance(draft.get("source"), dict):
-        evidence = draft["source"].copy()
+        if manifest.source_kind != "cad":
+            connectivity = manifest.connectivity
+    elif inventory is not None:
+        errors.append("discovered_zones requires verified discovery")
+        inventory = None
+    if supplied is not None and supplied != connectivity:
+        errors.append("connectivity mismatch")
     patch = patch or {}
-    if "discovered_zones" in patch:
-        errors.append("discovered_zones is read-only")
-    _merge(draft, {k: v for k, v in patch.items() if k != "discovered_zones"})
+    readonly = ("discovered_zones", "connectivity")
+    errors.extend(f"{key} is read-only" for key in readonly if key in patch)
+    _merge(draft, {k: v for k, v in patch.items() if k not in readonly})
     source = draft.get("source")
     if isinstance(source, dict):
         for key in ("kind", "sha256", "rel_path", "dimension", "data_rel_path", "data_sha256"):
@@ -140,6 +151,13 @@ def compose_case_graph_spec(manifest: TopologyManifest | dict | None = None, *,
         draft["source"] = evidence
 
     _replace_placeholders(draft.get("boundaries"), inventory)
+    defaults = draft.get("boundary_defaults")
+    if isinstance(defaults, dict) and isinstance(draft.get("boundaries"), dict):
+        for zone, kind in (inventory or {}).items():
+            if (kind in ("wall", "symmetry") and defaults.get(kind)
+                    and draft["boundaries"].get(zone) == {"zone": zone, "kind": kind}
+                    and zone not in (patch.get("boundaries") or {})):
+                del draft["boundaries"][zone]
     topology = draft.get("topology")
     if isinstance(topology, dict):
         _replace_placeholders(topology.get("regions"), inventory)
@@ -148,12 +166,12 @@ def compose_case_graph_spec(manifest: TopologyManifest | dict | None = None, *,
     try:
         spec = CaseGraphSpec.model_validate(draft)
         if compile and not missing and not errors:
-            snapshot = compile_case_graph(draft, discovered_zones=inventory)
+            snapshot = compile_case_graph(draft, discovered_zones=inventory, connectivity=connectivity)
             summary["compiled"] = {key: snapshot[key] for key in (
                 "spec_sha256", "physical_sha256", "binding_sha256", "mutation_tier", "plan",
             )}
         else:
-            precheck_case_graph(spec, discovered_zones=inventory)
+            precheck_case_graph(spec, discovered_zones=inventory, connectivity=connectivity)
     except ValidationError as exc:
         for issue in exc.errors(include_input=False, include_url=False):
             field = ".".join(map(str, issue["loc"]))
@@ -165,6 +183,8 @@ def compose_case_graph_spec(manifest: TopologyManifest | dict | None = None, *,
     missing = list(dict.fromkeys(missing))
     if inventory is not None:
         draft["discovered_zones"] = deepcopy(inventory)
+    if connectivity is not None:
+        draft["connectivity"] = deepcopy(connectivity)
     reported = {error.partition(":")[0] for error in errors}
     errors.extend(f"required: {key}" for key in missing if key not in reported)
     return dict(draft=draft, missing_facts=missing, clarifications_needed=missing.copy(),

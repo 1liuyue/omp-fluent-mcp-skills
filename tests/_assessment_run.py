@@ -79,6 +79,18 @@ def legacy_solution(store, tx_id, readback):
                    (json.dumps(dict(readback, final_artifacts=hashes)), tx_id))
 
 
+def planar_restart_zones(mesh):
+    """Include the walls as well as the two measured ports for CFF re-import."""
+    mesh.attrs['faceCount'] = 4
+    cells = mesh.create_group('cells/zoneTopology')
+    cells['name'], cells['id'], cells['zoneType'] = [b'elbow-fluid'], [11], [1]
+    faces = mesh.create_group('faces/zoneTopology')
+    faces['name'] = [b'cold-inlet;outlet;top_wall;bottom_wall']
+    faces['minId'] = faces['maxId'] = [1, 2, 3, 4]
+    faces['zoneType'] = [10, 5, 3, 3]
+    faces['c0'], faces['c1'] = [11]*4, [0]*4
+
+
 def final_files(store, *, converged=True, outlet=1., missing=False, inconsistent=False, restartable=False):
     spec = store.verify_spec_snapshot_integrity()['spec']
     root = store.run_dir
@@ -86,14 +98,18 @@ def final_files(store, *, converged=True, outlet=1., missing=False, inconsistent
                            ('final.cas.h5', 'final.dat.h5', 'reload-receipt.json'))
     with h5py.File(case, 'w') as handle:
         mesh = handle.create_group('meshes/1')
-        mesh.attrs['faceCount'] = 2
-        topo = mesh.create_group('faces/zoneTopology')
-        topo['name'] = [b'cold-inlet;outlet']
-        topo['minId'] = topo['maxId'] = [1, 2]
-        topo['c1'] = [0, 0]
+        if restartable:
+            planar_restart_zones(mesh)
+        else:
+            mesh.attrs['faceCount'] = 2
+            topo = mesh.create_group('faces/zoneTopology')
+            topo['name'] = [b'cold-inlet;outlet']
+            topo['minId'] = topo['maxId'] = [1, 2]
+            topo['c1'] = [0, 0]
     with h5py.File(data, 'w') as handle:
-        ds = handle.create_dataset('results/1/phase-1/faces/SV_FLUX/1', data=[-1., outlet])
-        ds.attrs.update(minId=1, maxId=2)
+        flux = [-1., outlet, 0., 0.] if restartable else [-1., outlet]
+        ds = handle.create_dataset('results/1/phase-1/faces/SV_FLUX/1', data=flux)
+        ds.attrs.update(minId=1, maxId=len(flux))
     if restartable:
         from omp_platform.post.cff_pair import validate_pair
         count = spec['source'].get('cell_count') or 2

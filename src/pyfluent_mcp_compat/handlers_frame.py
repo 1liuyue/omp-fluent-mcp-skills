@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 from contextlib import ExitStack
+from hashlib import sha256
 from inspect import signature
 import json
 import re
@@ -64,6 +65,42 @@ def physics_check(args):
     return dict(status="ok", scales=scales, **{k: v for k, v in sanity.items() if v is not None})
 
 
+def _resume_discovery(server, store, saved, base):
+    """Only a registered draft can supply cached facts. Recheck its source bytes."""
+    from omp_platform.discover import TopologyManifest, discover_case_input
+
+    trusted = saved if saved and "discovered_zones" in saved else None
+    draft = trusted or base or {}
+    ref = draft.get("source")
+    if not isinstance(ref, dict) or not ref.get("rel_path"):
+        return None
+    if not trusted and not str(ref["rel_path"]).lower().endswith((".msh", ".msh.h5", ".cas.h5")):
+        return None
+
+    def checked_path(prefix):
+        rel = ref[prefix + "rel_path"]
+        root = store.run_dir
+        if root.parent.name == "runs":
+            root = root.parent.parent
+        elif server.allowed_roots:
+            root = server.allowed_roots[0]
+        path = server._confine(resolve_confined_path(rel, [root], must_exist=True), must_exist=True)
+        if sha256_file(path) != ref.get(prefix + "sha256"):
+            raise ValueError("source changed since discovery")
+        return path
+
+    source = checked_path("")
+    data = checked_path("data_") if ref.get("kind") == "case_data" else None
+    if trusted and ("connectivity" in trusted or ref["kind"] == "cad"):
+        return TopologyManifest(
+            source_kind=ref["kind"], kernel_used="verified_draft", zones=trusted["discovered_zones"],
+            connectivity=trusted.get("connectivity", {}),
+            **{key: ref[key] for key in ("rel_path", "sha256", "dimension", "data_rel_path", "data_sha256")
+               if key in ref},
+        )
+    return discover_case_input(source, data_path=data)
+
+
 def _compose(server, store, args, manifest):
     from omp_platform.discover import compose_case_graph_spec
 
@@ -77,18 +114,28 @@ def _compose(server, store, args, manifest):
         store.require_task_not_stopped(integrity)
         path = destination(store.run_dir, rel)
         base = args.get("base_spec")
-        if path.exists():
-            prior = next((a for a in store.list_artifacts() if a["rel_path"] == rel), None)
-            if not prior or prior["producer"] != "spec_compose" or sha256_file(path) != prior["sha256"]:
+        saved = None
+        prior = next((a for a in store.list_artifacts() if a["rel_path"] == rel), None)
+        if prior or path.exists():
+            if not prior or prior["producer"] != "spec_compose" or not path.is_file():
                 return dict(status="error", error_code="draft_integrity_error")
-            if base is None and manifest is None:
-                base = json.loads(path.read_text(encoding="utf-8"))
+            content = path.read_bytes()
+            if sha256(content).hexdigest() != prior["sha256"]:
+                return dict(status="error", error_code="draft_integrity_error")
+            if manifest is None:
+                saved = json.loads(content)
+                if base is None:
+                    base = saved
         patch = args.get("patch", {})
         if manifest is None and "declared_unit" in args:
             if not isinstance(patch.get("source", {}), dict):
                 return dict(status="error", error_code="invalid_patch")
             patch = dict(patch, source={**patch.get("source", {}), "coord_unit": args["declared_unit"]})
-        result = compose_case_graph_spec(manifest, base_spec=base, patch=patch, compile=args.get("compile", False))
+        resume = manifest is None
+        if resume:
+            manifest = _resume_discovery(server, store, saved, base)
+        result = compose_case_graph_spec(manifest, base_spec=base, patch=patch,
+                                         compile=args.get("compile", False), resume=resume)
         atomic_write_json(path, result["draft"])
         artifact = store.register_artifact(path=path, role="spec_draft", producer="spec_compose")
     return dict(status="ok", artifact=artifact, **result)
