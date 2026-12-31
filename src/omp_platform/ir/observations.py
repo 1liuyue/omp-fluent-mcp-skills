@@ -1,9 +1,25 @@
 """Typed PostOp nodes. Observation names form the edges of the DAG."""
 from typing import Annotated, Literal, Self
 
-from pydantic import Field, PositiveFloat, model_validator
+from pydantic import Field, PositiveFloat, field_validator, model_validator
 
 from .schema import Direction, Name, NamedExpressionSpec, StrictModel, Vector
+
+
+class DerivedTarget(StrictModel):
+    kind: Literal["derived"]
+
+
+class PostExpressionSpec(NamedExpressionSpec):
+    """Allow elementwise logic only in offline expressions, never in solver settings."""
+
+    @field_validator("expression", mode="before")
+    @classmethod
+    def safe_expression(cls, value):
+        if isinstance(value, str):
+            super().safe_expression(value.replace("&", " and ").replace("|", " or "))
+            return value
+        raise ValueError("unsafe expression")
 
 
 class RoleTarget(StrictModel):
@@ -46,7 +62,7 @@ class Streamline(StrictModel):
 
 
 Target = Annotated[
-    RoleTarget | Plane | IsoSurface | ClipVolume | Line | Probe | Streamline, Field(discriminator="kind")
+    DerivedTarget | RoleTarget | Plane | IsoSurface | ClipVolume | Line | Probe | Streamline, Field(discriminator="kind")
 ]
 
 
@@ -57,9 +73,9 @@ class FieldSpec(StrictModel):
 
 class ObservationSpec(StrictModel):
     target: Target
-    field: FieldSpec | NamedExpressionSpec
+    field: FieldSpec | NamedExpressionSpec | PostExpressionSpec
     reduction: Literal[
-        "sample", "area-average", "mass-average", "volume-average", "integral", "flux",
+        "value", "sample", "area-average", "mass-average", "volume-average", "integral", "flux",
         "min", "max", "quantile", "force-coefficient", "moment-coefficient",
     ]
     quantile: float | None = Field(default=None, ge=0, le=1)
@@ -74,6 +90,16 @@ class ObservationSpec(StrictModel):
 
     @model_validator(mode="after")
     def parameters(self) -> Self:
+        if isinstance(self.reference_target, DerivedTarget):
+            raise ValueError("invalid_reference_target")
+        if isinstance(self.target, DerivedTarget):
+            if not isinstance(self.field, NamedExpressionSpec) or self.reduction != "value" or not self.depends_on:
+                raise ValueError("derived_expression_and_dependencies_required")
+            if self.per_zone or any(value is not None for value in (
+                    self.reference_target, self.quantile, self.direction, self.moment_center_m, self.temporal, self.period_s)):
+                raise ValueError("invalid_derived_parameters")
+        elif self.reduction == "value":
+            raise ValueError("value_requires_derived_target")
         if (self.quantile is not None) != (self.reduction == "quantile"):
             raise ValueError("quantile reduction requires a quantile")
         if self.reduction.endswith("-coefficient") and self.direction is None:

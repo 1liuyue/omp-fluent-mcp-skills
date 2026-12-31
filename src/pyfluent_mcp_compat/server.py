@@ -23,6 +23,7 @@ from omp_platform.store._external import external_scope
 from .arguments import validate_arguments
 from .catalog import TOOL_CATALOG
 from .layers import check_layer_access
+from .resources import URIS, read_resource
 from .skills_ext import build_skills_extensions
 
 if TYPE_CHECKING:
@@ -162,6 +163,13 @@ class OmpMcpServer:
             for spec in TOOL_CATALOG
         ]
 
+    @staticmethod
+    def list_resources():
+        return [dict(uri=uri, name=uri.split("/")[-1], mime_type="application/json") for uri in URIS]
+
+    def read_resource(self, uri):
+        return read_resource(self, uri)
+
     def _confine(self, raw_path: str | Path, *, must_exist: bool = False) -> Path:
         if self.allowed_roots is not None:
             return resolve_confined_path(str(raw_path), self.allowed_roots, must_exist=must_exist)
@@ -233,6 +241,9 @@ class OmpMcpServer:
         return None
 
     def call_tool(self, name: str, arguments: dict[str, Any] | None = None) -> dict[str, Any]:
+        return self._call_with_preview(name, arguments)[0]
+
+    def _call_with_preview(self, name, arguments):
         from omp_platform.post.outcomes import project_result, wire_result
         with self._call_lock:
             args = {} if arguments is None else arguments
@@ -246,7 +257,12 @@ class OmpMcpServer:
                 contract = self._contract(name, args if isinstance(args, dict) else {})
                 if contract:
                     result = project_result(contract, result)
-            return wire_result(_explain(result))
+            preview = None
+            if (name in ("figure_render", "figure_audit") and isinstance(args, dict)
+                    and args.get("return_image") is True):
+                from .handlers_deliver import figure_preview
+                preview = figure_preview(self, args, result)
+            return wire_result(_explain(result)), preview
 
     def _call_tool_locked(self, name: str, arguments: dict[str, Any] | None = None) -> dict[str, Any]:
         from omp_platform.project import CleanupError, ProjectError
@@ -462,9 +478,10 @@ def build_mcp_app(
 
     import anyio
     from mcp.server.mcpserver import MCPServer
+    from mcp.server.mcpserver.resources import FunctionResource
     from mcp.server.mcpserver.tools import Tool
     from mcp.server.mcpserver.utilities.func_metadata import ArgModelBase, FuncMetadata
-    from mcp.types import CallToolResult, TextContent, ToolAnnotations
+    from mcp.types import CallToolResult, ImageContent, TextContent, ToolAnnotations
     from pydantic import ConfigDict
 
     if server is not None:
@@ -482,9 +499,12 @@ def build_mcp_app(
             return {'arguments': self.model_extra}
 
     def invoke(name, arguments):
-        payload = srv.call_tool(name, arguments)
+        payload, preview = srv._call_with_preview(name, arguments)
+        content = [TextContent(type='text', text=json.dumps(payload, ensure_ascii=False, allow_nan=False))]
+        if preview:
+            content.append(ImageContent(type="image", data=preview, mime_type="image/png"))
         return CallToolResult(
-            content=[TextContent(type='text', text=json.dumps(payload, ensure_ascii=False, allow_nan=False))],
+            content=content,
             structured_content=payload, is_error=payload.get('status') in _ERROR_STATES,
         )
 
@@ -506,7 +526,13 @@ def build_mcp_app(
         annotations=ToolAnnotations(**item['annotations']),
         fn_metadata=FuncMetadata(arg_model=WireArguments, output_model=dict[str, Any]),
     ) for item in srv.list_tools()]
-    return MCPServer('omp-fluent', tools=tools, extensions=build_skills_extensions(skills_root), lifespan=lifespan)
+
+    def resource_json(uri):
+        return json.dumps(read_resource(srv, uri, skills_root), ensure_ascii=False, allow_nan=False)
+
+    resources = [FunctionResource(**item, fn=partial(resource_json, item["uri"])) for item in srv.list_resources()]
+    return MCPServer('omp-fluent', tools=tools, resources=resources,
+                     extensions=build_skills_extensions(skills_root), lifespan=lifespan)
 
 
 # Backwards-compatible alias for callers importing the v1 factory name.

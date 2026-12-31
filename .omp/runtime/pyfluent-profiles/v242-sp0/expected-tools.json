@@ -255,6 +255,11 @@
             "pattern": "\\S",
             "minLength": 1
           },
+          "compare_run_dir": {
+            "type": "string",
+            "pattern": "\\S",
+            "minLength": 1
+          },
           "verify_hashes": {
             "type": "boolean",
             "default": false
@@ -1283,6 +1288,10 @@
             "pattern": "\\S",
             "minLength": 1
           },
+          "return_image": {
+            "type": "boolean",
+            "default": false
+          },
           "figure_id": {
             "type": "string",
             "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$",
@@ -1344,6 +1353,10 @@
             "type": "string",
             "pattern": "\\S",
             "minLength": 1
+          },
+          "return_image": {
+            "type": "boolean",
+            "default": false
           }
         },
         "required": [],

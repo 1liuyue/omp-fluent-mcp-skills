@@ -165,7 +165,8 @@ TOOL_CATALOG: tuple[ToolSpec, ...] = (
         True,
         False,
         "Inspect offline metadata and a summary assessment. Set verify_hashes=true for full current evidence replay.",
-        parameters=_flat_schema({"run_dir": {"type": "string"}, "verify_hashes": {"type": "boolean", "default": False}}, ("run_dir",)),
+        parameters=_flat_schema({"run_dir": {"type": "string"}, "compare_run_dir": {"type": "string"},
+                                 "verify_hashes": {"type": "boolean", "default": False}}, ("run_dir",)),
     ),
     ToolSpec(
         "api_discover",
@@ -488,6 +489,7 @@ TOOL_CATALOG: tuple[ToolSpec, ...] = (
         parameters=_flat_schema(
             {
                 "run_dir": {"type": "string"},
+                "return_image": {"type": "boolean", "default": False},
                 "figure_id": {"type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$"},
                 "backend": {"type": "string", "enum": ["auto", "pyvista", "paraview"], "default": "auto"},
                 "template": {"type": "string", "default": "contour_2d", "description": "Registered single or composite template."},
@@ -505,7 +507,8 @@ TOOL_CATALOG: tuple[ToolSpec, ...] = (
         True,
         False,
         "Pass exactly one manifest_path (verify hashes) or figure_path (audit raster pixels).",
-        parameters=_flat_schema({"figure_path": {"type": "string"}, "manifest_path": {"type": "string"}}),
+        parameters=_flat_schema({"figure_path": {"type": "string"}, "manifest_path": {"type": "string"},
+                                 "return_image": {"type": "boolean", "default": False}}),
     ),
     ToolSpec(
         "report_build",

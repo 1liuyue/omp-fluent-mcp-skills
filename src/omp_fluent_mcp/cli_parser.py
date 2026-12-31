@@ -47,7 +47,11 @@ def build_parser() -> argparse.ArgumentParser:
     dag.add_argument("action", choices=("plan", "evaluate"))
     dag.add_argument("dag_json", type=Path)
     dag.add_argument("--store", type=Path, help="Project studies/<study_id>/.evidence/state.db")
-    for command in (discover, compose, audit, promote, micro, post, render, mesh, dag):
+    diff = sub.add_parser("diff", help="Compare frozen specifications and terminal evidence offline")
+    diff.add_argument("run_a", type=Path)
+    diff.add_argument("run_b", type=Path)
+    diff.add_argument("--verify-hashes", action="store_true")
+    for command in (diff, discover, compose, audit, promote, micro, post, render, mesh, dag):
         command.set_defaults(v5_handler=cli_v5.dispatch)
 
     study = sub.add_parser('study', help='Freeze, dispatch or rebuild an isolated design matrix')

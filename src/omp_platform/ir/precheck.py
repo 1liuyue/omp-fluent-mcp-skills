@@ -215,6 +215,8 @@ def _observations(spec: CaseGraphSpec, boundaries: dict[str, BoundarySpec]) -> l
         for target in (op.target, op.reference_target):
             if isinstance(target, RoleTarget) and target.role not in targets[target.kind]:
                 raise ValueError(f"unknown observation target: {target.role}")
+        if name in op.depends_on:
+            raise ValueError(f"self observation dependency: {name}")
         if set(op.depends_on) - spec.observations.keys():
             raise ValueError(f"missing observation dependency: {name}")
         if op.temporal and spec.physics.flow.time_mode != "transient":

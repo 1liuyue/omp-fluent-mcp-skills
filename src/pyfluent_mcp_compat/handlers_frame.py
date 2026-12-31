@@ -260,7 +260,15 @@ def handle_frame_tool(
         verify = bool(args.get("verify_hashes", False))
         if verify and store.run_dir.parent.name == "runs":
             server._confine(store.run_dir.parent.parent, must_exist=True)
-        return {"status": "ok", **ArtifactView(store.run_dir).inspect(verify_hashes=verify)}
+        extra = {}
+        if "compare_run_dir" in args:
+            from omp_platform.post import compare_runs
+
+            other = server._confine(args["compare_run_dir"], must_exist=True)
+            if verify and other.parent.name == "runs":
+                server._confine(other.parent.parent, must_exist=True)
+            extra["comparison"] = compare_runs(store.run_dir, other, verify_hashes=verify)
+        return {"status": "ok", **ArtifactView(store.run_dir).inspect(verify_hashes=verify), **extra}
 
     if name == "api_discover":
         q = str(args.get("query", "")).strip().lower()

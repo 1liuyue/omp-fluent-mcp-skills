@@ -1,4 +1,5 @@
 """Bounded single-variable recovery state machine."""
+from .trajectory import build_recovery_trajectory
 from .state_machine import (
     HARD_BOUNDARY_REASONS,
     RecoveryConfig,
@@ -29,6 +30,7 @@ from .playbook import (
 )
 
 __all__ = [
+    "build_recovery_trajectory",
     "Advance",
     "CollectDiagnostics",
     "Diagnostics",

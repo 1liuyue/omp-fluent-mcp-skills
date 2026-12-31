@@ -7,6 +7,7 @@ from .cff_reader import (
     read_cff_sv_y,
     reconstruct_cff_cell_centroids,
 )
+from .diff import compare_runs
 from .report import build_offline_report, check_report_sync
 from .streaming import IncrementalTranscriptReader, finite_stats, sample_vector_rows
 from .trn_parser import parse_fluent_trn, parse_transient_trn
@@ -28,6 +29,7 @@ __all__ = [
     "audit_frontier_conservation",
     "build_offline_report",
     "check_report_sync",
+    "compare_runs",
     "cross_check_observations",
     "extract_wall_yplus_stats",
     "finite_stats",

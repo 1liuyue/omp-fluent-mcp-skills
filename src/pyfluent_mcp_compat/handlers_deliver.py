@@ -1,6 +1,10 @@
 """Extracted L5 delivery-layer tool handlers for OmpMcpServer."""
 from __future__ import annotations
 
+import base64
+import hashlib
+import io
+import json
 import sqlite3
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
@@ -45,6 +49,51 @@ def _standalone_quarantine(server: OmpMcpServer, folder: Path) -> bool:
         if (parent / ".evidence/state.db").is_file() or (parent / "project.json").is_file():
             return False
     return True
+
+
+def figure_preview(server, args, result):
+    """Return bytes only to the current invocation, never to a ledger or JSON payload."""
+    result["image_attached"] = False
+    if result.get("status") not in {"ok", "rendered"}:
+        return None
+    try:
+        from PIL import Image
+
+        expected = result.get("image_sha256") or result.get("sha256")
+        if "manifest_path" in args:
+            manifest = server._confine(args["manifest_path"], must_exist=True)
+            entries = json.loads(manifest.read_bytes())["figures"]
+            entry = next(e for e in entries if e.get("image_rel_path"))
+            path = resolve_confined_path(manifest.parent / entry["image_rel_path"], [manifest.parent], must_exist=True)
+            expected = entry["image_sha256"]
+            if path.suffix.lower() != ".png" or not expected:
+                return None
+        elif "figure_path" in args:
+            path = server._confine(args["figure_path"], must_exist=True)
+        else:
+            root = server._confine(args["run_dir"], must_exist=True)
+            path = resolve_confined_path(result["image_path"], [root], must_exist=True)
+        if not path.is_file() or path.stat().st_size > 64 * 1024**2:
+            return None
+        raw = path.read_bytes()
+        if expected and hashlib.sha256(raw).hexdigest() != expected:
+            return None
+        with Image.open(io.BytesIO(raw)) as source:
+            if source.width * source.height > 40_000_000:
+                return None
+            source.thumbnail((1024, 1024))
+            image = source.convert("RGB")
+        image.info.clear()
+        while True:
+            buf = io.BytesIO()
+            image.save(buf, format="PNG")
+            if buf.tell() <= 768 * 1024:  # At most 1 MiB on the base64 wire.
+                result.update(image_attached=True, preview_size=list(image.size), preview_bytes=buf.tell())
+                return base64.b64encode(buf.getvalue()).decode("ascii")
+            image.thumbnail((max(1, image.width // 2), max(1, image.height // 2)))
+    except Exception:
+        # Optional previews (including decoder failures) cannot invalidate an audit or a committed render.
+        return None
 
 
 def handle_deliver_tool(

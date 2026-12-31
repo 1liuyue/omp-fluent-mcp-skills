@@ -218,6 +218,10 @@ def _study(args):
 
 
 def _run(args):
+    if args.command == "diff":
+        from omp_platform.post import compare_runs
+        result = compare_runs(args.run_a, args.run_b, verify_hashes=args.verify_hashes)
+        return result, result["comparability"]["comparable"]
     if args.command == "discover":
         from omp_platform.discover import discover_case_input
         return discover_case_input(args.input_path).model_dump(mode="json"), True

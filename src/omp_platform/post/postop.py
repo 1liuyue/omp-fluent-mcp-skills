@@ -7,6 +7,7 @@ report is inward. SV_HEAT_FLUX is already a signed rate per face.
 from __future__ import annotations
 
 import ast
+from functools import reduce
 from graphlib import TopologicalSorter
 import math
 import operator
@@ -15,7 +16,7 @@ import re
 import h5py
 import numpy as np
 
-from ..ir.observations import ObservationSpec, RoleTarget
+from ..ir.observations import DerivedTarget, ObservationSpec, RoleTarget
 from omp_platform.verdicts import MECHANICAL_MAX_VERDICT, Verdict
 from .cff_pair import _field_block, _scalar, cell_shards
 from .cff_transfer import require_self_contained
@@ -146,7 +147,11 @@ _OPS = {ast.Add: operator.add, ast.Sub: operator.sub, ast.Mult: operator.mul,
         ast.Div: operator.truediv, ast.Pow: operator.pow, ast.USub: operator.neg, ast.UAdd: operator.pos}
 _FUNCTIONS = {name: getattr(np, name) for name in ("abs", "sqrt", "sin", "cos", "tan", "exp", "log", "log10",
                                                    "hypot", "clip")}
-_FUNCTIONS.update(min=np.minimum, max=np.maximum, atan2=np.arctan2)
+_FUNCTIONS.update(min=np.minimum, max=np.maximum, atan2=np.arctan2, minimum=np.minimum, maximum=np.maximum)
+_COMPARE = {ast.Lt: operator.lt, ast.LtE: operator.le, ast.Gt: operator.gt, ast.GtE: operator.ge,
+            ast.Eq: operator.eq, ast.NotEq: operator.ne}
+_LOGICAL = {ast.And: np.logical_and, ast.Or: np.logical_or,
+            ast.BitAnd: np.logical_and, ast.BitOr: np.logical_or}
 
 
 def _expression(source, lookup):
@@ -159,14 +164,34 @@ def _expression(source, lookup):
     if sum(1 for _ in ast.walk(tree)) > 128:
         raise ValueError("expression_too_large")
 
-    def visit(node):
+    def visit(node, *, condition=False):
+        if condition and isinstance(node, ast.Constant) and type(node.value) is bool:
+            return node.value
+        if condition and isinstance(node, ast.Compare):
+            left = visit(node.left)
+            result = True
+            for op, operand in zip(node.ops, node.comparators):
+                if type(op) not in _COMPARE:
+                    raise ValueError("unsafe_comparison")
+                right = visit(operand)
+                result = np.logical_and(result, _COMPARE[type(op)](left, right))
+                left = right
+            return result
+        if condition and isinstance(node, ast.UnaryOp) and isinstance(node.op, ast.Not):
+            return np.logical_not(visit(node.operand, condition=True))
+        if condition and isinstance(node, (ast.BoolOp, ast.BinOp)) and type(node.op) in _LOGICAL:
+            operands = node.values if isinstance(node, ast.BoolOp) else (node.left, node.right)
+            return reduce(_LOGICAL[type(node.op)], (visit(item, condition=True) for item in operands))
+
         if isinstance(node, ast.Constant) and type(node.value) in (int, float):
             return _finite(float(node.value))
         if isinstance(node, ast.Name):
             value = lookup(node.id)
             if np.ndim(value) > 1:
                 raise ValueError("select_a_scalar_field")
-            return value
+            if np.asarray(value).dtype.kind not in "iuf":
+                raise ValueError("numeric_field_required")
+            return _finite(value)
         if isinstance(node, ast.BinOp) and type(node.op) in _OPS:
             value = _OPS[type(node.op)](visit(node.left), visit(node.right))
             if np.iscomplexobj(value):
@@ -175,6 +200,9 @@ def _expression(source, lookup):
         if isinstance(node, ast.UnaryOp) and type(node.op) in _OPS:
             return _OPS[type(node.op)](visit(node.operand))
         if isinstance(node, ast.Call) and isinstance(node.func, ast.Name) and not node.keywords:
+            if node.func.id == "where" and len(node.args) == 3:
+                cond, yes, no = node.args
+                return _finite(np.where(visit(cond, condition=True), visit(yes), visit(no)))
             func = _FUNCTIONS.get(node.func.id)
             # Explicit arity also prevents passing a writable NumPy out argument.
             if func and len(node.args) == (3 if func is np.clip else func.nin):
@@ -183,7 +211,10 @@ def _expression(source, lookup):
 
     with np.errstate(all="raise"):
         try:
-            return visit(tree.body)
+            value = visit(tree.body)
+            if np.asarray(value).dtype.kind not in "iuf":
+                raise ValueError("numeric_expression_required")
+            return _finite(value)
         except (ArithmeticError, TypeError) as exc:
             raise ValueError("invalid_expression_result") from exc
 
@@ -199,6 +230,18 @@ _FIELDS = {
 _SPEED = {"velocity_magnitude_m_s", "velocity-magnitude", "speed_m_s"}
 _SHEAR = {"wall_shear_pa", "wall-shear"}
 _SVAR = re.compile(r"(?:(phase-\d+)/)?(SV_\w+)(?:\[(\d+)\])?")
+
+
+def _derived(source, upstream):
+    if any(type(value) not in (int, float) for value in upstream.values()):
+        raise ValueError("scalar_dependency_required")
+
+    def lookup(name):
+        if name not in upstream:
+            raise ValueError("undeclared_dependency")
+        return float(upstream[name])
+
+    return float(_finite(_expression(source, lookup)))
 
 
 class _Fields:
@@ -554,6 +597,9 @@ class PostOp:
                     continue
                 obs = nodes[name]
                 upstream = {k: results[k] for k in obs.depends_on}
+                if isinstance(obs.target, DerivedTarget):
+                    results[name] = _derived(obs.field.expression, upstream)
+                    continue
                 value = self._target(obs, obs.target, upstream)
                 if obs.reference_target:
                     value = reference_difference(value, self._target(obs, obs.reference_target, upstream))

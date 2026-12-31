@@ -399,6 +399,7 @@ def _dispatch_solve(server, name, args, store):
     if name == "recovery_diagnose":
         if args.get("run_dir") and store is None:
             return {"status": "error", "error_code": "run_not_found"}
+        from omp_platform.recovery import build_recovery_trajectory
         target_store = store
         if target_store is None and server._bound_run_dir is not None:
             bound_candidate = RunStore(server._bound_run_dir)
@@ -465,6 +466,7 @@ def _dispatch_solve(server, name, args, store):
                 verdict=Verdict.BLOCKED.value,
                 reason=blocked,
                 memory=advice,
+                trajectory=build_recovery_trajectory(target_store),
                 persisted=False,
                 halted=sm.halted,
                 attempt_number=dec.attempt_number,
@@ -475,6 +477,7 @@ def _dispatch_solve(server, name, args, store):
             "status": "ok",
             "action": "review_only" if review else dec.action,
             "memory": advice,
+            "trajectory": build_recovery_trajectory(target_store),
             "verdict": dec.verdict,
             "reason": "no_confirmed_recovery_step" if review else dec.reason,
             "attempt_number": dec.attempt_number,

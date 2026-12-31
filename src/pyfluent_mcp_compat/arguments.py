@@ -117,7 +117,7 @@ def validate_arguments(name: str, args: dict[str, Any]) -> dict | None:
             return _invalid(field='template', rule='unsupported_template')
         if '..' in args['figure_id']:
             return _invalid(field='figure_id', rule='unsafe_name')
-    if name == 'figure_audit' and len(args) != 1:
+    if name == 'figure_audit' and len(args.keys() & {'figure_path', 'manifest_path'}) != 1:
         return _invalid(rule='exactly_one_path')
     if name == 'field_extract':
         if 'values' in args:
