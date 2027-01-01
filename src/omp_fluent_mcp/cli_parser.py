@@ -81,6 +81,10 @@ def build_parser() -> argparse.ArgumentParser:
 
     features = sub.add_parser('geometry-features', help='Inspect a STEP/STP or ASCII IGES/IGS domain with FreeCAD.')
     features.add_argument('step', type=Path)
+    features.add_argument('--domain-candidates', action='store_true',
+                          help='Compare bounded STEP fluid regions and source bodies (read only)')
+    features.add_argument('--candidate-point-m', type=float, nargs=3, metavar=('X', 'Y', 'Z'),
+                          help='Select a strictly interior point in global metres with --domain-candidates')
     domain = features.add_mutually_exclusive_group()
     domain.add_argument('--sealed-cavity', action='store_true', help='Inspect an enclosed void (sole cavity by default)')
     features.add_argument('--cavity-point-m', type=float, nargs=3, metavar=('X', 'Y', 'Z'),

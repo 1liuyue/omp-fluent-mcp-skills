@@ -186,6 +186,25 @@ def dispatch_extended_command(args: Any, emit_json: Callable[..., None]) -> int 
 
     if cmd in ("geometry-features", "mesh-feedback"):
         from omp_platform.geometry.features import inspect_fluid
+        if cmd == "geometry-features" and (args.domain_candidates or args.candidate_point_m is not None):
+            from omp_platform.geometry._domain_candidates import FLAGS
+            from omp_platform.geometry.features import inspect_candidates
+            from omp_platform.tx.spec_compiler import _unique_fields
+            try:
+                if (not args.domain_candidates or args.draft_project or args.sealed_cavity
+                        or args.through_passage or args.cavity_point_m is not None):
+                    raise ValueError("conflicting_candidate_options")
+                executable = load_config(args.config_path).freecad_exe or shutil.which("freecadcmd")
+                rules = {}
+                if args.selectors:
+                    rules = json.loads(args.selectors.read_bytes(), object_pairs_hook=_unique_fields)
+                    if not rules:
+                        raise ValueError("empty_port_constraints")
+                result = inspect_candidates(args.step, executable, rules, args.candidate_point_m)
+            except (OSError, ValueError, RecursionError) as exc:
+                result = dict(FLAGS, status="blocked", reason=str(exc))
+            emit_json(result)
+            return 0 if result["status"] == "advisory" else 2
         from omp_platform.meshing.feedback import wall_feedback
         try:
             if cmd == "geometry-features":

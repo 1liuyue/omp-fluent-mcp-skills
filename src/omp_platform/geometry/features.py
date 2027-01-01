@@ -297,3 +297,59 @@ def _inspect(executable, selectors, env, audit):
                            bindings={}, alternatives=faces)
     return dict(**matched, geometry=geometry, audit=audit, frame='OCCT_global_SI', domain=env['OMP_CAD_DOMAIN'],
                 connected_ports=sorted(matched['bindings']))
+
+
+def _domain_fields(pairs):
+    fields = dict(pairs)
+    if len(fields) != len(pairs):
+        raise ValueError("duplicate_domain_field")
+    return fields
+
+
+def inspect_candidates(step, executable, selectors, point=None):
+    """One isolated native read. No draft, project or downstream eligibility."""
+    from ._candidate_units import resolve_units
+    from ._domain_candidates import FLAGS, decide, validate_rules, verify
+
+    result = dict(FLAGS, status="blocked", bindings={}, clarifications=[])
+    try:
+        validate_rules(selectors)
+        if point is not None:
+            try:
+                point = _point(point)
+            except ValueError:
+                raise ValueError("invalid_candidate_point_m") from None
+        path = Path(step).resolve(strict=True)
+        if path.suffix.lower() not in (".step", ".stp"):
+            raise ValueError("domain_candidates_require_step")
+        audit = audit_step_file(path)
+        result["source_audit"] = audit
+        resolution = resolve_units(path, audit)
+        result["unit_resolution"] = resolution
+        if not executable or not Path(executable).is_file():
+            return dict(result, status="unavailable", reason="freecadcmd_not_found")
+        reader = Path(__file__).resolve().with_name("freecad_worker.py")
+        with tempfile.TemporaryDirectory(prefix="omp-domains-") as home:
+            env = dict.fromkeys(("HOME", "USERPROFILE", "APPDATA", "LOCALAPPDATA", "FREECAD_USER_HOME",
+                                 "TEMP", "TMP"), home)
+            env.update(OMP_STEP_INPUT=str(path), OMP_CAD_READER=str(reader), OMP_CAD_DOMAIN="candidates",
+                       OMP_DOMAIN_POINT=json.dumps(point), OMP_CAD_FORMAT="STEP")
+            proc = subprocess.run([str(Path(executable).resolve()), "-c", _EXTRACT], cwd=home,
+                                  env=build_minimal_env(extra=env), capture_output=True, timeout=90,
+                                  stdin=subprocess.DEVNULL)
+        marker = b"OMP_FEATURES="
+        if (sha256_file(path) != audit["sha256"] or proc.returncode
+                or proc.stdout.count(marker) != 1 or marker in (proc.stderr or b"")):
+            raise ValueError("unverified_geometry_read")
+        data = json.loads(proc.stdout.split(marker)[1].splitlines()[0], object_pairs_hook=_domain_fields)
+        json.dumps(data, allow_nan=False)
+        if "blocked" in data:
+            return dict(result, reason=str(data["blocked"]))
+        verify(data, resolution, point)
+        decision = decide(data.pop("sources"), data.pop("regions"), point, selectors)
+        return dict(result, **decision, partition=data)
+    except subprocess.TimeoutExpired:
+        return dict(result, reason="cad_timeout")
+    except (OSError, ValueError, ArithmeticError, TypeError, IndexError, KeyError, AttributeError,
+            RecursionError) as exc:
+        return dict(result, reason=str(exc) if isinstance(exc, ValueError) else "unverified_geometry_read")

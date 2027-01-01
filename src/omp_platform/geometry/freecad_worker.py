@@ -191,6 +191,10 @@ def main():
     import Part
 
     shape = Part.read(os.environ["OMP_STEP_INPUT"])
+    if os.environ["OMP_CAD_DOMAIN"] == "candidates" and (
+            len(shape.Solids) > 32 or len(shape.Faces) > 4096):
+        print('OMP_FEATURES={"blocked":"source_topology_limit"}', flush=True)
+        return
     original = dict(
         solids=len(shape.Solids),
         shells=len(shape.Shells),
@@ -208,6 +212,24 @@ def main():
             "OMP_FEATURES=" + json.dumps(dict(blocked=reason, source=original), allow_nan=False), flush=True
         )
         raise SystemExit(0)
+
+    if os.environ["OMP_CAD_DOMAIN"] == "candidates":
+        import hashlib
+        import runpy
+        from pathlib import Path
+
+        native = runpy.run_path(str(Path(__file__).with_name("_native_domains.py")))
+        try:
+            result = native["analyze"](shape, json.loads(os.environ["OMP_DOMAIN_POINT"]))
+            with open(os.environ["OMP_STEP_INPUT"], "rb") as stream:
+                result["sha256"] = hashlib.file_digest(stream, "sha256").hexdigest()
+            result.update(source=original, native_unit="mm")
+            print("OMP_FEATURES=" + json.dumps(result, allow_nan=False), flush=True)
+        except ValueError as exc:
+            reject(str(exc))
+        except Exception:
+            reject("native_geometry_failure")
+        return
 
     if not original["valid"] or not original["faces"]:
         reject("invalid_or_empty_cad")
