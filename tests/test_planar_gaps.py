@@ -173,6 +173,70 @@ class DiscreteEvidence(unittest.TestCase):
         with self.assertRaises(MeshError):
             measure_line(abs(s), r, line, 1)
 
+    def test_near_parallel_shared_crossing(self):
+        import numpy as np
+        from omp_platform.meshing.gap_quality import _measure_vertices
+
+        e = 2.**-52
+        for m in (96, 192, 512, 8192, 524288, 268435456):
+            dx = 2.**-m.bit_length()
+            p, q = (0., -m*e), (1.+e, .75+(m+1)*e)
+            c, d = (0., .75), (1.-dx, .75-(m+1)*dx)
+            # The exact endpoint offsets are m*e and -(m+1/4)*e.
+            hit = Fraction(4*m, 8*m+1)*(1+Fraction(e))
+            effective = 1/(hit**2+(1-hit)**2)
+            self.assertLess(effective, 2)
+            for scale in (2.**-10, 1., 2.**10):
+                triangles = scale*np.array([[p, q, c], [p, d, q]])
+                a, b = (0., 0.), (scale, .75*scale)
+                width = 1.25*scale
+                for start, end in ((a, b), (b, a)):
+                    with self.subTest(m=m, scale=scale, start=start):
+                        row = _measure_vertices(triangles, start, end, width, 2)
+                        self.assertFalse(row["passed"])
+                        self.assertEqual(row["K"], 2)
+                        self.assertAlmostEqual(row["K_eff"], float(effective), places=13)
+                        self.assertAlmostEqual(row["max_segment"]/width, float(1-hit), places=13)
+                        self.assertEqual(row["coverage_error"], 0.)
+
+    def test_exact_decision_despite_rounded_effective_count(self):
+        import numpy as np
+        from omp_platform.meshing.gap_quality import _measure_vertices
+
+        a, b = (0., 0.), (1., 1.)
+        triangles = np.array([[a, (1., 0.), b], [a, b, (0., 1.)]])
+        for x in (.5, .5+2**-30, .5-2**-30, .25):
+            eff = 1/(Fraction(x)**2+(1-Fraction(x))**2)
+            for y in (0., 1.):
+                with self.subTest(x=x, y=y):
+                    row = _measure_vertices(triangles, (x, y), (x, 1-y), 1., 2)
+                    self.assertEqual(row["K"], 2)
+                    self.assertAlmostEqual(row["K_eff"], float(eff))
+                    self.assertEqual(row["passed"], eff >= 2)
+        for start, end in ((a, b), (b, a)):
+            for count in (1, 2):
+                row = _measure_vertices(triangles, start, end, math.sqrt(2), count)
+                self.assertEqual(row["K"], 1)
+                self.assertEqual(row["passed"], count == 1)
+
+    def test_exact_longest_and_coverage_limits(self):
+        import numpy as np
+        from omp_platform.meshing.gap_quality import _measure_vertices
+
+        # A fan on the positive side owns the entire coincident section.
+        def measure(start, split):
+            stations = [start, split, .5, .625, .75, .875, 1.]
+            triangles = np.array([[(0., x), (1., 0.), (0., y)]
+                                  for x, y in zip(stations, stations[1:])])
+            return _measure_vertices(triangles, (0., 0.), (0., 1.), 1., 4)
+
+        self.assertTrue(measure(0., .375)["passed"])
+        self.assertFalse(measure(0., math.nextafter(.375, 1.))["passed"])
+        self.assertTrue(measure(math.nextafter(1e-7, 0.), .375)["passed"])
+        with self.assertRaises(MeshError) as exc:
+            measure(math.nextafter(1e-7, 1.), .375)
+        self.assertEqual(exc.exception.code, "MESH_GAP_COVERAGE_UNKNOWN")
+
     def test_short_positive_segments_and_near_vertex(self):
         import numpy as np
         from omp_platform.meshing.gap_quality import measure_line
@@ -524,7 +588,14 @@ class ExactGapInputs(unittest.TestCase):
 
     def test_stored_endpoints_and_nodes(self):
         points = [(132., 276.), (-48., 36.), (0., 0.), (180., 240.)]
-        doc = self.doc(polygon("duct", points), unit="mm")
+        self.check_stored_sections(self.doc(polygon("duct", points), unit="mm"))
+
+    def test_split_wall_near_parallel_intersection(self):
+        points = [(4096.06, .08), (4096.12, .16), (4096.072, .196), (4095.952, .036), (4096., 0.)]
+        ring = Loop("part0", tuple(points+points[:1]), tuple(f"q0_{i}" for i in range(5)))
+        self.check_stored_sections(self.doc(ring, count=4, low=.0078125, high=.03125))
+
+    def check_stored_sections(self, doc):
         with TemporaryDirectory() as tmp:
             cfg = Path(tmp) / "request.json"
             cfg.write_text(doc, encoding="utf-8")
@@ -538,7 +609,7 @@ class ExactGapInputs(unittest.TestCase):
             # Independent half-plane intersection on the serialized binary64s.
             a, b = (tuple(map(Fraction, line[k])) for k in ("a", "b"))
             spans = set()
-            for cell in mesh["cells"]["duct"]:
+            for cell in mesh["cells"][gap["zone"]]:
                 vertices = [tuple(map(Fraction, mesh["nodes"][str(i)])) for i in cell]
                 lo, hi = 0, 1
                 for p, q in zip(vertices, vertices[1:]+vertices[:1]):
@@ -555,7 +626,13 @@ class ExactGapInputs(unittest.TestCase):
                 if hi > lo:
                     spans.add((lo, hi))
             self.assertEqual(row["K"], len(spans))
-            self.assertAlmostEqual(row["K_eff"], 1/sum(float(h-l)**2 for l, h in spans))
+            lengths = [hi-lo for lo, hi in spans]
+            eff = 1/sum(x*x for x in lengths)
+            count = report["cells_per_gap"]
+            self.assertAlmostEqual(row["K_eff"], float(eff), places=12)
+            self.assertAlmostEqual(row["max_segment"]/line["width"], float(max(lengths)), places=12)
+            self.assertAlmostEqual(row["coverage_error"], float(1-sum(lengths)), places=12)
+            self.assertEqual(row["passed"], len(spans) >= count and eff >= count and 2*count*max(lengths) <= 3)
 
     def test_executable_size_interval(self):
         from decimal import Decimal

@@ -61,10 +61,31 @@ def _exact_segments(vertices, a, b):
     spans.sort()
     if any(end != start for (_, end), (start, _) in pairwise(spans)):
         raise MeshError("MESH_GAP_COVERAGE_UNKNOWN")
-    # Subtract in rational arithmetic: distinct endpoints may round to the
-    # same float. Convert only the lengths, keeping every positive segment.
-    lengths = np.array([float(hi-lo) for lo, hi in spans])
-    return lengths, float(spans[0][0]+1-spans[-1][1])
+    return [hi-lo for lo, hi in spans], spans[0][0]+1-spans[-1][1]
+
+
+def _exact_measure(vertices, a, b, width, count):
+    lengths, mismatch = _exact_segments(vertices, a, b)
+    if mismatch > Fraction(1, 10**7):
+        raise MeshError("MESH_GAP_COVERAGE_UNKNOWN")
+    # Bound the sum of squares using integer division to avoid building a
+    # common denominator for long sections. Each remainder is < 1 grid unit.
+    grid = 1 << 128
+    lower = sum(grid*x.numerator**2 // x.denominator**2 for x in lengths)
+    upper = lower+len(lengths)
+    # Only use the enclosure if it proves both the decision and the
+    # rounded value. A displayed K_eff can round to N from either side.
+    if count*lower <= grid < count*upper or not lower or grid/upper != grid/lower:
+        squared = sum(x*x for x in lengths)
+        resolved = count*squared <= 1
+        effective = float(1/squared)
+    else:
+        resolved = count*upper <= grid
+        effective = grid/upper
+    longest = max(lengths)
+    return dict(K=len(lengths), K_eff=effective, max_segment=float(longest*Fraction(width)),
+                coverage_error=float(mismatch), passed=len(lengths) >= count and resolved
+                and 2*count*longest <= 3)
 
 
 def measure_line(s, r, line, count):
@@ -90,29 +111,44 @@ def _measure_vertices(vertices, a, b, width, count):
     positive = offset > 0
     i, j = np.nonzero(positive != np.roll(positive, -1, axis=1))
     k = (j+1)%3
-    fraction = offset[i, j]/(offset[i, j]-offset[i, k])
+    denominator = offset[i, j]-offset[i, k]
+    fraction = offset[i, j]/denominator
     positions = (relative @ axis)/float(axis @ axis)
     hits = (positions[i, j]+fraction*(positions[i, k]-positions[i, j])).reshape(-1, 2)
     low, high = hits.min(axis=1), hits.max(axis=1)
-    # The error band selects exact work only. Never discard a segment or
-    # snap a vertex based on it, including at the ends of the finite line.
-    band = eps/width
-    near = (np.any(abs(offset) <= eps*width) or np.any(high-low <= band)
-            or np.any(abs(high) <= band) or np.any(abs(low-1) <= band))
-    if near:
-        lengths, mismatch = _exact_segments(vertices, a, b)
-    else:
-        order = np.argsort(low)
-        order = order[(high[order] > 0) & (low[order] < 1)]
-        if not len(order):
-            raise MeshError("MESH_GAP_COVERAGE_UNKNOWN")
-        low, high = np.maximum(0., low[order]), np.minimum(1., high[order])
-        lengths = high-low
-        mismatch = float(low[0]+np.abs(low[1:]-high[:-1]).sum()+1-high[-1])
-    if not np.isfinite(lengths).all() or not mismatch <= 1e-7:
+    # For a straddling edge the two offset errors enter the intersection
+    # fraction as a convex combination divided by |cross(edge, axis)|.
+    # Multiplying by edge length / width amplifies the existing normalized
+    # roundoff band by at most 1/|sin(angle)|. Reclip if half the binary64
+    # precision is at risk. This bound never grants a pass or snaps a point.
+    edges = vertices[i, k]-vertices[i, j]
+    amplification = np.hypot(edges[:, 0], edges[:, 1])*width/abs(denominator)
+    error = eps/width*(1+float(amplification.max(initial=0.)))
+    if (not error < math.sqrt(math.ulp(1.)) or np.any(abs(offset) <= eps*width)
+            or np.any(high-low <= 2*error) or np.any(abs(high) <= error)
+            or np.any(abs(low-1) <= error)):
+        return _exact_measure(vertices, a, b, width, count)
+
+    order = np.argsort(low)
+    order = order[(high[order] > 0) & (low[order] < 1)]
+    if not len(order):
         raise MeshError("MESH_GAP_COVERAGE_UNKNOWN")
-    effective = 1/float(np.square(lengths).sum())
-    longest = float(lengths.max())*width
+    low, high = np.maximum(0., low[order]), np.minimum(1., high[order])
+    lengths = high-low
+    mismatch = float(low[0]+np.abs(low[1:]-high[:-1]).sum()+1-high[-1])
+    if not np.isfinite(lengths).all():
+        raise MeshError("MESH_GAP_COVERAGE_UNKNOWN")
+    squared = float(np.square(lengths).sum())
+    maximum = float(lengths.max())
+    # Each normalized segment can move by 2*error. Propagate that to
+    # sum(l^2), the maximum segment and the sum of coverage discrepancies.
+    delta = 2*error
+    square_error = delta*(2*float(lengths.sum())+len(lengths)*delta)
+    if (mismatch+len(lengths)*delta >= 1e-7 or abs(squared-1/count) <= square_error
+            or abs(maximum-1.5/count) <= delta):
+        return _exact_measure(vertices, a, b, width, count)
+    effective = 1/squared
+    longest = maximum*width
     return dict(K=len(lengths), K_eff=effective, max_segment=longest,
                 coverage_error=mismatch, passed=len(lengths) >= count and effective >= count
                 and longest <= 1.5*width/count)
