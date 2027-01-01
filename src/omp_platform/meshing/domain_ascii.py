@@ -9,6 +9,9 @@ from ..geometry.domain_io import require
 from .gmsh_volume import FLUENT_FACE_CODES
 from .tetra_quality import volume_ratio
 
+_DECIMAL = r"[+-]?(?:[0-9]+(?:\.[0-9]*)?|\.[0-9]+)(?:[eE][+-]?[0-9]+)?"
+_NODE = re.compile(rf" *({_DECIMAL}) +({_DECIMAL}) +({_DECIMAL}) *")
+
 
 def conditions(selection):
     return {"interior": "interior", selection["wall"]: "wall",
@@ -18,7 +21,8 @@ def conditions(selection):
 
 def parse(path, selection, limit):
     require(path.stat().st_size <= 128*1024**2, "mesh_file_limit")
-    lines = iter(path.read_bytes().decode("ascii").splitlines())
+    # splitlines() would silently treat ASCII controls such as VT and RS as newlines.
+    lines = iter(path.read_bytes().decode("ascii").replace("\r\n", "\n").removesuffix("\n").split("\n"))
 
     def expect(line):
         require(next(lines, None) == line, "unexpected_ascii_section")
@@ -32,7 +36,11 @@ def parse(path, selection, limit):
     n, c, f = count(10, 3), count(12, 0), count(13, 0)
     require(0 < c <= limit and 4 <= n <= 4*c and 2*c < f <= 4*c, "mesh_count_or_budget")
     expect(f"(10 (1 1 {n:x} 1 3) (")
-    xyz = np.array([list(map(float, next(lines, "").split())) for _ in range(n)])
+    xyz = np.empty((n, 3), dtype=float)
+    for i in range(n):
+        node = _NODE.fullmatch(next(lines, ""))
+        require(node, "invalid_nodes")
+        xyz[i] = tuple(map(float, node.groups()))
     require(xyz.shape == (n, 3) and np.isfinite(xyz).all() and len(np.unique(xyz, axis=0)) == n,
             "invalid_nodes")
     expect("))")

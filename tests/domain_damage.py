@@ -89,6 +89,13 @@ def bad_meshes(path, double):
     yield "truncated", base.output()[:-40], "unexpected_ascii"
     yield "rename", base.output().replace("skin", "shell"), "unexpected_ascii"
     yield "type", base.output().replace("velocity-inlet", "pressure-inlet"), "unexpected_ascii"
+    # The rectangular fixture has nodes on x=0. Keep the numerical values
+    # unchanged while corrupting the ASCII spelling or the field separator.
+    text = base.output()
+    assert "\n0.0 " in text
+    for name, field in (("integer_separator", "0_0.0 "), ("fraction_separator", "0.0_0 "),
+                        ("exponent_separator", "0.0e0_0 "), ("unit_separator", "0.0\x1f")):
+        yield name, text.replace("\n0.0 ", "\n"+field, 1), "invalid_nodes"
     for name, reason in (("missing", "cell_face_count"), ("duplicate", "repeated_face"),
                          ("reverse", "reversed_cell"), ("adjacency", "invalid_mesh_reference"),
                          ("ports", "missing_cad_surface"), ("disconnected", "disconnected_cells"),
