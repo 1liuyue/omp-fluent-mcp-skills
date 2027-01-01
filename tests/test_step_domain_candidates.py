@@ -50,6 +50,34 @@ class CandidateRead(TestCase):
             self.assertEqual(proof["sha256"], audit["sha256"])
             self.assertEqual(inspect_candidates(self.path, None, {})["status"], "unavailable")
 
+    def test_each_si_shape_representation_uses_a_3d_length_context(self):
+        context = ("(GEOMETRIC_REPRESENTATION_CONTEXT(3) GLOBAL_UNIT_ASSIGNED_CONTEXT((#7)) "
+                   "REPRESENTATION_CONTEXT('',''))")
+        first = "#1=ADVANCED_BREP_SHAPE_REPRESENTATION('a''b',(#5),#8);"
+        second = "#2=SHAPE_REPRESENTATION('',(#5),#9);"
+        for prefix, unit in (("$", "m"), (".MILLI.", "mm"), (".CENTI.", "cm")):
+            header = ("ISO-10303-21;HEADER;ENDSEC;DATA;#5=AXIS2_PLACEMENT_3D('',$,$,$);"
+                      f"#7=(LENGTH_UNIT()NAMED_UNIT(*)SI_UNIT({prefix},.METRE.));#8={context};")
+
+            def proof(body):
+                self.path.write_text(header + body + "ENDSEC;END-ISO-10303-21;")
+                audit = audit_step_file(self.path)
+                self.assertEqual(audit["length_unit"], unit)
+                self.assertEqual(audit["reason"], "ok")
+                return resolve_units(self.path, audit)
+
+            self.assertEqual(proof(first + second + f"#9={context};")["model_unit"], unit)
+            for invalid in ("REPRESENTATION_CONTEXT('','')", "GLOBAL_UNIT_ASSIGNED_CONTEXT((#7))",
+                            context.replace("(3)", "(2)"), context.replace("GEOMETRIC_", "FAKE_"),
+                            context.replace("GLOBAL_UNIT_ASSIGNED_CONTEXT((#7))", "")):
+                for representations in (second, first + second):
+                    with self.subTest(unit=unit, invalid=invalid, shapes=representations):
+                        with self.assertRaises(ValueError):
+                            proof(representations + f"#9={invalid};")
+            for malformed in ("", first.replace(",#8);", ",$);"), first.replace("(#5)", "()")):
+                with self.assertRaises(ValueError):
+                    proof(malformed)
+
     def test_extra_unit_references_and_invalid_conversions(self):
         for before, after in [
             ("25.4", "25.399999999999999"), ("25.4", "25.400000000000001"),
@@ -219,20 +247,80 @@ def perturbations(name, raw):
         yield label, x
 
 
+def compensated_volumes(raw):
+    # Keep the shared integrals, aggregate balances and error fields unchanged.
+    n = len(raw["unsealed_volumes_m3"])
+    for factor in (2, .5):
+        data = deepcopy(raw)
+        final = data["partitions"][0]
+        v = final["shared_components_m3"][n]
+        data["exterior_volume_m3"] = factor * v
+        final["reference_shifts_m3"][n] = (1-factor) * v
+        yield f"exterior-{factor}", data
+
+    data = deepcopy(raw)
+    data["unsealed_volumes_m3"][0] *= 2
+    for entry, j in [(data["conservation"], 1 + len(data["materials"])),
+                     *((p, 0) for p in data["partitions"])]:
+        entry["reference_shifts_m3"][j] = entry["shared_components_m3"][j] - data["unsealed_volumes_m3"][0]
+    yield "unsealed", data
+
+    if "first_partition" in raw:
+        for field, j in (("exterior_m3", n), ("regions_m3", n+1)):
+            data = deepcopy(raw)
+            first = data["partitions"][1]
+            half = first["shared_components_m3"][j] / 2
+            if j == n:
+                data["first_partition"][field] = half
+            else:
+                data["first_partition"][field][0] = half
+            first["reference_shifts_m3"][j] = half
+            yield "first-" + field, data
+
+
 @skipUnless(os.environ.get("OMP_TEST_FREECADCMD"), "Set OMP_TEST_FREECADCMD to exercise STEP booleans")
 class NativeMatrix(TestCase):
-    def replay(self, path, exe, proc):
-        raw = json.loads(proc.stdout.split(b"OMP_FEATURES=")[1].splitlines()[0])
-        for label, data in perturbations(path.stem, raw):
+    def reject_disturbances(self, path, exe, changes, point=None):
+        for label, data in changes:
             with self.subTest(case=path.name, disturbance=label):
                 payload = b"OMP_FEATURES=" + json.dumps(data).encode()
                 response = subprocess.CompletedProcess([], 0, payload, b"")
                 with patch("subprocess.run", return_value=response):
-                    answer = inspect_candidates(path, exe, {})
+                    answer = inspect_candidates(path, exe, {}, point)
                 self.assertEqual(answer["status"], "blocked")
-                self.assertFalse(answer.get("candidates") or answer.get("selected_candidate")
+                self.assertFalse(answer.get("candidates") or answer.get("source_bodies") or answer.get("selected_candidate")
                                  or answer.get("bindings") or answer["mesh_qualified"])
                 self.assertEqual(answer["physical_verdict"], "UNKNOWN")
+
+    def check_points(self, path, exe):
+        for point, expected in (([1., 1., 1.], "blocked"), ([.03, .03, .02], "advisory")):
+            result, raw = self.capture(path, exe, point)
+            self.assertEqual(result["status"], expected)
+            for key in ("sources", "regions"):
+                data = deepcopy(raw)
+                if expected == "blocked":
+                    data[key][0]["selection"]["inside"] = True
+                else:
+                    data[key][0]["witness"]["clearance_m"] = .1
+                self.reject_disturbances(path, exe, [(key, data)], point)
+            if expected == "advisory":
+                raw["regions"][0]["selection"]["clearance_m"] = .007
+                self.reject_disturbances(path, exe, [("false-clearance", raw)], point)
+
+    @staticmethod
+    def capture(path, exe, point=None):
+        captured = []
+        run = subprocess.run
+
+        def capture(*args, **kwargs):
+            proc = run(*args, **kwargs)
+            captured.append(proc)
+            return proc
+
+        with patch("subprocess.run", side_effect=capture):
+            result = inspect_candidates(path, exe, {}, point)
+        raw = json.loads(captured[0].stdout.split(b"OMP_FEATURES=")[1].splitlines()[0]) if captured else None
+        return result, raw
 
     def test_compared_with_constructive_solids(self):
         with TemporaryDirectory() as tmp:
@@ -254,16 +342,7 @@ class NativeMatrix(TestCase):
             self.assertTrue((root/"generated").exists())
             before = {p: sha256_file(p) for p in root.glob("*.step")}
             for path in before:
-                captured = []
-                run = subprocess.run
-
-                def capture(*args, **kwargs):
-                    proc = run(*args, **kwargs)
-                    captured.append(proc)
-                    return proc
-
-                with patch("subprocess.run", side_effect=capture):
-                    result = inspect_candidates(path, exe, {})
+                result, raw = self.capture(path, exe)
                 with self.subTest(case=path.name):
                     if path.stem in {"edge","overlap","partial","compound","unknown","open",
                                      "partial_plug","full_plug","coplanar","tangent","joined_plug"}:
@@ -279,7 +358,17 @@ class NativeMatrix(TestCase):
                             self.assertEqual(evidence["internal_sections"], int(path.stem.startswith("S6")))
                             self.assertEqual(evidence["planar_rims"], evidence["rim_count"] + 2)
                         if path.stem in {"G06", "G11", "S7", "contact"}:
-                            self.replay(path, exe, captured[0])
+                            self.reject_disturbances(path, exe, perturbations(path.stem, raw))
+                        if path.stem in {"G01", "G06"}:
+                            self.reject_disturbances(path, exe, compensated_volumes(raw))
+                        if path.stem == "G07":
+                            self.check_points(path, exe)
+                        if path.stem == "G10":
+                            valid, _ = self.capture(path, exe, [.01,.03,.02])
+                            obstacle, _ = self.capture(path, exe, [.027,.03,.02])
+                            self.assertTrue(valid["selected_candidate"])
+                            self.assertEqual(obstacle["reason"], "point_in_material")
+                            self.assertIsNone(obstacle["selected_candidate"])
             self.assertEqual(before, {p: sha256_file(p) for p in root.glob("*.step")})
             self.assertIn(b"NATIVE_CHECKS_PASSED", native(SRC=str(driver.parents[1]/"src")))
             self.assertEqual(len(json.loads((root/"truth.json").read_text())), 31)

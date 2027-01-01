@@ -22,6 +22,23 @@ def relative(a, b):
     return abs(a - b) / b
 
 
+def _boundary_integrals(solid, other_wires):
+    """Remeasure signed volume from two disjoint sets of oriented faces.
+
+    Non-integrated faces contribute their wires only, preserving the vertex
+    occurrences used for the reference. Repeat at the local and shared origins.
+    """
+    faces = solid.Faces
+    parts = (faces[::2], faces[1::2])
+    local, shared = [], []
+    for index, subset in enumerate(parts):
+        if subset:
+            padded = subset + [w for f in parts[1-index] for w in f.Wires]
+            local.append(Part.makeCompound(padded).Volume * 1e-9)
+            shared.append(Part.makeCompound(padded + other_wires).Volume * 1e-9)
+    return [math.fsum(local), math.fsum(shared)]
+
+
 def balance(before, after, scale, limit):
     # OCCT integrates trimmed surfaces relative to the mean of vertex occurrences.
     # Include the opposite side's wires (zero volume) so both integrals use the
@@ -38,8 +55,11 @@ def balance(before, after, scale, limit):
     solids = before + after
     shifts = []
     volumes = []
+    boundary_integrals = []
     for i, s in enumerate(solids):
-        shared = volume([s], solids[:i] + solids[i+1:]) * 1e-9
+        others = solids[:i] + solids[i+1:]
+        shared = volume([s], others) * 1e-9
+        boundary_integrals.append(_boundary_integrals(s, [w for t in others for f in t.Faces for w in f.Wires]))
         local = s.Volume * 1e-9
         shifts.append(shared - local)
         volumes.append(local + shifts[-1])
@@ -49,7 +69,8 @@ def balance(before, after, scale, limit):
     error_si = abs(left - right) / scale_m3
     require(error_si <= limit, "component_conservation_failed")
     return dict(before_m3=left, after_m3=right, scale_m3=scale_m3, relative_error=error_si,
-                reference_shifts_m3=shifts, shared_components_m3=volumes)
+                reference_shifts_m3=shifts, shared_components_m3=volumes,
+                boundary_integrals_m3=boundary_integrals)
 
 
 def materials(shape):

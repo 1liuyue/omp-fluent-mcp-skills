@@ -79,6 +79,34 @@ def _entities(path, sha):
     return entities, reverse
 
 
+def _si_representations(rows, contexts):
+    """Bind every shape's final argument to an actual 3D model context."""
+    refs = rf"{_REF}(?:,{_REF})*"
+    # _Records masks literals, leaving adjacent tokens for escaped quotes.
+    label = r"(?:'[A-Z]*')+"
+    shape = re.compile(rf"(?:[A-Z0-9_]+_)?SHAPE_REPRESENTATION\({label},\({refs}\),({_REF})\)")
+    model = re.compile(
+        rf"\(GEOMETRIC_REPRESENTATION_CONTEXT\(3\)"
+        rf"(?:GLOBAL_UNCERTAINTY_ASSIGNED_CONTEXT\(\({refs}\)\))?"
+        rf"GLOBAL_UNIT_ASSIGNED_CONTEXT\(\({refs}\)\)REPRESENTATION_CONTEXT\({label},{label}\)\)"
+    )
+    bindings = {}
+    validated = set()
+    for key, row in rows.items():
+        # Assembly relationship entities are links, not shape representations.
+        if "SHAPE_REPRESENTATION(" not in row or row.startswith("CONTEXT_DEPENDENT_SHAPE_REPRESENTATION("):
+            continue
+        match = shape.fullmatch(row)
+        _check(match and match[1] in contexts)
+        context = match[1]
+        if context not in validated:
+            _check(model.fullmatch(rows[context]))
+            validated.add(context)
+        bindings[key] = context
+    _check(bindings)
+    return bindings
+
+
 def resolve_units(path, audit):
     """An inch conversion base must never double as a model length unit."""
     sha = audit["sha256"]
@@ -99,8 +127,9 @@ def resolve_units(path, audit):
                 _check(len(selected) == 1)
                 contexts[key] = selected[0]
         _check(set(contexts.values()) == lengths)
+        bindings = _si_representations(rows, contexts)
         return dict(status="verified", method="step_declaration", model_unit=unit,
-                    contexts=contexts, sha256=sha)
+                    contexts=contexts, representation_contexts=bindings, sha256=sha)
     _check(audit["reason"] == "mixed_length_units_detected"
            and set(audit["detected_units"]) == {"inch", "mm"}
            and "PF-MESH-OPEN-SHELL-ONLY" not in audit["pitfalls"])

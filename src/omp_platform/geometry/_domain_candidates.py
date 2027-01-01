@@ -47,7 +47,7 @@ def validate_rules(rules):
             raise ValueError("invalid_port_selector")
 
 
-def verify_point(probe, expected=None):
+def verify_point(probe, expected=None, *, bounds=None):
     check(vector(probe["point_m"]) and type(probe["inside"]) is bool
           and positive(probe["tolerance_m"]) and probe["tolerance_m"] >= 1e-10
           and number(probe["clearance_m"]) and probe["clearance_m"] >= 0
@@ -56,6 +56,12 @@ def verify_point(probe, expected=None):
         check(probe["inside"])
     else:
         check(math.dist(probe["point_m"], expected) <= 1e-14 * math.hypot(*expected))
+    if bounds is not None and probe["inside"]:
+        # The nearest boundary cannot be farther away than any axis-aligned
+        # exit from the enclosing box. Use the native 1e-6 mm rebinding error.
+        lo, hi = bounds
+        margin = min(min(x-a, b-x) for a, x, b in zip(lo, probe["point_m"], hi))
+        check(margin >= 0 and probe["clearance_m"] <= margin + 1e-9)
 
 
 def verify_solid(item, index, point):
@@ -64,15 +70,14 @@ def verify_solid(item, index, point):
           and type(item["shells"]) is int and 1 <= item["shells"] <= len(item["faces"])
           and type(item["face_count"]) is int and isinstance(item["faces"], list)
           and item["face_count"] == len(item["faces"]) > 0)
-    verify_point(item["witness"])
-    if point is not None:
-        verify_point(item["selection"], point)
-    else:
-        check("selection" not in item)
     lo, hi = item["bbox_m"]
     check(vector(lo) and vector(hi) and all(a < b for a, b in zip(lo, hi)))
-    for coords in [item["centroid_m"], item["witness"]["point_m"]]:
-        check(vector(coords) and all(a <= c <= b for a, c, b in zip(lo, coords, hi)))
+    check(vector(item["centroid_m"]) and all(a <= c <= b for a, c, b in zip(lo, item["centroid_m"], hi)))
+    verify_point(item["witness"], bounds=item["bbox_m"])
+    if point is not None:
+        verify_point(item["selection"], point, bounds=item["bbox_m"])
+    else:
+        check("selection" not in item)
     for j, f in enumerate(item["faces"], 1):
         check_box(f["bbox_m"], item["bbox_m"], f["centroid_m"])
         check(type(f["shell"]) is int and 0 <= f["shell"] < item["shells"])
@@ -143,13 +148,23 @@ def verify_group(group, sources):
 
 def verify_balance(entry, before, after, scale, limit):
     shifts = entry["reference_shifts_m3"]
-    check(len(shifts) == len(before) + len(after) and all(map(number, shifts))
+    integrals = entry["boundary_integrals_m3"]
+    check(len(integrals) == len(shifts) == len(before) + len(after) and all(map(number, shifts))
           and all(map(positive, before + after)) and positive(scale)
           and positive(entry["scale_m3"]) and abs(entry["scale_m3"] - scale) <= 4 * math.ulp(scale))
     # The shift is the directly measured change of integral for this particular
     # solid when evaluated at the common reference of this boolean operation.
     volumes = [v + delta for v, delta in zip(before + after, shifts)]
     check(all(map(positive, entry["shared_components_m3"])) and entry["shared_components_m3"] == volumes)
+    # Bound the correction by the measured change of the oriented boundary
+    # integral. A compensated change to a local volume must fail even when
+    # the shared total stays identical. Never scale a partition by the box.
+    for raw, shift, adjusted, pair in zip(before + after, shifts, volumes, integrals):
+        local, shared = pair
+        tolerance = min(1e-8 * raw, limit * scale)
+        check(positive(local) and positive(shared)
+              and abs(raw - local) <= tolerance and abs(adjusted - shared) <= tolerance
+              and abs(shift - (shared - local)) <= tolerance)
     left, right = volumes[:len(before)], volumes[len(before):]
     a, b = math.fsum(left), math.fsum(right)
     check(number(entry["before_m3"]) and number(entry["after_m3"])
@@ -163,18 +178,22 @@ def verify_volumes(data, regions, groups):
     lengths, box = data["box_lengths_m"], data["box_volume_m3"]
     check(vector(lengths) and all(map(positive, lengths)) and close(math.prod(lengths), box))
     raw = data["unsealed_volumes_m3"]
-    verify_balance(data["conservation"], [box], [g["volume_m3"] for g in groups] + raw, box, 1e-8)
+    materials = [g["volume_m3"] for g in groups]
+    external = data["exterior_volume_m3"]
+    check(0 < external <= raw[0] <= box and math.fsum(raw) <= box
+          and math.fsum(materials) <= box and math.fsum(s["volume_m3"] for s in regions) <= box)
+    verify_balance(data["conservation"], [box], materials + raw, box, 1e-8)
     check(len(data["unsealed_cavities"]) == len(raw)-1)
     for s, owner in zip(regions, data["unsealed_owners"]):
         if owner:
             cavity = data["unsealed_cavities"][owner-1]
             check(same_box(cavity["bbox_m"], s["bbox_m"]) and same_point(cavity["centroid_m"], s["centroid_m"]))
     check(("first_partition" in data) == bool(data["internal_sections"]))
-    external = data["exterior_volume_m3"]
     if not data["partitions"]:
         check(external == raw[0] and all(data["unsealed_owners"]))
         return
     affected = [s for s in regions if s["openings"]]
+    check(math.fsum(s["volume_m3"] for s in affected) <= raw[0])
     scale = math.fsum(s["volume_m3"] for s in affected or regions)
     left, right = verify_balance(data["partitions"][0], raw,
                                  [external] + [s["volume_m3"] for s in regions], scale, 1e-7)
@@ -182,7 +201,10 @@ def verify_volumes(data, regions, groups):
     check(abs(left[0] - math.fsum([right[0]] + passages)) <= scale * 1e-7)
     if data["internal_sections"]:
         first = data["first_partition"]
-        check(len(regions) <= len(first["regions_m3"]) <= 64)
+        check(len(regions) <= len(first["regions_m3"]) <= 64
+              and positive(first["exterior_m3"]) and first["exterior_m3"] <= raw[0]
+              and all(positive(v) and v <= max(raw) for v in first["regions_m3"])
+              and math.fsum(first["regions_m3"]) <= box)
         verify_balance(data["partitions"][1], raw, [first["exterior_m3"]] + first["regions_m3"],
                        scale, 1e-7)
 
