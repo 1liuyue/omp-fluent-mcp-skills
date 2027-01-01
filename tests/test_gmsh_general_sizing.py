@@ -170,6 +170,32 @@ class GeneralSizing(unittest.TestCase):
                 with self.assertRaises(MeshError):
                     generate_mesh(dimension=2, loops=loops, size_m=0.08, min_size_m=0.02, local=[valid, empty])
 
+    def test_large_radius_centroid_coverage(self):
+        # R + x rounds to R throughout both squares. Only the positive-X
+        # sphere has interior coverage, despite identical rounded distances.
+        radius = float(2**54)
+        tangent = ball((-radius, 0.5, 0), radius)
+        inside = ball((radius, 0.5, 0), radius)
+        for name, offset, local in (
+            ("tangent", 0, [tangent]),
+            ("bad_second", 0, [ball(), tangent]),
+            ("outside", 0.25, [tangent]),
+        ):
+            loops = [square(x=offset)]
+            with self.subTest(case=name, mode="api"):
+                with self.assertRaises(MeshError) as exc:
+                    generate_mesh(dimension=2, loops=loops, size_m=0.08, min_size_m=0.02, local=local)
+                self.assertEqual(exc.exception.code, "MESH_LOCAL_SIZING_UNCOVERED")
+            with self.subTest(case=name, mode="cli"):
+                self.assertEqual(self.cli(request(*local, loops=loops), fail=True),
+                                 "MESH_LOCAL_SIZING_UNCOVERED")
+
+        mesh = generate_mesh(dimension=2, loops=[square()], size_m=0.08, min_size_m=0.02, local=[inside])
+        published = self.cli(request(inside))
+        self.assertAlmostEqual(mesh.measure, 1.0)
+        self.assertAlmostEqual(published["measures"]["outer"], 1.0)
+        self.assertGreater(len(published["cells"]["outer"]), 0)
+
     def test_shared_interface(self):
         shells = [cube("a"), cube("b", 1)]
         doc = request(ball((1, 0.5, 0.5), 0.22, 0.035), shells=shells)

@@ -11,6 +11,7 @@ import math
 import threading
 from collections import defaultdict
 from dataclasses import dataclass
+from fractions import Fraction
 from itertools import combinations, pairwise
 
 import numpy as np
@@ -309,16 +310,43 @@ def _background(gmsh, controls, maximum):
     gmsh.option.setNumber("Mesh.MeshSizeExtendFromBoundary", 0)
 
 
+def _exact_coverage(vertices, candidates, target):
+    # Compare squared distances multiplied by the vertex count squared.
+    # Rebuild each centroid from its nodes, before any floating-point sums.
+    count = vertices.shape[1]
+    center = [count * Fraction(x) for x in target.center_m]
+    limit = (count * Fraction(target.radius_m)) ** 2
+    if vertices.shape[2] == 2:
+        limit -= center.pop() ** 2  # XY plane
+    for i in candidates:
+        delta = (sum(map(Fraction, axis)) - c for axis, c in zip(vertices[i].T, center, strict=True))
+        if sum(x * x for x in delta) <= limit:
+            return True
+    return False
+
+
 def _check_coverage(mesh, controls):
     # Only retained cells count. Overlapping controls can share the same witness.
-    centers = np.array([[mesh.nodes[n] for n in cell]
-                        for cells in mesh.cells.values() for cell in cells]).mean(axis=1)
+    vertices = np.array([[mesh.nodes[n] for n in cell]
+                         for cells in mesh.cells.values() for cell in cells])
+    scale = max(abs(vertices.min()), abs(vertices.max()))
+    with np.errstate(over="ignore", invalid="ignore"):
+        centers = vertices.mean(axis=1)
     if mesh.dimension == 2:
         centers = np.column_stack((centers, np.zeros(len(centers))))
     for control in controls:
         target = control.target
-        if (mesh.dimension == 2 and abs(target.center_m[2]) >= target.radius_m
-                or not np.any(np.hypot.reduce(centers - target.center_m, axis=1) <= target.radius_m)):
+        if mesh.dimension == 2 and abs(target.center_m[2]) >= target.radius_m:
+            raise MeshError("MESH_LOCAL_SIZING_UNCOVERED")
+        # Allow for up to four vertices per mean, subtraction and two hypot
+        # steps at the input scale. This band selects exact checks, never hits.
+        band = 16 * math.ulp(max(scale, target.radius_m, *map(abs, target.center_m)))
+        with np.errstate(over="ignore", invalid="ignore"):
+            gap = np.hypot.reduce(centers - target.center_m, axis=1) - target.radius_m
+        if np.any(gap < -band):
+            continue
+        candidates = np.flatnonzero((gap <= band) | ~np.isfinite(gap))
+        if not _exact_coverage(vertices, candidates, target):
             raise MeshError("MESH_LOCAL_SIZING_UNCOVERED")
 
 
