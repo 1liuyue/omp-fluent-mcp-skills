@@ -156,6 +156,8 @@ class Project:
             try:
                 # Only the last file signals completion. Never replace an existing target.
                 for name in sorted(files, key=lambda n: n in ("manifest.json", "dimension-check.json")):
+                    if name == "manifest.json":
+                        self.unchanged()
                     with self.path(target / name).open("xb") as stream:
                         created.append(name)
                         stream.write((stage / name).read_bytes())

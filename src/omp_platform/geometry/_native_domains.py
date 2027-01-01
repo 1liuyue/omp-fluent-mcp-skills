@@ -439,6 +439,8 @@ def analyze(shape, point, export=None):
         require(not caps, "missing_opening")
     report.update(sources=sources, regions=bounded)
     if export is not None:
-        index, = [i for i, row in enumerate(bounded) if row["selection"]["inside"]]
-        report["export"] = export(regions[index], bounded[index], point)
+        hits = [i for i, row in enumerate(bounded) if row["selection"]["inside"]]
+        if len(hits) == 1 and not any(row["selection"]["inside"] for row in sources):
+            index = hits[0]
+            report["export"] = export(regions[index], bounded[index], point)
     return report

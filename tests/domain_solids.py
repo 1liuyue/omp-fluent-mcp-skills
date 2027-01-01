@@ -72,4 +72,7 @@ END-ISO""")
     path.write_text(data)
     truth[name] = truth["pipe"]
 Path("truth.json").write_text(json.dumps(truth))
+stock.exportStep("solid.step")
+save("sealed", [Part.makeCylinder(6, 44, v(8, 30, 20), v(1, 0, 0))])
+Path("sealed.json").write_text(json.dumps(truth["sealed"][0]))
 print(App.Version(), flush=True)

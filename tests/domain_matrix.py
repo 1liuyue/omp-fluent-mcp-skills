@@ -6,6 +6,7 @@ import math
 import os
 from pathlib import Path
 import sys
+import time
 
 from omp_fluent_mcp.cli import main
 from domain_reference import measure
@@ -20,12 +21,23 @@ def read(path):
 
 
 def invoke(*argv, expected=(0,)):
+    if argv[0] in ("domain-draft", "domain-mesh-precheck"):
+        from omp_platform.jobs.supervision import host_budget_advisory
+
+        project = Path(argv[1] if argv[0] == "domain-mesh-precheck" else argv[argv.index("--project")+1])
+        limits = read(project/"project.json")["resource_limits"]
+        # Wait before starting a monitored command. Never retry a CLI failure.
+        for _ in range(120):
+            budget = host_budget_advisory(project, limits)
+            if budget["effective_available_ram_gb"] >= budget["admission_floor_gb"] + .2:
+                break
+            time.sleep(1)
     stream = io.StringIO()
     with redirect_stdout(stream), redirect_stderr(stream):
         rc = main(list(map(str, argv)))
     data = json.loads(stream.getvalue())
     print(json.dumps(dict(argv=list(map(str, argv)), exit=rc, status=data.get("status"),
-                          reason=data.get("reason"))), flush=True)
+                          reason=data.get("reason"), result=data)), flush=True)
     assert rc in expected, data
     return data
 

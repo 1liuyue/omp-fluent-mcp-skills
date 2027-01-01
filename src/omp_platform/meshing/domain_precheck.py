@@ -36,6 +36,46 @@ def passed(directory, sha, readback, attempts):
                                           zones=readback["zones"]))
 
 
+def diagnostic(p, target, index):
+    return p.path(target.with_name(f".rejected-{target.name}-{index}"))
+
+
+def check_attempt(item, params, result, mesh_sha, diagnostic_path=None):
+    """Both modes use the worker's independent ASCII readback, including OCC coverage."""
+    require("blocked" not in result, result.get("blocked"))
+    # Outer elapsed time includes job setup and teardown. Project.run enforces
+    # the separate worker timeout while the process is under supervision.
+    seconds = item["seconds"]
+    require(type(seconds) in (float, int) and 0 <= seconds < 600, "invalid_attempt_time")
+    count = result["readback"]["cell_count"]
+    require(type(count) is int and 0 < count <= params["remaining"], "generated_cell_budget_or_type")
+    failures = result["quality"]["failures"]
+    expected = dict(params, generated=count, seconds=seconds, sha256=mesh_sha,
+                    quality=result["quality"], occ=result["occ"], gmsh=result["gmsh"])
+    if diagnostic_path is not None:
+        require(failures and all(f in ("curved_volume", "tetra_shape")
+                                 or f.startswith(("port_area:", "wall_area:")) for f in failures),
+                "invalid_repair_cause")
+        expected["diagnostic"] = diagnostic_path
+    else:
+        require(not failures, "mesh_quality_failed")
+    require(result["sha256"] == mesh_sha and digest(item) == digest(expected), "mesh_replay_mismatch")
+    return count
+
+
+def rejected_record(p, target, index, item, result, binding, request):
+    folder = diagnostic(p, target, index)
+    report = folder/"failure.json"
+    require(item["diagnostic"] == p.relative(folder) and digest(p.read(report)) == digest(item),
+            "inconsistent_failure_report")
+    mesh_sha = p.observe(folder/"volume.rejected")
+    require(mesh_sha == result["sha256"], "changed_rejected_mesh")
+    return dict(precheck=target.name, index=index, diagnostic=p.relative(folder),
+                mesh_sha256=mesh_sha, failure_sha256=p.observe(report),
+                readback_sha256=digest(result["readback"]), geometry_binding_sha256=digest(binding),
+                request_sha256=digest(request))
+
+
 def verify_existing(p, directory, python):
     require(not directory.is_absolute(), "expected_relative_precheck")
     folder = p.path(directory)
@@ -50,25 +90,34 @@ def verify_existing(p, directory, python):
     plan = route(binding, req["recipe"], p.limits)
     recorded = p.read(folder/"route.json")
     attempts = recorded.pop("attempts")
-    require(recorded == plan and 1 <= len(attempts) <= 2, "changed_route")
+    require(digest(recorded) == digest(plan) and isinstance(attempts, list)
+            and 1 <= len(attempts) <= 2, "changed_route")
+    history = manifest.get("rejected_attempts", [])
+    require(isinstance(history, list) and len(history) == len(attempts)-1, "invalid_attempt_history")
     used = 0
     size = plan["size_m"]
-    for i, item in enumerate(attempts):
-        params = estimate(plan, size, used)
-        require(all(item[k] == v for k, v in params.items())
-                and type(item["generated"]) is int and 0 < item["generated"] <= params["remaining"]
-                and bool(item["quality"]["failures"]) == (i < len(attempts)-1), "invalid_attempt")
-        used += item["generated"]
-        size *= .7
     with p.slot():
-        result = worker(p, python, binding, folder/"volume.msh", plan, params, False)
-    require("blocked" not in result, result.get("blocked"))
-    require(not result["quality"]["failures"], "mesh_quality_failed")
-    require(result["sha256"] == hashes["volume.msh"] == item["sha256"]
-            and digest(result["quality"]) == hashes["quality.json"] == digest(item["quality"])
-            and digest(result["readback"]) == hashes["readback.json"]
-            and result["readback"]["cell_count"] == item["generated"]
-            and digest(result["occ"]) == digest(item["occ"]), "mesh_replay_mismatch")
+        for i, item in enumerate(attempts):
+            params = estimate(plan, size, used)
+            rejected = i < len(history)
+            diag = diagnostic(p, folder, i)
+            if rejected:
+                require(item["diagnostic"] == p.relative(diag), "invalid_diagnostic")
+                mesh = diag/"volume.rejected"
+                p.observe(diag/"failure.json")
+            else:
+                require(not diag.exists(), "unexpected_rejected_attempt")
+                mesh = folder/"volume.msh"
+            mesh_sha = p.observe(mesh)
+            result = worker(p, python, binding, mesh, plan, params, False)
+            used += check_attempt(item, params, result, mesh_sha, p.relative(diag) if rejected else None)
+            if rejected:
+                record = rejected_record(p, folder, i, item, result, binding, req)
+                require(digest(record) == digest(history[i]), "changed_rejected_attempt")
+                size *= .7
+    require(sum(item["seconds"] for item in attempts) < 600, "invalid_attempt_time")
+    require(digest(result["quality"]) == hashes["quality.json"]
+            and digest(result["readback"]) == hashes["readback.json"], "mesh_replay_mismatch")
     p.unchanged()
     return passed(p.relative(folder), result["sha256"], result["readback"], attempts)
 
@@ -76,41 +125,49 @@ def verify_existing(p, directory, python):
 def build(p, geometry, recipe, python, attempts):
     binding = signed_geometry(p, geometry)
     plan = route(binding, recipe, p.limits)
+    request = dict(geometry=Path(geometry).as_posix(), recipe=recipe)
+    history = []
     size = plan["size_m"]
     used = 0
     with p.slot(), p.stage("mesh-precheck") as (stage, target):
         for i in range(2):
-            attempt = estimate(plan, size, used)
+            params = estimate(plan, size, used)
+            attempt = params.copy()
             mesh = stage/"volume.msh"
             started = time.monotonic()
             attempts.append(attempt)
             try:
-                result = worker(p, python, binding, mesh, plan, attempt, True)
+                result = worker(p, python, binding, mesh, plan, params, True)
             finally:
                 attempt["seconds"] = time.monotonic()-started
             attempt.update({k: v for k, v in result.items() if k != "readback"})
             require("blocked" not in result, result.get("blocked"))
             require(sha256_file(mesh) == result["sha256"], "changed_worker_mesh")
-            used += result["generated"]
-            failures = result["quality"]["failures"]
-            if not failures:
+            if not result["quality"]["failures"]:
+                check_attempt(attempt, params, result, p.observe(mesh))
                 break
-            # Quarantine the rejected bytes separately from every publishable mesh.
-            rejected = p.path(stage.parent / (".rejected-" + stage.name.removeprefix(".pending-") + str(i)))
+            # The worker read back these exact bytes. Pin both isolated files
+            # across the next worker invocation and the publication commit.
+            rejected = diagnostic(p, target, i)
             rejected.mkdir()
-            mesh.rename(rejected/"volume.rejected")
+            mesh.rename(p.path(rejected/"volume.rejected"))
             attempt["diagnostic"] = p.relative(rejected)
-            write(rejected/"failure.json", attempt)
+            write(p.path(rejected/"failure.json"), attempt)
+            record = rejected_record(p, target, i, attempt, result, binding, request)
+            used += check_attempt(attempt, params, result, record["mesh_sha256"], record["diagnostic"])
+            history.append(record)
             require(i == 0, "repair_exhausted")
             size *= .7
-        write(stage/"request.json", dict(geometry=Path(geometry).as_posix(), recipe=recipe))
-        write(stage/"geometry-binding.json", binding)
-        write(stage/"route.json", dict(plan, attempts=attempts))
-        write(stage/"quality.json", result["quality"])
-        write(stage/"readback.json", result["readback"])
-        hashes = {n: sha256_file(stage/n) for n in _FILES}
-        require(hashes["volume.msh"] == result["sha256"], "changed_final_mesh")
-        write(stage/"manifest.json", dict(directory=p.relative(target), sha256=hashes))
+        documents = {"request.json": request, "geometry-binding.json": binding,
+                     "route.json": dict(plan, attempts=attempts), "quality.json": result["quality"],
+                     "readback.json": result["readback"]}
+        hashes = {"volume.msh": result["sha256"]}
+        for name, data in documents.items():
+            write(stage/name, data)
+            hashes[name] = digest(data)
+        manifest = dict(directory=p.relative(target), sha256=hashes, rejected_attempts=history)
+        write(stage/"manifest.json", manifest)
+        require(p.observe(stage/"manifest.json") == digest(manifest), "changed_manifest")
     return passed(p.relative(target), result["sha256"], result["readback"], attempts)
 
 
