@@ -463,12 +463,13 @@ def _generate_gaps(loops, minimum, maximum, count, request_text):
                   mesh_qualified=False, physical_verdict=Verdict.UNKNOWN, mechanical_status="UNKNOWN")
     try:
         h, fields, estimate = plan_gaps(loops, areas, parents, minimum, maximum, count, report, source)
+        executable_minimum = report["executable_bounds"]["minimum"]
         remaining = 350_000
         for retry in range(2):
             limit = min(MAX_CELLS, remaining)
             boundary = budget(loops, fields, h, estimate, limit)
             report["retries"] = retry
-            mesh = _generate(2, loops, (), None, None, minimum, h, (), fields, limit)
+            mesh = _generate(2, loops, (), None, None, executable_minimum, h, (), fields, limit)
             actual = sum(map(len, mesh.cells.values()))
             remaining -= actual
             digest = mesh_digest(dict(vars(mesh), nodes={str(k): v for k, v in mesh.nodes.items()}))

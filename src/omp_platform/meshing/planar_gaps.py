@@ -8,7 +8,7 @@ from itertools import combinations, islice, pairwise
 
 import numpy as np
 
-from .gap_precision import executable_bounds, qualify, target
+from .gap_precision import corners, executable_bounds, merge_bounds, qualify, target
 from .intent_compiler import MeshError
 
 MAX_CELLS = 200_000
@@ -52,20 +52,20 @@ class Side:
     inward: tuple
 
 
-def _sides(loops, areas, parents):
+def _sides(loops, areas, parents, source):
     for i, ring in enumerate(loops):
         depth = len(parents[i])
         owner = i if depth % 2 == 0 else max(parents[i], key=lambda j: len(parents[j]))
         sign = 1 if (areas[i] > 0) == (depth % 2 == 0) else -1
         pts = ring.points
         # Start at a corner so a straight side can wrap across vertex zero.
-        directions = [unit(delta(b, a)) for a, b in pairwise(pts)]
-        corners = [j for j, t in enumerate(directions) if math.dist(t, directions[j-1]) > 1e-12]
-        if len(corners) < 3:
+        count = len(pts)-1
+        turns = list(corners(source.points[i]))
+        if len(turns) < 3:
             raise MeshError("MESH_GAP_UNKNOWN")
-        for j, k in pairwise(corners + [corners[0]+len(directions)]):
-            indices = tuple(n % len(directions) for n in range(j, k))
-            a, b = pts[j], pts[k % len(directions)]
+        for j, k in pairwise(turns + [turns[0]+count]):
+            indices = tuple(n % count for n in range(j, k))
+            a, b = pts[j], pts[k % count]
             t = unit(delta(b, a))
             normal = left(t)
             yield Side(i, depth, loops[owner].zone, indices, tuple(ring.edges[n] for n in indices),
@@ -96,7 +96,7 @@ def _width_error(first, second):
     return 1.5*projection + 3*span*slope + 8*math.ulp(span)
 
 
-def _visible(first, second, sides, tolerance):
+def _visible(first, second, sides, tolerance, deviation, turn):
     """Subtract closed shadows, including isolated transverse blockers.
 
     Between two projection events a third edge cannot enter or leave the
@@ -106,7 +106,7 @@ def _visible(first, second, sides, tolerance):
     cosine = dot(first.tangent, second.tangent)
     # Only cull clearly ineligible pairs. Neither this band nor the length
     # band below grants eligibility. Both decisions use source numbers.
-    angle_error = tolerance/min(first.length, second.length)
+    angle_error = tolerance/min(first.length, second.length) + float(turn)
     if abs(cosine) < math.cos(math.radians(15))-angle_error or dot(first.inward, second.inward) >= 0:
         return
     t = unit(shift(first.tangent, second.tangent, 1 if cosine > 0 else -1))
@@ -146,7 +146,7 @@ def _visible(first, second, sides, tolerance):
         length = end-start
         if length > tolerance:
             widths = [intercept-2*slope*s for s in (start, end)]
-            if length+4*error >= 2*max(widths):
+            if length+4*error >= 2*(max(widths)-float(deviation)):
                 if min(widths) <= tolerance:
                     raise MeshError("MESH_GAP_UNKNOWN")
                 a = shift(shift(first.a, t, start), n, slope*start)
@@ -289,7 +289,7 @@ def budget(loops, fields, background, estimate, limit):
 
 
 def plan_gaps(loops, areas, parents, minimum, maximum, count, report, source):
-    sides = list(_sides(loops, areas, parents))
+    sides = list(_sides(loops, areas, parents, source))
     errors = [64*math.ulp(max(abs(c) for point in (s.a, s.b) for c in point)) for s in sides]
     if any(edge.length <= error for edge, error in zip(sides, errors)):
         raise MeshError("MESH_GAP_UNKNOWN")
@@ -299,12 +299,16 @@ def plan_gaps(loops, areas, parents, minimum, maximum, count, report, source):
     remaining = MAX_LINES
     minimum, maximum = executable_bounds(source, minimum, maximum)
     report["executable_bounds"] = dict(minimum=minimum, maximum=maximum)
-    for (first, e1), (second, e2) in combinations(zip(sides, errors), 2):
+    bounds = [merge_bounds(source.points[s.ring], s.indices) for s in sides]
+    for (first, e1, (d1, t1)), (second, e2, (d2, t2)) in combinations(zip(sides, errors, bounds), 2):
         if (first.zone != second.zone or first.a in (second.a, second.b)
                 or first.b in (second.a, second.b)):
             continue
-        for gap in _visible(first, second, sides, max(e1, e2)):
-            qualified = qualify(source, gap)
+        # Only broaden the candidate search by measured chord deviations.
+        # qualify must prove eligibility for the full uncertainty interval.
+        deviation = d1+d2
+        for gap in _visible(first, second, sides, max(e1, e2), deviation, t1+t2):
+            qualified = qualify(source, gap, deviation)
             if qualified is None:
                 continue
             if len(gaps) >= MAX_GAPS:

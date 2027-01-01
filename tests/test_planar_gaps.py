@@ -584,3 +584,110 @@ class ExactGapInputs(unittest.TestCase):
                 if lo != hi:
                     self.assertLessEqual(Decimal(lo), Decimal(only))
                     self.assertLessEqual(Decimal(only), Decimal(hi))
+
+    def test_source_collinearity_across_translation_and_ring_start(self):
+        shifted = [(4096, 0), (4096.06, .08), (4096.12, .16), (4096.072, .196), (4095.952, .036)]
+        origin = [(0, 0), (.06, .08), (.12, .16), (.072, .196), (-.048, .036)]
+        other = box("second", 4097., 0., .625, .125)
+        wrapped = polygon("first", shifted[1:] + shifted[:1])
+        for points in (origin, shifted, shifted[:1] + shifted[2:], shifted[::-1], shifted[1:] + shifted[:1]):
+            first = polygon("first", points)
+            for rings in ((first,), (first, other), (other, first)):
+                with self.subTest(points=points, zones=[r.zone for r in rings]):
+                    text = self.doc(*rings, count=4, low=.015625, high=.03125)
+                    result = self.cli(text, "MESH_GAP_SIZE_CONFLICT")
+                    self.assertFalse(result["gap_diagnostics"]["attempts"])
+        mm = polygon("duct", [(4096000, 0), (4096060, 80), (4096120, 160),
+                              (4096072, 196), (4095952, 36)])
+        self.cli(self.doc(mm, unit="mm", count=4, low=.015625, high=.03125), "MESH_GAP_SIZE_CONFLICT")
+        report = self.cli(self.doc(wrapped, other, count=4, high=.03125))
+        self.assertEqual(sorted(g["zone"] for g in report["channels"]), ["first", "second"])
+        gap, = (g for g in report["channels"] if g["zone"] == "first")
+        self.assertAlmostEqual(gap["length"], .2)
+        self.assertAlmostEqual(gap["g_min"], .06)
+        merged, = (s for s in gap["sides"] if len(s["indices"]) > 1)
+        self.assertEqual(merged["indices"], [4, 0])
+        self.assertEqual(merged["labels"], [wrapped.edges[4], wrapped.edges[0]])
+
+    def test_binary_split_crossing_first_vertex(self):
+        points = [(4099, 4), (4102, 8), (4098, 11), (4092, 3), (4096, 0)]
+        for number in (int, float):
+            ring = polygon("duct", [(number(x), number(y)) for x, y in points])
+            mesh = build(ring, n=4, h=2.5, lower=.625)
+            gap, = mesh.gap_diagnostics["channels"]
+            self.assertIn((4, 0), [side["indices"] for side in gap["sides"]])
+            self.assertEqual(set(mesh.boundaries), set(ring.edges))
+            self.assertAlmostEqual(gap["length"], 10.)
+            self.assertAlmostEqual(gap["g_min"], 5.)
+
+    def test_near_collinear_qualification(self):
+        for length in (2., 2.+2**-42, 3.):
+            pts = [(0., 0.), (length, 0.), (length, 1.), (length/2, 1.+2**-42), (0., 1.)]
+            ring = polygon("duct", pts)
+            if length == 3.:
+                self.assertEqual(len(build(ring, n=4, h=.5, lower=.125).gap_diagnostics["channels"]), 1)
+                continue
+            with self.subTest(length=length):
+                with self.assertRaises(MeshError) as exc:
+                    build(ring, n=4, h=.5, lower=.125)
+                self.assertEqual(exc.exception.code, "MESH_GAP_UNKNOWN")
+                self.cli(self.doc(ring, count=4, low=.125, high=.5), "MESH_GAP_UNKNOWN")
+        # A merged chord lies just inside the angular limit but one
+        # constituent segment is steeper than the allowed angle.
+        y = .958262487936978
+        top = [(5., y), (2.5, (.3+y)/2+2**-42), (0., .3)]
+        duct = polygon("duct", [(0., -.3), (5., -y), *top])
+        self.cli(self.doc(duct, count=4, high=.5), "MESH_GAP_UNKNOWN")
+
+    def test_only_executable_size_against_internal_target(self):
+        doc = self.doc(box("duct", 0., 0., .3125, .0625), count=4, low=.015625, high=.03125)
+        lo = "0.0156249999999999999"
+        for hi in ("0.0156250000000000001", "0.015625000000000002"):
+            text = doc.replace("0.015625,", lo+",").replace("0.03125,", hi+",")
+            for width in ("0.0625", "0.0625000000000000002"):
+                with self.subTest(hi=hi, width=width):
+                    report = self.cli(text.replace("0.0625]", width+"]"))
+                    self.assertEqual(report["strategy"], "uniform")
+                    gap, = report["channels"]
+                    self.assertEqual(gap["size_comparison"]["maximum"]["relation"], "below")
+                    self.assertEqual(gap["target"], .015625)
+                    self.assertEqual(report["mechanical_status"], "PASS")
+            for width in ("0.0624999999999999998", "0.0624999999999999996"):
+                self.cli(text.replace("0.0625]", width+"]"), "MESH_GAP_UNKNOWN")
+            self.cli(text.replace("0.0625]", "0.0624999999999999995]"), "MESH_GAP_SIZE_CONFLICT")
+
+    def test_backend_reads_executable_bounds_on_every_attempt(self):
+        import sys
+        import gmsh
+        from omp_platform.meshing.planar_gaps import field_size
+
+        settings = []
+
+        def observe(frame, event, result):
+            if event == "call" and frame.f_code is gmsh.model.mesh.generate.__code__:
+                settings.append((gmsh.option.getNumber("Mesh.MeshSizeMin"),
+                                 gmsh.option.getNumber("Mesh.MeshSizeMax"), []))
+            if (event == "return" and frame.f_code is field_size.__code__
+                    and frame.f_back.f_code.co_name == "<lambda>"):
+                settings[-1][2].append(result)
+
+        narrow = self.doc(box("duct", 0., 0., .625, .125), count=4, high=.03125)
+        narrow = narrow.replace("0.01,", "0.0156250000000000001,").replace("0.03125,", "0.0156250000000000035,")
+        rings = [box("outer", 0, 0, 14, 14), box("one", 3, 2, 3, 3.393320919214469),
+                 box("two", 7, 2, 3, 3.393320919214469)]
+        repair = self.doc(*rings, count=2, high=1.9664843935793597).replace("0.01,", "0.0100000000000000003,")
+        for text, bound, attempts in ((narrow, .015625, 1), (repair, .01, 2)):
+            settings.clear()
+            previous = sys.getprofile()
+            try:
+                sys.setprofile(observe)
+                report = self.cli(text)
+            finally:
+                sys.setprofile(previous)
+            self.assertEqual(len(settings), attempts)
+            for (low, high, values), record in zip(settings, report["attempts"], strict=True):
+                self.assertEqual(low, math.nextafter(bound, math.inf))
+                self.assertEqual(high, record["background"])
+                if record["fields"]:
+                    self.assertTrue(values)
+                    self.assertTrue(all(low <= v <= high for v in values))

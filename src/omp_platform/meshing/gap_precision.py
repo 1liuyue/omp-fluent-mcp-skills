@@ -109,6 +109,43 @@ def _radical(x, y, radicand):
     return _sign(x)*_sign(x*x*radicand-y*y)
 
 
+def corners(points):
+    """Classify joins in the declared numbers, including the closing join."""
+    vectors = [_sub(b, a) for a, b in pairwise(points)]
+    # Preserve the existing 1e-12 unit-direction distance for rounded
+    # rotations. Compare cos(theta) >= 1 - distance^2/2 without normalizing.
+    cosine_squared = (1 - Fraction(1, 2*10**24))**2
+    for j, v in enumerate(vectors):
+        u = vectors[j-1]
+        d = _dot(u, v)
+        if d <= 0 or (_cross(u, v) and d*d < cosine_squared*_dot(u, u)*_dot(v, v)):
+            yield j
+
+
+def merge_bounds(points, indices):
+    """Bound transverse displacement and direction change from a merged chord."""
+    if len(indices) == 1:
+        return 0, 0
+    origin = points[indices[0]]
+    chord = _sub(points[indices[-1]+1], origin)
+    scale = max(map(abs, chord))
+    offset = turn = 0
+    for j in indices:
+        v = _sub(points[j+1], points[j])
+        if _dot(chord, v) <= 0:
+            _unknown()
+        # 1/cos(7.5 deg) < 2 on the transverse section. For an acute
+        # rotation, unit-vector distance is at most twice its sine.
+        offset = max(offset, 2*abs(_cross(chord, _sub(points[j], origin)))/scale)
+        turn = max(turn, 2*abs(_cross(chord, v))/(scale*max(map(abs, v))))
+    return offset, turn
+
+
+def _eligible_angle(a, b, d):
+    # d^2 / (ab) >= cos^2(15 degrees) = (2 + sqrt(3))/4.
+    return _radical(-a*b, 4*d*d-2*a*b, 3) >= 0
+
+
 class _Channel:
     def __init__(self, source, gap):
         self.points = source.points
@@ -129,14 +166,6 @@ class _Channel:
         if self.d <= 0:
             _unknown()
         self.root = self.a*self.b
-        # A side merged by the detector may only be approximately straight
-        # in the submitted numbers. Bound its transverse displacement by
-        # twice its distance to the chord (the bisector tilt is <= 7.5 deg).
-        self.deviation = 0
-        for (start, _), side, axis in zip(self.refs, self.walls, (self.u, self.v)):
-            origin = self.point(start)
-            errors = (abs(_cross(axis, _sub(self.point((start[0], j)), origin))) for j in side["indices"])
-            self.deviation += 2*max(errors)/max(map(abs, axis))
         self.direction = _sign(_cross(self.walls[0]["tangent"], gap["normal"]))
         self.key = cmp_to_key(self.order)
 
@@ -217,9 +246,19 @@ class _Channel:
             _unknown()
         return 2*(a*a/self.a+c*c/self.b), 4*a*c
 
-    def qualify(self, gap):
-        # d^2 / (ab) >= cos^2(15 degrees) = (2 + sqrt(3))/4.
-        if _radical(-self.root, 4*self.d**2-2*self.root, 3) < 0:
+    def qualify(self, gap, deviation):
+        eligible = _eligible_angle(self.a, self.b, self.d)
+        if deviation:
+            # A rounded join must not conceal a change in angle eligibility.
+            parts = []
+            for side in self.walls:
+                ring = self.points[side["ring"]]
+                parts.append([_sub(ring[j+1], ring[j]) for j in side["indices"]])
+            for u in parts[0]:
+                for v in parts[1]:
+                    if _eligible_angle(_dot(u, u), _dot(v, v), _dot(u, v)) != eligible:
+                        _unknown()
+        if not eligible:
             return None
         events = self.events(gap)
         start, end = map(self.coefficients, events)
@@ -230,7 +269,17 @@ class _Channel:
         p, q = _dot(delta, self.u), _dot(delta, self.v)
         lx, ly = (p*p/self.a+q*q/self.b)/2, p*q
         wide_x, wide_y = (end, start)[index]
-        if _radical(lx-4*wide_x, ly-4*wide_y, self.root) < 0:
+        # A displacement e can change 4*g_max^2 by at most 4*e*(2*G+e).
+        # G bounds the chord width using the two signed distance numerators.
+        x, y = lx-4*wide_x, ly-4*wide_y
+        if deviation:
+            left, right = self.distances(self.point(events[1-index]))
+            upper = 2*(left/max(map(abs, self.u)) + right/max(map(abs, self.v)))
+            bound = 4*deviation*(2*upper+deviation)
+            if _radical(x-bound, y-bound*self.d, self.root) < 0 <= _radical(
+                    x+bound, y+bound*self.d, self.root):
+                _unknown()
+        if _radical(x, y, self.root) < 0:
             return None
         gap["events"] = [dict(ring=i, vertex=j) for i, j in events]
         gap["narrow_event"] = index
@@ -240,13 +289,13 @@ class _Channel:
             square = boundary*boundary
             return _radical(x-square, y-square*self.d, self.root)
 
-        return compare, self.deviation
+        return compare, deviation
 
 
-def qualify(source, gap):
+def qualify(source, gap, deviation):
     if gap["width_error_m"] > 1e-7*gap["g_min"]:
         _unknown()
-    return _Channel(source, gap).qualify(gap)
+    return _Channel(source, gap).qualify(gap, deviation)
 
 
 def executable_bounds(source, minimum, maximum):
@@ -306,11 +355,17 @@ def target(source, gap, count, minimum, maximum, qualified):
         raise MeshError("MESH_GAP_SIZE_CONFLICT")
     if high["relation"] != "below":
         return maximum
+    if minimum == maximum:
+        # Distinct declared bounds can enclose just one binary64. Test
+        # that value itself before any lower-bound snap or rounding.
+        only = decision(Fraction(minimum))
+        gap["size_comparison"]["executable"] = only
+        if only["relation"] == "below":
+            _unknown()
+        return minimum
     if low["relation"] == "equal":
         return minimum
     # A background value rounded down into the interval is itself a
     # refinement. Do not force another ULP down when it is already legal.
     upper = float(source.maximum)
-    if minimum >= upper:
-        _unknown()
     return min(maximum, _representable(compare, count, minimum, upper))
