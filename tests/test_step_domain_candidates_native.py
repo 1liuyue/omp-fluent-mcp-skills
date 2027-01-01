@@ -37,13 +37,42 @@ def specimens():
     yield 'G12', [tube(15),tube(45,length=23)], []
     yield 'G13', [tube(14).fuse(box(8,32,8,V(26,14,16))).fuse(tube(46,start=30,length=30)).removeSplitter()], []
 
+def supports():
+    duct = box(60, 18, 16, V(0, 9, 12))
+    post = Part.makeCylinder(3, 16, V(21, 18, 12))
+    rib = box(9, 2, 16, V(12, 14, 12)).fuse(box(2, 9, 16, V(12, 14, 12))).removeSplitter()
+    branch = duct.fuse(box(10, 37, 16, V(36, 23, 12))).removeSplitter()
+    enlarged = duct.fuse(box(25, 26, 24, V(35, 5, 8))).removeSplitter()
+    attached = duct.cut(post)
+    inserts = [box(3, 4, 5, V(32, 14, 17)), box(3, 4, 5, V(43, 18, 16))]
+    yield "S1", [box(44, 18, 16, V(8, 9, 12)).cut(post)], []
+    yield "S2", [attached], []
+    yield "S3", [branch.cut(rib)], []
+    yield "S4", [attached], inserts
+    yield "S5", [attached, tube(47)], []
+    yield "S6", [enlarged.cut(post)], []
+    yield "S7", [duct, chamber(33), chamber(46)], inserts
+
+
+def interferences():
+    stock = base.cut(box(60, 18, 16, V(0, 9, 12)))
+    yield "partial_plug", Part.makeCompound([stock, box(4, 5, 8, V(-2, 10, 14))])
+    yield "full_plug", Part.makeCompound([stock, box(4, 18, 16, V(-4, 9, 12))])
+    yield "coplanar", Part.makeCompound([stock, box(3, 6, 7, V(0, 16, 15))])
+    yield "tangent", Part.makeCompound([stock, Part.makeSphere(3, V(3, 18, 20))])
+    yield "joined_plug", Part.makeCompound([stock, box(4, 25, 26, V(-4, 5, 6))])
+
+
+ROTATED = {'G02', 'G04', 'G06', 'G10', 'S2', 'S3', 'S6'}
+
+
 def generate():
     print(App.Version(),flush=True)
-    for name, voids, inserts in specimens():
+    for name, voids, inserts in [*specimens(), *supports()]:
         material = base.cut(voids)
         shape = Part.makeCompound([material]+inserts) if inserts else material
         shape.exportStep(name+'.step')
-        if name in ('G02','G04','G06','G10'):
+        if name in ROTATED:
             transform(shape).exportStep(name+'R.step')
         if name in ('G01','G04'):
             for unit,scale in [('M',1000),('IN',25.4)]:
@@ -65,6 +94,8 @@ def generate():
 ENDSEC;
 END-ISO""")
                 path.write_text(data)
+    for key, shape in interferences():
+        shape.exportStep(key+'.step')
     for key,shape in dict(solid=base,open=base.Faces[0],
             overlap=Part.makeCompound([base,box(8,8,8,V(58,58,38))]),
             edge=Part.makeCompound([base,box(8,8,8,V(60,60,30))]),
@@ -83,13 +114,13 @@ def transform(shape):
 
 
 def references():
-    for name, voids, inserts in specimens():
+    for name, voids, inserts in [*specimens(), *supports()]:
         expected = []
         for tool in voids:
             solid, = (tool.cut(inserts) if inserts else tool).Solids
             expected.append(solid)
         yield name, base, expected, inserts
-        if name in ('G02','G04','G06','G10'):
+        if name in ROTATED:
             yield name+'R', transform(base), list(map(transform, expected)), list(map(transform, inserts))
         if name in ('G01','G04'):
             for suffix in ('M', 'IN'):
@@ -144,7 +175,22 @@ def verify():
         for ref in expected:
             actual, = [s for s in shapes if s.common(ref).Volume > ref.Volume/2]
             item, = [c for c in candidates if ref.isInside(V(c["witness"]["point_m"])*1000, 1e-7, False)]
-            results[name].append(compare(actual, ref, host, inserts, item))
+            local = [obj for obj in inserts if ref.common(obj.OuterShell).Area > 0]
+            result = compare(actual, ref, host, local, item)
+            if name.startswith("S"):
+                # Reclassify each native face against the original stock and
+                # insert surfaces. This also checks that supports stay walls.
+                assert len(actual.Faces) == len(item["faces"])
+                for f, entry in zip(actual.Faces, item["faces"]):
+                    exterior = f.common(host.OuterShell).Area
+                    inserted = any(f.common(obj.OuterShell).Area > 0 for obj in local)
+                    kind = "opening" if exterior else "obstacle_wall" if inserted else "wall"
+                    assert entry["kind"] == kind
+                    assert abs(entry["covered_m2"] * 1e6 / f.Area - 1) <= 1e-8
+                    assert abs(f.common(ref).Area / f.Area - 1) <= 1e-6
+                result.update(wall_faces=sum(f["kind"] == "wall" for f in item["faces"]),
+                              obstacle_faces=sum(f["kind"] == "obstacle_wall" for f in item["faces"]))
+            results[name].append(result)
         print("CHECK", name, results[name], flush=True)
     Path("truth.json").write_text(json.dumps(results, indent=2))
     assert all(0 <= item[k] <= 1e-6 for rows in results.values() for item in rows

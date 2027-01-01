@@ -33,7 +33,23 @@ def balance(before, after, scale, limit):
     a, b = volume(before, after), volume(after, before)
     error = abs(a - b) / scale
     require(0 < min(a, b) and error <= limit, "volume_conservation_failed")
-    return dict(before_m3=a * 1e-9, after_m3=b * 1e-9, scale_m3=scale * 1e-9, relative_error=error)
+    # Measure each component at the very same reference. In particular, the
+    # shift for a curved, trimmed surface is not a residual of the balance.
+    solids = before + after
+    shifts = []
+    volumes = []
+    for i, s in enumerate(solids):
+        shared = volume([s], solids[:i] + solids[i+1:]) * 1e-9
+        local = s.Volume * 1e-9
+        shifts.append(shared - local)
+        volumes.append(local + shifts[-1])
+    n = len(before)
+    left, right = math.fsum(volumes[:n]), math.fsum(volumes[n:])
+    scale_m3 = scale * 1e-9
+    error_si = abs(left - right) / scale_m3
+    require(error_si <= limit, "component_conservation_failed")
+    return dict(before_m3=left, after_m3=right, scale_m3=scale_m3, relative_error=error_si,
+                reference_shifts_m3=shifts, shared_components_m3=volumes)
 
 
 def materials(shape):
@@ -71,23 +87,114 @@ def materials(shape):
     return result
 
 
-def rims(bodies):
-    result = []
-    for i, body in enumerate(bodies, 1):
-        for face in body.Faces:
+def planar_loops(solids):
+    count = 0
+    for i, solid in enumerate(solids, 1):
+        for j, face in enumerate(solid.Faces, 1):
             if not isinstance(face.Surface, Part.Plane):
                 continue
-            for wire in face.Wires:
+            for k, wire in enumerate(face.Wires, 1):
                 if wire.isSame(face.OuterWire):
                     continue
-                require(len(result) < 128, "rim_limit")
+                count += 1
+                require(count <= 128, "rim_limit")
                 lid = Part.Face(wire)
-                require(wire.isClosed() and lid.isValid() and lid.Area > 0
+                require(wire.isClosed() and lid.isValid() and 0 < lid.Area < math.inf
                         and isinstance(lid.Surface, Part.Plane), "invalid_rim_loop")
-                require(all(lid.common(b).Area == 0 for b in bodies), "rim_intersects_material")
-                require(all(lid.common(other).Area == 0 for other, _, _ in result), "duplicate_rim")
-                result.append((lid, face.normalAt(0, 0), i))
-    return result
+                yield i, j, k, lid, face.normalAt(0, 0)
+
+
+def boundary_contact(lid, solid, *, complete):
+    boundary = Part.makeCompound(solid.Faces)
+    require(lid.common(boundary).Area == 0, "coplanar_material_boundary")
+    section = lid.section(boundary)
+    rim = lid.OuterWire
+    # A section may contain isolated tangency vertices in addition to edges.
+    if section.Vertexes:
+        require(not section.cut(rim).Vertexes and all(v.distToShape(rim)[0] <= 1e-7
+                                                   for v in section.Vertexes), "interior_rim_contact")
+    if complete:
+        require(relative(section.Length, rim.Length) <= 1e-8 and not rim.cut(section).Edges,
+                "unverified_rim_perimeter")
+    return section.Length
+
+
+def material_witness(lid, solid, normal):
+    tol = max(1e-7, solid.getTolerance(1), lid.getTolerance(1))
+
+    def probes():
+        yield lid.CenterOfMass
+        # Walk from an edge into the trimmed domain, including concave profiles.
+        for edge in lid.Edges:
+            t = (edge.FirstParameter + edge.LastParameter) / 2
+            p = edge.valueAt(t)
+            direction = normal.cross(edge.tangentAt(t))
+            for power in range(1, 13):
+                offset = direction * (edge.Length * 10 ** -power)
+                yield p + offset
+                yield p - offset
+
+    for p in probes():
+        if not lid.isInside(p, tol, True):
+            continue
+        rim_gap = lid.OuterWire.distToShape(Part.Vertex(p))[0]
+        centre = clearance(solid, p)
+        gap = min(rim_gap, centre["clearance_m"] * 1000)
+        if not centre["inside"] or gap <= 4 * tol:
+            continue
+        step = gap / 2
+        sides = [clearance(solid, p + normal * d) for d in (-step, step)]
+        if all(a["inside"] for a in sides):
+            return dict(centre=centre, sides=sides, offset_m=step * 1e-3, normal=list(normal),
+                        rim_clearance_m=rim_gap * 1e-3, tolerance_m=tol * 1e-3)
+    raise ValueError("no_continuous_material_witness")
+
+
+def rims(groups, parts):
+    bodies = [b for b, _ in groups]
+    original = list(planar_loops(parts))
+    # Fusion can erase an entire plugged rim. Check the original interfaces
+    # first, allowing only perimeter contact at a matching assembly seam.
+    if len(parts) != len(groups):
+        for owner, _, _, lid, _ in original:
+            for j, part in enumerate(parts, 1):
+                if j != owner and lid.BoundBox.intersect(part.BoundBox):
+                    require(lid.common(part).Area == 0, "assembly_blocks_rim")
+                    boundary_contact(lid, part, complete=False)
+
+    result, excluded = [], []
+    loops = original if len(parts) == len(groups) else planar_loops(bodies)
+    for i, face, wire, lid, normal in loops:
+        for j, other in enumerate(bodies, 1):
+            if i != j:
+                require(lid.common(other).Area == 0 and lid.distToShape(other)[0] >
+                        max(1e-7, other.getTolerance(1), lid.getTolerance(1)), "foreign_rim_contact")
+        body, ids = groups[i-1]
+        covered = lid.common(body).Area
+        perimeter = boundary_contact(lid, body, complete=True)
+        if covered:
+            require(relative(covered, lid.Area) <= 1e-8 and not lid.cut(body).Faces,
+                    "partial_material_section")
+            # A support must already be continuous in one pre-union source.
+            owners = [n for n in ids if lid.common(parts[n-1]).Area > 0]
+            require(len(owners) == 1, "ambiguous_support_source")
+            source = parts[owners[0]-1]
+            if len(ids) > 1:
+                require(not lid.cut(source).Faces and all(
+                    lid.distToShape(parts[n-1])[0] > 1e-7 for n in ids if n != owners[0]),
+                    "assembly_support_interface")
+                boundary_contact(lid, source, complete=True)
+            excluded.append(dict(material=i, source=owners[0], face=face, wire=wire,
+                                 area_m2=lid.Area * 1e-6, covered_m2=covered * 1e-6,
+                                 remaining_m2=0., boundary_overlap_m2=0., interior_contacts=0,
+                                 foreign_contacts=0, perimeter_m=lid.OuterWire.Length * 1e-3,
+                                 boundary_length_m=perimeter * 1e-3,
+                                 witness=material_witness(lid, source, normal)))
+        else:
+            require(all(lid.common(other).Area == 0 for other, _, _ in result), "duplicate_rim")
+            result.append((lid, normal, i))
+    return result, dict(source_rims=len(original), planar_rims=len(result) + len(excluded),
+                        material_section_count=len(excluded), material_sections=excluded)
 
 
 def clearance(solid, point):
@@ -165,15 +272,17 @@ def extract_domains(shape):
     """Return (partition evidence, source solids, final bounded solids, material groups, ports)."""
     groups = materials(shape)
     bodies = [b for b, _ in groups]
-    lids = rims(bodies)
+    lids, diagnostics = rims(groups, shape.Solids)
     bounds = shape.BoundBox
     pad = bounds.DiagonalLength / 4
     corner = App.Vector(bounds.XMin - pad, bounds.YMin - pad, bounds.ZMin - pad)
-    box = Part.makeBox(bounds.XLength + 2*pad, bounds.YLength + 2*pad, bounds.ZLength + 2*pad, corner)
+    lengths = [getattr(bounds, axis+"Length") + 2*pad for axis in "XYZ"]
+    box = Part.makeBox(*lengths, corner)
     probe = corner + App.Vector(pad/2, pad/2, pad/2)
     free = box.cut(bodies)
     outer, cavities = partition(free, box, probe, [])
-    conservation = balance([box], bodies + free.Solids, box.Volume, 1e-8)
+    unsealed = [outer] + cavities
+    conservation = balance([box], bodies + unsealed, box.Volume, 1e-8)
     outside, first = partition(free, box, probe, lids)
     initial_exterior = outside
     exposed, sections = classify(lids, outside, first)
@@ -190,9 +299,9 @@ def extract_domains(shape):
     if lids:
         scale = scale or math.fsum(s.Volume for s in regions)
         require(scale > 0, "no_verified_internal_region")
-        checks.append(balance(free.Solids, [outside] + regions, scale, 1e-7))
+        checks.append(balance(unsealed, [outside] + regions, scale, 1e-7))
         if sections:
-            checks.append(balance(free.Solids, first + [initial_exterior], scale, 1e-7))
+            checks.append(balance(unsealed, [initial_exterior] + first, scale, 1e-7))
     owners = []
     overlaps = []
     for i, s in enumerate(regions):
@@ -213,29 +322,44 @@ def extract_domains(shape):
         overlaps.append(overlap)
     require(sorted(i for i in owners if i) == list(range(1, len(cavities)+1)), "missing_cavity")
     report = dict(conservation=conservation, partitions=checks, rim_count=len(lids),
+                  box_lengths_m=si(lengths), box_volume_m3=box.Volume * 1e-9,
+                  unsealed_cavities=[dict(centroid_m=si(c.CenterOfMass), bbox_m=bbox(c)) for c in cavities],
                   internal_sections=len(sections), opening_regions=[i+1 for i in ports],
                   exterior_probe=clearance(outer, probe), exterior_volume_m3=outside.Volume * 1e-9,
                   unsealed_volumes_m3=[s.Volume * 1e-9 for s in [outer] + cavities],
                   unsealed_owners=owners, overlap_ratios=overlaps,
-                  materials=[dict(sources=ids, volume_m3=b.Volume * 1e-9, centroid_m=si(b.CenterOfMass),
-                                  area_m2=b.Area * 1e-6,
+                  materials=[dict(sources=ids, face_count=len(b.Faces),
+                                  volume_m3=b.Volume * 1e-9, centroid_m=si(b.CenterOfMass),
+                                  area_m2=b.Area * 1e-6, bbox_m=bbox(b),
+                                  outer_centroid_m=si(b.OuterShell.CenterOfMass),
                                   external_m2=outside.common(Part.makeCompound(b.Faces)).Area * 1e-6,
                                   outer_area_m2=b.OuterShell.Area * 1e-6) for b, ids in groups])
+    if sections:
+        report["first_partition"] = dict(exterior_m3=initial_exterior.Volume * 1e-9,
+                                         regions_m3=[s.Volume * 1e-9 for s in first])
+    report.update(diagnostics)
     return report, shape.Solids, regions, bodies, exposed
 
 
+def bbox(shape):
+    bounds = shape.optimalBoundingBox()
+    return [[getattr(bounds, k + end) * 1e-3 for k in "XYZ"] for end in ("Min", "Max")]
+
+
 def describe(solid, index, point):
-    bounds = solid.optimalBoundingBox()
     result = dict(region=index, valid=solid.isValid(), closed=solid.isClosed(),
                   shells=len(solid.Shells), volume_m3=solid.Volume * 1e-9,
                   centroid_m=si(solid.CenterOfMass), area_m2=solid.Area * 1e-6,
-                  bbox_m=[[getattr(bounds, k + end) * 1e-3 for k in "XYZ"] for end in ("Min", "Max")],
+                  bbox_m=bbox(solid),
                   witness=witness(solid), face_count=len(solid.Faces), faces=[])
     if point is not None:
         result["selection"] = clearance(solid, App.Vector(*(v * 1000 for v in point)))
+    shells = [solid.OuterShell] + [s for s in solid.Shells if not s.isSame(solid.OuterShell)]
     for j, f in enumerate(solid.Faces, 1):
         plane = isinstance(f.Surface, Part.Plane)
+        shell, = [n for n, s in enumerate(shells) if any(f.isSame(a) for a in s.Faces)]
         result["faces"].append(dict(id=f"{index}:{j}", area_m2=f.Area * 1e-6,
+                                    bbox_m=bbox(f), shell=shell,
                                     centroid_m=si(f.CenterOfMass), loops=len(f.Wires), planar=plane,
                                     outward_normal=list(f.normalAt(0, 0)) if plane else None,
                                     surface=type(f.Surface).__name__, kind="source_surface"))
@@ -248,6 +372,20 @@ def analyze(shape, point):
     bounded = []
     for i, s in enumerate(regions):
         item = describe(s, i+1, point)
+        item["inner_shells"] = []
+        for shell in s.Shells:
+            if shell.isSame(s.OuterShell):
+                continue
+            contacts = [(n, shell.common(b.OuterShell).Area) for n, b in enumerate(bodies, 1)]
+            matches = [(n, area) for n, area in contacts if area]
+            require(len(matches) == 1, "ambiguous_obstacle_shell")
+            material, area = matches[0]
+            require(relative(area, shell.Area) <= 1e-8
+                    and relative(area, bodies[material-1].OuterShell.Area) <= 1e-8,
+                    "incomplete_obstacle_shell")
+            item["inner_shells"].append(dict(material=material, area_m2=shell.Area * 1e-6,
+                                             covered_m2=area * 1e-6, bbox_m=bbox(shell),
+                                             centroid_m=si(shell.CenterOfMass)))
         bounded.append(item)
         caps = {k: rim for k, (rim, owner) in enumerate(exposed, 1) if i == owner}
         for face, entry in zip(s.Faces, item["faces"]):
@@ -258,9 +396,12 @@ def analyze(shape, point):
                        if face.BoundBox.intersect(lid.BoundBox)]
             matches = [(k, a) for k, a in matches if a]
             require(len(contacts) + len(matches) == 1, "ambiguous_boundary_source")
-            inner = not any(face.isSame(f) for f in s.OuterShell.Faces)
+            inner = entry["shell"]
             if contacts:
                 material, area = contacts[0]
+                if inner:
+                    require(item["inner_shells"][inner-1]["material"] == material,
+                            "inconsistent_obstacle_shell")
                 entry.update(kind="obstacle_wall" if inner else "wall", material=material)
             else:
                 k, area = matches[0]
@@ -270,6 +411,7 @@ def analyze(shape, point):
                         and (face.CenterOfMass - lid.CenterOfMass).Length <= 1e-6
                         and face.normalAt(0, 0).dot(normal) >= 1 - 1e-8, "unverified_opening")
                 entry.update(kind="opening", rim=k, material=material,
+                             rim_centroid_m=si(lid.CenterOfMass),
                              rim_area_m2=lid.Area * 1e-6, rim_normal=list(normal))
             require(relative(area, face.Area) <= 1e-8, "incomplete_boundary_coverage")
             entry["covered_m2"] = area * 1e-6

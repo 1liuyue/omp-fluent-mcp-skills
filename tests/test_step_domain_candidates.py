@@ -1,5 +1,6 @@
 """Offline decisions and protocol failures, including machines without OCCT."""
 import json
+from copy import deepcopy
 import os
 from pathlib import Path
 import subprocess
@@ -164,8 +165,75 @@ class CandidateDecisions(TestCase):
                 validate_rules({"feed": value})
 
 
+def perturbations(name, raw):
+    def cases():
+        yield 'nonfinite', lambda x: x['regions'][0].update(volume_m3=float('nan'))
+        yield 'bool', lambda x: x['regions'][0]['faces'][0].update(area_m2=True)
+        yield 'missing', lambda x: x.pop('exterior_volume_m3')
+        yield 'index', lambda x: x['regions'][0]['faces'][0].update(material=0)
+        yield 'mother', lambda x: x['conservation'].update(before_m3=1., after_m3=1., relative_error=0.)
+        yield 'exterior', lambda x: x.update(exterior_volume_m3=x['exterior_volume_m3']*1.01)
+        yield 'unsealed', lambda x: x['unsealed_volumes_m3'].__setitem__(0,x['unsealed_volumes_m3'][0]*.99)
+        yield 'scale', lambda x: x['conservation'].update(scale_m3=1.)
+        yield 'error', lambda x: x['conservation'].update(relative_error=1e-9)
+        yield 'source-face', lambda x: x['sources'][0]['faces'][0].update(centroid_m=[7.,8.,9.])
+        yield 'region-face', lambda x: x['regions'][0]['faces'][0].update(centroid_m=[7.,8.,9.])
+        yield 'material', lambda x: x['materials'][0]['centroid_m'].__setitem__(1,.021)
+        if raw['partitions']:
+            yield 'partition', lambda x: x['partitions'][0].update(before_m3=1., after_m3=1., relative_error=0.)
+            yield 'opening', lambda x: next(f for r in x['regions'] for f in r['faces']
+                                           if f['kind']=='opening')['centroid_m'].__setitem__(2,.02003)
+        if 'first_partition' in raw:
+            yield 'first', lambda x: x['first_partition']['regions_m3'].__setitem__(0,.002)
+        if name == 'S7':
+            def swap_cavities(x):
+                x['unsealed_owners'] = [3-n if n else n for n in x['unsealed_owners']]
+
+            def swap_inserts(x):
+                for r in x['regions']:
+                    for f in r['faces']:
+                        if f['kind']=='obstacle_wall':
+                            f['material'] = 5 - f['material']
+
+            def move_insert(x):
+                source = next(r for r in x['regions'] if r['shells'] > 1)
+                target = next(r for r in x['regions'] if r['shells'] == 1)
+                faces = [f for f in source['faces'] if f['kind']=='obstacle_wall' and f['material']==2]
+                assert faces
+                for f in faces:
+                    source['faces'].remove(f)
+                    target['faces'].append(f)
+                for r, delta in ((source,-1),(target,1)):
+                    r['shells'] += delta
+                    r['face_count'] = len(r['faces'])
+                    r['area_m2'] = sum(f['area_m2'] for f in r['faces'])
+                    for i, f in enumerate(r['faces'], 1):
+                        f['id'] = f"{r['region']}:{i}"
+            yield 'cavities', swap_cavities
+            yield 'exchange', swap_inserts
+            yield 'move', move_insert
+    for label, change in cases():
+        x = deepcopy(raw)
+        change(x)
+        assert x != raw
+        yield label, x
+
+
 @skipUnless(os.environ.get("OMP_TEST_FREECADCMD"), "Set OMP_TEST_FREECADCMD to exercise STEP booleans")
 class NativeMatrix(TestCase):
+    def replay(self, path, exe, proc):
+        raw = json.loads(proc.stdout.split(b"OMP_FEATURES=")[1].splitlines()[0])
+        for label, data in perturbations(path.stem, raw):
+            with self.subTest(case=path.name, disturbance=label):
+                payload = b"OMP_FEATURES=" + json.dumps(data).encode()
+                response = subprocess.CompletedProcess([], 0, payload, b"")
+                with patch("subprocess.run", return_value=response):
+                    answer = inspect_candidates(path, exe, {})
+                self.assertEqual(answer["status"], "blocked")
+                self.assertFalse(answer.get("candidates") or answer.get("selected_candidate")
+                                 or answer.get("bindings") or answer["mesh_qualified"])
+                self.assertEqual(answer["physical_verdict"], "UNKNOWN")
+
     def test_compared_with_constructive_solids(self):
         with TemporaryDirectory() as tmp:
             root = Path(tmp)
@@ -186,15 +254,32 @@ class NativeMatrix(TestCase):
             self.assertTrue((root/"generated").exists())
             before = {p: sha256_file(p) for p in root.glob("*.step")}
             for path in before:
-                result = inspect_candidates(path, exe, {})
+                captured = []
+                run = subprocess.run
+
+                def capture(*args, **kwargs):
+                    proc = run(*args, **kwargs)
+                    captured.append(proc)
+                    return proc
+
+                with patch("subprocess.run", side_effect=capture):
+                    result = inspect_candidates(path, exe, {})
                 with self.subTest(case=path.name):
-                    if path.stem in {"edge","overlap","partial","compound","unknown","open"}:
+                    if path.stem in {"edge","overlap","partial","compound","unknown","open",
+                                     "partial_plug","full_plug","coplanar","tangent","joined_plug"}:
                         self.assertEqual(result["status"], "blocked")
                     else:
                         self.assertEqual(result["status"], "confirmation_required", result.get("reason"))
                         self.assertFalse(result["bindings"])
                         self.assertEqual(bool(result["candidates"]), path.stem != "solid")
                         (root/("new"+path.stem+".out")).write_text(json.dumps(result))
+                        if path.stem.startswith("S") and path.stem != "S7":
+                            evidence = result["partition"]
+                            self.assertEqual(evidence["material_section_count"], 2)
+                            self.assertEqual(evidence["internal_sections"], int(path.stem.startswith("S6")))
+                            self.assertEqual(evidence["planar_rims"], evidence["rim_count"] + 2)
+                        if path.stem in {"G06", "G11", "S7", "contact"}:
+                            self.replay(path, exe, captured[0])
             self.assertEqual(before, {p: sha256_file(p) for p in root.glob("*.step")})
             self.assertIn(b"NATIVE_CHECKS_PASSED", native(SRC=str(driver.parents[1]/"src")))
-            self.assertEqual(len(json.loads((root/"truth.json").read_text())), 21)
+            self.assertEqual(len(json.loads((root/"truth.json").read_text())), 31)
