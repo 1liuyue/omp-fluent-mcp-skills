@@ -498,10 +498,16 @@ def _generate(params, path):
         if cfg.get('normal_offsets'):
             from omp_platform.meshing.prism_depth import fit_prism_layers
             fit_prism_layers(m, walls, ports, offsets)
-        from omp_platform.meshing.tetra_quality import improve_core
+        from omp_platform.meshing.tetra_quality import improve_annular_core, improve_core
         limit = max(250, counts[4] // 200)
-        movable = cap_normals if cfg.get('normal_offsets') else {}
-        checks['core_quality'] = improve_core(m, movable, physical, max_moves=limit)
+        # The two loops of each annular cap have already been verified against OCC.
+        if (not cfg.get('normal_offsets') and len(caps) == 2
+                and all(len(contours[p]) == 2 for p, _ in caps.values())):
+            checks['core_quality'] = improve_annular_core(m, cap_normals, physical, max_moves=limit,
+                                                         refinements=cfg['refinements'])
+        else:
+            movable = cap_normals if cfg.get('normal_offsets') else {}
+            checks['core_quality'] = improve_core(m, movable, physical, max_moves=limit)
         from omp_platform.meshing.tetra_cavity import repair_mesh, search_target
         if checks['core_quality']['min_after'] < search_target(checks['core_quality']):
             changes = repair_mesh(m.mesh, core, checks['core_quality'], limit)

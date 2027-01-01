@@ -10,11 +10,13 @@ import sys
 from tempfile import TemporaryDirectory
 import unittest
 
+import numpy as np
+
 from omp_platform.ir import compile_case_graph
 from omp_platform.meshing.gmsh_volume import generate_volume
 from omp_platform.meshing.routing import FLUENT, GMSH, _select
 from omp_platform.tx import compile_transaction_plan
-from tests.annular_readback import compare, measure, read_pair
+from tests.annular_readback import _wedge_volume, compare, measure, read_pair
 from tests.test_step_routing import source_case
 
 
@@ -101,7 +103,8 @@ try:
     occ = gmsh.model.occ
     body = occ.addCylinder(0, 0, 0, 120, 0, 0, 18)
     cuts = [(3, occ.addCylinder(-1, y, 0, int(sys.argv[3]), 0, 0, r)) for y, r in json.loads(sys.argv[2])]
-    occ.cut([(3, body)], cuts)
+    if cuts:
+        occ.cut([(3, body)], cuts)
     occ.synchronize()
     gmsh.write(sys.argv[1])
 finally:
@@ -111,6 +114,36 @@ finally:
 
 @unittest.skipUnless(find_spec('gmsh'), 'requires optional Gmsh OCC')
 class AnnularVolume(unittest.TestCase):
+    def test_closed_cylinder_with_and_without_local_refinement(self):
+        with TemporaryDirectory() as root:
+            path = Path(root)
+            source = path/'closed.step'
+            _step(source, [])
+            digest = sha256(source.read_bytes()).hexdigest()
+            length, radius = .120, .018
+            walls = [dict(surface='Cylinder', planar=False),
+                     dict(surface='Plane', planar=True), dict(surface='Plane', planar=True)]
+            cad = dict(roles={'wall': walls}, volume_m3=math.pi*radius**2*length)
+            ball = dict(center_m=[length/2, 0., 0.], radius_m=radius*2/3, size_m=.004)
+            for local in ([], [ball]):
+                with self.subTest(refined=bool(local)):
+                    recipe = dict(method=GMSH, remaining_wall='wall', selectors={}, layers=2,
+                                  max_size_m=.014, min_size_m=.001, first_height_m=.00015,
+                                  growth=1.2, tolerance=.02, max_cells=200000, refinements=local)
+                    job = dict(recipe=recipe, source_path=str(source), sha256=digest, cad=cad,
+                               kinds={'wall': 'wall'}, zones={'wall': 'walls'}, region='passage')
+                    out = path/('fine.msh' if local else 'base.msh')
+                    report = generate_volume(job, out)
+                    self.assertEqual(report['cap_sizes_m'], [])
+                    self.assertEqual(sha256(source.read_bytes()).hexdigest(), digest)
+                    for xyz, cells, boundary in read_pair(out, sealed=True):
+                        self.assertEqual(set(boundary.values()), {'walls'})
+                        tets = xyz[[v for v in cells.values() if len(v) == 4]]
+                        prisms = xyz[[v for v in cells.values() if len(v) == 6]]
+                        self.assertEqual((len(tets), len(prisms)), (report['tets'], report['prisms']))
+                        self.assertGreater(np.linalg.det(tets[:, 1:]-tets[:, :1]).min(), 0)
+                        self.assertGreater(_wedge_volume(prisms).min(), 0)
+
     def test_forced_method_and_each_local_size(self):
         with TemporaryDirectory() as root:
             path = Path(root)

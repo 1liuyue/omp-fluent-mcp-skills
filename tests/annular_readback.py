@@ -43,13 +43,15 @@ def _gmsh(path):
     return xyz, cells, boundary
 
 
-def _fluent(path):
+def _fluent(path, *, sealed=False):
     """Reconstruct oriented elements solely from Fluent face owners and cycles."""
     raw = path.read_text(encoding='ascii')
     labels = {int(z): (kind, name) for z, kind, name in
               re.findall(r'\(45 \((\d+) ([\w-]+) ([\w-]+)\)', raw)}
-    assert set(labels.values()) == {('fluid', 'passage'), ('interior', 'interior'), ('wall', 'walls'),
-                                    ('velocity-inlet', 'inflow'), ('pressure-outlet', 'outflow')}
+    expected = {('fluid', 'passage'), ('interior', 'interior'), ('wall', 'walls')}
+    if not sealed:
+        expected.update({('velocity-inlet', 'inflow'), ('pressure-outlet', 'outflow')})
+    assert set(labels.values()) == expected
     faces, owners, boundary = {}, defaultdict(list), {}
     for section, header, body in re.findall(r'\((1[023]) \(([^)]+)\) \(\n(.*?)\n\)\)', raw, re.S):
         zone, start, end, code, _ = (int(x, 16) for x in header.split())
@@ -131,10 +133,10 @@ def _topology(cells, boundary):
     return faces
 
 
-def read_pair(path):
+def read_pair(path, *, sealed=False):
     xyz, cells, boundary = _gmsh(path.with_suffix('.msh2'))
     faces = _topology(cells, boundary)
-    other, volumes, zones, adjacency = _fluent(path)
+    other, volumes, zones, adjacency = _fluent(path, sealed=sealed)
     assert adjacency == _topology(volumes, zones)
     distance, match = cKDTree(xyz).query(other)
     assert max(distance) < 1e-12 and len(other) == len(xyz) == len(set(match))
