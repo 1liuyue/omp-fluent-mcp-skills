@@ -15,6 +15,7 @@ from itertools import combinations, pairwise
 
 import numpy as np
 
+from ..ir.mesh_intent import LocalSizing, Sphere
 from .intent_compiler import MeshError
 
 _LOCK = threading.Lock()
@@ -257,8 +258,72 @@ def _step_domain(gmsh, path, dimension, region):
     return {tag: region}, names, {tag: model.occ.getMass(dimension, tag)}
 
 
+def _spheres(local, minimum, maximum):
+    if not isinstance(local, (list, tuple)):
+        raise MeshError("MESH_INVALID_LOCAL_SIZING")
+    if local and minimum is None:
+        raise MeshError("MESH_INVALID_SIZE")
+    controls = []
+    for item in local:
+        # Even a validated instance may have been mutated (including its center list).
+        if isinstance(item, LocalSizing):
+            item = item.model_dump(warnings=False)
+        elif isinstance(item, dict) and isinstance(item.get("target"), Sphere):
+            item = dict(item, target=item["target"].model_dump(warnings=False))
+        # NumPy booleans implement __float__ even under strict Pydantic validation.
+        if isinstance(item, dict) and isinstance(target := item.get("target"), dict):
+            center = target.get("center_m")
+            values = [item.get("size_m"), target.get("radius_m")]
+            if isinstance(center, list):
+                values.extend(center)
+            if any(isinstance(value, (bool, np.bool_)) for value in values):
+                raise MeshError("MESH_INVALID_LOCAL_SIZING")
+        try:
+            control = LocalSizing.model_validate(item)
+        except ValueError as exc:
+            raise MeshError("MESH_INVALID_LOCAL_SIZING") from exc
+        if control.target.kind != "sphere":
+            raise MeshError("unsupported_general_mesh_controls")
+        if not minimum <= control.size_m < maximum:
+            raise MeshError("MESH_INVALID_SIZE")
+        controls.append(control)
+    return controls
+
+
+def _background(gmsh, controls, maximum):
+    field = gmsh.model.mesh.field
+    balls = []
+    for control in controls:
+        ball = field.add("Ball")
+        radius = control.target.radius_m
+        for axis, value in zip("XYZ", control.target.center_m, strict=True):
+            field.setNumber(ball, axis + "Center", value)
+        field.setNumber(ball, "Radius", radius)
+        field.setNumber(ball, "VIn", control.size_m)
+        field.setNumber(ball, "VOut", maximum)
+        field.setNumber(ball, "Thickness", min(radius / 2, 3 * (maximum - control.size_m)))
+        balls.append(ball)
+    background = field.add("Min")
+    field.setNumbers(background, "FieldsList", balls)
+    field.setAsBackgroundMesh(background)
+    gmsh.option.setNumber("Mesh.MeshSizeExtendFromBoundary", 0)
+
+
+def _check_coverage(mesh, controls):
+    # Only retained cells count. Overlapping controls can share the same witness.
+    centers = np.array([[mesh.nodes[n] for n in cell]
+                        for cells in mesh.cells.values() for cell in cells]).mean(axis=1)
+    if mesh.dimension == 2:
+        centers = np.column_stack((centers, np.zeros(len(centers))))
+    for control in controls:
+        target = control.target
+        if (mesh.dimension == 2 and abs(target.center_m[2]) >= target.radius_m
+                or not np.any(np.hypot.reduce(centers - target.center_m, axis=1) <= target.radius_m)):
+            raise MeshError("MESH_LOCAL_SIZING_UNCOVERED")
+
+
 def generate_mesh(*, dimension: int, size_m: float, loops=(), shells=(), step_path=None,
-                  region="domain", min_size_m=None) -> GeneralMesh:
+                  region="domain", min_size_m=None, local=()) -> GeneralMesh:
     """Generate and independently check linear triangles or tetrahedra."""
     import gmsh
 
@@ -273,6 +338,7 @@ def generate_mesh(*, dimension: int, size_m: float, loops=(), shells=(), step_pa
         raise MeshError("MESH_INVALID_SIZE")
     if min_size_m is not None and (type(min_size_m) not in (float, int) or not 0 < min_size_m <= size_m):
         raise MeshError("MESH_INVALID_SIZE")
+    controls = _spheres(local, min_size_m, size_m)
     with _LOCK:
         if gmsh.isInitialized():
             raise MeshError("MESH_SESSION_BUSY")
@@ -302,7 +368,12 @@ def generate_mesh(*, dimension: int, size_m: float, loops=(), shells=(), step_pa
             for name, tags in names.items():
                 model.addPhysicalGroup(dimension - 1, sorted(tags), name=name)
             model.mesh.setSize(model.getEntities(0), size_m)
+            if controls:
+                _background(gmsh, controls, size_m)
             model.mesh.generate(dimension)
-            return _audit(model, dimension, zones, names, expected, loops)
+            mesh = _audit(model, dimension, zones, names, expected, loops)
+            if controls:
+                _check_coverage(mesh, controls)
+            return mesh
         finally:
             gmsh.finalize()

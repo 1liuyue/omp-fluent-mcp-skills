@@ -202,9 +202,40 @@ def _render(args):
     return result, result["verdict"] == MECHANICAL_MAX_VERDICT
 
 
+def _publish_mesh(draft, path):
+    """Create path exclusively. Only Windows rename refuses existing targets."""
+    if os.name == "nt":
+        os.rename(draft, path)
+        return
+
+    import errno
+
+    try:
+        os.link(draft, path)
+        return
+    except OSError as exc:
+        if sys.platform != "linux" or exc.errno not in (errno.ENOSYS, errno.EOPNOTSUPP, errno.ENOTSUP):
+            raise
+        import ctypes
+
+        rename = getattr(ctypes.CDLL(None, use_errno=True), "renameat2", None)
+        if rename is None:
+            raise
+
+    # Linux only. Never fall back to ordinary POSIX rename.
+    at_fdcwd, rename_noreplace = -100, 1
+    rename.argtypes = [ctypes.c_int, ctypes.c_char_p, ctypes.c_int, ctypes.c_char_p, ctypes.c_uint]
+    rename.restype = ctypes.c_int
+    if rename(at_fdcwd, os.fsencode(draft), at_fdcwd, os.fsencode(path), rename_noreplace) != 0:
+        error = ctypes.get_errno()
+        raise OSError(error, os.strerror(error))
+
+
 def _mesh(args):
+    from tempfile import TemporaryDirectory
+
     from omp_platform.ir import MeshIntentSpec, SourceSpec
-    from omp_platform.meshing import Loop, Shell, compile_mesh_intent, generate_mesh
+    from omp_platform.meshing import Loop, Shell, compile_mesh_intent, generate_mesh, mesh_digest
 
     doc = _read(args.spec_json)
     intent = MeshIntentSpec.model_validate(doc["mesh_intent"])
@@ -212,9 +243,18 @@ def _mesh(args):
     plan = compile_mesh_intent(intent, source, discovered_zones=doc.get("discovered_zones"))
     sizing = intent.sizing
     if (plan.backend != "gmsh" or not sizing or intent.recipe or intent.boundary_layers
-            or intent.capping or intent.native_meshing_ops or sizing.local or sizing.curvature_angle_deg
+            or intent.capping or intent.native_meshing_ops or sizing.curvature_angle_deg
             or sizing.cells_per_gap or intent.domain_extraction not in ("direct_fluid", "multi_region_assembly")):
         raise ValueError("unsupported_general_mesh_controls")
+    # Existing no-field STEP handoffs carry declarative region roles. Do not
+    # combine new sizing fields with unsupported region operations.
+    if sizing.local and (intent.region_rules or not intent.discard_dead_zones
+                         or set(doc.get("discovered_zones") or {}) != set(plan.zones)):
+        raise ValueError("unsupported_general_mesh_controls")
+    planned = [op for op in plan.operations if op["op"] == "local_sizing"]
+    requested = [dict(op="local_sizing", **item.model_dump()) for item in sizing.local]
+    if mesh_digest(planned) != mesh_digest(requested):
+        raise ValueError("mesh_local_sizing_drift")
     scale = plan.protected["scale_to_m"]
 
     def points(rows):
@@ -239,7 +279,7 @@ def _mesh(args):
             region = single["zone"]
     try:
         mesh = generate_mesh(dimension=plan.dimension, size_m=sizing.max_size_m, min_size_m=sizing.min_size_m,
-                             loops=loops, shells=shells, step_path=step, region=region)
+                             loops=loops, shells=shells, step_path=step, region=region, local=sizing.local)
     except (ValueError, ImportError):
         raise
     except Exception as exc:  # Gmsh raises the base Exception for native errors.
@@ -250,13 +290,27 @@ def _mesh(args):
                   measures=mesh.measures, cells=sum(map(len, mesh.cells.values())), nodes=len(mesh.nodes))
     if args.out:
         args.out.mkdir(parents=True, exist_ok=True)
-        path = resolve_confined_path("mesh.json", [args.out])
+        path = args.out / "mesh.json"
+        if resolve_confined_path(path, [args.out]) != path:
+            raise ValueError("protected_output")
         payload = dict(output, nodes={str(k): list(v) for k, v in mesh.nodes.items()}, cells=mesh.cells,
                        boundaries=mesh.boundaries,
                        interfaces=[dict(zones=k, faces=v) for k, v in mesh.interfaces.items()])
-        with path.open("x", encoding="utf-8") as stream:
-            json.dump(payload, stream, allow_nan=False)
-        output.update(mesh_path=str(path), sha256=sha256_file(path))
+        # Publish a complete file exclusively, even if serialization or hashing fails.
+        tmp = TemporaryDirectory(dir=args.out)
+        try:
+            draft = Path(tmp.name) / "mesh.json"
+            with draft.open("x", encoding="utf-8") as stream:
+                json.dump(payload, stream, allow_nan=False)
+            output.update(mesh_path=str(path), sha256=sha256_file(draft))
+            _publish_mesh(draft, path)
+        finally:
+            try:
+                tmp.cleanup()
+            except Exception as exc:
+                # Exclusive publication is the commit point. Preserve the
+                # original failure or report a separate cleanup warning.
+                output["cleanup_warning"] = type(exc).__name__
     return output, True
 
 
@@ -325,6 +379,9 @@ def dispatch(args, emit):
         code = getattr(exc, "code", None)
         if not code and isinstance(exc, ValueError) and re.fullmatch(r"[a-zA-Z][a-zA-Z0-9_]{1,80}", str(exc)):
             code = str(exc)
-        emit(dict(status="error", command=args.command, verdict=Verdict.UNKNOWN,
-                  error_code=code or type(exc).__name__))
+        error = dict(status="error", command=args.command, verdict=Verdict.UNKNOWN,
+                     error_code=code or type(exc).__name__)
+        if args.command == "mesh" and isinstance(exc, OSError) and exc.errno is not None:
+            error["errno"] = exc.errno
+        emit(error)
         return 1
