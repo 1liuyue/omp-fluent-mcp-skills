@@ -1,6 +1,7 @@
 """Read-only planar measurements from audited triangle connectivity."""
 
 import math
+from fractions import Fraction
 from itertools import pairwise
 
 import numpy as np
@@ -35,36 +36,83 @@ def _topology(cells):
     return neighbors
 
 
-def measure_line(s, r, line, count):
-    """Clip in a transverse frame. Shared edges belong to the +s side.
-
-    The half-open crossing convention gives two hits (possibly equal)
-    per straddling cell and no contribution from pure vertex contacts.
-    """
-    width = line["width"]
-    offset = s-line["s"]
-    eps = 32*math.ulp(max(width, abs(line["s"]), float(np.max(np.abs(s), initial=0.))))
-    if eps > width*1e-9:
+def _exact_segments(vertices, a, b):
+    """Return normalized lengths from the stored binary64s, before projection."""
+    ax, ay = map(Fraction, a)
+    dx, dy = Fraction(b[0])-ax, Fraction(b[1])-ay
+    spans = []
+    for triangle in vertices:
+        points = [(Fraction(x)-ax, Fraction(y)-ay) for x, y in triangle]
+        side = [x*dy-y*dx for x, y in points]
+        hits = []
+        for j, value in enumerate(side):
+            # A coincident edge is owned only by the triangle on the
+            # positive side. Two hits at a single vertex give an empty span.
+            if (value > 0) != (side[j-1] > 0):
+                x, y = points[j-1]
+                u, v = points[j]
+                hits.append((x*v-y*u)/(side[j-1]-value))
+        if hits:
+            lo, hi = max(0, min(hits)), min(1, max(hits))
+            if hi > lo:
+                spans.append((lo, hi))
+    if not spans:
         raise MeshError("MESH_GAP_COVERAGE_UNKNOWN")
-    offset[abs(offset) <= eps] = 0.
+    spans.sort()
+    if any(end != start for (_, end), (start, _) in pairwise(spans)):
+        raise MeshError("MESH_GAP_COVERAGE_UNKNOWN")
+    # Subtract in rational arithmetic: distinct endpoints may round to the
+    # same float. Convert only the lengths, keeping every positive segment.
+    lengths = np.array([float(hi-lo) for lo, hi in spans])
+    return lengths, float(spans[0][0]+1-spans[-1][1])
+
+
+def measure_line(s, r, line, count):
+    """Measure an axis-aligned section in transverse coordinates."""
+    a, b = (line["s"], 0.), (line["s"], line["width"])
+    return _measure_vertices(np.stack((s, r), axis=-1), a, b, line["width"], count)
+
+
+def _measure_vertices(vertices, a, b, width, count):
+    """Vectorized crossings with exact fallback for a near-degenerate section."""
+    # Discard remote triangles before the exact fallback, using the actual
+    # stored section rather than reconstructing its endpoints from a frame.
+    inside = ((vertices.max(axis=1) >= np.minimum(a, b))
+              & (vertices.min(axis=1) <= np.maximum(a, b))).all(axis=1)
+    vertices = vertices[inside]
+    if not len(vertices) or not math.isclose(math.dist(a, b), width, rel_tol=1e-7):
+        raise MeshError("MESH_GAP_COVERAGE_UNKNOWN")
+    axis = np.subtract(b, a)
+    relative = vertices-a
+    offset = _cross(relative, axis)
+    scale = max(width, float(np.max(np.abs(relative))))
+    eps = 64*math.ulp(scale)
     positive = offset > 0
     i, j = np.nonzero(positive != np.roll(positive, -1, axis=1))
     k = (j+1)%3
     fraction = offset[i, j]/(offset[i, j]-offset[i, k])
-    hits = (r[i, j]+fraction*(r[i, k]-r[i, j])).reshape(-1, 2)
-    hits = np.clip(hits, 0., width)
+    positions = (relative @ axis)/float(axis @ axis)
+    hits = (positions[i, j]+fraction*(positions[i, k]-positions[i, j])).reshape(-1, 2)
     low, high = hits.min(axis=1), hits.max(axis=1)
-    order = np.argsort(low)
-    order = order[(high-low)[order] > eps]
-    low, high = low[order], high[order]
-    lengths = high-low
-    if not len(lengths) or not np.isfinite(lengths).all():
+    # The error band selects exact work only. Never discard a segment or
+    # snap a vertex based on it, including at the ends of the finite line.
+    band = eps/width
+    near = (np.any(abs(offset) <= eps*width) or np.any(high-low <= band)
+            or np.any(abs(high) <= band) or np.any(abs(low-1) <= band))
+    if near:
+        lengths, mismatch = _exact_segments(vertices, a, b)
+    else:
+        order = np.argsort(low)
+        order = order[(high[order] > 0) & (low[order] < 1)]
+        if not len(order):
+            raise MeshError("MESH_GAP_COVERAGE_UNKNOWN")
+        low, high = np.maximum(0., low[order]), np.minimum(1., high[order])
+        lengths = high-low
+        mismatch = float(low[0]+np.abs(low[1:]-high[:-1]).sum()+1-high[-1])
+    if not np.isfinite(lengths).all() or not mismatch <= 1e-7:
         raise MeshError("MESH_GAP_COVERAGE_UNKNOWN")
-    mismatch = float(low[0]+np.abs(low[1:]-high[:-1]).sum()+width-high[-1])/width
-    if mismatch > 1e-7:
-        raise MeshError("MESH_GAP_COVERAGE_UNKNOWN")
-    effective = 1/float(np.square(lengths/width).sum())
-    longest = float(lengths.max())
+    effective = 1/float(np.square(lengths).sum())
+    longest = float(lengths.max())*width
     return dict(K=len(lengths), K_eff=effective, max_segment=longest,
                 coverage_error=mismatch, passed=len(lengths) >= count and effective >= count
                 and longest <= 1.5*width/count)
@@ -117,9 +165,13 @@ def diagnose(mesh, gaps, count):
             starts, stops = np.argsort(low), np.argsort(high)
             active, begin, end = set(), 0, 0
             lines = []
+            # Include the rounding displacement of the frozen endpoints
+            # in the sweep margin. Keep a single margin for monotone events.
+            drift = max(abs(float(np.dot(np.subtract(line[key], gap["origin"]), gap["tangent"]))-line["s"])
+                        for line in gap["lines"] for key in ("a", "b"))
+            tol = drift+64*math.ulp(max(gap["length"], float(np.max(np.abs(coords)))))
             for line in gap["lines"]:
                 x = line["s"]
-                tol = 64*math.ulp(gap["length"])
                 while begin < len(starts) and low[starts[begin]] <= x+tol:
                     active.add(starts[begin])
                     begin += 1
@@ -127,7 +179,7 @@ def diagnose(mesh, gaps, count):
                     active.discard(stops[end])
                     end += 1
                 ids = list(active)
-                lines.append(measure_line(s[ids], r[ids]-gap["slope"]*x, line, count))
+                lines.append(_measure_vertices(xy[ids], line["a"], line["b"], line["width"], count))
             failed = [i for i, row in enumerate(lines) if not row["passed"]]
             shape = local["minimum"] >= .1 and local["p05"] >= .45
             results[index] = dict(lines=lines, failed=failed, local=local, core=_stats(core, q, centers),

@@ -8,7 +8,7 @@ from itertools import combinations, islice, pairwise
 
 import numpy as np
 
-from .gap_precision import target
+from .gap_precision import executable_bounds, qualify, target
 from .intent_compiler import MeshError
 
 MAX_CELLS = 200_000
@@ -104,7 +104,10 @@ def _visible(first, second, sides, tolerance):
     checks. One interior point therefore classifies its entire projection.
     """
     cosine = dot(first.tangent, second.tangent)
-    if abs(cosine) < math.cos(math.radians(15))-1e-14 or dot(first.inward, second.inward) >= 0:
+    # Only cull clearly ineligible pairs. Neither this band nor the length
+    # band below grants eligibility. Both decisions use source numbers.
+    angle_error = tolerance/min(first.length, second.length)
+    if abs(cosine) < math.cos(math.radians(15))-angle_error or dot(first.inward, second.inward) >= 0:
         return
     t = unit(shift(first.tangent, second.tangent, 1 if cosine > 0 else -1))
     n = left(t)
@@ -137,18 +140,19 @@ def _visible(first, second, sides, tolerance):
         height = (v+z)/2 if w == u else v + (z-v)*((s-u)/(w-u))
         if slope*s < height < intercept-slope*s:
             shadows.append((a, b))
+    error = _width_error(first, second)
     start = lo
     for end, after in sorted(shadows) + [(hi, hi)]:
         length = end-start
         if length > tolerance:
             widths = [intercept-2*slope*s for s in (start, end)]
-            if length+tolerance >= 2*max(widths):
+            if length+4*error >= 2*max(widths):
                 if min(widths) <= tolerance:
                     raise MeshError("MESH_GAP_UNKNOWN")
                 a = shift(shift(first.a, t, start), n, slope*start)
                 yield dict(zone=first.zone, projection=(start, end), sides=[asdict(first), asdict(second)],
                            origin=a, tangent=t, normal=n, slope=slope, width=widths[0],
-                           width_error_m=_width_error(first, second),
+                           width_error_m=error,
                            length=length, g_min=min(widths), g_max=max(widths),
                            narrow_s=0. if widths[0] <= widths[1] else length,
                            area=length*sum(widths)/2, occluded=bool(shadows),
@@ -163,7 +167,7 @@ def section(gap, s):
     return dict(s=s, a=a, b=shift(a, gap["normal"], width), width=width)
 
 
-def _freeze(gap, count, maximum, minimum, remaining, source):
+def _freeze(gap, count, maximum, minimum, remaining, source, qualified):
     length = gap["length"]
     ratio = length/gap["g_min"]
     if ratio > MAX_LINES:
@@ -173,7 +177,7 @@ def _freeze(gap, count, maximum, minimum, remaining, source):
     padding = max(1, math.ceil(2*(.05*length-inset)/gap["g_min"]))
     if intervals+1+2*padding > remaining:
         raise MeshError("MESH_GAP_LINE_BUDGET")
-    goal = target(source, gap, count, minimum, maximum)
+    goal = target(source, gap, count, minimum, maximum, qualified)
     if not minimum <= goal <= maximum:
         raise MeshError("MESH_GAP_UNKNOWN")
     stations = [length*(.05 + .9*i/intervals) for i in range(intervals+1)]
@@ -285,23 +289,28 @@ def budget(loops, fields, background, estimate, limit):
 
 
 def plan_gaps(loops, areas, parents, minimum, maximum, count, report, source):
-    tolerance = 64*math.ulp(max(abs(c) for loop in loops for p in loop.points for c in p))
     sides = list(_sides(loops, areas, parents))
-    if any(edge.length <= tolerance for edge in sides):
+    errors = [64*math.ulp(max(abs(c) for point in (s.a, s.b) for c in point)) for s in sides]
+    if any(edge.length <= error for edge, error in zip(sides, errors)):
         raise MeshError("MESH_GAP_UNKNOWN")
     gaps = []
     report.update(channels=gaps, scope="visible opposing straight sides <=15 deg, L >= 2*g_max",
                   outside_scope="UNKNOWN", field_rule="Min, linear growth 1:3 in channel coordinates")
     remaining = MAX_LINES
-    for first, second in combinations(sides, 2):
+    minimum, maximum = executable_bounds(source, minimum, maximum)
+    report["executable_bounds"] = dict(minimum=minimum, maximum=maximum)
+    for (first, e1), (second, e2) in combinations(zip(sides, errors), 2):
         if (first.zone != second.zone or first.a in (second.a, second.b)
                 or first.b in (second.a, second.b)):
             continue
-        for gap in _visible(first, second, sides, tolerance):
+        for gap in _visible(first, second, sides, max(e1, e2)):
+            qualified = qualify(source, gap)
+            if qualified is None:
+                continue
             if len(gaps) >= MAX_GAPS:
                 raise MeshError("MESH_GAP_CHANNEL_BUDGET")
             gaps.append(gap)
-            _freeze(gap, count, maximum, minimum, remaining, source)
+            _freeze(gap, count, maximum, minimum, remaining, source, qualified)
             remaining -= len(gap["lines"])
     if not gaps:
         raise MeshError("NO_APPLICABLE_GAP")
@@ -320,7 +329,7 @@ def plan_gaps(loops, areas, parents, minimum, maximum, count, report, source):
     if not math.isfinite(uniform) or uniform <= 0 or not math.isfinite(coarse):
         raise MeshError("MESH_GAP_UNKNOWN")
     saving = 1-local/uniform
-    if not fields:
+    if all(g["size_comparison"]["maximum"]["relation"] != "below" for g in gaps):
         strategy, reason = "background", "all channels resolved by background"
     elif saving >= .2:
         strategy, reason = "local", "background insufficient, estimated saving >= 20%"
@@ -336,7 +345,7 @@ def repair_fields(report, background):
     """Cover contiguous failure runs out to the neighboring half stations."""
     additions = []
     count = report["cells_per_gap"]
-    minimum = report["min_size_m"]
+    minimum = report["executable_bounds"]["minimum"]
     for index, (gap, result) in enumerate(zip(report["channels"], report["attempts"][0]["channels"])):
         if result["passed"]:
             continue

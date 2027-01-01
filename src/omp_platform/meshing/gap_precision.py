@@ -217,10 +217,21 @@ class _Channel:
             _unknown()
         return 2*(a*a/self.a+c*c/self.b), 4*a*c
 
-    def comparator(self, gap):
+    def qualify(self, gap):
+        # d^2 / (ab) >= cos^2(15 degrees) = (2 + sqrt(3))/4.
+        if _radical(-self.root, 4*self.d**2-2*self.root, 3) < 0:
+            return None
         events = self.events(gap)
         start, end = map(self.coefficients, events)
         index = int(_radical(*_sub(start, end), self.root) > 0)
+        # L is the projection of the original event separation onto the
+        # bisector. L^2 and both g^2 share the positive denominator sqrt(ab)+d.
+        delta = _sub(self.point(events[1]), self.point(events[0]))
+        p, q = _dot(delta, self.u), _dot(delta, self.v)
+        lx, ly = (p*p/self.a+q*q/self.b)/2, p*q
+        wide_x, wide_y = (end, start)[index]
+        if _radical(lx-4*wide_x, ly-4*wide_y, self.root) < 0:
+            return None
         gap["events"] = [dict(ring=i, vertex=j) for i, j in events]
         gap["narrow_event"] = index
         x, y = (start, end)[index]
@@ -229,7 +240,26 @@ class _Channel:
             square = boundary*boundary
             return _radical(x-square, y-square*self.d, self.root)
 
-        return compare
+        return compare, self.deviation
+
+
+def qualify(source, gap):
+    if gap["width_error_m"] > 1e-7*gap["g_min"]:
+        _unknown()
+    return _Channel(source, gap).qualify(gap)
+
+
+def executable_bounds(source, minimum, maximum):
+    """Round inward only for a genuine interval, preserving single-size requests."""
+    if source.minimum != source.maximum:
+        minimum, maximum = float(minimum), float(maximum)
+        if Fraction(minimum) < source.minimum:
+            minimum = math.nextafter(minimum, math.inf)
+        if Fraction(maximum) > source.maximum:
+            maximum = math.nextafter(maximum, -math.inf)
+        if not source.minimum <= Fraction(minimum) <= Fraction(maximum) <= source.maximum:
+            _unknown()
+    return minimum, maximum
 
 
 def _representable(compare, count, minimum, maximum):
@@ -259,15 +289,11 @@ def _representable(compare, count, minimum, maximum):
     return right if sign > 0 or (not sign and hi%2 == 0) else left
 
 
-def target(source, gap, count, minimum, maximum):
-    if gap["width_error_m"] > 1e-7*gap["g_min"]:
-        _unknown()
-    channel = _Channel(source, gap)
-    compare = channel.comparator(gap)
+def target(source, gap, count, minimum, maximum, qualified):
+    compare, error = qualified
 
     def decision(size):
         boundary = count*size
-        error = channel.deviation
         if error and compare(max(0, boundary-error)) != compare(boundary+error):
             _unknown()
         return dict(relation={-1: "below", 0: "equal", 1: "above"}[compare(boundary)],
@@ -280,8 +306,11 @@ def target(source, gap, count, minimum, maximum):
         raise MeshError("MESH_GAP_SIZE_CONFLICT")
     if high["relation"] != "below":
         return maximum
-    if minimum == maximum:
-        _unknown()
     if low["relation"] == "equal":
         return minimum
-    return _representable(compare, count, minimum, maximum)
+    # A background value rounded down into the interval is itself a
+    # refinement. Do not force another ULP down when it is already legal.
+    upper = float(source.maximum)
+    if minimum >= upper:
+        _unknown()
+    return min(maximum, _representable(compare, count, minimum, upper))

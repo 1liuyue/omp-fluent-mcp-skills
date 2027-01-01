@@ -173,6 +173,27 @@ class DiscreteEvidence(unittest.TestCase):
         with self.assertRaises(MeshError):
             measure_line(abs(s), r, line, 1)
 
+    def test_short_positive_segments_and_near_vertex(self):
+        import numpy as np
+        from omp_platform.meshing.gap_quality import measure_line
+
+        # A vertical section crosses two triangles meeting at a diagonal.
+        # The first segment is shorter than the old floating point filter.
+        line = dict(s=0., width=1.)
+        r = np.array([[0., 0., 1.], [0., 1., 1.]])
+        for delta in (0., 2**-50, 2**-80):
+            s = np.array([[-delta, 1., 1.], [-delta, 1., -delta]])
+            row = measure_line(s, r, line, 2)
+            self.assertEqual(row["K"], 2 if delta else 1)
+            self.assertFalse(row["passed"])
+        tiny = 2**-50
+        s = np.array([[-1., 1., 0.], [0., 1., 0.], [0., 1., 0.]])
+        r = np.array([[0., 0., tiny], [tiny, 0., .5], [.5, 0., 1.]])
+        row = measure_line(s, r, line, 2)
+        self.assertEqual(row["K"], 3)
+        self.assertEqual(row["coverage_error"], 0.)
+        self.assertAlmostEqual(row["max_segment"], .5)
+        self.assertTrue(row["passed"])
 
     def test_actual_count_and_second_candidate_regression(self):
         from unittest.mock import patch
@@ -294,8 +315,10 @@ class SizeBoundaries(unittest.TestCase):
                     self.assertEqual(rc, 0, capture.getvalue())
                     data = json.loads((out / "mesh.json").read_bytes())
                     report = data["gap_diagnostics"]
-                    expected = math.nextafter(.01, 0) if angle else .01
-                    self.assertEqual(report["strategy"], "background" if expected == maximum else "uniform")
+                    # Decimal .01 rounds above the upper bound, so the
+                    # largest legal background is the previous binary64.
+                    expected = math.nextafter(.01, 0) if maximum == .01 else .01
+                    self.assertEqual(report["strategy"], "background" if maximum == .01 and not angle else "uniform")
                     self.assertEqual(report["channels"][0]["target"], expected)
                     self.assertEqual(report["attempts"][-1]["background"], expected)
                     self.assertAlmostEqual(data["measures"]["duct"], .285*.06)
@@ -448,3 +471,116 @@ class ExactGapInputs(unittest.TestCase):
         self.cli(text.replace('"cells_per_gap": 6', '"cells_per_gap": 6, "cells_per_gap": 7'), "duplicate_key")
         with self.assertRaises(MeshError):
             build(box("duct", False, 0., 4., 1.))
+
+    def test_exact_aspect_and_unrelated_translation(self):
+        for x in (0., 4096.):
+            for offset in (-2**-35, 0., 2**-35):
+                for rotate in (False, True):
+                    points = [(x, 0.), (x+2+offset, 0.), (x+2+offset, 1.), (x, 1.)]
+                    if rotate:
+                        points = [(-b, a) for a, b in points]
+                    duct = polygon("duct", points)
+                    with self.subTest(x=x, rotation=rotate, offset=offset):
+                        if offset < 0:
+                            for lower in (.125, .3125):
+                                self.cli(self.doc(duct, count=4, low=lower, high=.5), "NO_APPLICABLE_GAP")
+                                with self.assertRaises(MeshError) as exc:
+                                    build(duct, n=4, h=.5, lower=lower)
+                                self.assertEqual(exc.exception.code, "NO_APPLICABLE_GAP")
+                        else:
+                            self.cli(self.doc(duct, count=4, low=.3125, high=.5), "MESH_GAP_SIZE_CONFLICT")
+                            mesh = build(duct, n=4, h=.5, lower=.125)
+                            self.assertEqual(mesh.gap_diagnostics["strategy"], "uniform")
+        # Oblique 3:4:5 rotation with all coordinates exactly dyadic.
+        for delta in (-2**-35, 0., 2**-35):
+            u, v = 3*(2+delta), 4*(2+delta)
+            duct = polygon("duct", [(0., 0.), (u, v), (u-4, v+3), (-4., 3.)])
+            if delta < 0:
+                with self.assertRaises(MeshError) as exc:
+                    build(duct, n=4, h=2.5, lower=.625)
+                self.assertEqual(exc.exception.code, "NO_APPLICABLE_GAP")
+            else:
+                self.assertEqual(build(duct, n=4, h=2.5, lower=.625).gap_diagnostics["strategy"], "uniform")
+        remote = box("other", 4096., 0., 1., 1.)
+        short = box("duct", 0., 0., 2-2**-35, 1.)
+        self.cli(self.doc(short, remote, count=4, low=.125, high=.5), "NO_APPLICABLE_GAP")
+
+    def test_visible_events_control_aspect(self):
+        # g(x)=.04+.1*x. A shadow ending at .4 leaves exactly twice g_max.
+        outer = polygon("duct", [(0., -.02), (.6, -.05), (.6, .05), (0., .02)])
+        for end in (.4, .4000000000000001, .3999999999999999):
+            bar = polygon("bar", [(.36, 0.), (.38, .015), (end, 0.), (.38, -.015)])
+            report = self.cli(self.doc(outer, bar, count=4))
+            self.assertEqual(len(report["channels"]), 1 if end > .4 else 2)
+
+    def test_angle_on_either_side_of_fifteen_degrees(self):
+        # .3 + 5*tan(7.5 degrees) lies strictly between these two literals.
+        for y in (.958262487936978, .958262487936980):
+            ring = polygon("duct", [(0., -.3), (5., -y), (5., y), (0., .3)])
+            if y < .958262487936979:
+                self.assertEqual(self.cli(self.doc(ring, count=4, high=.5))["strategy"], "uniform")
+            else:
+                self.cli(self.doc(ring, count=4, high=.5), "NO_APPLICABLE_GAP")
+
+    def test_stored_endpoints_and_nodes(self):
+        points = [(132., 276.), (-48., 36.), (0., 0.), (180., 240.)]
+        doc = self.doc(polygon("duct", points), unit="mm")
+        with TemporaryDirectory() as tmp:
+            cfg = Path(tmp) / "request.json"
+            cfg.write_text(doc, encoding="utf-8")
+            with redirect_stdout(io.StringIO()):
+                self.assertEqual(main(["mesh", str(cfg), "--out", tmp]), 0)
+            mesh = json.loads((cfg.parent / "mesh.json").read_bytes())
+        report = mesh["gap_diagnostics"]
+        gap, = report["channels"]
+        result, = report["attempts"][-1]["channels"]
+        for line, row in zip(gap["lines"], result["lines"], strict=True):
+            # Independent half-plane intersection on the serialized binary64s.
+            a, b = (tuple(map(Fraction, line[k])) for k in ("a", "b"))
+            spans = set()
+            for cell in mesh["cells"]["duct"]:
+                vertices = [tuple(map(Fraction, mesh["nodes"][str(i)])) for i in cell]
+                lo, hi = 0, 1
+                for p, q in zip(vertices, vertices[1:]+vertices[:1]):
+                    def orient(z):
+                        return (q[0]-p[0])*(z[1]-p[1])-(q[1]-p[1])*(z[0]-p[0])
+                    x, y = orient(a), orient(b)
+                    if max(x, y) < 0:
+                        hi = 0
+                        break
+                    if x < 0:
+                        lo = max(lo, x/(x-y))
+                    if y < 0:
+                        hi = min(hi, x/(x-y))
+                if hi > lo:
+                    spans.add((lo, hi))
+            self.assertEqual(row["K"], len(spans))
+            self.assertAlmostEqual(row["K_eff"], 1/sum(float(h-l)**2 for l, h in spans))
+
+    def test_executable_size_interval(self):
+        from decimal import Decimal
+
+        doc = self.doc(box("duct", 0., 0., .625, .125), count=4, high=.03125)
+        h = .015625
+        for lo, hi, only in (
+            ("0.0156250000000000001", "0.0156250000000000002", None),
+            ("0.0156249999999999995", "0.0156249999999999998", None),
+            ("0.0156250000000000001", "0.0156250000000000033", None),
+            ("0.0156249999999999999", "0.0156250000000000001", h),
+            ("0.0156250000000000001", "0.0156250000000000035", math.nextafter(h, math.inf)),
+            ("0.0156249999999999982", "0.0156249999999999998", math.nextafter(h, 0.)),
+            # Identical exact bounds preserve the original single-bound rule.
+            ("0.0156250000000000001", "0.0156250000000000001", h),
+        ):
+            text = doc.replace("0.01,", lo+",").replace("0.03125,", hi+",")
+            with self.subTest(lo=lo, hi=hi):
+                if only is None:
+                    self.cli(text, "MESH_GAP_UNKNOWN")
+                    continue
+                report = self.cli(text)
+                self.assertEqual(report["strategy"], "background")
+                self.assertEqual(report["attempts"][0]["background"], only)
+                self.assertEqual(report["channels"][0]["target"], only)
+                if lo != hi:
+                    self.assertLessEqual(Decimal(lo), Decimal(only))
+                    self.assertLessEqual(Decimal(only), Decimal(hi))
