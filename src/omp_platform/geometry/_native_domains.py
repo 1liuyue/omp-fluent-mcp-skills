@@ -387,7 +387,7 @@ def describe(solid, index, point):
     return result
 
 
-def analyze(shape, point):
+def analyze(shape, point, export=None):
     report, parts, regions, bodies, exposed = extract_domains(shape)
     sources = [describe(s, i, point) for i, s in enumerate(parts, 1)]
     bounded = []
@@ -438,4 +438,7 @@ def analyze(shape, point):
             entry["covered_m2"] = area * 1e-6
         require(not caps, "missing_opening")
     report.update(sources=sources, regions=bounded)
+    if export is not None:
+        index, = [i for i, row in enumerate(bounded) if row["selection"]["inside"]]
+        report["export"] = export(regions[index], bounded[index], point)
     return report

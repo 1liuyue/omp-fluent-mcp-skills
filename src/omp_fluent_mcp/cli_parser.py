@@ -79,6 +79,19 @@ def build_parser() -> argparse.ArgumentParser:
                        help='Display interpolated or original face values in study outlet maps')
     study.add_argument('--compare-control', type=Path, help='Paired section control or matched model study')
 
+    draft = sub.add_parser("domain-draft", help="Export a selected fluid region for human sign-off")
+    draft.add_argument("step", type=Path)
+    draft.add_argument("--project", type=Path, required=True)
+    draft.add_argument("--selection", type=Path, required=True)
+    draft.add_argument("--config-path", type=Path)
+    pre = sub.add_parser("domain-mesh-precheck", help="Generate or verify an offline tetrahedral mesh")
+    pre.add_argument("project", type=Path)
+    mode = pre.add_mutually_exclusive_group(required=True)
+    mode.add_argument("--geometry", type=Path)
+    mode.add_argument("--verify", type=Path)
+    pre.add_argument("--recipe", type=Path)
+    pre.add_argument("--config-path", type=Path)
+
     features = sub.add_parser('geometry-features', help='Inspect a STEP/STP or ASCII IGES/IGS domain with FreeCAD.')
     features.add_argument('step', type=Path)
     features.add_argument('--domain-candidates', action='store_true',

@@ -220,7 +220,11 @@ def main():
 
         native = runpy.run_path(str(Path(__file__).with_name("_native_domains.py")))
         try:
-            result = native["analyze"](shape, json.loads(os.environ["OMP_DOMAIN_POINT"]))
+            export = None
+            if os.environ.get("OMP_SELECTED_STEP"):
+                export = runpy.run_path(str(Path(__file__).with_name("_native_export.py")),
+                                        init_globals=native)["export_selected"]
+            result = native["analyze"](shape, json.loads(os.environ["OMP_DOMAIN_POINT"]), export)
             with open(os.environ["OMP_STEP_INPUT"], "rb") as stream:
                 result["sha256"] = hashlib.file_digest(stream, "sha256").hexdigest()
             result.update(source=original, native_unit="mm")

@@ -184,6 +184,22 @@ def dispatch_extended_command(args: Any, emit_json: Callable[..., None]) -> int 
         emit_json(result)
         return 0 if result["status"] in ("ok", "preview", "committed", "advisory", "compared") else 2
 
+    if cmd in ("domain-draft", "domain-mesh-precheck"):
+        try:
+            cfg = load_config(args.config_path)
+            if cmd == "domain-draft":
+                from omp_platform.geometry.domain_draft import draft
+                result = draft(args.project, args.step, args.selection, cfg.freecad_exe or shutil.which("freecadcmd"))
+            else:
+                from omp_platform.meshing.domain_precheck import precheck
+                result = precheck(args.project, args.geometry, args.recipe, args.verify, cfg.gmsh_python)
+        except (OSError, ValueError, TypeError, KeyError, IndexError, AttributeError, ArithmeticError,
+                RuntimeError, ImportError) as exc:
+            emit_json(dict(status="blocked", reason=str(exc), mesh_qualified=False, solver_ready=False))
+            return 2
+        emit_json(result)
+        return 0 if result["status"] in ("draft_created", "precheck_passed") else 2
+
     if cmd in ("geometry-features", "mesh-feedback"):
         from omp_platform.geometry.features import inspect_fluid
         if cmd == "geometry-features" and (args.domain_candidates or args.candidate_point_m is not None):
