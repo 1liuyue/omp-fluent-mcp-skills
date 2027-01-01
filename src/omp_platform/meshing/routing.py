@@ -58,6 +58,13 @@ def with_step_recipe(spec, recipe):
     return dict(spec, mesh_intent=dict(spec["mesh_intent"], recipe=recipe, backend=backend))
 
 
+def validate_local_sizes(recipe):
+    """Each ball must refine the background without crossing the minimum size."""
+    for ball in recipe["refinements"]:
+        if not recipe["min_size_m"] <= ball["size_m"] < recipe["max_size_m"]:
+            raise ValueError("local_size_outside_recipe")
+
+
 def step_compatibility(cad, spec, additions):
     """Check geometric and sizing compatibility independently of runtime availability."""
     cfg = spec["mesh_intent"]["recipe"]
@@ -66,8 +73,7 @@ def step_compatibility(cad, spec, additions):
     kinds = {key:value["kind"] for key,value in spec["boundaries"].items()}
     balls = cfg.get("refinements", []) + additions
     recipe = MeshRecipe.model_validate(dict(cfg, refinements=balls)).model_dump(exclude_none=True)
-    if any(not cfg["min_size_m"] <= b["size_m"] < cfg["max_size_m"] for b in balls):
-        raise ValueError("local_size_outside_recipe")
+    validate_local_sizes(recipe)
     issues = _constraints(cad, recipe, kinds, source=spec["source"])
     return recipe, issues, kinds
 

@@ -396,13 +396,18 @@ def _write_volume(model, params, path, physical, elements):
 def generate_volume(params, path: Path):
     from omp_platform.geometry.step_audit import audit_step_file
     from omp_platform.meshing.annulus import cap_exclusions
+    from omp_platform.meshing.routing import GMSH, validate_local_sizes
     from omp_platform.store import sha256_file
 
+    recipe = params['recipe']
+    if recipe.get('method') != GMSH:
+        raise ValueError('gmsh_recipe_method_mismatch')
+    validate_local_sizes(recipe)
     source = Path(params['source_path'])
     audit = audit_step_file(source)
     if audit['reason'] != 'ok' or audit['sha256'] != params['sha256']:
         raise ValueError('mesh_source_changed')
-    issues = cap_exclusions(params['cad'], params['recipe'], params['kinds'],
+    issues = cap_exclusions(params['cad'], recipe, params['kinds'],
                             dict(sha256=audit['sha256'], coord_unit=audit['length_unit']))
     if issues:
         raise ValueError(issues[0])

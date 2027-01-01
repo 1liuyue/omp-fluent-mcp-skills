@@ -111,6 +111,44 @@ finally:
 
 @unittest.skipUnless(find_spec('gmsh'), 'requires optional Gmsh OCC')
 class AnnularVolume(unittest.TestCase):
+    def test_forced_method_and_each_local_size(self):
+        with TemporaryDirectory() as root:
+            path = Path(root)
+            source = path/'channel.step'
+            _step(source, [(0, 7)])
+            digest = sha256(source.read_bytes()).hexdigest()
+            cad, spec = _cad(digest), _spec(digest)
+            cfg = spec['mesh_intent']['recipe']
+            largest = dict(BALL, size_m=cfg['max_size_m'])
+            below = dict(BALL, size_m=math.nextafter(cfg['min_size_m'], 0.))
+            for name, method, balls in [
+                ('wrong_method', FLUENT, []),
+                ('equal_max', GMSH, [largest]),
+                ('below_min', GMSH, [below]),
+                ('invalid_second', GMSH, [BALL, largest]),
+            ]:
+                with self.subTest(name=name):
+                    if balls:
+                        with self.assertRaisesRegex(ValueError, 'local_size_outside_recipe'):
+                            _select(cad, spec, balls, gmsh_installed=True)
+                    job = _job(source, cad, [])
+                    job['recipe'].update(method=method, refinements=balls)
+                    out = path/f'{name}.msh'
+                    with self.assertRaises(ValueError):
+                        generate_volume(job, out)
+                    self.assertFalse(out.exists())
+                    self.assertFalse(out.with_suffix('.msh2').exists())
+
+            minimum = dict(BALL, size_m=cfg['min_size_m'])
+            route = _select(cad, spec, [minimum], gmsh_installed=True)
+            self.assertEqual(route['recommended'], GMSH)
+            self.assertEqual(route['recipe']['refinements'], [minimum])
+            out = path/'minimum.msh'
+            generate_volume(_job(source, cad, [minimum]), out)
+            for mesh in read_pair(out):
+                self.assertGreater(measure(mesh)['ball']['count'], 0)
+            self.assertEqual(sha256(source.read_bytes()).hexdigest(), digest)
+
     def test_forced_gmsh_rechecks_actual_step_and_publishes_nothing_on_failure(self):
         with TemporaryDirectory() as root:
             path = Path(root)
