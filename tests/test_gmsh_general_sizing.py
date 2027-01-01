@@ -319,11 +319,17 @@ gmsh.finalize()
 
 class MeshPublication(unittest.TestCase):
     def cases(self):
-        for local in ([], [ball()]):
+        for local in ([], [ball()], None):
             with TemporaryDirectory() as tmp:
                 root = Path(tmp)
                 self.cfg = root / "spec.json"
-                self.cfg.write_text(json.dumps(request(*local)), encoding="utf-8")
+                if local is None:
+                    duct = replace(square(), points=tuple((x, y/4) for x, y in square().points))
+                    doc = request(loops=[duct])
+                    doc["mesh_intent"]["sizing"]["cells_per_gap"] = 4
+                else:
+                    doc = request(*local)
+                self.cfg.write_text(json.dumps(doc), encoding="utf-8")
                 self.out = root / "output"
                 self.out.mkdir()
                 self.path = self.out / "mesh.json"

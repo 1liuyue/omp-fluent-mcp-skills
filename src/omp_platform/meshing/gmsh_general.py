@@ -17,6 +17,7 @@ from itertools import combinations, pairwise
 import numpy as np
 
 from ..ir.mesh_intent import LocalSizing, Sphere
+from ..verdicts import Verdict
 from .intent_compiler import MeshError
 
 _LOCK = threading.Lock()
@@ -47,6 +48,11 @@ class GeneralMesh:
     @property
     def measure(self):
         return math.fsum(self.measures.values())
+
+
+@dataclass(frozen=True)
+class _GapMesh(GeneralMesh):
+    gap_diagnostics: dict
 
 
 def _orient(a, b, p):
@@ -351,10 +357,15 @@ def _check_coverage(mesh, controls):
 
 
 def generate_mesh(*, dimension: int, size_m: float, loops=(), shells=(), step_path=None,
-                  region="domain", min_size_m=None, local=()) -> GeneralMesh:
+                  region="domain", min_size_m=None, local=(), cells_per_gap=None) -> GeneralMesh:
     """Generate and independently check linear triangles or tetrahedra."""
-    import gmsh
+    return _generate_mesh(dimension=dimension, size_m=size_m, loops=loops, shells=shells,
+                          step_path=step_path, region=region, min_size_m=min_size_m,
+                          local=local, cells_per_gap=cells_per_gap)
 
+
+def _generate_mesh(*, dimension, size_m, loops, shells, step_path, region, min_size_m,
+                   local, cells_per_gap, request_text=None):
     if (
         type(dimension) is not int
         or dimension not in (2, 3)
@@ -366,7 +377,25 @@ def generate_mesh(*, dimension: int, size_m: float, loops=(), shells=(), step_pa
         raise MeshError("MESH_INVALID_SIZE")
     if min_size_m is not None and (type(min_size_m) not in (float, int) or not 0 < min_size_m <= size_m):
         raise MeshError("MESH_INVALID_SIZE")
+    if cells_per_gap is not None:
+        if (dimension != 2 or step_path is not None or not isinstance(local, (tuple, list)) or local):
+            raise MeshError("unsupported_general_mesh_controls")
+        if type(cells_per_gap) is not int or cells_per_gap <= 0 or min_size_m is None:
+            raise MeshError("MESH_INVALID_GAP_SIZING")
+        try:
+            if not math.isfinite(3.*size_m):
+                raise MeshError("MESH_INVALID_SIZE")
+            return _generate_gaps(loops, min_size_m, size_m, cells_per_gap, request_text)
+        except ArithmeticError as exc:
+            raise MeshError("MESH_GAP_BUDGET") from exc
     controls = _spheres(local, min_size_m, size_m)
+    return _generate(dimension, loops, shells, step_path, region, min_size_m, size_m, controls)
+
+
+def _generate(dimension, loops, shells, step_path, region, min_size_m, size_m, controls,
+              fields=(), limit=None):
+    import gmsh
+
     with _LOCK:
         if gmsh.isInitialized():
             raise MeshError("MESH_SESSION_BUSY")
@@ -398,10 +427,67 @@ def generate_mesh(*, dimension: int, size_m: float, loops=(), shells=(), step_pa
             model.mesh.setSize(model.getEntities(0), size_m)
             if controls:
                 _background(gmsh, controls, size_m)
+            if fields:
+                from .planar_gaps import field_size
+
+                gmsh.option.setNumber("Mesh.MeshSizeExtendFromBoundary", 0)
+                model.mesh.setSizeCallback(lambda dim, tag, x, y, z, lc: field_size(x, y, size_m, fields))
             model.mesh.generate(dimension)
+            if limit is not None and len(model.mesh.getElementsByType(2)[0]) > limit:
+                raise MeshError("MESH_GAP_CELL_BUDGET")
             mesh = _audit(model, dimension, zones, names, expected, loops)
             if controls:
                 _check_coverage(mesh, controls)
             return mesh
         finally:
             gmsh.finalize()
+
+
+def _generate_gaps(loops, minimum, maximum, count, request_text):
+    from .gap_precision import numbers
+    from .gap_quality import diagnose
+    from .intent_compiler import mesh_digest
+    from .planar_gaps import MAX_CELLS, MAX_EDGES, budget, estimate_cells, plan_gaps, repair_fields
+
+    if (len(loops) > MAX_EDGES or count > MAX_CELLS
+            or sum(max(0, len(r.points)-1) for r in loops) > MAX_EDGES):
+        raise MeshError("MESH_GAP_BUDGET")
+    source = numbers(loops, minimum, maximum, request_text)
+    areas, parents = _rings(loops)
+    owners = [r.zone for r, p in zip(loops, parents) if len(p)%2 == 0]
+    if len(set(owners)) != len(owners):
+        raise MeshError("MESH_REGION_DRIFT")
+    report = dict(geometry_digest=mesh_digest(loops), units="m", cells_per_gap=count,
+                  number_source=source.provenance,
+                  min_size_m=minimum, max_size_m=maximum, attempts=[], retries=0,
+                  mesh_qualified=False, physical_verdict=Verdict.UNKNOWN, mechanical_status="UNKNOWN")
+    try:
+        h, fields, estimate = plan_gaps(loops, areas, parents, minimum, maximum, count, report, source)
+        remaining = 350_000
+        for retry in range(2):
+            limit = min(MAX_CELLS, remaining)
+            boundary = budget(loops, fields, h, estimate, limit)
+            report["retries"] = retry
+            mesh = _generate(2, loops, (), None, None, minimum, h, (), fields, limit)
+            actual = sum(map(len, mesh.cells.values()))
+            remaining -= actual
+            digest = mesh_digest(dict(vars(mesh), nodes={str(k): v for k, v in mesh.nodes.items()}))
+            attempt = dict(background=h, fields=fields, estimate=estimate, boundary_bound=boundary,
+                           cells=actual, relative_error=(estimate-actual)/actual, digest=digest)
+            report["attempts"].append(attempt)
+            results = diagnose(mesh, report["channels"], count)
+            attempt.update(channels=results, passed=all(r["passed"] for r in results))
+            if attempt["passed"]:
+                report.update(mechanical_status=Verdict.PASS, selection="repaired" if retry else "direct")
+                report["execution_digest"] = mesh_digest(report)
+                return _GapMesh(**vars(mesh), gap_diagnostics=report)
+            if retry:
+                raise MeshError("MESH_GAP_UNRESOLVED")
+            report["adjustments"] = repair_fields(report, h)
+            fields = fields + report["adjustments"]
+            _, estimate = estimate_cells(loops, fields, h, 96)
+    except MeshError as exc:
+        report["stop_reason"] = exc.code
+        report["execution_digest"] = mesh_digest(report)
+        exc.gap_diagnostics = report
+        raise

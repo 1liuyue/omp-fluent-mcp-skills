@@ -1,0 +1,450 @@
+"""Public planar gap requests and geometric witnesses on generated triangles."""
+
+import io
+import json
+import math
+import unittest
+from contextlib import redirect_stdout
+from fractions import Fraction
+from pathlib import Path
+from tempfile import TemporaryDirectory
+
+from omp_fluent_mcp.cli import main
+from omp_platform.meshing import Loop, MeshError, generate_mesh
+from tests.test_gmsh_general_sizing import request
+
+
+def polygon(zone, points):
+    return Loop(zone, tuple(points + points[:1]), tuple(f"{zone}_{i}" for i in range(len(points))))
+
+
+def box(zone, x, y, w, h):
+    return polygon(zone, [(x, y), (x+w, y), (x+w, y+h), (x, y+h)])
+
+
+def build(*loops, n=6, h=0.6, lower=0.01):
+    return generate_mesh(dimension=2, size_m=h, min_size_m=lower, loops=loops, cells_per_gap=n)
+
+
+class PlanarGaps(unittest.TestCase):
+    def test_cli_channel(self):
+        with TemporaryDirectory() as folder:
+            path = Path(folder) / "request.json"
+            doc = request(loops=[box("channel", 0, 0, 7, 1)])
+            doc["mesh_intent"]["sizing"].update(max_size_m=0.6, cells_per_gap=6)
+            path.write_text(json.dumps(doc), encoding="utf-8")
+            with redirect_stdout(io.StringIO()) as capture:
+                rc = main(["mesh", str(path), "--out", folder])
+            self.assertEqual(rc, 0, capture.getvalue())
+            data = json.loads((path.parent / "mesh.json").read_bytes())
+            report = data["gap_diagnostics"]
+            self.assertEqual(report["strategy"], "uniform")
+            self.assertFalse(report["mesh_qualified"])
+            self.assertEqual(report["physical_verdict"], "UNKNOWN")
+            self.assertGreater(len(data["cells"]["channel"]), 500)
+            self.assertAlmostEqual(data["measures"]["channel"], 7)
+
+    def test_background(self):
+        ring = box("long", 0, 0, 5, 1)
+        reference = generate_mesh(dimension=2, loops=[ring], size_m=0.18, min_size_m=0.01)
+        mesh = build(ring, n=4, h=0.18)
+        self.assertEqual(mesh.cells, reference.cells)
+        self.assertEqual(mesh.gap_diagnostics["strategy"], "background")
+        self.assertEqual(len(mesh.gap_diagnostics["attempts"]), 1)
+
+
+    def test_obstruction_and_nested_owners(self):
+        rings = [box("bar", 2, 1, 8, .3), box("outer", 0, 0, 12, 6),
+                 box("block", 5, .4, 1, .3), box("separate", 12.1, 0, 3, 3)]
+        mesh = build(*rings, n=4)
+        channels = mesh.gap_diagnostics["channels"]
+        self.assertEqual(mesh.gap_diagnostics["strategy"], "local")
+        self.assertEqual(set(mesh.boundaries), {e for ring in rings for e in ring.edges})
+        self.assertEqual({g["zone"] for g in channels}, {"outer"})
+        self.assertEqual(len(channels), 4)
+        self.assertEqual(sorted(round(g["length"], 6) for g in channels if g["occluded"]), [3., 4.])
+        self.assertEqual(sorted(round(g["g_min"], 6) for g in channels), [.3, .4, 1., 1.])
+        self.assertAlmostEqual(mesh.measures["outer"], 72-2.4-.3)
+        island = box("island", 3, 3, 4, 1)
+        nested = build(island, box("hole", 2, 2, 6, 6), box("outer", 0, 0, 10, 10), n=4)
+        self.assertEqual(nested.measures.keys(), {"island", "outer"})
+        self.assertEqual(sorted(g["zone"] for g in nested.gap_diagnostics["channels"]),
+                         ["island"] + ["outer"]*4)
+
+    def test_rotated_taper_and_split_side(self):
+        theta = .47
+        def rotate(x, y):
+            return (12+x*math.cos(theta)-y*math.sin(theta), -5+x*math.sin(theta)+y*math.cos(theta))
+
+        # Symmetric slopes +/-0.05 give an exactly known bisector.
+        points = [rotate(x, y) for x, y in [(2, -.6), (4, -.7), (4, .7), (0, .5), (0, -.5)]]
+        ring = polygon("duct", points[::-1])
+        mesh = build(ring)
+        gap, = mesh.gap_diagnostics["channels"]
+        self.assertAlmostEqual(gap["length"], 4)
+        self.assertAlmostEqual(gap["g_min"], 1)
+        self.assertAlmostEqual(gap["g_max"], 1.4)
+        self.assertAlmostEqual(gap["area"], 4.8)
+        self.assertEqual(set(mesh.boundaries), set(ring.edges))
+        self.assertEqual(sorted(len(s["indices"]) for s in gap["sides"]), [1, 2])
+        self.assertGreaterEqual(len(gap["lines"]), 13)
+        for line in gap["lines"]:
+            self.assertAlmostEqual(math.dist(line["a"], line["b"]), line["width"])
+
+    def test_short_spike_solid_and_external_void(self):
+        for rings in (
+            [box("short", 0, 0, 1.99, 1)],
+            [polygon("point", [(0, 0), (5, .2), (0, .4)])],
+            [box("a", 0, 0, 2, 2), box("b", 2.1, 0, 2, 2)],
+            [box("outer", 0, 0, 10, 10), box("thin", 4, 4, 2, .1)],
+        ):
+            with self.subTest(rings=rings), self.assertRaises(MeshError) as exc:
+                build(*rings)
+            self.assertEqual(exc.exception.code, "NO_APPLICABLE_GAP")
+
+    def test_invalid_topology_and_dimension(self):
+        outer = box("outer", 0, 0, 4, 1)
+        for rings in ([outer, box("contact", 2, 0, 1, .5)],
+                      [outer, box("cross", 2, -.1, 1, .5)],
+                      [polygon("zero", [(0, 0), (1, 0), (1, 0), (1, 1)])],
+                      [polygon("bad", [(0, 0, 0), (1, 0), (1, 1)])]):
+            with self.assertRaises(MeshError):
+                build(*rings)
+        with self.assertRaises(MeshError):
+            generate_mesh(dimension=3, shells=[outer], size_m=.1, min_size_m=.01, cells_per_gap=4)
+        with self.assertRaises(MeshError):
+            generate_mesh(dimension=2, step_path="unused.step", size_m=.1, min_size_m=.01, cells_per_gap=4)
+
+    def test_limits_before_allocation(self):
+        from unittest.mock import patch
+        duct = box("duct", 0, 0, 4, 1)
+        with patch("gmsh.initialize", side_effect=AssertionError("unexpected allocation")):
+            for n in (True, False, -1, 0, 4., math.inf, math.nan, 10**300):
+                with self.subTest(n=n), self.assertRaises(MeshError):
+                    build(duct, n=n)
+            for h, m in ((.1, None), (.3, .2), (1e-310, 1e-311), (.001, .0005), (math.inf, .1)):
+                with self.assertRaises(MeshError):
+                    build(duct, h=h, lower=m)
+            for rings in ([box("long", 0, 0, 5000, 1)],
+                          [duct, polygon("sliver", [(6, 0), (1000000, .001), (6, .002)])],
+                          [polygon("many", [(i, 0) for i in range(512)]+[(1, 2)])]):
+                with self.assertRaises(MeshError):
+                    build(*rings)
+
+    def test_retry_real_and_lower_bound(self):
+        rings = [box("outer", 0, 0, 14, 14), box("one", 3, 2, 3, 3.393320919214469),
+                 box("two", 7, 2, 3, 3.393320919214469)]
+        report = build(*rings, n=2, h=1.9664843935793597).gap_diagnostics
+        first, second = report["attempts"]
+        self.assertEqual(report["selection"], "repaired")
+        self.assertNotEqual(first["digest"], second["digest"])
+        self.assertFalse(first["passed"])
+        self.assertTrue(second["passed"])
+        self.assertLess(min(r["K_eff"] for r in first["channels"][0]["lines"]), 2)
+        for row in second["channels"][0]["lines"]:
+            self.assertGreaterEqual(row["K_eff"], 2)
+            self.assertGreaterEqual(row["K"], 2)
+            self.assertLessEqual(row["max_segment"], .75)
+        change, = report["adjustments"]
+        self.assertAlmostEqual(change["size"], .4)
+        self.assertLess(change["end"]-change["start"], 1)
+        with self.assertRaises(MeshError) as exc:
+            build(*rings, n=2, h=1.9664843935793597, lower=.5)
+        self.assertEqual(exc.exception.code, "MESH_GAP_REPAIR_SIZE_LIMIT")
+        self.assertEqual(len(exc.exception.gap_diagnostics["attempts"]), 1)
+
+
+class DiscreteEvidence(unittest.TestCase):
+    def test_vertex_shared_edge_and_incomplete_coverage(self):
+        import numpy as np
+        from omp_platform.meshing.gap_quality import measure_line
+
+        # A shared vertical edge, plus a triangle touching its upper vertex.
+        s = np.array([[0., 0., 1.], [0., 0., -1.], [0., 1., 1.]])
+        r = np.array([[0., 1., .5], [0., 1., .5], [1., 1., 2.]])
+        line = dict(s=0., width=1.)
+        measured = measure_line(s, r, line, 2)
+        self.assertEqual(measured["K"], 1)
+        self.assertEqual(measured["K_eff"], 1.)
+        self.assertFalse(measured["passed"])
+        for bad in (r*.9, r+1):
+            with self.assertRaises(MeshError):
+                measure_line(s, bad, line, 1)
+        with self.assertRaises(MeshError):
+            measure_line(abs(s), r, line, 1)
+
+
+    def test_actual_count_and_second_candidate_regression(self):
+        from unittest.mock import patch
+        from omp_platform.meshing import planar_gaps
+        from omp_platform.meshing.gap_quality import diagnose
+
+        # Prediction is below the cap, actual Gmsh output is above it.
+        with patch.object(planar_gaps, "MAX_CELLS", 590):
+            with self.assertRaises(MeshError) as exc:
+                build(box("duct", 0, 0, 7, 1))
+            self.assertEqual(exc.exception.code, "MESH_GAP_CELL_BUDGET")
+
+        rings = [box("outer", 0, 0, 14, 14), box("one", 3, 2, 3, 3.393320919214469),
+                 box("two", 7, 2, 3, 3.393320919214469)]
+        observations = []
+
+        def regress(mesh, gaps, count):
+            rows = diagnose(mesh, gaps, count)
+            if observations:
+                # Fault injection confined to a previously passing station.
+                station = observations[0][0]["lines"][0]
+                self.assertTrue(station["passed"])
+                rows[0]["lines"][0].update(K=1, K_eff=1., passed=False)
+                rows[0].update(failed=[0], passed=False)
+            observations.append(rows)
+            return rows
+
+        with patch("omp_platform.meshing.gap_quality.diagnose", side_effect=regress):
+            with self.assertRaises(MeshError) as exc:
+                build(*rings, n=2, h=1.9664843935793597)
+        self.assertEqual(exc.exception.code, "MESH_GAP_UNRESOLVED")
+        self.assertEqual(len(observations), 2)
+
+    def test_draft_corruption_stops_publication(self):
+        from unittest.mock import patch
+
+        def damage(data, kind):
+            if kind == "delete":
+                data["cells"]["duct"].pop()
+            elif kind == "connectivity":
+                data["cells"]["duct"][0][0] = 999999
+            else:
+                data["gap_diagnostics"]["attempts"][0]["channels"][0]["lines"][0]["K"] = 999999
+
+        with TemporaryDirectory() as folder:
+            path = Path(folder) / "request.json"
+            doc = request(loops=[box("duct", 0, 0, 1, .25)])
+            doc["mesh_intent"]["sizing"]["cells_per_gap"] = 4
+            path.write_text(json.dumps(doc), encoding="utf-8")
+            for kind in ("connectivity", "delete", "summary"):
+                def corrupt(payload, stream, **kwargs):
+                    data = json.loads(json.dumps(payload))
+                    damage(data, kind)
+                    stream.write(json.dumps(data))
+
+                with patch("json.dump", side_effect=corrupt), redirect_stdout(io.StringIO()) as capture:
+                    rc = main(["mesh", str(path), "--out", folder])
+                self.assertEqual(rc, 1)
+                self.assertEqual(json.loads(capture.getvalue())["error_code"], "mesh_readback_drift")
+                self.assertEqual(list(path.parent.iterdir()), [path])
+
+
+    def test_fail_closed_requests(self):
+        from tests.test_gmsh_general_sizing import ball
+
+        with TemporaryDirectory() as folder:
+            path = Path(folder) / "request.json"
+            doc = request(loops=[box("duct", 0, 0, 1, .25)])
+            for fields in [
+                *(dict(cells_per_gap=n) for n in (0, -1, True, 4., math.nan, math.inf, 10**100)),
+                dict(cells_per_gap=4, local=[ball()]), dict(cells_per_gap=4, curvature_angle_deg=30),
+                dict(cells_per_gap=4, min_size_m=.07),
+            ]:
+                doc["mesh_intent"]["sizing"] = dict({"min_size_m": .01, "max_size_m": .08}, **fields)
+                path.write_text(json.dumps(doc), encoding="utf-8")
+                with redirect_stdout(io.StringIO()) as out:
+                    rc = main(["mesh", str(path), "--out", folder])
+                self.assertEqual(rc, 1, fields)
+                self.assertEqual(json.loads(out.getvalue())["verdict"], "UNKNOWN")
+                self.assertEqual(list(path.parent.iterdir()), [path])
+
+    def test_long_duct_spacing(self):
+        report = build(box("duct", 0, 0, 40, 1), n=4).gap_diagnostics
+        channel, = report["channels"]
+        stations = [line["s"] for line in channel["lines"]]
+        self.assertLessEqual(max(b-a for a, b in zip(stations, stations[1:])), .5+1e-12)
+        self.assertLess(stations[0], 2.)
+        self.assertGreater(stations[-1], 38.)
+
+
+class SizeBoundaries(unittest.TestCase):
+    def test_cli_submitted_units_and_background(self):
+        points = [(0., 0.), (.285, 0.), (.285, .06), (0., .06)]
+        with TemporaryDirectory() as folder:
+            path = Path(folder) / "request.json"
+            for i, (unit, angle, offset, minimum, maximum) in enumerate((
+                ("m", 0., (0., 0.), .01, .027),
+                ("in", 0., (0., 0.), .01, .027),
+                ("m", .351, (.3, -.77), .01, .027),
+                ("mm", 0., (0., 0.), .001, .01),
+                ("mm", .69, (0., 0.), .001, .01),
+                ("in", 0., (0., 0.), .01, .01),
+            )):
+                scale = {"m": 1., "in": .0254, "mm": .001}[unit]
+                c, s = math.cos(angle), math.sin(angle)
+                pts = [((x*c-y*s+offset[0])/scale, (x*s+y*c+offset[1])/scale) for x, y in points]
+                doc = request(loops=[polygon("duct", pts)], unit=unit)
+                doc["mesh_intent"]["sizing"].update(min_size_m=minimum, max_size_m=maximum, cells_per_gap=6)
+                path.write_text(json.dumps(doc), encoding="utf-8")
+                out = path.parent / str(i)
+                with self.subTest(unit=unit, angle=angle), redirect_stdout(io.StringIO()) as capture:
+                    rc = main(["mesh", str(path), "--out", str(out)])
+                    if unit == "in" or angle == .351:
+                        # The submitted decimal vertices are strictly too close.
+                        self.assertEqual(rc, 1)
+                        self.assertEqual(json.loads(capture.getvalue())["error_code"], "MESH_GAP_SIZE_CONFLICT")
+                        self.assertFalse((out / "mesh.json").exists())
+                        continue
+                    self.assertEqual(rc, 0, capture.getvalue())
+                    data = json.loads((out / "mesh.json").read_bytes())
+                    report = data["gap_diagnostics"]
+                    expected = math.nextafter(.01, 0) if angle else .01
+                    self.assertEqual(report["strategy"], "background" if expected == maximum else "uniform")
+                    self.assertEqual(report["channels"][0]["target"], expected)
+                    self.assertEqual(report["attempts"][-1]["background"], expected)
+                    self.assertAlmostEqual(data["measures"]["duct"], .285*.06)
+
+    def test_orthogonal_integer_mm_and_taper(self):
+        points = [(0, 0), (180, 240), (132, 276), (-48, 36)]
+        rings = [[(x*.001, y*.001) for x, y in points],
+                 [(0., -.03), (.285, -.045), (.285, .045), (0., .03)]]
+        for pts in rings:
+            for vertices in (pts, pts[::-1], pts[1:]+pts[:1]):
+                if pts == rings[1]:
+                    self.assertLess(Fraction(.03)*2, Fraction(.01)*6)
+                    with self.assertRaises(MeshError) as exc:
+                        build(polygon("duct", vertices), h=.027)
+                    self.assertEqual(exc.exception.code, "MESH_GAP_SIZE_CONFLICT")
+                    continue
+                report = build(polygon("duct", vertices), h=.027).gap_diagnostics
+                self.assertEqual(report["strategy"], "uniform")
+                self.assertEqual(report["channels"][0]["target"], .01)
+        outer, inner = box("outer", 0., 0., .6, .4), box("hole", .15, .06, .24, .16)
+        for loops in ((outer, inner), (inner, outer)):
+            with self.assertRaises(MeshError) as exc:
+                build(*loops, h=.027)
+            self.assertEqual(exc.exception.code, "MESH_GAP_SIZE_CONFLICT")
+            report = build(*loops, h=.027, lower=.009).gap_diagnostics
+            self.assertEqual(report["strategy"], "local")
+            self.assertEqual(report["attempts"][0]["fields"][0]["size"], .06/6)
+
+    def test_small_scale_and_conflicts(self):
+        for scale in (1., .01, .001):
+            ring = box("duct", 0., 0., .285*scale, (.06*scale/.0254)*.0254)
+            if Fraction(ring.points[2][1]) < 6*Fraction(.01*scale):
+                with self.assertRaises(MeshError) as exc:
+                    build(ring, h=.027*scale, lower=.01*scale)
+                self.assertEqual(exc.exception.code, "MESH_GAP_SIZE_CONFLICT")
+            else:
+                report = build(ring, h=.027*scale, lower=.01*scale).gap_diagnostics
+                self.assertEqual(report["channels"][0]["target"], .01*scale)
+            for width, lower in ((.059999, .01), (.06, .010000001), (.06-1e-10, .01)):
+                with self.assertRaises(MeshError) as exc:
+                    build(box("duct", 0., 0., .285*scale, width*scale), h=.027*scale, lower=lower*scale)
+                self.assertEqual(exc.exception.code, "MESH_GAP_SIZE_CONFLICT")
+
+    def test_unresolved_precision(self):
+        for offset, upper in ((1e9, .027), (1e13, .027), (0., math.nextafter(.01, math.inf))):
+            with self.assertRaises(MeshError) as exc:
+                build(box("duct", offset, -offset, .285, .06), h=upper)
+            self.assertEqual(exc.exception.code, "MESH_GAP_UNKNOWN" if offset else "MESH_GAP_SIZE_CONFLICT")
+
+
+class ExactGapInputs(unittest.TestCase):
+    def cli(self, text, error=None):
+        with TemporaryDirectory() as tmp:
+            cfg = Path(tmp) / "request.json"
+            cfg.write_text(text, encoding="utf-8")
+            path = Path(tmp) / "mesh.json"
+            with redirect_stdout(io.StringIO()) as stream:
+                rc = main(["mesh", str(cfg), "--out", tmp])
+            result = json.loads(stream.getvalue())
+            self.assertEqual(rc, int(bool(error)), result.get("error_code"))
+            if error:
+                self.assertFalse(path.exists())
+                if error is not True:
+                    self.assertEqual(result["error_code"], error)
+                return result
+            mesh = json.loads(path.read_bytes())
+            self.assertEqual(result["gap_diagnostics"], mesh["gap_diagnostics"])
+            self.assertTrue(mesh["cells"])
+            return result["gap_diagnostics"]
+
+    def doc(self, *rings, unit="m", count=6, low=.01, high=.027):
+        doc = request(loops=rings, unit=unit)
+        doc["mesh_intent"]["sizing"].update(min_size_m=low, max_size_m=high, cells_per_gap=count)
+        return json.dumps(doc)
+
+    def test_translation_cannot_hide_deficit(self):
+        for x in (0., 512., 1024., 4096., 16384.):
+            for n, lower, width in ((4, 2**-6, 2**-4-2**-36), (6, .01, .05999999999)):
+                ring = box("duct", x, 0., .3125, width)
+                with self.subTest(x=x, width=width):
+                    self.cli(self.doc(ring, count=n, low=lower, high=.03125), "MESH_GAP_SIZE_CONFLICT")
+                    with self.assertRaises(MeshError) as exc:
+                        build(ring, n=n, lower=lower, h=.03125)
+                    self.assertEqual(exc.exception.code, "MESH_GAP_SIZE_CONFLICT")
+
+    def test_binary_neighbors_and_strategy(self):
+        for width, relation in ((math.nextafter(.0625, 0), "below"), (.0625, "equal"),
+                                (math.nextafter(.0625, 1), "above")):
+            ring = box("duct", 4096., 0., .3125, width)
+            if relation == "below":
+                with self.assertRaises(MeshError) as exc:
+                    build(ring, n=4, h=.03125, lower=.015625)
+                self.assertEqual(exc.exception.code, "MESH_GAP_SIZE_CONFLICT")
+            else:
+                mesh = build(ring, n=4, h=.03125, lower=.015625)
+                self.assertEqual(mesh.gap_diagnostics["channels"][0]["target"], width/4)
+            report = build(ring, n=4, h=.015625, lower=.0078125).gap_diagnostics
+            self.assertEqual(report["number_source"]["kind"], "python_int_binary64")
+            self.assertEqual(report["strategy"], "uniform" if relation == "below" else "background")
+            self.assertEqual(report["channels"][0]["size_comparison"]["maximum"]["relation"], relation)
+
+    def test_literal_identity_and_bounds(self):
+        ring = box("duct", 0., 0., .285, .06)
+        text = self.doc(ring)
+        smaller = text.replace("0.06]", "0.059999999999999999]")
+        self.assertEqual(json.loads(text), json.loads(smaller))
+        report = self.cli(text)
+        self.assertEqual(report["number_source"]["kind"], "json_decimal")
+        self.assertEqual(report["channels"][0]["target"], .01)
+        self.cli(smaller, "MESH_GAP_SIZE_CONFLICT")
+        self.cli(text.replace("0.01,", "0.0100000000000000001,"), "MESH_GAP_SIZE_CONFLICT")
+        self.cli(smaller.replace("0.01,", "0.0099999999999999998,").replace(
+            "0.027,", "0.0100000000000000001,"), "MESH_GAP_UNKNOWN")
+        high = self.doc(ring, low=.001, high=.01)
+        self.assertEqual(self.cli(high)["strategy"], "background")
+        changed = self.cli(high.replace("0.01,", "0.0100000000000000001,"))
+        self.assertEqual(changed["channels"][0]["target"], math.nextafter(.01, 0.))
+
+    def test_exact_units_and_split(self):
+        for unit, g in (("in", 2.5), ("mm", 63.5), ("m", .0635)):
+            ring = box("duct", 0., 0., 5*g, g)
+            report = self.cli(self.doc(ring, unit=unit, count=4, low=.015875, high=.03125))
+            self.assertEqual(report["channels"][0]["target"], .015875)
+        pts = [(0, 0), (90, 120), (180, 240), (132, 276), (-48, 36)]
+        for vertices in (pts, pts[::-1], pts[1:]+pts[:1]):
+            report = self.cli(self.doc(polygon("duct", vertices), unit="mm"))
+            self.assertEqual(report["channels"][0]["size_comparison"]["minimum"]["relation"], "equal")
+
+    def test_nonparallel_and_blocker_event(self):
+        outer = polygon("duct", [(0, -.02), (.6, -.05), (.6, .05), (0, .02)])
+        # The bisector is horizontal. Width .04 + .1*x reaches .06 at the shadow end.
+        for x in (.2, .199999999):
+            obstacle = polygon("hole", [(.06, 0), (.13, .024), (x, 0), (.13, -.024)])
+            if x < .2:
+                self.cli(self.doc(outer, obstacle), "MESH_GAP_SIZE_CONFLICT")
+                with self.assertRaises(MeshError) as exc:
+                    build(outer, obstacle, h=.027)
+                self.assertEqual(exc.exception.code, "MESH_GAP_SIZE_CONFLICT")
+            else:
+                report = self.cli(self.doc(outer, obstacle))
+                gap, = report["channels"]
+                self.assertEqual(gap["events"][gap["narrow_event"]], {"ring": 1, "vertex": 2})
+                self.assertEqual(gap["size_comparison"]["minimum"]["relation"], "equal")
+                self.assertEqual(gap["target"], .01)
+
+    def test_bounded_numeric_input(self):
+        text = self.doc(box("duct", 0., 0., .285, .06))
+        for literal in ("true", "NaN", "1e999999999", "1e-999999999", "0."+"0"*5000+"1"):
+            self.cli(text.replace("0.06]", literal+"]"), True)
+        self.cli(text.replace('"cells_per_gap": 6', '"cells_per_gap": 6, "cells_per_gap": 7'), "duplicate_key")
+        with self.assertRaises(MeshError):
+            build(box("duct", False, 0., 4., 1.))
