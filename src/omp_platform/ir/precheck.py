@@ -40,7 +40,8 @@ def _regions(spec: CaseGraphSpec) -> None:
             raise ValueError(f"invalid species source: {name}")
 
 
-def _resolve(spec: CaseGraphSpec, discovered: dict[str, str] | None):
+def _resolve(spec: CaseGraphSpec, discovered: dict[str, str] | None,
+             connectivity: dict[str, list[str]] | None):
     # Inventory labels are evidence. Never normalize a mesh name or silently
     # collapse two different names during default expansion.
     if discovered is not None and (
@@ -67,6 +68,7 @@ def _resolve(spec: CaseGraphSpec, discovered: dict[str, str] | None):
 
     for role, region in top.regions.items():
         bind(region.zone, region.kind, [role])
+    region_roles = {region.zone: role for role, region in top.regions.items()}
     for interface in top.interfaces.values():
         for zone in interface.zones:
             allowed = ("wall", "wall-shadow") if interface.kind == "thermal-contact" else ("interior",)
@@ -80,21 +82,40 @@ def _resolve(spec: CaseGraphSpec, discovered: dict[str, str] | None):
         bind(pair.zone, "periodic", [])
         bind(shadow, "periodic-shadow", [], ("periodic",))
 
-    def boundary(bc: BoundarySpec):
+    def boundary(bc: BoundarySpec) -> BoundarySpec:
         if bc.region and bc.region not in top.regions:
             raise ValueError(f"unknown boundary region: {bc.region}")
         if bc.kind == "axis" and spec.source.two_dim_space != "axisymmetric":
             raise ValueError("axis requires axisymmetric source")
-        if bc.kind not in ("wall", "symmetry", "axis") and (
-            spec.physics.flow.solver == "none" or (bc.region and top.regions[bc.region].kind == "solid")
-        ):
+        flow = bc.kind not in ("wall", "symmetry", "axis")
+        if flow and (spec.physics.flow.solver == "none" or (bc.region and top.regions[bc.region].kind == "solid")):
             raise ValueError(f"flow boundary on solid: {bc.zone}")
+        # None denotes a legacy inventory-only caller. An empty discovery is
+        # evidence of missing adjacency, never permission to guess an owner.
+        if connectivity is not None and bc.kind not in ("fan", "porous-jump"):
+            adjacent = connectivity.get(bc.zone)
+            if adjacent is None and len(top.regions) == 1:
+                owner = next(iter(top.regions))
+            elif not isinstance(adjacent, list) or len(adjacent) != 1 or not isinstance(adjacent[0], str):
+                raise ValueError(f"missing or ambiguous connectivity: {bc.zone} ({adjacent})")
+            else:
+                cell = adjacent[0]
+                owner = region_roles.get(cell)
+                if owner is None or (discovered is not None and discovered.get(cell) not in ("fluid", "solid")):
+                    raise ValueError(f"unknown adjacent cell zone: {bc.zone} ({cell})")
+            if bc.region and bc.region != owner:
+                raise ValueError(f"boundary region mismatch: {bc.zone} ({bc.region} vs {owner})")
+            if flow and top.regions[owner].kind == "solid":
+                raise ValueError(f"flow boundary on solid: {bc.zone}")
+            if not bc.region and adjacent is not None:
+                bc = bc.model_copy(update={"region": owner})
         bind(bc.zone, bc.kind, [bc.region] if bc.region else top.regions if len(top.regions) == 1 else [])
+        return bc
 
     for role, bc in spec.boundaries.items():
         if role.startswith("@default:"):
             raise ValueError("reserved boundary role")
-        boundary(bc)
+        boundaries[role] = boundary(bc)
     defaults = spec.boundary_defaults
     if defaults and not discovered:
         raise ValueError("boundary_defaults requires discovered_zones")
@@ -109,8 +130,7 @@ def _resolve(spec: CaseGraphSpec, discovered: dict[str, str] | None):
         if not template:
             raise ValueError(f"uncovered_zone: {zone} ({kind})")
         bc = BoundarySpec(zone=zone, **template.model_dump())
-        boundary(bc)
-        boundaries[f"@default:{zone}"] = bc
+        boundaries[f"@default:{zone}"] = boundary(bc)
 
     groups = {}
     for role, selector in top.entity_groups.items():
@@ -249,7 +269,8 @@ def _relaxation(spec: CaseGraphSpec) -> None:
         raise ValueError("invalid_under_relaxation")
 
 
-def precheck_case_graph(spec: CaseGraphSpec, *, discovered_zones: dict[str, str] | None = None) -> PrecheckResult:
+def precheck_case_graph(spec: CaseGraphSpec, *, discovered_zones: dict[str, str] | None = None,
+                        connectivity: dict[str, list[str]] | None = None) -> PrecheckResult:
     for op in spec.native_settings_ops:
         guard_tier2_path(op.path)
     if spec.mesh_intent:
@@ -289,6 +310,6 @@ def precheck_case_graph(spec: CaseGraphSpec, *, discovered_zones: dict[str, str]
     _relaxation(spec)
     _regions(spec)
     PHYSICS_REGISTRY.validate(spec)
-    boundaries, groups, shadows = _resolve(spec, discovered_zones)
+    boundaries, groups, shadows = _resolve(spec, discovered_zones, connectivity)
     _laws(spec, boundaries)
     return PrecheckResult(boundaries, groups, shadows, _observations(spec, boundaries))

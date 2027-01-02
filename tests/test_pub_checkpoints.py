@@ -17,7 +17,7 @@ from omp_platform.project.cleanup import cleanup_run, CleanupError
 from omp_platform.store import RunStore, RunStoreError, sha256_file
 from omp_platform.store._coordination import execution_fence
 from omp_platform.tx.segments import SegmentJournal
-from tests._assessment_run import final_files, freeze, queue
+from tests._assessment_run import final_files, freeze, planar_restart_zones, queue
 
 
 class CheckpointWriter:
@@ -39,16 +39,12 @@ class CheckpointWriter:
         with h5py.File(case, 'w') as f:
             f['meshes/1/id'] = [label.encode()]
             if self.include_ports:
-                f['meshes/1'].attrs['faceCount'] = 2
-                zones = f.create_group('meshes/1/faces/zoneTopology')
-                zones['name'] = [b'cold-inlet;outlet']
-                zones['minId'] = zones['maxId'] = [1, 2]
-                zones['c1'] = [0, 0]
+                planar_restart_zones(f['meshes/1'])
         with h5py.File(data, 'w') as f:
             f['results/1/phase-1/cells/SV_P/1'] = [0.]
             if self.include_ports:
-                flux = f.create_dataset('results/1/phase-1/faces/SV_FLUX/1', data=[-1., 1.])
-                flux.attrs.update(minId=1, maxId=2)
+                flux = f.create_dataset('results/1/phase-1/faces/SV_FLUX/1', data=[-1., 1., 0., 0.])
+                flux.attrs.update(minId=1, maxId=4)
             f['settings/Case File'] = [case.name.encode()]
             f['settings/Data Variables'] = [
                 f'({self.iteration} (unsteady? . #f) (data-file . "{data.name}"))'.encode()]
@@ -363,7 +359,7 @@ class Checkpoints(unittest.TestCase):
             self.assertEqual(len(list((store.run_dir / 'solve/checkpoints').glob(label + '.*'))), 3)
 
     def test_pub21_cross_project_continuation_and_restart_inputs(self):
-        store, (_, old, mid, _) = segmented(self.root)
+        store, (_, old, mid, _) = segmented(self.root, restartable=True)
         cont = prepare_continuation_run(store.run_dir, extra_iterations=12, out_project_dir=self.root / 'continuation')
         parent = RunStore(cont['run_dir']).task_identity()
         self.assertEqual(parent['parent_dir'], str(store.run_dir))

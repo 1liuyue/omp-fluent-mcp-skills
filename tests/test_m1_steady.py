@@ -173,6 +173,13 @@ class TestSteadyInputs(unittest.TestCase):
                     mesh['nodes/coords/1'] = [[0., 0., 0.], [1., 1., 1.]]
                     mesh['cells/zoneTopology/minId'] = [1]
                     mesh['cells/zoneTopology/maxId'] = [3]
+                    mesh['cells/zoneTopology/name'] = [b'fluid-region-1']
+                    mesh['cells/zoneTopology/id'] = [11]
+                    mesh['cells/zoneTopology/zoneType'] = [1]
+                    faces = mesh.create_group('faces/zoneTopology')
+                    faces['name'] = [b'inlet-1;inlet-2;inlet-3;outlet-1;main.1;flow-pipe;outpipe3.1;object2.1;object1.1']
+                    faces['zoneType'] = [10, 10, 10, 5, 3, 3, 3, 3, 3]
+                    faces['c0'], faces['c1'] = [11]*9, [0]*9
                     for key in ('SV_U', 'SV_V', 'SV_W', 'SV_P', 'SV_K', 'SV_O'):
                         g['results/1/phase-1/cells/' + key + '/1'] = [1., 2., 3.]
                 c, d = (register_input_file(project, file, category='reference') for file in (case, data))

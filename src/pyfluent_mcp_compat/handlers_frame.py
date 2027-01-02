@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 from contextlib import ExitStack
+from hashlib import sha256
 from inspect import signature
 import json
 import re
@@ -17,7 +18,8 @@ from omp_platform.memory.orchestrator import STAGES, recommend
 from omp_platform.physics import evaluate_physics_sanity, operating_scales
 from omp_platform.project import ArtifactView, compute_required_actions
 from omp_platform.project.manager import init_run_at_path, verify_live_project
-from omp_platform.security import atomic_write_json, resolve_confined_path
+from omp_platform.security import PathSecurityError, atomic_write_json, resolve_confined_path
+from omp_platform.spec_identity import canonical_digest
 from omp_platform.store import RunStore, grant_allows, sha256_file
 from omp_platform.store._coordination import execution_fence
 from omp_platform.store._publish_files import destination, publication_lock
@@ -64,6 +66,119 @@ def physics_check(args):
     return dict(status="ok", scales=scales, **{k: v for k, v in sanity.items() if v is not None})
 
 
+def _resume_discovery(server, store, saved, base, patch):
+    """Only a registered draft can supply cached facts. Recheck its source bytes."""
+    from omp_platform.discover import TopologyManifest, discover_case_input
+
+    trusted = saved if saved and "discovered_zones" in saved else None
+    if trusted:
+        ref = trusted["source"]
+    else:
+        # Source references are flat. Inspect the same overlay as the graph
+        # will use, including a path and digest supplied on separate calls.
+        previous = (base or {}).get("source")
+        if not isinstance(previous, dict):
+            previous = {}
+        update = patch.get("source", {})
+        if not isinstance(update, dict):
+            return None
+        ref = {**previous, **update}
+        name = str(ref.get("rel_path", "")).strip().lower()
+        # Keep the existing ASCII base recovery path. A new patch by itself
+        # triggers discovery for CFF mesh and case containers.
+        ascii_base = name.endswith(".msh") and previous.get("rel_path")
+        if not ascii_base and not name.endswith((".msh.h5", ".cas.h5")):
+            return None
+        # Missing required fields are reported by CaseGraph validation. Do
+        # not pin an incomplete case as a standalone case before data arrives.
+        if not ref.get("kind") or not ref.get("sha256"):
+            return None
+        if ref["kind"] == "case_data" and not (ref.get("data_rel_path") and ref.get("data_sha256")):
+            return None
+
+    def checked_path(prefix):
+        rel = ref[prefix + "rel_path"]
+        if not trusted:
+            from omp_platform.ir.schema import FileRef
+            try:
+                FileRef.relative(rel)
+            except ValueError as exc:
+                raise PathSecurityError("Expected a confined relative input path") from exc
+            if "/" in rel and not rel.startswith("inputs/"):
+                raise PathSecurityError("Expected a project input reference")
+            if prefix and not rel.lower().endswith(".dat.h5"):
+                raise ValueError("invalid_case_data_pair")
+        root = store.run_dir
+        if root.parent.name == "runs":
+            root = root.parent.parent
+        elif server.allowed_roots:
+            root = server.allowed_roots[0]
+        path = server._confine(resolve_confined_path(rel, [root], must_exist=True), must_exist=True)
+        if sha256_file(path) != ref.get(prefix + "sha256"):
+            raise ValueError("source changed since discovery")
+        return path
+
+    source = checked_path("")
+    data = checked_path("data_") if ref.get("kind") == "case_data" else None
+    if trusted and ("connectivity" in trusted or ref["kind"] == "cad"):
+        return TopologyManifest(
+            source_kind=ref["kind"], kernel_used="verified_draft", zones=trusted["discovered_zones"],
+            connectivity=trusted.get("connectivity", {}),
+            **{key: ref[key] for key in ("rel_path", "sha256", "dimension", "data_rel_path", "data_sha256")
+               if key in ref},
+        )
+    return discover_case_input(source, data_path=data)
+
+
+def _source_identity(source):
+    # Coordinate units can be supplied when completing the discovery draft.
+    return {key: source.get(key) for key in (
+        "kind", "rel_path", "sha256", "dimension", "data_rel_path", "data_sha256",
+    )}
+
+
+def _resume_placeholders(record, saved, base, patch, manifest):
+    """Return eligible zones and any pure skeleton to carry one publication forward."""
+    from omp_platform.discover.synthesizer import _replay_aliases
+
+    digest = canonical_digest(base)
+    current = digest == canonical_digest(saved)
+    automatic = set(record["zones"]) if current else set()
+    update = patch.get("source", {})
+    if manifest is None or not isinstance(update, dict) or patch.keys() & {"connectivity", "discovered_zones"}:
+        return automatic, None
+    source = _source_identity(saved["source"])
+    if _source_identity({**source, **update}) != source:
+        return automatic, None
+    if current:
+        if record.get("pure_discovery") is True:
+            return automatic, dict(digest=digest, source=source, zones=record["zones"])
+        return automatic, None
+
+    history = record.get("history")
+    if (history and history.get("sha256") == record["sha256"] and history.get("digest") == digest
+            and history.get("source") == source == _source_identity(base["source"])):
+        return _replay_aliases(patch, manifest.zones, set(history["zones"])), None
+    return set(), None
+
+
+def _placeholder_record(artifact, automatic, pure, seed, saved, draft):
+    record = dict(sha256=artifact["sha256"], zones=sorted(automatic))
+    if pure and automatic:
+        record["pure_discovery"] = True
+    bindings = draft.get("boundaries")
+    if seed and isinstance(bindings, dict):
+        # Completing a role preserves one rename opportunity. Claiming
+        # its bare bytes revokes it, even if the artifact SHA is unchanged.
+        eligible = [
+            zone for zone in seed["zones"] if zone in automatic or (
+                zone in bindings and bindings[zone] != saved["boundaries"][zone])
+        ]
+        if eligible:
+            record["history"] = dict(seed, sha256=artifact["sha256"], zones=eligible)
+    return record if automatic or "history" in record else None
+
+
 def _compose(server, store, args, manifest):
     from omp_platform.discover import compose_case_graph_spec
 
@@ -77,20 +192,39 @@ def _compose(server, store, args, manifest):
         store.require_task_not_stopped(integrity)
         path = destination(store.run_dir, rel)
         base = args.get("base_spec")
-        if path.exists():
-            prior = next((a for a in store.list_artifacts() if a["rel_path"] == rel), None)
-            if not prior or prior["producer"] != "spec_compose" or sha256_file(path) != prior["sha256"]:
+        saved = None
+        prior = next((a for a in store.list_artifacts() if a["rel_path"] == rel), None)
+        if prior or path.exists():
+            if not prior or prior["producer"] != "spec_compose" or not path.is_file():
                 return dict(status="error", error_code="draft_integrity_error")
-            if base is None and manifest is None:
-                base = json.loads(path.read_text(encoding="utf-8"))
+            content = path.read_bytes()
+            if sha256(content).hexdigest() != prior["sha256"]:
+                return dict(status="error", error_code="draft_integrity_error")
+            if manifest is None:
+                saved = json.loads(content)
+                if base is None:
+                    base = saved
         patch = args.get("patch", {})
         if manifest is None and "declared_unit" in args:
             if not isinstance(patch.get("source", {}), dict):
                 return dict(status="error", error_code="invalid_patch")
             patch = dict(patch, source={**patch.get("source", {}), "coord_unit": args["declared_unit"]})
-        result = compose_case_graph_spec(manifest, base_spec=base, patch=patch, compile=args.get("compile", False))
+        resume = manifest is None
+        automatic = set()
+        seed = None
+        provenance = store.get_kv("spec_draft_placeholders")
+        if resume:
+            manifest = _resume_discovery(server, store, saved, base, patch)
+            if saved is not None and provenance and provenance.get("sha256") == prior["sha256"]:
+                automatic, seed = _resume_placeholders(provenance, saved, base, patch, manifest)
+        result = compose_case_graph_spec(manifest, base_spec=base, patch=patch,
+                                         compile=args.get("compile", False), resume=resume, automatic=automatic)
         atomic_write_json(path, result["draft"])
         artifact = store.register_artifact(path=path, role="spec_draft", producer="spec_compose")
+        pure = not resume and base is None and not patch
+        updated = _placeholder_record(artifact, automatic, pure, seed, saved, result["draft"])
+        if updated != provenance:
+            store.set_kv("spec_draft_placeholders", updated)
     return dict(status="ok", artifact=artifact, **result)
 
 

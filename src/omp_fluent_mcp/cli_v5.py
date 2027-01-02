@@ -130,6 +130,7 @@ def _compose(args):
             raise ValueError("draft_integrity_error")
         draft = dict(result["draft"])
         draft.pop("discovered_zones", None)
+        draft.pop("connectivity", None)
         if _read(source) != draft:
             raise ValueError("project_draft_mismatch")
         digest = sha256_file(manifest)

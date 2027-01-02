@@ -118,10 +118,24 @@ def frozen_graph(store):
             sources = monitor.pop("residual_sources")
             if any(v != "explicit" for v in sources.values()):
                 monitor["residual_limits"] = {}
-    raw.pop("expanded_boundaries")
+    expanded = raw.pop("expanded_boundaries")
+    connectivity = None
+    # A shared template cannot encode distinct per-zone owners. Only replay
+    # measured bindings after anchor verification. Older expansions without
+    # these roles retain their inventory-only compilation.
+    if any(role.startswith("@default:") and "region" in bc
+           and "region" not in raw.get("boundary_defaults", {}).get(bc["kind"], {})
+           for role, bc in expanded.items()):
+        regions = raw["topology"]["regions"]
+        connectivity = {}
+        for bc in expanded.values():
+            if "region" in bc:
+                if bc["region"] not in regions:
+                    raise BindingError("inconsistent_frozen_graph")
+                connectivity[bc["zone"]] = [regions[bc["region"]]["zone"]]
     raw.pop("resolved_entity_groups")
     raw["source"].pop("integral_scale", None)
-    graph = compile_case_graph(raw, discovered_zones=inventory(spec))
+    graph = compile_case_graph(raw, discovered_zones=inventory(spec), connectivity=connectivity)
     if point:
         graph["spec"]["study_point"] = point
     if graph["spec"] != spec:
