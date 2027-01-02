@@ -1453,10 +1453,13 @@
           },
           "template": {
             "type": "string",
-            "default": "contour_2d",
-            "description": "Registered single or composite template.",
+            "description": "Optional registered macro for a legacy task.",
             "pattern": "\\S",
             "minLength": 1
+          },
+          "revision": {
+            "type": "object",
+            "description": "Delivery revision with parent publication and full figures list."
           },
           "preset": {
             "type": "string",

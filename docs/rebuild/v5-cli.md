@@ -13,7 +13,8 @@
 | `omp-fluent study-dag plan <dag.json> [--store <db>]` | JSON 包含 `study_id`、`base_spec` 和 `nodes`。先按拓扑顺序编译补丁和评估 Warmstart。指定 `<project>/studies/<study_id>/.evidence/state.db` 后创建或核验共享输入及血缘。 |
 | `omp-fluent study-dag evaluate <dag.json> [--store <db>]` | 读取同一台账，或用文件中的 `results` 数组按 `node_id`、`status` 汇总。缺少的节点仍计入分母。 |
 | `omp-fluent post <h5_path> --ops <ops.json> [--online <reports.json>]` | 输入同名前缀的 `.cas.h5` 或 `.dat.h5` 中任一文件。操作文件可为观测名到 ObservationSpec 的映射，或包含 `spec`、`observations` 和可选 `series`。线上报告按观测名提供值。 |
-| `omp-fluent render <vizspec.json> --out <dir> [--backend pyvista\|paraview]` | 在 VizSpec 顶层增加 `fields[run_id][observation_id][field_id]`，值为 FieldData。标量表面可选 PyVista 或 ParaView，图表和排版使用公共绘图器。审查通过后发布到新建的 `figure/`。 |
+| `omp-fluent render <vizspec.json> --check [--backend pyvista\|paraview]` | 只读核对来源、字段、单位、支持域、色标与指定后端的发现状态。成功为 `checked`，不创建输出目录。[分析任务](../../skills/journal-figure/references/analysis.md)另返回统计域、配对或重建诊断和产品清单，使用 Matplotlib，省略外部后端选项。 |
+| `omp-fluent render <vizspec.json> --out <dir> [--backend pyvista\|paraview]` | 接收原有 `fields[run_id][observation_id][field_id]`、文件型 `sources`、完整 VizSpec 或宏。标量表面可选 PyVista 或 ParaView。单任务写新 `figure/`，批次按 `figure_id` 分目录。见[任务示例](../../skills/journal-figure/references/examples.md)。 |
 
 ## 实机复验
 

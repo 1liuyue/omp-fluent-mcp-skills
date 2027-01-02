@@ -151,11 +151,14 @@ class Ports:
             else:
                 zones = zone_ranges(mesh)
         self.geometry = {}
+        self.node_ids = {}
         for role in roles:
             span, interior = zones[spec['expanded_boundaries'][role]['zone']]
             if interior:
                 raise ValueError('boundary expected')
             polygons = [points[face] for face in faces[span]] if surface_geometry else None
+            if surface_geometry:
+                self.node_ids[role] = faces[span]
             self.geometry[role] = span, polygons, _areas(polygons) if surface_geometry else None
 
     def measure(self, data, *, panels=None):
@@ -183,7 +186,7 @@ class Ports:
                     raise ValueError('invalid species layout or closure')
                 values = values[:,order.index(objective.species)]
                 if panels is not None:
-                    panels[name] = (polygons, values.copy())
+                    panels[name] = (polygons, values.copy(), self.node_ids[role])
             return summarize(values, weights, mixing=field=='SV_Y')
 
         result = {}
@@ -198,6 +201,73 @@ class Ports:
                 raise ValueError('nonfinite objective')
             result[name] = value
         return result
+
+
+def engineering_values(design, spec, observed, evidence):
+    """Derive only named SI quantities from the same measured, qualified study point."""
+    from .solve_evidence import _port_integral_scale
+
+    def evaluate(rule):
+        def require(ok, reason):
+            if not ok:
+                raise ValueError(reason)
+
+        def zone(role):
+            return spec["expanded_boundaries"][role]["zone"]
+
+        def net(role, inward):
+            sample = evidence["ports"][zone(role)]
+            require(sample["matches"] and sample["outgoing_kg_s" if inward else "incoming_kg_s"] == 0,
+                    "unverified_port_or_backflow")
+            rate = sample["net_kg_s"] * (1 if inward else -1)
+            require(np.isfinite(rate) and rate > 0, "no_forward_flow")
+            return rate
+
+        names = rule.objectives
+        inputs = [design.objectives[name] for name in names]
+        values = [observed[name]["value"] for name in names]
+        for name, obj, value in zip(names, inputs, values):
+            require(observed[name]["unit"] == UNITS[obj.metric] and np.isfinite(value), "invalid_objective")
+        source = spec["source"]
+        if source["dimension"] == 2:
+            require(source.get("two_dim_space") == "planar" and source.get("reference_depth_m") == 1.
+                    and _port_integral_scale(spec) == 1., "unit_depth_required")
+        meta = dict(inputs=dict(zip(names, values)), basis="unit_depth_m" if source["dimension"] == 2 else "3d")
+        if rule.metric == "flow_fraction":
+            rates = [net(o.role, False) for o in inputs]
+            require(np.allclose(rates, -np.array(values), rtol=1e-6, atol=1e-12), "flow_mismatch")
+            meta.update(outlet_kg_s=rates)
+            value, unit = rates[0] / sum(rates), "1"
+        elif rule.metric == "hydraulic_power":
+            dp, flow = values
+            require(np.isclose(net(inputs[0].role, True), flow, rtol=1e-6, atol=1e-12), "flow_mismatch")
+            net(inputs[0].reference, False)
+            fluids = [m for m in spec["materials"].values() if m["kind"] in ("fluid", "mixture")]
+            require(len(fluids) == 1, "unique_fluid_required")
+            density = fluids[0]["properties"]["density_kg_m3"]
+            rho = density["value"]
+            require(density["kind"] == "constant" and type(rho) in (float, int)
+                    and np.isfinite(rho) and rho > 0, "verified_constant_density_required")
+            meta.update(density_kg_m3=rho, volume_flow_m3_s=flow/rho,
+                        pressure="static", weighting=inputs[0].weighting)
+            value, unit = dp * (flow/rho), "W"
+        else:
+            boundary = spec["expanded_boundaries"][rule.heat_role]
+            require(boundary["kind"] == "wall", "heated_wall_required")
+            power = evidence["thermal"][boundary["zone"]]["heat_rate_w"]
+            require(np.isfinite(power) and power > 0, "positive_heat_input_required")
+            meta.update(heat_role=rule.heat_role, heat_rate_w=power)
+            value, unit = (values[0] - values[1]) / power, "K/W"
+        require(np.isfinite(value), "nonfinite_derived_metric")
+        return dict(state="measured", value=value, unit=unit, **meta)
+
+    results = {}
+    for key, rule in design.engineering.items():
+        try:
+            results[key] = evaluate(rule)
+        except (KeyError, TypeError, ValueError, OverflowError) as exc:
+            results[key] = dict(state="unavailable", reason=str(exc))
+    return results
 
 
 def measure_window(store, spec, design, receipt, panels):

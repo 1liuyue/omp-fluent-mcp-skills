@@ -2,7 +2,9 @@
 from __future__ import annotations
 
 import hashlib
+import csv
 import json
+import zlib
 import math
 import re
 from pathlib import Path
@@ -20,6 +22,33 @@ def effective_dpi(pixels, width_pt, height_pt):
     if not all(math.isfinite(v) and v > 0 for v in (*pixels, width_pt, height_pt)):
         raise ValueError("VIZ_INVALID_RESOLUTION")
     return min(pixels[0]*72/width_pt, pixels[1]*72/height_pt)
+
+
+def _opaque_statistics(rgb):
+    """Full-resolution 8-bit statistics using bounded row tiles and exact median ranks."""
+    count = rgb.shape[0] * rgb.shape[1]
+    histogram = np.zeros((3, 256), dtype=np.int64)
+    step = max(1, 262144 // rgb.shape[1])
+    for first in range(0, rgb.shape[0], step):
+        tile = rgb[first:first+step]
+        for i in range(3):
+            histogram[i] += np.bincount(tile[:, :, i].ravel(), minlength=256)
+    ranks = [(count - 1) // 2 + 1, count // 2 + 1]
+    median = np.array([np.searchsorted(row.cumsum(), ranks).mean() for row in histogram])
+    levels = np.arange(256, dtype=float)
+    means = histogram @ levels / count
+    std = np.sqrt((histogram * (levels - means[:, None])**2).sum(axis=1) / count)
+    span = np.array([np.ptp(np.flatnonzero(row)) for row in histogram])
+    # Per-channel lookup avoids converting a full page to three float arrays.
+    different = np.abs(levels - median[:, None]) > 3.
+    non_background = 0
+    for first in range(0, rgb.shape[0], step):
+        tile = rgb[first:first+step]
+        changed = different[0, tile[:, :, 0]]
+        for i in (1, 2):
+            changed |= different[i, tile[:, :, i]]
+        non_background += np.count_nonzero(changed)
+    return std, span, non_background / count
 
 
 def check_image_content(
@@ -41,8 +70,7 @@ def check_image_content(
             "shape": list(raw_arr.shape),
         }
 
-    arr = raw_arr.astype(np.float32, copy=False)
-    rgb = arr[:, :, :3]
+    rgb = raw_arr[:, :, :3]
     if roi_box is not None:
         y0, x0, y1, x1 = roi_box
         region = rgb[max(y0, 0) : max(y1, 0), max(x0, 0) : max(x1, 0), :]
@@ -55,41 +83,48 @@ def check_image_content(
             "reason": "empty_roi_region",
         }
 
-    non_finite_count = int((~np.isfinite(region)).sum())
-    if non_finite_count > 0:
-        return {
-            "verdict": Verdict.FAIL.value,
-            "reason": "non_finite_pixels",
-            "roi_checked": roi_box is not None,
-            "non_finite_count": non_finite_count,
-        }
+    if raw_arr.dtype == np.uint8 and (raw_arr.shape[2] == 3 or
+                                      raw_arr.shape[2] == 4 and raw_arr[:, :, 3].min() == 255):
+        channel_std, dynamic_range, non_bg_ratio = _opaque_statistics(region)
+        pixel_scale_normalized = False
+    else:
+        region = region.astype(np.float32, copy=False)
+        non_finite_count = int((~np.isfinite(region)).sum())
+        if non_finite_count > 0:
+            return {
+                "verdict": Verdict.FAIL.value,
+                "reason": "non_finite_pixels",
+                "roi_checked": roi_box is not None,
+                "non_finite_count": non_finite_count,
+            }
 
-    pixel_scale_normalized = False
-    if np.issubdtype(raw_arr.dtype, np.floating) and float(region.min()) >= 0.0 and float(region.max()) <= 1.0:
-        region = region * 255.0
-        pixel_scale_normalized = True
+        pixel_scale_normalized = False
+        if np.issubdtype(raw_arr.dtype, np.floating) and float(region.min()) >= 0.0 and float(region.max()) <= 1.0:
+            region = region * 255.0
+            pixel_scale_normalized = True
 
-    if raw_arr.shape[2] == 4:
-        alpha = arr[:, :, 3:4]
-        if roi_box is not None:
-            alpha = alpha[max(y0, 0):max(y1, 0), max(x0, 0):max(x1, 0)]
-        if not pixel_scale_normalized:
-            alpha = alpha / 255.
-        if not np.isfinite(alpha).all() or alpha.min() < 0 or alpha.max() > 1 or not alpha.any():
-            return {"verdict": Verdict.FAIL.value, "reason": "invisible_or_invalid_alpha"}
-        region = region * alpha + 255. * (1. - alpha)
+        if raw_arr.shape[2] == 4:
+            alpha = raw_arr[:, :, 3:4]
+            if roi_box is not None:
+                alpha = alpha[max(y0, 0):max(y1, 0), max(x0, 0):max(x1, 0)]
+            alpha = alpha.astype(np.float32, copy=False)
+            if not pixel_scale_normalized:
+                alpha = alpha / 255.
+            if not np.isfinite(alpha).all() or alpha.min() < 0 or alpha.max() > 1 or not alpha.any():
+                return {"verdict": Verdict.FAIL.value, "reason": "invisible_or_invalid_alpha"}
+            region = region * alpha + 255. * (1. - alpha)
 
-    channel_std = region.std(axis=(0, 1))
-    dynamic_range = np.ptp(region, axis=(0, 1))
+        channel_std = region.std(axis=(0, 1))
+        dynamic_range = np.ptp(region, axis=(0, 1))
+        # Guard against single-pixel bypass: measure fraction of pixels distinct from dominant median background
+        bg_color = np.median(region.reshape(-1, 3), axis=0)
+        max_channel_diff = np.max(np.abs(region - bg_color), axis=2)
+        non_bg_ratio = float(np.mean(max_channel_diff > 3.0))
+
     max_range = float(np.max(dynamic_range))
     is_uniform = max_range == 0.0
     is_all_white = bool(is_uniform and float(region.min()) >= 254.0)
     is_all_black = bool(is_uniform and float(region.max()) <= 1.0)
-
-    # Guard against single-pixel bypass: measure fraction of pixels distinct from dominant median background
-    bg_color = np.median(region.reshape(-1, 3), axis=0)
-    max_channel_diff = np.max(np.abs(region - bg_color), axis=2)
-    non_bg_ratio = float(np.mean(max_channel_diff > 3.0))
 
     if is_uniform and not uniform_field_expected:
         reason = "all_white_image" if is_all_white else ("all_black_image" if is_all_black else "uniform_monochrome_image")
@@ -285,6 +320,7 @@ def _audit_entries(base, data, *, file_digest=None):
         return {"verdict": Verdict.FAIL.value, "reason": "invalid_manifest_structure"}
     mismatches: list[dict[str, Any]] = []
     seen = set()
+    verified = []
     for entry in figures:
         if not isinstance(entry, dict) or not isinstance(entry.get("figure_id"), str):
             return {"verdict": Verdict.FAIL.value, "reason": "invalid_figure_entry"}
@@ -296,8 +332,22 @@ def _audit_entries(base, data, *, file_digest=None):
         if (bound and not _bound_outputs(data, entry)) or ('qc_verdict' in entry and (
                 not entry.get('image_sha256') or not entry.get('recipe_sha256'))):
             mismatches.append({"figure_id": fid, "reason": "figure_outputs_mismatch"})
+        supplements = entry.get("supplement_sha256", {})
+        if not isinstance(supplements, dict):
+            return {"verdict": Verdict.FAIL.value, "reason": "invalid_supplements"}
+        if ("measurement_version" in entry or fid+".measurements.json" in supplements
+            or "products" in entry or fid+".support.zlib" in supplements) and not entry.get("recipe_rel_path"):
+            mismatches.append({"figure_id": fid, "reason": "missing_measurement_recipe"})
+        for name, expected in supplements.items():
+            try:
+                target = resolve_confined_path(base / name, [base], must_exist=True)
+                if target.parent != base or not target.is_file() or sha256_file(target) != expected:
+                    raise ValueError("supplement_changed")
+            except (PathSecurityError, ValueError, OSError):
+                mismatches.append({"figure_id": fid, "field": name, "reason": "supplement_changed"})
         for key_path, key_sha in (
             ("image_rel_path", "image_sha256"),
+            ("tiff_rel_path", "tiff_sha256"),
             ("pdf_rel_path", "pdf_sha256"),
             ("svg_rel_path", "svg_sha256"),
             ("recipe_rel_path", "recipe_sha256"),
@@ -346,14 +396,29 @@ def _audit_entries(base, data, *, file_digest=None):
                     recipe.get("resolved_backend") != entry.get("renderer")
                     or any(recipe.get(k) != entry.get(k) for k in (
                         "run_id", "figure_id", "template", "case_sha256", "solution_sha256", "outputs",
-                        "unit", "source_field", "field_display", "preset", "data_sha256", "shared_colorbar_range"))
+                        "unit", "source_field", "field_display", "preset", "data_sha256", "shared_colorbar_range",
+                        "plan_sha256", "intent_sha256", "execution_sha256", "supplement_sha256", "measurement_version"))
                 )):
                     mismatches.append({"figure_id": fid, "reason": "figure_recipe_mismatch"})
+
+                elif (entry.get("measurement_version") is not None or "measurement_version" in recipe
+                      or "products" in entry or fid+".support.zlib" in supplements
+                      or "products" in recipe or isinstance(recipe.get("request"), dict) and "analysis" in recipe["request"]
+                      or fid+".measurements.json" in supplements) and not any(
+                          m["figure_id"] == fid for m in mismatches):
+                    from .measurements import verify
+                    try:
+                        verify(base, entry, recipe)
+                        verified.append(fid)
+                    except (ValueError, TypeError, KeyError, OSError, IndexError, StopIteration, AttributeError,
+                            ArithmeticError, PathSecurityError, zlib.error, csv.Error) as exc:
+                        mismatches.append({"figure_id": fid, "reason": "figure_semantic_mismatch", "detail": str(exc)})
 
     verdict = Verdict.FAIL if mismatches else (MECHANICAL_MAX_VERDICT if figures else Verdict.NOT_APPLICABLE)
     return {
         "verdict": verdict.value,
         "checked_figures": len(figures),
+        "semantic_verified": verified,
         "mismatch_count": len(mismatches),
         "mismatches": mismatches,
     }

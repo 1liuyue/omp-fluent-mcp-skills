@@ -4,6 +4,7 @@ from __future__ import annotations
 import json
 from typing import Literal
 
+from ..ir.figure_intent import obligations
 from ..tx.permissions import NON_EXECUTING_SCOPES, needs_task_report
 from ..verdicts import MECHANICAL_MAX_VERDICT, Verdict
 from .facts import Depth, RunFacts, read_assessment_facts
@@ -33,8 +34,7 @@ def determine_requirements(spec: dict, scope: str) -> dict:
     return dict(scope=scope, mesh='required' if mesh else 'not_applicable', solve=solve,
                 execute_solve=solve == 'required' and scope != 'deliver',
                 setup='not_applicable',
-                report=report, figures=[figure.get('macro') or figure['layout']
-                                        for figure in spec.get('figures', [])] if review else [])
+                report=report, figures=list(obligations(spec)) if review else [])
 
 
 def check(requirement: str, finding: Finding, evidence: EvidenceState, *reasons: str,
@@ -280,7 +280,8 @@ def assess_facts(facts: RunFacts, *, scope=None, purpose='diagnostic') -> dict:
             scope = 'mesh'
         else:
             scope = 'full'
-    req = determine_requirements(facts.spec, scope)
+    from .delivery import active_requirements
+    req = active_requirements(facts, determine_requirements(facts.spec, scope))
     review, proof = review_numerics(facts, req)
     from .delivery import assess_delivery
     result = dict(assessment_version=1, run_id=facts.meta['run_id'], scope=scope, purpose=purpose,

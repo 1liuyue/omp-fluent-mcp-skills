@@ -191,7 +191,7 @@ class TestS7(unittest.TestCase):
 
     def test_all_macros(self):
         self.assertEqual(set(MACROS), set(SINGLE_FIGURE_TYPES) | set(COMPOSITE_TEMPLATES))
-        self.assertEqual(len(MACROS), 16)
+        self.assertTrue(MACROS)
         signatures = set()
         for name in MACROS:
             with self.subTest(name=name):
@@ -211,7 +211,7 @@ class TestS7(unittest.TestCase):
                                                   vectors=[[1, 2], [2, 1]], values=[1, 2]))
                 with self.assertRaisesRegex(ValueError, "VIZ_MACRO_ARGS"):
                     expand_macro(name)
-        self.assertEqual(len(signatures), 16)
+        self.assertEqual(len(signatures), len(MACROS))
         with self.assertRaisesRegex(ValueError, "VIZ_UNKNOWN_MACRO"):
             expand_macro("other")
 
@@ -316,8 +316,19 @@ class TestParaView(unittest.TestCase):
         self.old = self.root/"输出 B.png"
         self.old.write_bytes(b"stale")
 
+    def test_configured_without_path(self):
+        from omp_platform.viz.renderer import detect_render_backends
+        config = self.root/"config.toml"
+        config.write_text("pvpython = "+json.dumps(sys.executable), encoding="utf8")
+        with patch.dict(os.environ, {"PATH": "", "OMP_FLUENT_CONFIG": str(config)}):
+            self.assertEqual(probe_pvpython().executable, str(Path(sys.executable).resolve()))
+            self.assertEqual(detect_render_backends()["paraview"], "available")
+            self.assertEqual(probe_pvpython(self.root/"missing").reason, "PV_INVALID_EXECUTABLE")
+            config.write_text("pvpython = 0", encoding="utf8")
+            self.assertEqual(probe_pvpython().reason, "PV_INVALID_CONFIG")
+
     def test_missing(self):
-        with patch.dict(os.environ, {"PATH": ""}):
+        with patch.dict(os.environ, {"PATH": "", "OMP_FLUENT_CONFIG": str(self.root/"absent.toml")}):
             self.assertEqual(probe_pvpython().state, "unavailable")
             result = execute_pvbatch(self.args, self.root)
             self.assertEqual(result.verdict, Verdict.UNKNOWN)

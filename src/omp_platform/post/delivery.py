@@ -3,6 +3,8 @@ from __future__ import annotations
 
 import json
 
+from ..ir.figure_intent import obligations, signature
+from ..spec_identity import canonical_digest
 from ..security import resolve_confined_path
 from ..store import sha256_file
 from ..verdicts import MECHANICAL_MAX_VERDICT
@@ -10,6 +12,17 @@ from ..viz.audit import _audit_entries, check_image_content
 from ..viz.publication import DIRECTORY, MANIFEST
 
 REPORT = 'result/report.md'
+
+
+def active_requirements(facts, requirements):
+    """Use only the active ledger generation, never a proposed revision on disk."""
+    if requirements['scope'] not in ('full', 'solve', 'deliver'):
+        return requirements
+    row = facts.publications.get('artifact_group:figures', {})
+    edition = row.get('dependencies', {}).get('edition')
+    if edition:
+        return dict(requirements, figures=list(obligations(edition)), report='required')
+    return requirements
 
 
 def _current_figure(directory, fig, dependencies):
@@ -22,6 +35,11 @@ def _current_figure(directory, fig, dependencies):
         if (source.get('tx_id') != dependencies['tx_id']
                 or source.get('receipt_sha256') != dependencies['receipt_sha256']):
             raise ValueError('figure_source_mismatch')
+    if 'intent_sha256' in fig:
+        execution = canonical_digest([fig['intent_sha256'], recipe['source'], recipe['plan_sha256'],
+                                      recipe['resolved_backend'], recipe['print_qc'], recipe['supplement_sha256']])
+        if execution != fig['execution_sha256']:
+            raise ValueError('figure_plan_mismatch')
     rgb = _load_rgb_array(directory / fig['image_rel_path'])
     if rgb is None or check_image_content(rgb)['verdict'] != MECHANICAL_MAX_VERDICT.value:
         raise ValueError('figure_qc_failed')
@@ -43,7 +61,7 @@ def verify_figure_bundle(store, planned, receipt, *, current=False, source=None)
             _, source = verified_solution(store, verify_fields=False)
         dependencies = dict(tx_id=source['tx_id'], receipt_sha256=source['receipt_sha256'],
                             case_sha256=receipt['cas_sha256'], solution_sha256=receipt['dat_sha256'])
-        if group['dependencies'] != dependencies:
+        if {k: v for k, v in group['dependencies'].items() if k != 'edition'} != dependencies:
             raise ValueError('figure_source_mismatch')
         current = True
     files = group['files'] if group else store.list_artifacts()
@@ -66,11 +84,39 @@ def verify_figure_bundle(store, planned, receipt, *, current=False, source=None)
             raise ValueError('figure_publication_mismatch')
     audit = _audit_entries(path.parent, data, file_digest=file_digest)
     if audit['verdict'] != MECHANICAL_MAX_VERDICT.value:
+        if any(m.get("reason") == "figure_semantic_mismatch" for m in audit.get("mismatches", [])):
+            raise ValueError("figure_semantic_mismatch")
         if current and any(m.get('reason') == 'file_missing' for m in audit.get('mismatches', [])):
             raise ValueError('missing_figure')
         raise ValueError('manifest_integrity')
     figures = data['figures']
+    modern = any('intent_sha256' in f for f in figures)
+    if modern:
+        if not group:
+            raise ValueError('figure_publication_mismatch')
+        spec = store.verify_spec_snapshot_integrity()['spec']
+        expected = obligations(group['dependencies'].get('edition', spec))
+        withdrawn = group['dependencies'].get('edition', {}).get('withdrawn_frozen', [])
+        if sorted(obligations(spec).keys() - expected.keys()) != withdrawn:
+            raise ValueError('missing_figure')
+        for rel, item in artifacts.items():
+            if item['role'] == 'figure_history' and rel.startswith(DIRECTORY + '/versions/'):
+                required.add(rel)
     for fig in figures:
+        if modern:
+            key = fig['figure_id']
+            if key in expected and fig.get('intent_sha256') != signature(expected[key]):
+                raise ValueError('figure_plan_mismatch')
+            if "analysis" in (expected.get(key, {}).get("job") or {}) and (
+                    fig.get("measurement_version") != 2 or not fig.get("products")):
+                raise ValueError("figure_semantic_mismatch")
+            if not fig.get('execution_sha256'):
+                raise ValueError('figure_plan_mismatch')
+            for name, sha in fig['supplement_sha256'].items():
+                rel = DIRECTORY + '/' + name
+                if not bound(rel, 'figure_supplement', sha):
+                    raise ValueError('unregistered_figure_artifact')
+                required.add(rel)
         if (fig.get('qc_verdict') != MECHANICAL_MAX_VERDICT.value or not fig.get('image_sha256') or not fig.get('pdf_sha256')
                 or fig.get('solution_sha256') != receipt['dat_sha256'] or fig.get('case_sha256') != receipt['cas_sha256']):
             raise ValueError('missing_or_stale_image')
@@ -85,7 +131,10 @@ def verify_figure_bundle(store, planned, receipt, *, current=False, source=None)
             _current_figure(path.parent, fig, dependencies)
     if group and artifacts.keys() != required:
         raise ValueError('figure_publication_mismatch')
-    if set(planned) - {f['template'] for f in figures}:
+    if modern:
+        if (set(planned) | expected.keys()) - {f['figure_id'] for f in figures}:
+            raise ValueError('missing_figure')
+    elif set(planned) - {f['template'] for f in figures}:
         raise ValueError('missing_figure')
     return figures
 
@@ -122,7 +171,7 @@ def assess_delivery(facts, requirements, proof):
         return dict(result, state='undetermined', reason_codes=['full_replay_required'])
     reasons = result['reason_codes']
     figures, issue = review_figures(facts, planned, proof)
-    result['verified_figures'] = [f['template'] for f in figures]
+    result['verified_figures'] = [f['figure_id'] if 'intent_sha256' in f else f['template'] for f in figures]
     if issue:
         reasons.append(issue)
     try:

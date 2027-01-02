@@ -188,18 +188,29 @@ def _post(args):
 
 
 def _render(args):
-    from omp_platform.viz import VizSpec, compile_viz, execute
+    from omp_platform.viz import execute
+    from omp_platform.viz.offline import prepare
 
     doc = _read(args.vizspec)
-    fields = doc.pop("fields")
-    spec = VizSpec.model_validate(doc.get("vizspec", doc))
-
-    def resolve(ref):
-        return fields[ref.run_id][ref.observation_id][ref.field_id]
-
-    plan = compile_viz(spec, resolve)
+    if not args.check and args.out is None:
+        raise ValueError("VIZ_OUTPUT_REQUIRED")
+    if not args.check and any((p/".evidence/state.db").exists() for p in (args.out, *args.out.parents)):
+        raise ValueError("protected_output")
+    if "batch" in doc:
+        from omp_platform.viz.series import batch
+        return batch(doc, args.vizspec.parent, args.out, check=args.check, backend=args.backend)
+    plan, inputs, style = prepare(doc, args.vizspec.parent, backend=args.backend)
+    if args.check:
+        detail = {}
+        if hasattr(inputs, "analysis"):
+            detail = dict(analysis=inputs.analysis["stats"], product_pages=inputs.product_pages,
+                          analysis_resources=inputs.analysis["resources"],
+                          input_cells=sum(len(f.data.values) for f in plan.fields))
+        return dict(status="checked", sources=inputs.records, image_rendered=False, **detail,
+                    scales=[s.model_dump() for s in plan.scales], backend=args.backend,
+                    delivery_eligible=False, plan_sha256=plan.plan_sha256), True
     args.out.mkdir(parents=True, exist_ok=True)
-    result = execute(plan, args.out, backend=args.backend)
+    result = execute(plan, args.out, backend=args.backend, publication=style, inputs=inputs, document=doc)
     return result, result["verdict"] == MECHANICAL_MAX_VERDICT
 
 
@@ -415,6 +426,9 @@ def dispatch(args, emit):
         code = getattr(exc, "code", None)
         if not code and isinstance(exc, ValueError) and re.fullmatch(r"[a-zA-Z][a-zA-Z0-9_]{1,80}", str(exc)):
             code = str(exc)
+        if not code and args.command == "render" and isinstance(exc, ValueError):
+            prefix = re.match(r"^(VIZ_[A-Z_0-9]{1,72})(?:[ :]|$)", str(exc))
+            code = prefix.group(1) if prefix else None
         error = dict(status="error", command=args.command, verdict=Verdict.UNKNOWN,
                      error_code=code or type(exc).__name__)
         if args.command == "mesh" and isinstance(exc, OSError) and exc.errno is not None:

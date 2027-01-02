@@ -294,8 +294,18 @@ def face_topology(mesh):
     return points,faces,zones,owners,others
 
 
-def connectivity(mesh):
+def connectivity(mesh, *, adjacent=None):
     points,faces,zones,owners,others = face_topology(mesh)
+    if adjacent is not None and 'cells/zoneTopology' in mesh:
+        # Only a shared interior face in the same cell zone authorizes smoothing.
+        labels = np.full(_scalar(mesh.attrs['cellCount']), -1, dtype=np.int64)
+        topo = mesh['cells/zoneTopology']
+        for i, (lo, hi) in enumerate(zip(topo['minId'][:], topo['maxId'][:], strict=True)):
+            labels[int(lo)-1:int(hi)] = i
+        mask = (owners >= 0) & (others >= 0)
+        for a, b in zip(owners[mask], others[mask]):
+            if labels[a] >= 0 and labels[a] == labels[b]:
+                adjacent.add((min(a,b), max(a,b)))
     dim = points.shape[1]
     cells = [[] for _ in range(_scalar(mesh.attrs['cellCount']))]
     for face, owner, other in zip(faces, owners, others, strict=True):

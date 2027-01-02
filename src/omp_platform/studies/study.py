@@ -51,12 +51,36 @@ class Point(_Strict):
     variant: str | None = Field(default=None, exclude_if=lambda v: v is None)
 
 
+class EngineeringMetric(_Strict):
+    metric: Literal['hydraulic_power', 'flow_fraction', 'thermal_resistance']
+    objectives: list[str] = Field(min_length=2)
+    heat_role: str | None = None
+
+    def check(self, definitions):
+        if len(set(self.objectives)) != len(self.objectives) or set(self.objectives) - definitions.keys():
+            raise ValueError('unknown_or_duplicate_objective')
+        inputs = [definitions[name] for name in self.objectives]
+        metrics = [o.metric for o in inputs]
+        if self.metric == 'thermal_resistance':
+            if metrics != ['temperature', 'temperature'] or not self.heat_role:
+                raise ValueError('temperature_pair_and_heat_role_required')
+        elif self.heat_role:
+            raise ValueError('unexpected_heat_role')
+        elif self.metric == 'hydraulic_power':
+            if metrics != ['pressure_drop', 'mass_flow'] or inputs[0].role != inputs[1].role:
+                raise ValueError('pressure_and_inlet_flow_required')
+        elif set(metrics) != {'mass_flow'} or len({o.role for o in inputs}) != len(inputs):
+            raise ValueError('distinct_outlet_flows_required')
+
+
 class Study(_Strict):
     schema_version: Literal[1]
     name: str = Field(pattern=r'^[a-z][a-z0-9_-]{0,23}$')
     variables: dict[str, Variable]
     objectives: dict[str, Objective] = Field(min_length=1)
     points: list[Point] = Field(min_length=1, max_length=256)
+    engineering: dict[str, EngineeringMetric] = Field(default_factory=dict, exclude_if=lambda x: not x)
+    figures: list[dict] = Field(default_factory=list, exclude_if=lambda x: not x)
     sampling: Sampling | None = None
     max_core_seconds: int = Field(gt=0)
     min_ratio: float = Field(default=1.3, gt=1)
@@ -67,6 +91,16 @@ class Study(_Strict):
 
     @model_validator(mode='after')
     def allowed(self):
+        for definition in self.engineering.values():
+            definition.check(self.objectives)
+        if self.figures:
+            from ..ir.figure_intent import backend_policy, controlled_job, obligations
+            for item in obligations({"figures": self.figures}).values():
+                if (set(item) - {"figure_id", "job", "backend", "backend_order"} or not isinstance(item.get("job"), dict)
+                        or item.get("backend", "auto") not in ("auto", "paraview", "pyvista")):
+                    raise ValueError("invalid_study_figure")
+                backend_policy(item)
+                controlled_job(item["job"], members=[p.name for p in self.points])
         if self.sampling and self.adaptive_mesh:
             raise ValueError('separate grid qualification from parameter screening')
         if len({(v.role, v.field) for v in self.variables.values()}) != len(self.variables):

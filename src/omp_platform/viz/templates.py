@@ -1,4 +1,4 @@
-"""Universal single-figure types (7), composite layout templates (9), and customizable publication presets."""
+"""Universal single-figure types, composite layout templates, and customizable publication presets."""
 from __future__ import annotations
 
 from dataclasses import dataclass

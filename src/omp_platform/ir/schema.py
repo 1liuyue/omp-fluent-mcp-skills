@@ -359,6 +359,10 @@ class AcceptanceSpec(StrictModel):
 
 
 class FigureSpec(StrictModel):
+    figure_id: Name | None = None
+    job: dict | None = None
+    backend: Literal["auto", "pyvista", "paraview"] | None = None
+    backend_order: list[Literal["matplotlib", "pyvista", "paraview"]] | None = None
     macro: Name | None = None
     layout: Name | None = None
     panels: list[Name] = []
@@ -367,6 +371,17 @@ class FigureSpec(StrictModel):
 
     @model_validator(mode="after")
     def figure_mode(self) -> Self:
+        if self.backend_order is not None:
+            from .figure_intent import backend_policy
+            backend_policy(self.model_dump(exclude_none=True))
+        if self.job is not None:
+            from .figure_intent import controlled_job
+            if not self.figure_id or self.layout or self.panels or self.colorbar_groups or self.reference_overlays:
+                raise ValueError("VIZ_AMBIGUOUS_SOURCE")
+            controlled_job(self.job)
+            if self.macro and self.job.get("vizspec", {}).get("macro") != self.macro:
+                raise ValueError("VIZ_MACRO_ARGS")
+            return self
         if self.macro and not (self.layout or self.panels):
             return self
         if not self.macro and self.layout and self.panels:
@@ -413,6 +428,13 @@ class CaseGraphSpec(StrictModel):
     resources: ResourceBudgetSpec
     confirmed: bool
     origin: Name
+
+    @field_validator("figures")
+    @classmethod
+    def check_figure_ids(cls, figures):
+        from .figure_intent import obligations
+        obligations({"figures": [item.model_dump(exclude_none=True) for item in figures]})
+        return figures
 
     @field_validator("characteristic_length")
     @classmethod

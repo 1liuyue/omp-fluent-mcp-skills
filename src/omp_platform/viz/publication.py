@@ -57,7 +57,7 @@ def stage_json(store, pub, rel, role, payload, *, producer=None):
     return pub.add(rel, role, producer=producer, expected_sha256=expected)['sha256']
 
 
-def stage_manifest(store, pub, entries, *, study=False, previous=None):
+def stage_manifest(store, pub, entries, *, study=False, previous=None, replace_all=False):
     """A new version owns every file it references, including retained figure IDs."""
     producer = 'render_worker'
     if not study:
@@ -65,9 +65,13 @@ def stage_manifest(store, pub, entries, *, study=False, previous=None):
         producer = records.get(MANIFEST, {}).get('producer', 'render_worker' if entries[0]['outputs'] else 'figure_render')
         replacing = {e['figure_id'] for e in entries}
         retained = [e if 'outputs' in e else dict(e, legacy=True)
-                    for e in prior if e['figure_id'] not in replacing]
+                    for e in prior if not replace_all and e['figure_id'] not in replacing]
         if pub is not None:
             for entry in retained:
+                for name, sha in entry.get('supplement_sha256', {}).items():
+                    rel = DIRECTORY + '/' + name
+                    pub.add(rel, 'figure_supplement', producer='render_worker', expected_sha256=sha,
+                            path=store.run_dir / rel)
                 for key in ('recipe', 'image', 'pdf', 'svg'):
                     if not entry.get(key + '_rel_path'):
                         continue
@@ -94,6 +98,10 @@ def stage_entry(store, pub, recipe, *, producer, png=None, qc=None):
         raise ValueError('invalid_figure_id')
     entry = {k: recipe[k] for k in ('figure_id', 'template', 'source_field', 'unit', 'data_sha256',
              'shared_colorbar_range', 'preset', 'field_display', 'solution_sha256', 'case_sha256') if k in recipe}
+    for name in ('measurement_version', 'intent_sha256', 'plan_sha256', 'supplement_sha256', 'execution_sha256',
+                 'products', 'analysis_sha256'):
+        if name in recipe:
+            entry[name] = recipe[name]
     entry.update(renderer=recipe['resolved_backend'], run_id=store.run_dir.name, outputs={})
     directory = store.run_dir / DIRECTORY
     if png is not None:
@@ -101,6 +109,8 @@ def stage_entry(store, pub, recipe, *, producer, png=None, qc=None):
         entry.update(qc_verdict=qc['verdict'], rendered_utc=utc_now_iso())
         formats = recipe.get('print_qc', {}).get('formats', ['png'])
         for fmt in formats:
+            if fmt == 'tiff':
+                continue
             label = {'png': 'image', 'pdf': 'pdf', 'svg': 'svg'}[fmt]
             source = png if fmt == 'png' else png.with_suffix('.' + fmt)
             name = f'single/{key}.{fmt}'
@@ -161,9 +171,58 @@ def inspect_print(png: Path, spec: dict) -> dict:
         if not spans or any("\ufffd" in s["text"] for s in spans):
             raise ValueError("Missing or undecodable PDF text")
         sizes = sorted({round(s["size"], 2) for s in spans})
-        if any(abs(s - spec["font_size_pt"]) > .1 for s in sizes):
+        letters = spec.get("panel_letters") or {}
+        expected_letters = list(letters.values())
+        marked = [s for s in spans if s["text"].strip() in expected_letters and
+                  abs(s["size"]-8) <= .1 and (s["flags"] & 16 or "bold" in s["font"].lower())
+                  and not s["flags"] & 2]
+        if sorted(s["text"].strip() for s in marked) != sorted(expected_letters):
+            raise ValueError("VIZ_PANEL_LETTER_STYLE")
+        ordinary = [s["size"] for s in spans if s not in marked]
+        expected_sizes = [spec["font_size_pt"], *spec.get("panel_text_pt", {}).values()]
+        if spec.get("journal") != "nature" and any(
+                not any(abs(s-size) <= .1 for size in expected_sizes) for s in ordinary):
             raise ValueError(f"Unexpected point sizes in PDF: {sizes}")
-    return dict(width_mm=round(width_mm, 2), png_pixels=list(pixels), dpi=round(dpi[0], 2),
+        bitmap_dpi = []
+        for info in page.get_image_info():
+            a, b, c, d, *_ = info["transform"]
+            if not (a*a+b*b and c*c+d*d):
+                raise ValueError("VIZ_INVALID_BITMAP")
+            bitmap_dpi.append(round(72*min(info["width"]/(a*a+b*b)**.5,
+                                            info["height"]/(c*c+d*d)**.5), 2))
+        if spec.get("journal") == "jfm" and bitmap_dpi and min(bitmap_dpi) < 299.5:
+            raise ValueError(f"VIZ_RASTER_DPI {min(bitmap_dpi)}")
+        height_mm = page.rect.height * 25.4 / 72
+        widths = [round(d["width"], 4) for d in page.get_drawings()
+                  if d.get("color") is not None and d.get("width") is not None]
+        minimum = min(widths, default=None)
+        maximum = max(widths, default=None)
+        warnings = []
+        if spec.get("journal") == "nature":
+            for stroke in page.get_drawings():
+                w = stroke.get("width")
+                color = stroke.get("color")
+                if color and w is not None and not .2499 <= w <= 1.0001:
+                    warnings.append(dict(width_pt=round(w,4), bounds_pt=list(stroke["rect"]),
+                                         category="white_outline" if min(color) > .98 else "unclassified"))
+        journal = spec.get("journal")
+        if height_mm > spec.get("max_height_mm", float("inf")) + .05:
+            raise ValueError("VIZ_HEIGHT_EXCEEDED")
+        if journal == "nature":
+            if (height_mm > 170.05 or any(not 4.99 <= s <= 7.01 for s in ordinary)
+                    or not (119.95 <= width_mm <= 136.05 or any(
+                        abs(width_mm-target) <= .05 for target in (89, 183)))):
+                raise ValueError("VIZ_JOURNAL_SIZE")
+        limit = spec.get("minimum_line_pt")
+        if limit and minimum is not None and minimum < limit:
+            raise ValueError(f"VIZ_LINE_TOO_THIN {minimum} < {limit} pt")
+    return dict(width_mm=round(width_mm, 2), height_mm=round(height_mm, 2),
+                panel_letters=letters, ordinary_sizes_pt=sorted({round(x,2) for x in ordinary}),
+                embedded_bitmap_dpi=bitmap_dpi,
+                minimum_vector_line_pt=minimum, journal=journal,
+                maximum_vector_line_pt=maximum, stroke_advisories=warnings,
+                line_check="measured" if widths else "no_vector_strokes",
+                raster_strokes="not_measured", preset=spec.get("preset"), png_pixels=list(pixels), dpi=round(dpi[0], 2),
                 pdf_fonts=sorted({font[3] for font in fonts}), font_sizes_pt=sizes,
                 font_substitutions=spec["font_substitutions"], formats=spec["export"])
 

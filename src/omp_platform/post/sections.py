@@ -9,13 +9,13 @@ from .cff_reader import read_cff_face_field_merged
 from .connectivity import connectivity, face_topology, volume_grid, zone_ranges
 
 
-def geometry(case):
+def geometry(case, *, adjacent=None):
     with h5py.File(case, 'r') as handle:
-        return connectivity(handle['meshes/1'])
+        return connectivity(handle['meshes/1'], adjacent=adjacent)
 
 
-def cell_grid(case, data):
-    points, faces, zones, cells = geometry(case)
+def cell_grid(case, data, *, adjacent=None):
+    points, faces, zones, cells = geometry(case, adjacent=adjacent)
     del faces, zones
     dim = points.shape[1]
     grid = volume_grid(points, cells)
@@ -207,7 +207,15 @@ def port_flux_check(case, data, ports, *, integral_scale=1.):
         faces = -flux[span] * integral_scale  # CFF outward positive; report definitions inward positive.
         if len(faces) != span.stop-span.start or not np.isfinite(faces).all():
             raise ValueError(f'Missing face coverage: {zone}')
-        result[zone] = dict(incoming_kg_s=float(faces[faces>0].sum()), outgoing_kg_s=float(-faces[faces<0].sum()),
+        native = sample['mass_flow_kg_s']
+        if not np.isfinite(native):
+            raise ValueError(f'Invalid native flux: {zone}')
+        net = float(faces.sum())
+        result[zone] = dict(face_count=len(faces), integral_scale=integral_scale,
+                            native_kg_s=native, difference_kg_s=net-native,
+                            tolerance_kg_s=1e-12+1e-6*abs(native),
+                            direction='inward_positive', phase='phase-1',
+                            incoming_kg_s=float(faces[faces>0].sum()), outgoing_kg_s=float(-faces[faces<0].sum()),
                             net_kg_s=float(faces.sum()), matches=bool(np.isclose(faces.sum(), sample['mass_flow_kg_s'], rtol=1e-6, atol=1e-12)))
     return result
 
