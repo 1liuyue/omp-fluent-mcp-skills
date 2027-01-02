@@ -242,6 +242,33 @@ def quality_reports(session, root, *, guard=None):
     return native_quality_readings(text, ranges)
 
 
+def observe_volume(session, root):
+    from ..universal import _mesh_inventory
+
+    inventory = _mesh_inventory(session, root/'native-check.trn')
+    cell, = inventory['cells'].values()
+    if cell['kind'] != 'fluid':
+        raise _MeshFailure('expected_single_fluid_zone')
+    lo, hi = session.fields.field_data.scalar_fields.range('cell-volume', node_value=False)
+    if not 0 < lo <= hi < float('inf'):
+        raise _MeshFailure('invalid_native_volume')
+    from omp_platform.meshing.native_qualification import measure_fields
+    measure_fields(session.fields.solution_variable_data, inventory, lo, hi)
+    return dict(source='fields.field_data.scalar_fields.range', field='cell-volume', node_value=False,
+                coord_unit='m', volume_unit='m3', minimum=float(lo), maximum=float(hi), precision='double',
+                coverage='all_fluid_cells', cell_count=cell['count']), inventory
+
+
+def close_receipt(life, closure):
+    record = {k: closure[k] for k in ('exited', 'exit_requested', 'exit_acknowledged', 'process_state',
+                                      'wait_confirmed', 'exit_proof')}
+    proof = closure['exit_proof']
+    record['exit_proof'] = dict(host=proof['host'], boot=proof['boot'], processes=[
+        dict(pid=row['pid'], process_start=row['process_start']) for row in proof['processes']])
+    record['launch_id'] = life.exposure.fact['launch_id']
+    return record
+
+
 def _subst_source_path(value, source_path: str):
     if isinstance(value, str):
         return source_path if value == '$SOURCE_PATH' else value.replace('$SOURCE_PATH', source_path)
@@ -484,6 +511,9 @@ def generate(plan, root, guard, topology):
             log('coordinate_scale', conversion)
         result['native_quality'] = quality_reports(session, root, guard=guard)
         result['topology'] = topology(session)
+        if getattr(guard, 'native_volume', False):
+            guard()
+            result['native_volume'], result['inventory'] = observe_volume(session, root)
         expected = {name:params['kinds'][r] for r,name in params['zones'].items()}
         expected_regions = sorted(params['regions']) if 'regions' in params else [params['region']]
         if declarative:
@@ -520,4 +550,9 @@ def generate(plan, root, guard, topology):
                 launch_tmp.cleanup()
         if not closure['exited']:
             raise SystemError('owned_mesh_exit_unconfirmed') from None
+        if getattr(guard, 'native_volume', False):
+            try:
+                result['closure'] = close_receipt(life, closure)
+            except (AttributeError, KeyError, TypeError):
+                raise SystemError('owned_mesh_exit_unconfirmed') from None
     return result

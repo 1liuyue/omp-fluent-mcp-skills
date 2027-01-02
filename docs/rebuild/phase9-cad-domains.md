@@ -80,3 +80,81 @@ omp-fluent geometry-features HOUSING.step --through-passage --selectors PORTS.js
 |盲孔、两条互不连通的通道、额外盲腔、分离装配、重叠装配、闭腔误作通道|分别拦截，保留诊断原因|
 
 六份 STEP 草稿均已在新的 FreeCAD 进程中重新读入。所有体积与解析参考值的相对差小于 10⁻⁸。实际工业装配树、非平面口缘、需增删材料的缝隙修复和不同网格路线的可用性仍待验证。上述计数不支持对工业 CAD 总体成功率作推断。
+
+## 已确认流域的离线四面体预检
+
+适用于一次选择一个贯通流道或封闭腔体。可保留连体支撑、内壳和独立障碍。开口须为可唯一确定的平面盖。材料实体、单口袋、泄漏、歧义和未能证明的曲面均阻断。此路径只调用无界面 FreeCADCmd 和隔离的 Gmsh Python，支持的面为平面、圆柱面和球面。没有兼容方法时停止。
+
+### 从登记输入构造选择
+
+以下示例使用 PowerShell 7。先给 `$Stock` 赋值为原材料 STEP 的绝对路径。配置文件可写 `freecad_exe = 'D:/software/FreeCAD/bin/FreeCADCmd.exe'`，按需加 `gmsh_python = '.../python.exe'` 指向能加载本包、Gmsh、NumPy 和 SciPy 的 Python。通过 `$env:OMP_FLUENT_CONFIG` 指定文件，或逐次使用 `--config-path`。默认使用 PATH 上的 freecadcmd 和当前 Python。
+
+~~~powershell
+$Root = Join-Path ([IO.Path]::GetTempPath()) ([guid]::NewGuid().ToString("N"))
+$P = (omp-fluent init-project $Root sample | ConvertFrom-Json).project_dir
+$Entry = omp-fluent register-input $P --category geometry --file $Stock --name stock.step | ConvertFrom-Json
+$Step = Join-Path $P $Entry.rel_path
+$Found = omp-fluent geometry-features $Step --domain-candidates | ConvertFrom-Json
+$Found.candidates | Select-Object candidate_id,kind,volume_m3,centroid_m,opening_count
+~~~
+
+发现时尚未提供角色，`confirmation_required`（退出 2）表示仍需明确选择。遇到 `blocked` 或 `unavailable` 先排查 `reason`。从 `candidates` 中核对目标的全局位置、类型和体积，勿使用 `source_bodies`。下例由用户指定候选与开口，不推断流向。
+
+~~~powershell
+$Id = Read-Host '输入确认的 candidate_id'
+$C = @($Found.candidates | Where-Object candidate_id -eq $Id)
+if ($C.Count -ne 1) { throw '需要唯一候选' }
+$C = $C[0]
+$C.openings | Select-Object id,centroid_m,outward_normal,area_m2
+$C.obstacles | Select-Object material,centroid_m,sources,area_m2
+$S = @{
+  source_sha256=$C.source_sha256
+  candidate_id=$C.candidate_id
+  kind=$C.kind
+  candidate_point_m=$C.witness.point_m
+  fluid='channel'
+  wall='housing'
+  ports=@{}
+  obstacles=@{}
+}
+foreach ($F in $C.openings) {
+  $Name = Read-Host "确认开口 $($F.id) 的区名"
+  $Type = Read-Host '输入边界类型'
+  $S.ports.Add($Name, @{type=$Type; selector=@{centroid_m=$F.centroid_m; normal=$F.outward_normal}})
+}
+foreach ($O in $C.obstacles) {
+  $S.obstacles.Add([string]$O.material, (Read-Host "确认障碍 $($O.material) 的壁面区名"))
+}
+$S | ConvertTo-Json -Depth 12 | Set-Content -Encoding utf8NoBOM (Join-Path $P selection.json)
+$D = omp-fluent domain-draft $Step --project $P --selection selection.json | ConvertFrom-Json
+if ($D.status -ne 'draft_created') { throw $D.reason }
+$Folder = Join-Path $P $D.directory
+~~~
+
+选择对象的八个字段均必填。保留原 SHA、候选 ID、`through_passage` 或 `sealed_cavity`、全局米制严格内点。每个开口一个角色，值例如 `{"type":"velocity-inlet","selector":{"centroid_m":[0,0.03,0.02],"normal":[-1,0,0]}}`。可组合 `centroid_m`、单位外法向 `normal`、`area_m2` 和 `surface`。去掉可选的 `id` 后仍须联立唯一匹配。类型限 `velocity-inlet`、`mass-flow-inlet`、`pressure-inlet`、`pressure-outlet`、`wall`。独立障碍按材料编号字符串映射到各自区名，例如 `{"2":"baffle_a","3":"baffle_b"}`。闭腔的 `ports` 和无障碍时的 `obstacles` 用空对象。区名首字符为 ASCII 字母，其后只含 ASCII 字母、数字、下划线和连字符，总长最多 63，忽略大小写后唯一。保留 interior、default、default-interior、solid。严禁重复 JSON 字段和非有限数。
+
+### 人工签核和正式晋级
+
+`work/geometry/<id>/domain.step` 明确为 mm。对照原图、`domain-evidence.json` 中的 `mapping`、原生候选与 `dimension-check.json` 的 `measurements`（全局 SI）核对流体空间、开口朝向、障碍来源、体积、内点和区名。检查版本 1 的 `draft_sha256`、`evidence_sha256`、`mapping_sha256`、`source`、`units`、`selection` 和 `ai_check.status="verified"`。机器只写 `"human_signoff":{"approved":false}`。审核人同意后亲自将该对象改为 `{"approved":true,"reviewer":"审核人实际姓名"}`，替换示例姓名，保留其他字段及数值精度。不同意则停止。
+
+~~~powershell
+omp-fluent promote-geometry $P (Join-Path $Folder domain.step) --dim-check (Join-Path $Folder dimension-check.json) --operator (Read-Host '实际晋级操作人') --name fluid-v1.step
+~~~
+
+晋级后保持项目位置、登记输入、选择文件、草稿及签核原件不变。角色、单位、候选或依据改变须重新出草稿、审核并用新版本名晋级。仅调整合法网格尺寸可复用同一签核。新命令的 STEP、选择和配方路径可用项目内绝对路径或相对项目根的路径。`--geometry`、`--verify` 只用相对项目根的路径。
+
+### 两种配方和复核
+
+~~~powershell
+'{"mode":"auto"}' | Set-Content -Encoding utf8NoBOM (Join-Path $P auto.json)
+'{"mode":"explicit","size_m":0.002,"min_size_m":0.0001,"max_size_m":0.003,"max_cells":150000,"max_total_cells":250000,"timeout_s":150}' | Set-Content -Encoding utf8NoBOM (Join-Path $P custom.json)
+$R = omp-fluent domain-mesh-precheck $P --geometry inputs/geometry/fluid-v1.step --recipe auto.json | ConvertFrom-Json
+if ($R.status -ne 'precheck_passed') { throw $R.reason }
+omp-fluent domain-mesh-precheck $P --verify $R.directory
+~~~
+
+显式模式把最后建网命令的 `auto.json` 换为适合该实体的 `custom.json`。仅 explicit 要求 `size_m`。两模式均接受示例中的五个可选正数限额。以包围盒对角线 D 计，默认尺寸区间为 [D/10000, D/2]，自定上界不得超过 D。自动尺寸取体积立方根除以 12、两倍体积除以壁面积、各口水力直径除以 8、曲率圆周长除以 36 和尺寸上界的最小值。水力直径为四倍开口面积除以周长。圆口至少 32 段。低于下界或估算超预算即停止。每次最多 200000 个四面体，两次累计最多 350000，单次最长 180 秒，全程最多 600 秒，Gmsh 单线程。项目资源限制更严时从严。仅离散或形状质量不达标时允许一次将尺寸乘 0.7 的返修。失败查看 `reason`、`attempts`，隔离的 `.rejected-*` 目录不得用作交付。
+
+每次成功独立发布到 `work/mesh-precheck/<id>/`。查看 request、geometry-binding、route、readback、quality 和 manifest 的 JSON 文件。复核会重新校验签核链、摘要、OCC 对应及磁盘 `volume.msh` 的单元、面向、分区、空间与质量。单元有向体积须为正，面积向量闭合相对残差 ≤ 1e-7。平面域体积及多边形口面积相对误差 ≤ 1e-6，曲面域体积和曲线口面积 ≤ 1%，各壁面区面积 ≤ 2%。外接球形状质量最小值 ≥ 0.03，全体四面体不加权线性 P05 ≥ 0.25。此指标不能代替 Fluent 正交、偏斜或近壁检查。
+
+成功退出 0，阻断退出 2。`external_mesh_import` 给出后续登记所需的米制 ASCII 文件路径、SHA、维数、拓扑、实际单元数和区表。离线机械 PASS 保持 `mesh_qualified=false`、`solver_ready=false`、`physical_verdict="UNKNOWN"`、`requires_native_mesh_check=true`。本命令不启动 Fluent、不创建 Run、不写正式网格输入。

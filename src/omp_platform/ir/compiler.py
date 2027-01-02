@@ -7,11 +7,12 @@ from .precheck import precheck_case_graph
 from .schema import CaseGraphSpec
 
 
-def compile_case_graph(raw: dict | CaseGraphSpec, *, discovered_zones: dict[str, str] | None = None) -> dict:
+def compile_case_graph(raw: dict | CaseGraphSpec, *, discovered_zones: dict[str, str] | None = None,
+                       connectivity: dict[str, list[str]] | None = None) -> dict:
     if isinstance(raw, CaseGraphSpec):
         raw = raw.model_dump(exclude_none=True)
     spec = CaseGraphSpec.model_validate(raw)
-    checked = precheck_case_graph(spec, discovered_zones=discovered_zones)
+    checked = precheck_case_graph(spec, discovered_zones=discovered_zones, connectivity=connectivity)
     frozen = spec.model_dump(mode="json", exclude_none=True)
     if spec.source.two_dim_space == "planar":
         frozen["source"]["integral_scale"] = spec.source.integral_scale
@@ -21,6 +22,16 @@ def compile_case_graph(raw: dict | CaseGraphSpec, *, discovered_zones: dict[str,
         role: bc.model_dump(mode="json", exclude_none=True)
         for role, bc in checked.expanded_boundaries.items()
     }
+    # Recompilation of the frozen spec has only the inventory. Preserve
+    # resolved roles in that spec, leaving the source and its digest intact.
+    if connectivity is not None:
+        for role in frozen["boundaries"]:
+            frozen["boundaries"][role] = frozen["expanded_boundaries"][role]
+        for kind, template in frozen.get("boundary_defaults", {}).items():
+            owners = {bc.region for role, bc in checked.expanded_boundaries.items()
+                      if role.startswith("@default:") and bc.kind == kind}
+            if len(owners) == 1 and None not in owners:
+                template["region"] = owners.pop()
     frozen["resolved_entity_groups"] = {
         role: {"resolved_zones": zones} for role, zones in checked.resolved_entity_groups.items()
     }

@@ -430,7 +430,25 @@ class PyFluentBackend:
     def _read_zone_topology(session: Any, *, fluid_only=False) -> dict[str, Any]:
         setup = session.settings.setup
 
-        def zones(parent):
+        def setting(parent, kind, child):
+            try:
+                import sys
+                from ansys.fluent.core.generated.v242.solver import settings
+                from ansys.fluent.core.solver.flobject import Group, NamedObject, Command
+            except ImportError:
+                return False
+            # get_root loads this same file under a versioned module name.
+            module = sys.modules.get(type(parent).__module__)
+            if (module is None or not getattr(module, '__file__', None)
+                    or Path(module.__file__).resolve() != Path(settings.__file__).resolve()):
+                return False
+            boundary_conditions = module.boundary_conditions
+            return (type(parent) is boundary_conditions and kind in boundary_conditions.child_names
+                    and boundary_conditions._child_classes.get(kind) is type(child)
+                    and isinstance(child, Group) and not isinstance(child, (NamedObject, Command))
+                    and not hasattr(child, 'get_object_names'))
+
+        def zones(parent, *, boundary=False):
             state = parent.get_state()
             if not isinstance(state, dict):
                 raise ValueError("Zone topology unavailable")
@@ -439,8 +457,8 @@ class PyFluentBackend:
                 if kind == 'interior' or not isinstance(group, dict):
                     continue
                 collection = getattr(parent, kind, None)
-                if not hasattr(collection, 'get_object_names'):
-                    if group:
+                if not callable(getattr(collection, 'get_object_names', None)):
+                    if (group or collection is not None) and not (boundary and setting(parent, kind, collection)):
                         raise ValueError("Zone topology group unavailable")
                     continue
                 names = collection.get_object_names()
@@ -452,11 +470,11 @@ class PyFluentBackend:
             return found
 
         cells = zones(setup.cell_zone_conditions)
-        if not cells:
+        if 'fluid' not in cells.values():
             raise ValueError("Cell topology unavailable")
         if fluid_only and any(kind != 'fluid' for kind in cells.values()):
             raise ValueError("Expected only fluid cell zones")
-        return {"cell_zones": sorted(cells), "boundary_zones": zones(setup.boundary_conditions)}
+        return {"cell_zones": sorted(cells), "boundary_zones": zones(setup.boundary_conditions, boundary=True)}
 
     def source_checkpoint(self, label: str, *, check: Callable[[], None]) -> str:
         # An empty owned solver has no case-data pair to save. Never infer emptiness from a read error.

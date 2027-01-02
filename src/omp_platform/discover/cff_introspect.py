@@ -129,9 +129,15 @@ def _hdf5(path):
             _add(zones, name, kind)
             if kind != "interior":
                 face_zones[name] = kind
-            adjacent = [col[i] for col in neighbours if i < len(col) and col[i]]
-            if adjacent and all(k in ids for k in adjacent):
-                connectivity[name] = list(dict.fromkeys(ids[k] for k in adjacent))
+            if any(i >= len(col) for col in neighbours):
+                continue  # A missing side is not a measured zero.
+            adjacent = [col[i] for col in neighbours if col[i]]
+            if adjacent:
+                if all(k in ids for k in adjacent):
+                    connectivity[name] = list(dict.fromkeys(ids[k] for k in adjacent))
+                else:
+                    hazards.append(f"unknown_adjacent_cell_zone:{name}")
+                    connectivity[name] = []
 
     audit = audit_mesh_h5(path)
     return dict(dimension=dimension, cell_count=count, zones=zones, boundaries=face_zones, connectivity=connectivity,

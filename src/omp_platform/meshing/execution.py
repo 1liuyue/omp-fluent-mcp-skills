@@ -35,6 +35,7 @@ class MeshControl:
     host: Mapping[str, str]
     cores: int
     timeout_s: float
+    native_volume: bool = False
 
     def __post_init__(self):
         keys = ('product_version', 'build_id', 'profile_sha256', 'pyfluent_version')
@@ -51,7 +52,8 @@ def _add(pub, store, path, record=None):
         with resolve_confined_path(path, [store.run_dir]).open('xb') as stream:
             stream.write(data)
         digest = hashlib.sha256(data).hexdigest()
-    return pub.add(path.relative_to(store.run_dir).as_posix(), _MESH_FILES[path.name],
+    role = 'native_mesh_volume' if path.name == 'native-volume.json' else _MESH_FILES[path.name]
+    return pub.add(path.relative_to(store.run_dir).as_posix(), role,
                    path=path, expected_sha256=digest)['sha256']
 
 
@@ -90,13 +92,20 @@ def _prepare_mesh(store, backend, plan, grant, tx_id, pub, spec, params, host, r
                 raise RunStoreError('execution_interval_closed')
             guard()
 
-        control = MeshControl(authorize, host=host, cores=mesh_cores(spec), timeout_s=meter.seconds)
+        control = MeshControl(authorize, host=host, cores=mesh_cores(spec), timeout_s=meter.seconds,
+                              native_volume=store.get_kv("domain_handoff") is not None)
         guard()
         with external_scope(slot, meter, recheck=authorize):
             result = backend.build_mesh(plan, root, control)
         guard()
     attempt_id = meter.receipt['attempt_id']
     meter = None
+    if control.native_volume:
+        from .native_qualification import exit_record
+        try:
+            result['exit'] = exit_record(store, tx_id, attempt_id, result['closure'], 'mesh')
+        except Exception as exc:
+            raise SystemError('owned_mesh_exit_unconfirmed') from exc
     guard()
     if result['host'] != control.host:
         raise ValueError('mesh_build_mismatch')
@@ -128,6 +137,10 @@ def _prepare_mesh(store, backend, plan, grant, tx_id, pub, spec, params, host, r
     quality['native_ranges_sha256'] = _add(pub, store, root/'ranges.json')
     quality['native_check_sha256'] = _add(pub, store, root/'native-check.trn')
     _verify_native_observations(root, result, quality)
+    if control.native_volume:
+        from .native_qualification import validate_volume
+        quality['native_volume_sha256'] = _add(pub, store, root/'native-volume.json', result['native_volume'])
+        validate_volume(result['native_volume'], quality, (root/'native-check.trn').read_text('ascii', errors='replace'))
     if not recipe.get('workflow_tasks'):
         check_binding(quality,params)
     else:
@@ -179,6 +192,9 @@ def execute_mesh(store, backend, plan, grant, tx_id, *, host, recheck):
         if not anchor['ok'] or not anchor['anchored'] or not anchor.get('input_manifest_sha256'):
             raise ValueError('mesh_snapshot_required')
         spec = anchor['spec']
+        if store.get_kv("domain_handoff") is not None:
+            from .domain_handoff import verify_source
+            verify_source(store, anchor)
         params = plan.ops[0].params
         source = _mesh_source(store, spec)
         if (Path(params['source_path']) != source or params['sha256'] != spec['source']['sha256']

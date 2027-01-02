@@ -78,26 +78,35 @@ def prepare_spec_snapshot(
         if hashlib.sha256(manifest).hexdigest() != input_manifest_sha256:
             raise ValueError("input manifest changed before freeze")
         records = json.loads(manifest)["entries"]
+        from ..security import resolve_confined_path
+        paths = {}
         for prefix in (("", "data_") if ref["kind"] == "case_data" else ("",)):
             entries = [e for e in records if e["rel_path"] == ref[prefix + "rel_path"]]
             if (len(entries) != 1 or entries[0]['sha256'] != ref[prefix + 'sha256']
                     or type(entries[0].get('size_bytes')) is not int or entries[0]['size_bytes'] <= 0):
                 raise SourceBindingError(f"source.{prefix}rel_path must match exactly one nonempty registered input and its SHA-256")
+            path = resolve_confined_path(src.parent / ref[prefix + "rel_path"], [src.parent / "inputs"], must_exist=True)
+            if path.stat().st_size != entries[0]["size_bytes"] or sha256_file(path) != ref[prefix + "sha256"]:
+                raise SourceBindingError("source changed before freeze")
+            paths[prefix] = path
         if ref["kind"] == "mesh" and ref["rel_path"].lower().endswith(".msh.h5"):
             from ..meshing.h5_audit import check_coordinate_metadata
-            from ..security import resolve_confined_path
-            path = resolve_confined_path(src.parent / ref["rel_path"], [src.parent / "inputs"], must_exist=True)
-            check_coordinate_metadata(path, ref["coord_unit"])
-        zones = None
-        if model.boundary_defaults:
+            check_coordinate_metadata(paths[""], ref["coord_unit"])
+        # A suffix alone does not establish a CFF container. Legacy inputs
+        # include ASCII mesh bytes under HDF names. Never suppress errors
+        # once HDF storage is identified, or when expansion needs inventory.
+        zones = connectivity = None
+        cff = False
+        if ref["rel_path"].lower().endswith((".msh.h5", ".cas.h5")):
+            import h5py
+            cff = h5py.is_hdf5(paths[""])
+        if model.boundary_defaults or cff:
             from ..discover.cff_introspect import introspect_cff
-            from ..security import resolve_confined_path
-            source_path = resolve_confined_path(src.parent / ref["rel_path"], [src.parent / "inputs"], must_exist=True)
-            manifest = introspect_cff(source_path, declared_unit=ref["coord_unit"])
-            if manifest.sha256 != ref["sha256"]:
+            facts = introspect_cff(paths[""], declared_unit=ref["coord_unit"], data_path=paths.get("data_"))
+            if facts.sha256 != ref["sha256"] or facts.data_sha256 != ref.get("data_sha256"):
                 raise SourceBindingError("source changed during discovery")
-            zones = manifest.zones
-        graph = compile_case_graph(raw_spec, discovered_zones=zones)
+            zones, connectivity = facts.zones, facts.connectivity
+        graph = compile_case_graph(raw_spec, discovered_zones=zones, connectivity=connectivity)
         graph["source_spec"] = raw_spec
         if study_point:
             graph["spec"]["study_point"] = study_point

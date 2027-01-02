@@ -40,7 +40,7 @@ def _release_scratch(root):
     warnings.warn("Fluent scratch cleanup pending: " + root.name, ResourceWarning, stacklevel=2)
 
 
-def _run_solver(launch, check, tmp, dimension, processor_count, start_timeout, **options):
+def _run_solver(launch, check, tmp, dimension, processor_count, start_timeout, *, mesh_receipt=False, **options):
     life = SessionLifetime()
     try:
         session = life.launch(launch, product_version="24.2", dimension=dimension, precision="double",
@@ -56,12 +56,52 @@ def _run_solver(launch, check, tmp, dimension, processor_count, start_timeout, *
         result = dict(status="blocked", reason="native_check_failed", error_type=type(exc).__name__,
                       overall_verdict=Verdict.UNKNOWN.value)
     finally:
-        closure = life.close(session, wait=15)
+        try:
+            closure = life.close(session, wait=15)
+        except Exception:
+            if not mesh_receipt:
+                raise
+            raise RuntimeError("owned_mesh_exit_unconfirmed") from None
     if not closure["exited"] or not closure["exit_acknowledged"]:
         return dict(status="blocked", overall_verdict=Verdict.UNKNOWN.value,
                     reason="external_exit_unverified" if not closure["exited"] else "exit_not_acknowledged",
                     process_state=closure["process_state"])
+    if mesh_receipt:
+        from .backends.meshing import close_receipt
+        result["closure"] = close_receipt(life, closure)
     return result
+
+
+def reopen_mesh_only(path, expected, root, guard, timeout):
+    """A fresh disposable solver reads a pinned Case. No data, setup, initialization or solve."""
+    import ansys.fluent.core as pf
+    from .backends import PyFluentBackend
+    from .backends.meshing import observe_volume
+
+    def check(session):
+        guard()
+        host = expected["host"]
+        if (session.health_check.is_serving is not True or session.get_fluent_version().value != host["product_version"]
+                or str(session.application_runtime.get_build_info().build_id) != host["build_id"]
+                or sha256_file(path) != expected["mesh_sha256"]):
+            raise ValueError("cold_input_changed")
+        session.settings.file.read_case(file_name=str(path))
+        guard()
+        native = capture_mesh_check(session, root/"native-check.trn")
+        metrics = quality_reports(session, root, guard=guard)
+        guard()
+        topology = PyFluentBackend._read_zone_topology(session, fluid_only=True)
+        volume, inventory = observe_volume(session, root)
+        guard()
+        if sha256_file(path) != expected["mesh_sha256"]:
+            raise ValueError("cold_input_changed")
+        return dict(status="ok", native_check=native, native_quality=metrics, topology=topology,
+                    native_volume=volume, inventory=inventory, host=host, mesh_sha256=expected["mesh_sha256"],
+                    initialized=False, iterations=0)
+
+    with tempfile.TemporaryDirectory(prefix="omp_reopen_", ignore_cleanup_errors=True) as home:
+        return _run_solver(pf.launch_fluent, check, Path(home), 3, 1, min(timeout, 180),
+                           mesh_receipt=True, start_transcript=False)
 
 
 def _mesh_inventory(session, transcript):

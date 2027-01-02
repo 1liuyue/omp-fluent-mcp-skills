@@ -6,6 +6,7 @@ import json
 import math
 from pathlib import Path
 
+from .annulus import cap_exclusions
 from .binding import cad_binding, prepared_cad, sizing_advice
 from ..spec_identity import canonical_digest
 from ..project.manager import init_project_run, verify_live_project
@@ -19,10 +20,10 @@ GMSH = "gmsh-hxt-bl-poly"
 FLUENT = "fluent-watertight-polyhexcore"
 
 
-def _constraints(cad, recipe, kinds, *, unit):
+def _constraints(cad, recipe, kinds, *, source):
     """Mirror each adapter's distinct face lookup, including ambiguous signatures."""
-    reasons = {GMSH: [], FLUENT: []}
-    if unit != "mm":
+    reasons = {GMSH: cap_exclusions(cad, recipe, kinds, source), FLUENT: []}
+    if source["coord_unit"] != "mm":
         # The Watertight adapter uses mm when importing CAD and scaling zones.
         reasons[FLUENT].append("watertight_import_requires_mm")
     if recipe.get("refinements"):
@@ -37,8 +38,6 @@ def _constraints(cad, recipe, kinds, *, unit):
         if math.dist(closest,center) >= ball["radius_m"]:
             raise ValueError("refinement_outside_domain_bounds")
     for role, face in faces:
-        if kinds[role] != "wall" and (not face["planar"] or face["loops"] != 1):
-            reasons[GMSH].append("requires_simple_planar_cap:" + role)
         area = face["area_m2"]
         for _, other in faces:
             if face is other:
@@ -59,6 +58,13 @@ def with_step_recipe(spec, recipe):
     return dict(spec, mesh_intent=dict(spec["mesh_intent"], recipe=recipe, backend=backend))
 
 
+def validate_local_sizes(recipe):
+    """Each ball must refine the background without crossing the minimum size."""
+    for ball in recipe["refinements"]:
+        if not recipe["min_size_m"] <= ball["size_m"] < recipe["max_size_m"]:
+            raise ValueError("local_size_outside_recipe")
+
+
 def step_compatibility(cad, spec, additions):
     """Check geometric and sizing compatibility independently of runtime availability."""
     cfg = spec["mesh_intent"]["recipe"]
@@ -67,9 +73,8 @@ def step_compatibility(cad, spec, additions):
     kinds = {key:value["kind"] for key,value in spec["boundaries"].items()}
     balls = cfg.get("refinements", []) + additions
     recipe = MeshRecipe.model_validate(dict(cfg, refinements=balls)).model_dump(exclude_none=True)
-    if any(not cfg["min_size_m"] <= b["size_m"] < cfg["max_size_m"] for b in balls):
-        raise ValueError("local_size_outside_recipe")
-    issues = _constraints(cad, recipe, kinds, unit=spec["source"]["coord_unit"])
+    validate_local_sizes(recipe)
+    issues = _constraints(cad, recipe, kinds, source=spec["source"])
     return recipe, issues, kinds
 
 

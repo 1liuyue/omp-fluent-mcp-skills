@@ -114,6 +114,8 @@ def bind_step_features(result, spec):
         raise ValueError(f"{result['status']}:{result.get('reason',result.get('candidates'))}")
     if result['audit']['length_unit'] != spec['source']['coord_unit']:
         raise ValueError('declared_STEP_unit_mismatch')
+    if result['audit']['sha256'] != spec['source']['sha256']:
+        raise ValueError('mesh_source_changed')
     geo = result['geometry']
     if geo['components'][0]['shells'] != 1:
         raise ValueError('internal_void_requires_review')
@@ -126,7 +128,10 @@ def bind_step_features(result, spec):
     thickness = recipe['first_height_m'] * (recipe['growth']**recipe['layers']-1)/(recipe['growth']-1)
     if 2*thickness >= (geo['min_planar_gap_m'] or min(geo['extent_m'])):
         raise ValueError('layer_stack_exceeds_clearance')
-    return dict(roles=assigned,volume_m3=geo['volume_m3'],extent_m=geo['extent_m'],total_thickness_m=thickness)
+    cad = dict(roles=assigned, volume_m3=geo['volume_m3'], extent_m=geo['extent_m'], total_thickness_m=thickness)
+    if any('circular_rims' in face for face in geo['faces']):
+        cad.update(source_sha256=result['audit']['sha256'], length_unit=result['audit']['length_unit'])
+    return cad
 
 
 def check_binding(quality, params):
@@ -253,12 +258,15 @@ def _verify_mesh_files(store, path, receipt, group):
     if not isinstance(quality, dict) or not isinstance(quality.get('metrics'), dict):
         raise ValueError('invalid_mesh_quality_receipt')
     folder = path.parent.relative_to(store.run_dir)
-    expected = {(folder / name).as_posix(): role for name, role in _MESH_FILES.items()}
+    required = dict(_MESH_FILES)
+    if 'native_volume' in receipt:
+        required['native-volume.json'] = 'native_mesh_volume'
+    expected = {(folder / name).as_posix(): role for name, role in required.items()}
     files = group['files'] if group is not None else store.list_artifacts()
     rows = {a['rel_path']: a for a in files if a['rel_path'] in expected}
     if group is not None and (len(files) != len(expected) or rows.keys() != expected.keys()):
         raise ValueError('incomplete_mesh_publication')
-    for name, role in _MESH_FILES.items():
+    for name, role in required.items():
         rel = (folder / name).as_posix()
         row = rows.get(rel)
         target = resolve_confined_path(store.run_dir / rel, [store.run_dir])
@@ -273,6 +281,9 @@ def _verify_mesh_files(store, path, receipt, group):
         digest = _digest(store, target)
         if native_key and digest != quality[native_key]:
             raise ValueError('native_quality_changed:' + name)
+        if name == 'native-volume.json' and (digest != quality['native_volume_sha256'] or
+                json.loads(target.read_bytes(), object_pairs_hook=_unique_fields) != receipt['native_volume']):
+            raise ValueError('native_volume_changed')
         if name == 'volume.cas.h5' and digest != receipt['mesh_sha256']:
             raise ValueError('mesh_binding_changed')
         if row and (row['role'] != role or row['producer'] != 'cfd_transaction' or row.get('pruned')

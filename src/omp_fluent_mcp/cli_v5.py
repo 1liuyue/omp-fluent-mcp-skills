@@ -130,6 +130,7 @@ def _compose(args):
             raise ValueError("draft_integrity_error")
         draft = dict(result["draft"])
         draft.pop("discovered_zones", None)
+        draft.pop("connectivity", None)
         if _read(source) != draft:
             raise ValueError("project_draft_mismatch")
         digest = sha256_file(manifest)
@@ -202,25 +203,84 @@ def _render(args):
     return result, result["verdict"] == MECHANICAL_MAX_VERDICT
 
 
-def _mesh(args):
-    from omp_platform.ir import MeshIntentSpec, SourceSpec
-    from omp_platform.meshing import Loop, Shell, compile_mesh_intent, generate_mesh
+def _publish_mesh(draft, path):
+    """Create path exclusively. Only Windows rename refuses existing targets."""
+    if os.name == "nt":
+        os.rename(draft, path)
+        return
 
-    doc = _read(args.spec_json)
+    import errno
+
+    try:
+        os.link(draft, path)
+        return
+    except OSError as exc:
+        if sys.platform != "linux" or exc.errno not in (errno.ENOSYS, errno.EOPNOTSUPP, errno.ENOTSUP):
+            raise
+        import ctypes
+
+        rename = getattr(ctypes.CDLL(None, use_errno=True), "renameat2", None)
+        if rename is None:
+            raise
+
+    # Linux only. Never fall back to ordinary POSIX rename.
+    at_fdcwd, rename_noreplace = -100, 1
+    rename.argtypes = [ctypes.c_int, ctypes.c_char_p, ctypes.c_int, ctypes.c_char_p, ctypes.c_uint]
+    rename.restype = ctypes.c_int
+    if rename(at_fdcwd, os.fsencode(draft), at_fdcwd, os.fsencode(path), rename_noreplace) != 0:
+        error = ctypes.get_errno()
+        raise OSError(error, os.strerror(error))
+
+
+def _mesh(args):
+    from tempfile import TemporaryDirectory
+
+    from omp_platform.ir import MeshIntentSpec, SourceSpec
+    from omp_platform.meshing import Loop, Shell, compile_mesh_intent, generate_mesh, mesh_digest
+
+    text = args.spec_json.read_text(encoding="utf-8-sig")
+    doc = _parse_object(text)
     intent = MeshIntentSpec.model_validate(doc["mesh_intent"])
     source = SourceSpec.model_validate(doc["source"])
     plan = compile_mesh_intent(intent, source, discovered_zones=doc.get("discovered_zones"))
     sizing = intent.sizing
     if (plan.backend != "gmsh" or not sizing or intent.recipe or intent.boundary_layers
-            or intent.capping or intent.native_meshing_ops or sizing.local or sizing.curvature_angle_deg
-            or sizing.cells_per_gap or intent.domain_extraction not in ("direct_fluid", "multi_region_assembly")):
+            or intent.capping or intent.native_meshing_ops or sizing.curvature_angle_deg
+            or intent.domain_extraction not in ("direct_fluid", "multi_region_assembly")):
         raise ValueError("unsupported_general_mesh_controls")
+    # Existing no-field STEP handoffs carry declarative region roles. Do not
+    # combine new sizing fields with unsupported region operations.
+    gap = sizing.cells_per_gap
+    if gap is not None and (
+        sizing.local or plan.dimension != 2 or source.two_dim_space != "planar"
+        or intent.domain_extraction != "direct_fluid" or not doc.get("geometry", doc).get("loops")
+    ):
+        raise ValueError("unsupported_general_mesh_controls")
+    if (sizing.local or gap is not None) and (
+        intent.region_rules or not intent.discard_dead_zones
+        or set(doc.get("discovered_zones") or {}) != set(plan.zones)
+    ):
+        raise ValueError("unsupported_general_mesh_controls")
+    if gap is not None and [op["value"] for op in plan.operations if op["op"] == "cells_per_gap"] != [gap]:
+        raise ValueError("mesh_gap_sizing_drift")
+    planned = [op for op in plan.operations if op["op"] == "local_sizing"]
+    requested = [dict(op="local_sizing", **item.model_dump()) for item in sizing.local]
+    if mesh_digest(planned) != mesh_digest(requested):
+        raise ValueError("mesh_local_sizing_drift")
     scale = plan.protected["scale_to_m"]
 
     def points(rows):
         return tuple(tuple(x*scale for x in row) for row in rows)
 
     geometry = doc.get("geometry", doc)
+    if gap is not None:
+        from omp_platform.meshing.planar_gaps import MAX_EDGES
+
+        rings = geometry["loops"]
+        if len(rings) > MAX_EDGES or sum(len(item["points"])-1 for item in rings) > MAX_EDGES:
+            raise ValueError("MESH_GAP_BUDGET")
+        if any(len(point) != 2 for item in rings for point in item["points"]):
+            raise ValueError("MESH_INVALID_LOOP")
     loops = [Loop(item["zone"], points(item["points"]), tuple(item["edges"])) for item in geometry.get("loops", [])]
     shells = [Shell(item["zone"], tuple((name, points(face)) for name, face in item["faces"]))
               for item in geometry.get("shells", [])]
@@ -237,10 +297,19 @@ def _mesh(args):
         if regions:
             single, = regions.values()
             region = single["zone"]
+    options = dict(dimension=plan.dimension, size_m=sizing.max_size_m, min_size_m=sizing.min_size_m,
+                   loops=loops, shells=shells, step_path=step, region=region, local=sizing.local)
     try:
-        mesh = generate_mesh(dimension=plan.dimension, size_m=sizing.max_size_m, min_size_m=sizing.min_size_m,
-                             loops=loops, shells=shells, step_path=step, region=region)
-    except (ValueError, ImportError):
+        if gap is not None:
+            from omp_platform.meshing.gmsh_general import _generate_mesh
+
+            mesh = _generate_mesh(**options, cells_per_gap=gap, request_text=text)
+        else:
+            mesh = generate_mesh(**options)
+    except (ValueError, ImportError) as exc:
+        if hasattr(exc, "gap_diagnostics"):
+            exc.plan_digest = plan.plan_digest
+            exc.request_digest = mesh_digest(doc)
         raise
     except Exception as exc:  # Gmsh raises the base Exception for native errors.
         raise ValueError("gmsh_failed") from exc
@@ -248,15 +317,36 @@ def _mesh(args):
         raise ValueError("mesh_source_drift")
     output = dict(plan_digest=plan.plan_digest, dimension=mesh.dimension, units=plan.units,
                   measures=mesh.measures, cells=sum(map(len, mesh.cells.values())), nodes=len(mesh.nodes))
+    if gap is not None:
+        output.update(gap_diagnostics=mesh.gap_diagnostics, request_digest=mesh_digest(doc),
+                      mesh_qualified=False, physical_verdict=Verdict.UNKNOWN)
     if args.out:
         args.out.mkdir(parents=True, exist_ok=True)
-        path = resolve_confined_path("mesh.json", [args.out])
+        path = args.out / "mesh.json"
+        if resolve_confined_path(path, [args.out]) != path:
+            raise ValueError("protected_output")
         payload = dict(output, nodes={str(k): list(v) for k, v in mesh.nodes.items()}, cells=mesh.cells,
                        boundaries=mesh.boundaries,
                        interfaces=[dict(zones=k, faces=v) for k, v in mesh.interfaces.items()])
-        with path.open("x", encoding="utf-8") as stream:
-            json.dump(payload, stream, allow_nan=False)
-        output.update(mesh_path=str(path), sha256=sha256_file(path))
+        # Publish a complete file exclusively, even if serialization or hashing fails.
+        tmp = TemporaryDirectory(dir=args.out)
+        try:
+            draft = Path(tmp.name) / "mesh.json"
+            if gap is not None:
+                expected_digest = mesh_digest(payload)
+            with draft.open("x", encoding="utf-8") as stream:
+                json.dump(payload, stream, allow_nan=False)
+            output.update(mesh_path=str(path), sha256=sha256_file(draft))
+            if gap is not None and mesh_digest(json.loads(draft.read_bytes())) != expected_digest:
+                raise ValueError("mesh_readback_drift")
+            _publish_mesh(draft, path)
+        finally:
+            try:
+                tmp.cleanup()
+            except Exception as exc:
+                # Exclusive publication is the commit point. Preserve the
+                # original failure or report a separate cleanup warning.
+                output["cleanup_warning"] = type(exc).__name__
     return output, True
 
 
@@ -325,6 +415,12 @@ def dispatch(args, emit):
         code = getattr(exc, "code", None)
         if not code and isinstance(exc, ValueError) and re.fullmatch(r"[a-zA-Z][a-zA-Z0-9_]{1,80}", str(exc)):
             code = str(exc)
-        emit(dict(status="error", command=args.command, verdict=Verdict.UNKNOWN,
-                  error_code=code or type(exc).__name__))
+        error = dict(status="error", command=args.command, verdict=Verdict.UNKNOWN,
+                     error_code=code or type(exc).__name__)
+        if args.command == "mesh" and isinstance(exc, OSError) and exc.errno is not None:
+            error["errno"] = exc.errno
+        if hasattr(exc, "gap_diagnostics"):
+            error.update(gap_diagnostics=exc.gap_diagnostics, mesh_qualified=False, physical_verdict=Verdict.UNKNOWN,
+                         plan_digest=exc.plan_digest, request_digest=exc.request_digest)
+        emit(error)
         return 1
