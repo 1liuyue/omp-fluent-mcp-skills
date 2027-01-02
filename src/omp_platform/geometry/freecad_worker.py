@@ -187,6 +187,29 @@ def _confirm_point(solid, selection, reject):
     selection.update(clearance_m=clearance * 1e-3, tolerance_m=tolerance * 1e-3)
 
 
+def _circular_rims(solid, index, face):
+    """Record only full circles sharing their exact edge with one cylinder."""
+    import Part
+
+    rims = {}
+    for wire in face.Wires:
+        if not wire.isClosed() or len(wire.Edges) != 1:
+            return None
+        edge = wire.Edges[0]
+        circle = edge.Curve
+        if not isinstance(circle, Part.Circle) or not edge.isClosed():
+            return None
+        adjacent = [(i, f) for i, f in enumerate(solid.Faces, 1)
+                    if not f.isSame(face) and any(e.isSame(edge) for e in f.Edges)]
+        if len(adjacent) != 1 or not isinstance(adjacent[0][1].Surface, Part.Cylinder):
+            return None
+        side = "outer" if wire.isSame(face.OuterWire) else "inner"
+        rims[side] = dict(center_m=[v * 1e-3 for v in circle.Center],
+                          radius_m=circle.Radius * 1e-3, perimeter_m=wire.Length * 1e-3,
+                          wall_id=f"{index}:{adjacent[0][0]}")
+    return rims
+
+
 def main():
     import Part
 
@@ -334,6 +357,10 @@ def main():
                 )
             )
             if planar:
+                if len(face.Wires) == 2:
+                    rims = _circular_rims(solid, i, face)
+                    if rims:
+                        result["faces"][-1]["circular_rims"] = rims
                 perimeter = sum(w.Length for w in face.Wires)
                 if not perimeter > 0 or not face.Area > 0:
                     reject("invalid_planar_section")

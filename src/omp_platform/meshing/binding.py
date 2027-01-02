@@ -114,6 +114,8 @@ def bind_step_features(result, spec):
         raise ValueError(f"{result['status']}:{result.get('reason',result.get('candidates'))}")
     if result['audit']['length_unit'] != spec['source']['coord_unit']:
         raise ValueError('declared_STEP_unit_mismatch')
+    if result['audit']['sha256'] != spec['source']['sha256']:
+        raise ValueError('mesh_source_changed')
     geo = result['geometry']
     if geo['components'][0]['shells'] != 1:
         raise ValueError('internal_void_requires_review')
@@ -126,7 +128,10 @@ def bind_step_features(result, spec):
     thickness = recipe['first_height_m'] * (recipe['growth']**recipe['layers']-1)/(recipe['growth']-1)
     if 2*thickness >= (geo['min_planar_gap_m'] or min(geo['extent_m'])):
         raise ValueError('layer_stack_exceeds_clearance')
-    return dict(roles=assigned,volume_m3=geo['volume_m3'],extent_m=geo['extent_m'],total_thickness_m=thickness)
+    cad = dict(roles=assigned, volume_m3=geo['volume_m3'], extent_m=geo['extent_m'], total_thickness_m=thickness)
+    if any('circular_rims' in face for face in geo['faces']):
+        cad.update(source_sha256=result['audit']['sha256'], length_unit=result['audit']['length_unit'])
+    return cad
 
 
 def check_binding(quality, params):
