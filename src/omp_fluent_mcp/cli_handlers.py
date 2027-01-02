@@ -184,6 +184,22 @@ def dispatch_extended_command(args: Any, emit_json: Callable[..., None]) -> int 
         emit_json(result)
         return 0 if result["status"] in ("ok", "preview", "committed", "advisory", "compared") else 2
 
+    if cmd in ("domain-mesh-handoff", "domain-mesh-qualify"):
+        try:
+            if cmd == "domain-mesh-handoff":
+                from omp_platform.meshing.domain_handoff import handoff
+                result = handoff(args.project, args.verify, args.run_id, load_config(args.config_path).gmsh_python)
+            else:
+                from pyfluent_mcp_compat.handlers_mesh import qualify_domain
+                from .cli_ops import task_store
+                result = qualify_domain(task_store(args.run_dir), verify_only=args.verify_only)
+        except (OSError, ValueError, TypeError, KeyError, IndexError, AttributeError, ArithmeticError,
+                RuntimeError, ImportError, ProjectError, RunStoreError) as exc:
+            result = dict(status="blocked", reason=str(exc), mesh_qualified=False, solver_ready=False,
+                          physical_verdict=Verdict.UNKNOWN.value)
+        emit_json(result)
+        return 0 if result["status"] == "ok" else 2
+
     if cmd in ("domain-draft", "domain-mesh-precheck"):
         try:
             cfg = load_config(args.config_path)

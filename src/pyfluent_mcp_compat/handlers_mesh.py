@@ -122,7 +122,18 @@ def handle_mesh_tool(
             review = assess_facts(facts, scope='mesh')
             if review['validity'] == 'stale':
                 return dict(status='error', error_code='basis_changed', assessment=review)
-            return project_result(name, dict(status="ok", persisted=False, handoff=handoff), assessment=review)
+            result = project_result(name, dict(status="ok", persisted=False, handoff=handoff), assessment=review)
+            if store.get_kv("domain_handoff"):
+                from omp_platform.meshing.native_qualification import review as qualify_mesh
+                try:
+                    result["qualification"] = qualify_mesh(store, handoff, _domain_profile())
+                except (ValueError, OSError, RuntimeError, ArithmeticError, TypeError, KeyError, IndexError,
+                        AttributeError, ImportError) as exc:
+                    result["qualification"] = dict(mesh_qualified=False, solver_ready=False,
+                                                   physical_verdict=Verdict.UNKNOWN.value, reason=str(exc))
+                for field in ("mesh_qualified", "solver_ready", "physical_verdict"):
+                    result[field] = result["qualification"][field]
+            return result
         result["handoff"] = dict(verdict=Verdict.UNKNOWN.value, reason="committed_mesh_receipt_required")
         if args.get("h5_path"):
             safe_h5 = server._confine(args["h5_path"], must_exist=True)
@@ -206,3 +217,24 @@ def handle_mesh_tool(
         return result
 
     return {"status": "error", "error_code": "unknown_tool", "message": f"Unhandled mesh tool: {name}"}
+
+
+def _domain_profile():
+    from .profile import DEFAULT_PROFILE, verify_profile
+    return verify_profile(DEFAULT_PROFILE, expected_tools_path=DEFAULT_PROFILE.with_name("expected-tools.json"))
+
+
+def qualify_domain(store, *, verify_only):
+    from omp_platform.meshing.native_qualification import inspect_import, reopen
+    from .server import OmpMcpServer
+    from .universal import reopen_mesh_only
+    if not verify_only and not store.get_kv("domain_cold"):
+        path, first, _, _ = inspect_import(store, _domain_profile())
+        reopen(store, path, first, reopen_mesh_only)
+    audit = OmpMcpServer(allowed_roots=[store.run_dir.parent.parent]).call_tool(
+        "mesh_audit", dict(run_dir=str(store.run_dir)))
+    if audit.get("status") != "ok" or not audit.get("qualification"):
+        raise ValueError(audit.get("error_code", "mesh_audit_failed"))
+    result = audit["qualification"]
+    return dict(status="ok" if result["mesh_qualified"] else "blocked",
+                mesh_audit=audit["handoff"]["verdict"], **result)
