@@ -529,3 +529,77 @@ class AdapterTests(unittest.TestCase):
         with self.assertRaisesRegex(PermissionError, 'revoked'):
             backend.apply_plan(plan, check)
         self.assertEqual(backend.read_state(), {'energy_enabled': False, 'iterations': 2})
+
+class BoundaryInventory(unittest.TestCase):
+    def read(self, state, objects, cells=('liquid',), sdk=False):
+        def collection(names):
+            return NS(get_object_names=lambda: list(names))
+
+        if sdk:
+            try:
+                from ansys.fluent.core.generated.v242.solver.settings import boundary_conditions
+            except ImportError:
+                self.skipTest("v242 SDK unavailable")
+            boundary = boundary_conditions()
+            object.__setattr__(boundary, 'is_active', lambda: True)
+            for key, value in dict(objects, get_state=lambda: state).items():
+                object.__setattr__(boundary, key, value)
+        else:
+            boundary = NS(get_state=lambda: state, **objects)
+        setup = NS(boundary_conditions=boundary, cell_zone_conditions=NS(
+            get_state=lambda: dict(fluid=dict.fromkeys(cells)), fluid=collection(cells)))
+        return PyFluentBackend._read_zone_topology(NS(settings=NS(setup=setup)), fluid_only=True)
+
+    def test_sdk_groups(self):
+        for key in ('non_reflecting_bc', 'perforated_wall', 'settings'):
+            with self.subTest(key=key):
+                self.assertEqual(self.read({key: {'enabled': True}}, {}, sdk=True)['boundary_zones'], {})
+
+    def test_full_inventory(self):
+        actual = self.read(dict(settings={'a': 1}, wall={'a': {}, 'b': {}}, pressure_outlet={'out': {}}),
+                           dict(wall=NS(get_object_names=lambda: ['a', 'b']),
+                                pressure_outlet=NS(get_object_names=lambda: ['out'])), sdk=True)
+        self.assertEqual(actual['boundary_zones'], {'a': 'wall', 'b': 'wall', 'out': 'pressure-outlet'})
+
+    def test_impostor(self):
+        with self.assertRaises(ValueError):
+            self.read({'settings': {'a': {}}}, dict(settings=NS()), sdk=True)
+
+    def test_unknown(self):
+        for attrs in ({}, {'misc': NS()}):
+            with self.assertRaises(ValueError):
+                self.read({'misc': {'a': {}}}, attrs)
+
+    def test_broken_collection(self):
+        from unittest.mock import Mock
+        for obj in [NS(), NS(get_object_names=Mock(side_effect=ValueError))]:
+            with self.assertRaises(ValueError):
+                self.read(dict(wall={'a': {}}), dict(wall=obj))
+
+    def test_sdk_named_object_without_enumerator(self):
+        try:
+            from ansys.fluent.core.generated.v242.solver.settings import wall
+        except ImportError:
+            self.skipTest("v242 SDK unavailable")
+        collection = wall()
+        object.__setattr__(collection, 'get_object_names', None)
+        with self.assertRaises(ValueError):
+            self.read(dict(wall={'boundary': {}}), dict(wall=collection), sdk=True)
+
+    def test_invalid_names(self):
+        for names in ([''], ['a', 'a'], ['a'], ['a', 'c']):
+            with self.subTest(names=names), self.assertRaises(ValueError):
+                self.read(dict(wall=dict.fromkeys([''] if names == [''] else ['a', 'b'])),
+                          dict(wall=NS(get_object_names=lambda: names)))
+        same = NS(get_object_names=lambda: ['a'])
+        with self.assertRaises(ValueError):
+            self.read(dict(wall={'a': {}}, symmetry={'a': {}}), dict(wall=same, symmetry=same))
+
+    def test_missing_fluid(self):
+        with self.assertRaises(ValueError):
+            self.read({}, {}, ())
+
+    def test_simple_inventory(self):
+        self.assertEqual(self.read(dict(wall={'a': {}}, interior={'i': {}}),
+                                   dict(wall=NS(get_object_names=lambda: ['a']))),
+                         dict(cell_zones=['liquid'], boundary_zones={'a': 'wall'}))

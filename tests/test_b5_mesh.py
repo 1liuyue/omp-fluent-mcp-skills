@@ -154,3 +154,15 @@ class MeshAdapter(unittest.TestCase):
             self.assertEqual(endpoint.proc.poll(), 0)
             result['host']['build_id'] = 'altered'
             self.assertEqual(control.host['build_id'], 'fixture')
+
+class UncertainShutdown(unittest.TestCase):
+    def test_close_exception_requires_reconciliation(self):
+        from omp_platform.meshing.execution import MeshControl
+        host = dict(product_version='24.2.0', build_id='fixture', profile_sha256='a'*64, pyfluent_version='test')
+        endpoint = _AssemblyEndpoint([])
+        self.addCleanup(endpoint.close)
+        with meshing_sdk(endpoint.launch), TemporaryDirectory() as root, patch(
+                'pyfluent_mcp_compat.backends.lifecycle.SessionLifetime.close', side_effect=OSError('private')):
+            with self.assertRaisesRegex(SystemError, '^owned_mesh_exit_unconfirmed$'):
+                generate(_cad_plan(), Path(root), MeshControl(lambda: None, host, 1, 60),
+                         lambda session: session.topology)

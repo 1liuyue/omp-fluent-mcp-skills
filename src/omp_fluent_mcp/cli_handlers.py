@@ -184,8 +184,59 @@ def dispatch_extended_command(args: Any, emit_json: Callable[..., None]) -> int 
         emit_json(result)
         return 0 if result["status"] in ("ok", "preview", "committed", "advisory", "compared") else 2
 
+    if cmd in ("domain-mesh-handoff", "domain-mesh-qualify"):
+        try:
+            if cmd == "domain-mesh-handoff":
+                from omp_platform.meshing.domain_handoff import handoff
+                result = handoff(args.project, args.verify, args.run_id, load_config(args.config_path).gmsh_python)
+            else:
+                from pyfluent_mcp_compat.handlers_mesh import qualify_domain
+                from .cli_ops import task_store
+                result = qualify_domain(task_store(args.run_dir), verify_only=args.verify_only)
+        except (OSError, ValueError, TypeError, KeyError, IndexError, AttributeError, ArithmeticError,
+                RuntimeError, ImportError, ProjectError, RunStoreError) as exc:
+            result = dict(status="blocked", reason=str(exc), mesh_qualified=False, solver_ready=False,
+                          physical_verdict=Verdict.UNKNOWN.value)
+        emit_json(result)
+        return 0 if result["status"] == "ok" else 2
+
+    if cmd in ("domain-draft", "domain-mesh-precheck"):
+        try:
+            cfg = load_config(args.config_path)
+            if cmd == "domain-draft":
+                from omp_platform.geometry.domain_draft import draft
+                result = draft(args.project, args.step, args.selection, cfg.freecad_exe or shutil.which("freecadcmd"))
+            else:
+                from omp_platform.meshing.domain_precheck import precheck
+                result = precheck(args.project, args.geometry, args.recipe, args.verify, cfg.gmsh_python)
+        except (OSError, ValueError, TypeError, KeyError, IndexError, AttributeError, ArithmeticError,
+                RuntimeError, ImportError) as exc:
+            emit_json(dict(status="blocked", reason=str(exc), mesh_qualified=False, solver_ready=False))
+            return 2
+        emit_json(result)
+        return 0 if result["status"] in ("draft_created", "precheck_passed") else 2
+
     if cmd in ("geometry-features", "mesh-feedback"):
         from omp_platform.geometry.features import inspect_fluid
+        if cmd == "geometry-features" and (args.domain_candidates or args.candidate_point_m is not None):
+            from omp_platform.geometry._domain_candidates import FLAGS
+            from omp_platform.geometry.features import inspect_candidates
+            from omp_platform.tx.spec_compiler import _unique_fields
+            try:
+                if (not args.domain_candidates or args.draft_project or args.sealed_cavity
+                        or args.through_passage or args.cavity_point_m is not None):
+                    raise ValueError("conflicting_candidate_options")
+                executable = load_config(args.config_path).freecad_exe or shutil.which("freecadcmd")
+                rules = {}
+                if args.selectors:
+                    rules = json.loads(args.selectors.read_bytes(), object_pairs_hook=_unique_fields)
+                    if not rules:
+                        raise ValueError("empty_port_constraints")
+                result = inspect_candidates(args.step, executable, rules, args.candidate_point_m)
+            except (OSError, ValueError, RecursionError) as exc:
+                result = dict(FLAGS, status="blocked", reason=str(exc))
+            emit_json(result)
+            return 0 if result["status"] == "advisory" else 2
         from omp_platform.meshing.feedback import wall_feedback
         try:
             if cmd == "geometry-features":

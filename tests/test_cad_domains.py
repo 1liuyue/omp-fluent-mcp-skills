@@ -1,5 +1,6 @@
 """CAD intake requires explicit units, complete structures and independent draft files."""
 from copy import deepcopy
+from itertools import permutations, product
 import json
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -10,7 +11,7 @@ from unittest.mock import patch
 from omp_fluent_mcp.cli_handlers import dispatch_extended_command
 from omp_fluent_mcp.cli_parser import build_parser
 from omp_platform.geometry import audit_iges_file
-from omp_platform.geometry.features import _passage_faces, inspect_fluid
+from omp_platform.geometry.features import _passage_faces, inspect_fluid, match_faces
 from omp_platform.project import init_project
 from omp_platform.store import sha256_file
 
@@ -220,15 +221,122 @@ class DomainDraft(TestCase):
             face["loops"] = 1
         return result
 
-    def through(self, data, roles):
+    def through(self, data, roles, *, draft=True):
         def worker(*args, env, **kwargs):
             self.assertEqual(env["OMP_CAD_DOMAIN"], "passage")
             self.assertEqual(Path(env["OMP_CAD_READER"]).name, "freecad_worker.py")
-            path = Path(env["OMP_DRAFT_STEP"])
-            path.write_bytes(self.source.read_bytes())
+            if draft:
+                Path(env["OMP_DRAFT_STEP"]).write_bytes(self.source.read_bytes())
             return SimpleNamespace(stdout=("OMP_FEATURES=" + json.dumps(data)).encode(), returncode=0)
         with patch("omp_platform.geometry.features.subprocess.run", side_effect=worker):
-            return inspect_fluid(self.source, self.source, roles, passage=True, draft_project=self.project)
+            return inspect_fluid(self.source, self.source, roles, passage=True, draft_project=self.project if draft else None)
+
+    def junction(self, *, rotated=False):
+        data = self.passage()
+        data["source"]["rim_count"] = 3
+        data["openings"]["face_ids"].append("1:4")
+        data["faces"].append(dict(data["faces"][0], id="1:4", outward_normal=[0., 1., 0.]))
+        for face in data["faces"]:
+            x, y, z = face["outward_normal"]
+            if rotated:
+                x, y = .6*x-.8*y, .8*x+.6*y
+            face.update(area_m2=.0001, surface="Plane", outward_normal=[x, y, z],
+                        centroid_m=[.05*x+(.2 if rotated else 0), .05*y, z])
+        data["openings"]["wall_area_m2"] = .0001
+        return data
+
+    def test_joint_selection_only_for_verified_complete_passage(self):
+        data = self.passage()
+        for face in data["faces"][:2]:
+            face["area_m2"] = .0001
+        roles = dict(feed=dict(normal=[-1., 0., 0.]), discharge=dict(area_m2=.0001))
+        independent = match_faces(data["faces"][:2], roles)
+        self.assertEqual(independent["status"], "confirmation_required")
+        self.assertEqual(independent["bindings"], {})
+        report = self.through(data, roles)
+        self.assertEqual(report["status"], "matched")
+        self.assertEqual(report["candidates"], independent["candidates"])
+        self.assertEqual(report["bindings"], {"feed": "1:2", "discharge": "1:1"})
+        self.assertEqual(report["alternatives"], [])
+        self.assertTrue(report["draft"]["requires_geometry_signoff"])
+        self.assertFalse(report["draft"]["promoted"])
+
+    def test_three_way_assignment_is_geometric_and_order_independent(self):
+        for rotated in (False, True):
+            for reverse in (False, True):
+                with self.subTest(rotated=rotated, reverse=reverse):
+                    data = self.junction(rotated=rotated)
+                    roles = dict(a=dict(normal=data["faces"][1]["outward_normal"]),
+                                 b=dict(normal=data["faces"][0]["outward_normal"]), c=dict(area_m2=.0001))
+                    if reverse:
+                        roles = dict(reversed(roles.items()))
+                        data["faces"].reverse()
+                        data["openings"]["face_ids"].reverse()
+                    report = self.through(data, roles, draft=False)
+                    self.assertEqual(report["bindings"], {"a": "1:2", "b": "1:1", "c": "1:4"})
+                    self.assertEqual(report["connected_ports"], ["a", "b", "c"])
+                    self.assertCountEqual(report["candidates"]["c"], ["1:1", "1:2", "1:4"])
+
+    def test_ambiguous_or_impossible_passage_never_publishes_partial_roles(self):
+        area = dict(area_m2=.0001)
+        fixed = dict(normal=[-1., 0., 0.])
+        for roles in (dict(a=fixed, b=area, c=area), dict(a=fixed, b=fixed, c=area),
+                      dict(a=fixed, b=area), dict(a=fixed, b=dict(area, id="1:1"), c=area)):
+            with self.subTest(roles=roles):
+                result = self.through(self.junction(), roles)
+                self.assertEqual(result["status"], "confirmation_required")
+                self.assertEqual(result["bindings"], {})
+                self.assertEqual(result["connected_ports"], [])
+                self.assertNotIn("draft", result)
+        result = self.through(self.junction(), dict(a=fixed, b=area, c=area))
+        self.assertCountEqual([f["id"] for f in result["alternatives"]], ["1:1", "1:4"])
+        self.assertEqual(list(self.work.iterdir()), [self.source])
+
+    def test_joint_geometry_rechecked_without_ids_for_export(self):
+        roles = dict(a=dict(id="1:2", normal=[-1., 0., 0.]), b=dict(normal=[1., 0., 0.]), c=dict(area_m2=.0001))
+        report = self.through(self.junction(), roles)
+        self.assertEqual(report["bindings"], {"a": "1:2", "b": "1:1", "c": "1:4"})
+        self.assertTrue(report["draft"]["requires_geometry_signoff"])
+        self.assertFalse(report["draft"]["promoted"])
+
+    def test_degenerate_cap_cannot_be_inferred_by_elimination(self):
+        for invalid in (dict(outward_normal=None), dict(outward_normal=[0., 0., 0.]),
+                        dict(outward_normal=[float("nan"), 1., 0.]),
+                        dict(centroid_m=[0., 0., float("inf")])):
+            data = self.passage()
+            data["faces"][0].update(invalid)
+            result = self.through(data, dict(a=dict(normal=[-1., 0., 0.]), b=dict(area_m2=.01)))
+            self.assertEqual(result["bindings"], {})
+            self.assertNotIn("draft", result)
+        duplicate = self.junction()
+        duplicate["faces"][-1] = dict(duplicate["faces"][0], id="1:4")
+        report = self.through(duplicate, dict(a=dict(normal=[-1., 0., 0.]), b=dict(normal=[1., 0., 0.]),
+                                              c=dict(area_m2=.0001)))
+        self.assertEqual(report["bindings"], {})
+        self.assertNotIn("draft", report)
+
+    def test_complete_passage_against_small_enumeration(self):
+        data = self.junction()
+        first, second, _, third = data["faces"]
+        third.update(area_m2=.0002, outward_normal=second["outward_normal"])
+        ids = (first["id"], second["id"], third["id"])
+        # Expected edges come from construction, independently of the candidate table.
+        constraints = [
+            (dict(centroid_m=face["centroid_m"]), {face["id"]}) for face in (first, second, third)
+        ] + [(dict(area_m2=.0001), set(ids[:2])), (dict(normal=[-1., 0., 0.]), set(ids[1:])),
+             (dict(surface="Plane"), set(ids)), (dict(area_m2=.0003), set())]
+        for choices in product(constraints, repeat=3):
+            roles = dict(zip("abc", (rule for rule, _ in choices)))
+            solutions = [dict(zip("abc", p)) for p in permutations(ids)
+                         if all(face in allowed for face, (_, allowed) in zip(p, choices))]
+            with self.subTest(roles=roles):
+                result = self.through(data, roles, draft=False)
+                self.assertEqual(result["bindings"], solutions[0] if len(solutions) == 1 else {})
+                self.assertEqual(result["status"], "matched" if len(solutions) == 1 else "confirmation_required")
+                if len(solutions) > 1:
+                    ambiguous = [set(s[k] for s in solutions) for k in roles]
+                    self.assertEqual({f["id"] for f in result["alternatives"]},
+                                     set().union(*(s for s in ambiguous if len(s) > 1)))
 
     def test_all_caps_accounted_for_and_identical_wall_excluded(self):
         data = self.passage()

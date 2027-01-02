@@ -1,4 +1,5 @@
 """Inspect a CAD domain without changing the source. Optionally stage a separate STEP draft."""
+from collections import deque
 import hashlib
 import json
 import math
@@ -186,6 +187,76 @@ def _passage_faces(geometry):
     return ports
 
 
+def _opening_assignment(candidates):
+    """Find a perfect matching, then identify faces on alternating cycles."""
+    bindings, owner = {}, {}
+
+    def augment(role):
+        # Search for a free opening, allowing earlier choices to move.
+        queue, parent = deque([role]), {}
+        while queue:
+            current = queue.popleft()
+            for face in candidates[current]:
+                if face in parent:
+                    continue
+                parent[face] = current
+                if face in owner:
+                    queue.append(owner[face])
+                    continue
+                while face is not None:
+                    current = parent[face]
+                    previous = bindings.get(current)
+                    bindings[current] = face
+                    owner[face] = current
+                    face = previous
+                return True
+        return False
+
+    if not all(augment(role) for role in candidates):
+        return {}, set()
+
+    # Contract each matched edge. A face can change owner iff another
+    # candidate of its owner leads back to it through other matched pairs.
+    edges = {face: set(candidates[role]) - {face} for face, role in owner.items()}
+    ambiguous = set()
+    for start in edges:
+        pending, seen = edges[start].copy(), set()
+        while pending:
+            face = pending.pop()
+            if face == start:
+                ambiguous.add(start)
+                break
+            seen.add(face)
+            pending.update(edges[face] - seen)
+    return ({} if ambiguous else bindings), ambiguous
+
+
+def _match_openings(faces, selectors):
+    """Only verified passage caps have a closed, mutually exclusive role inventory."""
+    def usable(face):
+        for key in ('outward_normal', 'centroid_m'):
+            if key == 'centroid_m' and key not in face:
+                continue
+            vector = face.get(key)
+            if (not isinstance(vector, list) or len(vector) != 3 or
+                    not all(type(v) in (int, float) and math.isfinite(v) for v in vector)):
+                return False
+        return math.isclose(math.hypot(*face['outward_normal']), 1., abs_tol=1e-6)
+
+    eligible = [face for face in faces if usable(face)]
+    result = match_faces(eligible, selectors)
+    candidates = result['candidates']
+    bindings, ambiguous = {}, set()
+    if len(candidates) == len(faces) == len(eligible) and all(candidates.values()):
+        bindings, ambiguous = _opening_assignment(candidates)
+    if bindings:
+        result.update(status='matched', bindings=bindings, alternatives=[])
+    else:
+        result.update(status='confirmation_required', reason='all_openings_require_unique_roles',
+                      bindings={}, alternatives=[f for f in faces if not ambiguous or f['id'] in ambiguous])
+    return result
+
+
 def _inspect(executable, selectors, env, audit):
     try:
         proc = subprocess.run([str(executable), '-c', _EXTRACT], env=build_minimal_env(extra=env),
@@ -216,15 +287,69 @@ def _inspect(executable, selectors, env, audit):
             return dict(status='blocked', reason='inconsistent_cavity_readback', audit=audit)
     passage = env['OMP_CAD_DOMAIN'] == 'passage'
     faces = _passage_faces(geometry) if passage else geometry['faces']
-    matched = match_faces(faces, selectors)
-    if passage and len(matched['bindings']) != len(faces):
-        matched.update(status='confirmation_required', reason='all_openings_require_unique_roles',
-                       bindings={}, alternatives=faces)
-    if passage and matched['bindings'] and 'OMP_DRAFT_STEP' in env:
+    matched = _match_openings(faces, selectors) if passage else match_faces(faces, selectors)
+    if passage and matched['bindings'] and any('id' in rule for rule in selectors.values()) and (
+            'OMP_DRAFT_STEP' in env or any(len(ids) > 1 for ids in matched['candidates'].values())):
         # A STEP export may renumber faces. An index alone cannot identify the same physical opening.
         rules = {role: {k: v for k, v in rule.items() if k != 'id'} for role, rule in selectors.items()}
-        if not all(rules.values()) or match_faces(faces, rules)['bindings'] != matched['bindings']:
+        if not all(rules.values()) or _match_openings(faces, rules)['bindings'] != matched['bindings']:
             matched.update(status='confirmation_required', reason='physical_opening_anchors_required',
                            bindings={}, alternatives=faces)
     return dict(**matched, geometry=geometry, audit=audit, frame='OCCT_global_SI', domain=env['OMP_CAD_DOMAIN'],
                 connected_ports=sorted(matched['bindings']))
+
+
+def _domain_fields(pairs):
+    fields = dict(pairs)
+    if len(fields) != len(pairs):
+        raise ValueError("duplicate_domain_field")
+    return fields
+
+
+def inspect_candidates(step, executable, selectors, point=None):
+    """One isolated native read. No draft, project or downstream eligibility."""
+    from ._candidate_units import resolve_units
+    from ._domain_candidates import FLAGS, decide, validate_rules, verify
+
+    result = dict(FLAGS, status="blocked", bindings={}, clarifications=[])
+    try:
+        validate_rules(selectors)
+        if point is not None:
+            try:
+                point = _point(point)
+            except ValueError:
+                raise ValueError("invalid_candidate_point_m") from None
+        path = Path(step).resolve(strict=True)
+        if path.suffix.lower() not in (".step", ".stp"):
+            raise ValueError("domain_candidates_require_step")
+        audit = audit_step_file(path)
+        result["source_audit"] = audit
+        resolution = resolve_units(path, audit)
+        result["unit_resolution"] = resolution
+        if not executable or not Path(executable).is_file():
+            return dict(result, status="unavailable", reason="freecadcmd_not_found")
+        reader = Path(__file__).resolve().with_name("freecad_worker.py")
+        with tempfile.TemporaryDirectory(prefix="omp-domains-") as home:
+            env = dict.fromkeys(("HOME", "USERPROFILE", "APPDATA", "LOCALAPPDATA", "FREECAD_USER_HOME",
+                                 "TEMP", "TMP"), home)
+            env.update(OMP_STEP_INPUT=str(path), OMP_CAD_READER=str(reader), OMP_CAD_DOMAIN="candidates",
+                       OMP_DOMAIN_POINT=json.dumps(point), OMP_CAD_FORMAT="STEP")
+            proc = subprocess.run([str(Path(executable).resolve()), "-c", _EXTRACT], cwd=home,
+                                  env=build_minimal_env(extra=env), capture_output=True, timeout=90,
+                                  stdin=subprocess.DEVNULL)
+        marker = b"OMP_FEATURES="
+        if (sha256_file(path) != audit["sha256"] or proc.returncode
+                or proc.stdout.count(marker) != 1 or marker in (proc.stderr or b"")):
+            raise ValueError("unverified_geometry_read")
+        data = json.loads(proc.stdout.split(marker)[1].splitlines()[0], object_pairs_hook=_domain_fields)
+        json.dumps(data, allow_nan=False)
+        if "blocked" in data:
+            return dict(result, reason=str(data["blocked"]))
+        verify(data, resolution, point)
+        decision = decide(data.pop("sources"), data.pop("regions"), point, selectors)
+        return dict(result, **decision, partition=data)
+    except subprocess.TimeoutExpired:
+        return dict(result, reason="cad_timeout")
+    except (OSError, ValueError, ArithmeticError, TypeError, IndexError, KeyError, AttributeError,
+            RecursionError) as exc:
+        return dict(result, reason=str(exc) if isinstance(exc, ValueError) else "unverified_geometry_read")

@@ -79,8 +79,33 @@ def build_parser() -> argparse.ArgumentParser:
                        help='Display interpolated or original face values in study outlet maps')
     study.add_argument('--compare-control', type=Path, help='Paired section control or matched model study')
 
+    draft = sub.add_parser("domain-draft", help="Export a selected fluid region for human sign-off")
+    draft.add_argument("step", type=Path)
+    draft.add_argument("--project", type=Path, required=True)
+    draft.add_argument("--selection", type=Path, required=True)
+    draft.add_argument("--config-path", type=Path)
+    handoff = sub.add_parser("domain-mesh-handoff", help="Register verified volume.msh and freeze a v4 Run")
+    handoff.add_argument("project", type=Path)
+    handoff.add_argument("--verify", required=True, type=Path)
+    handoff.add_argument("--run-id")
+    handoff.add_argument("--config-path", type=Path)
+    qualify = sub.add_parser("domain-mesh-qualify", help="Cold reopen a committed mesh or verify its evidence")
+    qualify.add_argument("run_dir", type=Path)
+    qualify.add_argument("--verify-only", action="store_true")
+    pre = sub.add_parser("domain-mesh-precheck", help="Generate or verify an offline tetrahedral mesh")
+    pre.add_argument("project", type=Path)
+    mode = pre.add_mutually_exclusive_group(required=True)
+    mode.add_argument("--geometry", type=Path)
+    mode.add_argument("--verify", type=Path)
+    pre.add_argument("--recipe", type=Path)
+    pre.add_argument("--config-path", type=Path)
+
     features = sub.add_parser('geometry-features', help='Inspect a STEP/STP or ASCII IGES/IGS domain with FreeCAD.')
     features.add_argument('step', type=Path)
+    features.add_argument('--domain-candidates', action='store_true',
+                          help='Compare bounded STEP fluid regions and source bodies (read only)')
+    features.add_argument('--candidate-point-m', type=float, nargs=3, metavar=('X', 'Y', 'Z'),
+                          help='Select a strictly interior point in global metres with --domain-candidates')
     domain = features.add_mutually_exclusive_group()
     domain.add_argument('--sealed-cavity', action='store_true', help='Inspect an enclosed void (sole cavity by default)')
     features.add_argument('--cavity-point-m', type=float, nargs=3, metavar=('X', 'Y', 'Z'),
