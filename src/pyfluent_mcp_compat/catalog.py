@@ -516,7 +516,7 @@ TOOL_CATALOG: tuple[ToolSpec, ...] = (
         "W",
         False,
         False,
-        "Render planned v2 fields with PyVista and Matplotlib, or prepare a recipe. Check image_rendered.",
+        "Render a frozen figure plan or a parent-bound delivery revision. Check image_rendered and the delivery assessment.",
         ("deliver", "all"),
         parameters=_flat_schema(
             {
@@ -524,7 +524,8 @@ TOOL_CATALOG: tuple[ToolSpec, ...] = (
                 "return_image": {"type": "boolean", "default": False},
                 "figure_id": {"type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$"},
                 "backend": {"type": "string", "enum": ["auto", "pyvista", "paraview"], "default": "auto"},
-                "template": {"type": "string", "default": "contour_2d", "description": "Registered single or composite template."},
+                "template": {"type": "string", "description": "Optional registered macro for a legacy task."},
+                "revision": {"type": "object", "description": "Delivery revision with parent publication and full figures list."},
                 "preset": {"type": "string", "enum": ["thesis-cn", "sci-double-col", "sci-single-col", "slide-16x9"]},
             },
             ("run_dir", "figure_id"),

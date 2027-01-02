@@ -14,11 +14,11 @@
 | `thesis-cn` | 160 mm | Times New Roman / 宋体 9 pt | viridis | PDF、600 dpi PNG |
 | `slide-16x9` | 254 mm | DejaVu Sans / 黑体 12 pt | viridis | PDF、300 dpi PNG，用于演示 |
 
-- 单幅优先单栏。多个测面、定位和定量曲线放在一起时优先双栏。新 Run 在冻结前确定 `figures`，可在 v4 项目中同时指定 `figure_style`。不填时 Worker 默认用 `thesis-cn`。
-- 例如作者指南要求单栏 90 mm、7 pt，在冻结前填入 `"figure_style": {"preset": "sci-single-col", "width_mm": 90, "font_size_pt": 7, "font_en": "Arial"}`。除必填的预设名外，可选宽度 75–210 mm、字号 6–12 pt 和西文字体 Arial、Helvetica、Times New Roman 或 DejaVu Sans。
-- 已冻结的 Run 不改快照。调用 `figure_render` 时省略 `preset` 使用冻结版式，传入 `preset` 则按该预设的原始尺寸和字体另出一版。自定义宽度、字号和字体不作为 MCP 调用参数传入。若旧 Run 的版式无法满足期刊要求，列出差异，不擅自重算。研究出图走独立入口，使用固定双栏预设，重复生成前核实是否会覆盖现有研究图。
-- 默认轴线与主刻度 0.65 pt，数据线 1.1 pt。保留图外长图注，图内用短标签。当前内置模板图中文字为英文，中文字体配置只用于已有中文文本。涉及中文标注、特殊分图字母、指定格式或色彩空间时，先核实成品；不支持的要求逐项标注待排版。
-- 以成品宽度为准，像素数约为宽度毫米数 × dpi / 25.4。检查 PDF 的页面框，按最终尺寸置入稿件。不能靠放大低清图或修改 dpi 元数据补足细节。
+- 单幅优先单栏。多个测面、定位和定量曲线放在一起时优先双栏。新 Run 在冻结前确定 `figures`。在 `figures[].job.publication` 明确版式，Worker 回执应与声明一致。
+- 独立 `render` 任务可在 JSON 顶层写 `"publication": {"preset": "sci-single-col", "width_mm": 90, "font_size_pt": 7, "font_en": "Arial", "language": "en", "tiff": true}`。自定义范围为宽度 75–210 mm、通用字号 6–12 pt（Nature 专用规则见下文） 和西文字体 Arial、Helvetica、Times New Roman 或 DejaVu Sans。实际尺寸还需满足面板、文字与像素预算。中文用 `language: "zh"`，定制标题由作者提供。检查中文字体可用性。
+- 已冻结的 Run 用交付修订登记变更。显式任务只接受声明的版式。历史宏省略 `preset` 时沿用冻结版式。跨 Run 图放在研究任务的 `figures` 内。
+- 内置检查只覆盖部分要求。`journal="jfm"` 检查可测矢量线宽至少 0.5 pt 和嵌入位图的最终分辨率至少 300 dpi，`journal="nature"` 支持常用 89、183 mm 和必要时 120–136 mm 中间宽度。最高 170 mm，分图字母 8 pt 粗体正体，普通文本按 5–7 pt 检查，当前排版建议 6–7 pt。显式 `minimum_line_pt` 和 `max_height_mm` 可收紧限制。固定布局冲突时需重排或拆图后再导出。不要把栅格笔画当成已核验的矢量线。
+- 规则出处参见 [JFM 作者指南](https://www.cambridge.org/core/journals/journal-of-fluid-mechanics/information/author-instructions/preparing-your-materials)和 [Nature 组图指南](https://research-figure-guide.nature.com/figures/building-and-exporting-figure-panels/)。投稿前按稿件阶段和目标期刊重新核对。
 
 <a id="smoothing"></a>
 ## 平滑云图时保留哪些信息
@@ -29,7 +29,7 @@
 4. **固定数据依据。** 由原始量确定共享色标和统计。分别核对配方 `field_display.panels[]` 中的 `method`、`raw_range`、`display_range`，插值时还须读 `grid_shape`、`gaussian_sigma` 和 `coordinate_unit`。σ 为 0 时只做节点插值。不得把显示采样数当作求解网格数，或用图中颜色反推峰值、守恒、均匀度和超限面积。旧配方没有记录时，标明方法待核实。
 5. **把变化写进图注。** 放大查看最陡梯度、近壁、孔边和网格接缝，确认没有色块、漏色、虚假极值或损失关键结构。对照原始位置及范围。若局部峰谷变弱或消失，在正文报告原始值和位置，并提供原始面值对照或说明缺项。图注可写「颜色由原始面值经顶角加权节点插值及高斯平滑得到，σ 为【数值及长度单位】。统计取自原始面值。」按实际记录删改。
 
-新 v4 Run 可在冻结前给 `figure_style` 加 `"field_display": "cell"` 保留单元常值。更换 `preset` 只调整版式，沿用冻结的显示方式。已冻结 Run 不改规格，MCP 不接收额外的显示参数。研究报告需要逐面对照时，助手可在 `study report <control-run> --plot` 加 `--field-display cell`，出口图文件名带 `-cell`。该命令也会更新研究报告和指标图，事先检查同名文件及授权。
+独立图使用 `publication.field_display="cell"` 保留单元常值。成功重建的独立图同时保留 `-cell.png`，方法按面板索引在清单和配方的 `field_display` 中。显式选择 PyVista 或 ParaView 表面渲染时按源数据着色。已冻结 Run 不改规格，MCP 不接收额外的显示参数。研究报告需要逐面对照时可在 `study report <control-run> --plot` 加 `--field-display cell`，出口图文件名带 `-cell`。该命令也会更新研究报告和指标图，先核实任务范围和同名文件。
 
 ## 如何让对照成立
 
@@ -53,3 +53,9 @@
 4. **核对交付物。** 将 PNG 与 PDF 并排比对。核验每一个实际交付格式、配方和清单摘要。哈希能发现文件改变，不能证明读者能看懂图。某轮未完成时给出原因。
 
 图注按“比较对象和固定条件 → 各分图含义 → 测面、单位与加权 → 关键限制”组织。示例写法为「图 3 给出相同入口条件下四处截面的速度模。（a）标出截面位置，（b）至（e）按下游方向排列，共用色标。（f）为各截面的面积平均速度，连线仅引导阅读。」按实际图件替换编号和内容。
+
+### 成品印刷回读
+
+对分析图逐项打开 `products` 登记的主、附图。核对 `minimum_vector_line_pt`、`maximum_vector_line_pt` 和 `stroke_advisories`，Nature 的 0.25–1 pt 建议按图元位置排查。白色衬线单列，无法可靠识别图元时保留未分类提示。JFM 的最小线宽按 [JFM 作者指南](https://www.cambridge.org/core/journals/journal-of-fluid-mechanics/information/author-instructions/preparing-your-materials) 核对。不能从可测矢量线推断全部栅格笔画。灰度下检查两条分布曲线的线型、标记和独有区纹理，确认最窄的分区也能找到区名。
+
+2027-01-01 核对的 [Nature 最终投稿说明](https://www.nature.com/nature/for-authors/final-submission)把分图字母与其余文字分开规定。按实际稿件阶段复核。看 `print_qc.panel_letters`、`ordinary_sizes_pt`、`embedded_bitmap_dpi` 与实测线宽。分张的具体结果在 `sheets`。已测项目不能代替全部期刊要求。IJHMT、Applied Energy 等需要核对各自指南后另列未核项。

@@ -41,6 +41,8 @@ class PVBatch(Frozen):
     height_pt: Positive = 216
     dpi: StrictInt = 600
     direct_rgb: bool = False
+    camera: tuple[float, float] | None = None
+    frame: tuple[float, float, Positive] | None = None
 
     @model_validator(mode="after")
     def validate_arguments(self):
@@ -80,14 +82,32 @@ class PVReceipt(Frozen):
     output_png: str | None = None
     pixels: tuple[int, int] | None = None
     dpi_effective: float | None = None
+    camera_state: dict | None = None
 
 
 def probe_pvpython(custom_path=None) -> PVProbe:
+    """Honor the same machine-local executable selection during discovery and execution."""
+    if custom_path is None:
+        try:
+            from omp_fluent_mcp.config import load_config
+            custom_path = load_config().pvpython or None
+        except ImportError:
+            pass
+        except (ValueError, OSError):
+            return PVProbe(reason="PV_INVALID_CONFIG")
     candidate = shutil.which("pvpython") if custom_path is None else str(custom_path)
     if candidate is None:
         return PVProbe(reason="PV_UNAVAILABLE")
-    _safe(candidate)
+    try:
+        _safe(candidate)
+    except ValueError:
+        return PVProbe(reason="PV_INVALID_EXECUTABLE")
     path = Path(candidate)
+    if not path.is_absolute():
+        found = shutil.which(candidate) if path.name == candidate else None
+        if not found:
+            return PVProbe(reason="PV_INVALID_EXECUTABLE")
+        path = Path(found)
     if (not path.is_file() or not os.access(path, os.X_OK)
             or (os.name == "nt" and path.suffix.lower() != ".exe")):
         return PVProbe(reason="PV_INVALID_EXECUTABLE")
@@ -179,10 +199,19 @@ def execute_pvbatch(batch: PVBatch, root, *, custom_path=None, timeout_s=120.) -
             return failed("PV_INVALID_IMAGE", code)
         if sha256_file(source) != original:
             return failed("PV_INPUT_CHANGED", code)
+        state = None
+        if batch.frame:
+            try:
+                state = json.loads((stage / "camera.json").read_bytes())
+                actual = [*state["center"][:2], state["parallel_scale"]]
+                if not np.allclose(actual, batch.frame, rtol=1.e-7, atol=1.e-13):
+                    return failed("PV_CAMERA_DRIFT", code)
+            except (OSError, KeyError, TypeError, ValueError):
+                return failed("PV_CAMERA_MISSING", code)
         sha = sha256_file(png)
         atomic_copy_file(png, _confine(dest, base))
         if sha256_file(dest) != sha:
             return failed("PV_OUTPUT_CHANGED", code)
         return PVReceipt(state="rendered", verdict=MECHANICAL_MAX_VERDICT, returncode=code,
                          input_sha256=original, batch_sha256=identity, output_png=batch.output_png,
-                         image_sha256=sha, pixels=batch.resolution, dpi_effective=dpi)
+                         image_sha256=sha, pixels=batch.resolution, dpi_effective=dpi, camera_state=state)

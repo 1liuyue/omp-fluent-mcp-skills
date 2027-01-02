@@ -94,7 +94,7 @@ def _sample(mesh, nodes, sigma, bounds, window=None):
 class _PlaneField:
     """Use one reconstruction and one physical smoothing scale across views."""
 
-    def __init__(self, polygons, values, mode):
+    def __init__(self, polygons, values, mode, point_ids=None):
         self.polygons = polygons
         self.values = np.asarray(values, float)
         if self.values.shape != (len(polygons),) or not self.values.size or not np.isfinite(self.values).all():
@@ -102,6 +102,18 @@ class _PlaneField:
         self.bounds = [float(self.values.min()), float(self.values.max())]
         self.samples = self.mesh = None
         self.sigma = 0.
+        self.reason = None
+        if mode == 'smooth' and point_ids is not None:
+            ids = np.concatenate(point_ids)
+            points = np.concatenate(polygons)
+            if len(ids) != len(points):
+                raise ValueError('VIZ_SUPPORT_MISMATCH')
+            _, indices, inverse = np.unique(ids, return_index=True, return_inverse=True)
+            if not np.array_equal(points[indices][inverse.ravel()], points):
+                raise ValueError('VIZ_SUPPORT_MISMATCH')
+            if len(indices) != len(np.unique(points, axis=0)):
+                self.reason = 'coincident_boundaries'
+                mode = 'cell'
         if mode == 'smooth':
             self.mesh, self.nodes, self.sigma = _node_field(polygons, self.values)
             if not np.isfinite(self.nodes).all():
@@ -111,7 +123,8 @@ class _PlaneField:
 
     def prepare(self, sigma, unit):
         if self.mesh is None:
-            return dict(method='cell_constant', raw_range=self.bounds, display_range=self.bounds)
+            return dict(method='cell_constant', raw_range=self.bounds, display_range=self.bounds,
+                        coordinate_unit=unit, reason=self.reason or 'cell')
         self.sigma = sigma
         self.samples, self.extent = _sample(self.mesh, self.nodes, sigma, self.bounds)
         displayed = [float(self.samples.min()), float(self.samples.max())]
@@ -145,11 +158,17 @@ class _PlaneField:
         return artist
 
 
-def plane_fields(panels, style, unit):
+def plane_fields(panels, style, unit, *, point_ids=None):
     """Choose one physical filter width across the comparison, including all zooms."""
-    fields = [_PlaneField(p, v, style.get('field_display', 'smooth')) for p, v in panels]
-    sigma = min(f.sigma for f in fields)
+    fields = [_PlaneField(p, v, style.get('field_display', 'smooth'),
+                          point_ids[i] if point_ids is not None else None)
+              for i, (p, v) in enumerate(panels)]
+    sigma = 0. if style.get("regional") else min(f.sigma for f in fields)
     details = dict(display_only=True, panels=[f.prepare(sigma, unit) for f in fields])
+    from .diagnostics import extrema
+    for field, record in zip(fields, details["panels"]):
+        if field.samples is not None:
+            record["diagnostics"] = extrema(field, style.get("absolute_limit"))
     if sigma:
         details.update(gaussian_boundary='reflect', truncate_sigma=3)
     return fields, details

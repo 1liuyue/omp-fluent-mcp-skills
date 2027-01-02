@@ -144,7 +144,7 @@ def _check_kind(kind, rel, role, producer):
             raise RunStoreError('invalid_figure_identity')
     elif kind == 'study':
         if not rel.startswith('result/') or not (producer == 'study' or producer == 'render_worker'
-                and role in ('figure_image', 'figure_pdf', 'figure_svg', 'figure_manifest')):
+                and role in ('figure_image', 'figure_pdf', 'figure_svg', 'figure_manifest', 'figure_supplement')):
             raise RunStoreError('invalid_study_identity')
     elif (kind != 'geometry' or not rel.startswith('setup/geometry/') or role != 'prepared_geometry'
           or producer != 'geometry_prepare'):

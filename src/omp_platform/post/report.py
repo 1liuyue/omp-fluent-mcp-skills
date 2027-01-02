@@ -111,8 +111,8 @@ def _render_sections(store: RunFacts | RunStore, *, exclude_self_report: bool = 
         from .solve_evidence import evidence_check
         if modern:
             from .assessment import determine_requirements, review_numerics
-            from .delivery import review_figures
-            req = determine_requirements(spec, 'solve')
+            from .delivery import active_requirements, review_figures
+            req = active_requirements(store, determine_requirements(spec, 'solve'))
             if req['figures']:
                 store.watch(MANIFEST)
             review, proof = review_numerics(store, req, proof=proof)
@@ -139,7 +139,7 @@ def _render_sections(store: RunFacts | RunStore, *, exclude_self_report: bool = 
                 f"- Transaction integrity: `{tx['state']}`; terminal: `{tx['terminal_tx_id'] or '-'}`.",
                 f"- Numerical: `{numerical['state']}`; numerical evidence: `{coverage['state']}`.",
                 f"- Planned figures: `{', '.join(req['figures']) or '-'}`; verified: "
-                f"`{', '.join(x['template'] for x in figures) or '-'}`; issue: `{issue or '-'}`.",
+                f"`{', '.join(x['figure_id'] for x in figures) or '-'}`; issue: `{issue or '-'}`.",
                 "- This diagnostic report is not a delivery receipt or an independent physical sign-off. "
                 "Check current validity with `inspect-artifacts --verify-hashes`.",
                 "", "| Requirement | Finding | Evidence | Reason |", "|---|---|---|---|",
@@ -190,6 +190,9 @@ def _render_sections(store: RunFacts | RunStore, *, exclude_self_report: bool = 
                 else:
                     metric = spec['engineering']['derived'][name]
                     rows.append(f"- {name} (`{metric['expression']}`): {value:.9g} {metric['unit']}")
+        if evidence.get("port_audit"):
+            check = evidence["port_audit"]
+            rows.append(f"- Surface integral check `{check['status']}` (scale {check['integral_scale']:.8g})")
         if 'temperature_rise_k' in evidence:
             rows.append(f"- Bulk temperature rise: {evidence['temperature_rise_k']:.8g} K")
         if evidence.get('figures'):
@@ -198,6 +201,13 @@ def _render_sections(store: RunFacts | RunStore, *, exclude_self_report: bool = 
                 rows.append(f"| `{fig['figure_id']}` | `{fig['image_sha256'][:12]}` |")
             for fig in evidence['figures']:
                 rows.append(f"\n![{fig['figure_id']}](figures/{fig['image_rel_path']})")
+                if fig.get('execution_sha256'):
+                    rows.append(f"\nFigure plan `{fig['plan_sha256']}` · execution `{fig['execution_sha256']}`")
+                    for product in fig.get("products", ()):
+                        rows.append(f"- {product['role']} · [{product['product_id']}](figures/{product['caption']})")
+                    for name in sorted(fig['supplement_sha256']):
+                        if name.endswith(('.csv', '.md', '.json', '.pdf')):
+                            rows.append(f"- [{name}](figures/{name})")
         sections['measurements'] = '\n'.join(rows)
     context = {
         "meta": meta,

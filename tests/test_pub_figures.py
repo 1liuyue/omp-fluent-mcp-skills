@@ -29,6 +29,8 @@ def planar_run(root):
             mesh = f['meshes/1']
             mesh.attrs.update(dimension=2, faceCount=7, nodeCount=6, cellCount=2)
             mesh['nodes/coords/1'] = _POINTS
+            mesh['cells/zoneTopology/minId'] = [1]
+            mesh['cells/zoneTopology/maxId'] = [2]
             del mesh['faces/zoneTopology']
             topo = mesh.create_group('faces/zoneTopology')
             topo['name'] = [b'cold-inlet;outlet;wall;interior']
@@ -257,7 +259,7 @@ class FigurePublication(unittest.TestCase):
         first = render(store)
         second = render(store, 'alternate')
         self.assertEqual(assess_run(store, depth='full', scope='solve')['delivery']['verified_figures'],
-                         ['contour_2d', 'contour_2d'])
+                         ['contour_2d', 'alternate'])
         path = Path(second['manifest_path'])
         manifest = json.loads(path.read_bytes())
         manifest['figures'].pop(0)

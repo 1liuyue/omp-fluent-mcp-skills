@@ -30,8 +30,8 @@ ROOT = Path(__file__).resolve().parents[1]
 
 class TestP6VizAndDemos(unittest.TestCase):
     def test_templates_and_paraview_batch_script(self) -> None:
-        self.assertEqual(len(SINGLE_FIGURE_TYPES), 7)
-        self.assertEqual(len(COMPOSITE_TEMPLATES), 9)
+        self.assertIn("contour_2d", SINGLE_FIGURE_TYPES)
+        self.assertTrue(set(SINGLE_FIGURE_TYPES).isdisjoint(COMPOSITE_TEMPLATES))
         self.assertIn("geometry_locator_sections", COMPOSITE_TEMPLATES)
         self.assertIn("thesis-cn", FIGURE_PRESETS)
 

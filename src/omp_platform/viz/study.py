@@ -56,8 +56,53 @@ def render(store, summary, panels, *, field_display='smooth', publication=None):
     with print_style('sci-double-col') as style:
         style['field_display'] = field_display
         figures = _render(store, publication, entries, summary, panels, style)
+    requests = summary['study'].get('figures', [])
+    if requests:
+        figures.extend(_declared_figures(store, publication, entries, summary['points'], requests))
     stage_manifest(store, publication, entries, study=True)
     return figures
+
+
+def _declared_figures(store, publication, entries, rows, requests):
+    """Resolve frozen point names exclusively through verified member receipts."""
+    from copy import deepcopy
+    from ..ir.figure_intent import controlled_job, obligations, select_backend
+    from .controlled import _bind
+    from .offline import prepare
+    from .execute import execute
+
+    results = []
+    qualified = {k: v for k, v in rows.items() if v["state"] == "qualified"}
+    for key, item in obligations({"figures": requests}).items():
+        job = deepcopy(item["job"])
+        controlled_job(job, members=qualified)
+        for name, observations in job["sources"].items():
+            for raw in observations.values():
+                raw["run"] = qualified[name]["run_id"]
+        engine = select_backend(item)
+        plan, inputs, style = prepare(job, store.run_dir.parent, backend=engine)
+        sources = {}
+        for rec in inputs.records:
+            name = rec["ref"]["run_id"]
+            row = qualified[name]
+            if any(row[k] != rec[k] for k in ("case_sha256", "data_sha256")):
+                raise ValueError("study_figure_source_mismatch")
+            sources[name] = {k: row[k] for k in ("run_id", "case_sha256", "data_sha256")}
+        receipt = {k: digest([r[field] for r in sources.values()])
+                   for k, field in (("cas_sha256", "case_sha256"), ("dat_sha256", "data_sha256"))}
+        outcome = execute(plan, publication.stage, key, backend=engine, publication=style,
+                          inputs=inputs, document=item["job"])
+        entry, result = _bind(store, publication, key, item, receipt, sources, outcome,
+                              dict(sources=sources, preset=style["preset"], observations=inputs.records))
+        entries.append(entry)
+        extra = {}
+        if "products" in entry:
+            extra.update(products=[dict(product_id=p["product_id"],role=p["role"],caption=p["caption"])
+                                   for p in entry["products"]], analysis_sha256=entry["analysis_sha256"])
+        results.append(dict(image=result["image_path"], sha256=result["image_sha256"], pdf=result["pdf_path"], **extra,
+                            svg=result["svg_path"], recipe=result["recipe_path"], print_qc=result["print_qc"],
+                            field_display=result.get("field_display")))
+    return results
 
 
 def _render(store, publication, entries, summary, panels, style):
@@ -74,7 +119,8 @@ def _render(store, publication, entries, summary, panels, style):
         for index, (name,obj) in enumerate(definitions.items()):
             if obj['metric']!='uniformity' or not panels:
                 continue
-            slices = [panels[k][name] for k in page]
+            samples = [panels[k][name] for k in page]
+            slices = [sample[:2] for sample in samples]
             if any(not v.size or not np.isfinite(v).all() or len(v) != len(p) for p, v in slices):
                 raise ValueError('Incomplete study panel')
             points = np.concatenate([p for polygons,_ in slices for p in polygons])
@@ -108,7 +154,8 @@ def _render(store, publication, entries, summary, panels, style):
             axs = []
             factor, unit = (1000, 'mm') if max(upper - lower) < 1 else (1, 'm')
             fields, display = plane_fields([([((p-center)@axes)*factor for p in polys], values)
-                                            for polys, values in slices], style, unit)
+                                            for polys, values in slices], style, unit,
+                                            point_ids=[s[2] if len(s) > 2 else None for s in samples])
             for j, field in enumerate(fields):
                 ax = fig.add_subplot(grid[j//cols, j%cols])
                 axs.append(ax)
@@ -126,6 +173,7 @@ def _render(store, publication, entries, summary, panels, style):
             suffix = '-cell' if style['field_display'] == 'cell' else ''
             figures.append(_save(store, publication, entries, fig, f'faces-{index}-{start}{suffix}', sources, style, field_axes=axs,
                                  center_m=center.tolist(), basis=axes.tolist(), objective=obj, color_qc=color_qc,
+                                 face_objective=name, panel_ids=page,
                                  panel_ranges=[[float(x.min()), float(x.max())] for _, x in slices],
                                  shared_colorbar_range=[lo, hi], colorbar_ticks=labels, field_display=display))
         keys = list(definitions)
@@ -158,5 +206,10 @@ def _render(store, publication, entries, summary, panels, style):
                 ax.set_axisbelow(True)
                 ax.grid(axis='y')
             figures.append(_save(store, publication, entries, fig, f'objectives-{offset}-{start}', sources, style, objectives=definitions,
-                                 intervals='observed iteration range', measurements={k: rows[k]['history'] for k in page}))
+                                 intervals='observed iteration range', measurements={k: rows[k]['history'] for k in page},
+                                 objective_panels={name: {k: dict(value=rows[k]['objectives'][name]['value'],
+                                     unit=rows[k]['objectives'][name]['unit'],
+                                     minimum=min(row['values'][name] for row in rows[k]['history']),
+                                     maximum=max(row['values'][name] for row in rows[k]['history']))
+                                     for k in page} for name in group}))
     return figures

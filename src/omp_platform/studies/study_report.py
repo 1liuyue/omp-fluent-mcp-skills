@@ -154,6 +154,9 @@ def _evaluate(store, point, design, panels, owner, review):
                                           receipt['methods']['discretization'],receipt['methods']['coupling']])
     result.update(measure_window(store, spec, design, receipt, panels))
     result['port_fluxes'] = check.get('ports',{})
+    if design.engineering and result['state'] == 'qualified':
+        from ..post.study_metrics import engineering_values
+        result['engineering'] = engineering_values(design, spec, result['objectives'], check)
     return result
 
 
@@ -224,7 +227,39 @@ def _feedback_family(definition, original, adaptive):
     return dict(definition, plan=dict(definition['plan'], points=[requests[n] for n in names]), points=points)
 
 
-def _check_figures(publication, rows, figures):
+def _check_study_panels(recipe, rows, panels):
+    """Verify built-in plots against member observations, independent of figure hashes."""
+    if "intent_sha256" in recipe:
+        # Declared member figures are checked by _audit_entries with the source bindings below.
+        if recipe.get("measurement_version") is None:
+            raise ValueError("study_figure_measurements_missing")
+        return
+    members = recipe["sources"]
+    if "objective" in recipe:
+        ids = recipe.get("panel_ids", [])
+        name = recipe.get("face_objective")
+        if len(ids) != len(members) or set(ids) != set(members) or not name or not panels:
+            raise ValueError("study_figure_panels_missing")
+        ranges = [[float(min(panels[k][name][1])), float(max(panels[k][name][1]))] for k in ids]
+        if ranges != recipe.get("panel_ranges"):
+            raise ValueError("study_figure_range_mismatch")
+        return
+    values = recipe.get("objective_panels")
+    if not values or not values.keys() <= recipe["objectives"].keys():
+        raise ValueError("study_figure_panels_missing")
+    for name, panel in values.items():
+        if panel.keys() != members.keys():
+            raise ValueError("study_figure_panels_missing")
+        for k, claimed in panel.items():
+            history = rows[k]["history"]
+            sample = rows[k]["objectives"][name]
+            window = [step["values"][name] for step in history]
+            if (digest(recipe["measurements"][k]) != digest(history) or claimed !=
+                    dict(value=sample["value"], unit=sample["unit"], minimum=min(window), maximum=max(window))):
+                raise ValueError("study_figure_measurement_mismatch")
+
+
+def _check_figures(publication, rows, figures, panels=None):
     """B4 pins the bytes. Also bind every plotted source to a qualified row of this study."""
     from ..viz.audit import _audit_entries
     from ..viz.publication import MANIFEST
@@ -247,15 +282,25 @@ def _check_figures(publication, rows, figures):
     directory = publication.store.run_dir / MANIFEST
     for entry, figure in zip(data['figures'], figures, strict=True):
         if (entry.get('qc_verdict') != Verdict.EVIDENCE_COMPLETE.value or figure['sha256'] != entry['image_sha256']
+                or ('svg_rel_path' not in entry and figure.get('svg') is not None)
                 or any(figure[k] != str(directory.parent / entry[k + '_rel_path'])
-                       for k in ('image', 'recipe', 'pdf', 'svg'))):
+                       for k in ('image', 'recipe', 'pdf', 'svg') if k + '_rel_path' in entry)
+                or any(hashes.get('result/figures/' + name) != sha
+                       for name, sha in entry.get('supplement_sha256', {}).items())):
             raise ValueError('study_figure_output_mismatch')
         recipe = json.loads((manifest.parent / entry['recipe_rel_path']).read_bytes())
+        if "products" in entry:
+            products = [dict(product_id=p["product_id"],role=p["role"],caption=p["caption"])
+                        for p in entry["products"]]
+            if (figure.get("products") != products or figure.get("analysis_sha256") != entry["analysis_sha256"]
+                    or entry.get("measurement_version") != 2):
+                raise ValueError("study_product_mismatch")
         sources = recipe.get('sources')
         if (not sources or any(expected.get(k) != source for k, source in sources.items())
                 or recipe['solution_sha256'] != digest([s['data_sha256'] for s in sources.values()])
                 or recipe['case_sha256'] != digest([s['case_sha256'] for s in sources.values()])):
             raise ValueError('study_figure_source_mismatch')
+        _check_study_panels(recipe, rows, panels)
         plotted.update(sources)
     if plotted != expected.keys():
         raise ValueError('study_figure_coverage_mismatch')
@@ -315,6 +360,8 @@ def _report(control, definition, *, publication=None, field_display='smooth'):
                 row.update(state='unqualified', reason='current_evidence_unverified')
             if publication is not None and row['state'] == 'qualified':
                 child.require_task_not_stopped(facts.anchor)
+        if row['state'] != 'qualified':
+            row.pop('engineering', None)
         rows[p.name] = dict(row, run_id=point['run_id'], scale=p.scale, variables=p.values, warm_from=p.warm_from)
         if images and row['state'] == 'qualified':
             panels[p.name] = images
@@ -369,7 +416,20 @@ def _report(control, definition, *, publication=None, field_display='smooth'):
         figures = render(control, summary, panels, field_display=field_display, publication=publication)
         if digest(summary) != before:
             raise ValueError('study_basis_changed')
-        _check_figures(publication, rows, figures)
+        _check_figures(publication, rows, figures, panels)
+        if design.engineering:
+            import csv
+            rel = 'result/metrics/engineering.csv'
+            target = publication.stage / rel
+            target.parent.mkdir(exist_ok=True, parents=True)
+            with target.open('w', encoding='utf-8-sig', newline='') as stream:
+                writer = csv.writer(stream)
+                writer.writerow(['point', 'metric', 'state', 'value', 'unit', 'reason', 'source_sha256'])
+                for point_name, row in rows.items():
+                    for name, sample in row.get('engineering', {}).items():
+                        writer.writerow([point_name, name, sample['state'], sample.get('value'),
+                                         sample.get('unit'), sample.get('reason'), row['data_sha256']])
+            publication.add(rel, 'study_metric')
         summary['figures'] = figures
         stage_json(control, publication, 'result/metrics/study.json', 'study_report', summary)
     complete = bool(selected) and qualified == len(selected) and (not adaptive or adaptive['state'] == 'ready')

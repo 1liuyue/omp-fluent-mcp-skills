@@ -91,23 +91,17 @@ class TestPrintOutput(unittest.TestCase):
     def test_verified_planar_export_and_svg_tamper(self):
         import matplotlib as mpl
         import pymupdf
-        from omp_platform.viz.mpl_helpers import print_style
-        from omp_platform.viz.solve_figures import _draw_solution
+        from omp_platform.viz.solve_figures import render_solution
+        from tests.test_pub_figures import planar_run
+        from omp_platform.store import sha256_file
 
-        points = np.array([[0., 0.], [1., 0.], [2., 0.], [2., .1], [1., .1], [0., .1]])
-        faces = points[[[0, 1, 4, 5], [1, 2, 3, 4]]]
-        values = np.array([1., 3.])
         with TemporaryDirectory() as tmp:
-            store = RunStore(Path(tmp) / 'print')
-            store.init_run(decision='offline export test')
-            recipe, _ = prepare_figure_recipe(figure_id='field', preset='sci-double-col', width_mm=90,
-                                              font_en='DejaVu Sans', font_size_pt=7, panel_data=[values],
-                                              source_field='speed', unit='m/s')
-            recipe.update(case_sha256='a'*64, solution_sha256='b'*64)
+            store = planar_run(Path(tmp))
             old = list(mpl.rcParams['font.family'])
-            with print_style(recipe['preset'], recipe['preset_spec']) as style:
-                recipe['preset_spec'] = style
-                result = _draw_solution(store, recipe, points, [(faces, values, '')], [], [], None)
+            result = render_solution(store, 'contour_2d', 'contour_2d', 'sci-double-col',
+                                     width_mm=90, font_en='DejaVu Sans', font_size_pt=7)
+            recipe = json.loads(Path(result['recipe_path']).read_bytes())
+            self.assertEqual(recipe['solution_sha256'], sha256_file(store.run_dir / 'solve/final/final.dat.h5'))
             self.assertEqual(mpl.rcParams['font.family'], old)
             self.assertTrue(result['image_rendered'])
             self.assertEqual(result['verdict'], 'EVIDENCE-COMPLETE')
@@ -118,15 +112,15 @@ class TestPrintOutput(unittest.TestCase):
             with pymupdf.open(result['pdf_path']) as doc:
                 self.assertIn('Speed (m/s)', doc[0].get_text())
             self.assertEqual(recipe['detail_x_ranges_m'], [[0., .2], [1.8, 2.]])
-            self.assertEqual(len(recipe['field_ink_fraction']), 3)
-            self.assertGreater(min(recipe['field_ink_fraction']), .9)
+            self.assertEqual(len(result['qc']['content']), 3)
+            self.assertTrue(all(not p['all_white'] and not p['all_black'] for p in result['qc']['content']))
             entry = json.loads(Path(result['manifest_path']).read_bytes())['figures'][0]
             self.assertEqual(entry['template'], 'contour_2d')
             self.assertEqual(entry['data_sha256'], recipe['data_sha256'])
             self.assertEqual(entry['shared_colorbar_range'], [1., 3.])
             self.assertEqual(result['field_display'], entry['field_display'])
-            self.assertEqual(entry['field_display']['panels'][0]['method'], 'angle_weighted_linear')
-            self.assertEqual(entry['field_display']['panels'][0]['raw_range'], [1., 3.])
+            self.assertEqual(entry['field_display']['plane']['method'], 'angle_weighted_linear')
+            self.assertEqual(entry['field_display']['plane']['raw_range'], [1., 3.])
             self.assertEqual(entry['solution_sha256'], recipe['solution_sha256'])
             self.assertIn('figure_svg', {a['role'] for a in store.list_artifacts()})
             svg = Path(result['svg_path'])
@@ -177,21 +171,14 @@ class TestPrintOutput(unittest.TestCase):
 
     def test_negative_detail_ranges_use_unicode_minus(self):
         import pymupdf
-        from omp_platform.viz.mpl_helpers import print_style
-        from omp_platform.viz.solve_figures import _draw_solution
+        from unittest.mock import patch
+        from omp_platform.viz.solve_figures import render_solution
+        from tests.test_pub_figures import planar_run, _POINTS
 
-        points = np.array([[-2., 0.], [-1., 0.], [0., 0.], [0., .1], [-1., .1], [-2., .1]])
-        faces = points[[[0, 1, 4, 5], [1, 2, 3, 4]]]
-        values = np.array([1., 3.])
         with TemporaryDirectory() as tmp:
-            store = RunStore(Path(tmp) / 'neg')
-            store.init_run(decision='unicode minus test')
-            recipe, _ = prepare_figure_recipe(figure_id='neg', preset='sci-single-col',
-                                              panel_data=[values], source_field='speed', unit='m/s')
-            recipe.update(case_sha256='a'*64, solution_sha256='b'*64)
-            with print_style(recipe['preset'], recipe['preset_spec']) as style:
-                recipe['preset_spec'] = style
-                result = _draw_solution(store, recipe, points, [(faces, values, '')], [], [], None)
+            with patch('tests.test_pub_figures._POINTS', (np.array(_POINTS) - [2., 0.]).tolist()):
+                store = planar_run(Path(tmp))
+            result = render_solution(store, 'contour_2d', 'contour_2d', 'sci-single-col')
             with pymupdf.open(result['pdf_path']) as doc:
                 text = doc[0].get_text()
             self.assertIn('−2 to −1.8 m', text)

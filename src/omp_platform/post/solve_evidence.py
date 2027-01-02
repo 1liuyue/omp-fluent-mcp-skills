@@ -574,6 +574,7 @@ def evidence_check(store, spec, *, include_figures=True):
     from ..convergence.transient_metrics import StatisticsUnverified
     from .facts import RunFacts
     from .delivery import verify_figure_bundle
+    from ..ir.figure_intent import obligations
     from .sections import closed_farfield_roundoff, port_flux_check
     if store.has_unresolved_transactions() or (store.get_recovery_state() or {}).get('halted'):
         return {'verdict':Verdict.BLOCKED.value, 'reason':'unresolved_or_halted'}
@@ -620,6 +621,15 @@ def evidence_check(store, spec, *, include_figures=True):
             elif not any(b['kind'] == 'pressure-far-field' for b in spec['expanded_boundaries'].values()):
                 raise ValueError('missing_inlet_or_outlet_stream')
         closed_loop = bool(spec.get('closed_sections')) and not ports
+        if not solid:
+            failed = [z for z, row in ports.items() if not row['matches']]
+            result['port_audit'] = dict(
+                status=('closed_sections' if closed_loop else 'no_native_ports' if not ports
+                        else 'net_mismatch' if failed else 'matched'),
+                failed_zones=failed, integral_scale=_port_integral_scale(spec),
+                boundary_kinds={r['zone']: r['kind'] for r in spec['expanded_boundaries'].values()},
+                closed_sections_declared=bool(spec.get('closed_sections')),
+                time_s=receipt['stages'][-1].get('flow_time_end_s') if receipt.get('stages') else None)
         if not solid and not closed_loop and (not ports or not all(p['matches'] for p in ports.values())):
             proof = closed_farfield_roundoff(final / 'final.cas.h5', final / 'final.dat.h5', spec, ports, external)
             if not proof:
@@ -789,7 +799,7 @@ def evidence_check(store, spec, *, include_figures=True):
                 raise ValueError('objective_stability_not_verified')
         if include_figures and spec.get('figures'):
             result['figures'] = verify_figure_bundle(
-                store, [fig.get('macro') or fig['layout'] for fig in spec['figures']], receipt)
+                store, list(obligations(spec)), receipt)
     except (ValueError, KeyError, TypeError, OSError, IndexError, OverflowError) as exc:
         if not include_figures:
             if isinstance(exc, StatisticsUnverified):

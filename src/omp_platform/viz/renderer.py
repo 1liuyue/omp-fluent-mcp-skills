@@ -4,7 +4,6 @@ from __future__ import annotations
 import hashlib
 import json
 import re
-import shutil
 from pathlib import Path
 from typing import Any, Sequence
 
@@ -22,21 +21,11 @@ _FIGURE_ID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$")
 
 def detect_render_backends(*, pvpython: str | Path | None = None) -> dict[str, str]:
     """Probe available offline rendering backends honestly (honoring config.toml pvpython)."""
-    pv_bin = str(pvpython) if pvpython else None
-    if not pv_bin:
-        try:
-            from omp_fluent_mcp.config import load_config
-
-            pv_bin = load_config().pvpython
-        except Exception:  # noqa: BLE001
-            pv_bin = None
-    if not pv_bin:
-        pv_bin = shutil.which("pvpython")
-    pv_ok = bool(pv_bin and (Path(pv_bin).is_file() or shutil.which(pv_bin)))
+    from .paraview_exec import probe_pvpython
     return {
         "pyvista": "available" if _probe_module("pyvista") else "unavailable",
         "matplotlib": "available" if _probe_module("matplotlib") else "unavailable",
-        "paraview": "available" if pv_ok else "unavailable",
+        "paraview": probe_pvpython(pvpython).state,
     }
 
 

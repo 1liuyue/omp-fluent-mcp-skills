@@ -439,16 +439,21 @@ class OmpMcpServer:
             store.require_task_not_stopped(integrity)
             frozen = integrity.get("spec") or {}
             if (name == "figure_render" and not args["figure_id"].startswith("explore-")
-                    and frozen.get("figures") and frozen.get("schema_version") == 4):
+                    and frozen.get("schema_version") == 4):
                 from omp_platform.viz.solve_figures import render_solution
 
-                template = args.get("template", "contour_2d")
-                if template not in {item.get("macro") for item in frozen["figures"]} or args.get("backend") == "paraview":
-                    return {"status": "unavailable", "reason": "unplanned_template_or_backend", "image_rendered": False}
-                style = frozen.get("figure_style", {"preset": "thesis-cn"})
-                if "preset" in args:
-                    style = {"preset": args["preset"], "field_display": style.get("field_display")}
-                return self._render(store, render_solution, store, args["figure_id"], template, **style)
+                options = {key: args[key] for key in ("backend", "revision") if key in args}
+                result = self._render(store, render_solution, store, args["figure_id"],
+                                      args.get("template"), args.get("preset"), **options)
+                if "revision" in options:
+                    from omp_platform.post.report import build_offline_report
+
+                    grant = store.get_active_grant()
+                    report = build_offline_report(store.run_dir, grant_id=grant["grant_id"] if grant else None)
+                    result["report_path"] = report["report_path"]
+                return result
+            if name == "figure_render" and "revision" in args:
+                raise ValueError("invalid_figure_revision")
 
         if name in {"figure_render", "figure_audit", "report_build", "approve_gate", "cleanup_run", "distill_pitfall"}:
             from .handlers_deliver import handle_deliver_tool

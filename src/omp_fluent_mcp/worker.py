@@ -25,17 +25,19 @@ from .advancement import AdvanceBusy, advancing
 
 def _deliver(store, terminal, spec, call):
     """L5 cannot undo a commit. Keep reporting even if an image or evidence check failed."""
-    planned = [figure['macro'] for figure in spec.get('figures', [])]
+    from omp_platform.ir.figure_intent import obligations
+    published = store.get_kv('artifact_group:figures') or {}
+    planned = list(obligations(published.get('dependencies', {}).get('edition') or spec))
     delivery = terminal['delivery'] = dict(status='incomplete', planned_figures=planned, rendered_figures=[])
-    for template in planned:
+    if planned:
         try:
-            result = call('figure_render', figure_id=template, template=template)
+            # The controlled renderer stages the whole obligation set atomically.
+            result = call('figure_render', figure_id=planned[0])
             if result.get('image_rendered') is not True:
                 raise RunStoreError('image_not_rendered')
-            delivery['rendered_figures'].append(template)
+            delivery['rendered_figures'] = list(result.get('rendered_figures') or [planned[0]])
         except (RunStoreError, ValueError, OSError) as exc:
             terminal['delivery_error'] = str(exc)
-            break
     try:
         report = call('report_build')
         terminal['report'] = report['report_path']

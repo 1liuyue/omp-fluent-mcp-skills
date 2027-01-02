@@ -656,7 +656,8 @@ class TestP0P2Refactors(unittest.TestCase):
         "requires optional figures dependencies (matplotlib, pymupdf, pillow)",
     )
     def test_convergence_dashboard_end_to_end_print_and_pixel_qc(self) -> None:
-        from omp_platform.viz.solve_figures import _render_convergence_dashboard
+        from omp_platform.viz.solve_figures import legacy_plan
+        from omp_platform.viz.execute import execute
 
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp).resolve()
@@ -701,15 +702,14 @@ class TestP0P2Refactors(unittest.TestCase):
             with mock.patch("omp_platform.viz.solve_figures.audit_run_flux", return_value=fake_audit), mock.patch(
                 "omp_platform.viz.solve_figures.terminal_observation", return_value=fake_obs
             ):
-                out = _render_convergence_dashboard(
-                    layout,
-                    None,
-                    "convergence_dashboard",
-                    "thesis-cn",
-                    spec,
-                    receipt,
-                    {"tx_id": "tx-unit"},
+                plan, inputs, style, job, metadata = legacy_plan(
+                    layout, spec, receipt, {"macro": "convergence_dashboard"}, {"preset": "thesis-cn"}, None
                 )
+                self.assertEqual([v for _, v in metadata["panel_rows"][1]], [294., 352.18, 352.20])
+                self.assertAlmostEqual(metadata["panel_rows"][2][0][1], 1.2e-8)
+                out = execute(plan, layout.run_dir, "convergence_dashboard",
+                              inputs=inputs, publication=style, document=job)
+            self.assertFalse(out["delivery_eligible"])
             self.assertTrue(out.get("image_rendered"), out)
             self.assertEqual(out.get("verdict"), "EVIDENCE-COMPLETE")
             self.assertTrue(Path(out["image_path"]).is_file())

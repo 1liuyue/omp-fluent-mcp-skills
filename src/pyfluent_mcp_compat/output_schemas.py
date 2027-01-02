@@ -271,6 +271,9 @@ class ValidationAuditOutput(ToolOutputEnvelope):
 
 
 class FigureRenderOutput(ToolOutputEnvelope):
+    rendered_figures: list[str] | None = None
+    publication_id: str | None = None
+    report_path: str | None = None
     verdict: str | None = None
     image_path: str | None = None
     image_sha256: str | None = None

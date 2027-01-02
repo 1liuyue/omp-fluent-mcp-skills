@@ -33,7 +33,7 @@ _COMPOSITE = {
     "boundary_layer_yplus_panel": (("wall_y_plus", "contour_2d"), ("five_bands", "bar_comparison")),
     "hotspot_inset_closeup": (("overview", "contour_2d"), ("hotspot", "contour_2d")),
 }
-if (len(_SINGLE) != 7 or len(_COMPOSITE) != 9 or set(_SINGLE) & set(_COMPOSITE)
+if (set(_SINGLE) & set(_COMPOSITE)
         or set(_SINGLE) != set(SINGLE_FIGURE_TYPES) or set(_COMPOSITE) != set(COMPOSITE_TEMPLATES)
         or any(len(roles) != COMPOSITE_TEMPLATES[name].panels for name, roles in _COMPOSITE.items())):
     raise RuntimeError("VIZ_MACRO_REGISTRY_DRIFT")
